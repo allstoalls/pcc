@@ -150,6 +150,29 @@ def _bootstrap_subprocess_run(args, *, check=False):
     return None
 
 
+def _bootstrap_run_logged(args, output_path: str, *, tool_dir: str = "", errors: bool = True) -> None:
+    """Run a child with its output in a file, and its errors too unless told not to.
+
+    ``tool_dir`` comes first in the child's PATH. No shell is needed, which
+    Windows does not have.
+    """
+    import subprocess
+
+    environment = None
+    if tool_dir != "":
+        environment = dict(os.environ)
+        environment["PATH"] = tool_dir + os.pathsep + (os.environ.get("PATH") or "")
+    with open(output_path, "wb") as output:
+        subprocess.run(
+            args,
+            stdout=output,
+            stderr=subprocess.STDOUT if errors else subprocess.DEVNULL,
+            env=environment,
+            check=True,
+            timeout=_bootstrap_subprocess_timeout_seconds(),
+        )
+
+
 def _start_compiler_workers() -> None:
     """Let the host's worker server import the compiler during the rest of
     this command. See ``cli_launcher.start_compiler_workers``."""
@@ -4003,16 +4026,8 @@ def _native_ninja_custom_targets(root: str, search_paths):
     build_dir = _native_meson_build_dir(root)
     ninja = _native_find_tool_path(["ninja"], search_paths) or "ninja"
     output_path = _bootstrap_temp_path("pcc_ninja_targets_" + str(os.getpid()))
-    command = (
-        _native_shell_quote(ninja)
-        + " -C "
-        + _native_shell_quote(build_dir)
-        + " -t targets all > "
-        + _native_shell_quote(output_path)
-        + " 2>/dev/null"
-    )
     try:
-        _bootstrap_subprocess_run(["/bin/sh", "-c", command], check=True)
+        _bootstrap_run_logged([ninja, "-C", build_dir, "-t", "targets", "all"], output_path, errors=False)
     except Exception:
         return []
     try:
@@ -4600,6 +4615,15 @@ def _run_native_package_campaign_from_pcc1(module_args) -> int:
     return 0
 
 
+def _native_tool_file(directory: str, name: str) -> str:
+    """The file in DIRECTORY that runs the tool NAME, or ""."""
+    if sys.platform == "win32":
+        for suffix in [".exe", ".cmd", ".bat"]:
+            if os.path.isfile(directory + "/" + name + suffix):
+                return directory + "/" + name + suffix
+    return directory + "/" + name if os.path.isfile(directory + "/" + name) else ""
+
+
 def _native_find_tool_json(names, search_paths):
     found_name = names[0]
     found_path = None
@@ -4609,8 +4633,8 @@ def _native_find_tool_json(names, search_paths):
     while i < len(names):
         j = 0
         while j < len(search_paths):
-            candidate = search_paths[j] + "/" + names[i]
-            if os.path.isfile(candidate):
+            candidate = _native_tool_file(search_paths[j], names[i])
+            if candidate != "":
                 found_name = names[i]
                 found_path = candidate
                 probe = _native_probe_tool(candidate, names[i])
@@ -4637,19 +4661,10 @@ def _native_probe_tool(path: str, name: str):
     if name == "cython" or name == "cython3":
         arg = "-V"
     output_path = _bootstrap_temp_path("pcc_tool_probe_" + str(os.getpid()) + "_" + name)
-    command = (
-        "'"
-        + path.replace("'", "'\"'\"'")
-        + "' "
-        + arg
-        + " > '"
-        + output_path
-        + "' 2>&1"
-    )
     ok = True
     try:
-        _bootstrap_subprocess_run(["/bin/sh", "-c", command], check=True)
-    except Exception as exc:
+        _bootstrap_run_logged([path, arg], output_path)
+    except Exception:
         ok = False
     try:
         with open(output_path, "r") as fh:
@@ -4721,8 +4736,8 @@ def _native_tool_found(names, search_paths) -> bool:
     while i < len(names):
         j = 0
         while j < len(search_paths):
-            candidate = search_paths[j] + "/" + names[i]
-            if os.path.isfile(candidate) and _native_probe_tool(candidate, names[i])[0]:
+            candidate = _native_tool_file(search_paths[j], names[i])
+            if candidate != "" and _native_probe_tool(candidate, names[i])[0]:
                 return True
             j += 1
         i += 1
@@ -4734,8 +4749,8 @@ def _native_find_tool_path(names, search_paths):
     while i < len(names):
         j = 0
         while j < len(search_paths):
-            candidate = search_paths[j] + "/" + names[i]
-            if os.path.isfile(candidate):
+            candidate = _native_tool_file(search_paths[j], names[i])
+            if candidate != "":
                 return candidate
             j += 1
         i += 1
@@ -7217,7 +7232,7 @@ def _native_acquire_host_result(
         host_pythons.append(configured_host_python)
     else:
         path_value = os.environ.get("PATH") or ""
-        path_parts = path_value.split(":")
+        path_parts = path_value.split(os.pathsep)
         i = 0
         while i < len(path_parts):
             if path_parts[i] != "":
@@ -7568,7 +7583,11 @@ def _native_prepare_build_tools(root: str) -> str:
         script = "#!/bin/sh\n"
         script += "exec uv run --with " + _native_shell_quote(requirement)
         script += ' cython "$@"\n'
-        for name in ["cython", "cython3"]:
+        names = ["cython", "cython3"]
+        if sys.platform == "win32":
+            script = '@uv run --with "' + requirement + '" cython %*\n'
+            names = ["cython.cmd", "cython3.cmd"]
+        for name in names:
             path = tool_dir + "/" + name
             with open(path, "w") as fh:
                 fh.write(script)
@@ -7584,38 +7603,32 @@ def _native_path_prefix(tool_dir: str) -> str:
     return "PATH=" + _native_shell_quote(tool_dir) + ":$PATH "
 
 
-def _native_shell_command_succeeds(command: str) -> bool:
-    try:
-        _bootstrap_subprocess_run(["/bin/sh", "-c", command], check=True)
-        return True
-    except Exception:
-        return False
+def _native_command_text(args, tool_dir: str) -> str:
+    """A command as a report shows it."""
+    text = _native_path_prefix(tool_dir) + args[0]
+    for argument in args[1:]:
+        text += " " + _native_shell_quote(argument)
+    return text
 
 
-def _native_meson_setup_shell_command(source: str, build_dir: str, tool_dir: str):
-    prefix = _native_path_prefix(tool_dir)
-    if _native_shell_command_succeeds(prefix + "command -v meson >/dev/null 2>&1"):
-        return (
-            prefix
-            + "meson setup "
-            + _native_shell_quote(build_dir)
-            + " "
-            + _native_shell_quote(source)
-        )
+def _native_program(name: str, tool_dir: str) -> str:
+    """The file that runs NAME, from ``tool_dir`` or PATH, or ""."""
+    import shutil
+
+    search = os.environ.get("PATH") or ""
+    if tool_dir != "":
+        search = tool_dir + os.pathsep + search
+    return shutil.which(name, path=search) or ""
+
+
+def _native_meson_setup_arguments(source: str, build_dir: str, tool_dir: str) -> list:
+    if _native_program("meson", tool_dir) != "":
+        return ["meson", "setup", build_dir, source]
     vendored = os.path.join(source, "vendored-meson", "meson", "meson.py")
     if os.path.isfile(vendored):
         python = os.environ.get("PCC_BUILD_PYTHON") or "python3"
-        return (
-            prefix
-            + _native_shell_quote(python)
-            + " "
-            + _native_shell_quote(vendored)
-            + " setup "
-            + _native_shell_quote(build_dir)
-            + " "
-            + _native_shell_quote(source)
-        )
-    return None
+        return [python, vendored, "setup", build_dir, source]
+    return []
 
 
 def _native_build_report_action_json(
@@ -7631,10 +7644,13 @@ def _native_build_report_action_json(
     return out
 
 
-def _native_redirected_shell_command(command: str, label: str) -> list:
-    log_path = _bootstrap_temp_path("pcc_build_" + str(os.getpid()) + "_" + label + ".log")
-    redirected = command + " > " + _native_shell_quote(log_path) + " 2>&1"
-    return [redirected, log_path]
+def _native_build_log_path(label: str) -> str:
+    return _bootstrap_temp_path("pcc_build_" + str(os.getpid()) + "_" + label + ".log")
+
+
+def _native_run_build_tool(args, log_path: str, tool_dir: str) -> None:
+    program = _native_program(args[0], tool_dir)
+    _bootstrap_run_logged([program or args[0], *args[1:]], log_path, tool_dir=tool_dir)
 
 
 def _native_build_log_tail(path: str) -> str:
@@ -7703,28 +7719,23 @@ def _native_ensure_meson_build_outputs_json(
 
     try:
         if not os.path.isfile(os.path.join(build_dir, "build.ninja")):
-            setup_command = _native_meson_setup_shell_command(
-                source, build_dir, tool_dir
-            )
-            if setup_command is None:
+            setup = _native_meson_setup_arguments(source, build_dir, tool_dir)
+            if len(setup) == 0:
                 ok = False
                 skipped = False
                 reason = "meson_not_available"
             else:
-                redirected = _native_redirected_shell_command(
-                    setup_command, "meson_setup"
-                )
+                setup_command = _native_command_text(setup, tool_dir)
+                log_path = _native_build_log_path("meson_setup")
                 try:
                     _bootstrap_subprocess_run(["mkdir", "-p", build_dir], check=True)
-                    _bootstrap_subprocess_run(
-                        ["/bin/sh", "-c", redirected[0]], check=True
-                    )
+                    _native_run_build_tool(setup, log_path, tool_dir)
                     add_action(
                         "meson_setup",
                         setup_command,
                         "passed",
                         0,
-                        _native_build_log_tail(redirected[1]),
+                        _native_build_log_tail(log_path),
                     )
                 except Exception:
                     add_action(
@@ -7732,10 +7743,10 @@ def _native_ensure_meson_build_outputs_json(
                         setup_command,
                         "failed",
                         1,
-                        _native_build_log_tail(redirected[1]),
+                        _native_build_log_tail(log_path),
                     )
                 try:
-                    _bootstrap_subprocess_run(["rm", "-f", redirected[1]], check=True)
+                    _bootstrap_subprocess_run(["rm", "-f", log_path], check=True)
                 except Exception:
                     pass
         if ok and not skipped:
@@ -7746,22 +7757,17 @@ def _native_ensure_meson_build_outputs_json(
                 jobs = 2
             if jobs < 1:
                 jobs = 1
-            ninja_command = (
-                _native_path_prefix(tool_dir)
-                + "ninja -C "
-                + _native_shell_quote(build_dir)
-                + " -j "
-                + str(jobs)
-            )
-            redirected = _native_redirected_shell_command(ninja_command, "meson_build")
+            ninja = ["ninja", "-C", build_dir, "-j", str(jobs)]
+            ninja_command = _native_command_text(ninja, tool_dir)
+            log_path = _native_build_log_path("meson_build")
             try:
-                _bootstrap_subprocess_run(["/bin/sh", "-c", redirected[0]], check=True)
+                _native_run_build_tool(ninja, log_path, tool_dir)
                 add_action(
                     "meson_build",
                     ninja_command,
                     "passed",
                     0,
-                    _native_build_log_tail(redirected[1]),
+                    _native_build_log_tail(log_path),
                 )
             except Exception:
                 add_action(
@@ -7769,10 +7775,10 @@ def _native_ensure_meson_build_outputs_json(
                     ninja_command,
                     "failed",
                     1,
-                    _native_build_log_tail(redirected[1]),
+                    _native_build_log_tail(log_path),
                 )
             try:
-                _bootstrap_subprocess_run(["rm", "-f", redirected[1]], check=True)
+                _bootstrap_subprocess_run(["rm", "-f", log_path], check=True)
             except Exception:
                 pass
     finally:
@@ -8804,19 +8810,10 @@ def _native_host_eager_meson_build_json(name: str, source: str) -> str:
         if _native_find_from(report, '"host_python"', 0) < 0:
             return None
         return report
-    shell_command = ""
-    i = 0
-    while i < len(command):
-        if shell_command != "":
-            shell_command += " "
-        shell_command += _native_shell_quote(command[i])
-        i += 1
-    redirected = _native_redirected_shell_command(
-        shell_command, "pcc_native_meson_build"
-    )
+    log_path = _native_build_log_path("pcc_native_meson_build")
     try:
         _bootstrap_subprocess_run(["mkdir", "-p", build_root], check=True)
-        _bootstrap_subprocess_run(["/bin/sh", "-c", redirected[0]], check=True)
+        _bootstrap_run_logged(command, log_path)
     except Exception:
         labeled = read_labeled_report()
         if labeled is not None:
@@ -8826,7 +8823,7 @@ def _native_host_eager_meson_build_json(name: str, source: str) -> str:
             '"build_mode_requested": "host", "build_ownership": "host", '
             '"diagnostics": [{"code": '
             '"PCC-PKG-HOST-BUILD-BACKEND-FAILED", "message": '
-            + _json_str(_native_build_log_tail(redirected[1]))
+            + _json_str(_native_build_log_tail(log_path))
             + '}], "host_assisted": true, "host_free_build_claim": false, '
             '"host_python": '
             + _json_str(host_python)
@@ -8835,7 +8832,7 @@ def _native_host_eager_meson_build_json(name: str, source: str) -> str:
         )
     finally:
         try:
-            _bootstrap_subprocess_run(["rm", "-f", redirected[1]], check=True)
+            _bootstrap_subprocess_run(["rm", "-f", log_path], check=True)
         except Exception:
             pass
     labeled = read_labeled_report()

@@ -249,14 +249,13 @@ def test_opt_in_scalar_slice_emits_pointer_free_descriptor_and_alloc_call():
     assert set(invalid.globals) == {conflicting.name, bad_probe.name}
 
 
-@pytest.mark.parametrize("triple", ["aarch64-unknown-linux-gnu", "arm64-apple-darwin"])
-def test_opt_in_scalar_slice_descriptor_rejects_unqualified_lane_without_ir(triple):
+def test_opt_in_scalar_slice_descriptor_rejects_a_target_without_programs():
     from pcc.frontends.go.scalar_slice_runtime import ScalarSliceRuntime
     from pcc.ir.compat import ir
 
     module = ir.Module()
-    module.triple = triple
-    with pytest.raises(ManagedContractError, match="Linux x86-64"):
+    module.triple = "riscv64-unknown-linux-gnu"
+    with pytest.raises(ManagedContractError, match="no Go slice storage for riscv64"):
         ScalarSliceRuntime(module)
     assert not module.globals
 

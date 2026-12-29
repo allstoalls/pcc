@@ -116,7 +116,7 @@ def test_default_raw_ordinary_path_still_rejects_managed_slice_and_unsupported_t
     with pytest.raises(UnsupportedGo):
         compile_go_packages({"main":(("main.go",main),),"owners":(("owners.go",PRODUCER),)})
     with pytest.raises(ManagedContractError):
-        compile_component(target="aarch64-unknown-linux-gnu")
+        compile_component(target="riscv64-unknown-linux-gnu")
 
 
 def test_ordinary_managed_source_changes_select_exact_shared_native_owner():

@@ -13,7 +13,8 @@ host. cli_core imports this module on use; native pcc1 contains it.
 import os
 
 from pcc.driver.cli_program_link import (
-    LINUX, is_program_target, link_started_program, program_target, publish_program,
+    is_program_target, link_started_program, link_with_runtime, main_object, managed_objects, program_target,
+    publish_program, runtime_archive,
 )
 
 
@@ -36,50 +37,30 @@ def link_go_program(module, target):
     return link_started_program(emit_owned_object(str(module), target), GO_MAIN_SYMBOL, target)
 
 
-def _managed_main_adapter(symbol):
-    """Ordinary owned runtime calls this C ABI main after TLS/init setup."""
-    return (".intel_syntax noprefix\n.text\n.globl main\n.type main, @function\n"
-            "main:\n  push rbp\n  mov rbp, rsp\n  call " + symbol +
-            "\n  xor eax, eax\n  pop rbp\n  ret\n.size main, .-main\n")
+def link_managed_go_program(compilation, target, *, archive="", companion=""):
+    """Link a program with managed slices, whose storage the owned runtime keeps.
 
-
-def link_managed_go_program(compilation, target, *, archive, companion):
-    """Real Linux runtime _start -> C ABI main -> ordinary Go main."""
-    import tempfile
+    ARCHIVE and COMPANION name a runtime and its managed object that the
+    caller chose; without them the installed or built ones serve.
+    """
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.driver.paths import resolve_pcc_dir_from_environment
     from pcc.frontends.go import GO_MAIN_SYMBOL
     from pcc.frontends.go.scalar_slice_group import ManagedGoProgram
     from pcc.runtime.shared_managed_build import admit_managed_runtime_artifacts
-    from pcc.driver.paths import resolve_pcc_dir_from_environment
-    from pcc.backend.owned_object_emit import emit_owned_object
-    from pcc.backend.owned_elf_link import link_inputs
 
-    if (type(compilation) is not ManagedGoProgram or target != LINUX
-            or compilation.target != target
+    if (type(compilation) is not ManagedGoProgram or compilation.target != target
             or compilation.module.globals.get(GO_MAIN_SYMBOL) is None):
         raise ValueError("no qualified managed Go program for this target")
-    if not archive or not companion:
-        raise ValueError("managed Go requires explicit PCC_RUNTIME_ARCHIVE and PCC_GO_MANAGED_OBJECT")
-    runtime_dir = os.path.join(resolve_pcc_dir_from_environment(__file__), "runtime")
-    admitted, digest, payload = admit_managed_runtime_artifacts(
-        runtime_dir, archive, companion, target)
-    with tempfile.TemporaryDirectory(prefix="pcc-go-managed-") as working:
-        program = os.path.join(working, "go-program.o")
-        managed = os.path.join(working, "py_shared_managed.o")
-        adapter = os.path.join(working, "main.s")
-        output = os.path.join(working, "program")
-        with open(program, "wb") as stream:
-            stream.write(emit_owned_object(str(compilation.module), target))
-        with open(managed, "wb") as stream:
-            stream.write(payload)
-        with open(adapter, "w", encoding="utf-8") as stream:
-            stream.write(_managed_main_adapter(GO_MAIN_SYMBOL))
-        # No generated _start and no host linker: the ordinary archive
-        # provides its actual TLS/env/initializers/carrier/exit owner.
-        link_inputs(target=target, output=output, entry="_start",
-                    assembly=[adapter], objects=[program, managed], archives=[admitted],
-                    expected_archive_identity=(admitted, digest))
-        with open(output, "rb") as stream:
-            return stream.read()
+    archive = archive or runtime_archive(target)
+    if companion:
+        runtime_dir = os.path.join(resolve_pcc_dir_from_environment(__file__), "runtime")
+        archive, _digest, payload = admit_managed_runtime_artifacts(runtime_dir, archive, companion, target)
+        storage = [payload]
+    else:
+        storage = managed_objects(archive, target)
+    program = emit_owned_object(str(compilation.module), target)
+    return link_with_runtime([program, main_object(GO_MAIN_SYMBOL, target), *storage], archive, target)
 
 
 def compile_go_program(path, output, write_error, target=""):

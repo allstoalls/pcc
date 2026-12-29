@@ -29,7 +29,7 @@ Chrome 137, Firefox 131, Safari 18.4 or Node 25. There is no 32-bit form.
 | C, C++ | Programs with the owned C library; C++ exceptions, static and `thread_local` objects. |
 | Python | Compiled programs with the runtime: exceptions, reference counts and the cycle collector, `asyncio` and [virtual threads](virtual-threads.md). |
 | TypeScript, Scheme, OCaml, Haskell, Prolog | What their frontends compile. |
-| Go, Rust, Java, Scala | Programs that need no managed runtime: numbers, structures, strings they print. A program with Java objects, or with Go slices from the shared collector, is refused as on every target but x86-64 Linux. |
+| Go, Rust, Java, Scala | Numbers, structures, the strings that a program prints, and the objects of Java and Scala and the slices of Go, which the shared collector keeps, as on every target. |
 
 The [status page](multilanguage-status.md#webassembly) has the results of each
 language's tests on this target.

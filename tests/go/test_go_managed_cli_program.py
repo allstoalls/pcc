@@ -1,10 +1,14 @@
 """Actual typed managed Go main, not the bare syscall-only scalar startup."""
+import subprocess
+
 import pytest
 
 from pcc.frontends.go import GO_MAIN_SYMBOL, GoDiagnostic, UnsupportedGo, compile_go
 from pcc.frontends.go.scalar_slice_group import compile_ordinary_managed_go_program
+from pcc.driver.cli_program_link import PROGRAM_TARGETS
 from pcc.driver.cli_go_program import (
-    _managed_main_adapter, link_go_program, link_managed_go_program,
+    compile_go_program,
+    link_go_program, link_managed_go_program,
 )
 
 TARGET = "x86_64-unknown-linux-gnu"
@@ -48,18 +52,28 @@ def test_same_package_managed_main_uses_scalar_wrapper_and_private_owner_abi():
     assert "{ptr, i64, i64}" not in producer and "{ptr, i64, i64}" not in consumer
 
 
-def test_managed_program_rejects_bare_link_and_unadmitted_runtime_inputs():
+def test_managed_program_rejects_bare_link_and_another_target():
     p=compiled()
     with pytest.raises(ValueError,match="owned runtime startup and companion"):
         link_go_program(p.module,TARGET)
-    with pytest.raises(ValueError,match="explicit PCC_RUNTIME_ARCHIVE"):
-        link_managed_go_program(p,TARGET,archive="",companion="")
     with pytest.raises(ValueError,match="no qualified managed Go program"):
         link_managed_go_program(p,"arm64-apple-darwin",archive="a",companion="b")
-    asm=_managed_main_adapter(GO_MAIN_SYMBOL)
-    assert ".globl main" in asm and "call "+GO_MAIN_SYMBOL in asm
-    assert "_start" not in asm and "syscall" not in asm
-    assert "push rbp" in asm and "pop rbp" in asm
+
+
+@pytest.mark.integration
+def test_managed_program_runs_on_this_host(tmp_path,pcc_runtime_archive,capsys,monkeypatch):
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE",str(pcc_runtime_archive))
+    source=tmp_path/"slices.go"; source.write_text(SOURCE)
+    output=tmp_path/"slices"
+    assert compile_go_program(str(source),str(output),print)==0,capsys.readouterr()
+    ran=subprocess.run([str(output)],capture_output=True,timeout=30)
+    assert (ran.returncode,ran.stdout,ran.stderr)==(0,b"",b"212\n")
+
+
+@pytest.mark.parametrize("target",PROGRAM_TARGETS)
+def test_managed_program_compiles_for_every_target(target):
+    p=compiled(target=target)
+    assert p.target==target and "pcc_rt_managed_alloc" in p.module.globals
 
 
 @pytest.mark.parametrize("old,new",[

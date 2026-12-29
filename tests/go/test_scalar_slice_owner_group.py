@@ -106,8 +106,8 @@ def test_ordinary_go_and_unqualified_target_remain_closed():
     ordinary = SOURCE.replace("package p", "package main") + "\nfunc main(){}"
     with pytest.raises(UnsupportedGo, match="shared-runtime backing storage"):
         compile_go(ordinary)
-    with pytest.raises(ManagedContractError, match="Linux x86-64"):
-        compile_component(target="aarch64-unknown-linux-gnu")
+    with pytest.raises(ManagedContractError, match="no Go slice storage for riscv64"):
+        compile_component(target="riscv64-unknown-linux-gnu")
     with pytest.raises(UnsupportedGo, match="closed exclusive owners"):
         compile_component(SOURCE + "\nfunc external() uint32\n")
 

@@ -39,8 +39,7 @@ reference output.
 | Go and Rust execution tests | 512 of 520, 220 of 222 | 8 of Go's need its runtime. |
 
 Programs in C, C++, Python, TypeScript and Prolog were also run in a browser
-(Chrome 156). Missing: a network, the page's document, threads, and the managed
-runtime of Scala classes and Go slices. The C, C++, Go, Rust, Java and Scala rows
+(Chrome 156). Missing: a network, the page's document and threads. The C, C++, Go, Rust, Java and Scala rows
 predate the last changes to the C library split and were not repeated.
 
 Project inputs and tests belong with their runners and source locks. Detailed

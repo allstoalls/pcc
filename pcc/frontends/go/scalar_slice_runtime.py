@@ -5,6 +5,7 @@ must consume allocation status and adopt an owning handle before exposing
 payload. The default Go compiler and default runtime build never select it.
 """
 from pcc.ir.compat import ir
+from pcc.driver.cli_program_link import is_program_target
 from pcc.support.managed_objects import ManagedContractError, pointer_map
 from .managed_objects import MAX_BOUNDED_BYTE_OWNER, scalar_slice_backing_plan
 
@@ -18,8 +19,8 @@ class ScalarSliceRuntime:
     """One module's immutable runtime-v1 descriptors and exact allocation ABI."""
 
     def __init__(self, module):
-        if module.triple != "x86_64-unknown-linux-gnu":
-            raise ManagedContractError("Go scalar slice envelope requires Linux x86-64")
+        if not is_program_target(module.triple):
+            raise ManagedContractError("no Go slice storage for " + str(module.triple))
         self.module = module
         self.descriptors = {}
         self.first_appends = {}

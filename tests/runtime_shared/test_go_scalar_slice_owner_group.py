@@ -160,7 +160,6 @@ def test_same_package_go_managed_cli_owned_startup(tmp_path, monkeypatch, capsys
     missing = {"PCC_RUNTIME_ARCHIVE": "", "PCC_GO_MANAGED_OBJECT": ""}
     execute(compile_cli("scalar", "package main\nfunc main(){println(42)}\n", env=missing),
             (0, b"", b"42\n"))
-    compile_cli("missing-runtime", SOURCE, "explicit PCC_RUNTIME_ARCHIVE", env=missing)
     compile_cli("source-alias", SOURCE.replace("return a[index]", "b := a; return b[index]"),
                 "slice types require shared-runtime backing storage")
 
