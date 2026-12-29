@@ -3597,24 +3597,9 @@ class MethodCallExpressionLoweringMixin:
             self._emit_post_call_err_check(expr.span)
             # Python resolves the attribute before evaluating call operands.
             positional, keywords = self._slot_call_split_operands(expr)
-            sources = None
-            if (not keywords and not self._has_unpacked_operands(expr.args, expr.kwargs)
-                    and not getattr(self, "_generator_ctx_stack", ())):
-                from pcc.ir.eqsat.calls import positional_order
-
-                order = positional_order(len(positional))
-                if order is not None:
-                    sources = self._call_operand_sources(
-                        positional, roots, target, "super.new", (output, callable_root, receiver, origin),
-                        require_local=False,
-                    )
-            if sources is not None:
-                # Lookup and operand evaluation are complete. Only the
-                # private transport to the selected callable changes.
-                self._emit_borrowed_vector_call(
-                    callable_root, None, tuple(sources[i] for i in order), output, expr.span, "super.new",
-                )
-            else:
+            if not self._emit_checked_allocator_call(
+                expr, positional, keywords, roots, target, "super.new", callable_root, output, (receiver, origin),
+            ):
                 args = self._emit_slot_call_args_tuple(positional, "super.new.args")
                 roots.append(args)
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)

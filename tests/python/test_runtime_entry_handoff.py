@@ -287,6 +287,7 @@ class SpecialCallModel(HandoffModel):
                  if isinstance(node, ast.FunctionDef)
                  and (node.name.startswith("_special_") or node.name in {
                      "py_obj_special_call_slots", "py_obj_call_slots", "_function_binds_instance",
+                     "py_class_call_borrowed_roots",
                      "py_obj_call_method_kwargs",
                  })}
         _functions(path, names, self.ns)
@@ -884,6 +885,65 @@ def test_sentinel_publishes_only_a_complete_instance(failure):
     if not failure:
         assert seen == [("_sentinel__name", name), ("_sentinel__shown", name),
                         ("_sentinel__defined_in", module)]
+
+
+@pytest.mark.parametrize("outcome", ["allocation failure", "inherited", "replaced", "failure"])
+def test_container_class_reselects_init_after_allocation(outcome):
+    from pcc.proof.container_calls import rooted_constructor
+
+    model = SpecialCallModel()
+    cls, incoming = model.cls(), model.make(model.abi.PY_TYPE_LIST)
+    model.store(cls, model.abi.PYOBJECTHEADER_FLAGS_OFFSET, model.abi.PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS)
+    arg_slot, result_slot = model.own(incoming), model.own(0)
+    sources = model.own(arg_slot)
+    inherited, changed = model.make(model.abi.PY_TYPE_FUNC), model.make(model.abi.PY_TYPE_FUNC)
+    made, trace = [], []
+    selected = inherited
+
+    def allocate(owner):
+        nonlocal selected
+        trace.append((7, [owner]))
+        if outcome == "allocation failure":
+            model.error = model.exception("allocation failed")
+            return 0
+        made.append(model.make(model.abi.PY_TYPE_INSTANCE))
+        if outcome == "replaced":
+            selected = changed
+        return made[0]
+
+    def lookup(owner, name):
+        assert owner == cls and name == "__init__"
+        trace.append((8, [made[0]]))
+        return selected
+
+    def fill(index, init, instance, source):
+        assert index == 3 and model.load(instance) == made[0] and source == arg_slot
+        if model.load(init) != inherited:
+            return 1
+        trace.extend([(5, []), (2, [model.load(source)])])
+        if outcome == "failure":
+            model.error = model.exception("fill failed")
+            return -1
+        return 0
+
+    def invoke(init, instance, values, count, output, bound):
+        assert model.load(init) == changed and count == bound == 1
+        trace.append((9, [model.load(instance), model.load(model.load(values))]))
+        model.root_store(output, model.none)
+        return 0
+
+    model.ns.update(_container_constructor_base=lambda owner, src: 3 if (owner, src) == (cls, incoming) else 0,
+                    py_instance_new=allocate, py_class_lookup=lookup,
+                    _container_init_root=fill, py_obj_call_vector_borrowed_roots=invoke)
+    status = model.ns["py_class_call_borrowed_roots"](cls, sources, 1, result_slot)
+    assert trace == rooted_constructor(False, cls, incoming, made, lambda obj: selected == inherited)
+    success = outcome in ("inherited", "replaced")
+    assert status == (0 if success else -1)
+    assert model.load(result_slot) == (made[0] if success else 0)
+    if made:
+        assert model.references[made[0]] == int(success)
+    assert all(model.references[obj] == 1 for obj in (cls, inherited, changed, incoming))
+    assert bool(model.error) != success and not model.frames and not model.registered
 
 
 @pytest.mark.parametrize("backend", (0, 3))

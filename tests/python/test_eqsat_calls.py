@@ -56,6 +56,30 @@ def test_allocators_with_unpacking_or_keywords_retain_the_binder(operands):
     assert "@py_obj_call_slots(" in body
 
 
+def test_mutable_container_constructors_consume_only_the_checked_plan(monkeypatch):
+    text = Path("benchmarks/python/features/classes.py").read_text()
+    program = text[text.index("class Scores(list):"):text.index("class ImportedChild(")]
+    body = _function(_emit(program), "user_binding_container_bases")
+    assert sum("ctor.container.invoke.borrowed.roots" in line and " = call " in line
+               for line in body.splitlines()) == 2
+    assert body.count("@py_tuple_from_owned_roots(") == 1  # FrozenTags keeps its allocator.
+    assert body.count("@py_obj_call_slots(") == 1
+    monkeypatch.setattr(eqsat_allocator, "accepts", lambda *args: False)
+    ordinary = _function(_emit(program), "user_binding_container_bases")
+    assert "ctor.container.invoke.borrowed.roots" not in ordinary
+    assert ordinary.count("@py_tuple_from_owned_roots(") == 3
+    assert ordinary.count("@py_obj_call_slots(") == 3
+
+
+@pytest.mark.parametrize("operands", ["*xs", "xs, base=10", "**kw", "xs, kw"])
+def test_container_construction_still_packs_unproved_calls(operands):
+    code = ("class Bag(set): pass\n"
+            f"def probe(xs, kw): return Bag({operands})\n")
+    body = _function(_emit(code))
+    assert "ctor.container.invoke.borrowed.roots" not in body
+    assert "@py_obj_call_slots(" in body
+
+
 def test_an_incorrect_search_result_is_rejected(monkeypatch):
     monkeypatch.setattr(calls, "_search", lambda *args: calls.KeywordPlan((0, 2, 1), 257))
     assert calls.keyword_plan(1, 1, merged=True) is None

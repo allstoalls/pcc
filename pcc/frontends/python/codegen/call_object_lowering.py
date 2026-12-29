@@ -2961,6 +2961,31 @@ class CallObjectLoweringMixin:
         self._slot_call_check_status(status, "keyword call", span)
         self._emit_post_call_err_check(span)
 
+    def _emit_checked_allocator_call(self, expr, positional, keywords, roots, target, label,
+                                     callable_root, output, excluded=()):
+        """Pass checked positional occurrences to the class or selected allocator.
+
+        The callable is already rooted. A decline emits no operand code. The
+        runtime still resolves the actual class and owns any binder fallback.
+        """
+        if (keywords or self._has_unpacked_operands(expr.args, expr.kwargs)
+                or getattr(self, "_generator_ctx_stack", ())):
+            return False
+        from pcc.ir.eqsat.calls import positional_order
+
+        order = positional_order(len(positional))
+        if order is None:
+            return False
+        sources = self._call_operand_sources(
+            positional, roots, target, label, (output, callable_root, *excluded), require_local=False,
+        )
+        if sources is None:
+            return False
+        self._emit_borrowed_vector_call(
+            callable_root, None, tuple(sources[i] for i in order), output, expr.span, label,
+        )
+        return True
+
     def _emit_borrowed_vector_call(self, callable_root, bound_self, operands, output, span, label):
         """Invoke an already loaded callable without consuming any operand slot."""
         sources = self._source_slot_array(operands, label + ".borrowed.sources")

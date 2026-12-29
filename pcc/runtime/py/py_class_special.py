@@ -274,6 +274,8 @@ _has_cached_new = extern("pcc_class_has_cached_new", (c_ptr,), c_int64)
 _object_new_cached = extern("pcc_class_object_new_cached", (c_ptr,), c_ptr)
 _class_method_alias_sync = extern("pcc_class_method_alias_sync", (c_ptr, c_ptr, c_ptr), c_void)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
+_container_constructor_base = extern("pcc_container_constructor_base", (c_ptr, c_ptr), c_int64)
+_container_init_root = extern("pcc_container_init_root", (c_int64, c_ptr, c_ptr, c_ptr), c_int64)
 _object_overrides = extern("pcc_class_object_overrides", (c_ptr, c_ptr), c_int64)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
@@ -1011,11 +1013,20 @@ def _direct_sentinel(roots, sources, counts: i64) -> int:
 
 
 def _direct_class_call(roots, sources, counts: i64) -> int:
-    """`_plain_class_call` over the owning ``roots`` of `_direct_call`."""
+    """Construct and initialize once over the owning roots of `_direct_call`."""
     store_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE,
               _plain_class_init(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
+    container: int = 0
     if ptr_is_null(load_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)) != 0:
-        return _direct_sentinel(roots, sources, counts)
+        cls = load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)
+        if counts == 1:
+            flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
+            if ((flags & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS) != 0
+                    and (flags & (PY_FLAG_IMMORTAL | PY_FLAG_CLASS_DICT_SUBCLASS
+                                  | _EXCEPTION_SUBCLASS_CLASS_FLAG | _STRUCTSEQ_CLASS_FLAG)) == 0):
+                container = _container_constructor_base(cls, load_ptr(load_ptr(sources, 0), 0))
+        if container == 0:
+            return _direct_sentinel(roots, sources, counts)
     store_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE,
               py_instance_new(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
     if ptr_is_null(load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)) != 0:
@@ -1023,6 +1034,17 @@ def _direct_class_call(roots, sources, counts: i64) -> int:
     init_slot = ptr_add(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)
     instance_slot = ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
     returned_slot = ptr_add(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE)
+    if container != 0:
+        # Resolve __init__ after allocation, just like the general class
+        # call. A changed selection can still use this instance and source.
+        init = py_class_lookup(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE), cstr("__init__"))
+        if (ptr_is_null(init) != 0 or is_tagged_int(init) != 0
+                or load_i32(init, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC):
+            return -1 if py_err_occurred() != 0 else 0
+        pcc_gc_store_root(init_slot, init)
+        status: int = _container_init_root(container, init_slot, instance_slot, load_ptr(sources, 0))
+        if status <= 0:
+            return status
     if counts > 255:
         py_obj_call_keywords_borrowed_roots(init_slot, instance_slot, sources, counts, returned_slot, null())
     elif counts > 0:

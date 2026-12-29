@@ -166,6 +166,15 @@ checker and keeps the ordinary route on rejection.
   Conversions keep their ordinary hooks. The proof assumes correct lookup,
   rooting and allocation. The [executable cases](../../tests/python/test_number_subclasses.py)
   include a change of allocator during argument evaluation.
+  The same graph can pass a single positional input to a mutable container
+  subclass. The [guard](../../pcc/runtime/py/py_class_members.py) checks the live
+  class, its direct builtin base, both constructor methods and an exact list
+  source. It requires a single active runtime thread. The [class call](../../pcc/runtime/py/py_class_special.py)
+  selects the initializer again after allocation. A replacement receives the
+  same instance and source. The [constructor trace](../../pcc/proof/container_calls.py)
+  covers allocation failure, initializer selection, clear and population.
+  The [regression](../../tests/python/test_native_list_set_subclasses.py) checks
+  source identity, live replacements and a hashing exception.
   For a leading `**mapping`, `same_first_merge` checks that no earlier
   keywords exist and that the mapping and optional diagnostic target
   retain their order. The [runtime merge](../../pcc/runtime/py/py_call_splat_runtime.py)

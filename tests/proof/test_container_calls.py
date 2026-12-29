@@ -21,6 +21,10 @@ def test_mutators_and_constructor_are_checked():
     ("return [(3, [value])]", "return [(3, [value, value])]"),
     ("[(clear, []), *kernel", "[*kernel"),
     ("return [(2, [value])]", "return [(1, [value])]"),
+    ("return [allocate]", "return [allocate, (8, [cls])]"),
+    ("(8, [obj]), *initialized", "(8, [cls]), *initialized"),
+    ("*initialized(is_set, value)", "*initialized(is_set, cls)"),
+    ("(9, [obj, value])", "(9, [value, obj])"),
     ("return copy_span(storage, storage)", "return copy_span(storage, iteration)"),
     ("return copy_span(append(out, [item]), later)", "return copy_span(append(out, [item, item]), later)"),
 ])

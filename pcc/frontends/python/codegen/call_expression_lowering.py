@@ -2645,30 +2645,38 @@ class CallExpressionLoweringMixin:
                                         and argument.func.ident == "**"):
                                     ordered_keywords.append(("**", argument.args[0]))
                         call_kwargs = tuple(ordered_keywords)
-                    deferred_star = self._slot_call_deferred_star(arg_exprs)
-                    args_root = (self._emit_slot_call_operand(deferred_star, "ctor.unpack.args")
-                                 if deferred_star is not None else
-                                 self._emit_slot_call_args_tuple(arg_exprs, "ctor.unpack.args"))
-                    roots.append(args_root)
-                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                    self._cpy_operand_cleanup_block = self._try_err_block
-                    kwargs_root = self._emit_slot_call_kwargs_object(
-                        call_kwargs, None, span, "ctor.unpack.kwargs", callable_root,
-                    )
-                    roots.append(kwargs_root)
-                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-                    self._cpy_operand_cleanup_block = self._try_err_block
-                    if deferred_star is not None:
-                        self._finish_slot_call_deferred_star(args_root, span, "ctor.unpack.star")
-                    status = self.builder.call(
-                        self.runtime["py_obj_call_slots"],
-                        [self._as_gc_ptr(callable_root), self._as_gc_ptr(args_root),
-                         self._as_gc_ptr(kwargs_root), self._as_gc_ptr(result_root)],
-                        name=self._fresh("ctor.unpack.call"),
-                    )
-                    self._slot_call_note_published(result_root)
-                    self._slot_call_check_status(status, "constructor call", span)
-                    self._emit_post_call_err_check(span)
+                    # The base name only selects a transport candidate. Neither
+                    # class identity nor mutable methods are constant here.
+                    if not (len(arg_exprs) == 1 and class_info is not None and not classmethod_constructor
+                            and self.class_lowering._class_builtin_container_base(class_info) in ("list", "set")
+                            and self._emit_checked_allocator_call(
+                                expr, arg_exprs, call_kwargs, roots, target, "ctor.container",
+                                callable_root, result_root,
+                            )):
+                        deferred_star = self._slot_call_deferred_star(arg_exprs)
+                        args_root = (self._emit_slot_call_operand(deferred_star, "ctor.unpack.args")
+                                     if deferred_star is not None else
+                                     self._emit_slot_call_args_tuple(arg_exprs, "ctor.unpack.args"))
+                        roots.append(args_root)
+                        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                        self._cpy_operand_cleanup_block = self._try_err_block
+                        kwargs_root = self._emit_slot_call_kwargs_object(
+                            call_kwargs, None, span, "ctor.unpack.kwargs", callable_root,
+                        )
+                        roots.append(kwargs_root)
+                        self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                        self._cpy_operand_cleanup_block = self._try_err_block
+                        if deferred_star is not None:
+                            self._finish_slot_call_deferred_star(args_root, span, "ctor.unpack.star")
+                        status = self.builder.call(
+                            self.runtime["py_obj_call_slots"],
+                            [self._as_gc_ptr(callable_root), self._as_gc_ptr(args_root),
+                             self._as_gc_ptr(kwargs_root), self._as_gc_ptr(result_root)],
+                            name=self._fresh("ctor.unpack.call"),
+                        )
+                        self._slot_call_note_published(result_root)
+                        self._slot_call_check_status(status, "constructor call", span)
+                        self._emit_post_call_err_check(span)
                     retained_roots = tuple(roots[1:]) if output_sink is None else tuple(roots)
                     self._release_slot_call_roots(retained_roots)
                 finally:

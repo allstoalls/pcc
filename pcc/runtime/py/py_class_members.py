@@ -122,6 +122,7 @@ py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_items = extern("py_dict_items", (c_ptr,), c_ptr)
 py_dict_storage_slots = extern("py_dict_storage_slots", (c_ptr, c_ptr), c_int64)
@@ -157,6 +158,7 @@ py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
 py_set_add = extern("py_set_add", (c_ptr, c_ptr), c_void)
+py_set_update = extern("py_set_update", (c_ptr, c_ptr), c_void)
 py_set_call_method_slots = extern(
     "py_set_call_method_slots", (c_ptr, c_int64, c_ptr, c_ptr, c_ptr), c_int64,
 )
@@ -3874,6 +3876,84 @@ def _container_reversed(storage):
     return result
 
 
+def _inherits_container_method(cls, name) -> int:
+    """A miss must cover both compiled methods and later assignments."""
+    if _class_method_alias_index(cls, name) >= 0:
+        return 0
+    attrs = py_class_attrs_dict(cls, 0)
+    if ptr_is_null(attrs) != 0:
+        return 1
+    found = stack_alloc(C_POINTER_SIZE)
+    store_ptr(found, 0, null())
+    status: int = pcc_dict_get_name_bytes(attrs, name, strlen(name), found)
+    if status > 0:
+        py_decref(load_ptr(found, 0))
+    # A dictionary that needs a rich comparison keeps the general call.
+    return 1 if status == 0 else 0
+
+
+@c_abi_export("pcc_container_constructor_base")
+def _container_constructor_base(cls, source) -> int:
+    """Mutable builtin namespace for a direct subclass, or zero before effects.
+
+    The caller already checked the class tag, deferred calls and arity.
+    Only the builtin allocator of a plain list or set subclass can turn
+    the class into an empty instance without inspecting the source.
+    """
+    if pcc_gc_counts_alone() == 0 or _member_tag(source) != PY_TYPE_LIST:
+        return 0
+    meta = _metaclass(cls)
+    if ptr_is_null(meta) == 0 and py_builtin_type_class_tag(meta) != PY_TYPE_CLASS:
+        return 0
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    if count != 2 and count != 3:
+        return 0
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    if ptr_eq(pcc_gc_load_ptr(cls, mro), cls) == 0:
+        return 0
+    if count == 3 and ptr_eq(pcc_gc_load_ptr(cls, ptr_add(mro, 2 * C_POINTER_SIZE)),
+                             global_load_ptr("py_object_root_cache")) == 0:
+        return 0
+    index: int = _container_namespace_index(pcc_gc_load_ptr(cls, ptr_add(mro, C_POINTER_SIZE)))
+    if index != 3 and index != 4:
+        return 0
+    if (_inherits_container_method(cls, cstr("__new__")) == 0
+            or _inherits_container_method(cls, cstr("__init__")) == 0):
+        return 0
+    return index
+
+
+def _container_clear(storage, tag: int) -> int:
+    if tag == PY_TYPE_LIST:
+        py_list_clear(storage)
+    else:
+        py_set_clear(storage)
+    return -1 if py_err_occurred() != 0 else 0
+
+
+@c_abi_export("pcc_container_init_root")
+def _container_init_root(index: int, selected, instance_slot, source_slot) -> int:
+    """Run the selected inherited initializer or decline before storage access."""
+    inherited = _builtin_namespace_get(index, cstr("__init__"))
+    if ptr_is_null(inherited) != 0:
+        return -1 if py_err_occurred() != 0 else 1
+    same: int = ptr_eq(load_ptr(selected, 0), inherited)
+    py_decref(inherited)
+    if same == 0:
+        return 1
+    tag: int = PY_TYPE_LIST if index == 3 else PY_TYPE_SET
+    storage = _container_storage(load_ptr(instance_slot, 0), tag, 1)
+    if ptr_is_null(storage) != 0:
+        return _special_error(cstr("container initialization requires storage"))
+    if _container_clear(storage, tag) != 0:
+        return -1
+    if tag == PY_TYPE_LIST:
+        py_list_extend(storage, load_ptr(source_slot, 0))
+    else:
+        py_set_update(storage, load_ptr(source_slot, 0))
+    return -1 if py_err_occurred() != 0 else 0
+
+
 def _container_init(storage, tag: int, owner, slots):
     """list.__init__ / set.__init__: clear, then take an optional iterable."""
     if _member_call_keywords(slots) != 0:
@@ -3889,11 +3969,7 @@ def _container_init(storage, tag: int, owner, slots):
         number = stack_alloc(24)
         store_ptr(parts, 2 * C_POINTER_SIZE, _member_decimal(number, given))
         return _super_raise_message(3, parts, 3)
-    if tag == PY_TYPE_LIST:
-        py_list_clear(storage)
-    else:
-        py_set_clear(storage)
-    if py_err_occurred() != 0:
+    if _container_clear(storage, tag) != 0:
         return null()
     if given == 1:
         return _container_delegate(storage, cstr("extend") if tag == PY_TYPE_LIST else cstr("update"), slots)

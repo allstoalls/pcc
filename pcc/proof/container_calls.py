@@ -8,7 +8,8 @@ retains argument identities and order. Its interpreter includes mutations,
 iteration, hashing and termination on the first exception.
 
 `initialized` covers the checked one-iterable constructor. A frozen
-receiver, wrong arity or any keyword takes the original call. Selection of user overrides remains the outer caller's job.
+receiver, wrong arity or any keyword takes the original call. Selection
+of user overrides remains the outer caller's job.
 """
 
 from __future__ import annotations
@@ -79,6 +80,56 @@ def same_initialization(is_set: Bool, value: Nat,
     run([(6 if is_set else 5, []), *bound(is_set, True, [value])])
 ]:
     return rewrite(same_call(is_set, True, [value]), Refl())
+
+
+# Construction starts after argument evaluation. The guards establish
+# the inherited allocator of a direct mutable subclass. Event 7 allocates
+# that class. An empty result means failure. Event 8 selects the initializer
+# on the new instance, after allocation. Its decision can depend on that
+# instance. Event 9 invokes a replacement with both original identities.
+# The subsequent storage events operate on the instance selected by 8.
+
+
+def packed_constructor(is_set: Bool, cls: Nat, args: list[Nat], made: list[Nat],
+                       inherited: Fn[Nat, Bool]) -> list[tuple[Nat, list[Nat]]]:
+    match made:
+        case []:
+            return [(7, [cls])]
+        case [obj, *_]:
+            resolve = (8, [obj])
+            if inherited(obj):
+                clear = 6 if is_set else 5
+                return [(7, [cls]), resolve, (clear, []), *bound(is_set, True, args)]
+            return [(7, [cls]), resolve, (9, [obj, *args])]
+
+
+def rooted_constructor(is_set: Bool, cls: Nat, value: Nat, made: list[Nat],
+                       inherited: Fn[Nat, Bool]) -> list[tuple[Nat, list[Nat]]]:
+    allocate = (7, [cls])
+    match made:
+        case []:
+            return [allocate]
+        case [obj, *_]:
+            if inherited(obj):
+                return [allocate, (8, [obj]), *initialized(is_set, value)]
+            return [allocate, (8, [obj]), (9, [obj, value])]
+
+
+def same_constructor(is_set: Bool, cls: Nat, value: Nat, made: list[Nat],
+                     inherited: Fn[Nat, Bool],
+                     observe: Fn[list[tuple[Nat, list[Nat]]], list[Nat]]) -> Eq[
+    observe(rooted_constructor(is_set, cls, value, made, inherited)),
+    observe(packed_constructor(is_set, cls, [value], made, inherited))
+]:
+    match made:
+        case []:
+            return Refl()
+        case [obj, *_]:
+            match inherited(obj):
+                case True:
+                    return rewrite(same_call(is_set, True, [value]), Refl())
+                case False:
+                    return Refl()
 
 
 # The list kernel copies from the finite original span while holding the

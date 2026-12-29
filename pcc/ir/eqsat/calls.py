@@ -96,7 +96,7 @@ def _search(n, k, merged):
 
 
 def positional_order(n):
-    """The positional roots for an already resolved allocator."""
+    """The positional roots for a loaded class or a resolved allocator."""
     if type(n) is not int or not 1 <= n <= 8:
         return None
     from pcc.proof.eqsat_allocator import accepts

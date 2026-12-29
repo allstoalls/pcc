@@ -212,6 +212,44 @@ list.__init__(seq, seq)
 print("cleared", len(seq))
 seq.extend(Iterating([3, 4]))
 print("foreign", len(seq), seq[0])
+
+
+class Key:
+    def __hash__(self):
+        records.append("hash")
+        raise ValueError("unhashable now")
+
+
+records = []
+key = Key()
+items = [key]
+copy = L(items)
+items.clear()
+print("independent", copy[0] is key, len(items), len(copy))
+show("hash failed", lambda: S([key]))
+print("hash once", records)
+
+
+def changed_init(self, source):
+    records.append(("initialize", source is original))
+    self.add(73)
+
+
+def replace_init():
+    records.append("operand")
+    S.__init__ = changed_init
+    return original
+
+
+def replace_new(cls, source):
+    records.append(("allocate", cls is L, source is original))
+    return source
+
+
+original = [11]
+print("live initializer", sorted(S(replace_init())))
+L.__new__ = staticmethod(replace_new)
+print("live allocator", L(original) is original, records)
 '''
 
 
