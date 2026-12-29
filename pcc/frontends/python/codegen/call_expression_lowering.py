@@ -3095,6 +3095,12 @@ class CallExpressionLoweringMixin:
         """Call the user function bound to ``name`` through its native ABI."""
         if ast_func_def is None:
             ast_func_def = self._find_user_funcdef(name)
+        if (ast_func_def.is_async and self._hoisted_capture_params.get(name) == ()
+                and not ast_func_def.decorators and not expr.kwargs
+                and len(expr.args) == len(ast_func_def.args)
+                and all(arg.name and arg.kind in ("pos", "pos_only") for arg in ast_func_def.args)
+                and all(isinstance(value, Name) for value in expr.args)):
+            return self._emit_hoisted_coroutine(expr, name, fn, ast_func_def)
         if self._ordinary_call_needs_runtime_binding(expr, ast_func_def):
             return self._emit_runtime_bound_user_call(expr, name, fn)
         if ast_func_def.is_async:

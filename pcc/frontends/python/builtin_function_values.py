@@ -114,9 +114,9 @@ _HELPERS = {
     return getattr(_pcc_site, name)
 ''',
     "async_generator": \
-'''def __pcc_builtin_async_generator(function, arguments, name):
+'''def __pcc_builtin_async_generator(body, name):
     import _pcc_async
-    return _pcc_async.async_generator(function, arguments, name)
+    return _pcc_async.async_generator(body, name)
 ''',
     "async_yield": \
 '''def __pcc_builtin_async_yield(value):

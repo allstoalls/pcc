@@ -274,9 +274,12 @@ class _AsyncFunctions:
             span=span, name=name, args=tuple(parameters), return_ty=None, body=body,
             is_async=True, source_name=title,
         )
+        # A direct async call binds the arguments without running the body.
+        # Passing a function value here would rebuild its Python signature
+        # and make the first resume unpack and bind the same arguments again.
+        coroutine = self.call(span, self.read(span, name), tuple(arguments))
         made = self.call(span, self.read(span, ASYNC_GENERATOR_HELPER), (
-            self.read(span, name),
-            pa.TupleExpr(span=span, ty=pa.DynType(name="dyn"), elems=tuple(arguments)),
+            coroutine,
             pa.StrLit(span=span, ty=pa.StrType(name="str"), value=title),
         ))
         return _py_ast_node_replace(definition, {

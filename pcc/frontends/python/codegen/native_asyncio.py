@@ -7,7 +7,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures
 from pcc.frontends.python.private_names import source_name
-from pcc.frontends.python.py_ast import Attr, Call, Expr, FuncDef, Name
+from pcc.frontends.python.py_ast import Attr, Call, DynType, Expr, FuncDef, Name, TupleExpr
 
 
 _I8 = ir.IntType(8)
@@ -78,6 +78,22 @@ class NativeAsyncioLoweringMixin:
         self._gc_release(captures_tuple)
         self._gc_release(args_tuple)
         return coro
+
+    def _emit_hoisted_coroutine(self, expr, name, fn, fd):
+        """An exact positional call to a capture-free local async definition.
+
+        Hoisting has proved the call names this definition. The coroutine
+        takes the bound arguments directly, including for the body of an
+        async generator. Publish it before retiring its argument tuple.
+        """
+        adapter = self._emit_native_func_adapter(name, fn, fd.args, (), fd.return_ty)
+        runner = self.builder.bitcast(adapter, _CSTR, name=self._fresh("coroutine.runner"))
+        code = code_descriptor_pointer(self, fd, self._hoisted_qualnames[name], ())
+        arguments = TupleExpr(span=expr.span, ty=DynType(name="dyn"), elems=expr.args)
+        return self._emit_owned_operand_runtime_call(
+            expr, "py_coroutine_new_resumable", 1, (arguments,),
+            (code, runner, ir.Constant(_CSTR, None)), argument_order=(1, 2, 3, 0),
+        )
 
     def _emit_async_user_function_call(self,
         name: str,

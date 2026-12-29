@@ -75,35 +75,29 @@ def _error_of(kind, value):
 class async_generator:
     __module__ = "builtins"
     __slots__ = (
-        "_function", "_arguments", "_body", "_finished", "_closed", "_hooked",
+        "_body", "_started", "_finished", "_closed", "_hooked",
         "_finalizer", "ag_running", "ag_code", "__name__", "__qualname__", "__weakref__",
     )
 
-    def __init__(self, function, arguments, name):
-        self._function = function
-        self._arguments = arguments
-        self._body = None
+    def __init__(self, body, name):
+        self._body = body
+        self._started = False
         self._finished = False
         self._closed = False
         # The finalizer once the first step has run the hooks, or None.
         self._hooked = False
         self._finalizer = None
         self.ag_running = False
-        self.ag_code = function.__code__
+        self.ag_code = body.cr_code
         self.__name__ = name
-        self.__qualname__ = function.__qualname__
+        self.__qualname__ = self.ag_code.co_qualname
+        _show_as(body, self)
 
     @property
     def ag_frame(self):
         if self._finished or self._closed:
             return None
-        if self._body is not None:
-            return self._body.cr_frame
-        body = self._function(*self._arguments)
-        _show_as(body, self)
-        frame = body.cr_frame
-        body.close()
-        return frame
+        return self._body.cr_frame
 
     @property
     def ag_await(self):
@@ -119,7 +113,7 @@ class async_generator:
             return "AGEN_RUNNING"
         if self._finished or self._closed:
             return "AGEN_CLOSED"
-        return "AGEN_CREATED" if self._body is None else "AGEN_SUSPENDED"
+        return "AGEN_SUSPENDED" if self._started else "AGEN_CREATED"
 
     def __repr__(self):
         return "<async_generator object " + self.__qualname__ + " at " + hex(id(self)) + ">"
@@ -157,33 +151,29 @@ class async_generator:
 
     def __del__(self):
         finalizer = self._finalizer
-        if finalizer is None or self._body is None or self._closed:
+        if finalizer is None or not self._started or self._body is None or self._closed:
             return
         # The finalizer closes the body later, and this object is already
         # going away: another one takes the body over.
-        heir = async_generator(self._function, self._arguments, self.__name__)
-        heir._body = self._body
-        _show_as(heir._body, heir)
+        heir = async_generator(self._body, self.__name__)
+        heir._started = True
         heir._hooked = True
         self._body = None
         finalizer(heir)
 
     def _finish(self):
         self._finished = True
-        self._function = None
-        self._arguments = None
         self._body = None
 
     def _resume(self, value, error):
         """What the body passes out next: a Yielded, or an await's value."""
         if self._finished:
             raise StopAsyncIteration
-        if self._body is None:
+        if not self._started:
             if error is not None:
                 self._finish()
                 raise error
-            self._body = self._function(*self._arguments)
-            _show_as(self._body, self)
+            self._started = True
         try:
             if error is None:
                 return self._body.send(value)

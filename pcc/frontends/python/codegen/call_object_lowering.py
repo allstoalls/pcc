@@ -1710,12 +1710,14 @@ class CallObjectLoweringMixin:
 
     def _emit_owned_operand_runtime_call(
         self, expr, runtime_name, arity, operand_exprs=None, suffix_args=(), *, slot_vector=False,
+        argument_order=(),
     ):
         """Own ``arity`` operands left to right and publish the runtime's NEW result.
 
         The operands are ``expr``'s first ``arity`` arguments, or the given
         ``operand_exprs`` (a method's receiver). ``suffix_args`` are the
-        constants after them. With slot_vector, pass the addresses of the
+        constants after them. The argument order applies to the ABI after
+        evaluating the operands. With slot_vector, pass the addresses of the
         live operand slots and their count instead of separate arguments.
         A protocol callback may return any operand; that result is the runtime's own new
         reference, independent of the operand owners.
@@ -1752,7 +1754,7 @@ class CallObjectLoweringMixin:
                 suffix_args = (slots, ir.Constant(_I64, len(operands))) + suffix_args
             self._slot_call_runtime_call(
                 runtime_name, () if slot_vector else tuple(operands), result_slot=output,
-                suffix_args=suffix_args, span=expr.span,
+                suffix_args=suffix_args, argument_order=argument_order, span=expr.span,
             )
             self._release_slot_call_roots(tuple(operands))
             if sink is None:
