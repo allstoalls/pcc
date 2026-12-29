@@ -209,8 +209,11 @@ entry:
 }
 """)
     assert not any("rsp" in line or "rbp" in line for line in body), body
-    segment = "gs:88" if target == WINDOWS else "fs:0"
-    assert sum(segment in line for line in body) == 1
+    if target == WINDOWS:
+        assert sum("gs:88" in line for line in body) == 1
+    else:
+        # The two instructions name the word (tests/python/test_x86_thread_words.py).
+        assert body == ["mov rax, QWORD PTR fs:local@TPOFF", "add rax, 1", "mov QWORD PTR fs:local@TPOFF, rax", "ret"]
 
 
 @BOTH

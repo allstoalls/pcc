@@ -114,7 +114,6 @@ def runtime_image_local_globals(ir_texts: list[str]) -> frozenset[str]:
 
     The runtime archive is linked whole into one image, so a declaration of
     such a name in another runtime module resolves inside that image.
-    Thread-local globals keep their TLV path and are not listed.
     """
     names: set[str] = set()
     for text in ir_texts:
@@ -126,7 +125,7 @@ def runtime_image_local_globals(ir_texts: list[str]) -> frozenset[str]:
                 continue
             local = True
             for word in prefix:
-                if word in _NOT_IMAGE_DEFINITIONS or word.startswith("thread_local"):
+                if word in _NOT_IMAGE_DEFINITIONS:
                     local = False
             if local:
                 names.add(head)
@@ -137,7 +136,8 @@ def mark_image_local_declarations(ir_text: str, image_local: frozenset[str]) -> 
     """Mark ``external`` declarations of image-local globals ``dso_local``.
 
     LLVM's "resolved within this linkage unit": the backend then addresses
-    them with adrp + PAGEOFF instead of a GOT load. Other declarations (the
+    them with adrp + PAGEOFF instead of a GOT load, and a thread-local on
+    x86-64 at its distance from the thread pointer. Other declarations (the
     platform's ``environ``) are unchanged.
     """
     lines = ir_text.split("\n")
@@ -149,13 +149,8 @@ def mark_image_local_declarations(ir_text: str, image_local: frozenset[str]) -> 
             head, prefix, rest = _global_line_prefix(line)
             if (head in image_local and prefix and prefix[0] == "external"
                     and "dso_local" not in prefix and rest.startswith("external ")):
-                thread_local = False
-                for word in prefix:
-                    if word.startswith("thread_local"):
-                        thread_local = True
-                if not thread_local:
-                    lines[index] = head + " = external dso_local " + rest[len("external "):]
-                    changed = True
+                lines[index] = head + " = external dso_local " + rest[len("external "):]
+                changed = True
         index += 1
     if not changed:
         return ir_text

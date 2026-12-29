@@ -7,7 +7,9 @@ module's optimized IR, collects those names (``runtime_image_local_globals``)
 and marks the declarations ``external dso_local`` before emitting objects;
 the AArch64 backend then addresses them with adrp + PAGEOFF
 (tests/python/test_aarch64_global_page_access.py). Platform data
-(``environ``), thread-local and internal globals are never marked.
+(``environ``) and internal globals are never marked. A marked thread-local is
+at a known distance from the thread pointer on x86-64 Linux
+(tests/python/test_x86_thread_words.py).
 """
 from pcc.frontends.python.owned_runtime_build import (
     mark_image_local_declarations,
@@ -38,8 +40,8 @@ define void @f() {
 """
 
 
-def test_only_public_non_tls_definitions_are_image_local():
-    assert runtime_image_local_globals([DEFINER, USER]) == frozenset({"@x", "@w", "@k"})
+def test_only_public_definitions_are_image_local():
+    assert runtime_image_local_globals([DEFINER, USER]) == frozenset({"@x", "@t", "@w", "@k"})
 
 
 def test_declarations_of_image_local_globals_become_dso_local():
@@ -50,7 +52,7 @@ def test_declarations_of_image_local_globals_become_dso_local():
         "@k = external dso_local constant [2 x i8]",
         '@"q.r" = external global i8',
         "@e = external global i32",
-        "@t = external thread_local global i32",
+        "@t = external dso_local thread_local global i32",
         "@environ = external global ptr",
         "@h = external hidden global i32",
         "define void @f() {",
@@ -58,7 +60,7 @@ def test_declarations_of_image_local_globals_become_dso_local():
         "}",
     ]
     # Idempotent, and untouched text is returned as is.
-    assert mark_image_local_declarations(marked, frozenset({"@x", "@w", "@k"})) == marked
+    assert mark_image_local_declarations(marked, frozenset({"@x", "@t", "@w", "@k"})) == marked
     assert mark_image_local_declarations(USER, frozenset()) is USER
 
 

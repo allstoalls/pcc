@@ -269,6 +269,9 @@ class Lowerer:
                 raise MIRUnsupported("mismatched machine operand width")
             if fact.addressable and not ty.is_ptr:
                 raise MIRUnsupported("alloca address as scalar")
+            word = self.mir.selection.thread_words.get(value_id)
+            if word is not None:
+                return Location("thread", word, 8)
             location=self.locations[self.mir.selection.aliases.get(value_id,value_id)]
             if location is None:raise MIRUnsupported("missing scalar spill home")
             if location.width != width:
@@ -498,6 +501,10 @@ class Lowerer:
         size = {1:"BYTE PTR",2:"WORD PTR",4:"DWORD PTR",8:"QWORD PTR"}[width]
         if pointer.kind == "global" and x64._tls_global(str(pointer.payload)) is None:
             return f"{size} {x64._global_addr(str(pointer.payload))}"
+        if pointer.kind == "global" and x64.own_thread_local(str(pointer.payload)):
+            return f"{size} {x64.thread_word(str(pointer.payload))}"
+        if pointer.kind == "thread":
+            return f"{size} {pointer.payload}"
         if pointer.kind == "constant_gep":
             near = x64._constant_gep_operand(str(pointer.payload))
             if near:
@@ -1304,7 +1311,7 @@ class Lowerer:
                 or (block_id,position) in self.suffix_positions or (block_id,position+1) in self.suffix_positions):
             return ""
         if not self.mir.abi.windows and not x64._PIC_OBJECT:
-            return f"{_THREAD_WORD}{x64._asm_symbol(IS_THREAD_WORD_SET[callee])}@TPOFF"
+            return f"QWORD PTR {x64.thread_word(IS_THREAD_WORD_SET[callee])}"
         symbol,offset=ZERO_WHILE_CLEAR[callee]
         place=x64._constant_gep_operand(f"gepconst:{symbol}:{offset}")
         return "QWORD PTR "+place if place else ""

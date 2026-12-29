@@ -55,10 +55,11 @@ _IN_PLACE = ("add", "sub", "and", "or", "xor")
 
 class X86MIRSelection:
     """Private typed machine record, immutable under its function owner."""
-    __slots__ = ("absorbed", "addresses", "indices", "extensions", "masks", "loads", "updates", "aliases")
+    __slots__ = ("absorbed", "addresses", "indices", "extensions", "masks", "loads", "updates", "aliases",
+                 "thread_words")
 
     def __init__(self, absorbed=frozenset(), addresses=None, indices=None, extensions=None, masks=None, loads=None,
-                 updates=None, aliases=None) -> None:
+                 updates=None, aliases=None, thread_words=None) -> None:
         # Instruction IDs that emit nothing.
         self.absorbed = absorbed
         # Memory instruction ID -> data of the address computation it absorbed.
@@ -75,6 +76,8 @@ class X86MIRSelection:
         self.updates = {} if updates is None else updates
         # Value ID -> the value ID holding the same bits, or more above them.
         self.aliases = {} if aliases is None else aliases
+        # Value ID -> the operand for the thread-local word whose address it is, which only memory instructions use.
+        self.thread_words = {} if thread_words is None else thread_words
 
 
 EMPTY_SELECTION = X86MIRSelection()
@@ -127,6 +130,77 @@ def _use_counts(blocks, edge_uses) -> dict[int, int]:
         for value in uses:
             counts[value] = counts.get(value, 0) + 1
     return counts
+
+
+def _name_thread_words(kernel, blocks, counts, fixed, suffixes, absorbed, words):
+    """Let memory instructions name the thread-local that they reach.
+
+    FS:0 is the address of the thread's own block, and the linker knows how
+    far from it a variable of the program lies: ``fs:name@TPOFF`` is the word
+    at the address of the variable, which a program takes with
+    llvm.threadlocal.address or with a constant step from the name. Only an
+    address that nothing else takes needs no register then."""
+    from . import self_backend_x86_64_linux as x64
+    from .self_backend_x86_mir import _THREAD_LOCAL_ADDRESS, X86MIRBlock, X86MIRInstruction
+
+    found: dict[int, tuple[int, str]] = {}
+    for block in blocks:
+        for position, operation in enumerate(block.instructions):
+            if (operation.inputs or operation.result < 0 or operation.result in fixed
+                    or (block.block_id, position) in suffixes):
+                continue
+            if operation.kind == GEP:
+                _name, base_type, _type, pointer, indices = _interned_operands(
+                    kernel.instruction_data_by_id(operation.instruction_id, block.block_id, position))
+                offset = _constant_offset(base_type, indices) if x64.own_thread_local(pointer) else None
+            elif operation.kind == CALL and operation.clobbers == 0:
+                # Such a call writes no register, so few others get this far.
+                data = kernel.instruction_data_by_id(operation.instruction_id, block.block_id, position)
+                if data[2] not in _THREAD_LOCAL_ADDRESS or data[3] or len(data[4]) != 1:
+                    continue
+                pointer = data[4][0][1]
+                offset = 0 if x64.own_thread_local(pointer) else None
+            else:
+                continue
+            if offset is not None:
+                found[operation.result] = operation.instruction_id, x64.thread_word(pointer, offset)
+    if not found:
+        return blocks
+    reached: dict[int, int] = {}
+    for block in blocks:
+        for position, operation in enumerate(block.instructions):
+            if any(value in found for value in operation.inputs):
+                operand = _address_operand(operation.kind, _interned_operands(
+                    kernel.instruction_data_by_id(operation.instruction_id, block.block_id, position)))
+                if operand is not None and (block.block_id, position) not in suffixes:
+                    value = kernel.value_id(operand[0])
+                    if all(kernel.value_id(other) != value for other in operand[1]):
+                        reached[value] = reached.get(value, 0) + 1
+    for value, (instruction_id, word) in found.items():
+        if reached.get(value, 0) == counts.get(value, 0):
+            words[value] = word
+            absorbed.add(instruction_id)
+    if not words:
+        return blocks
+    changed = []
+    for block in blocks:
+        operations = []
+        for old in block.instructions:
+            if old.result in words:
+                # No call any more, so nothing has to stay before it.
+                operations.append(X86MIRInstruction(old.instruction_id, GEP, -1, (), 0, (), -1, False, False, ()))
+            elif any(value in words for value in old.inputs):
+                operations.append(X86MIRInstruction(
+                    old.instruction_id, old.kind, old.result,
+                    tuple(value for value in old.inputs if value not in words), old.clobbers, old.fixed_operands,
+                    old.fixed_result, old.local_fixed_clobber, old.volatile,
+                    tuple(hint for hint in old.hints if hint[0] not in words)))
+            else:
+                operations.append(old)
+        changed.append(X86MIRBlock(
+            block.block_id, tuple(operations), block.phi_defs, block.terminator_kind,
+            block.terminator_inputs, block.successors, block.exits))
+    return changed
 
 
 def _read_wide(kernel, blocks, counts, fixed, suffixes, absorbed, extensions, aliases):
@@ -197,6 +271,8 @@ def select_x86_operands(kernel, values, blocks, edge_uses, pinned, suffixes, abs
     loads: dict[int, tuple] = {}
     updates: dict[int, tuple[str, str]] = {}
     aliases: dict[int, int] = {}
+    thread_words: dict[int, str] = {}
+    blocks = _name_thread_words(kernel, blocks, counts, fixed, suffixes, absorbed, thread_words)
     blocks = _read_wide(kernel, blocks, counts, fixed, suffixes, absorbed, extensions, aliases)
     selected_blocks = []
     for block in blocks:
@@ -364,6 +440,8 @@ def select_x86_operands(kernel, values, blocks, edge_uses, pinned, suffixes, abs
             data = addresses.get(instruction)
             if data is None:
                 pointer = _address_operand(operations[position].kind, read(position))[0]
+                # Two values can be the address of one thread-local.
+                pointer = thread_words.get(kernel.value_id(pointer), pointer)
                 return resolve(pointer), pointer if resolve(pointer) < 0 else "", -1, 0, 0
             _name, base_type, _pointer_type, pointer, indices = data
             base = resolve(pointer)
@@ -485,4 +563,4 @@ def select_x86_operands(kernel, values, blocks, edge_uses, pinned, suffixes, abs
     if not absorbed:
         return blocks, EMPTY_SELECTION
     return selected_blocks, X86MIRSelection(
-        frozenset(absorbed), addresses, index_forms, extensions, masks, loads, updates, aliases)
+        frozenset(absorbed), addresses, index_forms, extensions, masks, loads, updates, aliases, thread_words)

@@ -771,6 +771,22 @@ def _tls_global(name: str) -> GlobalDef | None:
     return _TLS_GLOBALS.get(symbol)
 
 
+def own_thread_local(name: str) -> bool:
+    """Whether a thread-local is one of the program that this ELF object goes
+    into: defined here, or declared as resolved in the same image. Its
+    distance from the thread pointer is a number that the linker knows."""
+    global_ = _tls_global(name)
+    return (global_ is not None and not _WINDOWS_ABI and not _PIC_OBJECT
+            and (global_.initializer != "" or "dso_local" in global_.ir_prefix.split()))
+
+
+def thread_word(name: str, offset: int = 0) -> str:
+    """The memory operand for a word of such a thread-local, or of one that
+    the runtime has."""
+    symbol = name[1:] if name.startswith("@") else name
+    return f"fs:{_asm_symbol(symbol)}@TPOFF" + (f" {'+' if offset > 0 else '-'} {abs(offset)}" if offset else "")
+
+
 def _materialize_global_symbol_address(name: str, reg: str) -> list[str]:
     if _WINDOWS_ABI and _tls_global(name) is not None:
         from .self_backend_win64_abi import tls_address
@@ -782,11 +798,12 @@ def _materialize_global_symbol_address(name: str, reg: str) -> list[str]:
         return [f"  lea {reg}, {_global_symbol_addr(name)}"]
     validate_x86_tls_global(global_)
     symbol = _asm_symbol(global_.name)
-    # The finite x86 ELF contract is initial-exec.  The GOT entry contains
-    # the signed variant-II offset from the current thread pointer; adding
-    # %fs:0 yields this thread's instance.  This deliberately emits a
-    # R_X86_64_GOTTPOFF relocation instead of a process-global PC-relative
-    # address.
+    if own_thread_local(name):
+        # Local-exec: the linker knows how far the variable is from the
+        # address that FS:0 holds.
+        return [f"  mov {reg}, QWORD PTR fs:0", f"  add {reg}, OFFSET FLAT:{symbol}@TPOFF"]
+    # Initial-exec: the loader puts that distance into a GOT entry, also for
+    # a variable of a library.
     return [
         f"  mov {reg}, QWORD PTR {symbol}@gottpoff[rip]",
         f"  add {reg}, QWORD PTR fs:0",

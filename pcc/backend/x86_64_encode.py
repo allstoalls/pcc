@@ -240,13 +240,15 @@ def _parse_mem(text: str) -> _Mem | None:
             break
     if raw.lower().startswith(("fs:", "gs:")):
         segment, place = raw.lower()[:2], raw[3:].strip()
-        if place.upper().endswith("@TPOFF"):
-            # A thread-local of the program itself, at its distance from the
-            # thread pointer that FS:0 is the address of.
-            symbol = place[:-len("@TPOFF")]
-            if segment != "fs" or not symbol:
+        mark = place.upper().find("@TPOFF")
+        if mark >= 0:
+            # A thread-local of the program itself, or a byte of it, at its
+            # distance from the thread pointer that FS:0 is the address of.
+            symbol, offset = place[:mark], "".join(place[mark + len("@TPOFF"):].split())
+            if segment != "fs" or not symbol or offset and offset[0] not in "+-":
                 raise X86EncodeError(f"bad thread-local operand {text!r}")
-            return _Mem(width, symbol=symbol, relocation=R_X86_64_TPOFF32, segment=segment)
+            return _Mem(width, symbol=symbol, relocation=R_X86_64_TPOFF32, segment=segment,
+                        disp=int(offset, 0) if offset else 0)
         return _Mem(width, disp=int(place, 0), segment=segment)
     symbol, rip, place = raw.partition("[rip")
     if rip and place.endswith("]"):
@@ -555,6 +557,7 @@ def _encode_rm(reg_field: int, operand) -> _RMEncoding:
             0,
             relocation_offset=2,
             relocation_symbol=operand.symbol,
+            relocation_disp=operand.disp,
             relocation_type=operand.relocation,
         )
     if operand.symbol is not None:
