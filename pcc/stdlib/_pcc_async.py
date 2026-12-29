@@ -48,6 +48,8 @@ def set_hooks(hooks):
 class Yielded:
     """A value the body yields, not one that its awaits pass out."""
 
+    __slots__ = ("value",)
+
     def __init__(self, value):
         self.value = value
 
@@ -72,6 +74,10 @@ def _error_of(kind, value):
 
 class async_generator:
     __module__ = "builtins"
+    __slots__ = (
+        "_function", "_arguments", "_body", "_finished", "_closed", "_hooked",
+        "_finalizer", "ag_running", "ag_code", "__name__", "__qualname__", "__weakref__",
+    )
 
     def __init__(self, function, arguments, name):
         self._function = function
@@ -209,6 +215,7 @@ class async_generator_asend:
     result is the next value the generator yields."""
 
     __module__ = "builtins"
+    __slots__ = ("_generator", "_value", "_state")
 
     def __init__(self, generator, value):
         self._generator = generator
@@ -222,30 +229,28 @@ class async_generator_asend:
         return self
 
     def __next__(self):
-        return self.send(None)
-
-    def _start(self):
-        if self._state == _CLOSED:
-            raise RuntimeError("cannot reuse already awaited __anext__()/asend()")
-        if self._state == _NEW:
-            if self._generator.ag_running:
-                self._state = _CLOSED
-                raise RuntimeError("anext(): asynchronous generator is already running")
-            self._state = _RUNNING
-            return True
-        return False
+        return self._step(None, None)
 
     def send(self, value):
-        if self._start() and value is None:
-            value = self._value
         return self._step(value, None)
 
     def throw(self, typ, val=None, tb=None):
-        self._start()
-        return self._step(None, _error_of(typ, val))
+        return self._step(None, (typ, val))
 
-    def _step(self, value, error):
+    def _step(self, value, thrown):
+        state = self._state
+        if state == _CLOSED:
+            raise RuntimeError("cannot reuse already awaited __anext__()/asend()")
         generator = self._generator
+        if state == _NEW:
+            if generator.ag_running:
+                self._state = _CLOSED
+                raise RuntimeError("anext(): asynchronous generator is already running")
+            self._state = _RUNNING
+            if value is None and thrown is None:
+                value = self._value
+        # Reuse and re-entry errors take precedence over an invalid throw.
+        error = None if thrown is None else _error_of(thrown[0], thrown[1])
         generator.ag_running = True
         try:
             result = generator._resume(value, error)
@@ -269,6 +274,7 @@ class async_generator_athrow:
     """What ``athrow(...)`` and ``aclose()`` return."""
 
     __module__ = "builtins"
+    __slots__ = ("_generator", "_error", "_state")
 
     def __init__(self, generator, error):
         self._generator = generator

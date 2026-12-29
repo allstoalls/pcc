@@ -4,6 +4,7 @@ frame object is. Compared with CPython."""
 import re
 import sys
 import types
+import weakref
 
 
 def show(label, *values):
@@ -146,8 +147,8 @@ async def numbers():
     show("async generator", me, type(caller).__name__, me.ag_running, me.ag_await)
     show("its frame", me.ag_frame.f_lineno, me.ag_frame.f_generator is me)
     await old_style()
-    yield 1
-    yield 2
+    sent = yield 1
+    yield 2 if sent is None else sent
 
 
 async def reads():
@@ -155,17 +156,41 @@ async def reads():
         show("number", number)
 
 
+def check_layout(obj):
+    show("dict", type(obj).__name__, hasattr(obj, "__dict__"))
+    try:
+        obj.extra = 1
+    except AttributeError:
+        show("fixed layout")
+    try:
+        show("weakref", weakref.ref(obj)() is obj)
+    except TypeError:
+        show("no weakref")
+
+
 def async_generators():
     made = numbers()
+    check_layout(made)
     show("made", made.ag_await, made.ag_frame.f_generator is made)
     step = made.__anext__()
+    check_layout(step)
     show("step", step.send(None))
     show("waits", made.ag_await, made.ag_frame.f_lineno, made.ag_frame.f_generator is made)
     try:
         step.send(None)
     except StopIteration as stop:
         show("value", stop.value, made.ag_await, made.ag_frame.f_generator is made)
-    run(made.aclose())
+    try:
+        step.throw(None)
+    except RuntimeError as error:
+        show("reuse", error)
+    try:
+        next(made.asend(42))
+    except StopIteration as stop:
+        show("sent", stop.value)
+    close = made.aclose()
+    check_layout(close)
+    run(close)
     show("closed", made.ag_await, made.ag_frame)
     coro = reads()
     coro.send(None)
