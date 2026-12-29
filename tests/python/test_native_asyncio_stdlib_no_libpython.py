@@ -1,48 +1,47 @@
 from __future__ import annotations
 
+import ast
 import os
 import socket
 import subprocess
+import sys
 import threading
 import time
 from pathlib import Path
 
+import pytest
 
-def _build_and_run(tmp_path: Path, source: str) -> subprocess.CompletedProcess[str]:
+
+def _program_command(src: Path, exe: Path, env: dict[str, str], runtime: str) -> list[str]:
+    if runtime == "cpython":
+        return [sys.executable, "-I", str(src)]
+    assert runtime == "pcc"
+    build = subprocess.run(
+        ["uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on",
+         str(src), "-o", str(exe)],
+        text=True, capture_output=True, timeout=420, env=env,
+    )
+    assert build.returncode == 0, build.stderr
+    from scripts.verify_nolibpython import check_native_linkage
+    check_native_linkage(exe)
+    return [str(exe)]
+
+
+def _build_and_run(tmp_path: Path, source: str, runtime: str = "pcc") -> subprocess.CompletedProcess[str]:
     src = tmp_path / "prog.py"
     src.write_text(source, encoding="utf-8")
     exe = tmp_path / "prog"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env["PCC_GC_BACKEND"] = "4"
-    build = subprocess.run(
-        [
-            "uv",
-            "run",
-            "pcc",
-            "--backend",
-            "self",
-            "--ir-scaffold=on",
-            str(src),
-            "-o",
-            str(exe),
-        ],
-        text=True,
-        capture_output=True,
-        timeout=420,
-        env=env,
-    )
-    assert build.returncode == 0, build.stderr
     return subprocess.run(
-        [str(exe)],
-        text=True,
-        capture_output=True,
-        timeout=30,
-        env=env,
+        _program_command(src, exe, env, runtime),
+        text=True, capture_output=True, timeout=30, env=env,
     )
 
 
-def test_asyncio_stdlib_objects_compile_without_libpython(tmp_path: Path):
+@pytest.mark.parametrize("runtime", ("cpython", "pcc"))
+def test_asyncio_stdlib_objects_compile_without_libpython(tmp_path: Path, runtime: str):
     run = _build_and_run(
         tmp_path,
         "import asyncio\n"
@@ -55,7 +54,14 @@ def test_asyncio_stdlib_objects_compile_without_libpython(tmp_path: Path):
         "    return await asyncio.wait_for(compute(), timeout=1) + 1\n"
         "\n"
         "def main():\n"
-        "    loop = asyncio.get_event_loop()\n"
+        "    try:\n"
+        "        asyncio.get_event_loop()\n"
+        "    except RuntimeError:\n"
+        "        print('no current loop')\n"
+        "    else:\n"
+        "        raise AssertionError('unexpected implicit loop')\n"
+        "    loop = asyncio.new_event_loop()\n"
+        "    asyncio.set_event_loop(loop)\n"
         "    fut = loop.create_future()\n"
         "    print(fut.done())\n"
         "    fut.set_result('ready')\n"
@@ -74,13 +80,20 @@ def test_asyncio_stdlib_objects_compile_without_libpython(tmp_path: Path):
         "    reader = asyncio.StreamReader()\n"
         "    reader.feed_eof()\n"
         "    print(reader.at_eof())\n"
-        "    print(type(asyncio.StreamWriter()).__name__)\n"
+        "    class ClosedTransport:\n"
+        "        def is_closing(self): return True\n"
+        "    writer = asyncio.StreamWriter(ClosedTransport(), None, reader, loop)\n"
+        "    print(type(writer).__name__)\n"
         "    print(asyncio.sslproto.SSLProtocol is not None)\n"
+        "    loop.close()\n"
+        "    asyncio.set_event_loop(None)\n"
         "\n"
         "main()\n",
+        runtime=runtime,
     )
     assert run.returncode == 0, run.stderr
     assert run.stdout.splitlines() == [
+        "no current loop",
         "False",
         "True ready",
         "False",
@@ -139,26 +152,32 @@ def test_asyncio_start_server_binds_tcp_without_libpython(tmp_path: Path):
     assert lines[1] == "127.0.0.1 True"
 
 
-def test_asyncio_server_accept_once_is_nonblocking_without_libpython(tmp_path: Path):
+@pytest.mark.parametrize("runtime", ("cpython", "pcc"))
+def test_asyncio_server_accept_once_is_nonblocking_without_libpython(tmp_path: Path, runtime: str):
     run = _build_and_run(
         tmp_path,
         "import asyncio\n"
         "\n"
         "async def main_async():\n"
-        "    server = await asyncio.start_server(lambda r, w: None, host='127.0.0.1', port=0)\n"
+        "    accepted = []\n"
+        "    def handle(reader, writer): accepted.append(True)\n"
+        "    server = await asyncio.start_server(handle, host='127.0.0.1', port=0)\n"
         "    print('before')\n"
-        "    print(server._accept_once())\n"
+        "    await asyncio.sleep(0.01)\n"
+        "    print(bool(accepted))\n"
         "    print('after')\n"
         "    server.close()\n"
         "    await server.wait_closed()\n"
         "\n"
         "asyncio.run(main_async())\n",
+        runtime=runtime,
     )
     assert run.returncode == 0, run.stderr
     assert run.stdout.splitlines() == ["before", "False", "after"]
 
 
-def test_asyncio_accepted_socket_waits_for_second_client_write_no_libpython(tmp_path: Path):
+@pytest.mark.parametrize("runtime", ("cpython", "pcc"))
+def test_asyncio_accepted_socket_waits_for_second_client_write_no_libpython(tmp_path: Path, runtime: str):
     src = tmp_path / "prog.py"
     exe = tmp_path / "prog"
     with socket.socket() as probe:
@@ -183,7 +202,8 @@ def test_asyncio_accepted_socket_waits_for_second_client_write_no_libpython(tmp_
         f"        port={port},\n"
         "    )\n"
         "\n"
-        "loop = asyncio.get_event_loop()\n"
+        "loop = asyncio.new_event_loop()\n"
+        "asyncio.set_event_loop(loop)\n"
         "loop.run_until_complete(main())\n"
         "loop.run_forever()\n",
         encoding="utf-8",
@@ -191,26 +211,8 @@ def test_asyncio_accepted_socket_waits_for_second_client_write_no_libpython(tmp_
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env["PCC_GC_BACKEND"] = "4"
-    build = subprocess.run(
-        [
-            "uv",
-            "run",
-            "pcc",
-            "--backend",
-            "self",
-            "--ir-scaffold=on",
-            str(src),
-            "-o",
-            str(exe),
-        ],
-        text=True,
-        capture_output=True,
-        timeout=420,
-        env=env,
-    )
-    assert build.returncode == 0, build.stderr
     proc = subprocess.Popen(
-        [str(exe)],
+        _program_command(src, exe, env, runtime),
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -245,7 +247,8 @@ def test_asyncio_accepted_socket_waits_for_second_client_write_no_libpython(tmp_
             proc.communicate(timeout=10)
 
 
-def test_asyncio_two_stream_channels_relay_full_duplex_no_libpython(tmp_path: Path):
+@pytest.mark.parametrize("runtime", ("cpython", "pcc"))
+def test_asyncio_two_stream_channels_relay_full_duplex_no_libpython(tmp_path: Path, runtime: str):
     upstream_sock = socket.socket()
     upstream_sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     upstream_sock.bind(("127.0.0.1", 0))
@@ -299,7 +302,8 @@ def test_asyncio_two_stream_channels_relay_full_duplex_no_libpython(tmp_path: Pa
         f"        port={listen_port},\n"
         "    )\n"
         "\n"
-        "loop = asyncio.get_event_loop()\n"
+        "loop = asyncio.new_event_loop()\n"
+        "asyncio.set_event_loop(loop)\n"
         "loop.run_until_complete(main())\n"
         "loop.run_forever()\n",
         encoding="utf-8",
@@ -307,26 +311,8 @@ def test_asyncio_two_stream_channels_relay_full_duplex_no_libpython(tmp_path: Pa
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env["PCC_GC_BACKEND"] = "4"
-    build = subprocess.run(
-        [
-            "uv",
-            "run",
-            "pcc",
-            "--backend",
-            "self",
-            "--ir-scaffold=on",
-            str(src),
-            "-o",
-            str(exe),
-        ],
-        text=True,
-        capture_output=True,
-        timeout=420,
-        env=env,
-    )
-    assert build.returncode == 0, build.stderr
     proc = subprocess.Popen(
-        [str(exe)],
+        _program_command(src, exe, env, runtime),
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -358,8 +344,9 @@ def test_asyncio_two_stream_channels_relay_full_duplex_no_libpython(tmp_path: Pa
     assert upstream_received == [b"PING"]
 
 
+@pytest.mark.parametrize("runtime", ("cpython", "pcc"))
 def test_asyncio_idle_relay_does_not_block_concurrent_connection_no_libpython(
-    tmp_path: Path,
+    tmp_path: Path, runtime: str,
 ):
     # Regression for the cooperative fd-relay fix. The native fd relay used to
     # take over the single-threaded event loop with a blocking select() for the
@@ -444,7 +431,8 @@ def test_asyncio_idle_relay_does_not_block_concurrent_connection_no_libpython(
         f"        port={listen_port},\n"
         "    )\n"
         "\n"
-        "loop = asyncio.get_event_loop()\n"
+        "loop = asyncio.new_event_loop()\n"
+        "asyncio.set_event_loop(loop)\n"
         "loop.run_until_complete(main())\n"
         "loop.run_forever()\n",
         encoding="utf-8",
@@ -452,26 +440,8 @@ def test_asyncio_idle_relay_does_not_block_concurrent_connection_no_libpython(
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env["PCC_GC_BACKEND"] = "4"
-    build = subprocess.run(
-        [
-            "uv",
-            "run",
-            "pcc",
-            "--backend",
-            "self",
-            "--ir-scaffold=on",
-            str(src),
-            "-o",
-            str(exe),
-        ],
-        text=True,
-        capture_output=True,
-        timeout=420,
-        env=env,
-    )
-    assert build.returncode == 0, build.stderr
     proc = subprocess.Popen(
-        [str(exe)],
+        _program_command(src, exe, env, runtime),
         text=True,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
@@ -531,38 +501,64 @@ def test_class_object_default_parameter_attr_patch_no_libpython(tmp_path: Path):
     assert run.stdout.strip() == "7"
 
 
-def test_asyncio_stream_reader_default_parameter_patch_no_libpython(tmp_path: Path):
+@pytest.mark.parametrize("runtime", ("cpython", "pcc"))
+def test_asyncio_stream_reader_default_parameter_patch_no_libpython(tmp_path: Path, runtime: str):
     run = _build_and_run(
         tmp_path,
         "import asyncio\n"
         "def patch(c=asyncio.StreamReader):\n"
         "    c.pcc_patch_probe = lambda self: 'ok'\n"
         "patch()\n"
-        "print(asyncio.StreamReader().pcc_patch_probe())\n",
+        "loop = asyncio.new_event_loop()\n"
+        "asyncio.set_event_loop(loop)\n"
+        "print(asyncio.StreamReader().pcc_patch_probe())\n"
+        "loop.close()\n"
+        "asyncio.set_event_loop(None)\n",
+        runtime=runtime,
     )
     assert run.returncode == 0, run.stderr
     assert run.stdout.strip() == "ok"
 
 
-def test_asyncio_stream_reader_buffer_extend_persists_no_libpython(tmp_path: Path):
+@pytest.mark.parametrize("runtime", ("cpython", "pcc"))
+def test_asyncio_stream_reader_buffer_extend_persists_no_libpython(tmp_path: Path, runtime: str):
     run = _build_and_run(
         tmp_path,
         "import asyncio\n"
+        "loop = asyncio.new_event_loop()\n"
+        "asyncio.set_event_loop(loop)\n"
         "reader = asyncio.StreamReader()\n"
         "print(len(reader._buffer))\n"
         "reader._buffer.extend(b'ab')\n"
         "print(len(reader._buffer))\n"
-        "print(reader._buffer.take(2))\n",
+        "print(reader._buffer.take_bytes(2))\n"
+        "loop.close()\n"
+        "asyncio.set_event_loop(None)\n",
+        runtime=runtime,
     )
     assert run.returncode == 0, run.stderr
     assert run.stdout.splitlines() == ["0", "2", "b'ab'"]
 
 
-def test_asyncio_stream_reader_pproxy_probe_helpers_no_libpython(tmp_path: Path):
+@pytest.mark.parametrize("runtime", ("cpython", "pcc"))
+def test_asyncio_stream_reader_pproxy_probe_helpers_no_libpython(tmp_path: Path, runtime: str):
+    # These four helpers are installed by the real pproxy source, not
+    # provided by upstream asyncio. Extract the exact definition and timeout
+    # literal from the repository's project; exercise the patch itself.
+    path = Path(__file__).resolve().parents[2] / "projects/python-proxy/pproxy/server.py"
+    original = path.read_text(encoding="utf-8")
+    tree = ast.parse(original)
+    patch, = [n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "patch_StreamReader"]
+    timeout, = [n for n in tree.body if isinstance(n, ast.Assign) and len(n.targets) == 1
+                and isinstance(n.targets[0], ast.Name) and n.targets[0].id == "SOCKET_TIMEOUT"]
+    assert type(ast.literal_eval(timeout.value)) is int
+    patch_source = ast.get_source_segment(original, patch)
+    timeout_source = ast.get_source_segment(original, timeout)
+    assert patch_source and timeout_source
     run = _build_and_run(
         tmp_path,
         "import asyncio\n"
-        "\n"
+        + timeout_source + "\n" + patch_source + "\npatch_StreamReader()\n\n"
         "async def main():\n"
         "    reader = asyncio.StreamReader()\n"
         "    reader.feed_data(b'GET /abc\\r\\n\\r\\n')\n"
@@ -580,7 +576,8 @@ def test_asyncio_stream_reader_pproxy_probe_helpers_no_libpython(tmp_path: Path)
         "    reader.feed_eof()\n"
         "    print(await reader.read_w(4))\n"
         "\n"
-        "asyncio.get_event_loop().run_until_complete(main())\n",
+        "asyncio.run(main())\n",
+        runtime=runtime,
     )
     assert run.returncode == 0, run.stderr
     assert run.stdout.splitlines() == [
@@ -594,7 +591,8 @@ def test_asyncio_stream_reader_pproxy_probe_helpers_no_libpython(tmp_path: Path)
     ]
 
 
-def test_slice_builtin_and_stream_reader_slice_rollback_no_libpython(tmp_path: Path):
+@pytest.mark.parametrize("runtime", ("cpython", "pcc"))
+def test_slice_builtin_and_stream_reader_slice_rollback_no_libpython(tmp_path: Path, runtime: str):
     run = _build_and_run(
         tmp_path,
         "import asyncio\n"
@@ -602,10 +600,15 @@ def test_slice_builtin_and_stream_reader_slice_rollback_no_libpython(tmp_path: P
         "print(one.start is None, one.stop, one.step is None)\n"
         "three = slice(1, 5, 2)\n"
         "print(three.start, three.stop, three.step)\n"
+        "loop = asyncio.new_event_loop()\n"
+        "asyncio.set_event_loop(loop)\n"
         "reader = asyncio.StreamReader()\n"
         "reader.feed_data(b'cd')\n"
         "reader._buffer.__setitem__(slice(0, 0), b'ab')\n"
-        "print(reader._buffer.take(4))\n",
+        "print(reader._buffer.take_bytes(4))\n"
+        "loop.close()\n"
+        "asyncio.set_event_loop(None)\n",
+        runtime=runtime,
     )
     assert run.returncode == 0, run.stderr
     assert run.stdout.splitlines() == [
@@ -615,7 +618,8 @@ def test_slice_builtin_and_stream_reader_slice_rollback_no_libpython(tmp_path: P
     ]
 
 
-def test_asyncio_open_connection_reads_peer_bytes_no_libpython(tmp_path: Path):
+@pytest.mark.parametrize("runtime", ("cpython", "pcc"))
+def test_asyncio_open_connection_reads_peer_bytes_no_libpython(tmp_path: Path, runtime: str):
     server = socket.socket()
     server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     server.bind(("127.0.0.1", 0))
@@ -644,11 +648,12 @@ def test_asyncio_open_connection_reads_peer_bytes_no_libpython(tmp_path: Path):
         "    await writer.drain()\n"
         "    print(await reader.read(2))\n"
         "\n"
-        "asyncio.get_event_loop().run_until_complete(main())\n",
+        "asyncio.run(main())\n",
+        runtime=runtime,
     )
     thread.join(timeout=5)
-    assert seen == [b"hi"]
     assert run.returncode == 0, run.stderr
+    assert seen == [b"hi"]
     assert run.stdout.strip() == "b'ab'"
 
 
@@ -662,9 +667,16 @@ def test_package_import_initializes_native_stdlib_before_importer(tmp_path: Path
         "def patch(c=asyncio.StreamReader):\n"
         "    c.pcc_patch_probe = lambda self: 'ok'\n"
         "patch()\n"
-        "print(asyncio.StreamReader().pcc_patch_probe())\n",
+        "loop = asyncio.new_event_loop()\n"
+        "asyncio.set_event_loop(loop)\n"
+        "print(asyncio.StreamReader().pcc_patch_probe())\n"
+        "loop.close()\n"
+        "asyncio.set_event_loop(None)\n",
         encoding="utf-8",
     )
+    reference = subprocess.run([sys.executable, "-E", "-s", "-m", "pkg"], cwd=tmp_path,
+                               capture_output=True, text=True, timeout=30)
+    assert (reference.returncode, reference.stdout.strip(), reference.stderr) == (0, "ok", "")
     exe = tmp_path / "pkg_main"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
@@ -687,6 +699,8 @@ def test_package_import_initializes_native_stdlib_before_importer(tmp_path: Path
         env=env,
     )
     assert build.returncode == 0, build.stderr
+    from scripts.verify_nolibpython import check_native_linkage
+    check_native_linkage(exe)
     run = subprocess.run(
         [str(exe)],
         text=True,
