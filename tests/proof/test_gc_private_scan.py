@@ -1,0 +1,69 @@
+from pathlib import Path
+import ast
+import shutil
+import subprocess
+import sys
+
+import pytest
+
+from pcc.proof import extract_gc_private_scan as extract
+from pcc.proof.gc_private_scan_source import private_list, requires_stop
+from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
+
+
+def test_source_current():
+    assert extract.translate() == Path("pcc/proof/gc_private_scan_source.py").read_text()
+
+
+def test_actual_route_matches_projection():
+    # Evaluate just the source predicates with concrete ABI and header words.
+    runtime = extract.ROOT
+    namespaces = {
+        "i64": int,
+        "c_abi_export": lambda name: (lambda fn: fn),
+        "abi_constant": ABI_CONSTANTS.__getitem__,
+        "pcc_capi_is_cext_type_tag": lambda tag: int(tag >= 65536),
+        "atomic_load_i32": lambda obj, offset, order: obj[1],
+        "load_i32": lambda obj, offset: obj[0],
+        "PY_TYPE_LIST": 5,
+        "PYOBJECTHEADER_FLAGS_OFFSET": 12,
+        "PY_FLAG_LIST_GENERATOR_FRAME": ABI_CONSTANTS["object.list.generator_frame_flag"],
+    }
+    for file, name in (("py_gen.py", "_frame_list_raw"),
+                        ("freestanding_gc_backend0_incremental.py", "_scan_requires_stop")):
+        tree = ast.parse((runtime / file).read_text())
+        selected = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
+        exec(compile(ast.Module(body=[selected], type_ignores=[]), file, "exec"), namespaces)
+    for tag in (*range(1, 36), 100, 104, 200, 65536):
+        for flag in (False, True):
+            obj = (tag, 4194304 if flag else 0)
+            assert bool(namespaces["_frame_list_raw"](obj)) == private_list(tag, flag)
+            assert bool(namespaces["_scan_requires_stop"](obj, tag)) == requires_stop(tag, flag, tag >= 65536)
+
+
+@pytest.mark.parametrize("filename,before,after", [
+    ("py_gen.py", "pcc_gc_alloc(PYLISTOBJECT_SIZE, PY_TYPE_LIST, PY_FLAG_LIST_GENERATOR_FRAME)",
+     "pcc_gc_alloc(PYLISTOBJECT_SIZE, PY_TYPE_LIST, 0)"),
+    ("py_gen.py", "if _frame_list_raw(frame) == 0:", "if False:"),
+    ("freestanding_gc_backend0_incremental.py",
+     'or tag == abi_constant("object.type.continuation")):', '):'),
+    ("freestanding_gc_backend0_incremental.py",
+     'if _scan_requires_stop(obj, tag) != 0:', 'if pcc_capi_is_cext_type_tag(tag) != 0:'),
+    ("freestanding_gc_backend0_incremental.py", "return _SLOT_NEEDS_STOP", "return _SLOT_DONE"),
+])
+def test_mutation_rejected(tmp_path, filename, before, after):
+    for path in extract.ROOT.glob("*.py"):
+        shutil.copyfile(path, tmp_path / path.name)
+    mutated = tmp_path / filename
+    source = mutated.read_text()
+    assert before in source
+    mutated.write_text(source.replace(before, after, 1))
+    with pytest.raises(ValueError):
+        extract.translate(tmp_path)
+
+
+def test_independent(tmp_path):
+    certificate = tmp_path / "private.cert"
+    subprocess.run([sys.executable, "-m", "pcc.proof", "export", str(certificate),
+        "pcc/proof/gc_private_scan.py"], check=True)
+    subprocess.run([sys.executable, "-m", "pcc.proof.recheck", str(certificate)], check=True)

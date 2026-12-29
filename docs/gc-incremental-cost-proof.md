@@ -407,9 +407,14 @@ scanning passes per node (subtract, mark, group), each concurrent
 extension encounter requests a stopped turn before consuming the scan.
 The source-bound stop/resume theorem retains its identity and cursor;
 the incremental counter charges the request as one additional unit.
-Thus, if the ordinary bound is B and the stable request count is Q,
+Thus, if the ordinary bound is B and the extension-only stable request count is Q,
 
     Q <= 3*C ; actual_meter <= B + Q <= B + 3*C.
+
+For cycles including stopped-only private generator/coroutine frame
+scans, add their separate bounded-slice request count; see
+[private frame synchronization](gc-private-frame-sync.md). The displayed
+formula describes the extension-only addition, not the combined bound.
 
 The bound is for meter units, not elapsed time. In-flight graph changes,
 restarts, repeated external mutations, opaque traversal costs and OS

@@ -83,6 +83,7 @@ ABI_SPEC: dict[str, int] = {
     "object.gen.inline_length_offset": _object_abi.PYINLINEGENOBJECT_LENGTH_OFFSET,
     # A dict or set iterator also owns the container it watches.
     "object.iter.watching_flags": _object_abi.PY_FLAG_ITER_DICT | _object_abi.PY_FLAG_ITER_SET,
+    "object.list.generator_frame_flag": _object_abi.PY_FLAG_LIST_GENERATOR_FRAME,
     "object.list.items_offset": _object_abi.PYLISTOBJECT_ITEMS_OFFSET,
     "object.list.length_offset": _object_abi.PYLISTOBJECT_LENGTH_OFFSET,
     "object.memoryview.base_offset": _object_abi.PYMEMORYVIEWOBJECT_BASE_OFFSET,

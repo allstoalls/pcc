@@ -15,6 +15,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYOBJECTHEADER_FLAGS_OFFSET,
     PY_FLAG_GEN_SOURCE,
     PY_FLAG_GEN_INLINE_FRAME,
+    PY_FLAG_LIST_GENERATOR_FRAME,
     PY_TYPE_COROUTINE,
     PY_TYPE_GEN,
     PY_TYPE_LIST,
@@ -81,14 +82,15 @@ pcc_gc_share_run = extern("pcc_gc_share_run", (c_ptr, c_int64, c_int64, c_ptr), 
 pcc_gc_load_ptr      = extern("pcc_gc_load_ptr",      (c_ptr, c_ptr), c_ptr)
 
 
-def _frame_list_raw() -> int:
-    """Whether a list frame cell is read and written in place.
+def _frame_list_raw(frame) -> int:
+    """Raw list cells belong only to a compiler-private fixed frame.
 
-    GC0 counts its owners; the nonmoving count-free GC1/GC2 hold them by
-    reachability and never move the frame. Both access the compiler-private
-    fixed-size list directly; the relocating collectors use the list ABI.
+    The full collector recognizes the construction flag and visits these
+    cells only while stopped. Ordinary lists stay on the synchronized ABI.
     """
-    return 1
+    if load_i32(frame, 8) != PY_TYPE_LIST:
+        return 0
+    return 1 if (atomic_load_i32(frame, PYOBJECTHEADER_FLAGS_OFFSET, "acquire") & PY_FLAG_LIST_GENERATOR_FRAME) != 0 else 0
 pcc_gc_pointer_is_managed = extern("pcc_gc_pointer_is_managed", (c_ptr,), c_int64)
 pcc_gc_store_ptr     = extern("pcc_gc_store_ptr",     (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_store_root    = extern("pcc_gc_store_root",    (c_ptr, c_ptr), c_void)
@@ -141,7 +143,7 @@ def py_gen_frame_get(frame, index: int):
         if index < 0 or index >= load_i64(frame, PYINLINEGENOBJECT_LENGTH_OFFSET):
             return null()
         return pcc_gc_retain_known(load_ptr(frame, PYINLINEGENOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE))
-    if _frame_list_raw() == 0:
+    if _frame_list_raw(frame) == 0:
         return py_list_get(frame, index)
     if index < 0 or index >= load_i64(frame, PYLISTOBJECT_LENGTH_OFFSET):
         return py_list_get(frame, index)
@@ -210,7 +212,7 @@ def py_gen_frame_take(frame, index: int):
         value = load_ptr(slot, 0)
         store_ptr(slot, 0, null())
         return value
-    if _frame_list_raw() == 0:
+    if _frame_list_raw(frame) == 0:
         # Fuse only the count-free moving case. Counted, logging and
         # provenance modes keep the original callback/diagnostic ordering.
         value = py_list_get(frame, index)
@@ -333,7 +335,7 @@ def py_gen_frame_set(frame, index: int, value) -> None:
         store_ptr(slot, 0, value)
         pcc_gc_release_known(old)
         return
-    if _frame_list_raw() == 0:
+    if _frame_list_raw(frame) == 0:
         py_list_set(frame, index, value)
         return
     if index < 0 or index >= load_i64(frame, PYLISTOBJECT_LENGTH_OFFSET):
@@ -400,7 +402,7 @@ def py_gen_frame_new(slot_count: i64):
     # any allocation/park and the shared finish helper retires both exits.
     pcc_gc_frame_enter_local(global_addr("pcc_gen_frame_factory_map"), slots)
     value_slot = ptr_add(slots, _GEN_FRAME_FACTORY_VALUE * C_POINTER_SIZE)
-    store_ptr(value_slot, 0, pcc_gc_alloc(PYLISTOBJECT_SIZE, PY_TYPE_LIST, 0))
+    store_ptr(value_slot, 0, pcc_gc_alloc(PYLISTOBJECT_SIZE, PY_TYPE_LIST, PY_FLAG_LIST_GENERATOR_FRAME))
     if ptr_is_null(load_ptr(value_slot, 0)):
         return _gen_frame_factory_oom(slots, cstr("generator frame allocation failed"))
     frame = load_ptr(value_slot, 0)
@@ -492,7 +494,7 @@ def py_gen_frame_save(frame, slot_addresses, slot_count: int) -> int:
         return 0
     if slot_count < 0 or pcc_gc_pointer_is_managed(frame) == 0:
         return 0
-    if load_i32(frame, 8) != PY_TYPE_LIST:
+    if _frame_list_raw(frame) == 0:
         return 0
     capacity: int = load_i64(frame, PYLISTOBJECT_CAPACITY_OFFSET)
     if load_i64(frame, PYLISTOBJECT_LENGTH_OFFSET) != slot_count:

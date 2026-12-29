@@ -989,6 +989,7 @@ def test_inline_generator_gc_layout_is_preserved_by_regeneration():
 
     expected = {
         "object.gen.inline_frame_flag": abi.PY_FLAG_GEN_INLINE_FRAME,
+        "object.list.generator_frame_flag": abi.PY_FLAG_LIST_GENERATOR_FRAME,
         "object.gen.inline_items_offset": abi.PYINLINEGENOBJECT_ITEMS_OFFSET,
         "object.gen.inline_length_offset": abi.PYINLINEGENOBJECT_LENGTH_OFFSET,
     }

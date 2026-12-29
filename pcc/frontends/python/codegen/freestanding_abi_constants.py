@@ -61,6 +61,7 @@ ABI_CONSTANTS: dict[str, int] = {
     'object.int.sign_offset': 16,
     'object.iter.watching_flags': 6291456,
     'object.list.capacity_offset': 24,
+    'object.list.generator_frame_flag': 4194304,
     'object.list.items_offset': 32,
     'object.list.length_offset': 16,
     'object.list.size': 40,

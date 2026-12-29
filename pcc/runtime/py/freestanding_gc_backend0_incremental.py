@@ -505,6 +505,25 @@ def _subtract_value(child, context) -> None:
         store_i64(node, _NODE_GC_REFS, load_i64(node, _NODE_GC_REFS) - 1)
 
 
+@c_abi_export("pcc_gc_backend0_full_scan_requires_stop")
+def _scan_requires_stop(obj, tag: i64) -> i64:
+    # These owners have mutable private slots which do not participate in
+    # the container/graph lock protocol. A retained object is not a lease
+    # on those slots. Re-read its current slots only under the world stop.
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        return 1
+    if (tag == abi_constant("object.type.gen")
+            or tag == abi_constant("object.type.coroutine")
+            or tag == abi_constant("object.type.task")
+            or tag == abi_constant("object.type.continuation")):
+        return 1
+    if tag == abi_constant("object.type.list"):
+        if (atomic_load_i32(obj, abi_constant("object.header.flags_offset"), "acquire")
+                & abi_constant("object.list.generator_frame_flag")) != 0:
+            return 1
+    return 0
+
+
 @c_abi_export("pcc_gc_backend0_full_scan")
 def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
     """Visit one slice of the node's current slots; return the next ordinal
@@ -523,7 +542,7 @@ def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
             return _SLOT_DONE
         context = state
         tag: i64 = load_i32(obj, 8)
-        if pcc_capi_is_cext_type_tag(tag) != 0:
+        if _scan_requires_stop(obj, tag) != 0:
             if held == 1:
                 _release(obj)
             # Preserve the identity and cursor for a stopped turn.

@@ -167,6 +167,8 @@ int64_t pcc_platform_socket_peer_text(
 #define PY_FLAG_GEN_SOURCE 0x2000000
 /* Type-specific generator storage: frame is NULL; slots follow the header. */
 #define PY_FLAG_GEN_INLINE_FRAME 0x400000
+/* Type-specific LIST role: compiler-private fixed generator frame. */
+#define PY_FLAG_LIST_GENERATOR_FRAME 0x400000
 #define PY_FLAG_FUNC_CONTINUATION_FACTORY 0x4000000
 /* The function is an unbound method of a builtin type, made by the runtime:
  * type() is method_descriptor or wrapper_descriptor. */
