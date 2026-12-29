@@ -25,6 +25,28 @@ typedef int nl_item;
 #define CRNCYSTR 0x4000f
 #define YESEXPR 0x50000
 #define NOEXPR 0x50001
+#elif defined(__APPLE__) || defined(__PCC_HOST_DARWIN__)
+#define CODESET 0
+#define D_T_FMT 1
+#define D_FMT 2
+#define T_FMT 3
+#define T_FMT_AMPM 4
+#define AM_STR 5
+#define PM_STR 6
+#define DAY_1 7
+#define ABDAY_1 14
+#define MON_1 21
+#define ABMON_1 33
+#define ERA 45
+#define ERA_D_FMT 46
+#define ERA_D_T_FMT 47
+#define ERA_T_FMT 48
+#define ALT_DIGITS 49
+#define RADIXCHAR 50
+#define THOUSEP 51
+#define YESEXPR 52
+#define NOEXPR 53
+#define CRNCYSTR 56
 #endif
 
 #ifndef CODESET

@@ -23,6 +23,7 @@ class _Pointer:
         self.data, self.base = data, base
 
 
+MULTIBYTE = SOURCE.with_name("freestanding_posix_multibyte.py")
 PATTERN = SOURCE.with_name("freestanding_posix_fnmatch.py")
 
 
@@ -53,7 +54,7 @@ def _module(calls=(), target=b"linux"):
         "malloc": lambda size: _Pointer(bytearray(size)), "stack_alloc": lambda size: _Pointer(bytearray(size)),
         "global_addr": lambda name: entry, "global_load_ptr": globals_.get, "global_store_ptr": globals_.__setitem__,
     }
-    tree = ast.parse(SOURCE.read_text() + "\n" + PATTERN.read_text())
+    tree = ast.parse(SOURCE.read_text() + "\n" + PATTERN.read_text() + "\n" + MULTIBYTE.read_text())
     tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
     for node in tree.body:
         node.decorator_list = []
@@ -153,9 +154,14 @@ def test_the_module_only_needs_owned_runtime_services(tmp_path, target):
     assert "fnmatch" in {s.name for s in pattern if s.section_index}
     assert not {s.name for s in pattern if not s.section_index and s.name}
     assert "freestanding_posix_fnmatch" in runtime_modules(str(ROOT / "pcc/runtime"), target)
+    runtime_ir(MULTIBYTE, output, target)
+    conversion = parse_relocatable(emit_owned_object(output.read_text(), target)).symbols
+    assert {"mbrtowc", "mbrlen"} <= {s.name for s in conversion if s.section_index}
+    assert not {s.name for s in conversion if not s.section_index and s.name}
+    assert "freestanding_posix_multibyte" in runtime_modules(str(ROOT / "pcc/runtime"), target)
     runtime_ir(SOURCE, output, target)
     symbols = parse_relocatable(emit_owned_object(output.read_text(), target)).symbols
-    assert {"getpwuid", "endpwent", "mbrtowc", "mbrlen"} <= {
+    assert {"getpwuid", "endpwent"} <= {
         symbol.name for symbol in symbols if symbol.section_index != 0}
     assert {symbol.name for symbol in symbols if symbol.section_index == 0 and symbol.name} == {
         "pcc_errno_set", "malloc"}

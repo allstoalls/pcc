@@ -37,12 +37,47 @@ def test_invalid_extension_filename_is_not_an_ordinary_library(filename):
 
 SOURCE = r"""
 #include <Python.h>
+#include <errno.h>
+#include <langinfo.h>
+#include <locale.h>
+#include <setjmp.h>
+#include <stdio.h>
 #include <time.h>
+#include <wchar.h>
 extern int answer(void);
+static void resume(jmp_buf env, int value) {
+    _longjmp(env, value);
+}
+static int jump(int value) {
+    jmp_buf env;
+    volatile int visits = 0;
+    switch (_setjmp(env)) {
+    case 0:
+        visits++;
+        resume(env, value);
+        return 0;
+    case 1: return visits == 1 && value == 0;
+    case 37: return visits == 1 && value == 37;
+    case -7: return visits == 1 && value == -7;
+    default: return 0;
+    }
+}
 static int compare_int(const void *left, const void *right) {
     return *(const int *)left - *(const int *)right;
 }
 static PyObject *get(PyObject *self, PyObject *args) {
+    if (!jump(0) || !jump(37) || !jump(-7))
+        return PyLong_FromLong(-2);
+    errno = 0;
+    if (fopen("", "r") != NULL || errno != ENOENT)
+        return PyLong_FromLong(-3);
+    wchar_t source[4], key[4];
+    if (!setlocale(LC_ALL, "C") || strcmp(localeconv()->decimal_point, ".") ||
+        strcmp(nl_langinfo(CODESET), "US-ASCII") || strcmp(nl_langinfo(DAY_1), "Sunday") ||
+        mbstowcs(NULL, "abc", 0) != 3 || mbstowcs(source, "abc", 4) != 3 ||
+        wcsxfrm(NULL, source, 0) != 3 || wcsxfrm(key, source, 4) != 3 ||
+        key[2] != 'c' || key[3] || wcscoll(source, key) || wcscoll(source, key + 1) >= 0)
+        return PyLong_FromLong(-4);
     char text[64];
     time_t seconds = 0;
     struct tm date;
@@ -118,7 +153,8 @@ def test_compiler_links_and_loads_its_own_extension(tmp_path, pcc_runtime_archiv
         compiler, tmp_path, driver_src="import probe\ndef value():\n    return probe.get()\nprint(value())\n",
         compile_site=str(site), expected_stdout="42", expected_extensions=(image.resolve(),),
     )
-    _check_bindings(tmp_path, image, {"_qsort", "_strtof", "_localtime_r", "_strftime"}, set())
+    _check_bindings(tmp_path, image, {"_qsort", "_strtof", "_localtime_r", "_strftime",
+                                      "_pcc_errno_location", "_fopen"} | LOCALE_SYMBOLS)
 
 
 PROTOBUF = REPO / "projects/protobuf-5.29.6"
@@ -196,24 +232,27 @@ def test_protobuf_upb_link_and_import(tmp_path, pcc_runtime_archive, compiler, m
         compile_site=str(site), runtime_site=str(site),
         expected_stdout="1 test.proto True", expected_extensions=(image.resolve(),),
     )
-    _check_bindings(tmp_path, image,
-                    {"_malloc", "_realloc", "_free", "_strrchr", "_qsort", "_strtof"},
-                    {"___error", "__setjmp", "__longjmp"})
+    _check_bindings(tmp_path, image, {"_malloc", "_realloc", "_free", "_strrchr",
+                                      "_qsort", "_strtof", "_pcc_errno_location"})
 
 
-def _check_bindings(tmp_path, image, required, platform):
+LOCALE_SYMBOLS = {"_localeconv", "_mbstowcs", "_nl_langinfo", "_setlocale", "_wcscoll", "_wcsxfrm"}
+
+
+def _check_bindings(tmp_path, image, required):
     """Check the real host export trie and each extension's dyld ordinals."""
     from tests.test_macho_extension_symbols import _exports, _imports
 
     imports = _imports(image.read_bytes())
-    provided = _exports((tmp_path / "app").read_bytes())
+    app = (tmp_path / "app").read_bytes()
+    provided = _exports(app)
+    assert LOCALE_SYMBOLS <= provided.keys()
+    assert (LOCALE_SYMBOLS | {"__setjmp", "__longjmp"}).isdisjoint(_imports(app))
+    assert {"___error", "__setjmp", "__longjmp"}.isdisjoint(imports)
     assert required <= imports.keys()
     for name, (ordinal, weak, _) in imports.items():
         assert not weak, name
-        if name in platform:
-            assert ordinal == 1, name
-        else:
-            assert ordinal == -1 and name in provided, (name, ordinal)
+        assert ordinal == -1 and name in provided, (name, ordinal)
 
 
 # Standalone C extension. The complete asyncpg import also needs its two
@@ -252,4 +291,4 @@ def test_asyncpg_record_link_and_import(tmp_path, pcc_runtime_archive, monkeypat
         compile_site=str(site), runtime_site=str(site), expected_stdout="record 40",
         expected_extensions=(image.resolve(),),
     )
-    _check_bindings(tmp_path, image, {"_strrchr"}, set())
+    _check_bindings(tmp_path, image, {"_strrchr"})

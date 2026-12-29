@@ -200,9 +200,10 @@ def link_shared_library(objects, *, target, identity, link_args=(), host_import_
     validate_link_args(link_args)
     host_import_symbols = _validated_symbol_inventory(host_import_symbols, "host import symbols")
     export_symbols = _validated_symbol_inventory(export_symbols, "export symbols")
-    merged = prepare_executable_object(objects, _relinked=True)
+    extension = any(name.startswith("_PyInit_") for name in export_symbols)
+    merged = prepare_executable_object(objects, _relinked=True, _python_extension=extension)
     _check_exports(merged, export_symbols)
-    if any(name.startswith("_PyInit_") for name in export_symbols):
+    if extension:
         from .darwin_c_library import extension_imports
         host_import_symbols = extension_imports(merged.symbols, host_import_symbols)
     definitions = [symbol for symbol in merged.symbols if symbol.section_index]

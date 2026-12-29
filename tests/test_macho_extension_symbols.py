@@ -201,7 +201,9 @@ class ExtensionSymbolTests(unittest.TestCase):
         exports = extension_exports(("_PyLong_FromLong",))
         self.assertEqual(len(exports), len(set(exports)))
         self.assertIn("_PyLong_FromLong", exports)
-        for name in ("_strrchr", "_malloc", "_free", "_qsort", "_strtof", "_puts"):
+        for name in ("_strrchr", "_malloc", "_free", "_qsort", "_strtof", "_puts",
+                     "_pcc_errno_location", "_localeconv", "_setlocale", "_strcoll",
+                     "_mbrlen", "_mbrtowc", "_mbstowcs", "_wcscoll", "_wcsxfrm", "_nl_langinfo"):
             with self.subTest(name=name):
                 self.assertIn(name, exports)
                 image = _shared_image([_unit("_PyInit_example", name)],
@@ -218,14 +220,43 @@ class ExtensionSymbolTests(unittest.TestCase):
 
         self.assertTrue(DARWIN_SYSTEM_ABI.isdisjoint(DARWIN_C_LIBRARY))
         with patch.object(macho_exec, "_libsystem_exports_symbol", return_value=True):
-            for name in ("_malloc", "_strlen", "_strftime", "_localtime_r", "_strdup", "_strerror_r", "_mktime", "_tzset"):
+            for name in ("_malloc", "_strlen", "_strftime", "_localtime_r", "_strdup", "_strerror_r",
+                         "_mktime", "_tzset", "_setlocale", "_localeconv", "_strcoll", "_mbstowcs",
+                         "_mbrtowc", "_mbrlen", "_nl_langinfo", "_wcscoll", "_wcsxfrm"):
                 with self.subTest(name=name), self.assertRaisesRegex(LinkError, name):
                     macho_exec.link_executable([_unit("_main", name)])
             for name in ("_read", "_open", "_pthread_create", "_dlopen"):
                 self.assertEqual(_imports(macho_exec.link_executable([_unit("_main", name)]))[name][0], 1)
-        for name in ("_strdup", "_strerror_r", "_setlocale", "_wcscoll"):
+        for name in ("_strdup", "_strerror_r", "_mktime", "_tzset"):
             with self.subTest(name=name), self.assertRaisesRegex(BackendUnavailable, name):
                 _shared_image([_unit("_PyInit_demo", name)], export_symbols=("_PyInit_demo",))
+
+    def test_extension_errno_uses_the_programs_thread_slot(self):
+        image = _shared_image([_unit("_PyInit_demo", "___error")], export_symbols=("_PyInit_demo",))
+        self.assertEqual(set(_exports(image)), {"_PyInit_demo"})
+        self.assertNotIn("___error", _imports(image))
+        self.assertEqual(_imports(image)["_pcc_errno_location"][:2], (-1, False))
+        weak = NativeObject.from_sections(
+            [Section("__text", "__TEXT", _RET, align_log2=2, flags=TEXT_SECTION_FLAGS,
+                     symbols=(TextSymbol("_PyInit_demo", 0),))],
+            undefined=("___error",), weak_undefined=("___error",),
+        )
+        with self.assertRaisesRegex(BackendUnavailable, "___error"):
+            _shared_image([weak], export_symbols=("_PyInit_demo",))
+
+    def test_darwin_nonlocal_jumps_are_resolved_before_system_lookup(self):
+        from pcc.backend.darwin_platform_abi import DARWIN_SYSTEM_ABI
+
+        for name in ("__setjmp", "__longjmp"):
+            self.assertNotIn(name, DARWIN_SYSTEM_ABI)
+            image = _shared_image([_unit("_PyInit_demo", name)], export_symbols=("_PyInit_demo",))
+            self.assertEqual(set(_exports(image)), {"_PyInit_demo"})
+            self.assertNotIn(name, _imports(image))
+            # An input definition wins, including one selected from an archive.
+            main = _unit("_main", name)
+            custom = _unit(name)
+            image = macho_exec.link_executable([main], archives=[_archive([("jump.o", custom)])])
+            self.assertEqual(image, macho_exec.link_executable([main, custom]))
 
     def assertSignature(self, image):
         signature = parse_signature(image)

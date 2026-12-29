@@ -32,6 +32,8 @@ for name in ("de_DE.UTF-8", "en_US.UTF-8", "fr_FR.UTF-8", "ja_JP.UTF-8", "C.UTF-
     print(attempt(locale.atof, "1.234,5"), attempt(locale.atoi, "1234"), attempt(locale.localize, "1234.5", True),
           attempt(locale.delocalize, "1.234,5"))
     print(sorted(["z", "\u00e9", "a", "Z", "\u00e4"], key=locale.strxfrm), locale.strcoll("a", "b") < 0)
+    for sample in ("\u00df", "a\u0308", "ぁゝ", "中", "𝄞"):
+        print([ord(c) for c in locale.strxfrm(sample)], locale.strcoll(sample, "a"))
     if hasattr(locale, "nl_langinfo"):
         print([locale.nl_langinfo(getattr(locale, item)) for item in (
             "CODESET", "D_T_FMT", "D_FMT", "T_FMT", "RADIXCHAR", "THOUSEP", "YESEXPR", "NOEXPR", "CRNCYSTR",

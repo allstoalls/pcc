@@ -7,7 +7,7 @@ C function inventories separate even when Linux implements an OS entry itself.
 
 DARWIN_SYSTEM_ABI = frozenset("""
 ___error __tlv_bootstrap __exit _environ _atexit _exit _abort
-__setjmp __longjmp _sigsetjmp _siglongjmp
+_sigsetjmp _siglongjmp
 _dlclose _dlerror _dlopen _dlsym _dladdr
 _host_statistics64 _mach_host_self _mach_port_deallocate _mach_task_self_
 _mach_absolute_time _mach_timebase_info _task_info _proc_pidinfo
@@ -50,11 +50,4 @@ _pthread_detach _pthread_join _pthread_kill _pthread_mutex_destroy
 _pthread_mutex_init _pthread_mutex_lock _pthread_mutex_trylock
 _pthread_mutex_unlock _pthread_self _pthread_setname_np _pthread_sigmask
 _pthread_threadid_np _sched_get_priority_max _sched_get_priority_min _sched_yield
-""".split())
-
-# Only the standard library provider uses macOS's installed locale database
-# and its accompanying multibyte encodings and collation weights. A native
-# extension cannot borrow these C functions as a generic libc provider.
-DARWIN_LOCALE_ABI = frozenset("""
-_localeconv _strcoll _mbrlen _mbrtowc _mbstowcs _nl_langinfo _setlocale _wcscoll _wcsxfrm
 """.split())

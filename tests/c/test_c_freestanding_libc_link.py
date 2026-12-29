@@ -251,6 +251,8 @@ def test_c_freestanding_libc_link_view_lists_only_pcc_python_sources():
         "freestanding_linux_files",
         "freestanding_linux_names",
         "freestanding_posix_fnmatch",
+        "freestanding_posix_multibyte",
+        "freestanding_c_locale",
         "freestanding_linux_time",
         "freestanding_time_calendar",
         "freestanding_time_format",
