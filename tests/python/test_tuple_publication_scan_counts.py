@@ -25,10 +25,16 @@ def test_out_of_order_null_and_alias_stores_keep_counted_owners(initialized):
         if item:
             words[item] += 1
 
+    def release(item):
+        if item:
+            words[item] -= 1
+
     def store(owner, slot, item):
+        old = words.get(slot, 0)
         ready["pcc_gc_config_initialized"] = 1
         retain(item)
         words[slot] = item
+        release(old)
 
     def track(obj):
         tracks.append(obj)
@@ -48,7 +54,8 @@ def test_out_of_order_null_and_alias_stores_keep_counted_owners(initialized):
               ptr_add=lambda p, o: p + o, is_tagged_int=lambda p: p & 1,
               _ptr_can_have_header=lambda p: p in (child, none),
               store_ptr=lambda p, o, v: words.__setitem__(p + o, v),
-              pcc_gc_store_ptr=store, pcc_gc_load_ptr=load_slot, py_incref=retain,
+              null=lambda: 0, load_ptr=lambda p,o: load_slot(owner,p+o),
+              pcc_gc_store_ptr=store, pcc_gc_load_ptr=load_slot, py_incref=retain, py_decref=release,
               py_gc_track=track, pcc_gc_backend=lambda: 0)
     load_functions(RUNTIME / "py/py_tuple.py", {"py_tuple_set_item"}, ns)
     put = ns["py_tuple_set_item"]
@@ -63,7 +70,13 @@ def test_out_of_order_null_and_alias_stores_keep_counted_owners(initialized):
         put(owner, index, child)
     assert tracks == [owner] and words[child] == 4
     assert [words[owner + abi.PYTUPLEOBJECT_ITEMS_OFFSET + i*8] for i in range(length)] == [child, none, child, child]
-    assert not reads
+    assert reads == [(owner, owner+abi.PYTUPLEOBJECT_ITEMS_OFFSET+i*8)
+                     for i in ((1,1,3,0,2) if initialized else (1,3,0,2))]
+    # Replacing with itself conserves the slot count; clearing drops its owner.
+    put(owner,3,child)
+    assert words[child]==4
+    put(owner,3,0)
+    assert words[child]==3
 
 
 _C_DRIVER = r"""

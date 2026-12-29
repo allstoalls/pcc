@@ -561,10 +561,14 @@ def py_tuple_set_item(tuple_ptr, i: int, item) -> None:
     backend: int = -1
     if load_i32(global_addr("pcc_gc_config_initialized"), 0) != 0:
         backend = load_i32(global_addr("pcc_gc_backend_selected"), 0)
+    displaced = null()
     if backend == 0:
+        displaced = load_ptr(slot, 0)
         if ptr_is_null(item) != 0 or is_tagged_int(item) != 0:
             # Nothing to count, and nothing that a cycle could go through.
             store_ptr(slot, 0, item)
+            if ptr_is_null(displaced) == 0:
+                py_decref(displaced)
             return
         py_incref(item)
         store_ptr(slot, 0, item)
@@ -576,6 +580,10 @@ def py_tuple_set_item(tuple_ptr, i: int, item) -> None:
     if (flags & PY_FLAG_GC_TRACKED) == 0:
         if _tuple_item_can_participate_in_cycle(item) != 0:
             py_gc_track(tuple_ptr)
+    # The old slot owner remains held until the replacement is published
+    # and the tuple is registered. Its finalizer may collect or call back.
+    if ptr_is_null(displaced) == 0:
+        py_decref(displaced)
     # Only colored relocation waits for complete payload publication.
     # Keep the store/ownership/tracking work above for every collector.  The
     # backend read above answers without a call once configuration ran.

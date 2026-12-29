@@ -56,6 +56,7 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+pcc_capi_refcnt = extern("pcc_capi_refcnt", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_set_item = extern(
@@ -157,15 +158,17 @@ def PyTuple_New(size: int):
 def PyTuple_SetItem(obj, index: int, value) -> int:
     # Exact tuples only: a subclass instance's tuple may be shared with
     # other objects, so filling it in place could change them too.
-    if _is_exact_type(obj, 7) == 0 or ptr_is_null(value):
-        _raise_collection(3, cstr("invalid PyTuple_SetItem call"))
+    if _is_exact_type(obj, 7) == 0 or ptr_is_null(value) or pcc_capi_refcnt(obj) != 1:
+        py_decref(value)
+        PyErr_BadInternalCall()
         return -1
     size: int = py_tuple_len(obj)
     if index < 0 or index >= size:
+        py_decref(value)
         _raise_collection(7, cstr("tuple index out of range"))
         return -1
     py_tuple_set_item(obj, index, pcc_capi_type_to_value(value))
-    # PyTuple_SetItem steals the caller's reference on success.
+    # PyTuple_SetItem steals the caller's reference on every outcome.
     py_decref(value)
     return 0
 
