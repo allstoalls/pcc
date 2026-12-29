@@ -6,6 +6,7 @@ from pcc.ir.structured.model import Function, Operation, WIDTHS, verify
 
 from .arithmetic import propose
 from .certificate import Certificate, admitted, certificate, check
+from .cost import arithmetic_cost, cost
 from .graph import EGraph, Node
 
 
@@ -50,21 +51,21 @@ def _export(fn, plan):
     return result
 
 
-def _weight(op):
-    return int(op.opcode not in ("arg", "const"))
-
-
-def optimize(fn: Function) -> Result:
+def optimize(fn: Function, target: str = "") -> Result:
     """A failed equivalence check leaves the original immutable function intact."""
     if not admitted(fn):
         return Result(fn, None, "outside domain")
     graph = EGraph()
     root = _import(graph, fn)
     stop = graph.saturate(propose)
-    plan = graph.extract(root, _weight)
-    if sum(_weight(op) for op in plan) >= sum(_weight(op) for op in fn.operations):
+    plan = graph.extract(root, arithmetic_cost)
+    # Compare the extracted DAG to the actual input, including shared uses.
+    # Keep the original on ties, even if the new IR has fewer operations.
+    if sum(arithmetic_cost(op) for op in plan) >= sum(arithmetic_cost(op) for op in fn.operations):
         return Result(fn, None, stop)
     candidate = _export(fn, plan)
+    if cost(candidate, target) >= cost(fn, target):
+        return Result(fn, None, "target tie or loss")
     witness = certificate(fn)
     if not check(fn, candidate, witness):
         return Result(fn, None, "rejected")

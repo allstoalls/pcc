@@ -107,7 +107,12 @@ The [search](../../pcc/ir/eqsat/graph.py) interns nodes, merges classes and
 rebuilds congruence between rounds. Node, match and round limits bound its
 work. Even an incomplete search can supply a cheaper expression. Extraction
 counts shared operations once and keeps a finite plan per class. The score
-is a heuristic. It makes no claim of minimum machine time.
+is a heuristic. It makes no claim of minimum machine time. The
+[target comparison](../../pcc/ir/eqsat/cost.py) requires fewer arithmetic
+operations and a strict estimated reduction after accounting for possible
+AArch64 i64 multiply-add or multiply-subtract fusion. Register pressure and
+optimization level can prevent fusion. [Target tests](../../tests/python/test_eqsat_cost.py)
+inspect the actual emitted assembly for all four supported triples.
 
 The [checker](../../pcc/ir/eqsat/certificate.py) reads both functions without
 consulting the graph. It bounds expanded tree size and polynomial terms

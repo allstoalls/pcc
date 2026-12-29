@@ -72,7 +72,7 @@ def _projected_return(host, fd, fn, stmt):
         expression = project_function(fd)
     except ProjectionError:
         return None
-    return emit_expression(optimize(expression).function, host.builder, fn.args)
+    return emit_expression(optimize(expression, host.module.triple).function, host.builder, fn.args)
 
 
 def emit_return_handoff(host, slot, name: str):
