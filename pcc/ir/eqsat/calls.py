@@ -22,6 +22,12 @@ def _alternatives(graph, owner, node):
         # Merging a fresh literal into a private empty dict. The frontend
         # has established distinct exact string keys before admission.
         graph.merge(owner, node.operands[0])
+    elif node.opcode == "merge":
+        base, *inputs = node.operands
+        for mapping in graph.classes[base]:
+            if mapping.opcode == "dict" and not mapping.operands:
+                null = graph.add(Node("null", "word", (), len(inputs)))
+                graph.merge(owner, graph.add(Node("merge-first", "kwargs", (null, *inputs))))
     elif node.opcode == "packed-call":
         args, kwargs = node.operands
         for positional in graph.classes[args]:
@@ -37,6 +43,34 @@ def _alternatives(graph, owner, node):
 
 def _allocations(node):
     return int(node.opcode in ("tuple", "dict", "copy-exact-dict"))
+
+
+@lru_cache(maxsize=2)
+def _merge_order(n):
+    # The mapping is opaque. Only the compiler's private empty accumulator
+    # can disappear. A custom mapping retains its complete merge protocol.
+    graph = EGraph(max_nodes=8, max_matches=24)
+    inputs = tuple(graph.add(Node("input", "word", (), i)) for i in range(n))
+    empty = graph.add(Node("dict", "kwargs"))
+    merge = graph.add(Node("merge", "kwargs", (empty, *inputs)))
+    graph.saturate(_alternatives)
+    plan = graph.extract(merge, _allocations)
+    if plan[-1].opcode != "merge-first":
+        return None
+    return tuple(plan[i].value for i in plan[-1].operands)
+
+
+def first_merge_order(has_callable):
+    """Select operand indices for the mapping and optional diagnostic target."""
+    from pcc.proof.eqsat_call import accepts_first
+
+    n = 2 if has_callable else 1
+    order = _merge_order(n)
+    if (type(order) is not tuple or len(order) != n + 1
+            or any(type(i) is not int for i in order)
+            or not accepts_first([], list(range(n)), list(order))):
+        return None
+    return order
 
 
 @lru_cache(maxsize=72)

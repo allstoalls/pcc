@@ -3973,6 +3973,7 @@ class CallObjectLoweringMixin:
                     operands.append(("mapping", expr))
             else:
                 operands.append(("mapping", kwargs_expr))
+        first_order = None
         if operands and operands[0][0] == "explicit":
             # Syntax supplies distinct string names. This first group already
             # builds a private owning dictionary in source evaluation order;
@@ -3981,7 +3982,12 @@ class CallObjectLoweringMixin:
             output = self._emit_slot_call_dict(operands[0][1], span, label)
             operands = operands[1:]
         else:
-            output = self._emit_slot_call_dict((), span, label)
+            if operands:
+                from pcc.ir.eqsat.calls import first_merge_order
+
+                first_order = first_merge_order(callable_root is not None)
+            output = (self._new_slot_call_root(label) if first_order is not None
+                      else self._emit_slot_call_dict((), span, label))
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -3991,6 +3997,21 @@ class CallObjectLoweringMixin:
                 self._cpy_operand_cleanup_block = self._try_err_block
                 source = (self._emit_slot_call_dict(operand, span, label + ".explicit")
                           if kind == "explicit" else self._emit_slot_call_operand(operand, label + ".mapping"))
+                if first_order is not None:
+                    # Publish the very first merge into the still-empty root.
+                    # Later merges need the old contents until the new result
+                    # has an owner, even across an error or a finalizer.
+                    self._try_err_block = self._slot_call_cleanup_block((output, source), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
+                    helper = "py_call_merge_kwargs_unique" if callable_root is None else "py_call_merge_kwargs_for_call"
+                    inputs = (source,) if callable_root is None else (source, callable_root)
+                    self._slot_call_runtime_call(
+                        helper, inputs, result_slot=output, span=span,
+                        suffix_args=(ir.Constant(_CSTR, None),), argument_order=first_order,
+                    )
+                    self._release_slot_call_roots((source,))
+                    first_order = None
+                    continue
                 merged = self._new_slot_call_root(label + ".merged")
                 self._try_err_block = self._slot_call_cleanup_block((output, source, merged), target)
                 self._cpy_operand_cleanup_block = self._try_err_block

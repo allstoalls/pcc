@@ -62,3 +62,42 @@ def test_unproved_mappings_retain_their_protocol(operand):
     body = _function(text)
     assert "@py_obj_call_keywords_borrowed_roots(" not in body
     assert "@py_call_merge_kwargs_for_call(" in body
+
+
+def test_only_the_first_mapping_can_replace_its_empty_accumulator(monkeypatch):
+    from tests.owned_ir_validation import verify_ir_text
+
+    def emitted(arguments):
+        text = _emit(f"def probe(fn, a, b):\n    return fn({arguments})\n")
+        verify_ir_text(text)
+        return _function(text)
+
+    merge = "@py_call_merge_kwargs_for_call("
+    assert calls.first_merge_order(False) == (1, 0)
+    assert calls.first_merge_order(True) == (2, 0, 1)
+    body = emitted("**a, **b")
+    assert body.count(merge) == 2 and body.count(merge + "ptr null,") == 1
+    assert body.count("@pcc_gc_root_move(") == 1
+    assert "@py_dict_new(" not in body
+    assert merge + "ptr null," not in emitted("x=1, **a")
+    monkeypatch.setattr(calls, "_merge_order", lambda n: (2, 1, 0))
+    rejected = emitted("**a")
+    assert merge + "ptr null," not in rejected
+    assert "@py_dict_new(" in rejected and "@pcc_gc_root_move(" in rejected
+
+
+def test_super_and_ordinary_calls_defer_iteration_until_the_mapping_merge():
+    text = _emit("""class Base:
+    def target(self, x, *, key=0):
+        return x + key
+class Child(Base):
+    def relay(self, args, kwargs):
+        return super().target(*args, **kwargs)
+def probe(fn, args, kwargs):
+    return fn(*args, **kwargs)
+""")
+    for name in ("user_binding_Child_relay", "user_binding_probe"):
+        body = _function(text, name)
+        merge = body.index("@py_call_merge_kwargs_for_call(ptr null,")
+        assert merge < body.index("@py_tuple_loop_source(")
+        assert "@py_dict_new(" not in body
