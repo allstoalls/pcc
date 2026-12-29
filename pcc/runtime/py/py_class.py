@@ -346,6 +346,7 @@ py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 
 # Helpers of the other py_class modules.
 _super_raise_message = extern("pcc_class_super_raise_message", (c_int64, c_ptr, c_int64), c_ptr)
+_super_proxy_getattr = extern("pcc_class_super_proxy_getattr", (c_ptr, c_ptr), c_ptr)
 _property_raise_missing = extern("pcc_class_property_raise_missing", (c_ptr, c_ptr, c_ptr), c_void)
 _object_namespace_mutex = extern("pcc_class_object_namespace_mutex", (), c_ptr)
 _object_new_ref = extern("pcc_class_object_new_ref", (c_ptr,), c_ptr)
@@ -3226,6 +3227,7 @@ def _instance_dict_attr(inst, cls, name):
     return got
 
 
+_INSTANCE_LOOKUP_CUSTOM = 2
 _INSTANCE_LOOKUP_VARS = 3
 _INSTANCE_LOOKUP_GETATTR = 4
 _INSTANCE_LOOKUP_GENERIC = 5
@@ -6594,6 +6596,11 @@ def _instance_lookup_rooted(inst, idx: int, name, lookup_kind: int):
                 result = py_obj_getattr(pcc_gc_load_ptr(null(), roots), name)
             else:
                 result = py_instance_vars(pcc_gc_load_ptr(null(), roots))
+        elif lookup_kind == _INSTANCE_LOOKUP_CUSTOM and ptr_eq(cls, global_load_ptr("pcc_type_cls_super")) != 0:
+            # Only the exact, immutable builtin has this hook. Keep the inputs
+            # rooted and pass the name directly instead of boxing it for a
+            # call to super.__getattribute__ that immediately unboxes it.
+            result = _super_proxy_getattr(pcc_gc_load_ptr(null(), roots), name)
         elif lookup_kind != 0:
             result = _instance_getattr_default_rooted(
                 pcc_gc_load_ptr(null(), roots), cls, name, lookup_kind - 1,

@@ -127,6 +127,9 @@ class Both(Row, Next):
 def read_after(start, obj, value):
     return super(start, obj).read(value)
 
+def read_row(obj, value):
+    return super(Row, obj).read(value)
+
 def as_value(obj):
     proxy = super(Row, obj)
     return proxy.__self__ is obj and proxy.__thisclass__ is Row
@@ -147,10 +150,11 @@ def mutate(row):
 row = Row()
 both = Both()
 print(read_after(Row, row, 2), read_after(Row, both, 2), read_after(Next, both, 2))
+print(read_row(row, 2), read_row(both, 2))
 print(super(Row, row).identity() is row, as_value(row), shadow(lambda cls, obj: obj, row))
 print(super(Row, both).owner(), super(Row, Both).owner(), super(Row, both).multiply(4))
 print(super(Row, row).field(record("bound", 1)), events)
-print(mutate(row), read_after(Row, row, 3), events)
+print(mutate(row), read_after(Row, row, 3), read_row(row, 3), events)
 try:
     super(Row, row).fails(record("unexpected", 1))
 except LookupError as error:
@@ -296,6 +300,28 @@ Parent.__self__ = Field()
 Parent.__thisclass__ = "shadow"
 Parent.__self_class__ = Fails()
 print(saved.__self__, saved.__thisclass__, saved.read())
+print(object.__getattribute__(saved, "__thisclass__") is Child,
+      object.__getattribute__(saved, "__self__") is leaf,
+      object.__getattribute__(saved, "__self_class__") is Leaf)
+bound = saved.read
+def replacement(self):
+    return (self is leaf, 2)
+Parent.read = replacement
+print(bound(), saved.read())
+for name in ("__self__", "__thisclass__", "__self_class__"):
+    try:
+        setattr(saved, name, None)
+    except AttributeError as error:
+        print(name, "set", error)
+    try:
+        delattr(saved, name)
+    except AttributeError as error:
+        print(name, "delete", error)
+try:
+    object.__getattribute__(saved, "__dict__")
+except AttributeError:
+    print("no proxy dict")
+print(saved.read())
 try:
     print(saved.__self_class__)
 except AttributeError as error:
@@ -1009,10 +1035,11 @@ def test_explicit_super_uses_the_live_mro_without_allocating_a_proxy(tmp_path):
     assert expected.returncode == 0, expected.stderr
     assert expected.stdout.splitlines() == [
         "3 102 3",
+        "3 102",
         "True True 14",
         "Both Both 8",
         "11 ['get Row', 'bound']",
-        "4 1003 ['get Row', 'bound', 'class', 'object', 'arg']",
+        "4 1003 1003 ['get Row', 'bound', 'class', 'object', 'arg']",
         "descriptor",
         "wrong receiver",
         "missing",
@@ -1033,6 +1060,8 @@ def test_explicit_super_uses_the_live_mro_without_allocating_a_proxy(tmp_path):
     assert plain.count("@py_obj_call_vector_borrowed_roots(") == 1
     for allocation in ("py_super_new", "py_obj_load_method", "py_tuple_new", "py_tuple_from_owned_roots"):
         assert "@" + allocation + "(" not in plain
+    assert "@py_super_method(" in body("read_row")
+    assert "@py_super_new(" not in body("read_row")
     assert "@py_super_new(" in body("as_value")
     assert "@py_super_method(" not in body("shadow")
     mutation = body("mutate")

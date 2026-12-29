@@ -3511,8 +3511,13 @@ def _builtin_instance_setattr_error(o, cls, name) -> int:
             return -1
     if kind >= 0:
         return _no_dict_setattr_error(o, load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET), name)
-    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0 and py_dict_view_kind(o) >= 0:
-        return _builtin_attribute_store_error(o, name)
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+        if (ptr_eq(cls, global_load_ptr("pcc_type_cls_super")) != 0
+                and _names_contain(cstr(" __thisclass__ __self__ __self_class__ "), name) != 0):
+            py_raise_owned(py_exc_new(6, cstr("readonly attribute")))
+            return -1
+        if py_dict_view_kind(o) >= 0:
+            return _builtin_attribute_store_error(o, name)
     return 1
 
 
@@ -3588,6 +3593,19 @@ def _set_mutator_name(name) -> int:
     return 0
 
 
+def _new_super_class():
+    # Keep the operands in the order used by py_super_new. The proxy owns
+    # these references even when an inherited descriptor hides their names.
+    fields = stack_alloc(3 * C_POINTER_SIZE)
+    store_ptr(fields, 0, cstr("__thisclass__"))
+    store_ptr(fields, C_POINTER_SIZE, cstr("__self__"))
+    store_ptr(fields, 2 * C_POINTER_SIZE, cstr("__self_class__"))
+    cls = py_class_new_builtin(cstr("super"), null(), 0, fields, 3)
+    if ptr_is_null(cls) == 0:
+        atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_CLASS_SLOTS_ONLY, "relaxed")
+    return cls
+
+
 def _builtin_type_class_for_tag(tag: int):
     cls = null()
     # Synthetic tag for the first-class ``super`` type object. It is outside
@@ -3595,7 +3613,7 @@ def _builtin_type_class_for_tag(tag: int):
     if tag == -3:
         cls = global_load_ptr("pcc_type_cls_super")
         if ptr_is_null(cls) != 0:
-            cls = py_class_new_builtin(cstr("super"), null(), 0, null(), 0)
+            cls = _new_super_class()
             if ptr_is_null(cls) == 0:
                 py_super_type_init(cls)
                 global_store_ptr("pcc_type_cls_super", cls)

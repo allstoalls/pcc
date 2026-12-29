@@ -274,7 +274,8 @@ py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 _instance_field_load = extern("pcc_class_instance_field_load", (c_ptr, c_int64, c_ptr), c_int64)
-py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_instance_get_field = extern("py_instance_get_field", (c_ptr, c_int32), c_ptr)
+py_instance_set_field = extern("py_instance_set_field", (c_ptr, c_int32, c_ptr), c_void)
 py_frozen_instance_error_class = extern("py_frozen_instance_error_class", (), c_ptr)
 _special_open = extern("pcc_class_special_open", (c_ptr, c_ptr, c_ptr), c_int64)
 _special_error = extern("pcc_class_special_error", (c_ptr,), c_int64)
@@ -4298,10 +4299,18 @@ def _super_own_function(from_cls, receiver, name, code, out_self):
     ``code`` itself is returned when it is the method's compiled entry."""
     if load_i8(name, 0) == 95 and _strs_eq(name, cstr("__class__")) != 0:
         return null()
-    if not _ptr_is_class(from_cls) or ptr_is_null(_super_c_start(receiver, from_cls)) == 0:
+    if not _ptr_is_class(from_cls):
         return null()
-    start_cls = _super_start_type(receiver, from_cls)
-    if ptr_is_null(start_cls) != 0:
+    if _special_native_instance(receiver):
+        # Both operands are native. The instance check already validated
+        # the class slot, so read it with the barrier and walk its live MRO.
+        start_cls = pcc_gc_load_ptr(receiver, ptr_add(receiver, PYINSTANCEOBJECT_CLS_OFFSET))
+    elif _ptr_is_class(receiver):
+        start_cls = _super_start_type(receiver, from_cls)
+        if ptr_is_null(start_cls) != 0:
+            return null()
+    else:
+        # Mixed C types, unbound proxies and errors belong to _super_lookup.
         return null()
     start: int = _super_mro_index(start_cls, from_cls)
     if start < 0:
@@ -4484,14 +4493,36 @@ def _super_lookup(start_cls, from_cls, receiver, name, out_self):
     return found
 
 
-def _super_object_getattribute_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+_SUPER_THIS_CLASS = 0
+_SUPER_SELF = 1
+_SUPER_SELF_CLASS = 2
+
+
+@c_abi_export("pcc_class_super_proxy_getattr")
+def _super_proxy_getattr(receiver, text):
     # Read the stored operands without dispatch. A descriptor in the MRO
     # can shadow the public names without changing these operands.
+    if _strs_eq(text, cstr("__class__")) != 0:
+        return py_obj_getattr_default(receiver, text)
+    start = py_instance_get_field(receiver, _SUPER_SELF_CLASS)
+    this = py_instance_get_field(receiver, _SUPER_THIS_CLASS)
+    obj = py_instance_get_field(receiver, _SUPER_SELF)
+    result = null()
+    if py_err_occurred() == 0:
+        result = py_super_getattr(start, this, obj, text)
+    py_decref(start)
+    py_decref(this)
+    py_decref(obj)
+    return result
+
+
+def _super_object_getattribute_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     receiver = py_tuple_get(args, 0)
     name = py_tuple_get(args, 1)
     text = py_str_utf8(name)
-    result = null()
-    if _strs_eq(text, cstr("__class__")) != 0:
+    if ptr_eq(_object_receiver_class(receiver), global_load_ptr("pcc_type_cls_super")) != 0:
+        result = _super_proxy_getattr(receiver, text)
+    elif _strs_eq(text, cstr("__class__")) != 0:
         result = py_obj_getattr_default(receiver, text)
     else:
         start = py_obj_getattr_default(receiver, cstr("__self_class__"))
@@ -4604,9 +4635,9 @@ def py_super_new(from_cls, receiver):
     made = py_instance_new(cls)
     py_decref(cls)
     if ptr_is_null(made) == 0:
-        py_instance_setattr(made, cstr("__thisclass__"), from_cls)
-        py_instance_setattr(made, cstr("__self__"), receiver)
-        py_instance_setattr(made, cstr("__self_class__"), start)
+        py_instance_set_field(made, _SUPER_THIS_CLASS, from_cls)
+        py_instance_set_field(made, _SUPER_SELF, receiver)
+        py_instance_set_field(made, _SUPER_SELF_CLASS, start)
     return made
 
 
