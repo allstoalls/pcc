@@ -30,13 +30,14 @@ REPOSITORY = "allstoalls/pcc"
 WORKFLOW = ".github/workflows/pcc1-package-parity.yml"
 SOURCE = "pcc/frontends/python/pipeline_import_scan.py"
 # This controller runs without the scripts package; a test keeps these equal to
-# ci_bootstrap_partition marker time budgets and ci_pytest_shards.SHARD_COUNTS
-# and WORKERS.
+# ci_bootstrap_partition marker time budgets and ci_pytest_shards.SHARD_COUNTS,
+# PLATFORM_SHARD_COUNTS and WORKERS.
 BOOTSTRAP_SECONDS = 9000
 INTEGRATION_SECONDS = 3600
 ORDINARY_SHARD_SECONDS = 5400
 INTEGRATION_SHARD_SECONDS = 7200
 SHARD_COUNTS = {"not integration": 24, "integration": 16}
+PLATFORM_SHARD_COUNTS = {"macos-arm64": {"not integration": 8, "integration": 8}}
 WORKERS = {"macos-arm64": 3}
 # Keep the existing master_* receipt keys readable across the branch rename.
 DEFAULT_BRANCH = "main"
@@ -56,8 +57,7 @@ ORIGINAL_JOBS = (
     "validation-plan", "source-validation", "shared-source-validation",
     "source-platform-validation", "source-platform-native-validation", "source-platform-coverage",
     "numpy-source-frontier",
-    "orjson-source-frontier", "ci-plan", "macos-pcc0-regressions",
-    "macos-pcc0-regressions-core", "macos-pcc0-root-joins", "macos-pcc0-float-doc-regressions", "macos-pcc0-indexed-split",
+    "orjson-source-frontier", "ci-plan",
     "worker-prior-preflight", "windows-rss-publication", "other-platform-native-wheel",
     "pcc1-package-parity", "pytest-markers", "pytest-coverage", "cpp17",
 )
@@ -368,7 +368,8 @@ def expected_jobs(plan):
     jobs.update("Worker prior and changed-module gate / " + platform for platform in PLATFORMS)
     jobs.update("Native wheel / " + platform for platform in PLATFORMS if platform != "macos-arm64")
     jobs.update(f"Complete pytest / {platform} / {marker} / {index}/{count}"
-                for platform in PLATFORMS for marker, count in SHARD_COUNTS.items()
+                for platform in PLATFORMS
+                for marker, count in PLATFORM_SHARD_COUNTS.get(platform, SHARD_COUNTS).items()
                 for index in range(1, count + 1))
     jobs.update(f"Complete pytest / {platform} / integration / pressure" for platform in PLATFORMS)
     jobs.add("Every test passed on some platform")

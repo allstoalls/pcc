@@ -107,5 +107,5 @@ def test_registration_retains_original_execution_limits():
     assert shlex.split(config["tool"]["pytest"]["ini_options"]["addopts"]) == [
         "-n", "6", "--dist=loadgroup", "-m", "not integration",
     ]
-    assert run.TIMEOUT == 90
+    assert run.TIMEOUT == 600
     assert run.RSS == run.DISK_FLOOR == 1073741824

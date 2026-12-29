@@ -615,7 +615,7 @@ def run(args):
     require(bool(shard) == (partition not in OWNERS), "every job except an owner runs one shard")
     require(args.marker != "integration" or partition != "all", "an integration job needs its partition")
     if shard:
-        parse_shard(shard, args.marker)
+        parse_shard(shard, args.marker, args.platform)
     out = args.out.resolve()
     require(not out.exists(), "refuse stale marker receipts")
     out.mkdir(parents=True)

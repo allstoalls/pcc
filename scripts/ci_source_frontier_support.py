@@ -163,7 +163,7 @@ def run_ci(root, fixture, script, initial_report, worker, argv=None, *, bounded_
         return 2
     guard = output / "guard"
     guard.mkdir()
-    from scripts.ci_validation_run import guarded_command
+    from scripts.ci_validation_run import TIMEOUT, guarded_command
     command = [sys.executable, str(script), "--output", str(output), "--worker"]
     environment = dict(os.environ)
     environment.update(
@@ -185,7 +185,7 @@ def run_ci(root, fixture, script, initial_report, worker, argv=None, *, bounded_
         resource = json.loads((guard / "result.json").read_text())
         report["guard"] = resource
         complete = (
-            resource.get("status") == "COMPLETE" and resource.get("timeout_s") == 90
+            resource.get("status") == "COMPLETE" and resource.get("timeout_s") == TIMEOUT
             and resource.get("max_tree_rss_bytes") == RSS_BYTES
             and resource.get("returncode") == result.returncode
             and 0 <= resource.get("peak_tree_rss_bytes", RSS_BYTES + 1) <= RSS_BYTES

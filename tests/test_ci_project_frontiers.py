@@ -31,7 +31,7 @@ def test_project_jobs_are_independent_host_lanes_in_the_unified_action(project, 
     assert re.findall(r"(?m)^    needs: (.*)$", body) == ["validation-plan"]
     assert "if: ${{ needs.validation-plan.outputs.source == 'true' }}" in body
     assert "runs-on: ubuntu-24.04" in body
-    assert "timeout-minutes: 5" in body
+    assert "timeout-minutes: 15" in body
     if project == "numpy":
         assert "stock source and generated inputs (not object or package qualification)" in body
     else:
@@ -108,9 +108,9 @@ def test_frontier_children_keep_the_original_resource_limits(tmp_path):
     from scripts import numpy_source_frontier as numpy
     from scripts import ci_source_frontier_support as support
 
-    assert numpy.TIMEOUT == validation.TIMEOUT == 90
+    assert numpy.TIMEOUT == validation.TIMEOUT == 600
     assert numpy.RSS_LIMIT == support.RSS_BYTES == validation.RSS == 1073741824
     command = validation.guarded_command(tmp_path, ["unexecuted-fixture-command"])
-    assert command[command.index("--timeout") + 1] == "90"
+    assert command[command.index("--timeout") + 1] == "600"
     assert command[command.index("--auto-tree-rss-ceiling-bytes") + 1] == "1073741824"
     assert command[command.index("--min-tree-rss-bytes") + 1] == "1073741824"

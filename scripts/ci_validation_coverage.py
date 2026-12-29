@@ -17,11 +17,11 @@ import tomllib
 try:
     from . import ci_validation_run as runner
     from . import ci_validation_owners as owners
-    from .ci_validation_plan import requires_native_inputs
+    from .ci_validation_plan import requires_native_inputs, source_matrix
 except ImportError:
     import ci_validation_run as runner
     import ci_validation_owners as owners
-    from ci_validation_plan import requires_native_inputs
+    from ci_validation_plan import requires_native_inputs, source_matrix
 
 ROOT = Path(__file__).resolve().parents[1]
 HOSTS = {"linux-x86_64": {"platform": "linux-x86_64", "system": "Linux", "machine": "x86_64"},
@@ -58,14 +58,15 @@ def validate_plan(plan, manifest, manifest_sha, current):
     domains = plan.get('domains')
     require(isinstance(domains, list) and domains and domains == sorted(set(domains))
             and set(domains) <= owners.DOMAINS, 'invalid plan domains')
-    expected = [dict(domain=domain, lane=lane) for domain in domains for lane in runner.LANES]
+    expected = source_matrix(domains, plan.get('legacy') is True)
     require(plan.get('matrix') == {'include': expected} and plan.get('source') is bool(expected),
-            'default matrix does not cover all lanes')
+            'default matrix differs from the lanes of this run')
     for field, predicate in (('independent', False), ('native', True)):
         rows = [row for row in expected if requires_native_inputs(**row) is predicate]
         require(plan.get('matrix_' + field) == {'include': rows}
                 and plan.get('source_' + field) is bool(rows), 'native/independent matrix differs')
-    extra = owners.additional_campaigns(domains, manifest)
+    extra = [row for row in owners.additional_campaigns(domains, manifest)
+             if dict(domain=row['domain'], lane=row['lane']) in expected]
     require(plan.get('matrix_platform') == {'include': extra}
             and plan.get('source_platform') is bool(extra), 'platform matrix differs from tracked owners')
     for field, predicate in (('host', False), ('native', True)):
@@ -76,9 +77,9 @@ def validate_plan(plan, manifest, manifest_sha, current):
     return [dict(row, platform=manifest['default_platform']) for row in expected] + extra
 
 
-def guard(directory, allowed, *, timeout_s=runner.TIMEOUT):
+def guard(directory, allowed):
     result = read(directory / 'result.json')
-    require(result.get('status') == 'COMPLETE' and result.get('timeout_s') == timeout_s
+    require(result.get('status') == 'COMPLETE' and result.get('timeout_s') == runner.TIMEOUT
             and result.get('max_tree_rss_bytes') == runner.RSS
             and type(result.get('peak_tree_rss_bytes')) is int
             and 0 <= result['peak_tree_rss_bytes'] <= runner.RSS
@@ -236,8 +237,7 @@ def campaign(artifact, item, manifest, manifest_sha, current, source, root, *, r
         path = directory / f'batch-{index:03}'
         require(read(path / 'selection.json') == expected, 'batch selection differs')
         live_host(path, HOSTS[platform])
-        timeout_s = runner.campaign_batch_timeout(batch, domain, lane, platform=platform)
-        code = guard(path, (0, 1), timeout_s=timeout_s)
+        code = guard(path, (0, 1))
         files = {row['file'] for row in batch}
         workers = runner.campaign_batch_workers(batch, domain, lane, compile_files, compile_workers,
                                                 platform=platform)

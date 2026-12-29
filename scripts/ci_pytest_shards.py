@@ -14,6 +14,10 @@ from pathlib import Path
 import re
 
 SHARD_COUNTS = {"not integration": 24, "integration": 16}
+# GitHub starts only a few macOS jobs at a time and cancels one that waits six
+# hours. Of 43 pytest jobs in run 52462164398, 25 never started, while the
+# others ran for 24 minutes on average.
+PLATFORM_SHARD_COUNTS = {"macos-arm64": {"not integration": 8, "integration": 8}}
 # pyproject.toml starts six workers. Each holds about 300 MiB after collection,
 # so on a hosted macOS runner, which has three cores and leaves the tests less
 # than 3 GiB, six of them leave no room for the programs they start.
@@ -46,16 +50,22 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def shard_names(marker):
-    count = SHARD_COUNTS[marker]
+def shard_count(marker, platform):
+    return PLATFORM_SHARD_COUNTS.get(platform, SHARD_COUNTS)[marker]
+
+
+def shard_names(marker, platform):
+    count = shard_count(marker, platform)
     return [f"{index}/{count}" for index in range(1, count + 1)]
 
 
-def parse_shard(text, marker):
+def parse_shard(text, marker, platform=None):
+    """The number of jobs that share the group. Without a platform any platform's number will do."""
     match = re.fullmatch(r"([1-9][0-9]*)/([1-9][0-9]*)", text or "")
-    require(match is not None and int(match[2]) == SHARD_COUNTS[marker]
-            and int(match[1]) <= SHARD_COUNTS[marker], "invalid pytest shard")
-    return int(match[1])
+    platforms = [platform] if platform else [None, *PLATFORM_SHARD_COUNTS]
+    require(match is not None and int(match[2]) in {shard_count(marker, name) for name in platforms}
+            and int(match[1]) <= int(match[2]), "invalid pytest shard")
+    return int(match[2])
 
 
 def is_test_file(name):
@@ -73,11 +83,11 @@ def test_files(root):
     return sorted(rows)
 
 
-def assign(files, marker):
+def assign(files, marker, count):
     """Give the longest remaining file to the least loaded job."""
     require(len(set(files)) == len(files), "invalid pytest shard input")
     measured, default = MEASURED[marker]
-    loads = [0] * SHARD_COUNTS[marker]
+    loads = [0] * count
     shards = [[] for _ in loads]
     for path in sorted(files, key=lambda path: (-measured.get(path, default), path)):
         target = min(range(len(loads)), key=lambda index: (loads[index], index))
@@ -86,13 +96,13 @@ def assign(files, marker):
     return [sorted(paths) for paths in shards]
 
 
-def file_plan(files, marker):
-    return dict(zip(shard_names(marker), assign(files, marker)))
+def file_plan(files, marker, platform):
+    return dict(zip(shard_names(marker, platform), assign(files, marker, shard_count(marker, platform))))
 
 
 def files_for_shard(files, shard, marker):
-    parse_shard(shard, marker)
-    return file_plan(files, marker)[shard]
+    count = parse_shard(shard, marker)
+    return assign(files, marker, count)[int(shard.split("/")[0]) - 1]
 
 
 def shard_files(root, shard, marker):

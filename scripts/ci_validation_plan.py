@@ -23,6 +23,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BRANCH = "main"
 LANGUAGES = ("cpp", "rust", "java", "go")
 LANES = ("ordinary", "integration", "reference")
+REFERENCE_LANES = {"go": ("integration", "reference"), "java": ("integration", "reference"), "rust": LANES}
 SCOPES = ("auto", "frontends", "cpp", "rust", "java", "go", "shared", "legacy", "all")
 SHA = re.compile(r"[0-9a-f]{40}\Z")
 JAVA_MANAGED_ABI_INPUTS = frozenset({
@@ -75,6 +76,18 @@ def requires_native_inputs(domain, lane, *, platform=None):
     return lane in LANES and (
         domain == "shared" or (lane == "integration" and domain in {"cpp", "ci-contracts"})
     )
+
+
+def source_matrix(domains, legacy):
+    """The source lanes of a run.
+
+    The complete pytest starts with the legacy gates. It runs every test of
+    the source lanes on four platforms, and scripts/ci_pytest_coverage.py
+    requires a pass of each one. Its jobs install no Go, Java or Rust
+    reference compiler, so only the lanes that need one run beside it.
+    """
+    lanes = REFERENCE_LANES if legacy else dict.fromkeys(domains, LANES)
+    return [{"domain": domain, "lane": lane} for domain in sorted(domains) for lane in lanes.get(domain, ())]
 
 
 def dispatch_full_chain(inputs):
@@ -153,9 +166,10 @@ def select(changes, *, scope="auto", before=None, after=None, full_chain=False, 
         legacy = True
         domains.update((*LANGUAGES, "shared", "ci-contracts"))
     # Explicit manual selection may add obligations, never subtract changes.
-    matrix = [{"domain": domain, "lane": lane} for domain in sorted(domains) for lane in LANES]
+    matrix = source_matrix(domains, legacy)
     manifest, manifest_digest = read_manifest(ROOT) if ownership_manifest is None else ownership_manifest
-    platform_campaigns = additional_campaigns(sorted(domains), manifest)
+    platform_campaigns = [row for row in additional_campaigns(sorted(domains), manifest)
+                          if {"domain": row["domain"], "lane": row["lane"]} in matrix]
     platform_native = [row for row in platform_campaigns
                        if requires_native_inputs(row["domain"], row["lane"], platform=row["platform"])]
     platform_host = [row for row in platform_campaigns if row not in platform_native]

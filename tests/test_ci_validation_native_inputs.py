@@ -312,7 +312,7 @@ def test_native_runner_admits_before_collection_and_keeps_existing_resource_cont
     assert source.index('ci_validation_native_inputs.admit(') < source.index('shards = collection_plan(files)')
     assert 'env.update(native_updates)' in source
     assert 'ci_validation_native_inputs.verify_after(ROOT, native_inputs)' in source
-    assert 'TIMEOUT = 90' in source and 'RSS = 1073741824' in source
+    assert 'TIMEOUT = 600' in source and 'RSS = 1073741824' in source
     assert 'PCC_TEST_NO_NATIVE_PROVISIONING="1"' in source
     assert 'ensure_target_runtime' not in source and 'prepare_runtime' not in source
 
@@ -343,7 +343,9 @@ def test_source_job_matrices_are_an_exact_disjoint_partition(changes, scope):
     assert result['source_independent'] is bool(independent)
     assert result['source_native'] is bool(native_rows)
     assert result['source'] is bool(complete)
-    assert set(identity(complete)) == {(domain, lane) for domain in result['domains'] for lane in planner.LANES}
+    # The complete pytest of the legacy gates runs every lane that needs no reference compiler.
+    lanes = planner.REFERENCE_LANES if result['legacy'] else dict.fromkeys(result['domains'], planner.LANES)
+    assert set(identity(complete)) == {(domain, lane) for domain in result['domains'] for lane in lanes.get(domain, ())}
 
 
 @pytest.mark.parametrize('language', planner.LANGUAGES)
@@ -406,8 +408,7 @@ def test_workflow_consumes_same_run_attempt_bundle_only_in_native_job():
     for job in (independent, consumer):
         assert 'PCC_TEST_NO_NATIVE_PROVISIONING: "1"' in job
         assert 'PCC_NO_AUTO_PCC1: "1"' in job
-        minutes = 30 if job is consumer else 15
-        assert f'timeout-minutes: {minutes}' in job and 'continue-on-error' not in job
+        assert 'timeout-minutes: 45' in job and 'continue-on-error' not in job
         assert job.count('scripts/ci_validation_run.py') == 1
         assert 'name: Source / ${{ matrix.domain }} / ${{ matrix.lane }}' in job
         assert 'name: source-${{ matrix.domain }}-${{ matrix.lane }}-linux-x86_64-${{ github.sha }}-${{ github.run_attempt }}' in job
@@ -506,7 +507,8 @@ def test_dispatch_planner_validates_full_chain_before_any_job_output(
         assert result['domains'] == sorted((*planner.LANGUAGES, 'shared', 'ci-contracts'))
         assert result['matrix_native_stage1']['include'] == list(planner.NATIVE_PLATFORMS)
         assert result['matrix']['include'] == [
-            {'domain': domain, 'lane': lane} for domain in result['domains'] for lane in planner.LANES]
+            {'domain': domain, 'lane': lane} for domain in result['domains']
+            for lane in planner.REFERENCE_LANES.get(domain, ())]
     else:
         assert not result['legacy'] and result['domains'] == [language]
         expected = list(planner.NATIVE_PLATFORMS[:1]) if language in {'cpp', 'rust'} else []

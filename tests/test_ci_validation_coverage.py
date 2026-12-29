@@ -16,6 +16,7 @@ import pytest
 
 from scripts import ci_validation_coverage as coverage
 from scripts import ci_validation_owners as owners
+from scripts import ci_validation_plan as planner
 from scripts import ci_validation_run as runner
 
 
@@ -207,7 +208,7 @@ def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='referenc
         directory.mkdir()
         directories[(lane, platform)] = directory
         partition = owners.partition(raw, manifest, domain, lane, platform, complete=platform == 'linux-x86_64')
-        receipt = dict(domain=domain, lane=lane, workers=6, dist='loadgroup', timeout_s=90, rss_bytes=runner.RSS,
+        receipt = dict(domain=domain, lane=lane, workers=6, dist='loadgroup', timeout_s=runner.TIMEOUT, rss_bytes=runner.RSS,
                        group_policy={}, compile_worker_batches={'workers': compile_workers, 'files': compile_files},
                        unattempted=[], unrun=[], collection_pending_modules=[],
                        raw_union_count=len(raw), lane_count=len(partition['local_nodeids']), batches=[])
@@ -275,7 +276,7 @@ def model(tmp_path, monkeypatch, *, owner_deselected=False, owned_lane='referenc
         collection_events += [dict(event='collected', nodeids=selected),
             dict(event='finish', exitstatus=0, testsfailed=0, testscollected=len(selected))]
         events(collect / 'live.jsonl', collection_events)
-        guarded = dict(status='COMPLETE', timeout_s=90, max_tree_rss_bytes=runner.RSS,
+        guarded = dict(status='COMPLETE', timeout_s=runner.TIMEOUT, max_tree_rss_bytes=runner.RSS,
                        peak_tree_rss_bytes=1000, returncode=0)
         put(collect / 'result.json', guarded)
         part = runner.summarize_collection(collect, local_files, 0)
@@ -389,6 +390,8 @@ def test_a_test_of_the_complete_pytest_is_listed_as_pending_and_never_passed(tmp
     assert result['status'] == 'FAIL' and result['errors'] == [] and result['complete_pytest'] == []
     assert [(row['nodeid'], row['reason']) for row in result['unresolved']] == [
         (node, 'this run plans no complete pytest')]
+    # The model has all three lanes; with the complete pytest only some of them run.
+    monkeypatch.setitem(planner.REFERENCE_LANES, 'go', planner.LANES)
     mutate(data['plan'], lambda plan: plan.update(legacy=True))
     result = join(data)
     pending = dict(domain='go', lane='ordinary', nodeid=node, platform='linux-aarch64', tools=[],
@@ -416,6 +419,7 @@ def test_a_test_of_the_complete_pytest_is_listed_as_pending_and_never_passed(tmp
 
 def test_a_test_gated_away_without_an_owner_keeps_the_lane_incomplete(tmp_path, monkeypatch):
     data = model(tmp_path, monkeypatch, elsewhere='unowned')
+    monkeypatch.setitem(planner.REFERENCE_LANES, 'go', planner.LANES)
     mutate(data['plan'], lambda plan: plan.update(legacy=True))
     receipt = json.loads((data['directories'][('ordinary', 'linux-x86_64')] / 'receipt.json').read_text())
     assert receipt['status'] == 'INCOMPLETE_UNRUN'
@@ -663,7 +667,7 @@ def test_incomplete_or_forged_models_never_green(tmp_path, monkeypatch, fault):
     elif fault == 'guard-missing':
         (batch / 'result.json').unlink()
     elif fault in {'timeout', 'rss', 'cleanup'}:
-        change = {'timeout': {'timeout_s': 91}, 'rss': {'peak_tree_rss_bytes': runner.RSS + 1},
+        change = {'timeout': {'timeout_s': 601}, 'rss': {'peak_tree_rss_bytes': runner.RSS + 1},
                   'cleanup': {'post_exit_cleanup_pids': [99]}}[fault]
         mutate(batch / 'result.json', lambda row: row.update(change))
     elif fault in {'phase', 'skip', 'xfail', 'xpass', 'subtest'}:
@@ -740,8 +744,8 @@ def test_exact_handoff_source_transfer_requires_same_run_mac_execution(tmp_path,
     if fault == "missing-owner-with-dedicated-green":
         # A different dedicated gate's receipt is not a source campaign
         # producer, even if it describes the exact node and says PASS.
-        mac.rename(data["artifacts"] / "macos-pcc0-indexed-split-receipts")
-        put(data["artifacts"] / "macos-pcc0-indexed-split-receipts/qualification.json",
+        mac.rename(data["artifacts"] / "another-receipts")
+        put(data["artifacts"] / "another-receipts/qualification.json",
             dict(status="PASS", source_commit="a" * 40,
                  gates={"indexed-handoff-closure": dict(status="PASS", executed_nodes=[HANDOFF_NODE])}))
     elif fault in ("stale-source", "stale-provider"):

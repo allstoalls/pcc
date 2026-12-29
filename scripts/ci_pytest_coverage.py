@@ -111,9 +111,9 @@ def read_shards(directories, platform, marker, commit, files):
     receipts = [(directory, read_receipt(directory, platform, marker, partition, commit))
                 for directory in directories]
     names = [receipt.get("shard") for _, receipt in receipts]
-    require(sorted(map(str, names)) == sorted(shard_names(marker)),
+    require(sorted(map(str, names)) == sorted(shard_names(marker, platform)),
             f"{platform}: pytest jobs are missing or repeated: {sorted(map(str, names))}")
-    planned = file_plan(files, marker)
+    planned = file_plan(files, marker, platform)
     for directory, receipt in receipts:
         shard = receipt["shard"]
         if receipt.get("status") not in ("PASS", "PASS_WITH_GAPS"):

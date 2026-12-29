@@ -19,10 +19,11 @@ PHASES = ("setup", "call", "teardown")
 MARKERS = tuple(shards.SHARD_COUNTS)
 
 
+@pytest.mark.parametrize("platform", ["linux-x86_64", "macos-arm64"])
 @pytest.mark.parametrize("marker", MARKERS)
-def test_shards_own_every_test_file_exactly_once(marker):
+def test_shards_own_every_test_file_exactly_once(marker, platform):
     files = shards.test_files(markers.ROOT)
-    count = shards.SHARD_COUNTS[marker]
+    count = shards.shard_count(marker, platform)
     parts = [shards.shard_files(markers.ROOT, f"{index}/{count}", marker) for index in range(1, count + 1)]
     assert sorted(path for part in parts for path in part) == files
     assert "tests/test_ci_pytest_coverage.py" in files and len(files) > 4000
@@ -81,17 +82,17 @@ def test_invalid_shard_is_refused(text):
 def test_heaviest_files_go_to_different_jobs():
     measured, _ = shards.MEASURED["not integration"]
     names = ["light%02d" % index for index in range(30)] + list(measured)
-    parts = shards.assign(names, "not integration")
+    parts = shards.assign(names, "not integration", 24)
     assert sorted(sum(parts, [])) == sorted(names)
     heaviest = sorted(measured, key=measured.get)[-len(parts):]
     assert all(len(set(part) & set(heaviest)) == 1 for part in parts)
     with pytest.raises(ValueError, match="shard input"):
-        shards.assign(["same", "same"], "integration")
+        shards.assign(["same", "same"], "integration", 16)
 
 
 def planned_jobs(tmp_path, selection, full_chain="false"):
     workflow = (markers.ROOT / ".github/workflows/pcc1-package-parity.yml").read_text()
-    plan = workflow.split("\n  ci-plan:\n", 1)[1].split("\n  macos-pcc0-regressions:\n", 1)[0]
+    plan = workflow.split("\n  ci-plan:\n", 1)[1].split("\n  worker-prior-preflight:\n", 1)[0]
     script = plan.split("        run: |\n", 1)[1]
     script = "\n".join(line[10:] for line in script.splitlines() if line.startswith(" " * 10) or not line)
     output = tmp_path / "output"
@@ -105,11 +106,11 @@ def planned_jobs(tmp_path, selection, full_chain="false"):
 def test_workflow_runs_each_shard_once_per_platform(tmp_path):
     jobs, chosen = planned_jobs(tmp_path, "both")
     assert chosen == list(MARKERS)
-    assert len({(row["platform"], row["marker"], row["id"]) for row in jobs}) == len(jobs) == 4 * (24 + 16 + 1)
+    assert len({(row["platform"], row["marker"], row["id"]) for row in jobs}) == len(jobs) == 3 * (24 + 16 + 1) + 8 + 8 + 1
     for platform in coverage.PLATFORMS:
-        for marker, count in shards.SHARD_COUNTS.items():
+        for marker in MARKERS:
             rows = [row for row in jobs if (row["platform"], row["marker"]) == (platform, marker)]
-            assert [row["shard"] for row in rows if row["shard"]] == shards.shard_names(marker)
+            assert [row["shard"] for row in rows if row["shard"]] == shards.shard_names(marker, platform)
             assert {row["partition"] for row in rows if row["shard"]} == {
                 "remainder" if marker == "integration" else "all"}
             assert [row["partition"] for row in rows if not row["shard"]] == ["pressure"] * (marker == "integration")
@@ -177,7 +178,6 @@ def artifacts(root, files, ran, status=None, marker="not integration"):
     """Write the reports of every job; ran: platform -> node -> outcome."""
     nodes = sorted(set().union(*ran.values()) | {path + "::test_host" for path in files})
     group = "remainder" if marker == "integration" else "all"
-    assignments = shards.file_plan(files, marker)
     owners = [node for owned in partition.OWNERS.values() for node in owned] if marker == "integration" else []
 
     def receipt(directory, platform, name, owner, **extra):
@@ -187,7 +187,7 @@ def artifacts(root, files, ran, status=None, marker="not integration"):
             "status": (status or {}).get((platform, name), "PASS"), **extra}))
 
     for platform in coverage.PLATFORMS:
-        for shard, owned in assignments.items():
+        for shard, owned in shards.file_plan(files, marker, platform).items():
             job = root / f"pytest-marker-{platform}-{marker}-{shard.replace('/', '-of-')}-1-1" / marker
             receipt(job, platform, shard, group, shard=shard)
             expected = [node for node in nodes if node.split("::")[0] in owned]
@@ -343,7 +343,7 @@ def test_every_platform_needs_its_owner_jobs(tmp_path, owner):
 def test_failed_integration_job_is_not_hidden_by_other_platforms(tmp_path):
     files = sorted(FILES + OWNED)
     ran = {name: {path + "::test_host": "passed" for path in files} for name in coverage.PLATFORMS}
-    shard = shards.shard_names("integration")[0]
+    shard = shards.shard_names("integration", "linux-x86_64")[0]
     root = artifacts(tmp_path / "failed", files, ran, {("linux-x86_64", shard): "FAIL"}, "integration")
     result = coverage.coverage(root, COMMIT, files, "integration")
     assert result["status"] == "FAIL" and result["failed_jobs"] == ["linux-x86_64 " + shard]
@@ -481,8 +481,8 @@ def _run_prerequisite_inventory(tmp_path, monkeypatch, planned, artifacts, jobs,
 
 
 @pytest.mark.parametrize("selection,full_chain,count", [
-    ("both", "false", 164), ("integration", "false", 68),
-    ("not integration", "false", 96), ("not integration", "true", 113),
+    ("both", "false", 140), ("integration", "false", 60),
+    ("not integration", "false", 80), ("not integration", "true", 89),
 ])
 def test_stage1_prerequisite_every_missing_shard_is_explicit_unrun(tmp_path, monkeypatch, selection, full_chain, count):
     planned, _ = planned_jobs(tmp_path, selection, full_chain)

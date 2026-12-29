@@ -49,7 +49,7 @@ def test_darwin_cpp_ordinary_splits_only_the_measured_serial_pack(tmp_path):
         command = run.pytest_command(tmp_path, sorted({r["file"] for r in batch}), workers=workers)
         assert command[command.index("-n") + 1] == "4"
         guard = run.guarded_command(tmp_path, command)
-        assert guard[guard.index("--timeout") + 1] == "90"
+        assert guard[guard.index("--timeout") + 1] == str(run.TIMEOUT)
         assert guard[guard.index("--auto-tree-rss-ceiling-bytes") + 1] == "1073741824"
         assert guard[guard.index("--min-tree-rss-bytes") + 1] == "1073741824"
     # A timeout in either new session still stops admission; no inferred green.

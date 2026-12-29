@@ -29,7 +29,9 @@ except ImportError:
 
 ROOT = Path(__file__).resolve().parents[1]
 LANES = ("ordinary", "integration", "reference")
-TIMEOUT = 90
+# A limit for a guarded process that hangs. One compile of a large native
+# program takes more than 90 seconds on a hosted runner.
+TIMEOUT = 600
 RSS = 1073741824
 DISK_FLOOR = 1073741824
 COLLECTION_MODULES = 10
@@ -965,40 +967,13 @@ def receipt_compiler_inputs(directory, native_inputs, source, environment):
     return dict(receipt, compiler=str(compiler)), dict.fromkeys(RECEIPT_COMPILER_NODES, str(compiler))
 
 
-# Run 51911397748 exhausted the default 90-second guard on these exact
-# singleton host compilations (peaks below 463 MB). The weakset compiler's
-# unchanged inner limit alone is 400 seconds. Allow the compiler to finish
-# or report its own failure while preserving the same 1-GiB resource cap.
-LINUX_EXTENDED_SINGLETON_TIMEOUTS = {
-    ("shared", "ordinary",
-     "tests/python/test_native_c_parse_driver.py::test_compiled_driver_builds_and_calls_native_action_table"): 600,
-    ("shared", "integration",
-     "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc0]"): 600,
-    ("ci-contracts", "integration",
-     "tests/python/test_ci_weakset_owners.py::test_ci_weakset_explicit_owners[weakset_order-pcc0]"): 600,
-    # Run 51983942895 batch-004 hit 90s during the actual pcc0 driver
-    # (471531520-byte tree peak). It compiles once before six independently
-    # bounded 20s executions. Keep the 1-GiB cap, inner case deadlines and
-    # exact receipt inventory; admit enough outer time for those contracts.
-    ("ci-contracts", "integration",
-     "tests/python/test_worker_resource_plan.py::test_resource_acceptance_driver_native_five_collectors[pcc0]"): 600,
-}
-
-
-def campaign_batch_timeout(batch, domain, lane, *, platform=None):
-    if platform == "linux-x86_64" and len(batch) == 1:
-        return LINUX_EXTENDED_SINGLETON_TIMEOUTS.get(
-            (domain, lane, batch[0]["canonical_nodeid"]), TIMEOUT)
-    return TIMEOUT
-
-
-def guarded_command(directory, command, *, timeout_s=TIMEOUT):
+def guarded_command(directory, command):
     # Equal admission floor/ceiling keeps the original exact cap. The shared
     # selector observes Linux MemAvailable/cgroup headroom or Darwin's existing
     # reclaimable/swap/disk policy; an explicit cap plus Darwin-only preflight
     # would reject every Linux invocation before pytest can start.
     return [sys.executable, str(ROOT / "scripts/run_process_tree_sample.py"),
-            "--timeout", str(timeout_s), "--auto-tree-rss-ceiling-bytes", str(RSS),
+            "--timeout", str(TIMEOUT), "--auto-tree-rss-ceiling-bytes", str(RSS),
             "--min-tree-rss-bytes", str(RSS),
             "--performance-lock", "--process-rss-history", "--darwin-preflight-reserve-bytes", "536870912",
             "--cwd", str(ROOT), "--result", str(directory / "result.json"),
@@ -1064,7 +1039,7 @@ def identity():
     return result
 
 
-def run_guard(directory, command, environment, original, *, timeout_s=TIMEOUT):
+def run_guard(directory, command, environment, original):
     if identity() != original:
         raise ValueError("source identity changed before batch")
     if shutil.disk_usage(directory).free < DISK_FLOOR:
@@ -1074,9 +1049,9 @@ def run_guard(directory, command, environment, original, *, timeout_s=TIMEOUT):
     # A nested/synthetic measurement with a different state cannot inherit it.
     environment = dict(environment, PCC_WORKER_POOL_ADMISSION_STATE=str(
         (directory / "result.json.worker-rss.tsv").absolute()))
-    wrapper = subprocess.run(guarded_command(directory, command, timeout_s=timeout_s), cwd=ROOT, env=environment, check=False)
+    wrapper = subprocess.run(guarded_command(directory, command), cwd=ROOT, env=environment, check=False)
     result = json.loads((directory / "result.json").read_text())
-    if (result["status"] != "COMPLETE" or result["timeout_s"] != timeout_s or
+    if (result["status"] != "COMPLETE" or result["timeout_s"] != TIMEOUT or
             result["max_tree_rss_bytes"] != RSS or result["peak_tree_rss_bytes"] > RSS or
             result.get("post_exit_cleanup_pids")):
         raise ValueError("resource/guard anomaly; no later batch admitted")
@@ -1540,11 +1515,9 @@ def run(args):
             batch_environment = packed_link_trace_environment(env, directory, expected, packed_link_trace)
             batch_environment = singleton_compile_environment(batch_environment, batch, args.domain, args.lane)
             code, guard_error = None, None
-            timeout_s = campaign_batch_timeout(batch, args.domain, args.lane, platform=platform)
             try:
                 code = run_guard(directory, pytest_command(directory, sorted({row["file"] for row in batch}),
-                                                           workers=workers), batch_environment, original,
-                                 timeout_s=timeout_s)
+                                                           workers=workers), batch_environment, original)
             except Exception as error:
                 guard_error = type(error).__name__ + ": " + str(error)
             batch_files = {row["file"] for row in batch}

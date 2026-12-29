@@ -69,19 +69,18 @@ def test_manifest_optional_input_and_shared_scope_preserve_full_producers():
     result = plan.select([("M", "pcc/backend/shared.py")], ownership_manifest=(manifest, "fixture-digest"))
     assert result["ownership_manifest_sha256"] == "fixture-digest"
     assert result["matrix_native_stage1"]["include"] == list(plan.NATIVE_PLATFORMS)
-    expected = {(domain, lane) for domain in (*plan.LANGUAGES, "shared", "ci-contracts") for lane in plan.LANES}
-    assert {(row["domain"], row["lane"]) for row in result["matrix"]["include"]} == expected
-    assert result["legacy"] and result["source_platform"]
+    # The complete pytest runs beside these lanes, on macOS too.
+    assert [(row["domain"], row["lane"]) for row in result["matrix"]["include"]] == [
+        ("go", "integration"), ("go", "reference"), ("java", "integration"), ("java", "reference"),
+        ("rust", "ordinary"), ("rust", "integration"), ("rust", "reference")]
+    assert [(row["domain"], row["lane"]) for row in result["matrix_platform"]["include"]] == [
+        ("java", "integration"), ("rust", "ordinary")]
+    assert result["legacy"] and result["source_platform"] and not result["source_platform_native"]
 
 
 def test_shared_native_darwin_owner_is_explicit_and_preserves_linux_coverage():
     manifest = json.loads((ROOT / "scripts/data/ci_validation_owners.json").read_text())
-    result = plan.select([("M", "pcc/backend/shared.py")], ownership_manifest=(manifest, "fixture-digest"))
     row = {"domain": "shared", "lane": "integration", "platform": "macos-arm64", "runner": "macos-15"}
-    assert result["source_platform_native"] and result["matrix_platform_native"] == {"include": [row]}
-    assert row in result["matrix_platform"]["include"]
-    assert row not in result["matrix_platform_host"]["include"]
-    assert {"domain": "shared", "lane": "integration"} in result["matrix_native"]["include"]
     producer = job("pcc1-package-parity")
     assert "outputs.source_platform_native == 'true'" in producer
     assert "!cancelled() && needs.validation-plan.outputs.legacy == 'true' && steps.stage1_export.outcome == 'success'" in producer
@@ -89,6 +88,9 @@ def test_shared_native_darwin_owner_is_explicit_and_preserves_linux_coverage():
         only = plan.select([("M", source)], ownership_manifest=(manifest, "fixture-digest"))
         assert not only["legacy"] and only["source_platform_native"]
         assert only["matrix_platform_native"] == {"include": [row]}
+        assert row in only["matrix_platform"]["include"]
+        assert row not in only["matrix_platform_host"]["include"]
+        assert {"domain": "shared", "lane": "integration"} in only["matrix_native"]["include"]
 
 
 def test_plan_retains_exact_workflow_context_and_outputs():
@@ -107,8 +109,7 @@ def test_all_source_producers_keep_original_guards_and_frozen_sparse_inputs():
     for name in ("source-validation", "shared-source-validation", "source-platform-validation",
                  "source-platform-native-validation"):
         text = job(name)
-        minutes = 30 if name == "shared-source-validation" else 15
-        assert f"timeout-minutes: {minutes}" in text and "fail-fast: false" in text
+        assert "timeout-minutes: 45" in text and "fail-fast: false" in text
         assert "continue-on-error:" not in text
         assert "python-version-file: .python-version" in text
         assert "uv sync --frozen --dev --no-install-project" in text
@@ -122,7 +123,7 @@ def test_all_source_producers_keep_original_guards_and_frozen_sparse_inputs():
         assert f"source-${{{{ matrix.domain }}}}-${{{{ matrix.lane }}}}-{platform}-${{{{ github.sha }}}}-${{{{ github.run_attempt }}}}" in text
         assert f'--platform "{platform}"' in text or f"--platform {platform}" in text
     runner = (ROOT / "scripts/ci_validation_run.py").read_text()
-    assert "TIMEOUT = 90" in runner and "RSS = 1073741824" in runner and "DISK_FLOOR = 1073741824" in runner
+    assert "TIMEOUT = 600" in runner and "RSS = 1073741824" in runner and "DISK_FLOOR = 1073741824" in runner
     assert '"6"' in runner and '"loadgroup"' in runner
     assert '"tools-before.json"' in runner and '"tools-after.json"' in runner
     assert '"source-before.json"' in runner and '"source-after.json"' in runner

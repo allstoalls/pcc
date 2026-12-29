@@ -113,16 +113,14 @@ def test_workflow_opt_in_is_false_and_all_original_dependencies_are_preserved():
         assert "github.event_name == 'workflow_dispatch' && inputs.performance_ab" in job
         assert "continue-on-error" not in job
     assert "needs.pcc-ab-qualification.result == 'success'" in workflow_job("pcc-compile-ab")
-    assert {"source-platform-native-validation", "macos-pcc0-regressions",
-            "macos-pcc0-regressions-core", "macos-pcc0-root-joins"} <= set(gate.ORIGINAL_JOBS)
+    assert {"source-platform-native-validation", "worker-prior-preflight"} <= set(gate.ORIGINAL_JOBS)
 
 
 @pytest.mark.parametrize("result", [None, "failure", "skipped", "cancelled"])
 def test_native_source_owner_is_a_mandatory_ab_prerequisite(tmp_path, monkeypatch, result):
     selected = {"current": "exact-selector"}
     monkeypatch.setattr(gate, "current_selection", lambda: selected)
-    for owner in ("source-platform-native-validation", "macos-pcc0-regressions",
-                  "macos-pcc0-regressions-core", "macos-pcc0-root-joins"):
+    for owner in ("source-platform-native-validation", "worker-prior-preflight"):
         needs = {name: {"result": "success"} for name in gate.ORIGINAL_JOBS}
         assert owner in needs
         if result is None:
@@ -377,7 +375,7 @@ def test_whole_source_plan_cannot_be_a_scope_label_only():
     jobs = gate.expected_jobs(plan)
     platforms = ("linux-x86_64", "linux-aarch64", "macos-arm64", "windows-x86_64")
     shards = {f"Complete pytest / {platform} / {marker} / {name}"
-              for platform in platforms for marker in SHARD_COUNTS for name in shard_names(marker)}
+              for platform in platforms for marker in SHARD_COUNTS for name in shard_names(marker, platform)}
     shards.update(f"Complete pytest / {platform} / integration / pressure" for platform in platforms)
     assert {name for name in jobs if name.startswith("Complete pytest / ")} == shards
     assert "Linux x86_64 owned ELF and Clang++ reference" in jobs
@@ -457,7 +455,6 @@ def test_request_route_prepares_only_inside_guarded_entry_and_declares_stage_gap
 def test_original_source_lane_resource_defaults_remain_owned_by_existing_runner():
     source = (ROOT / "scripts/ci_validation_run.py").read_text()
     assert "1073741824" in source or "1024**3" in source or "1024 ** 3" in source
-    assert "90" in source
     markers = (ROOT / "scripts/ci_pytest_markers.py").read_text()
     assert 'TIMEOUTS = {"not integration": ORDINARY_SHARD_SECONDS, "integration": INTEGRATION_SECONDS}' in markers
     from scripts.ci_bootstrap_partition import BOOTSTRAP_SECONDS, INTEGRATION_SECONDS, ORDINARY_SHARD_SECONDS, INTEGRATION_SHARD_SECONDS
@@ -465,8 +462,8 @@ def test_original_source_lane_resource_defaults_remain_owned_by_existing_runner(
     assert gate.INTEGRATION_SECONDS == INTEGRATION_SECONDS == 3600
     assert gate.ORDINARY_SHARD_SECONDS == ORDINARY_SHARD_SECONDS == 5400
     assert gate.INTEGRATION_SHARD_SECONDS == INTEGRATION_SHARD_SECONDS == 7200
-    from scripts.ci_pytest_shards import DEFAULT_WORKERS, SHARD_COUNTS, WORKERS
-    assert gate.SHARD_COUNTS == SHARD_COUNTS
+    from scripts.ci_pytest_shards import DEFAULT_WORKERS, PLATFORM_SHARD_COUNTS, SHARD_COUNTS, WORKERS
+    assert (gate.SHARD_COUNTS, gate.PLATFORM_SHARD_COUNTS) == (SHARD_COUNTS, PLATFORM_SHARD_COUNTS)
     assert gate.WORKERS == WORKERS and DEFAULT_WORKERS == 6
     assert 'len(inventories) == workers' in markers
 

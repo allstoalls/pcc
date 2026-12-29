@@ -110,7 +110,7 @@ def test_linux_shared_ordinary_pressure_partition_preserves_ownership_and_bounds
         command = run.pytest_command(tmp_path, sorted({row["file"] for row in batch}), workers=4)
         assert command[command.index("-n") + 1] == "4"
         guarded = run.guarded_command(tmp_path, command)
-        assert guarded[guarded.index("--timeout") + 1] == "90"
+        assert guarded[guarded.index("--timeout") + 1] == str(run.TIMEOUT)
         assert guarded[guarded.index("--auto-tree-rss-ceiling-bytes") + 1] == "1073741824"
         assert guarded[guarded.index("--min-tree-rss-bytes") + 1] == "1073741824"
         # Row-level success does not admit later batches without a complete

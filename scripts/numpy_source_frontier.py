@@ -27,7 +27,7 @@ STAGES = (
     "c_target_compile", "cxx_target_compile", "owned_link",
     "runtime_capi_load", "numpy_import", "numpy_tests", "five_gc",
 )
-TIMEOUT = 90
+TIMEOUT = 600
 RSS_LIMIT = 1024 ** 3
 
 

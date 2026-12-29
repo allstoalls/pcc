@@ -8,18 +8,28 @@ and unchanged. This document describes execution policy, not a passing receipt.
 
 Intermediate commits use `[skip ci]`. A deliberately selected validation push
 omits it and starts this one workflow. The planner compares the exact checked-out
-SHA to the most recent successful same-workflow master run whose SHA is an
+SHA to the most recent successful same-workflow `main` run whose SHA is an
 ancestor. It does **not** mistake `push.before` for the unvalidated batch base:
 skipped intermediate source commits remain in the changed-path union. Missing
-history, API access, ancestry, or a qualifying baseline selects every bounded
-source domain and the original legacy gates. The plan artifact records the
+history, API access, ancestry, or a qualifying baseline selects a full run with
+the original legacy gates. The plan artifact records the
 actual base/run identity, event tip and each selection reason.
 
 Frontend-only batches select the complete affected C++, Rust, Java-source or
 Go test corpus. Shared/backend/runtime, unknown, renamed or deleted paths retain
 legacy bootstrap, wheel and complete-marker qualification. Workflow/harness
-changes retain the original legacy gates and select all bounded domains plus all
-existing tests that inspect workflow contracts. Manual scopes only add obligations to a reviewed exact base range.
+changes retain the original legacy gates. Manual scopes only add obligations to a reviewed exact base range.
+
+A full run executes the complete pytest on all four platforms. Beside it only the
+source lanes in `REFERENCE_LANES` of `scripts/ci_validation_plan.py` run: they
+install Go, a JDK or rustc, and their tests pass nowhere else. The other source
+lanes would repeat tests of the complete pytest and serve the frontend-only
+batches.
+
+GitHub starts only a few macOS jobs at a time and cancels a job that has waited
+six hours. The complete pytest therefore has fewer and longer jobs on macOS
+(`PLATFORM_SHARD_COUNTS` in `scripts/ci_pytest_shards.py`), and no macOS job
+repeats tests that those jobs already run.
 
 ## Bounded source evidence
 
@@ -31,8 +41,8 @@ ordinary/integration test. The checked-in shared scope is a module inventory,
 refreshed for ELF, Mach-O and ODR tests; historical counts/outcomes are not reused.
 
 Collection uses a frozen, disjoint plan of at most ten complete modules per
-single-process shard. Each shard has the original 90-second/1-GiB guard; the
-15-minute job envelope is unchanged. Every requested module, including empty
+single-process shard. Each shard has the 10-minute/1-GiB guard of a batch.
+Every requested module, including empty
 modules, must have an actual successful collector report. Missing, duplicate,
 failed/skipped nested collection, malformed terminal evidence, or contradictory
 selection/count/exit evidence stops the job before any test body. Exit 5 is valid
@@ -63,7 +73,7 @@ The Rust campaign serializes `rust-native-reference` calls within and across
 guarded batches. The reference tools use independent test directories and
 the campaign's verified toolchain. The
 [Linux ordinary lane](https://github.com/allstoalls/pcc/actions/runs/50549810992/job/155976435631)
-previously joined 4,035 cases under one 90-second guard. Module boundaries,
+previously joined 4,035 cases under one guard. Module boundaries,
 the separate `rust-owned-cargo-script` group and the Darwin platform
 assignments remain intact.
 
@@ -121,8 +131,8 @@ body batch, including other lanes and unmet prerequisites, ignoring only xdist's
 final node-ID decoration. Partition-dependent gate, group or identity drift is
 an evidence error, never an automatic omission or a new qualification claim.
 
-Every source-lane test-body process retains six workers, `loadgroup`, the existing
-90-second/1-GiB aggregate process-tree guard and 1-GiB free-disk floor, except
+Every source-lane test-body process retains six workers, `loadgroup`, a
+10-minute/1-GiB aggregate process-tree guard and 1-GiB free-disk floor, except
 the modules declared in `[tool.pcc-ci.compile_worker_batches]` of `pyproject.toml`.
 Their tests start compiler workers, which admit work against the whole guarded
 tree; beside six pytest workers no compile worker fits (WorkerMemoryError). Their
@@ -135,7 +145,9 @@ the batch summary requires exactly that many identical worker inventories, and
 the receipt records the policy and each batch's `workers`. The coverage join
 replays the same plan. A listed file that is renamed or removed fails the CI
 contract test instead of silently returning to six workers. Collection
-alone uses one process. Each job retains the 15-minute envelope. Resource,
+alone uses one process. A job has 45 minutes. A batch that reaches its limit
+stops the job and leaves its later batches unrun, so the limit bounds a hanging
+batch; it is no speed test. Resource,
 source-identity or infrastructure anomalies stop that job. Source batches do not
 inject fail-fast: ordinary assertion failures retain later nodes and independent
 batches. Interrupted/internal-error sessions stop, but their valid reports are
@@ -188,14 +200,14 @@ It uses host-PCC object emission plus real clang caller/control execution, not
 a Stage1 compiler. Its explicit clang override is bound to the audited tool
 before collection; ordinary cross-object tests and all Linux lanes remain.
 
-The planner retains every original domain/lane campaign and native Stage1
-producer, adding only the required nondefault platform campaigns. A C++ change
+The planner adds only the required nondefault platform campaigns to the planned
+lanes and keeps the native Stage1 producer. A C++ change
 therefore includes its complete three Linux lanes plus the exact macOS reference
 obligation; a Go-only change does not invent a macOS campaign. Both the plan and
 receipts bind the tracked ownership-manifest digest and exact repository, source
 SHA, workflow run and attempt. Source producers attest their actual host and
 preserve the existing frozen source/tool checks, six workers, guarded batches,
-90-second/1-GiB limits and 15-minute job envelopes. The macOS SDK reference needs
+10-minute/1-GiB limits and 45-minute jobs. The macOS SDK reference needs
 no native wheel or runtime build. Its inventory retains complete original module
 metadata before selecting only the explicitly owned nodes.
 

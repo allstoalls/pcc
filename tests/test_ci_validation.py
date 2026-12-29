@@ -772,7 +772,7 @@ def test_import_scanner_functions_keep_ordinary_reference_and_native_lanes():
     }
 
 
-def test_guard_keeps_six_workers_90_seconds_1gib_without_injected_fail_fast(tmp_path):
+def test_guard_keeps_six_workers_600_seconds_1gib_without_injected_fail_fast(tmp_path):
     command = run.pytest_command(tmp_path, ["tests/example.py"])
     assert "-x" in command and "--maxfail=0" in command
     assert "-n0" not in command and "-n" not in command
@@ -780,7 +780,7 @@ def test_guard_keeps_six_workers_90_seconds_1gib_without_injected_fail_fast(tmp_
     collection = run.pytest_command(tmp_path, ["tests/example.py"], collect=True)
     assert "--collect-only" in collection and "-n0" in collection
     guarded = run.guarded_command(tmp_path, command)
-    assert guarded[guarded.index("--timeout") + 1] == "90"
+    assert guarded[guarded.index("--timeout") + 1] == str(run.TIMEOUT)
     assert "--max-tree-rss-bytes" not in guarded
     assert guarded[guarded.index("--auto-tree-rss-ceiling-bytes") + 1] == "1073741824"
     assert guarded[guarded.index("--min-tree-rss-bytes") + 1] == "1073741824"
@@ -839,7 +839,7 @@ def _ci_admission_without_launch(tmp_path, monkeypatch, *, rejection=None):
         with pytest.raises(AdmissionComplete):
             guard._run(args)
     receipt = json.loads((tmp_path / "result.json").read_text())
-    assert receipt["timeout_s"] == 90
+    assert receipt["timeout_s"] == run.TIMEOUT
     assert receipt["status"] == ("PREFLIGHT_REJECTED" if rejection else "RUNNING")
     if not rejection:
         assert args.max_tree_rss_bytes == receipt["max_tree_rss_bytes"] == run.RSS
@@ -1223,7 +1223,7 @@ def test_pinned_pytest_subtest_transport_is_an_explicit_event_not_duplicate_pare
     assert events[0]["subtest_context"] == {"msg": "same original", "kwargs": {"expression": repr("1<2")}}
 
 
-@pytest.mark.parametrize("consumer", ["worker-prior", "macos-regression", "complete-markers"])
+@pytest.mark.parametrize("consumer", ["worker-prior", "complete-markers"])
 @pytest.mark.parametrize("outcome,xfail", [
     ("passed", False), ("failed", False), ("skipped", False),
     ("passed", True), ("skipped", True),
@@ -1232,7 +1232,7 @@ def test_legacy_report_consumers_keep_subtests_visible_and_fail_closed(tmp_path,
     """Authored report-model regression; no pytest process or native qualification."""
     from _pytest.reports import TestReport
     from _pytest.subtests import SubtestContext, SubtestReport
-    from scripts import ci_macos_regression_gate, ci_pytest_markers, ci_worker_size_prior_gate
+    from scripts import ci_pytest_markers, ci_worker_size_prior_gate
     from scripts.pytest_live_report import LiveReport, pytest_addoption
 
     options = {}
@@ -1275,9 +1275,6 @@ def test_legacy_report_consumers_keep_subtests_visible_and_fail_closed(tmp_path,
             "created: 6/6 workers\n6 workers [1 item]\nscheduling tests via LoadGroupScheduling\n")
         with pytest.raises(AssertionError):
             ci_worker_size_prior_gate.verify_pytest(tmp_path, [node])
-    elif consumer == "macos-regression":
-        with pytest.raises(AssertionError):
-            ci_macos_regression_gate.verify_execution_report(path, [node])
     else:
         inventory = {"marker": "not integration", "expected": [node], "selected": [node],
                      "unexpected": [], "gated_out": []}
@@ -1430,7 +1427,7 @@ def test_campaign_saves_failed_batch_before_deciding_independent_continuation(tm
     monkeypatch.setenv("PCC_MARKER_REPORT_DIR", str(tmp_path / "stale-reports"))
     attempts = []
 
-    def guarded(directory, command, environment, original, *, timeout_s=run.TIMEOUT):
+    def guarded(directory, command, environment, original):
         if directory.name.startswith("collection-"):
             files = json.loads((directory / "modules.json").read_text())
             return _collection_reports(directory, files, [entry for entry in rows if entry["file"] in files])[2]
@@ -1530,7 +1527,7 @@ def test_collection_abort_keeps_completed_shards_and_never_admits_test_bodies(tm
     monkeypatch.setattr(run, "modules", lambda domain: files)
     attempts = []
 
-    def guarded(directory, command, environment, original, *, timeout_s=run.TIMEOUT):
+    def guarded(directory, command, environment, original):
         attempts.append(directory.name)
         assert directory.name.startswith("collection-")
         assert "PCC_VALIDATION_SELECTION" not in environment
@@ -1604,7 +1601,7 @@ def test_only_linux_shared_integration_names_a_receipt_selected_compiler(tmp_pat
         calls.append((directory, native_inputs, original))
         return {"compiler": "copy"}, dict.fromkeys(run.RECEIPT_COMPILER_NODES, "copy")
 
-    def guarded(directory, command, environment, original, *, timeout_s=run.TIMEOUT):
+    def guarded(directory, command, environment, original):
         assert [environment.get(name) for name in run.RECEIPT_COMPILER_NODES] == ["copy" if expected else None] * 2
         raise ValueError("model stops at the first collection")
 
@@ -1972,7 +1969,7 @@ def test_linux_cpp_ordinary_worker_ceiling_preserves_batch_plan_and_guard(tmp_pa
     command = run.pytest_command(tmp_path, [ordinary_file], workers=4)
     assert command[command.index("-n") + 1] == "4"
     guarded = run.guarded_command(tmp_path, command)
-    assert guarded[guarded.index("--timeout") + 1] == "90"
+    assert guarded[guarded.index("--timeout") + 1] == str(run.TIMEOUT)
     assert guarded[guarded.index("--auto-tree-rss-ceiling-bytes") + 1] == "1073741824"
     assert guarded[guarded.index("--min-tree-rss-bytes") + 1] == "1073741824"
     assert "--performance-lock" in guarded and "--process-rss-history" in guarded
@@ -2005,10 +2002,10 @@ def test_resource_campaign_admits_batches_serially_with_exact_receipts(tmp_path,
     monkeypatch.setattr(run.shutil, "disk_usage", lambda path: SimpleNamespace(free=2 * run.DISK_FLOOR))
     monkeypatch.setattr(run.subprocess, "run", lambda *args, **kwargs: SimpleNamespace(returncode=0))
 
-    def guarded(directory, command, environment, frozen, *, timeout_s=run.TIMEOUT):
+    def guarded(directory, command, environment, frozen):
         assert frozen == original
         assert environment["PCC_GO_REFERENCE_CACHE"] == str(tmp_path / "shared-cache")
-        assert run.TIMEOUT == 90 and run.RSS == run.DISK_FLOOR == 1073741824
+        assert run.TIMEOUT == 600 and run.RSS == run.DISK_FLOOR == 1073741824
         if directory.name.startswith("collection-"):
             files = json.loads((directory / "modules.json").read_text())
             return _collection_reports(directory, files, rows)[2]
@@ -2034,7 +2031,7 @@ def test_resource_campaign_admits_batches_serially_with_exact_receipts(tmp_path,
             "peak_tree_rss_bytes": 0, "returncode": 0,
             "post_exit_cleanup_pids": [12345] if stop else [],
         }))
-        return real_run_guard(directory, command, environment, frozen, timeout_s=timeout_s)
+        return real_run_guard(directory, command, environment, frozen)
 
     monkeypatch.setattr(run, "run_guard", guarded)
     out = tmp_path / "campaign"
@@ -2113,7 +2110,7 @@ def test_campaign_keyboard_interrupt_persists_terminal_status_and_propagates(
     interruption = KeyboardInterrupt("fixture interruption")
     admitted = []
 
-    def guarded(directory, command, environment, frozen, *, timeout_s=run.TIMEOUT):
+    def guarded(directory, command, environment, frozen):
         admitted.append(directory.name)
         if directory.name == interrupt_at:
             raise interruption
@@ -2568,7 +2565,7 @@ def test_cpp_algorithm_copy_original_integration_uses_bounded_workers_only():
         expected = {entry["canonical_nodeid"]: (4 if lane == "ordinary" else 2 if entry["file"] == path else 6)
                     for entry in authored if entry["lane"] == lane}
         assert scheduled == expected
-    assert run.RSS == 1073741824 and run.TIMEOUT == 90
+    assert run.RSS == 1073741824 and run.TIMEOUT == 600
 
 
 def test_cpp_class_template_static_constants_native_integration_uses_bounded_workers_only():
@@ -2613,7 +2610,7 @@ def test_cpp_class_template_static_constants_native_integration_uses_bounded_wor
         expected = {entry["canonical_nodeid"]: (4 if lane == "ordinary" else 2 if entry["file"] == path else 6)
                     for entry in authored if entry["lane"] == lane}
         assert scheduled == expected
-    assert run.RSS == 1073741824 and run.TIMEOUT == 90
+    assert run.RSS == 1073741824 and run.TIMEOUT == 600
 
 
 @pytest.mark.parametrize("extra", (

@@ -51,7 +51,7 @@ def test_candidate_identity_or_semantics_drift_is_rejected(changes):
 
 
 def test_current_inventory_has_one_decimal_remainder_owner():
-    groups = file_plan(all_test_files(oracle.ROOT), "integration")
+    groups = file_plan(all_test_files(oracle.ROOT), "integration", "linux-x86_64")
     owners = [shard for shard, files in groups.items() if oracle.MODULE in files]
     assert len(owners) == 1
     for index in range(1, SHARD_COUNTS["integration"] + 1):
@@ -67,7 +67,7 @@ def setup(tmp_path):
     (root / oracle.MODULE).parent.mkdir(parents=True)
     (root / oracle.MODULE).touch()
     (root / ".python-version").write_text(oracle.pinned_version() + "\n")
-    groups = file_plan(all_test_files(root), "integration")
+    groups = file_plan(all_test_files(root), "integration", "linux-x86_64")
     shard, = [name for name, files in groups.items() if oracle.MODULE in files]
     return root, shard, tmp_path / "managed", tmp_path / "github-env", tmp_path / "receipt.json"
 

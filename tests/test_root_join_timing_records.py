@@ -6,7 +6,6 @@ no runtime is built; the placeholder magic only exercises existing admission.
 
 from __future__ import annotations
 
-import gzip
 import itertools
 import json
 from pathlib import Path
@@ -17,7 +16,6 @@ from types import SimpleNamespace
 import pytest
 
 from pcc.frontends.python import pipeline
-from scripts import ci_macos_regression_gate as gate
 from tests.python import conftest as python_fixtures
 from tests.python import owned_regression_support as support
 from tests.python import process_timeout
@@ -324,15 +322,3 @@ def test_actual_collector_witness_is_still_required(simulation):
     assert record["status"] == "FAIL" and len(record["executions"]) == 1
     assert record["executions"][0]["observed_gc"] == [99]
     assert record["executions"][0]["status"] == "FAIL"
-
-
-def test_existing_evidence_allowlist_preserves_timing_and_profile(simulation, tmp_path):
-    simulation.invoke()
-    gate.collect_evidence(tmp_path)
-    for name in ("ownership-regression.json", "reference.json", "gc0.json"):
-        assert name in gate.RECEIPT_NAMES
-        saved = tmp_path / "evidence/root-joins/tests/case" / (name + ".gz")
-        assert gzip.decompress(saved.read_bytes()) == (simulation.directory / name).read_bytes()
-    index = json.loads((tmp_path / "evidence/index.json").read_text())
-    assert index["status"] == "COMPLETE"
-    assert not any(row["source"].endswith("program.out") for row in index["files"])
