@@ -186,3 +186,57 @@ def test_bit_fields_match_the_platform_compiler(name, source, expected, tmp_path
     result = run_owned_c_corpus(CEvaluator(), [unit], timeout=60)
     assert (result.returncode, "\n".join(line.rstrip() for line in result.stdout.splitlines()) + "\n") == (
         0, expected), result.stderr
+
+
+# GNU wide bit-fields retain their nonstandard precision in arithmetic. The
+# fixed oracle was obtained with GCC -std=gnu17, rather than assuming Clang's
+# distinct wide-field promotion rules. The register carrier is still 64 bits.
+WIDE_EXPRESSIONS = r"""
+#include <stdio.h>
+struct S { unsigned long long a:33,b:40,c:41; signed long long d:40; } x={1,1,1,-2};
+int main(int argc,char **argv) {
+  unsigned long long ordinary=x.b;
+  printf("%llu %llu %llu %llu\n", (unsigned long long)(x.b-2), (unsigned long long)((unsigned long long)x.b-2), (unsigned long long)(-x.b), (unsigned long long)(~x.b));
+  printf("%llu %llu %llu %llu\n", (unsigned long long)((argc ? x.b : x.c)-2), (unsigned long long)((argc ? x.b : 1)-2), (unsigned long long)((1 ? x.b : x.c)-2), (unsigned long long)((1 ? x.b : 1ULL)-2));
+  printf("%llu %lld %llu %llu\n", (unsigned long long)(x.d+x.b), (long long)(x.d-1), (unsigned long long)(ordinary-2), (unsigned long long)((ordinary=x.b)-2));
+  x.b=256;
+  printf("%llu %llu %llu\n", (unsigned long long)(x.b<<32), (unsigned long long)((x.b<<32)+1), (unsigned long long)((x.b<<32) | 2));
+  x.b=0xffffffffffULL;
+  printf("%llu ", (unsigned long long)(x.b+1)); printf("%llu ", (unsigned long long)(++x.b)); printf("%llu ", (unsigned long long)(x.b--)); printf("%llu\n", (unsigned long long)x.b);
+  return 0;
+}
+"""
+WIDE_EXPECTED = """\
+1099511627775 18446744073709551615 1099511627775 1099511627774
+2199023255551 1099511627775 2199023255551 18446744073709551615
+1099511627775 -3 18446744073709551615 18446744073709551615
+0 1 2
+0 0 0 1099511627775
+"""
+
+
+@pytest.mark.parametrize("optimize", [False, True])
+def test_gnu_wide_bitfield_expression_precision(optimize, tmp_path):
+    unit = TranslationUnit(name="wide.c", path=str(tmp_path / "wide.c"), source=WIDE_EXPRESSIONS)
+    result = run_owned_c_corpus(CEvaluator(), [unit], timeout=60, optimize=optimize)
+    assert (result.returncode, result.stdout, result.stderr) == (0, WIDE_EXPECTED, "")
+
+
+@pytest.mark.parametrize("target", ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu",
+                                  "arm64-apple-darwin", "x86_64-pc-windows-msvc"])
+@pytest.mark.parametrize("name", ["pr32244-1.c", "pr34971.c"])
+def test_wide_bitfield_original_cases_emit_owned_objects(target, name):
+    from pathlib import Path
+    from pcc.backend.owned_object_emit import emit_owned_object
+
+    path = Path(__file__).resolve().parents[2] / "projects" / "gcc-torture-execute" / name
+    evaluator = CEvaluator(target_triple=target, backend="self")
+    units = evaluator.compile_translation_units(
+        [TranslationUnit(name, str(path), path.read_text(encoding="utf-8"))],
+        base_dir=str(path.parent), cpp_args=["-std=gnu17"], use_system_cpp=False,
+        frontend_opt_level=0, use_compile_cache=False,
+    )
+    ir_text = units[0][1]
+    assert "shl i64" in ir_text and "bitfield.precision" in ir_text
+    assert "1099511627775" in ir_text
+    assert emit_owned_object(ir_text, target)

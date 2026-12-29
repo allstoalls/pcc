@@ -336,6 +336,7 @@ class CCodeGenerator(
         # stack pointer with the arrays in scope, and the one before any array.
         self._vla_definition = self._vla_plan = self._vla_stack_base = self._vla_entry_stack = None
         self._expr_ir_types = {}
+        self._integer_precisions = {}
         self._decl_ast_types = ChainMap()
         self._typedef_ast_types = ChainMap()
         self._labels = {}
@@ -1302,7 +1303,8 @@ class CCodeGenerator(
             return value
         if isinstance(value.type, ir.IntType) and value.type.width > 1:
             unsigned = self._is_unsigned_val(target)
-            if unsigned == self._is_unsigned_val(value):
+            if (unsigned == self._is_unsigned_val(value)
+                    and self._integer_precision(target) == self._integer_precision(value)):
                 return value
             view = self.builder.add(value, ir.Constant(value.type, 0), "assigned")
             return self._tag_unsigned(view) if unsigned else self._clear_unsigned(view)
@@ -1443,14 +1445,39 @@ class CCodeGenerator(
             return ir.PointerType(ir_type.element)
         return ir_type
 
+    def _integer_precision(self, value):
+        return self._integer_precisions.get(value, value.type.width)
+
+    def _integer_precision_result(self, value, precision, unsigned):
+        """Keep GNU wide bit-field expression precision in a native carrier.
+
+        The register/storage type remains a supported machine integer. Every
+        arithmetic result is reduced before a subsequent conversion can widen
+        it. Signed values are sign-extended; unsigned values are zero-extended.
+        """
+        if precision < value.type.width:
+            if unsigned:
+                value = self.builder.and_(value, ir.Constant(value.type,
+                    (1 << precision) - 1), "bitfield.precision")
+            else:
+                shift = ir.Constant(value.type, value.type.width - precision)
+                value = self.builder.ashr(self.builder.shl(value, shift), shift,
+                    "bitfield.precision")
+            self._integer_precisions[value] = precision
+        elif self._integer_precision(value) != value.type.width:
+            # A full-width conversion does not change the normalized bits,
+            # but must not change the type of a reused operand.
+            value = self.builder.or_(value, ir.Constant(value.type, 0), "bitfield.widen")
+        return self._tag_unsigned(value) if unsigned else self._clear_unsigned(value)
+
     def _usual_arithmetic_conversion(self, lhs, rhs):
         lhs = self._integer_promotion(lhs)
         rhs = self._integer_promotion(rhs)
 
         lhs_unsigned = self._is_unsigned_val(lhs)
         rhs_unsigned = self._is_unsigned_val(rhs)
-        lhs_width = lhs.type.width
-        rhs_width = rhs.type.width
+        lhs_width = self._integer_precision(lhs)
+        rhs_width = self._integer_precision(rhs)
 
         decision = _decide_usual_integer_conversion(
             lhs_width,
@@ -1463,6 +1490,13 @@ class CCodeGenerator(
 
         lhs = self._convert_int_value(lhs, target_type, result_unsigned)
         rhs = self._convert_int_value(rhs, target_type, result_unsigned)
+        if lhs_width != target_type.width or rhs_width != target_type.width:
+            # Only the logical nonstandard width changes the arithmetic;
+            # normalize a signed-to-unsigned conversion as well.
+            if self._integer_precision(lhs) != decision.target_order:
+                lhs = self._integer_precision_result(lhs, decision.target_order, result_unsigned)
+            if self._integer_precision(rhs) != decision.target_order:
+                rhs = self._integer_precision_result(rhs, decision.target_order, result_unsigned)
         return lhs, rhs, result_unsigned
 
     def _shift_operand_conversion(self, lhs, rhs):
@@ -3187,8 +3221,8 @@ class CCodeGenerator(
             if isinstance(operand.type, ir.IntType):
                 operand = self._integer_promotion(operand)
                 result = self.builder.neg(operand, "negtmp")
-                if self._is_unsigned_val(operand):
-                    self._tag_unsigned(result)
+                result = self._integer_precision_result(result, self._integer_precision(operand),
+                    self._is_unsigned_val(operand))
             elif _is_complex_ir_type(operand.type):
                 result = self._complex_negate(operand)
             elif is_vector_ir_type(operand.type):
@@ -3225,8 +3259,9 @@ class CCodeGenerator(
             if isinstance(operand.type, ir.IntType):
                 operand = self._integer_promotion(operand)
             result = self.builder.not_(operand, "invtmp")
-            if self._is_unsigned_val(operand):
-                self._tag_unsigned(result)
+            if isinstance(operand.type, ir.IntType):
+                result = self._integer_precision_result(result, self._integer_precision(operand),
+                    self._is_unsigned_val(operand))
 
         elif node.op == "sizeof":
             result = self._codegen_sizeof(node.expr)
@@ -4543,6 +4578,9 @@ class CCodeGenerator(
         value_type, unsigned = self._bitfield_value_type(ref.bit_width, ref.semantic_ir_type, ref.is_unsigned)
         if value.type != value_type:
             value = self._convert_int_value(value, value_type, result_unsigned=unsigned)
+        if int32_t.width < ref.bit_width < value.type.width:
+            # The load already extended exactly these bits to the carrier.
+            self._integer_precisions[value] = ref.bit_width
         return self._tag_unsigned(value) if unsigned else self._clear_unsigned(value)
 
     def _load_bitfield_field(self, ref):
@@ -5824,9 +5862,7 @@ class CCodeGenerator(
                 # arithmetic, frontends need a proof before adding `nsw`;
                 # otherwise LLVM is free to miscompile wrap-sensitive code.
                 # Later passes can annotate proven-safe operations.
-                if is_unsigned:
-                    self._tag_unsigned(result)
-                return result, None
+                return self._integer_precision_result(result, self._integer_precision(lhs), is_unsigned), None
         elif node.op in [">", "<", ">=", "<=", "!=", "=="]:
             if isinstance(lhs.type, ir.PointerType) and isinstance(
                 rhs.type, ir.PointerType
@@ -5846,32 +5882,24 @@ class CCodeGenerator(
             return self.builder.zext(cmp, int32_t, "booltmp"), None
         elif node.op == "&":
             result = self.builder.and_(lhs, rhs, "andtmp")
-            if is_unsigned:
-                self._tag_unsigned(result)
-            return result, None
+            return self._integer_precision_result(result, self._integer_precision(lhs), is_unsigned), None
         elif node.op == "|":
             result = self.builder.or_(lhs, rhs, "ortmp")
-            if is_unsigned:
-                self._tag_unsigned(result)
-            return result, None
+            return self._integer_precision_result(result, self._integer_precision(lhs), is_unsigned), None
         elif node.op == "^":
             result = self.builder.xor(lhs, rhs, "xortmp")
-            if is_unsigned:
-                self._tag_unsigned(result)
-            return result, None
+            return self._integer_precision_result(result, self._integer_precision(lhs), is_unsigned), None
         elif node.op == "<<":
             self._maybe_ubsan_guard_shift(lhs, rhs)  # SEC-P1-UBSAN (no-op if off)
             result = self.builder.shl(lhs, rhs, "shltmp")
-            if is_unsigned:
-                self._tag_unsigned(result)
-            return result, None
+            return self._integer_precision_result(result, self._integer_precision(lhs), is_unsigned), None
         elif node.op == ">>":
             self._maybe_ubsan_guard_shift(lhs, rhs)  # SEC-P1-UBSAN (no-op if off)
             if is_unsigned:
                 result = self.builder.lshr(lhs, rhs, "shrtmp")
-                self._tag_unsigned(result)
-                return result, None
-            return self.builder.ashr(lhs, rhs, "shrtmp"), None
+            else:
+                result = self.builder.ashr(lhs, rhs, "shrtmp")
+            return self._integer_precision_result(result, self._integer_precision(lhs), is_unsigned), None
         else:
             func = self.module.globals.get("binary{0}".format(node.op))
             return self.builder.call(func, [lhs, rhs], "binop"), None
@@ -5880,13 +5908,36 @@ class CCodeGenerator(
         return None, None
 
 
+    def _has_wide_bitfield_expression(self, node):
+        # Constant conditionals still have the common type of both operands.
+        # Keep the existing fast path for expressions without wide fields.
+        if node is None:
+            return False
+        if isinstance(node, c_ast.StructRef):
+            try:
+                current = self._infer_member_aggregate_type(node)
+                for index in self._aggregate_field_path(current, node.field.name):
+                    layout = getattr(current, "bitfield_layouts", {}).get(index)
+                    if layout is None and getattr(current, "has_custom_layout", False):
+                        layout = self._aggregate_layout_by_index(current, index)
+                    if layout is not None:
+                        if layout.is_bitfield and int32_t.width < layout.bit_width < layout.semantic_ir_type.width:
+                            return True
+                        current = layout.semantic_ir_type
+                    else:
+                        current = self._refine_member_ir_type(current, index,
+                            self._aggregate_member_ir_type(current, index))
+            except (CodegenError, SemanticError):
+                pass
+        return any(self._has_wide_bitfield_expression(child) for _name, child in node.children())
+
     def codegen_TernaryOp(self, node):
         try:
             cond_const = self._eval_const_numeric(node.cond)
         except Exception:
             cond_const = None
 
-        if cond_const is not None:
+        if cond_const is not None and not self._has_wide_bitfield_expression(node):
             if cond_const:
                 chosen = node.iftrue if node.iftrue is not None else node.cond
             else:
@@ -5975,8 +6026,8 @@ class CCodeGenerator(
             and isinstance(true_val.type, ir.IntType)
             and isinstance(false_val.type, ir.IntType)
         ):
-            true_width = max(true_val.type.width, int32_t.width)
-            false_width = max(false_val.type.width, int32_t.width)
+            true_width = max(self._integer_precision(true_val), int32_t.width)
+            false_width = max(self._integer_precision(false_val), int32_t.width)
             true_unsigned = (
                 self._is_unsigned_val(true_val)
                 if true_val.type.width >= int32_t.width
@@ -5993,12 +6044,8 @@ class CCodeGenerator(
                 false_width,
                 false_unsigned,
             )
-            if true_val.type.width == integer_decision.target_order:
-                target = true_val.type
-            elif false_val.type.width == integer_decision.target_order:
-                target = false_val.type
-            else:
-                target = ir.IntType(integer_decision.target_order)
+            target = true_val.type if integer_decision.source == "lhs" else false_val.type
+            target = self._integer_promotion_ir_type(target)
         else:
             target = pick_target_type(true_val, false_val)
         incoming = []
@@ -6017,6 +6064,9 @@ class CCodeGenerator(
                     target,
                     result_unsigned=integer_decision.is_unsigned,
                 )
+                if self._integer_precision(value) != integer_decision.target_order:
+                    value = self._integer_precision_result(value, integer_decision.target_order,
+                        integer_decision.is_unsigned)
             elif value.type != target or isinstance(value.type, ir.ArrayType):
                 value = self._implicit_convert(value, target)
             if _is_complex_ir_type(target):
@@ -6055,6 +6105,8 @@ class CCodeGenerator(
             phi.add_incoming(value, pred)
         if result_is_unsigned:
             self._tag_unsigned(phi)
+        if integer_decision is not None and integer_decision.target_order < target.width:
+            self._integer_precisions[phi] = integer_decision.target_order
         if result_has_unsigned_pointee:
             self._tag_unsigned_pointee(phi)
         if result_has_unsigned_return:
@@ -6125,6 +6177,9 @@ class CCodeGenerator(
             return result, None
         if self._same_ir_type_semantics(expr.type, dest_ir_type):
             if isinstance(dest_ir_type, ir.IntType):
+                if self._integer_precision(expr) != dest_ir_type.width:
+                    expr = self._integer_precision_result(expr, dest_ir_type.width, is_unsigned)
+                    ptr = None
                 if is_unsigned:
                     if self._is_unsigned_val(expr):
                         self._tag_value_from_decl_type(expr, node.to_type.type)
