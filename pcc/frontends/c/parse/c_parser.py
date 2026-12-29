@@ -25,7 +25,7 @@ except ImportError:  # pragma: no cover - non-POSIX fallback
     fcntl = None
 
 
-_DEFAULT_PLY_LEXTAB = "pcc_frontends_c_lextab_v15"
+_DEFAULT_PLY_LEXTAB = "pcc_frontends_c_lextab_v16"
 # Optimized PLY reuses any cached table whose actions still bind, without a
 # grammar-signature check, and every checkout shares this cache directory.
 # Bump the version whenever a grammar rule changes.
@@ -1119,7 +1119,9 @@ class CParser(PLYParser):
                             | SIGNED
                             | UNSIGNED
         """
-        p[0] = c_ast.IdentifierType([p[1]], coord=self._coord(p.lineno(1)))
+        # GNU aliases are the same type, never an unrecognized real scalar.
+        name = '_Complex' if p[1] in ('__complex', '__complex__') else p[1]
+        p[0] = c_ast.IdentifierType([name], coord=self._coord(p.lineno(1)))
 
     def p_type_specifier_2(self, p):
         """ type_specifier  : typedef_name
@@ -2343,8 +2345,21 @@ class CParser(PLYParser):
         """ constant    : FLOAT_CONST
                         | HEX_FLOAT_CONST
         """
-        p[0] = c_ast.Constant(
-            'float', p[1], self._coord(p.lineno(1)))
+        text = p[1]
+        coord = self._coord(p.lineno(1))
+        # Lower the literal to the same typed component constructor used by
+        # C11 CMPLX/CMPLXF/CMPLXL, never to multiplication by a fake I value.
+        if text[-1] in 'iIjJ':
+            text = text[:-1]
+        elif len(text) > 1 and text[-1] in 'FfLl' and text[-2] in 'iIjJ':
+            text = text[:-2] + text[-1]
+        else:
+            p[0] = c_ast.Constant('float', text, coord)
+            return
+        suffix = text[-1] if text[-1] in 'FfLl' else ''
+        p[0] = c_ast.FuncCall(c_ast.ID('__builtin_complex', coord),
+            c_ast.ExprList([c_ast.Constant('float', '0.0' + suffix, coord),
+                            c_ast.Constant('float', text, coord)], coord), coord)
 
     def p_constant_3(self, p):
         """ constant    : CHAR_CONST

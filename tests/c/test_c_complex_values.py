@@ -399,3 +399,37 @@ def test_complex_constructors_emit_objects(target):
 def test_complex_builtin_rejects_invalid_components(arguments):
     with pytest.raises(CodegenError, match="__builtin_complex requires"):
         _object("int f(void) { return sizeof(__builtin_complex(" + arguments + ")); }", LINUX)
+
+
+GNU_IMAGINARY_LITERALS = r"""
+#include <stdio.h>
+__complex__ double a = 1.0 + 2.0i;
+__complex float b = 3.0f + 4.0iF;
+_Complex c = 5.0 - 6.0j;
+int main(void) {
+    _Complex double x = 0x1.8p1j;
+    _Complex float y = .5fi + 1e0jf;
+    _Complex double z = 1.25J;
+    printf("%d\n", a == 1.0 + 2.0i && b == 3.0f + 4.0Fi && c == 5.0 - 6.0i
+          && x == 3.0i && y == 1.5if && z == 1.25i);
+    return 0;
+}
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=LOWERING_UNAVAILABLE)
+@pytest.mark.parametrize("optimize", [False, True])
+def test_gnu_imaginary_floating_literals_and_type_aliases(tmp_path, optimize):
+    from tests.owned_c_corpus import run_owned_c_corpus
+    unit = TranslationUnit("imag.c", str(tmp_path / "imag.c"), GNU_IMAGINARY_LITERALS)
+    result = run_owned_c_corpus(CEvaluator(), [unit], timeout=60, optimize=optimize)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "1\n", "")
+
+
+def test_gnu_imaginary_literals_native_and_legacy_parser_agree():
+    from pcc.frontends.c.parse.c_parser import CParser
+    from pcc.frontends.c.parse.c_parse_driver import CParseDriver
+    from pcc.frontends.c.parse.ast_normalize import normalize
+    source = "__complex__ double a = 1.0i; __complex float b = 1e0jF; _Complex c = 0x1.8p1J;"
+    assert normalize(CParser().parse(source)) == normalize(CParseDriver().parse(source))

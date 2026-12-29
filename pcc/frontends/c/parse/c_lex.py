@@ -363,8 +363,7 @@ class CLexer:
                     self._pos += 1
                 while self._pos < len(src) and src[self._pos].isdigit():
                     self._pos += 1
-            if self._pos < len(src) and src[self._pos] in "FfLl":
-                self._pos += 1
+            self._consume_float_suffix()
             return Token("HEX_FLOAT_CONST", src[start:self._pos], self.lineno, start)
         self._consume_int_suffix()
         return Token("INT_CONST_HEX", src[start:self._pos], self.lineno, start)
@@ -377,8 +376,7 @@ class CLexer:
             self._pos += 1
         if self._pos < len(src) and src[self._pos] in "eE":
             self._consume_exponent()
-        if self._pos < len(src) and src[self._pos] in "FfLl":
-            self._pos += 1
+        self._consume_float_suffix()
         return Token("FLOAT_CONST", src[start:self._pos], self.lineno, start)
 
     def _scan_fraction_from_dot(self, start: int) -> Token:
@@ -389,18 +387,30 @@ class CLexer:
             self._pos += 1
         if self._pos < len(src) and src[self._pos] in "eE":
             self._consume_exponent()
-        if self._pos < len(src) and src[self._pos] in "FfLl":
-            self._pos += 1
+        self._consume_float_suffix()
         return Token("FLOAT_CONST", src[start:self._pos], self.lineno, start)
 
     def _scan_exponent(self, start: int) -> Token:
         """Float with exponent only: ``1e10``."""
         self._consume_exponent()
-        if self._pos < len(self._src) and self._src[self._pos] in "FfLl":
-            self._pos += 1
+        self._consume_float_suffix()
         return Token(
             "FLOAT_CONST", self._src[start:self._pos], self.lineno, start,
         )
+
+    def _consume_float_suffix(self) -> None:
+        # GNU imaginary floating constants accept i/j and the ordinary
+        # precision suffix in either order; neither may occur twice.
+        src = self._src
+        if self._pos < len(src) and src[self._pos] in "iIjJ":
+            self._pos += 1
+            if self._pos < len(src) and src[self._pos] in "FfLl":
+                self._pos += 1
+        else:
+            if self._pos < len(src) and src[self._pos] in "FfLl":
+                self._pos += 1
+            if self._pos < len(src) and src[self._pos] in "iIjJ":
+                self._pos += 1
 
     def _consume_exponent(self) -> None:
         src = self._src

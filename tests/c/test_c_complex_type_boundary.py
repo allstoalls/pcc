@@ -141,7 +141,7 @@ def test_complex_rejected_by_direct_codegen_owner(name, source):
     "arm64-apple-darwin", "x86_64-w64-windows-gnu",
 ))
 @pytest.mark.parametrize("names", (
-    ("float", "_Complex"), ("_Complex", "double"),
+    ("float", "_Complex"), ("_Complex", "double"), ("_Complex",),
     ("long", "double", "_Complex"),
 ))
 def test_complex_layout_and_ir_projection_separate(target, names):
@@ -156,7 +156,7 @@ def test_complex_layout_and_ir_projection_separate(target, names):
     assert SSABuilder._builtin_type_align(list(names), target) == real_size
 
 
-@pytest.mark.parametrize("type_name", ("_Complex", "int _Complex", "unsigned float _Complex", "float _Complex _Complex"))
+@pytest.mark.parametrize("type_name", ("int _Complex", "unsigned float _Complex", "float _Complex _Complex"))
 def test_invalid_complex_spelling_stays_rejected(type_name):
     with pytest.raises(ValueError,match="unsupported C complex type"):
         builtin_scalar_layout(type_name.split(),TARGET)

@@ -184,11 +184,14 @@ def pointer_scalar_layout() -> CAbiScalarLayout:
 def complex_real_type_names(names):
     """C11 6.2.5p13: complex representation is two matching real elements.
 
-    Accept only the three standard complex spellings. This is a storage
+    Accept the three standard complex spellings and the GNU bare specifier. This is a storage
     fact, not an admission of complex values, declarations or call ABI.
     """
     raw = tuple(sorted(names))
     real_names = tuple(name for name in raw if name != "_Complex")
+    if raw == ("_Complex",):
+        # GNU C defaults a lone complex specifier to double complex.
+        return ("double",)
     if raw.count("_Complex") != 1 or real_names not in (("float",), ("double",), ("double", "long")):
         raise ValueError("unsupported C complex type specifiers")
     return real_names

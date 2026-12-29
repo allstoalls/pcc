@@ -291,10 +291,11 @@ class CLexer(object):
     # floating constants (K&R2: A.2.5.3)
     exponent_part = r"""([eE][-+]?[0-9]+)"""
     fractional_constant = r"""([0-9]*\.[0-9]+)|([0-9]+\.)"""
-    floating_constant = '(((('+fractional_constant+')'+exponent_part+'?)|([0-9]+'+exponent_part+'))[FfLl]?)'
+    imaginary_float_suffix = r'(?:[FfLl][iIjJ]?|[iIjJ][FfLl]?)?'
+    floating_constant = '(((('+fractional_constant+')'+exponent_part+'?)|([0-9]+'+exponent_part+'))'+imaginary_float_suffix+')'
     binary_exponent_part = r'''([pP][+-]?[0-9]+)'''
     hex_fractional_constant = '((('+hex_digits+r""")?\."""+hex_digits+')|('+hex_digits+r"""\.))"""
-    hex_floating_constant = '('+hex_prefix+'('+hex_digits+'|'+hex_fractional_constant+')'+binary_exponent_part+'[FfLl]?)'
+    hex_floating_constant = '('+hex_prefix+'('+hex_digits+'|'+hex_fractional_constant+')'+binary_exponent_part+imaginary_float_suffix+')'
 
     ##
     ## Lexer states: used for preprocessor \n-terminated directives
