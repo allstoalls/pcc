@@ -118,7 +118,7 @@ def test_platform_rss_self_matches_host_process(tmp_path: Path) -> None:
 
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_platform_rss_has_only_named_darwin_boundaries(tmp_path: Path) -> None:
-    obj = _build_platform_object(tmp_path, self_backend=False)
+    obj = _build_platform_object(tmp_path, self_backend=True)
     undefined = subprocess.run(
         ["nm", "-u", str(obj)],
         capture_output=True,

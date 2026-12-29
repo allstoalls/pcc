@@ -11,6 +11,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.builtin_function_values import ASYNC_GENERATOR_HELPER, walrus_target_names
 from pcc.frontends.python.codegen.code_descriptors import code_descriptor_pointer, function_captures
 from pcc.frontends.python.class_body_statements import is_run_function
+from pcc.frontends.python.generator_functions import funcdef_has_source_yield
 from pcc.frontends.python.method_decorators import public_method_name
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.py_ast import (
@@ -1406,41 +1407,6 @@ def emit_function_auto_park_role(host, fd: FuncDef, function_object: ir.Value, q
     host.builder.atomic_rmw("or", flags_ptr, ir.Constant(_I32, role), "monotonic")
     host.builder.branch(done)
     host.builder.position_at_end(done)
-
-
-def funcdef_has_source_yield(fd: FuncDef) -> bool:
-    """True when ``fd`` contains a source ``yield`` / ``yield from``.
-
-    Effect analysis gives ``may_park`` callables the generator ABI too, but in
-    Python only a real generator function returns its generator; a parking
-    function without a source yield is an ordinary call.
-    """
-    stack = []
-    for stmt in fd.body:
-        stack.append(stmt)
-    while stack:
-        node = stack.pop()
-        if node is None:
-            continue
-        if isinstance(node, FuncDef) or isinstance(node, ClassDef):
-            continue
-        if (
-            isinstance(node, Call)
-            and isinstance(node.func, Name)
-            and node.func.ident
-            in ("_yield", "_yield_from", "__yield__", "__yield_from__")
-        ):
-            return True
-        for slot in _dataclass_field_names(node):
-            if slot == "span":
-                continue
-            value = _dataclass_field_value(node, slot, None)
-            if isinstance(value, tuple):
-                for item in value:
-                    stack.append(item)
-            else:
-                stack.append(value)
-    return False
 
 
 def _dataclass_field_value(obj, field_name: str, default=None):

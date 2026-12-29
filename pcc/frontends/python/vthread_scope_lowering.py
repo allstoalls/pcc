@@ -35,6 +35,7 @@ Only a call through a name bound by nothing but its import of
 from dataclasses import replace
 
 from pcc.frontends.python import py_ast as pa
+from pcc.frontends.python.generator_functions import funcdef_has_source_yield
 from pcc.frontends.python.pipeline_ast_wire import (
     _py_ast_field_names, _py_ast_field_value, _py_ast_node_replace,
 )
@@ -73,11 +74,6 @@ def _imports_vthread(body) -> bool:
                 if _imports_vthread(handler.body):
                     return True
     return False
-
-
-def _has_yield(fd) -> bool:
-    from pcc.frontends.python.codegen.generator_lowering import funcdef_has_source_yield
-    return funcdef_has_source_yield(fd)
 
 
 def _imported_names(node, names) -> None:
@@ -178,7 +174,7 @@ class _TaskResults:
         if isinstance(node, (pa.Lambda, pa.ClassDef)):
             return node
         if isinstance(node, pa.FuncDef) and (
-            node.decorators or node.is_async or _has_yield(node)
+            node.decorators or node.is_async or funcdef_has_source_yield(node)
         ):
             return node
         node = _map_children(node, self.rewrite)
@@ -254,7 +250,7 @@ class _Scopes:
 
     def reject_generator(self, fd):
         from pcc.frontends.python.types import PyFrontendError
-        if fd.is_async or _has_yield(fd):
+        if fd.is_async or funcdef_has_source_yield(fd):
             raise PyFrontendError(
                 fd.span, "pcc.virtual_thread.scope() cannot be used in "
                 + ("an async function" if fd.is_async else "a generator"),

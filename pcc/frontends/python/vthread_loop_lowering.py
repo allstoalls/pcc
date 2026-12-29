@@ -35,8 +35,9 @@ from dataclasses import replace
 
 from pcc.frontends.python import py_ast as pa
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
+from pcc.frontends.python.generator_functions import funcdef_has_source_yield
 from pcc.frontends.python.vthread_scope_lowering import (
-    _after_preamble, _has_yield, _imported_names, _imports_vthread, _map_children,
+    _after_preamble, _imported_names, _imports_vthread, _map_children,
 )
 
 LOOP_MODULE = "_pcc_vthread_loop"
@@ -208,7 +209,7 @@ class _Scope:
         )
         bindings = _function_vthread_bindings(fd, self.modules, self.values)
         scope = _Scope(self.loops, bindings[0], bindings[1])
-        if not fd.is_async and not _has_yield(fd):
+        if not fd.is_async and not funcdef_has_source_yield(fd):
             scope.parks = True
             uses = _Uses(scope)
             uses.visit(fd.body)
