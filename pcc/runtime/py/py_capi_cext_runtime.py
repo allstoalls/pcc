@@ -1193,7 +1193,7 @@ def PyCallable_Check(obj) -> int:
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 
 
-pcc_capi_cext_dealloc_enter = extern("pcc_capi_cext_dealloc_enter", (c_ptr,), c_ptr)
+pcc_capi_cext_dealloc_enter = extern("pcc_capi_cext_dealloc_enter", (c_ptr, c_ptr), c_ptr)
 pcc_capi_cext_dealloc_leave = extern("pcc_capi_cext_dealloc_leave", (c_ptr,), c_void)
 py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
@@ -1243,7 +1243,9 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
     skipping tp_dealloc left the extension holding a freed object. A
     CPython tp_dealloc ends by freeing the body through tp_free; pcc owns
     that memory, so PyObject_Free leaves this one object alone while its
-    tp_dealloc runs and pcc frees it once, afterwards. A tracked object is
+    tp_dealloc runs and pcc frees returned storage once, afterwards. An
+    extension may keep the untracked body on a private free list instead.
+    A tracked object is
     untracked first, as tp_dealloc's PyObject_GC_UnTrack would: no
     collection may traverse it while it is torn down. The collector has
     already untracked its garbage and cleared the references tp_traverse
@@ -1262,8 +1264,12 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
         return 0
     type_obj = pcc_capi_cext_type_at(offset)
     dealloc = null()
+    custom_dealloc: int = 0
+    release_body: int = 1
     if not ptr_is_null(type_obj):
         dealloc = load_ptr(type_obj, 56)  # tp_dealloc
+        if not ptr_is_null(dealloc):
+            custom_dealloc = 1
         if not ptr_is_null(load_ptr(type_obj, 400)):  # tp_finalize
             if ptr_is_null(dealloc) or pcc_capi_type_is_python_class(type_obj) != 0:
                 if PyObject_CallFinalizerFromDealloc(o) != 0:
@@ -1276,9 +1282,16 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
     if (load_i32(o, 12) & 2) != 0:  # PY_FLAG_GC_TRACKED
         py_gc_untrack(o)
     if not ptr_is_null(dealloc):
-        previous = pcc_capi_cext_dealloc_enter(o)
+        frame = stack_alloc(16)
+        previous = pcc_capi_cext_dealloc_enter(frame, o)
         call_void_ptr1(dealloc, o)
         pcc_capi_cext_dealloc_leave(previous)
+        if custom_dealloc != 0:
+            release_body = load_i64(frame, 8)
+            if release_body == 2:
+                # The queue owns the object. Only its resumed deallocator
+                # can report terminal completion to the collector.
+                return 1
         if load_i64(o, 0) > 0:  # resurrected by its finalizer or legacy tp_del
             atomic_rmw_i32("and", o, 12, ~PY_FLAG_GC_DEALLOCATING, "acq_rel")
             if (load_i32(o, 12) & PY_FLAG_GC_TRACKED) == 0 and pcc_capi_type_is_gc(type_obj) != 0:
@@ -1293,7 +1306,8 @@ def pcc_capi_dealloc_cext_object(o, type_tag: int) -> int:
     # clear them only after tp_finalize. Clearing them before tp_dealloc lost
     # them on an object its finalizer resurrected.
     py_weakref_invalidate(o)
-    pcc_gc_free_object_memory(o)
+    if release_body != 0:
+        pcc_gc_free_object_memory(o)
     return _cext_terminal_result(o, 1)
 
 

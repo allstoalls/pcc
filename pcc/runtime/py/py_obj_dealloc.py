@@ -426,6 +426,15 @@ def _trash_enqueue(o, tag: int) -> bool:
     return True
 
 
+@c_abi_export("pcc_dealloc_defer_cext")
+def pcc_dealloc_defer_cext(o) -> int:
+    # C extensions choose the point after untracking where it is safe to
+    # resume tp_dealloc later. A failed enqueue must run the body inline.
+    if load_i32(global_addr("pcc_dealloc_depth"), 0) <= 48:
+        return 0
+    return 1 if _trash_enqueue(o, load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)) else 0
+
+
 def _trash_drain() -> None:
     while True:
         node = global_load_ptr("pcc_dealloc_trash_head")

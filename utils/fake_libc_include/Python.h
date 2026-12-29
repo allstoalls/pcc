@@ -650,6 +650,16 @@ void *PyType_GetSlot(PyTypeObject *type, int slot);
 int PyArg_UnpackTuple(PyObject *args, const char *name, Py_ssize_t min,
                        Py_ssize_t max, ...);
 PyObject *_PyObject_GC_New(PyTypeObject *type);
+PyVarObject *_PyObject_GC_NewVar(PyTypeObject *type, Py_ssize_t nitems);
+void _Py_NewReference(PyObject *op);
+int _PyTrash_defer(PyObject *op);
+/* Only the actual tp_dealloc can defer. The existing per-thread deallocation
+ * queue resumes it when the outermost destructor returns. */
+#define Py_TRASHCAN_BEGIN(op, dealloc) do { \
+    if (Py_TYPE(op)->tp_dealloc == (destructor)(dealloc) && _PyTrash_defer((PyObject *)(op))) break;
+#define Py_TRASHCAN_END } while (0);
+#define Py_UNREACHABLE() Py_FatalError("unreachable code")
+int PyObject_GC_IsTracked(PyObject *op);
 void PyObject_GC_Track(void *op);
 void PyObject_GC_UnTrack(void *op);
 void PyObject_GC_Del(void *op);
@@ -659,6 +669,7 @@ int PyObject_GC_IsFinalized(PyObject *op);
 #ifndef PyObject_GC_New
 #define PyObject_GC_New(type, typeobj) ((type *)_PyObject_GC_New(typeobj))
 #endif
+#define PyObject_GC_NewVar(type, typeobj, n) ((type *)_PyObject_GC_NewVar((typeobj), (n)))
 
 /* A descriptor's d_type is its declaring class. Py_TYPE returns the
  * descriptor type using the runtime's separate builtin type slot. */

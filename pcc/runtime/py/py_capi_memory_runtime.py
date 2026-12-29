@@ -7,18 +7,21 @@ second allocator or object-layout policy in the C-API layer.
 
 __pcc_runtime_port__ = True
 
-from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_abi_typed_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     calloc,
     define_thread_local_ptr_null,
     free,
     global_load_ptr,
     global_store_ptr,
+    load_ptr,
     malloc,
     null,
     ptr_eq,
     ptr_is_null,
     realloc,
+    store_i64,
+    store_ptr,
     unsigned_div_i64,
     unsigned_greater_i64,
 )
@@ -37,23 +40,44 @@ pcc_gc_note_object_freeing = extern(
     "pcc_gc_note_object_freeing", (c_ptr,), c_void
 )
 
-# The extension object whose tp_dealloc runs on this thread
-# (pcc_capi_dealloc_cext_object). tp_dealloc hands the body back through
-# tp_free or, for a body from PyMem_RawMalloc, through PyMem_RawFree. pcc
-# frees it once tp_dealloc returns, so the functions here leave it alone.
+# The deallocation frame holds the object and what happened to its storage.
+# 0 keeps it in the extension, 1 hands it back, 2 queues a later deallocation.
+# A nested deallocator has a different frame.
 define_thread_local_ptr_null("pcc_capi_cext_dealloc_object")
+pcc_dealloc_defer_cext = extern("pcc_dealloc_defer_cext", (c_ptr,), c_int64)
 
 
 @c_abi_export("pcc_capi_cext_dealloc_enter")
-def pcc_capi_cext_dealloc_enter(o) -> c_ptr:
+def pcc_capi_cext_dealloc_enter(frame, o) -> c_ptr:
     previous = global_load_ptr("pcc_capi_cext_dealloc_object")
-    global_store_ptr("pcc_capi_cext_dealloc_object", o)
+    store_ptr(frame, 0, o)
+    store_i64(frame, 8, 0)
+    global_store_ptr("pcc_capi_cext_dealloc_object", frame)
     return previous
 
 
 @c_abi_export("pcc_capi_cext_dealloc_leave")
 def pcc_capi_cext_dealloc_leave(previous) -> None:
     global_store_ptr("pcc_capi_cext_dealloc_object", previous)
+
+
+def _return_deallocating_body(ptr) -> int:
+    frame = global_load_ptr("pcc_capi_cext_dealloc_object")
+    if not ptr_is_null(frame) and ptr_eq(ptr, load_ptr(frame, 0)):
+        store_i64(frame, 8, 1)
+        return 1
+    return 0
+
+
+@c_abi_typed_export("_PyTrash_defer", "i32", ("ptr",))
+def _PyTrash_defer(op) -> int:
+    frame = global_load_ptr("pcc_capi_cext_dealloc_object")
+    if ptr_is_null(frame) or not ptr_eq(op, load_ptr(frame, 0)):
+        return 0
+    if pcc_dealloc_defer_cext(op) == 0:
+        return 0
+    store_i64(frame, 8, 2)
+    return 1
 
 
 @c_abi_export("pcc_capi_nonzero_size")
@@ -102,7 +126,7 @@ def PyMem_RawRealloc(ptr, new_size: int) -> c_ptr:
 
 @c_abi_export("PyMem_Free")
 def PyMem_Free(ptr) -> None:
-    if ptr_is_null(ptr) or ptr_eq(ptr, global_load_ptr("pcc_capi_cext_dealloc_object")):
+    if ptr_is_null(ptr) or _return_deallocating_body(ptr):
         return
     free(ptr)
 
@@ -129,7 +153,7 @@ def PyObject_Realloc(ptr, new_size: int) -> c_ptr:
 
 @c_abi_export("PyObject_Free")
 def PyObject_Free(ptr) -> None:
-    if ptr_is_null(ptr) == 0 and ptr_eq(ptr, global_load_ptr("pcc_capi_cext_dealloc_object")) != 0:
+    if _return_deallocating_body(ptr):
         return
     if pcc_gc_pointer_is_managed(ptr) != 0:
         pcc_gc_note_object_freeing(ptr)

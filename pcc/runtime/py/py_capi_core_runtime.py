@@ -3,7 +3,10 @@
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
+    PY_FLAG_FINALIZED,
+    PY_FLAG_GC_DEALLOCATING,
     PY_FLAG_IMMORTAL,
+    PY_FLAG_WEAK_REFERENCED,
     PY_TYPE_CPY_HANDLE,
     PY_TYPE_INT,
     PYOBJECTHEADER_FLAGS_OFFSET,
@@ -12,6 +15,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.extern import c_abi_typed_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_load_i64,
+    atomic_rmw_i32,
     atomic_store_i64,
     cstr,
     define_global_ptr_null,
@@ -145,6 +149,15 @@ def pcc_capi_set_refcnt(obj, refcnt: int) -> None:
         return
     pcc_refcount_forget(obj)
     atomic_store_i64(obj, 0, refcnt, "release")
+
+
+@c_abi_typed_export("_Py_NewReference", "void", ("ptr",))
+def _Py_NewReference(obj) -> None:
+    # An extension is taking its own storage off a free list. Preserve its
+    # allocation flags, type and size across the new lifetime.
+    atomic_rmw_i32("and", obj, PYOBJECTHEADER_FLAGS_OFFSET,
+                   ~(PY_FLAG_GC_DEALLOCATING | PY_FLAG_FINALIZED | PY_FLAG_WEAK_REFERENCED), "acq_rel")
+    pcc_capi_set_refcnt(obj, 1)
 
 
 @c_abi_typed_export("PyTraceMalloc_Track", "i32", ("i32", "i64", "i64"))

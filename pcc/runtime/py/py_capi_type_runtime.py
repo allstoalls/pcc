@@ -112,6 +112,7 @@ from pcc.unsafe import (
     store_i64,
     store_i8,
     store_ptr,
+    unsigned_div_i64,
 )
 
 py_tuple_check = extern("py_tuple_check", (c_ptr,), c_int64)
@@ -1643,10 +1644,23 @@ def pcc_capi_type_alloc_untracked(type_obj, nitems: int) -> c_ptr:
     if basic < minsz:
         basic = minsz
     itemsize: int = load_i64(type_obj, 48)  # tp_itemsize
+    if nitems < 0 or itemsize < 0:
+        return PyErr_NoMemory()
+    if itemsize != 0:
+        # The ob_size word follows ob_type. Leave room for pointer alignment
+        # before multiplying a caller-supplied item count.
+        if basic < 32:
+            basic = 32
+        if basic > 9223372036854775800 or nitems > unsigned_div_i64(9223372036854775800 - basic, itemsize):
+            return PyErr_NoMemory()
     size: int = basic + nitems * itemsize
+    if itemsize != 0:
+        size = (size + 7) & ~7
     obj = pcc_gc_alloc(size, tag, 0)
     if not ptr_is_null(obj):
         store_ptr(obj, 16, type_obj)  # ob_type slot
+        if itemsize != 0:
+            store_i64(obj, 24, nitems)  # ob_size
     return obj
 
 

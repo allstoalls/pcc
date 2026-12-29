@@ -340,6 +340,13 @@ def _cext_object(op) -> int:
     return pcc_capi_is_cext_type_tag(load_i32(op, 8))
 
 
+@c_abi_typed_export("PyObject_GC_IsTracked", "i32", ("ptr",))
+def PyObject_GC_IsTracked(op) -> int:
+    if ptr_is_null(op) or is_tagged_int(op):
+        return 0
+    return 1 if (load_i32(op, 12) & 2) != 0 else 0  # PY_FLAG_GC_TRACKED
+
+
 @c_abi_typed_export("PyObject_GC_Track", "void", ("ptr",))
 def PyObject_GC_Track(op) -> None:
     """Track an extension object of a GC type, so the cycle collector finds
@@ -347,7 +354,7 @@ def PyObject_GC_Track(op) -> None:
     objects track themselves; the call leaves them alone."""
     if _cext_object(op) == 0:
         return
-    if (load_i32(op, 12) & 2) != 0:  # PY_FLAG_GC_TRACKED
+    if PyObject_GC_IsTracked(op) != 0:
         return
     if pcc_capi_type_is_gc(load_ptr(op, 16)) == 0:  # ob_type
         return
@@ -360,7 +367,7 @@ def PyObject_GC_UnTrack(op) -> None:
     Untracking an untracked object does nothing, as in CPython."""
     if _cext_object(op) == 0:
         return
-    if (load_i32(op, 12) & 2) == 0:  # PY_FLAG_GC_TRACKED
+    if PyObject_GC_IsTracked(op) == 0:
         return
     py_gc_untrack(op)
 
