@@ -198,3 +198,29 @@ class Missing:
 show("doc error", lambda: property(Odd()))
 show("doc missing", lambda: property(Missing()).__doc__)
 show("doc given", lambda: property(Odd(), doc="given").__doc__)
+
+
+# Derived doc lookup is user code. CPython exposes the tracked property
+# at this point, so delaying registration until that code returns would
+# change observable semantics. Its already-published doc is mutable.
+import gc
+
+
+class InspectingGetter:
+    def __getattribute__(self, name):
+        if name == "__doc__":
+            count = 0
+            for value in gc.get_objects():
+                if type(value) is property and value.fget is self:
+                    value.__doc__ = "during lookup"
+                    count += 1
+            print("ctor tracked", count)
+            gc.collect()
+            return "derived after callback"
+        return object.__getattribute__(self, name)
+
+    def __call__(self, receiver):
+        return 8
+
+
+show("ctor doc after callback", lambda: property(InspectingGetter()).__doc__)

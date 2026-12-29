@@ -1031,8 +1031,10 @@ def py_property_new_doc(fget, fset, fdel, doc):
     doc_slot = ptr_add(descriptor, PYPROPERTYOBJECT_DOC_OFFSET)
     if ptr_is_null(doc) == 0 and ptr_eq(doc, none_obj) == 0:
         pcc_gc_store_ptr(descriptor, doc_slot, doc)
+    # Decide from private constructor state before publishing the descriptor.
+    needs_doc: int = 1 if ptr_is_null(load_ptr(doc_slot, 0)) != 0 and ptr_is_null(fget) == 0 and ptr_eq(fget, none_obj) == 0 else 0
     py_gc_track(descriptor)
-    if ptr_is_null(load_ptr(doc_slot, 0)) != 0 and ptr_is_null(fget) == 0 and ptr_eq(fget, none_obj) == 0:
+    if needs_doc != 0:
         found = py_obj_getattr(fget, cstr("__doc__"))
         if ptr_is_null(found) != 0:
             # A getter without the attribute has no doc; any other error
@@ -1043,7 +1045,9 @@ def py_property_new_doc(fget, fset, fdel, doc):
             py_clear_exception()
         else:
             if ptr_eq(found, none_obj) == 0:
-                pcc_gc_store_ptr(descriptor, doc_slot, found)
+                # The getter can expose this tracked property via gc.get_objects().
+                # Use the same transaction as public mutations and GC scanning.
+                pcc_gc_store_field_ptr(descriptor, doc_slot, found)
                 atomic_rmw_i32(
                     "or", descriptor, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_PROPERTY_GETTER_DOC, "relaxed"
                 )

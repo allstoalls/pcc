@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from pcc.proof import extract_gc_private_scan as extract
-from pcc.proof.gc_private_scan_source import private_list, requires_stop
+from pcc.proof.gc_private_scan_source import private_list, requires_stop, descriptor_stripe
 from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
 
 
@@ -34,7 +34,15 @@ def test_actual_route_matches_projection():
         tree = ast.parse((runtime / file).read_text())
         selected = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
         exec(compile(ast.Module(body=[selected], type_ignores=[]), file, "exec"), namespaces)
-    for tag in (*range(1, 36), 100, 101, 104, 200, 65536):
+    scanner=ast.parse((runtime/"freestanding_gc_backend0_incremental.py").read_text())
+    scan=next(node for node in scanner.body if isinstance(node,ast.FunctionDef) and node.name=="_scan")
+    lock_branch=next(node for node in ast.walk(scan) if isinstance(node,ast.If)
+                     and any(isinstance(stmt,ast.Expr) and ast.unparse(stmt.value)=="pcc_container_lock(obj)"
+                             for stmt in node.body))
+    lock_test=compile(ast.Expression(lock_branch.test),"<scan-stripe>","eval")
+    for tag in (101,102,103):
+        assert descriptor_stripe(tag) and eval(lock_test,{"abi_constant":ABI_CONSTANTS.__getitem__,"tag":tag})
+    for tag in (*range(1, 36), 100, 101, 102, 103, 104, 200, 65536):
         for flag in (False, True):
             obj = (tag, 4194304 if flag else 0)
             assert bool(namespaces["_frame_list_raw"](obj)) == private_list(tag, flag)
@@ -64,8 +72,19 @@ def test_actual_route_matches_projection():
     ("freestanding_gc_backend0_incremental.py",
      'or tag == abi_constant("object.type.tuple")', ''),
     ("freestanding_gc_backend0_incremental.py",
-     'or tag == abi_constant("object.type.property")):', '):'),
-    ("py_class.py", 'pcc_gc_store_ptr(descriptor, doc_slot, found)', 'store_ptr(doc_slot, 0, found)'),
+     'or tag == abi_constant("object.type.property")', ''),
+    ("freestanding_gc_backend0_incremental.py",
+     'or tag == abi_constant("object.type.classmethod")', ''),
+    ("freestanding_gc_backend0_incremental.py",
+     'or tag == abi_constant("object.type.staticmethod")', ''),
+    ("py_class.py", 'pcc_gc_store_field_ptr(descriptor, doc_slot, found)',
+     'pcc_gc_store_ptr(descriptor, doc_slot, found)'),
+    ("py_class.py", "    py_gc_track(descriptor)\n    if needs_doc != 0:", "    if needs_doc != 0:"),
+    ("py_descriptor_members.py", 'pcc_gc_store_field_ptr(receiver, ptr_add(receiver, offset),',
+     'pcc_gc_store_ptr(receiver, ptr_add(receiver, offset),'),
+    ("freestanding_thread_kernel_pthread.py", '(((address >> 4) ^ (address >> 13)) & 63) * 128',
+     '(((address >> 4) ^ (address >> 13)) & 31) * 128'),
+    ("py_class.py", 'pcc_gc_store_field_ptr(descriptor, doc_slot, found)', 'store_ptr(doc_slot, 0, found)'),
     ("py_class.py", 'pcc_gc_store_field_ptr(descriptor, ptr_add(descriptor, PYPROPERTYOBJECT_DOC_OFFSET), value)', 'pass'),
     ("py_tuple.py", "        store_ptr(slot, 0, item)", "        pass"),
     ("py_obj_ops_dispatch.py", "pcc_gc_store_ptr(func, ptr_add(func, 88), members)",
