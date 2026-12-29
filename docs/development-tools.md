@@ -175,6 +175,49 @@ pair cannot attribute a speedup. This route checks the two compiler images
 and per-module IR counts. Use separate split-host evidence below for
 individual PIDX and PCO byte comparisons.
 
+### Select frontend workers for a profile
+
+Use the two completed compile logs of the ordinary pair. Set `COUNT` to
+the verified module count. The selection joins definitions by name,
+occurrence count, route and symbol where present. It ranks generation
+delays separately from export-view shares. Each list splits by a stable
+hash of the module name, with a disjoint additional sample.
+
+```sh
+uv run --frozen python -m scripts.research.rank_bootstrap_frontend \
+    "$RUN/images/stage1.compile-process/target.stderr" \
+    "$RUN/images/stage2.compile-process/target.stderr" \
+    --modules "$COUNT" --output "$OUT/choices.json"
+```
+
+Pass `--replay "$OUT/choices.json"` with a new output to recompute the
+choices. Read `definitions.hottest` as the functions **being compiled**.
+Use the [worker sampling procedure](knowledge/profiling-hotspots.md) to
+identify the compiler functions doing that work. Class times include
+method times. For the export screen, the denominator is the sum of the
+reported input, inference, sidecar code generation, decode and backend
+times for that module. Omit incomplete records and totals under 200 ms
+from that screen. Do not sum those times to estimate elapsed stage time.
+
+### Reproduce the export input screen
+
+Start from an original dependency-indexed v3 export file before projection.
+Use the same revision of the wire reader that recorded the choice. The
+source label identifies the capture and the digest binds the actual file.
+
+```sh
+uv run --frozen python -m scripts.research.plan_export_inputs "$EXPORTS" \
+    --source "$REV" --output "$OUT/plan.json"
+uv run --frozen python -m scripts.research.plan_export_inputs "$EXPORTS" \
+    --source "$REV" --replay "$OUT/plan.json" --output "$OUT/replay.json"
+cmp "$OUT/plan.json" "$OUT/replay.json"
+```
+
+The reader verifies dependency slices, decoded defaults and reference order.
+The objective counts projected bytes across singleton views, including the
+extra index. The estimate leaves out read boundary checks and CPU costs.
+Confirm the result with real worker timings before choosing a change.
+
 ## Rank bootstrap costs offline
 
 Run the reader on two completed [bootstrap](../scripts/bootstrap.py) stages.
