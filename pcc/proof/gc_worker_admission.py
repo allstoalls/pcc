@@ -65,3 +65,28 @@ def fork_child_cannot_reopen_after_join(attempts: List[Bool]) -> Eq[
     later_starts(after_join(1), attempts), 0
 ]:
     return no_reopen(0, attempts)
+
+
+from pcc.proof.gc_worker_admission_source import (
+    ExactOwner, Idle, StoppedAdvance, child_resume_route,
+)
+
+def fork_child_stops_to_resume(covered: Bool) -> Eq[
+    child_resume_route(True, covered, False, False), StoppedAdvance()
+]:
+    return Refl()
+
+def fork_child_idle(covered: Bool, collecting: Bool, materialized: Bool) -> Eq[
+    child_resume_route(False, covered, collecting, materialized), Idle()
+]:
+    return Refl()
+
+def fork_child_exact_exclusion(covered: Bool, materialized: Bool) -> Eq[
+    child_resume_route(True, covered, True, materialized), ExactOwner()
+]:
+    return Refl()
+
+def fork_child_materialized_exclusion(covered: Bool) -> Eq[
+    child_resume_route(True, covered, False, True), ExactOwner()
+]:
+    return Refl()

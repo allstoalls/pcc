@@ -32,6 +32,12 @@ def test_source_current():
     ("freestanding_gc_backend0_incremental.py",
      'atomic_store_i32(global_addr("pcc_gc_full_worker_lifecycle"), 0, 0, "release")',
      'atomic_store_i32(global_addr("pcc_gc_full_worker_lifecycle"), 0, 1, "release")'),
+    ("freestanding_gc_backend0_incremental.py",
+     'if atomic_load_i64(global_addr("pcc_gc_full_work_done"), 0, "relaxed") >= due:',
+     'if True:'),
+    ("freestanding_gc_backend0_incremental.py",
+     'or atomic_load_i32(global_addr("pcc_gc_tracking_materialized"), 0, "acquire") != 0',
+     'or False'),
 ])
 def test_mutated_runtime_rejected(tmp_path, file, before, after):
     for path in source.ROOT.glob("*.py"):

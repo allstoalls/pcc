@@ -130,3 +130,41 @@ from parent `c9e796805ed6cd396f4ed5fec391c33cf71e5f76`.
 
 All nine source/mutation/certificate tests and the three selected native
 regression cases passed after this proof-only extension.
+
+### Ordinary inherited incremental cycle
+
+The child reset clears the worker and lifecycle words, not the full
+collector phase or its private state. The source-bound continuation
+projection now pins `pcc_gc_backend0_full_step` and `_stop` as well as
+the previously verified fork/reset route. For a nonterminal inherited
+phase, no live worker means the pacing shortcut is unreachable whatever
+the work counters say. If no exact collection owns the materialized
+table, the step takes the stopped advancement route. The two exact
+collection exclusion flags still cause deferral, and a zero phase
+remains idle. This proves route selection conditional on a valid
+inherited view, a successful stop, and the phase remaining active at
+entry; it is not a theorem about all inherited heaps or termination in
+the presence of a vanished finalizer owner. The bounded-wait fork path
+can retain an exact collection's admission after its owner disappears;
+that intentional retention boundary is not proven to resume here.
+
+The [ordinary fork continuation witness](../tests/python/fixtures/gc_incremental_fork_resume.c)
+forks after a completed bounded slice in each of build, subtract and
+mark, without an active exact-collection callback. The parent and child
+check their inherited phase and work counter, finish the same cycle
+with stopped mutator steps, and independently collect a separate
+unreachable cycle exactly once. The second young collection returns
+zero; the anchored cycle and 36,864 list entries remain intact.
+Nine parent/child runs (three per phase) passed on Linux x86-64. The
+original concurrent fork handle witness and both counted join controls
+also passed: four native test cases total. Eleven source/certificate
+tests passed; 163 kernel and 164 independently rechecked declarations.
+No production runtime source changed and no CI run was used.
+
+Exact base commit `a8ee6a341205f52d4a6b4227201ce098ed16d009`,
+source-current owned threaded runtime SHA-256
+`418182a5fee5dd78c4feb6ef9568346bb019a33de510c3dfdf660d5fc953a3b2`,
+witness source SHA-256
+`8be0a2d2604a86c439fee943f6e03efe431fac3a6d1e7a139ea9aefd33e72b98`,
+binary SHA-256
+`5067a1282a6f9b746bdaaabc75b854f9bc24f46c467ab2cc2aa046fb3df7572f`.

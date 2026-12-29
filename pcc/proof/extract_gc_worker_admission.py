@@ -18,6 +18,8 @@ PINS = {
         "pcc_gc_backend0_full_end_concurrent": "f592f726a24e44a7819ce8528de0f36250358313519e93699aee6bbb1d9f9702",
         "pcc_gc_backend0_full_set_concurrent": "79681afb271b3ae8b6ad697f26b5f813c6f1d1918185cd4070134275e8af59a3",
         "pcc_gc_backend0_full_worker_main": "1a0db43908f6e8ccaa4bcfb3e30fa15ff376af657d28ebef98d239b7b497f3dc",
+        "pcc_gc_backend0_full_step": "59ea013b8f89124773e890fba52f7cbb6a9a49bfd948d9e32df8af6ae2ea40f3",
+        "_stop": "8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a",
         "pcc_gc_after_fork_child": "e177e45eb59ef295054a2d4b4e202024cd094b6dfe053d8d3d020043138c0823",
     },
     "py_counted_objects.py": {
@@ -173,6 +175,43 @@ def join_route(handle: Nat, same_generation: Bool, same_survivor: Bool) -> JoinR
     if handle == 0:
         return Empty()
     return DisposeCopy() if vanished(same_generation, same_survivor) else PlatformJoin()
+
+
+# Projection of the ordinary inherited incremental step. Worker reset makes
+# the pacing bypass impossible. An exact collection/materialized table still
+# excludes progress; the child reset does not establish that those flags clear.
+class ResumeRoute(Data):
+    pass
+
+@dataclass(frozen=True)
+class Idle(ResumeRoute):
+    pass
+
+@dataclass(frozen=True)
+class PacingSkip(ResumeRoute):
+    pass
+
+@dataclass(frozen=True)
+class ExactOwner(ResumeRoute):
+    pass
+
+@dataclass(frozen=True)
+class StoppedAdvance(ResumeRoute):
+    pass
+
+def resume_route(active: Bool, worker: Bool, covered: Bool,
+                 collecting: Bool, materialized: Bool) -> ResumeRoute:
+    if not active:
+        return Idle()
+    if worker and covered:
+        return PacingSkip()
+    if collecting or materialized:
+        return ExactOwner()
+    return StoppedAdvance()
+
+def child_resume_route(active: Bool, covered: Bool, collecting: Bool,
+                       materialized: Bool) -> ResumeRoute:
+    return resume_route(active, False, covered, collecting, materialized)
 '''
 
 if __name__ == "__main__":

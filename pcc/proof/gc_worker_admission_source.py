@@ -77,3 +77,40 @@ def join_route(handle: Nat, same_generation: Bool, same_survivor: Bool) -> JoinR
     if handle == 0:
         return Empty()
     return DisposeCopy() if vanished(same_generation, same_survivor) else PlatformJoin()
+
+
+# Projection of the ordinary inherited incremental step. Worker reset makes
+# the pacing bypass impossible. An exact collection/materialized table still
+# excludes progress; the child reset does not establish that those flags clear.
+class ResumeRoute(Data):
+    pass
+
+@dataclass(frozen=True)
+class Idle(ResumeRoute):
+    pass
+
+@dataclass(frozen=True)
+class PacingSkip(ResumeRoute):
+    pass
+
+@dataclass(frozen=True)
+class ExactOwner(ResumeRoute):
+    pass
+
+@dataclass(frozen=True)
+class StoppedAdvance(ResumeRoute):
+    pass
+
+def resume_route(active: Bool, worker: Bool, covered: Bool,
+                 collecting: Bool, materialized: Bool) -> ResumeRoute:
+    if not active:
+        return Idle()
+    if worker and covered:
+        return PacingSkip()
+    if collecting or materialized:
+        return ExactOwner()
+    return StoppedAdvance()
+
+def child_resume_route(active: Bool, covered: Bool, collecting: Bool,
+                       materialized: Bool) -> ResumeRoute:
+    return resume_route(active, False, covered, collecting, materialized)
