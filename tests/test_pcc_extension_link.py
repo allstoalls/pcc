@@ -172,7 +172,10 @@ def test_protobuf_upb_link_and_import(tmp_path, pcc_runtime_archive, compiler, m
     run("--backend=self", "--emit-shared", str(image),
         *(f"--link-arg={path}" for path in objects[1:]), str(objects[0]))
     assert linked_libraries(image.read_bytes()) == ["/usr/lib/libSystem.B.dylib"]
+    # The namespace packages google and google._upb have no initializer.
+    # PathFinder needs the installed directory on the program's search path.
     compile_run_assert_no_libpython(
         compiler, tmp_path, driver_src=UPB_DRIVER, label="google._upb._message",
-        compile_site=str(site), expected_stdout="1 test.proto True", expected_extensions=(image.resolve(),),
+        compile_site=str(site), runtime_site=str(site),
+        expected_stdout="1 test.proto True", expected_extensions=(image.resolve(),),
     )
