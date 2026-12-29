@@ -21,6 +21,8 @@ def test_mutators_and_constructor_are_checked():
     ("return [(3, [value])]", "return [(3, [value, value])]"),
     ("[(clear, []), *kernel", "[*kernel"),
     ("return [(2, [value])]", "return [(1, [value])]"),
+    ("return copy_span(storage, storage)", "return copy_span(storage, iteration)"),
+    ("return copy_span(append(out, [item]), later)", "return copy_span(append(out, [item, item]), later)"),
 ])
 def test_missing_clear_or_changed_call_is_rejected(before, after):
     source = PROOF.read_text()

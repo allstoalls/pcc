@@ -92,6 +92,23 @@ def test_selected_call(storage, name, is_set, bulk):
         assert keywords.calls == [("lookup", name)]
 
 
+def test_self_extension_uses_the_same_storage_on_both_sides():
+    receiver = object()
+    storage = [5, 7]
+    model = Dispatch(storage, (receiver,))
+    model.slots[0] = receiver
+    assert model.delegate("extend") is model.none
+    assert model.calls == [(2, [id(storage)])]
+    assert proof.extend_source(True, storage, [99]) == [5, 7, 5, 7]
+
+    other = object()
+    model = Dispatch(storage, (other,))
+    model.slots[0] = receiver
+    assert model.delegate("extend") is model.none
+    assert model.calls == [(2, [id(other)])]
+    assert proof.extend_source(False, storage, [99]) == [5, 7, 99]
+
+
 @pytest.mark.parametrize("name", ("add", "update"))
 def test_frozen_receiver_never_reaches_mutator(name):
     model = Dispatch(frozenset(), (object(),))

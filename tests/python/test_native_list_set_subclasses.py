@@ -196,6 +196,22 @@ print("append self", items[-1] is items)
 items.clear()
 show("unhashable", lambda: keys.add(items))
 print("after hash error", sorted(keys))
+
+
+class Iterating(list):
+    def __iter__(self):
+        print("foreign iterator")
+        return iter([99])
+
+
+seq = Iterating([1, 2])
+seq.extend(seq)
+seq += seq
+print("aliased", len(seq), seq[0], seq[-1])
+list.__init__(seq, seq)
+print("cleared", len(seq))
+seq.extend(Iterating([3, 4]))
+print("foreign", len(seq), seq[0])
 '''
 
 
@@ -212,7 +228,7 @@ def _strict_ir(source):
 def test_container_subclasses_lower_natively_and_mark_their_classes():
     text = _strict_ir(PROGRAM)
     assert "strict.nolib.stub" not in text
-    assert len(re.findall(r"call void \(ptr\) @py_class_mark_builtin_container_subclass\(", text)) == 6
+    assert len(re.findall(r"call void \(ptr\) @py_class_mark_builtin_container_subclass\(", text)) == 7
 
 
 def test_unbound_list_contains_direct_call_and_binding_controls():

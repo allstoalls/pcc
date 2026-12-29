@@ -13,7 +13,8 @@ receiver, wrong arity or any keyword takes the original call. Selection of user 
 
 from __future__ import annotations
 
-from pcc.proof.prelude import Eq, Refl
+from pcc.proof.lists import append, append_assoc, append_nil, length, length_append
+from pcc.proof.prelude import And, Both, Eq, Refl, sym, trans
 from pcc.proof.runtime import Bool, Fn, Nat, rewrite
 
 
@@ -78,3 +79,46 @@ def same_initialization(is_set: Bool, value: Nat,
     run([(6 if is_set else 5, []), *bound(is_set, True, [value])])
 ]:
     return rewrite(same_call(is_set, True, [value]), Refl())
+
+
+# The list kernel copies from the finite original span while holding the
+# pair of lists. A receiver passed as its own argument uses that span
+# even if it overrides iteration. An unrelated source keeps its iterator.
+
+
+def copy_span(out: list[Nat], original: list[Nat]) -> list[Nat]:
+    match original:
+        case []:
+            return out
+        case [item, *later]:
+            return copy_span(append(out, [item]), later)
+
+
+def copy_order(out: list[Nat], original: list[Nat]) -> Eq[
+    copy_span(out, original), append(out, original)
+]:
+    match original:
+        case []:
+            return sym(append_nil(out))
+        case [item, *later]:
+            return trans(copy_order(append(out, [item]), later), append_assoc(out, [item], later))
+
+
+def extend_source(alias: Bool, storage: list[Nat], iteration: list[Nat]) -> list[Nat]:
+    if alias:
+        return copy_span(storage, storage)
+    return append(storage, iteration)
+
+
+def self_extension(storage: list[Nat], iteration: list[Nat]) -> And[
+    Eq[extend_source(True, storage, iteration), append(storage, storage)],
+    Eq[length(extend_source(True, storage, iteration)), length(storage) + length(storage)]
+]:
+    order = copy_order(storage, storage)
+    return Both(order, rewrite(order, length_append(storage, storage)))
+
+
+def other_extension(storage: list[Nat], iteration: list[Nat]) -> Eq[
+    extend_source(False, storage, iteration), append(storage, iteration)
+]:
+    return Refl()

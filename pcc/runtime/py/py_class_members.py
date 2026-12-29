@@ -3803,7 +3803,13 @@ def _container_mutation(storage, slots, operation: int):
     if operation == _MEMBER_LIST_APPEND:
         py_list_append(storage, first)
     elif operation == _MEMBER_LIST_EXTEND:
-        py_list_extend(storage, first)
+        # A subclass and its backing list have different addresses. For
+        # self-extension the list kernel must see the same list twice so
+        # it copies the original extent once, without a live iterator.
+        if ptr_eq(first, load_ptr(slots, 0)) != 0:
+            py_list_extend(storage, storage)
+        else:
+            py_list_extend(storage, first)
     else:
         py_set_add(storage, first)
     py_decref(first)
