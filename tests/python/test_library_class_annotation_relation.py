@@ -92,3 +92,32 @@ def test_unrelated_classes_of_the_compiled_module_stay_rejected():
     """)
     with pytest.raises(PyFrontendError, match="cannot assign value of type 'Other'"):
         type_infer.infer_module(parse_and_lift(source, "marker.py", "marker"))
+
+
+def test_standalone_from_import_can_be_a_numeric_alias(tmp_path):
+    """An imported name may denote an alias such as pcc.proof.runtime.Nat."""
+    (tmp_path / "provider.py").write_text("Count = int\n")
+    program = tmp_path / "counted.py"
+    program.write_text(
+        "from provider import Count as Size\n"
+        "def count() -> Size:\n    return 0\n"
+    )
+    output = tmp_path / "counted.ll"
+    compile_python(str(program), str(output), emit_llvm_only=True, python_library=True)
+    assert "user_counted_count" in output.read_text()
+
+
+@pytest.mark.parametrize("rebound", ["Size = 42", "import other.Count as Size", "from elsewhere import *"])
+def test_missing_class_information_requires_a_current_from_binding(rebound):
+    source = f"from provider import Count as Size\n{rebound}\ndef f() -> Size:\n    return 0\n"
+    with pytest.raises(PyFrontendError, match="return type mismatch"):
+        type_infer.infer_module(parse_and_lift(source, "library.py", "library"))
+
+
+@pytest.mark.parametrize("mode", ["memory", "indexed"])
+def test_known_from_import_cannot_stand_for_an_integer(tmp_path, mode):
+    from tests.python.test_qualified_annotation_identity import _infer_consumer
+
+    source = "from pkg.model import Module as Size\ndef f() -> Size:\n    return 0\n"
+    with pytest.raises(PyFrontendError, match="return type mismatch"):
+        _infer_consumer(tmp_path, source, mode=mode)

@@ -7287,7 +7287,28 @@ def _class_schema_unavailable(ctx, ty) -> bool:
     if _class_type_fields(ty) or _class_type_bases(ty):
         return False
     module = _class_type_module(ty)
-    if not module or module == ctx.module_name or module in (ctx.external_exports or {}):
+    if not module:
+        # A bare imported name may be a value alias such as Count = int.
+        # A standalone reader has no provider exports to distinguish it
+        # from a class. Keep the declared type, but do not invent a
+        # disjoint class on that evidence. A later binding cancels the path.
+        imported = ctx.annotation_module_bindings.get(ty.name)
+        if not imported or ty.name in ctx.class_types or imported in ctx.external_exports:
+            return False
+        provider, _, member = imported.rpartition(".")
+        if not provider or provider in ctx.external_exports:
+            return False
+        for stmt in reversed(ctx.module.body):
+            if isinstance(stmt, Import):
+                for path, alias in stmt.names:
+                    if (alias or path.split(".", 1)[0]) == ty.name:
+                        return False
+            elif isinstance(stmt, ImportFrom):
+                for original, alias in stmt.names:
+                    if (alias or original) == ty.name:
+                        return original == member
+        return False
+    if module == ctx.module_name or module in (ctx.external_exports or {}):
         return False
     # A missing schema is evidence of an unknown relation only for an
     # actual import. An unbound or shadowed qualifier must not erase a
