@@ -73,6 +73,7 @@ from pcc.unsafe import (
 __pcc_freestanding__ = True
 
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
+scan_string = extern("pcc_stdio_scan_string", (c_ptr, c_ptr, c_ptr), c_int64)
 pcc_errno_get = extern("pcc_errno_get", (), c_int32)
 pcc_errno_message_into = extern("pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32)
 pcc_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
@@ -2113,10 +2114,92 @@ def printf(format) -> i64:
 
 # Narrow C-locale stream token input. The shared pushback byte preserves
 # the first unmatched delimiter for the next stdio operation, including on
-# nonseekable descriptors. Numeric stream conversions remain separate.
+# nonseekable descriptors. A number is read up to the character that cannot
+# continue it and then converted as sscanf converts it.
 @c_abi_export("pcc_stdio_stream_scan_space")
 def _stream_scan_space(ch: i64) -> bool:
     return ch == 32 or (ch >= 9 and ch <= 13)
+
+
+@c_abi_export("pcc_stdio_stream_in_number")
+def _stream_in_number(token, size: i64, ch: i64, base: i64) -> bool:
+    """Whether a character may follow the first ``size`` ones of a number.
+    ``base`` is 0 for any C integer, and -1 for a floating number."""
+    last: i64 = 0 if size == 0 else load_i8(token, size - 1) & 255
+    if ch == 43 or ch == 45:
+        return size == 0 or base == -1 and (last | 32) == (112 if _stream_hexadecimal(token, size) else 101)
+    letter: i64 = ch | 32
+    digits: i64 = size
+    if size > 0 and (load_i8(token, 0) == 43 or load_i8(token, 0) == 45):
+        digits = digits - 1
+    hexadecimal: bool = base == 16 or _stream_hexadecimal(token, size)
+    if letter == 120:
+        return (base == 0 or base == 16 or base == -1) and digits == 1 and last == 48
+    if ch >= 48 and ch <= 57:
+        return base != 8 or ch < 56
+    if letter >= 97 and letter <= 102 and hexadecimal:
+        return True
+    if base != -1:
+        return False
+    if ch == 46:
+        return True
+    if letter == 101 and digits > 0 or letter == 112 and hexadecimal:
+        return True
+    # inf, infinity and nan.
+    word: i64 = 0 if digits == 0 else load_i8(token, size - digits) | 32
+    if digits == 0:
+        return letter == 105 or letter == 110
+    return (word == 105 or word == 110) and letter >= 97 and letter <= 122 and digits < 8
+
+
+@c_abi_export("pcc_stdio_stream_number_base")
+def _stream_number_base(directive: i64) -> i64:
+    """The base that a directive reads, -1 for a floating number, -2 for others."""
+    if directive == 100 or directive == 117:
+        return 10
+    if directive == 105:
+        return 0
+    if directive == 111:
+        return 8
+    letter: i64 = directive | 32
+    if letter == 120 or directive == 112:
+        return 16
+    if letter == 97 or letter >= 101 and letter <= 103:
+        return -1
+    return -2
+
+
+@c_abi_export("pcc_stdio_stream_hexadecimal")
+def _stream_hexadecimal(token, size: i64) -> bool:
+    start: i64 = 1 if size > 0 and (load_i8(token, 0) == 43 or load_i8(token, 0) == 45) else 0
+    return size > start + 1 and load_i8(token, start) == 48 and (load_i8(token, start + 1) | 32) == 120
+
+
+@c_abi_export("pcc_stdio_stream_number")
+def _stream_scan_number(stream, form, base: i64, width: i64, cursor) -> i64:
+    """Read one number for the directive ``form``: 1, 0 when the input is not
+    a number, or -1 at its end."""
+    ch: i64 = fgetc(stream)
+    while _stream_scan_space(ch):
+        ch = fgetc(stream)
+    if ch < 0:
+        return -1
+    if width == 0 or width > 511:
+        width = 511
+    token = stack_alloc(512)
+    size: i64 = 0
+    while ch >= 0 and size < width and _stream_in_number(token, size, ch, base):
+        store_i8(token, size, ch)
+        size = size + 1
+        ch = fgetc(stream) if size < width else -1
+    if ch >= 0:
+        ungetc(ch, stream)
+    store_i8(token, size, 0)
+    if size == 0:
+        return 0
+    if ptr_is_null(cursor):
+        return 1
+    return 1 if scan_string(token, form, cursor) == 1 else 0
 
 
 @c_abi_export("pcc_stdio_scan_tokens")
@@ -2169,7 +2252,31 @@ def _stream_scan_tokens(stream, format, cursor) -> i64:
             fmt = fmt + 1
             directive = load_i8(format, fmt) & 255
         if directive != 115 and directive != 99:
-            return assigned
+            # The same directive without its width, for the text of the number.
+            form = stack_alloc(8)
+            store_i8(form, 0, 37)
+            used: i64 = 1
+            while (directive == 104 or directive == 108 or directive == 106 or directive == 122
+                   or directive == 116) and used < 4:
+                store_i8(form, used, directive)
+                used = used + 1
+                fmt = fmt + 1
+                directive = load_i8(format, fmt) & 255
+            store_i8(form, used, directive)
+            store_i8(form, used + 1, 0)
+            base: i64 = _stream_number_base(directive)
+            if base == -2:
+                return assigned
+            found: i64 = _stream_scan_number(stream, form, base, width, null() if suppress != 0 else cursor)
+            if found < 0:
+                return -1 if converted == 0 else assigned
+            if found == 0:
+                return assigned
+            if suppress == 0:
+                assigned = assigned + 1
+            converted = 1
+            fmt = fmt + 1
+            continue
         if directive == 99 and width == 0:
             width = 1
         ch = fgetc(stream)

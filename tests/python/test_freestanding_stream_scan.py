@@ -91,6 +91,23 @@ int main(int argc,char **argv) {
     if (fgetc(f)!='\n') return 16;
     if (fscanf(f,"%s",word)!=1 || strcmp(word,"rest") || !feof(f)) return 17;
     if (fscanf(f,"%s",word)!=EOF || fclose(f)) return 18;
+
+    static const char numbers[]="12 -7,0x1fz 1.5e2 +.25 123456 9 e5 0x 8";
+    f=fopen(argv[1],"w");
+    if (!f || fputs(numbers,f)<0 || fclose(f)) return 19;
+    f=fopen(argv[1],"r");
+    int one=0, two=0, high=0, low=0;
+    unsigned hexadecimal=0;
+    double wide=0;
+    float narrow=0;
+    long whole=0;
+    if (!f || fscanf(f,"%d %d,%x",&one,&two,&hexadecimal)!=3) return 20;
+    if (one!=12 || two!=-7 || hexadecimal!=0x1f || fgetc(f)!='z') return 21;
+    if (fscanf(f,"%lf%f",&wide,&narrow)!=2 || wide!=150.0 || narrow!=0.25f) return 22;
+    if (fscanf(f," %3d%2d",&high,&low)!=2 || high!=123 || low!=45) return 23;
+    if (fscanf(f,"%ld %i",&whole,&one)!=2 || whole!=6 || one!=9) return 24;
+    if (fscanf(f,"%d",&two)!=0 || two!=-7 || fscanf(f,"%s",word)!=1 || strcmp(word,"e5")) return 25;
+    if (fclose(f)) return 26;
     return 0;
 }
 '''

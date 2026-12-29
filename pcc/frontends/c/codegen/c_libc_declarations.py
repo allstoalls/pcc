@@ -75,7 +75,7 @@ _LEGACY_LIBC_FUNCTIONS = {
     "strtol": (int64_t, [cstring, voidptr_t, int32_t], False),
     "strtoul": (int64_t, [cstring, voidptr_t, int32_t], False),
     "strtod": (_double, [cstring, voidptr_t], False),
-    "strtof": (_double, [cstring, voidptr_t], False),
+    "strtof": (_float, [cstring, voidptr_t], False),
     "rand": (int32_t, [], False),
     "srand": (_VOID, [int32_t], False),
     "qsort": (_VOID, [voidptr_t, _size_t, _size_t, voidptr_t], False),

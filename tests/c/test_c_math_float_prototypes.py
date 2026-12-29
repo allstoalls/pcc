@@ -37,3 +37,16 @@ def test_float_functions_have_prototypes(tmp_path, target, host_compiler):
         assert re.search(rf"call double (?:\([^)]*\) )?@{name}\({', '.join(['double [^,)]+'] * arity)}\)", text), name
     word = "i32" if "windows" in target else "i64"
     assert re.search(rf"call {word} (?:\([^)]*\) )?@lroundf\(float [^,)]+\)", text)
+
+
+@pytest.mark.parametrize("header", ("#include <stdlib.h>\n", ""))
+def test_strtof_returns_a_float(tmp_path, header, host_compiler):
+    # C17 7.22.1.3. Without the header the owned declaration table answers.
+    source, output = tmp_path / "read.c", tmp_path / "read.ll"
+    source.write_text(header + "double read(const char *text) { return strtof(text, 0); }\n")
+    done = subprocess.run(
+        [sys.executable, "-m", "pcc", "--target", "arm64-apple-darwin", f"--emit-llvm={output}", str(source)],
+        cwd=ROOT, capture_output=True, text=True, timeout=120,
+    )
+    assert done.returncode == 0, done.stderr
+    assert re.search(r"call float (?:\([^)]*\) )?@strtof\(", output.read_text())
