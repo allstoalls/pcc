@@ -145,8 +145,8 @@ def _libsystem_exports_symbol(symbol: str) -> bool:
     library FFI. No compiler, assembler, linker or symbol-list subprocess is used.
     A different host cannot establish the target library's exported symbols.
     """
-    from .darwin_platform_abi import DARWIN_LOCALE_ABI, DARWIN_SYSTEM_ABI
-    if symbol not in DARWIN_SYSTEM_ABI and symbol not in DARWIN_LOCALE_ABI:
+    from .darwin_platform_abi import DARWIN_SYSTEM_ABI
+    if symbol not in DARWIN_SYSTEM_ABI:
         return False
     name = symbol[1:]
     if _NATIVE_PATCH_WORDS:
@@ -194,10 +194,9 @@ def _validated_symbol_inventory(symbols, label):
 
 
 def _validate_import_names(imports, weak_imports, host_import_symbols=()) -> None:
-    from .darwin_platform_abi import DARWIN_LOCALE_ABI, DARWIN_SYSTEM_ABI
+    from .darwin_platform_abi import DARWIN_SYSTEM_ABI
     denied = [name for name in imports
-              if name not in host_import_symbols and name not in DARWIN_SYSTEM_ABI
-              and name not in DARWIN_LOCALE_ABI]
+              if name not in host_import_symbols and name not in DARWIN_SYSTEM_ABI]
     if denied:
         raise LinkError(
             "undefined Mach-O symbol(s): " + ", ".join(repr(name) for name in denied)
@@ -877,6 +876,7 @@ def prepare_executable_object(
     required_symbols=(),
     runtime_main=False,
     _relinked: bool = False,
+    _python_extension: bool = False,
 ):
     """Resolve a final link job into its reusable relocatable state.
 
@@ -889,6 +889,9 @@ def prepare_executable_object(
     ``_relinked`` says that the result is an input of another link, as it is
     when a shared library is published. Only the last link may encode the
     runtime stack-map table, which no later merge reads.
+
+    ``_python_extension`` resolves the C errno accessor through the host.
+    Standalone shared libraries use the same OS slot as executables.
 
     ``_consume_inputs`` transfers the caller's mutable input list. The owned
     CLI uses it to retire decoded inputs after the merge; ordinary API calls
@@ -986,7 +989,16 @@ def prepare_executable_object(
         # merge retires its inputs, along with every unused member of the last
         # archive. Leave the caller's archive collection and buffers untouched.
         members = pulled = selected_members = member = None
-        already_defined = pending = None
+        already_defined = None
+    else:
+        pending = _external_symbol_state(resolved_objects)[1]
+    if "__setjmp" in pending or "__longjmp" in pending:
+        from .arm64_jump_intrinsics import darwin_jump_object
+        resolved_objects.append(darwin_jump_object(pending))
+    if _python_extension and "___error" in pending:
+        from .darwin_c_library import extension_errno_object
+        resolved_objects.append(extension_errno_object())
+    pending = None
     if required_symbols:
         provided, _pending = _external_symbol_state(resolved_objects)
         missing = [name for name in required_symbols if name not in provided]

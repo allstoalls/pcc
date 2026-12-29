@@ -1,9 +1,9 @@
-"""The macOS side of ``_locale``: the system library's locales."""
-from pcc.extern import c_int, c_int64, c_obj, c_rawptr, c_void, extern
-from pcc.unsafe import (
-    free, load_i8, load_i32, load_ptr, malloc, null, ptr_is_null, stack_alloc, store_i8,
-    store_i32, strlen,
-)
+"""Darwin locale categories and collation over the installed data files.
+
+Keep category changes private to the program. Loading a category never
+changes the encoding used to read another category.
+"""
+import os as _os
 
 LC_ALL = 0
 LC_COLLATE = 1
@@ -70,233 +70,327 @@ YESEXPR = 52
 NOEXPR = 53
 CRNCYSTR = 56
 
-_c_setlocale = extern("setlocale", (c_int, c_rawptr), c_rawptr)
-_c_localeconv = extern("localeconv", (), c_rawptr)
-_c_nl_langinfo = extern("nl_langinfo", (c_int,), c_rawptr)
-_c_mbstowcs = extern("mbstowcs", (c_rawptr, c_rawptr, c_int64), c_int64)
-_c_wcscoll = extern("wcscoll", (c_rawptr, c_rawptr), c_int)
-_c_wcsxfrm = extern("wcsxfrm", (c_rawptr, c_rawptr, c_int64), c_int64)
-_errno_get = extern("pcc_errno_get", (), c_int)
-_errno_set = extern("pcc_errno_set", (c_int,), c_void)
-_new_bytes = extern("py_bytes_new", (c_rawptr, c_int64), c_obj)
-
-_ERANGE = 34
-
-
-def _c_text(data):
-    """A NUL-terminated copy of ``data`` that the caller frees."""
-    size = len(data)
-    text = malloc(size + 1)
-    if ptr_is_null(text):
-        raise MemoryError
-    for i in range(size):
-        value = data[i]
-        store_i8(text, i, value - 256 if value > 127 else value)
-    store_i8(text, size, 0)
-    return text
+_CATEGORIES = ("LC_ALL", "LC_COLLATE", "LC_CTYPE", "LC_MONETARY", "LC_NUMERIC", "LC_TIME", "LC_MESSAGES")
+_DEFAULT_TIME = (
+    "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+    + "January February March April May June July August September October November December".split()
+    + "Sun Mon Tue Wed Thu Fri Sat".split()
+    + "Sunday Monday Tuesday Wednesday Thursday Friday Saturday".split()
+    + ["%H:%M:%S", "%m/%d/%y", "%a %b %e %H:%M:%S %Y", "AM", "PM"]
+)
+_DEFAULT = (None, None, "US-ASCII", [""] * 7 + ["127"] * 8,
+            [".", "", ""], _DEFAULT_TIME, ["^[yY]", "^[nN]"])
+_names = ["C"] * 7
+_values = list(_DEFAULT)
 
 
-def _decode(text):
-    """The string that a C text is in the present LC_CTYPE encoding."""
-    size = _c_mbstowcs(null(), text, 0)
-    if size < 0:
-        raise UnicodeDecodeError("locale", _new_bytes(text, strlen(text)), 0, 1, "decoding error")
-    if size == 0:
-        return ""
-    wide = malloc((size + 1) * 4)
-    if ptr_is_null(wide):
-        raise MemoryError
-    _c_mbstowcs(wide, text, size + 1)
-    points = []
-    for i in range(size):
-        points.append(chr(load_i32(wide, i * 4)))
-    free(wide)
-    return "".join(points)
+def _environment(category):
+    for key in ("LC_ALL", _CATEGORIES[category], "LANG"):
+        value = _os.environ.get(key)
+        if value:
+            return value
+    return "C"
+
+
+def _decode_fields(data, encoding):
+    # Darwin's legacy wide characters are packed source bytes, not the
+    # Unicode mapping of that encoding. In a single-byte locale a byte
+    # therefore maps to the character with that ordinal.
+    if encoding in ("", "UTF-8"):
+        return data.decode("utf-8", "surrogateescape")
+    if encoding not in ("Big5", "GB18030", "GBK", "GB2312", "eucJP", "eucKR", "SJIS"):
+        return data.decode("latin-1")
+    result = []
+    index = 0
+    while index < len(data):
+        value = data[index]
+        index += 1
+        if value >= 128 and not (encoding == "SJIS" and 0xa1 <= value <= 0xdf):
+            if index == len(data):
+                raise ValueError("truncated multibyte field")
+            value = (value << 8) | data[index]
+            index += 1
+        result.append(chr(value))
+    return "".join(result)
+
+
+def _load(category, name):
+    if name == "C" or name == "POSIX" or name == "C.UTF-8":
+        if category == LC_CTYPE and name == "C.UTF-8":
+            return "UTF-8"
+        return _DEFAULT[category]
+    if not name or name[0] == "." or "/" in name or "\0" in name:
+        raise ValueError("invalid locale name")
+    path = "/usr/share/locale/" + name + "/" + _CATEGORIES[category]
+    if category == LC_MESSAGES:
+        path += "/LC_MESSAGES"
+    with open(path, "rb") as source:
+        if category == LC_CTYPE:
+            if source.read(8) != b"RuneMagB":
+                raise ValueError("invalid LC_CTYPE")
+            if name == "UTF-8":
+                return name
+            return name.partition(".")[2]
+        data = source.read()
+    if category == LC_COLLATE:
+        return _collation(data)
+    fields = _decode_fields(data, name.partition(".")[2]).split("\n")
+    if len(fields) < len(_DEFAULT[category]):
+        raise ValueError("incomplete locale category")
+    return fields
 
 
 def _set(category, name):
-    """The name of the category's locale, set to ``name`` first unless that
-    is None; None when the C library refuses."""
-    if name is None:
-        found = _c_setlocale(category, null())
-    else:
-        text = _c_text(name)
-        found = _c_setlocale(category, text)
-        free(text)
-    if ptr_is_null(found):
+    if category < LC_ALL or category > LC_MESSAGES:
         return None
-    return _decode(found)
+    if name is not None:
+        text = name.decode("utf-8", "surrogateescape")
+        parts = None
+        if category == LC_ALL and "/" in text:
+            parts = text.split("/")
+            # Darwin repeats the last supplied category for the remainder.
+            while len(parts) < 6:
+                parts.append(parts[-1])
+        # Do not publish a partial LC_ALL when a later category fails.
+        names = list(_names)
+        values = list(_values)
+        for number in range(1, 7):
+            if category != LC_ALL and category != number:
+                continue
+            wanted = text
+            if parts is not None:
+                wanted = parts[number - 1]
+            elif not text:
+                wanted = _environment(number)
+            if wanted == names[number]:
+                continue
+            try:
+                values[number] = _load(number, wanted)
+            except (OSError, ValueError, LookupError):
+                return None
+            names[number] = wanted
+        _values[:] = values
+        _names[:] = names
+    if category != LC_ALL:
+        return _names[category]
+    for number in range(2, 7):
+        if _names[number] != _names[1]:
+            return "/".join(_names[1:])
+    return _names[1]
 
 
 def _grouping(text):
-    # An empty text means no grouping at all; else the last size repeats
-    # after a 0, or grouping ends after CHAR_MAX.
-    sizes = []
-    if load_i8(text, 0) == 0:
-        return sizes
-    i = 0
-    while True:
-        value = load_i8(text, i)
-        sizes.append(value)
-        if value == 0 or value == CHAR_MAX:
-            return sizes
-        i += 1
-
-
-def _is_ascii_char(text):
-    return load_i8(text, 0) > 0 and load_i8(text, 1) == 0
-
-
-def _all_ascii(text):
-    i = 0
-    while True:
-        value = load_i8(text, i)
-        if value == 0:
-            return True
-        if value < 0:
-            return False
-        i += 1
-
-
-def _enter(category):
-    """Make LC_CTYPE another category's locale. The name of the one that it
-    had, for _leave(), or None when they are the same."""
-    current = _set(LC_CTYPE, None)
-    other = _set(category, None)
-    if current is None or other is None or current == other:
-        return None
-    _set(LC_CTYPE, other.encode())
-    return current
-
-
-def _leave(name):
-    if name is not None:
-        _set(LC_CTYPE, name.encode())
+    if not text:
+        return []
+    result = []
+    for item in text.split(";"):
+        size = int(item)
+        if size < 0 or size == CHAR_MAX:
+            result.append(CHAR_MAX)
+            return result
+        if size == 0:
+            break
+        result.append(size)
+    if result:
+        result.append(0)
+    return result
 
 
 def _conventions():
-    record = _c_localeconv()
-    result = {}
-    before = None
-    # A change of the locale can move the record's texts: read them anew.
-    if not (_is_ascii_char(load_ptr(record, 24)) and _is_ascii_char(load_ptr(record, 32))
-            and _is_ascii_char(load_ptr(record, 40)) and _is_ascii_char(load_ptr(record, 48))):
-        before = _enter(LC_MONETARY)
-        record = _c_localeconv()
-    try:
-        result["int_curr_symbol"] = _decode(load_ptr(record, 24))
-        result["currency_symbol"] = _decode(load_ptr(record, 32))
-        result["mon_decimal_point"] = _decode(load_ptr(record, 40))
-        result["mon_thousands_sep"] = _decode(load_ptr(record, 48))
-    finally:
-        _leave(before)
-    record = _c_localeconv()
-    result["mon_grouping"] = _grouping(load_ptr(record, 56))
-    result["positive_sign"] = _decode(load_ptr(record, 64))
-    result["negative_sign"] = _decode(load_ptr(record, 72))
-    result["int_frac_digits"] = load_i8(record, 80)
-    result["frac_digits"] = load_i8(record, 81)
-    result["p_cs_precedes"] = load_i8(record, 82)
-    result["p_sep_by_space"] = load_i8(record, 83)
-    result["n_cs_precedes"] = load_i8(record, 84)
-    result["n_sep_by_space"] = load_i8(record, 85)
-    result["p_sign_posn"] = load_i8(record, 86)
-    result["n_sign_posn"] = load_i8(record, 87)
-    before = None
-    if not (_is_ascii_char(load_ptr(record, 0))
-            and (load_i8(load_ptr(record, 8), 0) == 0 or _is_ascii_char(load_ptr(record, 8)))):
-        before = _enter(LC_NUMERIC)
-        record = _c_localeconv()
-    try:
-        result["decimal_point"] = _decode(load_ptr(record, 0))
-        result["thousands_sep"] = _decode(load_ptr(record, 8))
-    finally:
-        _leave(before)
-    result["grouping"] = _grouping(load_ptr(_c_localeconv(), 16))
+    m = _values[LC_MONETARY]
+    n = _values[LC_NUMERIC]
+    result = {
+        "int_curr_symbol": m[0], "currency_symbol": m[1], "mon_decimal_point": m[2],
+        "mon_thousands_sep": m[3], "mon_grouping": _grouping(m[4]),
+        "positive_sign": m[5], "negative_sign": m[6],
+    }
+    i = 7
+    for field in ("int_frac_digits", "frac_digits", "p_cs_precedes", "p_sep_by_space",
+                  "n_cs_precedes", "n_sep_by_space", "p_sign_posn", "n_sign_posn"):
+        result[field] = CHAR_MAX if m[i] in ("", "-1") else int(m[i])
+        i += 1
+    result["decimal_point"] = n[0] or "."
+    result["thousands_sep"] = n[1]
+    result["grouping"] = _grouping(n[2])
     return result
 
 
-def _wide(text):
-    wide = malloc((len(text) + 1) * 4)
-    if ptr_is_null(wide):
-        raise MemoryError
-    i = 0
-    for char in text:
-        store_i32(wide, i * 4, ord(char))
-        i += 1
-    store_i32(wide, i * 4, 0)
-    return wide
+def _language_info(key):
+    if key == CODESET:
+        return _values[LC_CTYPE]
+    t = _values[LC_TIME]
+    if D_T_FMT <= key <= T_FMT:
+        return t[41 - key]
+    if key == T_FMT_AMPM:
+        return t[57] if len(t) > 57 and t[57] else "%I:%M:%S %p"
+    if key == AM_STR or key == PM_STR:
+        return t[41 + key - AM_STR] or ("AM" if key == AM_STR else "PM")
+    if DAY_1 <= key <= DAY_7:
+        return t[31 + key - DAY_1]
+    if ABDAY_1 <= key <= ABDAY_7:
+        return t[24 + key - ABDAY_1]
+    if MON_1 <= key <= MON_12:
+        return t[12 + key - MON_1]
+    if ABMON_1 <= key <= ABMON_12:
+        return t[key - ABMON_1]
+    if ERA <= key <= ALT_DIGITS:
+        return ""
+    if key == RADIXCHAR or key == THOUSEP:
+        return _values[LC_NUMERIC][key - RADIXCHAR]
+    if key == YESEXPR or key == NOEXPR:
+        return _values[LC_MESSAGES][key - YESEXPR]
+    if key == CRNCYSTR:
+        m = _values[LC_MONETARY]
+        if m[9] != m[11] or not m[1]:
+            return ""
+        return ("-" if m[9] == "1" else "+") + m[1]
+    raise ValueError("unsupported langinfo constant")
+
+
+# File layout: https://github.com/apple-oss-distributions/Libc/blob/main/locale/FreeBSD/collate.h
+# Each key has up to ten signed 32-bit priorities. The short character table
+# is followed by per-pass expansions, multi-character chains and a sorted
+# table of characters outside the first 256. Search the latter in place.
+_HEADER = 168
+_PRIORITIES = 40
+_EXPANSION = 100
+_CHAIN = 136
+_LARGE = 44
+_SUBSTITUTE = 0x40000000
+
+
+def _word(data, index):
+    return (data[index] | (data[index + 1] << 8) | (data[index + 2] << 16)
+            | (data[index + 3] << 24))
+
+
+def _collation(data):
+    if len(data) < _HEADER or data[:12] != b"DARWIN 1.0\n\0" or not 1 <= data[24] <= 10:
+        raise ValueError("invalid LC_COLLATE header")
+    offsets = [_HEADER + _PRIORITIES * 256]
+    for level in range(data[24]):
+        offsets.append(offsets[-1] + _EXPANSION * _word(data, 88 + level * 4))
+    large = offsets[-1] + _CHAIN * _word(data, 80)
+    if large + _LARGE * _word(data, 84) != len(data):
+        raise ValueError("invalid LC_COLLATE length")
+    return data, offsets, large
+
+
+def _lower_bound(data, start, end, stride, key):
+    count = (end - start) // stride
+    while count:
+        half = count // 2
+        middle = start + half * stride
+        if _word(data, middle) < key:
+            start = middle + stride
+            count -= half + 1
+        else:
+            count = half
+    return start
+
+
+def _priority(table, text, index, level):
+    data, offsets, large = table
+    key = ord(text[index])
+    pos = _lower_bound(data, offsets[-1], large, _CHAIN, key)
+    while pos < large and _word(data, pos) == key:
+        size = 1
+        while size < 24:
+            part = _word(data, pos + size * 4)
+            if not part or index + size == len(text) or ord(text[index + size]) != part:
+                break
+            size += 1
+        if size == 24 or not part:
+            weight = _word(data, pos + 96 + 4 * level)
+            if weight < 0x80000000:
+                return weight, size
+        pos += _CHAIN
+    if key < 256:
+        return _word(data, _HEADER + _PRIORITIES * key + 4 * level), 1
+    pos = _lower_bound(data, large, len(data), _LARGE, key)
+    if pos < len(data) and _word(data, pos) == key:
+        return _word(data, pos + 4 + 4 * level), 1
+    if data[25 + level] & 8:
+        return key, 1
+    return _word(data, 128 + level * 4), 1
+
+
+def _weights(table, text, level):
+    data, offsets, _large = table
+    direction = data[25 + level]
+    source = text[::-1] if direction & 2 else text
+    result = []
+    ignored = False
+    index = 0
+    while index < len(source):
+        weight, size = _priority(table, source, index, level)
+        index += size
+        ignored = weight == 0 and not (direction & 4)
+        if weight >= 0x80000000:
+            raise OSError(22, "invalid collation weight")
+        if weight & _SUBSTITUTE:
+            base = offsets[level] + (weight - _SUBSTITUTE) * _EXPANSION
+            if base >= offsets[level + 1] or _word(data, base) != weight:
+                raise OSError(22, "invalid collation expansion")
+            for pos in range(base + 4, base + _EXPANSION, 4):
+                part = _word(data, pos)
+                if not part:
+                    break
+                result.append(part)
+        elif weight:
+            result.append(weight)
+        elif direction & 4:
+            result.append(0x7fffffff)
+    # After trailing ignorables a comparison ends at priority zero.
+    # An ordinary end-of-pass has separator priority one.
+    return result, 0 if ignored else 1
 
 
 def _compare(left, right):
-    a = _wide(left)
-    b = _wide(right)
-    result = _c_wcscoll(a, b)
-    free(a)
-    free(b)
-    return result
+    table = _values[LC_COLLATE]
+    if table is None:
+        a = [ord(c) for c in left]
+        b = [ord(c) for c in right]
+    else:
+        if not left or not right:
+            return int(bool(left)) - int(bool(right))
+        for level in range(table[0][24]):
+            a, end_a = _weights(table, left, level)
+            b, end_b = _weights(table, right, level)
+            if a != b:
+                return _difference(a, b, end_a, end_b)
+        return 0
+    return _difference(a, b, 0, 0)
+
+
+def _difference(a, b, end_a, end_b):
+    for i in range(min(len(a), len(b))):
+        if a[i] != b[i]:
+            return a[i] - b[i]
+    if len(a) > len(b):
+        return a[len(b)] - end_b
+    if len(a) < len(b):
+        return end_a - b[len(a)]
+    return 0
 
 
 def _transform(text):
-    source = _wide(text)
-    # Ask for the size with a real one-element buffer, as CPython does.
-    one = stack_alloc(8)
-    _errno_set(0)
-    size = _c_wcsxfrm(one, source, 1)
-    error = _errno_get()
-    if error and error != _ERANGE:
-        free(source)
-        raise OSError(error, "wcsxfrm failed")
-    out = malloc((size + 1) * 4)
-    if ptr_is_null(out):
-        free(source)
-        raise MemoryError
-    _errno_set(0)
-    size = _c_wcsxfrm(out, source, size + 1)
-    error = _errno_get()
-    free(source)
-    if error:
-        free(out)
-        raise OSError(error, "wcsxfrm failed")
+    table = _values[LC_COLLATE]
+    weights = []
+    if table is None:
+        weights = [ord(c) for c in text]
+    else:
+        for level in range(table[0][24]):
+            values, end = _weights(table, text, level)
+            if values:
+                if level:
+                    weights.append(1)
+                weights.extend(values)
     pieces = []
-    for i in range(size):
-        value = load_i32(out, i * 4)
-        if value < 0:
-            value += 1 << 32
-        # The values are no code points. A larger one becomes two characters
-        # that keep the order.
+    for value in weights:
         if value > 0x10000:
             pieces.append(chr((value >> 16) | 0x10000))
             pieces.append(chr(value & 0xffff))
         else:
             pieces.append(chr(value))
-    free(out)
     return "".join(pieces)
-
-
-# The locale of a constant's own category gives its encoding.
-_LANGINFO_CATEGORIES = {}
-for _key in range(1, 50):
-    _LANGINFO_CATEGORIES[_key] = LC_TIME
-_LANGINFO_CATEGORIES[CODESET] = LC_CTYPE
-_LANGINFO_CATEGORIES[RADIXCHAR] = LC_NUMERIC
-_LANGINFO_CATEGORIES[THOUSEP] = LC_NUMERIC
-_LANGINFO_CATEGORIES[YESEXPR] = LC_MESSAGES
-_LANGINFO_CATEGORIES[NOEXPR] = LC_MESSAGES
-_LANGINFO_CATEGORIES[CRNCYSTR] = LC_MONETARY
-
-
-def _language_info(key):
-    category = _LANGINFO_CATEGORIES.get(key)
-    if category is None:
-        raise ValueError("unsupported langinfo constant")
-    text = _c_nl_langinfo(key)
-    if ptr_is_null(text):
-        return ""
-    if category == LC_CTYPE or _all_ascii(text):
-        return _decode(text)
-    before = _enter(category)
-    try:
-        return _decode(_c_nl_langinfo(key))
-    finally:
-        _leave(before)

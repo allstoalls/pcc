@@ -169,14 +169,16 @@ def test_symbol_state_retains_no_input_or_payload_owner(monkeypatch):
 
 @pytest.mark.parametrize("representation", ("native", "packed", "view", "raw", "parsed"))
 def test_archive_backreferences_and_extraction_match_window_state(representation):
-    main = _unit("_main", ("_late", "_optional"), weak=("_optional",))
+    # Weak references do not select members. At final link their names
+    # still need a permitted platform provider.
+    main = _unit("_main", ("_late", "_open"), weak=("_open",))
     early = _unit("_early", ("_main",))
     late = _unit("_late", ("_early", "_next"))
     following = _unit("_next", ("_early",))
     archives = [write_archive([
         ("early.o", early.to_macho()), ("late.o", late.to_macho()),
         ("duplicate.o", _unit("_main").to_macho()),
-        ("optional.o", _unit("_optional", ("_unprovided",)).to_macho()),
+        ("optional.o", _unit("_open", ("_unprovided",)).to_macho()),
         ("unused.o", _unit("_unused").to_macho()),
     ]), write_archive([
         ("duplicate-early.o", _unit("_early").to_macho()),
@@ -213,6 +215,12 @@ def test_archive_backreferences_and_extraction_match_window_state(representation
     assert macho_exec.link_prepared_executable(prepared) == macho_exec.link_executable(
         [main, early, late, following],
     )
+
+
+def test_unknown_weak_symbol_cannot_bypass_the_platform_inventory():
+    main = _unit("_main", ("_optional",), weak=("_optional",))
+    with pytest.raises(LinkError, match="_optional.*outside the Darwin libSystem ABI"):
+        macho_exec.link_prepared_executable(macho_exec.prepare_executable_object([main]))
 
 
 @pytest.mark.parametrize("damage", ("encoded-pco", "load-command"))

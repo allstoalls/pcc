@@ -27,7 +27,7 @@ _NAMES = """
     iscntrl isdigit isgraph islower isprint ispunct isspace isupper iswalnum iswalpha iswcntrl
     iswdigit iswgraph iswlower iswprint iswspace iswupper isxdigit labs ldexp listen llabs
     localeconv localtime localtime_r log log10 log1p log1pf log2 log2f logf lseek lstat madvise
-    malloc malloc_usable_size mbrlen mbrtowc memalign memchr memcmp memcpy memmove mempcpy
+    malloc malloc_usable_size mbrlen mbrtowc mbstowcs memalign memchr memcmp memcpy memmove mempcpy
     memrchr memset mkdir mmap modf modff mprotect munmap nanosleep nextafter ntohl ntohs open
     pclose perror pipe poll popen posix_memalign pow pread printf pthread_cond_broadcast
     pthread_cond_destroy pthread_cond_init pthread_cond_signal pthread_cond_timedwait
@@ -40,7 +40,7 @@ _NAMES = """
     strcmp strcoll strcpy strcspn strerror strftime strlen strncmp strncpy strnlen strpbrk
     strrchr strspn strstr strtod strtof strtol strtoll strtoul strtoull sysconf tan tanf tanh time
     tmpfile tmpnam tolower toupper towlower towupper trunc truncf ungetc unlink unsetenv usleep
-    utime utimes vfprintf vfscanf vprintf vsnprintf vsprintf vsscanf waitpid wcwidth write
+    utime utimes vfprintf vfscanf vprintf vsnprintf vsprintf vsscanf waitpid wcscoll wcsxfrm wcwidth write
 """.split()
 _X86_64_NAMES = """
     acoshl acosl asinl atan2l atanl ccoshl ccosl cimagl conjl copysignf copysignl creall csinhl csinl

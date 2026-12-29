@@ -60,6 +60,16 @@ runtime. Check each symbol's provider and the executable's exports as well as
 loaded libraries. Audit runtime symbol lookups in source separately. Foreign
 objects that cross the API keep their ownership, including a foreign `FILE *`.
 
+Darwin extensions access `errno` through the loading program's
+`pcc_errno_location`. The runtime reads the thread slot that Darwin writes
+on a failed system call. PCC supplies the register save and restore for
+`_setjmp` and `_longjmp`. A saved context belongs to the matching PCC
+implementation. The freestanding C library supplies the C locale. Python's
+`_locale` also reads installed Darwin locale files and interprets their
+collation tables in PCC. Neither path may import locale routines from
+libSystem. Check both [extension bindings](../tests/test_pcc_extension_link.py)
+and [locale results](../tests/python/test_native_locale.py).
+
 ## CPython library contract (maintainer directive, 2026-09-08)
 
 Priority: native pcc1 self-hosting and the collector migration remain P0. CPython

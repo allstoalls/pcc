@@ -1,7 +1,7 @@
 """``locale`` is CPython's own; ``_locale`` below it is pcc's.
 
-macOS uses the system library's locales. Linux programs link no C library,
-so they have the C locale and its UTF-8 form.
+macOS reads the installed locale files directly. Linux programs provide
+the C locale and its UTF-8 form.
 """
 
 import importlib.util
@@ -29,6 +29,61 @@ def test_program_matches_cpython(tmp_path, threaded_pcc_runtime_archive):
     compile_python(str(_PROGRAM), str(executable), backend="self", runtime_archive=str(threaded_pcc_runtime_archive))
     ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, "")
+    from tests.test_macho_extension_symbols import _imports
+    imports = _imports(executable.read_bytes())
+    assert {"_setlocale", "_localeconv", "_nl_langinfo", "_mbstowcs",
+            "_wcscoll", "_wcsxfrm", "_mbrlen", "_mbrtowc", "_strcoll"}.isdisjoint(imports)
+
+
+def _darwin_provider():
+    spec = importlib.util.spec_from_file_location("_darwin_under_test", _STDLIB / "_locale_darwin.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_darwin_categories_commit_together(monkeypatch):
+    # https://pubs.opengroup.org/onlinepubs/9799919799/functions/setlocale.html
+    module = _darwin_provider()
+    monkeypatch.delenv("LC_ALL", raising=False)
+    monkeypatch.setenv("LANG", "POSIX")
+    monkeypatch.setenv("LC_CTYPE", "C.UTF-8")
+    mixed = "POSIX/C.UTF-8/POSIX/POSIX/POSIX/POSIX"
+    assert module._set(0, b"") == mixed
+    assert module._language_info(module.CODESET) == "UTF-8"
+    assert module._set(0, b"C/C/C/C/C/..") is None
+    assert module._set(0, None) == mixed
+    assert module._set(0, b"C") == "C"
+    assert module._set(0, b"C/POSIX") == "C/POSIX/POSIX/POSIX/POSIX/POSIX"
+    assert module._set(0, mixed.encode()) == mixed
+    assert module._set(-1, b"C") is None
+    with pytest.raises(ValueError, match="unsupported langinfo constant"):
+        module._language_info(54)
+    with pytest.raises(ValueError, match="LC_COLLATE"):
+        module._collation(b"DARWIN 1.0")
+
+
+@pytest.mark.pcc_gate(platforms=("darwin",))
+def test_darwin_installed_tables_match_cpython():
+    # https://docs.python.org/3/library/locale.html
+    import _locale as oracle
+    module = _darwin_provider()
+    old = oracle.setlocale(oracle.LC_ALL)
+    samples = ("", "a", "A", "a中", "ab", "a\u0308", "ä", "ß", "eá", "éa", "ぁゝ", "中", "𝄞")
+    try:
+        for name in ("C", "POSIX", "C.UTF-8", "en_US.UTF-8", "fr_CA.UTF-8",
+                     "de_DE.UTF-8", "ja_JP.UTF-8", "zh_CN.UTF-8", "ja_JP.SJIS",
+                     "zh_CN.GB18030", "ru_RU.KOI8-R"):
+            assert module._set(0, name.encode()) == oracle.setlocale(0, name)
+            assert list(module._conventions().items()) == list(oracle.localeconv().items())
+            for key in (*range(54), 56):
+                assert module._language_info(key) == oracle.nl_langinfo(key), (name, key)
+            for left in samples:
+                assert module._transform(left) == oracle.strxfrm(left), (name, left)
+                for right in samples:
+                    assert module._compare(left, right) == oracle.strcoll(left, right), (name, left, right)
+    finally:
+        oracle.setlocale(oracle.LC_ALL, old)
 
 
 @pytest.fixture

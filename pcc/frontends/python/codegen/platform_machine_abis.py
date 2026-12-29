@@ -162,6 +162,7 @@ PLATFORM_MACHINE_ABIS = {
     'pcc_time_days_from_civil': ('(c_int64,c_int64,c_int64)', 'c_int64'),
     'pcc_time_format_floor_div': ('(c_int64,c_int64)', 'c_int64'),
     'pcc_time_format_floor_mod': ('(c_int64,c_int64)', 'c_int64'),
+    'pcc_time_format_word': ('(c_int64,c_int64,c_int64)', 'c_ptr'),
     'pcc_time_posix_zone': ('(c_ptr,c_int64,c_ptr)', 'c_int64'),
     'strcmp': ('(c_ptr,c_ptr)', 'c_int32'),
     'strtol': ('(c_ptr,c_ptr,c_int32)', 'c_long'),

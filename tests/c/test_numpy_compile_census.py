@@ -359,6 +359,22 @@ def test_core_link_distinguishes_private_archive_symbols_and_host_exports(tmp_pa
     assert parse_signature(linalg.read_bytes()).exec_seg_flags == 0
 
 
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
+def test_census_and_direct_extension_link_share_errno_provider(tmp_path):
+    from pcc.backend.macho_shared import link_shared_library
+    from tests.test_macho_extension_symbols import _archive, _imports, _unit
+
+    caller = _unit("_PyInit_probe", "___error").to_macho()
+    archive = _archive([("provider.o", _unit("_unused"))])
+    target = host_target_triple()
+    result = census.check_extension_link("probe", [caller], [], target, archive, set(), tmp_path)
+    assert result["status"] == "linked"
+    actual = (tmp_path / "probe.dylib").read_bytes()
+    expected = link_shared_library([caller], target=target, identity="probe", export_symbols=("_PyInit_probe",))
+    assert actual == expected
+    assert _imports(actual)["_pcc_errno_location"][:2] == (-1, False)
+
+
 @pytest.mark.pcc_gate(unavailable=None if host_target_triple() == "arm64-apple-darwin"
                       else "requires Darwin arm64 and Accelerate")
 def test_core_link_separates_framework_from_capi_and_missing_symbols(tmp_path):
