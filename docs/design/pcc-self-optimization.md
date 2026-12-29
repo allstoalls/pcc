@@ -17,10 +17,10 @@ sequences, backend decisions and work scheduling.
 
 | Milestone | Implementation and evidence | Limit |
 | --- | --- | --- |
-| M1 Observe | [Pass telemetry](../development-tools.md#query-mem2reg-decisions) records promotions, costs and the first reason a slot was rejected ([#203](https://github.com/allstoalls/pcc/issues/203)). | The detailed reasons cover CFG mem2reg. A pass name alone says little about its effects. |
+| M1 Observe | [Pass telemetry](../development-tools.md#query-mem2reg-decisions) records promotions, costs and the first reason a slot was rejected ([#203](https://github.com/allstoalls/pcc/issues/203)). [Worker timings](../development-tools.md#select-frontend-workers-for-a-profile) separate singleton manifest, export view, parse and inference costs. | Rejection reasons cover CFG mem2reg. Shared reads in a batch have no individual owner. |
 | M2 Query | [Bootstrap costs](../development-tools.md#rank-bootstrap-costs-offline) join module identities, worker lifetimes, handoffs and artifact hashes ([#204](https://github.com/allstoalls/pcc/issues/204)). | Missing evidence stays missing. Overlapping timers cannot be added to get elapsed time. |
 | M3 Predict | [Calibration](../development-tools.md#check-an-emit-cost-estimate) checks estimates on held-out modules. The scheduler computes a lower bound on modeled time. | Estimate the remaining opportunity before running a live experiment. Neither quantity measures a speedup. |
-| M4 Propose | The [IR planner](../../scripts/pcc_optimization_plan.py) changes one function's budget or extends a pass sequence. The [schedule planner](../../scripts/pcc_optimization_schedule.py) changes the priority of one producer and its consumer. | Each owner defines the legal choices. Generating arbitrary new passes is open. |
+| M4 Propose | The [IR planner](../../scripts/pcc_optimization_plan.py) changes a budget or a pass sequence. The [schedule planner](../../scripts/pcc_optimization_schedule.py) changes task priorities. The [export screen](../development-tools.md#reproduce-the-export-input-screen) proposes smaller per-worker inputs. | Each owner defines the legal choices. Input bytes are a size estimate. |
 | M5 Verify | Re-run the owned pass, verify the IR, link and execute trusted programs, or independently check a schedule's task coverage, durations, dependencies and width. | A self-check covers the inputs it exercises. A modeled schedule needs live admission checks. |
 | M6 Replay | The [feedback search](../../scripts/pcc_optimization_feedback.py) recomputes candidates and decisions from the original inputs. [Performance trials](../development-tools.md#compare-and-replay-performance-trials) distinguish recalculating a verdict from measuring again. | Replaying a choice alone cannot qualify a new compiler build. |
 | M7 Select and repeat | A strictly better verified policy becomes the parent of the next round. A separate holdout can veto a scheduling choice. | The search can select an experimental policy. It cannot install a compiler, edit source or change the production defaults. |
@@ -99,13 +99,50 @@ input, examine the work itself. The model leaves out live reservation
 changes, contention and process overhead. The reported times cover
 the modeled worker window only. Production scheduling needs a live run.
 
+## Cold self-build observations
+
+On a macOS arm64 M2 Max, the self backend built both stages with the Python IR
+tier off, six frontend jobs, six backend jobs, eight link jobs and no module or
+object cache hits. The [two-stage measurement](../development-tools.md#measure-the-ordinary-self-build)
+includes the executable checks. Both observations failed the quiet
+preflight. Use them to locate work, never
+to attribute a speedup to a change.
+
+| Local source | Public parent | Modules | Stage1 | Stage2 | Stage2 minus Stage1 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 03947f599 | 0781f9b12 | 1,352 | 689.740 s | 639.635 s | −50.105 s |
+| ccdaeac14 | 375718f2e | 1,368 | 629.999 s | 665.376 s | +35.377 s |
+
+The first run left one native bytecode file in the source tree and failed
+the final input check. The second honored the configured bytecode directory.
+All 3,638 source files and the runtime matched after the build. Its two compiler
+images were byte-identical, linked only to libSystem and had 25,428,227 IR
+instructions each with zero fallback records. The compilation trees peaked
+at 3,912,450,048 and 4,300,521,472 bytes.
+
+In the second observation the coordinator spent 87.807 s linking Stage1
+and 33.782 s linking Stage2. Subtracting that interval leaves 512.358 s
+and 604.306 s. Generation cost 669.417 and 856.844 cumulative worker seconds.
+The [worker comparison](../development-tools.md#select-frontend-workers-for-a-profile)
+separates this from backend work. These sums include parallel work.
+Neither stage reached 500 s and the native peak was higher.
+
+[Sampling the first cohort](https://github.com/allstoalls/pcc/issues/392#issuecomment-8199996921)
+traced a repeated search for `yield` to three consumers. The host and native
+replays reproduced each of the three original objects. Treat fewer
+dependency scans, fewer input bytes and fewer queries as separate
+hypotheses. Compare the same inputs with an independent second base build
+before adopting a change. Then repeat the cold run.
+
 ## What would establish self-improvement
 
-The next acceptance check is a complete round on a real compiler input.
-Use [#200's matched frontend and backend costs](https://github.com/allstoalls/pcc/issues/200#issuecomment-8157579936)
-to identify repeated work, test one change against frozen inputs, and
-replay the result independently. Require the original semantic checks
-and a rejection case. Keep the candidate separate until reviewed.
+For code generation, rotate the base, a byte-identical independent build
+and the candidate on a retained Stage2 worker. Require its original PIDX
+and packed object, zero fallback, the original semantic checks and a
+rejection case. Repeat on held-out modules. Use the [controlled trials](../development-tools.md#compare-and-replay-performance-trials)
+for elapsed time. Passing noisy timings to the integer search in M7
+would select small random fluctuations. Keep the candidate separate
+until reviewed.
 
 For a speed claim, follow the [controlled measurement protocol](../performance-workflow.md).
 Compare a candidate with a baseline and its independently built control.

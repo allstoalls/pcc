@@ -140,12 +140,18 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    with both compilers. Check installed pcc1 in the [python3 role](../tests/integration/test_pcc1_python3_dropin_replacement.py).
    [Compare](../benchmarks/bench_pcc_user.py) pcc1 compilation with pcc0 and script and executable runs with
    CPython. Report cold and repeat costs, peak memory and slower cases.
+   The [object workload](https://github.com/allstoalls/pcc/issues/334#issuecomment-8200767571)
+   used 1.81 times CPython's elapsed time on a local macOS arm64 build.
+   Track whole-program costs separately from feature trials.
 8. **Self-host and public CLI parity.** Deliver owned Stage2 and Stage3 and matching public behavior
    across pcc, python -m pcc and pcc1. Use identical sources, workers and cache state. Compare Stage2
    time and peak RSS against Stage1 on the same host. Keep the shared 3,600-second integration budget
    and the M2 Max target of 500 seconds per stage including execution checks. GPU M2 and the proof
-   checker's P3 need current pcc1. After [the dict.pop fix](https://github.com/allstoalls/pcc/issues/306), [macOS arm64 at `c8bfcece5`](https://github.com/allstoalls/pcc/issues/200#issuecomment-8157579936)
-   reproduced the compiler in 682.028 s and 722.779 s including execution checks. [Worker replay](https://github.com/allstoalls/pcc/issues/200#issuecomment-8159219900) still needs a full run.
+   checker's P3 need current pcc1. The [two latest local measurements](design/pcc-self-optimization.md#cold-self-build-observations)
+   reproduced the compiler on macOS arm64. Their Stage2 gaps had opposite signs
+   on a busy host. The later run took 629.999 s and 665.376 s including checks.
+   Repeat on an idle host and test the [frontend candidates](https://github.com/allstoalls/pcc/issues/392#issuecomment-8199996921)
+   against an independent control.
    Recheck the enlarged [self-host](https://github.com/allstoalls/pcc/issues/200) and [CLI parity](https://github.com/allstoalls/pcc/issues/199).
 9. **Review the continuation mechanism.** Once Stage2 and Stage3 pass and
    Stage2 wall time is at most Stage1, a bare “推进” reports that the
