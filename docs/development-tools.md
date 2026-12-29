@@ -102,7 +102,7 @@ qualified:
 | `scripts/bootstrap_profile_report.py` | Turn `PCC_BOOTSTRAP_PROFILE_DIR` per-stage JSON into phase totals. Use before profiling to learn *which phase* to profile. |
 | `scripts/pcc_optimization_opportunities.py` | [Rank observed Stage1 and Stage2 costs](#rank-bootstrap-costs-offline) and estimate how much a shorter window could contribute to a wall-time target. |
 | `scripts/pcc_optimization_calibration.py` | [Check an emit cost estimate](#check-an-emit-cost-estimate) against held-out modules using existing fixed-input replay receipts. |
-| `scripts/pcc_optimization_plan.py` | [Search and replay a mem2reg size plan](#search-and-replay-a-mem2reg-size-plan) on a trusted Darwin arm64 test program. |
+| `scripts/pcc_optimization_plan.py` | [Search and replay a mem2reg size plan](#search-and-replay-a-mem2reg-size-plan) or [refine a pass sequence](#refine-a-compiler-policy-over-several-rounds) on trusted Darwin arm64 input. |
 | `scripts/pcc_optimization_trials.py` | [Compare and replay performance trials](#compare-and-replay-performance-trials) for sealed handlers, HTTP servers and indexed emission. Check the full cold pair separately. |
 | `scripts/pcc_explain_cache.py` | Why a cache entry missed. First stop for "it rebuilt everything again". |
 | `scripts/pcc_explain_fallback.py` | Why a module needed the libpython fallback. |
@@ -327,6 +327,30 @@ including legality, execution, decision and image comparisons. A mismatch
 prevents publication to the fresh output directory. The result measures
 text size for that program. It provides no proof for untested inputs,
 runtime speed, bootstrap throughput or an indexed production policy change.
+
+## Refine a compiler policy over several rounds
+
+Use the same trusted, self-checking IR and a fresh output directory for
+each run. These experiments execute every program they generate. The
+first example starts two independently checked functions at the default
+mem2reg budget. A winner changes one function per round. The second starts
+at the owned Python text tier and extends the winning pass sequence.
+
+```sh
+uv run --frozen python -c 'from tests.python.test_pcc_optimization_plan import paired_funnels; print(paired_funnels(), end="")' > "$OUT/pair.ll"
+uv run --frozen python scripts/pcc_optimization_plan.py "$OUT/pair.ll" --rounds 4 --output "$OUT/budgets"
+uv run --frozen python scripts/pcc_optimization_plan.py "$OUT/pair.ll" --rounds 4 \
+    --replay "$OUT/budgets/plan.json" --output "$OUT/rechecked"
+cmp "$OUT/budgets/program" "$OUT/rechecked/program"
+uv run --frozen python -c 'from tests.python.test_pcc_optimization_plan import PASS_INPUT; print(PASS_INPUT, end="")' > "$OUT/passes.ll"
+uv run --frozen python scripts/pcc_optimization_plan.py "$OUT/passes.ll" --pass-rounds 3 --output "$OUT/pipeline"
+```
+
+Keep the same option and round limit during replay. Read `history` in
+`plan.json` from the top. Each `parent`, candidate index and `selected`
+refers to a row in `trials`. Row zero is the reference. Only a strictly
+smaller code section with matching program behavior can replace it.
+Omitting both round options keeps the original single-budget experiment.
 
 ## Compare and replay performance trials
 
