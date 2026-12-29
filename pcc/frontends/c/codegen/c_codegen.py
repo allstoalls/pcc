@@ -6687,7 +6687,7 @@ class CCodeGenerator(
         # own bzero would tail-branch to itself and recurse forever
         # (BUG-P1-SELF-MEM-INTRINSIC-LIBCALL-SELF-BRANCH). PCC_NO_BUILTIN=1 is
         # pcc's -fno-builtin: keep the plain call the source wrote.
-        if _no_builtin_enabled():
+        if _no_builtin_enabled() or callee in self._asm_labeled_functions:
             return None
 
         if callee == "memset":

@@ -82,8 +82,12 @@ class ElimAvailExternPass(ASTPass):
         referenced: set[str] = set()
         for ext in ast.ext:
             if isinstance(ext, c_ast.FuncDef):
+                referenced.update(collect_ids(ext.decl))
                 referenced.update(collect_ids(ext.body))
                 continue
+            if isinstance(ext, (c_ast.Decl, c_ast.Typedef)):
+                # An array length names objects as well.
+                referenced.update(collect_ids(ext.type))
             if isinstance(ext, c_ast.Decl) and ext.init is not None:
                 referenced.update(collect_ids(ext.init))
 
@@ -91,7 +95,9 @@ class ElimAvailExternPass(ASTPass):
         new_ext = []
         for ext in ast.ext:
             if _is_extern_decl(ext) and ext.init is None and ext.name:
-                if ext.name not in referenced and not _writes_a_tag_body(ext):
+                if (ext.name not in referenced and not _writes_a_tag_body(ext)
+                        # ``__builtin_NAME`` uses the assembler name of NAME.
+                        and not any([attribute.name == "__asm_label__" for attribute in ext.attributes or ()])):
                     removed += 1
                     ctx.record(self.name, "remove_extern_decl", ext.name)
                     continue

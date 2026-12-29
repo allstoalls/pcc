@@ -42,6 +42,18 @@ def test_builtin_setjmp_writes_one_word_of_its_buffer(target):
     assert "alloca [40 x i64]" in text and "@_setjmp(ptr" in text and "@_longjmp(ptr" in text
 
 
+@pytest.mark.parametrize("call", ["memset(p, 88, n)", "memset(p, 0, n)", "__builtin_memset(p, 88, n)", "__builtin_memset(p, 0, 7)"])
+def test_every_spelling_of_a_renamed_library_function_uses_its_name(call):
+    text = _ir('extern void *memset(void *, int, unsigned long) __asm("my_memset");'
+               "void f(char *p, unsigned long n) { " + call + "; }", TARGETS[1])
+    assert "$my_memset(ptr" in text and "@memset(" not in text and "@llvm.memset" not in text
+
+
+def test_a_length_may_be_the_only_use_of_an_extern_object():
+    text = _ir("extern long x; char y[sizeof(x)]; char *f(void) { return y; }", TARGETS[1])
+    assert "[8 x i8]" in text
+
+
 def test_variables_keep_their_values_across_builtin_jumps(capfd):
     assert CEvaluator().evaluate(FIXTURE.read_text()) == 0
     assert capfd.readouterr().out == "3 9 77 99 5\n"
