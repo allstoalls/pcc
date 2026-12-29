@@ -5,8 +5,9 @@ from __future__ import annotations
 A function starts with its roots and flags empty and empties again what an
 error leaves behind, one word after another. What lies side by side takes one
 store of a vector register, in under a third of the bytes. The functions
-selected here hold nothing in a vector register, so ``xmm0`` is free in all of
-them, and no stop reads one.
+selected here hold nothing in a vector register from one instruction to the
+next, and no stop reads one, so ``xmm0`` is free in all of them but those that
+pass a number to a call or are given one: these name another.
 """
 
 from .self_backend_value_arena import CompilerInt2
@@ -33,7 +34,7 @@ def _clears_register(line: str) -> bool:
     return line.startswith("  mov ") and line.endswith(", 0") and "[" not in line
 
 
-def cleared_at_once(lines: list[str]) -> list[str]:
+def cleared_at_once(lines: list[str], register: str = "xmm0") -> list[str]:
     """``lines`` with each run of clears written as few stores as it takes.
 
     A register that is cleared in between is cleared before them.
@@ -70,12 +71,12 @@ def cleared_at_once(lines: list[str]) -> list[str]:
         if end - index - len(registers) == 1:
             out.append(line)
         else:
-            _store_zeros(out, places, ends)
+            _store_zeros(out, places, ends, register)
         index = end
     return out
 
 
-def _store_zeros(out: list[str], places: list[int], ends: dict[int, int]) -> None:
+def _store_zeros(out: list[str], places: list[int], ends: dict[int, int], register: str) -> None:
     """Clear the bytes from each of ``places`` up to its end, from the lowest address."""
     places.sort(reverse=True)
     stores: list[str] = []
@@ -100,11 +101,11 @@ def _store_zeros(out: list[str], places: list[int], ends: dict[int, int]) -> Non
         width = 16 if size >= 16 else 8 if size >= 8 else 4
         store = "movups XMMWORD" if width == 16 else "movlps QWORD" if width == 8 else "movss DWORD"
         while place - end >= width:
-            stores.append(f"  {store} PTR [rbp - {place}], xmm0")
+            stores.append(f"  {store} PTR [rbp - {place}], {register}")
             place -= width
         if place > end:
             # What is left, together with some before it once more.
-            stores.append(f"  {store} PTR [rbp - {end + width}], xmm0")
+            stores.append(f"  {store} PTR [rbp - {end + width}], {register}")
     if vector:
-        out.append("  xorps xmm0, xmm0")
+        out.append(f"  xorps {register}, {register}")
     out.extend(stores)

@@ -11,11 +11,13 @@ from . import BackendUnavailable
 from .self_backend_ir import TypeDesc, PARSED_INSTRUCTION_KINDS, _interned_operands, one_bit_operation, one_bit_predicate
 from .self_backend_parse import const_int_from_value
 from .self_backend_kernel import get_indexed_function_kernel
+from .self_backend_sysv_aggregates import classes, returned
 from .self_backend_value_arena import CompilerInt2
+from . import self_backend_x86_mir_vector as vector
 from .self_backend_x86_mir import (
     X86MIRFunction, X86MIRAllocation, build_x86_mir, allocate_x86_mir,
     _bits, _SYSCALL_OPERANDS, _THREAD_LOCAL_ADDRESS,
-    _instruction_suffixes, _SIGNED_OVERFLOW, SYSV_ABI, WIN64_ABI,
+    _instruction_suffixes, _SIGNED_OVERFLOW, SYSV_ABI, VECTOR_CALLS, WIN64_ABI,
 )
 from .x86_64_register_copies import _GP_NAMES, _REG_BASE, _WIDTH_SLOTS, _IMMEDIATE_RANGES
 from .self_backend_aarch64_darwin_tail_calls import (
@@ -76,6 +78,8 @@ def _width(ty: TypeDesc) -> int:
         return 8
     if ty.is_int and ty.width in (1, 8, 16, 32, 64):
         return ty.slot_size
+    if ty.is_fp and ty.width in (32, 64):
+        return ty.width // 8
     raise MIRUnsupported("non-scalar machine operand")
 
 
@@ -159,7 +163,7 @@ def _filled(count: int, byte: int) -> list[str]:
 class Lowerer:
     __slots__=("func","plan","mir","allocation","kernel","pinned","flag_branches","flag_exits","polls","exit_polls",
                "suffix_positions","compact_padding","frame_layout","physical_frame_size","saved_area","outgoing_area","tail_blocks","locations",
-               "last_calls","calls_ahead","next_block","edge_ways","flag_selects","retirable",
+               "last_calls","calls_ahead","vector_arguments","next_block","edge_ways","flag_selects","retirable",
                "_retire_register_owner","_retire_register_masks")
 
     def __init__(self, func, plan, mir: X86MIRFunction, allocation: X86MIRAllocation, compact_padding=None, frame_layout=None):
@@ -190,6 +194,8 @@ class Lowerer:
         self.next_block=-1
         self.edge_ways: list[str] = []
         self.suffix_positions=_instruction_suffixes(self.kernel,plan)
+        # Whether a number waits in a vector register for a call, or at the start.
+        self.vector_arguments=False
         self.compact_padding=compact_padding
         self.frame_layout=frame_layout
         self.physical_frame_size=func.frame_size if frame_layout is None else frame_layout.new_size
@@ -267,6 +273,8 @@ class Lowerer:
                 # The value is the low part of a wider one.
                 return Location(location.kind, location.payload, width)
             return location
+        if ty.is_fp:
+            return Location("imm", vector.constant_bits(value, width), width)
         if value in ("null", "poison", "undef"):
             return Location("imm", 0, width)
         if value == "true":
@@ -291,6 +299,103 @@ class Lowerer:
         if value not in self.func.value_slots:
             return None
         return self.location(value, ty)
+
+    def record(self, value: str, ty: TypeDesc) -> Location | None:
+        """The home of a record, or None for one that is all zeros."""
+        value_id = self.kernel.value_id(value)
+        if value_id < 0:
+            if value in ("zeroinitializer", "poison", "undef"):
+                return None
+            raise MIRUnsupported("record constant")
+        location = self.locations[value_id]
+        if location is None or location.kind != "slot" or location.width != ty.slot_size:
+            raise MIRUnsupported("no home for a record")
+        return location
+
+    def part(self, home: Location | None, offset: int, width: int = 8) -> Location:
+        """The ``width`` bytes from ``offset`` on of a record."""
+        return Location("imm", 0, width) if home is None else Location("slot", int(home.payload) - offset, width)
+
+    def words(self, ty: TypeDesc, source: Location | None, dest: Location | None = None) -> list[tuple[Location, Location]]:
+        """The moves of a record's words from one home to another."""
+        if dest is None:
+            return []
+        return [(self.part(dest, offset), self.part(source, offset)) for offset in range(0, ty.slot_size, 8)]
+
+    def copy_words(self, moves: list[tuple[Location, Location]]) -> list[str]:
+        lines: list[str] = []
+        for dest, source in moves:
+            if source.kind == "imm" and _immediate_ok(source):
+                lines.append(f"  mov {_text(dest)}, {_text(source)}")
+            else:
+                lines.extend(self.copy(dest, source))
+        return lines
+
+    def record_place(self, instruction_id: int, pointer, pointer_type, lines: list[str]) -> tuple[str, int]:
+        """The register, and the number to add to it, that give the address of a record in memory."""
+        address = self.memory_operand(instruction_id, pointer, pointer_type, 8, lines)[len("QWORD PTR "):]
+        if not address.startswith("["):
+            lines.append(f"  lea r11, {address}")
+            return "r11", 0
+        inside = address[1:-1]
+        base, separator, displacement = inside.partition(" + ")
+        if not separator:
+            base, separator, displacement = inside.partition(" - ")
+        if not separator:
+            return base, 0
+        if displacement.isdecimal():
+            return base, int(displacement) if separator == " + " else -int(displacement)
+        lines.append(f"  lea r11, [{inside}]")
+        return "r11", 0
+
+    def load_record(self, data, instruction_id: int) -> list[str]:
+        name, ty, pointer_type, pointer = data[:4]
+        if name not in self.func.value_slots:
+            return []
+        home = self.record(name, ty)
+        lines: list[str] = []
+        base, displacement = self.record_place(instruction_id, pointer, pointer_type, lines)
+        for offset in range(0, ty.slot_size, 8):
+            lines.append(f"  mov r10, QWORD PTR [{base}{_displaced(displacement + offset)}]")
+            lines.append(f"  mov {_text(self.part(home, offset))}, r10")
+        return lines
+
+    def store_record(self, data, instruction_id: int) -> list[str]:
+        ty, value, pointer_type, pointer = data[:4]
+        home = self.record(value, ty)
+        lines: list[str] = []
+        base, displacement = self.record_place(instruction_id, pointer, pointer_type, lines)
+        for offset in range(0, ty.slot_size, 8):
+            word = f"QWORD PTR [{base}{_displaced(displacement + offset)}]"
+            if home is None:
+                lines.append(f"  mov {word}, 0")
+            else:
+                lines.extend((f"  mov r10, {_text(self.part(home, offset))}", f"  mov {word}, r10"))
+        return lines
+
+    def extract_part(self, data) -> list[str]:
+        name, record_type, value, _indices, ty, offset = data
+        if name not in self.func.value_slots:
+            return []
+        home = self.record(value, record_type)
+        if ty.is_struct or ty.is_array:
+            return self.copy_words([(self.part(self.record(name, ty), at), self.part(home, offset + at))
+                                    for at in range(0, ty.slot_size, 8)])
+        dest = self.location(name, ty)
+        return self.copy(dest, self.part(home, offset, dest.width))
+
+    def insert_part(self, data) -> list[str]:
+        name, record_type, value, ty, part, _indices, offset = data
+        if name not in self.func.value_slots:
+            return []
+        dest = self.record(name, record_type)
+        lines = self.copy_words(self.words(record_type, self.record(value, record_type), dest))
+        if ty.is_struct or ty.is_array:
+            home = self.record(part, ty)
+            return lines + self.copy_words([(self.part(dest, offset + at), self.part(home, at))
+                                            for at in range(0, ty.slot_size, 8)])
+        source = self.location(part, ty)
+        return lines + self.copy_words([(self.part(dest, offset, source.width), source)])
 
     def copy(self, dest: Location, source: Location, scratch: int = 10) -> list[str]:
         if dest.width != source.width:
@@ -909,12 +1014,40 @@ class Lowerer:
             return self.signed_overflow(_SIGNED_OVERFLOW[callee],args)
         if not indirect and callee.startswith("llvm.memset."):
             return self.memory_intrinsic(callee,args,operation,live_after)
-        locations,stack_size=self.argument_locations([ty for ty,_ in args])
+        if not indirect and callee in VECTOR_CALLS:
+            return vector.intrinsic(self,name,ret_ty,callee,args)
+        # The caller gives the place of a record that no registers hold.
+        given=None
+        if (ret_ty.is_struct or ret_ty.is_array) and not classes(ret_ty):
+            if name not in self.func.value_slots:raise MIRUnsupported("unread record result")
+            given=self.record(name,ret_ty)
+        locations,stack_size=self.argument_locations([ty for ty,_ in args],0 if given is None else 1)
         lines=[f"  sub rsp, {stack_size}"] if stack_size else []
         assignments=[]
         outgoing_regs=set()
+        if given is not None:
+            outgoing_regs.add(7)
+            assignments.append((_register(7,8),Location("address",int(given.payload),8)))
         for (ty,value),(kind,payload) in zip(args,locations,strict=True):
+            if kind=="aggregate_abi_regs":
+                home=self.record(value,ty)
+                for text,offset,_size,part_kind in payload:
+                    if part_kind=="sse":
+                        lines.extend(vector.take(self,self.part(home,offset),text));self.vector_arguments=True
+                    else:
+                        outgoing_regs.add(_REG_BASE[text])
+                        assignments.append((_register(_REG_BASE[text],8),self.part(home,offset)))
+                continue
+            if kind=="stack_byval":
+                home=self.record(value,ty)
+                lines.extend(self.copy_words([(Location("outgoing",int(payload)+offset,8),self.part(home,offset))
+                                              for offset in range(0,ty.slot_size,8)]))
+                continue
             source=self.location(value,ty)
+            if kind=="reg" and ty.is_fp:
+                # No number lies in a vector register, so none is in the way.
+                lines.extend(vector.take(self,source,str(payload)));self.vector_arguments=True
+                continue
             if kind=="stack_scalar":
                 place=Location("outgoing",int(payload),source.width)
                 if source.kind=="imm" and _immediate_ok(source):
@@ -942,6 +1075,17 @@ class Lowerer:
             return lines+self.leave_frame()+["  jmp "+("rax" if indirect else x64._asm_symbol(callee))]
         lines.append("  call "+("rax" if indirect else x64._asm_symbol(callee)))
         if stack_size:lines.append(f"  add rsp, {stack_size}")
+        if given is not None:return lines
+        if ret_ty.is_struct or ret_ty.is_array:
+            if name in self.func.value_slots:
+                home=self.record(name,ret_ty)
+                for text,offset,_size,part_kind in returned(ret_ty):
+                    lines.extend(vector.put(self.part(home,offset),text) if part_kind=="sse"
+                                 else self.copy(self.part(home,offset),_register(_REG_BASE[text],8)))
+            return lines
+        if ret_ty.is_fp:
+            dest=self.destination(name,ret_ty) if name is not None else None
+            return lines if dest is None else lines+vector.put(dest,"xmm0")
         if name is not None and not ret_ty.is_void:
             dest=self.destination(name,ret_ty)
             if dest is not None:lines.extend(self.copy(dest,_register(0,dest.width)))
@@ -1076,12 +1220,25 @@ class Lowerer:
             if fused:
                 # The result lives in FLAGS, not its nominal GPR color.
                 if live_after is not None:live_after &= ~(1<<operation.result)
-        elif kind=="cast":lines=self.cast(data)
+        elif kind=="fcmp":
+            fused=self._decides_the_end(block_id,position,operation) and data[0] in vector.COMPARISONS
+            if fused:self.flag_branches[block_id]=vector.COMPARISONS[data[0]][1]
+            lines=vector.comparison(self,data,fused)
+            if fused and live_after is not None:live_after &= ~(1<<operation.result)
+        elif kind=="fbinop":lines=vector.arithmetic(self,data)
+        elif kind=="fneg":lines=vector.negation(self,data)
+        elif kind=="cast":
+            lines=vector.conversion(self,data) if data[2].is_fp or data[4].is_fp else None
+            if lines is None:lines=self.cast(data)
         elif kind=="gep":lines=self.gep(data,ins)
+        elif kind=="load" and (data[1].is_struct or data[1].is_array):lines=self.load_record(data,ins)
+        elif kind=="store" and (data[0].is_struct or data[0].is_array):lines=self.store_record(data,ins)
         elif kind in ("load","store","load_atomic","store_atomic"):lines=self.loads_stores(kind,data,ins)
         elif kind=="atomicrmw":lines=self.atomic(data,ins)
         elif kind=="cmpxchg":lines=self.compare_exchange(data,ins)
-        elif kind=="extractvalue":lines=self.extract_pair(data,ins)
+        elif kind=="extractvalue":
+            lines=self.extract_pair(data,ins) if ins in self.mir.pair_extracts else self.extract_part(data)
+        elif kind=="insertvalue":lines=self.insert_part(data)
         elif kind=="select":lines=self.select(data,self.flag_selects.get(ins,""))
         elif kind=="freeze":
             name,ty,value=data;dest=self.destination(name,ty);lines=[] if dest is None else self.copy(dest,self.location(value,ty))
@@ -1095,8 +1252,18 @@ class Lowerer:
         retired=self.retire(operation.inputs,live_after)
         # A test that an exit or the terminator reads, and a pair whose second
         # part is still to be read, left their answer in the flags.
-        if kind not in ("icmp","cmpxchg","extractvalue"):retired=_without_flags(retired)
+        if kind not in ("icmp","fcmp","cmpxchg","extractvalue"):retired=_without_flags(retired)
         return lines+retired
+
+    def _decides_the_end(self,block_id,position,operation)->bool:
+        """Whether the block branches by the comparison at ``position``, its last instruction, and nothing else reads it."""
+        block=self.mir.blocks[block_id]
+        return (position+1==len(block.instructions) and operation.result>=0
+                and block.terminator_kind==PARSED_INSTRUCTION_KINDS.index("br_cond")
+                and block.terminator_inputs==(operation.result,)
+                and operation.result not in self.pinned and (block_id,position) not in self.suffix_positions
+                and all(leave.position!=position for leave in block.exits)
+                and not self.allocation.live_out[block_id]&(1<<operation.result))
 
     def _read_by_select_only(self,block_id,position):
         """Whether the next instruction chooses by the comparison at ``position`` and nothing else reads it."""
@@ -1182,10 +1349,10 @@ class Lowerer:
         span: CompilerInt2=kernel.inline_error_edge_span(block_id)
         return self.leave(block_id,edge_id-span.first,cold_lines)
 
-    def argument_locations(self,types):
-        """Where each scalar argument travels, and the bytes a call pushes."""
+    def argument_locations(self,types,first=0):
+        """Where each argument travels, and the bytes a call pushes."""
         if not self.mir.abi.windows:
-            locations,total,_fp=x64._iter_arg_locations(types)
+            locations,total,_fp=x64._iter_arg_locations(types,gp_index=first)
             return locations,x64._align_to(total,16)
         if any(ty.is_fp or ty.is_struct or ty.is_array for ty in types):
             raise MIRUnsupported("unsupported scalar ABI location")
@@ -1242,16 +1409,58 @@ class Lowerer:
             for home in sorted(omitted):
                 if not any(home-8<high and low<home for low,high in kept):
                     lines.append(f"  mov QWORD PTR [rbp - {home}], 0")
-        locations,_stack=self.argument_locations([arg.type for arg in self.func.args])
+        hidden=self.func.hidden_sret_slot
+        locations,_stack=self.argument_locations([arg.type for arg in self.func.args],0 if hidden is None else 1)
         assignments=[]
+        if hidden is not None:assignments.append((self.hidden_place(),_register(7,8)))
+        numbers=[]
         for arg,(kind,payload) in zip(self.func.args,locations,strict=True):
+            if arg.type.is_struct or arg.type.is_array:
+                if arg.name not in self.func.value_slots:continue
+                home=self.record(arg.name,arg.type)
+                if kind=="stack_byval":
+                    assignments.extend((self.part(home,offset),Location("incoming",16+int(payload)+offset,8))
+                                       for offset in range(0,arg.type.slot_size,8))
+                    continue
+                if kind!="aggregate_abi_regs":raise MIRUnsupported("formal record ABI location")
+                for text,offset,_size,part_kind in payload:
+                    if part_kind=="sse":numbers.append((self.part(home,offset),text))
+                    else:assignments.append((self.part(home,offset),_register(_REG_BASE[text],8)))
+                continue
             dest=self.destination(arg.name,arg.type)
             if dest is None:continue
+            if kind=="reg" and arg.type.is_fp:
+                numbers.append((dest,str(payload)))
+                continue
             if kind=="reg":source=_register(_REG_BASE[str(payload)],dest.width)
             elif kind=="stack_scalar":source=Location("incoming",16+int(payload),dest.width)
             else:raise MIRUnsupported("formal scalar ABI location")
             assignments.append((dest,source))
         lines.extend(self.parallel(assignments))
+        for dest,text in numbers:
+            self.vector_arguments=True
+            lines.extend(vector.put(dest,text))
+        return lines
+
+    def hidden_place(self)->Location:
+        """Where the function keeps the address its caller gave for the record it returns."""
+        offset=self.func.hidden_sret_slot.offset
+        return Location("slot",offset if self.frame_layout is None else self.frame_layout.remap(offset),8)
+
+    def give_back(self,ty,value)->list[str]:
+        """Put a returned record or number where the caller reads it."""
+        if ty.is_fp:return vector.take(self,self.location(value,ty),"xmm0")
+        home=self.record(value,ty)
+        if self.func.hidden_sret_slot is None:
+            lines=[]
+            for text,offset,_size,part_kind in returned(ty):
+                lines.extend(vector.take(self,self.part(home,offset),text) if part_kind=="sse"
+                             else self.copy(_register(_REG_BASE[text],8),self.part(home,offset)))
+            return lines
+        lines=self.copy(_register(0,8),self.hidden_place())
+        for offset in range(0,ty.slot_size,8):
+            if home is None:lines.append(f"  mov QWORD PTR [rax{_displaced(offset)}], 0")
+            else:lines.extend((f"  mov r10, {_text(self.part(home,offset))}",f"  mov QWORD PTR [rax{_displaced(offset)}], r10"))
         return lines
 
     def leave_frame(self):
@@ -1295,7 +1504,9 @@ class Lowerer:
         if self.tail_blocks and self.kernel.block_id(block_name) in self.tail_blocks:return []
         if kind=="ret_void":return self.epilogue()
         if kind=="ret":
-            ty,value=data;source=self.location(value,ty);result=_register(0,source.width)
+            ty,value=data
+            if ty.is_fp or ty.is_struct or ty.is_array:return self.give_back(ty,value)+self.epilogue()
+            source=self.location(value,ty);result=_register(0,source.width)
             lines=self.copy(result,source)
             # Nothing of this frame survives the return, and the caller-saved
             # registers are dead in the caller.
@@ -1461,7 +1672,8 @@ def _emit_lowered(func,plan,mir,allocation,compact_padding=None,diagnostic_out=N
                 emit_indexed_error_edge=lowerer.leave_by_edge,
                 _indexed_x86_routes=True,
             ))
-        lines=x64._thread_x86_jumps(x64._thread_x86_jumps(cleared_at_once(_without_unused_frame(lowerer,lines))))
+        clears=cleared_at_once(_without_unused_frame(lowerer,lines),"xmm15" if lowerer.vector_arguments else "xmm0")
+        lines=x64._thread_x86_jumps(x64._thread_x86_jumps(clears))
         lines.append(plan.end_label+":")
         lines.append(f".size {x64._asm_symbol(func.name)}, .-{x64._asm_symbol(func.name)}")
         if mir.abi.windows:lines.append(".seh_endproc")

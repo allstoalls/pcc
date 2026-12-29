@@ -86,7 +86,7 @@ def plan_x86_mir_frame(func,plan,mir:X86MIRFunction,allocation:X86MIRAllocation,
             slot_layout=kernel.type_layout(kernel.slot_type_id(slot_id))
             keep(value.home,slot_layout.first,slot_layout.second)
     if kernel.hidden_sret_slot_id>=0:
-        raise BackendUnavailable("typed x64 MIR unexpected hidden sret")
+        keep(kernel.slot_offset(kernel.hidden_sret_slot_id),8,8)
     for offset in mir.root_offsets:
         keep(offset,8,8)
 

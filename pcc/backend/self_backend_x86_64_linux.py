@@ -342,7 +342,7 @@ _SETCC_BRANCHES = {
 }
 _BRANCH_INVERSES = {
     "je": "jne", "jne": "je", "jl": "jge", "jge": "jl", "jle": "jg", "jg": "jle",
-    "jb": "jae", "jae": "jb", "jbe": "ja", "ja": "jbe",
+    "jb": "jae", "jae": "jb", "jbe": "ja", "ja": "jbe", "jp": "jnp", "jnp": "jp",
 }
 def _flags_consumer(text: str) -> bool:
     mnemonic = text.split(" ", 1)[0]

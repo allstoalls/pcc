@@ -1208,23 +1208,25 @@ def _encode_sse(mnemonic: str, operands: list, pc: int) -> EncodedInstruction:
         )
     if mnemonic in ("cvtsi2ss", "cvtsi2sd"):
         dst_reg = _require_xmm(dst, owner=mnemonic)
-        src_reg = _require_gp(src, owner=mnemonic)
-        if src_reg.width not in (32, 64):
+        source = src if isinstance(src, _Mem) else _require_gp(src, owner=mnemonic)
+        if source.width not in (32, 64):
             raise X86EncodeError(f"{mnemonic} source must be i32/i64")
         return _modrm_instruction(
             pc=pc, legacy=b"\xf3" if mnemonic.endswith("ss") else b"\xf2",
-            opcode=b"\x0f\x2a", width=src_reg.width,
-            reg=dst_reg, rm=src_reg,
+            opcode=b"\x0f\x2a", width=source.width,
+            reg=dst_reg, rm=source,
         )
     if mnemonic in ("cvttss2si", "cvttsd2si"):
         dst_reg = _require_gp(dst, owner=mnemonic)
-        src_reg = _require_xmm(src, owner=mnemonic)
+        source = src if isinstance(src, _Mem) else _require_xmm(src, owner=mnemonic)
         if dst_reg.width not in (32, 64):
             raise X86EncodeError(f"{mnemonic} destination must be i32/i64")
+        if isinstance(src, _Mem) and src.width != (32 if mnemonic.startswith("cvttss") else 64):
+            raise X86EncodeError(f"{mnemonic} memory width mismatch")
         return _modrm_instruction(
             pc=pc, legacy=b"\xf3" if mnemonic.startswith("cvttss") else b"\xf2",
             opcode=b"\x0f\x2c", width=dst_reg.width,
-            reg=dst_reg, rm=src_reg,
+            reg=dst_reg, rm=source,
         )
     raise X86EncodeError(f"SSE mnemonic {mnemonic!r} not proven")
 

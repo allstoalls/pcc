@@ -22,10 +22,14 @@ from .self_backend_ir import (
     PARSED_INSTRUCTION_KIND_EXTRACTVALUE as EXTRACTVALUE,
     _interned_operands,
     PARSED_INSTRUCTION_KIND_CAST as CAST,
+    PARSED_INSTRUCTION_KIND_FBINOP as FBINOP,
+    PARSED_INSTRUCTION_KIND_FCMP as FCMP,
     PARSED_INSTRUCTION_KIND_FENCE as FENCE,
+    PARSED_INSTRUCTION_KIND_FNEG as FNEG,
     PARSED_INSTRUCTION_KIND_FREEZE as FREEZE,
     PARSED_INSTRUCTION_KIND_GEP as GEP,
     PARSED_INSTRUCTION_KIND_ICMP as ICMP,
+    PARSED_INSTRUCTION_KIND_INSERTVALUE as INSERTVALUE,
     PARSED_INSTRUCTION_KIND_LOAD as LOAD,
     PARSED_INSTRUCTION_KIND_LOAD_ATOMIC as LOAD_ATOMIC,
     PARSED_INSTRUCTION_KIND_SELECT as SELECT,
@@ -41,13 +45,15 @@ from .self_backend_ir import (
 )
 from .self_backend_kernel import (
     IndexedFunctionKernel,
-    TYPE_KIND_INT, TYPE_KIND_PTR, TYPE_KIND_VOID, TYPE_KIND_STRUCT,
+    TYPE_KIND_ARRAY, TYPE_KIND_FP, TYPE_KIND_INT, TYPE_KIND_PTR, TYPE_KIND_VOID, TYPE_KIND_STRUCT,
     get_indexed_function_kernel,
 )
 from .self_backend_precise_stackmaps import FunctionStackMapPlan
+from .self_backend_sysv_aggregates import _classify, classes
 from .self_backend_value_arena import CompilerInt2, CompilerInt4
 from .self_backend_x86_dynamic_stack import has_checked_dynamic_stack
 from .self_backend_x86_mir_select import EMPTY_SELECTION, X86MIRSelection, select_x86_operands
+from .x86_64_register_copies import _REG_BASE
 
 from bisect import bisect_right
 
@@ -76,8 +82,8 @@ WIN64_ABI = X86MIRABI(True, "x86_64-pc-windows-msvc", (1, 2, 8, 9),
 ALL_REGISTER_MASK = sum(1 << register for register in SYSV_ABI.registers)
 
 _OPERATIONS = (
-    ALLOCA, ATOMICRMW, BINOP, CALL, CAST, CMPXCHG, EXTRACTVALUE, FENCE, FREEZE, GEP, ICMP,
-    LOAD, LOAD_ATOMIC, SELECT, STORE, STORE_ATOMIC, SYSCALL6,
+    ALLOCA, ATOMICRMW, BINOP, CALL, CAST, CMPXCHG, EXTRACTVALUE, FBINOP, FCMP, FENCE, FNEG, FREEZE, GEP, ICMP,
+    INSERTVALUE, LOAD, LOAD_ATOMIC, SELECT, STORE, STORE_ATOMIC, SYSCALL6,
 )
 # Where the operands of an atomic access name the type in memory.
 _ATOMIC_TYPE_FIELDS = {LOAD_ATOMIC: 1, STORE_ATOMIC: 0, ATOMICRMW: 4, CMPXCHG: 4}
@@ -91,6 +97,11 @@ _SIGNED_OVERFLOW = {
     "llvm.ssub.with.overflow.i32": "sub", "llvm.ssub.with.overflow.i64": "sub",
     "llvm.smul.with.overflow.i32": "imul", "llvm.smul.with.overflow.i64": "imul",
 }
+# Computed in place on a floating number; every other intrinsic of one calls a
+# function or takes a loop.
+VECTOR_CALLS = (
+    "llvm.fabs.f32", "llvm.fabs.f64", "llvm.copysign.f32", "llvm.copysign.f64", "llvm.sqrt.f32", "llvm.sqrt.f64",
+)
 _TERMINATORS = (BR, BR_COND, RET, RET_VOID, SWITCH, UNREACHABLE)
 
 
@@ -195,11 +206,31 @@ def _scalar_width(kernel: IndexedFunctionKernel, type_id: int) -> int:
     header: CompilerInt4 = kernel.type_header(type_id)
     if header.first == TYPE_KIND_PTR:
         return 8
+    if header.first == TYPE_KIND_FP and header.second in (32, 64):
+        return header.second // 8
     if header.first == TYPE_KIND_VOID:
         return 0
     if header.first == TYPE_KIND_INT and header.second in (1, 8, 16, 32, 64):
         return max(1, header.second // 8)
     return -1
+
+
+def _record_size(type_desc) -> int:
+    """How many bytes a struct or an array takes that a function can hold as
+    whole words of its frame; 0 for every other type."""
+    size = type_desc.slot_size
+    if (not (type_desc.is_struct or type_desc.is_array) or not 8 <= size <= 64 or size % 8
+            or type_desc.align > 8 or type_desc.contains_storage_only_float):
+        return 0
+    return size if _classify(type_desc, 0, ["none"] * (size // 8)) else 0
+
+
+def _argument_registers(types, abi: X86MIRABI, first: int) -> tuple[int, ...]:
+    """The general register that each argument travels in, or -1. A record
+    takes as many as it has words, and is in memory all the same."""
+    from .self_backend_x86_64_linux import _iter_arg_locations
+    locations, _size, _vectors = _iter_arg_locations(types, gp_index=first)
+    return tuple(_REG_BASE.get(str(payload), -1) if kind == "reg" else -1 for kind, payload in locations)
 
 
 def _root_home_offsets(plan: FunctionStackMapPlan) -> set[int]:
@@ -268,16 +299,36 @@ def _machine_constraints(kernel: IndexedFunctionKernel, metadata: CompilerInt4, 
         if not indirect and callee in _SIGNED_OVERFLOW:
             return 1 << 0, (), -1, True
         if not indirect and callee.startswith("llvm."):
-            return None
-        if _scalar_width(kernel, header.first) < 0:
+            return (0, (), -1, False) if callee in VECTOR_CALLS and not abi.windows else None
+        special = False
+        indirect_result = 0
+        result_register = 0 if _scalar_width(kernel, header.first) else -1
+        if kernel.type_header(header.first).first in (TYPE_KIND_FP, TYPE_KIND_STRUCT, TYPE_KIND_ARRAY):
+            returned = kernel.type_desc(header.first)
+            if abi.windows or _scalar_width(kernel, header.first) < 0 and not _record_size(returned):
+                return None
+            special = True
+            result_register = -1
+            indirect_result = 1 if not returned.is_fp and not classes(returned) else 0
+        elif _scalar_width(kernel, header.first) < 0:
             return None
         for index in range(span.first):
             argument = kernel.call_arg(header.fourth + index)
-            if _scalar_width(kernel, argument.first) <= 0 or argument.fourth:
+            if argument.fourth or argument.first < 0:
                 return None
+            if kernel.type_header(argument.first).first in (TYPE_KIND_FP, TYPE_KIND_STRUCT, TYPE_KIND_ARRAY):
+                if abi.windows or (_scalar_width(kernel, argument.first) < 0
+                                   and not _record_size(kernel.type_desc(argument.first))):
+                    return None
+                special = True
+            elif _scalar_width(kernel, argument.first) <= 0:
+                return None
+        if special:
+            types = [kernel.type_desc(kernel.call_arg(header.fourth + index).first) for index in range(span.first)]
+            return abi.caller_mask, _argument_registers(types, abi, indirect_result), result_register, False
         fixed = tuple(abi.argument_registers[index] if index < len(abi.argument_registers) else -1
                       for index in range(span.first))
-        return abi.caller_mask, fixed, (0 if _scalar_width(kernel, header.first) else -1), False
+        return abi.caller_mask, fixed, result_register, False
     if kind == BINOP:
         if metadata.second < 0:
             return None
@@ -435,18 +486,22 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
                   abi: X86MIRABI = SYSV_ABI) -> X86MIRFunction | None:
     """Admit the complete function, or no machine IR at all."""
     kernel = get_indexed_function_kernel(func)
+    record = 0 if abi.windows else _record_size(func.ret_type)
     if (type(func) is not ParsedFunction or type(kernel) is not IndexedFunctionKernel
             or type(plan) is not FunctionStackMapPlan
-            or func.is_vararg or func.hidden_sret_slot is not None
+            or func.is_vararg or func.hidden_sret_slot is not None and not record
             or func.name == "_start" or func.indexed_slot_projection
             or not abi.windows and has_checked_dynamic_stack(func, kernel)
-            or not (func.ret_type.is_void or func.ret_type.is_ptr or (
-                func.ret_type.is_int and func.ret_type.width in (1, 8, 16, 32, 64)))):
+            or not (record or func.ret_type.is_void or func.ret_type.is_ptr or (
+                func.ret_type.is_int and func.ret_type.width in (1, 8, 16, 32, 64))
+                or func.ret_type.is_fp and func.ret_type.width in (32, 64) and not abi.windows)):
         return None
     # Ordinary scalar functions have no aggregate pair result. Inspect
     # value types once; only actual struct values require the full paired
-    # extraction/escape scan. Unsupported FP/vector/other widths fall back
-    # before any CFG construction.
+    # extraction/escape scan. Vectors and other widths fall back before any
+    # CFG construction. A floating number is the bits of its width here: it
+    # goes through a vector register only where it is computed. A record has
+    # its home in the frame, and no register.
     typed=[]
     has_pair_candidate=False
     for value_id in range(len(kernel.value_names)):
@@ -457,8 +512,11 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
         if pointer:width=8
         elif header.first==TYPE_KIND_INT and header.second in (1,8,16,32,64):
             width=max(1,header.second//8)
+        elif header.first==TYPE_KIND_FP and header.second in (32,64) and not abi.windows:
+            width=header.second//8
         elif header.first==TYPE_KIND_STRUCT:
             width=-1;has_pair_candidate=True
+        elif header.first==TYPE_KIND_ARRAY:width=-1
         else:return None
         typed.append((type_id,width,pointer))
     pair_ids=set();pair_extracts={}
@@ -472,10 +530,14 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
     starts, ends = _join_ranges(addressable + [(root - 8, root) for root in roots])
     values: list[X86MIRValue] = []
     pinned: list[int] = []
+    records: set[int] = set()
     for value_id,(type_id,width,pointer) in enumerate(typed):
         if value_id in pair_ids:
             pair_layout: CompilerInt4 = kernel.type_layout(type_id)
             width=pair_layout.first
+        elif width<0 and not abi.windows:
+            width=_record_size(kernel.type_desc(type_id))
+            records.add(value_id)
         if width <= 0:
             return None
         home = kernel.value_slot_offset(value_id)
@@ -483,9 +545,9 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
         used = kernel.value_is_used(value_id)
         values.append(X86MIRValue(value_id, type_id, width, pointer, home, alloca, used))
         overlap=home>=width and _overlaps(home-width,home,starts,ends)
-        if value_id in pair_ids and overlap:
+        if (value_id in pair_ids or value_id in records) and overlap:
             return None
-        if value_id in pair_ids or alloca or home < width or overlap:
+        if value_id in pair_ids or value_id in records or alloca or home < width or overlap:
             pinned.append(value_id)
     arguments: list[int] = []
     for arg in func.args:
@@ -528,7 +590,9 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
             if metadata.first not in _OPERATIONS:
                 return None
             if metadata.first==EXTRACTVALUE and instruction_id not in pair_extracts:
-                return None
+                if (kernel.instruction_use_count(block_id, position) != 1
+                        or kernel.instruction_use_id(block_id, position, 0) not in records):
+                    return None
             constraints = _machine_constraints(kernel, metadata, abi)
             if constraints is None:
                 return None
@@ -588,7 +652,7 @@ def build_x86_mir(func: ParsedFunction, plan: FunctionStackMapPlan,
     blocks, selection = select_x86_operands(
         kernel, values, blocks, edge_uses, pinned, _instruction_suffixes(kernel, plan))
     returned = tuple(value for block in blocks if block.terminator_kind == RET
-                     for value in block.terminator_inputs)
+                     for value in block.terminator_inputs) if func.ret_type.is_int or func.ret_type.is_ptr else ()
     return X86MIRFunction(tuple(values), tuple(blocks), tuple(arguments), edge_uses, edge_copies, tuple(pinned), pair_extracts, tuple(sorted(pair_ids)), tuple(sorted(roots)), selection, returned, abi)
 
 

@@ -452,6 +452,8 @@ entry:
 def test_aggregate_result_and_hidden_sret_remain_physical_storage(monkeypatch, target):
     from pcc.backend.self_backend_kernel import get_indexed_function_kernel
 
+    # The typed route packs a frame of its own.
+    monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "0")
     source = f'''target triple = "{target}"
 declare void @consume_buffer(ptr)
 define {{i64, i64, i64}} @aggregate(i64 %argument) {{
