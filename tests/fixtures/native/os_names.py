@@ -1,9 +1,11 @@
 # The names of os and posix. A program that asks for them holds every part.
 import os, posix, sys
 
-print(sorted(name for name in dir(os) if not name.startswith("_") and name not in ("sys", "Mapping", "MutableMapping")))
-print(sorted(name for name in dir(posix) if not name.startswith("_") and name != "environ"))
-print(sorted(os.__all__))
+# The headers of the kernel and of glibc that CPython was built with decide these.
+BUILD = {"STATX_DIOALIGN", "STATX_DIO_READ_ALIGN", "STATX_MNT_ID_UNIQUE", "STATX_SUBVOL", "STATX_WRITE_ATOMIC"}
+print(sorted(name for name in dir(os) if not name.startswith("_") and name not in BUILD | {"sys", "Mapping", "MutableMapping"}))
+print(sorted(name for name in dir(posix) if not name.startswith("_") and name not in BUILD | {"environ"}))
+print(sorted(set(os.__all__) - BUILD))
 for names in (os.supports_fd, os.supports_dir_fd, os.supports_follow_symlinks, os.supports_effective_ids):
     print(sorted(function.__name__ for function in names))
 print(os.PathLike[str], os.DirEntry[bytes], os.GenericAlias)

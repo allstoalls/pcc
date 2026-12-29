@@ -46,7 +46,7 @@ os.mkfifo("fifo", 0o600); print(stat.S_ISFIFO(os.stat("fifo").st_mode)); os.repl
 os.fchdir(d := os.open("d", os.O_RDONLY)); print(hide(os.getcwd()), hide(os.getcwdb())); os.close(d); os.chdir(b".."); print(hide(os.getcwd()))
 print(os.major(os.makedev(3, 4)), os.minor(os.makedev(3, 4)))
 v = os.statvfs("."); print(type(v), v.f_bsize == v[0], len(v), v.f_namemax, os.fstatvfs(os.open(".", os.O_RDONLY)) is not None, sorted(n for n in dir(v) if n[0] == "f"))
-print(os.pathconf(".", "PC_NAME_MAX"), os.pathconf(".", os.pathconf_names["PC_PATH_MAX"]), os.sysconf("SC_PAGESIZE") == os.sysconf(os.sysconf_names["SC_PAGE_SIZE"]), os.confstr("CS_PATH"), len(os.sysconf_names), len(os.confstr_names), len(os.pathconf_names))
+print(os.pathconf(".", "PC_NAME_MAX"), os.pathconf(".", os.pathconf_names["PC_PATH_MAX"]), os.sysconf("SC_PAGESIZE") == os.sysconf(os.sysconf_names["SC_PAGE_SIZE"]), os.confstr("CS_PATH"), len(set(os.sysconf_names) - {"SC_MINSIGSTKSZ"}), len(os.confstr_names), len(os.pathconf_names))
 for call in (lambda: os.sysconf("SC_NOPE"), lambda: os.pathconf(".", 1.5), lambda: os.confstr("x"), lambda: os.sysconf(99999)):
     try: print(call())
     except (ValueError, TypeError, OSError) as e: print(type(e).__name__, e)

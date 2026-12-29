@@ -466,6 +466,11 @@ def execve(path, argv, env):
         raise TypeError("execve: environment must be a mapping object")
     arguments = _argument_list(argv, "execve")
     result = _execute(name, arguments, _environment_list(env))
+    if result == -2 and not _k.DARWIN and _k.names_descriptor(path):
+        # /proc has no entry for a descriptor that is not open: ask for its flags.
+        state = _k.call(72, _k.path_descriptor(path), 1, 0, 0, 0, 0)
+        if state < 0:
+            result = state
     _k.fail(result, _k.shown(path))
 
 

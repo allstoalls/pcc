@@ -3,7 +3,7 @@ from pcc.extern import c_int, extern
 from pcc.unsafe import load_i32, load_i64, stack_alloc, store_i32, store_i64
 
 import _posixcall as _k
-from _posix_linux import _ARM
+from _posix_linux import _ARM, makedev
 
 # CPython has these functions in C, in the module posix.
 __name__ = "posix"
@@ -11,6 +11,10 @@ __pcc_builtin_functions__ = True
 
 _page_size = extern("getpagesize", (), c_int)
 
+AT_NO_AUTOMOUNT = 0x800
+AT_STATX_DONT_SYNC = 0x4000
+AT_STATX_FORCE_SYNC = 0x2000
+AT_STATX_SYNC_AS_STAT = 0
 CLONE_FILES = 0x400
 CLONE_FS = 0x200
 CLONE_NEWCGROUP = 0x2000000
@@ -78,12 +82,32 @@ SCHED_BATCH = 3
 SCHED_DEADLINE = 6
 SCHED_FIFO = 1
 SCHED_IDLE = 5
+SCHED_NORMAL = 0
 SCHED_OTHER = 0
 SCHED_RESET_ON_FORK = 1073741824
 SCHED_RR = 2
 SPLICE_F_MORE = 4
 SPLICE_F_MOVE = 1
 SPLICE_F_NONBLOCK = 2
+STATX_ATIME = 0x20
+STATX_BASIC_STATS = 0x7FF
+STATX_BLOCKS = 0x400
+STATX_BTIME = 0x800
+STATX_CTIME = 0x80
+STATX_DIOALIGN = 0x2000
+STATX_DIO_READ_ALIGN = 0x20000
+STATX_GID = 0x10
+STATX_INO = 0x100
+STATX_MNT_ID = 0x1000
+STATX_MNT_ID_UNIQUE = 0x4000
+STATX_MODE = 2
+STATX_MTIME = 0x40
+STATX_NLINK = 4
+STATX_SIZE = 0x200
+STATX_SUBVOL = 0x8000
+STATX_TYPE = 1
+STATX_UID = 8
+STATX_WRITE_ATOMIC = 0x10000
 ST_APPEND = 256
 ST_MANDLOCK = 64
 ST_NOATIME = 1024
@@ -147,7 +171,8 @@ sysconf_names = {
     "SC_XBS5_ILP32_OFFBIG": 126, "SC_XBS5_LP64_OFF64": 127,
     "SC_XBS5_LPBIG_OFFBIG": 128, "SC_XOPEN_LEGACY": 129, "SC_XOPEN_REALTIME":
     130, "SC_XOPEN_REALTIME_THREADS": 131, "SC_PAGE_SIZE": 30,
-    "SC_SS_REPL_MAX": 241, "SC_MINSIGSTKSZ": 249
+    "SC_EQUIV_CLASS_MAX": 41, "SC_CHARCLASS_NAME_MAX": 45, "SC_UIO_MAXIOV": 60,
+    "SC_2_C_VERSION": 96, "SC_MINSIGSTKSZ": 249
 }
 confstr_names = {
     "CS_PATH": 0, "CS_GNU_LIBC_VERSION": 2, "CS_GNU_LIBPTHREAD_VERSION": 3,
@@ -707,3 +732,156 @@ def sched_setaffinity(pid, mask, /):
         words[number // 8] |= 1 << number % 8
     value = bytes(words)
     _k.check(_k.call(203, process, len(value), _k.bytes_address(value), 0, 0, 0))
+
+
+def _statx_field(position):
+    return property(lambda self: self._values[position])
+
+
+_STATX_NAMES = (
+    "stx_mask", "stx_blksize", "stx_attributes", "stx_attributes_mask", "stx_rdev_major",
+    "stx_rdev_minor", "stx_rdev", "stx_dev_major", "stx_dev_minor", "stx_dev", "stx_mode",
+    "stx_nlink", "stx_uid", "stx_gid", "stx_ino", "stx_size", "stx_blocks", "stx_atime",
+    "stx_atime_ns", "stx_btime", "stx_btime_ns", "stx_ctime", "stx_ctime_ns", "stx_mtime",
+    "stx_mtime_ns", "stx_mnt_id", "stx_dio_mem_align", "stx_dio_offset_align", "stx_subvol",
+    "stx_atomic_write_unit_min", "stx_atomic_write_unit_max", "stx_atomic_write_segments_max",
+    "stx_dio_read_offset_align", "stx_atomic_write_unit_max_opt",
+)
+
+
+class statx_result:
+    __module__ = "os"
+    __slots__ = ("_values",)
+
+    def __init__(self, *arguments):
+        raise TypeError("cannot create 'os.statx_result' instances")
+
+    stx_mask = _statx_field(0)
+    stx_blksize = _statx_field(1)
+    stx_attributes = _statx_field(2)
+    stx_attributes_mask = _statx_field(3)
+    stx_rdev_major = _statx_field(4)
+    stx_rdev_minor = _statx_field(5)
+    stx_rdev = _statx_field(6)
+    stx_dev_major = _statx_field(7)
+    stx_dev_minor = _statx_field(8)
+    stx_dev = _statx_field(9)
+    stx_mode = _statx_field(10)
+    stx_nlink = _statx_field(11)
+    stx_uid = _statx_field(12)
+    stx_gid = _statx_field(13)
+    stx_ino = _statx_field(14)
+    stx_size = _statx_field(15)
+    stx_blocks = _statx_field(16)
+    stx_atime = _statx_field(17)
+    stx_atime_ns = _statx_field(18)
+    stx_btime = _statx_field(19)
+    stx_btime_ns = _statx_field(20)
+    stx_ctime = _statx_field(21)
+    stx_ctime_ns = _statx_field(22)
+    stx_mtime = _statx_field(23)
+    stx_mtime_ns = _statx_field(24)
+    stx_mnt_id = _statx_field(25)
+    stx_dio_mem_align = _statx_field(26)
+    stx_dio_offset_align = _statx_field(27)
+    stx_subvol = _statx_field(28)
+    stx_atomic_write_unit_min = _statx_field(29)
+    stx_atomic_write_unit_max = _statx_field(30)
+    stx_atomic_write_segments_max = _statx_field(31)
+    stx_dio_read_offset_align = _statx_field(32)
+    stx_atomic_write_unit_max_opt = _statx_field(33)
+
+    def __repr__(self):
+        # The first ten fields are always there. The others need their bit.
+        parts = []
+        for position in range(len(_STATX_NAMES)):
+            value = self._values[position]
+            if position < 10 or value is not None:
+                parts.append(_STATX_NAMES[position] + "=" + repr(value))
+        return "os.statx_result(" + ", ".join(parts) + ")"
+
+
+def _statx_values(record):
+    """The values of a struct statx in the order of _STATX_NAMES."""
+    mask = load_i32(record, 0) & 0xFFFFFFFF
+    values = [mask, load_i32(record, 4) & 0xFFFFFFFF, load_i64(record, 8) & 0xFFFFFFFFFFFFFFFF,
+              load_i64(record, 56) & 0xFFFFFFFFFFFFFFFF]
+    for offset in (128, 136):
+        first = load_i32(record, offset) & 0xFFFFFFFF
+        second = load_i32(record, offset + 4) & 0xFFFFFFFF
+        values += [first, second, makedev(first, second)]
+    values.append(load_i32(record, 28) & 0xFFFF if mask & (STATX_TYPE | STATX_MODE) else None)
+    for offset, bit in ((16, STATX_NLINK), (20, STATX_UID), (24, STATX_GID)):
+        values.append(load_i32(record, offset) & 0xFFFFFFFF if mask & bit else None)
+    for offset, bit in ((32, STATX_INO), (40, STATX_SIZE), (48, STATX_BLOCKS)):
+        values.append(load_i64(record, offset) & 0xFFFFFFFFFFFFFFFF if mask & bit else None)
+    for offset, bit in ((64, STATX_ATIME), (80, STATX_BTIME), (96, STATX_CTIME), (112, STATX_MTIME)):
+        if mask & bit:
+            seconds = load_i64(record, offset)
+            part = load_i32(record, offset + 8) & 0xFFFFFFFF
+            values += [seconds + part * 1e-9, seconds * 1000000000 + part]
+        else:
+            values += [None, None]
+    values.append(load_i64(record, 144) & 0xFFFFFFFFFFFFFFFF if mask & STATX_MNT_ID else None)
+    for offset in (152, 156):
+        values.append(load_i32(record, offset) & 0xFFFFFFFF if mask & STATX_DIOALIGN else None)
+    values.append(load_i64(record, 160) & 0xFFFFFFFFFFFFFFFF if mask & STATX_SUBVOL else None)
+    for offset, bit in ((168, STATX_WRITE_ATOMIC), (172, STATX_WRITE_ATOMIC), (176, STATX_WRITE_ATOMIC),
+                        (180, STATX_DIO_READ_ALIGN), (184, STATX_WRITE_ATOMIC)):
+        values.append(load_i32(record, offset) & 0xFFFFFFFF if mask & bit else None)
+    return values
+
+
+def statx(path, mask, *, flags=0, dir_fd=None, follow_symlinks=True):
+    """Perform a statx system call on the given path.
+
+      path
+        Path to be examined; can be string, bytes, a path-like object or
+        open-file-descriptor int.
+      mask
+        A bitmask of STATX_* constants defining the requested information.
+      flags
+        A bitmask of AT_NO_AUTOMOUNT and/or AT_STATX_* flags.
+      dir_fd
+        If not None, it should be a file descriptor open to a directory,
+        and path should be a relative string; path will then be relative to
+        that directory.
+      follow_symlinks
+        If False, and the last element of the path is a symbolic link,
+        statx will examine the symbolic link itself instead of the file
+        the link points to.
+
+    It's an error to use dir_fd or follow_symlinks when specifying path as
+      an open file descriptor.
+    """
+    name = b""
+    directory = 0
+    by_descriptor = _k.names_descriptor(path)
+    if by_descriptor:
+        directory = _k.path_descriptor(path)
+    else:
+        name = _k.encoded(path, "statx", "path", "string, bytes, os.PathLike or integer")
+    wanted = _k.index(mask) & 0x3FFFF
+    options = _k.int_argument(flags)
+    if by_descriptor:
+        if dir_fd is not None:
+            raise ValueError("statx: can't specify dir_fd without matching path")
+        if not follow_symlinks:
+            raise ValueError("statx: cannot use fd and follow_symlinks together")
+    else:
+        directory = _k.directory(dir_fd)
+    if options & 0x500:  # AT_SYMLINK_FOLLOW, AT_SYMLINK_NOFOLLOW
+        raise ValueError("use follow_symlinks kwarg instead of AT_SYMLINK_* flag")
+    if options & 0x1000:
+        raise ValueError("use dir_fd kwarg instead of AT_EMPTY_PATH flag")
+    if by_descriptor:
+        options |= 0x1000
+    elif not follow_symlinks:
+        options |= _k.AT_SYMLINK_NOFOLLOW
+    record = stack_alloc(256)
+    result = _k.system_call(332, directory, _k.bytes_address(name), options, wanted, record)
+    if result < 0:
+        _k.fail(result, _k.shown(path))
+    value = statx_result.__new__(statx_result)
+    value._values = _statx_values(record)
+    return value

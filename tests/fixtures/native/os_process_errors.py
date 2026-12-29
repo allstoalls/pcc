@@ -3,6 +3,7 @@ import os, sys, signal
 def t(f, *a, **k):
     try:
         r = f(*a, **k)
+        if f in (os.posix_spawn, os.posix_spawnp): os.waitpid(r, 0); r = "a process"
         print(f.__name__, a, k, "->", r)
     except BaseException as e:
         print(f.__name__, a, k, type(e).__name__, e, "|", getattr(e, "filename", "-"))

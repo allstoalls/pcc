@@ -29,7 +29,7 @@ _POSIX = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 
 @_POSIX
 @pytest.mark.integration
-@pytest.mark.parametrize("name", ("files", "process", "new_processes", "process_errors", "interrupted", "users", "names"))
+@pytest.mark.parametrize("name", ("files", "process", "new_processes", "process_errors", "interrupted", "users", "names", "statx"))
 def test_os_program_matches_cpython(name, tmp_path, pcc_runtime_archive, python_program_compiler):
     source = tmp_path / ("os_" + name + "_program.py")
     source.write_text((_FIXTURES / ("os_" + name + ".py")).read_text(encoding="utf-8"), encoding="utf-8")
