@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 
+from pcc.frontends.c.c_builtin_compat import normalize_builtin_type_compat
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator, _compile_preprocessed_translation_unit_artifact
 
 TARGETS = ["arm64-apple-darwin", "aarch64-unknown-linux-gnu", "x86_64-unknown-linux-gnu"]
@@ -10,6 +11,7 @@ FIXTURES = Path(__file__).resolve().parents[1] / "fixtures/native"
 
 
 def _ir(source, target):
+    source = normalize_builtin_type_compat(source, target)
     return _compile_preprocessed_translation_unit_artifact("unit", source, target_triple=target)["ir_text"]
 
 
@@ -56,6 +58,7 @@ def test_a_length_may_be_the_only_use_of_an_extern_object():
 
 @pytest.mark.parametrize("name, expected", [
     ("builtin_setjmp", "3 9 77 99 5\n"), ("alloca_each_call", "12345685 1000 0\n"),
+    ("variadic_alloca", "18587357997380.0 1000\n"),
     ("large_struct_values", "475193511 1860412069 1852692192 1330030441 "
                             "3502991369 3011567132 2617329812 1875339695\n"),
 ])
@@ -71,6 +74,8 @@ def test_programs_print_what_gcc_prints(capfd, name, expected):
     "void use(char *); void f(void) { use(__builtin_alloca(24)); }",
     "void use(int *); void f(void) { int n = 4; int v[n]; use(v); }",
     "void use(int *); void f(int n) { for (int i = 1; i < n; i++) { int v[i]; use(v); } }",
+    "void use(void *); void f(int n, ...) { __builtin_va_list l; __builtin_va_start(l, n);"
+    " use(__builtin_alloca(__builtin_va_arg(l, int))); __builtin_va_end(l); }",
 ])
 def test_every_target_lowers_stack_storage_of_unknown_size(target, source):
     from pcc.backend.owned_object_emit import emit_owned_object
