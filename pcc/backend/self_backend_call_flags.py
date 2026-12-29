@@ -74,6 +74,12 @@ _PYTHON_FREE_CALLEES = frozenset((
 # pcc.proof.pending_exception shows it for each one.
 ZERO_WHILE_CLEAR = {"py_err_occurred": ("py_exc_pending_threads", 192)}
 
+# Runtime predicates that answer whether an eight-byte thread-local of the
+# runtime is not 0, and change nothing (pcc.proof.pending_exception). Where the
+# code reaches a thread-local of the program in one instruction it reads that
+# word and calls nothing.
+IS_THREAD_WORD_SET = {"py_err_occurred": "py_tls_current_exc_storage"}
+
 
 def callee_may_run_python(callee: str) -> bool:
     """Whether a direct call of ``callee`` can run Python code."""
@@ -123,6 +129,7 @@ def classify_call_flags(
 
 
 __all__ = [
+    "IS_THREAD_WORD_SET",
     "ZERO_WHILE_CLEAR",
     "CALL_FLAG_CONTINUATION",
     "CALL_FLAG_EXCEPTION_POLL",

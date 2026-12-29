@@ -23,7 +23,7 @@ from .x86_64_register_copies import _GP_NAMES, _REG_BASE, _WIDTH_SLOTS, _IMMEDIA
 from .self_backend_aarch64_darwin_tail_calls import (
     aarch64_tail_call_id_for_block, plan_aarch64_tail_calls, require_planned_tail_calls,
 )
-from .self_backend_call_flags import ZERO_WHILE_CLEAR
+from .self_backend_call_flags import IS_THREAD_WORD_SET, ZERO_WHILE_CLEAR
 from .self_backend_x86_frame import fixed_frame_padding, emit_fixed_frame_padding
 from .self_backend_x86_mir_clears import cleared_at_once
 from .self_backend_x86_mir_layout import ending_blocks, ordered_blocks
@@ -136,6 +136,8 @@ def _displaced(number: int) -> str:
 
 #: A constant number of bytes up to this is filled by one store after another.
 _FILLED_IN_LINE = 256
+# How an operand in the thread's own memory starts.
+_THREAD_WORD = "QWORD PTR fs:"
 
 
 def _store_place(filled: int, count: int) -> int:
@@ -1185,7 +1187,8 @@ class Lowerer:
             lines=self.call(data,operation,None if tail else live_after,tail=tail)
             word=self.polled_word(data,block_id,position)
             if not word:return lines
-            self.polls[operation.result]=(word,lines)
+            # A word that is the answer itself leaves nothing to ask.
+            self.polls[operation.result]=(word,[] if word.startswith(_THREAD_WORD) else lines)
             return []
         if kind=="syscall6":return self.system_call(data,operation,live_after)
         if kind=="binop":lines=self.binop(data)
@@ -1217,7 +1220,7 @@ class Lowerer:
             lines=self.compare(data,fused=fused or chosen,instruction_id=ins)
             poll=self.polls.pop(operation.inputs[0],None) if operation.inputs else None
             if poll is not None:
-                self.exit_polls[leave.edge_id]=(poll[0],poll[1]+lines)
+                self.exit_polls[leave.edge_id]=(poll[0],poll[1]+lines if poll[1] else [])
                 lines=[]
             if fused:
                 # The result lives in FLAGS, not its nominal GPR color.
@@ -1281,8 +1284,12 @@ class Lowerer:
                 and all(leave.condition!=result for leave in block.exits))
 
     def polled_word(self,data,block_id,position):
-        """The word whose 0 answers the predicate called at ``position``, if the
-        next instruction is an exit's test and nothing else reads the answer."""
+        """The word that answers the predicate called at ``position``, if the next
+        instruction is an exit's test and nothing else reads the answer.
+
+        A program for ELF has the runtime's thread-locals at constant distances
+        from its thread pointer, so the thread's own word is one operand and
+        is the answer. Elsewhere a word of the process answers while it is 0."""
         _name,_type,callee,indirect,args,_fixed,_vararg,_alignments=data
         if indirect or args or callee not in ZERO_WHILE_CLEAR:return ""
         block=self.mir.blocks[block_id];result=block.instructions[position].result
@@ -1296,6 +1303,8 @@ class Lowerer:
                 or later&(1<<result|1<<test.result) or result in self.pinned or test.result in self.pinned
                 or (block_id,position) in self.suffix_positions or (block_id,position+1) in self.suffix_positions):
             return ""
+        if not self.mir.abi.windows and not x64._PIC_OBJECT:
+            return f"{_THREAD_WORD}{x64._asm_symbol(IS_THREAD_WORD_SET[callee])}@TPOFF"
         symbol,offset=ZERO_WHILE_CLEAR[callee]
         place=x64._constant_gep_operand(f"gepconst:{symbol}:{offset}")
         return "QWORD PTR "+place if place else ""
@@ -1327,7 +1336,9 @@ class Lowerer:
         condition=self.flag_exits.get(leave.edge_id,"")
         lines=[]
         poll=self.exit_polls.get(leave.edge_id)
-        if poll is not None:
+        if poll is not None and not poll[1]:
+            lines.extend((f"  cmp {poll[0]}, 0","  jne "+target))
+        elif poll is not None:
             # The word is nearly always 0, and the predicate then is not asked.
             word,asked=poll
             asks=x64._block_label(self.func.name,name+".asks."+str(leave.edge_id))

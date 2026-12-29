@@ -135,13 +135,30 @@ def test_the_run_without_errors_falls_through(tmp_path, monkeypatch):
     assert raising and min(raising) > returned, (returned, raising)
 
 
-@pytest.mark.parametrize("triple", ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])
-def test_an_error_check_reads_one_word_and_calls_only_if_it_is_set(tmp_path, monkeypatch, triple):
+def test_an_error_check_reads_the_thread_and_calls_nothing(tmp_path, monkeypatch):
+    from pcc.backend.self_backend_call_flags import IS_THREAD_WORD_SET
+
+    word = "QWORD PTR fs:" + IS_THREAD_WORD_SET["py_err_occurred"] + "@TPOFF"
+    module = _direct_module(tmp_path, monkeypatch, "x86_64-unknown-linux-gnu")
+    asm = x86._emit_x86_64_module("", module=module)
+    checks = 0
+    for name in ("user_edges_f", "user_edges_g"):
+        body = [line for line in _function_body(asm, name) if line]
+        assert "  call py_err_occurred" not in body
+        for index, line in enumerate(body):
+            if line == f"  cmp {word}, 0":
+                assert body[index + 1].startswith("  jne ")
+                checks += 1
+    assert checks
+
+
+def test_an_error_check_reads_one_word_and_calls_only_if_it_is_set(tmp_path, monkeypatch):
+    """Where a thread-local takes more than one operand, as on Windows."""
     from pcc.backend.self_backend_call_flags import ZERO_WHILE_CLEAR
 
     symbol, offset = ZERO_WHILE_CLEAR["py_err_occurred"]
-    module = _direct_module(tmp_path, monkeypatch, triple)
-    asm = x86._emit_x86_64_module("", windows="windows" in triple, module=module)
+    module = _direct_module(tmp_path, monkeypatch, "x86_64-pc-windows-msvc")
+    asm = x86._emit_x86_64_module("", windows=True, module=module)
     checks = 0
     for name in ("user_edges_f", "user_edges_g"):
         body = [line for line in _function_body(asm, name) if line]

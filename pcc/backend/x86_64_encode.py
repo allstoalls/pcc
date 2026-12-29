@@ -239,8 +239,15 @@ def _parse_mem(text: str) -> _Mem | None:
             raw = raw[len(prefix):].strip()
             break
     if raw.lower().startswith(("fs:", "gs:")):
-        segment, displacement = raw.lower().split(":", 1)
-        return _Mem(width, disp=int(displacement, 0), segment=segment)
+        segment, place = raw.lower()[:2], raw[3:].strip()
+        if place.upper().endswith("@TPOFF"):
+            # A thread-local of the program itself, at its distance from the
+            # thread pointer that FS:0 is the address of.
+            symbol = place[:-len("@TPOFF")]
+            if segment != "fs" or not symbol:
+                raise X86EncodeError(f"bad thread-local operand {text!r}")
+            return _Mem(width, symbol=symbol, relocation=R_X86_64_TPOFF32, segment=segment)
+        return _Mem(width, disp=int(place, 0), segment=segment)
     symbol, rip, place = raw.partition("[rip")
     if rip and place.endswith("]"):
         # ``symbol[rip]`` or a byte of it, ``symbol[rip + 192]``.
@@ -541,6 +548,15 @@ def _encode_rm(reg_field: int, operand) -> _RMEncoding:
         )
     if not isinstance(operand, _Mem):
         raise X86EncodeError("ModRM operand must be a register or memory")
+    if operand.relocation == R_X86_64_TPOFF32:
+        return _RMEncoding(
+            bytes((((reg_field & 7) << 3) | 4, 0x25)) + b"\0\0\0\0",
+            0,
+            0,
+            relocation_offset=2,
+            relocation_symbol=operand.symbol,
+            relocation_type=operand.relocation,
+        )
     if operand.symbol is not None:
         return _RMEncoding(
             bytes((((reg_field & 7) << 3) | 5,)) + b"\0\0\0\0",
@@ -627,9 +643,20 @@ def _modrm_instruction(
             pc + len(head) + encoded_rm.relocation_offset,
             encoded_rm.relocation_symbol,
             encoded_rm.relocation_type,
-            encoded_rm.relocation_disp - 4,
+            encoded_rm.relocation_disp - (0 if encoded_rm.relocation_type == R_X86_64_TPOFF32 else 4),
         ),)
     return EncodedInstruction(code, relocations)
+
+
+def _before_immediate(relocations, width: int) -> tuple[EncodedRelocation, ...]:
+    """The relocations of an instruction that ``width`` bytes of immediate end.
+
+    RIP is the end of the entire instruction; the thread pointer is not."""
+    return tuple(
+        rel if rel.type == R_X86_64_TPOFF32
+        else EncodedRelocation(rel.offset, rel.symbol, rel.type, rel.addend - width)
+        for rel in relocations
+    )
 
 
 def _require_gp(reg, *, owner: str) -> _Reg:
@@ -711,12 +738,7 @@ def _encode_mov(operands: list, pc: int) -> EncodedInstruction:
             width=width, reg=_Reg("group", 0, width), rm=dst,
         )
         tail = _int_bytes(src.value, immediate_width)
-        # RIP-relative displacements refer to the end of the whole instruction,
-        # including the immediate that follows the addressing bytes.
-        relocations = tuple(EncodedRelocation(rel.offset, rel.symbol, rel.type,
-                                            rel.addend - immediate_width)
-                            for rel in base.relocations)
-        return EncodedInstruction(base.code + tail, relocations)
+        return EncodedInstruction(base.code + tail, _before_immediate(base.relocations, immediate_width))
     if isinstance(dst, _Reg) and dst.kind == "gp" and isinstance(src, _Imm):
         width = dst.width
         if width == 8:
@@ -878,11 +900,7 @@ def _encode_binary(mnemonic: str, operands: list, pc: int) -> EncodedInstruction
             width=width, reg=_Reg("group", _BINARY_IMM_GROUP[mnemonic], width), rm=dst,
         )
         tail = _int_bytes(value, immediate_width)
-        # RIP is the end of the entire instruction, including the immediate.
-        relocations = tuple(EncodedRelocation(rel.offset, rel.symbol, rel.type,
-                                            rel.addend - immediate_width)
-                            for rel in base.relocations)
-        return EncodedInstruction(base.code + tail, relocations)
+        return EncodedInstruction(base.code + tail, _before_immediate(base.relocations, immediate_width))
     if isinstance(dst, _Reg) and dst.kind == "gp" and isinstance(src, _Imm):
         width = dst.width
         group_reg = _Reg("group", _BINARY_IMM_GROUP[mnemonic], width)
@@ -951,10 +969,7 @@ def _encode_test_immediate(left, value: int, pc: int) -> EncodedInstruction:
         width=width, reg=_Reg("group", 0, width), rm=left,
         force_rex=isinstance(left, _Reg) and left.needs_byte_rex,
     )
-    # RIP is the end of the entire instruction, including the immediate.
-    relocations = tuple(EncodedRelocation(rel.offset, rel.symbol, rel.type, rel.addend - immediate_width)
-                        for rel in base.relocations)
-    return EncodedInstruction(base.code + immediate, relocations)
+    return EncodedInstruction(base.code + immediate, _before_immediate(base.relocations, immediate_width))
 
 
 def _encode_lea(operands: list, pc: int) -> EncodedInstruction:
