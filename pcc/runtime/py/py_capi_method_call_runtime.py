@@ -42,9 +42,10 @@ py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,), c_int64)
 pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
+pcc_capi_method_defining_type = extern("pcc_capi_method_defining_type", (c_ptr, c_ptr), c_ptr)
 pcc_capi_method_invoke_into = extern(
     "pcc_capi_method_invoke_into",
-    (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_void,
+    (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr, c_ptr), c_void,
 )
 
 # Owning frame layout, registered by py_capi_method_entry before body entry.
@@ -240,7 +241,7 @@ def _method_body(borrowed: c_ptr, slots: c_ptr, view: c_ptr, raw_result: c_ptr, 
     if _method_copy_input(slots, _METHOD_ARGS, ptr_add(borrowed, 8)) == 0:
         return
     captures: c_ptr = load_ptr(slots, _METHOD_CAPTURES * 8)
-    if _method_is_tuple(captures) == 0 or load_i64(captures, 16) != 3:
+    if _method_is_tuple(captures) == 0 or (load_i64(captures, 16) != 3 and load_i64(captures, 16) != 4):
         _method_error(slots, cstr("invalid C method capture"))
         return
     if ptr_is_null(load_ptr(slots, _METHOD_ARGS * 8)) != 0:
@@ -278,7 +279,18 @@ def _method_body(borrowed: c_ptr, slots: c_ptr, view: c_ptr, raw_result: c_ptr, 
         _method_error(slots, cstr("C method cannot be both class and static"))
         return
     convention: int = flags & 143
-    if (flags & ~255) != 0 or (convention != 1 and convention != 3 and convention != 4 and convention != 8 and convention != 128 and convention != 130):
+    defining_type: c_ptr = null()
+    captures = load_ptr(slots, _METHOD_CAPTURES * 8)
+    if (flags & ~0x0040) == 0x0282 and load_i64(captures, 16) == 4:
+        # The descriptor stays alive through the captures root. Its d_type
+        # is a native type pointer, never a managed scratch-frame entry.
+        defining_type = pcc_capi_method_defining_type(load_ptr(captures, 48), method)
+        if ptr_is_null(defining_type):
+            _method_error(slots, cstr("invalid defining class for METH_METHOD"))
+            return
+    elif (load_i64(captures, 16) != 3 or (flags & ~255) != 0
+          or (convention != 1 and convention != 3 and convention != 4
+              and convention != 8 and convention != 128 and convention != 130)):
         _method_error(slots, cstr("unsupported C method flags"))
         return
     args: c_ptr = load_ptr(slots, _METHOD_ARGS * 8)
@@ -326,7 +338,7 @@ def _method_body(borrowed: c_ptr, slots: c_ptr, view: c_ptr, raw_result: c_ptr, 
         load_ptr(method, 8), self_obj, load_ptr(slots, _METHOD_CALLARGS * 8),
         load_ptr(slots, _METHOD_KWARGS * 8), load_ptr(view, _VIEW_VECTOR * 8),
         load_ptr(slots, _METHOD_NAMES * 8), positional, convention,
-        ptr_add(slots, _METHOD_RESULT * 8), raw_result,
+        ptr_add(slots, _METHOD_RESULT * 8), raw_result, defining_type,
     )
     if ptr_is_null(load_ptr(slots, _METHOD_RESULT * 8)) == 0:
         _method_adopt(slots, _METHOD_RESULT)

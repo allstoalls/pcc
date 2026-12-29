@@ -737,7 +737,7 @@ def test_native_type_input_is_rejected_without_registering_a_raw_type():
 
 
 # 49 is METH_CLASS|METH_STATIC|METH_VARARGS, which CPython refuses too.
-@pytest.mark.parametrize('flags', [0, 2, 5, 9, 12, 49, 129, 132, 512, 641])
+@pytest.mark.parametrize('flags', [0, 2, 5, 9, 12, 49, 129, 132, 512, 641, 642])
 def test_unsupported_call_abis_are_explicit(flags):
     model = MethodModel(flags=flags)
     assert model.run() == 0 and model.tls and not model.called
@@ -879,6 +879,7 @@ def test_real_entry_and_body_ir_enforce_the_slot_boundary(tmp_path, monkeypatch)
     assert fast is not None
     assert len(re.findall(r'call ptr \(ptr, ptr, i64\) %', invoke)) == 1
     assert len(re.findall(r'call ptr \(ptr, ptr, i64, ptr\) %', invoke)) == 1
+    assert len(re.findall(r'call ptr \(ptr, ptr, ptr, i64, ptr\) %', invoke)) == 1
     after_fast = invoke[fast.end():]
     store = re.search(r'store ptr ' + re.escape(fast.group(1)) + r', ptr %[^\n]+', after_fast)
     assert store is not None and 'call ' not in after_fast[:store.start()]

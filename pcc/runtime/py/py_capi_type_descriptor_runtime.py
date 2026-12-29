@@ -124,6 +124,7 @@ pcc_capi_type_mro_classes = extern("pcc_capi_type_mro_classes", (c_ptr,), c_ptr)
 pcc_capi_type_bases_classes = extern("pcc_capi_type_bases_classes", (c_ptr,), c_ptr)
 pcc_capi_type_base_class = extern("pcc_capi_type_base_class", (c_ptr,), c_ptr)
 pcc_capi_method_func_new = extern("pcc_capi_method_func_new", (c_ptr, c_ptr), c_ptr)
+pcc_capi_bind_method = extern("pcc_capi_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_capi_member_get = extern("pcc_capi_member_get", (c_ptr, c_ptr), c_ptr)
 pcc_capi_member_set = extern("pcc_capi_member_set", (c_ptr, c_ptr, c_ptr), c_int32)
 pcc_capi_builtin_value = extern("pcc_capi_builtin_value", (c_ptr,), c_ptr)
@@ -458,7 +459,7 @@ def pcc_capi_descriptor_call(obj, args, kwargs) -> c_ptr:
         result = pcc_capi_wrapper_call(obj, receiver, rest, kwargs)
     else:
         result = null()
-        bound = pcc_capi_method_func_new(receiver, load_ptr(obj, 40))
+        bound = pcc_capi_bind_method(receiver, load_ptr(obj, 40), obj)
         if not ptr_is_null(bound):
             given = kwargs
             if ptr_is_null(kwargs):
@@ -467,6 +468,13 @@ def pcc_capi_descriptor_call(obj, args, kwargs) -> c_ptr:
             py_decref(bound)
     py_decref(rest)
     return result
+
+
+@c_abi_typed_export("pcc_capi_method_defining_type", "ptr", ("ptr", "ptr"))
+def pcc_capi_method_defining_type(obj, definition) -> c_ptr:
+    if _own_kind(obj) != 1 or not ptr_eq(load_ptr(obj, 40), definition):
+        return null()
+    return load_ptr(obj, 16)
 
 
 @c_abi_typed_export("pcc_capi_descriptor_descr_get", "ptr", ("ptr", "ptr", "ptr"))
@@ -486,7 +494,7 @@ def pcc_capi_descriptor_descr_get(obj, receiver, owner) -> c_ptr:
     if _check_receiver(obj, receiver) != 0:
         return null()
     if kind == 1:
-        return pcc_capi_method_func_new(receiver, definition)
+        return pcc_capi_bind_method(receiver, definition, obj)
     if kind == 4:
         return pcc_capi_method_wrapper_new(obj, receiver)
     if kind == 3:

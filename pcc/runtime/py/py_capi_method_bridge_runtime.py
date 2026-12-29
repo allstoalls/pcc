@@ -101,8 +101,11 @@ def _type_error(message) -> None:
     py_raise_owned(py_exc_new(3, message))  # PY_EXC_TYPEERROR
 
 
-def _method_capture(self_obj, method) -> c_ptr:
-    captures = py_tuple_new(3)
+def _method_capture(self_obj, method, descriptor) -> c_ptr:
+    count: int = 3
+    if not ptr_is_null(descriptor):
+        count = 4
+    captures = py_tuple_new(count)
     if ptr_is_null(captures):
         return null()
     method_ptr = py_int_from_i64(ptr_to_int(method))
@@ -119,6 +122,9 @@ def _method_capture(self_obj, method) -> c_ptr:
     py_tuple_set_item(captures, 0, self_obj)
     py_tuple_set_item(captures, 1, method_ptr)
     py_tuple_set_item(captures, 2, flags)
+    if count == 4:
+        # The descriptor owns the defining type, even for inherited methods.
+        py_tuple_set_item(captures, 3, descriptor)
     py_decref(method_ptr)
     py_decref(flags)
     return captures
@@ -165,8 +171,8 @@ def _method_keyword_signature() -> c_ptr:
     return sig
 
 
-def _method_keyword_capture(self_obj, method) -> c_ptr:
-    inner = _method_capture(self_obj, method)
+def _method_keyword_capture(self_obj, method, descriptor) -> c_ptr:
+    inner = _method_capture(self_obj, method, descriptor)
     signature = _method_keyword_signature()
     wrapped = py_tuple_new(2)
     if ptr_is_null(inner) or ptr_is_null(signature) or ptr_is_null(wrapped):
@@ -196,11 +202,23 @@ def _method_func_finish(fn, self_obj, method) -> c_ptr:
 
 @c_abi_typed_export("pcc_capi_method_func_new", "ptr", ("ptr", "ptr"))
 def pcc_capi_method_func_new(self_obj, method) -> c_ptr:
+    return pcc_capi_bind_method(self_obj, method, null())
+
+
+@c_abi_typed_export("pcc_capi_bind_method", "ptr", ("ptr", "ptr", "ptr"))
+def pcc_capi_bind_method(self_obj, method, descriptor) -> c_ptr:
     if ptr_is_null(method) or ptr_is_null(load_ptr(method, 8)):  # ml_meth
         return null()
     flags: int = load_i32(method, 16)
+    if flags & 0x0200:
+        # PEP 573 only permits METH_METHOD | METH_FASTCALL | METH_KEYWORDS.
+        if ptr_is_null(descriptor) or (flags & ~0x0040) != 0x0282:
+            py_raise_owned(py_exc_new(64, cstr("invalid defining class or flags for METH_METHOD")))
+            return null()
+    else:
+        descriptor = null()
     if (flags & (0x0002)) != 0 and (flags & ((0x0001) | (0x0080))) != 0:
-        captures = _method_keyword_capture(self_obj, method)
+        captures = _method_keyword_capture(self_obj, method, descriptor)
         if ptr_is_null(captures):
             return null()
         fn = py_func_new_named(
@@ -209,7 +227,7 @@ def pcc_capi_method_func_new(self_obj, method) -> c_ptr:
         py_decref(captures)
         return _method_func_finish(fn, self_obj, method)
     if (flags & (0x0001)) != 0:
-        captures = _method_capture(self_obj, method)
+        captures = _method_capture(self_obj, method, null())
         if ptr_is_null(captures):
             return null()
         fn = py_func_new_named(
@@ -221,7 +239,7 @@ def pcc_capi_method_func_new(self_obj, method) -> c_ptr:
         (flags & ((0x0004) | (0x0008) | (0x0080))) != 0
         and (flags & (0x0002)) == 0
     ):
-        captures = _method_capture(self_obj, method)
+        captures = _method_capture(self_obj, method, null())
         if ptr_is_null(captures):
             return null()
         fn = py_func_new_named(

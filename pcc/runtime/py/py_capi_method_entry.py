@@ -95,7 +95,7 @@ def pcc_capi_method_call_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 def pcc_capi_method_invoke_into(
     function: c_ptr, self_obj: c_ptr, args: c_ptr, kwargs: c_ptr,
     vector: c_ptr, names: c_ptr, nargs: int, flags: int,
-    result: c_ptr, raw_result: c_ptr,
+    result: c_ptr, raw_result: c_ptr, defining_type: c_ptr,
 ) -> None:
     """Invoke with leased operands; publish NEW before the first later poll.
 
@@ -122,6 +122,11 @@ def pcc_capi_method_invoke_into(
         returned: c_ptr = stack_alloc(8)
         call_c_abi(function, "ptr", ("ptr", "ptr", "i64"),
                    (self_obj, vector, nargs), returned)
+        value = load_ptr(returned, 0)
+    elif flags == 130 and ptr_is_null(defining_type) == 0:
+        returned = stack_alloc(8)
+        call_c_abi(function, "ptr", ("ptr", "ptr", "ptr", "i64", "ptr"),
+                   (self_obj, defining_type, vector, nargs, names), returned)
         value = load_ptr(returned, 0)
     elif flags == 130:
         value = call_ptr_ptr_ptr_i64_ptr(function, self_obj, vector, nargs, names)
