@@ -2790,8 +2790,42 @@ class CallObjectLoweringMixin:
                 and all(name != "**" for name, _ in keywords)
                 and not any(self._expr_returns_unsafe_raw_pointer(arg) for arg in operands))
 
+    def _checked_keyword_sources(self, positional, keywords, *, allow_explicit=False):
+        """A private **{literal: value} or a dynamic super call with named operands.
+
+        Reject before emission. Repeated keys (including within one display),
+        non-string keys and other mappings keep Python's normal evaluation,
+        hashing, merge and error protocol. Never inspect an existing dict.
+        """
+        merged = len(keywords) == 1 and keywords[0][0] == "**"
+        if merged:
+            mapping = keywords[0][1]
+            if not isinstance(mapping, DictExpr) or not 1 <= len(mapping.pairs) <= 8:
+                return None
+            pairs = []
+            names = set()
+            for key, value in mapping.pairs:
+                if (not isinstance(key, StrLit) or key.value in names
+                        or key.value == "**" or not key.value.isidentifier()):
+                    return None
+                names.add(key.value)
+                pairs.append((key.value, value))
+            keywords = tuple(pairs)
+        elif not allow_explicit:
+            return None
+        if (not self._can_call_keyword_sources(positional, keywords)
+                or any(self._expr_looks_cpython(arg) for arg in positional)
+                or any(self._expr_looks_cpython(value) for _, value in keywords)):
+            return None
+        from pcc.ir.eqsat.calls import keyword_plan
+
+        plan = keyword_plan(len(positional), len(keywords), merged=merged)
+        if plan is None:
+            return None
+        return positional, keywords, plan
+
     def _emit_slot_call_keyword_sources(self, positional, keywords, roots, target, label, span, output,
-                                        callable_root, bound_self=None, method_snapshot=None):
+                                        callable_root, bound_self=None, method_snapshot=None, plan=None):
         """Call with keywords without a tuple and a mapping of its arguments.
 
         The runtime binds the slots of the values, which stay the caller's,
@@ -2815,6 +2849,10 @@ class CallObjectLoweringMixin:
         words = [self._as_gc_ptr(source) for source in sources]
         for name, _ in keywords:
             words.append(self._emit_str_literal(name).bitcast(_CSTR))
+        counts = len(positional) + 256 * len(keywords)
+        if plan is not None:
+            words = [words[i] for i in plan.order]
+            counts = plan.counts
         array = self._alloca_in_entry(
             ir.ArrayType(_CSTR, len(words)), name=self._fresh(label + ".keyword.sources"),
         )
@@ -2826,7 +2864,7 @@ class CallObjectLoweringMixin:
             self.runtime["py_obj_call_keywords_borrowed_roots"],
             [self._as_gc_ptr(callable_root),
              self._as_gc_ptr(bound_self) if bound_self is not None else nothing,
-             self._as_gc_ptr(array), ir.Constant(_I64, len(positional) + 256 * len(keywords)),
+             self._as_gc_ptr(array), ir.Constant(_I64, counts),
              self._as_gc_ptr(output),
              self._as_gc_ptr(method_snapshot) if method_snapshot is not None else nothing],
             name=self._fresh(label + ".invoke.keywords"),
@@ -2932,6 +2970,12 @@ class CallObjectLoweringMixin:
             self._cpy_operand_cleanup_block = self._try_err_block
             positional, keywords = self._slot_call_split_operands(expr)
             keyword_sources = self._can_call_keyword_sources(positional, keywords)
+            plan = None
+            if not keyword_sources and keywords:
+                checked = self._checked_keyword_sources(positional, keywords)
+                if checked is not None:
+                    positional, keywords, plan = checked
+                    keyword_sources = True
             borrowed_sources = None
             if (method_snapshot is None
                     and not keywords and 1 <= len(positional) <= 8
@@ -2942,7 +2986,7 @@ class CallObjectLoweringMixin:
             if keyword_sources:
                 self._emit_slot_call_keyword_sources(
                     positional, keywords, roots, target, label, expr.span, output,
-                    callable_root, bound_self, method_snapshot,
+                    callable_root, bound_self, method_snapshot, plan,
                 )
             elif borrowed_sources is not None:
                 self._emit_borrowed_vector_call(

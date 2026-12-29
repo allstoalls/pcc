@@ -22,6 +22,86 @@ import sys
 import pytest
 
 _PROGRAMS = {
+    'checked_keywords': '''\
+"""Literal pack and super call rewrites preserve lookup, values and exceptional exits."""
+import gc
+
+events = []
+
+class Base:
+    def read(self, x, *, scale):
+        return "old", x, scale
+
+class Child(Base):
+    pass
+
+class Other(Base):
+    def read(self, x, *, scale):
+        return "other", x, scale
+
+class Both(Child, Other):
+    pass
+
+def replacement(self, x, *, scale):
+    return "new", x, scale
+
+def mark(i):
+    events.append(i)
+    return i
+
+def mutate():
+    Base.read = replacement
+    return mark(2)
+
+def call(cls, obj):
+    return super(cls, obj).read(mark(1), scale=mutate())
+
+class Descriptor:
+    def __get__(self, obj, owner):
+        events.append("get")
+        return bound
+
+def bound(x, *, scale):
+    return "descriptor", x, scale
+
+child = Child()
+print(call(Child, child), call(Child, child), call(Child, Both()))
+Base.read = Descriptor()
+print(call(Child, child), events)
+
+def echo(a, **values):
+    print(a is values["same"], list(values), values["later"])
+    values["seen"] = True
+    return values
+
+def via(fn, item):
+    return fn(item, **{"same": item, "later": (item := 23)})
+
+token = []
+first = via(echo, token)
+second = via(echo, token)
+print(first is second, first["same"] is token)
+
+class Held:
+    live = 0
+    def __init__(self):
+        Held.live += 1
+    def __del__(self):
+        Held.live -= 1
+
+def fail():
+    raise ValueError("argument")
+
+def attempt(fn):
+    return fn(**{"one": Held(), "two": fail()})
+
+try:
+    attempt(echo)
+except ValueError as error:
+    print(str(error))
+gc.collect()
+print(Held.live)
+''',
     'container_lookup': '''\
 class Scores(list):
     def append(self, value):

@@ -1899,11 +1899,12 @@ class MethodCallExpressionLoweringMixin:
                 and isinstance(attr.obj.func, Name) and attr.obj.func.ident == "super"
                 and len(attr.obj.args) == 2 and not attr.obj.kwargs
                 and not builtin_call_is_rebound(self, attr.obj)
-                and not self._iterator_builtin_is_shadowed("super")
-                and self._can_vector_super_call(expr, attr.obj.args)):
+                and not self._iterator_builtin_is_shadowed("super")):
             # An explicit super(T, obj) also works outside a method. Read both
             # live operands rather than inferring a parent from the name T.
-            return self._emit_vector_super_call(expr, None, attr.obj.args)
+            operands = self._vector_super_operands(expr, attr.obj.args)
+            if operands is not None:
+                return self._emit_vector_super_call(expr, None, attr.obj.args, operands)
         if isinstance(attr.obj, Call) and not super_receiver:
             # A method call on a CPython-call RESULT (e.g.
             # ``numpy.arange(10).sum()``): the result is a real CPython object,
@@ -3180,19 +3181,26 @@ class MethodCallExpressionLoweringMixin:
         self._note_owned_dynamic_call_value(bound)
         return bound
 
-    def _can_vector_super_call(self, expr, super_args):
-        """Whether the positional call can consume the loaded method in slots."""
+    def _vector_super_operands(self, expr, super_args):
+        """Select a checked keyword layout or the existing positional layout."""
         # super_getattro answers these attributes on the proxy itself.
         if (expr.func.name in ("__class__", "__thisclass__", "__self__", "__self_class__")
-                or expr.kwargs or len(expr.args) > 8
+                or len(expr.args) > 8
                 or getattr(self, "_generator_ctx_stack", ()) or getattr(self, "_async_body_depth", 0)
                 or self._has_unpacked_operands(super_args, ())
-                or self._has_unpacked_operands(expr.args, ())):
-            return False
-        return not any(self._expr_returns_unsafe_raw_pointer(item) or self._expr_looks_cpython(item)
-                       for item in super_args + expr.args)
+                or any(self._expr_returns_unsafe_raw_pointer(item) or self._expr_looks_cpython(item)
+                       for item in super_args)):
+            return None
+        if expr.kwargs or self._has_starstar_unpack(expr.args, ()):
+            positional, keywords = self._slot_call_split_operands(expr)
+            return self._checked_keyword_sources(positional, keywords, allow_explicit=True)
+        if (self._has_unpacked_operands(expr.args, ())
+                or any(self._expr_returns_unsafe_raw_pointer(item) or self._expr_looks_cpython(item)
+                       for item in expr.args)):
+            return None
+        return expr.args, (), None
 
-    def _emit_vector_super_call(self, expr, from_class, super_args):
+    def _emit_vector_super_call(self, expr, from_class, super_args, operands):
         """Look up the live MRO entry before evaluating any call argument.
 
         py_super_method returns a NEW function and NEW self, or just a NEW
@@ -3243,11 +3251,18 @@ class MethodCallExpressionLoweringMixin:
             self._release_slot_call_roots((origin, receiver))
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            has_self = self.builder.zext(self.builder.icmp_unsigned(
-                "!=", self.builder.load(bound), ir.Constant(_CSTR, None)), _I64)
-            self._emit_vector_loaded_method_call(
-                expr.args, roots, target, "super", method, bound, has_self, output, expr.span,
-            )
+            positional, keywords, plan = operands
+            if plan is not None:
+                self._emit_slot_call_keyword_sources(
+                    positional, keywords, roots, target, "super", expr.span, output,
+                    method, bound, plan=plan,
+                )
+            else:
+                has_self = self.builder.zext(self.builder.icmp_unsigned(
+                    "!=", self.builder.load(bound), ir.Constant(_CSTR, None)), _I64)
+                self._emit_vector_loaded_method_call(
+                    positional, roots, target, "super", method, bound, has_self, output, expr.span,
+                )
             self._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
         finally:
             self._try_err_block = previous
@@ -3268,8 +3283,10 @@ class MethodCallExpressionLoweringMixin:
         ``declared`` is the known parent's ``(function, FuncDef)``: its scalar
         result is unboxed as the direct call would return it.
         """
-        if declared is None and self._can_vector_super_call(expr, super_args):
-            return self._emit_vector_super_call(expr, from_class, super_args)
+        if declared is None:
+            operands = self._vector_super_operands(expr, super_args)
+            if operands is not None:
+                return self._emit_vector_super_call(expr, from_class, super_args, operands)
         span = getattr(expr, "span", None)
         looked_up = self._emit_super_method_operands(super_args, attr_name, from_class, None, span)
         if looked_up is None:
