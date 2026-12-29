@@ -164,6 +164,25 @@ def summarize(run):
                 cpu_delta_ms=second["compile_cpu_ms"] - first["compile_cpu_ms"])
 
 
+def _admit_observation():
+    """A busy host can produce a compiler and diagnostics, never a timing win."""
+    try:
+        return pcc_optimization_trials._quiet(time.monotonic() + 180)
+    except TimeoutError:
+        print("no quiet window in 180 s, collecting diagnostic evidence only", file=sys.stderr, flush=True)
+        return []
+
+
+def _load_record(preflight, load):
+    record = dict(preflight=preflight, **load.report())
+    quiet = len(preflight) == 3 and all(0 <= value < 15 for value in preflight)
+    if not quiet:
+        record["status"] = "no_quiet_preflight"
+    record["timing_eligible"] = (quiet and record["status"] == "ok"
+                                 and record["windows"][0]["background_percent"] < 15)
+    return record
+
+
 def measure(directory, sample):
     directory = directory.resolve()
     require(not directory.is_relative_to(ROOT) and sample > 0, "use an external directory and positive sample")
@@ -183,13 +202,13 @@ def measure(directory, sample):
             command.extend(["--darwin-preflight-reserve-bytes", str(8 << 30)])
         command.extend(["--", sys.executable, "-B", str(source / "scripts/bootstrap.py"),
                         "--stage", "2", "--backend", "self", "--out-dir", str(run / "images")])
-        preflight = pcc_optimization_trials._quiet(time.monotonic() + 180)
+        preflight = _admit_observation()
         load = perf_host_load.HostLoad()
         load.start()
         before = perf_host_load.sample()
         process = subprocess.run(command, cwd=ROOT, env=environment(directory, run))
         load.record(before, "pair")
-        observations = dict(preflight=preflight, **load.report())
+        observations = _load_record(preflight, load)
         _write(run / "load.json", observations)
         process.check_returncode()
         require(_inputs(directory) == {k: v for k, v in inputs.items() if k != "revision"},

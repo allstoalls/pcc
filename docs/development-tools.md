@@ -170,7 +170,9 @@ Read `pair-1/pair.json` with the phase profiles and the two compile guards
 under `pair-1/images`. Wall time includes the execution barrier, CPU and
 per-stage tree peaks cover compilation, and the outer peak covers both
 stages. Record background load and repeat with a new `--sample` number on
-the same frozen inputs if needed. Keep busy windows diagnostic. A single
+the same frozen inputs if needed. A 180 s preflight timeout marks the
+observation `no_quiet_preflight` and still runs the compiler and all checks.
+Use runs with `load.timing_eligible=false` for diagnosis only. A single
 pair cannot attribute a speedup. This route checks the two compiler images
 and per-module IR counts. Use separate split-host evidence below for
 individual PIDX and PCO byte comparisons.

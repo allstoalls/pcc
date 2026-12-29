@@ -59,6 +59,26 @@ def test_complete_pair_includes_barrier_and_distinguishes_cpu_time(run):
     assert report["workers"]["matching_ir_counts"] == 1
 
 
+def test_a_busy_preflight_only_permits_diagnostics(monkeypatch, capsys):
+    def expired(deadline):
+        raise TimeoutError("no quiet window before deadline")
+
+    monkeypatch.setattr(pair.pcc_optimization_trials, "_quiet", expired)
+    preflight = pair._admit_observation()
+    assert preflight == [] and "diagnostic evidence only" in capsys.readouterr().err
+    load = pair.perf_host_load.HostLoad()
+    load.windows = [dict(case="before", background_percent=6), dict(case="pair", background_percent=13)]
+    observation = pair._load_record(preflight, load)
+    assert not observation["timing_eligible"] and observation["status"] == "no_quiet_preflight"
+    assert pair._load_record([4, 5, 6], load)["timing_eligible"]
+    load.windows[0]["background_percent"] = 15
+    assert not pair._load_record([4, 5, 6], load)["timing_eligible"]
+    load.windows[0]["background_percent"] = 8
+    for value in (None, 21):
+        load.windows[1]["background_percent"] = value
+        assert not pair._load_record([4, 5, 6], load)["timing_eligible"]
+
+
 @pytest.mark.parametrize("bad", ["policy", "owner", "load", "barrier", "image", "cache", "count", "fallback"])
 def test_reject_drift_before_reporting(run, bad):
     folder = run / "images/stage2.compile-process"
