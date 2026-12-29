@@ -243,3 +243,56 @@ def test_feature_pairs_require_an_independent_byte_identical_control(tmp_path):
     paths["control"].write_bytes(b"different")
     with pytest.raises(ValueError, match="differs"):
         check_controls(paths)
+
+
+def test_compile_trials_rotate_fresh_builds_and_require_the_same_images(tmp_path):
+    from benchmarks.python import feature_trials as trials
+
+    paths = {arm: tmp_path / arm for arm in trials.ARMS}
+    for arm, path in paths.items():
+        path.write_text("winner" if arm == "trial" else "baseline")
+    expected = trials.check_controls(paths)
+    calls = []
+
+    def compile_one(arm, directory):
+        directory.mkdir()
+        calls.append((arm, directory))
+        image = directory / "program"
+        image.write_bytes(paths[arm].read_bytes())
+        cpu = {"base": 10, "control": 10.1, "trial": 8}[arm]
+        return image, {"cpu_s": cpu, "elapsed_ns": 100 if arm != "trial" else 110}
+
+    report = trials.timed_builds(tmp_path, 5, compile_one, expected)
+    assert len(calls) == len({directory for _, directory in calls}) == 15
+    assert [arm for arm, _ in calls] == [arm for order in report["orders"] for arm in order]
+    assert [[arm for arm in order if arm != "control"] for order in report["orders"]] == [
+        ["base", "trial"], ["trial", "base"], ["base", "trial"], ["trial", "base"], ["base", "trial"],
+    ]
+    assert report["cpu_s"]["verdict"] == "gain" and report["elapsed_ns"]["verdict"] == "loss"
+    assert all(row["trial"]["image_sha256"] == expected["trial"] for row in report["samples"])
+    paths["trial"].write_text("different")
+    (tmp_path / "drift").mkdir()
+    with pytest.raises(ValueError, match="reproduce"):
+        trials.timed_builds(tmp_path / "drift", 5, compile_one, expected)
+    with pytest.raises(ValueError, match="five"):
+        trials.timed_builds(tmp_path, 4, compile_one, expected)
+
+
+def test_timed_compilation_keeps_the_uncached_command_and_matching_archive(tmp_path, monkeypatch):
+    source = tmp_path / "source"
+    archive = tmp_path / "runtime.a"
+    program = tmp_path / "program.py"
+    folder = tmp_path / "arm"
+
+    def measure(command, env, directory, name, timeout):
+        assert command == ["driver", "--backend=self", "--no-cache", str(program), "-o", str(folder / "program")]
+        assert env["PCC_RUNTIME_ARCHIVE"] == str(archive) and env["PYTHONPATH"] == str(source)
+        assert env["PCC_RUNTIME_LINK_CACHE_DIR"] == "off"
+        assert (directory, name, timeout) == (folder, "build", 45)
+        return dict(cpu_s=1.5, elapsed_ns=2_000_000_000), ("", "")
+
+    monkeypatch.setattr(costs.user, "measure", measure)
+    monkeypatch.setattr(costs, "check_native_linkage", lambda image: [image.name])
+    image, result = costs.compile_program(folder, source, archive, ["driver"], program, 45, host=True, timed=True)
+    assert image == folder / "program" and result["libraries"] == ["program"]
+    assert result["cpu_s"] == 1.5 and result["elapsed_ns"] == 2_000_000_000

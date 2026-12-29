@@ -138,6 +138,16 @@ group. The complete source is still compiled for every arm. Selection happens
 at launch and the report records the requested names. A focused run only
 qualifies the selected cases. Omit the option to measure the whole group.
 
+On Darwin, add `--time-builds` to measure compilation separately. The
+three initial builds warm up the host and produce the programs used for
+execution. Each later round rotates the independent control and alternates
+which compiler goes first. Every invocation has a fresh directory and
+disabled compilation caches. A timed image must match its initial image
+byte for byte. The report's `compile_trials` records the build order,
+per-process timings, user plus system CPU seconds and elapsed nanoseconds.
+These measurements cover the complete group even when `--feature` limits
+which cases the programs run. They do not measure self-hosting.
+
 The programs share one input directory. The two base builds must have
 identical source, archive and executable bytes. Every launch checks each
 answer against CPython. The first launch warms up the programs. Later

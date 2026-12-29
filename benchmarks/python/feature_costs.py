@@ -201,7 +201,7 @@ def invoke(command, env, directory, timeout):
     return run.stdout, wall
 
 
-def compile_program(directory, root, archive, driver, program, timeout, *, host, libraries=()):
+def compile_program(directory, root, archive, driver, program, timeout, *, host, libraries=(), timed=False):
     """Compile the same input without borrowing a module or executable cache."""
     env = user.environment(directory, root, archive, host=host)
     env.update(PCC_MODULE_OBJECT_CACHE_DIR="off", PCC_LIBRARY_LINK_CACHE_DIR="off",
@@ -211,8 +211,14 @@ def compile_program(directory, root, archive, driver, program, timeout, *, host,
         env["PCC_PACKAGE_SITE"] = str(libraries[1].parent)
     image = directory / "program"
     command = [*driver, "--backend=self", "--no-cache", str(program), "-o", str(image)]
-    _, elapsed = invoke(command, env, directory.parent, timeout)
-    return image, dict(command=command, elapsed_ns=elapsed, libraries=check_native_linkage(image))
+    if timed:
+        metrics, (_, diagnostics) = user.measure(command, env, directory, "build", timeout)
+        if diagnostics:
+            raise RuntimeError(f"{command[0]} wrote compiler diagnostics: {diagnostics[-1500:]}")
+    else:
+        _, elapsed = invoke(command, env, directory.parent, timeout)
+        metrics = dict(elapsed_ns=elapsed)
+    return image, dict(command=command, libraries=check_native_linkage(image), **metrics)
 
 
 def compare(group, names, out, root, archive, drivers, *, size, batches, repeats, timeout,

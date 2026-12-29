@@ -46,9 +46,38 @@ def selected_names(group, features):
     return [name for name in names if name in features]
 
 
-def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, timeout=420, features=()):
+def timed_builds(out, pairs, compile_one, expected):
+    """Measure fresh compiler processes after building the three reference images."""
+    if pairs < 5:
+        raise ValueError("need at least five compile pairs")
+    samples = []
+    orders = []
+    for index in range(pairs):
+        directory = out / f"compile-{index + 1:02}"
+        directory.mkdir()
+        images, row = {}, {}
+        order = trials.order("application", index)
+        for arm in order:
+            images[arm], row[arm] = compile_one(arm, directory / arm)
+            if any(row[arm][key] <= 0 for key in ("cpu_s", "elapsed_ns")):
+                raise ValueError("need positive compile time")
+        digests = check_controls(images)
+        if digests != expected:
+            raise ValueError("timed builds must reproduce the images checked against CPython")
+        for arm in order:
+            row[arm]["image_sha256"] = digests[arm]
+        orders.append(order)
+        samples.append(row)
+    return dict(orders=orders, samples=samples, cpu_s=trials._score(samples, "cpu_s"),
+                elapsed_ns=trials._score(samples, "elapsed_ns"))
+
+
+def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, timeout=420, features=(),
+            time_builds=False):
     if pairs < 5 or min(size, batches, timeout) < 1 or size % 16:
         raise ValueError("use five or more pairs, positive limits and a multiple of 16 for size")
+    if time_builds and sys.platform != "darwin":
+        raise ValueError("paired build measurements require Darwin /usr/bin/time")
     names = selected_names(group, features)
     out.mkdir()
     program = costs.prepare(group, out / "src")
@@ -63,7 +92,8 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
         for compiler in compilers.values():
             costs.check_native_linkage(compiler)
     paths = [*program.parent.rglob("*.py"), Path(sys.executable), Path(__file__),
-             Path(costs.__file__), *archives.values(), *compilers.values()]
+             Path(costs.__file__), Path(user.__file__), Path(trials.__file__),
+             *archives.values(), *compilers.values()]
     for root in roots.values():
         paths.append(root / "revision")
         paths.append(root / "runtime/libpy_runtime_pcc_py.a.provenance.json")
@@ -76,18 +106,22 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
 
     if source_files("base") != source_files("control"):
         raise ValueError("control compiler sources differ from base")
-    builds, images = {}, {}
-    commands = {"cpython": costs.reference_command(group, program)}
-    for arm in ARMS:
+    def compile_one(arm, directory):
         driver = [str(compilers[arm])] if native else [sys.executable, "-B", "-m", "pcc"]
         # The compiler embeds the filenames of imported standard-library
         # modules. Compile the control from the exact base path after checking
         # the second snapshot. Still use its independent archive and compiler.
         source = roots["base" if arm == "control" else arm] / "source"
-        images[arm], builds[arm] = costs.compile_program(
-            out / arm, source, archives[arm], driver, program, timeout, host=not native,
+        image, build = costs.compile_program(
+            directory, source, archives[arm], driver, program, timeout, host=not native, timed=time_builds,
         )
-        builds[arm]["source_root"] = str(source)
+        build["source_root"] = str(source)
+        return image, build
+
+    builds, images = {}, {}
+    commands = {"cpython": costs.reference_command(group, program)}
+    for arm in ARMS:
+        images[arm], builds[arm] = compile_one(arm, out / arm)
         commands[arm] = [str(images[arm])]
     digests = check_controls(images)
     if digests["base"] == digests["trial"]:
@@ -97,6 +131,8 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
     plan = dict(orders=orders, schema="pcc.python-feature-pairs.v1", group=group, revisions=revisions,
                 driver="pcc1" if native else "pcc0", inputs=inputs, builds=builds,
                 commands=commands, size=size, batches=batches, pairs=pairs, features=list(features))
+    if time_builds:
+        plan["compile_trials"] = timed_builds(out, pairs, compile_one, digests)
     trials._save(out / "plan.json", plan)
     env = user._program_environment(out)
     samples, launches = [], []
@@ -124,13 +160,22 @@ def main():
     parser.add_argument("--feature", action="append", default=[], help="measure just this case of the group, repeatable")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--native", action="store_true")
+    parser.add_argument("--time-builds", action="store_true",
+                        help="also compare uncached compiler CPU and elapsed time on Darwin")
     parser.add_argument("--pairs", type=int, default=5)
     parser.add_argument("--batches", type=int, default=128)
     parser.add_argument("--size", type=int, default=64)
     args = parser.parse_args()
     roots = {arm: getattr(args, arm).resolve(strict=True) for arm in ARMS}
     report = compare(roots, args.out.resolve(), args.group, native=args.native,
-                     pairs=args.pairs, size=args.size, batches=args.batches, features=args.feature)
+                     pairs=args.pairs, size=args.size, batches=args.batches, features=args.feature,
+                     time_builds=args.time_builds)
+    if args.time_builds:
+        for key in ("cpu_s", "elapsed_ns"):
+            build = report["compile_trials"][key]
+            print("compile", key, build["verdict"],
+                  f"{build['change_pct']:+.1f}% control {build['control_noise_pct']:.1f}% "
+                  f"wins {build['wins']}/{args.pairs}")
     for row in report["results"]:
         if row["count"] == args.size * 16:
             comparison = row["comparison"]
