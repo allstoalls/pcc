@@ -285,6 +285,8 @@ enum { ALONE = 6000, SHARED = 30000 };
 static _Alignas(16) unsigned char fake_objects[(ALONE + SHARED) * 16];
 static atomic_int release_worker;
 static atomic_int worker_ready;
+static atomic_int probe_failed;
+static atomic_int probe_rounds;
 
 static int64_t retired_blocks(void) {
     int64_t count = 0;
@@ -298,10 +300,17 @@ static int64_t retired_blocks(void) {
 
 static void *worker(void *unused) {
     (void)unused;
-    atomic_store(&worker_ready, 1);
-    while (atomic_load(&release_worker) == 0) {
+    do {
+        /* Every key here remains registered across all writer rehashes.
+         * Only park after a complete leaf probe, never inside a probe. */
+        for (int i = 0; i < ALONE; i += 59) {
+            if (pcc_gc_managed_pointer_index_seen(fake_objects + i * 16) != 1)
+                atomic_store(&probe_failed, 1);
+        }
+        atomic_fetch_add(&probe_rounds, 1);
+        atomic_store(&worker_ready, 1);
         pcc_thread_safepoint();
-    }
+    } while (atomic_load(&release_worker) == 0);
     return 0;
 }
 
@@ -347,9 +356,15 @@ int main(void) {
     if (retired_blocks() != kept) return 11;
     /* The holder of a stopped world frees them. */
     if (pcc_stop_the_world() != 0) return 12;
+    int parked_rounds = atomic_load(&probe_rounds);
+    if (parked_rounds < 1 || atomic_load(&probe_failed)) return 24;
     if (pcc_gc_reclaim_retired_index_tables() != kept) return 13;
     if (retired_blocks() != 0) return 14;
+    if (atomic_load(&probe_rounds) != parked_rounds) return 25;
     if (pcc_resume_world() != 0) return 15;
+    while (atomic_load(&probe_rounds) == parked_rounds) {
+    }
+    if (atomic_load(&probe_failed)) return 26;
 
     atomic_store(&release_worker, 1);
     void *result = 0;
@@ -359,7 +374,8 @@ int main(void) {
         if (pcc_gc_managed_pointer_index_seen(obj) != 1) return 17;
         if (pcc_gc_pointer_unregister(obj) != 1) return 18;
     }
-    printf("reclaim-ok %lld %lld\n", (long long)backend, (long long)kept);
+    printf("reclaim-ok %lld %lld rounds=%d\n", (long long)backend, (long long)kept,
+           atomic_load(&probe_rounds));
     return 0;
 }
 """
