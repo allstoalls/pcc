@@ -90,26 +90,17 @@ def test_real_compatibility_header_preserves_lookup_and_reserved_guards(suffix, 
     assert 'int user_owned_header;' in text and 'class complex;' not in text
 
 
-def test_linux_arm64_inline_members_have_weak_linkage():
-    parser = parse(HEAD + 'double placeholder(std::complex<double>*);', 'aarch64-unknown-linux-gnu')
+@pytest.mark.parametrize('target', ('aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'))
+def test_inline_members_have_weak_linkage(target):
+    parser = parse(HEAD + 'double placeholder(std::complex<double>*);', target)
     overloads = parser.scope.names['std'].namespace_scope.names['norm'].overloads
     scalar = [f for f in overloads if not f.template_parameters]
     assert len(scalar) == len(INTEGER) + 3
     for function in scalar:
-        assert function.defined == (function.parameters[0] != 'long double')
+        # Long double is double on Windows, where the overload needs no wider arithmetic.
+        assert function.defined == (function.parameters[0] != 'long double' or 'windows' in target)
         if function.defined:
             assert function.definition_linkage == 'external_odr'
-
-
-@pytest.mark.parametrize('target', ('x86_64-pc-windows-msvc',))
-def test_target_without_external_odr_keeps_declarations_not_strong_fallback(target):
-    parser = parse(HEAD + 'double placeholder(std::complex<double>*);', target)
-    overloads = parser.scope.names['std'].namespace_scope.names['norm'].overloads
-    scalar = [f for f in overloads if not f.template_parameters]
-    assert all(not f.defined for f in scalar) and len(scalar) == len(INTEGER)+3
-    assert sum(f.deleted_template for f in overloads) == 1
-    with pytest.raises(CppDiagnostic, match='external-ODR'):
-        parse('namespace demo{inline int f(int x){return x;}}', target)
 
 
 @pytest.mark.parametrize('source', (

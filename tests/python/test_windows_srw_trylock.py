@@ -49,6 +49,8 @@ TryAcquireSRWLockExclusive:
 malloc:
 .globl free
 free:
+.globl pcc_thread_objects_end
+pcc_thread_objects_end:
 .globl pcc_platform_wall_time_us
 pcc_platform_wall_time_us:
     ud2

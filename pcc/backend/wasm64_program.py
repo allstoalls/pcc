@@ -9,7 +9,8 @@ import base64
 import gzip
 import os
 
-from .c_library_names import DIVISIONS, division_object, library_aliases
+from .c_library_divisions import division_object
+from .c_library_names import DIVISIONS, library_aliases
 from .wasm64_encode import UNWIND_ENDED
 from .wasm64_link import archive_definitions, link_wasm64
 

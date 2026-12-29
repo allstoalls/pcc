@@ -23,6 +23,7 @@ def takes() -> List[Order]:
         Cons(AcqRel(),  # freestanding_gc_tracking.py: pcc_gc_default_table_lock
         Cons(Acquire(),  # freestanding_linux_libc.py: _atexit_acquire
         Cons(AcqRel(),  # freestanding_linux_libc.py: exit_c
+        Cons(AcqRel(),  # freestanding_linux_thread_data.py: pthread_once
         Cons(Acquire(),  # freestanding_linux_threads.py: mutex_trylock
         Cons(Acquire(),  # freestanding_memory_trace.py: _acquire
         Cons(Acquire(),  # freestanding_platform_env.py: _env_lock_acquire
@@ -58,7 +59,7 @@ def takes() -> List[Order]:
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: _start_fresh_on_carrier
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: py_virtual_thread_cancel
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: py_virtual_thread_carrier_pool_stop
-        Nil()))))))))))))))))))))))))))))))))))))))))))))))
+        Nil())))))))))))))))))))))))))))))))))))))))))))))))
     )
 
 
@@ -73,6 +74,8 @@ def gives() -> List[Order]:
         Cons(Release(),  # freestanding_gc_tracking.py: pcc_gc_default_table_lock
         Cons(Release(),  # freestanding_gc_tracking.py: pcc_gc_default_table_unlock
         Cons(Release(),  # freestanding_linux_libc.py: _atexit_release
+        Cons(Relaxed(),  # freestanding_linux_thread_data.py: pthread_rwlock_init
+        Cons(Release(),  # freestanding_linux_thread_data.py: pthread_rwlock_unlock
         Cons(Release(),  # freestanding_memory_trace.py: _release
         Cons(Release(),  # freestanding_platform_env.py: _env_lock_release
         Cons(Release(),  # freestanding_shared_raw.py: _unlock
@@ -92,7 +95,7 @@ def gives() -> List[Order]:
         Cons(Release(),  # py_runtime_log.py: _write_lock_release
         Cons(Release(),  # py_str_accessors.py: _intern_unlock
         Cons(Release(),  # py_virtual_thread_runtime.py: _raw_queue_unlock
-        Nil())))))))))))))))))))))))))))
+        Nil())))))))))))))))))))))))))))))
     )
 
 

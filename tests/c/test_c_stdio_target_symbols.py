@@ -79,7 +79,8 @@ def test_explicit_file_stream_reference_uses_target_abi(target, darwin, stream, 
 def test_owned_stdio_header_selects_the_target_macros(target, darwin, stream):
     source = "#include <stdio.h>\nFILE *read_stream(void) { return " + stream + "; }\n"
     module = _module(source, target, preprocess=True)
-    expected = STREAMS[stream] if darwin else stream
+    # Windows has no such variables: its header calls __acrt_iob_func(number).
+    expected = "__acrt_iob_func" if "windows" in target else STREAMS[stream] if darwin else stream
     assert expected in module.globals
     if expected != stream:
         assert stream not in module.globals

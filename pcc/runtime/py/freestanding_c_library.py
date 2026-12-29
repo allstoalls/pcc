@@ -314,6 +314,12 @@ def on_windows() -> bool:
     return load_i8(target_sys_platform(), 0) == 119
 
 
+@c_abi_export("pcc_c_wide_argument")
+def wide_argument(value: i64) -> i64:
+    """A wide character that a caller passed. Its register may hold more than the 16 bits of Windows."""
+    return value & 65535 if on_windows() else value
+
+
 @c_abi_export("pcc_c_wide_at")
 def wide_at(text: c_ptr, index: i64) -> i64:
     if on_windows():
@@ -425,6 +431,7 @@ def mbrtowc(target: c_ptr, text: c_ptr, count: i64, state: c_ptr) -> i64:
 def wcrtomb(target: c_ptr, value: i64, state: c_ptr) -> i64:
     if ptr_is_null(target):
         return 1
+    value = wide_argument(value)
     if value >= 0 and value < 128:
         store_i8(target, 0, value)
         return 1
@@ -488,6 +495,7 @@ def btowc(byte: i64) -> i64:
 
 @c_abi_typed_export("wctob", "i32", ("i32",))
 def wctob(value: i64) -> i64:
+    value = wide_argument(value)
     return value if value >= 0 and value < 128 else -1
 
 
@@ -571,6 +579,157 @@ def wcslen(text: c_ptr) -> i64:
     return index
 
 
+# The classes of wide characters, by the number that wctype() gives them. As in
+# the C locale of the narrow functions, only ASCII characters have a class.
+_ALNUM = 1
+_ALPHA = 2
+_BLANK = 3
+_CNTRL = 4
+_DIGIT = 5
+_GRAPH = 6
+_LOWER = 7
+_PRINT = 8
+_PUNCT = 9
+_SPACE = 10
+_UPPER = 11
+_XDIGIT = 12
+
+
+@c_abi_export("pcc_c_wide_class")
+def wide_class(value: i64, kind: i64) -> i64:
+    value = wide_argument(value)
+    if value < 0 or value > 127:
+        return 0
+    lower: i64 = 1 if value >= 97 and value <= 122 else 0
+    upper: i64 = 1 if value >= 65 and value <= 90 else 0
+    digit: i64 = 1 if value >= 48 and value <= 57 else 0
+    graph: i64 = 1 if value > 32 and value < 127 else 0
+    if kind == _LOWER:
+        return lower
+    if kind == _UPPER:
+        return upper
+    if kind == _DIGIT:
+        return digit
+    if kind == _GRAPH:
+        return graph
+    if kind == _ALPHA:
+        return lower | upper
+    if kind == _ALNUM:
+        return lower | upper | digit
+    if kind == _PUNCT:
+        return graph & ~(lower | upper | digit)
+    if kind == _PRINT:
+        return 1 if value >= 32 and value < 127 else 0
+    if kind == _CNTRL:
+        return 1 if value < 32 or value == 127 else 0
+    if kind == _BLANK:
+        return 1 if value == 32 or value == 9 else 0
+    if kind == _SPACE:
+        return 1 if value == 32 or value >= 9 and value <= 13 else 0
+    if kind == _XDIGIT:
+        return 1 if digit != 0 or (value | 32) >= 97 and (value | 32) <= 102 else 0
+    return 0
+
+
+@c_abi_typed_export("iswalnum", "i32", ("i32",))
+def iswalnum(value: i64) -> i64:
+    return wide_class(value, _ALNUM)
+
+
+@c_abi_typed_export("iswalpha", "i32", ("i32",))
+def iswalpha(value: i64) -> i64:
+    return wide_class(value, _ALPHA)
+
+
+@c_abi_typed_export("iswblank", "i32", ("i32",))
+def iswblank(value: i64) -> i64:
+    return wide_class(value, _BLANK)
+
+
+@c_abi_typed_export("iswcntrl", "i32", ("i32",))
+def iswcntrl(value: i64) -> i64:
+    return wide_class(value, _CNTRL)
+
+
+@c_abi_typed_export("iswdigit", "i32", ("i32",))
+def iswdigit(value: i64) -> i64:
+    return wide_class(value, _DIGIT)
+
+
+@c_abi_typed_export("iswgraph", "i32", ("i32",))
+def iswgraph(value: i64) -> i64:
+    return wide_class(value, _GRAPH)
+
+
+@c_abi_typed_export("iswlower", "i32", ("i32",))
+def iswlower(value: i64) -> i64:
+    return wide_class(value, _LOWER)
+
+
+@c_abi_typed_export("iswprint", "i32", ("i32",))
+def iswprint(value: i64) -> i64:
+    return wide_class(value, _PRINT)
+
+
+@c_abi_typed_export("iswpunct", "i32", ("i32",))
+def iswpunct(value: i64) -> i64:
+    return wide_class(value, _PUNCT)
+
+
+@c_abi_typed_export("iswspace", "i32", ("i32",))
+def iswspace(value: i64) -> i64:
+    return wide_class(value, _SPACE)
+
+
+@c_abi_typed_export("iswupper", "i32", ("i32",))
+def iswupper(value: i64) -> i64:
+    return wide_class(value, _UPPER)
+
+
+@c_abi_typed_export("iswxdigit", "i32", ("i32",))
+def iswxdigit(value: i64) -> i64:
+    return wide_class(value, _XDIGIT)
+
+
+@c_abi_export("wctype")
+def wctype(name: c_ptr) -> i64:
+    names = cstr("alnum   alpha   blank   cntrl   digit   graph   lower   print   punct   space   upper   xdigit  ")
+    kind: i64 = 0
+    while kind < 12:
+        index: i64 = 0
+        while load_i8(name, index) != 0 and load_i8(name, index) == load_i8(names, kind * 8 + index):
+            index = index + 1
+        if load_i8(name, index) == 0 and load_i8(names, kind * 8 + index) == 32:
+            return kind + 1
+        kind = kind + 1
+    return 0
+
+
+@c_abi_typed_export("iswctype", "i32", ("i32", "i32"))
+def iswctype(value: i64, kind: i64) -> i64:
+    return wide_class(value, kind)
+
+
+@c_abi_typed_export("towlower", "i32", ("i32",))
+def towlower(value: i64) -> i64:
+    value = wide_argument(value)
+    return value + 32 if value >= 65 and value <= 90 else value
+
+
+@c_abi_typed_export("towupper", "i32", ("i32",))
+def towupper(value: i64) -> i64:
+    value = wide_argument(value)
+    return value - 32 if value >= 97 and value <= 122 else value
+
+
+@c_abi_typed_export("wcwidth", "i32", ("i32",))
+def wcwidth(value: i64) -> i64:
+    value = wide_argument(value)
+    if value == 0:
+        return 0
+    return wide_class(value, _PRINT) * 2 - 1
+
+
 @c_abi_export("wmemcpy")
 def wmemcpy(target: c_ptr, source: c_ptr, count: i64) -> c_ptr:
     memcpy(target, source, count * (2 if on_windows() else 4))
@@ -598,6 +757,7 @@ def wmemcmp(left: c_ptr, right: c_ptr, count: i64) -> i64:
 
 @c_abi_typed_export("wmemchr", "ptr", ("ptr", "i32", "i64"))
 def wmemchr(text: c_ptr, value: i64, count: i64) -> c_ptr:
+    value = wide_argument(value)
     index: i64 = 0
     while index < count:
         if wide_at(text, index) == value:
@@ -653,6 +813,7 @@ def wcschr(text: c_ptr, value: i64) -> c_ptr:
 
 @c_abi_typed_export("wcsrchr", "ptr", ("ptr", "i32"))
 def wcsrchr(text: c_ptr, value: i64) -> c_ptr:
+    value = wide_argument(value)
     index: i64 = wcslen(text)
     while index >= 0:
         if wide_at(text, index) == value:
@@ -821,7 +982,7 @@ def fputwc(value: i64, stream: c_ptr) -> i64:
     size: i64 = wcrtomb(encoded, value, null())
     if size < 0 or fwrite(encoded, 1, size, stream) != size:
         return -1
-    return value
+    return wide_argument(value)
 
 
 @c_abi_typed_export("putwc", "i32", ("i32", "ptr"))

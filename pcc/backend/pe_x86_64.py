@@ -10,7 +10,7 @@ from .coff_x86_64_layout import (
     CoffError, CoffObject, CoffSection, CoffSymbol, ADDR64, ADDR32, ADDR32NB,
     REL32, SECREL, SECTION, parse_object,
 )
-from .c_library_names import DIVISIONS, division_object, library_aliases, library_copies, replaced_c_functions
+from .c_library_names import DIVISIONS, library_aliases, library_copies, replaced_c_functions
 from .elf_x86_64 import read_archive_payloads
 from .windows_jump_functions import JUMP_FUNCTIONS, jump_object
 
@@ -432,6 +432,7 @@ def _with_library_aliases(objects, pool, entry):
     if entry not in defined:
         return objects, pool
     if any(name in wanted and name not in defined for name, _type in DIVISIONS):
+        from .c_library_divisions import division_object
         pool = pool + [parse_object(division_object("x86_64-pc-windows-msvc"))]
     aliases = {name: aliases[name] for name in aliases
                if name in wanted and name not in defined and aliases[name] in defined}

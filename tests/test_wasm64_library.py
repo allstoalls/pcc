@@ -18,7 +18,8 @@ import pytest
 
 from pcc.backend.owned_object_emit import emit_owned_object
 from pcc.backend.wasm64_link import link_wasm64
-from pcc.backend.c_library_names import division_object, library_aliases
+from pcc.backend.c_library_divisions import division_object
+from pcc.backend.c_library_names import library_aliases
 from pcc.backend.wasm64_program import HOST_FUNCTIONS
 from pcc.driver.cli_core import cli_main
 from tests.wasm64_host import HOST, UNAVAILABLE, call_exports, run_script

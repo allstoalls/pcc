@@ -7,25 +7,36 @@ so that a definition private to an extension stays private.
 """
 
 DARWIN_C_LIBRARY = tuple("""
-___stderrp ___stdinp ___stdoutp _abs _acos _acosf _acosh _acoshf _aligned_alloc _asin
-_asinf _asinh _asinhf _atan _atan2 _atan2f _atanf _atanh _atanhf _atoi _atol _atoll
-_bsearch _bzero _calloc _cbrt _ceil _ceilf _clearerr _clock _copysign _cos _cosf _cosh
-_difftime _erf _erfc _exp _exp2 _explicit_bzero _expm1 _fabs _fabsf _fclose _feof
-_ferror _fflush _fgetc _fgets _fileno _floor _fmod _fmodf _fnmatch _fopen _fprintf
-_fputc _fputs _fread _free _freopen _frexp _fscanf _fseek _ftell _fwrite _getc _getenv
-_hypot _isalnum _isalpha _isblank _iscntrl _isdigit _isgraph _islower _isprint
-_ispunct _isspace _isupper _iswalnum _iswalpha _iswcntrl _iswdigit _iswgraph _iswlower
-_iswprint _iswspace _iswupper _isxdigit _labs _ldexp _llabs _localtime _localtime_r _localeconv
-_log _log10 _log1p _log1pf _log2 _log2f _logf _malloc _malloc_usable_size _mbrlen
-_mbrtowc _mbstowcs _memalign _memchr _memcmp _memcpy _memmove _mempcpy _memrchr
-_memset _modf _modff _nextafter _nl_langinfo
-_pclose _perror _popen _posix_memalign _pow _printf _putc _putchar _puts _qsort
-_realloc _remove _rint _rintf _round _roundf _scalbn _setenv _setlocale _sin _sinf _sinh
-_snprintf _sprintf _sqrt _sscanf _stderr _stdin _stdout _strcat _strchr _strchrnul
-_strcmp _strcoll _strcpy _strcspn _strftime _strlen _strncmp _strncpy _strnlen _strpbrk
-_strrchr _strspn _strstr _strtod _strtof _strtol _strtoll _strtoul _strtoull _tan
-_tanf _tanh _time _tolower _toupper _towlower _towupper _trunc _truncf _ungetc
-_unsetenv _usleep _vfprintf _vfscanf _vprintf _vsnprintf _vsprintf _vsscanf _wcscoll _wcsxfrm _wcwidth
+___stderrp ___stdinp ___stdoutp _abs _acos _acosf _acosh _acoshf _aligned_alloc _asctime _asin
+_asinf _asinh _asinhf _at_quick_exit _atan _atan2 _atan2f _atanf _atanh _atanhf _atof _atoi _atol
+_atoll _bcmp _bcopy _bsearch _btowc _bzero _calloc _cbrt _cbrtf _ceil _ceilf _clearerr _clock
+_copysign _copysignf _cos _cosf _cosh _coshf _ctime _difftime _dprintf _erf _erfc _erfcf _erff _exp
+_exp2 _exp2f _expf _explicit_bzero _expm1 _expm1f _fabs _fabsf _fclose _fdim _fdimf _fdopen _feof
+_ferror _fflush _fgetc _fgetpos _fgets _fileno _floor _floorf _fma _fmaf _fmax _fmaxf _fmin _fminf
+_fmod _fmodf _fnmatch _fopen _fprintf _fputc _fputs _fputwc _fputws _fread _free _freopen _frexp
+_frexpf _fscanf _fseek _fseeko _fsetpos _ftell _ftello _fwrite _getc _getchar _getdelim _getenv
+_getline _gmtime _gmtime_r _htonl _htons _hypot _hypotf _ilogb _ilogbf _imaxabs _index _isalnum
+_isalpha _isblank _iscntrl _isdigit _isgraph _islower _isprint _ispunct _isspace _isupper _iswalnum
+_iswalpha _iswblank _iswcntrl _iswctype _iswdigit _iswgraph _iswlower _iswprint _iswpunct _iswspace
+_iswupper _iswxdigit _isxdigit _labs _ldexp _ldexpf _llabs _llrint _llrintf _llround _llroundf
+_localeconv _localtime _localtime_r _log _log10 _log10f _log1p _log1pf _log2 _log2f _logb _logbf
+_logf _lrint _lrintf _lround _lroundf _malloc _malloc_usable_size _mblen _mbrlen _mbrtowc _mbsinit
+_mbsrtowcs _mbstowcs _mbtowc _memalign _memchr _memcmp _memcpy _memmem _memmove _mempcpy _memrchr
+_memset _mkdtemp _mkstemp _mktime _modf _modff _nan _nanf _nearbyint _nearbyintf _nextafter
+_nextafterf _nl_langinfo _ntohl _ntohs _pclose _perror _popen _posix_memalign _pow _powf _printf
+_putc _putchar _puts _putwc _putwchar _qsort _quick_exit _rand _realloc _remainder _remainderf
+_remove _remquo _remquof _rewind _rindex _rint _rintf _round _roundf _scalbln _scalblnf _scalbn
+_scalbnf _scanf _setbuf _setenv _setlocale _setvbuf _sin _sinf _sinh _sinhf _sleep _snprintf
+_sprintf _sqrt _sqrtf _srand _sscanf _stderr _stdin _stdout _stpcpy _stpncpy _strcasecmp _strcasestr
+_strcat _strchr _strchrnul _strcmp _strcoll _strcpy _strcspn _strdup _strerror _strerror_r _strftime
+_strlcat _strlcpy _strlen _strncasecmp _strncat _strncmp _strncpy _strndup _strnlen _strpbrk
+_strrchr _strsep _strspn _strstr _strtod _strtof _strtoimax _strtok _strtok_r _strtol _strtoll
+_strtoul _strtoull _strtoumax _strxfrm _tan _tanf _tanh _tanhf _time _timegm _tmpfile _tmpnam
+_tolower _toupper _towlower _towupper _trunc _truncf _ungetc _unsetenv _usleep _vfprintf _vfscanf
+_vprintf _vscanf _vsnprintf _vsprintf _vsscanf _wcrtomb _wcscat _wcschr _wcscmp _wcscoll _wcscpy
+_wcscspn _wcslen _wcsncat _wcsncmp _wcsncpy _wcspbrk _wcsrchr _wcsrtombs _wcsspn _wcsstr _wcstod
+_wcstof _wcstok _wcstol _wcstoll _wcstombs _wcstoul _wcstoull _wcsxfrm _wctob _wctomb _wctype
+_wcwidth _wmemchr _wmemcmp _wmemcpy _wmemmove _wmemset
 """.split())
 
 
@@ -55,7 +66,7 @@ def library_name_objects(pending):
     These are ``sinl`` for ``sin``, and the functions whose result is a structure.
     """
     from .arm64_asm_driver import assemble_file
-    from .c_library_names import DIVISIONS, division_object, library_aliases
+    from .c_library_names import DIVISIONS, division_ir, library_aliases
     from .native_object import NativeObject
 
     aliases = library_aliases()
@@ -68,7 +79,13 @@ def library_name_objects(pending):
         sections, undefined = assemble_file(".section __TEXT,__text,regular,pure_instructions\n" + "".join(lines))
         objects.append(NativeObject.from_sections(sections, undefined=undefined))
     if any("_" + name in pending for name, _type in DIVISIONS):
-        objects.append(division_object("arm64-apple-darwin"))
+        from .self_backend_aarch64_darwin import emit_aarch64_darwin_indexed_transport
+        from .self_backend_parse import parse_self_backend_module
+
+        transport = emit_aarch64_darwin_indexed_transport(
+            parse_self_backend_module(division_ir("arm64-apple-darwin")), optimize=True, structured_instructions=True)
+        sections, undefined = transport.assemble_sections()
+        objects.append(NativeObject.from_sections(sections, undefined=undefined))
     return objects
 
 
@@ -88,33 +105,3 @@ def extension_imports(symbols, host):
     return tuple(host) + tuple(
         name for name in _EXTENSION_SYMBOLS if name in imports and name not in host
     )
-
-
-def c_runtime_path(objects, target, archives=()):
-    """Select the verified archive for a C link with no PCC Python host.
-
-    An input archive can introduce new C references during extraction.
-    The normal archive linker chooses the needed members, in input order.
-    """
-    from .macho_exec import _external_symbol_state
-
-    if not archives:
-        _, imports = _external_symbol_state(objects)
-        if not any(name in imports for name in DARWIN_C_LIBRARY):
-            return None
-    from pcc.frontends.python.pipeline import _ensure_runtime
-    return _ensure_runtime(False, target_triple=target)
-
-
-def standalone_library_inputs(objects, target, exports):
-    """Keep the C runtime private to a standalone shared library."""
-    from .macho_exec import _external_symbol_state, prepare_executable_object
-
-    path = c_runtime_path(objects, target)
-    if path is None:
-        return objects, exports
-    defined, _ = _external_symbol_state(objects)
-    with open(path, "rb") as stream:
-        archive = stream.read()
-    merged = prepare_executable_object(objects, archives=[archive], _relinked=True)
-    return [merged], exports or tuple(sorted(defined))

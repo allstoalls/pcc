@@ -372,6 +372,9 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
         return p.cells.get(base, 0) if isinstance(base, str) else words.get(base + offset, 0)
 
     def load_count(base, offset, order):
+        if base == 'py_gc_collecting':
+            assert (offset, order) == (0, 'acquire')
+            return load(base, offset)
         assert (base, offset, order) == ('py_gc_tracked_count', 0, 'acquire')
         assert_owned()
         return load(base, offset)
@@ -518,6 +521,7 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
         ptr_eq=lambda a,b: int(a==b),
         load_i32=load, load_i64=load, load_ptr=load,
         atomic_load_i32=load_count,
+        atomic_store_i32=lambda base, offset, value, order: store(base, offset, value),
         store_i32=store, store_i64=store, store_ptr=store,
         ptr_is_null=lambda value: value == 0,
         null=lambda: 0, stack_alloc=stack_alloc,

@@ -1505,7 +1505,7 @@ def _link_static_executable_image(
         objects.append(jump_object(machine == EM_AARCH64))
         definitions, undefined = _global_state(objects)
     if "div" in undefined or "ldiv" in undefined or "lldiv" in undefined or "imaxdiv" in undefined:
-        from .c_library_names import division_object
+        from .c_library_divisions import division_object
         objects.append(parse_relocatable(division_object(
             ("aarch64" if machine == EM_AARCH64 else "x86_64") + "-unknown-linux-gnu")))
         definitions, undefined = _global_state(objects)

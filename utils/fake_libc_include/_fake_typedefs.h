@@ -52,7 +52,12 @@ typedef int time_t;
 #endif
 typedef int daddr_t;
 typedef unsigned long ino_t;
+#if defined(_WIN32)
+/* pcc's own C library, with files over 2 GiB although long has 32 bits. */
+typedef long long off_t;
+#else
 typedef long off_t;
+#endif
 typedef int pid_t;
 typedef int key_t;
 typedef __PTRDIFF_TYPE__ ssize_t;

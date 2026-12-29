@@ -110,7 +110,7 @@ DARWIN_OFFSETS = {
 WINDOWS_CONSTANTS = {"O_APPEND": 8, "O_BINARY": 0, "BUFSIZ": 1024, "INT_FAST16_MAX": 32767, "EAGAIN": 11, "LC_ALL": 0}
 WINDOWS_SIZES = {
     "mode_t": 2, "pthread_mutex_t": 8, "fpos_t": 8, "mbstate_t": 8, "long": 4, "int_fast32_t": 4,
-    "div_t": 8, "ldiv_t": 8, "lldiv_t": 16,
+    "off_t": 8, "div_t": 8, "ldiv_t": 8, "lldiv_t": 16,
 }
 
 

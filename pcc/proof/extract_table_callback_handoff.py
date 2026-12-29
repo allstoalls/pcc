@@ -27,6 +27,21 @@ WORLD = {
 }
 
 
+def every_release_is_restored(tree):
+    """Each function of the collector restores exactly the depths it saved."""
+    for f in (n for n in tree.body if isinstance(n, ast.FunctionDef)):
+        for lock in ("pcc_gc_default_table", "pcc_thread_world"):
+            saved, restored = [], []
+            for node in ast.walk(f):
+                if isinstance(node, (ast.Assign, ast.AnnAssign)) and isinstance(node.value, ast.Call) \
+                        and ast.unparse(node.value) == lock + "_release_held()":
+                    saved.append(ast.unparse(node.target if isinstance(node, ast.AnnAssign) else node.targets[0]))
+                elif isinstance(node, ast.Call) and ast.unparse(node.func) == lock + "_reacquire_held":
+                    restored.append(", ".join(ast.unparse(argument) for argument in node.args))
+            if sorted(saved) != sorted(restored):
+                raise ValueError(f"unbalanced callback depth in {f.name}: {lock} saves {saved}, restores {restored}")
+
+
 def translate(root=ROOT):
     root = Path(root)
     locks.translate(root)
@@ -47,6 +62,7 @@ def translate(root=ROOT):
                and isinstance(s.target, ast.Name) and s.target.id == "_THREAD_RELEASED_DEPTH"]
     if len(offsets) != 1 or not isinstance(offsets[0], ast.Constant) or offsets[0].value != 232:
         raise ValueError("changed released-world record field")
+    every_release_is_restored(ast.parse((root / "freestanding_gc_backend0_collector.py").read_text()))
     # Verify both the unique all-depth operations and their exact input token
     # are projected inside the actual callback schedule.
     schedule.translate(root / "freestanding_gc_backend0_collector.py")

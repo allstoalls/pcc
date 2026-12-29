@@ -59,6 +59,32 @@ _bytes_data = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
 _resolved_path = extern("pcc_win_resolved_path", (c_rawptr, c_rawptr, c_int64), c_int64)
 _directory_entry_name = extern("pcc_win_directory_entry_name", (c_rawptr, c_rawptr, c_int64), c_int64)
 _path_skip_root = extern("PathCchSkipRoot", (c_rawptr, c_rawptr), c_int)
+_open_function = extern("py_os_open_function", (), c_obj)
+_close_function = extern("py_os_close_function", (), c_obj)
+_mkdir_function = extern("py_os_mkdir_function", (), c_obj)
+_ftruncate_function = extern("py_os_ftruncate_function", (), c_obj)
+
+# The function objects that direct calls of these names also reach.
+open = _open_function()
+close = _close_function()
+mkdir = _mkdir_function()
+ftruncate = _ftruncate_function()
+
+O_RDONLY = 0
+O_WRONLY = 1
+O_RDWR = 2
+O_APPEND = 8
+O_RANDOM = 16
+O_SEQUENTIAL = 32
+O_TEMPORARY = 64
+O_NOINHERIT = 128
+O_CREAT = 256
+O_TRUNC = 512
+O_EXCL = 1024
+O_SHORT_LIVED = 4096
+O_TEXT = 16384
+O_BINARY = 32768
+TMP_MAX = 2147483647
 
 F_OK = 0
 R_OK = 4
@@ -141,6 +167,15 @@ def dup(fd, /):
     if result < 0:
         _os_error(-result)
     return result
+
+
+def closerange(fd_low, fd_high, /):
+    """Closes all file descriptors in [fd_low, fd_high), ignoring errors."""
+    for number in range(max(_native_c_int(fd_low), 0), _native_c_int(fd_high)):
+        try:
+            close(number)
+        except OSError:
+            pass
 
 
 # The runtime's fcntl for Windows takes Linux's commands and flags. For a pipe

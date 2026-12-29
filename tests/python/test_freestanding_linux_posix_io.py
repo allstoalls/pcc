@@ -44,10 +44,6 @@ SIGNATURES = {
     "shutdown": ("i32", ("i32", "i32")),
     "setsockopt": ("i32", ("i32", "i32", "i32", "ptr", "i32")),
     "getsockopt": ("i32", ("i32", "i32", "i32", "ptr", "ptr")),
-    "htons": ("i16", ("i16",)),
-    "ntohs": ("i16", ("i16",)),
-    "htonl": ("i32", ("i32",)),
-    "ntohl": ("i32", ("i32",)),
 }
 
 

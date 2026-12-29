@@ -26,6 +26,7 @@ fsetpos ftell ftello fwrite getc getchar getdelim getentropy getenv getline
 getpeername getsockname getsockopt gettimeofday gmtime gmtime_r htonl htons
 hypot hypotf ilogb ilogbf imaxabs index isalnum isalpha isblank iscntrl isdigit
 isgraph islower isprint ispunct isspace isupper iswalnum iswalpha iswcntrl
+iswblank iswctype iswpunct iswxdigit wctype
 iswdigit iswgraph iswlower iswprint iswspace iswupper isxdigit labs ldexp
 ldexpf listen llabs llrint llrintf llround llroundf localeconv localtime
 localtime_r log log10 log10f log1p log1pf log2 log2f log2l logb logbf logf logl
@@ -86,10 +87,12 @@ def library_aliases() -> dict:
     return names
 
 
-def division_object(target: str) -> bytes:
-    """An object with DIVISIONS for a target."""
-    from .owned_object_emit import emit_owned_object
+def division_ir(target: str) -> str:
+    """A module with DIVISIONS for a target.
 
+    ``c_library_divisions`` makes the object. That module loads the emitters
+    of all targets, which a Darwin link must not depend on.
+    """
     lines = ['target triple = "' + target + '"']
     for name, c_type in DIVISIONS:
         kind = "i32" if c_type == "int" or c_type == "long" and "windows" in target else "i64"
@@ -101,4 +104,4 @@ def division_object(target: str) -> bytes:
             "  %both = insertvalue " + pair + " %first, " + kind + " %r, 1",
             "  ret " + pair + " %both", "}",
         ]
-    return emit_owned_object("\n".join(lines) + "\n", target)
+    return "\n".join(lines) + "\n"

@@ -325,7 +325,7 @@ def test_atexit_reserve_failure_and_callback_registration_during_teardown():
     calls = []
     ns = _exit_model(memory)
     def callback(value):
-        def run(_argument):
+        def run():
             assert not memory.locked
             calls.append(value)
         return run
@@ -336,7 +336,7 @@ def test_atexit_reserve_failure_and_callback_registration_during_teardown():
     assert ns["atexit_c"](callback(999)) == -1
     assert not memory.locked
     memory.fail_allocation = None
-    def registering_callback(_argument):
+    def registering_callback():
         calls.append(32)
         assert ns["atexit_c"](callback(33)) == 0
     assert ns["atexit_c"](registering_callback) == 0
@@ -377,13 +377,13 @@ def test_exit_runs_callbacks_reverse_finalizers_new_callbacks_then_flush_even_on
                      c_fflush=flush, immediate_exit=terminate)
     def finalizer_one():
         events.append("fini-first")
-        ns["atexit_c"](lambda _: events.append("registered-by-fini"))
+        ns["atexit_c"](lambda: events.append("registered-by-fini"))
     begin = memory.global_addr("__fini_array_start")
     memory.symbols["__fini_array_end"] = begin + 16
     memory.store(begin, 0, finalizer_one)
     memory.store(begin, 8, lambda: events.append("fini-second"))
-    ns["atexit_c"](lambda _: events.append("first"))
-    ns["atexit_c"](lambda _: events.append("second"))
+    ns["atexit_c"](lambda: events.append("first"))
+    ns["atexit_c"](lambda: events.append("second"))
     with pytest.raises(Exited):
         ns["exit_c"](-19)
     assert events == ["second", "first", "fini-second", "fini-first",

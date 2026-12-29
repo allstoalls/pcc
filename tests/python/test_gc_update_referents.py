@@ -880,7 +880,8 @@ def test_exact_incremental_and_introspection_consume_the_same_slot_layout():
     assert "pcc_gc_visit_object_readonly_edges(" in dispatch
     assert "pcc_gc_visit_object_slots(" in _body(STRICT_SWEEP_SLOTS,"pcc_gc_backend0_clear_referents")
     inc = _body(RUNTIME_DIR/"py/freestanding_gc_backend0_incremental.py","_scan")
-    assert "pcc_gc_visit_object_slots_slice(" in inc and "pcc_gc_visit_object_slots(" in inc
+    # Objects without resumable slots are those of C extensions.
+    assert "pcc_gc_visit_object_slots_slice(" in inc and "pcc_capi_visit_cext_object_edges(" in inc
 
 
 def test_pcc_python_backend0_cycle_collector_reuses_slot_helpers_source():

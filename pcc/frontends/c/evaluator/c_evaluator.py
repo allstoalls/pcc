@@ -1688,7 +1688,7 @@ class CEvaluator(object):
                 objects.append(stream.read())
         archive_paths = list(external_archives)
         if runtime is None:
-            from pcc.backend.darwin_c_library import c_runtime_path
+            from pcc.backend.darwin_c_runtime import c_runtime_path
             runtime = c_runtime_path(objects, self.target_triple, external_archives)
         if runtime is not None:
             if map_path and os.path.realpath(runtime) == os.path.realpath(map_path):
@@ -2190,7 +2190,7 @@ class CEvaluator(object):
         native_object = NativeObject.from_sections(
             sections, undefined=undefined,
         )
-        from pcc.backend.darwin_c_library import c_runtime_path
+        from pcc.backend.darwin_c_runtime import c_runtime_path
         path = c_runtime_path([native_object], "arm64-apple-darwin")
         archives = []
         if path is not None:

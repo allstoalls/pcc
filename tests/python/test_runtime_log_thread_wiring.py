@@ -425,7 +425,7 @@ def test_scheduler_tracks_ownership_only_after_successful_operations(lock_status
 class RawLogModel:
     def __init__(self, format_name="json", path=b"trace.log\0", open_status=17):
         self.namespace, self.state, self.registrations = _logger(b"thread\0")
-        self.state.update(pcc_log_json=int(format_name == "json"), pcc_log_write_lock=0, pcc_log_stream=-1)
+        self.state.update(pcc_log_json=int(format_name == "json"), pcc_log_write_lock=0, pcc_log_stream=-1, pcc_log_turn=0)
         self.output = bytearray()
         self.opens = []
         self.closes = []
@@ -440,6 +440,8 @@ class RawLogModel:
             atomic_rmw_i64=self.rmw,
             global_load_ptr=lambda name: path,
             stack_alloc=lambda size: memoryview(bytearray(size)),
+            target_sys_platform=lambda: b"linux\0",
+            load_i8=lambda pointer, offset: pointer[offset],
             load_i32=self.load_i32,
             load_i64=lambda pointer, offset: int.from_bytes(pointer[offset:offset + 8], "little", signed=True),
             store_i8=lambda pointer, offset, value: pointer.__setitem__(offset, value),

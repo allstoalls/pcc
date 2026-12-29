@@ -38,7 +38,7 @@ def _is_linux(target: str) -> bool:
 
 
 def _darwin_image(units, target, output, link_args) -> bytes:
-    from .darwin_c_library import standalone_library_inputs
+    from .darwin_c_runtime import standalone_library_inputs
     from .macho_shared import link_shared_library
     from .owned_object_emit import emit_owned_object
     from pcc.frontends.cpp.driver import is_cpp_path
@@ -113,7 +113,7 @@ def write_shared_library(units, output: str, *, target: str, link_args=()) -> No
 
 def write_shared_objects(objects, output: str, *, target: str, link_args, module_name: str, capi) -> None:
     """Link a library or a single-init extension from validated Mach-O inputs."""
-    from .darwin_c_library import standalone_library_inputs
+    from .darwin_c_runtime import standalone_library_inputs
     from .macho_link import LinkError
     from .macho_shared import link_shared_library
     from pcc.frontends.cpp.shared import darwin_shared_inputs
