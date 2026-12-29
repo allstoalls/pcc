@@ -46,6 +46,35 @@ def test_compile_environment_binds_runtime_sources_and_archive(tmp_path, monkeyp
     assert env["PCC_RUNTIME_ARCHIVE"] == str(archive)
 
 
+def test_super_cases_separate_proxy_construction_from_method_binding(monkeypatch):
+    from benchmarks.python.features import data_model
+
+    events = []
+    original = data_model.Base.score
+
+    def counted_super(cls, obj):
+        events.append("proxy")
+        return super(cls, obj)
+
+    class CountedScore:
+        def __get__(self, obj, owner):
+            events.append("bind")
+            return original.__get__(obj, owner)
+
+    monkeypatch.setattr(data_model, "super", counted_super, raising=False)
+    monkeypatch.setattr(data_model.Base, "score", CountedScore())
+    for name, expected in (
+        ("super-explicit", ["proxy", "bind"] * 4),
+        ("super-proxy", ["proxy"] + ["bind"] * 4),
+        ("super-bound", ["proxy", "bind"]),
+    ):
+        operation, answer = data_model.CASES["core.data-model." + name]
+        events.clear()
+        assert operation(4) == 12
+        assert events == expected
+        assert operation(64) == answer == 64 * 63
+
+
 def test_radix_text_reads_rendered_characters_and_round_trips():
     from benchmarks.python.features import radix_text
 

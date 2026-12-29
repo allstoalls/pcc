@@ -65,6 +65,13 @@ deterministic sum. Keep setup outside the loop unless it is the operation
 being measured. Test the result independently and include the relevant
 normal and exceptional behavior.
 
+The `data_model` group includes three calls to the same base implementation.
+`super-explicit` requests a new `super` on each iteration. `super-proxy` keeps
+the proxy and looks up the method each time. `super-bound` keeps the bound
+method. All three pass the same integers to `Base.score`. Compare their
+timings within each engine. An optimizer can fuse a lookup and call, so a
+difference alone cannot establish how many objects were allocated.
+
 ## Execution report
 
 Use one frozen suite and compiler for all ordinary groups. Render the full

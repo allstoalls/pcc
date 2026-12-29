@@ -100,6 +100,34 @@ def super_method(count: int) -> int:
     return total
 
 
+# Keep the receiver, base implementation and argument sequence identical.
+# Each variant moves one more operation out of the loop.
+def super_explicit(count: int) -> int:
+    child = Child()
+    total = 0
+    for i in range(count):
+        total += super(Child, child).score(i)
+    return total
+
+
+def super_proxy(count: int) -> int:
+    child = Child()
+    proxy = super(Child, child)
+    total = 0
+    for i in range(count):
+        total += proxy.score(i)
+    return total
+
+
+def super_bound(count: int) -> int:
+    child = Child()
+    score = super(Child, child).score
+    total = 0
+    for i in range(count):
+        total += score(i)
+    return total
+
+
 class Scope:
     def __enter__(self):
         self.value += 1
@@ -380,6 +408,9 @@ CASES = {
     "core.data-model.missing-attribute": (missing_attribute, 2336),
     "core.data-model.slots": (slots, 2208),
     "core.data-model.super-method": (super_method, 4224),
+    "core.data-model.super-explicit": (super_explicit, 4032),
+    "core.data-model.super-proxy": (super_proxy, 4032),
+    "core.data-model.super-bound": (super_bound, 4032),
     "core.data-model.context-exit": (context_exit, 4352),
     "core.data-model.context-suppress": (context_suppress, 4480),
     "core.data-model.iterator": (iterator, 2080),
