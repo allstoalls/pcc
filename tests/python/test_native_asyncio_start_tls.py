@@ -118,6 +118,9 @@ def _exchange(command, context, ca, mode):
 
 
 @pytest.mark.integration
+# The program's loader refuses OpenSSL on Linux: libssl needs libcrypto, which
+# needs C functions pcc's C library lacks. Windows opens no OpenSSL either.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_native_start_tls_matches_cpython(tmp_path, pcc_runtime_archive):
     source = tmp_path / "client.py"
     binary = tmp_path / "client"

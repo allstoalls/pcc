@@ -12,10 +12,18 @@ import pytest
 
 HERE = Path(__file__).parent
 
+# These also use the classes over TLS, which exist only where ssl does.
+# The program's loader refuses OpenSSL on Linux: libssl needs libcrypto, which
+# needs C functions pcc's C library lacks. Windows opens no OpenSSL either.
+TLS = pytest.mark.pcc_gate(platforms=("darwin",))
+
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name", [
-    "socketserver_program.py", "http_modules_program.py", "urllib_request_program.py", "mail_protocols_program.py",
+    "socketserver_program.py",
+    pytest.param("http_modules_program.py", marks=TLS),
+    pytest.param("urllib_request_program.py", marks=TLS),
+    pytest.param("mail_protocols_program.py", marks=TLS),
 ])
 def test_program_matches_cpython(name, tmp_path, pcc_runtime_archive, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python

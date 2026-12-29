@@ -10,6 +10,7 @@ import os
 import shutil
 import stat
 import subprocess
+import sys
 from pathlib import Path
 
 from pcc1_gate import repo_root
@@ -646,6 +647,16 @@ def test_execute_build_actions_links_with_vendor_binding(tmp_path, monkeypatch):
     assert (project / "demo_pkg" / "native.so").exists()
 
 
+def _runtime_libraries():
+    """The runtime a host-linked provider names.
+
+    On Linux the program that loads the provider brings the runtime. Its
+    archive is not position independent, and a copy inside the provider would
+    be a second heap.
+    """
+    return ["py_runtime_pcc_py"] if sys.platform == "darwin" else []
+
+
 @HOST_TOOLS
 def test_execute_build_actions_builds_reusable_numpy_capi_provider_with_include_dirs(
     tmp_path, pcc_runtime_archive,
@@ -667,12 +678,12 @@ def test_execute_build_actions_builds_reusable_numpy_capi_provider_with_include_
         project,
         include_dirs=[str(fake_include), str(runtime_include)],
         library_dirs=[str(runtime_lib)],
-        libraries=["py_runtime_pcc_py"],
+        libraries=_runtime_libraries(),
         execute=True,
         link_output="pccnpapi.so", build_mode="host",
     )
 
-    assert report["ok"] is True
+    assert report["ok"] is True, report
     compile_actions = [
         action for action in report["actions"] if action["kind"] == "c_compile"
     ]
@@ -1122,19 +1133,18 @@ def test_pcc1_build_exec_builds_reusable_numpy_capi_provider_without_host_python
             str(runtime_include),
             "--library-dir",
             str(runtime_lib),
-            "--library",
-            "py_runtime_pcc_py",
+            *(part for name in _runtime_libraries() for part in ("--library", name)),
             "--execute",
             "--link-output",
             "pccnpapi.so",
             "--json",
         ],
-        check=True,
         text=True,
         capture_output=True,
         timeout=30,
         env=env,
     )
+    assert proc.returncode == 0, proc.stdout + proc.stderr
     report = json.loads(proc.stdout)
     assert report["ok"] is True
     assert report["include_dirs"] == [str(fake_include), str(runtime_include)]

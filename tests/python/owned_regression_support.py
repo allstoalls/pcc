@@ -503,6 +503,6 @@ def assert_owned_program(
     if not matches:
         receipt["status"] = "NATIVE_EXECUTION_FAILED"
     receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
-    assert matches, (compiler_mode, result)
+    assert matches, (compiler_mode, result, oracle)
     receipt["status"] = "PASS"
     receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")

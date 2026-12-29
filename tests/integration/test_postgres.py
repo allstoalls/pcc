@@ -326,6 +326,11 @@ def _ensure_postgres_dependency_projects():
 
 def _postgres_configure_env():
     env = _make_env()
+    # configure records these too, and a recorded set that differs from the
+    # expected one means "make distclean" before every test. GitHub's
+    # setup-python exports PKG_CONFIG_PATH.
+    for name in ("PKG_CONFIG", "PKG_CONFIG_PATH", "PKG_CONFIG_LIBDIR"):
+        env.pop(name, None)
     readline_include_root = _ensure_readline_include_overlay()
     env["CPPFLAGS"] = _append_flag_words(
         env.get("CPPFLAGS", ""),

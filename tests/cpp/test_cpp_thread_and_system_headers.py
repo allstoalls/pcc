@@ -2,6 +2,8 @@
 
 N4659 [thread.threads], [thread.condition], [csignal.syn]. The C library of the target defines the functions.
 """
+import sys
+
 import pytest
 
 from pcc.frontends.cpp.driver import preprocess_cpp
@@ -130,6 +132,9 @@ int cpp_test_entry() { std::terminate_handler old = std::set_terminate(last); in
 '''),
 )
 
+# Signal numbers and the sizes of the system's records differ from macOS.
+LINUX = {'signals': 21210663, 'directory': 401}
+
 
 def units(source, target='arm64-apple-darwin', standard='c++20'):
     return (('unit.cpp', preprocess_cpp(source, target_triple=target, source_name='unit.cpp',
@@ -155,4 +160,6 @@ def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expect
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
+    if sys.platform.startswith('linux'):
+        expected = LINUX.get(name, expected)
     assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++20') == expected

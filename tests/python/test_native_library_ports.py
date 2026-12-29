@@ -36,7 +36,7 @@ _UNCHANGED = (
     "rlcompleter", "sched", "secrets",
     "selectors", "shelve", "shlex", "shutil", "signal", "site", "smtplib", "socket", "socketserver", "ssl",
     "stat", "statistics", "string/__init__", "string/templatelib", "stringprep", "subprocess", "symtable",
-    "tabnanny", "tarfile", "tempfile", "textwrap", "this", "timeit", "tokenize", "trace", "tracemalloc",
+    "tabnanny", "tempfile", "textwrap", "this", "timeit", "tokenize", "trace", "tracemalloc",
     "tty", "types", "urllib/error", "urllib/parse", "urllib/request", "urllib/response",
     "urllib/robotparser", "uuid", "warnings", "wave", "weakref", "webbrowser", "wsgiref/__init__",
     "wsgiref/handlers", "wsgiref/headers", "wsgiref/simple_server", "wsgiref/types", "wsgiref/util",

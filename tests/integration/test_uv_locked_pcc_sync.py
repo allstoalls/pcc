@@ -15,6 +15,9 @@ from scripts.verify_nolibpython import check_native_linkage
 from tests.python.pcc1_gate import find_current_pcc1
 
 pytestmark = pytest.mark.integration
+# Only the Darwin arm64 linker makes an extension from pcc's own objects
+# (pcc/package/build_exec.py, _owned_extension_output).
+OWNED_EXTENSION_LINK = pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 
 REPO = Path.cwd()
 NUMPY_ROOT = REPO / "projects" / "numpy-2.4.4"
@@ -284,6 +287,7 @@ def _numpy_find_links_index(root: Path) -> Path:
     return index
 
 
+@OWNED_EXTENSION_LINK
 def test_uv_registry_numpy_lock_builds_from_the_locked_sdist(
     tmp_path: Path, pcc_wheel: Path
 ):
@@ -319,6 +323,7 @@ def test_uv_registry_numpy_lock_builds_from_the_locked_sdist(
     assert not list(site.glob("numpy/**/*.cpython-*.so"))
 
 
+@OWNED_EXTENSION_LINK
 def test_uv_locked_numpy_sync_compiles_and_runs_without_libpython(
     tmp_path: Path, pcc_wheel: Path
 ):

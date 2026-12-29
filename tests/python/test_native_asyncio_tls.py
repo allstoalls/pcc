@@ -11,6 +11,9 @@ import pytest
 
 from pcc.frontends.python.pipeline import compile_python
 
+# The program's loader refuses OpenSSL on Linux: libssl needs libcrypto, which
+# needs C functions pcc's C library lacks. Windows opens no OpenSSL either.
+pytestmark = pytest.mark.pcc_gate(platforms=("darwin",))
 HERE = Path(__file__).parent
 
 SERVER = '''

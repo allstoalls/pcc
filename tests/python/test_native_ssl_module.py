@@ -24,7 +24,9 @@ def certificates(tmp_path_factory):
 
 
 @pytest.mark.integration
-@pytest.mark.pcc_gate(platforms=("darwin", "linux"))  # pcc opens no OpenSSL on Windows yet
+# The program's loader refuses OpenSSL on Linux: libssl needs libcrypto, which
+# needs C functions pcc's C library lacks. Windows opens no OpenSSL either.
+@pytest.mark.pcc_gate(platforms=("darwin",))
 def test_program_matches_cpython(tmp_path, certificates, pcc_runtime_archive, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python
 

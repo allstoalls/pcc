@@ -11,6 +11,10 @@ program that only uses a single-byte codec holds its table (`_codec_tables`,
 `_codec_fallback`); the codec's `encodings.<name>` module is for a program
 that imports it.
 
+`tarfile` is CPython's with one change: the `zlib` port imports without a zlib
+library, and `tarfile` then reports gzip as unavailable, as it does for a
+CPython that has no `zlib` module.
+
 `_elementtree` is not ported, so `xml.etree.ElementTree` keeps its own Python
 classes, as in a CPython without that module. A program can see this in the
 texts of some errors, in `Element.keys()` and `items()`, which return views
@@ -116,7 +120,6 @@ in `TreeBuilder.close()`, which refuses a tree without an element.
 | `Lib/subprocess.py` | 102766 | `73010bcf88746953cd8d59f4118efd985e35d8bd4e8ba0ac4b6ccc72a257721a` |
 | `Lib/symtable.py` | 14889 | `a8a4cc5fd2486963d03eef78a0ff604afa24c9d722520aa983125029ce3fa4f0` |
 | `Lib/tabnanny.py` | 11761 | `e3c2709ad9673217a16dd63f38494037faed614711b718cec2079c1885bd674c` |
-| `Lib/tarfile.py` | 123255 | `f5bcac71ef3ffff786a92fabe16dfd93b9ef9497a39d2843ebecb99179fdaa26` |
 | `Lib/tempfile.py` | 36270 | `a3ca0b904a5d0d0cf11bb37a6082a93e1a8ead185434c977db093f55498ea681` |
 | `Lib/textwrap.py` | 19382 | `7f05d89c983f5aa8cefcff707a9cc561ed60c51fc8a68e2e3ab61cc6dfa84544` |
 | `Lib/this.py` | 1003 | `481d0cb3de511eae0b5713dad18542b07eafd9c013bb7690f7497bad49923a71` |

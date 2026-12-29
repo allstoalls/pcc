@@ -636,7 +636,8 @@ def test_pcc1_native_deferred_cli_compiles_and_executes_two_modules(
         modules.add(name)
         obj = Path(plan[6]) / f"module_{index}.direct.pco"
         assert inputs[2 + int(index)] == f"PCO\t{obj}"
-        assert obj.read_bytes().startswith(MAGIC)
+        # Linux workers write the object that the linker reads.
+        assert obj.read_bytes().startswith(MAGIC if sys.platform == "darwin" else b"\x7fELF")
     assert modules == expected
     executed = subprocess.run([str(output)], env=env, capture_output=True, text=True, timeout=10)
     assert executed.returncode == 0, executed.stderr

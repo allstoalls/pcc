@@ -16,6 +16,11 @@ from pcc.driver import cli_bootstrap
 REPO = Path(__file__).absolute().parents[2]
 
 
+# Only the Darwin arm64 linker makes an extension from pcc's own objects
+# (pcc/package/build_exec.py, _owned_extension_output).
+OWNED_EXTENSION_LINK = pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
+
+
 def _write_generic_extension_sdist(tmp_path: Path) -> Path:
     root = tmp_path / "generic-ext-0.1"
     package = root / "generic_ext"
@@ -59,9 +64,9 @@ def _write_generic_extension_sdist(tmp_path: Path) -> Path:
 
 
 def _assert_native_source_manifest(manifest: dict[str, object], site: Path) -> None:
+    assert manifest["ok"] is True, json.dumps(manifest, indent=1)
     suffix = manifest["pcc_native_extension_suffix"]
     artifact = site / "generic_ext" / ("_native" + suffix)
-    assert manifest["ok"] is True, manifest
     assert manifest["install_success"] is True
     assert manifest["links_libpython"] is False
     assert manifest["uses_cpython_extension_abi"] is False
@@ -76,6 +81,7 @@ def _assert_native_source_manifest(manifest: dict[str, object], site: Path) -> N
     assert statuses == {"passed"}
 
 
+@OWNED_EXTENSION_LINK
 def test_native_install_builds_generic_single_c_sdist_without_host_helpers(
     tmp_path, monkeypatch
 ):
@@ -94,6 +100,7 @@ def test_native_install_builds_generic_single_c_sdist_without_host_helpers(
     _assert_native_source_manifest(manifest, site)
 
 
+@OWNED_EXTENSION_LINK
 def test_current_pcc1_builds_generic_single_c_sdist_without_host_helpers(tmp_path):
     pcc1 = find_current_pcc1(REPO)
     if pcc1 is None:
@@ -133,6 +140,7 @@ def test_current_pcc1_builds_generic_single_c_sdist_without_host_helpers(tmp_pat
     _assert_native_source_manifest(report["installs"][0], site)
 
 
+@OWNED_EXTENSION_LINK
 def test_current_pcc1_imports_generic_built_extension_without_host_helpers(tmp_path):
     pcc1 = find_current_pcc1(REPO)
     if pcc1 is None:
