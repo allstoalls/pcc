@@ -100,10 +100,13 @@ class _Server:
         self._unread = b""
         self._socket, theirs = socket.socketpair()
         try:
+            # A timeout can signal the coordinator's entire process group.
+            # The server must still see EOF on the socket and terminate the
+            # separate worker groups that hold the caller's standard files.
             self._process = subprocess.Popen(
                 [executable, "-m", __name__, str(theirs.fileno())],
                 env=compiler_environment(env), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                pass_fds=(theirs.fileno(),),
+                pass_fds=(theirs.fileno(),), process_group=0,
             )
         except OSError:
             self._socket.close()

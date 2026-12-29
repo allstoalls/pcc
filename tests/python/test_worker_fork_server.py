@@ -366,6 +366,33 @@ def test_a_lost_server_fails_its_workers(package, tmp_path):
     assert fork_server.fork_worker(command("ok", tmp_path / "b"), dict(os.environ)).wait(timeout=20) == 0
 
 
+def test_timing_out_the_coordinator_group_releases_worker_pipes(package, tmp_path):
+    import select
+
+    # A benchmark cancels the command's whole group. Keep stdin open so a
+    # worker orphaned in its own group cannot finish and hide the leak.
+    code = f'''
+import os, time
+from pcc.frontends.python import worker_process_fork_server as server
+worker = server.fork_worker({command("read", tmp_path / "reader")!r}, dict(os.environ))
+print(worker.pid, flush=True)
+time.sleep(60)
+'''
+    with subprocess.Popen([sys.executable, "-c", code], start_new_session=True,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as coordinator:
+        try:
+            assert select.select([coordinator.stdout], [], [], 10)[0]
+            assert int(coordinator.stdout.readline()) > 0
+            os.killpg(coordinator.pid, signal.SIGTERM)
+            assert coordinator.wait(timeout=10) == -signal.SIGTERM
+            assert select.select([coordinator.stdout], [], [], 5)[0], "worker still owns stdout"
+            assert coordinator.stdout.read(1) == ""
+        finally:
+            coordinator.stdin.close()
+            if coordinator.poll() is None:
+                coordinator.kill()
+
+
 def test_the_imports_exist_and_native_pcc_never_sees_the_server():
     from pcc.frontends.python.pipeline_dependency_closure import _package_import_targets
 
