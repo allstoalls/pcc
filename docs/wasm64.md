@@ -79,5 +79,5 @@ which the Windows runtime shares.
 - **Exceptions of C++** also pass through C functions between `throw` and
   `catch`, without running anything there.
 - **`setjmp`** and `longjmp` do not exist. Neither do `lgamma`, `tgamma`,
-  `wprintf`, recursive mutexes, `backtrace` or `%ls` beyond the first
-  character. A missing function is an error of the linker, by name.
+  `wprintf`, recursive mutexes or `backtrace`. A missing function is an error
+  of the linker, by name.

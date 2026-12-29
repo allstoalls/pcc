@@ -1140,6 +1140,89 @@ def _format_cstr_length(value, limit: i64) -> i64:
     return length
 
 
+@c_abi_export("pcc_stdio_format_wide_character")
+def _format_wide_character(text, offset: i64, encoded) -> i64:
+    """Write the wide character at a byte offset as UTF-8. Give its size, or -1 if it is none."""
+    value: i64 = 0
+    if load_i8(target_sys_platform(), 0) == 119:
+        # UTF-16. A pair of units is one character of four bytes, here and there.
+        value = load_i8(text, offset) & 255 | (load_i8(text, offset + 1) & 255) << 8
+        if value >= 55296 and value < 56320:
+            other: i64 = load_i8(text, offset + 2) & 255 | (load_i8(text, offset + 3) & 255) << 8
+            if other >= 56320 and other < 57344:
+                value = 65536 + ((value - 55296) << 10) + other - 56320
+    else:
+        value = load_i32(text, offset)
+    if value < 0 or value >= 1114112 or value >= 55296 and value < 57344:
+        return -1
+    if value < 128:
+        store_i8(encoded, 0, value)
+        return 1
+    if value < 2048:
+        store_i8(encoded, 0, 192 | value >> 6)
+        store_i8(encoded, 1, 128 | value & 63)
+        return 2
+    if value < 65536:
+        store_i8(encoded, 0, 224 | value >> 12)
+        store_i8(encoded, 1, 128 | value >> 6 & 63)
+        store_i8(encoded, 2, 128 | value & 63)
+        return 3
+    store_i8(encoded, 0, 240 | value >> 18)
+    store_i8(encoded, 1, 128 | value >> 12 & 63)
+    store_i8(encoded, 2, 128 | value >> 6 & 63)
+    store_i8(encoded, 3, 128 | value & 63)
+    return 4
+
+
+@c_abi_export("pcc_stdio_format_emit_wide")
+def _format_emit_wide(
+    output,
+    capacity: i64,
+    stream,
+    index: i64,
+    text,
+    characters: i64,
+    limit: i64,
+    width: i64,
+    left: i64,
+) -> i64:
+    """%ls and %lc: so many wide characters as UTF-8, or with -1 all of them before the zero.
+
+    The precision counts bytes and never cuts a character.
+    """
+    encoded = stack_alloc(8)
+    unit: i64 = 2 if load_i8(target_sys_platform(), 0) == 119 else 4
+    total: i64 = 0
+    count: i64 = 0
+    offset: i64 = 0
+    while count != characters and total != limit:
+        size: i64 = _format_wide_character(text, offset, encoded)
+        if size < 0:
+            pcc_errno_set(92 if load_i8(target_sys_platform(), 0) == 100 else 84)
+            return -1
+        if characters < 0 and size == 1 and load_i8(encoded, 0) == 0:
+            break
+        if limit >= 0 and total + size > limit:
+            break
+        total = total + size
+        count = count + 1
+        offset = offset + (4 if size == 4 else unit)
+    if left == 0:
+        index = _format_emit_repeat(output, capacity, stream, index, 32, width - total)
+    offset: i64 = 0
+    while count > 0 and index >= 0:
+        size: i64 = _format_wide_character(text, offset, encoded)
+        position: i64 = 0
+        while position < size and index >= 0:
+            index = _format_emit_char(output, capacity, stream, index, load_i8(encoded, position) & 255)
+            position = position + 1
+        offset = offset + (4 if size == 4 else unit)
+        count = count - 1
+    if index >= 0 and left != 0:
+        index = _format_emit_repeat(output, capacity, stream, index, 32, width - total)
+    return index
+
+
 @c_abi_export("pcc_stdio_format_emit_repeat")
 def _format_emit_repeat(
     output,
@@ -1733,6 +1816,7 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
         return -1
     index: i64 = 0
     offset: i64 = 0
+    wide_value = stack_alloc(8)
     while load_i8(format, offset) != 0:
         marker = load_i8(format, offset)
         if marker != 37:
@@ -1808,11 +1892,13 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
                     conversion = load_i8(format, offset)
 
         wide: i64 = 0
+        wide_text: i64 = 0
         # Bits of an h or hh argument; it arrives promoted to int.
         narrow: i64 = 0
         if conversion == 108:
             # ``long`` has 32 bits on Windows; ``long long`` has 64 everywhere.
             wide: i64 = 0 if load_i8(target_sys_platform(), 0) == 119 else 1
+            wide_text: i64 = 1
             offset = offset + 1
             conversion = load_i8(format, offset)
             if conversion == 108:
@@ -1839,7 +1925,16 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
 
         if conversion == 0:
             break
-        if conversion == 115:
+        if wide_text != 0 and conversion == 99:
+            store_i64(wide_value, 0, va_arg_i32(cursor))
+            index = _format_emit_wide(output, capacity, stream, index, wide_value, 1, -1, width, left)
+        elif wide_text != 0 and conversion == 115:
+            string_value = va_arg_ptr(cursor)
+            if ptr_is_null(string_value):
+                index = _format_emit_cstr(output, capacity, stream, index, string_value, precision)
+            else:
+                index = _format_emit_wide(output, capacity, stream, index, string_value, -1, precision, width, left)
+        elif conversion == 115:
             string_value = va_arg_ptr(cursor)
             string_length = _format_cstr_length(string_value, precision)
             padding = width - string_length

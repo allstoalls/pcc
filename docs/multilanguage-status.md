@@ -33,7 +33,7 @@ reference output.
 | --- | --- | --- |
 | c-testsuite | 220 of 220 | |
 | GCC C execution tests | 1594 of 1684 | 80 stop in the C frontend on every target (nested functions, complex types, attributes); 6 need `setjmp`; `medce-1` needs an optimization; one expects a signal for a division by zero, one calls through a wrong type and one fails on every target. |
-| C++ execution tests of `tests/cpp` | 1344 of 1376 | Threads and locks, objects of a thread, signals, directories, `__fp16`, NEON, and expectations about macOS. Four failures are not explained yet. |
+| C++ execution tests of `tests/cpp` | 1344 of 1376 | Threads and locks, objects of a thread, signals, directories, `__fp16`, NEON, and expectations about macOS. One calls a function through a wrong type. Two end with status 134, which Deno reports as a signal. |
 | Python programs, against CPython 3.15.3 | 173 of 177 | Two print the name of the platform; two use `pcc.extern`, which CPython does not have. |
 | Prolog, TypeScript, Scheme, OCaml, Haskell and Java execution tests | all | `PCC_TEST_OBJECT_TARGET=wasm64-unknown-unknown` runs them as WebAssembly. The workflow "Language targets" does so. |
 | Go and Rust execution tests | 512 of 520, 220 of 222 | 8 of Go's need its runtime. |

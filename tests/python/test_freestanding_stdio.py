@@ -646,6 +646,39 @@ int main(void) {
 
 
 @POSIX_HOST
+def test_wide_text_is_written_as_utf_8(tmp_path):
+    """%ls and %lc. Width and precision count bytes, and no character is cut."""
+    harness = tmp_path / "stdio_format_wide_harness.c"
+    executable = tmp_path / "stdio_format_wide_harness"
+    harness.write_text(
+        r"""
+#include <stddef.h>
+#include <string.h>
+int snprintf(char *out, size_t size, const char *format, ...);
+
+int main(void) {
+    char out[256];
+    static const wchar_t text[] = {'h', 0xe9, 0x20ac, 0x1f600, 0}, euros[] = {0x20ac, 0x20ac, 0},
+        ascii[] = {'a', 'b', 0}, accent[] = {0xe9, 0}, none[] = {0}, wrong[] = {'a', 0xd800, 0};
+    int result = snprintf(out, sizeof(out), "[%ls][%.3ls][%.5ls][%6ls][%-4ls][%lc][%3lc][%ls][%.1ls][%ls]", text, euros,
+                          euros, ascii, accent, 0xe9, 'x', none, wrong, (wchar_t *)0);
+    const char *expected = "[h\xc3\xa9\xe2\x82\xac\xf0\x9f\x98\x80][\xe2\x82\xac][\xe2\x82\xac][    ab][\xc3\xa9  ]"
+        "[\xc3\xa9][  x][][a][(null)]";
+    if (strcmp(out, expected) != 0) return 2;
+    if (result != (int)strlen(expected)) return 1;
+    if (snprintf(out, sizeof(out), "%ls", wrong) != -1) return 3;
+    if (snprintf(out, 3, "%ls", ascii) != 2 || strcmp(out, "ab") != 0) return 4;
+    return 0;
+}
+""",
+        encoding="utf-8",
+    )
+    link = link_c_harness(harness, executable, defines=())
+    assert link.returncode == 0, link.stdout + link.stderr
+    run = subprocess.run([str(executable)], capture_output=True, text=True, timeout=30)
+    assert run.returncode == 0, run.stdout + run.stderr
+
+
 def test_owned_float_formatting_fixed_scientific_general_and_specials(tmp_path):
     obj = _build_stdio_object(tmp_path)
     allocator = _build_allocator_object(tmp_path)
