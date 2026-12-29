@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from pcc1_gate import repo_root
+from scripts.verify_nolibpython import linked_libraries
 
 REPO = repo_root()
 if not (REPO / "utils" / "fake_libc_include" / "Python.h").exists():
@@ -54,7 +55,17 @@ def _compile_extension_source(tmp_path: Path, module_name: str, source: Path) ->
     ]
     if sys.platform == "darwin":
         cmd.extend(["-undefined", "dynamic_lookup"])
+    elif sys.platform == "linux":
+        # These fixtures import C/C-API symbols from the PCC executable.
+        # GCC's default shared link may insert host CRT / ld-linux
+        # dependencies even though every needed symbol is PCC-owned.
+        # Do not change the runtime loader's refusal of foreign libraries.
+        cmd.append("-nostdlib")
     subprocess.run(cmd, check=True, text=True, capture_output=True, timeout=30)
+    if sys.platform == "linux":
+        assert linked_libraries(out.read_bytes()) == [], (
+            f"extension fixture unexpectedly imports host libraries: {out}"
+        )
     return site
 
 
