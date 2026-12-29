@@ -4029,7 +4029,8 @@ def _persistent_carrier_worker(arg):
 
 @c_abi_export("py_virtual_thread_carrier_pool_start")
 def py_virtual_thread_carrier_pool_start(carrier_count: int) -> int:
-    return _carrier_pool_open(carrier_count, 0)
+    started = _carrier_pool_open(carrier_count, 0)
+    return -1 if started < 0 else started
 
 
 @c_abi_export("py_virtual_thread_carrier_pool_claim")
@@ -4038,7 +4039,8 @@ def py_virtual_thread_carrier_pool_claim(carrier_count: int) -> int:
 
     The carrier count when this call started the pool, which the caller then
     ends with carrier_pool_release; 0 when one was already running; -1 when
-    none can start now, because a bounded run is active.
+    none can start now, because a bounded run is active; -2 when the system
+    starts no thread, so that only the caller can run virtual threads.
     """
     return _carrier_pool_open(carrier_count, 1)
 
@@ -4200,7 +4202,7 @@ def _carrier_pool_open(carrier_count: int, claimed: int) -> int:
     _scheduler_unlock()
     free(args)
     free(handles)
-    return -1
+    return -2 if started == 0 else -1
 
 
 @c_abi_export("py_virtual_thread_carrier_pool_stop")

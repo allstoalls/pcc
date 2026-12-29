@@ -2057,8 +2057,9 @@ int64_t   py_virtual_thread_run_until_idle(int64_t max_steps);
 int64_t   py_virtual_thread_run_carrier_pool(int64_t carrier_count, int64_t max_steps);
 int64_t   py_virtual_thread_carrier_pool_start(int64_t carrier_count);
 /* Have a pool run while an ordinary thread waits for virtual threads: >0
-   started here, 0 already running, -1 not possible now. release stops a
-   claimed pool unless carrier_pool_start took it over. */
+   started here, 0 already running, -1 not possible now, -2 on a system that
+   starts no thread. release stops a claimed pool unless carrier_pool_start
+   took it over. */
 int64_t   py_virtual_thread_carrier_pool_claim(int64_t carrier_count);
 int64_t   py_virtual_thread_carrier_pool_release(void);
 int64_t   py_virtual_thread_carrier_pool_stop(void);

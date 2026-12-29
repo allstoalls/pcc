@@ -27,6 +27,10 @@ _carrier_pool_claim: "extern" = extern(
 _carrier_pool_release: "extern" = extern(
     "py_virtual_thread_carrier_pool_release", (), c_int64
 )
+_run_until_idle: "extern" = extern(
+    "py_virtual_thread_run_until_idle", (c_int64,), c_int64
+)
+_poll_io: "extern" = extern("py_virtual_thread_poll_io", (c_int64,), c_int64)
 
 _RUNNING = 0
 _RETURNED = 1
@@ -38,6 +42,8 @@ _MAX_CARRIERS = 64
 # An ordinary thread rechecks this often, in seconds, that carriers still run:
 # another thread may have stopped their pool.
 _POOL_CHECK = 0.1
+# How many steps of virtual threads an ordinary thread runs between its checks.
+_STEPS = 64
 # The errors after the first that its notes name; the rest are counted.
 _NAMED_ERRORS = 8
 
@@ -51,12 +57,15 @@ class TaskCancelled(RuntimeError):
     __module__ = "pcc.virtual_thread"
 
 
-def _pool_enter() -> None:
-    """Have carriers run at least until the matching ``_pool_leave``."""
+def _pool_enter() -> bool:
+    """Have carriers run at least until the matching ``_pool_leave``.
+
+    Returns whether the system has threads for them (WebAssembly has none).
+    """
     global _pool_users
     with _pool_lock:
         _pool_users += 1
-        _carrier_pool_claim(min(max(_cpu_count(), 1), _MAX_CARRIERS))
+        return _carrier_pool_claim(min(max(_cpu_count(), 1), _MAX_CARRIERS)) != -2
 
 
 def _pool_leave() -> None:
@@ -71,9 +80,14 @@ def _pool_leave() -> None:
 def _pause(event: threading.Event) -> None:
     """Wait for ``event``; an ordinary thread may return before it is set."""
     if vt.current() is None:
-        _pool_enter()
+        carriers = _pool_enter()
         try:
-            event.wait(_POOL_CHECK)
+            if carriers:
+                event.wait(_POOL_CHECK)
+            elif _run_until_idle(_STEPS) == 0:
+                # No carrier: this thread runs the tasks, and sleeps until
+                # the next timer when none of them is ready.
+                _poll_io(int(_POOL_CHECK * 1000))
         finally:
             _pool_leave()
     else:
