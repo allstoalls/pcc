@@ -276,7 +276,10 @@ def run_codegen_worker(
     collector_was_enabled = gc.isenabled()
     gc.disable()
     try:
+        worker_timing = worker_timing_enabled()
+        manifest_started = time.monotonic_ns() if worker_timing else 0
         manifest = read_manifest(manifest_path)
+        manifest_ns = time.monotonic_ns() - manifest_started if worker_timing else 0
         publish_worker_resource("manifest")
         result_path = str(manifest["result_path"])
         job_kind = str(manifest.get("job_kind", "codegen"))
@@ -315,7 +318,6 @@ def run_codegen_worker(
         ir_dir = str(manifest["ir_dir"])
         exports_path = str(manifest.get("exports_path", "") or "")
         ast_dir = str(manifest.get("ast_dir", "") or "")
-        worker_timing = worker_timing_enabled()
         worker_cpu_pc_request = None
         if (os.environ.get("PCC_PROFILE_WORKER_CPU_PC", "") == "1"
                 and sys.implementation.name == "pcc"):
@@ -366,6 +368,9 @@ def run_codegen_worker(
         indexed_exports = False
         program_names = module_names
         lazy_ast_dir = ""
+        # A batch shares its manifest and view. Only attribute these reads
+        # to a module when it owns the whole worker.
+        input_timing = ""
         if exports_path:
             # One view of the exports whichever interpreter runs the worker:
             # the root's dependency closure plus its contextual host surface.
@@ -375,6 +380,7 @@ def run_codegen_worker(
             # the host and direct under pcc1) and emitted different IR.
             if len(assigned_indices) == 1 or host_batch:
                 root_module = module_names[assigned_indices[0]]
+                view_started = time.monotonic_ns() if worker_timing else 0
                 (
                     native_exports,
                     derived_class_map,
@@ -399,6 +405,12 @@ def run_codegen_worker(
                     if root_module != entry_module:
                         program_names = ProgramNames("program", module_names)
                         sibling_inits = ProgramNames("inits", sibling_inits)
+                if worker_timing and len(assigned_indices) == 1:
+                    view_ns = time.monotonic_ns() - view_started
+                    input_timing = (
+                        " manifest_read_ns=" + str(manifest_ns)
+                        + " export_view_ns=" + str(view_ns)
+                    )
             else:
                 native_exports, derived_class_map = read_native_exports_wire(
                     exports_path
@@ -1325,6 +1337,8 @@ def run_codegen_worker(
                     + str(index)
                     + " module="
                     + module_name
+                    + input_timing
+                    + (" parse_ms=" + str(parse_ms_by_index[index]) if index in parse_ms_by_index else "")
                     + " infer_ms="
                     + str(infer_ms)
                     + " codegen_ms="

@@ -3,6 +3,8 @@ from __future__ import annotations
 import gc
 from types import SimpleNamespace
 
+import pytest
+
 from pcc.frontends.python import pipeline_frontend_worker_execution as worker_execution
 
 
@@ -134,7 +136,8 @@ def test_indexed_sidecar_worker_rejects_a_non_singleton_manifest(
     assert "requires a singleton worker manifest" in errors[0]
 
 
-def test_only_a_worker_with_more_modules_ahead_collects(tmp_path, monkeypatch):
+@pytest.mark.parametrize("timing", [False, True])
+def test_only_a_worker_with_more_modules_ahead_collects(tmp_path, monkeypatch, capsys, timing):
     """A process that compiles one module and ends gains nothing by a collection."""
     from pcc.frontends.python import pipeline
 
@@ -162,6 +165,7 @@ def test_only_a_worker_with_more_modules_ahead_collects(tmp_path, monkeypatch):
     for name in ("CAPTURE", "EMIT", "RELEASE_FRONTEND", "REQUIRE_ZERO_FALLBACK"):
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_" + name, "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_NATIVE_OBJECT", "1")
+    monkeypatch.setenv("PCC_PY_FRONTEND_WORKER_TIMING", "1" if timing else "0")
     collections, automatic = [], []
     monkeypatch.setattr(gc, "collect", lambda *_args: collections.append(1) or 0)
     monkeypatch.setattr(worker_execution, "publish_worker_resource", lambda *_args: automatic.append(gc.isenabled()))
@@ -173,6 +177,17 @@ def test_only_a_worker_with_more_modules_ahead_collects(tmp_path, monkeypatch):
             str(manifest), str(output), str(ir_dir), str(wire), str(ast_dir), paths, names, assigned,
             entry_module="one", sibling_inits=(), ir_scaffold_mode="on", verbose=False)
         assert pipeline.run_python_multi_codegen_worker(str(manifest)) == 0, output.read_text()
+        rows = [line for line in capsys.readouterr().err.splitlines()
+                if line.startswith("pcc frontend worker done ")]
+        assert len(rows) == (len(assigned) if timing else 0)
+        for row in rows:
+            fields = dict(field.split("=", 1) for field in row.split()[4:])
+            assert int(fields["parse_ms"]) >= 0
+            for key in ("manifest_read_ns", "export_view_ns"):
+                if len(assigned) == 1:
+                    assert int(fields[key]) >= 0
+                else:
+                    assert key not in fields
         assert len(collections) == wanted
         # Automatic collections are off while it works, and as before afterwards.
         assert automatic and not any(automatic) and gc.isenabled()

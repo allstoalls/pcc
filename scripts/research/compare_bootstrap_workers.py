@@ -27,7 +27,8 @@ def compare(stage1, stage2, count):
     require(first["target"] == second["target"], "stage targets differ")
     require(left.keys() == right.keys(), "stage module names differ")
     counters = ("instructions", "blocks", "fallback_records")
-    metrics = ("infer_ms", "frontend_generate_ms", "capture_ms", "decode_ms",
+    metrics = ("manifest_read_ms", "export_view_ms", "parse_ms",
+               "infer_ms", "frontend_generate_ms", "capture_ms", "decode_ms",
                "backend_inclusive_ms", "prepare_verify_ms", "prepare_layout_ms",
                "stackmap_plan_ms", "function_emit_inclusive_ms", "backend_finalize_ms",
                "object_encode_ms", "object_write_ms")

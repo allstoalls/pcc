@@ -26,6 +26,7 @@ def run(tmp_path, monkeypatch):
     assert "PYTHONDONTWRITEBYTECODE" not in settings
     assert settings["PYTHONPYCACHEPREFIX"] == str(out / "bytecode")
     options = bootstrap.Options(settings)
+    assert options.keep_process_samples
     for i in (1, 2):
         folder = out / "images" / f"stage{i}.compile-process"
         folder.mkdir()

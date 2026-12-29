@@ -476,6 +476,7 @@ def test_paired_worker_costs_attribute_deferred_emission(tmp_path):
     times = result["cumulative_worker_ms"]
     assert times["object_write_ms"] == dict(stage1=0.001, stage2=0.003, delta=0.002)
     assert times["decode_ms"] == dict(stage1=None, stage2=12.5, delta=None)
+    assert times["export_view_ms"] == dict(stage1=None, stage2=None, delta=None)
     assert times["backend_finalize_ms"] == dict(stage1=None, stage2=0.0005, delta=None)
     with pytest.raises(ValueError, match="partial worker"):
         workers.compare(first, second, 2)
@@ -485,6 +486,20 @@ def test_paired_worker_costs_attribute_deferred_emission(tmp_path):
     second.write_text(native.replace("example", "another"))
     with pytest.raises(ValueError, match="module names differ"):
         workers.compare(first, second, 1)
+
+
+def test_setup_costs_count_only_complete_singleton_measurements(tmp_path):
+    first, second = tmp_path / "host", tmp_path / "native"
+    rows = "".join(records("a") + records("b"))
+    rows = rows.replace("module=b index=7", "module=b index=8")
+    left = rows.replace("infer_ms=", "manifest_read_ns=125000 export_view_ns=3500000 parse_ms=2 infer_ms=")
+    first.write_text(left)
+    second.write_text(left.replace("manifest_read_ns=125000 ", "", 1)
+                      .replace("export_view_ns=3500000", "export_view_ns=5250000", 1))
+    times = workers.compare(first, second, 2)["cumulative_worker_ms"]
+    assert times["manifest_read_ms"] == dict(stage1=0.25, stage2=None, delta=None)
+    assert times["export_view_ms"] == dict(stage1=7, stage2=8.75, delta=1.75)
+    assert times["parse_ms"] == dict(stage1=4, stage2=4, delta=0)
 
 
 def test_split_host_keeps_both_phases_and_binds_the_receipt(pair, tmp_path):

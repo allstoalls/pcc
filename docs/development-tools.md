@@ -189,9 +189,12 @@ uv run python scripts/pcc_optimization_opportunities.py \
 
 For a combined run with separate compiler logs, check that the two
 `multi_files` profile counters agree. Use that count to compare cumulative
-worker times. This also joins deferred native backend records to their
-source modules. Missing timing fields stay unknown. Inclusive durations
-overlap. Read wall time and CPU from the stage results separately.
+worker times. Singleton worker records separate reading the manifest,
+building the module's export view and reading its AST. A batch shares
+the first two costs, so its records leave those fields absent. The
+comparison also joins deferred native backend records to their source
+modules. Missing timing fields stay unknown. Inclusive durations overlap.
+Read wall time and CPU from the stage results separately.
 
 ```sh
 uv run python -m scripts.research.compare_bootstrap_workers \

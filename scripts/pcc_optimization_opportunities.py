@@ -205,6 +205,12 @@ def module_metrics(lines, identity, count):
             "stackmap_plan_ms": backend["stackmap_plan_ns"] / 1e6,
             "function_emit_inclusive_ms": backend["function_emit_inclusive_ns"] / 1e6,
         }
+        worker = module["worker"]
+        for field in ("manifest_read", "export_view"):
+            if field + "_ns" in worker:
+                result[name][field + "_ms"] = duration(worker, field + "_ns") / 1e6
+        if "parse_ms" in worker:
+            result[name]["parse_ms"] = duration(worker, "parse_ms")
         if not deferred:
             result[name].update(_emission_times(backend))
         if "host_backend" in module:
