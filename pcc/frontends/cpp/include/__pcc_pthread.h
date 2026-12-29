@@ -14,7 +14,7 @@ typedef struct { long __sig; char __opaque[192]; } pthread_rwlock_t;
 #define _PCC_MUTEX_MORE_WORDS , __word5, __word6, __word7
 #define _PCC_MUTEX_MORE_ZEROS , __word5(0), __word6(0), __word7(0)
 #define _PCC_RWLOCK_SIGNATURE 0x2DA8B3B4
-#elif defined(__linux__) && defined(__x86_64__)
+#elif defined(__linux__) && (defined(__x86_64__) || defined(__wasm64__))
 typedef struct { long __sig; char __opaque[32]; } pthread_mutex_t;
 typedef struct { long __sig; char __opaque[48]; } pthread_rwlock_t;
 #define _PCC_MUTEX_SIGNATURE 0

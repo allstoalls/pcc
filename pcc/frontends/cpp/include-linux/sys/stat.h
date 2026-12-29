@@ -10,7 +10,7 @@ using mode_t = unsigned int;
 using uid_t = unsigned int;
 using gid_t = unsigned int;
 using blkcnt_t = long;
-#ifdef __x86_64__
+#if defined(__x86_64__) || defined(__wasm64__)
 using nlink_t = unsigned long;
 using blksize_t = long;
 #else
@@ -20,7 +20,7 @@ using blksize_t = int;
 struct stat {
     dev_t st_dev;
     ino_t st_ino;
-#ifdef __x86_64__
+#if defined(__x86_64__) || defined(__wasm64__)
     nlink_t st_nlink;
     mode_t st_mode;
     uid_t st_uid;
@@ -37,14 +37,14 @@ struct stat {
 #endif
     off_t st_size;
     blksize_t st_blksize;
-#ifndef __x86_64__
+#if !defined(__x86_64__) && !defined(__wasm64__)
     int __pad2;
 #endif
     blkcnt_t st_blocks;
     timespec st_atim;
     timespec st_mtim;
     timespec st_ctim;
-#ifdef __x86_64__
+#if defined(__x86_64__) || defined(__wasm64__)
     long __reserved[3];
 #else
     int __reserved[2];

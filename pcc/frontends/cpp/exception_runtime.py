@@ -287,6 +287,11 @@ void *__pcc_cxx_dynamic_cast(const void *object, const void *held, const void *w
 }
 """
 
+# Where the engine unwinds, no walker returns to say that nothing catches.
+_ENDED = """
+__attribute__((weak)) void __pcc_unwind_ended(void) { __pcc_cxx_terminate(); }
+"""
+
 _FAILURE = """
 #include <new>
 #include <typeinfo>
@@ -313,12 +318,13 @@ def available(target_triple):
 @functools.lru_cache(maxsize=None)
 def support_units(target_triple):
     """The compiled units: the C one, then the C++ one if exceptions are available."""
+    from pcc.backend.self_backend_target_match import is_wasm64_triple
     from pcc.frontends.c.evaluator.c_evaluator import compile_support_unit
     target = c_target_triple(target_triple)
     if not available(target):
         text = _LIBRARY + "static void __pcc_cxx_allocation_failed(void) { abort(); }\n" + _ALLOCATION
         return (compile_support_unit("__pcc_cxx_allocation.c", text, target),)
     text = (_LIBRARY + "void __pcc_cxx_allocation_failed(void);\n" + _ALLOCATION + _GUARDS
-            + unwinding.source(target) + _UNWINDER)
+            + unwinding.source(target) + _UNWINDER + (_ENDED if is_wasm64_triple(target) else ""))
     return (compile_support_unit("__pcc_cxx_allocation.c", text, target),
             compile_support_unit("__pcc_cxx_bad_alloc.cpp", _FAILURE, target))

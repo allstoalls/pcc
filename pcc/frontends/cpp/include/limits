@@ -67,7 +67,7 @@ public:
     static constexpr float_round_style round_style = round_toward_zero;
 };
 
-#ifdef __x86_64__
+#if defined(__x86_64__) || defined(__wasm64__)
 #define _PCC_LIMITS_TRAPS true
 #else
 #define _PCC_LIMITS_TRAPS false

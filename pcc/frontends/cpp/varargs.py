@@ -9,7 +9,7 @@ nontrivial argument/array lifetime semantics remain explicit capabilities.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.backend.self_backend_target_match import (
-    is_aarch64_darwin_triple, is_aarch64_linux_triple, is_x86_64_linux_triple,
+    is_aarch64_darwin_triple, is_aarch64_linux_triple, is_wasm64_triple, is_x86_64_linux_triple,
 )
 from pcc.frontends.cpp.bit_fields import promoted
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -23,15 +23,20 @@ BUILTINS = frozenset(('__builtin_va_start', '__builtin_va_arg',
 
 
 def supports_varargs(triple):
-    # SysV x86_64 Linux's one-record array, AAPCS64 Linux's record, and
-    # Apple arm64's char * cursor (every variadic argument is on the stack).
-    return is_x86_64_linux_triple(triple) or is_aarch64_linux_triple(triple) or is_aarch64_darwin_triple(triple)
+    # SysV x86_64 Linux's one-record array, AAPCS64 Linux's record, and the
+    # char * cursor of Apple arm64 and wasm64 (every variadic argument is on
+    # the stack).
+    return is_x86_64_linux_triple(triple) or is_aarch64_linux_triple(triple) or _char_cursor(triple)
+
+
+def _char_cursor(triple):
+    return is_aarch64_darwin_triple(triple) or is_wasm64_triple(triple)
 
 
 def require_varargs_target(parser, coord):
     if not supports_varargs(parser.types.target_triple):
         raise CppDiagnostic('cpp.unsupported.varargs-target',
-                            'owned C++ va_list execution currently requires Linux or arm64 Darwin', coord)
+                            'owned C++ va_list execution currently requires Linux, arm64 Darwin or wasm64', coord)
 
 
 def convert_ellipsis_arguments(parser, arguments, coord):
@@ -57,8 +62,8 @@ def convert_ellipsis_arguments(parser, arguments, coord):
     return converted
 
 
-def _apple_arm64_cursor(parser, expression, coord):
-    # Apple arm64's va_list is char *: the header's typedef, which any char *
+def _char_pointer_cursor(parser, expression, coord):
+    # This va_list is char *: the header's typedef, which any char *
     # lvalue matches, as in the platform ABI. The C owner takes its address.
     dtype = expression.dtype
     if isinstance(dtype, ConstType):
@@ -108,8 +113,8 @@ def _aapcs64_cursor(parser, expression, coord):
 
 
 def _cursor(parser, expression, coord):
-    if is_aarch64_darwin_triple(parser.types.target_triple):
-        return _apple_arm64_cursor(parser, expression, coord)
+    if _char_cursor(parser.types.target_triple):
+        return _char_pointer_cursor(parser, expression, coord)
     if is_aarch64_linux_triple(parser.types.target_triple):
         return _aapcs64_cursor(parser, expression, coord)
     owner = _record_owner(parser, _SYSV_RECORD, coord)

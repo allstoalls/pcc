@@ -8,7 +8,7 @@
 using size_t = __SIZE_TYPE__;
 using ptrdiff_t = __PTRDIFF_TYPE__;
 #include "__pcc_null.h"
-#if defined(__APPLE__) && defined(__aarch64__) && __LDBL_MANT_DIG__ == 53
+#if (defined(__APPLE__) && defined(__aarch64__) || defined(__wasm64__)) && __LDBL_MANT_DIG__ == 53
 using max_align_t = long double;
 #elif defined(__linux__) && defined(__x86_64__) && __LDBL_MANT_DIG__ == 64
 // GCC-compatible SysV layout: 32 bytes and 16-byte alignment.

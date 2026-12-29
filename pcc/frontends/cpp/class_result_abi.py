@@ -12,7 +12,8 @@ This module does not grant admission to class expressions or skip construction.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.c_abi_layout import AARCH64_RESULT_ADDRESS_TAG
 from pcc.backend.self_backend_target_match import (
-    is_aarch64_darwin_triple, is_aarch64_linux_triple, is_x86_64_linux_triple, is_x86_64_windows_triple,
+    is_aarch64_darwin_triple, is_aarch64_linux_triple, is_wasm64_triple, is_x86_64_linux_triple,
+    is_x86_64_windows_triple,
 )
 from pcc.frontends.cpp.classes import is_class_type, trivial_special_members
 from pcc.frontends.cpp.constructors import is_copy_constructor
@@ -54,8 +55,9 @@ def classify_result(parser, dtype, coord):
         if is_x86_64_windows_triple(parser.types.target_triple):
             _unsupported(coord, 'the result of a class with constructors is not implemented for Windows')
         return 'c-aggregate'
-    if not (is_x86_64_linux_triple(parser.types.target_triple) or _result_register(parser)):
-        _unsupported(coord, 'class result transport requires x86_64 Linux or AArch64')
+    if not (is_x86_64_linux_triple(parser.types.target_triple) or is_wasm64_triple(parser.types.target_triple)
+            or _result_register(parser)):
+        _unsupported(coord, 'class result transport requires x86_64 Linux, AArch64 or wasm64')
     from pcc.frontends.cpp.member_initialization import requires_destruction
     if plain.definition.dynamic or requires_destruction(plain) or _copied_by_call(plain):
         return 'indirect'

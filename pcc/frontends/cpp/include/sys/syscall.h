@@ -10,7 +10,7 @@
 #define SYS_getpid 20
 #define SYS_gettid 286
 #define SYS_thread_selfid 372
-#elif defined(__linux__) && defined(__x86_64__)
+#elif defined(__linux__) && (defined(__x86_64__) || defined(__wasm64__))
 #define SYS_read 0
 #define SYS_write 1
 #define SYS_close 3

@@ -52,17 +52,36 @@ __attribute__((weak)) void __pcc_unwind(void *exception, void *frame_pointer) {
 """
 
 
+# WebAssembly shows no frames, but the engine unwinds them: a landing is the
+# catch clause of its call (pcc.backend.wasm64_select). An exception that no
+# frame may catch reaches the language's __pcc_unwind_ended, which takes the
+# place of the walker's return. Functions of other languages have no marks
+# there, so an exception passes through them.
+_WASM64_WALKER = """
+__attribute__((weak)) void __pcc_unwind(void *exception, void *frame_pointer) {
+    (void)frame_pointer;
+    __builtin_pcc_unwind(0, 0, exception);
+}
+"""
+
+
+def _architecture(target_triple):
+    return str(target_triple).lower().split("-")[0]
+
+
 def available(target_triple):
-    """Whether this target has the owned return-address marks and walker."""
-    triple = str(target_triple).lower()
-    return "windows" not in triple and triple.split("-")[0] in ("arm64", "aarch64", "x86_64", "amd64")
+    """Whether this target has the owned marks and an unwinder for them."""
+    return ("windows" not in str(target_triple).lower()
+            and _architecture(target_triple) in ("arm64", "aarch64", "x86_64", "amd64", "wasm64"))
 
 
 def source(target_triple):
     """The neutral weak entry, to be compiled by the owned frontend."""
     if not available(target_triple):
         raise ValueError("no shared exception unwinder for " + str(target_triple))
-    architecture = str(target_triple).lower().split("-")[0]
+    architecture = _architecture(target_triple)
+    if architecture == "wasm64":
+        return _WASM64_WALKER
     mark = _X86_64_MARK if architecture in ("x86_64", "amd64") else _AARCH64_MARK
     return mark + _FRAME_WALKER
 

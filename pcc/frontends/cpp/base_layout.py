@@ -75,8 +75,10 @@ def _pod_cxx11(dtype):
 
 
 def pod_for_layout(dtype, types):
-    """Whether the tail padding of the class stays unused. Apple's arm64 ABI asks for a POD of C++11."""
-    return (_pod_cxx11 if types.target_triple.startswith(("arm64-apple", "aarch64-apple")) else _pod_cxx03)(dtype)
+    """Whether the tail padding of the class stays unused. Apple's arm64 ABI and
+    WebAssembly's ask for a POD of C++11."""
+    return (_pod_cxx11 if types.target_triple.startswith(("arm64-apple", "aarch64-apple", "wasm64-"))
+            else _pod_cxx03)(dtype)
 
 
 @dataclass

@@ -2,7 +2,7 @@
 // identify a libc version or provide byte-swap functions.
 #ifndef _PCC_LINUX_ENDIAN_H
 #define _PCC_LINUX_ENDIAN_H
-#if !defined(__linux__) || !(defined(__x86_64__) || defined(__AARCH64EL__))
+#if !defined(__linux__) || !(defined(__x86_64__) || defined(__AARCH64EL__) || defined(__wasm64__))
 #error endian.h requires an owned little-endian Linux target
 #endif
 

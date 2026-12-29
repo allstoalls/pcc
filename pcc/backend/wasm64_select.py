@@ -15,20 +15,22 @@ from .self_backend_kernel import get_indexed_function_kernel
 from .self_backend_literals import const_int_from_value
 from .self_backend_parse import split_top_level, strip_typed_initializer
 from .self_backend_parse import decode_llvm_c_string, decode_value_token
+from .self_backend_unwind import ENTER, LANDING, PREFIX as UNWIND_PREFIX, SITE, require_enter_operands, site_number
 from .wasm64_cfg import (
     BRANCH, EXIT, GOTO, SWITCH, FlowEdge, FlowGraph, emit_structured, make_reducible,
 )
 from .wasm64_encode import (
-    F32, F32_BINARY, F32_COMPARE, F32_UNARY, F64, F64_BINARY, F64_COMPARE, F64_UNARY,
+    EXCEPTION_TAG, F32, F32_BINARY, F32_COMPARE, F32_UNARY, F64, F64_BINARY, F64_COMPARE, F64_UNARY,
     I32, I32_BINARY, I32_COMPARE, I32_EQZ, I32_EXTEND16_S, I32_EXTEND8_S, I32_WRAP_I64,
-    I64, I64_BINARY, I64_COMPARE, I64_EQZ, I64_EXTEND16_S, I64_EXTEND32_S, I64_EXTEND8_S,
+    I64, I64_BINARY, I64_COMPARE, I64_EQZ,
     I64_EXTEND_I32_S, I64_EXTEND_I32_U, OP_BLOCK, OP_BR, OP_BR_IF, OP_BR_TABLE, OP_CALL,
     OP_CALL_INDIRECT, OP_DROP, OP_END, OP_F32_CONST, OP_F64_CONST, OP_GLOBAL_GET,
     OP_GLOBAL_SET, OP_I32_CONST, OP_I64_CONST, OP_IF, OP_LOCAL_GET, OP_LOCAL_SET,
     OP_LOCAL_TEE, OP_LOOP, OP_RETURN, OP_RETURN_CALL, OP_RETURN_CALL_INDIRECT, OP_SELECT,
+    OP_THROW, OP_TRY_TABLE,
     OP_UNREACHABLE, R_FUNCTION_INDEX_LEB, R_GLOBAL_INDEX_LEB, R_MEMORY_ADDR_SLEB64,
     R_TABLE_INDEX_SLEB64, R_TABLE_NUMBER_LEB, R_TYPE_INDEX_LEB, FUNCTION_TABLE,
-    STACK_POINTER, VOID_BLOCK, local_declarations, padded_sleb, padded_uleb, signed_value,
+    STACK_POINTER, UNWIND_ENDED, VOID_BLOCK, local_declarations, padded_sleb, padded_uleb, signed_value,
     sleb, uleb,
 )
 from .wasm64_types import INT1, INT32, INT64, POINTER, VARIADIC_SLOT, is_aggregate, scalar_code
@@ -189,6 +191,9 @@ class FunctionEmitter:
         self.route_locals: dict[int, int] = {}
         self.phi_columns: dict[int, list[tuple[str, TypeDesc, dict[str, str]]]] = {}
         self.finished_tail = False
+        # The site of the next call and the local that its landing reads.
+        self.unwind_site = 0
+        self.unwind_local = -1
         kernel = get_indexed_function_kernel(func)
         self.blocks = kernel.materialize_legacy_blocks(func)
         self.required_tails: set[tuple[int, int]] = set()
@@ -325,7 +330,8 @@ class FunctionEmitter:
             result = self._shuffled_parts(instr)
         elif instr is not None and instr.kind == "freeze":
             result = self.parts(instr.data[2], instr.data[1])
-        elif instr is not None and instr.kind == "extractvalue":
+        elif (instr is not None and instr.kind == "extractvalue"
+                and self.layouts.leaves(instr.data[1]) is not None):
             data = instr.data
             start, count = self._leaf_range(data[1], data[5], data[4])
             result = self.parts(data[2], data[1])[start:start + count]
@@ -1608,6 +1614,9 @@ class FunctionEmitter:
 
     def _call(self, block_id: int, index: int, instr: ParsedInstr) -> None:
         dest, ret_type, callee, indirect, args, fixed, variadic, _alignments = instr.data
+        if not indirect and callee.startswith(UNWIND_PREFIX):
+            self._unwind(dest, ret_type, callee, args)
+            return
         if not indirect and callee.startswith("llvm."):
             from .wasm64_intrinsics import emit_intrinsic
             emit_intrinsic(self, dest, ret_type, callee, args)
@@ -1624,6 +1633,13 @@ class FunctionEmitter:
             target = None if indirect else self.module.signatures.get(callee)
             variadic = target is not None and target[0] == (I64,) and self.module.is_variadic(callee)
         tail = (block_id, index) in self.required_tails
+        if self.unwind_site:
+            if tail:
+                raise self.unavailable("a required tail call has an exception handler")
+            site = self.unwind_site
+            self.unwind_site = 0
+            self._guarded_call(site, block_id, index, instr)
+            return
         in_memory = not ret_type.is_void and self.layouts.in_memory(ret_type)
         named = args[:fixed] if variadic else args
         signature = self.layouts.signature(ret_type, [arg[0] for arg in named], variadic)
@@ -1677,6 +1693,71 @@ class FunctionEmitter:
                 indirect or not self.module.defines_function(callee)):
             self.normalize(ret_type)
         self.finish_value(dest, ret_type)
+
+    def _unwind(self, dest: str | None, ret_type: TypeDesc, callee: str, args) -> None:
+        """The marks of pcc.backend.self_backend_unwind as WebAssembly exceptions.
+
+        An exception that passes through needs no code. Nothing below `main`
+        belongs to the language, so there it ends the program instead.
+        """
+        if callee == SITE:
+            self.unwind_site = site_number(callee, args)
+            if self.unwind_site == 0 and self.func.name == "main":
+                self.unwind_site = -1
+        elif callee == LANDING:
+            if self.unwind_local < 0:
+                raise self.unavailable("an exception landing without its call")
+            self.raw_get(self.unwind_local)
+            self.finish_value(dest, ret_type)
+        elif callee == ENTER:
+            require_enter_operands(args)
+            self.push(args[2][1], POINTER)
+            self.op(OP_THROW)
+            self.code.extend(uleb(EXCEPTION_TAG))
+            self.module.uses_exceptions = True
+        else:
+            raise self.unavailable("intrinsic @" + callee)
+
+    def _guarded_call(self, site: int, block_id: int, index: int, instr: ParsedInstr) -> None:
+        """A call whose exception arrives here: at its landing, or to end the program."""
+        self.module.uses_exceptions = True
+        # The frames that an exception leaves do not restore the stack pointer.
+        stack = self.temporary(I64)
+        self.relocated(OP_GLOBAL_GET, R_GLOBAL_INDEX_LEB, STACK_POINTER)
+        self.op(OP_LOCAL_SET)
+        self.code.extend(uleb(stack))
+        if site < 0:
+            self.open_block()
+        self.op(OP_BLOCK)
+        self.op(I64)
+        self.op(OP_TRY_TABLE)
+        self.op(VOID_BLOCK)
+        # One clause: the tag's value goes to the block around this one.
+        self.code.extend(bytes([1, 0]) + uleb(EXCEPTION_TAG) + uleb(0))
+        self.last_set_end = -1
+        self._call(block_id, index, instr)
+        self.op(OP_END)
+        self.last_set_end = -1
+        if site < 0:
+            self.branch(1)
+            self.op(OP_END)
+            self.op(OP_DROP)
+            if self.module.function_signature(UNWIND_ENDED, ((), ())) != ((), ()):
+                raise self.unavailable("@" + UNWIND_ENDED + " has another prototype")
+            self.relocated(OP_CALL, R_FUNCTION_INDEX_LEB, UNWIND_ENDED)
+            self.op(OP_UNREACHABLE)
+            self.op(OP_END)
+        else:
+            self.i64_const(0)
+            self.op(OP_END)
+            if self.unwind_local < 0:
+                self.unwind_local = self.new_local(I64)
+            self.op(OP_LOCAL_SET)
+            self.code.extend(uleb(self.unwind_local))
+            self.op(OP_LOCAL_GET)
+            self.code.extend(uleb(stack))
+            self.relocated(OP_GLOBAL_SET, R_GLOBAL_INDEX_LEB, STACK_POINTER)
+        self.release(stack)
 
     def _adapt_arguments(self, callee: str, given: tuple[int, ...], wanted: tuple[int, ...]) -> None:
         """Call a known function through another prototype, as C allows."""

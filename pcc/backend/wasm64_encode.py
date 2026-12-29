@@ -31,6 +31,7 @@ SECTION_ELEMENT = 9
 SECTION_CODE = 10
 SECTION_DATA = 11
 SECTION_DATA_COUNT = 12
+SECTION_TAG = 13
 
 EXTERNAL_FUNCTION = 0
 EXTERNAL_TABLE = 1
@@ -84,6 +85,13 @@ OP_END = 0x0B
 OP_BR = 0x0C
 OP_BR_IF = 0x0D
 OP_BR_TABLE = 0x0E
+OP_THROW = 0x08
+OP_TRY_TABLE = 0x1F
+# The one exception tag of a program, whose value is the exception's address.
+EXCEPTION_TAG = 0
+# What the C++ support units define for an exception that nothing catches.
+UNWIND_ENDED = "__pcc_unwind_ended"
+EXCEPTION_SIGNATURE = ((I64,), ())
 OP_RETURN = 0x0F
 OP_CALL = 0x10
 OP_CALL_INDIRECT = 0x11

@@ -27,6 +27,7 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
     from pcc.backend.self_backend_target_match import (
         is_aarch64_darwin_triple,
         is_aarch64_linux_triple,
+        is_wasm64_triple,
         is_x86_64_linux_triple,
         is_x86_64_windows_triple,
     )
@@ -46,7 +47,7 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
     if is_aarch64_darwin_triple(target):
         # Keep __has_include and include lookup on the same target surface.
         defaults.append(os.path.join(directory, "include-darwin"))
-    elif is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target):
+    elif is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target) or is_wasm64_triple(target):
         defaults.append(os.path.join(directory, "include-linux"))
     values = list(cpp_args or ())
     standards = [argument for argument in values if argument.startswith("-std=") or argument == "-ansi"]
@@ -62,7 +63,8 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
     # and the Itanium ABI. Report a conservative compatibility level on
     # those targets. Exact builtin availability comes from the parser.
     arguments.append("-D__PCC_CXX__=1")
-    if is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target) or is_aarch64_darwin_triple(target):
+    if (is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target) or is_aarch64_darwin_triple(target)
+            or is_wasm64_triple(target)):
         arguments.extend((
             "-D__GNUG__=4", "-D__GNUC__=4", "-D__GNUC_MINOR__=2", "-D__GNUC_PATCHLEVEL__=0",
         ))

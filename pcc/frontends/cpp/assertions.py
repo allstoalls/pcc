@@ -51,7 +51,7 @@ def parse_failure(parser, token):
 def failure(parser, message, coord):
     from pcc.frontends.cpp.parser import Expression
     target = parser.types.target_triple
-    if not any(part in target for part in ('-linux-', '-darwin', '-apple-')):
+    if not any(part in target for part in ('-linux-', '-darwin', '-apple-', 'wasm64-')):
         raise CppDiagnostic('cpp.unsupported.assertion-target', 'owned assertion diagnostics require a supported Linux or Darwin libc ABI', coord)
     fact = not_constant('void', 'failed assertion invokes abort', coord)
     if parser.template_function is not None:

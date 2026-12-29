@@ -14,7 +14,7 @@ struct timespec {
 struct stat {
     dev_t st_dev;
     ino_t st_ino;
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__wasm64__)
     nlink_t st_nlink;
     mode_t st_mode;
     uid_t st_uid;
@@ -35,7 +35,7 @@ struct stat {
     struct timespec st_atim;
     struct timespec st_mtim;
     struct timespec st_ctim;
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__wasm64__)
     long __reserved[3];
 #else
     int __reserved[2];

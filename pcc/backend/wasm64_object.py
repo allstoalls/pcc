@@ -13,18 +13,18 @@ import re
 from . import BackendUnavailable
 from .definition_linkage import function_definition_linkage, has_weak_data_linkage
 from .self_backend_ir import GlobalDef, ParsedModule, TypeDesc, _align_to
-from .self_backend_literals import const_int_from_value
+from .self_backend_literals import const_int_from_value, fp_bitcast_initializer_bits
 from .self_backend_parse import (
     decode_global_name, decode_llvm_c_string, decode_value_token, extract_leading_type_token,
     parse_constant_gep, parse_ir_type, split_top_level, strip_typed_initializer,
 )
 from .wasm64_encode import (
-    EXTERNAL_FUNCTION, EXTERNAL_GLOBAL, EXTERNAL_MEMORY, EXTERNAL_TABLE, FLAG_HIDDEN, FLAG_LOCAL,
+    EXCEPTION_SIGNATURE, EXTERNAL_FUNCTION, EXTERNAL_GLOBAL, EXTERNAL_MEMORY, EXTERNAL_TABLE, FLAG_HIDDEN, FLAG_LOCAL,
     FLAG_UNDEFINED, FLAG_WEAK, FUNCREF, FUNCTION_TABLE, I32, I64, I64_BINARY, LIMITS_I64,
     LINKING_INIT_FUNCS, LINKING_SEGMENT_INFO, LINKING_SYMBOL_TABLE, LINKING_VERSION, MAGIC,
     OP_CALL, OP_DROP, OP_END, OP_I64_CONST, OP_LOCAL_GET, OP_LOCAL_SET, R_FUNCTION_INDEX_LEB,
     R_MEMORY_ADDR_I64, R_TABLE_INDEX_I64, R_TABLE_INDEX_SLEB64, R_TYPE_INDEX_LEB, RELOCATIONS_WITH_ADDEND, SECTION_CODE, SECTION_DATA,
-    SECTION_FUNCTION, SECTION_IMPORT, SECTION_TYPE, STACK_POINTER, SYMBOL_DATA, SYMBOL_FUNCTION,
+    SECTION_FUNCTION, SECTION_IMPORT, SECTION_TAG, SECTION_TYPE, STACK_POINTER, SYMBOL_DATA, SYMBOL_FUNCTION,
     SYMBOL_GLOBAL, SYMBOL_TABLE, custom_section, function_type, local_declarations, padded_sleb,
     padded_uleb, section, sleb, text, uleb, vector,
 )
@@ -85,6 +85,7 @@ class ObjectBuilder:
         self.declared: dict[str, Signature | None] = {}
         self.variadic: set[str] = set()
         self.weak_references: set[str] = set()
+        self.uses_exceptions = False
         self.imported: dict[str, Signature] = {}
         self.bodies: list[tuple[str, Signature, FunctionCode, int]] = []
         self.helpers: dict[str, bool] = {}
@@ -279,6 +280,10 @@ class ObjectBuilder:
             return
         size = type_desc.slot_size
         if type_desc.is_fp:
+            pattern = fp_bitcast_initializer_bits(value)
+            if pattern is not None and pattern[0] == type_desc.width:
+                image.data[offset:offset + pattern[0] // 8] = pattern[1].to_bytes(pattern[0] // 8, "little")
+                return
             token = decode_value_token(value, type_context=self.context)
             data = float_bytes(token, 80) if type_desc.width == 80 else encode_float_bits(
                 token, type_desc.width).to_bytes(type_desc.width // 8, "little")
@@ -405,6 +410,8 @@ class ObjectBuilder:
             self.type_number(signature)
         if self.destructors:
             self._register_destructors()
+        if self.uses_exceptions:
+            self.type_number(EXCEPTION_SIGNATURE)
         return self._encode()
 
     def _encode(self) -> bytes:
@@ -468,6 +475,9 @@ class ObjectBuilder:
         if self.bodies:
             out.extend(section(SECTION_FUNCTION, vector(
                 [uleb(self.type_number(signature)) for _name, signature, _code, _flags in self.bodies])))
+            if self.uses_exceptions:
+                out.extend(section(SECTION_TAG, vector([b"\x00" + uleb(self.type_number(EXCEPTION_SIGNATURE))])))
+                sections += 1
             out.extend(section(SECTION_CODE, code_payload))
             code_index = sections + 1
             sections += 2

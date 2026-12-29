@@ -97,7 +97,7 @@ typedef unsigned int uid_t;
 typedef unsigned int gid_t;
 typedef unsigned int id_t;
 typedef unsigned int mode_t;
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__wasm64__)
 typedef unsigned long nlink_t;
 typedef long blksize_t;
 #else
@@ -152,7 +152,7 @@ typedef struct {
 } siginfo_t;
 
 typedef union { char __size[32]; long __align; } sem_t;
-#if defined(__x86_64__)
+#if defined(__x86_64__) || defined(__wasm64__)
 typedef union { char __size[56]; long __align; } pthread_attr_t;
 typedef union { char __size[40]; long __align; } pthread_mutex_t;
 typedef union { char __size[4]; int __align; } pthread_mutexattr_t;

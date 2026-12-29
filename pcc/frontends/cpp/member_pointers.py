@@ -40,10 +40,13 @@ def unsupported(coord, message):
 
 def _arm_variant(parser, coord):
     from pcc.backend.self_backend_target_match import (
-        is_aarch64_darwin_triple, is_aarch64_linux_triple, is_x86_64_linux_triple,
+        is_aarch64_darwin_triple, is_aarch64_linux_triple, is_wasm64_triple, is_x86_64_linux_triple,
     )
     triple = parser.types.target_triple
-    if is_aarch64_darwin_triple(triple) or is_aarch64_linux_triple(triple):
+    # Itanium 2.3.2 marks a virtual function in the low bit of its address.
+    # A function on wasm64 is a table number, which may be odd, so the mark
+    # goes into the adjustment as on ARM.
+    if is_aarch64_darwin_triple(triple) or is_aarch64_linux_triple(triple) or is_wasm64_triple(triple):
         return True
     if not is_x86_64_linux_triple(triple):
         unsupported(coord, "the member pointer representation of this target is not implemented")

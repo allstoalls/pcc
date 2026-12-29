@@ -850,6 +850,9 @@ class Preprocessor:
                 predefines["__arm64__"] = "1"
         elif machine in ("x86_64", "amd64"):
             predefines["__x86_64__"] = "1"
+        elif machine == "wasm64":
+            for name in ("__wasm__", "__wasm64__"):
+                predefines[name] = "1"
         if target_os == "darwin":
             predefines["__APPLE__"] = "1"
             predefines["__MACH__"] = "1"

@@ -17,7 +17,7 @@ using wint_t = __WINT_TYPE__;
 #else
 #define WCHAR_MIN (-WCHAR_MAX - 1)
 #endif
-#if defined(__PCC_LINUX_GNU__)
+#if defined(__PCC_LINUX_GNU__) || defined(__wasm64__)
 struct __mbstate_t {
     int __count;
     union {
