@@ -322,6 +322,7 @@ SUMS = {
     "loop": 2016, "range": 2016, "call": 2016, "kwcall": 6048, "method": 192,
     "call_value": 2016, "loaded_method": 192, "snapshot_method": 2272,
     "attr": 2016, "instance": 64, "tuple": 64, "list": 64, "dict": 128,
+    "instance_chain": 2080, "instance_cycle": 2143,
     "dict_get": 128, "dict_set": 2, "list_append": 64, "list_iter": 544,
     "str_concat": 448, "int_str": 118, "fstring": 374, "encode": 64,
     "json": 5504, "closure": 2080, "try": 2080, "raise": 64,
@@ -353,6 +354,23 @@ def test_snapshot_reference_restores_shadowed_receiver(monkeypatch, previous):
     module = PERF._load_module(HANDLER / "primitive_ops.py")
     assert module.OPS["snapshot_method"](64) == SUMS["snapshot_method"]
     assert sys.modules["primitive_receiver"] is previous
+
+
+@pytest.mark.parametrize("count", (0, 1, 2, 64, 256, 1024, 2048))
+def test_linked_instances_count_every_value_and_backward_reference(count):
+    operations = PERF._load_module(HANDLER / "primitive_ops.py").OPS
+    total = count * (count + 1) // 2
+    assert operations["instance_chain"](count) == total
+    assert operations["instance_cycle"](count) == total + max(0, count - 1)
+
+
+def test_linked_instances_reject_the_wrong_predecessor(monkeypatch):
+    ops = PERF._load_module(HANDLER / "primitive_ops.py")
+    original = ops.Link
+    monkeypatch.setattr(ops, "Link", lambda value, previous: original(value, None))
+    assert ops.op_instance_chain(3) == 6
+    with pytest.raises(AssertionError, match="previous node"):
+        ops.op_instance_cycle(3)
 
 
 def test_the_primitive_table_names_every_primitive_once():
@@ -419,6 +437,8 @@ def test_smoke_cases_expect_what_cpython_computes(tmp_path):
     assert by_argv[("20", "0", "3", "--summary", "4")] == {"requests": 60}
     assert by_argv[("prim", "kwcall", "64", "0", "1")] == {"operations": 64, "checksum": 6048}
     assert by_argv[("prim", "kwcall", "64", "0", "4")] == {"operations": 256, "checksum": 24192}
+    assert by_argv[("prim", "instance_chain", "64", "0", "1")] == {"operations": 64, "checksum": 2080}
+    assert by_argv[("prim", "instance_cycle", "64", "0", "4")] == {"operations": 256, "checksum": 8572}
     assert by_argv[("prim", "spawn", "64", "0", "4")] == {"operations": 256, "checksum": 256}
     assert PERF.smoke_cases("sync_payload", tmp_path / "sync_payload", HANDLER) == [
         ([str(tmp_path / "sync_payload")], {"stdout": "2666\n"})]

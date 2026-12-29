@@ -145,7 +145,8 @@ ALLOCATIONS = 0
 PRIMITIVES = (
     ("loop", 200000), ("range", 200000), ("call", 100000), ("kwcall", 100000),
     ("call_value", 10000), ("loaded_method", 10000), ("snapshot_method", 10000),
-    ("method", 100000), ("attr", 100000), ("instance", 20000), ("tuple", 20000),
+    ("method", 100000), ("attr", 100000), ("instance", 20000),
+    ("instance_chain", 2048), ("instance_cycle", 2048), ("tuple", 20000),
     ("list", 20000), ("dict", 10000), ("dict_get", 50000), ("dict_set", 50000),
     ("list_append", 32000), ("list_iter", 160000), ("str_concat", 20000),
     ("int_str", 20000), ("fstring", 10000), ("encode", 20000), ("json", 1000),

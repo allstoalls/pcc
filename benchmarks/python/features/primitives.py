@@ -13,6 +13,8 @@ CASES = {
     "core.primitive.method": (primitive_ops.op_method, 192),
     "core.primitive.attr": (primitive_ops.op_attr, 2016),
     "core.primitive.instance": (primitive_ops.op_instance, 64),
+    "core.primitive.instance_chain": (primitive_ops.op_instance_chain, 2080),
+    "core.primitive.instance_cycle": (primitive_ops.op_instance_cycle, 2143),
     "core.primitive.tuple": (primitive_ops.op_tuple, 64),
     "core.primitive.list": (primitive_ops.op_list, 64),
     "core.primitive.dict": (primitive_ops.op_dict, 128),

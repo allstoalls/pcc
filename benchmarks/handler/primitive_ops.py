@@ -145,6 +145,44 @@ def op_instance(count: int) -> int:
     return total
 
 
+class Link:
+    def __init__(self, value, previous):
+        self.value = value
+        self.previous = previous
+        self.next = None
+
+
+def _linked_instances(count: int, backwards: bool) -> int:
+    """Build and walk one chain. Only the backward links create cycles."""
+    first = last = None
+    for index in range(count):
+        node = Link(index + 1, last if backwards else None)
+        if last is None:
+            first = node
+        else:
+            last.next = node
+        last = node
+    total = 0
+    expected = None
+    node = first
+    while node is not None:
+        previous = node.previous
+        if previous is not expected:
+            raise AssertionError("wrong previous node")
+        total += node.value + (1 if previous is not None else 0)
+        expected = node if backwards else None
+        node = node.next
+    return total
+
+
+def op_instance_chain(count: int) -> int:
+    return _linked_instances(count, False)
+
+
+def op_instance_cycle(count: int) -> int:
+    return _linked_instances(count, True)
+
+
 def op_tuple(count: int) -> int:
     total = 0
     index = 0
@@ -338,6 +376,8 @@ OPS = {
     "method": op_method,
     "attr": op_attr,
     "instance": op_instance,
+    "instance_chain": op_instance_chain,
+    "instance_cycle": op_instance_cycle,
     "tuple": op_tuple,
     "list": op_list,
     "dict": op_dict,
