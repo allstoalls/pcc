@@ -8,7 +8,9 @@ from dataclasses import dataclass
 # Both frontends use the owned IR builder.
 from pcc.ir.compat import ir_c as ir
 from pcc.frontends.python.pipeline_targets import host_target_triple
-from pcc.backend.self_backend_target_match import is_aarch64_linux_triple, is_x86_64_linux_triple, target_os_name
+from pcc.backend.self_backend_target_match import (
+    is_aarch64_linux_triple, is_x86_64_linux_triple, is_x86_64_windows_triple, target_os_name,
+)
 from pcc.ir.compat import add_raw_function_attribute
 from pcc.frontends.c.c_abi_layout import (
     AARCH64_RESULT_ADDRESS_TAG,
@@ -2339,6 +2341,21 @@ class CCodeGenerator(
             if i not in pass1:
                 self.codegen(ext)
         self._emit_gnu_initializers()
+        self._close_empty_parameter_lists(node)
+
+    def _close_empty_parameter_lists(self, node):
+        """Define ``T f() {}`` without parameters.
+
+        Its callers may pass any arguments, so it keeps the open type while
+        this unit is lowered. The function itself reads none of them, and an
+        open type would make it save the variadic argument registers.
+        """
+        for ext in node.ext:
+            if isinstance(ext, c_ast.FuncDef) and getattr(ext.decl.type, "args", None) is None:
+                state = self._file_scope_function_states.get(ext.decl.name)
+                function = None if state is None else self.module.globals.get(state.symbol_name)
+                if isinstance(function, ir.Function) and self._is_no_prototype_function_ir_type(function.ftype):
+                    function.ftype = ir.FunctionType(function.ftype.return_type, [], var_arg=False)
 
     def _define_declared_tag(self, ext):
         """Define the tag in ``struct S {...} object;`` before later types use it."""
@@ -6309,6 +6326,9 @@ class CCodeGenerator(
                 return self.codegen_unwind_builtin(callee, node)
             if callee == "__builtin_pcc_pointer_slot":
                 return self._codegen_pointer_slot(node)
+            if (callee in ("__builtin_setjmp", "__builtin_longjmp")
+                    and not is_x86_64_windows_triple(str(self.module.triple))):
+                return self._codegen_builtin_jump(callee, node)
             if callee == "__builtin_trap":
                 return self._codegen_builtin_trap(node)
             if callee == "__builtin_assume":
@@ -7053,6 +7073,34 @@ class CCodeGenerator(
             # The expected value is an ordinary argument with its side effects.
             self.codegen(hint)
         return value, None
+
+    def _codegen_builtin_jump(self, callee, node):
+        """GCC's jump pair, whose buffer has room for five words only.
+
+        That is less than a jmp_buf. The context goes into a slot of the
+        function that saves it, which must still be active for the jump, and
+        the buffer's first word holds the address of the slot.
+        """
+        arguments = list(node.args.exprs) if node.args else []
+        saves = callee == "__builtin_setjmp"
+        if len(arguments) != (1 if saves else 2):
+            raise SemanticError(f"wrong number of arguments to {callee}")
+        buffer, _ = self.codegen(arguments[0])
+        first_word = self.builder.bitcast(buffer, voidptr_t.as_pointer(), name="jump.buffer")
+        name = "_setjmp" if saves else "_longjmp"
+        if name not in self._declared_libc:
+            self._declare_libc(name)
+        _, function = self.lookup(name)
+        if not saves:
+            # GCC accepts only the value 1.
+            self.codegen(arguments[1])
+            context = self.builder.load(first_word, name="jump.context")
+            self.builder.call(function, [context, ir.Constant(int32_t, 1)])
+            return ir.Constant(int64_t, 0), None
+        slot = self._alloca_in_entry(ir.ArrayType(int64_t, 40), "jump.slot")
+        context = self.builder.bitcast(slot, voidptr_t, name="jump.context")
+        self.builder.store(context, first_word)
+        return self.builder.call(function, [context], name="jump.result"), None
 
     def _codegen_builtin_trap(self, node):
         intrinsic = self._get_or_declare_intrinsic("llvm.trap", ir.VoidType(), [])

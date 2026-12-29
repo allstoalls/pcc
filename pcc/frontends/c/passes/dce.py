@@ -202,6 +202,7 @@ class _DeadCodeEliminator(ASTTransformer):
             return
         if isinstance(item, c_ast.Decl) and item.name:
             live_names.discard(item.name)
+            live_names.update(collect_ids(item.type))
             if item.init is not None:
                 live_names.update(collect_ids(item.init))
             return
@@ -287,7 +288,9 @@ class _DeadCodeEliminator(ASTTransformer):
         used_names: set[str] = set()
         for i, item in enumerate(compound.block_items):
             if isinstance(item, c_ast.Decl) and item.name in declared:
-                # Only count IDs in the initializer as uses of OTHER variables
+                # Its type uses OTHER variables in an array length, and so
+                # does its initializer.
+                used_names.update(collect_ids(item.type))
                 if item.init:
                     used_names.update(collect_ids(item.init))
             else:

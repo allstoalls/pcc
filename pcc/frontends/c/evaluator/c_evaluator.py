@@ -962,7 +962,11 @@ def _compile_preprocessed_translation_unit_artifact(
         # Empty-template asm becomes the C it means before any AST pass.
         from pcc.frontends.c.codegen.c_asm import rewrite_empty_templates
         rewrite_empty_templates(ast)
-        if "volatile" in codestr:
+        saves_context = "__builtin_setjmp" in codestr
+        if saves_context:
+            from pcc.frontends.c.codegen.c_volatile import keep_locals_across_builtin_jumps
+            keep_locals_across_builtin_jumps(ast)
+        if saves_context or "volatile" in codestr:
             from pcc.frontends.c.codegen.c_volatile import volatile_functions
             volatile = volatile_functions(ast)
 

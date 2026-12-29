@@ -58,6 +58,38 @@ class _VolatileNames:
         return found
 
 
+def _nodes(root):
+    pending = [root]
+    while pending:
+        node = pending.pop()
+        yield node
+        pending.extend([child for _, child in node.children()])
+
+
+def keep_locals_across_builtin_jumps(ast):
+    """Make the scalar variables of a function that calls __builtin_setjmp volatile.
+
+    GCC keeps an assignment made after the first return, also to a plain
+    variable. C promises that for volatile variables only, and the value
+    passes see one return. A variable whose address is taken stays in memory.
+    """
+    for item in ast.ext or ():
+        if not isinstance(item, c_ast.FuncDef):
+            continue
+        nodes = list(_nodes(item))
+        if not any([isinstance(node, c_ast.ID) and node.name == "__builtin_setjmp" for node in nodes]):
+            continue
+        addressed = {node.expr.name for node in nodes
+                     if isinstance(node, c_ast.UnaryOp) and node.op == "&" and isinstance(node.expr, c_ast.ID)}
+        for node in nodes:
+            if (isinstance(node, c_ast.Decl) and node.name and node.name not in addressed and not node.storage
+                    and (isinstance(node.type, c_ast.PtrDecl)
+                         or isinstance(node.type, c_ast.TypeDecl)
+                         and isinstance(node.type.type, (c_ast.IdentifierType, c_ast.Enum)))
+                    and not _qualified(node.type)):
+                node.type.quals = [*(node.type.quals or ()), "volatile"]
+
+
 def volatile_functions(ast):
     """The names of the functions that may access a volatile object, and the tagged records' members."""
     names = _VolatileNames()

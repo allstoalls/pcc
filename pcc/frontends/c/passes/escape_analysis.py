@@ -164,9 +164,9 @@ class EscapeAnalysisPass(FunctionAnalysisPass):
             # Check for special functions
             if isinstance(node.name, c_ast.ID):
                 callee = node.name.name
-                if callee in ("setjmp", "_setjmp", "sigsetjmp", "__sigsetjmp"):
+                if callee in ("setjmp", "_setjmp", "sigsetjmp", "__sigsetjmp", "__builtin_setjmp"):
                     func_info.has_setjmp = True
-                elif callee == "alloca":
+                elif callee in ("alloca", "__builtin_alloca"):
                     func_info.has_alloca_call = True
             # Analyze arguments — address-of in args means escape
             if node.args:
