@@ -901,9 +901,22 @@ def _collect(pairs, candidate_count: i64) -> i64:
         if (i & (_RETIRED_NODE_POLL_INTERVAL - 1)) == 0:
             pcc_thread_safepoint()
     free(unreachable)
+    # Dropping a survivor's private hold may run a weakref callback or a
+    # finalizer. A borrowed outer table/world still exists after the one
+    # collector-level unlock/resume above. Release those levels only when
+    # there are holds to return; the private arrays and actual RC owners no
+    # longer depend on the collector's now-completed verdict.
+    tail_table_depth: i64 = 0
+    tail_world_depth: i64 = 0
+    if survivor_count > 0:
+        tail_table_depth = pcc_gc_default_table_release_held()
+        tail_world_depth = pcc_thread_world_release_held()
     i = 0
     while i < survivor_count:
         py_decref(load_ptr(survivors, i * 8))
         i = i + 1
     free(survivors)
+    if survivor_count > 0:
+        pcc_thread_world_reacquire_held(tail_world_depth)
+        pcc_gc_default_table_reacquire_held(tail_table_depth)
     return collected

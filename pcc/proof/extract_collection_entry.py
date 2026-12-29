@@ -55,6 +55,15 @@ FINALIZERS = [
     "pcc_gc_default_table_reacquire_held(table_depth)", "_revalidate_callback_holds(callback_holds, unreachable, count)",
     "finalized = 1",
 ]
+TAIL_OPEN = [
+    "tail_table_depth: i64 = 0", "tail_world_depth: i64 = 0",
+    "if survivor_count > 0:\n    tail_table_depth = pcc_gc_default_table_release_held()\n    tail_world_depth = pcc_thread_world_release_held()",
+]
+TAIL_CLOSE = "if survivor_count > 0:\n    pcc_thread_world_reacquire_held(tail_world_depth)\n    pcc_gc_default_table_reacquire_held(tail_table_depth)"
+PRIVATE_TAIL = TAIL_OPEN + [
+    "i = 0", "while i < survivor_count:\n    py_decref(load_ptr(survivors, i * 8))\n    i = i + 1",
+    "free(survivors)", TAIL_CLOSE, "return collected",
+]
 PROTOCOL_NAMES = {
     "collecting_slot", "pcc_resume_world", "pcc_stop_the_world",
     "pcc_thread_world_release_held", "pcc_thread_world_reacquire_held",
@@ -76,6 +85,7 @@ def collection_paths(body):
     windows = 0
     exits_valid = True
     position = 0
+    tail_checked = False
     while position < len(body) - 1:
         statement = body[position]
         if not finished and plain(statement) == FINISH[0]:
@@ -94,10 +104,15 @@ def collection_paths(body):
             if steps == FINISH + ["return 0"]:
                 position += 1
                 continue
+        if finished and plain(statement) == TAIL_OPEN[0]:
+            tail_checked = [plain(s) for s in body[position:]] == PRIVATE_TAIL
+            if not tail_checked:
+                exits_valid = False
+            break
         if touches_protocol(statement):
             exits_valid = False
         position += 1
-    return finished and exits_valid, windows == 1
+    return finished and exits_valid and tail_checked, windows == 1
 
 
 def only_known_addresses(trees, binding):

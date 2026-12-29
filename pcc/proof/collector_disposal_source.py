@@ -95,8 +95,16 @@ These functions are the loops of ``_collect``. This is the rest of it:
         pcc_resume_world()
         collect_drain(collected, unreachable)
         free(unreachable)
+        tail_table_depth: i64 = 0
+        tail_world_depth: i64 = 0
+        if survivor_count > 0:
+            tail_table_depth = pcc_gc_default_table_release_held()
+            tail_world_depth = pcc_thread_world_release_held()
         collect_release(survivor_count, survivors)
         free(survivors)
+        if survivor_count > 0:
+            pcc_thread_world_reacquire_held(tail_world_depth)
+            pcc_gc_default_table_reacquire_held(tail_table_depth)
         return collected
 
 The loops are translated without these statements:

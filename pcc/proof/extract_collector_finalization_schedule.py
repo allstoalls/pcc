@@ -17,6 +17,7 @@ from pathlib import Path
 import sys
 
 from pcc.proof import extract
+from pcc.proof.extract_collection_entry import TAIL_OPEN, TAIL_CLOSE
 from pcc.proof.extract_root_transfer import validate_bindings
 
 SOURCE = Path(extract.RUNTIME) / "freestanding_gc_backend0_collector.py"
@@ -124,7 +125,13 @@ def segment(source):
     clears = [i for i, s in enumerate(body) if statement(s, "collect_clear(count, unreachable)")]
     require(len(holds) == len(clears) == 1 and holds[0] < clears[0], "hold/clear boundaries")
     a, b = holds[0], clears[0] + 1
-    require(not named_calls(body[:a] + body[b:], UNIQUE), "effect escaped hold/clear segment")
+    # A second synchronized handoff belongs to the private survivor-release
+    # tail, *after* collecting is cleared. Exclude only that exact tail from
+    # the hold-to-clear call census.
+    tail = TAIL_OPEN + ["collect_release(survivor_count, survivors)", "free(survivors)",
+                        TAIL_CLOSE, "return collected"]
+    require([ast.unparse(s) for s in body[-len(tail):]] == tail, "private survivor handoff")
+    require(not named_calls(body[:a] + body[b:-len(tail)], UNIQUE), "effect escaped hold/clear segment")
     relevant = body[a:b]
     # Each critical operation occurs exactly once in source. An event is
     # repeated dynamically only if the actual supported source says so.

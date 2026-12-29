@@ -171,13 +171,17 @@ class LateWeakrefCollection(WeakBatch):
         self.global_store("pcc_gc_table_lock_depth", self.table_depth)
 
     def release_for_user_code(self):
-        assert self.stopped and self.global_load("py_gc_collecting")
         assert self.table_depth == 0
+        if not self.stopped:
+            return 0
         self.stopped = False
         return 1
 
     def reacquire_after_user_code(self, depth):
-        assert depth == 1 and self.global_load("py_gc_collecting")
+        if depth == 0:
+            assert not self.stopped
+            return
+        assert depth == 1
         self.stop()
 
     def resume(self):
