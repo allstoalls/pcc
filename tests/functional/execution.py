@@ -19,13 +19,14 @@ import pytest
 from pcc.backend.owned_object_emit import emit_owned_object
 from pcc.ir.functional.primitives import LIBRARY
 from tests.java.object_execution import (
-    DARWIN, DARWIN_STARTUP, HOST, LINUX_STARTUP, Outcome, UNAVAILABLE, c_object, observer_object,
+    DARWIN, DARWIN_STARTUP, HOST, LINUX_STARTUP, PROGRAM, WASM64, Outcome, UNAVAILABLE, c_object, command,
+    link_wasm64_observed, observer_object,
 )
 
 
 RUNTIME_OBSERVER = Path(__file__).with_name("RuntimeObserve.c")
 RUNTIME_FUNCTIONS = ("pcc_debug_fatal_py", "pcc_rt_object_alloc", "pcc_rt_object_free", "pcc_rt_object_pool")
-NO_LIBRARY = None if HOST == DARWIN else UNAVAILABLE or "the static test link has no C library"
+NO_LIBRARY = None if HOST in (DARWIN, WASM64) else UNAVAILABLE or "the static test link has no C library"
 
 
 def programs(directory, suffix, *calling):
@@ -40,6 +41,8 @@ def link(module, entry="run", objects=()):
     used = sorted(item.name for item in module.functions if item.is_declaration and item.name in LIBRARY)
     assert not (used and NO_LIBRARY), (NO_LIBRARY, used)
     program = emit_owned_object(str(module), HOST)
+    if HOST == WASM64:
+        return link_wasm64_observed(entry, [*objects, program])
     if HOST == DARWIN:
         from pcc.backend import macho_exec, macho_obj
         from pcc.backend.arm64_asm_driver import assemble_file
@@ -59,12 +62,12 @@ def execute(module, directory, rounds=1, timeout=20, text="", objects=()):
     the end of every object. Then it may keep three of each size, and must behave
     alike. Outcome.growth is what the last round kept.
     """
-    path = Path(directory) / "program"
+    path = Path(directory) / PROGRAM
     path.unlink(missing_ok=True)  # macOS kills a program whose signed file was rewritten in place.
     path.write_bytes(link(module, objects=objects))
     os.chmod(path, 0o755)
     alone, keeping = (Outcome(subprocess.run(
-        [str(path), "0", str(rounds), kept], input=text.encode(), capture_output=True, timeout=timeout, cwd=directory))
+        [*command(path), "0", str(rounds), kept], input=text.encode(), capture_output=True, timeout=timeout, cwd=directory))
         for kept in "03")
     for name in ("status", "output", "errors", "growth"):
         assert getattr(keeping, name) == getattr(alone, name), "kept dead objects change the " + name

@@ -74,6 +74,7 @@ def test_remove_owns_file_and_empty_directory_semantics(tmp_path):
             "_openat",
             "_pcc_errno_get",
             "_pcc_errno_message_into",
+            "_pcc_errno_public",
             "_pcc_errno_set",
             "_pipe",
             "_posix_spawn",
@@ -96,6 +97,7 @@ def test_remove_owns_file_and_empty_directory_semantics(tmp_path):
             "memcpy",
             "pcc_initial_envp",
             "pcc_errno_get",
+            "pcc_errno_public",
             "pcc_errno_message_into",
             "pcc_errno_set",
         }

@@ -3,8 +3,13 @@
 The program, the C observer (ObjectRuntimeObserve.c) and a startup are
 compiled, assembled and linked by PCC alone for the host: arm64 Mach-O on
 Apple silicon, x86-64 ELF on Linux.
+
+With PCC_TEST_OBJECT_TARGET=wasm64-unknown-unknown the same tests build and run
+WebAssembly. That needs the target's runtime archive (scripts/build_runtime_archive.py),
+which has the C library, and a JavaScript engine.
 """
 import functools
+import os
 from pathlib import Path
 import platform
 import re
@@ -16,10 +21,23 @@ import pytest
 
 from pcc.frontends.java import compile_sources
 
-LINUX, DARWIN = "x86_64-unknown-linux-gnu", "arm64-apple-darwin"
-HOST = (DARWIN if sys.platform == "darwin" and platform.machine() == "arm64"
-        else LINUX if sys.platform == "linux" and platform.machine() == "x86_64" else None)
+LINUX, DARWIN, WASM64 = "x86_64-unknown-linux-gnu", "arm64-apple-darwin", "wasm64-unknown-unknown"
+CHOSEN = os.environ.get("PCC_TEST_OBJECT_TARGET", "")
+assert CHOSEN in ("", WASM64), CHOSEN
+HOST = CHOSEN or (DARWIN if sys.platform == "darwin" and platform.machine() == "arm64"
+                  else LINUX if sys.platform == "linux" and platform.machine() == "x86_64" else None)
 UNAVAILABLE = None if HOST else "requires an arm64 Darwin or x86-64 Linux host for owned execution"
+if HOST == WASM64:
+    from tests import wasm64_host
+    UNAVAILABLE = wasm64_host.UNAVAILABLE or None
+# The name of an executable, and what runs it.
+PROGRAM = "program.mjs" if HOST == WASM64 else "program"
+
+
+def command(path):
+    return [*wasm64_host.engine(), str(path)] if HOST == WASM64 else [str(path)]
+
+
 OBSERVER = Path(__file__).with_name("ObjectRuntimeObserve.c")
 
 DARWIN_STARTUP = """.section __TEXT,__text,regular,pure_instructions
@@ -67,6 +85,28 @@ observe_exit:
   mov eax, 60
   syscall
 """
+WASM64_STARTUP = """target triple = "wasm64-unknown-unknown"
+declare i32 @observe(i32, ptr)
+declare void @"ENTRY"(i32)
+declare i64 @write(i32, ptr, i64)
+declare void @_exit(i32)
+define i32 @main(i32 %count, ptr %arguments, ptr %environment) {
+  %status = call i32 @observe(i32 %count, ptr %arguments)
+  ret i32 %status
+}
+define void @observed_entry(i32 %selector) {
+  call void @"ENTRY"(i32 %selector)
+  ret void
+}
+define void @observe_write(i32 %descriptor, ptr %text, i64 %length) {
+  %written = call i64 @write(i32 %descriptor, ptr %text, i64 %length)
+  ret void
+}
+define void @observe_exit(i32 %status) {
+  call void @_exit(i32 %status)
+  ret void
+}
+"""
 
 
 def forbidden(*args, **kwargs):
@@ -92,10 +132,32 @@ def observer_object():
     return c_object(OBSERVER.name, OBSERVER, OBSERVER.read_text(encoding="utf-8"))
 
 
+@functools.lru_cache(maxsize=1)
+def wasm64_library():
+    """What the target's runtime defines. The archive must be there: tests start no build."""
+    from pcc.backend.wasm64_program import library_definitions
+    from pcc.driver.cli_program_link import runtime_archive
+    return library_definitions(str(runtime_archive(WASM64)))
+
+
+def link_wasm64_observed(entry, objects):
+    """A script that runs the observer around ENTRY of the objects."""
+    from pcc.backend.c_library_names import library_aliases
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.backend.wasm64_link import link_wasm64
+    from pcc.backend.wasm64_program import HOST_FUNCTIONS, package_wasm64_program
+    parts = [emit_owned_object(WASM64_STARTUP.replace("ENTRY", entry), WASM64), observer_object(), *objects]
+    module = link_wasm64([("part" + str(index), data) for index, data in enumerate(parts)], ["_start"],
+                         archive=wasm64_library(), host_functions=HOST_FUNCTIONS, aliases=library_aliases())
+    return package_wasm64_program(module, PROGRAM)
+
+
 def link_program(compilation):
     """The complete host executable image around `static void run(int selector)`."""
     assert compilation.managed_runtime and compilation.entry[1] == "(I)V"
     symbol = compilation.entry_symbol
+    if HOST == WASM64:
+        return link_wasm64_observed(symbol, [compilation.emit_object()])
     if HOST == DARWIN:
         from pcc.backend import macho_exec, macho_obj
         from pcc.backend.arm64_asm_driver import assemble_file
@@ -131,7 +193,7 @@ def compile_and_link(sources, entry_class, directory, assertions=False):
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(subprocess, "Popen", forbidden)
         image = link_program(compile_for_host(sources, entry_class, assertions=assertions))
-    executable = Path(directory) / "program"
+    executable = Path(directory) / PROGRAM
     executable.write_bytes(image)
     executable.chmod(0o755)
     return executable
@@ -150,4 +212,4 @@ def build_calls(sources, calls, directory):
 
 
 def run_call(executable, selector, rounds=1):
-    return Outcome(subprocess.run([str(executable), str(selector), str(rounds)], capture_output=True, timeout=20))
+    return Outcome(subprocess.run([*command(executable), str(selector), str(rounds)], capture_output=True, timeout=20))

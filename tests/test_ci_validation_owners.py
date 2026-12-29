@@ -61,6 +61,7 @@ SHARED_DARWIN_MODULES = {
     "python/test_aarch64_frame_slot_pairs": {(): 1}, "python/test_aarch64_frameless_forwarding": {(): 12},
     "python/test_aarch64_sp_relative_frame_slots": {(): 1}, "python/test_arm64_asm_driver": {("cc",): 11},
     "python/test_arm64_encode": {("cc",): 4}, "python/test_darwin_tls_leaf_protection": {(): 4},
+    "python/test_freestanding_zlib": {("cc",): 21},
     "python/test_macho_archive": {("cc",): 6}, "python/test_macho_codesign": {("cc",): 9},
     "python/test_macho_exec_link": {("cc",): 28}, "python/test_macho_link_cc_objects": {("cc",): 5},
     "python/test_macho_link_relocatable": {("cc",): 10}, "python/test_macho_obj_data_section": {("cc",): 5},

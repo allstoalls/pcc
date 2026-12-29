@@ -3967,7 +3967,7 @@
     {
       "domain": "shared",
       "lane": "ordinary",
-      "nodeid": "tests/c/test_owned_shared_api.py::test_owned_shared_library_binds_libsystem_math_and_string_calls",
+      "nodeid": "tests/c/test_owned_shared_api.py::test_owned_shared_library_owns_math_and_string_calls",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -4691,6 +4691,153 @@
       "nodeid": "tests/python/test_darwin_tls_leaf_protection.py::test_protected_tls_executes_with_owned_c_driver[True]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_each_library_reads_what_the_other_writes[empty]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_each_library_reads_what_the_other_writes[one]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_each_library_reads_what_the_other_writes[three]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_each_library_reads_what_the_other_writes[zeros]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_each_library_reads_what_the_other_writes[text]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_each_library_reads_what_the_other_writes[steep]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_each_library_reads_what_the_other_writes[noise]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_each_library_reads_what_the_other_writes[far]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_each_library_reads_what_the_other_writes[block]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_each_library_reads_what_the_other_writes[over a block]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_a_stream_may_stop_after_any_byte[15]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_a_stream_may_stop_after_any_byte[-15]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_a_stream_may_stop_after_any_byte[31]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_a_flush_makes_the_input_readable_once_and_a_copy_goes_on_alike",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_dictionaries[15]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_dictionaries[-15]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_gzip_headers_with_every_field",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_damaged_streams_end_as_in_zlib[15]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_damaged_streams_end_as_in_zlib[-15]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_damaged_streams_end_as_in_zlib[31]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
+    },
+    {
+      "domain": "shared",
+      "lane": "ordinary",
+      "nodeid": "tests/python/test_freestanding_zlib.py::test_checksums_and_their_combination",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": ["cc"]}
     },
     {
       "domain": "shared",
