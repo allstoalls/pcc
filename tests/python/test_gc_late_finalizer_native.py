@@ -151,7 +151,7 @@ def test_actual_bounded_retry_keeps_unsettled_graph():
     # valid batch after each window, with the same pending class state.
     model.ns["_revalidate_callback_holds"]=lambda *args: None
     model.ns["_recheck_batch"]=lambda *args: None
-    model.ns["_settle_late_finalizers"](records,unreachable,3,scope)
+    assert model.ns["_settle_late_finalizers"](records,unreachable,3,scope,1)==1
     assert attempts==[objects[0]]*3
     assert all(model.load(model.index[obj],16)&1 for obj in objects)
     assert model.stopped and model.table_depth==1

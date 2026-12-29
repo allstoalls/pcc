@@ -12,9 +12,9 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 ROOT = Path(extract.RUNTIME)
 FILES = {
     "freestanding_gc_backend0_collector.py": {
-        "_settle_late_finalizers": "8d27f3adb91ef084835e04336e5fb708b15b28d759e2373cdc12ccc853c8befe",
-        "_collect": "10698c58a4082f933d07d71f39154109a655399fd056917546994687ad52aae4",
-        "_settle_value_only_clear": "43424bc763fe1d7042d5276709bf9e413fbc86ddd798c887c2420581b0205279",
+        "_settle_late_finalizers": "afdb2d64e559317dbbc19b371412fd1f00faf739e5e81b594988662d2315bb87",
+        "_collect": "fa7651b05755d703917fef93cd2efb88a1d412af3571f095691d1a985d950b90",
+        "_settle_value_only_clear": "aaadb8ce0db48a45407d13dc07815ada52a43761d769bfb1a65c002bdc2c8f2f",
         "_open_deferred_drops": "134dd7cdeb514a33306ec625683c884f2260aa5bc1020e0aaab389760f27e454",
         "_close_deferred_drops": "24838e019678169cd2f74ca45fa06dd36f62a19a16b5122fa74e3c599bf802c7",
         "pcc_gc_defer_last_drop": "7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07",

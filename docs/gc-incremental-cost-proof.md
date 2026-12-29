@@ -313,3 +313,88 @@ The two archive matrices were not paired AB/BA runs; their numbers cannot
 establish a performance improvement or regression from the synchronization
 changes. The repeated measurements do not turn the conditional pause
 bound into a real-time guarantee.
+
+## 6. Corrected exact-collector interval accounting
+
+The previous `_collect` clock token spanned the complete call, including
+unlocked weak/finalizer/extension-clear callback windows. This was an
+actual measurement defect, not a failure of the configured soft deadline.
+A direct-value C extension cycle with a real unlocked 50 ms clear
+reproduced it: one sample reported 50,173 µs of STW despite the callback
+observing a resumed world and no no-park lease.
+
+The source now records the preceding stopped interval immediately before
+each all-depth world release, and replaces its timestamp immediately after
+reacquisition. Both bounded settlement helpers return the latest timestamp,
+including early raw-clear/late-finalizer returns. Final exits record the
+current interval once. The legacy inclusive call metric is unchanged.
+The [source-bound interval proof](../pcc/proof/gc_stw_intervals.py) proves
+measured sample count = user windows + 1, stopped/gap partition, sum
+and maximum accounting, at most one microsecond of zero-duration clamp
+per sample, and invariance of the measured samples under any change
+to an unlocked gap. Successful stop rendezvous and release-boundary
+latency are excluded exactly as before; this is not a hard real-time bound.
+The independent checker verified 195 declarations. If every measured
+stop has the separately established soft bound b+u+t, the maximum
+recorded sample is at most b+u+t+1 (the one-tick clamp). This is a
+composition of conditional bounds, not a guarantee those premises hold.
+
+Same source and original/corrected owned binaries, six alternating
+process pairs, median microseconds:
+
+| Metric | Original | Corrected |
+|--|--:|--:|
+| Complete collection elapsed | 50,249 | 50,175.5 |
+| Unlocked callback | 50,000 | 50,000 |
+| STW sample count | 1 | 2 |
+| STW sample sum | 50,233.5 | 161.5 |
+| Max STW sample | 50,233.5 | 145 |
+
+This is a correction of **measurement**, not a 346× compiler/runtime
+performance improvement. Each run reclaimed its cycle. The test asserts
+the measured sum fits inside the measured complete call *minus the actual
+unlocked callback*, with only the per-sample clamp allowance, not an
+arbitrary machine-dependent time threshold. Native control also covers
+ordinary C-extension finalizer, quiet collection, and a nonbreaking
+clear that retains its object.
+
+[Original/corrected callback reproducer](reproducers/gc_stw_callback_metric.c);
+[raw paired observations](evidence/gc/gc-stw-interval-ab.json).
+Original archive `ddd415fff6b6f52915f5eb18a9b22dc3e8dc65f6dcb05fc9559b8cdb360efb99`;
+corrected source-current owned archive
+`97d0b7235e6ad4d12a64004d4480f183cb94161b6fc1380a18cbb24ce64dd4be`.
+Source SHA-256 `2d8c8bd25fe80bc049cae17f2fb06ac92c3a6b0cb737cbe1fd6753176705edd5`;
+original binary `bcf844463fb619ddac3ea500e19659adb9b38a5227165b5763f326c4ee082f0a`;
+corrected binary `2b2af79a9c77632350ebfbafce8c218f170ec819d0fd1144d759c0e4f0e0e242`;
+raw JSON `9df77a1666dd1cc6a3dbeab14e71d6e46f8677ead7da9bcb4527b5376abefb0e`.
+
+### Rechecked incremental/generational cost matrix
+
+The full original corpus of 160 runs (105 full, 55 young/middle) was
+re-executed on the corrected source-current archive, with five alternating
+fresh-process repetitions per case, retaining the original expected
+reclamation and live-graph checks. See the
+[raw matrix and provenance](../benchmarks/results/gc-cost-linux-x86_64-stw-intervals.json).
+Selected current medians:
+
+- 2,000 → 16,000 pairs, degree 2: meter 28,815 → 228,585 (7.93× for
+  8× population); CPU 0.922 → 7.348 ms, max STW 0.147 → 0.969 ms.
+- Fixed 2,000 pairs, degree 2 → 128: meter 28,815 → 28,855
+  (+0.139%), CPU 0.805 → 14.787 ms, max STW 0.127 → 2.347 ms.
+  The meter is not an accurate physical slot-cost proxy.
+- A connected 16,000-node giant at 100 µs budget: max STW median
+  2.850 ms (28.5× configured budget), observer gate median 6.647 ms.
+- Complete young log, 2,000 young pairs, old population 2,000 → 64,000:
+  4,001 hints in both cases, CPU 0.566 → 0.661 ms. Lost log (128 chunks)
+  changes cost domain: 70,000 young pairs, old population 2,000 or 64,000,
+  max STW medians 89.147 and 73.507 ms respectively.
+- Concurrent full pass at 100 µs, 16,000 pairs: max STW median
+  1.122 → 0.258 ms, observer maximum median 7.014 → 2.220 ms,
+  aggregate cycle CPU 10.840 → 32.770 ms. This is a cost tradeoff, not
+  application QPS. The matrix was not an isolated before/after speed test.
+
+These observations match the existing conditional structural bounds and
+show why physical slots, connected-piece shape, root scans, lost log,
+rechecks and scheduling must remain separate cost parameters. The timing
+repair measures the actual supported stop segments; it does not enforce
+the 100 µs target.

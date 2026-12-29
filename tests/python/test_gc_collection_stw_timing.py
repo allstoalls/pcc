@@ -151,8 +151,13 @@ class CollectionWindow:
             self.events.append("record")
             actual_record(start, end)
 
+        def atomic_store32(name,offset,value,order):
+            assert order=="release"
+            self.memory.store(name,offset,value,4)
+
         self.ns.update({
             RECORD: record,
+            "atomic_store_i32": atomic_store32,
             "pcc_runtime_monotonic_us": lambda: self.clock,
             "pcc_platform_monotonic_us": lambda: self.clock,
             "pcc_gc_record_explicit_pause": self.ns["pcc_gc_tracing_record_pause"],
@@ -183,6 +188,7 @@ class CollectionWindow:
             "_finish_subset": lambda: self.advance("subset_finish", 2),
             "_prepare_subset": lambda pairs, count: count,
             "_recompute_reachability": lambda: self.advance("mark", 13),
+            "pcc_gc_backend0_cext_edge_mode": lambda enabled: 0,  # no extension values in this empty inventory
             "py_weakref_queue_gc0_batch": lambda *args: self.advance("weak", 7) or 0,
             # The late clear closes the early pass's weak window over the
             # late list only (empty here).

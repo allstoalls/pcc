@@ -17,7 +17,7 @@ from pathlib import Path
 import sys
 
 from pcc.proof import extract
-from pcc.proof.extract_collection_entry import TAIL_OPEN, TAIL_CLOSE, raw_handoff_valid
+from pcc.proof.extract_collection_entry import TAIL_OPEN, TAIL_CLOSE, raw_handoff_valid, PAUSE_END, PAUSE_RESTART, LATE_CALL
 from pcc.proof.extract_root_transfer import validate_bindings
 
 SOURCE = Path(extract.RUNTIME) / "freestanding_gc_backend0_collector.py"
@@ -139,7 +139,7 @@ def segment(source):
     # The raw clear transaction has a separate source-bound scope proof.
     # Require its complete handoff before specializing the branch away.
     require(raw_handoff_valid(tree, whole), "value-only callback scope")
-    raw_branches = [s for s in relevant if isinstance(s, ast.If) and ast.unparse(s.test) == "raw_seen != 0"]
+    raw_branches = [s for s in relevant if isinstance(s, ast.If) and ast.unparse(s.test) == "raw_seen != 0 and finalized == 0"]
     require(len(raw_branches) == 1, "value-only branch scope")
     relevant = [s for s in relevant if s is not raw_branches[0]]
     # Counted last-drop transfer has a separate TLS/queue proof. The
@@ -161,9 +161,20 @@ def segment(source):
     # Negative source controls intentionally rearrange callback events;
     # require each scope operation exactly once, and let the dedicated
     # source theorem prove their positions in the actual collector.
-    for effect in ("_close_deferred_drops(deferred_drops)", "_open_deferred_drops(deferred_drops)"):
+    for effect in ("_close_deferred_drops(deferred_drops)", "_open_deferred_drops(deferred_drops)", PAUSE_END, PAUSE_RESTART):
         require(seq.count(effect)==1, "deferred drop scope transfer")
         cb.body = [s for s in cb.body if ast.unparse(s)!=effect]
+    # The late-settlement timestamp is threaded through an exact assignment.
+    # Its interval ledger is independent of the graph phase event.
+    late = [s for s in ast.walk(ast.Module(body=relevant,type_ignores=[]))
+            if isinstance(s,ast.Assign) and ast.unparse(s)=="collection_stw_start = " + LATE_CALL]
+    require(len(late)==1, "late settlement timing token")
+    class ProjectLate(ast.NodeTransformer):
+        def visit_Assign(self,node):
+            if node is late[0]:
+                return ast.copy_location(ast.parse("_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops)").body[0],node)
+            return node
+    relevant = [ProjectLate().visit(s) for s in relevant]
     # Each critical operation occurs exactly once in source. An event is
     # repeated dynamically only if the actual supported source says so.
     seen = [name for name, _ in named_calls(relevant, UNIQUE)]

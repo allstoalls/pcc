@@ -25,7 +25,7 @@ def test_late_finalizer_source():
     ("        pcc_gc_backend0_mark_reachable(load_ptr(node, 0))", "        pass"),
     ("index = _pending_finalizer_index(unreachable, count, index + 1)",
      "index = _pending_finalizer_index(unreachable, count, index)"),
-    ("        _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops)","        pass"),
+    ("        collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)","        pass"),
 ])
 def test_changed_late_finalizer_source_refused(tmp_path,old,new):
     for file in projection.FILES:

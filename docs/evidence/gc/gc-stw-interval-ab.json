@@ -1,0 +1,122 @@
+[
+  {
+    "pair": 0,
+    "tag": "A",
+    "collected": 1,
+    "unlocked_callback_us": 50022,
+    "elapsed_us": 50364,
+    "stw_count": 1,
+    "stw_sum_us": 50324,
+    "stw_max_us": 50324
+  },
+  {
+    "pair": 0,
+    "tag": "B",
+    "collected": 1,
+    "unlocked_callback_us": 50000,
+    "elapsed_us": 51707,
+    "stw_count": 2,
+    "stw_sum_us": 995,
+    "stw_max_us": 845
+  },
+  {
+    "pair": 1,
+    "tag": "B",
+    "collected": 1,
+    "unlocked_callback_us": 50000,
+    "elapsed_us": 50178,
+    "stw_count": 2,
+    "stw_sum_us": 163,
+    "stw_max_us": 147
+  },
+  {
+    "pair": 1,
+    "tag": "A",
+    "collected": 1,
+    "unlocked_callback_us": 50000,
+    "elapsed_us": 50314,
+    "stw_count": 1,
+    "stw_sum_us": 50289,
+    "stw_max_us": 50289
+  },
+  {
+    "pair": 2,
+    "tag": "A",
+    "collected": 1,
+    "unlocked_callback_us": 50901,
+    "elapsed_us": 51100,
+    "stw_count": 1,
+    "stw_sum_us": 51094,
+    "stw_max_us": 51094
+  },
+  {
+    "pair": 2,
+    "tag": "B",
+    "collected": 1,
+    "unlocked_callback_us": 50000,
+    "elapsed_us": 50159,
+    "stw_count": 2,
+    "stw_sum_us": 145,
+    "stw_max_us": 128
+  },
+  {
+    "pair": 3,
+    "tag": "B",
+    "collected": 1,
+    "unlocked_callback_us": 50000,
+    "elapsed_us": 50173,
+    "stw_count": 2,
+    "stw_sum_us": 160,
+    "stw_max_us": 143
+  },
+  {
+    "pair": 3,
+    "tag": "A",
+    "collected": 1,
+    "unlocked_callback_us": 50000,
+    "elapsed_us": 50175,
+    "stw_count": 1,
+    "stw_sum_us": 50169,
+    "stw_max_us": 50169
+  },
+  {
+    "pair": 4,
+    "tag": "A",
+    "collected": 1,
+    "unlocked_callback_us": 50000,
+    "elapsed_us": 50170,
+    "stw_count": 1,
+    "stw_sum_us": 50164,
+    "stw_max_us": 50164
+  },
+  {
+    "pair": 4,
+    "tag": "B",
+    "collected": 1,
+    "unlocked_callback_us": 50000,
+    "elapsed_us": 50155,
+    "stw_count": 2,
+    "stw_sum_us": 143,
+    "stw_max_us": 129
+  },
+  {
+    "pair": 5,
+    "tag": "B",
+    "collected": 1,
+    "unlocked_callback_us": 50000,
+    "elapsed_us": 50229,
+    "stw_count": 2,
+    "stw_sum_us": 217,
+    "stw_max_us": 204
+  },
+  {
+    "pair": 5,
+    "tag": "A",
+    "collected": 1,
+    "unlocked_callback_us": 50000,
+    "elapsed_us": 50184,
+    "stw_count": 1,
+    "stw_sum_us": 50178,
+    "stw_max_us": 50178
+  }
+]

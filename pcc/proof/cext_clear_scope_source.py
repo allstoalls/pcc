@@ -7,8 +7,9 @@ selection. Otherwise it has counted collection holds, captures their
 object identities and considers one attempt per current candidate. The
 clear callback is gated by current unreachable/owned/live identity,
 a tp_clear callback and positive detection of a value-only traversal.
+If any earlier user window ran, the raw cut declines the stale verdict.
 The callback is called after releasing all held table and world levels,
-then restores them, revalidates owned identities and recomputes the
+then restores them, renews the stopped-interval timestamp, revalidates owned identities and recomputes the
 current value graph. Any newly pending weak or finalizer work excludes
 further raw clear attempts. The final disposal verdict is recomputed
 with value mode off, and other late settlement stays in the existing
@@ -47,3 +48,6 @@ def after_recheck(c: Candidate,current_identity: Bool,reachable: Bool,safe: Bool
 
 def initial_value_used(seen: Bool,safe_batch: Bool) -> Bool:
     return seen and safe_batch
+
+def raw_window_may_run(seen: Bool,prior_user_window: Bool) -> Bool:
+    return seen and not prior_user_window

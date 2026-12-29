@@ -8,14 +8,14 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized,validate_bindings
 
 ROOT=Path(extract.RUNTIME)
-PINS={'freestanding_gc_backend0_collector.py': {'_collect': '10698c58a4082f933d07d71f39154109a655399fd056917546994687ad52aae4',
+PINS={'freestanding_gc_backend0_collector.py': {'_collect': 'fa7651b05755d703917fef93cd2efb88a1d412af3571f095691d1a985d950b90',
                                            '_raw_clear_admitted': '16e359bf182f6a724177c327d422b25fc725db1efd35d441c55ebe7475f65a57',
-                                           '_settle_value_only_clear': '43424bc763fe1d7042d5276709bf9e413fbc86ddd798c887c2420581b0205279',
+                                           '_settle_value_only_clear': 'aaadb8ce0db48a45407d13dc07815ada52a43761d769bfb1a65c002bdc2c8f2f',
                                            '_capture_callback_holds': 'a4835a2e3bf9f2e8d7c27fd0005379835fe960d1a09796d2f8e87899ba0372ee',
                                            '_revalidate_callback_holds': '40a3339623dee6947efe14767441d20aa21d5dec2354390b9f4c05003dbfb43b',
                                            '_recheck_batch': 'a251f1284cb1f16ee6a25e7e4b48a48871c1a948137e4fae4eb472ea85012b49',
                                            '_append_dropped_holds': '0a5557aa340ac019b3a1d107299ab0a2c814959e0464296a0ebd41073d530585',
-                                           '_settle_late_finalizers': '8d27f3adb91ef084835e04336e5fb708b15b28d759e2373cdc12ccc853c8befe'},
+                                           '_settle_late_finalizers': 'afdb2d64e559317dbbc19b371412fd1f00faf739e5e81b594988662d2315bb87'},
  'freestanding_gc_backend0_slots.py': {'pcc_gc_backend0_cext_edge_mode': '7e9697f196ca34c852c03a1d8b09607cf80895df5cd60682df32808131b873f7',
                                        '_readonly_edges': '27ce3499b3260b803de4fce2cfe210cf6bd0ed338545600b7f374a84a814c2d7',
                                        '_subtract_value': '695ed90dc08f1d54cd6b577f26e0a6fb2e179c4972f9e819ac9f992658d9ae70',
@@ -46,8 +46,9 @@ selection. Otherwise it has counted collection holds, captures their
 object identities and considers one attempt per current candidate. The
 clear callback is gated by current unreachable/owned/live identity,
 a tp_clear callback and positive detection of a value-only traversal.
+If any earlier user window ran, the raw cut declines the stale verdict.
 The callback is called after releasing all held table and world levels,
-then restores them, revalidates owned identities and recomputes the
+then restores them, renews the stopped-interval timestamp, revalidates owned identities and recomputes the
 current value graph. Any newly pending weak or finalizer work excludes
 further raw clear attempts. The final disposal verdict is recomputed
 with value mode off, and other late settlement stays in the existing
@@ -86,6 +87,9 @@ def after_recheck(c: Candidate,current_identity: Bool,reachable: Bool,safe: Bool
 
 def initial_value_used(seen: Bool,safe_batch: Bool) -> Bool:
     return seen and safe_batch
+
+def raw_window_may_run(seen: Bool,prior_user_window: Bool) -> Bool:
+    return seen and not prior_user_window
 '''
 
 if __name__=="__main__":

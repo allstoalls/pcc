@@ -85,23 +85,25 @@ rest of it:
             callback_holds = _capture_callback_holds(unreachable, count)
             _close_deferred_drops(deferred_drops)
             table_depth: i64 = pcc_gc_default_table_release_held()
+            pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
             depth: i64 = pcc_thread_world_release_held()
             if weak_callbacks > 0:
                 py_weakref_run_queued_callbacks(pending_cell, 1)
             _maybe_finalize_unreachable(callback_holds, count)
             pcc_thread_world_reacquire_held(depth)
+            collection_stw_start = pcc_platform_monotonic_us()
             pcc_gc_default_table_reacquire_held(table_depth)
             _open_deferred_drops(deferred_drops)
             _revalidate_callback_holds(callback_holds, unreachable, count)
             finalized = 1
-        if raw_seen != 0:
+        if raw_seen != 0 and finalized == 0:
             if ptr_is_null(callback_holds) != 0:
                 callback_holds = _capture_callback_holds(unreachable, count)
-            _settle_value_only_clear(callback_holds, unreachable, count, deferred_drops)
+            collection_stw_start = _settle_value_only_clear(callback_holds, unreachable, count, deferred_drops, collection_stw_start)
             finalized = 1
         if weak_callbacks != 0 or finalized != 0:
             _recheck_batch(unreachable, count)
-            _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops)
+            collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)
             collect_rearm(count, unreachable)
         py_weakref_clear_gc0_candidates()
         collect_clear(count, unreachable)

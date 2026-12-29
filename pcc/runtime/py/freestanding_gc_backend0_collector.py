@@ -576,7 +576,7 @@ def _pending_finalizer_index(unreachable, count: i64, start: i64) -> i64:
 
 
 @c_abi_export("pcc_gc_backend0_settle_late_finalizers")
-def _settle_late_finalizers(records, unreachable, count: i64, deferred_drops) -> None:
+def _settle_late_finalizers(records, unreachable, count: i64, deferred_drops, collection_stw_start: i64) -> i64:
     # Earlier callbacks can install a finalizer on an already examined
     # object. Reconsider the current unreachable set, never a stale node.
     # Every retry returns all leases before calling user code and restores
@@ -588,9 +588,11 @@ def _settle_late_finalizers(records, unreachable, count: i64, deferred_drops) ->
         record = ptr_add(records, index * _CALLBACK_RECORD_BYTES)
         _close_deferred_drops(deferred_drops)
         table_depth: i64 = pcc_gc_default_table_release_held()
+        pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
         depth: i64 = pcc_thread_world_release_held()
         _maybe_finalize_unreachable(record, 1)
         pcc_thread_world_reacquire_held(depth)
+        collection_stw_start = pcc_platform_monotonic_us()
         pcc_gc_default_table_reacquire_held(table_depth)
         _open_deferred_drops(deferred_drops)
         _revalidate_callback_holds(records, unreachable, count)
@@ -608,6 +610,7 @@ def _settle_late_finalizers(records, unreachable, count: i64, deferred_drops) ->
         if (load_i32(node, 16) & _SUBSET_REACHABLE) == 0:
             pcc_platform_abort()
         index = _pending_finalizer_index(unreachable, count, index + 1)
+    return collection_stw_start
 
 
 @c_abi_export("pcc_gc_backend0_ignore_value_edge")
@@ -634,7 +637,7 @@ def _raw_clear_admitted() -> i64:
 
 
 @c_abi_export("pcc_gc_backend0_settle_value_only_clear")
-def _settle_value_only_clear(records, unreachable, count: i64, deferred_drops) -> None:
+def _settle_value_only_clear(records, unreachable, count: i64, deferred_drops, collection_stw_start: i64) -> i64:
     # At most one attempt per still-current batch identity. Every callback
     # owns a real collection hold, never a borrowed saved node. Recheck the
     # current value graph at each restored boundary before considering the
@@ -642,7 +645,7 @@ def _settle_value_only_clear(records, unreachable, count: i64, deferred_drops) -
     i: i64 = 0
     while i < count:
         if _raw_clear_admitted() == 0:
-            return
+            return collection_stw_start
         node = load_ptr(unreachable, i * 8)
         if (ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0
                 and (load_i32(node, 16) & _SUBSET_REACHABLE) == 0
@@ -655,9 +658,11 @@ def _settle_value_only_clear(records, unreachable, count: i64, deferred_drops) -
                     pcc_platform_abort()
                 _close_deferred_drops(deferred_drops)
                 table_depth: i64 = pcc_gc_default_table_release_held()
+                pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
                 depth: i64 = pcc_thread_world_release_held()
                 pcc_capi_clear_cext_object(load_ptr(record, _CALLBACK_OBJECT))
                 pcc_thread_world_reacquire_held(depth)
+                collection_stw_start = pcc_platform_monotonic_us()
                 pcc_gc_default_table_reacquire_held(table_depth)
                 _open_deferred_drops(deferred_drops)
                 _revalidate_callback_holds(records, unreachable, count)
@@ -665,6 +670,7 @@ def _settle_value_only_clear(records, unreachable, count: i64, deferred_drops) -
                 _recheck_batch(unreachable, count)
                 pcc_gc_backend0_cext_edge_mode(0)
         i = i + 1
+    return collection_stw_start
 
 
 @c_abi_export("pcc_gc_backend0_append_dropped_holds")
@@ -878,6 +884,9 @@ def _collect(pairs, candidate_count: i64) -> i64:
         # The table and its batch belong to that collection until it ends.
         pcc_resume_world()
         return 0
+    # This is the start of the current stopped interval, not of the
+    # inclusive collect call. Each all-depth callback window records its
+    # preceding interval and replaces this token after reacquisition.
     collection_stw_start: i64 = pcc_platform_monotonic_us()
     pcc_gc_reclaim_retired_index_tables()
     pcc_gc_default_table_lock()
@@ -1001,27 +1010,31 @@ def _collect(pairs, candidate_count: i64) -> i64:
         callback_holds = _capture_callback_holds(unreachable, count)
         _close_deferred_drops(deferred_drops)
         table_depth: i64 = pcc_gc_default_table_release_held()
+        pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
         depth: i64 = pcc_thread_world_release_held()
         if weak_callbacks > 0:
             py_weakref_run_queued_callbacks(pending_cell, 1)
         _maybe_finalize_unreachable(callback_holds, count)
         pcc_thread_world_reacquire_held(depth)
+        collection_stw_start = pcc_platform_monotonic_us()
         pcc_gc_default_table_reacquire_held(table_depth)
         _open_deferred_drops(deferred_drops)
         _revalidate_callback_holds(callback_holds, unreachable, count)
         # Mutators ran: any of them may have resurrected a member.
         finalized = 1
-    if raw_seen != 0:
+    # If an earlier user window ran, the initial readonly verdict is stale.
+    # Keep the ordinary final recheck rather than clearing from that view.
+    if raw_seen != 0 and finalized == 0:
         if ptr_is_null(callback_holds) != 0:
             callback_holds = _capture_callback_holds(unreachable, count)
-        _settle_value_only_clear(callback_holds, unreachable, count, deferred_drops)
+        collection_stw_start = _settle_value_only_clear(callback_holds, unreachable, count, deferred_drops, collection_stw_start)
         # The final verdict deliberately returns to writable slots only.
         # Any unresolved addressless edge contributes an external count,
         # retaining its target. Never force-free from discovery alone.
         finalized = 1
     if weak_callbacks != 0 or finalized != 0:
         _recheck_batch(unreachable, count)
-        _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops)
+        collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)
         # The recheck erased the batch bit; rearm only the original disposal
         # set's still-unreachable members. Resurrected and newly allocated
         # targets do not belong to this cut.

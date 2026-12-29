@@ -1,6 +1,6 @@
 """Scoped callback selection and conservative exact disposal after recheck."""
 from __future__ import annotations
-from pcc.proof.cext_clear_scope_source import C, Candidate, after_recheck, initial_value_used, may_clear
+from pcc.proof.cext_clear_scope_source import C, Candidate, after_recheck, initial_value_used, may_clear, raw_window_may_run
 from pcc.proof.cext_slot_visit import omitted_incoming_keeps
 from pcc.proof.candidate_revalidation import counted, retain
 from pcc.proof.prelude import Eq, Refl
@@ -84,3 +84,11 @@ def raw_clear_cost_bound(rows: Nat,attempts: Nat,max_recheck: Nat,max_admission_
         rows*max_recheck+rows*max_admission_scan+rows*max_direct_probe,True]:
     """Each admitted callback forces a fresh bounded graph cost, not a unit charge."""
     return linear(mul_mono_right(max_recheck,attempts,rows,bound))
+
+
+def prior_user_window_rules_out_stale_graph(seen:Bool)->Eq[raw_window_may_run(seen,True),False]:
+    match seen:
+        case True:
+            return Refl()
+        case False:
+            return Refl()

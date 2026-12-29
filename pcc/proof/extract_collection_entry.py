@@ -32,6 +32,10 @@ RESUME = "pcc_resume_world()"
 TIME = "collection_stw_start: i64 = pcc_platform_monotonic_us()"
 OPENS = "depth: i64 = pcc_thread_world_release_held()"
 CLOSES = "pcc_thread_world_reacquire_held(depth)"
+PAUSE_END = "pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())"
+PAUSE_RESTART = "collection_stw_start = pcc_platform_monotonic_us()"
+LATE_CALL = "_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)"
+RAW_CALL = "_settle_value_only_clear(callback_holds, unreachable, count, deferred_drops, collection_stw_start)"
 
 
 def plain(statement):
@@ -51,9 +55,9 @@ SUCCESS_FINISH = FINISH[:3] + ["_close_deferred_drops(deferred_drops)"] + FINISH
 FINALIZERS = [
     "callback_holds = _capture_callback_holds(unreachable, count)",
     "_close_deferred_drops(deferred_drops)",
-    "table_depth: i64 = pcc_gc_default_table_release_held()", OPENS,
+    "table_depth: i64 = pcc_gc_default_table_release_held()", PAUSE_END, OPENS,
     "if weak_callbacks > 0:\n    py_weakref_run_queued_callbacks(pending_cell, 1)",
-    "_maybe_finalize_unreachable(callback_holds, count)", CLOSES,
+    "_maybe_finalize_unreachable(callback_holds, count)", CLOSES, PAUSE_RESTART,
     "pcc_gc_default_table_reacquire_held(table_depth)", "_open_deferred_drops(deferred_drops)", "_revalidate_callback_holds(callback_holds, unreachable, count)",
     "finalized = 1",
 ]
@@ -148,9 +152,9 @@ LATE_HANDOFF = [
     "record = ptr_add(records, index * _CALLBACK_RECORD_BYTES)",
     "_close_deferred_drops(deferred_drops)",
     "table_depth: i64 = pcc_gc_default_table_release_held()",
-    OPENS,
+    PAUSE_END, OPENS,
     "_maybe_finalize_unreachable(record, 1)",
-    CLOSES,
+    CLOSES, PAUSE_RESTART,
     "pcc_gc_default_table_reacquire_held(table_depth)",
     "_open_deferred_drops(deferred_drops)",
     "_revalidate_callback_holds(records, unreachable, count)",
@@ -170,14 +174,16 @@ def late_handoff_valid(tree, collect):
         return False
     if [plain(s) for s in loops[0].body] != LATE_HANDOFF:
         return False
-    if any(touches_protocol(s) for s in helper.body if s is not loops[0]):
+    if plain(helper.body[-1]) != "return collection_stw_start":
         return False
-    expected = "_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops)"
+    if any(touches_protocol(s) for s in helper.body[:-1] if s is not loops[0]):
+        return False
+    expected = LATE_CALL
     calls = [n for n in ast.walk(collect) if isinstance(n, ast.Call)
              and isinstance(n.func, ast.Name) and n.func.id == "_settle_late_finalizers"]
     return len(calls) == 1 and plain(calls[0]) == expected and any(
         isinstance(s, ast.If) and plain(s.test) == "weak_callbacks != 0 or finalized != 0"
-        and [plain(n) for n in s.body[:2]] == ["_recheck_batch(unreachable, count)", expected]
+        and [plain(n) for n in s.body[:2]] == ["_recheck_batch(unreachable, count)", "collection_stw_start = " + expected]
         for s in collect.body
     )
 
@@ -186,7 +192,7 @@ def raw_handoff_valid(tree, collect):
     """Recognize the additional bounded callback window, including all depth tokens."""
     helper = next((n for n in tree.body if isinstance(n, ast.FunctionDef)
                    and n.name == "_settle_value_only_clear"), None)
-    if helper is None or len(helper.body) != 2:
+    if helper is None or len(helper.body) != 3 or plain(helper.body[-1]) != "return collection_stw_start":
         return False
     loop = helper.body[1]
     if not isinstance(loop, ast.While) or plain(loop.test) != "i < count":
@@ -199,9 +205,9 @@ def raw_handoff_valid(tree, collect):
     seq = [plain(s) for s in windows[0].body]
     wanted = [
         "_close_deferred_drops(deferred_drops)",
-        "table_depth: i64 = pcc_gc_default_table_release_held()", OPENS,
+        "table_depth: i64 = pcc_gc_default_table_release_held()", PAUSE_END, OPENS,
         "pcc_capi_clear_cext_object(load_ptr(record, _CALLBACK_OBJECT))",
-        CLOSES, "pcc_gc_default_table_reacquire_held(table_depth)",
+        CLOSES, PAUSE_RESTART, "pcc_gc_default_table_reacquire_held(table_depth)",
         "_open_deferred_drops(deferred_drops)",
         "_revalidate_callback_holds(records, unreachable, count)",
         "pcc_gc_backend0_cext_edge_mode(1)", "_recheck_batch(unreachable, count)",
@@ -211,14 +217,14 @@ def raw_handoff_valid(tree, collect):
         return False
     if sum(isinstance(n, ast.Name) and n.id in PROTOCOL_NAMES for n in ast.walk(helper)) != 4:
         return False
-    expected = "_settle_value_only_clear(callback_holds, unreachable, count, deferred_drops)"
-    outer = [s for s in collect.body if isinstance(s, ast.If) and plain(s.test) == "raw_seen != 0"]
+    expected = RAW_CALL
+    outer = [s for s in collect.body if isinstance(s, ast.If) and plain(s.test) == "raw_seen != 0 and finalized == 0"]
     calls = [n for n in ast.walk(collect) if isinstance(n, ast.Call) and isinstance(n.func, ast.Name)
              and n.func.id == "_settle_value_only_clear"]
     return (len(outer) == len(calls) == 1 and plain(calls[0]) == expected and
             [plain(s) for s in outer[0].body] == [
                 "if ptr_is_null(callback_holds) != 0:\n    callback_holds = _capture_callback_holds(unreachable, count)",
-                expected, "finalized = 1"])
+                "collection_stw_start = " + expected, "finalized = 1"])
 
 
 def translate(root=RUNTIME):

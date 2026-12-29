@@ -38,9 +38,9 @@ FILES={
         'pcc_gc_backend0_full_step': '59ea013b8f89124773e890fba52f7cbb6a9a49bfd948d9e32df8af6ae2ea40f3',
     },
     'freestanding_gc_backend0_collector.py': {
-        '_collect': '10698c58a4082f933d07d71f39154109a655399fd056917546994687ad52aae4',
-        "_settle_value_only_clear": "43424bc763fe1d7042d5276709bf9e413fbc86ddd798c887c2420581b0205279",
-        '_settle_late_finalizers': '8d27f3adb91ef084835e04336e5fb708b15b28d759e2373cdc12ccc853c8befe',
+        '_collect': 'fa7651b05755d703917fef93cd2efb88a1d412af3571f095691d1a985d950b90',
+        "_settle_value_only_clear": "aaadb8ce0db48a45407d13dc07815ada52a43761d769bfb1a65c002bdc2c8f2f",
+        '_settle_late_finalizers': 'afdb2d64e559317dbbc19b371412fd1f00faf739e5e81b594988662d2315bb87',
         'pcc_gc_defer_last_drop': '7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07',
         '_drain_deferred_drops': 'ab361e26b386da7a47d11e17179d3756bd41c6f3574e97632c5a915a057b9507',
         '_recheck_batch': 'a251f1284cb1f16ee6a25e7e4b48a48871c1a948137e4fae4eb472ea85012b49',
