@@ -1,0 +1,122 @@
+# Compiler self-optimization (M1–M7)
+
+Can PCC use evidence from compiling itself to make the next build better,
+while preserving the behavior of every program it compiles? The first
+workload is `pcc1` building `pcc2`. Track the research in
+[#392](https://github.com/allstoalls/pcc/issues/392) and cold self-host
+performance in [#200](https://github.com/allstoalls/pcc/issues/200).
+
+Saman Amarasinghe's [The Future of Compilers in the Intelligence Age](https://zenodo.org/records/25021528)
+(figure 3 and sections 5–6) inspired the project. M1–M7 are PCC's milestones.
+They describe how to run an experiment. An agent can propose changes, but
+the compiler owns legality and the experiment must be reproducible without
+the agent. The same process can compare algorithms, representations, pass
+sequences, backend decisions and work scheduling.
+
+## What works today
+
+| Milestone | Implementation and evidence | Limit |
+| --- | --- | --- |
+| M1 Observe | [Pass telemetry](../development-tools.md#query-mem2reg-decisions) records promotions, costs and the first reason a slot was rejected ([#203](https://github.com/allstoalls/pcc/issues/203)). | The detailed reasons cover CFG mem2reg. A pass name alone says little about its effects. |
+| M2 Query | [Bootstrap costs](../development-tools.md#rank-bootstrap-costs-offline) join module identities, worker lifetimes, handoffs and artifact hashes ([#204](https://github.com/allstoalls/pcc/issues/204)). | Missing evidence stays missing. Overlapping timers cannot be added to get elapsed time. |
+| M3 Predict | [Calibration](../development-tools.md#check-an-emit-cost-estimate) checks estimates on held-out modules. The scheduler computes a lower bound on modeled time. | Estimate the remaining opportunity before running a live experiment. Neither quantity measures a speedup. |
+| M4 Propose | The [IR planner](../../scripts/pcc_optimization_plan.py) changes one function's budget or extends a pass sequence. The [schedule planner](../../scripts/pcc_optimization_schedule.py) changes the priority of one producer and its consumer. | Each owner defines the legal choices. Generating arbitrary new passes is open. |
+| M5 Verify | Re-run the owned pass, verify the IR, link and execute trusted programs, or independently check a schedule's task coverage, durations, dependencies and width. | A self-check covers the inputs it exercises. A modeled schedule needs live admission checks. |
+| M6 Replay | The [feedback search](../../scripts/pcc_optimization_feedback.py) recomputes candidates and decisions from the original inputs. [Performance trials](../development-tools.md#compare-and-replay-performance-trials) distinguish recalculating a verdict from measuring again. | Replaying a choice alone cannot qualify a new compiler build. |
+| M7 Select and repeat | A strictly better verified policy becomes the parent of the next round. A separate holdout can veto a scheduling choice. | The search can select an experimental policy. It cannot install a compiler, edit source or change the production defaults. |
+
+### How the next round starts
+
+1. Freeze the input and objective. Record the target, active compiler or
+   model implementation and input digests. Measure the reference first.
+2. Ask the owner for up to eight changes to the **current** policy. Run
+   each distinct policy on the **original** input. An invalid candidate
+   stops the experiment before a result can be published.
+3. Minimize the declared integer cost. An equal cost keeps the incumbent.
+   If several strict improvements tie, the first in deterministic proposal
+   order wins. Keep the other results in the report.
+4. Feed the winning policy and observations back to step 2. Stop when no
+   new policy remains, no trial improves the incumbent or the round limit
+   is reached (at most 16). Inspect the final choice on independent inputs
+   before drawing a conclusion about transfer.
+5. Replay from the original inputs and the same search settings. The saved
+   report supplies evidence to compare. The live invocation supplies all
+   paths, options and executable inputs. A changed identity, losing trial,
+   parent or final choice invalidates replay.
+
+## Independent ways to improve the compiler
+
+### Reduce generated code
+
+Run the [two IR examples](../development-tools.md#refine-a-compiler-policy-over-several-rounds)
+on macOS arm64. Both use the owned assembler and linker. The size objective
+is the Mach-O `__TEXT,__text` section in bytes.
+
+- **Slot promotion.** A change to PHI operand slack matters only when a
+  slot crosses its cost threshold. Group equivalent changes, prefer the
+  default where possible and leave all escape, dominance and rewrite
+  checks intact. The [paired example](../../tests/python/test_pcc_optimization_plan.py)
+  needs two improvements. The second function can change while the first
+  keeps its winning policy.
+- **Pass composition.** Start with the owned default text tier. Try
+  simplifications, branch and PHI rewrites, dead code elimination and short
+  combinations that expose dead work. Record actual changed steps. Run
+  the whole winning sequence again from the source IR on every trial.
+- **Equality saturation.** [Checked equality saturation](pcc-ir-optimization.md#checked-equality-saturation)
+  searches for equivalent expressions and checks selected replacements
+  independently ([#390](https://github.com/allstoalls/pcc/issues/390)).
+  Its certificates apply to the specified operations. They do not establish
+  equivalence for the other passes or a complete compiler build.
+
+The text examples are isolated. Check the [actual pass policy](../development-tools.md#choosing-a-compiler-measurement)
+first. Direct indexed bootstrap normally has the Python IR tier off.
+For a self-host win, recover a real compiler decision, exercise its actual
+consumer, and check the same program with the original and candidate
+compilers. Changing the test program to make a pass apply proves nothing
+about the consumer.
+
+### Reduce work on the critical path
+
+Use [two complete M2 captures](../development-tools.md#model-a-stage2-priority-order).
+Only training data determines the order. For each trial, move one late
+module up the queue while retaining the earlier winners. Check the final
+order once on the held-out chain. Retain the reference if either run fails
+to improve or the modeled peak of pending PIDX bytes increases.
+
+On retained macOS arm64 self builds with 785 modules, ten workers, and the
+default Python IR tier, eight allowed rounds produced five successive
+improvements and then stopped. The sixth round found no improvement.
+
+| Frozen worker costs | Task-number reference | Selected order | Lower bound |
+| --- | ---: | ---: | ---: |
+| Training `0a7cefc3c` | 760.628 s | 760.350 s | 760.323 s |
+| Holdout `9743c2855` | 588.212 s | 587.908 s | 587.865 s |
+
+The bound is the larger of total work divided by width (rounded up to
+milliseconds) and the longest frontend plus backend chain. At most 0.347 s
+separates the holdout reference from that bound. To remove seconds on this
+input, examine the work itself. The model leaves out live reservation
+changes, contention and process overhead. The reported times cover
+the modeled worker window only. Production scheduling needs a live run.
+
+## What would establish self-improvement
+
+The next acceptance check is a complete round on a real compiler input.
+Use [#200's matched frontend and backend costs](https://github.com/allstoalls/pcc/issues/200#issuecomment-8157579936)
+to identify repeated work, test one change against frozen inputs, and
+replay the result independently. Require the original semantic checks
+and a rejection case. Keep the candidate separate until reviewed.
+
+For a speed claim, follow the [controlled measurement protocol](../performance-workflow.md).
+Compare a candidate with a baseline and its independently built control.
+Inspect noise and regressions before selecting. A local win still needs
+the [whole cold check](../development-tools.md#compare-and-replay-performance-trials).
+At the M2 Max target require Stage2 ≤ Stage1 ≤ 500 s including execution
+checks and Stage2 peak tree RSS ≤ Stage1. Track byte identity, Stage3 and
+four-platform qualification [separately](../status.md#release-candidate).
+
+The eventual test is whether the improved compiler can produce and
+validate another improvement on a fresh workload without hand-selecting
+the next change. Keep reports with the experiment. Update the milestone
+table and [tracking issue](https://github.com/allstoalls/pcc/issues/392)
+when the supported boundary changes.

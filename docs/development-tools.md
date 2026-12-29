@@ -9,6 +9,8 @@ Prefer an existing tool. Extend it with a regression when it cannot observe
 the needed boundary. Reusable probes belong in `scripts/` with focused tests;
 keep one-run scratch out of the repository root and source collection paths.
 Performance/build runs follow [validation-workflow.md](validation-workflow.md).
+The [M1–M7 self-optimization guide](design/pcc-self-optimization.md) connects
+observed decisions, cost estimates, candidate search, replay and selection.
 
 ## Cross-platform runtime optimization parity
 

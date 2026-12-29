@@ -343,6 +343,12 @@ binaries matched and linked only libSystem. Stage3 did not run. The
 [performance target](https://github.com/allstoalls/pcc/issues/200) is for
 Stage2 to take no longer than Stage1. Four-platform validation is still open.
 
+[Compiler self-optimization (M1–M7)](docs/design/pcc-self-optimization.md)
+uses PCC's own builds to find expensive work. Offline experiments can
+feed a verified choice into the next round of slot promotion, pass selection
+or task scheduling. A smaller test program or a shorter modeled schedule
+still needs a separate check on a full build.
+
 To build just Stage1 from a checkout, run the following command. It writes
 `build/bootstrap/pcc1` on macOS and Linux.
 

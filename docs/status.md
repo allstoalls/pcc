@@ -10,8 +10,8 @@ and [Stage2 performance](https://github.com/allstoalls/pcc/issues/200) alongside
 Installed `python3`, packages and services must work without host Python or libpython.
 Keep every frontend in Stage1. Use [per-feature comparisons](../benchmarks/python/README.md), fix incorrect results first and measure changes with paired controls.
 For architecture work use the [outcome order](design/pcc-ir-optimization.md#independent-work-and-integration-order).
-The CI owner reduces the failing baseline at its producer. Numbered targets retain
-their identities for requests such as “推进 3” or “推进 Go”.
+Track [M1–M7 compiler self-optimization](design/pcc-self-optimization.md) in [#392](https://github.com/allstoalls/pcc/issues/392). Check IR and scheduling choices on real builds.
+The CI owner reduces the failing baseline at its producer. Keep target numbers stable for “推进 3” and “推进 Go”.
 
 ### Release candidate
 
@@ -138,8 +138,8 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    across pcc, python -m pcc and pcc1. Use identical sources, workers and cache state. Compare Stage2
    time and peak RSS against Stage1 on the same host. Keep the shared 3,600-second integration budget
    and the M2 Max target of 500 seconds per stage including execution checks. GPU M2 and the proof
-   checker's P3 need current pcc1. After [the dict.pop fix](https://github.com/allstoalls/pcc/issues/306), cold macOS arm64
-   Stage1 and Stage2 at `665e51d34` produced identical images in 628.267 s and 862.767 s including execution checks.
+   checker's P3 need current pcc1. After [the dict.pop fix](https://github.com/allstoalls/pcc/issues/306), [macOS arm64 at `c8bfcece5`](https://github.com/allstoalls/pcc/issues/200#issuecomment-8157579936)
+   reproduced the compiler in 682.028 s and 722.779 s including execution checks. [Worker replay](https://github.com/allstoalls/pcc/issues/200#issuecomment-8159219900) still needs a full run.
    Recheck the enlarged [self-host](https://github.com/allstoalls/pcc/issues/200) and [CLI parity](https://github.com/allstoalls/pcc/issues/199).
 9. **Review the continuation mechanism.** Once Stage2 and Stage3 pass and
    Stage2 wall time is at most Stage1, a bare “推进” reports that the
