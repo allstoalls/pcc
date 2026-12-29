@@ -22,6 +22,53 @@ import sys
 import pytest
 
 _PROGRAMS = {
+    'explicit_entry': '''\
+class Root:
+    def take(self, value):
+        if value is None:
+            raise ValueError("no value")
+        return value
+
+class Child(Root):
+    pass
+
+class Other(Root):
+    def take(self, value):
+        return ("other", value)
+
+class Both(Child, Other):
+    pass
+
+def take(obj, value):
+    return super(Child, obj).take(value)
+
+def bound(obj, value):
+    return super(Child, obj).take(obj, value)
+
+obj = Child()
+item = []
+for i in range(3):
+    print(take(obj, item) is item, take(Both(), i))
+try:
+    take(obj, None)
+except ValueError as error:
+    print(str(error))
+print(bound(Child, 7))
+original = Root.take
+Root.take = staticmethod(lambda value: ("static", value))
+print(take(obj, 8))
+Root.take = original
+print(take(obj, item) is item)
+Child.__bases__ = (Other,)
+print(take(obj, 9))
+Child.__bases__ = (Root,)
+print(take(obj, item) is item)
+del Root.take
+try:
+    take(obj, item)
+except AttributeError:
+    print("removed")
+''',
     'checked_keywords': '''\
 """Literal pack and super call rewrites preserve lookup, values and exceptional exits."""
 import gc
@@ -1140,8 +1187,13 @@ def test_explicit_super_uses_the_live_mro_without_allocating_a_proxy(tmp_path):
     assert plain.count("@py_obj_call_vector_borrowed_roots(") == 1
     for allocation in ("py_super_new", "py_obj_load_method", "py_tuple_new", "py_tuple_from_owned_roots"):
         assert "@" + allocation + "(" not in plain
-    assert "@py_super_method(" in body("read_row")
-    assert "@py_super_new(" not in body("read_row")
+    known = body("read_row")
+    assert known.count("@py_super_method(") == 1
+    assert "@user_lookup_Base_read_method_native_adapter" in known
+    assert known.index("@py_super_method(") < known.index("@user_lookup_Base_read(")
+    assert known.count("@py_obj_call_vector_borrowed_roots(") == 1
+    assert "@py_super_new(" not in known
+    assert "@user_lookup_Base_read(" not in plain
     assert "@py_super_new(" in body("as_value")
     assert "@py_super_method(" not in body("shadow")
     mutation = body("mutate")

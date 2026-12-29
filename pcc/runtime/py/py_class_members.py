@@ -4276,6 +4276,15 @@ def _super_c_getattr(start, from_cls, receiver, name):
 # PyFuncObject.entry, as py_obj_method_has_native_entry reads it.
 _FUNC_ENTRY_OFFSET: int = 56
 
+# The MRO slot's address distinguishes a search *after* the receiver's
+# exact class from a lookup on that class or one of its instances. Use the
+# ordinary thread-local class resolution table and its mutation epoch.
+# The payload is the compiled entry, never a function object or receiver.
+_ATTR_RES_SUPER_ENTRY = 10
+_attr_res_find = extern("pcc_class_attr_res_find", (c_ptr, c_ptr, c_int64), c_ptr)
+_attr_res_store = extern("pcc_class_attr_res_store", (c_ptr, c_ptr, c_int64, c_int64, c_int64), c_void)
+_class_attr_cache_epoch = extern("pcc_class_attr_cache_epoch", (), c_int64)
+
 
 def _namespace_holds(cls, name, function) -> int:
     """Whether the namespace of ``cls`` has ``function`` itself under ``name``,
@@ -4301,10 +4310,18 @@ def _super_own_function(from_cls, receiver, name, code, out_self):
         return null()
     if not _ptr_is_class(from_cls):
         return null()
+    key = null()
+    epoch: int = 0
     if _special_native_instance(receiver):
         # Both operands are native. The instance check already validated
         # the class slot, so read it with the barrier and walk its live MRO.
         start_cls = pcc_gc_load_ptr(receiver, ptr_add(receiver, PYINSTANCEOBJECT_CLS_OFFSET))
+        if ptr_is_null(code) == 0 and ptr_eq(start_cls, from_cls) != 0:
+            key = ptr_add(start_cls, PYCLASSOBJECT_MRO_OFFSET)
+            known = _attr_res_find(key, name, _ATTR_RES_SUPER_ENTRY)
+            if ptr_is_null(known) == 0 and load_i64(known, 16) == ptr_to_int(code):
+                return code
+            epoch = _class_attr_cache_epoch()
     elif _ptr_is_class(receiver):
         start_cls = _super_start_type(receiver, from_cls)
         if ptr_is_null(start_cls) != 0:
@@ -4341,6 +4358,8 @@ def _super_own_function(from_cls, receiver, name, code, out_self):
         # The function of a staticmethod or classmethod that has captures.
         return null()
     if ptr_is_null(code) == 0 and ptr_eq(load_ptr(method, _FUNC_ENTRY_OFFSET), code) != 0:
+        if ptr_is_null(key) == 0:
+            _attr_res_store(key, name, _ATTR_RES_SUPER_ENTRY, ptr_to_int(code), epoch)
         return code
     store_ptr(out_self, 0, receiver)
     return method

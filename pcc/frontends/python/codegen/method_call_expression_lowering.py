@@ -3223,12 +3223,86 @@ class MethodCallExpressionLoweringMixin:
             return None
         return expr.args, (), None
 
+    def _explicit_super_entry(self, super_args, name, operands):
+        """An adapter to test in the live lookup, and its matching body.
+
+        Only borrow a receiver kept by its own slot across plain operands.
+        The name of the start class suggests a target but proves nothing
+        about the runtime MRO, the descriptor, or instance binding.
+        """
+        from pcc.frontends.python.codegen.call_object_lowering import name_keeps_operand
+
+        positional, keywords, plan = operands
+        if (len(super_args) != 2 or not isinstance(super_args[0], Name)
+                or plan is not None or keywords
+                or not name_keeps_operand(self, super_args[1], positional)
+                or any(not name_keeps_operand(self, arg, ()) for arg in positional)):
+            return None
+        start = self.class_lowering.classes.get(super_args[0].ident)
+        if start is None or start.dynamic_layout:
+            return None
+        owner = self._resolve_super_method(start, name)
+        if (owner is None or owner.method_kinds.get(name, "instance") != "instance"
+                or owner.owning_module and owner.owning_module != self.ast_module.name):
+            return None
+        fd = self.class_lowering._find_method_def(owner.name, name)
+        body = owner.methods.get(name)
+        if (fd is None or body is None or fd.decorators or not isinstance(fd.return_ty, DynType)
+                or len(fd.args) != len(positional) + 1
+                or any(not arg.name or arg.kind not in ("pos", "pos_only") for arg in fd.args)
+                or any(not isinstance(arg.annotation, DynType) for arg in fd.args[1:])
+                or not isinstance(body.function_type.return_type, ir.PointerType)
+                or any(not isinstance(ty, ir.PointerType) for ty in body.function_type.args)):
+            return None
+        entry = self._published_method_entry(owner, name, body, fd)
+        return None if entry is None else (entry, body)
+
+    def _emit_local_super_call(self, expr, super_args, positional, declared, output, roots, target):
+        """Only materialize method and self roots for a dynamic binding.
+
+        The receiver and all arguments have private frame slots. Read the
+        arguments after lookup, including checks for unbound names. On a
+        miss, transfer both owned references before any fallible operation.
+        """
+        attr = expr.func
+        entry, body = declared
+        method, bound, receiver = self._emit_super_method_operands(
+            super_args, attr.name, None, entry, attr.span,
+        )
+        direct = self.current_function.append_basic_block(self._fresh("super.direct"))
+        generic = self.current_function.append_basic_block(self._fresh("super.method"))
+        done = self.current_function.append_basic_block(self._fresh("super.done"))
+        self.builder.cbranch(self.builder.icmp_unsigned("==", method, ir.Constant(_CSTR, None)),
+                             direct, generic)
+        self.builder.position_at_end(direct)
+        values = [receiver]
+        for argument in positional:
+            slot, _ = self._slot_call_name_source(argument)
+            values.append(self.builder.load(slot))
+        self._call_user(body, values, self._fresh("super.body"), span=expr.span,
+                        result_slot=output, null_signals_error=True)
+        self.builder.branch(done)
+
+        self.builder.position_at_end(generic)
+        method_slot = self._new_slot_call_root("super.method")
+        self_slot = self._new_slot_call_root("super.self")
+        self._publish_slot_call_owned(method_slot, method)
+        self._publish_slot_call_owned(self_slot, bound)
+        cold = roots + [method_slot, self_slot]
+        has_self = self.builder.zext(self.builder.icmp_unsigned("!=", bound, ir.Constant(_CSTR, None)), _I64)
+        self._emit_vector_loaded_method_call(
+            positional, cold, target, "super", method_slot, self_slot, has_self, output, expr.span,
+        )
+        self._release_slot_call_roots(tuple(cold[len(roots):]))
+        self.builder.branch(done)
+        self.builder.position_at_end(done)
+
     def _emit_vector_super_call(self, expr, from_class, super_args, operands):
         """Look up the live MRO entry before evaluating any call argument.
 
         py_super_method returns a NEW function and NEW self, or just a NEW
-        callable for class, static and descriptor results. A null code pointer
-        requests the actual callable even for a known parent.
+        callable for class, static and descriptor results. Only a matching
+        plain instance entry may skip binding and call the body directly.
         """
         attr = expr.func
         if not super_args:
@@ -3248,6 +3322,18 @@ class MethodCallExpressionLoweringMixin:
         if output is None:
             output = self._new_slot_call_root("super.result")
             roots.append(output)
+        declared = self._explicit_super_entry(super_args, attr.name, operands)
+        if declared is not None:
+            try:
+                self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                self._cpy_operand_cleanup_block = self._try_err_block
+                self._emit_local_super_call(expr, super_args, operands[0], declared, output, roots, target)
+            finally:
+                self._try_err_block = previous
+                self._cpy_operand_cleanup_block = saved_cpy
+            if sink is not None:
+                return self.builder.load(output, name=self._fresh("super.call.current"))
+            return self._take_slot_call_root(output, source_expr=expr)
         method = self._new_slot_call_root("super.method")
         bound = self._new_slot_call_root("super.self")
         roots.extend((method, bound))
