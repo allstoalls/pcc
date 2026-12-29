@@ -80,7 +80,7 @@ def test_oversized_forecast_cannot_skip_lower_band_or_lower_maximum():
     assert policy.estimated_task_bytes(tasks[0], observations) == policy.peak_reservation(400 * MIB)
 
 
-def mock_pool(tmp_path, monkeypatch, failure=False, growth=False):
+def mock_pool(tmp_path, monkeypatch, failure=False, growth=False, growth_after=0.015):
     # Keep the original overlapping/growth witnesses inside each new half-band.
     tasks = [task(n, i) for i, n in enumerate([70, 44, 40, 11, 10, 9, 300])]
     for i, item in enumerate(tasks): item['report_path'] = str(tmp_path / ('rss' + str(i)))
@@ -110,8 +110,10 @@ def mock_pool(tmp_path, monkeypatch, failure=False, growth=False):
 
     def report(path, pid, token):
         index, end = live[pid]
-        # Grow after the same-band peer has been launched.
-        value = peak(index) if index != 4 or clock[0] >= end - 0.04 else 16 * MIB
+        # Grow after the same-band peer has launched, but by default before
+        # it can finish. A longer delay lets the peer retire without a retry.
+        began = end - 0.08 if index == 4 else end - 0.04
+        value = peak(index) if index != 4 or clock[0] >= began + growth_after else 16 * MIB
         return ('complete' if clock[0] >= end else 'live', value, value)
 
     def poll(pid):
@@ -175,6 +177,15 @@ def test_mock_peak_growth_retries_same_band_before_advancing(tmp_path, monkeypat
     next_band = next(r for r in records if r[0] == 'start' and r[1] == 1)
     assert grown_retire[2] <= retry_start[2] < retry_retire[2] <= next_band[2]
     assert tasks[5]['incomplete_peak_bytes'] == 16 * MIB
+
+
+def test_mock_peak_growth_at_peer_completion_does_not_restart_completed_work(tmp_path, monkeypatch):
+    tasks, records, attempts, observations, error, stopped = mock_pool(
+        tmp_path, monkeypatch, growth=True, growth_after=0.04)
+    assert error is None and not stopped
+    assert attempts == {index: 1 for index in range(len(tasks))}
+    assert len(observations) == len(tasks)
+    assert 'incomplete_peak_bytes' not in tasks[5]
 
 
 def test_small_real_children_keep_cohort_barrier_and_original_outputs(tmp_path, monkeypatch):

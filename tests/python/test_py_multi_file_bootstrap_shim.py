@@ -3104,27 +3104,30 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
             self.assertNotIn("Python", lk.stdout)
             self.assertNotIn("libpython", lk.stdout)
 
-    def test_compile_python_rejects_cpython_fallback_program(self):
-        from pcc.frontends.python.pipeline import PyPipelineError, compile_python
+    def test_compile_python_gc_module_value_is_native(self):
+        from pathlib import Path
+        from pcc.frontends.python.pipeline import compile_python
+        from scripts.verify_nolibpython import check_native_linkage
 
-        # The gc module bound as a value still lowers through the CPython
-        # bridge (py_cpy_import); tempfile compiles natively since 685410565.
         src = self._write(
-            "needs_cpython.py",
+            "gc_module_value.py",
             """
             import gc
 
             module = gc
             print(module.isenabled())
+            print(module is gc)
             """,
         )
-        exe = os.path.join(self.td, "needs_cpython.out")
-
-        with self.assertRaises(PyPipelineError) as ctx:
-            compile_python(src, exe)
-
-        self.assertIn("cannot compile the program natively", str(ctx.exception))
-        self.assertIn("py_cpy_* CPython bridge helpers", str(ctx.exception))
+        exe = os.path.join(self.td, "gc_module_value.exe" if sys.platform == "win32" else "gc_module_value.out")
+        # The complete executable path may close the owned provider after
+        # preliminary IR selection. Qualify the final image, not preliminary IR.
+        compile_python(src, exe)
+        check_native_linkage(Path(exe))
+        expected = subprocess.run([sys.executable, src], capture_output=True, text=True, timeout=20)
+        self.assertEqual((expected.returncode, expected.stdout, expected.stderr), (0, "True\nTrue\n", ""))
+        result = subprocess.run([exe], capture_output=True, text=True, timeout=20)
+        self.assertEqual((result.returncode, result.stdout, result.stderr), (0, expected.stdout, expected.stderr))
 
     def test_types_module_self_compiles_without_libpython(self):
         """The frontend type helpers should stay off-safe instead of

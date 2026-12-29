@@ -131,39 +131,33 @@ def test_plain_cli_supports_native_subset(tmp_path):
     assert run.stdout == "123\n"
 
 
-def test_cpython_fallback_script_reports_native_capability_error(tmp_path):
+def test_gc_module_value_compiles_and_executes_without_libpython(tmp_path):
+    from scripts.verify_nolibpython import check_native_linkage
+
     repo_root = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-)
-    script_path = tmp_path / "needs_fallback.py"
-    exe_path = tmp_path / "needs_fallback_bin"
-    # The gc module bound as a value still lowers through the CPython bridge
-    # (py_cpy_import); tempfile compiles natively since 685410565.
+        os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    )
+    script_path = tmp_path / "gc_module_value.py"
+    exe_path = tmp_path / ("gc_module_value.exe" if sys.platform == "win32" else "gc_module_value_bin")
+    # The former fallback witness is now supported by the owned gc provider.
     script_path.write_text(
         "import gc\n"
         "module = gc\n"
         "print(module.isenabled())\n"
-    , encoding="utf-8")
-
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pcc",
-            str(script_path),
-            "-o",
-            str(exe_path),
-        ],
-        cwd=repo_root,
-        capture_output=True,
-        text=True,
-        timeout=20,
+        "print(module is gc)\n",
+        encoding="utf-8",
     )
-
-    assert result.returncode == 1
-    assert "cannot compile the program natively" in result.stderr
-    assert "py_cpy_* CPython bridge helpers" in result.stderr
-    assert not exe_path.exists()
+    expected = subprocess.run([sys.executable, str(script_path)], capture_output=True, text=True, timeout=20)
+    assert (expected.returncode, expected.stdout, expected.stderr) == (0, "True\nTrue\n", "")
+    built = subprocess.run(
+        [sys.executable, "-m", "pcc", str(script_path), "-o", str(exe_path)],
+        cwd=repo_root, capture_output=True, text=True, timeout=60,
+    )
+    assert built.returncode == 0, built.stderr
+    assert exe_path.is_file()
+    check_native_linkage(exe_path)
+    run = subprocess.run([str(exe_path)], capture_output=True, text=True, timeout=20)
+    assert (run.returncode, run.stdout, run.stderr) == (0, expected.stdout, expected.stderr)
 
 
 def test_jobs_requires_separate_tus(tmp_path):
