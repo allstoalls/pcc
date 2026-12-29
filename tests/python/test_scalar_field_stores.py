@@ -68,3 +68,41 @@ def test_items_of_another_type_are_found_by_their_stores(store, mixed):
     declared = module.body[0].body[0].targets[0].ty.elem
     assert (declared.name == "dyn") is mixed
     assert mixed_item_names(module.body[0].body) == set()
+
+
+@pytest.mark.parametrize("extra, kept", [
+    ("", True),
+    ("class Descendant(B):\n    x = None\n", False),
+    ("class Sibling(A):\n    def reset(self):\n        self.x = None\n", False),
+    ("def reset():\n    del B.x\n", False),
+    ("def reset():\n    delattr(B, 'x')\n", False),
+    ("def reset(name):\n    delattr(B, name)\n", False),
+])
+def test_shadowed_class_default_does_not_hide_other_possible_stores(extra, kept):
+    source = "class A:\n    x = None\nclass B(A):\n    x = 4\n" + extra
+    stores = FieldStores(parse_and_lift(source, "m.py", "m"))
+    assert not stores.keeps("A", "x", INT)
+    assert stores.keeps("B", "x", INT) is kept
+
+
+@pytest.mark.parametrize("override", ["    x: int\n", "    if flag:\n        x = 4\n",
+                                       "    x = 4\n    if flag:\n        x: int = None\n"])
+def test_class_default_shadow_requires_definite_value(override):
+    source = "class A:\n    x = None\nclass B(A):\n" + override
+    stores = FieldStores(parse_and_lift(source, "m.py", "m"))
+    assert not stores.keeps("B", "x", INT)
+
+
+def test_shadowed_default_does_not_exempt_ancestor_instance_write():
+    source = ("class A:\n    x = None\n    def reset(self):\n        self.x = None\n"
+              "class B(A):\n    x = 4\n")
+    assert not FieldStores(parse_and_lift(source, "m.py", "m")).keeps("B", "x", INT)
+
+
+@pytest.mark.parametrize("literal, ty", [("4", INT), ("True", BOOL), ("1.5", FLOAT)])
+def test_definite_literal_shadow_is_inherited_by_local_leaf(literal, ty):
+    source = f"class A:\n    x = None\nclass B(A):\n    x = {literal}\nclass C(B):\n    pass\n"
+    stores = FieldStores(parse_and_lift(source, "m.py", "m"))
+    assert not stores.keeps("A", "x", ty)
+    assert stores.keeps("B", "x", ty)
+    assert stores.keeps("C", "x", ty)

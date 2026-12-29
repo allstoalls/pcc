@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from pcc.frontends.python.py_ast import (
     Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, BytesLit, Call, ClassDef, Compare,
-    ComplexLit, DictExpr, ExprStmt, FloatLit, FloatType, For, FuncDef, If, IfExpr, IntType,
+    ComplexLit, Delete, DictExpr, ExprStmt, FloatLit, FloatType, For, FuncDef, If, IfExpr, IntLit, IntType,
     ListExpr, Name, NoneLit, StrLit, Try, TupleExpr, UnaryOp, While, With,
 )
 
@@ -31,7 +31,8 @@ _FLOAT_CALLS = {
 class _Store:
     """One stored value, and the annotated parameters its names can mean."""
 
-    def __init__(self, value, op: str, parameters: dict) -> None:
+    def __init__(self, value, op: str, parameters: dict, class_default: str = "") -> None:
+        self.class_default = class_default
         self.value = value
         self.op = op
         self.parameters = parameters
@@ -48,16 +49,52 @@ class FieldStores:
     def __init__(self, module) -> None:
         self._family: dict = {}
         self._stores: dict = {}
+        self._single_base: dict = {}
+        self._literal_defaults: dict = {}
+        self._deleted_names: set = set()
+        self._unknown_delete = False
         self._collect(module.body, "", {})
 
     def keeps(self, class_name: str, field_name: str, ty) -> bool:
         """Whether every visible store of the field has the scalar type ``ty``."""
         family = self._root(class_name)
+        shadowed = None
         for owner in ("", family):
             for store in self._stores.get((owner, field_name), ()):
-                if not _store_keeps(store, field_name, ty):
-                    return False
+                # An ancestor class-cell default cannot be read through a
+                # receiver whose class has a definite overriding value. This
+                # does not exempt stores through self, siblings or subclasses.
+                if _store_keeps(store, field_name, ty):
+                    continue
+                if store.class_default and isinstance(store.value, NoneLit):
+                    if shadowed is None:
+                        shadowed = self._shadowed_defaults(class_name, field_name, ty)
+                    if store.class_default in shadowed:
+                        continue
+                return False
         return True
+
+    def _shadowed_defaults(self, class_name: str, field_name: str, ty) -> set:
+        # Only a straightforward local single-inheritance chain and explicit
+        # scalar literal establish shadowing. A deletion could expose the
+        # ancestor default again; conservatively keep the family-wide join.
+        if self._unknown_delete or field_name in self._deleted_names:
+            return set()
+        shadowed: set = set()
+        found = False
+        visited: set = set()
+        name = class_name
+        while name and name not in visited:
+            visited.add(name)
+            if found:
+                shadowed.add(name)
+            value = self._literal_defaults.get((name, field_name))
+            if ((isinstance(ty, IntType) and isinstance(value, IntLit))
+                    or (isinstance(ty, BoolType) and isinstance(value, BoolLit))
+                    or (isinstance(ty, FloatType) and isinstance(value, FloatLit))):
+                found = True
+            name = self._single_base.get(name, "")
+        return shadowed
 
     def _root(self, class_name: str) -> str:
         name = class_name
@@ -76,8 +113,8 @@ class FieldStores:
                 stores = self._stores.pop((owner, name))
                 self._stores.setdefault((kept, name), []).extend(stores)
 
-    def _note(self, owner: str, name: str, value, op: str, parameters: dict) -> None:
-        self._stores.setdefault((owner, name), []).append(_Store(value, op, parameters))
+    def _note(self, owner: str, name: str, value, op: str, parameters: dict, class_default: str = "") -> None:
+        self._stores.setdefault((owner, name), []).append(_Store(value, op, parameters, class_default))
 
     def _note_target(self, target, value, op: str, class_name: str, parameters: dict) -> None:
         if isinstance(target, Attr):
@@ -98,13 +135,26 @@ class FieldStores:
                 for target in statement.targets:
                     if in_class_body and isinstance(target, Name):
                         if statement.annotation is None:
-                            self._note(self._root(class_name), target.ident, statement.value, "", parameters)
+                            self._note(self._root(class_name), target.ident, statement.value, "", parameters, class_name)
                     elif statement.annotation is None:
                         self._note_target(target, statement.value, "", class_name, parameters)
+            elif isinstance(statement, Delete):
+                for target in statement.targets:
+                    if isinstance(target, Attr):
+                        self._deleted_names.add(target.name)
+                    elif in_class_body and isinstance(target, Name):
+                        self._deleted_names.add(target.ident)
+                    elif isinstance(target, (TupleExpr, ListExpr)):
+                        self._unknown_delete = True
             elif isinstance(statement, AugAssign):
                 self._note_target(statement.target, statement.value, statement.op[:-1], class_name, parameters)
             elif isinstance(statement, ExprStmt):
                 call = statement.expr
+                if (isinstance(call, Call) and isinstance(call.func, Name) and call.func.ident == "delattr"):
+                    if len(call.args) == 2 and isinstance(call.args[1], StrLit):
+                        self._deleted_names.add(call.args[1].value)
+                    else:
+                        self._unknown_delete = True
                 if (isinstance(call, Call) and isinstance(call.func, Name) and call.func.ident == "setattr"
                         and len(call.args) == 3 and isinstance(call.args[1], StrLit)):
                     self._note("", call.args[1].value, call.args[2], "", parameters)
@@ -130,6 +180,25 @@ class FieldStores:
                 annotated = {arg.name: arg.annotation for arg in statement.args if arg.annotation is not None}
                 self._collect(statement.body, class_name, annotated)
             elif isinstance(statement, ClassDef):
+                if len(statement.bases) == 1 and isinstance(statement.bases[0], Name):
+                    self._single_base[statement.name] = statement.bases[0].ident
+                # Only top-level assignments in the class body establish a
+                # definite value (not conditional assignments or annotations).
+                simple_body = not statement.decorators and not statement.keywords
+                for item in statement.body:
+                    if not isinstance(item, (Assign, FuncDef)):
+                        simple_body = False
+                        break
+                if simple_body:
+                    for item in statement.body:
+                        if isinstance(item, Assign) and item.has_value:
+                            for target in item.targets:
+                                if isinstance(target, Name):
+                                    key = (statement.name, target.ident)
+                                    if isinstance(item.value, (IntLit, BoolLit, FloatLit)):
+                                        self._literal_defaults[key] = item.value
+                                    else:
+                                        self._literal_defaults.pop(key, None)
                 for base in statement.bases:
                     if isinstance(base, Name):
                         self._join(base.ident, statement.name)

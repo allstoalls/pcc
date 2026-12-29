@@ -274,3 +274,36 @@ def test_nullable_imported_factory_cleanup_runs_natively(tmp_path, monkeypatch, 
     run = subprocess.run([str(executable)], capture_output=True, text=True, timeout=30)
     assert run.returncode == 0, run.stderr
     assert run.stdout == "closed 1\nclosed 2\nfailed 2\nabsent 3\nfailed 4\n"
+
+
+def test_shadowed_none_default_native_reads(tmp_path, pcc_runtime_archive, python_program_compiler):
+    program = tmp_path / "shadowed.py"
+    program.write_text("""\
+class Base:
+    value = None
+
+class Middle(Base):
+    pass
+
+class Leaf(Middle):
+    value = 4
+    def set_value(self, n: int):
+        self.value = n
+    def read(self):
+        return self.value
+
+item = Leaf()
+print(Base.value, Middle.value, Leaf.value, item.read(), item.value)
+item.set_value(17)
+print(Base.value, Middle.value, Leaf.value, item.read(), item.value)
+""", encoding="utf-8")
+    expected = subprocess.run([sys.executable, "-I", str(program)], capture_output=True, timeout=20)
+    assert (expected.returncode, expected.stdout, expected.stderr) == (
+        0, b"None None 4 4 4\nNone None 4 17 17\n".replace(b"\n", os.linesep.encode()), b"",
+    )
+    output = tmp_path / ("shadowed.exe" if os.name == "nt" else "shadowed")
+    python_program_compiler(str(program), str(output), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    result = subprocess.run([str(output)], capture_output=True, timeout=20,
+                            env=dict(os.environ, PATH="/nonexistent", PCC_HOST_PYTHON="/nonexistent"))
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected.stdout, b"")
