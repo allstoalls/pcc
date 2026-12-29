@@ -93,6 +93,40 @@ keeps its existing arguments, frames, safepoints and cleanup. Library and
 runtime compilation keep their existing paths. Control flow and the C
 projection remain explicit. This is a host codegen boundary. Check native
 compilation and bootstrap separately.
+
+### Checked equality saturation
+
+The ordinary Python path above sends its projected expression through
+[`optimize`](../../pcc/ir/eqsat/optimize.py) before emission. The explicit
+structured API also accepts homogeneous wrapping i8, i16, i32 and i64
+expressions. It preserves the original argument order and arity. An
+unsupported region, exhausted proof budget or failed equality check leaves
+the original function available. Invalid input IR is a verifier error.
+
+The [search](../../pcc/ir/eqsat/graph.py) interns nodes, merges classes and
+rebuilds congruence between rounds. Node, match and round limits bound its
+work. Even an incomplete search can supply a cheaper expression. Extraction
+counts shared operations once and keeps a finite plan per class. The score
+is a heuristic. It makes no claim of minimum machine time.
+
+The [checker](../../pcc/ir/eqsat/certificate.py) reads both functions without
+consulting the graph. It bounds expanded tree size and polynomial terms
+before running the executable predicate in [the proof](../../pcc/proof/eqsat.py).
+For mask `k = 2**width - 1`, subtraction adds the second operand multiplied by
+`k`. Coefficients reduce modulo `k + 1`. The theorem `sound` proves equality
+for all inputs when both terms match the certificate, with wrapping at
+every operation. This validates the complete proposed change even if a
+search rule is wrong. The structured-to-term adapter, executing the checked
+predicate faithfully and lowering the result remain assumptions. The kernel
+checks the general theorem separately from each compile.
+
+[Proof tests](../../tests/proof/test_eqsat.py) include a false checker and a
+concrete theorem. [Consumer tests](../../tests/python/test_eqsat.py) inject an
+incorrect extraction, check the ordinary worker on acceptance and rejection,
+and compare structured, text, indexed, decoded and native results. Run
+`python -m pcc.proof export "$CERT" pcc/proof/eqsat.py` and
+`python -m pcc.proof.recheck "$CERT"` to check the general theorem separately.
+
 ### Shared backend checks
 
 For a shared backend change, account for every row of the

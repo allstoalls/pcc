@@ -63,6 +63,7 @@ def _projected_return(host, fd, fn, stmt):
                 or arg.type.width != 64):
             return None
     from pcc.frontends.python.structured_projection import ProjectionError, project_function
+    from pcc.ir.eqsat.optimize import optimize
     from pcc.ir.structured.cpu import emit_expression
 
     # Admission is side-effect free. Once emission starts, a broken contract
@@ -71,7 +72,7 @@ def _projected_return(host, fd, fn, stmt):
         expression = project_function(fd)
     except ProjectionError:
         return None
-    return emit_expression(expression, host.builder, fn.args)
+    return emit_expression(optimize(expression).function, host.builder, fn.args)
 
 
 def emit_return_handoff(host, slot, name: str):
