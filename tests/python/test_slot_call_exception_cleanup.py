@@ -325,6 +325,7 @@ class CleanupModel(CallObjectLoweringMixin):
                 pcc_gc_frame_leave_lifo=self._emit_gc_frame_leave_lifo_for_slot,
                 py_tls_exc_swap_slot=lambda slot: self.call("py_tls_exc_swap_slot", [slot]),
                 py_clear_exception=self.clear,
+                pcc_gc_try_clear_nonfinal_root=lambda slot: 0,  # Collector probe.
                 pcc_gc_store_root=lambda slot, value: self.call("pcc_gc_store_root", [slot, ir.Constant(ir.IntType(8).as_pointer(), None)]),
                 pcc_gc_foreign_lease_release=lambda slot, token: self.call("pcc_gc_foreign_lease_release", [slot, token]),
             )

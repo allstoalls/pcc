@@ -21,6 +21,7 @@ __pcc_runtime_port__ = True
 pcc_gc_frame_enter_lifo = extern("pcc_gc_frame_enter_lifo", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave_lifo = extern("pcc_gc_frame_leave_lifo", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
+pcc_gc_try_clear_nonfinal_root = extern("pcc_gc_try_clear_nonfinal_root", (c_ptr,), c_int64)
 pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_int64), c_int64)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
@@ -30,6 +31,10 @@ define_global_i32("pcc_cleanup_exception_map", 1)
 
 @c_abi_typed_export("py_cleanup_one_root_preserving_exception", "void", ("ptr",))
 def py_cleanup_one_root_preserving_exception(slot: c_ptr) -> None:
+    # Only the last owner can invoke arbitrary Python during disposal.
+    # A declined attempt has changed neither the slot nor the exception.
+    if pcc_gc_try_clear_nonfinal_root(slot) != 0:
+        return
     error = stack_alloc(C_POINTER_SIZE)
     store_ptr(error, 0, null())
     pcc_gc_frame_enter_lifo(global_addr("pcc_cleanup_exception_map"), error)

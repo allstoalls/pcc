@@ -1038,6 +1038,35 @@ def pcc_gc_store_root(slot, value) -> None:
     _pcc_gc_store_root_counted(slot, value)
 
 
+@c_abi_export("pcc_gc_try_clear_nonfinal_root")
+def pcc_gc_try_clear_nonfinal_root(slot) -> int:
+    """Clear one private root only when the store cannot run a callback.
+
+    The caller may have a pending exception. The sole-thread admission
+    excludes probes and counting hooks. No poll or callback may intervene
+    between the count check and the same root store as on the slow path.
+    See pcc/proof/nonfinal_cleanup.py and the projection of _let_go_alone.
+    """
+    if ptr_is_null(slot) != 0 or pcc_gc_counts_alone() == 0:
+        return 0
+    old = load_ptr(slot, 0)
+    if ptr_is_null(old) == 0 and is_tagged_int(old) == 0:
+        tag: int = load_i32(old, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+        if not (
+            (tag >= PY_TYPE_NONE and tag < PY_TYPE_CONTINUATION)
+            or tag == PY_TYPE_CPY_HANDLE
+            or (tag >= PY_TYPE_USER and tag < PY_TYPE_CEXT_TAG_BASE)
+        ):
+            return 0
+        flags: int = load_i32(old, PYOBJECTHEADER_FLAGS_OFFSET)
+        if (flags & PY_FLAG_GC_DEALLOCATING) != 0:
+            return 0
+        if (flags & PY_FLAG_IMMORTAL) == 0 and load_i64(old, PYOBJECTHEADER_REFCOUNT_OFFSET) <= 1:
+            return 0
+    pcc_gc_store_root(slot, null())
+    return 1
+
+
 @c_abi_export("pcc_gc_clear_root")
 def pcc_gc_clear_root(slot) -> None:
     """``pcc_gc_store_root(slot, null())``, which most of its calls are: a name

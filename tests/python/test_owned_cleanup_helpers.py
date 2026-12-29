@@ -5,10 +5,14 @@ These are deterministic production-body tests, not native GC qualification.
 from __future__ import annotations
 
 from collections import Counter
+from itertools import product
 
 import pytest
 
+from pcc.proof.nonfinal_cleanup import can_clear
+from pcc.runtime.py import py_abi_constants as abi
 from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE
+from tests.python.runtime_body_model import load_functions
 from test_foreign_address_leases import RUNTIME, _functions
 
 
@@ -71,6 +75,7 @@ class CleanupModel:
             "pcc_gc_frame_leave_lifo": self.leave,
             "py_tls_exc_swap_slot": self.swap,
             "pcc_gc_store_root": self.store_root,
+            "pcc_gc_try_clear_nonfinal_root": lambda slot: 0,  # Moving model.
             "pcc_gc_foreign_lease_release": self.release,
             "py_clear_exception": self.clear_exception,
         }
@@ -228,6 +233,107 @@ class CleanupModel:
         assert self.name(self.pending) == ("original" if pending else None)
         assert self.references["original"] == int(pending)
         assert self.retired["original"] == 0
+
+
+def test_authoritative_guard_and_real_root_store_match_the_proof():
+    slot = [0]
+    writes = []
+
+    def header(address, offset):
+        assert address == 4096 and alone
+        return {abi.PYOBJECTHEADER_FLAGS_OFFSET: flags, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET: tag,
+                abi.PYOBJECTHEADER_REFCOUNT_OFFSET: count}[offset]
+
+    def store(place, offset, value):
+        assert place is slot and offset == 0 and value == 0
+        writes.append("clear")
+        slot[0] = value
+
+    def decrement(address, offset, value):
+        assert address == 4096 and offset == abi.PYOBJECTHEADER_REFCOUNT_OFFSET
+        assert slot[0] == 0 and value == count - 1 and value > 0
+        writes.append("decrement")
+
+    ns = load_functions(RUNTIME / "py_obj.py", [
+        "pcc_gc_try_clear_nonfinal_root", "pcc_gc_store_root", "pcc_gc_store_alone", "_let_go_alone",
+    ], {
+        "pcc_gc_counts_alone": lambda: int(alone), "ptr_is_null": lambda v: v == 0,
+        "null": lambda: 0, "ptr_eq": lambda a, b: a == b, "is_tagged_int": lambda v: v == 1,
+        "load_ptr": lambda obj, off: obj[off], "load_i32": header, "load_i64": header,
+        "store_ptr": store, "store_i64": decrement,
+        "_end_alone": lambda value: pytest.fail("unprotected final drop"),
+        "_pcc_gc_store_root_counted": lambda *args: pytest.fail("unprotected counted store"),
+    }, local_helpers=False)
+    ordinary_tags = (abi.PY_TYPE_NONE, abi.PY_TYPE_CONTINUATION - 1, abi.PY_TYPE_CPY_HANDLE,
+                     abi.PY_TYPE_USER, abi.PY_TYPE_CEXT_TAG_BASE - 1)
+    special_tags = (-1, abi.PY_TYPE_CONTINUATION, abi.PY_TYPE_USER - 1, abi.PY_TYPE_CEXT_TAG_BASE)
+    cases = product((False, True), (0, 1, 4096), ordinary_tags + special_tags,
+                    (0, abi.PY_FLAG_IMMORTAL, abi.PY_FLAG_GC_DEALLOCATING), (-2, 0, 1, 2, 257))
+    for alone, old, tag, flags, count in cases:
+        slot[0] = old
+        writes.clear()
+        lasting = bool(flags & abi.PY_FLAG_IMMORTAL)
+        expected = can_clear(alone, old == 4096, tag in ordinary_tags,
+                             bool(flags & abi.PY_FLAG_GC_DEALLOCATING), lasting, count > 1)
+        assert ns["pcc_gc_try_clear_nonfinal_root"](slot) == int(expected)
+        assert slot[0] == (0 if expected else old)
+        actions = ["clear"] if expected and old else []
+        if expected and old == 4096 and not lasting:
+            actions.append("decrement")
+        assert writes == actions
+    assert ns["pcc_gc_try_clear_nonfinal_root"](0) == 0
+
+
+def test_an_extra_owner_of_the_pending_exception_can_drop_its_reference():
+    model = CleanupModel(pending=True, moving=False)
+    original = model.pending
+    slot = model.root()
+    model.memory[slot] = original
+    model.own(original)
+    model.ns.update(
+        ptr_is_null=lambda obj: obj == 0, is_tagged_int=lambda obj: False,
+        load_ptr=lambda addr, offset: model.memory[addr],
+        load_i32=lambda obj, off: abi.PY_TYPE_EXC if off == abi.PYOBJECTHEADER_TYPE_TAG_OFFSET else 0,
+        load_i64=lambda obj, off: model.references[model.name(obj)],
+        pcc_gc_counts_alone=lambda: 1,
+    )
+    load_functions(RUNTIME / "py_obj.py", ["pcc_gc_try_clear_nonfinal_root"], model.ns, local_helpers=False)
+    model.cleanup("root", slot)
+    assert model.pending == original and model.memory[slot] == 0
+    assert model.events == ["store-root"]
+    model.assert_balanced(pending=True)
+
+
+@pytest.mark.parametrize("pending", (False, True))
+def test_shared_then_last_owner_preserves_the_pending_exception(pending):
+    model = CleanupModel(pending=pending, moving=False)
+    slot = model.root("owner")
+    model.own(model.memory[slot])
+    other = model.allocate()
+    model.memory[other] = model.memory[slot]
+    model.caller_slots.add(other)
+    model.registered.add(other)
+    model.ns.update(
+        ptr_is_null=lambda obj: obj == 0, is_tagged_int=lambda obj: False,
+        load_ptr=lambda addr, offset: model.memory[addr],
+        load_i32=lambda obj, offset: abi.PY_TYPE_USER if offset == abi.PYOBJECTHEADER_TYPE_TAG_OFFSET else 0,
+        load_i64=lambda obj, offset: model.references[model.name(obj)],
+        pcc_gc_counts_alone=lambda: 1,
+    )
+    load_functions(RUNTIME / "py_obj.py", ["pcc_gc_try_clear_nonfinal_root"], model.ns, local_helpers=False)
+    model.cleanup("root", slot)
+    assert model.events == ["store-root"] and model.references["owner"] == 1
+    model.assert_balanced(pending=pending)
+
+    def callback():
+        assert model.pending == 0 and model.memory[other] == 0
+        model.set_exception("secondary")
+
+    model.callbacks[other] = callback
+    model.cleanup("root", other)
+    assert model.events.count("swap") == 2
+    assert model.retired["owner"] == model.retired["secondary"] == 1
+    model.assert_balanced(pending=pending)
 
 
 @pytest.mark.parametrize("kind", HELPERS)

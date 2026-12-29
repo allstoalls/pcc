@@ -113,6 +113,25 @@ def verify_stackmaps(text):
     assert len(plans) == len(prepared.functions)
 
 
+def test_nonfinal_guard_reaches_the_existing_root_store_without_a_poll(tmp_path):
+    output = tmp_path / 'obj.ll'
+    _compile_runtime_module('py_obj', str(ROOT / 'pcc/runtime/py/py_obj.py'),
+                            str(output), 'x86_64-unknown-linux-gnu')
+    text = output.read_text()
+    match = re.search(r'^define[^\n]*i64 @pcc_gc_try_clear_nonfinal_root\(ptr %slot\)[^\n]*\{\n(.*?)^}',
+                      text, re.M | re.S)
+    assert match
+    body = match.group(1)
+    assert re.findall(r'\bcall\b[^\n]*?@([\w.]+)\(', body) == ['pcc_gc_counts_alone', 'pcc_gc_store_root']
+    reads = list(re.finditer(r'load ptr, ptr (%[\w.]+)', body))
+    assert len(reads) == 1 and reads[0].start() > body.index('@pcc_gc_counts_alone(')
+    address = reads[0].group(1)
+    if address != '%slot':
+        assert f'{address} = getelementptr i8, ptr %slot, i64 0\n' in body[:reads[0].start()]
+    assert body.count('@pcc_gc_store_root(ptr %slot, ptr null)') == 1
+    assert 'store ptr' not in body and 'store i64' not in body
+
+
 @pytest.mark.parametrize('threads', ['0', '1'])
 def test_actual_runtime_helper_abi_and_synchronous_body(tmp_path, monkeypatch, threads):
     monkeypatch.setenv('PCC_WITH_THREADS', threads)
@@ -137,7 +156,23 @@ def test_actual_runtime_helper_abi_and_synchronous_body(tmp_path, monkeypatch, t
         assert match
         body = match.group(1)
         calls = re.findall(r'\bcall\b[^\n]*?@([\w.]+)\(', body)
-        assert calls == ['pcc_gc_frame_enter_lifo', 'py_tls_exc_swap_slot'] + disposal + [
+        prefix = []
+        protected = body
+        if name == ROOT_HELPER:
+            prefix = ['pcc_gc_try_clear_nonfinal_root']
+            # A success returns immediately. The only other branch reaches
+            # the original straight-line exception scope before disposal.
+            guard = re.match(
+                r'entry:\s+(%[\w.]+) = call i64 \(ptr\) @pcc_gc_try_clear_nonfinal_root\(ptr %slot\)\s+'
+                r'(%[\w.]+) = icmp ne i64 \1, 0\s+'
+                r'br i1 \2, label %([\w.]+), label %([\w.]+)\s+'
+                r'\3:\s+ret void\s+\4:\s+br label %([\w.]+)\s+\5:\s+',
+                body,
+            )
+            assert guard, body
+            protected = body[guard.end():]
+            assert protected.count('ret void') == 1
+        assert calls == prefix + ['pcc_gc_frame_enter_lifo', 'py_tls_exc_swap_slot'] + disposal + [
             'py_clear_exception', 'py_tls_exc_swap_slot', 'pcc_gc_frame_leave_lifo',
         ]
         assert re.findall(r'@pcc_gc_store_root\(ptr (%\w+), ptr null\)', body) == [
@@ -146,7 +181,7 @@ def test_actual_runtime_helper_abi_and_synchronous_body(tmp_path, monkeypatch, t
         assert not re.search(r'load ptr, ptr %(?:' + '|'.join(owners) + r')\b', body)
         assert body.index('store ptr null') < body.index('@pcc_gc_frame_enter_lifo')
         assert 'alloca [8 x i8]' in body
-        assert 'br ' not in body and 'Py_' not in body
+        assert 'br ' not in protected and 'Py_' not in body
         assert 'pcc_thread_' not in body
         # Ordinary safepoint-capable call; never a hidden caller-frame transition.
         assert classify_call_flags(name, False, False) == 0
