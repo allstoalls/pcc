@@ -283,6 +283,18 @@ def threading_is_main_thread() -> bool:
     return threading.current_thread() is threading.main_thread()
 
 
+def _launched_identity(process, sampler):
+    """The identity of a process that was started in a session of its own."""
+    identity = sampler._process_identity(process.pid)
+    if identity is None and sys.platform == "darwin":
+        # Darwin describes no process that has ended, and a short command can
+        # end first. It stays uncollected here, so its number is still its own.
+        ended = os.waitid(os.P_PID, process.pid, os.WEXITED | os.WNOWAIT | os.WNOHANG)
+        if ended is not None:
+            return sampler._ProcessIdentity(process.pid, os.getpid(), (0, 0))
+    return identity
+
+
 def run_process_tree_timeout(
     cmd: Sequence[str],
     *,
@@ -386,7 +398,7 @@ def run_process_tree_timeout(
                         start_new_session=True,
                         text=preserve_text,
                     )
-                identity = sampler._process_identity(process.pid)
+                identity = _launched_identity(process, sampler)
                 if identity is None or identity.session_id != process.pid:
                     raise RuntimeError("cannot identify the launched process's owned session")
                 observed[process.pid] = identity

@@ -227,6 +227,21 @@ def test_package_deadline_expiring_during_telemetry_is_timeout(tmp_path, monkeyp
     assert raised.value.output == raised.value.stderr == b""
 
 
+def test_a_command_may_end_before_its_first_reading(tmp_path, monkeypatch):
+    read = sampler._process_identity
+    waited = []
+
+    def read_late(pid):
+        if not waited:
+            waited.append(os.waitid(os.P_PID, pid, os.WEXITED | os.WNOWAIT))
+        return read(pid)
+
+    monkeypatch.setattr(sampler, "_process_identity", read_late)
+    result = process_timeout.run_process_tree_timeout(
+        [sys.executable, "-c", "print('done'); raise SystemExit(7)"], evidence=tmp_path / "short", timeout=30)
+    assert waited and (result.returncode, result.stdout) == (7, "done\n")
+
+
 @pytest.mark.parametrize("missed, fails", [(3, False), (1000, True)])
 def test_only_a_lasting_loss_of_process_readings_fails(tmp_path, monkeypatch, missed, fails):
     process = _fake_tree_process(monkeypatch)
