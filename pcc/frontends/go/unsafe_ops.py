@@ -288,9 +288,9 @@ def word_operand(lower, expr, ir):
 
 
 def require_panic_target(lower, expr):
-    if 'linux' not in lower.module.triple.split('-') and not lower.builtin_io.darwin:
+    if not lower.builtin_io.owned:
         raise UnsupportedGo(expr.token, 'go.unsupported.builtin-io',
-                            'unsafe length and slice bounds checks require owned Linux or Apple arm64 panic support')
+                            'unsafe length and slice bounds checks require owned Linux, Apple arm64 or wasm64 panic support')
 
 
 def panic_unless(lower, condition, name, report):

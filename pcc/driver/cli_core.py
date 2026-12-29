@@ -1600,13 +1600,13 @@ def _cli_main_impl(argv=None) -> int:
     # route, and are part of native pcc1's closure.
     if is_go_program(path):
         from pcc.driver.cli_go_program import compile_go_program
-        return compile_go_program(path, output_path, lambda text: _write_text(text, err=True))
+        return compile_go_program(path, output_path, lambda text: _write_text(text, err=True), target_triple_raw)
     if is_rust_program(path):
         from pcc.driver.cli_rust_program import compile_rust_program
-        return compile_rust_program(path, output_path, lambda text: _write_text(text, err=True))
+        return compile_rust_program(path, output_path, lambda text: _write_text(text, err=True), target_triple_raw)
     if is_java_program(path):
         from pcc.driver.cli_java_program import compile_java_program
-        return compile_java_program(path, output_path, lambda text: _write_text(text, err=True))
+        return compile_java_program(path, output_path, lambda text: _write_text(text, err=True), target_triple_raw)
     if path.endswith(".py"):
         apply_locked_environment_resource_defaults()
         return _execute_python_path(

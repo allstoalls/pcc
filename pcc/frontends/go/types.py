@@ -219,7 +219,7 @@ def supported_target(triple):
     route; this frontend also checks the environment component explicitly.
     """
     from pcc.backend.self_backend_target_match import (
-        is_aarch64_darwin_triple, is_aarch64_linux_triple, is_x86_64_linux_triple,
+        is_aarch64_darwin_triple, is_aarch64_linux_triple, is_wasm64_triple, is_x86_64_linux_triple,
     )
 
     if not isinstance(triple, str):
@@ -229,4 +229,4 @@ def supported_target(triple):
         return len(parts) == 3
     if is_x86_64_linux_triple(triple) or is_aarch64_linux_triple(triple):
         return len(parts) != 4 or parts[3] in ("gnu", "musl")
-    return False
+    return is_wasm64_triple(triple)

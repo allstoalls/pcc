@@ -20,16 +20,19 @@ def _admit_target(target):
     from pcc.backend.self_backend_target_match import (
         is_aarch64_darwin_triple,
         is_aarch64_linux_triple,
+        is_wasm64_triple,
         is_x86_64_linux_triple,
     )
     if type(target) is str:
         parts = target.lower().split("-")
+        if is_wasm64_triple(target):
+            return
         if is_aarch64_darwin_triple(target) and len(parts) == 3:
             return
         if (is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target)) and (
                 len(parts) != 4 or parts[3] in ("gnu", "musl")):
             return
-    raise UnsupportedJava(f"unsupported Java source target/ABI {target!r}; require an owned LP64 Linux or arm64 Darwin target", code="java.unsupported.target-abi")
+    raise UnsupportedJava(f"unsupported Java source target/ABI {target!r}; require an owned LP64 Linux, arm64 Darwin or wasm64 target", code="java.unsupported.target-abi")
 
 
 def _find_entry(program, entry, descriptor):

@@ -8,7 +8,7 @@ allocator or runtime. No defer, recover, goroutine, interface-payload or foreign
 callback route is admitted. Full Go panicking/unwind remains unimplemented.
 """
 from pcc.ir.compat import ir
-from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple
+from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_wasm64_triple
 from pcc.frontends.go.diagnostics import UnsupportedGo
 from pcc.frontends.go.types import Results, integer_signed, is_string, result_types
 from pcc.frontends.go.records import underlying
@@ -41,6 +41,9 @@ class BuiltinIO:
         # macOS has no stable system-call ABI: its libSystem entries are the
         # platform interface (as for the C frontend), not a foreign runtime.
         self.darwin = is_aarch64_darwin_triple(owner.module.triple)
+        # wasm64's host takes the Linux x86-64 system calls.
+        self.owned = (self.darwin or 'linux' in owner.module.triple.split('-')
+                      or is_wasm64_triple(owner.module.triple))
 
     def external(self, name, result, parameters):
         existing = self.owner.module.globals.get(name)
@@ -313,9 +316,9 @@ class BuiltinIO:
         b.unreachable()
 
     def emit(self, expr):
-        if 'linux' not in self.owner.module.triple.split('-') and not self.darwin:
+        if not self.owned:
             raise UnsupportedGo(expr.token, 'go.unsupported.builtin-io',
-                                'bootstrap output and terminal panic currently require owned Linux or Apple arm64 I/O')
+                                'bootstrap output and terminal panic currently require owned Linux, Apple arm64 or wasm64 I/O')
         runtime_error = (getattr(expr.args[0], 'runtime_error', None)
                          if expr.value == 'panic' and len(expr.args) == 1 else None)
         if runtime_error is not None:

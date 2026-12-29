@@ -11,6 +11,7 @@ import os
 
 from .wasm64_link import archive_definitions, link_wasm64
 
+TARGET = "wasm64-unknown-unknown"
 # What pcc/runtime/wasm64/host.mjs supplies.
 HOST_FUNCTIONS = frozenset(("pcc_host_syscall",))
 
@@ -27,6 +28,17 @@ def link_wasm64_program(objects: list[tuple[str, bytes]], runtime: str) -> bytes
     with open(runtime, "rb") as stream:
         definitions = archive_definitions(stream.read())
     return link_wasm64(objects, ["_start"], archive=definitions, host_functions=HOST_FUNCTIONS)
+
+
+def link_wasm64_entry(program: bytes, symbol: str) -> bytes:
+    """One module of an object that needs no runtime: call ``symbol``, then exit 0."""
+    from .owned_object_emit import emit_owned_object
+
+    start = ('target triple = "' + TARGET + '"\n'
+             "declare void @" + symbol + "()\n"
+             "define void @_start(ptr %block) {\n  call void @" + symbol + "()\n  ret void\n}\n")
+    objects = [("program", program), ("start", emit_owned_object(start, TARGET))]
+    return link_wasm64(objects, ["_start"], host_functions=HOST_FUNCTIONS)
 
 
 def package_wasm64_program(module: bytes, output: str) -> bytes:

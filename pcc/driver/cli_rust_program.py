@@ -7,11 +7,13 @@ external linker runs. The startup has no Rust semantics: it calls `main` and
 exits 0. println!/eprintln! write through pcc/frontends/rust/std_output.py.
 
 Hosts: arm64 Darwin (Mach-O, libSystem) and x86_64 Linux (static ELF, raw
-system calls). cli_core imports this module on use; native pcc1 contains it.
+system calls). `--target wasm64-unknown-unknown` links for WebAssembly on any
+host. cli_core imports this module on use; native pcc1 contains it.
 """
 import os
 
-from pcc.driver.cli_go_program import DARWIN, LINUX, host_go_target
+from pcc.backend.self_backend_target_match import is_wasm64_triple
+from pcc.driver.cli_go_program import DARWIN, LINUX, host_go_target, program_target, write_program
 
 
 def host_rust_target():
@@ -45,16 +47,19 @@ def link_rust_program(compilation, target):
     if target == DARWIN:
         from pcc.backend import macho_exec
         return macho_exec.link_executable([obj, _startup(target, symbol)])
+    if is_wasm64_triple(target):
+        from pcc.backend.wasm64_program import link_wasm64_entry
+        return link_wasm64_entry(obj, symbol)
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
     return link_static_executable([_startup(target, symbol), parse_relocatable(obj)], entry="_start")
 
 
-def compile_rust_program(path, output, write_error):
+def compile_rust_program(path, output, write_error, target=""):
     """Compile PATH to OUTPUT; report through write_error; return the exit status."""
     from pcc.frontends.rust import compile_rust
     from pcc.frontends.rust.syntax import RustError
-    target = host_rust_target()
-    if target not in (DARWIN, LINUX):
+    target = program_target(target)
+    if not target:
         write_error("Error: Rust programs need an arm64 Darwin or x86_64 Linux host for owned linking")
         return 1
     if not os.path.isfile(path):
@@ -68,8 +73,5 @@ def compile_rust_program(path, output, write_error):
     except (RustError, ValueError) as error:
         write_error("Error: " + str(error))
         return 1
-    destination = output or os.path.splitext(path)[0]
-    with open(destination, "wb") as stream:
-        stream.write(image)
-    os.chmod(destination, 0o755)
+    write_program(path, output, image, target)
     return 0

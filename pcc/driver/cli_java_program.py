@@ -11,11 +11,13 @@ main and exits 0. System.out.print/println is the owned writer in
 pcc/frontends/java/source_lowering.py.
 
 Hosts: arm64 Darwin (Mach-O, libSystem) and x86_64 Linux (static ELF, raw
-system calls). cli_core imports this module on use; native pcc1 contains it.
+system calls). `--target wasm64-unknown-unknown` links for WebAssembly on any
+host. cli_core imports this module on use; native pcc1 contains it.
 """
 import os
 
-from pcc.driver.cli_go_program import DARWIN, LINUX, host_go_target
+from pcc.backend.self_backend_target_match import is_wasm64_triple
+from pcc.driver.cli_go_program import DARWIN, LINUX, host_go_target, program_target, write_program
 
 SIGPIPE, SIG_IGN = 13, 1
 
@@ -47,6 +49,10 @@ def link_java_program(compilation, target):
     if target == DARWIN:
         from pcc.backend import macho_exec
         return macho_exec.link_executable([obj, _startup(target, compilation.entry_symbol)])
+    if is_wasm64_triple(target):
+        # Its host sends no signals, so there is no SIGPIPE to ignore.
+        from pcc.backend.wasm64_program import link_wasm64_entry
+        return link_wasm64_entry(obj, compilation.entry_symbol)
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
     return link_static_executable([_startup(target, compilation.entry_symbol), parse_relocatable(obj)],
                                   entry="_start")
@@ -70,9 +76,10 @@ def compile_scala_program(path, output, write_error, *, emit_ir=False, target=""
     host = host_go_target()
     target = target or host
     try:
-        if not emit_ir and (target != host or target not in (DARWIN, LINUX)):
-            raise ValueError("Scala programs require macOS arm64 or Linux x86_64")
-        destination = output or os.path.splitext(path)[0] + (".ll" if emit_ir else "")
+        wasm = is_wasm64_triple(target)
+        if not emit_ir and not wasm and (target != host or target not in (DARWIN, LINUX)):
+            raise ValueError("Scala programs require macOS arm64, Linux x86_64 or a wasm64 target")
+        destination = output or os.path.splitext(path)[0] + (".ll" if emit_ir else ".wasm" if wasm else "")
         inputs = [path]
         seen = {os.path.realpath(path)}
         for item in parse_dependency_specs(dependencies):
@@ -96,20 +103,23 @@ def compile_scala_program(path, output, write_error, *, emit_ir=False, target=""
             if compilation.managed_runtime:
                 raise ValueError("Scala program requires a managed startup")
             image = link_java_program(compilation, target)
+            if wasm:
+                from pcc.backend.wasm64_program import package_wasm64_program
+                image = package_wasm64_program(image, destination)
         from pcc.driver.cli_shared_paths import publish_program_output
-        publish_program_output(destination, image, executable=not emit_ir)
+        publish_program_output(destination, image, executable=not emit_ir and not wasm)
     except (OSError, ValueError, RuntimeError) as error:
         write_error("Error: " + str(error))
         return 1
     return 0
 
 
-def compile_java_program(path, output, write_error):
+def compile_java_program(path, output, write_error, target=""):
     """Compile PATH to OUTPUT; report through write_error; return the exit status."""
     from pcc.frontends.java import source as java_source
     from pcc.frontends.java.diagnostics import JavaError
-    target = host_go_target()
-    if target not in (DARWIN, LINUX):
+    target = program_target(target)
+    if not target:
         write_error("Error: Java programs need an arm64 Darwin or x86_64 Linux host for owned linking")
         return 1
     if not os.path.isfile(path):
@@ -129,8 +139,5 @@ def compile_java_program(path, output, write_error):
     except JavaError as error:
         write_error("Error: " + str(error))
         return 1
-    destination = output or os.path.splitext(path)[0]
-    with open(destination, "wb") as stream:
-        stream.write(image)
-    os.chmod(destination, 0o755)
+    write_program(path, output, image, target)
     return 0

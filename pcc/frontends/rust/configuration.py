@@ -47,6 +47,15 @@ TARGET_CFG = {
         ('target_os', 'macos'), ('target_pointer_width', '64'), ('target_vendor', 'apple'),
         ('unix', None),
     ),
+    'wasm64-unknown-unknown': (
+        ('target_abi', ''), ('target_arch', 'wasm64'), ('target_endian', 'little'), ('target_env', ''),
+        ('target_family', 'wasm'),
+        *(('target_feature', feature) for feature in (
+            'bulk-memory', 'multivalue', 'mutable-globals', 'nontrapping-fptoint', 'reference-types', 'sign-ext')),
+        ('target_has_atomic', '16'), ('target_has_atomic', '32'), ('target_has_atomic', '64'),
+        ('target_has_atomic', '8'), ('target_has_atomic', 'ptr'), ('target_os', 'unknown'),
+        ('target_pointer_width', '64'), ('target_vendor', 'unknown'),
+    ),
 }
 # PCC spellings of the same targets.
 TARGET_CFG['arm64-apple-darwin'] = TARGET_CFG['aarch64-apple-darwin']
@@ -68,6 +77,7 @@ _ALIGNED_WIDTHS = {
     'x86_64-unknown-linux-musl': _X86_64_ALIGNED,
     'aarch64-apple-darwin': _DARWIN_ALIGNED,
     'arm64-apple-darwin': _DARWIN_ALIGNED,
+    'wasm64-unknown-unknown': _X86_64_ALIGNED,
 }
 _TARGET_CFG_PROFILES = {
     DEFAULT_TARGET_CFG_PROFILE: TARGET_CFG,

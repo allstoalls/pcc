@@ -8,11 +8,14 @@ panic exits 2 from inside the program, as Go does). Output is Go's
 print/println builtins, written to standard error as in Go.
 
 Hosts: arm64 Darwin (Mach-O, libSystem) and x86_64 Linux (static ELF, raw
-system calls). cli_core imports this module on use; native pcc1 contains it.
+system calls). `--target wasm64-unknown-unknown` links for WebAssembly on any
+host. cli_core imports this module on use; native pcc1 contains it.
 """
 import os
 
-from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_x86_64_linux_triple
+from pcc.backend.self_backend_target_match import (
+    is_aarch64_darwin_triple, is_wasm64_triple, is_x86_64_linux_triple,
+)
 
 DARWIN = "arm64-apple-darwin"
 LINUX = "x86_64-unknown-linux-gnu"
@@ -28,6 +31,24 @@ def host_go_target():
     if sys.platform.startswith("linux") and machine in ("x86_64", "amd64"):
         return LINUX
     return ""
+
+
+def program_target(requested):
+    """The requested wasm64 target, else this host's own."""
+    return requested if requested and is_wasm64_triple(requested) else host_go_target()
+
+
+def write_program(path, output, image, target):
+    """Write the executable of the source PATH under OUTPUT or its default name."""
+    if is_wasm64_triple(target):
+        from pcc.backend.wasm64_program import package_wasm64_program
+        output = output or os.path.splitext(path)[0] + ".wasm"
+        image = package_wasm64_program(image, output)
+    destination = output or os.path.splitext(path)[0]
+    with open(destination, "wb") as stream:
+        stream.write(image)
+    if not is_wasm64_triple(target):
+        os.chmod(destination, 0o755)
 
 
 def _startup(target, symbol):
@@ -60,6 +81,9 @@ def link_go_program(module, target):
     if is_x86_64_linux_triple(target):
         from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
         return link_static_executable([_startup(target, GO_MAIN_SYMBOL), parse_relocatable(obj)], entry="_start")
+    if is_wasm64_triple(target):
+        from pcc.backend.wasm64_program import link_wasm64_entry
+        return link_wasm64_entry(obj, GO_MAIN_SYMBOL)
     raise ValueError("no owned Go program link for " + target)
 
 
@@ -109,10 +133,10 @@ def link_managed_go_program(compilation, target, *, archive, companion):
             return stream.read()
 
 
-def compile_go_program(path, output, write_error):
+def compile_go_program(path, output, write_error, target=""):
     """Compile PATH to OUTPUT; report through write_error; return the exit status."""
     from pcc.frontends.go import GoDiagnostic, UnsupportedGo, compile_go_sources
-    target = host_go_target()
+    target = program_target(target)
     if not target:
         write_error("Error: Go programs need an arm64 Darwin or x86_64 Linux host for owned linking")
         return 1
@@ -141,8 +165,5 @@ def compile_go_program(path, output, write_error):
     except (GoDiagnostic, UnsupportedGo, ValueError) as error:
         write_error("Error: " + str(error))
         return 1
-    destination = output or os.path.splitext(path)[0]
-    with open(destination, "wb") as stream:
-        stream.write(image)
-    os.chmod(destination, 0o755)
+    write_program(path, output, image, target)
     return 0

@@ -6,11 +6,12 @@ from dataclasses import dataclass
 from .syntax import RustError
 
 DEFAULT_TARGET = "x86_64-unknown-linux-gnu"
-# Both admitted ABIs are little-endian, use 64-bit AS0 pointers, and preserve
+# The admitted ABIs are little-endian, use 64-bit AS0 pointers, and preserve
 # Rust's explicit i32/i64 widths. These layouts describe the admitted scalar
 # subset; they are not a promise of rustc aggregate layout or additional pointer-width targets.
 LINUX_LAYOUT = "e-m:e-p:64:64-i64:64-n8:16:32:64-S128"
 DARWIN_LAYOUT = "e-m:o-p:64:64-i64:64-i128:128-n32:64-S128"
+WASM64_LAYOUT = "e-m:e-p:64:64-i64:64-i128:128-n32:64-S128"
 
 
 @dataclass(frozen=True)
@@ -54,5 +55,7 @@ def resolve_target(triple: str) -> RustTarget:
         if len(parts) != 3:
             raise RustError("Rust Darwin target environment is not yet qualified: " + repr(triple))
         return RustTarget(normalized, DARWIN_LAYOUT, target.identity, "macho")
+    if target.identity == "self-wasm64-v0":
+        return RustTarget(normalized, WASM64_LAYOUT, target.identity, "wasm")
     raise RustError("Rust frontend target is not yet qualified: " + repr(triple)
-                    + "; supported target families are x86_64 Linux and arm64 Apple Darwin")
+                    + "; supported target families are x86_64 Linux, arm64 Apple Darwin and wasm64")

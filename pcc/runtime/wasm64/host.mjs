@@ -84,6 +84,7 @@ class Files {
 
 class Host {
   constructor(options) {
+    this.blocked = 0n;
     this.options = options;
     this.files = new Files(options.files);
     const input = options.stdin || '';
@@ -123,6 +124,18 @@ class Host {
     if (path.startsWith('/') || directory === AT_FDCWD) return this.files.resolve(path);
     const open = this.descriptors.get(directory);
     return this.files.resolve((open && open.path || '') + '/' + path);
+  }
+  // Signals never arrive, but a program reads back the mask that it sets.
+  signalMask(how, set, old, size) {
+    if (size !== 8) return -EINVAL;
+    const wanted = set ? this.data.getBigUint64(set, true) : 0n;
+    if (old) this.data.setBigUint64(old, this.blocked, true);
+    if (!set) return 0;
+    if (how === 0) this.blocked |= wanted;
+    else if (how === 1) this.blocked &= ~wanted;
+    else if (how === 2) this.blocked = wanted;
+    else return -EINVAL;
+    return 0;
   }
   time(address, milliseconds) {
     const seconds = Math.floor(milliseconds / 1000);
@@ -363,7 +376,10 @@ class Host {
       case 9: return e !== -1 && !(d & 32) ? -ENOSYS : this.map(b);
       case 10: return 0; // mprotect: linear memory has no page rights
       case 11: return this.unmap(a, b);
-      case 13: case 14: case 131: return 0; // signals never arrive
+      case 13: case 131: return 0; // signals never arrive
+      case 14: return this.signalMask(a, b, c, d);
+      case 127: this.bytes.fill(0, a, a + b); return 0;
+      case 128: return -EAGAIN;
       case 16: return -ENOTTY;
       case 17: return this.read(a, b, c, d);
       case 18: return this.write(a, b, c, d);
