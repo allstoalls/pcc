@@ -18,6 +18,7 @@ from tests.proof.support import write_module
 ROOT = Path(__file__).resolve().parents[2]
 LIBRARIES = (
     "arithmetic", "bounded_loop", "candidate_revalidation", "collection", "collector_verdict",
+    "eqsat", "eqsat_call", "eqsat_map", "eqsat_tagged",
     "handover", "heap_safety", "induction", "integer", "linear", "lists", "numbers", "reachability",
     "ring", "root_slots", "sorting", "strings", "vectors",
 )
@@ -98,6 +99,42 @@ def test_compiled_checker(tmp_path, pcc_runtime_archive):
             assert actual[0] == 1 and actual[2].startswith(f"{path}:"), (name, actual)
         else:
             assert actual == expected, name
+
+
+def test_compiled_optimizer_predicates(tmp_path, pcc_runtime_archive, monkeypatch):
+    """Execute the checked definitions as a program, including rejection cases."""
+    from tests.integration.pcc_native_e2e import compile_run_assert_no_libpython
+
+    source = """\
+from pcc.proof.eqsat import accepts, normal
+from pcc.proof.eqsat_call import accepts as accepts_call, accepts_first
+from pcc.proof.eqsat_map import lanes, threads
+from pcc.proof.eqsat_tagged import accepts as accepts_mask
+from pcc.proof.ring import At, Num, Plus, Times
+
+def verify():
+    k = (1 << 64) - 1
+    x, y, z = At(0), At(1), At(2)
+    before = Plus(Times(x, Plus(y, z)), Times(Num(k), Times(x, y)))
+    after = Times(x, z)
+    witness = normal(before, k)
+    print(witness, accepts(before, after, witness, k), accepts(before, x, witness, k))
+    print(accepts_call([0], [1], [2], [0, 1, 2], 257), accepts_call([0], [1], [2], [0, 2, 1], 257))
+    print(accepts_first([], [0, 1], [2, 0, 1]), accepts_first([9], [0, 1], [2, 0, 1]))
+    print(accepts_mask(5, 10), accepts_mask(5, 11), accepts_mask(1 << 62, 1 << 63))
+    print(threads(33), lanes(Plus(x, Num(1)), [4294967295, 6]))
+
+verify()
+"""
+    reference = subprocess.run(
+        [sys.executable, "-c", source], cwd=ROOT, capture_output=True, text=True, timeout=30, check=True,
+    )
+    assert reference.stdout == "[(1, [0, 2])] True False\nTrue False\nTrue False\nTrue False False\n64 [0, 7]\n"
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
+    compile_run_assert_no_libpython(
+        "pcc0", tmp_path, driver_src=source, expected_stdout=reference.stdout.rstrip("\n"),
+        compile_site="", label="checked optimizer predicates",
+    )
 
 
 def test_compiled_path_checker(tmp_path, pcc_runtime_archive):

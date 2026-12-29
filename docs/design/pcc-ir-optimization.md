@@ -128,9 +128,19 @@ checks the general theorem separately from each compile.
 [Proof tests](../../tests/proof/test_eqsat.py) include a false checker and a
 concrete theorem. [Consumer tests](../../tests/python/test_eqsat.py) inject an
 incorrect extraction, check the ordinary worker on acceptance and rejection,
-and compare structured, text, indexed, decoded and native results. Run
-`python -m pcc.proof export "$CERT" pcc/proof/eqsat.py` and
-`python -m pcc.proof.recheck "$CERT"` to check the general theorem separately.
+and compare structured, text, indexed, decoded and native results. Export
+the arithmetic, call, tagged-value and map theorems for a separate check
+with the following commands.
+
+```sh
+uv run --frozen python -m pcc.proof export "$CERT" pcc/proof/eqsat.py \
+    pcc/proof/eqsat_call.py pcc/proof/eqsat_tagged.py pcc/proof/eqsat_map.py
+uv run --frozen python -m pcc.proof.recheck "$CERT"
+```
+
+The [native checker tests](../../tests/proof/test_native_checker.py) also
+compare the host and compiled checkers' certificates and execute the
+predicates on accepted and rejected inputs in a separate native program.
 
 The same bounded graph has two other Python consumers. Each has a separate
 checker and keeps the ordinary route on rejection.
@@ -142,6 +152,14 @@ checker and keeps the ordinary route on rejection.
   authoritative slots and the runtime's non-consuming call contract. The
   live method lookup still precedes argument evaluation. A binder without
   a vector entry can still materialize the containers at run time.
+  For a leading `**mapping`, `same_first_merge` checks that no earlier
+  keywords exist and that the mapping and optional diagnostic target
+  retain their order. The [runtime merge](../../pcc/runtime/py/py_call_splat_runtime.py)
+  treats a null base as an empty accumulator. The mapping still runs its
+  normal protocol and produces a fresh dictionary, published directly in
+  the result root. A later merge retains the old dictionary until the new
+  one is rooted. A sole `*args` operand is evaluated before keywords and
+  iterated after the merge, including on a dynamic `super` call.
 - [Tagged tests](../../pcc/ir/eqsat/tagged.py) simplify the truth of
   `local & nonnegative_literal` in branch conditions. A private local must be
   bound and its low bit must identify a tagged integer. [The proof](../../pcc/proof/eqsat_tagged.py)
