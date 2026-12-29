@@ -90,8 +90,8 @@ def hot_dynamic_calls(ir_text: str, symbol: str, reported: str = _DYNAMIC_CALLS)
     A guarded cross-module void method loads the live method and takes its
     direct native body only for the exact loaded entry; the other branch
     calls the loaded callable so a rebound method keeps Python semantics.
-    That branch is the code reachable from ``method.<name>.live_void.dynamic``
-    and not from its direct branch. A method on a receiver whose class is only
+    That branch is the code reachable only through
+    ``method.<name>.live_void.dynamic``. A method on a receiver whose class is only
     a hint compares the live method's native entry with the expected adapter:
     ``method.<name>.checked.direct`` must call that adapter's body, and only
     ``method.<name>.checked.live`` may load and call the receiver's own
@@ -207,7 +207,10 @@ def hot_dynamic_calls(ir_text: str, symbol: str, reported: str = _DYNAMIC_CALLS)
         direct = [other for other in blocks if other.startswith(guard.group(1) + ".direct.")]
         assert len(direct) == 1, name
         assert any(re.search(r"\bcall [^\n]*@user_", line) for line in blocks[direct[0]]), name
-        fallback |= reachable(name) - reachable(direct[0])
+        # In a loop the direct branch comes back to the test, so only the edge
+        # from the test tells the two branches apart.
+        for test in [other for other, targets in successors.items() if targets == [direct[0], name]]:
+            fallback |= ordinary - reachable(entry, (test, name))
     hot = []
     for name, lines in blocks.items():
         if name in fallback:

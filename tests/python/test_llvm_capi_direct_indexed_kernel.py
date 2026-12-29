@@ -769,6 +769,31 @@ done:
         _hot_dynamic_calls(body.replace("call void @user_f()", "call void @user_g()"), "probe")
 
 
+def test_hot_calls_exclude_the_live_arm_of_a_void_method_in_a_loop():
+    body = """define void @probe(ptr %callable) {
+entry:
+  br label %loop
+loop:
+  %test = icmp ne ptr %callable, null
+  br i1 %test, label %method.f.live_void.direct.1, label %method.f.live_void.dynamic.2
+method.f.live_void.direct.1:
+  call void @user_f()
+  br label %done
+method.f.live_void.dynamic.2:
+  call ptr @py_obj_call_loaded_method(ptr %callable, ptr null, ptr null, i64 1)
+  br label %done
+done:
+  br label %loop
+}"""
+    assert _hot_dynamic_calls(body, "probe") == []
+    common = body.replace("done:\n", "done:\n  call ptr @py_obj_call_method(ptr null)\n")
+    assert _hot_dynamic_calls(common, "probe") == [("done", "py_obj_call_method")]
+    other_way = body.replace("entry:\n  br label %loop",
+                             "entry:\n  br i1 1, label %loop, label %method.f.live_void.dynamic.2")
+    assert _hot_dynamic_calls(other_way, "probe") == [
+        ("method.f.live_void.dynamic.2", "py_obj_call_loaded_method")]
+
+
 def test_hot_calls_exclude_only_the_typed_receiver_subclass_branch():
     body = """define void @probe(ptr %text, ptr %other) {
 entry:
