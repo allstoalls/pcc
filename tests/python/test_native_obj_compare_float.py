@@ -76,6 +76,7 @@ def test_obj_compare_boxed_float_no_libpython(tmp_path):
 
 def test_runtime_object_comparison_has_one_behavior_owner():
     from pcc.frontends.python.codegen.compare_membership_lowering import (
+        OBJECT_COMPARES,
         CompareMembershipLoweringMixin,
     )
     from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_METHODS
@@ -113,9 +114,9 @@ def test_runtime_object_comparison_has_one_behavior_owner():
         if isinstance(node, ast.Constant) and isinstance(node.value, str)
     }
 
-    assert {"py_obj_lt", "py_obj_le", "py_obj_gt", "py_obj_ge"}.issubset(
-        owner_strings
-    )
+    assert {"py_obj_lt", "py_obj_le", "py_obj_gt", "py_obj_ge"} < set(OBJECT_COMPARES.values())
+    assert "OBJECT_COMPARES" in owner_source
+    assert "OBJECT_COMPARES" not in caller_source + predicate_source
     assert not {"py_obj_lt", "py_obj_le", "py_obj_gt", "py_obj_ge"}.intersection(
         caller_strings | predicate_strings
     )

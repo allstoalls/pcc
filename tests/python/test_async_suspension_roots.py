@@ -219,12 +219,14 @@ def test_generated_coroutine_output_slots_start_empty(monkeypatch, bulk):
     factory = re.search(r"^define [^\n]*@user_slot_operand_probe\([^\n]*\).*?^}", text, re.M | re.S)
     assert resume is not None and factory is not None
     restored = re.findall(r"%gen.operand.restore[^ ]* = call ptr", resume.group(0))
-    single = len(re.findall(r"call void[^\n]*@py_list_append\([^\n]*, ptr null\)", factory.group(0)))
-    batch = re.search(r"@py_gen_frame_empty_from\([^\n]*, i64 (\d+)\)", factory.group(0))
-    if batch is not None:
-        cells = re.search(r"@py_gen(?:_inline)?_frame_new\(i64 (\d+)\)", factory.group(0))
-        single = int(cells.group(1)) - int(batch.group(1))
-    assert single == len(restored) > 0
+    # py_gen_make leaves the cells from this one on empty: they are operands.
+    made = re.search(r"@py_gen_make\(ptr [^,\n]+, i64 (\d+),", factory.group(0))
+    if made is not None:
+        shape = int(made.group(1))
+        empty = (shape >> 40) - ((shape >> 20) & 0xFFFFF)
+    else:
+        empty = len(re.findall(r"call void[^\n]*@py_list_append\([^\n]*, ptr null\)", factory.group(0)))
+    assert empty == len(restored) > 0
 
 
 # Isolated, parsed ownership-control fixture. The four source regressions

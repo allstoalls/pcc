@@ -184,6 +184,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_module_source_path",
     "_target_triple",
     "_method_mro_cache",
+    "_method_truth_wanted",
     "_module_block_func_defs",
     "_module_block_funcdef_ids",
     "_module_has_c_abi_export",

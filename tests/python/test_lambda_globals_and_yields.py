@@ -36,11 +36,24 @@ def test_a_yielding_lambda_is_a_function_before_its_statement():
 @pytest.mark.parametrize("source", [
     # The default runs at the lambda's place in the statement.
     "value = call(first(), lambda k=second(): (yield k))\n",
-    # The class body would gain a member.
-    "class Holder:\n    make = lambda self: (yield self)\n",
+    # Outside the class its default would not find the name.
+    "class Holder:\n    step = 1\n    make = lambda self, k=step: (yield k)\n",
 ])
 def test_a_yielding_lambda_stays_where_moving_it_would_show(source):
     assert not any(isinstance(statement, py_ast.FuncDef) for statement in _lift(source).body)
+
+
+def test_a_function_of_a_class_body_stands_in_front_of_the_class():
+    # A member of the class would show; the private names stay the class's.
+    body = _lift(
+        "class Holder:\n"
+        "    make = lambda self, k=start: (yield self.__key + k)\n"
+        "    keys = (item.__key for item in items)\n"
+    ).body
+    assert [type(statement) for statement in body] == [py_ast.FuncDef, py_ast.FuncDef, py_ast.ClassDef]
+    for function in body[:2]:
+        assert "'_Holder__key'" in repr(function) and "'__key'" not in repr(function)
+    assert [type(statement) for statement in body[2].body] == [py_ast.Assign, py_ast.Assign]
 
 
 def test_a_yielding_lambda_in_a_lambda_is_a_function_of_the_outer_one():

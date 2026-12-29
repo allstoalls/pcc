@@ -433,7 +433,8 @@ class _Lifter:
                 bindings.pop(name)
             if is_global and global_names is not None:
                 global_names.add(name)
-        if results and _needs_boxed_result(ret_ty, results, bindings):
+        if (results and _needs_boxed_result(ret_ty, results, bindings)
+                and not (ret_ty.name in _CONTAINER_CLASSES and self.marker_binding(ret_ty.name) is None)):
             if not _has_native_result_marker(owner, ret_ty, self):
                 ret_ty = _DYN
         self.marker_scopes.append((is_class, bindings, global_names))
@@ -900,6 +901,8 @@ class _Lifter:
         decos = tuple(deco_list)
         if self.reads_annotations:
             note_conditional_annotations(s.body, s.line)
+        functions = self.generator_functions
+        outside = 0 if functions is None else len(functions)
         self.enter_marker_scope(s)
         if _names_dataclass(deco_list):
             texts = annotation_texts(
@@ -923,6 +926,12 @@ class _Lifter:
         class_body = class_body + self._class_annotations(s)
         abstract = self.abstract_decorators()
         self.exit_marker_scope()
+        if functions is not None and len(functions) > outside:
+            # What the class body defines in front of the class keeps the
+            # private names of the class.
+            moved = mangle_class_body(s.name, tuple(functions[outside:]))
+            del functions[outside:]
+            functions.extend(moved)
         return pa.ClassDef(
             self._statement_span(s),
             s.name,
@@ -1548,7 +1557,8 @@ class _Lifter:
         enclosing_names = self.walrus_names
         enclosing_yields = self.yields
         # A definition in front of the statement would evaluate defaults there.
-        as_function = enclosing_functions is not None and _defaults_move_freely(args)
+        as_function = (enclosing_functions is not None and _defaults_move_freely(args)
+                       and not self._defaults_read_class(args))
         self.generator_functions = [] if as_function else None
         self.generator_walruses = []
         self.walrus_names = []
@@ -1578,7 +1588,7 @@ class _Lifter:
             return pa.Name(span, _DYN, name)
         if enclosing_functions is None and yields:
             self.blocked_definitions += 1
-        if yields and enclosing_functions is not None and _defaults_move_freely(args):
+        if yields and as_function:
             # A yielding lambda is a generator function without a name, and
             # only a ``def`` gets a generator's body. Its defaults are names
             # and literals, which the definition in front of the statement
@@ -1593,6 +1603,16 @@ class _Lifter:
             )
             return pa.Name(span, _DYN, name)
         return pa.Lambda(span, _DYN, args, spell_lambda_locals(args, value))
+
+    def _defaults_read_class(self, args) -> bool:
+        """Whether a default of ``args`` names a binding of the class body
+        around it, which a definition in front of the class cannot read."""
+        scope = self.marker_scopes[len(self.marker_scopes) - 1]
+        if scope[0]:
+            for arg in args:
+                if isinstance(arg.default, pa.Name) and arg.default.ident in scope[1]:
+                    return True
+        return False
 
     def _consumes_its_iterable(self, func) -> bool:
         if isinstance(func, pp._Name):
@@ -1997,6 +2017,8 @@ def _names_dataclass(decorators) -> bool:
 
 
 _CONTAINER_BINDING = "container display"
+# A bare builtin hint says of a container what ``list[int]`` says.
+_CONTAINER_CLASSES = ("list", "dict", "set", "tuple")
 _EXTERN_BINDING = "pcc.extern"
 
 

@@ -229,7 +229,7 @@ def test_declared_signature_uses_static_fields_without_memoization(
     assert re.search(r"icmp eq ptr %call\.slot\.take\.[\w.]+, %cls\.Function\.", exact_body)
     assert re.search(r"@pcc_gc_release(?:_known)?\(ptr %call\.slot\.take\.", exact_body)
     # The raw parameter is stored once into its borrowed root, registered
-    # once, and read only through that root.
+    # once, and read only through that root, which the call loads itself.
     assert len(re.findall(
         r"@pcc_gc_frame_enter(?:_lifo)?(?:_local)?(?:_mapped)?\(ptr @[^,]+, ptr %value\.addr\.",
         exact_body,
@@ -237,7 +237,8 @@ def test_declared_signature_uses_static_fields_without_memoization(
     assert len(re.findall(r"(?<![A-Za-z0-9_.])%value(?=[,)])", exact_body)) == 1
     assert re.search(r"store ptr %value, ptr %value\.addr\.", exact_body)
     assert re.search(
-        r"@pcc_gc_(?:load_borrowed_ptr|root_copy_local)\([^\n]*%value\.addr\.",
+        r"@pcc_gc_(?:load_borrowed_ptr|root_copy_local)\([^\n]*%value\.addr\."
+        r"|%call\.slot\.argument\.[\w.]+ = load ptr, ptr %value\.addr\.",
         exact_body,
     )
     args_load = re.search(

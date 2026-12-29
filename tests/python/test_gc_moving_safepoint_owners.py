@@ -128,8 +128,12 @@ def test_custom_iterator_has_owned_root_reload_and_body_error_cleanup(shapes_ir)
     root = re.escape(step[1])
     assert re.search(r"@pcc_gc_frame_enter_local\w*\([^\n]*ptr " + root + r"\)", body)
     assert re.search(r"@pcc_gc_store_root\(ptr " + root + r", ptr null\)", body)
-    # An exception in the loop body releases the iterator from the same root.
-    assert re.search(r"%for\.obj\.iter\.owner[-\w.]*\.err\.active\.slot[^\n]* = select i1 [^\n]*ptr " + root + ",", body)
+    # An exception in the loop body releases the iterator from the same root,
+    # if the loop still owns it.
+    release = re.search(
+        r"@pcc_gc_clear_owned_root\(ptr " + root + r", i64 (%for\.obj\.iter\.owner[-\w.]*\.err\.release[-\w.]*)\)", body)
+    assert release is not None, body
+    assert re.search(re.escape(release[1]) + r" = zext i1 %[-\w.]+ to i64", body)
 
 
 @pytest.mark.parametrize("module,symbol,callback", [

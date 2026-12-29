@@ -430,8 +430,8 @@ def test_dict_copy_error_edges_release_owned_temps():
 
 
 def test_zip_dyn_source_edges_check_and_release():
-    """zip(static_dict, dyn) calls the runtime's zip type: its argument tuple
-    and its result are rooted, checked and released on the error path."""
+    """zip(static_dict, dyn) reads both operands from their roots, and its
+    result is rooted, checked and released on the error path."""
     ir_text = _compile_to_ll(
         """
         def f(d: dict, x: object) -> object:
@@ -441,16 +441,15 @@ def test_zip_dyn_source_edges_check_and_release():
     )
     body = _function_body(ir_text, "f")
     assert body is not None
-    assert body.count("@py_err_occurred") >= 2, body
     assert "call.slot.cleanup" in body, body
     # Cleanup clears authoritative owners before finalizers or frame leave.
     # A raw pcc_gc_release(value) would reintroduce the stale-address gap.
-    assert re.search(r"@py_cleanup_one_root_preserving_exception\(ptr %zip\.value\.operand", body), body
+    assert re.search(r"@py_cleanup_one_root_preserving_exception\(ptr %py_zip_of_two\.result\.operand", body), body
     assert "@pcc_gc_frame_leave_lifo" in body, body
-    called = body.index("@py_obj_call(ptr %zip.type")
+    called = body.index("@py_zip_of_two(ptr %")
     assert "@py_err_occurred" in body[called:], body
-    rooted = set(re.findall(r"@pcc_gc_temp_root_(?:enter|leave)_fresh\(ptr (%tuple\.tmp\.root[.\d]*)", body))
-    assert len(rooted) == 1, body
+    # No argument tuple is built for the two operands.
+    assert "@py_tuple_new(" not in body, body
 
 
 def test_any_over_static_dict_is_one_runtime_iteration():

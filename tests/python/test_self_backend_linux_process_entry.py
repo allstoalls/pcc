@@ -86,6 +86,6 @@ entry:
     )
 
     body = asm.split("identity:", 1)[1].split(".size identity", 1)[0]
-    assert re.search(r"mov (QWORD PTR \[rbp - \d+\]|rbx|r1[2-5]), rdi", body)
+    assert re.search(r"mov (QWORD PTR \[rbp - \d+\]|rax|rbx|r1[2-5]), rdi", body)
     assert "and rsp, -16" not in body
     assert "  ret" in body

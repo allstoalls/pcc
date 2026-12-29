@@ -17,7 +17,8 @@ _ARGPARSE = {"argparse", "builtins", "_pcc_eval"}
 
 @pytest.mark.parametrize("source,expected", (
     ("import shutil\nprint(shutil.which('sh'))\n", set()),
-    ("import argparse\nprint(argparse.ArgumentParser())\n", _ARGPARSE),
+    # A parser only looks messages up; no catalogue of the program is read.
+    ("import argparse\nprint(argparse.ArgumentParser())\n", {"argparse", "builtins"}),
     ("import shutil\nshutil.make_archive('a', 'tar')\n", {"tarfile", "zipfile"}),
     ("from shutil import unpack_archive\nunpack_archive('a.zip')\n", {"tarfile", "zipfile"}),
     ("import shutil\nprint(shutil.get_archive_formats())\n", {"tarfile"}),

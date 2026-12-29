@@ -82,9 +82,15 @@ def test_string_origin_overlay_observes_only_successful_returns():
         raw=(ROOT/rel).read_bytes()
         edited=ast.parse((sources.edit_obj if kind==0 else sources.edit_string)(raw.decode("utf8")))
         fn=next(node for node in edited.body if isinstance(node,ast.FunctionDef) and node.name==('pcc_gc_alloc' if kind==0 else 'py_str_new'))
-        calls=[node for node in ast.walk(fn) if isinstance(node,ast.Call) and ast.unparse(node.func)=='pcc_perf_string_note']
-        assert len(calls)==1 and ast.unparse(calls[0].args[0])==str(kind)
-        assert 'frame_address()' in ast.unparse(calls[0])
+        calls=sorted((node for node in ast.walk(fn) if isinstance(node,ast.Call) and ast.unparse(node.func)=='pcc_perf_string_note'), key=lambda node:node.lineno)
+        # pcc_gc_alloc has a second way to succeed: the cell of the only thread.
+        assert len(calls)==(2 if kind==0 else 1)
+        assert all(ast.unparse(call.args[0])==str(kind) and 'frame_address()' in ast.unparse(call) for call in calls)
         assert isinstance(fn.body[-1],ast.Return)
-        # The note is on the last successful return only, after all failure exits.
-        assert calls[0] in list(ast.walk(fn.body[-2]))
+        # The last note is on the final return, after all failure exits, and
+        # the other one right before the return of a cell that was found.
+        assert calls[-1] in list(ast.walk(fn.body[-2]))
+        for call in calls[:-1]:
+            found=next(node for node in ast.walk(fn) if isinstance(node,ast.If) and call in list(ast.walk(node))
+                       and ast.unparse(node.test)=='ptr_is_null(fresh) == 0')
+            assert call in list(ast.walk(found.body[-2])) and ast.unparse(found.body[-1])=='return fresh'

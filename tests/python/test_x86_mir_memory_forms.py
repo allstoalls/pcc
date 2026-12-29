@@ -249,3 +249,17 @@ def test_random_memory_steps_do_what_python_does(monkeypatch, tmp_path, seed):
 
     monkeypatch.setenv("PCC_SELF_X86_TYPED_MIR", "1")
     _run_owned_program(_program(seed), tmp_path)
+
+
+def test_a_global_takes_a_scaled_index_from_the_stack():
+    # Two scratch registers would be needed for the usual sum.
+    from pcc.backend import self_backend_x86_mir_emit as emit
+
+    place = emit.Lowerer.indexed_address
+    Place = emit.Location
+    writer = object.__new__(emit.Lowerer)
+    for scale in (1, 2, 4, 8):
+        lines = []
+        address = place(writer, Place("global", "@block", 8), Place("slot", 24, 8), scale, 16, lines)
+        assert address == "[r11 + 16]"
+        assert lines == x64._materialize_global_address("@block", "r11") + ["  add r11, QWORD PTR [rbp - 24]"] * scale

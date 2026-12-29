@@ -59,3 +59,13 @@ class Reader:
 
 reader = Reader()
 print([list(item) == [reader] for item in reader.items(1)])
+
+
+class Keyed:
+    def __init__(self, key):
+        self.__key = key
+
+    each = lambda self, step=2: (yield self.__key + step)
+
+
+print(list(Keyed(3).each()), list(Keyed(3).each(4)), "__pcc_lambda1__" in vars(Keyed))

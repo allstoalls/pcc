@@ -146,13 +146,13 @@ def test_the_folded_literal_is_spelled_as_the_parser_spells_one():
         "_LIMIT = 'five'\ndef f():\n    return _LIMIT\n",
         "_LIMIT = True\ndef f():\n    return _LIMIT\n",
         "_LIMIT: float = 5\ndef f():\n    return _LIMIT\n",
-        "_BASE = 4\n_LIMIT = _BASE + 1\ndef f():\n    return _LIMIT\n",
+        "_LIMIT = len('five')\ndef f():\n    return _LIMIT\n",
         "_A = _LIMIT = 5\ndef f():\n    return _LIMIT\n",
     ],
     ids=[
         "public", "assigned-twice", "global-rebind", "augmented", "loop-target",
         "deleted", "float-literal", "str-literal", "bool-literal",
-        "float-annotation", "computed", "chained-targets",
+        "float-annotation", "called", "chained-targets",
     ],
 )
 def test_a_name_that_is_not_one_private_integer_literal_stays_a_variable(source):
@@ -162,14 +162,15 @@ def test_a_name_that_is_not_one_private_integer_literal_stays_a_variable(source)
     assert name not in collect_runtime_port_int_constants(module)
 
 
-def test_a_computed_constant_still_reads_the_literals_it_is_built_from():
+def test_a_computed_constant_is_the_literal_of_its_value():
+    # A port has no module init that could compute the variable.
     module = _lift(PORT + "_BASE = 4\n_LIMIT = _BASE + 1\ndef f():\n    return _BASE\n")
-    assert collect_runtime_port_int_constants(module) == {"_BASE": 4}
+    assert collect_runtime_port_int_constants(module) == {"_BASE": 4, "_LIMIT": 5}
     limit = next(
         statement for statement in module.body
         if isinstance(statement, pa.Assign) and statement.targets[0].ident == "_LIMIT"
     )
-    assert "_BASE" not in _names(limit.value) and _int_literals(limit.value) == [4, 1]
+    assert "_BASE" not in _names(limit.value) and _int_literals(limit.value) == [5]
     assert _int_literals(_function(module, "f")) == [4]
 
 

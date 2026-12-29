@@ -434,6 +434,12 @@ class Lowerer:
         scratch = _register(11, 8)
         # RSP cannot be an index and is never allocated. With one of the two
         # in memory, r11 carries it; with both, r11 computes the address.
+        if index.kind != "reg" and base.kind in ("global", "constant_gep") and _memory(index):
+            # No instruction adds the address of a global, so r11 starts as
+            # it, and the index is added as often as its scale says.
+            lines.extend(self.copy(scratch, base))
+            lines.extend([f"  add r11, {_text(index)}"] * scale)
+            return f"[r11{_displaced(displacement)}]"
         if index.kind != "reg":
             lines.extend(self.copy(scratch, index))
             if base.kind != "reg":

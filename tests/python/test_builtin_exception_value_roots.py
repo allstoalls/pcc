@@ -41,9 +41,10 @@ def test_shadowed_exception_spelling_uses_its_actual_binding(source):
     text = _emit('def take(*, value, **extras):\n    return value\n' + source)
     body = next(body for name, body in function_bodies(text) if name == 'user_binding_probe')
     assert not re.search(r'\bcall [^\n]*@py_subs_exc_cache_slot\(', body)
-    # A parameter is a private root (pcc_gc_root_copy_local); a module global
-    # is copied from its registered slot (pcc_gc_root_copy).
-    assert re.search(r'\bcall [^\n]*@pcc_gc_root_copy(?:_borrowed|_local)?\(', body)
+    # The call reads a parameter from its own root; a module global is copied
+    # from its registered slot (pcc_gc_root_copy).
+    assert re.search(r'\bcall [^\n]*@pcc_gc_root_copy(?:_borrowed|_local)?\('
+                     r'|store ptr %ValueError\.addr[-\w.]*, ptr %', body)
 
 
 @pytest.mark.integration

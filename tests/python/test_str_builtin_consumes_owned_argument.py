@@ -85,18 +85,15 @@ def test_str_releases_owned_argument_and_not_borrowed(tmp_path):
         direct[after:],
     ), "str(T()) leaked its owned argument (its root is never cleared):\n" + direct
 
-    # bound(x): the parameter is copied into the argument root with a new
-    # owner, so clearing the root releases only that copy.
+    # bound(x): the call reads the parameter's own root, which its caller
+    # owns, so nothing is copied and nothing released.
     bound = body("bound")
     root_b, after_b = operand_root(bound)
-    assert re.search(
-        r"@pcc_gc_root_copy_local\(ptr " + re.escape(root_b) + r", ptr %x\.addr",
+    assert root_b.startswith("%x.addr."), bound
+    assert not re.search(
+        r"@pcc_gc_(?:store_root|clear_root|clear_owned_root)\(ptr " + re.escape(root_b) + r"[,)]",
         bound,
-    ), "str(borrowed) does not copy its parameter into an owning root:\n" + bound
-    assert re.search(
-        r"@pcc_gc_store_root\(ptr " + re.escape(root_b) + r", ptr null\)",
-        bound[after_b:],
-    ), bound
+    ), "str(borrowed) releases its caller's argument:\n" + bound
 
 
 PROGRAM = '''\

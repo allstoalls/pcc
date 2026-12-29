@@ -153,13 +153,18 @@ class PromotedRestoreOwners:
         assert (opcode, source) == ("zext", flag) and input_type.describe() == "i1"
         assert output_type.describe() == "i64", "frame move needs a widened ownership flag"
         uses = self.uses[result]
-        assert len(uses) == 1, "widened ownership flag must feed just one frame move"
+        assert len(uses) == 1, "widened ownership flag must feed just one move or clear"
         kind, caller, move, ordinal = uses[0]
         assert (kind, caller, ordinal) == ("instruction", block, position + 1)
+        if self.roots.called(move, "pcc_gc_clear_owned_root"):
+            # The way out after an error clears each root that it owns.
+            address, owner = self.roots.args(move)
+            assert owner == result
+            return self.roots.slot(address), False
         assert self.roots.called(move, "py_gen_frame_move"), "owner must guard a frame move"
         frame, index, address, owner = self.roots.args(move)
         assert frame != "null" and index.isdecimal() and owner == result
-        return self.roots.slot(address)
+        return self.roots.slot(address), True
 
     def owner(self, source):
         """Map all SSA uses to one owner, never by similar name or one witness."""
@@ -191,9 +196,10 @@ class PromotedRestoreOwners:
                     outputs.add(self._guarded_clear(block, use))
                     direct.add(value)
                 elif use.kind == "cast":
-                    cell = self._frame_transfer(value, block, position, use)
+                    cell, moves = self._frame_transfer(value, block, position, use)
                     outputs.add(cell)
-                    transfers.append((cell, block, position + 1))
+                    if moves:
+                        transfers.append((cell, block, position + 1))
                     direct.add(value)
                 else:
                     assert use.kind == "select" and use.data[2] == value, "unsupported promoted owner use"

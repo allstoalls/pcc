@@ -217,6 +217,7 @@ def test_explicit_machine_binary_routes_owned_ir(tmp_path, monkeypatch):
                 assert "raw.div.zero" in body
 
 
+@pytest.mark.usefixtures("host_compiler")  # it observes the compiler's own builder
 def test_projected_return_keeps_the_ordinary_call_frame(tmp_path, monkeypatch):
     from pcc.ir.structured import model
 

@@ -102,6 +102,17 @@ def runtime_ir_passes(runtime_dir: str) -> str:
     raise ValueError("runtime Makefile does not define PCC_RUNTIME_IR_PASSES")
 
 
+def importable_passes(name: str, target: str, passes: str) -> str:
+    """``passes`` for a module whose small definitions other modules copy.
+
+    The log's entries ask one word and leave the rest to a larger function on
+    every target: with that spliced in, no other module could copy them.
+    """
+    if keeps_importable_definitions(target) or name == "py_runtime_log":
+        return passes.replace("inline-defined-wide", "inline-defined-keep")
+    return passes
+
+
 def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
                     gc_stress_every: int = 0) -> list[str]:
     names = []
@@ -340,8 +351,8 @@ def _build_runtime_module(runtime_dir, name, target, output_dir, passes, config,
         remaining_passes = _without_inlining(remaining_passes)
     if remaining_passes and phase == "ir" and _defers_outlining(runtime_dir, name, target, passes):
         remaining_passes = _without_pass(remaining_passes, OUTLINE_PASS)
-    if remaining_passes and keeps_importable_definitions(target):
-        remaining_passes = remaining_passes.replace("inline-defined-wide", "inline-defined-keep")
+    if remaining_passes:
+        remaining_passes = importable_passes(name, target, remaining_passes)
     if remaining_passes:
         ir_text = optimize_ir(ir_text, remaining_passes)
     with open(ir_path, "w", encoding="utf-8") as stream:

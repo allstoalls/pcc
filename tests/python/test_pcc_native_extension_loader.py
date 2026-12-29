@@ -60,7 +60,9 @@ def _compile_extension_source(tmp_path: Path, module_name: str, source: Path) ->
         # GCC's default shared link may insert host CRT / ld-linux
         # dependencies even though every needed symbol is PCC-owned.
         # Do not change the runtime loader's refusal of foreign libraries.
-        cmd.append("-nostdlib")
+        # GCC's own helpers, such as the conversions of the 128-bit long
+        # double on AArch64, are static code that every shared link includes.
+        cmd.extend(["-nostdlib", "-lgcc"])
     subprocess.run(cmd, check=True, text=True, capture_output=True, timeout=30)
     if sys.platform == "linux":
         assert linked_libraries(out.read_bytes()) == [], (
