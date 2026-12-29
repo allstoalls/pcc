@@ -17,7 +17,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from pcc.proof.lists import append, same, same_true
-from pcc.proof.prelude import Eq, Refl
+from pcc.proof.prelude import Eq, Refl, monus
 from pcc.proof.runtime import Bool, Data, Fn, Nat, rewrite
 
 
@@ -132,3 +132,72 @@ def sound(original: list[Nat], proposed: list[Nat], caught: Nat,
     slots(proposed, caught, caught, [], choose, merge)
 ]:
     return rewrite(same_true(original, proposed, ok), unbox(proposed, caught, caught, [], choose, merge))
+
+
+# The native group owner is separate from the clause state. CPython exposes
+# three immutable constructor fields. Rebinding args or mutating the public
+# dictionary may replace either visible object with any identity. A read
+# observes all five identities, including aliases. The field writes are
+# private to construction. The runtime owns the actual references.
+
+
+class Access(Data):
+    pass
+
+
+@dataclass(frozen=True)
+class Inspect(Access):
+    pass
+
+
+@dataclass(frozen=True)
+class Republish(Access):
+    args: Nat
+    attributes: Nat
+
+
+def public_trace(ops: list[Access], message: Nat, children: Nat, display: Nat,
+                 args: Nat, attributes: Nat) -> list[Nat]:
+    match ops:
+        case []:
+            return []
+        case [Inspect(), *later]:
+            rest = public_trace(later, message, children, display, args, attributes)
+            return [message, children, display, args, attributes, *rest]
+        case [Republish(a, d), *later]:
+            return public_trace(later, message, children, display, a, d)
+
+
+def member(fields: list[Nat], index: Nat) -> Nat:
+    match fields:
+        case []:
+            return 0
+        case [first, *rest]:
+            if index == 0:
+                return first
+            return member(rest, monus(index, 1))
+
+
+def snapshot_trace(ops: list[Access], fields: list[Nat], args: Nat, attributes: Nat) -> list[Nat]:
+    match ops:
+        case []:
+            return []
+        case [Inspect(), *later]:
+            rest = snapshot_trace(later, fields, args, attributes)
+            return [member(fields, 0), member(fields, 1), member(fields, 2), args, attributes, *rest]
+        case [Republish(a, d), *later]:
+            return snapshot_trace(later, fields, a, d)
+
+
+def snapshot_stable(ops: list[Access], message: Nat, children: Nat, display: Nat,
+                    args: Nat, attributes: Nat) -> Eq[
+    public_trace(ops, message, children, display, args, attributes),
+    snapshot_trace(ops, [message, children, display], args, attributes)
+]:
+    match ops:
+        case []:
+            return Refl()
+        case [Inspect(), *later]:
+            return rewrite(snapshot_stable(later, message, children, display, args, attributes), Refl())
+        case [Republish(a, d), *later]:
+            return snapshot_stable(later, message, children, display, a, d)

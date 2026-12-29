@@ -183,6 +183,10 @@ checker and keeps the ordinary route on rejection.
   is exhausted. A proposed sequence must contain every original clause in
   order. The [runtime](../../pcc/stdlib/_pcc_exception_groups.py) still calls
   the live split and derive hooks and owns traceback and exception state.
+  The [exception owner](../../pcc/runtime/py/py_exc_objects.py) keeps the
+  message, original child tuple and display data in one traced member slot.
+  The snapshot theorem covers changes to public arguments and attributes.
+  Group layout conflicts are checked when the class is constructed.
 
 These checks assume faithful lowering of the selected operations. They
 do not establish the semantics of every descriptor, binder, collector or

@@ -17,7 +17,8 @@ PyExceptionObject layout (from py_internal.h):
     offset 64   dict              (ptr, NULL until first used)
     offset 72   members           (ptr, NULL until a keyword member is set;
                                    StopIteration's value and SystemExit's
-                                   code, their only members, are here themselves)
+                                   code live here directly. Exception groups store
+                                   a private tuple of their three fields here.)
     offset 80   tb_head           (ptr, the traceback chain built from the
                                    materialized records, NULL until read)
     total size: 88 bytes
@@ -41,6 +42,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYCLASSOBJECT_MRO_OFFSET,
     PYCLASSOBJECT_N_FIELDS_OFFSET,
     PYCLASSOBJECT_N_MRO_OFFSET,
+    PYCLASSOBJECT_STORE_HOOKS_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYINSTANCEOBJECT_FIELDS_OFFSET,
     PY_TYPE_INSTANCE,
@@ -64,6 +66,7 @@ from pcc.runtime.py.py_abi_constants import (
 )
 from pcc.extern import extern, c_abi_export, c_int32, c_ptr, c_int64, c_void
 from pcc.unsafe import (
+    atomic_load_i32,
     atomic_rmw_i32,
     cstr,
     define_global_i32,
@@ -118,6 +121,9 @@ define_global_i32("pcc_exc_construct_borrowed_frame_map", -2)
 define_global_i32("pcc_exc_construct_owned_frame_map", 2)
 define_global_i32("pcc_exc_state_owned_frame_map", 1)
 define_global_i32("pcc_exc_group_borrowed_map", -2)
+define_global_i32("pcc_exc_group_inputs_map", -3)
+py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
+py_exception_new_args = extern("py_exception_new_args", (c_ptr, c_ptr), c_ptr)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
 pcc_gc_store_ptr_plan_init = extern("pcc_gc_store_ptr_plan_init", (c_ptr, c_ptr, c_int64), c_void)
 pcc_gc_store_ptr_plan_commit_locked = extern("pcc_gc_store_ptr_plan_commit_locked", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
@@ -728,6 +734,93 @@ define_global_i32("pcc_unicode_borrowed_map", -2)
 define_global_i32("pcc_unicode_owned_map", 8)
 
 
+# Class layout bit after _BASES_OPEN in py_class_create. Only the root
+# BaseExceptionGroup carries it. Its subclasses inherit the member layout
+# through their MRO, including classes with a second, plain Exception base.
+_GROUP_LAYOUT = 8192
+_GROUP_MEMBERS = 72
+_GROUP_CLASS = 0
+_GROUP_ARGS = 1
+_GROUP_FIELDS = 2
+
+
+@c_abi_export("py_exc_mark_group_layout")
+def py_exc_mark_group_layout(cls) -> None:
+    if ptr_is_null(cls) == 0 and _type_of(cls) == PY_TYPE_CLASS:
+        atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, _GROUP_LAYOUT, "release")
+
+
+def _has_group_layout(cls) -> int:
+    if ptr_is_null(cls) != 0 or _type_of(cls) != PY_TYPE_CLASS:
+        return 0
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    index: int = 0
+    while index < count:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if (atomic_load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET, "acquire") & _GROUP_LAYOUT) != 0:
+            return 1
+        index = index + 1
+    return 0
+
+
+@c_abi_export("py_exc_group_new")
+def py_exc_group_new(cls, args, fields):
+    """Finish BaseExceptionGroup.__new__ after the Python sequence checks.
+
+    This is the allocation and args initialization of BaseException.__new__.
+    Its result is still private. The traced members slot owns one immutable
+    snapshot (message, children, display) independently of args and __dict__.
+    Class construction rejects a second, incompatible member layout.
+    """
+    if (_has_group_layout(cls) == 0 or ptr_is_null(args) != 0 or _type_of(args) != PY_TYPE_TUPLE
+            or py_tuple_len(args) != 2 or ptr_is_null(fields) != 0 or _type_of(fields) != PY_TYPE_TUPLE
+            or py_tuple_len(fields) != 3):
+        py_raise_owned(py_exc_new(3, cstr("invalid exception group constructor")))
+        return null()
+    inputs = stack_alloc(3 * C_POINTER_SIZE)
+    store_ptr(inputs, _GROUP_CLASS * C_POINTER_SIZE, cls)
+    store_ptr(inputs, _GROUP_ARGS * C_POINTER_SIZE, args)
+    store_ptr(inputs, _GROUP_FIELDS * C_POINTER_SIZE, fields)
+    pcc_gc_frame_enter(global_addr("pcc_exc_group_inputs_map"), inputs)
+    owned = stack_alloc(C_POINTER_SIZE)
+    store_ptr(owned, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_exc_state_owned_frame_map"), owned)
+    instance = py_instance_new(load_ptr(inputs, _GROUP_CLASS * C_POINTER_SIZE))
+    if ptr_is_null(instance) == 0:
+        # This consumes the instance even on failure.
+        store_ptr(owned, 0, py_exception_new_args(instance, load_ptr(inputs, _GROUP_ARGS * C_POINTER_SIZE)))
+    ready: int = 0
+    if ptr_is_null(load_ptr(owned, 0)) == 0:
+        pcc_py_gc_minor_graph_lock()
+        state = py_exc_state(pcc_gc_load_ptr(null(), owned))
+        if ptr_is_null(state) == 0 and ptr_is_null(pcc_gc_load_ptr(state, ptr_add(state, _GROUP_MEMBERS))) != 0:
+            # A fresh empty slot releases nothing while the graph is locked.
+            snapshot = pcc_gc_load_ptr(null(), ptr_add(inputs, _GROUP_FIELDS * C_POINTER_SIZE))
+            pcc_gc_store_ptr(state, ptr_add(state, _GROUP_MEMBERS), snapshot)
+            ready = 1
+        pcc_py_gc_minor_graph_unlock()
+    if ready == 0:
+        py_runtime_error_if_unset(cstr("exception group"), cstr("cannot initialize group state"))
+        py_cleanup_one_root_preserving_exception(owned)
+    pcc_gc_frame_leave(owned)
+    pcc_gc_frame_leave(inputs)
+    return pcc_gc_take_slot(owned)
+
+
+@c_abi_export("py_exc_group_field")
+def py_exc_group_field(group, index: int):
+    """Return one owned field. The caller keeps the immutable snapshot alive."""
+    state = py_exc_state(group)
+    if (ptr_is_null(state) == 0 and index >= 0 and index < 3 and ptr_eq(group, state) == 0
+            and _has_group_layout(pcc_gc_load_ptr(group, ptr_add(group, PYINSTANCEOBJECT_CLS_OFFSET))) != 0):
+        fields = pcc_gc_load_ptr(state, ptr_add(state, _GROUP_MEMBERS))
+        if ptr_is_null(fields) == 0 and _type_of(fields) == PY_TYPE_TUPLE and py_tuple_len(fields) == 3:
+            return py_tuple_get(fields, index)
+    py_raise_owned(py_exc_new(3, cstr("uninitialized exception group")))
+    return null()
+
+
 @c_abi_export("py_exc_group_classify")
 def py_exc_group_classify(items) -> int:
     """Classify the tuple snapshot for BaseExceptionGroup.__new__.
@@ -799,7 +892,7 @@ def py_exc_member_family(exc) -> int:
 def py_exc_layout_count(cls) -> int:
     """How many builtin exception classes with members of their own ``cls``
     derives from. Each lays out its instances differently, so two conflict."""
-    count: int = 0
+    count: int = _has_group_layout(cls)
     family: int = _next_exc_family(0)
     while family != 0:
         base = py_exc_builtin_class_if_made(family)

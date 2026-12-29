@@ -69,6 +69,33 @@ def construct():
     print(type(BaseExceptionGroup("a", [one])) is ExceptionGroup, issubclass(ExceptionGroup, Exception))
 
 
+class Private(ExceptionGroup):
+    def __setattr__(self, name, value):
+        raise AssertionError("construction went through __setattr__")
+
+    @property
+    def exceptions(self):
+        raise AssertionError("split went through a shadowing descriptor")
+
+
+def private_members():
+    first, second = ValueError("first"), KeyError("second")
+    seq = [first, second]
+    group = ExceptionGroup("original", seq)
+    children = group.exceptions
+    print("private members", group.__dict__, group.args[1] is seq)
+    group._message, group._exceptions, group._shown = "discarded", (), "ignored"
+    seq.clear()
+    group.args = ("later",)
+    print(group.message, group.exceptions is children, children[0] is first, repr(group))
+    group = Private("secret", children)
+    print(group, repr(group), group.__dict__)
+    yes, no = group.split(ValueError)
+    print(yes.message, yes.exceptions[0] is first, no.exceptions[0] is second)
+    show(BaseExceptionGroup.__new__, KeyError, "bad", children)
+    show(BaseExceptionGroup.__new__, 42, "bad", children)
+
+
 def derived_state():
     one = ValueError(1)
     items = [one, TypeError(2)]
@@ -232,6 +259,7 @@ def bad_types():
 
 
 construct()
+private_members()
 derived_state()
 derived_arguments()
 select()
@@ -259,6 +287,13 @@ print("exc" in globals(), sys.exception())
 
 
 # Generators, which pcc's exec does not run.
+# Only the native port has the real layout marker on BaseExceptionGroup.
+for other in (StopIteration, ImportError, OSError):
+    try:
+        type("Mixed", (ExceptionGroup, other), {})
+    except TypeError as exc:
+        print(other.__name__, str(exc))
+
 def steps():
     try:
         yield "body"
