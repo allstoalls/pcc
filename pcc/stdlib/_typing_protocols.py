@@ -1,5 +1,6 @@
 """typing's protocol classes, as run-time values."""
 
+from abc import abstractmethod
 from _typing import Generic, Protocol, TypeVar
 from _typing_forms import AnyStr
 
@@ -38,6 +39,9 @@ def get_protocol_members(tp):
 class SupportsInt(Protocol):
     """An ABC with one abstract method __int__."""
 
+    __slots__ = ()
+
+    @abstractmethod
     def __int__(self):
         pass
 
@@ -45,6 +49,9 @@ class SupportsInt(Protocol):
 class SupportsFloat(Protocol):
     """An ABC with one abstract method __float__."""
 
+    __slots__ = ()
+
+    @abstractmethod
     def __float__(self):
         pass
 
@@ -52,6 +59,9 @@ class SupportsFloat(Protocol):
 class SupportsComplex(Protocol):
     """An ABC with one abstract method __complex__."""
 
+    __slots__ = ()
+
+    @abstractmethod
     def __complex__(self):
         pass
 
@@ -59,6 +69,9 @@ class SupportsComplex(Protocol):
 class SupportsBytes(Protocol):
     """An ABC with one abstract method __bytes__."""
 
+    __slots__ = ()
+
+    @abstractmethod
     def __bytes__(self):
         pass
 
@@ -66,6 +79,9 @@ class SupportsBytes(Protocol):
 class SupportsIndex(Protocol):
     """An ABC with one abstract method __index__."""
 
+    __slots__ = ()
+
+    @abstractmethod
     def __index__(self):
         pass
 
@@ -77,6 +93,9 @@ class SupportsAbs(Protocol[T_co]):
     """An ABC with one abstract method __abs__ that is covariant in its
     return type."""
 
+    __slots__ = ()
+
+    @abstractmethod
     def __abs__(self):
         pass
 
@@ -85,6 +104,9 @@ class SupportsRound(Protocol[T_co]):
     """An ABC with one abstract method __round__ that is covariant in its
     return type."""
 
+    __slots__ = ()
+
+    @abstractmethod
     def __round__(self, ndigits=0):
         pass
 

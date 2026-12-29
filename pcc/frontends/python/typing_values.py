@@ -51,6 +51,10 @@ _ABC_ALIASES = (
     "Sized", "ValuesView",
 )
 
+_SUPPORTS_PROTOCOLS = (
+    "SupportsAbs", "SupportsBytes", "SupportsComplex", "SupportsFloat", "SupportsIndex", "SupportsInt", "SupportsRound",
+)
+
 
 def _value_modules() -> dict:
     result = {}
@@ -73,9 +77,8 @@ def _value_modules() -> dict:
         )),
         ("_typing_patterns", ("Match", "Pattern")),
         ("_typing_tuples", ("NamedTuple",)),
-        ("_typing_protocols", (
-            "BinaryIO", "IO", "SupportsAbs", "SupportsBytes", "SupportsComplex", "SupportsFloat", "SupportsIndex",
-            "SupportsInt", "SupportsRound", "TextIO", "get_protocol_members", "is_protocol", "runtime_checkable",
+        ("_typing_protocols", ("BinaryIO", "IO") + _SUPPORTS_PROTOCOLS + (
+            "TextIO", "get_protocol_members", "is_protocol", "runtime_checkable",
         )),
     ):
         for name in names:
@@ -89,8 +92,9 @@ VALUE_MODULES = _value_modules()
 COMPILE_TIME_DECORATORS = ("final", "overload")
 FINAL_MARK = "__final__"
 _OVERLOAD_READERS = ("clear_overloads", "get_overloads")
-# As bases, these use the alias's own runtime __mro_entries__.
-CONTAINER_BASES = _ABC_ALIASES + (
+# Resolve aliases through __mro_entries__ and inherit the actual protocol
+# classes, including their abstract methods. Import discovery uses this too.
+RUNTIME_BASES = _ABC_ALIASES + _SUPPORTS_PROTOCOLS + (
     "ChainMap", "Counter", "DefaultDict", "Deque", "Dict", "FrozenSet", "List", "OrderedDict", "Set", "Tuple", "Type",
 )
 
@@ -171,7 +175,7 @@ def _typing_name(node, uses) -> str:
 
 def _keeps_compile_time_base(base, uses) -> bool:
     name = _typing_name(base.obj if isinstance(base, Subscript) else base, uses)
-    return bool(name) and name not in CONTAINER_BASES
+    return bool(name) and name not in RUNTIME_BASES
 
 
 def _takes_type_parameters(base, uses) -> bool:

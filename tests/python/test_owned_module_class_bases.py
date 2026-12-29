@@ -28,9 +28,9 @@ def _generate(source):
 
 @pytest.mark.parametrize("header,base,qualified", [
     ("import threading\n", "threading.get_ident", "threading.get_ident"),
-    ("from typing import SupportsInt\n", "SupportsInt", "typing.SupportsInt"),
-    ("import typing\n", "typing.SupportsInt", "typing.SupportsInt"),
-    ("from typing import SupportsFloat as Base\n", "Base", "typing.SupportsFloat"),
+    ("from typing import IO\n", "IO", "typing.IO"),
+    ("import typing\n", "typing.IO", "typing.IO"),
+    ("from typing import BinaryIO as Base\n", "Base", "typing.BinaryIO"),
 ])
 def test_owned_module_name_without_a_native_class_is_rejected(header, base, qualified):
     source = header + "\n\nclass Derived(" + base + "):\n    a: int = 1\n"
@@ -57,6 +57,9 @@ def test_owned_module_name_without_a_native_class_is_rejected(header, base, qual
     "import threading\n\n\nclass W(threading.Condition):\n    pass\n",
     "import threading\n\n\nclass W(threading.Thread):\n    pass\n",
     "from threading import Thread, local\n\n\nclass W(Thread):\n    pass\n\n\nclass L(local):\n    pass\n",
+    "from typing import SupportsInt\nclass Derived(SupportsInt):\n    a: int = 1\n",
+    "import typing\nclass Derived(typing.SupportsInt):\n    a: int = 1\n",
+    "from typing import SupportsFloat as Base\nclass Derived(Base):\n    a: int = 1\n",
     # A TypedDict class binds a typing form (typeddict_classes.py).
     "from typing import TypedDict\n\n\nclass D(TypedDict):\n    a: int\n\n\nclass E(D, total=False):\n    b: str\n",
     "import typing\n\n\nclass D(typing.TypedDict):\n    a: int\n",
@@ -157,8 +160,8 @@ except TypeError as error:
 @pytest.mark.integration
 def test_compile_time_only_provider_class_base_is_rejected(tmp_path, pcc_runtime_archive):
     source = tmp_path / "meta.py"
-    source.write_text("import typing\n\n\nclass Meta(typing.SupportsInt):\n    pass\n\n\nprint(Meta)\n")
-    with pytest.raises(Exception, match="PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class 'Meta' subclasses typing.SupportsInt"):
+    source.write_text("import typing\n\n\nclass Meta(typing.IO):\n    pass\n\n\nprint(Meta)\n")
+    with pytest.raises(Exception, match="PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED: class 'Meta' subclasses typing.IO"):
         compile_python(str(source), str(tmp_path / "meta"), backend="self", ir_scaffold_mode="on",
                        runtime_archive=str(pcc_runtime_archive))
 

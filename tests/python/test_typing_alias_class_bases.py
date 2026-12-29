@@ -1,4 +1,4 @@
-"""Resolve real typing aliases through their own __mro_entries__.
+"""Resolve typing aliases and protocol classes used as bases.
 
 https://docs.python.org/3.15/reference/datamodel.html#resolving-mro-entries
 """
@@ -64,19 +64,24 @@ except TypeError:
 """
 
 
-@pytest.mark.parametrize("name", sorted(n for n, owner in VALUE_MODULES.items() if owner == "_typing_aliases"))
+@pytest.mark.parametrize("name", sorted(
+    n for n, owner in VALUE_MODULES.items() if owner == "_typing_aliases" or n.startswith("Supports")
+))
 def test_class_base_needs_the_same_provider_as_a_runtime_read(name):
+    provider = "_typing_protocols" if name.startswith("Supports") else "_typing_aliases"
     for header, spelling in [("import typing as T", "T." + name), (f"from typing import {name} as A", "A")]:
         source = header + "\nclass C(" + spelling + "): pass\n"
-        assert "_typing_aliases" in _iter_source_import_specs(source, top_level_only=False)
+        assert provider in _iter_source_import_specs(source, top_level_only=False)
         annotation = header + "\ndef f(x: " + spelling + "): pass\n"
-        assert "_typing_aliases" not in _iter_source_import_specs(annotation, top_level_only=False)
+        assert provider not in _iter_source_import_specs(annotation, top_level_only=False)
 
 
 @pytest.mark.parametrize("header,base,name", [
     ("import typing as T", "T.MutableSet[int]", "MutableSet"),
     ("from typing import Sequence", "Sequence", "Sequence"),
     ("from typing import AbstractSet as Set", "Set", "AbstractSet"),
+    ("from typing import SupportsInt as Base", "Base", "SupportsInt"),
+    ("import typing as T", "T.SupportsAbs[int]", "SupportsAbs"),
 ])
 def test_both_lifts_bind_the_alias_in_the_base(tmp_path, header, base, name):
     source = f"{header}\nclass Child({base}): pass\n"
@@ -86,7 +91,8 @@ def test_both_lifts_bind_the_alias_in_the_base(tmp_path, header, base, name):
         _, exports, _ = build_closed_world_context([str(path)], ["child"], lift_indices=indices)
         info = exports["child"]["Child"]
         assert len(info["base_names"]) == 1
-        assert info["base_origins"] == ((info["base_names"][0], "_typing_aliases." + name),)
+        owner = "_typing_protocols" if name.startswith("Supports") else "_typing_aliases"
+        assert info["base_origins"] == ((info["base_names"][0], owner + "." + name),)
 
 
 @pytest.mark.integration

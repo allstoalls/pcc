@@ -201,6 +201,39 @@ with open("/dev/null") as stream:
 print(isinstance(3, typing.SupportsInt), isinstance("3", typing.SupportsInt), isinstance(3, typing.SupportsIndex))
 
 
+# The predefined protocols are abstract bases as well as structural checks.
+from typing import SupportsFloat as RealBase
+
+
+class AbstractInteger(typing.SupportsInt):
+    pass
+
+
+class Integer(AbstractInteger):
+    def __int__(self):
+        return 7
+
+
+class Real(RealBase):
+    def __float__(self):
+        return 2.5
+
+
+class Magnitude(typing.SupportsAbs[int]):
+    def __abs__(self):
+        return 9
+
+
+for base in (typing.SupportsAbs, typing.SupportsBytes, typing.SupportsComplex, typing.SupportsFloat,
+             typing.SupportsIndex, typing.SupportsInt, typing.SupportsRound):
+    print(base.__name__, base.__slots__, sorted(base.__abstractmethods__), sorted(get_protocol_members(base)))
+refused(lambda: AbstractInteger())
+print(int(Integer()), float(Real()), abs(Magnitude()))
+print(AbstractInteger.__bases__[0] is typing.SupportsInt, Real.__bases__[0] is RealBase)
+print(Magnitude.__bases__[0] is typing.SupportsAbs, Magnitude.__orig_bases__[0] == typing.SupportsAbs[int])
+print(isinstance(Integer(), typing.SupportsInt), issubclass(Real, RealBase), is_protocol(AbstractInteger))
+
+
 # A class whose metaclass defines a name that object has as well.
 class Meta(type):
     def __init__(cls, name, bases, namespace):

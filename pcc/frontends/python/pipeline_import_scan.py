@@ -15,7 +15,7 @@ from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.program_annotations import program_reads_annotations, set_program_reads_annotations
 from pcc.frontends.python.py_parse import reads_annotations
 from pcc.frontends.python.typing_values import (
-    COMPILE_TIME_DECORATORS, CONTAINER_BASES, FINAL_MARK, STAR_NAMES, VALUE_MODULES,
+    COMPILE_TIME_DECORATORS, FINAL_MARK, RUNTIME_BASES, STAR_NAMES, VALUE_MODULES,
 )
 
 
@@ -564,7 +564,7 @@ def _evaluates_typing_name(line, at, spelling, name, names, modules, evaluated, 
         hint, comma, value = args.partition(",")
         if close and comma and value.strip().isidentifier() and (not hint.strip() or hint.strip().isidentifier()):
             return False
-    if before.startswith("class ") and "(" in before and name != "TypedDict" and name not in CONTAINER_BASES:
+    if before.startswith("class ") and "(" in before and name != "TypedDict" and name not in RUNTIME_BASES:
         return not _base_is_typing_name(head, names, modules)
     return evaluated or not _in_annotation(head)
 
