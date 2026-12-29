@@ -132,6 +132,28 @@ def test_protobuf_upb_source_set():
     assert PROTOBUF / "python/protobuf.c" in sources
 
 
+def _stage_protobuf_site(site):
+    # setup.py declares google as a namespace package. The wheel installs
+    # google/protobuf and google/_upb without the source tree's google/__init__.py.
+    for source in (PROTOBUF / "google/protobuf").rglob("*.py"):
+        target = site / source.relative_to(PROTOBUF)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, target)
+    package = site / "google/_upb"
+    package.mkdir()
+    return package
+
+
+def test_protobuf_installs_the_python_modules_in_a_shared_namespace(tmp_path):
+    package = _stage_protobuf_site(tmp_path)
+    assert not (package.parent / "__init__.py").exists()
+    assert not (package / "__init__.py").exists()
+    assert len(list(tmp_path.rglob("*.py"))) == 55
+    for module in ("message.py", "internal/enum_type_wrapper.py"):
+        relative = "google/protobuf/" + module
+        assert (tmp_path / relative).read_bytes() == (PROTOBUF / relative).read_bytes()
+
+
 @pytest.mark.integration
 @pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",))
 @pytest.mark.parametrize("compiler", ["pcc0", "pcc1"])
@@ -145,12 +167,7 @@ def test_protobuf_upb_link_and_import(tmp_path, pcc_runtime_archive, compiler, m
         objects.append(obj)
 
     site = tmp_path / "site"
-    for source in (PROTOBUF / "google").rglob("*.py"):
-        target = site / source.relative_to(PROTOBUF)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
-    package = site / "google/_upb"
-    package.mkdir()
+    package = _stage_protobuf_site(site)
     image = package / ("_message" + pcc_native_extension_suffix(current_platform_tag()))
     run("--backend=self", "--emit-shared", str(image),
         *(f"--link-arg={path}" for path in objects[1:]), str(objects[0]))
