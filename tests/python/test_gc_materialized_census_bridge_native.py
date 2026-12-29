@@ -124,3 +124,38 @@ def test_actual_full_census_roster_and_collection(tmp_path, pcc_runtime_archive)
     assert (kind, action) == ("full-census", "reclaimed")
     assert int(small) >= 3 and int(large) >= 1 and int(reclaimed) >= 1
     assert 4 <= int(unique) <= int(small) + int(large)
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=NATIVE_PROOF_UNAVAILABLE)
+def test_actual_materialized_census_enters_whole_mark(tmp_path, pcc_runtime_archive):
+    # Run the production whole-heap marker on the same observed, held view
+    # before releasing any node. Check that only scratch state changes and
+    # that the rooted objects and the isolated cycle have the right verdict.
+    declaration = "extern int64_t pcc_gc_tracked_materialize(void);"
+    release = "    pcc_gc_tracked_dematerialize(1);"
+    assert SOURCE.count(declaration) == SOURCE.count(release) == 1
+    program = SOURCE.replace(declaration, declaration +
+        "\nextern void pcc_gc_backend0_recompute_reachability(void);").replace(release, r'''
+    if(!status) {
+        pcc_gc_backend0_recompute_reachability();
+        Node *last=0, *current=py_gc_head;
+        for(int64_t i=size;i>0;--i) {
+            if(!current || current!=nodes[i-1] || current->prev!=last ||
+               current->object!=unique[i-1] || py_gc_index_find(current->object)!=current) {
+                status=25; break;
+            }
+            if(current->object==cycle && (current->reachable&1)) status=26;
+            for(int r=0;r<3;++r)
+                if(current->object==roots[r] && !(current->reachable&1)) status=27;
+            last=current;
+            current=current->next;
+        }
+        if(current && !status) status=28;
+    }
+''' + release)
+    result = run_witness(tmp_path, "full-census-whole-mark", program, pcc_runtime_archive)
+    kind, small, large, unique, action, reclaimed = result.decode().split()
+    assert (kind, action) == ("full-census", "reclaimed")
+    assert int(small) >= 3 and int(large) >= 1 and int(reclaimed) >= 1
+    assert 4 <= int(unique) <= int(small) + int(large)
