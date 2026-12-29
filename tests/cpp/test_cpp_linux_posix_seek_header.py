@@ -60,9 +60,9 @@ def test_owned_linux_posix_seek_native_object_keeps_i64_offset(target, monkeypat
 
 
 @pytest.mark.parametrize("target", ("x86_64-pc-windows-msvc", "x86_64-w64-windows-gnu"))
-def test_unproved_posix_target_does_not_import_guessed_sys_types(target):
-    with pytest.raises(RuntimeError, match="Linux LP64 or macOS arm64 ABI"):
-        preprocess_cpp("#include <sys/types.h>\n", target_triple=target)
+def test_windows_has_offsets_of_64_bits_although_its_long_has_32(target):
+    text = preprocess_cpp("#include <sys/types.h>\n", target_triple=target)
+    assert "using off_t = long long;" in text and "using ssize_t = long long;" in text
 
 
 @pytest.mark.parametrize("target,mangled", (

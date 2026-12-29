@@ -309,7 +309,7 @@ class _RawMemory:
                     atomic_cas_i32=self.cas)
 
 
-_EXIT_HANDLERS = ("atexit_c", "cxa_atexit_c", "cxa_finalize_c")
+_EXIT_HANDLERS = ("_atexit_register", "atexit_c", "cxa_atexit_c", "cxa_finalize_c")
 
 
 def _exit_model(memory, *functions, **bindings):

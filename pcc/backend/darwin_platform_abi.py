@@ -6,24 +6,28 @@ C function inventories separate even when Linux implements an OS entry itself.
 """
 
 DARWIN_SYSTEM_ABI = frozenset("""
-___error __tlv_bootstrap __exit _environ _atexit _exit _abort
+___error __tlv_bootstrap __Exit __exit _environ _atexit _exit _abort
 __NSGetArgc __NSGetArgv
 _sigsetjmp _siglongjmp
 _dlclose _dlerror _dlopen _dlsym _dladdr
 _host_statistics64 _mach_host_self _mach_port_deallocate _mach_task_self_
 _mach_absolute_time _mach_timebase_info _task_info _proc_pidinfo
+__FE_DFL_ENV _feclearexcept _fegetenv _fegetexceptflag _fegetround
+_feholdexcept _feraiseexcept _fesetenv _fesetexceptflag _fesetround
+_fetestexcept _feupdateenv
 _madvise _mmap _mprotect _msync _munmap _getpagesize
 _clock_getres _clock_gettime _clock_settime _gettimeofday _nanosleep
 _alarm _getitimer _pause _setitimer _times _arc4random_buf _getentropy
 _access _chdir _chflags _chmod _chown _chroot _close _closedir _dup _dup2
 _faccessat _fchdir _fchmod _fchmodat _fchown _fchownat _fcntl _fcopyfile
-_fdopendir _flock _fpathconf _fstat _fstatat _fstatvfs _fsync _ftruncate
+_fdopendir _dirfd _flock _fpathconf _fstat _fstatat _fstatvfs _fsync _ftruncate
 _futimens _getcwd _ioctl _isatty _lchflags _lchmod _link _linkat _lockf
 _lseek _lstat _mkdir _mkdirat _mkfifoat _mknodat _open _openat _opendir
 _pathconf _pipe _pread _preadv _pwrite _pwritev _read _readdir _readlink
 _readlinkat _readv _rename _renameat _rewinddir _rmdir _stat _statvfs
 _symlink _symlinkat _sync _truncate _umask _unlink _unlinkat _utimensat
 _write _writev _grantpt _login_tty _posix_openpt _ptsname_r _tcdrain
+_cfgetispeed _cfgetospeed _cfsetispeed _cfsetospeed
 _tcflow _tcflush _tcgetattr _tcsendbreak _tcsetattr _ttyname_r _unlockpt
 _accept _bind _connect _getaddrinfo _freeaddrinfo _gai_strerror
 _gethostbyaddr _gethostbyname _gethostname _getnameinfo _getpeername

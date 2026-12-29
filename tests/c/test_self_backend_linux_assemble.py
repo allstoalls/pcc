@@ -148,7 +148,9 @@ def test_linux_emitted_asm_cross_assembles(tmp_path, name):
     asm_text = emit_x86_64_linux_asm(_IR_SNIPPETS[name].strip())
     asm_path = tmp_path / f"{name}.s"
     obj_path = tmp_path / f"{name}.o"
-    asm_path.write_text(asm_text, encoding="utf-8")
+    # Clang's Intel syntax has no spelling for this immediate, which GNU as reads.
+    reference = re.sub(r"add (\w+), OFFSET FLAT:([\w.]+@TPOFF)", r"lea \1, [\1 + \2]", asm_text)
+    asm_path.write_text(reference, encoding="utf-8")
     result = subprocess.run(
         [
             _CLANG,

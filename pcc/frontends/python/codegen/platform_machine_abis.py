@@ -457,6 +457,6 @@ C_LIBRARY_ABIS = {
     "pcc_linux_threads_futex": ("(c_ptr,c_int64,c_int64,c_ptr)", "c_int64"),
     "pcc_linux_thread_is_created": ("()", "c_int64"),
     "__cxa_thread_atexit_impl": ("(c_ptr,c_ptr,c_ptr)", "c_int32"),
-    "pcc_stdio_fdopen": ("(c_int32,c_ptr,c_int64,c_int64)", "c_ptr"),
+    "pcc_stdio_fdopen": ("(c_int64,c_ptr,c_int64,c_int64)", "c_ptr"),
     "mkstemp": ("(c_ptr,)", "c_int32"),
 }

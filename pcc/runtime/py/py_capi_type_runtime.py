@@ -62,7 +62,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_USER_CLASS_START,
 )
 
-from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_long, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_cas_i32,
     atomic_cas_i64,

@@ -274,6 +274,16 @@ def last_index_of(text: c_ptr, byte: i64) -> c_ptr:
     return strrchr(text, byte)
 
 
+@c_abi_typed_export("bcmp", "i32", ("ptr", "ptr", "i64"))
+def bcmp(left: c_ptr, right: c_ptr, count: i64) -> i64:
+    index: i64 = 0
+    while index < count:
+        if load_i8(left, index) != load_i8(right, index):
+            return 1
+        index = index + 1
+    return 0
+
+
 @c_abi_export("bcopy")
 def bcopy(source: c_ptr, target: c_ptr, count: i64) -> None:
     memmove(target, source, count)

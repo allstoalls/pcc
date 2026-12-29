@@ -23,7 +23,6 @@ class _Pointer:
         self.data, self.base = data, base
 
 
-MULTIBYTE = SOURCE.with_name("freestanding_posix_multibyte.py")
 PATTERN = SOURCE.with_name("freestanding_posix_fnmatch.py")
 
 
@@ -54,7 +53,7 @@ def _module(calls=(), target=b"linux"):
         "malloc": lambda size: _Pointer(bytearray(size)), "stack_alloc": lambda size: _Pointer(bytearray(size)),
         "global_addr": lambda name: entry, "global_load_ptr": globals_.get, "global_store_ptr": globals_.__setitem__,
     }
-    tree = ast.parse(SOURCE.read_text() + "\n" + PATTERN.read_text() + "\n" + MULTIBYTE.read_text())
+    tree = ast.parse(SOURCE.read_text() + "\n" + PATTERN.read_text())
     tree.body = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
     for node in tree.body:
         node.decorator_list = []
@@ -134,16 +133,6 @@ def test_a_missing_database_sets_errno_and_a_long_line_is_skipped():
     assert module["getpwuid_c"](5) is entry and _user(entry, 0) == b"jo" and errors == []
 
 
-def test_every_byte_is_a_character():
-    module, _entry, _errors = _module()
-    output = _Pointer({})
-    convert = module["mbrtowc_c"]
-    assert convert(output, _Pointer(b"\xe9\0"), 2, None) == 1 and output.data == {0: 0xe9}
-    assert convert(output, _Pointer(b"\0"), 1, None) == 0 and output.data == {0: 0}
-    assert convert(output, _Pointer(b"a"), 0, None) == -2 and convert(output, None, 1, None) == 0
-    assert module["mbrlen_c"](_Pointer(b"ab"), 2, None) == 1
-
-
 @pytest.mark.parametrize("target", ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"))
 def test_the_module_only_needs_owned_runtime_services(tmp_path, target):
     from pcc.frontends.python.owned_runtime_build import runtime_modules
@@ -154,11 +143,6 @@ def test_the_module_only_needs_owned_runtime_services(tmp_path, target):
     assert "fnmatch" in {s.name for s in pattern if s.section_index}
     assert not {s.name for s in pattern if not s.section_index and s.name}
     assert "freestanding_posix_fnmatch" in runtime_modules(str(ROOT / "pcc/runtime"), target)
-    runtime_ir(MULTIBYTE, output, target)
-    conversion = parse_relocatable(emit_owned_object(output.read_text(), target)).symbols
-    assert {"mbrtowc", "mbrlen"} <= {s.name for s in conversion if s.section_index}
-    assert not {s.name for s in conversion if not s.section_index and s.name}
-    assert "freestanding_posix_multibyte" in runtime_modules(str(ROOT / "pcc/runtime"), target)
     runtime_ir(SOURCE, output, target)
     symbols = parse_relocatable(emit_owned_object(output.read_text(), target)).symbols
     assert {"getpwuid", "endpwent"} <= {

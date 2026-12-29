@@ -232,7 +232,7 @@ def test_two_atomic_polls_observe_all_direct_flag_combinations(tmp_path, monkeyp
 
 
 @pytest.mark.parametrize("pointer, declaration, arguments, setup, expected", (
-    ("@tls_cell", "@tls_cell = thread_local global i64 7, align 8", "", "", "@gottpoff[rip]"),
+    ("@tls_cell", "@tls_cell = thread_local global i64 7, align 8", "", "", "OFFSET FLAT:tls_cell@TPOFF"),
     ("%pointer", "", "ptr %pointer", "", "[r11]"),
     ("%slot", "@box = global [3 x i64] [i64 85, i64 7, i64 42], align 8", "",
      "  %slot = getelementptr [3 x i64], ptr @box, i64 0, i64 1", "lea r11, box[rip]"),

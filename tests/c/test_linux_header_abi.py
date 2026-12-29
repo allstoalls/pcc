@@ -96,14 +96,22 @@ DARWIN_SIZES = {
     "dev_t": 4, "mode_t": 2, "nlink_t": 2, "suseconds_t": 4, "sa_family_t": 1, "int_fast16_t": 2, "int_fast32_t": 4,
     "struct stat": 144, "struct flock": 24, "struct timeval": 16, "struct sockaddr_storage": 128,
     "struct sigaction": 16, "struct sockaddr_in": 16, "struct sockaddr_in6": 28,
+    # libSystem writes these objects whole.
+    "pthread_mutex_t": 64, "pthread_cond_t": 48, "pthread_rwlock_t": 200, "pthread_attr_t": 64,
+    "pthread_mutexattr_t": 16, "pthread_condattr_t": 16, "pthread_once_t": 16, "pthread_key_t": 8,
+    "mbstate_t": 128, "fpos_t": 8, "fd_set": 128, "siginfo_t": 104, "stack_t": 24, "rlim_t": 8, "div_t": 8, "lldiv_t": 16,
 }
 DARWIN_OFFSETS = {
     "struct stat": {"st_mode": 4, "st_nlink": 6, "st_ino": 8, "st_mtime": 48, "st_size": 96, "st_blksize": 112},
     "struct flock": {"l_start": 0, "l_type": 20}, "struct sockaddr_in": {"sin_family": 1, "sin_port": 2},
     "struct sockaddr_storage": {"ss_family": 1}, "struct addrinfo": {"ai_canonname": 24, "ai_addr": 32},
 }
-WINDOWS_CONSTANTS = {"O_APPEND": 8, "O_BINARY": 0, "BUFSIZ": 1024, "INT_FAST16_MAX": 32767, "EAGAIN": 35, "LC_ALL": 0}
-WINDOWS_SIZES = {"mode_t": 2, "pthread_mutex_t": 8, "fpos_t": 4, "long": 4, "int_fast32_t": 4}
+# The runtime has Linux's error numbers on Windows as well.
+WINDOWS_CONSTANTS = {"O_APPEND": 8, "O_BINARY": 0, "BUFSIZ": 1024, "INT_FAST16_MAX": 32767, "EAGAIN": 11, "LC_ALL": 0}
+WINDOWS_SIZES = {
+    "mode_t": 2, "pthread_mutex_t": 8, "fpos_t": 8, "mbstate_t": 8, "long": 4, "int_fast32_t": 4,
+    "div_t": 8, "ldiv_t": 8, "lldiv_t": 16,
+}
 
 
 def _object(source, target):
