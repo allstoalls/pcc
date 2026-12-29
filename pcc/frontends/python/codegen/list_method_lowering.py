@@ -210,16 +210,19 @@ class ListMethodLoweringMixin:
     ) -> ir.Value:
         kwdict_unpack = self._split_starstar_kwargs_unpack(expr.args)
         if not expr.kwargs and kwdict_unpack is None:
-            # A positional call loads a plain class function with the
-            # receiver as its self instead of binding a method object for
-            # one call; any other attribute is called as loaded.
+            # A plain class function is loaded with the receiver as its self
+            # instead of binding a method object for one call; any other
+            # attribute is called as loaded. Keywords change nothing in that.
             return self._emit_loaded_method_call(
                 recv_obj, self._attr_name_ptr(attr_name), attr_name, expr.args,
                 expr.span, attribute_error_span=expr.func.span,
             )
+        self_slot = self._alloca_in_entry(
+            _CSTR, self._fresh(f"dyn.attr.{attr_name}.self"), init_null=True,
+        )
         method_obj = self.builder.call(
-            self.runtime["py_obj_getattr"],
-            [recv_obj, self._attr_name_ptr(attr_name)],
+            self.runtime["py_obj_load_method"],
+            [recv_obj, self._attr_name_ptr(attr_name), self_slot],
             name=self._fresh(f"dyn.attr.{attr_name}"),
         )
         self._emit_attribute_error_if_null(method_obj, attr_name, expr.func.span)
@@ -234,15 +237,14 @@ class ListMethodLoweringMixin:
             expr.span,
         )
         result = self.builder.call(
-            self.runtime["py_obj_call"],
-            [method_obj, args_tuple, kwargs_obj],
+            self.runtime["py_obj_call_method_kwargs"],
+            [method_obj, self.builder.load(self_slot, name=self._fresh(f"dyn.attr.{attr_name}.receiver")),
+             args_tuple, kwargs_obj],
             name=self._fresh(f"dyn.method.{attr_name}"),
         )
         self._gc_release(args_tuple)
         if expr.kwargs or kwargs_expr is not None:
             self._gc_release(kwargs_obj)
-        # py_obj_getattr returned a new reference (a bound method holds the
-        # receiver); the call has its own.
         self._gc_release(method_obj)
         self._emit_post_call_err_check(expr.span)
         return result

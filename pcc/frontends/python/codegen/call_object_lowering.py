@@ -2462,11 +2462,12 @@ class CallObjectLoweringMixin:
 
         The receiver is not the container or string the fast path serves, so
         the call goes through the attribute protocol. Python resolves the
-        attribute before evaluating any argument. A positional call loads it
-        with ``py_obj_load_method``: a plain class function comes back with
-        the receiver as its ``self`` instead of a bound method allocated for
-        one call; any other attribute comes back as the ordinary value and is
-        called as it is. Keyword calls keep the bound callable and its binder.
+        attribute before evaluating any argument. A call whose arguments all
+        stand in slots loads it with ``py_obj_load_method``: a plain class
+        function comes back with the receiver as its ``self`` instead of a
+        bound method allocated for one call; any other attribute comes back as
+        the ordinary value and is called as it is. Keywords in another form
+        keep the bound callable and its binder.
         ``roots`` are the caller's live roots; the result is published into
         ``output``. Returns the roots this call added, in creation order, for
         the caller to release."""
@@ -2478,7 +2479,8 @@ class CallObjectLoweringMixin:
         # The lookup fails at the attribute, the call at the whole call, as
         # CPython locates LOAD_ATTR and CALL.
         load_span = attr_span if attr_span is not None else span
-        if keywords:
+        keyword_sources = self._can_call_keyword_sources(positional, keywords)
+        if keywords and not keyword_sources:
             self._slot_call_runtime_call(
                 "py_obj_getattr", (receiver,), result_slot=method,
                 suffix_args=(self._attr_name_ptr(attr_name),), span=load_span,
@@ -2505,14 +2507,21 @@ class CallObjectLoweringMixin:
             )
         current = self.builder.load(method, name=self._fresh(label + ".callable"))
         self._emit_attribute_error_if_null(current, attr_name, attr_span)
+        if keyword_sources:
+            loaded = self.builder.icmp_unsigned(
+                "!=", has_self, ir.Constant(_I64, 0), name=self._fresh(label + ".self.loaded"),
+            )
+            bound_self = self.builder.select(
+                loaded, self._as_gc_ptr(receiver), ir.Constant(_CSTR, None),
+                name=self._fresh(label + ".self.slot"),
+            )
+            self._emit_slot_call_keyword_sources(
+                positional, keywords, branch_roots, target, label, span, output, method, bound_self,
+            )
+            return tuple(branch_roots[len(roots):])
         if has_self is not None and self._can_vector_loaded_method_call(positional, receiver):
             self._emit_vector_loaded_method_call(
                 positional, branch_roots, target, label, method, receiver, has_self, output, span,
-            )
-            return tuple(branch_roots[len(roots):])
-        if self._can_call_keyword_sources(positional, keywords):
-            self._emit_slot_call_keyword_sources(
-                positional, keywords, branch_roots, target, label, span, output, method,
             )
             return tuple(branch_roots[len(roots):])
         args = self._emit_slot_call_args_tuple(positional, label + ".args")

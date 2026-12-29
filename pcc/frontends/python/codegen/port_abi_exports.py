@@ -198,6 +198,7 @@ PORT_ABI_NATIVE_EXPORTS = {
         "PY_FLAG_PROPERTY_GETTER_DOC": {"kind": "constant", "value_kind": "int", "value": 2097152},
         "PY_FLAG_SET_FROZEN": {"kind": "constant", "value_kind": "int", "value": 2097152},
         "PY_FLAG_STR_INTERNED": {"kind": "constant", "value_kind": "int", "value": 2097152},
+        "PY_FLAG_TUPLE_BOUND_SIGNATURE": {"kind": "constant", "value_kind": "int", "value": 2097152},
         "PY_FLAG_CLASS_DICT_SUBCLASS": {"kind": "constant", "value_kind": "int", "value": 4194304},
         "PY_FLAG_FUNC_YIELDS": {"kind": "constant", "value_kind": "int", "value": 4194304},
         "PY_FLAG_GEN_INLINE_FRAME": {"kind": "constant", "value_kind": "int", "value": 4194304},

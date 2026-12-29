@@ -22,7 +22,8 @@ class SignatureMemory(StringMemory):
         self.tuples_created = 0
         tree = ast.parse(PORT.read_text())
         names = {"_func_signature_valid", "_func_signature", "_bound_signature",
-                 "_wrap_bound_captures", "_instance_bind_method_body"}
+                 "_wrap_bound_captures", "_instance_bind_method_body",
+                 "_bind_compared_signature"}
         body = []
         for node in tree.body:
             if isinstance(node, ast.Assign) and any(

@@ -56,13 +56,21 @@ static void *make_function(int prepared,int malformed){
   pcc_gc_frame_leave(roots);
   return pcc_gc_take_slot(&roots[3]);
 }
-static int exercise(int prepared,int malformed,long loops,long *alloc){
+/* PY_FLAG_TUPLE_BOUND_SIGNATURE of the signature that a function captures. */
+static int compared(void *function){
+  void *signature=py_tuple_get(*(void **)((char *)function+64),1);
+  int flags=*(int *)((char *)signature+12);
+  py_decref(signature);
+  return (flags>>21)&1;
+}
+static int exercise(int prepared,int malformed,long loops,long *alloc,int *known){
   void *roots[4]={0,0,0,0};int map[1]={4};
   pcc_gc_frame_enter(map,roots);
   pcc_gc_store_root_take(&roots[0],make_function(prepared,malformed));
   pcc_gc_store_root_take(&roots[1],py_tuple_new(1));
   put(roots[1],0,tag(42));
   if(!roots[0]||!roots[1]||py_err_occurred())return 10;
+  if(compared(roots[0]))return 15;
   long before=pcc_gc_metric_allocation_count();
   for(long i=0;i<loops;i++){
     void *b=py_instance_bind_method(roots[0],py_None,"method");
@@ -70,6 +78,7 @@ static int exercise(int prepared,int malformed,long loops,long *alloc){
     py_decref(b);
   }
   *alloc=pcc_gc_metric_allocation_count()-before;
+  *known=compared(roots[0]);
   pcc_gc_store_root_take(&roots[2],py_instance_bind_method(roots[0],py_None,"method"));
   if(!roots[2])return 12;
   void *out=py_func_call_kwargs(roots[2],roots[1],0);
@@ -82,9 +91,10 @@ static int exercise(int prepared,int malformed,long loops,long *alloc){
 }
 int main(void){
  long legacy=0,prepared=0,malformed=0;
- int r=exercise(0,0,1000,&legacy);if(r)return r;
- r=exercise(1,0,1000,&prepared);if(r)return r;
- r=exercise(1,1,1000,&malformed);if(r)return r;
- printf("legacy=%ld prepared=%ld malformed=%ld\n",legacy,prepared,malformed);
+ int first=0,second=0,third=0;
+ int r=exercise(0,0,1000,&legacy,&first);if(r)return r;
+ r=exercise(1,0,1000,&prepared,&second);if(r)return r;
+ r=exercise(1,1,1000,&malformed,&third);if(r)return r;
+ printf("legacy=%ld prepared=%ld malformed=%ld compared=%d%d%d\n",legacy,prepared,malformed,first,second,third);
  return 0;
 }

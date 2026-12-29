@@ -393,6 +393,9 @@ py_user_delitem_dispatch = extern(
     "py_user_delitem_dispatch", (c_ptr, c_ptr, c_ptr), c_int64
 )
 py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
+py_func_try_vector_call_keywords = extern(
+    "py_func_try_vector_call_keywords", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
+)
 py_func_call_kwargs = extern("py_func_call_kwargs", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_call_method_kwargs = extern("py_obj_call_method_kwargs", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_func_new_bound = extern("py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
@@ -9485,6 +9488,12 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
             return _exception_base_init(inst, made_class, args, kwargs)
         return inst
     if tag == PY_TYPE_FUNC:  # PY_TYPE_FUNC
+        # A compiled function, or a bound method of one, takes its arguments
+        # from a frame, without the tuple that a binder makes.
+        handled = stack_alloc(8)
+        checked_result = py_func_try_vector_call_keywords(callable, null(), args, kwargs, null(), handled)
+        if load_i64(handled, 0) != 0:
+            return checked_result
         checked_result = py_func_call_kwargs(callable, args, kwargs)
         # Keep a fresh non-NULL result out of a polling diagnostic helper.
         if ptr_is_null(checked_result):

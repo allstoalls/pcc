@@ -69,15 +69,13 @@ def test_bytes_decode_publishes_before_error_check_and_cleanup(case):
     rooted=re.search(r'@pcc_gc_store_root\(ptr %decode.receiver[^\n]*ptr null\)',body) is not None
     assert rooted==('data.decode(' not in expression)
     if dynamic:
-        # The generic arm publishes into the same output root. A keyword
-        # call binds the attribute; a positional one loads the method.
+        # The generic arm publishes into the same output root. It loads the
+        # method, with keywords as without.
         if '=' in expression:
             assert re.search(r'@py_obj_call_keywords_borrowed_roots\(ptr [^,]+, ptr [^,]+, ptr [^,]+, i64 \d+, ptr '+re.escape(output)+r', ptr [^,)]+\)',body) is not None
-            lookup_name='py_obj_getattr'
         else:
             assert re.search(r'call i64[^\n]*@py_obj_call_(?:loaded_method_owned|vector_borrowed)_roots\([^\n]*, ptr '+re.escape(output)+r'(?:, i64 1)?\)',body) is not None
-            lookup_name='py_obj_load_method'
-        lookup=re.search(r'(%[-\w.]+) = call ptr[^\n]*@'+lookup_name+r'\([^\n]*\n([^\n]+)',body)
+        lookup=re.search(r'(%[-\w.]+) = call ptr[^\n]*@py_obj_load_method\([^\n]*\n([^\n]+)',body)
         assert lookup is not None and 'store ptr '+lookup.group(1) in lookup.group(2)
 
 

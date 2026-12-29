@@ -39,7 +39,7 @@ def test_native_prepared_projection_reuses_five_tuples_and_rejects_mismatch(tmp_
             env["PCC_DEBUG_RUNTIME"] = debug
         result = subprocess.run([str(output)], env=env, capture_output=True, text=True, timeout=60)
         assert (result.returncode, result.stdout, result.stderr) == (
-            0, "legacy=8000 prepared=3000 malformed=8000\n", ""
+            0, "legacy=8000 prepared=3000 malformed=8000 compared=010\n", ""
         ), result
 
 

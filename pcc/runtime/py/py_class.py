@@ -24,6 +24,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_FLAG_CLASS_SLOTS_ONLY,
     PY_FLAG_SET_FROZEN,
+    PY_FLAG_TUPLE_BOUND_SIGNATURE,
     PY_FLAG_FUNC_BUILTIN,
     PY_FLAG_FUNC_NATIVE_MEMBER,
     PY_TYPE_NONE,
@@ -1176,6 +1177,8 @@ def _bound_signature_prepared_projection(slots, tokens, count: int) -> int:
             _special_drop(slots, tokens, _BOUND_SIGNATURE_OUTPUT)
             return 0
         part = part + 1
+    atomic_rmw_i32("or", load_ptr(slots, _BOUND_SIGNATURE_SOURCE * C_POINTER_SIZE),
+        PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_TUPLE_BOUND_SIGNATURE, "relaxed")
     return 1
 
 
@@ -1630,6 +1633,47 @@ def _instance_bind_method_body(slots, tokens, name) -> int:
     return 0
 
 
+def _bind_compared_signature(method, self_obj, name):
+    """The NEW bound method of a function whose bound signature an earlier
+    binding has compared; NULL, with nothing done, for another function, and
+    with an exception where memory is out."""
+    captures = load_ptr(method, 64)
+    if not _ptr_can_have_header(captures) or load_i32(captures, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
+        return null()
+    if py_tuple_len(captures) != 2:
+        return null()
+    signature = load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET + C_POINTER_SIZE)
+    if not _ptr_can_have_header(signature) or load_i32(signature, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
+        return null()
+    if (load_i32(signature, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_TUPLE_BOUND_SIGNATURE) == 0:
+        return null()
+    projected = load_ptr(signature, PYTUPLEOBJECT_ITEMS_OFFSET + 5 * C_POINTER_SIZE)
+    bound_name = load_ptr(method, 72)
+    if ptr_is_null(bound_name) != 0:
+        bound_name = name
+    pair = py_tuple_new(2)
+    if ptr_is_null(pair) != 0:
+        return null()
+    py_tuple_set_item(pair, 0, method)
+    py_tuple_set_item(pair, 1, self_obj)
+    wrapped = py_tuple_new(2)
+    if ptr_is_null(wrapped) != 0:
+        py_decref(pair)
+        return null()
+    py_tuple_set_item(wrapped, 0, pair)
+    py_tuple_set_item(wrapped, 1, projected)
+    py_decref(pair)
+    bound = py_func_new_bound(function_addr("pcc_instance_bound_method_entry"), wrapped, bound_name, self_obj)
+    py_decref(wrapped)
+    if ptr_is_null(bound) != 0:
+        _special_error(cstr("bound method allocation failed"))
+        return null()
+    # Nothing else has the new object yet.
+    store_i32(bound, PYOBJECTHEADER_FLAGS_OFFSET,
+        load_i32(bound, PYOBJECTHEADER_FLAGS_OFFSET) | PY_FLAG_FUNC_TRANSPARENT_CALL)
+    return bound
+
+
 @c_abi_export("py_instance_bind_method")
 def py_instance_bind_method(method, self_obj, name):
     if ptr_is_null(method) != 0 or ptr_is_null(self_obj) != 0:
@@ -1637,6 +1681,10 @@ def py_instance_bind_method(method, self_obj, name):
     # ``method`` may also be a native code address.
     if _ptr_can_have_header(method) and load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
         return py_instance_bind_object(method, self_obj, name)
+    if _ptr_can_have_header(method) and py_err_occurred() == 0:
+        bound = _bind_compared_signature(method, self_obj, name)
+        if ptr_is_null(bound) == 0 or py_err_occurred() != 0:
+            return bound
     borrowed = stack_alloc(2 * C_POINTER_SIZE)
     store_ptr(borrowed, 0, method)
     store_ptr(borrowed, C_POINTER_SIZE, self_obj)
