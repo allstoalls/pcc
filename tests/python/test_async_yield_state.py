@@ -91,7 +91,7 @@ def test_actual_resume_and_coroutine_readers_at_the_state_boundaries():
                 assert gen["py_gen_state"](state) == gen["py_gen_state"]({32: -word}) == resume
                 assert gen["py_gen_line"](state) == gen["py_gen_line"]({32: -word}) == line
                 assert gen["_gen_waits"](state) == 0
-                assert read({60: -2, 48: state}) == int(route == 1)
+                assert read({60: -2, 48: state}) == (-1 if cell else int(route == 1))
                 assert read({60: 1, 48: state}) == 0
                 if route == 2:
                     with pytest.raises(Delegation):
@@ -169,6 +169,86 @@ other = bare()
 print(outcome(other.__anext__(), None))
 print(outcome(other.asend(None), None))
 print(outcome(other.aclose(), None))
+
+
+class Listener:
+    def __await__(self):
+        return self
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        return "ready"
+
+    def send(self, value):
+        events.append("method")
+        raise StopIteration(value)
+
+
+class Descriptor:
+    def __get__(self, instance, owner):
+        events.append("load")
+        return instance.receive
+
+
+class Custom(Listener):
+    send = Descriptor()
+
+    def receive(self, value):
+        events.append("receive")
+        raise failure
+
+
+async def request(listener):
+    return await listener
+
+
+def override(value):
+    events.append("shadow")
+    raise StopIteration(value)
+
+
+# An await is free to pass an object of the fallback wrapper's own type.
+try:
+    from _pcc_async import Yielded
+except ImportError:
+    class Yielded:
+        def __init__(self, value):
+            self.value = value
+
+
+async def relay(token):
+    yield await Pause(token)
+
+
+wrapped = Yielded("user payload")
+stream = relay(wrapped)
+step = stream.__anext__()
+tag, result = outcome(step, None)
+print(tag, result is wrapped)
+tag, result = outcome(step, wrapped)
+print(tag, result is wrapped)
+print(outcome(stream.aclose(), None))
+
+events = []
+failure = LookupError("user send")
+item = []
+listener = Listener()
+task = request(listener)
+print(task.send(None))
+print(outcome(task, item)[1] is item)
+task = request(listener)
+print(task.send(None))
+listener.send = override
+print(outcome(task, item)[1] is item)
+task = request(Custom())
+print(task.send(None))
+try:
+    task.send(item)
+except LookupError as caught:
+    print(caught is failure)
+print(events)
 """
 
 

@@ -17,7 +17,9 @@ _call_aiter = extern("py_builtin_aiter_call", (c_ptr,), c_obj)
 _call_anext = extern("py_builtin_anext", (c_ptr,), c_obj)
 _has_anext = extern("py_async_has_next", (c_ptr,), c_int64)
 
-# (coroutine, None, the exception to raise where it is suspended)
+# A normal send has no pending exception. GeneratorExit uses the raw throw
+# entry so it reaches the suspended body, including an awaited finally.
+_coroutine_send = extern("py_await_send", (c_ptr, c_ptr), c_obj)
 _coroutine_throw = extern("py_coroutine_send", (c_ptr, c_ptr, c_ptr), c_obj)
 
 # (coroutine, the async generator whose body it runs)
@@ -178,7 +180,7 @@ class async_generator:
             self._started = True
         try:
             if error is None:
-                return self._body.send(value)
+                return _coroutine_send(self._body, value)
             return _coroutine_throw(self._body, None, error)
         except StopIteration:
             self._finish()
@@ -253,7 +255,7 @@ class async_generator_asend:
             self._state = _CLOSED
             raise
         direct = _async_yielded(generator._body)
-        if not direct and type(result) is not Yielded:
+        if direct < 0 or (direct == 0 and type(result) is not Yielded):
             return result
         generator.ag_running = False
         self._state = _CLOSED
@@ -336,7 +338,7 @@ class async_generator_athrow:
                 raise
         else:
             direct = _async_yielded(generator._body)
-            if not direct and type(result) is not Yielded:
+            if direct < 0 or (direct == 0 and type(result) is not Yielded):
                 return result
             generator.ag_running = False
             self._state = _CLOSED

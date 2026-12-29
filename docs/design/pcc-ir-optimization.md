@@ -204,6 +204,11 @@ protocol temporarily negates the state. If the layout or the proposed
 payload fails validation, the compiler keeps the wrapper.
 [Regression tests](../../tests/python/test_async_yield_state.py) exercise
 both runtime readers and pass the same object through a yield and an await.
+A positive delegate cell takes precedence even when an awaitable passes
+a wrapper object. A separate [send proof](../../pcc/proof/await_send.py)
+checks one explicit resume of a coroutine or a freshly loaded method on
+a foreign iterator. Resolution, argument identities and failures remain
+observable. The ordinary next, throw and close operations stay separate.
 
 For the one-input i32 map, [the lifting theorem](../../pcc/proof/eqsat_map.py)
 extends the scalar check to arbitrary lane sequences and bounds the padded
