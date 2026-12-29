@@ -313,7 +313,7 @@ def test_exact_full_byte_equal_ordinary_native(tmp_path, monkeypatch):
                     obj=tmp_path/(native_name+".o");obj.write_bytes(payload);object_hashes[obj.name]=digest(payload)
             else:
                 assert native==(make,make_obj,compare,compare_obj)
-            assert compare.object_sha256=="3fe9cde8bd4b43d85e68322761e8abe24f9dac1ff1b0150d7ead42c7dc054670"
+            assert compare.object_sha256=="c0ed583ca8961aadbfab7ac7f4fad6b7802aed1fc6651308e693ec4d219064be"
             equal=function_symbol("Equal","internal/bytealg")
             fixture=Path(__file__).with_name("fixtures")/"go_full_byte_equal.c"
             evaluator=CEvaluator(backend="self",target_triple=TARGET)

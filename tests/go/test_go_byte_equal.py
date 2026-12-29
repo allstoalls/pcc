@@ -50,7 +50,7 @@ def test_exact_equal_real_owned_source_body_and_prior_compare_object():
     equal_symbol=function_symbol("Equal","internal/bytealg")
     body=module.globals[equal_symbol].render()
     caller=module.globals[symbol].render()
-    assert sha256(compare_obj).hexdigest()==compare.object_sha256=="3fe9cde8bd4b43d85e68322761e8abe24f9dac1ff1b0150d7ead42c7dc054670"
+    assert sha256(compare_obj).hexdigest()==compare.object_sha256=="c0ed583ca8961aadbfab7ac7f4fad6b7802aed1fc6651308e693ec4d219064be"
     assert "call i64 (ptr, ptr) @"+compare.symbol in body and "icmp eq i64" in body
     assert "store " not in body and "alloca " not in body and "memequal" not in body and "{ ptr, i64 }" not in body
     assert "call i1 (ptr, ptr) @"+equal_symbol in caller and "call i32 (i64, ptr, ptr) @"+make.symbol in caller

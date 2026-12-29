@@ -172,7 +172,7 @@ def test_original_count_fallback_requires_exact_checked_typed_body():
             checked_count_fallback(bad,raw,assembly,target=TARGET)
     compare,_=source_compare_binding((UPSTREAM/COMPARE_SOURCE).read_bytes(),
                                      (UPSTREAM/COMPARE_ASSEMBLY).read_bytes(),target=TARGET)
-    assert compare.object_sha256=="3fe9cde8bd4b43d85e68322761e8abe24f9dac1ff1b0150d7ead42c7dc054670"
+    assert compare.object_sha256=="c0ed583ca8961aadbfab7ac7f4fad6b7802aed1fc6651308e693ec4d219064be"
 
 
 def test_countstring_keeps_existing_string_and_alias_restrictions():

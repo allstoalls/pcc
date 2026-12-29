@@ -401,8 +401,11 @@ def test_locked_compare_uses_real_full_owner_objects():
     assert "icmp ult i8" in ir and "icmp ult i64" in ir and "store " not in ir
     assert "pcc_rt_managed_alloc" not in ir and "pcc_rt_managed_drop" not in ir
     # Separately pin the pre-existing typed IR and the current codegen object.
+    # Requalified after the x86 select/register-allocation changes: the
+    # 1d615124 object has 208 text bytes, this one 188; the symbol and all
+    # four managed count/data relocation targets remain the same.
     assert sha256(str(body).encode()).hexdigest() == "78568e7aa293d4a46329ddbd882e6fd50d780bb11a68c9579d140d74df59f4c9"
-    assert compare.object_sha256 == "3fe9cde8bd4b43d85e68322761e8abe24f9dac1ff1b0150d7ead42c7dc054670"
+    assert compare.object_sha256 == "c0ed583ca8961aadbfab7ac7f4fad6b7802aed1fc6651308e693ec4d219064be"
     verify_ir_text(str(body)); assert emit_owned_object(str(body), TARGET) == compare_obj
 
 
