@@ -14,6 +14,12 @@ _GLOBAL = r'@(?:"[^"\n]+"|[-\w.$]+)'
 _TOKEN = re.compile(_LOCAL)
 _ASSIGN = re.compile(r'\s*(' + _LOCAL + r')\s*=\s*(.*)')
 _CALL = re.compile(r'\bcall\b[^@\n]*@("[^"\n]+"|[-\w.$]+)\((.*)\)')
+# Error exits lower conditional owner cleanup to a void call with a scalar
+# boolean-to-i64 flag. It is not a constructor or class-value consumer.
+_CLEAR_OWNED_ROOT = re.compile(
+    r'call void(?: \(ptr, i64\))? @"?pcc_gc_clear_owned_root"?\(ptr (' + _LOCAL
+    + r'), i64 (0|1|' + _LOCAL + r')\)')
+_OWNER_FLAG = re.compile(r'zext i1 (?:0|1|' + _LOCAL + r') to i64')
 _CLASS = re.compile(r'@"?py_exc_builtin_class"?\(\s*i64\s+11\s*\)')
 # The fused collector's owned IR pass emits this exact unquoted ASCII shape.
 # A guard on a local ROOT ADDRESS is not a permission to inspect a class value.
@@ -84,6 +90,7 @@ def require_no_notimplemented_stub(body, symbol, *, section=None):
     # fused read; this does not admit arbitrary icmp/select instructions.
     body = _canonical_fused_reads(body, symbol, section)
     instructions, classes, allocated, addresses, selected = [], set(), set(), {}, set()
+    owner_flags = set()
     for line in body.splitlines():
         assigned = _ASSIGN.fullmatch(line)
         result, operation = (assigned[1], assigned[2]) if assigned else (None, line.strip())
@@ -97,6 +104,8 @@ def require_no_notimplemented_stub(body, symbol, *, section=None):
         store = re.fullmatch(r'store ptr (' + _LOCAL + r'|null), ptr (' + _LOCAL + r')', operation)
         if result and operation == 'alloca ptr':
             allocated.add(result)
+        if result and _OWNER_FLAG.fullmatch(operation):
+            owner_flags.add(result)
         if result and bitcast:
             addresses[result] = {bitcast[1]}
         if result and select:
@@ -161,8 +170,20 @@ def require_no_notimplemented_stub(body, symbol, *, section=None):
         if not (tokens & values.keys() or any(rooted(token) for token in tokens)):
             continue
         valid = False
+        clear_owned = _CLEAR_OWNED_ROOT.fullmatch(operation) if callee == 'pcc_gc_clear_owned_root' else None
+        if clear_owned:
+            slot, flag = clear_owned.groups()
+            # The source-bound clear_owned_root theorem permits only the
+            # conditional null store/no-op. Keep may-flow facts unchanged:
+            # a conditional release does not prove the class is gone.
+            assert (result is None and rooted(slot) and slots(slot) <= allocated
+                    and slot not in values and not cleanup(slot)
+                    and flag not in values and not rooted(flag)
+                    and (flag in ('0', '1') or flag in owner_flags)), (
+                        symbol, 'invalid conditional catch-root cleanup', operation)
+            continue
         if callee:
-            assert _CALL.fullmatch(operation) and all(pointer is not None for pointer in pointers), (symbol, 'unrecognized class operand')
+            assert _CALL.fullmatch(operation) and all(pointer is not None for pointer in pointers), (symbol, 'unrecognized class operand', operation)
         if any(cleanup(token) for token in tokens):
             # Conditional error-cleanup addresses may only clear their slot.
             # They cannot reload a class or merge it with an exception owner.
