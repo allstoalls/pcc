@@ -98,7 +98,11 @@ def test_explicit_accelerate_framework_preserves_libsystem_bindings(tmp_path):
     assert libraries == [b"/usr/lib/libSystem.B.dylib",
                          b"/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate"]
     assert "_sqrt" not in _imports(data)
-    ordinals = {"_cblas_daxpy": 2, "_cblas_dgemm": 2}
+    # freestanding_libc_numeric.o owns sqrt and calls pcc_errno_set.
+    # freestanding_errno.o imports only Darwin's errno slot and TLS bootstrap.
+    defined = {row["name"] for row in obj.symbols() if row["n_type"] & spec.N_TYPE == spec.N_SECT}
+    assert {"_sqrt", "_pcc_errno_set", "_pcc_errno_storage"} <= defined
+    ordinals = {"___error": 1, "__tlv_bootstrap": 1, "_cblas_daxpy": 2, "_cblas_dgemm": 2}
     assert {name: value[0] for name, value in _imports(data).items()} == ordinals
     assert {s["name"]: s["n_desc"] >> 8 for s in obj.symbols()
             if s["n_type"] & spec.N_TYPE == spec.N_UNDF} == ordinals
