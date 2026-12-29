@@ -31,6 +31,10 @@ GC_STATE_SOURCE = RUNTIME / "freestanding_gc_state.py"
 
 # Defaults for cross-object entries that model tests do not exercise.
 EXTERN_DEFAULTS = {
+    # Ordinary host refcount models do not hold the actual collector TLS
+    # drop scope. The active transfer is exercised by its own native tests.
+    "pcc_gc_defer_last_drop": lambda value: 0,
+    "pcc_thread_owns_stopped_world": lambda: 0,
     "pcc_gc_alloc_stage_thread_exit": lambda: None,
     # An exact object-family allocator cell keeps its object node in its
     # slab's record (pcc_allocator_object_node_record_*), indexed by one key

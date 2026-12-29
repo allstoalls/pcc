@@ -15,6 +15,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.unsafe import (
     atomic_load_i32,
     abi_constant,
+    define_thread_local_ptr_null,
     free,
     global_addr,
     global_load_ptr,
@@ -78,6 +79,7 @@ py_weakref_clear_gc0_candidates = extern(
 pcc_gc_note_object_freeing = extern(
     "pcc_gc_note_object_freeing", (c_ptr,), c_void
 )
+pcc_thread_owns_stopped_world = extern("pcc_thread_owns_stopped_world", (), c_int64)
 pcc_stop_the_world = extern("pcc_stop_the_world", (), c_int64)
 pcc_resume_world = extern("pcc_resume_world", (), c_int64)
 pcc_platform_monotonic_us = extern("pcc_platform_monotonic_us", (), c_int64)
@@ -664,6 +666,73 @@ def _release_survivor(obj, marks, index: i64) -> i64:
     return 0
 
 
+# This TLS pointer is published only inside the collector's stopped,
+# table-owned phases. It points into the current collector frame, never
+# into the heap or another thread's storage.
+define_thread_local_ptr_null("pcc_gc_deferred_drop_scope")
+
+
+@c_abi_export("pcc_gc_backend0_open_deferred_drops")
+def _open_deferred_drops(pending) -> None:
+    if ptr_is_null(pending) != 0 or pcc_thread_owns_stopped_world() == 0 or (
+        ptr_is_null(global_load_ptr("pcc_gc_deferred_drop_scope")) == 0
+    ):
+        pcc_platform_abort()
+        return
+    global_store_ptr("pcc_gc_deferred_drop_scope", pending)
+
+
+@c_abi_export("pcc_gc_backend0_close_deferred_drops")
+def _close_deferred_drops(pending) -> None:
+    if ptr_eq(global_load_ptr("pcc_gc_deferred_drop_scope"), pending) == 0:
+        pcc_platform_abort()
+        return
+    global_store_ptr("pcc_gc_deferred_drop_scope", null())
+
+
+@c_abi_export("pcc_gc_defer_last_drop")
+def pcc_gc_defer_last_drop(o) -> i64:
+    """Move the caller's actual last counted owner into the local queue.
+
+    The stopped collector cannot run a last-drop finalizer or a weakref
+    callback. The caller has consumed a reference, but instead of changing
+    1 to 0 here, transfer that owner to a FIFO record. No other mutator runs
+    while this scope is active. After resume the owner is a real external
+    reference to the object, even if another collection begins first.
+    """
+    pending = global_load_ptr("pcc_gc_deferred_drop_scope")
+    if ptr_is_null(pending) != 0:
+        return 0
+    if pcc_thread_owns_stopped_world() == 0 or load_i64(o, 0) != 1:
+        pcc_platform_abort()
+        return 0
+    cell = malloc(16)
+    if ptr_is_null(cell) != 0:
+        pcc_platform_abort()
+        return 0
+    store_ptr(cell, 0, null())
+    store_ptr(cell, 8, o)
+    tail = load_ptr(pending, 8)
+    if ptr_is_null(tail) != 0:
+        store_ptr(pending, 0, cell)
+    else:
+        store_ptr(tail, 0, cell)
+    store_ptr(pending, 8, cell)
+    return 1
+
+
+@c_abi_export("pcc_gc_backend0_drain_deferred_drops")
+def _drain_deferred_drops(pending) -> None:
+    cell = load_ptr(pending, 0)
+    store_ptr(pending, 0, null())
+    store_ptr(pending, 8, null())
+    while ptr_is_null(cell) == 0:
+        following = load_ptr(cell, 0)
+        py_decref(load_ptr(cell, 8))
+        free(cell)
+        cell = following
+
+
 @c_abi_export("py_gc_collect")
 def py_gc_collect() -> i64:
     return _collect(null(), 0)
@@ -790,6 +859,10 @@ def _collect(pairs, candidate_count: i64) -> i64:
     # Clear the entire isolate's weak links before any weakref callback or
     # finalizer can observe another still-live link. Callbacks on weakrefs
     # which are themselves in this isolate are suppressed.
+    deferred_drops = stack_alloc(16)
+    store_ptr(deferred_drops, 0, null())
+    store_ptr(deferred_drops, 8, null())
+    _open_deferred_drops(deferred_drops)
     pending_cell = stack_alloc(16)
     store_ptr(pending_cell, 0, null())
     store_ptr(pending_cell, 8, null())
@@ -807,6 +880,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
         # borrow a recursively held table and world; release every level,
         # not just the collector's own, and restore both exact depths.
         callback_holds = _capture_callback_holds(unreachable, count)
+        _close_deferred_drops(deferred_drops)
         table_depth: i64 = pcc_gc_default_table_release_held()
         depth: i64 = pcc_thread_world_release_held()
         if weak_callbacks > 0:
@@ -814,6 +888,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
         _maybe_finalize_unreachable(callback_holds, count)
         pcc_thread_world_reacquire_held(depth)
         pcc_gc_default_table_reacquire_held(table_depth)
+        _open_deferred_drops(deferred_drops)
         _revalidate_callback_holds(callback_holds, unreachable, count)
         # Mutators ran: any of them may have resurrected a member.
         finalized = 1
@@ -929,6 +1004,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
     _finish_subset()
     store_i32(collecting_slot, 0, 0)
     pcc_gc_tracked_dematerialize(materialization_owned)
+    _close_deferred_drops(deferred_drops)
     pcc_gc_default_table_unlock()
     pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
     pcc_resume_world()
@@ -951,9 +1027,11 @@ def _collect(pairs, candidate_count: i64) -> i64:
     # longer depend on the collector's now-completed verdict.
     tail_table_depth: i64 = 0
     tail_world_depth: i64 = 0
-    if survivor_count > 0:
+    pending_drops: i64 = 0 if ptr_is_null(load_ptr(deferred_drops, 0)) != 0 else 1
+    if survivor_count > 0 or pending_drops != 0:
         tail_table_depth = pcc_gc_default_table_release_held()
         tail_world_depth = pcc_thread_world_release_held()
+    _drain_deferred_drops(deferred_drops)
     cext_marks = load_ptr(cext_pending, 0)
     i = 0
     while i < survivor_count:
@@ -962,7 +1040,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
     if ptr_is_null(cext_marks) == 0:
         free(cext_marks)
     free(survivors)
-    if survivor_count > 0:
+    if survivor_count > 0 or pending_drops != 0:
         pcc_thread_world_reacquire_held(tail_world_depth)
         pcc_gc_default_table_reacquire_held(tail_table_depth)
     return collected

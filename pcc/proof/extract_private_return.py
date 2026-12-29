@@ -12,7 +12,7 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 ROOT = Path(extract.RUNTIME)
 HASHES = {
-    "_collect": "3ee8926c1bb472ce7384cbe7e52faa6ae293479331e64d0dac5c97f209240ede",
+    "_collect": "744c96f8e0016c2241dc70c7073bc4f65ececf67619f67c1283dd017cd25dc98",
     "_finish_subset": "6ad753cc89654c7b67af3b70f7ed121a7be9053b6f44a71a53893ea53a39fe2f",
     "_append_dropped_holds": "0a5557aa340ac019b3a1d107299ab0a2c814959e0464296a0ebd41073d530585",
     "_prepare_subset": "567b2d55a950b4e9d64f3da477419f82424329c954409a34f804d33417e861f6",
@@ -31,7 +31,7 @@ def translate(root=ROOT):
     # Verify complete tail, including the original collecting clear and
     # first collector-level unlock/resume, before any private raw drain.
     body = [ast.unparse(s) for s in function(tree, "_collect").body]
-    tail = entry.FINISH + [
+    tail = entry.SUCCESS_FINISH + [
         "i = 0",
         "while i < collected:\n    free(load_ptr(unreachable, i * 8))\n    i = i + 1\n    if i & _RETIRED_NODE_POLL_INTERVAL - 1 == 0:\n        pcc_thread_safepoint()",
         "free(unreachable)",
@@ -46,7 +46,7 @@ drops its own table/world levels. Detached node pointers are drained and
 the raw array is freed. The independently allocated survivor array owns
 one original RC hold per entry, including dropped identities; held bits
 were cleared before release and it is not a published root-list object.
-If there are survivors, every remaining borrowed table/world level is
+If there are survivors or deferred last-drop owners, every remaining borrowed table/world level is
 released before decref, then precisely restored afterwards. The zero
 case does not release caller levels. Private allocation disjointness and
 the actual RC accounting throughout mutator steps are premises, not
@@ -59,24 +59,24 @@ from pcc.proof.table_callback_handoff_source import (
 )
 
 
-def release_needed(survivors: Nat) -> Bool:
-    return survivors>0
+def release_needed(survivors: Nat,drops: Nat) -> Bool:
+    return survivors>0 or drops>0
 
 
-def table_at_release(survivors: Nat,depth: Nat) -> Nat:
-    return unlock_steps(depth,depth) if release_needed(survivors) else depth
+def table_at_release(survivors: Nat,drops: Nat,depth: Nat) -> Nat:
+    return unlock_steps(depth,depth) if release_needed(survivors,drops) else depth
 
 
-def world_at_release(survivors: Nat,depth: Nat) -> Nat:
-    return world_release_steps(depth,depth) if release_needed(survivors) else depth
+def world_at_release(survivors: Nat,drops: Nat,depth: Nat) -> Nat:
+    return world_release_steps(depth,depth) if release_needed(survivors,drops) else depth
 
 
-def table_at_return(survivors: Nat,depth: Nat) -> Nat:
-    return lock_steps(depth,table_at_release(survivors,depth)) if release_needed(survivors) else depth
+def table_at_return(survivors: Nat,drops: Nat,depth: Nat) -> Nat:
+    return lock_steps(depth,table_at_release(survivors,drops,depth)) if release_needed(survivors,drops) else depth
 
 
-def world_at_return(survivors: Nat,depth: Nat) -> Nat:
-    return world_stop_steps(depth,world_at_release(survivors,depth)) if release_needed(survivors) else depth
+def world_at_return(survivors: Nat,drops: Nat,depth: Nat) -> Nat:
+    return world_stop_steps(depth,world_at_release(survivors,drops,depth)) if release_needed(survivors,drops) else depth
 '''
 
 

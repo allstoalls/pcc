@@ -57,6 +57,7 @@ class LateWeakrefCollection(WeakBatch):
                 abi, "PY_TYPE_" + name.removeprefix("object.type.").upper()
             ),
             pcc_stop_the_world=self.stop,
+            pcc_thread_owns_stopped_world=lambda: int(self.stopped),
             pcc_resume_world=self.resume,
             pcc_thread_safepoint=lambda: pytest.fail("unexpected STW retry"),
             pcc_platform_monotonic_us=lambda: 1,

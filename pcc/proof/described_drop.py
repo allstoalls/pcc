@@ -10,8 +10,8 @@ registration, frame/metadata lowering and other configuration paths are
 outside this proof; reaching a projected unsupported branch is Fault.
 """
 from __future__ import annotations
-from pcc.proof.arithmetic import monus_back, nat_eq_refl
-from pcc.proof.collector_refinement import reads_count, reads_flags, reads_ptr, stores_count
+from pcc.proof.arithmetic import monus_back, nat_eq_refl, nat_eq_true
+from pcc.proof.collector_refinement import look, reads_count, reads_flags, reads_ptr, stores_count
 from pcc.proof.described_copy import reads_number
 from pcc.proof.described_drop_source import (
     acq_rel_sub_one_old, clear_position, gc0_owner_fast_path,
@@ -23,7 +23,7 @@ from pcc.proof.memory import (
     At, Cell, Count, Done, Fault, Global, Link, Memory, Null, Ptr, State, World,
     cell, put, same_ptr,
 )
-from pcc.proof.prelude import Eq, Refl, Tt, trans
+from pcc.proof.prelude import Eq, Inl, Inr, Refl, Tt, absurd, trans
 from pcc.proof.root_transfer import disabled, enabled, put_away, put_here, slot_count, stores_link
 from pcc.proof.runtime import Nat, linear, nonneg, rewrite
 
@@ -52,6 +52,15 @@ def decrement_admitted(n: Nat, live: Eq[nonneg(1) < nonneg(n), True]) -> Eq[
 def nonterminal_input(n: Nat, live: Eq[nonneg(1) < nonneg(n), True]) -> Eq[
         nonneg(n) <= nonneg(0), False]:
     return linear(live)
+
+
+def not_last_owner(n: Nat, live: Eq[nonneg(1) < nonneg(n), True]) -> Eq[
+        nonneg(n) == nonneg(1), False]:
+    match look(n == 1):
+        case Inl(same):
+            return absurd(linear(live, nat_eq_true(n, 1, same)))
+        case Inr(other):
+            return other
 
 
 def nonterminal_result(n: Nat, live: Eq[nonneg(1) < nonneg(n), True]) -> Eq[
@@ -98,9 +107,10 @@ def checked_drop_tail(w: World, m: Memory, owner: Nat, n: Nat,
         rewrite(reads_flags(m, At(owner, 0), 12, disabled(), flags),
         rewrite(reads_count(m, At(owner, 0), 0, nonneg(n), count),
         rewrite(nonterminal_input(n, live),
+        rewrite(not_last_owner(n, live),
         rewrite(kernel_decrement(w, m, owner, n, count, decrement_admitted(n, live), fits),
         rewrite(nonterminal_result(n, live),
-        rewrite(reads_flags(decremented(m, owner, n), Global(2), 0, disabled(), no_log), Refl())))))))))
+        rewrite(reads_flags(decremented(m, owner, n), Global(2), 0, disabled(), no_log), Refl()))))))))))
 
 
 def actual_nonterminal_decref(w: World, m: Memory, owner: Nat, n: Nat,
@@ -274,8 +284,7 @@ def terminal_tail_unproved(w: World, m: Memory, owner: Nat,
         rewrite(probe_off(w, m, probe),
         rewrite(reads_number(m, At(owner, 0), 8, nonneg(35), tag),
         rewrite(reads_flags(m, At(owner, 0), 12, disabled(), flags),
-        rewrite(reads_count(m, At(owner, 0), 0, nonneg(1), count),
-        rewrite(kernel_decrement(w, m, owner, 1, count, Refl(), Refl()), Refl()))))))
+        rewrite(reads_count(m, At(owner, 0), 0, nonneg(1), count), Refl())))))
 
 
 def debug_mode_unproved(w: World, m: Memory, root: Nat, offset: Nat,

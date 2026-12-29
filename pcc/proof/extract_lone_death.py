@@ -9,6 +9,8 @@ belong to what is trusted.
 Known here: the process has one thread, the collector is GC0 with plain
 settings, the log is off, the count of the object is 0 and its DEALLOCATING
 flag is set. The object has one of the types that ``pcc_dealloc_alone`` takes.
+The collector's stopped last-drop scope is inactive on the ordinary
+terminal path; that separate transfer is proved in deferred_drop_scope.
 """
 from __future__ import annotations
 
@@ -122,6 +124,8 @@ if pcc_gc_counts_alone() != 0 and load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) ==
     last_tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     last_flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
     if (last_flags & PY_FLAG_IMMORTAL) == 0 and ({PLAIN}):
+        if _defer_collector_last_owner(o) != 0:
+            return
         store_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET, 0)
         store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, last_flags | 524288)
         if pcc_dealloc_alone(o, last_tag) == 0:
@@ -185,6 +189,7 @@ def last_reference(functions):
     short = Ways(functions, {
         "load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1": True, "pcc_gc_counts_alone()": True, "last_flags & PY_FLAG_IMMORTAL": "immortal",
         ast.unparse(ast.parse(PLAIN)): "plain", "pcc_dealloc_alone(o, last_tag)": ("taken", "Died()"),
+        "_defer_collector_last_owner(o)": False,
     }, {
         "store_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET, 0)": "Zero()", "store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, last_flags | 524288)": "Dead()",
         "_finish_dead(o, last_tag, last_flags, 0)": "Finish()",
@@ -195,7 +200,8 @@ def last_reference(functions):
             ("declined", None),
     })
     whole = Ways(functions, {
-        "load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1": False, "load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) <= 0": False,
+        "load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1": False, "pre_rc <= 0": False,
+        "pre_rc == 1": True, "_defer_collector_last_owner(o)": False,
         "load_i32(global_addr('pcc_gc_refcount_fast'), 0)": False, "_refcount_provenance_probe_enabled()": False,
         **{ast.unparse(ast.parse(text)): False for text in STRANGE},
         "flags & PY_FLAG_IMMORTAL": "immortal", "new_rc < 0": False, "new_rc > 0": False, "new_rc": False,
@@ -203,7 +209,8 @@ def last_reference(functions):
     }, {
         "atomic_rmw_i32('or', o, PYOBJECTHEADER_FLAGS_OFFSET, 524288, 'release')": "Dead()", "_finish_dead(o, tag, flags, 0)": "Finish()",
         "new_rc: int = pcc_refcount_decref(o)": "Zero()",
-    }, quiet=("tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)"),
+    }, quiet=("tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)",
+           "pre_rc: int = load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET)"),
         into=("_py_decref_finish_values",))
     return short, whole
 

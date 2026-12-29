@@ -1765,6 +1765,7 @@ RUNTIME_GLOBALS: dict[str, ir.Type] = {
 # extra live LLVM type objects while importing this module.
 FREESTANDING_GC_I32_GLOBALS: frozenset[str] = frozenset(
     {
+        "pcc_gc_deferred_drop_scope",
         "pcc_gc_deferred_free_active",
         "pcc_gc_pressure_active",
         'pcc_builtin_function_cache_registered',
@@ -2029,6 +2030,7 @@ FREESTANDING_GC_THREAD_LOCAL_GLOBALS: frozenset[str] = frozenset(
     {
         "pcc_process_main_anchor",
         "pcc_tls_young_log_unbuffered",
+        "pcc_gc_deferred_drop_scope",
         "pcc_gc_deferred_free_active",
         "pcc_gc_deferred_free_head",
         "pcc_gc_deferred_free_tail",
@@ -2515,6 +2517,7 @@ def _cross_object_signatures_part_10():
     "py_gc_index_remove": (("c_ptr",), "c_ptr"),
     "pcc_gc_default_unlink_tracked_node": (("c_ptr",), "c_void"),
     "pcc_gc_default_drain_deferred_nodes": ((), "c_void"),
+    "pcc_gc_defer_last_drop": (("c_ptr",), "c_int64"),
     "pcc_gc_backend0_direct_dispose_tag": (("c_int64",), "c_int64"),
     "pcc_capi_cext_release_hold": (("c_ptr",), "c_int64"),
     "pcc_gc_default_table_lock": ((), "c_void"),

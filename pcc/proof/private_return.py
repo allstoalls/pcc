@@ -14,23 +14,31 @@ from pcc.proof.table_callback_handoff import (
 
 
 def tail_with_survivors_is_open(more: Nat,table: Nat,world: Nat) -> And[
-        Eq[table_at_release(suc(more),table),0],
-        Eq[world_at_release(suc(more),world),0]]:
+        Eq[table_at_release(suc(more),0,table),0],
+        Eq[world_at_release(suc(more),0,world),0]]:
     return Both(releases_every_level(table),world_releases_every_level(world))
 
 
-def tail_returns_caller_depths(survivors: Nat,table: Nat,world: Nat) -> And[
-        Eq[table_at_return(survivors,table),table],
-        Eq[world_at_return(survivors,world),world]]:
-    match survivors:
-        case 0:
+def tail_with_deferred_drops_is_open(more: Nat,table: Nat,world: Nat) -> And[
+        Eq[table_at_release(0,suc(more),table),0],
+        Eq[world_at_release(0,suc(more),world),0]]:
+    return Both(releases_every_level(table),world_releases_every_level(world))
+
+
+def tail_returns_caller_depths(survivors: Nat,drops: Nat,table: Nat,world: Nat) -> And[
+        Eq[table_at_return(survivors,drops,table),table],
+        Eq[world_at_return(survivors,drops,world),world]]:
+    match survivors,drops:
+        case 0,0:
             return Both(Refl(),Refl())
-        case _:
+        case 0,_:
+            return Both(callback_restores_depth(table),world_restores_depth(world))
+        case _,_:
             return Both(callback_restores_depth(table),world_restores_depth(world))
 
 
 def empty_tail_does_not_open(table: Nat,world: Nat) -> And[
-        Eq[table_at_release(0,table),table],Eq[world_at_release(0,world),world]]:
+        Eq[table_at_release(0,0,table),table],Eq[world_at_release(0,0,world),world]]:
     return Both(Refl(),Refl())
 
 

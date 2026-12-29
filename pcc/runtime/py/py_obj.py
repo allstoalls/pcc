@@ -190,6 +190,8 @@ pcc_allocator_alloc_live_alone = extern("pcc_allocator_alloc_live_alone", (c_int
 pcc_gc_frees_unnoted = extern("pcc_gc_frees_unnoted", (), c_int64)
 pcc_allocator_free_live_alone = extern("pcc_allocator_free_live_alone", (c_ptr,), c_int64)
 pcc_dealloc_alone = extern("pcc_dealloc_alone", (c_ptr, c_int64), c_int64)
+pcc_thread_owns_stopped_world = extern("pcc_thread_owns_stopped_world", (), c_int64)
+pcc_gc_defer_last_drop = extern("pcc_gc_defer_last_drop", (c_ptr,), c_int64)
 pcc_gc_note_object_freeing = extern(
     "pcc_gc_note_object_freeing",
     (c_ptr,),
@@ -1901,7 +1903,7 @@ def _gc_maybe_auto_collect() -> None:
     # gc.collect() does. A collection already in progress (its finalizers
     # reach gates too) or a disabled collector drops it; the next growth or
     # completed mark requests another.
-    if pcc_thread_no_park_depth() != 0 or pcc_py_gc_minor_graph_lock_depth() != 0:
+    if pcc_thread_no_park_depth() != 0 or pcc_py_gc_minor_graph_lock_depth() != 0 or pcc_thread_owns_stopped_world() != 0:
         return
     pending = global_addr("pcc_gc_backend4_auto_step_pending")
     requested: int = atomic_rmw_i32("xchg", pending, 0, 0, "acq_rel")
@@ -2662,6 +2664,12 @@ def _py_incref_checked_tail(o) -> None:
         pcc_diagnostics_runtime_log_event_code(3, 1, new_rc, tag, o)
 
 
+def _defer_collector_last_owner(o) -> int:
+    # The freestanding queue owner reads its own TLS, not a cross-module
+    # global-address lowering which could lose native TLS relocation.
+    return pcc_gc_defer_last_drop(o)
+
+
 def _py_decref_prepare(o, prepared) -> None:
     _py_refcount_prepared_reset(prepared, o)
     if ptr_is_null(o) != 0:
@@ -2712,6 +2720,8 @@ def _py_decref_prepare(o, prepared) -> None:
     pre_rc: int = load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET)
     if pre_rc <= 0:
         store_i64(prepared, 48, 1)
+        return
+    if pre_rc == 1 and _defer_collector_last_owner(o) != 0:
         return
     new_rc: int = pcc_refcount_decref(o)
     store_i64(prepared, 32, new_rc)
@@ -2862,6 +2872,8 @@ def _py_decref_checked_tail(o) -> None:
             or last_tag == PY_TYPE_CPY_HANDLE
             or (last_tag >= PY_TYPE_USER and last_tag < PY_TYPE_CEXT_TAG_BASE)
         ):
+            if _defer_collector_last_owner(o) != 0:
+                return
             store_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET, 0)
             store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, last_flags | 524288)
             if pcc_dealloc_alone(o, last_tag) == 0:
@@ -2899,10 +2911,13 @@ def _py_decref_checked_tail(o) -> None:
         return
     if (flags & PY_FLAG_IMMORTAL) != 0:
         return
-    if load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) <= 0:
+    pre_rc: int = load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET)
+    if pre_rc <= 0:
         prepared = stack_alloc(56)
         _py_decref_prepare(o, prepared)
         _py_decref_finish(prepared)
+        return
+    if pre_rc == 1 and _defer_collector_last_owner(o) != 0:
         return
     new_rc: int = pcc_refcount_decref(o)
     if new_rc > 0:
@@ -2988,9 +3003,12 @@ def _release_known_counted(o) -> None:
     flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
     if (flags & PY_FLAG_IMMORTAL) != 0:
         return
-    if load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) <= 0:
+    pre_rc: int = load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET)
+    if pre_rc <= 0:
         # Keep the established underflow diagnostic and non-mutating failure.
         pcc_gc_release(o)
+        return
+    if pre_rc == 1 and _defer_collector_last_owner(o) != 0:
         return
     new_rc: int = pcc_refcount_decref(o)
     if new_rc > 0:

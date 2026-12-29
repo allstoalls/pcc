@@ -34,6 +34,7 @@ OUTSIDE = {
     "atomic_cas_i64": "Int",
     "atomic_rmw_i32": "Int",
     "_unmodeled_decref_retry": "Unit",
+    "_defer_collector_last_owner": "Int",
 }
 
 

@@ -128,11 +128,33 @@ def segment(source):
     # A second synchronized handoff belongs to the private survivor-release
     # tail, *after* collecting is cleared. Exclude only that exact tail from
     # the hold-to-clear call census.
-    tail = TAIL_OPEN + ["cext_marks = load_ptr(cext_pending, 0)", "collect_release(survivor_count, survivors)", "if ptr_is_null(cext_marks) == 0:\n    free(cext_marks)", "free(survivors)",
+    tail = TAIL_OPEN + ["_drain_deferred_drops(deferred_drops)", "cext_marks = load_ptr(cext_pending, 0)", "collect_release(survivor_count, survivors)", "if ptr_is_null(cext_marks) == 0:\n    free(cext_marks)", "free(survivors)",
                         TAIL_CLOSE, "return collected"]
     require([ast.unparse(s) for s in body[-len(tail):]] == tail, "private survivor handoff")
     require(not named_calls(body[:a] + body[b:-len(tail)], UNIQUE), "effect escaped hold/clear segment")
     relevant = body[a:b]
+    # Counted last-drop transfer has a separate TLS/queue proof. The
+    # phase-order model keeps the exact open/close boundaries but need not
+    # represent the private record's raw cells.
+    setup = [
+        "deferred_drops = stack_alloc(16)", "store_ptr(deferred_drops, 0, null())",
+        "store_ptr(deferred_drops, 8, null())", "_open_deferred_drops(deferred_drops)",
+    ]
+    require([ast.unparse(s) for s in relevant[1:5]] == setup, "deferred drop setup")
+    relevant = relevant[:1] + relevant[5:]
+    from copy import deepcopy
+    relevant = deepcopy(relevant)
+    callback_blocks = [s for s in relevant if isinstance(s,ast.If) and
+                       any(ast.unparse(n)=="_close_deferred_drops(deferred_drops)" for n in s.body)]
+    require(len(callback_blocks)==1, "deferred drop callback window")
+    cb = callback_blocks[0]
+    seq = [ast.unparse(s) for s in cb.body]
+    # Negative source controls intentionally rearrange callback events;
+    # require each scope operation exactly once, and let the dedicated
+    # source theorem prove their positions in the actual collector.
+    for effect in ("_close_deferred_drops(deferred_drops)", "_open_deferred_drops(deferred_drops)"):
+        require(seq.count(effect)==1, "deferred drop scope transfer")
+        cb.body = [s for s in cb.body if ast.unparse(s)!=effect]
     # Each critical operation occurs exactly once in source. An event is
     # repeated dynamically only if the actual supported source says so.
     seen = [name for name, _ in named_calls(relevant, UNIQUE)]

@@ -502,17 +502,27 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
         windows.append((start, end))
         event('record')
 
+    stack_slots = []
+    def stack_alloc(size):
+        if size == 8:
+            return 8016
+        assert size == 16
+        stack_slots.append(size)
+        return 8024 if len(stack_slots) == 1 else 8000
+
     ns = dict(
         i64=int, global_addr=lambda name: name,
-        global_load_ptr=lambda name: 3000 if name == 'py_gc_head' and tracked > 0 else 0,
+        global_load_ptr=lambda name: 3000 if name == 'py_gc_head' and tracked > 0 else p.cells.get(name, 0),
+        global_store_ptr=lambda name, value: p.cells.__setitem__(name, value),
+        ptr_eq=lambda a,b: int(a==b),
         load_i32=load, load_i64=load, load_ptr=load,
         atomic_load_i32=load_count,
         store_i32=store, store_i64=store, store_ptr=store,
         ptr_is_null=lambda value: value == 0,
-        null=lambda: 0, stack_alloc=lambda size: 8000 if size == 16 else (
-            8016 if size == 8 else pytest.fail('unexpected stack allocation')),
+        null=lambda: 0, stack_alloc=stack_alloc,
         _SUBSET_REACHABLE=1, _prepare_subset=prepare_subset, _subset_node=subset_node,
         pcc_stop_the_world=stop, pcc_resume_world=resume,
+        pcc_thread_owns_stopped_world=lambda: int(state['world'] > 0),
         pcc_thread_safepoint=lambda: pytest.fail('unexpected contention'),
         pcc_platform_monotonic_us=monotonic,
         pcc_gc_record_collection_stw_pause=record,
@@ -532,7 +542,7 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
     )
     text = transform.instrument_source((RUNTIME / 'freestanding_gc_backend0_collector.py').read_text(),
                                        'freestanding_gc_backend0_collector', 3)
-    bodies(text, {'_collect', '_append_dropped_holds'}, ns)
+    bodies(text, {'_collect', '_append_dropped_holds', '_open_deferred_drops', '_close_deferred_drops', '_drain_deferred_drops'}, ns)
     pairs, candidate_count = (9000, 1) if subset else (0, 0)
     assert ns['_collect'](pairs, candidate_count) == 0
     assert p.counter(2) == expected

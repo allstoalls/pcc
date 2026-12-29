@@ -47,21 +47,24 @@ FINISH = [
     "pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())",
     RESUME,
 ]
+SUCCESS_FINISH = FINISH[:3] + ["_close_deferred_drops(deferred_drops)"] + FINISH[3:]
 FINALIZERS = [
     "callback_holds = _capture_callback_holds(unreachable, count)",
+    "_close_deferred_drops(deferred_drops)",
     "table_depth: i64 = pcc_gc_default_table_release_held()", OPENS,
     "if weak_callbacks > 0:\n    py_weakref_run_queued_callbacks(pending_cell, 1)",
     "_maybe_finalize_unreachable(callback_holds, count)", CLOSES,
-    "pcc_gc_default_table_reacquire_held(table_depth)", "_revalidate_callback_holds(callback_holds, unreachable, count)",
+    "pcc_gc_default_table_reacquire_held(table_depth)", "_open_deferred_drops(deferred_drops)", "_revalidate_callback_holds(callback_holds, unreachable, count)",
     "finalized = 1",
 ]
 TAIL_OPEN = [
     "tail_table_depth: i64 = 0", "tail_world_depth: i64 = 0",
-    "if survivor_count > 0:\n    tail_table_depth = pcc_gc_default_table_release_held()\n    tail_world_depth = pcc_thread_world_release_held()",
+    "pending_drops: i64 = 0 if ptr_is_null(load_ptr(deferred_drops, 0)) != 0 else 1",
+    "if survivor_count > 0 or pending_drops != 0:\n    tail_table_depth = pcc_gc_default_table_release_held()\n    tail_world_depth = pcc_thread_world_release_held()",
 ]
-TAIL_CLOSE = "if survivor_count > 0:\n    pcc_thread_world_reacquire_held(tail_world_depth)\n    pcc_gc_default_table_reacquire_held(tail_table_depth)"
+TAIL_CLOSE = "if survivor_count > 0 or pending_drops != 0:\n    pcc_thread_world_reacquire_held(tail_world_depth)\n    pcc_gc_default_table_reacquire_held(tail_table_depth)"
 PRIVATE_TAIL = TAIL_OPEN + [
-    "cext_marks = load_ptr(cext_pending, 0)", "i = 0",
+    "_drain_deferred_drops(deferred_drops)", "cext_marks = load_ptr(cext_pending, 0)", "i = 0",
     "while i < survivor_count:\n    collected = collected + _release_survivor(load_ptr(survivors, i * 8), cext_marks, i)\n    i = i + 1",
     "if ptr_is_null(cext_marks) == 0:\n    free(cext_marks)", "free(survivors)", TAIL_CLOSE, "return collected",
 ]
@@ -90,11 +93,11 @@ def collection_paths(body):
     while position < len(body) - 1:
         statement = body[position]
         if not finished and plain(statement) == FINISH[0]:
-            if [plain(s) for s in body[position:position + len(FINISH)]] != FINISH:
+            if [plain(s) for s in body[position:position + len(SUCCESS_FINISH)]] != SUCCESS_FINISH:
                 exits_valid = False
             else:
                 finished = True
-                position += len(FINISH)
+                position += len(SUCCESS_FINISH)
                 continue
         if not finished and isinstance(statement, ast.If) and not statement.orelse and not touches_protocol(statement.test):
             steps = [plain(s) for s in statement.body]

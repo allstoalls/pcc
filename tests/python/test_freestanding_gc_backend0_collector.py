@@ -16,6 +16,10 @@ STRICT_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_backend0_collector.py"
 MANAGED_SOURCE = RUNTIME_DIR / "py" / "py_obj_gc.py"
 MAKEFILE = RUNTIME_DIR / "Makefile"
 OWNED_SYMBOLS = {
+    "pcc_gc_backend0_open_deferred_drops",
+    "pcc_gc_backend0_close_deferred_drops",
+    "pcc_gc_defer_last_drop",
+    "pcc_gc_backend0_drain_deferred_drops",
     "pcc_gc_backend0_subset_node",
     "pcc_gc_backend0_subset_prepare",
     "pcc_gc_backend0_subset_finish",
@@ -40,7 +44,9 @@ OWNED_SYMBOLS = {
     "pcc_gc_backend0_visit_scheduler_root_slots",
     "py_gc_collect",
 }
+OWNED_TLS = {"pcc_gc_deferred_drop_scope"}
 RAW_IMPORTS = {
+    "pcc_thread_owns_stopped_world",
     "pcc_class_del_defined_count",
     "pcc_gc_tracking_young_bit",
     "pcc_gc_tracked_materialize",
@@ -260,7 +266,7 @@ def test_backend0_collector_compiles_as_strict_object(tmp_path: Path, emitter: s
         for line in symbols.stdout.splitlines()
         if line.strip() and " U " not in line
     }
-    assert defined == OWNED_SYMBOLS
+    assert defined == OWNED_SYMBOLS | OWNED_TLS
 
 
 def test_production_archive_uniquely_owns_backend0_collector(

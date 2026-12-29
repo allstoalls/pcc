@@ -6,7 +6,7 @@ drops its own table/world levels. Detached node pointers are drained and
 the raw array is freed. The independently allocated survivor array owns
 one original RC hold per entry, including dropped identities; held bits
 were cleared before release and it is not a published root-list object.
-If there are survivors, every remaining borrowed table/world level is
+If there are survivors or deferred last-drop owners, every remaining borrowed table/world level is
 released before decref, then precisely restored afterwards. The zero
 case does not release caller levels. Private allocation disjointness and
 the actual RC accounting throughout mutator steps are premises, not
@@ -19,21 +19,21 @@ from pcc.proof.table_callback_handoff_source import (
 )
 
 
-def release_needed(survivors: Nat) -> Bool:
-    return survivors>0
+def release_needed(survivors: Nat,drops: Nat) -> Bool:
+    return survivors>0 or drops>0
 
 
-def table_at_release(survivors: Nat,depth: Nat) -> Nat:
-    return unlock_steps(depth,depth) if release_needed(survivors) else depth
+def table_at_release(survivors: Nat,drops: Nat,depth: Nat) -> Nat:
+    return unlock_steps(depth,depth) if release_needed(survivors,drops) else depth
 
 
-def world_at_release(survivors: Nat,depth: Nat) -> Nat:
-    return world_release_steps(depth,depth) if release_needed(survivors) else depth
+def world_at_release(survivors: Nat,drops: Nat,depth: Nat) -> Nat:
+    return world_release_steps(depth,depth) if release_needed(survivors,drops) else depth
 
 
-def table_at_return(survivors: Nat,depth: Nat) -> Nat:
-    return lock_steps(depth,table_at_release(survivors,depth)) if release_needed(survivors) else depth
+def table_at_return(survivors: Nat,drops: Nat,depth: Nat) -> Nat:
+    return lock_steps(depth,table_at_release(survivors,drops,depth)) if release_needed(survivors,drops) else depth
 
 
-def world_at_return(survivors: Nat,depth: Nat) -> Nat:
-    return world_stop_steps(depth,world_at_release(survivors,depth)) if release_needed(survivors) else depth
+def world_at_return(survivors: Nat,drops: Nat,depth: Nat) -> Nat:
+    return world_stop_steps(depth,world_at_release(survivors,drops,depth)) if release_needed(survivors,drops) else depth

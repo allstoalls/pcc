@@ -140,6 +140,7 @@ class CollectionWindow:
         self.recorded = []
         self.steps = 0
         self.pending = False
+        self.drop_scope = None
         self.memory.set("pcc_gc_backend_selected", backend)
         install(self.ns, SCHEDULER, RECORD)
         actual_record = self.ns[RECORD]
@@ -167,6 +168,9 @@ class CollectionWindow:
             "null": lambda: None, "ptr_is_null": lambda value: value is None,
             "pcc_gc_default_table_lock": lambda: self.advance("table_lock", 2),
             "pcc_gc_default_table_unlock": lambda: self.advance("table_unlock", 2),
+            "_open_deferred_drops": self.open_deferred_drops,
+            "_close_deferred_drops": self.close_deferred_drops,
+            "_drain_deferred_drops": lambda pending: None,
             "pcc_gc_tracked_materialize": lambda: -1 if gc0_exit == "materialize" else 0,
             "pcc_gc_tracked_dematerialize": lambda acquired: self.advance("dematerialize", 2),
             "pcc_gc_tracked_count_flush": lambda: None,
@@ -196,6 +200,14 @@ class CollectionWindow:
         self.ns["global_load_ptr"] = lambda name: None
         install(self.ns, RUNTIME / "py_obj.py", "pcc_gc_collect")
         install(self.ns, RUNTIME / "freestanding_gc_backend0_collector.py", "_collect", "py_gc_collect")
+
+    def open_deferred_drops(self, pending):
+        assert self.world and self.drop_scope is None
+        self.drop_scope = pending
+
+    def close_deferred_drops(self, pending):
+        assert self.world and self.drop_scope == pending
+        self.drop_scope = None
 
     def stack_alloc(self, size):
         key = f"stack-{len(self.memory.cells)}"
@@ -395,7 +407,7 @@ def test_owned_strict_collection_timing_objects_have_exact_symbol_closure(tmp_pa
     # them concurrently. The existing LLVM/clang tests remain reference lanes.
     # The scheduler source still defines its two allocation-debt thread
     # locals, so they are part of its exact definition closure.
-    owners = ((collector.STRICT_SOURCE, collector.OWNED_SYMBOLS, collector.RAW_IMPORTS),
+    owners = ((collector.STRICT_SOURCE, collector.OWNED_SYMBOLS | collector.OWNED_TLS, collector.RAW_IMPORTS),
               (SCHEDULER, {"pcc_gc_tracing_record_pause", "pcc_gc_record_explicit_pause",
                            "pcc_gc_record_collection_stw_pause", "pcc_gc_note_alloc",
                            "pcc_gc_tls_alloc_debt", "pcc_gc_tls_alloc_pushes"},

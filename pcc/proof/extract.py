@@ -844,7 +844,11 @@ Written by ``python -m pcc.proof.extract disposal``. Do not edit: change
 These functions are the counted-reference and direct-disposal projection
 of the loops of ``{function}``. Classes and C-extension tags are deferred
 counted owners. The private extension marker and the actual terminal
-completion count are separately checked in ``cext_terminal``. This is the
+completion count are separately checked in ``cext_terminal``. A projected
+release is a logical debit; the actual collector may transfer a last
+counted owner into the private deferred-drop FIFO (proved separately in
+``deferred_drop_scope``), leaving the physical count positive until resume.
+This is the
 rest of it:
 
 {rest}

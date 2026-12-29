@@ -8,7 +8,11 @@ Written by ``python -m pcc.proof.extract disposal``. Do not edit: change
 These functions are the counted-reference and direct-disposal projection
 of the loops of ``_collect``. Classes and C-extension tags are deferred
 counted owners. The private extension marker and the actual terminal
-completion count are separately checked in ``cext_terminal``. This is the
+completion count are separately checked in ``cext_terminal``. A projected
+release is a logical debit; the actual collector may transfer a last
+counted owner into the private deferred-drop FIFO (proved separately in
+``deferred_drop_scope``), leaving the physical count positive until resume.
+This is the
 rest of it:
 
     @c_abi_export('pcc_gc_backend0_collect_impl')
@@ -62,6 +66,10 @@ rest of it:
         count = collect_select(tracked, unreachable)
         collect_flag(count, unreachable)
         user_code = collect_hold(count, unreachable)
+        deferred_drops = stack_alloc(16)
+        store_ptr(deferred_drops, 0, null())
+        store_ptr(deferred_drops, 8, null())
+        _open_deferred_drops(deferred_drops)
         pending_cell = stack_alloc(16)
         store_ptr(pending_cell, 0, null())
         store_ptr(pending_cell, 8, null())
@@ -70,6 +78,7 @@ rest of it:
         callback_holds = null()
         if weak_callbacks > 0 or user_code != 0:
             callback_holds = _capture_callback_holds(unreachable, count)
+            _close_deferred_drops(deferred_drops)
             table_depth: i64 = pcc_gc_default_table_release_held()
             depth: i64 = pcc_thread_world_release_held()
             if weak_callbacks > 0:
@@ -77,6 +86,7 @@ rest of it:
             _maybe_finalize_unreachable(callback_holds, count)
             pcc_thread_world_reacquire_held(depth)
             pcc_gc_default_table_reacquire_held(table_depth)
+            _open_deferred_drops(deferred_drops)
             _revalidate_callback_holds(callback_holds, unreachable, count)
             finalized = 1
         if weak_callbacks != 0 or finalized != 0:
@@ -96,6 +106,7 @@ rest of it:
         _finish_subset()
         store_i32(collecting_slot, 0, 0)
         pcc_gc_tracked_dematerialize(materialization_owned)
+        _close_deferred_drops(deferred_drops)
         pcc_gc_default_table_unlock()
         pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
         pcc_resume_world()
@@ -103,15 +114,17 @@ rest of it:
         free(unreachable)
         tail_table_depth: i64 = 0
         tail_world_depth: i64 = 0
-        if survivor_count > 0:
+        pending_drops: i64 = 0 if ptr_is_null(load_ptr(deferred_drops, 0)) != 0 else 1
+        if survivor_count > 0 or pending_drops != 0:
             tail_table_depth = pcc_gc_default_table_release_held()
             tail_world_depth = pcc_thread_world_release_held()
+        _drain_deferred_drops(deferred_drops)
         cext_marks = load_ptr(cext_pending, 0)
         collect_release(survivor_count, survivors)
         if ptr_is_null(cext_marks) == 0:
             free(cext_marks)
         free(survivors)
-        if survivor_count > 0:
+        if survivor_count > 0 or pending_drops != 0:
             pcc_thread_world_reacquire_held(tail_world_depth)
             pcc_gc_default_table_reacquire_held(tail_table_depth)
         return collected
