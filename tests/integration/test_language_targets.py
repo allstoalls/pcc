@@ -28,13 +28,14 @@ PROGRAMS = {
                  "std::puts(text.c_str()); }\n", "42\n", ""),
     "main.py": ("print(sum(value for value in range(4, 10) if value != 9) + 12)\n", "42\n", ""),
     # The import system writes its caches with these functions of posix or nt.
+    # A program for wasm64 has files of its own, so the name is relative.
     "files.py": ("""
 import sys
 if sys.platform == "win32":
     import nt as system
 else:
     import posix as system
-path = sys.argv[0] + ".cache"
+path = "bytecode.cache"
 flags = system.O_CREAT | system.O_EXCL | system.O_WRONLY
 descriptor = system.open(path, flags, 0o600)
 print(system.write(descriptor, b"bytecode"))
@@ -69,7 +70,7 @@ def run_where_possible(program, target):
             pytest.fail(UNAVAILABLE)
         return run_script(program)
     if target == host_target_triple():
-        return subprocess.run([str(program)], capture_output=True, text=True, timeout=60)
+        return subprocess.run([str(program)], capture_output=True, text=True, timeout=60, cwd=program.parent)
     assert program.stat().st_size > 0
     return None
 

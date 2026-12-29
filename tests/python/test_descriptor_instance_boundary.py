@@ -33,6 +33,7 @@ def test_reserved_descriptor_tags_never_enter_instance_layout_dispatch():
         ("py_obj.py", "pcc_gc_hold_alone"),
         ("py_obj.py", "pcc_gc_store_alone"),
         ("py_obj.py", "_let_go_alone"),
+        ("py_obj.py", "pcc_gc_try_clear_nonfinal_root"),
         ("py_obj.py", "_count_more_alone"),
         ("freestanding_gc_root_operations.py", "_release_nonterminal_alone"),
         ("py_tuple.py", "_tuple_item_can_participate_in_cycle"),
