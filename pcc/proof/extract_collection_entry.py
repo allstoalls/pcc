@@ -49,15 +49,16 @@ FINISH = [
 ]
 FINALIZERS = [
     "callback_holds = _capture_callback_holds(unreachable, count)",
-    "pcc_gc_default_table_unlock()", OPENS,
+    "table_depth: i64 = pcc_gc_default_table_release_held()", OPENS,
     "if weak_callbacks > 0:\n    py_weakref_run_queued_callbacks(pending_cell, 1)",
     "_maybe_finalize_unreachable(callback_holds, count)", CLOSES,
-    "pcc_gc_default_table_lock()", "_revalidate_callback_holds(callback_holds, unreachable, count)",
+    "pcc_gc_default_table_reacquire_held(table_depth)", "_revalidate_callback_holds(callback_holds, unreachable, count)",
     "finalized = 1",
 ]
 PROTOCOL_NAMES = {
     "collecting_slot", "pcc_resume_world", "pcc_stop_the_world",
     "pcc_thread_world_release_held", "pcc_thread_world_reacquire_held",
+    "pcc_gc_default_table_release_held", "pcc_gc_default_table_reacquire_held",
 }
 
 

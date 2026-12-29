@@ -108,6 +108,10 @@ py_weakref_queue_gc0_batch = extern(
 py_weakref_run_queued_callbacks = extern(
     "py_weakref_run_queued_callbacks", (c_ptr, c_int64), c_void
 )
+pcc_gc_default_table_release_held = extern("pcc_gc_default_table_release_held", (), c_int64)
+pcc_gc_default_table_reacquire_held = extern(
+    "pcc_gc_default_table_reacquire_held", (c_int64,), c_void
+)
 pcc_thread_world_release_held = extern("pcc_thread_world_release_held", (), c_int64)
 pcc_thread_world_reacquire_held = extern(
     "pcc_thread_world_reacquire_held", (c_int64,), c_void
@@ -764,15 +768,17 @@ def _collect(pairs, candidate_count: i64) -> i64:
         # resumed and the table unlocked, as CPython's gc_collect_internal
         # calls them after _PyEval_StartTheWorld. One may wait for a lock a
         # parked mutator holds. py_gc_collecting keeps every other GC0
-        # collection out until this one ends.
+        # collection out until this one ends. A candidate collection may
+        # borrow a recursively held table and world; release every level,
+        # not just the collector's own, and restore both exact depths.
         callback_holds = _capture_callback_holds(unreachable, count)
-        pcc_gc_default_table_unlock()
+        table_depth: i64 = pcc_gc_default_table_release_held()
         depth: i64 = pcc_thread_world_release_held()
         if weak_callbacks > 0:
             py_weakref_run_queued_callbacks(pending_cell, 1)
         _maybe_finalize_unreachable(callback_holds, count)
         pcc_thread_world_reacquire_held(depth)
-        pcc_gc_default_table_lock()
+        pcc_gc_default_table_reacquire_held(table_depth)
         _revalidate_callback_holds(callback_holds, unreachable, count)
         # Mutators ran: any of them may have resurrected a member.
         finalized = 1

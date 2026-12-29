@@ -2518,6 +2518,8 @@ def _cross_object_signatures_part_10():
     "pcc_gc_default_table_lock": ((), "c_void"),
     "pcc_gc_tracked_primary_index_cells": (("c_ptr",), "c_ptr"),
     "pcc_gc_default_table_unlock": ((), "c_void"),
+    "pcc_gc_default_table_release_held": ((), "c_int64"),
+    "pcc_gc_default_table_reacquire_held": (("c_int64",), "c_void"),
     "pcc_gc_tracked_node_pool_cached_count": ((), "c_int64"),
     "pcc_gc_tracked_node_pool_drain": ((), "c_void"),
     "pcc_gc_backend0_visit_subtract": (("c_ptr",), "c_void"),

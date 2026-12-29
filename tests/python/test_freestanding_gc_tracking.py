@@ -51,6 +51,8 @@ INTERNAL_SYMBOLS = {
     "pcc_gc_default_drain_deferred_nodes",
     "pcc_gc_default_table_lock",
     "pcc_gc_default_table_unlock",
+    "pcc_gc_default_table_release_held",
+    "pcc_gc_default_table_reacquire_held",
     "pcc_gc_default_unlink_tracked_node",
     "pcc_gc_tracked_node_pool_cached_count",
     "pcc_gc_tracked_node_pool_drain",

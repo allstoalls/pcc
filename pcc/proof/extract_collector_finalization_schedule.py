@@ -27,6 +27,8 @@ EXTERNAL = {
     "py_weakref_clear_gc0_candidates": "(), c_int64",
     "pcc_gc_default_table_lock": "(), c_void",
     "pcc_gc_default_table_unlock": "(), c_void",
+    "pcc_gc_default_table_release_held": "(), c_int64",
+    "pcc_gc_default_table_reacquire_held": "(c_int64,), c_void",
     "pcc_thread_world_release_held": "(), c_int64",
     "pcc_thread_world_reacquire_held": "(c_int64,), c_void",
 }
@@ -200,6 +202,9 @@ def walk(stmts, env):
             pass
         elif name == "callback_holds" and call(value, "_capture_callback_holds(unreachable, count)"):
             event = "CaptureHolds()"
+        elif name == "table_depth" and call(value, "pcc_gc_default_table_release_held()"):
+            local[name] = "table-depth-token"
+            event = "UnlockTable()"
         elif name == "depth" and call(value, "pcc_thread_world_release_held()"):
             local[name] = "depth"
             event = "ReleaseWorld(depth)"
@@ -211,11 +216,9 @@ def walk(stmts, env):
         c = first.value
         name = c.func.id
         exact = {
-            "pcc_gc_default_table_unlock": ("pcc_gc_default_table_unlock()", "UnlockTable()"),
             "py_weakref_run_queued_callbacks": ("py_weakref_run_queued_callbacks(pending_cell, 1)", "RunWeak()"),
             "_maybe_finalize_unreachable": ("_maybe_finalize_unreachable(callback_holds, count)", "FinalizeBatch()"),
             "_revalidate_callback_holds": ("_revalidate_callback_holds(callback_holds, unreachable, count)", "ValidateHolds()"),
-            "pcc_gc_default_table_lock": ("pcc_gc_default_table_lock()", "LockTable()"),
             "_recheck_batch": ("_recheck_batch(unreachable, count)", "RecheckBatch()"),
             "collect_rearm": ("collect_rearm(count, unreachable)", "RearmBatch()"),
             "py_weakref_clear_gc0_candidates": ("py_weakref_clear_gc0_candidates()", "ClearLateWeak()"),
@@ -230,6 +233,10 @@ def walk(stmts, env):
                     "pending queue initialization")
             require(isinstance(off, ast.Constant) and type(off.value) is int and off.value >= 0, "pending offset")
             event = f"PendingNull({off.value})"
+        elif name == "pcc_gc_default_table_reacquire_held":
+            require(call(c, "pcc_gc_default_table_reacquire_held(table_depth)") and
+                    env.get("table_depth") == "table-depth-token", "table depth token")
+            event = "LockTable()"
         elif name == "pcc_thread_world_reacquire_held" and len(c.args) == 1 and not c.keywords:
             kind, value = scalar(c.args[0], env)
             require(kind == "Int", "world depth token")

@@ -4,10 +4,10 @@ Entry/exit phase facts are conditional. The selected batch, exclusive
 collector ownership, actual successful hold and platform lock/world calls,
 accurate pending/weak counts, correct callback/predicate/disposal
 implementations and rechecked memory are premises, not conclusions.
-There must be exactly one outstanding table acquisition at entry and the
-unlock must really release its ownership; a recursive decrement is not an
-UnlockTable transition. Nested world-stop depth is allowed only if its actual
-release removes every stop and reacquisition restores the exact token.
+The UnlockTable transition is now an all-depth release, not a recursive
+decrement. Its actual depth token and restoration are proved separately in
+table_callback_handoff. Nested table and world-stop depths are allowed only
+when actual release removes every level and restoration uses the exact tokens.
 The held-batch node storage and identities are stable across callbacks,
 or separately correctly revalidated; an object RC hold alone is not a
 node lease when a C-extension callback explicitly untracks/retracks.

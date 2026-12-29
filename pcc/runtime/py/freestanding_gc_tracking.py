@@ -259,6 +259,34 @@ def pcc_gc_default_table_unlock() -> None:
     pcc_thread_no_park_exit()
 
 
+@c_abi_export("pcc_gc_default_table_release_held")
+def pcc_gc_default_table_release_held() -> i64:
+    """Drop every recursive table level before calling user code."""
+    if _tracked_table_owned_by_current() == 0:
+        return 0
+    depth: i64 = load_i64(global_addr("pcc_gc_table_lock_depth"), 0)
+    if depth <= 0:
+        pcc_platform_abort()
+        return 0
+    released: i64 = 0
+    while released < depth:
+        pcc_gc_default_table_unlock()
+        released = released + 1
+    return depth
+
+
+@c_abi_export("pcc_gc_default_table_reacquire_held")
+def pcc_gc_default_table_reacquire_held(depth: i64) -> None:
+    """Restore the exact recursive depth after the world is stopped again."""
+    if _tracked_table_owned_by_current() != 0 or depth < 0:
+        pcc_platform_abort()
+        return
+    acquired: i64 = 0
+    while acquired < depth:
+        pcc_gc_default_table_lock()
+        acquired = acquired + 1
+
+
 @c_abi_export("pcc_gc_default_unlink_tracked_node")
 def pcc_gc_default_unlink_tracked_node(node: c_ptr) -> None:
     if ptr_is_null(node):

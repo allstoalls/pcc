@@ -74,6 +74,8 @@ RAW_IMPORTS = {
     "pcc_gc_continuation_root_head",
     "pcc_gc_default_table_lock",
     "pcc_gc_default_table_unlock",
+    "pcc_gc_default_table_release_held",
+    "pcc_gc_default_table_reacquire_held",
     "pcc_gc_default_unlink_tracked_node",
     "pcc_gc_frame_head",
     "pcc_gc_note_object_freeing",

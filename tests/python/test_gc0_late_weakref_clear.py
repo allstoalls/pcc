@@ -29,6 +29,7 @@ class LateWeakrefCollection(WeakBatch):
     def __init__(self):
         super().__init__()
         self.stopped = False
+        self.table_depth = 0
         self.global_slots = {}
         self.initial_globals = gc_state_initial_values()
         self.index = {}
@@ -61,8 +62,9 @@ class LateWeakrefCollection(WeakBatch):
             pcc_platform_monotonic_us=lambda: 1,
             pcc_gc_record_collection_stw_pause=lambda start, end: None,
             pcc_gc_reclaim_retired_index_tables=lambda: 0,
-            pcc_gc_default_table_lock=lambda: None,
-            pcc_gc_default_table_unlock=lambda: None,
+            pcc_gc_default_table_lock=self.lock_table,
+            pcc_gc_default_table_unlock=self.unlock_table,
+            _tracked_table_owned_by_current=lambda: int(self.table_depth > 0),
             pcc_gc_tracked_count_flush=lambda: None,
             pcc_gc_tracked_materialize=lambda: 0,
             py_user_del_pending=lambda obj: int(obj in self.finalizers),
@@ -82,6 +84,9 @@ class LateWeakrefCollection(WeakBatch):
             pcc_gc_note_object_freeing=lambda obj: None,
             _dealloc_unreachable=self.disposed.append,
         )
+        load_functions(COLLECTOR.with_name("freestanding_gc_tracking.py"), {
+            "pcc_gc_default_table_release_held", "pcc_gc_default_table_reacquire_held",
+        }, self.ns, local_helpers=False)
         load_functions(SOURCE, {"py_weakref_queue_gc0_batch", "py_weakref_run_queued_callbacks"}, self.ns)
         load_functions(
             COLLECTOR,
@@ -155,8 +160,19 @@ class LateWeakrefCollection(WeakBatch):
         self.stopped = True
         return 0
 
+    def lock_table(self):
+        assert self.stopped
+        self.table_depth += 1
+        self.global_store("pcc_gc_table_lock_depth", self.table_depth)
+
+    def unlock_table(self):
+        assert self.stopped and self.table_depth > 0
+        self.table_depth -= 1
+        self.global_store("pcc_gc_table_lock_depth", self.table_depth)
+
     def release_for_user_code(self):
         assert self.stopped and self.global_load("py_gc_collecting")
+        assert self.table_depth == 0
         self.stopped = False
         return 1
 
@@ -167,6 +183,7 @@ class LateWeakrefCollection(WeakBatch):
     def resume(self):
         assert self.stopped
         assert self.global_load("py_gc_collecting") == 0
+        assert self.table_depth == 0
         self.stopped = False
         return 0
 
@@ -224,8 +241,13 @@ class LateWeakrefCollection(WeakBatch):
         for child in self.edges[obj]:
             self.mark(child)
 
+    def call(self, callback, args, kwargs):
+        assert not self.stopped and self.table_depth == 0
+        return super().call(callback, args, kwargs)
+
     def finalize(self, obj):
         if obj in self.finalizers and not self.load(obj, 12) & 4:
+            assert not self.stopped and self.table_depth == 0
             self.store(obj, 12, self.load(obj, 12) | 4)
             self.events.append(("finalizer", obj))
             self.finalizers[obj]()

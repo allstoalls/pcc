@@ -14,7 +14,7 @@ HASHES = {
     "_maybe_finalize_unreachable": "ba575563acd486131170658d7f65579d97bf4190762124628eedb46c6a520b81",
     "_revalidate_callback_holds": "40a3339623dee6947efe14767441d20aa21d5dec2354390b9f4c05003dbfb43b",
     "_append_dropped_holds": "0a5557aa340ac019b3a1d107299ab0a2c814959e0464296a0ebd41073d530585",
-    "_collect": "3a6908c8b5ab27d081bce1f4d7b7f440d8649f40316731d5002aa71017176af8",
+    "_collect": "5d2a8bff31cd403941ec6e1c29692b0f6c626587854013af603fd3b8ae800e32",
 }
 CONSTANTS = {"_CALLBACK_RECORD_BYTES": 16, "_CALLBACK_OBJECT": 0, "_CALLBACK_STATE": 8,
              "_CALLBACK_ZERO": 1, "_CALLBACK_DROPPED": 2, "_COLLECTOR_HELD": 32}

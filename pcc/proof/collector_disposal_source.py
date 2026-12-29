@@ -66,13 +66,13 @@ These functions are the loops of ``_collect``. This is the rest of it:
         callback_holds = null()
         if weak_callbacks > 0 or user_code != 0:
             callback_holds = _capture_callback_holds(unreachable, count)
-            pcc_gc_default_table_unlock()
+            table_depth: i64 = pcc_gc_default_table_release_held()
             depth: i64 = pcc_thread_world_release_held()
             if weak_callbacks > 0:
                 py_weakref_run_queued_callbacks(pending_cell, 1)
             _maybe_finalize_unreachable(callback_holds, count)
             pcc_thread_world_reacquire_held(depth)
-            pcc_gc_default_table_lock()
+            pcc_gc_default_table_reacquire_held(table_depth)
             _revalidate_callback_holds(callback_holds, unreachable, count)
             finalized = 1
         if weak_callbacks != 0 or finalized != 0:

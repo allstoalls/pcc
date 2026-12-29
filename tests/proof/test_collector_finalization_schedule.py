@@ -42,14 +42,12 @@ def changed(tmp_path, old, new):
 @pytest.mark.parametrize("old,new", (
     # The projection accepts these malformed control sequences; the
     # checked source branch/safety theorem, not just an AST hash, fails.
-    ("        pcc_gc_default_table_unlock()\n        depth: i64 = pcc_thread_world_release_held()",
-     "        depth: i64 = pcc_thread_world_release_held()"),
     ("        if weak_callbacks > 0:\n            py_weakref_run_queued_callbacks(pending_cell, 1)\n        _maybe_finalize_unreachable(callback_holds, count)",
      "        _maybe_finalize_unreachable(callback_holds, count)\n        if weak_callbacks > 0:\n            py_weakref_run_queued_callbacks(pending_cell, 1)"),
     ("        pcc_thread_world_reacquire_held(depth)",
      "        pcc_thread_world_reacquire_held(0)"),
-    ("        pcc_thread_world_reacquire_held(depth)\n        pcc_gc_default_table_lock()",
-     "        pcc_gc_default_table_lock()\n        pcc_thread_world_reacquire_held(depth)"),
+    ("        pcc_thread_world_reacquire_held(depth)\n        pcc_gc_default_table_reacquire_held(table_depth)",
+     "        pcc_gc_default_table_reacquire_held(table_depth)\n        pcc_thread_world_reacquire_held(depth)"),
     ("    if weak_callbacks != 0 or finalized != 0:\n        _recheck_batch(unreachable, count)",
      "    if weak_callbacks != 0:\n        _recheck_batch(unreachable, count)"),
     ("        if weak_callbacks > 0:\n            py_weakref_run_queued_callbacks(pending_cell, 1)",
@@ -86,6 +84,8 @@ def test_late_clear_before_recheck_has_no_proof(tmp_path):
 
 
 @pytest.mark.parametrize("old,new,message", (
+    ("        table_depth: i64 = pcc_gc_default_table_release_held()\n", "", "missing or repeated critical"),
+    ("pcc_gc_default_table_reacquire_held(table_depth)", "pcc_gc_default_table_reacquire_held(1)", "table depth token"),
     ("        _maybe_finalize_unreachable(callback_holds, count)\n", "", "missing or repeated critical"),
     ("        _recheck_batch(unreachable, count)\n", "", "missing or repeated critical"),
     ("        callback_holds = _capture_callback_holds(unreachable, count)\n", "", "missing or repeated critical"),
@@ -183,12 +183,12 @@ def run_actual_cut(weak, pending, depth):
         "collect_hold": hold, "stack_alloc": alloc, "store_ptr": store, "null": lambda: None,
         "py_weakref_queue_gc0_batch": enqueue,
         "_capture_callback_holds": capture,
-        "pcc_gc_default_table_unlock": lambda: put(events.UnlockTable()),
+        "pcc_gc_default_table_release_held": lambda: (put(events.UnlockTable()), 3)[1],
         "pcc_thread_world_release_held": release,
         "py_weakref_run_queued_callbacks": weak_callbacks,
         "_maybe_finalize_unreachable": finalize,
         "pcc_thread_world_reacquire_held": lambda token: put(events.ReacquireWorld(token)),
-        "pcc_gc_default_table_lock": lambda: put(events.LockTable()),
+        "pcc_gc_default_table_reacquire_held": lambda token: put(events.LockTable()) if token == 3 else pytest.fail("wrong table depth"),
         "_revalidate_callback_holds": validate,
         "_recheck_batch": lambda ptr, n: phase(ptr, n, events.RecheckBatch),
         "collect_rearm": lambda n, ptr: loop(n, ptr, events.RearmBatch),
