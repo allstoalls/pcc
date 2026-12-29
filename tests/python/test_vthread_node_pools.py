@@ -262,7 +262,8 @@ def test_four_carriers_cannot_own_the_same_cached_node(kind):
     with ThreadPoolExecutor(max_workers=4) as executor:
         futures = [executor.submit(carrier) for _ in range(4)]
         for future in futures:
-            future.result(timeout=15)
+            # A spinning carrier waits for the others' time slices, 15 ms each on Windows.
+            future.result(timeout=120)
     assert not owners
     count = pools.cached(kind)
     assert 1 <= count <= 4

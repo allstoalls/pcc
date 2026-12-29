@@ -274,6 +274,8 @@ def test_owned_cxx_child_cannot_inherit_the_external_object_emitter(tmp_path, mo
 
 
 @pytest.mark.integration
+# The test runs an ELF executable.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_actual_package_cpp_object_executes_namespace_body_through_owned_linker(tmp_path, monkeypatch):
     """CI execution obligation, not an assertion that native pcc1 built NumPy."""
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable

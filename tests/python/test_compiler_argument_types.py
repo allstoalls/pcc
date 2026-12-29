@@ -8,6 +8,7 @@ program. Compiling under a profile hook shows such a call in seconds.
 from __future__ import annotations
 
 import inspect
+import os
 from pathlib import Path
 import sys
 
@@ -109,7 +110,7 @@ def test_a_compilation_passes_annotated_types(tmp_path, host_compiler):
     # sys.setprofile observes this interpreter, not a routed pcc1 process.
     source = tmp_path / "program.py"
     source.write_text(PROGRAM, encoding="utf-8")
-    root = str(Path(__file__).resolve().parents[2] / "pcc") + "/"
+    root = str(Path(__file__).resolve().parents[2] / "pcc") + os.sep
     known: dict = {}
     wrong = set()
 

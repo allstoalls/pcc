@@ -8,6 +8,7 @@ not compiled from the receipt source: no runtime/bootstrap/compiler is built.
 from dataclasses import replace
 import hashlib
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -154,7 +155,7 @@ def test_pipeline_publishes_real_verified_elf_exports(owned, tmp_path, monkeypat
     assert image[formats._file_offset(image, dependency, 6):][:6] == b"\xb8\x2a\0\0\0\xc3"
     assert elf.parse_static_executable(image)["entry"]
     assert all(row[0] in (elf.PT_LOAD, elf.PT_TLS) for row in formats._segments(image))
-    assert output.stat().st_mode & 0o111
+    assert os.name == "nt" or output.stat().st_mode & 0o111  # Windows keeps no such bits
     assert not Path(str(output) + ".pcc-link.tmp").exists()
 
 
@@ -232,7 +233,7 @@ def test_transient_sidecar_names_cannot_bypass_verified_inventory(owned, tmp_pat
         if len(calls) == 1:
             # A bool-before/read/bool-after reader would export this arbitrary
             # defined private symbol even though neither verifier saw it.
-            sidecar.write_text("private_dependency\n", encoding="ascii")
+            sidecar.write_text("private_dependency\n", encoding="ascii", newline="\n")
         return receipt
 
     monkeypatch.setattr(provenance, "verify_runtime_archive_manifest", transient_inventory)
@@ -253,7 +254,7 @@ def test_changed_but_individually_valid_inventory_is_rejected(owned, tmp_path, m
         if len(calls) == 1:
             sidecar = Path(str(archive) + ".capi_syms")
             new_inventory = EXPORTS[0] + "\n"
-            sidecar.write_text(new_inventory, encoding="ascii")
+            sidecar.write_text(new_inventory, encoding="ascii", newline="\n")
             path = Path(str(archive) + ".provenance.json")
             manifest = json.loads(path.read_text(encoding="utf-8"))
             manifest["capi_symbols"] = [EXPORTS[0]]

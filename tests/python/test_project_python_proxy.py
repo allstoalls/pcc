@@ -173,6 +173,8 @@ class _HoldTcpServer:
                 pass
 
 
+# The test ends the server's process group with POSIX signals.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_python_proxy_shutdown_drains_channel_tasks() -> None:
     assert (PROJECT / "pproxy" / "server.py").exists()
     remote = _HoldTcpServer()

@@ -5,7 +5,11 @@ import os
 import subprocess
 import textwrap
 
+import pytest
 
+
+# CPython on Windows has no os.uname().
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_native_os_uname_matches_host_and_supports_named_field(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 

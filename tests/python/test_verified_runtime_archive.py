@@ -53,9 +53,10 @@ def test_a_changed_file_is_checked_and_refused(checked, name):
     owned._verified_manifest(archive, str(runtime))
     path = runtime / name
     contents, state = path.read_bytes(), path.stat()
-    # The same size and write time, as a careful edit could leave them.
+    # The same size and write time, as a careful edit could leave them. The
+    # change time tells; Windows reports none, so there the write time moves.
     path.write_bytes(contents[:-2] + bytes([contents[-2] ^ 1]) + contents[-1:])
-    os.utime(path, ns=(state.st_atime_ns, state.st_mtime_ns))
+    os.utime(path, ns=(state.st_atime_ns, state.st_mtime_ns + (10**6 if os.name == "nt" else 0)))
     with pytest.raises((ValueError, KeyError)):
         owned._verified_manifest(archive, str(runtime))
     assert len(checks) == 2

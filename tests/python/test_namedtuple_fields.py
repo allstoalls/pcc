@@ -67,7 +67,8 @@ def forbidden(*args, **kwargs):
 
 import subprocess
 subprocess.check_output = subprocess.run = subprocess.Popen = forbidden
-print(platform.machine() == os.uname().machine, platform.uname().system == os.uname().sysname)
+if hasattr(os, "uname"):  # not on Windows
+    print(platform.machine() == os.uname().machine, platform.uname().system == os.uname().sysname)
 '''
 
 

@@ -530,7 +530,7 @@ def test_what_was_used_longest_ago_goes_first(tmp_path, monkeypatch):
     for position in range(5):
         file = tmp_path / f"{position}.image"
         file.write_bytes(b"x" * 10)
-        os.utime(file, ns=(position, position))
+        os.utime(file, (position, position))  # seconds: Windows keeps no single nanoseconds
     leftover = tmp_path / "9.image.123.tmp"
     leftover.write_bytes(b"x" * 10)
     os.utime(leftover, ns=(0, 0))

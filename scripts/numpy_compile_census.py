@@ -346,7 +346,7 @@ def core_inputs(outputs, rows, directory):
 def extension_modules(build):
     """Return [(Meson's output path, module name)] for every extension of the configured build."""
     targets = json.loads((build / "meson-info/intro-targets.json").read_text())
-    return [(str(Path(target["filename"][0]).resolve().relative_to(build.resolve())), target["name"].split(".")[0])
+    return [(Path(target["filename"][0]).resolve().relative_to(build.resolve()).as_posix(), target["name"].split(".")[0])
             for target in targets if target.get("type") == "shared module"]
 
 
@@ -662,7 +662,7 @@ def main(argv=None):
         verify_headers(owned_headers)
         report["owned_linux_config"] = {
             "runtime_sha256": config_runtime,
-            "headers": {str(path.relative_to(generated)): digest for path, digest in owned_headers.items()},
+            "headers": {path.relative_to(generated).as_posix(): digest for path, digest in owned_headers.items()},
         }
     if options.cython:
         report["cython"] = replay

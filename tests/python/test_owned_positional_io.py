@@ -271,6 +271,7 @@ def test_fcntl_repeats_an_interrupted_call_and_raises_its_errno():
     assert error.value.errno == 9 and attempts == [12345, 12345]
 
 
+@POSIX_HOST
 @pytest.mark.parametrize('view', [False, True])
 def test_mutable_buffer_stays_exported_while_the_offset_is_read(tmp_path, view):
     """The offset's __index__ runs after the buffer is taken: it may change the

@@ -11,6 +11,8 @@ import textwrap
 from functools import lru_cache
 from pathlib import Path
 
+import pytest
+
 from pcc.tools.runtime_archive_provenance import (
     PRODUCTION_POLICY,
     verify_runtime_archive_manifest,
@@ -202,8 +204,8 @@ def test_c_api_core_runtime_preserves_refcount_and_noop_contracts(
 
 void Py_INCREF(void *);
 void Py_DECREF(void *);
-long pcc_capi_refcnt(void *);
-void pcc_capi_set_refcnt(void *, long);
+int64_t pcc_capi_refcnt(void *);
+void pcc_capi_set_refcnt(void *, int64_t);
 int PyTraceMalloc_Track(unsigned int, uintptr_t, size_t);
 int PyTraceMalloc_Untrack(unsigned int, uintptr_t);
 void *PyEval_SaveThread(void);
@@ -228,7 +230,7 @@ int main(void) {
     if (pcc_capi_refcnt(0) != 0) return 6;
     /* A tagged int has no count word: it reports CPython's immortal
      * count, 3 << 30, so it never reads as uniquely owned. */
-    if (pcc_capi_refcnt((void *)1) != 3221225472L) return 7;
+    if (pcc_capi_refcnt((void *)1) != INT64_C(3221225472)) return 7;
     if (pcc_capi_refcnt(obj) != 1) return 8;
     if (PyUnstable_Object_IsUniqueReferencedTemporary(obj) != 0) return 9;
     if (PyUnstable_Object_IsUniquelyReferenced(obj) != 1) return 10;
@@ -561,13 +563,14 @@ def test_c_api_signed_long_scalars_preserve_bounds_and_overflow_direction(
     source.write_text(
         r'''#include <limits.h>
 #include <math.h>
+#include <stddef.h>
 #include <stdint.h>
 
 void *PyLong_FromLong(long);
 void *PyLong_FromLongLong(long long);
 void *PyLong_FromInt32(int32_t);
 void *PyLong_FromInt64(int64_t);
-void *PyLong_FromSsize_t(long);
+void *PyLong_FromSsize_t(ptrdiff_t);
 void *PyLong_FromDouble(double);
 void *PyLong_FromUnsignedLongLong(unsigned long long);
 long PyLong_AsLong(void *);
@@ -577,7 +580,7 @@ int PyLong_AsInt64(void *, int64_t *);
 long PyLong_AsLongAndOverflow(void *, int *);
 long long PyLong_AsLongLong(void *);
 double PyLong_AsDouble(void *);
-long PyLong_AsSsize_t(void *);
+ptrdiff_t PyLong_AsSsize_t(void *);
 int PyLong_Check(void *);
 int PyLong_CheckExact(void *);
 int PyLong_IsZero(void *);
@@ -712,7 +715,9 @@ int main(void) {
     if (PyLong_AsUInt32(value, &out32) != 0 || out32 != UINT32_MAX) return 3;
     py_decref(value);
     value = PyLong_FromUInt64(UINT64_C(0x8000000000000001));
+#if ULONG_MAX == UINT64_MAX
     if (PyLong_AsUnsignedLong(value) != UINT64_C(0x8000000000000001)) return 4;
+#endif
     py_decref(value);
 
     uintptr_t raw = UINT64_C(0xfedcba9876543210);
@@ -806,7 +811,7 @@ def test_c_api_tuple_list_and_bytes_preserve_layout_refs_and_variadic_abi(
 #include <stdio.h>
 #include <string.h>
 
-typedef long Py_ssize_t;
+typedef ptrdiff_t Py_ssize_t;
 
 Py_ssize_t PyTuple_Size(void *);
 void *PyTuple_GetItem(void *, Py_ssize_t);
@@ -1180,11 +1185,12 @@ def test_rss_sampling_is_owned_by_freestanding_pcc_python(
     pcc_runtime_archive: Path,
 ) -> None:
     members = _archive_members(pcc_runtime_archive)
+    owner = "freestanding_windows_rss.o" if os.name == "nt" else "freestanding_platform_rss.o"
     assert "py_os_rss.o" not in members
-    assert "freestanding_platform_rss.o" in members
+    assert owner in members
 
     owners = _defined_symbol_owners(pcc_runtime_archive)
-    expected_owner = {"freestanding_platform_rss.o"}
+    expected_owner = {owner}
     assert owners["pcc_os_current_rss_bytes"] == expected_owner
     assert owners["pcc_os_peak_rss_bytes"] == expected_owner
 
@@ -1503,6 +1509,8 @@ def test_regex_engine_is_owned_by_pcc_python(
     assert not [symbol for symbol in owners if symbol.startswith(("py_re_", "pcc_re_"))]
 
 
+# The probe spells absolute paths as POSIX does.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_pcc_python_path_semantics_cover_components_environment_and_relpath(
     tmp_path: Path,
     pcc_runtime_archive: Path,
@@ -2413,6 +2421,7 @@ def _build_exception_probe(tmp_path: Path, archive: Path, name: str) -> Path:
     source.write_text(
         r'''
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 
 typedef struct PyObject PyObject;
@@ -2467,8 +2476,8 @@ int PyErr_ExceptionMatches(PyObject *exc);
 void PyErr_Fetch(PyObject **ptype, PyObject **pvalue, PyObject **ptraceback);
 void PyErr_Restore(PyObject *type, PyObject *value, PyObject *traceback);
 PyObject *PyErr_NewException(const char *name, PyObject *base, PyObject *dict);
-int PyErr_WarnEx(PyObject *category, const char *message, long stack_level);
-int PyErr_WarnFormat(PyObject *category, long stack_level, const char *format, ...);
+int PyErr_WarnEx(PyObject *category, const char *message, int64_t stack_level);
+int PyErr_WarnFormat(PyObject *category, int64_t stack_level, const char *format, ...);
 void PyErr_WriteUnraisable(PyObject *obj);
 void PyErr_Print(void);
 int PyErr_CheckSignals(void);
@@ -2495,11 +2504,7 @@ static int failures = 0;
 static void check(int condition, const char *label) {
     if (!condition) {
         failures += 1;
-        const char *msg = "FAIL: ";
-        extern int write(int, const void *, unsigned long);
-        (void)write(2, msg, 6);
-        while (*label) { (void)write(2, label, 1); label++; }
-        (void)write(2, "\n", 1);
+        fprintf(stderr, "FAIL: %s\n", label);
     }
 }
 
@@ -2647,6 +2652,7 @@ def test_c_api_exception_surface_format_text_is_exact(
     source.write_text(
         r'''
 #include <stdint.h>
+#include <stdio.h>
 #include <string.h>
 typedef struct PyObject PyObject;
 extern PyObject *PyExc_ValueError;
@@ -2665,11 +2671,7 @@ static int failures = 0;
 static void check(int condition, const char *label) {
     if (!condition) {
         failures += 1;
-        const char *msg = "FAIL: ";
-        extern int write(int, const void *, unsigned long);
-        (void)write(2, msg, 6);
-        while (*label) { (void)write(2, label, 1); label++; }
-        (void)write(2, "\n", 1);
+        fprintf(stderr, "FAIL: %s\n", label);
     }
 }
 
@@ -2804,10 +2806,10 @@ int PyDict_Pop(PyObject *d, PyObject *k, PyObject **r);
 int PyDict_PopString(PyObject *d, const char *k, PyObject **r);
 int PyDict_DelItem(PyObject *d, PyObject *k);
 int PyDict_DelItemString(PyObject *d, const char *k);
-long PyDict_Size(PyObject *d);
+int64_t PyDict_Size(PyObject *d);
 int PyDict_Contains(PyObject *d, PyObject *k);
 int PyDict_ContainsString(PyObject *d, const char *k);
-int PyDict_Next(PyObject *d, long *pos, PyObject **key, PyObject **value);
+int PyDict_Next(PyObject *d, int64_t *pos, PyObject **key, PyObject **value);
 PyObject *PyDict_Keys(PyObject *d);
 PyObject *PyDict_Values(PyObject *d);
 PyObject *PyDict_Items(PyObject *d);
@@ -2880,7 +2882,7 @@ int main(void) {
     PyObject *k4 = S("x"), *v4 = py_int_from_i64(9);
     PyDict_SetItem(d2, k4, v4);
     check(PyDict_Merge(d, d2, 1) == 0 && PyDict_Size(d) == 2, "merge override");
-    long pos = 0;
+    int64_t pos = 0;
     PyObject *key = 0, *value = 0;
     int n = 0;
     while (PyDict_Next(d, &pos, &key, &value)) { n += 1; }

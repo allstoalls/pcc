@@ -635,6 +635,8 @@ def test_installed_namespace_extension_tree_copies_importable_payload(tmp_path):
     assert (site / "mlx-0.0.0.dist-info").exists() is False
 
 
+# The host compiler links an extension with no import library for CPython.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_installed_real_cpython_extension_wheel_rejected_by_no_libpython_import(
     tmp_path, monkeypatch
 ):
@@ -675,6 +677,8 @@ def test_installed_real_cpython_extension_wheel_rejected_by_no_libpython_import(
     assert "no-libpython import" in msg
 
 
+# The host compiler links an extension with no import library for CPython.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_cli_import_real_cpython_extension_package_init_rejected_by_no_libpython(
     tmp_path,
 ):

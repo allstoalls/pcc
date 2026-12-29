@@ -40,8 +40,9 @@ def test_owned_native_posix_provider_target_contract(tmp_path, provider):
     env["PATH"] = str(tmp_path / "no-host-tools")
     actual = subprocess.run([str(exe)], env=env, capture_output=True, text=True, timeout=20)
     if unsupported:
-        assert actual.returncode != 0
-        assert diagnostic in actual.stdout + actual.stderr
+        # As in CPython, which has no such module there.
+        assert actual.returncode == 1
+        assert "ModuleNotFoundError: No module named 'pwd'" in actual.stderr
     else:
         expected = subprocess.run(
             [sys.executable, str(src)], capture_output=True, text=True, timeout=20,

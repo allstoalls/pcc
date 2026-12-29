@@ -1,6 +1,7 @@
 """Actual static-ELF host-table relocation and archive-root contracts."""
 
 from dataclasses import replace
+import os
 import struct
 import subprocess
 
@@ -242,7 +243,7 @@ def test_actual_owned_file_owner_publishes_the_same_explicit_inventory(tmp_path,
         export_symbols=("host_api", "host_counter"),
     )
     assert [name for name, _ in _table(output.read_bytes())] == ["host_api", "host_counter"]
-    assert output.stat().st_mode & 0o111
+    assert os.name == "nt" or output.stat().st_mode & 0o111  # Windows keeps no such bits
     assert not (tmp_path / "program.pcc-link.tmp").exists()
     before = output.read_bytes()
     with pytest.raises(elf.ElfError, match="undefined static ELF symbols"):

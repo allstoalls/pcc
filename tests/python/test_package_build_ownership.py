@@ -123,14 +123,14 @@ def test_pcc1_owned_meson_compiles_and_runs_with_the_native_stage(
             output = Path(command[command.index("-o") + 1])
             output.write_text("native meson fixture\n", encoding="utf-8")
             output.chmod(0o755)
-        elif command[0].endswith("/owned-tools/meson"):
+        elif Path(command[0]).as_posix().endswith("/owned-tools/meson"):
             build_dir = Path(command[2])
             build_dir.mkdir(parents=True, exist_ok=True)
             (build_dir / "build.ninja").write_text(
                 "rule cc\n  command = cc -c $in -o $out\n",
                 encoding="utf-8",
             )
-        elif command[0].endswith("/owned-tools/pcc-package-build-exec"):
+        elif Path(command[0]).as_posix().endswith("/owned-tools/pcc-package-build-exec"):
             report_path = Path(command[command.index("--report") + 1])
             report_path.write_text(
                 json.dumps(
@@ -251,7 +251,7 @@ def test_pcc1_owned_meson_rejects_generated_host_python_before_ninja(
             output = Path(command[command.index("-o") + 1])
             output.write_text("native meson fixture\n", encoding="utf-8")
             output.chmod(0o755)
-        elif command[0].endswith("/owned-tools/meson"):
+        elif Path(command[0]).as_posix().endswith("/owned-tools/meson"):
             build_dir = Path(command[2])
             build_dir.mkdir(parents=True, exist_ok=True)
             (build_dir / "build.ninja").write_text(

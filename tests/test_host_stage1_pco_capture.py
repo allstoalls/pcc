@@ -20,6 +20,9 @@ from pcc.backend import owned_elf_link
 from pcc.backend.owned_elf_inputs import ElfInputStore
 from tests.python.test_elf_x86_64 import _exit_42_object
 
+# Only the Linux Stage1 build is observed, with files opened by O_NOFOLLOW.
+pytestmark = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = {"commit":"a"*40, "source_sha256":"b"*64, "clean_commit":True,
           "source_file_count":4, "source_scope":"compiler-runtime-headers-build-harness-v1"}

@@ -184,7 +184,8 @@ _CPYTHON_INCLUDE = Path(sysconfig.get_paths()["include"])
 _NO_HEADERS = None if (_CPYTHON_INCLUDE / "Python.h").exists() else "this Python has no C headers"
 
 
-@pytest.mark.pcc_gate(unavailable=_NO_HEADERS)
+# The host compiler links the extension with no import library for CPython.
+@pytest.mark.pcc_gate(unavailable=_NO_HEADERS, platforms=("linux", "darwin"))
 def test_cpython_prints_the_expected_lines(tmp_path):
     source = tmp_path / "fiveapi.c"
     source.write_text(EXTENSION, encoding="utf-8")

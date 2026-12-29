@@ -18,6 +18,8 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE = REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_strtoint.py"
 
 
+# The harness needs a 64-bit long.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_freestanding_strtoint_matches_lp64_c_locale_edges(tmp_path: Path) -> None:
     llvm_ir = tmp_path / "freestanding_strtoint.ll"
     object_path = tmp_path / "freestanding_strtoint.o"

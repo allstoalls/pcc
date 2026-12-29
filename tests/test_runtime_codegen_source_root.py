@@ -365,9 +365,10 @@ def test_recorded_identity_follows_every_source(source, recorded):
     for relative in (*_CLOSURE, _MAKEFILE):
         path = source / relative
         state = path.stat()
-        # Same size and write time: the change time still tells.
+        # Same size and write time: the change time still tells. Windows
+        # reports none, so there the write time moves.
         path.write_bytes(path.read_bytes().replace(b"synthetic", b"Synthetic").replace(b"frontend = 1", b"frontend = 2"))
-        os.utime(path, ns=(state.st_atime_ns, state.st_mtime_ns))
+        os.utime(path, ns=(state.st_atime_ns, state.st_mtime_ns + (10**6 if os.name == "nt" else 0)))
         assert path.stat().st_size == state.st_size
         assert recorded() == (_expected(source), 1), relative
         assert recorded() == (_expected(source), 0), relative

@@ -78,7 +78,7 @@ PATH_PROTOCOL_STDOUT = (
     "native.py\npure.py\nfspath-body-error\nTrue\n"
     "expected str, bytes or os.PathLike object, not InstanceOnly\n"
     "invalid-result\n"
-    "missing-protocol\nintrinsic-ok\ndirectory/leaf.py\nTrue\n"
+    "missing-protocol\nintrinsic-ok\n" + os.path.join("directory", "leaf.py") + "\nTrue\n"
 )
 
 
@@ -115,9 +115,10 @@ def test_path_protocol_ir_uses_provider_and_intrinsics(tmp_path):
     # A module attribute can be rebound, so each call reads the live binding.
     for name in ("fspath", "getenv", "getcwd", "path", "join"):
         assert "@.pyattr." + name in check
-    # os takes these functions from posix, and os.path from genericpath.
-    for name in ("user_posix_fspath", "user__posixcall_fspath_result", "user_posix_getpid", "user_os_getenv",
-                 "user_genericpath_exists"):
+    # os takes these functions from posix (nt on Windows), and os.path from genericpath.
+    system = (("user_nt_fspath", "user_nt_getpid") if os.name == "nt" else
+              ("user_posix_fspath", "user__posixcall_fspath_result", "user_posix_getpid"))
+    for name in (*system, "user_os_getenv", "user_genericpath_exists"):
         body = _body(ir_text, name)
         assert "@py_cpy_" not in body
         assert "strict.nolib.stub" not in body

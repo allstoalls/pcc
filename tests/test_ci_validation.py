@@ -1485,7 +1485,8 @@ def test_unchanged_files_are_hashed_once_and_a_same_size_edit_is_seen(tmp_path, 
     assert run.identity() == original and sorted(reads) == list(names)
     before = (tmp_path / "a.py").stat()
     (tmp_path / "a.py").write_text("two\n")
-    os.utime(tmp_path / "a.py", ns=(before.st_atime_ns, before.st_mtime_ns))
+    # Windows reports no change time, so there the write time moves.
+    os.utime(tmp_path / "a.py", ns=(before.st_atime_ns, before.st_mtime_ns + (10**6 if os.name == "nt" else 0)))
     changed = run.identity()
     assert changed["files"]["a.py"] != original["files"]["a.py"]
     assert changed["files"]["b.py"] == original["files"]["b.py"] and reads.count("b.py") == 1

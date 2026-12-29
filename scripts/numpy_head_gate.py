@@ -163,7 +163,7 @@ def _module_target(intro_path: Path, meson_build: Path, name: str) -> str:
             f"expected one Meson {name} shared module, got {candidates}"
         )
     try:
-        return str(candidates[0].resolve().relative_to(meson_build.resolve()))
+        return candidates[0].resolve().relative_to(meson_build.resolve()).as_posix()
     except ValueError as exc:
         raise GateError(
             f"module target escapes Meson build root: {candidates[0]}"

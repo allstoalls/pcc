@@ -65,7 +65,9 @@ def main(argv: list[str] | None = None) -> int:
     if not plan:
         return 0
     continuation = [compiler, "--pcc-native-deferred-worker", plan]
-    if sys.platform == "darwin":
+    if sys.platform in ("darwin", "win32"):
+        # Windows has no exec: the C library starts another process and ends
+        # this one at once, before the plan has run.
         # Darwin resets RUSAGE_CHILDREN across exec. Let this small launcher
         # reap the continuation too, so the guard sees both phases when it
         # waits for us. The frontend has already exited and freed its heap.

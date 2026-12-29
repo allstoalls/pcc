@@ -249,7 +249,9 @@ def _run_cpython(case: LanguageCase, directory: Path) -> tuple[Path, subprocess.
         "utf-8", errors="replace"
     )
     if case.expected_stdout is not None:
-        assert result.stdout == case.expected_stdout
+        # Windows ends printed lines with \r\n; the native run is compared
+        # with this CPython run and not with the table.
+        assert result.stdout.replace(b"\r\n", b"\n") == case.expected_stdout
     return source, result
 
 

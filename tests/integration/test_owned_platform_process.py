@@ -148,7 +148,7 @@ def test_subprocess_direct_argv_and_replaced_environment(native_compiler, tmp_pa
             result = subprocess.run(command, env={"PCC_CHILD_ONLY": "present"}, capture_output=True)
             assert result.returncode == 0
             output = subprocess.check_output(command)
-            assert output == b"child-output\n"
+            assert output.replace(b"\r\n", b"\n") == b"child-output\n"
             print("subprocess-ok")
         run()
     ''', expected="subprocess-ok\n", extra_env={"PCC_PARENT_ONLY": "hidden"})

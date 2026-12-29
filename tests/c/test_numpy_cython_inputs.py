@@ -41,7 +41,11 @@ def test_pinned_cython_package_and_generator_sources(tmp_path):
         path.write_bytes(original)
 
 
-@pytest.mark.parametrize("fault", ["stale", "build", "untrusted", "missing", "wrong", "provider"])
+@pytest.mark.parametrize("fault", [
+    "stale", "build", "untrusted", "missing", "wrong",
+    # The host's Tempita ends lines as the host does; the pinned output has "\n".
+    pytest.param("provider", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
+])
 def test_tempita_never_accepts_stale_or_wrong_outputs(tmp_path, monkeypatch, fault):
     stage, directory = _trees(tmp_path)
     compiler = tmp_path / "pcc1"

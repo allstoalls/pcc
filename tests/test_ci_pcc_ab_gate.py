@@ -391,7 +391,11 @@ def test_whole_source_plan_cannot_be_a_scope_label_only():
         gate.expected_jobs(plan)
 
 
-@pytest.mark.parametrize("name", ["../escape.json", "/absolute.json", "a/../bad.json", "a\\b.json"])
+@pytest.mark.parametrize("name", [
+    "../escape.json", "/absolute.json", "a/../bad.json",
+    # On Windows zipfile itself turns the backslash of a member name into "/".
+    pytest.param("a\\b.json", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
+])
 def test_artifact_traversal_is_rejected_without_extraction(tmp_path, name):
     path = tmp_path / "bad.zip"
     with zipfile.ZipFile(path, "w") as archive:

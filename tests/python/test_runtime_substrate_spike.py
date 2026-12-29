@@ -46,7 +46,10 @@ def _make_reference_env(**values: str) -> dict[str, str]:
     and the checks it injects, so they select that path instead of
     inheriting whatever the default is.
     """
-    return {"PCC_RUNTIME_BUILD": "make", **values}
+    # A test clears the environment around these; Windows itself reads its own.
+    system = {name: os.environ[name] for name in ("SYSTEMROOT", "PROCESSOR_ARCHITECTURE", "PROCESSOR_ARCHITEW6432")
+              if name in os.environ}
+    return {"PCC_RUNTIME_BUILD": "make", **system, **values}
 
 
 def _active_python_runtime_modules() -> list[str]:

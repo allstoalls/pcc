@@ -128,8 +128,8 @@ def test_shared_namespace_only_reports_members_of_the_installed_wheel(tmp_path, 
     assert result["ok"] and result["install_success"], result
     linkage = result["linkage"] if owner == "host" else result
     assert not linkage["uses_cpython_extension_abi"]
-    assert str(other) not in result["wheel_files"]
-    assert str(namespace / "mod.py") in result["wheel_files"]
+    files = [Path(name) for name in result["wheel_files"]]
+    assert other not in files and namespace / "mod.py" in files
     assert other.read_bytes() == b"separate distribution"
     assert not list(cache.rglob(other.name))
 

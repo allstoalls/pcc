@@ -13,6 +13,7 @@ ModuleNotFoundError only for a module that image lacks, as CPython does.
 from __future__ import annotations
 
 import re
+import sys
 import textwrap
 
 import pytest
@@ -20,6 +21,7 @@ import pytest
 from pcc.frontends.python.pipeline import compile_python
 
 STUB_MESSAGE = "no-libpython function unavailable"
+WINDOWS = sys.platform == "win32"
 
 
 def _library_ir(tmp_path, name, source, files=None):
@@ -244,12 +246,15 @@ def test_parts_of_a_library_module_define_different_names():
 
     checked = []
     for name in sorted(closure._UNLINKED_PROVIDER_EDGES):
+        if closure._locate_native_stdlib_module_source(name) is None:
+            continue  # a module of another platform
         path, body = parsed(name)
         for part in _star_sources(body, name, path.endswith("__init__.py")):
             if is_settled(library_imports(name, path), part):
                 checked.append((name, part))
                 assert not _definitions(body) & bound(part), (name, part)
-    assert ("posix", "_posix_programs") in checked and ("os", "_os_programs") in checked
+    assert ("os", "_os_programs") in checked
+    assert WINDOWS or ("posix", "_posix_programs") in checked
 
 
 def _linked(tmp_path, text):
@@ -274,8 +279,8 @@ def _linked(tmp_path, text):
     ("import json\nprint(json.loads('1'))\n", "unicodedata", False),
     ("import re\nprint(re.match(input(), 'a'))\n", "unicodedata", True),
     ("import subprocess\nsubprocess.run(['true'])\n", "grp", False),
-    ("import subprocess\nsubprocess.run(['true'], user='me')\n", "grp", True),
-    ("import subprocess\noptions = eval_options()\nsubprocess.run(['true'], **options)\n", "grp", True),
+    ("import subprocess\nsubprocess.run(['true'], user='me')\n", "grp", not WINDOWS),
+    ("import subprocess\noptions = eval_options()\nsubprocess.run(['true'], **options)\n", "grp", not WINDOWS),
     ("import socket\nsocket.socket()\n", "array", False),
     ("import socket\nsocket.send_fds(1, [], [])\n", "array", True),
     ("import reprlib\nprint(reprlib.repr(1))\n", "_pcc_eval", False),
@@ -296,6 +301,8 @@ def test_the_rare_imports_are_in_the_library_modules():
     for row in pipeline_rare_links._ROWS:
         if row[0] == "builtins":
             continue  # the compiler's own functions for eval, exec and compile
+        if WINDOWS and row[0] == "subprocess":
+            continue  # its users and groups are in the source for POSIX
         with open(closure._locate_native_stdlib_module_source(row[0]), encoding="utf-8") as stream:
             source = stream.read()
         for name in row[1]:

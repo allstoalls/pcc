@@ -8,6 +8,7 @@ times.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 
@@ -128,7 +129,7 @@ try:
     print(kept())
 except NameError as problem:
     print(problem)
-'''
+'''.replace("/dev/null", os.devnull)
 
 SCOPES = r'''
 def rebind():

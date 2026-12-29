@@ -20,19 +20,29 @@ def _find_current_pcc1() -> Path | None:
     return find_current_pcc1(REPO)
 
 
-def _touch_exe(path: Path) -> None:
-    path.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+def _exe(path: Path) -> Path:
+    """Where a fake tool lives: Windows starts a batch file, not a ``#!`` script."""
+    return path.with_name(path.name + ".cmd") if os.name == "nt" else path
+
+
+def _write_exe(path: Path, script: str, batch: str) -> None:
+    if os.name == "nt":
+        _exe(path).write_text("@echo off\n" + batch, encoding="utf-8")
+        return
+    path.write_text("#!/bin/sh\n" + script, encoding="utf-8")
     path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+
+def _touch_exe(path: Path) -> None:
+    _write_exe(path, "exit 0\n", "exit /b 0\n")
 
 
 def _write_failing_exe(path: Path) -> None:
-    path.write_text("#!/bin/sh\necho shim failed >&2\nexit 127\n", encoding="utf-8")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    _write_exe(path, "echo shim failed >&2\nexit 127\n", "echo shim failed 1>&2\nexit /b 127\n")
 
 
 def _write_version_exe(path: Path, output: str) -> None:
-    path.write_text(f"#!/bin/sh\nprintf '%s\\n' '{output}'\nexit 0\n", encoding="utf-8")
-    path.chmod(path.stat().st_mode | stat.S_IXUSR)
+    _write_exe(path, f"printf '%s\\n' '{output}'\nexit 0\n", f"echo {output}\nexit /b 0\n")
 
 
 def _write_fake_toolchain(tmp_path: Path) -> tuple[Path, Path]:
@@ -59,8 +69,8 @@ def test_toolchain_report_finds_fake_required_components(tmp_path):
         require_f2py=True,
     )
     assert report["ok"] is True
-    assert report["tools"]["fortran_compiler"]["path"] == str(bin_dir / "gfortran")
-    assert report["tools"]["cython"]["path"] == str(bin_dir / "cython")
+    assert Path(report["tools"]["fortran_compiler"]["path"]) == _exe(bin_dir / "gfortran")
+    assert Path(report["tools"]["cython"]["path"]) == _exe(bin_dir / "cython")
     assert report["libraries"]["blas"]["path"] == str(lib_dir / "libopenblas.a")
     assert report["libraries"]["lapack"]["path"] == str(lib_dir / "liblapack.a")
 
@@ -99,7 +109,7 @@ def test_toolchain_report_rejects_broken_executable_shims(tmp_path):
         require_cython=True,
     )
     assert report["ok"] is False
-    assert report["tools"]["cython"]["path"] == str(bin_dir / "cython")
+    assert Path(report["tools"]["cython"]["path"]) == _exe(bin_dir / "cython")
     assert report["tools"]["cython"]["found"] is False
     assert report["tools"]["cython"]["probe_ok"] is False
     assert "shim failed" in report["tools"]["cython"]["probe_output"]

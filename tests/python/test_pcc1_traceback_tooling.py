@@ -262,7 +262,7 @@ raise ValueError("seen by the hook")
 def _program_diagnostics(stderr: str, source: Path) -> str:
     """``stderr`` without the frames of library files and object addresses."""
     library = r'  File "(?!' + re.escape(str(source)) + r'")[^\n]*\n(?:    [^\n]*\n)*'
-    return re.sub(r"0x[0-9a-f]+", "0x", re.sub(library, "", stderr))
+    return re.sub(r"0x[0-9a-fA-F]+", "0x", re.sub(library, "", stderr))
 
 
 @pytest.mark.parametrize("name, arguments", [

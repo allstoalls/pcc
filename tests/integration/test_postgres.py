@@ -973,6 +973,8 @@ def test_postgres_runtime_with_self_backend_system_link_depends_on():
     assert "OK" in result.stdout
 
 
+# The sources come from PostgreSQL's configure script and makefiles.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_postgres_make_goal_dependency_collects_libpq_sources():
     units, base_dir = _postgres_units()
 

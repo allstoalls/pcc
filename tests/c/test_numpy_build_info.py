@@ -70,8 +70,9 @@ def test_public_configuration_keeps_the_tool_roles_and_checks_private_inputs(tmp
     (root / "objects/numpy/input.o.log").write_text(shlex.join(command) + "\n")
     private, original = info.configuration(root, source, report, publishing=True)
     public, generated, driver_hash = info.public_configuration(source, private, report)
-    assert bytes(root) in original and bytes(root) in private
-    assert bytes(root) not in generated and bytes(root) not in public
+    written = json.dumps(str(root))[1:-1].encode()  # JSON doubles a backslash
+    assert bytes(root) in original and written in private
+    assert bytes(root) not in generated and written not in public
     values = json.loads(public)
     assert driver_hash == digest(driver[0])
     assert values["PYTHON_PATH"] == Path(driver[0]).name

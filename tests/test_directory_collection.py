@@ -1,11 +1,14 @@
 """Each directory is listed once, however many of its files a run names."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import subprocess
 import sys
 
 ROOT = Path(__file__).resolve().parents[1]
+# No Python starts on Windows without this one.
+SYSTEM = {name: os.environ[name] for name in ("SYSTEMROOT",) if name in os.environ}
 
 COUNTER = """
 import pytest
@@ -35,7 +38,7 @@ def _collected(directory, hook, *names):
         (group / name).write_text("def test_first(): pass\ndef test_second(): pass\n", encoding="utf-8")
     done = subprocess.run(
         [sys.executable, "-m", "pytest", "-p", "counter", "--collect-only", "-q", "-p", "no:cacheprovider", *names],
-        cwd=directory, env={"PYTHONPATH": str(directory), "PATH": ""}, capture_output=True, text=True, timeout=30,
+        cwd=directory, env={"PYTHONPATH": str(directory), "PATH": "", **SYSTEM}, capture_output=True, text=True, timeout=30,
     )
     assert done.returncode == 0, done.stdout + done.stderr
     lines = done.stdout.splitlines()

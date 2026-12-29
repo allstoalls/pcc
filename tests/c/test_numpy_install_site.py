@@ -12,6 +12,8 @@ from tests.integration.numpy_native_import import _configured_sources
 
 
 @pytest.mark.parametrize("member", [install.info.PRODUCT, "numpy/_core/array.so"])
+# The script publishes the macOS wheel from a POSIX host.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_private_build_paths_prevent_export_without_changing_the_original(tmp_path, member):
     wheel = tmp_path / install.WHEEL_NAME
     private = tmp_path / "producer"
@@ -24,6 +26,8 @@ def test_private_build_paths_prevent_export_without_changing_the_original(tmp_pa
     assert not list(target.iterdir()) and install.digest(wheel) == before
 
 
+# The script publishes the macOS wheel from a POSIX host.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_numpy_receipt_must_belong_to_the_selected_site(tmp_path, monkeypatch):
     from pcc.driver.cli_bootstrap import _native_install_manifest_json
 
@@ -48,6 +52,8 @@ def test_numpy_receipt_must_belong_to_the_selected_site(tmp_path, monkeypatch):
         install._check_site(moved, receipt, wheel_name=wheel.name)
 
 
+# The script publishes the macOS wheel from a POSIX host.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_accelerate_wheel_filename_and_metadata_require_macos_14(tmp_path, monkeypatch):
     data = tmp_path / "product"
     data.write_bytes(b"generated")
@@ -80,6 +86,8 @@ def test_accelerate_wheel_tag_cannot_override_the_extension_abi(tmp_path, monkey
         install._products(tmp_path, tmp_path / install.DIST, {}, "")
 
 
+# The script publishes the macOS wheel from a POSIX host.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_install_rules_match_the_stock_meson_paths_and_preserve_the_python_payload(tmp_path):
     source = Path(__file__).resolve().parents[2] / "projects" / install.DIST
     sources = install.source_payload(source)

@@ -124,6 +124,8 @@ def test_successful_production_stage_submits_all_three_original_test_classes(tmp
     assert report["complete_build_closure"] is False and report["project_accepted"] is False
 
 
+# The packet is read with O_NOFOLLOW, for the Linux job.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_actual_annotation_maps_are_submitted_only_to_original_upstream_compile(tmp_path, monkeypatch):
     # The genuine tracked packet is an input, not a replacement Assertions
     # class or a JUnit runner. This tests the argument boundary with a recorder.
@@ -165,6 +167,8 @@ def test_missing_annotation_prerequisite_preserves_no_metadata_route(tmp_path, m
 
 
 @pytest.mark.parametrize("mutate", ("snapshot", "original"))
+# The packet is read with O_NOFOLLOW, for the Linux job.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_original_annotation_inputs_or_consumed_snapshot_changes_fail_closed(tmp_path, monkeypatch, mutate):
     from scripts.ci_java_annotation_inputs import ROOT, PACKET
 

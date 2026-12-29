@@ -26,7 +26,7 @@ def test_installed_console_and_module_entry_match(args):
     )
 
 
-def test_public_module_runner_never_interprets_module_with_runpy(monkeypatch):
+def test_public_module_runner_never_interprets_module_with_runpy(monkeypatch, host_compiler):
     import runpy
     import pcc.driver.cli_bootstrap as bootstrap
     import pcc.driver.cli_launcher as launcher
@@ -39,7 +39,7 @@ def test_public_module_runner_never_interprets_module_with_runpy(monkeypatch):
     assert calls == [("demo", ["left", "--right"])]
 
 
-def test_c_request_enters_full_frontend_in_process(monkeypatch):
+def test_c_request_enters_full_frontend_in_process(monkeypatch, host_compiler):
     import pcc.driver.cli_bootstrap as bootstrap
     import pcc.driver.cli_core as core
     import pcc.driver.cli_launcher as launcher
@@ -76,12 +76,12 @@ def test_core_dispatch_preserves_tool_arguments_and_exit_status(monkeypatch):
     assert calls == [["--lock", "project.lock"]]
 
 
-def test_python_output_and_program_arguments_do_not_select_c(monkeypatch, tmp_path):
+def test_python_output_and_program_arguments_do_not_select_c(monkeypatch, tmp_path, host_compiler):
     import pcc.driver.cli_bootstrap as bootstrap
 
     calls = []
     monkeypatch.delenv("PCC_BACKEND", raising=False)
-    monkeypatch.setattr(bootstrap, "_compile_python", lambda *a, **k: calls.append((a, k)))
+    monkeypatch.setattr(bootstrap, "_observed_compile_python", lambda *a, **k: calls.append((a, k)))
     monkeypatch.setattr(bootstrap, "_run_c_cli", lambda args: pytest.fail("misclassified as C"))
     source = tmp_path / "program.py"
     source.write_text("print(42)\n")
@@ -129,7 +129,7 @@ def test_input_classification_respects_compiler_and_program_arguments(argv, expe
     assert cli_input_path(argv) == expected
 
 
-def test_full_python_compile_options_survive_public_dispatch(monkeypatch, tmp_path):
+def test_full_python_compile_options_survive_public_dispatch(monkeypatch, tmp_path, host_compiler):
     import pcc.driver.cli_launcher as launcher
     from pcc.frontends.python import pipeline
 
@@ -149,7 +149,7 @@ def test_full_python_compile_options_survive_public_dispatch(monkeypatch, tmp_pa
     assert calls[0]["backend"] == "self"
 
 
-def test_pass_options_are_applied_not_discarded(monkeypatch, tmp_path):
+def test_pass_options_are_applied_not_discarded(monkeypatch, tmp_path, host_compiler):
     import pcc.driver.cli_launcher as launcher
     from pcc.frontends.python import pipeline, pipeline_pass_config
 

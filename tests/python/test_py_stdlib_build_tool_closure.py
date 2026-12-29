@@ -114,20 +114,9 @@ ERRNO_NAMES = [
 ]
 
 
-# The runtime reports Linux's numbers on Windows (freestanding_errno.py), so
-# there the port follows the runtime and not the C library's own numbers.
-LINUX_NUMBERS_ON_WINDOWS = {"ETXTBSY": 26, "EAGAIN": 11, "EDEADLK": 35, "EWOULDBLOCK": 11}
-
-
-def _expected_errno(name):
-    if sys.platform == "win32" and name in LINUX_NUMBERS_ON_WINDOWS:
-        return LINUX_NUMBERS_ON_WINDOWS[name]
-    return getattr(host_errno, name)
-
-
 @pytest.mark.parametrize("name", ERRNO_NAMES)
 def test_errno_constants_match_cpython(name):
-    assert getattr(port_errno, name) == _expected_errno(name)
+    assert getattr(port_errno, name) == getattr(host_errno, name)
 
 
 def test_errno_platform_swapped_codes_match_cpython():
@@ -136,7 +125,7 @@ def test_errno_platform_swapped_codes_match_cpython():
     A single hardcoded table silently produced the wrong EAGAIN on Darwin.
     """
     for name in ("EAGAIN", "EDEADLK", "EWOULDBLOCK"):
-        assert getattr(port_errno, name) == _expected_errno(name)
+        assert getattr(port_errno, name) == getattr(host_errno, name)
     assert port_errno.errorcode[port_errno.EAGAIN] == "EAGAIN"
 
 
@@ -1122,7 +1111,8 @@ def test_pwd_lookup_input_validation_matches_cpython():
         "sysconfig",
         "signal",
         "runpy",
-        "pwd",
+        # Windows has no such module.
+        pytest.param("pwd", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
         "ntpath",
     ],
 )

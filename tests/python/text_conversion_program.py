@@ -29,7 +29,7 @@ def show(label, call):
         text = repr(call())
     except Exception as error:
         text = type(error).__name__ + " " + str(error)
-    print(label, re.sub("<memory at 0x[0-9a-f]+>", "<memory>", text))
+    print(label, re.sub("<memory at 0x[0-9a-fA-F]+>", "<memory>", text))
 
 
 def dyn(value):

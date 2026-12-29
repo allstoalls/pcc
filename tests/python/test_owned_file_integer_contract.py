@@ -103,7 +103,9 @@ def test_fdopen_rejects_index_descriptor_without_invoking_it(tmp_path):
     with pytest.raises(TypeError):os.fdopen(Index())
 
 
-@pytest.mark.parametrize('api',('close','open_flags','open_mode','open_dir_fd','fdopen_buffer'))
+@pytest.mark.parametrize('api',('close','open_flags','open_mode',
+    # CPython on Windows has no dir_fd.
+    pytest.param('open_dir_fd',marks=pytest.mark.pcc_gate(platforms=('linux','darwin'))),'fdopen_buffer'))
 def test_index_callback_success_matches_cpython(tmp_path,api):
     path=tmp_path/'file';path.write_bytes(b'keep')
     # -1 is valid for buffering and mode, and invalid only at the OS fd layer.

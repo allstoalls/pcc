@@ -67,7 +67,9 @@ def test_single_replacement_rechecks_original_objects(example):
 
 @pytest.mark.parametrize("fault", (
     "pcc1", "pcc2", "archive", "plan", "manifest", "replay", "candidate", "pidx",
-    "same", "retry", "fallback", "absent", "duplicate", "order", "mixed", "internal", "invalid",
+    "same", "retry", "fallback", "absent", "duplicate", "order", "mixed", "internal",
+    # Windows allows no newline in a directory name.
+    pytest.param("invalid", marks=pytest.mark.pcc_gate(platforms=("linux", "darwin"))),
 ))
 def test_mixed_handoffs_are_rejected(example, fault):
     inputs, paths = example

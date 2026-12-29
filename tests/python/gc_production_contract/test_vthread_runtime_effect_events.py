@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from pcc.diagnostics.contracts.runtime_effects import (
     ProductionVThreadEvent,
     ProductionVThreadEventKind,
@@ -104,6 +106,8 @@ for i in range(n):
 """
 
 
+# The probe waits for a pipe with poll.h.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_production_vthread_effect_path_is_balanced(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):

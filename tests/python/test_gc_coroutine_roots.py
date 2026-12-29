@@ -4,6 +4,9 @@ import os
 import subprocess
 import textwrap
 from pathlib import Path
+
+import pytest
+
 from tests.owned_c_execution import compile_owned_c_with_runtime
 
 from tests.runtime_build_cache import cached_pcc_python_runtime, cached_threaded_pcc_python_runtime
@@ -369,6 +372,8 @@ def test_task_completion_releases_waiter_cycle_across_backends(tmp_path):
     )
 
 
+# The probe waits for a POSIX pipe.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_virtual_thread_scheduler_queues_keep_continuation_roots_across_backends(
     tmp_path,
 ):
@@ -411,6 +416,8 @@ def test_pcc_python_runtime_task_completion_releases_waiter_cycle_across_backend
     )
 
 
+# The probe waits for a POSIX pipe.
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_pcc_python_runtime_virtual_thread_scheduler_queues_keep_continuation_roots_across_backends(
     tmp_path,
 ):

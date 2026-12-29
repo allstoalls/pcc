@@ -246,7 +246,7 @@ def test_getenv_borrowed_default_receipt_is_rejected(tmp_path):
     borrowed_source = owned_source.replace(retain, "")
     current = tmp_path / "py/py_os_env.py"
     current.parent.mkdir()
-    current.write_text(owned_source)
+    current.write_text(owned_source, newline="\n")  # the receipt names these bytes
     member_bytes = b"fixture object; no native emission needed for source admission"
     record = {
         "schema": provenance.RECEIPT_SCHEMA,

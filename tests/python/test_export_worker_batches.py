@@ -8,6 +8,7 @@ process runs the workers of several modules, one after another.
 from __future__ import annotations
 
 import inspect
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -55,8 +56,9 @@ def _run(manifests):
 
 
 def _written(root):
+    quoted = json.dumps(str(root))[1:-1].encode()  # JSON doubles a backslash
     return {
-        str(path.relative_to(root)): path.read_bytes().replace(str(root).encode(), b"ROOT")
+        str(path.relative_to(root)): path.read_bytes().replace(quoted, b"ROOT").replace(str(root).encode(), b"ROOT")
         for path in sorted(root.rglob("*")) if path.is_file()
     }
 

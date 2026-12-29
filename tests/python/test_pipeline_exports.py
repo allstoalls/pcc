@@ -331,7 +331,7 @@ def test_native_export_readers_preserve_invalid_wire_errors(
     tmp_path, text, error_type, message, reader
 ):
     path = tmp_path / "native-exports.wire"
-    path.write_text(text, encoding="utf-8")
+    path.write_text(text, encoding="utf-8", newline="\n")
     with pytest.raises(error_type, match=message):
         if reader == "module":
             pipeline_exports._read_native_exports_wire_for_module(path, "root")
@@ -471,7 +471,7 @@ def test_indexed_native_export_wire_rejects_stale_dependency(tmp_path):
     text = path.read_text(encoding="utf-8")
     path.write_text(
         text.replace('P\t{"root": []}', 'P\t{"root": ["missing"]}'),
-        encoding="utf-8",
+        encoding="utf-8", newline="\n",
     )
 
     try:

@@ -20,6 +20,6 @@ def test_program_matches_cpython(name, tmp_path, pcc_runtime_archive, python_pro
     seen = []
     for command in ([sys.executable, str(source)], [str(binary)]):
         ran = subprocess.run(command, capture_output=True, text=True, timeout=60)
-        seen.append([ran.returncode] + [re.sub("0x[0-9a-f]+", "0x", text) for text in (ran.stdout, ran.stderr)])
+        seen.append([ran.returncode] + [re.sub("0x[0-9a-fA-F]+", "0x", text) for text in (ran.stdout, ran.stderr)])
     assert seen[1] == seen[0]
     assert seen[0][0] == 0

@@ -148,10 +148,13 @@ def test_a_module_that_the_codec_refuses_is_emitted(kept, monkeypatch):
 
 
 def test_references_leave_the_directory_like_objects(kept):
+    aged = set()
     for value in range(3):
         kept.compile(parsed("i64 4", f"i64 {value}"), contents=bytes(1000))
-    for age, path in enumerate(sorted(kept.directory.rglob("*.pc?"), key=lambda path: path.stat().st_mtime_ns)):
-        os.utime(path, (1000 + age, 1000 + age))
+        # Files of one clock tick have equal times: set the order here.
+        for path in sorted(set(kept.directory.rglob("*.pc?")) - aged):
+            os.utime(path, (1000 + len(aged), 1000 + len(aged)))
+            aged.add(path)
     module_object_cache.sweep(str(kept.directory), 1500)
     assert len(list(kept.directory.rglob("*.pcm"))) == 1
     assert len(list(kept.directory.rglob("*.pcr"))) == 1
