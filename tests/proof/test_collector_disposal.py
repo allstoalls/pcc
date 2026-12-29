@@ -337,7 +337,8 @@ MUTANTS = {
     ),
     "a member is not held": (COLLECTOR, "            py_incref(obj)\n", "", "collector_hold"),
     "the C finalizer is not asked": (
-        COLLECTOR, "or pcc_capi_cext_finalize_pending(obj) != 0", "or py_user_del_pending(obj) != 0", "collector_hold",
+        COLLECTOR, "                or pcc_capi_cext_finalize_pending(obj) != 0\n",
+        "                or py_user_del_pending(obj) != 0\n", "collector_hold",
     ),
     "a count of zero is taken": (
         COLLECTOR, "                if load_i64(obj_n, 0) > 0:", "                if load_i64(obj_n, 0) + 1 > 0:", "collector_select",

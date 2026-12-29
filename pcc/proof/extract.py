@@ -623,8 +623,14 @@ class Function:
         return flags(value)
 
     def number(self, node):
-        """Whether ``node`` loads a 32-bit word by itself, which may then be a number."""
-        return isinstance(node, ast.Call) and node.func.id in ("load_i32", "atomic_load_i32")
+        """Whether ``node`` loads a 32-bit word by itself, which may then be a number.
+
+        An atomic load of another order than ``call`` takes is left to it, so that it is refused there.
+        """
+        if not isinstance(node, ast.Call):
+            return False
+        return node.func.id == "load_i32" or (
+            node.func.id == "atomic_load_i32" and len(node.args) == 3 and ast.literal_eval(node.args[2]) == "acquire")
 
     def literal(self, node):
         """The value of a constant expression, or None."""

@@ -227,7 +227,7 @@ class ExtensionSymbolTests(unittest.TestCase):
                     macho_exec.link_executable([_unit("_main", name)])
             for name in ("_read", "_open", "_pthread_create", "_dlopen"):
                 self.assertEqual(_imports(macho_exec.link_executable([_unit("_main", name)]))[name][0], 1)
-        for name in ("_strdup", "_strerror_r", "_mktime", "_tzset"):
+        for name in ("_regcomp", "_getopt_long", "_tzset"):
             with self.subTest(name=name), self.assertRaisesRegex(BackendUnavailable, name):
                 _shared_image([_unit("_PyInit_demo", name)], export_symbols=("_PyInit_demo",))
 
