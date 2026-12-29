@@ -297,11 +297,14 @@ class _BindingOracle:
         self.pending = None
         self.diagnostics = []
         self.allocated = []
+        singleton_roots = {"py_True": True, "py_False": False}
         self.namespace = {
+            "global_load_ptr": singleton_roots.__getitem__,
+            "ptr_eq": lambda a, b: int(a is b or (type(a) is int and type(b) is int and a == b)),
             "PY_TYPE_FUNC": PY_TYPE_FUNC, "PY_TYPE_INT": PY_TYPE_INT,
             "PY_TYPE_NONE": PY_TYPE_NONE, "PY_TYPE_TUPLE": PY_TYPE_TUPLE,
             "null": lambda: None, "ptr_is_null": lambda value: value is None,
-            "is_tagged_int": lambda value: isinstance(value, int),
+            "is_tagged_int": lambda value: type(value) is int,
             "load_i32": lambda value, _offset: value.tag,
             "load_i64": lambda value, offset: len(value.items) if offset == 16 else None,
             "load_i8": lambda value, _offset: ord(value[0]) if value else 0,

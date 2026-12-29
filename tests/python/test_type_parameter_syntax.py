@@ -106,7 +106,7 @@ def test_ordinary_declarations_still_lift():
     assert len(module.body) == 2
 
 
-@pytest.mark.parametrize("name", ("_FuncDef", "_ClassDef", "_TypeAlias", "_TypeParam", "Token"))
+@pytest.mark.parametrize("name", ("_Module", "_FuncDef", "_ClassDef", "_TypeAlias", "_TypeParam", "Token"))
 def test_standalone_native_field_exports_match_parser_records(name):
     from pcc.frontends.python import py_lex
     from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports

@@ -794,21 +794,14 @@ def test_generation_residual_reachable_helpers_have_real_strict_bodies(tmp_path)
 
 
 def test_platform_canary_effect_generation_emits_real_strict_body():
-    import ast
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
     from pcc.frontends.python.type_infer import infer_module
     from pcc.frontends.python.pipeline_context import count_py_cpy_fallback_calls
 
-    # Use the actual checked-in platform canary, not a second near-copy.
-    script = Path(__file__).resolve().parents[2] / "scripts/bootstrap_platform.py"
-    tree = ast.parse(script.read_text(encoding="utf-8"))
-    call = next(
-        node for node in ast.walk(tree)
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
-        and node.func.attr == "write_text" and isinstance(node.func.value, ast.Name)
-        and node.func.value.id == "canary"
-    )
-    source = call.args[0].value
+    # Share the exact source-bound extractor, including its immutable
+    # bootstrap literal binding check, with the consumed-unsafe proof.
+    from tests.python.test_consumed_unsafe_dependency import _canary_source
+    source = _canary_source()
     module = parse_and_lift(source, "canary.py", "canary")
     expected = analysis.compute_vthread_may_park_callables(module)
     expected_rejected = analysis.classify_vthread_park_boundaries(

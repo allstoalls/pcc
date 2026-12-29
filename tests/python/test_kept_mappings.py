@@ -179,7 +179,7 @@ int main(void) {
 """
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="the C harness is written for ELF and Mach-O hosts")
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 @pytest.mark.parametrize("build", [_build_allocator_object, _build_allocator_self_object], ids=["llvm", "self"])
 def test_a_freed_mapping_serves_the_next_allocation_of_its_size(tmp_path, build):
     harness, program = tmp_path / "kept.c", tmp_path / "kept"
