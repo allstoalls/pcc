@@ -172,7 +172,11 @@ per-stage tree peaks cover compilation, and the outer peak covers both
 stages. Record background load and repeat with a new `--sample` number on
 the same frozen inputs if needed. A 180 s preflight timeout marks the
 observation `no_quiet_preflight` and still runs the compiler and all checks.
-Use runs with `load.timing_eligible=false` for diagnosis only. A single
+The driver checks the background CPU of Stage1 and Stage2 separately as
+well as the pair. Each stage window includes its execution checks. A
+missing reading or more than 20% background CPU in either stage rules out
+the timing even when the pair average is low. Use runs with
+`load.timing_eligible=false` for diagnosis only. A single
 pair cannot attribute a speedup. This route checks the two compiler images
 and per-module IR counts. Use separate split-host evidence below for
 individual PIDX and PCO byte comparisons.

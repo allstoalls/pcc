@@ -183,6 +183,24 @@ def _load_record(preflight, load):
     return record
 
 
+def _include_stage_loads(run, load):
+    """Keep the pair window and veto an unobserved or busy individual stage."""
+    for stage in (1, 2):
+        label = f"stage{stage}"
+        path = run / "profile" / (label + ".result.json")
+        result = json.loads(path.read_bytes()) if path.is_file() else {}
+        row = result.get("host_load") or {}
+        percent = row.get("background_percent")
+        seconds = row.get("seconds")
+        elapsed = result.get("wall_ms")
+        # The two samples surround the measured clocks. Allow for ms rounding.
+        if not (result.get("stage") == stage and type(elapsed) is int and elapsed > 0
+                and type(seconds) in (int, float) and seconds * 1000 >= elapsed - 1
+                and type(percent) in (int, float) and 0 <= percent <= 100):
+            row = dict(background_percent=None)
+        load.windows.append(dict(row, case=label))
+
+
 def measure(directory, sample):
     directory = directory.resolve()
     require(not directory.is_relative_to(ROOT) and sample > 0, "use an external directory and positive sample")
@@ -208,7 +226,11 @@ def measure(directory, sample):
         before = perf_host_load.sample()
         process = subprocess.run(command, cwd=ROOT, env=environment(directory, run))
         load.record(before, "pair")
+        if process.returncode == 0:
+            _include_stage_loads(run, load)
         observations = _load_record(preflight, load)
+        if process.returncode:
+            observations["timing_eligible"] = False
         _write(run / "load.json", observations)
         process.check_returncode()
         require(_inputs(directory) == {k: v for k, v in inputs.items() if k != "revision"},

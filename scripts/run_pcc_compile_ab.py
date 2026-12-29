@@ -404,6 +404,8 @@ def build_source_files(source_root: Path) -> list[Path]:
         support += ["scripts/bootstrap_parity.py", "scripts/verify_nolibpython.py"]
     elif "from scripts.verify_nolibpython import" in driver:
         support.append("scripts/verify_nolibpython.py")
+    if "from scripts import perf_host_load" in driver:
+        support.append("scripts/perf_host_load.py")
     for name in support:
         path = root / name
         if path.is_symlink():

@@ -71,6 +71,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from scripts import bootstrap_parity
+from scripts import perf_host_load
 
 _GIB = 1024 * 1024 * 1024
 # Six backend workers (the user, 2026-11-26: "use 6 workers", not all
@@ -843,6 +844,7 @@ def write_stage_result_json(
     returncode: int,
     barrier_returncode: int,
     cpu_split: tuple[float, float] | None,
+    host_load: dict | None = None,
 ) -> None:
     if not options.profile_dir:
         return
@@ -873,6 +875,8 @@ def write_stage_result_json(
             "single_wall_verdict_allowed": False,
         },
     }
+    if host_load is not None:
+        payload["host_load"] = host_load
     if cpu_split is not None:
         payload["compile_user_ms"] = int(cpu_split[0] * 1000)
         payload["compile_sys_ms"] = int(cpu_split[1] * 1000)
@@ -1246,6 +1250,10 @@ def _run_stage(stage: int, out_exe: Path, cmd: list[str], options: Options) -> N
     if options.profile_dir:
         print(f"profile: {options.profile_dir}/stage{stage}.json")
 
+    # A pair average can hide a busy first stage. Bracket the complete
+    # stage, including execution checks, outside both measured boundaries.
+    observe_host = bool(options.profile_dir and options.keep_process_samples)
+    host_before = perf_host_load.sample() if observe_host else None
     stage_start_ms = now_ms()
     compile_start_ms = stage_start_ms
     cpu_before = _children_cpu_split()
@@ -1286,6 +1294,9 @@ def _run_stage(stage: int, out_exe: Path, cmd: list[str], options: Options) -> N
         elif options.checkpoint_attempt is not None:
             options.checkpoint_attempt.verify_inputs()
     barrier_end_ms = now_ms()
+    host_load = None
+    if observe_host:
+        host_load = perf_host_load.window(host_before, perf_host_load.sample(), os.cpu_count())
     barrier_elapsed_ms = barrier_end_ms - barrier_start_ms
     stage_elapsed_ms = barrier_end_ms - stage_start_ms
 
@@ -1300,6 +1311,7 @@ def _run_stage(stage: int, out_exe: Path, cmd: list[str], options: Options) -> N
         returncode=stage_returncode,
         barrier_returncode=barrier_returncode,
         cpu_split=cpu_split,
+        host_load=host_load,
     )
 
     # A failed stage must not emit a success-shaped result line: anyone

@@ -616,6 +616,40 @@ def test_successful_stage_prints_the_cpu_split_next_to_wall_time(
     )
 
 
+def test_retained_profile_load_surrounds_compile_and_barrier(tmp_path, monkeypatch):
+    import json
+
+    options = _options(tmp_path, PCC_BOOTSTRAP_PROFILE_DIR=str(tmp_path / "profile"),
+                       PCC_BOOTSTRAP_KEEP_PROCESS_SAMPLES="1")
+    options.out_dir.mkdir(parents=True, exist_ok=True)
+    events = []
+
+    def compile_stage(target, opts, stage, environment):
+        events.append("compile")
+        opts.stage_output(stage).write_bytes(b"program")
+        opts.stage_output(stage).chmod(0o755)
+        return 0, None
+
+    def barrier(*_):
+        events.append("execute")
+        return 0
+
+    samples = iter([(1, 10, 12, 1), (3, 14, 20, 1)])
+
+    def observe():
+        events.append("observe")
+        return next(samples)
+
+    monkeypatch.setattr(bootstrap, "_run_guarded", compile_stage)
+    monkeypatch.setattr(bootstrap, "stage_exec_barrier", barrier)
+    monkeypatch.setattr(bootstrap.perf_host_load, "sample", observe)
+    bootstrap.run_stage(1, options.stage_output(1), ["python", "-m", "pcc"], options)
+    assert events == ["observe", "compile", "execute", "observe"]
+    result = json.loads((tmp_path / "profile/stage1.result.json").read_text())
+    assert result["host_load"]["seconds"] == 2
+    assert result["host_load"]["background_percent"] == pytest.approx(50)
+
+
 def _chain_writing(tmp_path, monkeypatch, images, **environment):
     """Run the chain with each stage writing ``images[stage]``."""
 

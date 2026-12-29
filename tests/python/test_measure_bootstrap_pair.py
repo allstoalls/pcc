@@ -79,6 +79,29 @@ def test_a_busy_preflight_only_permits_diagnostics(monkeypatch, capsys):
         assert not pair._load_record([4, 5, 6], load)["timing_eligible"]
 
 
+@pytest.mark.parametrize("stage", [1, 2])
+@pytest.mark.parametrize("value,seconds,status", [
+    (20, 1.02, "ok"), (21, 1.02, "busy"), (None, 1.02, "unknown"),
+    (-1, 1.02, "unknown"), (10, .1, "unknown"),
+])
+def test_the_pair_average_cannot_hide_stage_load(run, stage, value, seconds, status):
+    for i in (1, 2):
+        path = run / f"profile/stage{i}.result.json"
+        result = json.loads(path.read_text())
+        if i != stage:
+            result["host_load"] = dict(seconds=1.02, background_percent=8)
+        elif value is not None:
+            result["host_load"] = dict(seconds=seconds, background_percent=value)
+        path.write_text(json.dumps(result))
+    load = pair.perf_host_load.HostLoad()
+    load.windows = [dict(case="before", background_percent=6), dict(case="pair", background_percent=14)]
+    pair._include_stage_loads(run, load)
+    record = pair._load_record([4, 5, 6], load)
+    assert [r["case"] for r in record["windows"]] == ["before", "pair", "stage1", "stage2"]
+    assert record["status"] == status
+    assert record["timing_eligible"] == (status == "ok")
+
+
 @pytest.mark.parametrize("bad", ["policy", "owner", "load", "barrier", "image", "cache", "count", "fallback"])
 def test_reject_drift_before_reporting(run, bad):
     folder = run / "images/stage2.compile-process"
