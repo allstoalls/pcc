@@ -333,6 +333,89 @@ def test_close_preserves_explicit_return_value():
     assert runtime.method(coro,'close') is runtime.none
 
 
+@pytest.mark.parametrize("kind", ["ordinary", "shadow", "missing", "alias", "failed", "deferred"])
+def test_loaded_await_send_executes_the_proved_events(kind):
+    from pcc.proof import await_send as proof
+
+    runtime = Runtime()
+    calls = []
+    vectors = []
+    failure = ValueError("callback")
+    missing = LookupError("method")
+
+    class Target:
+        def send(self, item):
+            if kind == "failed":
+                raise failure
+            return item
+
+    target = Target()
+    value = target if kind == "alias" else object()
+    if kind == "shadow":
+        target.send = lambda x: x
+
+    def resolve(receiver, name, bound):
+        assert receiver is target and name == "send"
+        calls.append(proof.Lookup(id(receiver)))
+        if kind == "missing":
+            runtime.error = missing
+            calls.append(proof.Fail(id(missing)))
+            return None
+        if kind == "shadow":
+            return receiver.send
+        runtime.store(bound, 0, receiver)
+        return Target.send
+
+    def vector(method, receiver, sources, count, output, loaded):
+        assert count == 1 and loaded == 1
+        assert runtime.load(output, 0) is None
+        fn = runtime.load(method, 0)
+        args = [] if receiver is None else [runtime.load(receiver, 0)]
+        args.append(runtime.load(runtime.load(sources, 0), 0))
+        vectors.append(fn)
+        calls.append(proof.Call(id(fn), list(map(id, args))))
+        answer = runtime.call(fn, args, None)
+        runtime.store(output, 0, answer)
+        return -1 if runtime.error is not None else 0
+
+    runtime.ns.update(py_obj_load_method=resolve, py_obj_call_vector_borrowed_roots=vector,
+                      py_obj_call_context_is_deferred=lambda: int(kind == "deferred"))
+    result = runtime.ns["py_await_step"](target, value, None)
+    assert not runtime.frames and not runtime.leases
+    if kind == "deferred":
+        assert result is value and not vectors and not calls
+        return
+    if kind == "missing":
+        assert result is None and runtime.error is missing and not vectors
+        selected = proof.Missing(id(missing))
+    else:
+        assert len(vectors) == 1
+        if kind == "failed":
+            assert result is None and runtime.error is failure
+        else:
+            assert result is value and runtime.error is None
+        selected = proof.Loaded(id(vectors[0]), kind != "shadow")
+    assert calls == proof.bound_call(selected, id(target), id(value))
+
+
+def test_explicit_body_send_even_with_none_uses_the_raw_resume():
+    from pcc.proof import await_send as proof
+
+    runtime = Runtime()
+    calls = []
+    coro = runtime.coro(lambda: None)
+    result = object()
+
+    def resume(body, value, error):
+        assert error is None
+        calls.append(proof.Resume(id(body), id(value)))
+        return result
+
+    runtime.ns["py_coroutine_send"] = resume
+    assert runtime.ns["py_await_send"](coro, runtime.none) is result
+    assert calls == proof.bound_call(proof.Body(), id(coro), id(runtime.none))
+
+
 def test_custom_await_throw_receives_original_arguments_without_normalizing():
     runtime=Runtime()
     seen=[]

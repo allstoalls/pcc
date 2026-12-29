@@ -523,8 +523,7 @@ def _scan_requires_stop(obj, tag: i64) -> i64:
             or tag == abi_constant("object.type.thread")
             or tag == abi_constant("object.type.func")
             or tag == abi_constant("object.type.class")
-            or tag == abi_constant("object.type.tuple")
-            or tag == abi_constant("object.type.property")):
+            or tag == abi_constant("object.type.tuple")):
         return 1
     if tag == abi_constant("object.type.list"):
         if (atomic_load_i32(obj, abi_constant("object.header.flags_offset"), "acquire")
@@ -562,6 +561,9 @@ def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
             or tag == abi_constant("object.type.set")
             or tag == abi_constant("object.type.valuebox")
             or tag == abi_constant("object.type.instance")
+            or tag == abi_constant("object.type.property")
+            or tag == abi_constant("object.type.classmethod")
+            or tag == abi_constant("object.type.staticmethod")
             or tag >= abi_constant("object.type.user_class_start")
         ):
             pcc_container_lock(obj)

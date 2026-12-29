@@ -1,7 +1,7 @@
 """Private frame synchronization cut and stable stopped-request work."""
 from __future__ import annotations
 from pcc.proof.gc_private_scan_source import (private_list, requires_stop, stopped_request, request_projection,
-    payload_edges,publish_ring,retire_waiter)
+    payload_edges,publish_ring,retire_waiter,descriptor_stripe,write_needs_field_transaction)
 from pcc.proof.gc_cext_stop_resume_source import NeedStop, next_index, next_ordinal, gray_after
 from pcc.proof.gc_cext_stop_resume import same_cursor_on_request
 from pcc.proof.gc_incremental_cost import stable_scan_call_bound, regular_scan
@@ -91,13 +91,30 @@ def publication_families_request_stop(flag:Bool)->And[
     return Both(Refl(),Both(Refl(),Refl()))
 
 
-def property_doc_requires_stop(flag:Bool)->Eq[stopped_request(101,flag,False,True,True),True]:
-    # The constructor can write the inherited doc after tracking; the public
-    # setter uses the field stripe. Neither is a lease held by a bare scan.
-    return Refl()
 
+def descriptors_take_stripe()->And[Eq[descriptor_stripe(101),True],
+        And[Eq[descriptor_stripe(102),True],Eq[descriptor_stripe(103),True]]]:
+    return Both(Refl(),Both(Refl(),Refl()))
 
-def property_doc_stopped_cursor(flag:Bool,index:Nat,ordinal:Nat)->And[
-        Eq[next_index(index,request_projection(101,flag,False,True,True)),index],
-        Eq[next_ordinal(ordinal,request_projection(101,flag,False,True,True)),ordinal]]:
+def descriptors_not_stopped(flag:Bool)->And[
+        Eq[stopped_request(101,flag,False,True,True),False],
+        And[Eq[stopped_request(102,flag,False,True,True),False],
+            Eq[stopped_request(103,flag,False,True,True),False]]]:
+    return Both(Refl(),Both(Refl(),Refl()))
+
+def constructor_private_write_cut()->And[Eq[write_needs_field_transaction(False),False],
+        Eq[write_needs_field_transaction(True),True]]:
     return Both(Refl(),Refl())
+
+# In multi-thread container mode the actual scan and field update choose
+# the same stripe for a retained descriptor identity. The CAS token admits
+# no second reader/writer until the first has released. No fairness premise.
+from pcc.proof.lock_handoff import Word, Inside, owns, cas_take, owner_blocks_cas, unique_owner
+
+def descriptor_scan_excludes_writer(reader:Nat,writer:Nat)->Eq[
+        cas_take(Inside(reader),writer),Inside(reader)]:
+    return owner_blocks_cas(reader,writer)
+
+def descriptor_stripe_unique(w:Word,reader:Nat,writer:Nat,
+        read_owner:Eq[owns(w,reader),True],write_owner:Eq[owns(w,writer),True])->Eq[reader,writer]:
+    return unique_owner(w,reader,writer,read_owner,write_owner)

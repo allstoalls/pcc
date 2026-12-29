@@ -7,7 +7,11 @@ unmarked lists use the ordinary synchronized list entry. Virtual thread
 and channel pointer readers use stopped turns, not the scheduler mutex.
 Exception and iterator mutable owner slots use stopped turns too.
 Tuple construction can become tracked before its remaining plain stores;
-function members, class metadata and property docs are mutable after tracking.
+function members and class metadata are mutable after tracking.
+Descriptors publish initial owner slots before tracking. Derived property
+doc lookup may expose the tracked descriptor via gc.get_objects(); the late
+write, reinitialization, public mutations and concurrent visits all use
+the same container stripe in container mode.
 Object/flag
 identity, a successful stop and the existing exact disposition proof are
 premises. The Done value below is only the absence of a request in this
@@ -33,7 +37,16 @@ def private_list(tag: Nat, flag: Bool) -> Bool:
     return tag == 5 and flag
 
 def requires_stop(tag: Nat, flag: Bool, cext: Bool) -> Bool:
-    return cext or tag == 15 or tag == 20 or tag == 28 or tag == 29 or tag == 30 or tag == 31 or tag == 12 or tag == 14 or tag == 27 or tag == 7 or tag == 9 or tag == 10 or tag == 101 or private_list(tag, flag)
+    return cext or tag == 15 or tag == 20 or tag == 28 or tag == 29 or tag == 30 or tag == 31 or tag == 12 or tag == 14 or tag == 27 or tag == 7 or tag == 9 or tag == 10 or private_list(tag, flag)
+
+# The actual scan enters this stripe for all three exact descriptor tags.
+def descriptor_stripe(tag:Nat)->Bool:
+    return tag == 101 or tag == 102 or tag == 103
+
+# The ordinary initial private stores precede tracking. After that cut,
+# constructor-derived doc and public replacement both use the field transaction.
+def write_needs_field_transaction(tracked:Bool)->Bool:
+    return tracked
 
 def stopped_request(tag:Nat,flag:Bool,cext:Bool,concurrent:Bool,live:Bool)->Bool:
     return concurrent and live and requires_stop(tag,flag,cext)

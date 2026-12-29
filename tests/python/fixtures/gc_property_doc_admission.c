@@ -1,4 +1,4 @@
-/* The real tracked property doc slot can change after registration. */
+/* The real tracked property doc slot uses synchronized concurrent scanning. */
 #include "py_runtime.h"
 #include <stdint.h>
 #include <stdio.h>
@@ -39,7 +39,7 @@ int main(int argc,char **argv) {
     int64_t route=pcc_gc_backend0_full_scan(pcc_gc_full_state,node,0,0,1);
     pcc_py_gc_minor_graph_unlock();
     printf("property concurrent admission=%lld\n",(long long)route);
-    if(route!=(fixed?-2:-1))return 9;
+    if(route!=(fixed?-1:-2))return 9;
     if(py_gc_collect()!=0)return 10;
     if(!fixed)return 0;
     /* Give the worker real work and change the doc while it is active. */

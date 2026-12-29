@@ -2,7 +2,7 @@
 
 CPython writes these in C (PEP 654). The compiler imports the two classes into
 a module that names them, and turns an ``except*`` statement into ordinary
-statements around an ``ExceptStar``.
+statements with either private local slots or an ``ExceptStar`` context.
 """
 from __future__ import annotations
 
@@ -12,6 +12,9 @@ from pcc.extern import c_int64, c_obj, c_void, extern
 
 _set_handled = extern("py_handled_context_set", (c_obj,), c_void)
 _classify = extern("py_exc_group_classify", (c_obj,), c_int64)
+_mark_layout = extern("py_exc_mark_group_layout", (c_obj,), c_void)
+_new_group = extern("py_exc_group_new", (c_obj, c_obj, c_obj), c_obj)
+_field = extern("py_exc_group_field", (c_obj, c_int64), c_obj)
 _init_exception = extern("py_exc_init", (c_obj, c_int64, c_obj, c_obj), c_int64)
 _copy_metadata = extern("py_exc_group_copy_metadata", (c_obj, c_obj), c_void)
 
@@ -71,7 +74,7 @@ def _split_group(group, condition, by_type, with_rest):
     """Visit each child once, descending only into unmatched groups."""
     matched = []
     rest = [] if with_rest else None
-    for item in group.exceptions:
+    for item in _field(group, 1):
         if (isinstance(item, condition) if by_type else condition(item)):
             matched.append(item)
         elif isinstance(item, BaseExceptionGroup):
@@ -91,6 +94,12 @@ class BaseExceptionGroup(BaseException):
     __module__ = "builtins"
 
     def __new__(cls, *args, **kwargs):
+        if cls is not BaseExceptionGroup and cls is not ExceptionGroup:
+            if not isinstance(cls, type):
+                raise TypeError(f"BaseExceptionGroup.__new__(X): X is not a type object ({type(cls).__name__})")
+            if not issubclass(cls, BaseExceptionGroup):
+                raise TypeError(f"BaseExceptionGroup.__new__({cls.__name__}): {cls.__name__} "
+                                "is not a subtype of BaseExceptionGroup")
         if len(args) != 2:
             raise TypeError("BaseExceptionGroup.__new__() takes exactly 2 arguments "
                             f"({len(args)} given)")
@@ -116,12 +125,10 @@ class BaseExceptionGroup(BaseException):
             if cls is ExceptionGroup:
                 raise TypeError("Cannot nest BaseExceptions in an ExceptionGroup")
             raise TypeError(f"Cannot nest BaseExceptions in {cls.__name__!r}")
-        self = BaseException.__new__(cls, message, exceptions)
-        self._message = message
-        self._exceptions = items
-        # The caller can change its own sequence later.
-        self._shown = None if plain or isinstance(exceptions, (list, tuple)) else repr(exceptions)
-        return self
+        # Only the argument tuple retains the caller's mutable sequence.
+        # The group fields never pass through a subclass's attribute hooks.
+        shown = None if plain or isinstance(exceptions, (list, tuple)) else repr(exceptions)
+        return _new_group(cls, args, (message, items, shown))
 
     def __init__(self, *args, **kwargs):
         if kwargs:
@@ -134,7 +141,7 @@ class BaseExceptionGroup(BaseException):
     @property
     def message(self):
         """exception message"""
-        return self._message
+        return _field(self, 0)
 
     @message.setter
     def message(self, value):
@@ -143,25 +150,25 @@ class BaseExceptionGroup(BaseException):
     @property
     def exceptions(self):
         """nested exceptions"""
-        return self._exceptions
+        return _field(self, 1)
 
     @exceptions.setter
     def exceptions(self, value):
         raise AttributeError("readonly attribute")
 
     def __str__(self):
-        count = len(self._exceptions)
-        return f"{self._message} ({count} sub-exception{'s' if count > 1 else ''})"
+        count = len(_field(self, 1))
+        return f"{_field(self, 0)} ({count} sub-exception{'s' if count > 1 else ''})"
 
     def __repr__(self):
-        shown = self._shown
+        shown = _field(self, 2)
         if shown is None:
             args = self.args
             if len(args) == 2 and isinstance(args[1], list):
-                shown = repr(list(self._exceptions))
+                shown = repr(list(_field(self, 1)))
             else:
-                shown = repr(self._exceptions)
-        return f"{type(self).__name__}({self._message!r}, {shown})"
+                shown = repr(_field(self, 1))
+        return f"{type(self).__name__}({_field(self, 0)!r}, {shown})"
 
     def derive(self, *args):
         if len(args) != 1:
@@ -170,7 +177,7 @@ class BaseExceptionGroup(BaseException):
         # This implementation always derives a builtin group. Its __new__
         # validates the sequence, selects the type and sets BaseException.args.
         # Keep group.derive itself dynamic so overrides still see the list.
-        return BaseExceptionGroup.__new__(BaseExceptionGroup, self._message, args[0])
+        return BaseExceptionGroup.__new__(BaseExceptionGroup, _field(self, 0), args[0])
 
     def split(self, *args):
         if len(args) != 1:
@@ -188,6 +195,9 @@ class BaseExceptionGroup(BaseException):
     def __class_getitem__(cls, item, /):
         """Exception groups are generic over the type of their contained exceptions"""
         return _GenericAlias(cls, item)
+
+
+_mark_layout(BaseExceptionGroup)
 
 
 class ExceptionGroup(BaseExceptionGroup, Exception):
@@ -210,7 +220,7 @@ def _check_star_type(kind):
 
 def _leaf_ids(exc, found):
     if isinstance(exc, BaseExceptionGroup):
-        for item in exc.exceptions:
+        for item in _field(exc, 1):
             _leaf_ids(item, found)
     else:
         found.add(id(exc))
@@ -221,6 +231,56 @@ def _same_metadata(first, second):
             and first.__traceback__ is second.__traceback__
             and first.__cause__ is second.__cause__
             and first.__context__ is second.__context__)
+
+
+def _star_match(rest, kind):
+    """Select one clause. Even an exhausted remainder must validate its type."""
+    _check_star_type(kind)
+    if rest is None:
+        return None, None
+    if isinstance(rest, kind):
+        matched = rest
+        if not isinstance(rest, BaseExceptionGroup):
+            matched = BaseExceptionGroup("", (rest,))
+        pair = matched, None
+    elif isinstance(rest, BaseExceptionGroup):
+        pair = rest.split(kind)
+        if type(pair) is not tuple:
+            raise TypeError(f"{type(rest).__name__}.split must return a tuple, "
+                            f"not {type(pair).__name__}")
+        size = len(pair)
+        if size < 2:
+            raise TypeError(f"{type(rest).__name__}.split must return a 2-tuple, "
+                            f"got tuple of size {size}")
+        # CPython requires an exact tuple but ignores extra items.
+        if size != 2:
+            pair = pair[0], pair[1]
+        matched = pair[0]
+    else:
+        return None, rest
+    if matched is not None:
+        _set_handled(matched)
+    return pair
+
+
+def _star_leave(original):
+    _set_handled(original)
+
+
+def _star_add(pending, exc):
+    if pending is None:
+        return [exc]
+    pending.append(exc)
+    return pending
+
+
+def _star_finish(original, rest, pending):
+    # The scalar path only materializes the merge context when some
+    # exception was raised or a subgroup remains unhandled.
+    context = ExceptStar(original)
+    context.rest = rest
+    context.raised = pending
+    return context.finish()
 
 
 class ExceptStar:
@@ -241,36 +301,11 @@ class ExceptStar:
         self.matched = None
 
     def match(self, kind):
-        _check_star_type(kind)
-        rest = self.rest
-        matched = None
-        if rest is None:
-            return False
-        if isinstance(rest, kind):
-            matched = rest
-            self.rest = None
-            if not isinstance(rest, BaseExceptionGroup):
-                matched = BaseExceptionGroup("", (rest,))
-        elif isinstance(rest, BaseExceptionGroup):
-            pair = rest.split(kind)
-            if not isinstance(pair, tuple):
-                raise TypeError(f"{type(rest).__name__}.split must return a tuple, "
-                                f"not {type(pair).__name__}")
-            if len(pair) < 2:
-                raise TypeError(f"{type(rest).__name__}.split must return a 2-tuple, "
-                                f"got tuple of size {len(pair)}")
-            matched = pair[0]
-            self.rest = pair[1]
-        if matched is None:
-            return False
-        self.matched = matched
-        _set_handled(matched)
-        return True
+        self.matched, self.rest = _star_match(self.rest, kind)
+        return self.matched is not None
 
     def add(self, exc):
-        if self.raised is None:
-            self.raised = []
-        self.raised.append(exc)
+        self.raised = _star_add(self.raised, exc)
 
     def leave(self):
         self.matched = None

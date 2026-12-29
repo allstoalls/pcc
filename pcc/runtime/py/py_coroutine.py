@@ -98,6 +98,11 @@ py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_stop_iteration_value = extern("py_stop_iteration_value", (c_ptr,), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_load_method = extern("py_obj_load_method", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_call_context_is_deferred = extern("py_obj_call_context_is_deferred", (), c_int64)
+py_obj_call_vector_borrowed_roots = extern(
+    "py_obj_call_vector_borrowed_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_int64,
+)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
@@ -379,6 +384,28 @@ _GEN_SEND_OFFSET = 48
 # py_gen_state decodes the index for dispatch; take_throw_arguments restores
 # the positive index and transfers GEN_SEND before handled scopes resume.
 _GEN_INITIAL_STATE = 0
+
+
+@c_abi_export("py_coroutine_async_yielded")
+def py_coroutine_async_yielded(coro) -> int:
+    """1 for a bare yield, -1 for a delegate, 0 for the wrapper protocol.
+
+    A delegate can pass any object, even an instance of the wrapper class.
+    The non-delegating use of bit 62 is checked in pcc.proof.eqsat_yield.
+    Read only while the async generator owns the step. A completed
+    coroutine may hold the return value instead of a generator at +48.
+    """
+    if ptr_is_null(coro) != 0 or _type_of(coro) != PY_TYPE_COROUTINE:
+        return 0
+    if load_i32(coro, _CORO_STATE_OFFSET) != _CORO_SUSPENDED_STATE:
+        return 0
+    gen = py_coroutine_body(coro)
+    if ptr_is_null(gen) != 0:
+        return 0
+    state: int = load_i64(gen, _GEN_STATE_OFFSET)
+    if ((state >> 22) & 0xFFFFF) != 0:
+        return -1
+    return 1 if (state >> 62) == 1 else 0
 
 
 def _coroutine_resume(coro, value, error, slots, scratch, returned):
@@ -1048,6 +1075,55 @@ def py_await_step_direct(iterator, value, error, returned):
     return py_await_step(iterator, value, error)
 
 
+@c_abi_export("py_await_send")
+def py_await_send(iterator, value):
+    """One explicit send. An await-iterator's next and throw are separate.
+
+    Coroutine.send(value) enters py_coroutine_send with an empty error slot.
+    Otherwise load the current method exactly once. A plain function gets
+    the original receiver first. A descriptor or a shadowing attribute
+    supplies the actual callable and takes only the value.
+    """
+    if ptr_is_null(iterator) or ptr_is_null(value):
+        _raise_typeerror(cstr("invalid send arguments"))
+        return null()
+    if _type_of(iterator) == PY_TYPE_COROUTINE:
+        return py_coroutine_send(iterator, value, null())
+    if py_obj_call_context_is_deferred() != 0 or ptr_is_null(py_current_exception()) == 0:
+        return _await_packed_call(iterator, value, null())
+
+    borrowed = stack_alloc(16)
+    store_ptr(borrowed, 0, iterator)
+    store_ptr(borrowed, 8, value)
+    pcc_gc_frame_enter(global_addr("pcc_coroutine_borrowed_two_map"), borrowed)
+    slots = stack_alloc(_CORO_FRAME_SIZE)
+    scratch = stack_alloc(_CORO_SCRATCH_SIZE)
+    memset(slots, 0, _CORO_FRAME_SIZE)
+    store_ptr(scratch, _CORO_BORROWED_FRAME, borrowed)
+    pcc_gc_frame_enter(global_addr("pcc_coroutine_protocol_frame_map"), slots)
+    if _coroutine_slot_borrow(slots, scratch, _CORO_RECEIVER, borrowed) < 0:
+        return _coroutine_finish(slots, scratch)
+    if _coroutine_slot_borrow(slots, scratch, _CORO_OPERAND, ptr_add(borrowed, 8)) < 0:
+        return _coroutine_finish(slots, scratch)
+    bound = stack_alloc(8)
+    method = ptr_add(slots, _CORO_TEMP)
+    store_ptr(method, 0, py_obj_load_method(load_ptr(slots, _CORO_RECEIVER), cstr("send"), bound))
+    if ptr_is_null(load_ptr(method, 0)) != 0:
+        return _coroutine_finish(slots, scratch)
+    # out_self is a borrowed indicator. Use the registered receiver slot
+    # after lookup, never the raw pointer returned before a possible poll.
+    receiver = null()
+    if ptr_is_null(load_ptr(bound, 0)) == 0:
+        receiver = ptr_add(slots, _CORO_RECEIVER)
+    sources = stack_alloc(8)
+    store_ptr(sources, 0, ptr_add(slots, _CORO_OPERAND))
+    result = ptr_add(slots, _CORO_RESULT)
+    if py_obj_call_vector_borrowed_roots(method, receiver, sources, 1, result, 1) != 0:
+        _coroutine_keep_error(slots, scratch)
+        _coroutine_slot_drop(slots, scratch, _CORO_RESULT)
+    return _coroutine_finish(slots, scratch)
+
+
 @c_abi_export("py_await_step")
 def py_await_step(iterator, value, error):
     if ptr_is_null(iterator) or is_tagged_int(iterator):
@@ -1073,6 +1149,12 @@ def py_await_step(iterator, value, error):
         return py_gen_send(iterator, value)
     if ptr_is_null(error) and (ptr_is_null(value) or ptr_eq(value, global_load_ptr("py_None")) != 0):
         return py_obj_next(iterator)
+    if ptr_is_null(error):
+        return py_await_send(iterator, value)
+    return _await_packed_call(iterator, value, error)
+
+
+def _await_packed_call(iterator, value, error):
     method = null()
     argument = value
     if ptr_is_null(error):

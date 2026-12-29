@@ -19,6 +19,9 @@ import pytest
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
+    PYCLASSOBJECT_MRO_OFFSET,
+    PYCLASSOBJECT_STORE_HOOKS_OFFSET,
+    PYINSTANCEOBJECT_CLS_OFFSET,
     PY_TYPE_CLASS,
     PY_TYPE_INSTANCE,
     PY_TYPE_TUPLE,
@@ -44,8 +47,8 @@ def group_runtime():
 
     def leave(slots):
         assert frames.pop() is slots
-        if len(slots) == C_POINTER_SIZE:
-            assert slots[0] is null
+        if len(slots) == C_POINTER_SIZE and slots[0] is not null:
+            assert states[id(slots[0])][1] is not null
 
     def init_exception(exc, family, args, kwargs):
         assert family == 0
@@ -57,14 +60,53 @@ def group_runtime():
         return issubclass(actual, cls)
 
     def assign(field, exc, value):
-        field.__set__(exc, None if value is null else value)
+        field.__set__(exc[0] if isinstance(exc, list) else exc, None if value is null else value)
         return 0
 
     def traceback_length(exc):
         return int(BaseException.__traceback__.__get__(exc) is not None)
 
-    def load_item(owner, offset):
-        return owner[(offset - PYTUPLEOBJECT_ITEMS_OFFSET) // C_POINTER_SIZE]
+    # An instance's BaseException state owns a single members slot.
+    layouts = {}
+    states = {}
+    graph = []
+
+    def mark(op, owner, offset, mask, ordering):
+        assert op == "or" and offset == PYCLASSOBJECT_STORE_HOOKS_OFFSET
+        layouts[owner] = layouts.get(owner, 0) | mask
+
+    def initialized(instance, args):
+        BaseException.__init__(instance, *args)
+        states[id(instance)] = [instance, null]
+        return instance
+
+    def store(owner, address, value):
+        assert graph and address == (owner, 72) and owner[1] is null
+        owner[1] = value
+
+    def load_item(owner, address):
+        if owner is null:
+            return load_slot(address, 0)
+        if tag(owner) == PY_TYPE_CLASS:
+            return owner.__mro__[address // C_POINTER_SIZE]
+        if type(owner) is tuple:
+            return owner[(address - PYTUPLEOBJECT_ITEMS_OFFSET) // C_POINTER_SIZE]
+        obj, offset = address
+        assert obj is owner
+        if offset == PYINSTANCEOBJECT_CLS_OFFSET:
+            return type(owner)
+        assert offset == 72
+        return owner[1]
+
+    def take(slots):
+        value, slots[0] = slots[0], null
+        return value
+
+    def load(ptr, offset):
+        if isinstance(ptr, type):
+            assert offset == PYCLASSOBJECT_MRO_OFFSET
+            return ptr.__mro__
+        return load_slot(ptr, offset)
 
     def load_slot(slots, offset):
         if type(slots) is tuple:
@@ -72,7 +114,9 @@ def group_runtime():
             offset += start
         return slots[offset]
 
-    names = ("py_exc_group_classify", "py_exc_group_copy_metadata")
+    names = ("py_exc_group_classify", "py_exc_group_copy_metadata", "py_exc_mark_group_layout",
+             "py_exc_group_new", "py_exc_group_field", "_has_group_layout", "py_exc_layout_count",
+             "_next_exc_family")
     runtime = load_functions(RUNTIME / "py_exc_objects.py", names, {
         "null": lambda: null,
         "ptr_is_null": lambda value: value is null,
@@ -81,7 +125,17 @@ def group_runtime():
         "global_addr": lambda name: name,
         "stack_alloc": lambda size: [null] * size,
         "store_ptr": lambda slots, offset, value: slots.__setitem__(offset, value),
-        "load_ptr": load_slot,
+        "load_ptr": load,
+        "load_i32": lambda cls, offset: len(cls.__mro__),
+        "atomic_rmw_i32": mark,
+        "atomic_load_i32": lambda owner, offset, order: layouts.get(owner, 0),
+        "py_tuple_get": lambda value, index: value[index],
+        "py_instance_new": BaseException.__new__,
+        "py_exception_new_args": initialized,
+        "pcc_gc_store_ptr": store,
+        "pcc_gc_take_slot": take,
+        "pcc_py_gc_minor_graph_lock": lambda: graph.append(True),
+        "pcc_py_gc_minor_graph_unlock": lambda: graph.pop(),
         "ptr_add": lambda ptr, offset: offset if type(ptr) is tuple else (ptr, offset),
         "pcc_gc_frame_enter": lambda name, slots: frames.append(slots),
         "pcc_gc_frame_leave": leave,
@@ -89,12 +143,14 @@ def group_runtime():
         "py_cleanup_one_root_preserving_exception": lambda slot: slot.__setitem__(0, null),
         "_type_of": tag,
         "py_exc_matches": matches,
-        "py_exc_builtin_class_if_made": (BaseException, Exception).__getitem__,
+        "py_exc_builtin_class_if_made": lambda i: {
+            0: BaseException, 1: Exception, 8: StopIteration, 14: OSError, 20: ImportError,
+        }.get(i, null),
         "py_tuple_len": len,
         "pcc_gc_load_ptr": load_item,
         "py_exc_init": init_exception,
         "py_exc_state_ensure_slot": lambda slot: 0,
-        "py_exc_state": lambda exc: exc,
+        "py_exc_state": lambda exc: states.get(id(exc), exc),
         "py_exc_traceback_len": traceback_length,
         "py_exc_traceback_object": BaseException.__traceback__.__get__,
         "py_exc_get_context": BaseException.__context__.__get__,
@@ -104,7 +160,7 @@ def group_runtime():
         "py_exc_set_cause": lambda exc, value: assign(BaseException.__cause__, exc, value),
     }, local_helpers=False)
     yield runtime
-    assert frames == []
+    assert frames == [] and graph == []
 
 
 @pytest.fixture
@@ -117,7 +173,8 @@ def port(monkeypatch, group_runtime):
     registered = []
 
     def bind(name, arguments, result):
-        if name in ("py_exc_group_classify", "py_exc_group_copy_metadata", "py_exc_init"):
+        if name in ("py_exc_group_classify", "py_exc_group_copy_metadata", "py_exc_init",
+                    "py_exc_mark_group_layout", "py_exc_group_new", "py_exc_group_field"):
             return group_runtime[name]
         if name == "py_handled_context_set":
             return set_handled
@@ -148,11 +205,95 @@ def _output(run, source, names):
     return shown.getvalue()
 
 
-def test_groups_and_except_star_match_cpython(port):
+@pytest.mark.parametrize("use_slots", [True, False])
+def test_groups_and_except_star_match_cpython(port, monkeypatch, use_slots):
+    if not use_slots:
+        from pcc.proof import eqsat_star
+
+        monkeypatch.setattr(eqsat_star, "accepts", lambda before, after: False)
     source = _PROGRAM.read_text(encoding="utf-8").split("# Generators")[0]
     expected = _output(exec, source, {})
     names = {"ExceptionGroup": port.ExceptionGroup, "BaseExceptionGroup": port.BaseExceptionGroup}
     assert _output(parser_tree_as_ast.run, source, names) == expected
+
+
+def test_group_class_has_one_layout_even_through_a_diamond(port, group_runtime):
+    class Child(port.ExceptionGroup):
+        pass
+
+    class Mixed(port.ExceptionGroup, StopIteration):
+        pass
+
+    class BaseExceptionGroup(Exception):
+        pass
+
+    count = group_runtime["py_exc_layout_count"]
+    assert count(BaseExceptionGroup) == 0
+    assert count(port.BaseExceptionGroup) == count(Child) == 1
+    assert count(Mixed) == 2
+
+
+def test_failed_group_initializer_keeps_the_first_error(port, group_runtime):
+    failures = []
+    empty = group_runtime["null"]()
+    group_runtime.update(
+        cstr=lambda s: s,
+        py_exception_new_args=lambda instance, args: empty,
+        py_runtime_error_if_unset=lambda *args: failures.append(args),
+    )
+    assert group_runtime["py_exc_group_new"](port.ExceptionGroup, (1, 2), (1, 2, 3)) is empty
+    assert failures == [("exception group", "cannot initialize group state")]
+
+
+def test_private_context_only_materializes_for_the_final_merge(port, monkeypatch):
+    created = []
+    original = port.ExceptStar
+
+    def observe(exc):
+        created.append(exc)
+        return original(exc)
+
+    monkeypatch.setattr(port, "ExceptStar", observe)
+    source = """try:
+    raise group
+except* ValueError:
+    pass
+except* KeyError:
+    pass
+"""
+    group = port.ExceptionGroup("whole", [ValueError(), KeyError()])
+    parser_tree_as_ast.run(source, {"group": group})
+    assert not created
+    remaining = port.ExceptionGroup("rest", [ValueError(), IndexError()])
+    with pytest.raises(port.ExceptionGroup) as error:
+        parser_tree_as_ast.run(source, {"group": remaining})
+    assert created == [remaining]
+    assert error.value.exceptions == (remaining.exceptions[1],)
+
+
+def test_star_plan_binds_each_occurrence_and_the_complete_state_chain(monkeypatch):
+    from dataclasses import replace
+
+    from pcc.frontends.python import py_parse
+    from pcc.ir.eqsat import handlers
+
+    for count in range(1, handlers.MAX_CLAUSES + 1):
+        assert handlers.checked_clauses(count) == tuple(range(count))
+    assert handlers.checked_clauses(handlers.MAX_CLAUSES + 1) is None
+    source = "try: fail()\nexcept* ValueError: f()\nexcept* KeyError: g()\n"
+
+    def expansion():
+        return py_parse.parse(source, "case.py").body[0].handlers[0][2][0].names[0][0]
+
+    assert expansion() == "_star_match"
+    start, a, b, finish = handlers._search(2)
+    for invalid in ((start, replace(a, value=1), replace(b, value=0), finish),
+                    (start, a, replace(b, operands=(0,)), finish),
+                    (start, a, b, replace(finish, opcode="finish")),
+                    (start, a, replace(b, value=True), finish),
+                    (start, a, finish)):
+        monkeypatch.setattr(handlers, "_search", lambda _: invalid)
+        assert expansion() == "ExceptStar"
 
 
 def test_split_keeps_metadata(port):

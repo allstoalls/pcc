@@ -1160,8 +1160,9 @@ def _gen_run(gen):
 def _gen_resume(gen, value):
     """Resume ``gen``, which this caller has claimed, and send it ``value``.
 
-    Bit 62 of the state word says that the body is suspended in a ``yield
-    from`` outside of every handler. Resumed there, it would only take its
+    Bit 62 with a delegate cell denotes ``yield from`` outside a handler.
+    With no cell it identifies an async yield and the body itself resumes.
+    On delegation, a resumed body would only take its
     cells back, step the iterator and save the cells again. While the iterator
     yields it is stepped from here, under a frame record that shows the body
     where it is suspended. The iterator's end and its error are for the body:
@@ -1171,7 +1172,7 @@ def _gen_resume(gen, value):
     the running bit keeps everyone else from running it.
     """
     state: int = load_i64(gen, 32)
-    if (state >> 62) != 1:
+    if (state >> 62) != 1 or ((state >> 22) & 0xFFFFF) == 0:
         _set_send_value(gen, value)
         return _gen_run(gen)
     record = stack_alloc(32)

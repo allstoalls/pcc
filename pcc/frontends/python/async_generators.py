@@ -238,7 +238,11 @@ class _AsyncFunctions:
         value = pa.NoneLit(span=node.span, ty=pa.NoneType(name="None"))
         if node.args:
             value = self.expression(node.args[0])
-        marked = self.call(node.span, self.read(node.span, ASYNC_YIELD_HELPER), (value,))
+        # Keep the ordinary wrapper for targets or layouts that decline the
+        # checked representation. A source call of the same name is distinct.
+        marked = pa.Call(span=node.span, ty=pa.DynType(name="dyn"),
+                         func=self.read(node.span, ASYNC_YIELD_HELPER), args=(value,),
+                         kwargs=(), builtin_callee=True)
         return self.call(node.span, node.func, (marked,))
 
     def function(self, definition):

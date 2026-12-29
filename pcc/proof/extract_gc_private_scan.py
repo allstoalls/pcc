@@ -95,7 +95,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                   'pcc_obj_setattr_by_record': '58a814dce681feeec9db34823d5e16537f4446539cb21dd48e3228864ddb7c1c'},
  'py_class.py': {'py_property_keep_doc': '746ef8bf6d57f4f05a676f43bea88f380695a4581e536b361a7d4b15927a11de',
                                   'py_property_set_doc': 'a3fe2203313360e61a2e5b891309f194e59fc2304a192e9ec75ffeb9c867e496',
-                                  'py_property_new_doc': '948841b33bc72be44cca8b89194d7c4a3baf4b0cdb45a22a1907ea95f1deed0b',
+                                  'py_property_new_doc': '6682223cf029195e7bc2abb9bbd117b331f38ba7b15132b6981f8fd79eefc371',
                                   'py_class_attrs_dict': '7bf052437b190fb7caec404660075d0dbf1ecaa08606f43f3ead29ad807f89de',
                                   'py_class_attrs_retarget': '1f680626d24ebc79a6004ae01c3ee5e61d124223ca84c86eb31e5e0cf4bd7fd3',
                                   'py_class_set_metaclass': '237b04e97023d1107b19344fc30cb42461efec3c5f4344458859b0e279783002',
@@ -117,12 +117,30 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                  'py_gc_untrack': '7760cdb822d89c92ad1073737410585cfaf172cf43974e522f4b3f185e580fae',
                                  '_release_tracked_view': '5507b596046203f058eaa4c2a4dccfcc5a9b37ef19bef4622e4013f97da76605',
                                  'pcc_gc_tracking_enter_flag_mode': 'a8ba2868fe71d37cc938aaf268c2677f06a5042c855e48c806fb26d5a300b5fa'},
- 'freestanding_gc_backend0_incremental.py': {'_scan_requires_stop': '389e00e9ea30d38280326c6ad7b39bd8e7fb3d12a9b0c05349e45a81b1d68ddb',
-                                             '_scan': '6b58cc6d3913e7b25cf60f557663b96ee395d3503d28e1cd49c27c3f25c6da1b',
+ 'freestanding_gc_backend0_incremental.py': {'_scan_requires_stop': '6c2d8982e313da34ea4bdfe3cc73271c625520dd12c6b2e1de1f7efb41740162',
+                                             '_scan': '53f4cf5795c6182fee0af19adbe1ca20cec3fd9ce024f0c1029f79519cc1c82c',
                                              '_stop': '8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a',
                                              '_concurrent_batch': '977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b',
                                              '_demote': '2923cf54aa396d3cfc9f3f9bbd90c6b7c9c00680203d44b146e3d61e22ce4cab'},
  'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': '35c78f6176c56301a2b662ea12d01184d478e322befd988a7bea96ef820d6296'}}
+
+# Actual descriptor publication, replace and common stripe paths.
+DESCRIPTOR_PINS = {'py_class.py': {'py_classmethod_new': '749e89c949dfb40de36fecfdf08f2f3c363eeeaa2eeacf5ded055b8bc34c7444',
+                 'py_staticmethod_new': 'f2fbc52f103e21533701c2d1ec664f2023543231105ea422310c95a7563b9faa',
+                 '_instance_field_load': '498108c520475de6f00e1d405d362451348cc801d34a67b5abf2f1872f795034',
+                 '_fields_lock_themselves': '42db361536e024c5c380b71f149ffd9da808e36ca7c42c483a1846d55f84f3d6'},
+ 'py_descriptor_members.py': {'_replace': 'fba00a311b5b716fcd6b734862ab433cf134c3e3555aaf14d767814406ef7d81',
+                              '_init': 'd8a373527796a4bafc2b71ec3461082b355e4e57659628b0fe028a1cacb4556c',
+                              '_new': 'ff82e9f51ed44f1d687778159839317a8bbdd3e01e26d7c8d8910f534780bd14'},
+ 'py_obj.py': {'_fields_lock_themselves': '94ebe0060e0fcf3b3fad1938ea3420b165fc1d7ddaefb15de57935bb010da020',
+               'pcc_gc_counts_alone': '687c1a2456ebe8dbd93ab4f07a46b6d9cb975cd432d846a22db4d7d34f5b85f2',
+               'pcc_gc_store_alone': 'b08baad3450215b0e6b995cc94368b7687e0996cf7b2b3a7e57749165203e985'},
+ 'freestanding_runtime_debug.py': {'publish_counts_alone': '463be07675577deb1a7074bfe1c5361c91cdf2301c61a140505f07b5f6a3c82b'},
+ 'freestanding_thread_kernel_pthread.py': {'pcc_container_lock': '6678866b7d0f7752235b7dd5cbb4c2f60eadae0326a1ee6b124ba8cc37eb68ba',
+                                           'pcc_container_unlock': '585bcdfce1890acdf5462154a01ad9bf001ace30b5e6f38716d12d7258279293'},
+ 'freestanding_gc_backend0_incremental.py': {'_worker_start': '9e1d6fe46fbc494e731df5a677e42161354964cbccab768e77a630af3aecded3'}}
+for file, pins in DESCRIPTOR_PINS.items():
+    PINS.setdefault(file,{}).update(pins)
 
 def translate(root=ROOT):
     root=Path(root)
@@ -136,7 +154,7 @@ def translate(root=ROOT):
     expected={"PY_FLAG_LIST_GENERATOR_FRAME":4194304,"PY_TYPE_LIST":5,
               "PY_TYPE_GEN":15,"PY_TYPE_COROUTINE":20,"PY_TYPE_TASK":28,
               "PY_TYPE_CONTINUATION":29,"PY_TYPE_VIRTUAL_THREAD":30,
-              "PY_TYPE_VTHREAD_CHANNEL":31,"PY_TYPE_EXC":12,"PY_TYPE_ITER":14,"PY_TYPE_THREAD":27,"PY_TYPE_TUPLE":7,"PY_TYPE_FUNC":9,"PY_TYPE_CLASS":10,"PY_TYPE_PROPERTY":101}
+              "PY_TYPE_VTHREAD_CHANNEL":31,"PY_TYPE_EXC":12,"PY_TYPE_ITER":14,"PY_TYPE_THREAD":27,"PY_TYPE_TUPLE":7,"PY_TYPE_FUNC":9,"PY_TYPE_CLASS":10,"PY_TYPE_PROPERTY":101,"PY_TYPE_CLASSMETHOD":102,"PY_TYPE_STATICMETHOD":103}
     for name,value in expected.items():
         wanted=normalized(ast.parse(f"{name} = {value}").body[0])
         if sum(normalized(node)==wanted for node in flag.body)!=1:
@@ -146,7 +164,7 @@ def translate(root=ROOT):
     from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
     if ABI_CONSTANTS["object.list.generator_frame_flag"]!=4194304:
         raise ValueError("unsupported private scan ABI flag")
-    for name,value in (("list",5),("gen",15),("coroutine",20),("task",28),("continuation",29),("virtual_thread",30),("vthread_channel",31),("exc",12),("iter",14),("thread",27),("tuple",7),("func",9),("class",10),("property",101)):
+    for name,value in (("list",5),("gen",15),("coroutine",20),("task",28),("continuation",29),("virtual_thread",30),("vthread_channel",31),("exc",12),("iter",14),("thread",27),("tuple",7),("func",9),("class",10),("property",101),("classmethod",102),("staticmethod",103)):
         if ABI_CONSTANTS["object.type."+name]!=value:
             raise ValueError("unsupported private scan ABI tag")
     for key,value in {
@@ -173,7 +191,11 @@ unmarked lists use the ordinary synchronized list entry. Virtual thread
 and channel pointer readers use stopped turns, not the scheduler mutex.
 Exception and iterator mutable owner slots use stopped turns too.
 Tuple construction can become tracked before its remaining plain stores;
-function members, class metadata and property docs are mutable after tracking.
+function members and class metadata are mutable after tracking.
+Descriptors publish initial owner slots before tracking. Derived property
+doc lookup may expose the tracked descriptor via gc.get_objects(); the late
+write, reinitialization, public mutations and concurrent visits all use
+the same container stripe in container mode.
 Object/flag
 identity, a successful stop and the existing exact disposition proof are
 premises. The Done value below is only the absence of a request in this
@@ -199,7 +221,16 @@ def private_list(tag: Nat, flag: Bool) -> Bool:
     return tag == 5 and flag
 
 def requires_stop(tag: Nat, flag: Bool, cext: Bool) -> Bool:
-    return cext or tag == 15 or tag == 20 or tag == 28 or tag == 29 or tag == 30 or tag == 31 or tag == 12 or tag == 14 or tag == 27 or tag == 7 or tag == 9 or tag == 10 or tag == 101 or private_list(tag, flag)
+    return cext or tag == 15 or tag == 20 or tag == 28 or tag == 29 or tag == 30 or tag == 31 or tag == 12 or tag == 14 or tag == 27 or tag == 7 or tag == 9 or tag == 10 or private_list(tag, flag)
+
+# The actual scan enters this stripe for all three exact descriptor tags.
+def descriptor_stripe(tag:Nat)->Bool:
+    return tag == 101 or tag == 102 or tag == 103
+
+# The ordinary initial private stores precede tracking. After that cut,
+# constructor-derived doc and public replacement both use the field transaction.
+def write_needs_field_transaction(tracked:Bool)->Bool:
+    return tracked
 
 def stopped_request(tag:Nat,flag:Bool,cext:Bool,concurrent:Bool,live:Bool)->Bool:
     return concurrent and live and requires_stop(tag,flag,cext)

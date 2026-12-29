@@ -129,12 +129,13 @@ checks the general theorem separately from each compile.
 concrete theorem. [Consumer tests](../../tests/python/test_eqsat.py) inject an
 incorrect extraction, check the ordinary worker on acceptance and rejection,
 and compare structured, text, indexed, decoded and native results. Export
-the arithmetic, call, tagged-value and map theorems for a separate check
+the arithmetic, call, tagged-value, handler and map theorems for a separate check
 with the following commands.
 
 ```sh
 uv run --frozen python -m pcc.proof export "$CERT" pcc/proof/eqsat.py \
-    pcc/proof/eqsat_call.py pcc/proof/eqsat_tagged.py pcc/proof/eqsat_map.py
+    pcc/proof/eqsat_call.py pcc/proof/eqsat_tagged.py pcc/proof/eqsat_star.py \
+    pcc/proof/eqsat_map.py
 uv run --frozen python -m pcc.proof.recheck "$CERT"
 ```
 
@@ -147,7 +148,7 @@ binary. It checks scalar cancellation, a tagged mask and both a literal and
 an opaque keyword mapping with pcc0 and pcc1, then compares the program's
 output with CPython.
 
-The same bounded graph has two other Python consumers. Each has a separate
+The same bounded graph has three other Python consumers. Each has a separate
 checker and keeps the ordinary route on rejection.
 
 - [Call packing](../../pcc/ir/eqsat/calls.py) proposes a vector for a single
@@ -172,10 +173,42 @@ checker and keeps the ordinary route on rejection.
   Heap integers, user-defined operators and exceptional truth tests keep
   their ordinary lowering. No observed Python object is replaced.
 
-The two checks assume faithful lowering of the selected operations. They
+- [Exception group handlers](../../pcc/ir/eqsat/handlers.py) move the private
+  `ExceptStar` box through each clause and eliminate it at the final merge.
+  For up to 16 clauses the [parser](../../pcc/frontends/python/except_star.py)
+  can keep the remainder, matched subgroup and raised exceptions in local
+  slots. Only a nonempty remainder or a new exception materializes the merge
+  context. The [proof](../../pcc/proof/eqsat_star.py) relates both traces for
+  arbitrary selection results, including a failed type check after the group
+  is exhausted. A proposed sequence must contain every original clause in
+  order. The [runtime](../../pcc/stdlib/_pcc_exception_groups.py) still calls
+  the live split and derive hooks and owns traceback and exception state.
+  The [exception owner](../../pcc/runtime/py/py_exc_objects.py) keeps the
+  message, original child tuple and display data in one traced member slot.
+  The snapshot theorem covers changes to public arguments and attributes.
+  Group layout conflicts are checked when the class is constructed.
+
+These checks assume faithful lowering of the selected operations. They
 do not establish the semantics of every descriptor, binder, collector or
 target instruction. The regression programs exercise these boundaries
 separately from the arithmetic theorem.
+
+The [async yield graph](../../pcc/ir/eqsat/async_yield.py) can carry the
+origin of a value in the existing resume word. Only a compiler-generated
+`Yielded(value)` can be replaced. The [packing proof](../../pcc/proof/eqsat_yield.py)
+checks the low 22 bits (resume index and wait bit), the 20-bit delegate
+cell, the 20-bit source line and bit 62. A set bit 62 with a positive
+cell still steps the delegate. A set bit with cell zero means the async
+generator itself yielded. Both fit a signed word even when the throw
+protocol temporarily negates the state. If the layout or the proposed
+payload fails validation, the compiler keeps the wrapper.
+[Regression tests](../../tests/python/test_async_yield_state.py) exercise
+both runtime readers and pass the same object through a yield and an await.
+A positive delegate cell takes precedence even when an awaitable passes
+a wrapper object. A separate [send proof](../../pcc/proof/await_send.py)
+checks one explicit resume of a coroutine or a freshly loaded method on
+a foreign iterator. Resolution, argument identities and failures remain
+observable. The ordinary next, throw and close operations stay separate.
 
 For the one-input i32 map, [the lifting theorem](../../pcc/proof/eqsat_map.py)
 extends the scalar check to arbitrary lane sequences and bounds the padded
