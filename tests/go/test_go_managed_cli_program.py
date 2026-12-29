@@ -1,15 +1,10 @@
 """Actual typed managed Go main, not the bare syscall-only scalar startup."""
-import subprocess
-
 import pytest
 
 from pcc.frontends.go import GO_MAIN_SYMBOL, GoDiagnostic, UnsupportedGo, compile_go
 from pcc.frontends.go.scalar_slice_group import compile_ordinary_managed_go_program
 from pcc.driver.cli_program_link import PROGRAM_TARGETS
-from pcc.driver.cli_go_program import (
-    compile_go_program,
-    link_go_program, link_managed_go_program,
-)
+from pcc.driver.cli_go_program import link_go_program, link_managed_go_program
 
 TARGET = "x86_64-unknown-linux-gnu"
 SOURCE = """package main
@@ -58,16 +53,6 @@ def test_managed_program_rejects_bare_link_and_another_target():
         link_go_program(p.module,TARGET)
     with pytest.raises(ValueError,match="no qualified managed Go program"):
         link_managed_go_program(p,"arm64-apple-darwin",archive="a",companion="b")
-
-
-@pytest.mark.integration
-def test_managed_program_runs_on_this_host(tmp_path,pcc_runtime_archive,capsys,monkeypatch):
-    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE",str(pcc_runtime_archive))
-    source=tmp_path/"slices.go"; source.write_text(SOURCE)
-    output=tmp_path/"slices"
-    assert compile_go_program(str(source),str(output),print)==0,capsys.readouterr()
-    ran=subprocess.run([str(output)],capture_output=True,timeout=30)
-    assert (ran.returncode,ran.stdout,ran.stderr)==(0,b"",b"212\n")
 
 
 @pytest.mark.parametrize("target",PROGRAM_TARGETS)

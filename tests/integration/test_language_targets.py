@@ -12,6 +12,7 @@ import pytest
 from pcc.driver.cli_core import cli_main
 from pcc.driver.cli_program_link import PROGRAM_TARGETS, WASM64, WINDOWS
 from pcc.frontends.python.pipeline_targets import host_target_triple
+from tests.go.test_go_managed_cli_program import SOURCE as MANAGED_GO
 from tests.wasm64_host import UNAVAILABLE, run_script
 
 pytestmark = pytest.mark.integration
@@ -23,6 +24,8 @@ PROGRAMS = {
                  "std::puts(text.c_str()); }\n", "42\n", ""),
     "main.py": ("print(sum(value for value in range(4, 10) if value != 9) + 12)\n", "42\n", ""),
     "main.go": ("package main\nfunc main() { println(6 * 7) }\n", "", "42\n"),
+    # Slices that the managed runtime collects.
+    "slices.go": (MANAGED_GO, "", "212\n"),
     "main.rs": ("fn main() { let six = 6; println!(\"{}\", six * 7); }\n", "42\n", ""),
     "Main.java": ("public class Main { int six = 6; public static void main(String[] args) "
                   "{ System.out.println(new Main().six * 7); } }\n", "42\n", ""),
