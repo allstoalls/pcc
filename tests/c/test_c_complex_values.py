@@ -433,3 +433,77 @@ def test_gnu_imaginary_literals_native_and_legacy_parser_agree():
     from pcc.frontends.c.parse.ast_normalize import normalize
     source = "__complex__ double a = 1.0i; __complex float b = 1e0jF; _Complex c = 0x1.8p1J;"
     assert normalize(CParser().parse(source)) == normalize(CParseDriver().parse(source))
+
+
+GNU_COMPONENTS = r"""
+#include <stdio.h>
+typedef double _Complex cd;
+cd z = 1.0+2.0i;
+cd a[2];
+cd make(void) { return 3.0+4.0i; }
+int main(void) {
+ int i=0;
+ __real__ a[i++] = 5.0;
+ __imag__ a[0] = 6.0;
+ __real__ z += 2.0;
+ (__imag__ z)++;
+ double *r=&__real__ z; *r += 2;
+ double *m=&__imag__ a[0]; *m=7;
+ if (i != 1 || __real__ a[0]!=5 || __imag__ a[0]!=7 || __real__ z!=5 || __imag__ z!=3) return 1;
+ if (__real__ make()!=3 || __imag__ make()!=4) return 2;
+ if (sizeof(__real__ z)!=sizeof(double) || _Generic(__imag__ z, double:1, default:0)!=1) return 3;
+ int n=8; __real__ n=12; if (n!=12 || __imag__ n++!=0 || n!=13) return 4;
+ enum { E=9 }; if (__real__ E!=9 || __imag__ E!=0) return 5;
+ float _Complex f=1.0f+2.0fi; float *fp=&__imag__ f; *fp=6.0f;
+ if (__real__ f!=1.0f || __imag__ f!=6.0f || sizeof(__imag__ f)!=sizeof(float)) return 6;
+ printf("parts-ok\n"); return 0;
+}
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=LOWERING_UNAVAILABLE)
+@pytest.mark.parametrize("optimize", [False, True])
+def test_gnu_component_read_write_address_and_evaluation_once(tmp_path, optimize):
+    from tests.owned_c_corpus import run_owned_c_corpus
+    unit = TranslationUnit("parts.c", str(tmp_path / "parts.c"), GNU_COMPONENTS)
+    result = run_owned_c_corpus(CEvaluator(), [unit], timeout=60, optimize=optimize)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "parts-ok\n", "")
+
+
+@pytest.mark.parametrize("source", ["int f(void){int x=1; __imag__ x=2; return x;}",
+    "double *f(void){double x=1; return &__imag__ x;}",
+    "int f(void){int x=1; ++__imag__ x; return x;}",
+    "int f(void){int *p=0; return __real__ p;}"])
+def test_gnu_component_rejects_invalid_lvalues_and_operands(source):
+    ev=CEvaluator()
+    unit=TranslationUnit("bad.c", "bad.c", source)
+    with pytest.raises((CodegenError, SemanticError)):
+        ev.compile_translation_units([unit], use_system_cpp=False, use_compile_cache=False)
+
+
+def test_gnu_component_native_and_legacy_parser_agree():
+    from pcc.frontends.c.parse.c_parser import CParser
+    from pcc.frontends.c.parse.c_parse_driver import CParseDriver
+    from pcc.frontends.c.parse.ast_normalize import normalize
+    source = "_Complex double x; int f(void){__real__ x=1.0; return __imag x==0.0;}"
+    assert normalize(CParser().parse(source)) == normalize(CParseDriver().parse(source))
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
+def test_gnu_x87_component_address_and_rvalue(tmp_path):
+    from tests.owned_c_corpus import run_owned_c_corpus
+    source=r"""
+long double _Complex make(void) { return 3.0L + 4.0iL; }
+int main(void) {
+    long double _Complex x;
+    __real__ x=1.0L; __imag__ x=2.0L;
+    long double *p=&__imag__ x; *p=5.0L;
+    return __real__ x!=1.0L || __imag__ x!=5.0L || __imag__ make()!=4.0L
+        || sizeof(__imag__ x)!=sizeof(long double);
+}
+"""
+    unit=TranslationUnit("parts_x87.c",str(tmp_path/"parts_x87.c"),source)
+    result=run_owned_c_corpus(CEvaluator(),[unit],timeout=60)
+    assert (result.returncode,result.stdout,result.stderr)==(0,"","")

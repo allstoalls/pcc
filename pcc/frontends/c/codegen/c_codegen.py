@@ -33,6 +33,7 @@ from pcc.frontends.c.codegen.c_declaration_state import (
 )
 from pcc.frontends.c.codegen.c_layout import (
     BitFieldRef,
+    complex_element_type,
     floating_ir_width,
     StructFieldLayout,
     StructStorageSegment,
@@ -2583,12 +2584,20 @@ class CCodeGenerator(
             # load that comes with the address is dead and is removed later.
             self._unread_lvalue = node.lvalue
         if node.op == "=":
-            lv, lv_addr = self.codegen(node.lvalue)
+            if isinstance(node.lvalue, c_ast.UnaryOp) and node.lvalue.op in ("__real__", "__imag__"):
+                lv_addr = self._codegen_lvalue_address(node.lvalue)
+                lv = self._zero_initializer(lv_addr.type.pointee)
+                if self._is_unsigned_pointee(lv_addr):
+                    self._tag_unsigned(lv)
+            else:
+                lv, lv_addr = self.codegen(node.lvalue)
             rv, _ = self.codegen(node.rvalue)
         else:
             # E1 op= E2 must see what a call in E2 stores to E1 (C17 6.5.16.2p3).
             rv, _ = self.codegen(node.rvalue)
             lv, lv_addr = self.codegen(node.lvalue)
+        if isinstance(node.lvalue, c_ast.UnaryOp) and node.lvalue.op in ("__real__", "__imag__") and lv_addr is None:
+            raise CodegenError("complex component assignment requires an lvalue")
         if lv is None or rv is None:
             return ir.Constant(int64_t, 0), None
         result = None
@@ -2844,6 +2853,8 @@ class CCodeGenerator(
         if isinstance(node, c_ast.Constant):
             return node.type in ('string', 'wstring')
         if isinstance(node, c_ast.UnaryOp):
+            if node.op in ("__real__", "__imag__"):
+                return self._is_stored_lvalue_shape(node.expr)
             return node.op == '*'
         if isinstance(node, c_ast.StructRef):
             return node.type == '->' or (node.type == '.' and self._is_stored_lvalue_shape(node.name))
@@ -2869,6 +2880,11 @@ class CCodeGenerator(
         if isinstance(node, c_ast.Constant) and node.type in ('string', 'wstring'):
             return
         if isinstance(node, c_ast.UnaryOp) and node.op == '*':
+            return
+        if isinstance(node, c_ast.UnaryOp) and node.op in ("__real__", "__imag__"):
+            self._validate_address_shape(node.expr, defer_generic=defer_generic)
+            if not defer_generic and node.op == "__imag__" and not _is_complex_ir_type(self._infer_sizeof_operand_ir_type(node.expr)):
+                raise CodegenError("imaginary component of a real value is not an lvalue")
             return
         if isinstance(node, c_ast.Cast) and isinstance(node.expr, c_ast.InitList):
             return
@@ -3015,6 +3031,16 @@ class CCodeGenerator(
                 self._tag_unsigned_return(address)
             return address
         if isinstance(node, c_ast.UnaryOp):
+            if node.op in ("__real__", "__imag__"):
+                operand_type = self._infer_sizeof_operand_ir_type(node.expr)
+                element = self._complex_component_type(operand_type)
+                if not _is_complex_ir_type(operand_type) and node.op == "__imag__":
+                    raise CodegenError("imaginary component of a real value is not an lvalue")
+                address = self._codegen_lvalue_address(node.expr)
+                if _is_complex_ir_type(operand_type):
+                    address = self._complex_component_address(address, 0 if node.op == "__real__" else 1)
+                self._set_expr_ir_type(node, element)
+                return address
             # &*p cancels the dereference, but not evaluation of p.
             pointer, _binding = self.codegen(node.expr)
             if not isinstance(getattr(pointer, 'type', None), ir.PointerType):
@@ -3079,6 +3105,14 @@ class CCodeGenerator(
         self._set_expr_ir_type(node, address.type.pointee)
         return address
 
+    def _complex_component_type(self, operand_type):
+        if _is_complex_ir_type(operand_type):
+            self._require_complex_arithmetic(operand_type)
+            return complex_element_type(operand_type)
+        if isinstance(operand_type, ir.IntType) or self._is_floating_ir_type(operand_type):
+            return operand_type
+        raise CodegenError("GNU complex component requires an arithmetic operand")
+
     def codegen_UnaryOp(self, node):
 
         result = None
@@ -3086,6 +3120,8 @@ class CCodeGenerator(
 
         if node.op in ("p++", "p--", "++", "--"):
             lv, lv_addr = self.codegen(node.expr)
+            if isinstance(node.expr, c_ast.UnaryOp) and node.expr.op in ("__real__", "__imag__") and lv_addr is None:
+                raise CodegenError("complex component increment requires an lvalue")
             if lv is None:
                 return ir.Constant(int64_t, 0), None
             if _is_complex_ir_type(lv.type):
@@ -3123,6 +3159,26 @@ class CCodeGenerator(
             else:
                 self._safe_store(new_val, lv_addr)
                 result = lv if is_post else new_val
+
+        elif node.op in ("__real__", "__imag__"):
+            operand_type = self._infer_sizeof_operand_ir_type(node.expr)
+            element = self._complex_component_type(operand_type)
+            self._set_expr_ir_type(node, element)
+            if _is_complex_ir_type(operand_type) and self._is_stored_lvalue_shape(node.expr):
+                address = self._codegen_lvalue_address(node)
+                value = self._safe_load(address)
+                if self._is_unsigned_pointee(address):
+                    self._tag_unsigned(value)
+                return value, address
+            operand, address = self.codegen(node.expr)
+            if _is_complex_ir_type(operand_type):
+                return self._complex_parts(operand)[0 if node.op == "__real__" else 1], None
+            if node.op == "__real__":
+                return operand, address
+            zero = self._zero_initializer(element)
+            if self._is_unsigned_val(operand):
+                self._tag_unsigned(zero)
+            return zero, None
 
         elif node.op == "*":
             if (
@@ -4963,6 +5019,8 @@ class CCodeGenerator(
             return self._resolve_ast_type(node.to_type.type)
 
         if isinstance(node, c_ast.UnaryOp):
+            if node.op in ("__real__", "__imag__"):
+                return self._complex_component_type(self._infer_sizeof_operand_ir_type(node.expr))
             if node.op == "&":
                 return ir.PointerType(self._infer_unevaluated_address_pointee(node.expr))
             if node.op == "*":
@@ -5509,6 +5567,12 @@ class CCodeGenerator(
             return self._generic_type_key_from_type(node.to_type.type)
 
         if isinstance(node, c_ast.UnaryOp):
+            if node.op in ("__real__", "__imag__"):
+                key = self._generic_expr_type_key(node.expr, value_context=value_context)
+                if self._generic_is_base_key(key) and "_Complex" in key[2]:
+                    names = tuple(name for name in key[2] if name != "_Complex") or ("double",)
+                    return ("base", key[1], names)
+                return key
             if node.op == "&":
                 # Address formation suppresses lvalue/array/function value
                 # conversions; pointer-to-array is not pointer-to-pointer.

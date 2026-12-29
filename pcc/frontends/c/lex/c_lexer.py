@@ -101,7 +101,7 @@ class CLexer(object):
     ##
     keywords = (
         '_ALIGNAS', '_ALIGNOF', '_BOOL', '_COMPLEX', '_FLOAT16', '_GENERIC',
-        '_NORETURN', '_STATIC_ASSERT', '_THREAD_LOCAL',
+        '_NORETURN', '_STATIC_ASSERT', '_THREAD_LOCAL', '_REAL', '_IMAG',
         'AUTO', 'BREAK', 'CASE', 'CHAR', 'CONST',
         'CONTINUE', 'DEFAULT', 'DO', 'DOUBLE', 'ELSE', 'ENUM', 'EXTERN',
         'FLOAT', 'FOR', 'GOTO', 'IF', 'INLINE', 'INT', 'INT128', 'LONG',
@@ -121,6 +121,12 @@ class CLexer(object):
             keyword_map['_Alignof'] = keyword
         elif keyword == '_COMPLEX':
             keyword_map['_Complex'] = keyword
+        elif keyword == '_REAL':
+            keyword_map['__real'] = keyword
+            keyword_map['__real__'] = keyword
+        elif keyword == '_IMAG':
+            keyword_map['__imag'] = keyword
+            keyword_map['__imag__'] = keyword
         elif keyword == '_FLOAT16':
             keyword_map['_Float16'] = keyword
         elif keyword == '_GENERIC':

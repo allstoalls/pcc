@@ -25,11 +25,11 @@ except ImportError:  # pragma: no cover - non-POSIX fallback
     fcntl = None
 
 
-_DEFAULT_PLY_LEXTAB = "pcc_frontends_c_lextab_v16"
+_DEFAULT_PLY_LEXTAB = "pcc_frontends_c_lextab_v17"
 # Optimized PLY reuses any cached table whose actions still bind, without a
 # grammar-signature check, and every checkout shares this cache directory.
 # Bump the version whenever a grammar rule changes.
-_DEFAULT_PLY_YACCTAB = "pcc_yacctab_v21"
+_DEFAULT_PLY_YACCTAB = "pcc_yacctab_v22"
 
 
 def _default_ply_cache_dir():
@@ -2167,8 +2167,10 @@ class CParser(PLYParser):
                             | MINUS
                             | NOT
                             | LNOT
+                            | _REAL
+                            | _IMAG
         """
-        p[0] = p[1]
+        p[0] = {"__real": "__real__", "__imag": "__imag__"}.get(p[1], p[1])
 
     def p_postfix_expression_1(self, p):
         """ postfix_expression  : primary_expression """

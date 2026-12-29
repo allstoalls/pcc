@@ -1438,8 +1438,10 @@ class CParserActions(PLYParser):
                                 | MINUS
                                 | NOT
                                 | LNOT
+                                | _REAL
+                                | _IMAG
             """
-        p[0] = p[1]
+        p[0] = {'__real': '__real__', '__imag': '__imag__'}.get(p[1], p[1])
 
     def p_postfix_expression_1(self, p):
         """ postfix_expression  : primary_expression """
