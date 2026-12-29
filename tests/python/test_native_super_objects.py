@@ -248,6 +248,69 @@ class B(A):
         sup.__init__(x)
 print(B(4).x)
 ''',
+    'proxy_members': '''\
+class Parent:
+    def read(self): return 1
+
+class Child(Parent):
+    def fields(self):
+        print(super().__thisclass__ is Child, super().__self__ is self,
+              super().__self_class__ is type(self), super().__class__ is super)
+        print(type(super().__thisclass__()) is Child)
+
+    @classmethod
+    def owners(cls):
+        print(super().__self__ is cls, super(Child, cls).__self_class__ is cls)
+
+    def unbound(self):
+        for proxy in (super(Child), super(Child, None)):
+            print(proxy.__thisclass__ is Child, proxy.__self__ is None,
+                  proxy.__self_class__ is None, proxy.__class__ is super)
+        print(super(Child, None).__thisclass__ is Child)
+        try:
+            super(Child, None).read()
+        except AttributeError as error:
+            print(error)
+        try:
+            print(super(Child, Parent()).__class__)
+        except TypeError:
+            print("invalid receiver")
+
+class Leaf(Child): pass
+
+leaf = Leaf()
+leaf.fields()
+Leaf.owners()
+leaf.unbound()
+
+class Field:
+    def __get__(self, obj, owner):
+        return (obj is leaf, owner.__name__)
+
+class Fails:
+    def __get__(self, obj, owner):
+        raise AttributeError("from descriptor")
+
+saved = super(Child, leaf)
+Parent.__self__ = Field()
+Parent.__thisclass__ = "shadow"
+Parent.__self_class__ = Fails()
+print(saved.__self__, saved.__thisclass__, saved.read())
+try:
+    print(saved.__self_class__)
+except AttributeError as error:
+    print(error)
+
+class Base:
+    __class__ = "ignored"
+    __thisclass__ = "base"
+
+class Derived(Base):
+    def show(self):
+        print(super().__class__ is super, super().__thisclass__)
+
+Derived().show()
+''',
     'class_cell': '''\
 class A:
     def f(self): return [__class__, (__class__, 1), str(__class__), isinstance(self, __class__)]

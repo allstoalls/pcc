@@ -1687,8 +1687,8 @@ class CallExpressionLoweringMixin:
         native_fileinput = self._emit_native_fileinput_call(expr)
         if native_fileinput is not None:
             return native_fileinput
-        if (name == "super" and len(expr.args) in (0, 2) and not expr.kwargs
-                and not self._has_starred_unpack(expr.args)):
+        if (name == "super" and len(expr.args) <= 2 and not expr.kwargs
+                and not self._has_unpacked_operands(expr.args, expr.kwargs)):
             return self._emit_super_object(expr)
         if name == "slice":
             if (expr.kwargs or len(expr.args) < 1 or len(expr.args) > 3

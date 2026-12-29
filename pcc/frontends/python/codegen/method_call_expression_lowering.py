@@ -3087,6 +3087,9 @@ class MethodCallExpressionLoweringMixin:
                 return self._emit_none_literal()
             sources = (self.class_lowering.defining_class_expr(expr.span),
                        Name(span=expr.span, ty=DynType(name="dyn"), ident=receiver_param.name))
+        elif len(sources) == 1:
+            # An explicit class alone leaves super unbound, even in a method.
+            sources = (sources[0], NoneLit(span=expr.span, ty=NoneType(name="None")))
         return self._emit_owned_operand_runtime_call(expr, "py_super_new", 2, operand_exprs=sources)
 
     def _emit_super_bound_attribute(self, super_args, attr_name, from_class, span):

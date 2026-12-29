@@ -4248,11 +4248,27 @@ def _super_c_start(receiver, from_cls):
     return pcc_capi_super_start(receiver, from_cls)
 
 
+def _super_proxy_member(start, from_cls, receiver, name):
+    """NEW metadata of the proxy itself, only after a clean MRO miss."""
+    if _strs_eq(name, cstr("__thisclass__")) != 0:
+        value = from_cls
+    elif _strs_eq(name, cstr("__self__")) != 0:
+        value = receiver
+    elif _strs_eq(name, cstr("__self_class__")) != 0:
+        value = start
+    else:
+        return _super_raise_missing(name)
+    py_incref(value)
+    return value
+
+
 @c_abi_export("pcc_class_super_c_getattr")
 def _super_c_getattr(start, from_cls, receiver, name):
+    if _strs_eq(name, cstr("__class__")) != 0:
+        return py_builtin_type_for_tag(-3)
     result = pcc_capi_super_getattr(start, from_cls, receiver, name)
     if ptr_is_null(result) != 0 and py_err_occurred() == 0:
-        return _super_raise_missing(name)
+        return _super_proxy_member(start, from_cls, receiver, name)
     return result
 
 
@@ -4280,6 +4296,8 @@ def _super_own_function(from_cls, receiver, name, code, out_self):
     receiver's MRO has under ``name``, or NULL when py_super_getattr must
     answer. ``out_self`` gets ``receiver`` for a function that binds it, and
     ``code`` itself is returned when it is the method's compiled entry."""
+    if load_i8(name, 0) == 95 and _strs_eq(name, cstr("__class__")) != 0:
+        return null()
     if not _ptr_is_class(from_cls) or ptr_is_null(_super_c_start(receiver, from_cls)) == 0:
         return null()
     start_cls = _super_start_type(receiver, from_cls)
@@ -4369,14 +4387,20 @@ def _super_lookup(start_cls, from_cls, receiver, name, out_self):
     if ptr_is_null(name) != 0:
         py_raise_owned(py_exc_new(3, cstr("super(): attribute name is NULL")))
         return null()
-    if ptr_is_null(start_cls) != 0:
-        start_cls = _super_start_type(receiver, from_cls)
+    unbound: int = ptr_eq(receiver, global_load_ptr("py_None"))
     start: int = -1
-    if ptr_is_null(start_cls) == 0 and _ptr_is_class(start_cls):
-        start_cls = start_cls
-        start = _super_mro_index(start_cls, from_cls)
-    if start < 0:
-        return _super_raise_not_subtype(receiver, start_cls, from_cls)
+    if unbound == 0:
+        if ptr_is_null(start_cls) != 0:
+            start_cls = _super_start_type(receiver, from_cls)
+        if ptr_is_null(start_cls) == 0 and _ptr_is_class(start_cls):
+            start = _super_mro_index(start_cls, from_cls)
+        if start < 0:
+            return _super_raise_not_subtype(receiver, start_cls, from_cls)
+    # Only __class__ bypasses the search, and even it requires a valid super.
+    if _strs_eq(name, cstr("__class__")) != 0:
+        return py_builtin_type_for_tag(-3)
+    if unbound != 0:
+        return _super_proxy_member(receiver, from_cls, receiver, name)
     if _strs_eq(name, cstr("__new__")) != 0:
         _super_new_prepare(start_cls)
         if py_err_occurred() != 0:
@@ -4430,7 +4454,7 @@ def _super_lookup(start_cls, from_cls, receiver, name, out_self):
             return null()
         if ptr_is_null(blocked) == 0:
             return _super_raise_builtin_gap(blocked_name, name)
-        return _super_raise_missing(name)
+        return _super_proxy_member(start_cls, from_cls, receiver, name)
     instance = receiver
     if ptr_eq(receiver, start_cls) != 0:
         instance = null()
@@ -4461,23 +4485,19 @@ def _super_lookup(start_cls, from_cls, receiver, name, out_self):
 
 
 def _super_object_getattribute_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
-    # super_getattro: the search after the stored class, except for the names
-    # the object answers itself.
+    # Read the stored operands without dispatch. A descriptor in the MRO
+    # can shadow the public names without changing these operands.
     receiver = py_tuple_get(args, 0)
     name = py_tuple_get(args, 1)
     text = py_str_utf8(name)
     result = null()
-    if _names_contain(cstr(" __class__ __thisclass__ __self__ __self_class__ "), text) != 0:
+    if _strs_eq(text, cstr("__class__")) != 0:
         result = py_obj_getattr_default(receiver, text)
     else:
         start = py_obj_getattr_default(receiver, cstr("__self_class__"))
         this = py_obj_getattr_default(receiver, cstr("__thisclass__"))
         obj = py_obj_getattr_default(receiver, cstr("__self__"))
-        if ptr_eq(start, global_load_ptr("py_None")) != 0:
-            # super(type), which is bound to no object.
-            _super_raise_missing(text)
-        else:
-            result = py_super_getattr(start, this, obj, text)
+        result = py_super_getattr(start, this, obj, text)
         py_decref(start)
         py_decref(this)
         py_decref(obj)
@@ -4533,32 +4553,12 @@ def _super_object_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     result = null()
     if count == 3:
         receiver = py_tuple_get(args, 2)
-        if ptr_eq(receiver, global_load_ptr("py_None")) != 0:
-            result = _super_unbound(from_cls)
-        else:
-            result = py_super_new(from_cls, receiver)
+        result = py_super_new(from_cls, receiver)
         py_decref(receiver)
     else:
-        result = _super_unbound(from_cls)
+        result = py_super_new(from_cls, global_load_ptr("py_None"))
     py_decref(from_cls)
     return result
-
-
-def _super_unbound(from_cls):
-    """NEW ``super(from_cls)``, bound to no object."""
-    if not _ptr_is_class(from_cls):
-        return _super_raise_not_type(from_cls)
-    cls = py_builtin_type_for_tag(-3)
-    if ptr_is_null(cls) != 0:
-        return null()
-    made = py_instance_new(cls)
-    py_decref(cls)
-    if ptr_is_null(made) == 0:
-        none = global_load_ptr("py_None")
-        py_instance_setattr(made, cstr("__thisclass__"), from_cls)
-        py_instance_setattr(made, cstr("__self__"), none)
-        py_instance_setattr(made, cstr("__self_class__"), none)
-    return made
 
 
 @c_abi_export("py_super_type_init")
@@ -4591,9 +4591,13 @@ def py_super_new(from_cls, receiver):
     if ptr_is_null(start) != 0:
         if not _ptr_is_class(from_cls):
             return _super_raise_not_type(from_cls)
-        start = _super_start_type(receiver, from_cls)
-        if ptr_is_null(start) != 0 or _super_mro_index(start, from_cls) < 0:
-            return _super_raise_not_subtype(receiver, start, from_cls)
+        if ptr_eq(receiver, global_load_ptr("py_None")) != 0:
+            # super(T) and super(T, None) are the same unbound proxy.
+            start = receiver
+        else:
+            start = _super_start_type(receiver, from_cls)
+            if ptr_is_null(start) != 0 or _super_mro_index(start, from_cls) < 0:
+                return _super_raise_not_subtype(receiver, start, from_cls)
     cls = py_builtin_type_for_tag(-3)
     if ptr_is_null(cls) != 0:
         return null()
