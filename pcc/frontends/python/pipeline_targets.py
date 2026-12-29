@@ -28,6 +28,12 @@ def windows_host_machine() -> str:
     # Use that same query without asking for release/version information.
     machine = str(platform._get_machine_win32() or "").lower()
     if not machine or machine == "unknown":
+        # A process may start without PROCESSOR_ARCHITECTURE. The build of
+        # this Python then names the machine it runs on: "64 bit (AMD64)".
+        for name in ("AMD64", "ARM64"):
+            if "(" + name + ")" in sys.version:
+                machine = name.lower()
+    if not machine or machine == "unknown":
         raise PipelineTargetError("cannot identify the Windows host architecture")
     return machine
 

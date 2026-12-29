@@ -62,8 +62,11 @@ def regular_bytes(path: Path, limit: int) -> bytes:
         return (value.st_dev, value.st_ino, value.st_mode, value.st_size,
                 value.st_mtime_ns, value.st_ctime_ns)
 
+    # Windows gives a path and an open handle different device and change times.
+    same = (stable(status) == stable(opened) if os.name != "nt" else
+            os.path.samestat(status, opened) and status.st_mtime_ns == opened.st_mtime_ns)
     if (len(value) != opened.st_size or len(value) > limit
-            or stable(status) != stable(opened) or stable(opened) != stable(after)):
+            or not same or stable(opened) != stable(after)):
         raise ValueError("source input changed during bounded read: " + str(path))
     return value
 
