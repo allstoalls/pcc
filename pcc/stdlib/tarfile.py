@@ -392,6 +392,8 @@ class _Stream:
                     import zlib
                 except ImportError:
                     raise CompressionError("zlib module is not available") from None
+                if not zlib.ZLIB_RUNTIME_VERSION:
+                    raise CompressionError("the zlib library is not available")
                 self.zlib = zlib
                 self.crc = zlib.crc32(b"")
                 if mode == "r":
@@ -2058,9 +2060,15 @@ class TarFile(object):
             raise ValueError("mode must be 'r', 'w' or 'x'")
 
         try:
+            import zlib
             from gzip import GzipFile
         except ImportError:
             raise CompressionError("gzip module is not available") from None
+        # The PCC zlib port deliberately retains checksums without a
+        # dynamic provider. Treat that state like an unavailable codec,
+        # before GzipFile opens a file or constructs a decompressor.
+        if not zlib.ZLIB_RUNTIME_VERSION:
+            raise CompressionError("the zlib library is not available")
 
         try:
             mtime = kwargs.pop("mtime", None)
