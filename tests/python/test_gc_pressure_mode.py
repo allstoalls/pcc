@@ -41,6 +41,7 @@ class Pressure:
             load_i32=lambda name, offset: self.cells.get(name, 0),
             load_i64=lambda name, offset: self.cells.get(name, 0),
             store_i32=lambda name, offset, value: self.cells.__setitem__(name, value),
+            atomic_load_i32=lambda name, offset, order: self.cells.get(name, 0),
             atomic_load_i64=lambda name, offset, order: self.cells.get(name, 0),
             atomic_store_i32=lambda name, offset, value, order: self.cells.__setitem__(name, value),
             atomic_store_i64=lambda name, offset, value, order: self.cells.__setitem__(name, value),

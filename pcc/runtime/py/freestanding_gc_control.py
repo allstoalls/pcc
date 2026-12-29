@@ -9,6 +9,7 @@ C ABI.
 from pcc import i64
 from pcc.extern import c_abi_export, c_void, extern
 from pcc.unsafe import (
+    atomic_store_i32,
     atomic_load_i32,
     atomic_load_i64,
     atomic_rmw_i64,
@@ -29,22 +30,22 @@ pcc_gc_tracked_count_flush = extern("pcc_gc_tracked_count_flush", (), c_void)
 
 @c_abi_export("py_gc_init")
 def py_gc_init() -> None:
-    store_i32(global_addr("py_gc_enabled"), 0, 1)
+    atomic_store_i32(global_addr("py_gc_enabled"), 0, 1, "release")
 
 
 @c_abi_export("py_gc_enable")
 def py_gc_enable() -> None:
-    store_i32(global_addr("py_gc_enabled"), 0, 1)
+    atomic_store_i32(global_addr("py_gc_enabled"), 0, 1, "release")
 
 
 @c_abi_export("py_gc_disable")
 def py_gc_disable() -> None:
-    store_i32(global_addr("py_gc_enabled"), 0, 0)
+    atomic_store_i32(global_addr("py_gc_enabled"), 0, 0, "release")
 
 
 @c_abi_export("py_gc_is_enabled")
 def py_gc_is_enabled() -> i64:
-    if load_i32(global_addr("py_gc_enabled"), 0) != 0:
+    if atomic_load_i32(global_addr("py_gc_enabled"), 0, "acquire") != 0:
         return 1
     return 0
 
@@ -107,19 +108,19 @@ def py_gc_get_stat(generation: i64, field: i64) -> i64:
 @c_abi_export("py_gc_get_threshold")
 def py_gc_get_threshold(generation: i64) -> i64:
     if generation == 0:
-        return load_i32(global_addr("py_gc_threshold0"), 0)
+        return atomic_load_i32(global_addr("py_gc_threshold0"), 0, "acquire")
     if generation == 1:
-        return load_i32(global_addr("py_gc_threshold1"), 0)
+        return atomic_load_i32(global_addr("py_gc_threshold1"), 0, "acquire")
     if generation == 2:
-        return load_i32(global_addr("py_gc_threshold2"), 0)
+        return atomic_load_i32(global_addr("py_gc_threshold2"), 0, "acquire")
     return 0
 
 
 @c_abi_export("py_gc_set_threshold")
 def py_gc_set_threshold(gen0: i64, gen1: i64, gen2: i64) -> None:
     if gen0 >= 0:
-        store_i32(global_addr("py_gc_threshold0"), 0, gen0)
+        atomic_store_i32(global_addr("py_gc_threshold0"), 0, gen0, "release")
     if gen1 >= 0:
-        store_i32(global_addr("py_gc_threshold1"), 0, gen1)
+        atomic_store_i32(global_addr("py_gc_threshold1"), 0, gen1, "release")
     if gen2 >= 0:
-        store_i32(global_addr("py_gc_threshold2"), 0, gen2)
+        atomic_store_i32(global_addr("py_gc_threshold2"), 0, gen2, "release")

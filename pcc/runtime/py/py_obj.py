@@ -1833,9 +1833,9 @@ def pcc_gc_frame_leave_lifo_mapped(slots) -> None:
 
 def _gc_automatic_collection_enabled() -> int:
     # gc.disable() and threshold0 == 0 turn automatic collection off.
-    if load_i32(global_addr("py_gc_enabled"), 0) == 0:
+    if atomic_load_i32(global_addr("py_gc_enabled"), 0, "acquire") == 0:
         return 0
-    if load_i32(global_addr("py_gc_threshold0"), 0) <= 0:
+    if atomic_load_i32(global_addr("py_gc_threshold0"), 0, "acquire") <= 0:
         return 0
     return 1
 
@@ -1865,7 +1865,7 @@ def _gc_full_turn() -> int:
 def _gc_verdict_generation(handed: int) -> int:
     # The generation whose statistics count a young collection. The one that
     # judges the last piece of a full collection completes it: 2.
-    if handed != 0 and load_i32(global_addr("pcc_gc_full_phase"), 0) == 0:
+    if handed != 0 and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") == 0:
         return 2
     return 0
 
@@ -1875,9 +1875,9 @@ def _gc_generation_due(young_runs: int, middle_runs: int, pending: int, after_fu
     # than threshold1 young collections, and a full collection after more than
     # threshold2 of the middle one, once a quarter of what the last one left
     # has come to the tracked population since. pcc/proof/generations.py.
-    if middle_runs > load_i32(global_addr("py_gc_threshold2"), 0) and pending >= after_full // 4:
+    if middle_runs > atomic_load_i32(global_addr("py_gc_threshold2"), 0, "acquire") and pending >= after_full // 4:
         return 2
-    if young_runs > load_i32(global_addr("py_gc_threshold1"), 0):
+    if young_runs > atomic_load_i32(global_addr("py_gc_threshold1"), 0, "acquire"):
         return 1
     return 0
 
@@ -1922,7 +1922,7 @@ def _gc_maybe_auto_collect() -> None:
     if atomic_load_i64(global_addr("pcc_gc_full_release_head"), 0, "acquire") != 0:
         pcc_gc_backend0_full_drain_releases()
     stepped: int = 0
-    if (load_i32(global_addr("pcc_gc_full_phase"), 0) != 0
+    if (atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0
             and load_i32(global_addr("py_gc_collecting"), 0) == 0):
         stepped = _gc_full_turn()
     if atomic_load_i32(global_addr("pcc_gc_full_handover_active"), 0, "acquire") != 0:
@@ -1953,7 +1953,7 @@ def _gc_maybe_auto_collect() -> None:
         grown: int = tracked_now - atomic_load_i64(
             global_addr("pcc_gc_tracked_after_collect"), 0, "relaxed"
         )
-        if grown < load_i32(global_addr("py_gc_threshold0"), 0):
+        if grown < atomic_load_i32(global_addr("py_gc_threshold0"), 0, "acquire"):
             return
     if load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) == 0:
         # No generations: every collection is a stopped-world full one.
@@ -1961,7 +1961,7 @@ def _gc_maybe_auto_collect() -> None:
     else:
         middle_runs: int = load_i32(global_addr("pcc_gc_backend0_middle_collections"), 0)
         due: int = 0
-        if load_i32(global_addr("pcc_gc_full_phase"), 0) == 0 and completed == 0:
+        if atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") == 0 and completed == 0:
             due = _gc_generation_due(young_runs, middle_runs, pending_full, after_full)
         if completed != 0:
             pcc_gc_young_request_set(3)
@@ -1977,7 +1977,7 @@ def _gc_maybe_auto_collect() -> None:
         # goes about as fast as allocation asks the cycle to work.
         pieces: int = 1
         while (completed != 0 and pieces < 4
-                and load_i32(global_addr("pcc_gc_full_phase"), 0) != 0
+                and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0
                 and load_i32(global_addr("py_gc_collecting"), 0) == 0
                 and _gc_automatic_collection_enabled() != 0
                 and _gc_full_turn() == 2):
@@ -1989,7 +1989,7 @@ def _gc_maybe_auto_collect() -> None:
             # The request of the last piece is served. Allocation paces the
             # next turn: garbage must not take every safepoint in between.
             atomic_store_i32(pending, 0, 0, "release")
-        if completed != 0 and load_i32(global_addr("pcc_gc_full_phase"), 0) == 0:
+        if completed != 0 and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") == 0:
             # That young collection completed the full one.
             _gc_return_free_slabs()
             store_i32(global_addr("pcc_gc_backend0_young_collections"), 0, 0)

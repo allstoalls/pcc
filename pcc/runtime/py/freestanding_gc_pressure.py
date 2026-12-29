@@ -8,6 +8,7 @@ Counters distinguish requested, serviced, completed and deferred work.
 from pcc import i64
 from pcc.extern import c_abi_export, c_int32, c_int64, c_void, extern
 from pcc.unsafe import (
+    atomic_load_i32,
     atomic_cas_i32,
     atomic_load_i64,
     atomic_rmw_i64,
@@ -105,9 +106,9 @@ def _pressure_allowed() -> i64:
         return 0
     if load_i32(global_addr("pcc_gc_backend_frozen"), 0) == 0:
         return 0
-    if load_i32(global_addr("py_gc_enabled"), 0) == 0:
+    if atomic_load_i32(global_addr("py_gc_enabled"), 0, "acquire") == 0:
         return 0
-    if load_i32(global_addr("py_gc_threshold0"), 0) <= 0:
+    if atomic_load_i32(global_addr("py_gc_threshold0"), 0, "acquire") <= 0:
         return 0
     if load_i32(global_addr("py_gc_collecting"), 0) != 0:
         return 0

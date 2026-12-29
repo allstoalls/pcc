@@ -100,7 +100,7 @@ def test_other_generations_are_not_proved(old, new):
 
 
 @pytest.mark.parametrize(("name", "old", "new"), [
-    (extract_generations.OBJECTS, "    if young_runs > load_i32(global_addr(\"py_gc_threshold1\"), 0):\n", "    if young_runs > 10:\n"),
+    (extract_generations.OBJECTS, "    if young_runs > atomic_load_i32(global_addr(\"py_gc_threshold1\"), 0, \"acquire\"):\n", "    if young_runs > 10:\n"),
     (extract_generations.OBJECTS, "    if tracked < base:\n", "    if tracked < 0:\n"),
     (extract_generations.TRACKING, "                if middle != 0:\n                    _middle_note(obj)\n", "                _middle_note(obj)\n"),
     (extract_generations.FULL, "    pcc_gc_middle_drop()\n", ""),

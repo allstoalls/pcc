@@ -78,7 +78,7 @@ while ptr_is_null(block) == 0:
 return total
 """,
     "_young_kept_in_middle": """
-if load_i32(global_addr("pcc_gc_full_phase"), 0) != 0:
+if atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
     return 0
 return 1 if load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 1 else 0
 """,
@@ -89,8 +89,8 @@ READ = {
     "middle_runs": "middle_runs",
     "pending": "pending",
     "after_full // 4": "quarter",
-    'load_i32(global_addr("py_gc_threshold1"), 0)': "threshold1",
-    'load_i32(global_addr("py_gc_threshold2"), 0)': "threshold2",
+    'atomic_load_i32(global_addr("py_gc_threshold1"), 0, "acquire")': "threshold1",
+    'atomic_load_i32(global_addr("py_gc_threshold2"), 0, "acquire")': "threshold2",
 }
 ORDER = {ast.Gt: "{1} < {0}", ast.GtE: "{1} <= {0}"}
 #: Where a survivor is noted, a middle collection takes the notes, and a full one drops them.
@@ -108,7 +108,7 @@ if ptr_is_null(obj) == 0:
 """
 TAKES = """
 if (required != _TRACKED and load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 2
-        and load_i32(global_addr("pcc_gc_full_phase"), 0) == 0):
+        and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") == 0):
     middle = 1
 """
 SIEVES = """
@@ -139,7 +139,7 @@ if tracked < base:
 return tracked - base
 """
 STARTS = """
-store_i32(global_addr("pcc_gc_full_phase"), 0, _PHASE_BUILD)
+atomic_store_i32(global_addr("pcc_gc_full_phase"), 0, _PHASE_BUILD, "release")
 pcc_gc_middle_drop()
 """
 #: The statements that name one of the three words, by function.

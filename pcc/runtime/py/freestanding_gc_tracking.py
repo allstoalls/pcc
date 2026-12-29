@@ -574,7 +574,7 @@ def pcc_gc_young_requested() -> i64:
 
 @c_abi_export("pcc_gc_young_log_pace_full")
 def _young_log_pace_full() -> None:
-    if load_i32(global_addr("pcc_gc_full_phase"), 0) != 0:
+    if atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
         atomic_store_i32(global_addr("pcc_gc_full_slice_pending"), 0, 1, "release")
         atomic_store_i32(
             global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release"
@@ -960,8 +960,8 @@ def _tracked_growth(tracked: i64) -> None:
     # tracing collectors (GC3 included) run whole-heap marks paced by
     # allocation debt on the shared mark worker; a full stopped-world mark
     # every threshold0 tracked objects dominated GC3's run time.
-    threshold: i64 = load_i32(global_addr("py_gc_threshold0"), 0)
-    if threshold <= 0 or load_i32(global_addr("py_gc_enabled"), 0) == 0:
+    threshold: i64 = atomic_load_i32(global_addr("py_gc_threshold0"), 0, "acquire")
+    if threshold <= 0 or atomic_load_i32(global_addr("py_gc_enabled"), 0, "acquire") == 0:
         return
     live: i64 = atomic_load_i64(
         global_addr("pcc_gc_tracked_after_collect"), 0, "relaxed"
@@ -1063,7 +1063,7 @@ def py_gc_untrack(obj: c_ptr) -> None:
 @c_abi_export("pcc_gc_young_kept_in_middle")
 def _young_kept_in_middle() -> i64:
     """1 when the middle generation takes what this young collection keeps."""
-    if load_i32(global_addr("pcc_gc_full_phase"), 0) != 0:
+    if atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
         return 0
     return 1 if load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 1 else 0
 
@@ -1106,7 +1106,7 @@ def pcc_gc_tracked_materialize() -> i64:
         if young != 0:
             required = _TRACKED | young
             store_i32(global_addr("pcc_gc_tracking_young_view"), 0, 1)
-    if required == _TRACKED and load_i32(global_addr("pcc_gc_full_phase"), 0) != 0:
+    if required == _TRACKED and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
         # A complete view needs every tracked object as a node of its own:
         # a full collection in bounded stops gives up its nodes first.
         pcc_gc_backend0_full_abort()
@@ -1114,7 +1114,7 @@ def pcc_gc_tracked_materialize() -> i64:
     # generation stays as it is: an object can have one node only.
     middle: i64 = 0
     if (required != _TRACKED and load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 2
-            and load_i32(global_addr("pcc_gc_full_phase"), 0) == 0):
+            and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") == 0):
         middle = 1
     if (required != _TRACKED
             and atomic_load_i32(global_addr("pcc_gc_young_log_lost"), 0, "acquire") == 0):

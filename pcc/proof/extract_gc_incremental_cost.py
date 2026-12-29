@@ -29,13 +29,13 @@ FILES={
         '_pack': 'd530203d1c01d701fb7d9a9924b9620cbe37fa5ab442b816850f7fc0f1b948f1',
         '_release_kept': '9d8f83967947336fceb5b18e9be01a627e2aa111c063c4aff78bf08ae7099101',
         '_demote': 'd41ef1ac74b49b0faa290b157d2fd42a5099dd1c46e0efd6de9213bb9b4aef03',
-        '_finish': 'eb199cbe68d9fb71e127c197fcc0ef96fd678aef59799d134c01170b2675edf5',
-        'pcc_gc_backend0_full_abort': 'b7e40d89248387e7a869ba38ae702198d9e795da36401f5e5937e6155ba56239',
-        '_start': 'a33d403100715aae6b1c95fcc110b54a493042310caa0ced7affdfe08dfbaccf',
-        '_advance': '6eaf577d848c65dbc9f1e7562556280e709e278d2473f017680bfd190f2a06dc',
-        '_stop': '8fd8f47d25312e3da92eaa02c2827bf9cb0fc6b42d747242fd4ca456e5b80b36',
-        '_concurrent_batch': '36d693235794f81faa8c4507947d36f1f7347306e78b95141f04180861dccfb5',
-        'pcc_gc_backend0_full_step': '6b422a58853ea9ff833cd040f99c5ae8a4ba3cbe90d752c71db1d813a00e0618',
+        '_finish': '5bb97a840d88c1ec6ccfe19aa320dd6269cea088321e51d241a576c54b5da63a',
+        'pcc_gc_backend0_full_abort': 'f6fafbf1e294b6e70e73c4e25be10c5f312552198e75157e95d6be2fe5132145',
+        '_start': '7415803c251fc35833b0c2373493a36d9567c6e67fcb0c1cc8d7360657e4c4b4',
+        '_advance': '32fec243db7498d6f38438d435ab5c462c50c386ad7e53c34b3f209a245cbbc0',
+        '_stop': '2135d1c306989bbb7d8465cf4ce121bd3aa93679045f3c02f9e1a9680bd06018',
+        '_concurrent_batch': '4616d414073d6e7104d5951b6d8b7da494aa384f5b5172a90bdb0e3f5d7b92b6',
+        'pcc_gc_backend0_full_step': '59ea013b8f89124773e890fba52f7cbb6a9a49bfd948d9e32df8af6ae2ea40f3',
     },
     'freestanding_gc_backend0_collector.py': {
         '_collect': 'bb158f5d2558273aad72dd8758e2aa1bbe37dbb3c7d24ce0ca8981b57f899402',
@@ -66,7 +66,7 @@ FILES={
         '_middle_note': 'bf5e1f9b74abb668e7f1c9ea92ff60cd6cfec8a4a6d813f15f6db2f10a873d60',
         'pcc_gc_middle_drop': '649b28735a4d14f48a435c4e598ff8bc98ed6b4861f8f9fdd437c2ff17ce03df',
         '_middle_rejoin': '2dd214c022de6320a969db8055fa44f3d00a1dca219619394a37ccc0018350c5',
-        'pcc_gc_tracked_materialize': 'b803028185967f822252df65ef92e77ffe561b4661bc796251f18c4ee6833797',
+        'pcc_gc_tracked_materialize': '60419f9fa4bf210f4087de6b03eff4a2d5fbea14b250009565b37d0397ba3457',
     },
     'freestanding_gc_young_sieve.py': {
         '_gather': '9599a30285adbfead562f3770559c7bf3d8d76d54a8847a317c80c3be253d5de',
@@ -79,8 +79,8 @@ FILES={
     },
     'py_obj.py': {
         '_gc_full_turn': 'f41f9af6cba460e0c0ff76411012dc94f447b535985f166fb71d8ab5298872b0',
-        '_gc_maybe_auto_collect': 'e71939abf31f4459b849af60236d9b19e3ff4c0ff9f7289232083d734eaf2804',
-        '_gc_generation_due': '885d0d41a9a767b1cdacc525d4f70f8063eeaab58624122e34f9cd7e89ce84d8',
+        '_gc_maybe_auto_collect': '682632cc1e6e6b57aab5dc26bf9f91f468b95292a679a923b83ddd95d7eac1d1',
+        '_gc_generation_due': '84c1792803075f486bdd3e7209d99a06e7248f7da64f6a3bed4eeea4188b3fcb',
     },
 }
 

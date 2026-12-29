@@ -401,7 +401,7 @@ def _enter(state, phase: i64) -> None:
     if phase == _PHASE_SWEEP:
         store_ptr(state, _STATE_GRAY, null())
         store_i64(state, _STATE_GRAY_COUNT, 0)
-    store_i32(global_addr("pcc_gc_full_phase"), 0, phase)
+    atomic_store_i32(global_addr("pcc_gc_full_phase"), 0, phase, "release")
 
 
 @c_abi_export("pcc_gc_backend0_full_add")
@@ -1058,7 +1058,7 @@ def _finish(state) -> None:
     global_store_ptr("pcc_gc_full_state", null())
     atomic_store_i32(global_addr("pcc_gc_full_marking"), 0, 0, "release")
     atomic_store_i32(global_addr("pcc_gc_full_view_active"), 0, 0, "release")
-    store_i32(global_addr("pcc_gc_full_phase"), 0, 0)
+    atomic_store_i32(global_addr("pcc_gc_full_phase"), 0, 0, "release")
     atomic_store_i32(global_addr("pcc_gc_full_handover_active"), 0, 0, "release")
 
 
@@ -1070,7 +1070,7 @@ def pcc_gc_backend0_full_abort() -> None:
     state = global_load_ptr("pcc_gc_full_state")
     if ptr_is_null(state) != 0:
         return
-    phase: i64 = load_i32(global_addr("pcc_gc_full_phase"), 0)
+    phase: i64 = atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire")
     if phase == _PHASE_DEMOTE and load_i64(state, _STATE_INDEX) > 0:
         # The unpublished prefix already carries young bits. If the exact
         # collection aborts before taking its view, retain the flag fallback.
@@ -1121,7 +1121,7 @@ def _start() -> None:
     # No node exists yet, and a thread decides how it untracks without a
     # safepoint in between: every untrack after this stop sees the view.
     atomic_store_i32(global_addr("pcc_gc_full_view_active"), 0, 1, "release")
-    store_i32(global_addr("pcc_gc_full_phase"), 0, _PHASE_BUILD)
+    atomic_store_i32(global_addr("pcc_gc_full_phase"), 0, _PHASE_BUILD, "release")
     pcc_gc_middle_drop()
 
 
@@ -1134,18 +1134,18 @@ def _advance(deadline: i64, concurrent: i64) -> i64:
     state = global_load_ptr("pcc_gc_full_state")
     atomic_rmw_i64("add", global_addr("pcc_gc_full_slices"), 0, 1, "relaxed")
     if (
-        load_i32(global_addr("py_gc_enabled"), 0) == 0
-        or load_i32(global_addr("py_gc_threshold0"), 0) <= 0
+        atomic_load_i32(global_addr("py_gc_enabled"), 0, "acquire") == 0
+        or atomic_load_i32(global_addr("py_gc_threshold0"), 0, "acquire") <= 0
     ):
         # Cancel a handover only before it has exposed any age changes.
         # An in-flight handover can finish publishing the complete batch;
         # the mutator still checks enablement before it starts collection.
-        if (load_i32(global_addr("pcc_gc_full_phase"), 0) != _PHASE_DEMOTE
+        if (atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != _PHASE_DEMOTE
                 or load_i64(state, _STATE_DEMOTED) == 0):
             store_i64(state, _STATE_DISCARD, 1)
     running: i64 = 1
     while running != 0:
-        phase: i64 = load_i32(global_addr("pcc_gc_full_phase"), 0)
+        phase: i64 = atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire")
         if load_i64(state, _STATE_DISCARD) != 0 and phase < _PHASE_SWEEP:
             phase = _PHASE_SWEEP
             _enter(state, phase)
@@ -1206,17 +1206,17 @@ def _stop(begin: i64) -> i64:
         load_i32(global_addr("py_gc_collecting"), 0) != 0
         or load_i32(global_addr("pcc_gc_tracking_materialized"), 0) != 0
     ):
-        if load_i32(global_addr("pcc_gc_full_phase"), 0) != 0:
+        if atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
             result = 1
         pcc_resume_world()
         return result
     pcc_gc_default_table_lock()
-    if begin != 0 and load_i32(global_addr("pcc_gc_full_phase"), 0) == 0:
+    if begin != 0 and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") == 0:
         _start()
-        if load_i32(global_addr("pcc_gc_full_phase"), 0) != 0:
+        if atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
             result = 1
-    elif begin == 0 and load_i32(global_addr("pcc_gc_full_phase"), 0) != 0:
-        budget: i64 = load_i64(global_addr("pcc_gc_full_slice_us"), 0)
+    elif begin == 0 and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
+        budget: i64 = atomic_load_i64(global_addr("pcc_gc_full_slice_us"), 0, "acquire")
         if budget < 0:
             budget = 0
         result = _advance(start + budget, 0)
@@ -1241,13 +1241,13 @@ def _concurrent_batch() -> i64:
     pcc_py_gc_minor_graph_lock()
     outcome: i64 = 0
     if (
-        load_i32(global_addr("pcc_gc_full_phase"), 0) != 0
+        atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0
         and load_i32(global_addr("py_gc_collecting"), 0) == 0
         and load_i32(global_addr("pcc_gc_tracking_materialized"), 0) == 0
-        and (load_i32(global_addr("pcc_gc_full_phase"), 0) != _PHASE_DEMOTE
+        and (atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != _PHASE_DEMOTE
              or _awaits_verdict(global_load_ptr("pcc_gc_full_state")) == 0)
     ):
-        budget: i64 = load_i64(global_addr("pcc_gc_full_slice_us"), 0)
+        budget: i64 = atomic_load_i64(global_addr("pcc_gc_full_slice_us"), 0, "acquire")
         if budget < 0:
             budget = 0
         outcome = _advance(pcc_platform_monotonic_us() + budget, 1)
@@ -1268,7 +1268,7 @@ def pcc_gc_backend0_full_worker_main(arg):
     waited: i64 = 0
     while (atomic_load_i32(global_addr("pcc_gc_full_worker_shutdown"), 0, "acquire") == 0
             and atomic_load_i32(global_addr("pcc_gc_full_concurrent"), 0, "acquire") > 0
-            and load_i32(global_addr("pcc_gc_full_phase"), 0) != 0 and waited < 20000):
+            and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0 and waited < 20000):
         outcome: i64 = _concurrent_batch()
         if outcome == 3:
             _stop(0)
@@ -1354,7 +1354,7 @@ def pcc_gc_backend0_full_begin() -> i64:
     """Start a full collection; 1 when one started. Its passes then run in
     bounded stops of the mutators, or on a collector thread with the world
     running when the program is threaded and pcc_gc_full_concurrent is set."""
-    if load_i32(global_addr("pcc_gc_full_phase"), 0) != 0:
+    if atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
         return 0
     started: i64 = _stop(1)
     if started != 0:
@@ -1369,7 +1369,7 @@ def pcc_gc_backend0_full_step() -> i64:
     bounded stop (2 when that handed candidates over), or, with a collector
     thread, none because the work done covers what allocation has asked
     for so far."""
-    if load_i32(global_addr("pcc_gc_full_phase"), 0) == 0:
+    if atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") == 0:
         return 0
     due: i64 = atomic_rmw_i64(
         "add", global_addr("pcc_gc_full_work_due"), 0, _PACE_UNITS, "relaxed"
@@ -1385,10 +1385,9 @@ def pcc_gc_backend0_full_set_slice_us(microseconds: i64) -> i64:
     """Set the work budget of one stop or batch; the previous value. With 0
     each does the smallest unit of work of its phase."""
     slot = global_addr("pcc_gc_full_slice_us")
-    previous: i64 = load_i64(slot, 0)
     if microseconds >= 0:
-        store_i64(slot, 0, microseconds)
-    return previous
+        return atomic_rmw_i64("xchg", slot, 0, microseconds, "acq_rel")
+    return atomic_load_i64(slot, 0, "acquire")
 
 
 @c_abi_export("pcc_gc_backend0_full_set_concurrent")
@@ -1428,15 +1427,15 @@ def pcc_gc_backend0_full_counter(which: i64) -> i64:
     collector thread. 5: 1 while a collector thread lives. 6: work done by
     the running cycle. 7: work its allocation has asked for."""
     if which == 0:
-        return load_i64(global_addr("pcc_gc_full_cycles"), 0)
+        return atomic_load_i64(global_addr("pcc_gc_full_cycles"), 0, "relaxed")
     if which == 1:
-        return load_i64(global_addr("pcc_gc_full_slices"), 0)
+        return atomic_load_i64(global_addr("pcc_gc_full_slices"), 0, "relaxed")
     if which == 2:
-        return load_i64(global_addr("pcc_gc_full_candidates_found"), 0)
+        return atomic_load_i64(global_addr("pcc_gc_full_candidates_found"), 0, "relaxed")
     if which == 3:
-        return load_i32(global_addr("pcc_gc_full_phase"), 0)
+        return atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire")
     if which == 4:
-        return load_i64(global_addr("pcc_gc_full_worker_batches"), 0)
+        return atomic_load_i64(global_addr("pcc_gc_full_worker_batches"), 0, "relaxed")
     if which == 5:
         return atomic_load_i32(global_addr("pcc_gc_full_worker"), 0, "acquire")
     if which == 6:

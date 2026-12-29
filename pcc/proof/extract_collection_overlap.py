@@ -11,11 +11,11 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 ROOT = Path(extract.RUNTIME)
 FILES = {
     "freestanding_gc_backend0_incremental.py": {
-        "_stop": "8fd8f47d25312e3da92eaa02c2827bf9cb0fc6b42d747242fd4ca456e5b80b36",
-        "_concurrent_batch": "36d693235794f81faa8c4507947d36f1f7347306e78b95141f04180861dccfb5",
-        "pcc_gc_backend0_full_begin": "ba559a7ca6e82a666f8fa54c0c5180f0025d3fc4547a80d6e381ae77db1c4922",
-        "pcc_gc_backend0_full_step": "6b422a58853ea9ff833cd040f99c5ae8a4ba3cbe90d752c71db1d813a00e0618",
-        "pcc_gc_backend0_full_worker_main": "8cd74345d712f86df5b6a49cb604e2c467845045dec40cb17e98b6dd1a780db2",
+        "_stop": "2135d1c306989bbb7d8465cf4ce121bd3aa93679045f3c02f9e1a9680bd06018",
+        "_concurrent_batch": "4616d414073d6e7104d5951b6d8b7da494aa384f5b5172a90bdb0e3f5d7b92b6",
+        "pcc_gc_backend0_full_begin": "78e49ab9350f83fb4bbc6d3b6a40e31ab88d23334f0a88a5cb77e059381d1159",
+        "pcc_gc_backend0_full_step": "59ea013b8f89124773e890fba52f7cbb6a9a49bfd948d9e32df8af6ae2ea40f3",
+        "pcc_gc_backend0_full_worker_main": "1a0db43908f6e8ccaa4bcfb3e30fa15ff376af657d28ebef98d239b7b497f3dc",
     },
     "freestanding_runtime_high_substrate.py": {
         "pcc_py_gc_minor_graph_lock": "e9ad513627885e7b5f052cf08e4fb24c3c264d3b5281f4d7ae196175dec00fc8",
