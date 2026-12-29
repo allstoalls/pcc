@@ -282,3 +282,34 @@ verdict work and a strategy for large groups rather than fewer microseconds
 per background slice. Any group union-by-size improvement or pacing change
 should be verified across the actual source proofs and matched same-host
 runs, not inferred from these measurements alone.
+
+## Revalidation after synchronization fixes
+
+The same 32 scenarios, five alternating forward/reverse rounds (160 fresh
+processes: 105 full, 55 generational) were executed with the subsequently
+verified allocator-cache synchronization source `c5063235b74c39a48a690c73cd7ed7565cd3d2e5`,
+including all preceding incremental release, full-view, and phase-control
+fixes. The archive manifest verified; archive SHA-256
+`2db60e23ef8504547495fffd43d6728f8cff24a0c2a3d9faa303d217c1a22ddc`.
+Raw observations and binary/source hashes are in
+[gc-cost-linux-x86_64-cache-sync.json](../benchmarks/results/gc-cost-linux-x86_64-cache-sync.json).
+
+| Workload (median of five) | Observation |
+| --- | --- |
+| Full, degree 2, 2k → 16k pairs | CPU 812 → 7,242 µs; meter 28,823 → 228,593 |
+| Fixed 2k pairs, degree 2 → 128 | CPU 1,046 → 14,083 µs (13.46×); meter 28,815 → 28,855 (+0.14%) |
+| 16k ring, 100 µs requested budget | One indivisible candidate piece; largest observed-in-run STW median 2,811 µs (28.11× budget) |
+| Young, fixed 2k pairs, old nodes 2k → 64k | CPU 459 → 487 µs; exactly four log chunks, no loss |
+| Young, 70k pairs, old nodes 2k / 64k | 128 chunks, lost log; STW median 54,065 / 51,919 µs |
+| Full 16k degree-2, 100 µs budget, concurrent off → on | Observer maximum median 8,236 → 2,520 µs; total process CPU 12,100 → 83,167 µs |
+
+These results repeat the **qualitative** conclusions: the work meter
+is not proportional to arbitrary edge work; generational enumeration is
+mostly decoupled from the old heap only with a complete log; oversized
+connected pieces and log loss are not bounded by the slice budget.
+The observer polls actively, so the concurrent CPU comparison includes
+observer/scheduling work and is not an application throughput metric.
+The two archive matrices were not paired AB/BA runs; their numbers cannot
+establish a performance improvement or regression from the synchronization
+changes. The repeated measurements do not turn the conditional pause
+bound into a real-time guarantee.
