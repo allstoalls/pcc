@@ -481,28 +481,6 @@ def getsockopt_c(fd: i64, level: i64, option: i64, value: c_ptr, length: c_ptr) 
 # Network byte order. Both supported Linux ABIs are little-endian.
 
 
-@c_abi_typed_export("htons", "u16", ("u16",))
-def htons_c(value: i64) -> i64:
-    return ((value & 255) << 8) | ((value >> 8) & 255)
-
-
-@c_abi_typed_export("ntohs", "u16", ("u16",))
-def ntohs_c(value: i64) -> i64:
-    return ((value & 255) << 8) | ((value >> 8) & 255)
-
-
-@c_abi_typed_export("htonl", "u32", ("u32",))
-def htonl_c(value: i64) -> i64:
-    low: i64 = ((value & 255) << 8) | ((value >> 8) & 255)
-    return (low << 16) | ((value >> 8) & 65280) | ((value >> 24) & 255)
-
-
-@c_abi_typed_export("ntohl", "u32", ("u32",))
-def ntohl_c(value: i64) -> i64:
-    low: i64 = ((value & 255) << 8) | ((value >> 8) & 255)
-    return (low << 16) | ((value >> 8) & 65280) | ((value >> 24) & 255)
-
-
 @c_abi_typed_export("pipe", "i32", ("ptr",))
 def pipe_c(output: c_ptr) -> i64:
     # AArch64 has no legacy pipe syscall. pipe2(..., 0) creates the ordinary

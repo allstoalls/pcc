@@ -6,9 +6,13 @@
 #include <sys/time.h>
 #include <time.h>
 
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
 #define FD_SETSIZE 1024
+#if defined(__APPLE__)
+#define NFDBITS 32
+#else
 #define NFDBITS 64
+#endif
 
 typedef struct {
     fd_mask fds_bits[FD_SETSIZE / NFDBITS];

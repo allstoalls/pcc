@@ -20,7 +20,6 @@ struct dirent {
 #endif
 };
 
-#if defined(__linux__)
 #define DT_UNKNOWN 0
 #define DT_FIFO 1
 #define DT_CHR 2
@@ -29,7 +28,6 @@ struct dirent {
 #define DT_REG 8
 #define DT_LNK 10
 #define DT_SOCK 12
-#endif
 
 DIR *opendir(const char *name);
 DIR *fdopendir(int fd);

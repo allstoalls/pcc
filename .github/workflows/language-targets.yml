@@ -57,6 +57,8 @@ jobs:
             /*
             !/projects/*
             ${{ matrix.target == 'wasm64-unknown-unknown' && '/projects/ghc-9.14.2/libraries/' || '!/projects/*' }}
+            ${{ matrix.target == 'wasm64-unknown-unknown' && '/projects/commons-numbers-1.2/' || '!/projects/*' }}
+            ${{ matrix.target == 'wasm64-unknown-unknown' && '/projects/zxing-3.5.4/' || '!/projects/*' }}
       - uses: actions/setup-python@v6
         with:
           python-version-file: .python-version

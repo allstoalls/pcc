@@ -1,12 +1,25 @@
 """Darwin LP64 scalar interfaces over the PCC runtime and the process clock."""
 from pcc import i64
-from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_long, c_ptr, extern
-from pcc.unsafe import clock_gettime, cstr, load_i64, null, stack_alloc, unsigned_div_i64
+from pcc.extern import c_abi_export, c_abi_typed_export, c_int32, c_int64, c_long, c_ptr, extern
+from pcc.unsafe import (
+    clock_gettime, cstr, global_addr, define_global_i64_array, load_i64, memcpy, null, ptr_is_null, ptr_to_int,
+    stack_alloc, unsigned_div_i64,
+)
 
 __pcc_freestanding__ = True
+__pcc_c_library__ = True
 
 strtol = extern("strtol", (c_ptr, c_ptr, c_int32), c_long)
 pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
+errno_message = extern("pcc_errno_darwin_c_locale_message", (c_int32,), c_ptr)
+stream_of = extern("pcc_stdio_fdopen", (c_int32, c_ptr, c_int64, c_int64), c_ptr)
+make_file = extern("mkstemp", (c_ptr,), c_int32)
+close = extern("close", (c_int32,), c_int32)
+posix_call = extern(
+    "pcc_posix_call",
+    (c_int64, c_int64, c_int64, c_int64, c_int64, c_int64, c_int64), c_int64
+)
+define_global_i64_array("pcc_darwin_c_name", 0, 0, 0, 0)
 
 
 @c_abi_typed_export("getenv", "ptr", ("ptr",))
@@ -22,6 +35,53 @@ def atol_c(text: c_ptr) -> i64:
 @c_abi_typed_export("labs", "i64", ("i64",))
 def labs_c(value: i64) -> i64:
     return -value if value < 0 else value
+
+
+@c_abi_typed_export("strerror", "ptr", ("i32",))
+def strerror_c(value: i64) -> c_ptr:
+    message = errno_message(value)
+    return cstr("Unknown error") if ptr_is_null(message) else message
+
+
+@c_abi_typed_export("fdopen", "ptr", ("i32", "ptr"))
+def fdopen_c(descriptor: i64, mode: c_ptr) -> c_ptr:
+    return stream_of(descriptor, mode, 1, -1)
+
+
+@c_abi_export("pcc_c_create_exclusive")
+def create_exclusive(name: c_ptr, directory: i64) -> i64:
+    """A new directory, or the descriptor of a new file (O_RDWR | O_CREAT | O_EXCL)."""
+    if directory != 0:
+        return posix_call(258, -2, ptr_to_int(name), 448, 0, 0, 0)
+    return posix_call(257, -2, ptr_to_int(name), 2562, 384, 0, 0)
+
+
+@c_abi_export("tmpfile")
+def tmpfile_c() -> c_ptr:
+    """A stream over a new file that has no name and goes away when it closes."""
+    name = stack_alloc(32)
+    memcpy(name, cstr("/tmp/pcc-XXXXXX"), 16)
+    descriptor: i64 = make_file(name)
+    if descriptor < 0:
+        return null()
+    posix_call(263, -2, ptr_to_int(name), 0, 0, 0, 0)
+    stream = stream_of(descriptor, cstr("w+"), 1, -1)
+    if ptr_is_null(stream):
+        close(descriptor)
+    return stream
+
+
+@c_abi_export("tmpnam")
+def tmpnam_c(output: c_ptr) -> c_ptr:
+    if ptr_is_null(output):
+        output = global_addr("pcc_darwin_c_name")
+    memcpy(output, cstr("/tmp/pcc-XXXXXX"), 16)
+    descriptor: i64 = make_file(output)
+    if descriptor < 0:
+        return null()
+    close(descriptor)
+    posix_call(263, -2, ptr_to_int(output), 0, 0, 0, 0)
+    return output
 
 
 @c_abi_typed_export("clock", "i64", ())

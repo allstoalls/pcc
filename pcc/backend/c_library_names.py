@@ -8,8 +8,7 @@ the program's definition serves the program and the library keeps its own copy.
 The allocation functions are not here: memory the library allocates may be
 freed by the program, so replacing them is not a matter of one name.
 
-The end of the file has what the linkers of the targets without a system library
-(wasm64, Windows) add to that archive.
+The end of the file has what the linkers add to that archive.
 """
 
 REPLACEABLE_C_FUNCTIONS = frozenset("""
@@ -68,8 +67,8 @@ def library_copies(replaced, archive_names, entry: str) -> dict:
     return {name: "__pcc_library_" + name for name in replaced if name in archive_names}
 
 
-# ``long double`` is ``double`` on wasm64 and Windows, so each of these also has
-# the name that ends in "l".
+# ``long double`` is ``double`` on macOS, wasm64 and Windows, so each of these also
+# has the name that ends in "l".
 _DOUBLE_FUNCTIONS = (
     "acos asin atan atan2 cos sin tan acosh asinh atanh cosh sinh tanh exp exp2 expm1 frexp ilogb ldexp log log10 "
     "log1p log2 logb modf scalbn scalbln cbrt fabs hypot pow sqrt erf erfc ceil floor nearbyint rint lrint llrint "

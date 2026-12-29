@@ -58,8 +58,14 @@ struct tm {
 #define CLOCK_MONOTONIC_COARSE 6
 #define CLOCK_BOOTTIME 7
 #define TIMER_ABSTIME 1
-#define TIME_UTC 1
+#elif defined(__APPLE__)
+#define CLOCK_PROCESS_CPUTIME_ID 12
+#define CLOCK_THREAD_CPUTIME_ID 16
+#define CLOCK_MONOTONIC_RAW 4
+#define CLOCK_MONOTONIC_RAW_APPROX 5
+#define CLOCK_UPTIME_RAW 8
 #endif
+#define TIME_UTC 1
 
 clock_t clock(void);
 int clock_gettime(clockid_t clock_id, struct timespec *tp);
@@ -76,8 +82,6 @@ char *ctime(const time_t *timer);
 char *asctime(const struct tm *tm);
 int nanosleep(const struct timespec *req, struct timespec *rem);
 
-#if defined(__linux__)
 time_t timegm(struct tm *timeptr);
-#endif
 
 #endif

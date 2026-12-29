@@ -1,173 +1,27 @@
-"""System functions of wasm64 programs: clocks, files, directories, signals to
-the program itself, and thread objects in a program with one thread.
+"""Thread objects of a wasm64 program, which has one thread.
 
-freestanding_c_library has the rest of the library.
-References: POSIX.1-2017; Linux system calls (host.mjs).
+freestanding_linux_c_system has the system functions that it shares with Linux,
+and freestanding_c_library the rest of the library.
+Reference: POSIX.1-2017.
 """
 
 from pcc import i64
-from pcc.extern import c_abi_export, c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_typed_export, c_ptr
 from pcc.unsafe import (
-    call_void_ptr0, define_global_i64, define_global_null_ptr_array, free, global_addr, load_i32,
-    load_i64, load_ptr, malloc, memcpy, memset, null, ptr_add, ptr_is_null, store_i32, store_i64, store_i8, store_ptr, strlen, syscall6,
+    call_void_ptr0, define_global_i64, define_global_null_ptr_array, global_addr, load_i32, load_i64, load_ptr, null,
+    store_i32, store_i64, store_ptr,
 )
 
 __pcc_freestanding__ = True
 __pcc_c_library__ = True
 
-set_errno = extern("pcc_errno_set", (c_int32,), c_void)
-directory_open = extern("pcc_linux_directory_open", (c_ptr,), c_ptr)
-directory_next = extern("pcc_linux_directory_next", (c_ptr,), c_ptr)
-directory_close = extern("pcc_linux_directory_close", (c_ptr,), c_int64)
-
 define_global_null_ptr_array("pcc_wasm64_thread_values", 128)
 define_global_i64("pcc_wasm64_thread_keys", 0)
-
-
-@c_abi_export("pcc_wasm64_status")
-def status(result: i64) -> i64:
-    """A system call's result as C reports it."""
-    if result < 0:
-        set_errno(0 - result)
-        return -1
-    return result
-
-
-@c_abi_typed_export("clock_gettime", "i32", ("i32", "ptr"))
-def clock_gettime(clock: i64, output: c_ptr) -> i64:
-    return status(syscall6(228, clock, output, 0, 0, 0, 0))
-
-
-@c_abi_typed_export("clock_getres", "i32", ("i32", "ptr"))
-def clock_getres(clock: i64, output: c_ptr) -> i64:
-    return status(syscall6(229, clock, output, 0, 0, 0, 0))
-
-
-@c_abi_typed_export("chdir", "i32", ("ptr",))
-def chdir(path: c_ptr) -> i64:
-    return status(syscall6(80, path, 0, 0, 0, 0, 0))
-
-
-@c_abi_typed_export("dup", "i32", ("i32",))
-def dup(descriptor: i64) -> i64:
-    return status(syscall6(32, descriptor, 0, 0, 0, 0, 0))
-
-
-@c_abi_typed_export("dup2", "i32", ("i32", "i32"))
-def dup2(descriptor: i64, wanted: i64) -> i64:
-    return status(syscall6(33, descriptor, wanted, 0, 0, 0, 0))
-
-
-@c_abi_export("pcc_c_create_exclusive")
-def create_exclusive(name: c_ptr, directory: i64) -> i64:
-    """A new directory, or the descriptor of a new file (O_RDWR | O_CREAT | O_EXCL)."""
-    if directory != 0:
-        return syscall6(83, name, 448, 0, 0, 0, 0)
-    return syscall6(2, name, 194, 384, 0, 0, 0)
-
-
-@c_abi_typed_export("getentropy", "i32", ("ptr", "i64"))
-def getentropy(target: c_ptr, size: i64) -> i64:
-    if size > 256:
-        set_errno(5)
-        return -1
-    return 0 if status(syscall6(318, target, size, 0, 0, 0, 0)) == size else -1
 
 
 @c_abi_typed_export("getppid", "i32", ())
 def getppid() -> i64:
     return 0
-
-
-@c_abi_typed_export("getgid", "u32", ())
-def getgid() -> i64:
-    return syscall6(104, 0, 0, 0, 0, 0, 0)
-
-
-# DIR: the owned stream, then the current struct dirent (inode, offset,
-# record size, type at 18, name at 19).
-
-
-@c_abi_export("opendir")
-def opendir(path: c_ptr) -> c_ptr:
-    stream = directory_open(path)
-    if ptr_is_null(stream):
-        return null()
-    directory = malloc(296)
-    if ptr_is_null(directory):
-        directory_close(stream)
-        set_errno(12)
-        return null()
-    store_ptr(directory, 0, stream)
-    return directory
-
-
-@c_abi_export("readdir")
-def readdir(directory: c_ptr) -> c_ptr:
-    name = directory_next(load_ptr(directory, 0))
-    if ptr_is_null(name):
-        return null()
-    # The kernel's record has the layout of struct dirent.
-    entry = ptr_add(directory, 8)
-    size: i64 = strlen(name)
-    memcpy(entry, ptr_add(name, -19), 19 + (size if size < 255 else 255))
-    store_i8(entry, 19 + (size if size < 255 else 255), 0)
-    return entry
-
-
-@c_abi_typed_export("closedir", "i32", ("ptr",))
-def closedir(directory: c_ptr) -> i64:
-    result: i64 = directory_close(load_ptr(directory, 0))
-    free(directory)
-    return 0 if result == 0 else -1
-
-
-# Signals that the program sends itself
-
-
-@c_abi_typed_export("kill", "i32", ("i32", "i32"))
-def kill(process: i64, number: i64) -> i64:
-    return status(syscall6(62, process, number, 0, 0, 0, 0))
-
-
-@c_abi_typed_export("sigprocmask", "i32", ("i32", "ptr", "ptr"))
-def sigprocmask(how: i64, wanted: c_ptr, old: c_ptr) -> i64:
-    if not ptr_is_null(old):
-        memset(old, 0, 128)
-    return status(syscall6(14, how, wanted, old, 8, 0, 0))
-
-
-@c_abi_typed_export("pthread_sigmask", "i32", ("i32", "ptr", "ptr"))
-def pthread_sigmask(how: i64, wanted: c_ptr, old: c_ptr) -> i64:
-    return 0 if sigprocmask(how, wanted, old) == 0 else 22
-
-
-@c_abi_typed_export("sigpending", "i32", ("ptr",))
-def sigpending(pending: c_ptr) -> i64:
-    memset(pending, 0, 128)
-    return status(syscall6(127, pending, 8, 0, 0, 0, 0))
-
-
-@c_abi_typed_export("system", "i32", ("ptr",))
-def system(command: c_ptr) -> i64:
-    # There is no command processor.
-    if ptr_is_null(command):
-        return 0
-    set_errno(38)
-    return -1
-
-
-# Thread objects of a program with one thread
-
-
-@c_abi_typed_export("pthread_self", "i64", ())
-def pthread_self() -> i64:
-    return 1
-
-
-@c_abi_typed_export("pthread_equal", "i32", ("i64", "i64"))
-def pthread_equal(left: i64, right: i64) -> i64:
-    return 1 if left == right else 0
 
 
 @c_abi_typed_export("pthread_key_create", "i32", ("ptr", "ptr"))

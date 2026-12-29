@@ -1,7 +1,7 @@
 /* C99 7.8 includes <stdint.h>. */
 #include "stdint.h"
 
-#if defined(__linux__) && !defined(__PCC_IMAXDIV_T_DEFINED)
+#if !defined(__PCC_IMAXDIV_T_DEFINED)
 #define __PCC_IMAXDIV_T_DEFINED
 typedef struct { intmax_t quot; intmax_t rem; } imaxdiv_t;
 intmax_t imaxabs(intmax_t value);

@@ -14,7 +14,6 @@ void _Exit(int status);
 int atexit(void (*callback)(void));
 long long atoll(const char *text);
 long double strtold(const char *text, char **endptr);
-#if defined(__linux__)
 div_t div(int numerator, int denominator);
 ldiv_t ldiv(long numerator, long denominator);
 lldiv_t lldiv(long long numerator, long long denominator);
@@ -23,4 +22,3 @@ void *aligned_alloc(size_t alignment, size_t size);
 int posix_memalign(void **result, size_t alignment, size_t size);
 int at_quick_exit(void (*callback)(void));
 void quick_exit(int status);
-#endif

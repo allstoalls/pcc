@@ -57,8 +57,6 @@ double trunc(double x);
 double frexp(double x, int *exponent);
 double modf(double x, double *integral);
 double copysign(double x, double y);
-#if defined(__linux__) && defined(__x86_64__)
-long double copysignl(long double x, long double y);
 float copysignf(float x, float y);
 float floorf(float x);
 float logf(float x);
@@ -69,6 +67,15 @@ float atanf(float x);
 float atanhf(float x);
 float atan2f(float y, float x);
 float acoshf(float x);
+float rintf(float x);
+float log2f(float x);
+float log1pf(float x);
+float fmodf(float x, float y);
+float modff(float x, float *integral);
+float sqrtf(float x);
+/* AArch64 Linux has no binary128 functions yet. */
+#if !defined(__linux__) || !defined(__aarch64__)
+long double copysignl(long double x, long double y);
 long double acoshl(long double x);
 long double acosl(long double x);
 long double asinl(long double x);
@@ -76,13 +83,7 @@ long double atanl(long double x);
 long double logl(long double x);
 long double log2l(long double x);
 long double rintl(long double x);
-float rintf(float x);
 long double atan2l(long double y, long double x);
-float log2f(float x);
-float log1pf(float x);
-float fmodf(float x, float y);
-float modff(float x, float *integral);
-float sqrtf(float x);
 long double sqrtl(long double x);
 long double floorl(long double x);
 long double fmodl(long double x, long double y);

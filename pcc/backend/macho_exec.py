@@ -940,6 +940,12 @@ def prepare_executable_object(
         for name in required_symbols:
             if name not in already_defined:
                 pending.add(name)
+        from .darwin_c_library import library_name_objects
+        named = library_name_objects(pending)
+        if named:
+            resolved_objects.extend(_coerce_link_objects(named, start_index=len(resolved_objects)))
+            already_defined, pending = _external_symbol_state(resolved_objects)
+        named = None
         for archive_index, archive in enumerate(archives):
             try:
                 members = read_archive(archive)

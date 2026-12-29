@@ -4,15 +4,13 @@
 #include "_fake_defines.h"
 #include "_fake_typedefs.h"
 
-#if defined(__linux__)
-#define WEOF (0xffffffffu)
+#define WEOF ((wint_t)-1)
 #ifndef WCHAR_MAX
 #define WCHAR_MAX __WCHAR_MAX__
 #if __WCHAR_MAX__ == __UINT32_MAX__
 #define WCHAR_MIN (WCHAR_MAX - WCHAR_MAX)
 #else
 #define WCHAR_MIN (-WCHAR_MAX - 1)
-#endif
 #endif
 #endif
 
@@ -34,7 +32,6 @@ wchar_t *wmemcpy(wchar_t *, const wchar_t *, size_t);
 wchar_t *wmemmove(wchar_t *, const wchar_t *, size_t);
 int wmemcmp(const wchar_t *, const wchar_t *, size_t);
 
-#if defined(__linux__)
 size_t wcslen(const wchar_t *);
 wchar_t *wcscpy(wchar_t *restrict, const wchar_t *restrict);
 wchar_t *wcsncpy(wchar_t *restrict, const wchar_t *restrict, size_t);
@@ -64,6 +61,5 @@ wint_t fputwc(wchar_t, FILE *);
 wint_t putwc(wchar_t, FILE *);
 wint_t putwchar(wchar_t);
 int fputws(const wchar_t *restrict, FILE *restrict);
-#endif
 
 #endif

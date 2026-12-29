@@ -1,11 +1,10 @@
-"""C library functions of programs that have no system library.
+"""C library functions that do not depend on the system, for every target.
 
-wasm64 has none, and Windows programs link none. freestanding_libc_common and
-its neighbours have the functions that Linux programs share; these are the ones
-that a Linux program takes from the system's library: strings, wide characters,
-calendar time, streams, and temporary files. The locale is "C" with UTF-8 as its
-multibyte encoding. freestanding_wasm64_libc and freestanding_windows_libc have
-what depends on the system.
+Strings, wide characters, calendar time, streams, and temporary files. The
+locale is "C" with UTF-8 as its multibyte encoding. freestanding_libc_common and
+its neighbours have the rest of the portable functions. What depends on the
+system is in freestanding_linux_c_system, freestanding_windows_libc and
+freestanding_darwin_c.
 
 References: C17 7.21 to 7.29; POSIX.1-2017.
 """
@@ -13,7 +12,7 @@ References: C17 7.21 to 7.29; POSIX.1-2017.
 from pcc import i64
 from pcc.extern import c_abi_export, c_abi_typed_export, c_abi_variadic_export, c_double, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    call_void_ptr0, cstr, define_global_i64, define_global_i64_array, define_global_null_ptr_array,
+    call_void_ptr0, cstr, int_to_ptr, define_global_i64, define_global_i64_array, define_global_null_ptr_array,
     define_global_ptr_null, f32_narrow, f32_widen, free, global_addr, global_load_ptr, load_i32, load_i64, load_i8,
     load_ptr, malloc, memcpy, memmove, memset, null, ptr_add, ptr_diff, ptr_is_null, realloc, stack_alloc, store_i32,
     store_i64, store_i8, store_ptr, strlen, target_sys_platform, va_end, va_start, wrapping_mul_i64,
@@ -221,7 +220,15 @@ def memmem(data: c_ptr, size: i64, part: c_ptr, part_size: i64) -> c_ptr:
 
 @c_abi_typed_export("strerror_r", "ptr", ("i32", "ptr", "i64"))
 def strerror_r(number: i64, buffer: c_ptr, size: i64) -> c_ptr:
-    return strerror(number)
+    text = strerror(number)
+    if load_i8(target_sys_platform(), 0) != 100:
+        return text
+    # Darwin has the POSIX function: an int, and the text in the buffer.
+    length: i64 = strlen(text)
+    if size > 0:
+        memcpy(buffer, text, length + 1 if length < size else size - 1)
+        store_i8(buffer, length if length < size else size - 1, 0)
+    return null() if length < size else int_to_ptr(34)
 
 
 @c_abi_typed_export("pcc_c_narrow_number", "f32", ("f64",))
@@ -1013,6 +1020,28 @@ def setvbuf(stream: c_ptr, buffer: c_ptr, mode: i64, size: i64) -> i64:
 @c_abi_typed_export("setbuf", "void", ("ptr", "ptr"))
 def setbuf(stream: c_ptr, buffer: c_ptr) -> None:
     return
+
+
+@c_abi_typed_export("htons", "u16", ("u16",))
+def htons_c(value: i64) -> i64:
+    return ((value & 255) << 8) | ((value >> 8) & 255)
+
+
+@c_abi_typed_export("ntohs", "u16", ("u16",))
+def ntohs_c(value: i64) -> i64:
+    return ((value & 255) << 8) | ((value >> 8) & 255)
+
+
+@c_abi_typed_export("htonl", "u32", ("u32",))
+def htonl_c(value: i64) -> i64:
+    low: i64 = ((value & 255) << 8) | ((value >> 8) & 255)
+    return (low << 16) | ((value >> 8) & 65280) | ((value >> 24) & 255)
+
+
+@c_abi_typed_export("ntohl", "u32", ("u32",))
+def ntohl_c(value: i64) -> i64:
+    low: i64 = ((value & 255) << 8) | ((value >> 8) & 255)
+    return (low << 16) | ((value >> 8) & 65280) | ((value >> 24) & 255)
 
 
 @c_abi_typed_export("getdelim", "i64", ("ptr", "ptr", "i32", "ptr"))

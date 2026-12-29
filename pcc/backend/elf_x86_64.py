@@ -1504,6 +1504,11 @@ def _link_static_executable_image(
         # one of them must bring all that it uses.
         objects.append(jump_object(machine == EM_AARCH64))
         definitions, undefined = _global_state(objects)
+    if "div" in undefined or "ldiv" in undefined or "lldiv" in undefined or "imaxdiv" in undefined:
+        from .c_library_names import division_object
+        objects.append(parse_relocatable(division_object(
+            ("aarch64" if machine == EM_AARCH64 else "x86_64") + "-unknown-linux-gnu")))
+        definitions, undefined = _global_state(objects)
     if any(obj.machine != machine for obj in objects):
         raise ElfError("cannot mix ELF machines in a link")
     if "__pcc_elf_host_exports" in definitions:

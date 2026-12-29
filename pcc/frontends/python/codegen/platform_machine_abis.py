@@ -387,10 +387,9 @@ PLATFORM_MACHINE_ABIS = {
     "pcc_thread_objects_end": ("()", "c_void"),
 }
 
-# What the C library of the targets without a system library (wasm64, Windows)
-# builds on: owned numeric, time, stream and directory leaves. Only the modules
-# that declare C_LIBRARY_MARKER, which no other target links, may bind these
-# public C names.
+# What the owned C library builds on: numeric, time, stream, thread and directory
+# leaves. Only the modules that declare C_LIBRARY_MARKER may bind these public C
+# names.
 C_LIBRARY_MARKER = "__pcc_c_library__"
 C_LIBRARY_ABIS = {
     "exp": ("(c_double,)", "c_double"),
@@ -451,4 +450,13 @@ C_LIBRARY_ABIS = {
     "pcc_windows_process_spawn_with_command": ("(c_ptr,c_ptr,c_ptr,c_ptr,c_ptr,c_ptr,c_ptr,c_ptr)", "c_int64"),
     "pcc_win_waitpid": ("(c_int64,c_ptr,c_int64)", "c_int64"),
     "pcc_errno_linux_c_locale_message": ("(c_int32,)", "c_ptr"),
+    "pcc_errno_darwin_c_locale_message": ("(c_int32,)", "c_ptr"),
+    "pcc_linux_posix_kernel_call": ("(c_int64,c_int64,c_int64,c_int64,c_int64,c_int64,c_int64)", "c_int64"),
+    "pcc_platform_env_snapshot": ("()", "c_ptr"),
+    "pcc_platform_env_snapshot_free": ("(c_ptr,)", "c_void"),
+    "pcc_linux_threads_futex": ("(c_ptr,c_int64,c_int64,c_ptr)", "c_int64"),
+    "pcc_linux_thread_is_created": ("()", "c_int64"),
+    "__cxa_thread_atexit_impl": ("(c_ptr,c_ptr,c_ptr)", "c_int32"),
+    "pcc_stdio_fdopen": ("(c_int32,c_ptr,c_int64,c_int64)", "c_ptr"),
+    "mkstemp": ("(c_ptr,)", "c_int32"),
 }

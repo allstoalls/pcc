@@ -49,6 +49,29 @@ def extension_errno_object():
     return NativeObject.from_sections(sections, undefined=undefined)
 
 
+def library_name_objects(pending):
+    """Objects for the undefined names that the archive has under another name.
+
+    These are ``sinl`` for ``sin``, and the functions whose result is a structure.
+    """
+    from .arm64_asm_driver import assemble_file
+    from .c_library_names import DIVISIONS, division_object, library_aliases
+    from .native_object import NativeObject
+
+    aliases = library_aliases()
+    lines = []
+    for name in aliases:
+        if "_" + name in pending:
+            lines.append(".globl _" + name + "\n.p2align 2\n_" + name + ":\n  b _" + aliases[name] + "\n")
+    objects = []
+    if lines:
+        sections, undefined = assemble_file(".section __TEXT,__text,regular,pure_instructions\n" + "".join(lines))
+        objects.append(NativeObject.from_sections(sections, undefined=undefined))
+    if any("_" + name in pending for name, _type in DIVISIONS):
+        objects.append(division_object("arm64-apple-darwin"))
+    return objects
+
+
 def extension_exports(capi):
     """Require real definitions from the same archive as the Python C API."""
     return tuple(capi) + tuple(name for name in _EXTENSION_SYMBOLS if name not in capi)

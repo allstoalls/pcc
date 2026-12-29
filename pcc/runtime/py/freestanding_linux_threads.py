@@ -6,13 +6,13 @@ TLS copied from PT_TLS and compiler-owned clone/exit machine boundaries.
 """
 
 from pcc import i64
-from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_abi_typed_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     page_alloc, page_free, malloc, free, null, ptr_is_null, ptr_add,
     global_addr, load_i8, load_i32, load_i64, load_ptr, store_i32, store_i64, store_ptr,
     atomic_load_i32, atomic_store_i32, atomic_cas_i32, atomic_rmw_i32,
     atomic_rmw_i64, function_addr, call_ptr1, syscall6, target_platform_machine,
-    stack_alloc, clock_gettime,
+    stack_alloc, clock_gettime, define_thread_local_ptr_null, ptr_to_int,
 )
 
 __pcc_freestanding__ = True
@@ -45,8 +45,30 @@ def dispose(record: c_ptr) -> None:
     free(record)
 
 
+# What pthread_create returned for this thread; null for the program's first one.
+define_thread_local_ptr_null("pcc_linux_thread_record")
+
+
+@c_abi_typed_export("pthread_self", "ptr", ())
+def pthread_self() -> c_ptr:
+    record = load_ptr(global_addr("pcc_linux_thread_record"), 0)
+    # The address of a thread's own cell is as unique as a record.
+    return global_addr("pcc_linux_thread_record") if ptr_is_null(record) else record
+
+
+@c_abi_typed_export("pthread_equal", "i32", ("ptr", "ptr"))
+def pthread_equal(left: c_ptr, right: c_ptr) -> i64:
+    return 1 if ptr_to_int(left) == ptr_to_int(right) else 0
+
+
+@c_abi_export("pcc_linux_thread_is_created")
+def is_created() -> i64:
+    return 0 if ptr_is_null(load_ptr(global_addr("pcc_linux_thread_record"), 0)) else 1
+
+
 @c_abi_export("pcc_linux_thread_entry")
 def thread_entry(record: c_ptr) -> c_ptr:
+    store_ptr(global_addr("pcc_linux_thread_record"), 0, record)
     result = call_ptr1(load_ptr(record, 56), load_ptr(record, 64))
     end_thread_objects()
     store_ptr(record, 8, result)

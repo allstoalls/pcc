@@ -82,9 +82,17 @@ typedef void *pthread_t;
 #else
 typedef int pthread_t;
 #endif
+#if defined(__APPLE__)
+typedef struct { long __sig; char __opaque[8]; } pthread_once_t;
+#else
 typedef int pthread_once_t;
+#endif
 typedef int pthread_spinlock_t;
 typedef int z_stream;
+
+typedef struct { int quot; int rem; } div_t;
+typedef struct { long quot; long rem; } ldiv_t;
+typedef struct { long long quot; long long rem; } lldiv_t;
 
 #if defined(__linux__)
 /* glibc's LP64 types. Programs embed them in struct stat, struct timeval,
@@ -129,10 +137,6 @@ typedef struct {
 typedef struct { long __pos; mbstate_t __state; } fpos_t;
 typedef unsigned long wctype_t;
 typedef const int *wctrans_t;
-
-typedef struct { int quot; int rem; } div_t;
-typedef struct { long quot; long rem; } ldiv_t;
-typedef struct { long long quot; long long rem; } lldiv_t;
 
 typedef struct { void *ss_sp; int ss_flags; size_t ss_size; } stack_t;
 union sigval { int sival_int; void *sival_ptr; };
@@ -179,25 +183,57 @@ typedef unsigned short nlink_t;
 typedef int blksize_t;
 typedef int useconds_t;
 typedef int suseconds_t;
-typedef int rlim_t;
 typedef int fd_mask;
 typedef int timer_t;
-typedef int caddr_t;
 typedef int __dev_t;
 typedef int __uid_t;
 typedef int __gid_t;
 typedef int __off_t;
 typedef int __loff_t;
 typedef char FILE;
-typedef int mbstate_t;
-typedef int fpos_t;
+typedef int sem_t;
+#if defined(__APPLE__)
+/* libSystem and the kernel write whole objects, so these are the SDK's sizes. */
+typedef unsigned long long rlim_t;
+typedef char *caddr_t;
+typedef union { char __mbstate8[128]; long long _mbstateL; } mbstate_t;
+typedef long long fpos_t;
+typedef unsigned int wctype_t;
+typedef int wctrans_t;
+typedef struct { void *ss_sp; size_t ss_size; int ss_flags; } stack_t;
+union sigval { int sival_int; void *sival_ptr; };
+typedef struct {
+    int si_signo;
+    int si_errno;
+    int si_code;
+    pid_t si_pid;
+    unsigned int si_uid;
+    int si_status;
+    void *si_addr;
+    union sigval si_value;
+    long si_band;
+    unsigned long __pad[7];
+} siginfo_t;
+typedef struct { long __sig; char __opaque[56]; } pthread_attr_t;
+typedef struct { long __sig; char __opaque[56]; } pthread_mutex_t;
+typedef struct { long __sig; char __opaque[8]; } pthread_mutexattr_t;
+typedef struct { long __sig; char __opaque[40]; } pthread_cond_t;
+typedef struct { long __sig; char __opaque[8]; } pthread_condattr_t;
+typedef struct { long __sig; char __opaque[192]; } pthread_rwlock_t;
+typedef struct { long __sig; char __opaque[16]; } pthread_rwlockattr_t;
+typedef unsigned long pthread_key_t;
+#else
+typedef int rlim_t;
+typedef int caddr_t;
+/* The two words and the offset that the owned C library stores. */
+typedef struct {
+    int __count;
+    union { unsigned int __wch; char __wchb[4]; } __value;
+} mbstate_t;
+typedef long long fpos_t;
 typedef int wctype_t;
-typedef int div_t;
-typedef int ldiv_t;
-typedef int lldiv_t;
 typedef int stack_t;
 typedef int siginfo_t;
-typedef int sem_t;
 typedef int pthread_attr_t;
 #if defined(_WIN32)
 typedef struct { void *__pcc_lock; } pthread_mutex_t;
@@ -215,6 +251,7 @@ typedef struct { void *__pcc_lock; void *__pcc_written; } pthread_rwlock_t;
 typedef int pthread_rwlock_t;
 #endif
 typedef int pthread_rwlockattr_t;
+#endif
 typedef int pthread_barrier_t;
 typedef int pthread_barrierattr_t;
 #endif

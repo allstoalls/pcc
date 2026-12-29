@@ -1,9 +1,9 @@
-"""The rest of <math.h> for programs that have no system library (wasm64, Windows).
+"""The rest of <math.h> for programs without a system's library.
 
 freestanding_libc_numeric and freestanding_libc_common have the other
 functions. A binary32 function rounds the binary64 result once more; every
-binary32 argument is exact in binary64. ``long double`` is ``double`` on both,
-so their linkers take ``sinl`` for ``sin`` (c_library_names.py).
+binary32 argument is exact in binary64. Where ``long double`` is ``double``
+(macOS, wasm64, Windows) the linkers take ``sinl`` for ``sin`` (c_library_names.py).
 
 References: C17 7.12; IEEE 754-2019 5.4.1 (fusedMultiplyAdd); S. Boldo and
 G. Melquiond, "Emulation of a FMA and correctly rounded sums: proved
@@ -11,8 +11,9 @@ algorithms using rounding to odd", IEEE Transactions on Computers 57 (2008).
 """
 
 from pcc import i64
-from pcc.extern import c_abi_export, c_abi_typed_export, c_double, c_int32, c_ptr, extern
+from pcc.extern import c_abi_export, c_abi_typed_export, c_double, c_int32, c_ptr, c_void, extern
 from pcc.unsafe import (
+    f32_copysign, f32_floor, f32_sqrt, raw_float_is_negative,
     f32_narrow, f32_widen, f64_bits, f64_div, f64_sqrt, float_to_i64, i64_to_float, load_f64, load_i32, stack_alloc,
     store_f64, store_i32, store_i64,
 )
@@ -20,6 +21,7 @@ from pcc.unsafe import (
 __pcc_freestanding__ = True
 __pcc_c_library__ = True
 
+set_errno = extern("pcc_errno_set", (c_int32,), c_void)
 exp = extern("exp", (c_double,), c_double)
 exp2 = extern("exp2", (c_double,), c_double)
 expm1 = extern("expm1", (c_double,), c_double)
@@ -288,7 +290,9 @@ def fmaf(left: float, right: float, addend: float) -> float:
 
 @c_abi_typed_export("sqrtf", "f32", ("f32",))
 def sqrtf(value: float) -> float:
-    return f32_narrow(f64_sqrt(f32_widen(value)))
+    if raw_float_is_negative(value):
+        set_errno(33)  # EDOM; the hardware sqrt reports FE_INVALID.
+    return f32_sqrt(value)
 
 
 @c_abi_typed_export("ldexpf", "f32", ("f32", "i32"))
@@ -395,7 +399,7 @@ def erfcf(value: float) -> float:
 
 @c_abi_typed_export("floorf", "f32", ("f32",))
 def floorf(value: float) -> float:
-    return f32_narrow(floor(f32_widen(value)))
+    return f32_floor(value)
 
 
 @c_abi_typed_export("nearbyintf", "f32", ("f32",))
@@ -424,8 +428,8 @@ def remainderf(left: float, right: float) -> float:
 
 
 @c_abi_typed_export("copysignf", "f32", ("f32", "f32"))
-def copysignf(left: float, right: float) -> float:
-    return f32_narrow(copysign(f32_widen(left), f32_widen(right)))
+def copysignf(magnitude: float, sign: float) -> float:
+    return f32_copysign(magnitude, sign)
 
 
 @c_abi_typed_export("fmaxf", "f32", ("f32", "f32"))

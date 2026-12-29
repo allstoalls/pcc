@@ -177,6 +177,25 @@
 #define si_addr __fields.__fault.__address
 #define si_band __fields.__poll.__band
 #define si_fd __fields.__poll.__descriptor
+#elif defined(__APPLE__)
+#define SIGSYS 12
+#define SIGURG 16
+#define SIGSTOP 17
+#define SIGCONT 19
+#define SIGIO 23
+#define SIGXCPU 24
+#define SIGXFSZ 25
+#define SIGVTALRM 26
+#define SIGPROF 27
+#define SIGINFO 29
+#define NSIG 32
+#define SA_ONSTACK 0x1
+#define SA_RESTART 0x2
+#define SA_RESETHAND 0x4
+#define SA_NOCLDSTOP 0x8
+#define SA_NODEFER 0x10
+#define SA_NOCLDWAIT 0x20
+#define SA_SIGINFO 0x40
 #endif
 
 #ifndef SIG_DFL
@@ -192,7 +211,7 @@
 #endif
 
 struct sigaction {
-#if defined(__linux__)
+#if defined(__linux__) || defined(__APPLE__)
     union {
         void (*__handler)(int);
         void (*__action)(int, siginfo_t *, void *);
