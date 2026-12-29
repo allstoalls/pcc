@@ -11,10 +11,12 @@ def supports_external_odr_function_definitions(target_triple: str) -> bool:
     from .self_backend_target_match import (
         is_aarch64_darwin_triple,
         is_aarch64_linux_triple,
+        is_wasm64_triple,
         is_x86_64_linux_triple,
     )
     return (is_x86_64_linux_triple(target_triple)
             or is_aarch64_darwin_triple(target_triple)
+            or is_wasm64_triple(target_triple)
             or is_aarch64_linux_triple(target_triple))
 
 

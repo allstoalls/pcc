@@ -15,6 +15,7 @@ from .self_backend_aarch64_darwin import emit_aarch64_darwin_asm
 from .self_backend_target_match import (
     is_aarch64_darwin_triple,
     is_aarch64_linux_triple,
+    is_wasm64_triple,
     is_x86_64_windows_triple,
     is_x86_64_linux_triple,
 )
@@ -67,6 +68,10 @@ class SelfBackendTargetSpec:
     emit_asm: SelfAsmEmitter
 
 
+def _no_wasm64_assembly(ir_text: str) -> str:
+    raise BackendUnavailable("the wasm64 target emits binary objects and has no assembly text")
+
+
 SELF_BACKEND_TARGETS: tuple[SelfBackendTargetSpec, ...] = (
     SelfBackendTargetSpec("self-x86_64-windows-v0", is_x86_64_windows_triple, emit_x86_64_windows_asm),
     SelfBackendTargetSpec("self-aarch64-linux-v0", is_aarch64_linux_triple, emit_aarch64_linux_asm),
@@ -80,6 +85,7 @@ SELF_BACKEND_TARGETS: tuple[SelfBackendTargetSpec, ...] = (
         matches_triple=is_x86_64_linux_triple,
         emit_asm=emit_x86_64_linux_asm,
     ),
+    SelfBackendTargetSpec("self-wasm64-v0", is_wasm64_triple, _no_wasm64_assembly),
 )
 
 

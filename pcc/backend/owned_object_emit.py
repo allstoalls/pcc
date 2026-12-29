@@ -49,7 +49,7 @@ def emit_owned_object(ir_text: str, triple: str, *, x86_runtime_module: str = ""
     from .target_objects import emit_indexed_assembly, encode_assembly_object
     from .self_backend_dispatch import emit_self_asm, self_backend_target_identity
     from .self_backend_target_passes import resolve_self_target_pass_names, resolve_self_target_pass_transport
-    from .self_backend_target_match import is_aarch64_darwin_triple
+    from .self_backend_target_match import is_aarch64_darwin_triple, is_wasm64_triple
 
     if _contains_module_asm(ir_text):
         raise ValueError("module-level assembly is unsupported by the pcc object emitter")
@@ -63,6 +63,10 @@ def emit_owned_object(ir_text: str, triple: str, *, x86_runtime_module: str = ""
         ir_text = re.sub(r'^\s*target\s+triple\s*=\s*"[^"\n]*"', target_line, ir_text, count=1, flags=re.MULTILINE)
     else:
         ir_text = target_line + "\n" + ir_text
+    if is_wasm64_triple(triple):
+        from .wasm64_object import emit_wasm64_object
+
+        return emit_wasm64_object(parse_self_backend_module(ir_text), ir_text)
     transport_kind = resolve_self_target_pass_transport()
     passes = resolve_self_target_pass_names(transport=transport_kind)
     if transport_kind == "text" and passes:

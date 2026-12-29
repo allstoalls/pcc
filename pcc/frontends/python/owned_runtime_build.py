@@ -11,7 +11,7 @@ import sys
 import time
 from pathlib import Path
 from pcc.backend.self_backend_target_match import (
-    is_x86_64_linux_triple, require_self_backend_target, target_os_name,
+    is_wasm64_triple, is_x86_64_linux_triple, require_self_backend_target, target_os_name,
 )
 from pcc.driver.native_provisioning import require_native_provisioning_allowed
 from pcc.frontends.python.runtime_object_step import (
@@ -135,11 +135,11 @@ def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
         if threads:
             names.append("freestanding_windows_threads")
     elif target_os_name(target) == "linux":
-        if target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"):
+        if target in ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "wasm64-unknown-unknown"):
             names.append("freestanding_linux_complex")
         if threads:
             names.append("freestanding_linux_threads")
-        names.append("freestanding_c_linux_start")
+        names.append("freestanding_wasm64_start" if is_wasm64_triple(target) else "freestanding_c_linux_start")
         names.extend(("freestanding_linux_libc", "freestanding_linux_files", "freestanding_linux_names", "freestanding_libc_common", "freestanding_linux_time", "freestanding_time_format", "freestanding_posix_timezone", "freestanding_linux_directory", "freestanding_linux_signal", "freestanding_linux_static_loader", "freestanding_linux_gnu_libc", "freestanding_signal_set", "freestanding_linux_posix", "freestanding_posix_process", "freestanding_posix_faults"))
         if target.startswith(("arm64-", "aarch64-")):
             names.append("freestanding_linux_aarch64")

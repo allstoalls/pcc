@@ -44,6 +44,9 @@ def _defined_symbols(payload: bytes) -> tuple[str, list[str]]:
         from .coff_x86_64 import parse_object
         obj = parse_object(payload)
         return "coff", [symbol.name for symbol in obj.symbols if symbol.external and symbol.section]
+    if payload[:4] == b"\0asm":
+        from .wasm64_link import defined_symbols
+        return "wasm", defined_symbols(payload)
     raise ArchiveFormatError("archive input is not an owned relocatable object")
 
 

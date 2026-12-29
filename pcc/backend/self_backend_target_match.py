@@ -88,11 +88,18 @@ def is_x86_64_windows_triple(triple: str) -> bool:
     )
 
 
+def is_wasm64_triple(triple: str) -> bool:
+    """The browser target: 64-bit linear memory and a JavaScript host."""
+    parts = _target_components(triple)
+    return len(parts) >= 2 and parts[0] == "wasm64" and all(part == "unknown" for part in parts[1:])
+
+
 def require_self_backend_target(triple: str) -> None:
     """Refuse a triple that ``resolve_self_backend_target`` has no emitter
     for, without importing the emitters."""
     if (is_x86_64_windows_triple(triple) or is_aarch64_linux_triple(triple)
-            or is_aarch64_darwin_triple(triple) or is_x86_64_linux_triple(triple)):
+            or is_aarch64_darwin_triple(triple) or is_x86_64_linux_triple(triple)
+            or is_wasm64_triple(triple)):
         return
     from . import BackendUnavailable
 
@@ -114,6 +121,10 @@ def target_os_name(triple: str) -> str:
         return "linux"
     if _matches_versioned_os(os_part, "freebsd"):
         return "freebsd"
+    if is_wasm64_triple(triple):
+        # The JavaScript host serves Linux system calls with x86-64 numbers
+        # (pcc/runtime/wasm64/host.mjs), so the Linux runtime runs on it.
+        return "linux"
     return "unknown"
 
 

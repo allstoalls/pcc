@@ -3537,7 +3537,8 @@ class IRBuilder:
         """
         triple = self._fn.module.triple if self._fn is not None else ""
         arch = triple.split("-", 1)[0] if triple else "x86_64"
-        if arch in ("unknown", "amd64"):
+        # The wasm64 host takes the x86-64 call; the backend calls the host.
+        if arch in ("unknown", "amd64", "wasm64"):
             arch = "x86_64"
         args = [nr, a1, a2, a3, a4, a5, a6]
         for arg in args:

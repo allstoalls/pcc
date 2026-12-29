@@ -11,7 +11,7 @@ from dataclasses import dataclass
 
 from pcc.backend.self_backend_target_match import (
     is_aarch64_darwin_triple, is_aarch64_linux_triple,
-    is_x86_64_linux_triple, is_x86_64_windows_triple,
+    is_wasm64_triple, is_x86_64_linux_triple, is_x86_64_windows_triple,
 )
 
 # The struct tag of a parameter that AAPCS64 passes in x8, the address of a result in memory.
@@ -26,6 +26,7 @@ def c_target_triple(target_triple=None) -> str:
     if not (
         is_aarch64_darwin_triple(triple) or is_aarch64_linux_triple(triple)
         or is_x86_64_linux_triple(triple) or is_x86_64_windows_triple(triple)
+        or is_wasm64_triple(triple)
     ):
         raise ValueError("unsupported C target ABI: " + triple)
     return triple

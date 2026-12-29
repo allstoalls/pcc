@@ -138,6 +138,8 @@ PLATFORM_MACHINE_ABIS = {
     'ioctlsocket': ('(c_int64,c_int,c_ptr)', 'c_int'),
     'listen': ('(c_int64,c_int)', 'c_int'),
     'main': ('(c_int,c_ptr,c_ptr)', 'c_int'),
+    # The wasm64 linker's own function: every constructor of the program.
+    '__wasm_call_ctors': ('()', 'c_void'),
     'pcc_linux_allocate_tls': ('(c_ptr,)', 'c_ptr'),
     'pcc_linux_thread_exit_free': ('(c_ptr,c_int64,c_ptr,c_int64)', 'c_void'),
     'pcc_linux_thread_spawn': ('(c_ptr,c_ptr,c_ptr,c_ptr,c_ptr)', 'c_int64'),

@@ -9,6 +9,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
 from pcc.frontends.python.codegen.kernel_intrinsics import KERNEL_INTRINSICS
+from pcc.frontends.python.codegen.linux_syscalls import LINUX_MACHINES
 from pcc.frontends.python.codegen.user_function_decl_lowering import _typed_export_ir_type
 from pcc.frontends.python.unsafe_intrinsic_policy import (
     UNSAFE_PROVIDER_INDEPENDENT_ZERO_ARG_RETURNS,
@@ -1600,7 +1601,7 @@ class UnsafeIntrinsicMixin:
                 name=self._fresh("unsafe.stat.rc"),
             )
             return buf, rc
-        if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+        if platform_name == "linux" and machine in LINUX_MACHINES:
             zero = ir.Constant(_I64, 0)
             path_i = self.builder.ptrtoint(
                 path,
@@ -2026,9 +2027,9 @@ class UnsafeIntrinsicMixin:
         if intrinsic == "va_cursor":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             ap = self._unsafe_ptr_arg(expr.args[0])
-            # These two platforms pass the list itself, a pointer to the next
+            # These platforms pass the list itself, a pointer to the next
             # argument. The Linux ones pass the address of the list's record.
-            if self._target_sys_platform_text() in ("darwin", "win32"):
+            if self._target_sys_platform_text() in ("darwin", "win32") or self._target_machine_text() == "wasm64":
                 slot = self.builder.alloca(
                     _CSTR,
                     name=self._fresh("unsafe.va.fixed.slot"),
@@ -2402,7 +2403,7 @@ class UnsafeIntrinsicMixin:
                     mapped,
                     name=self._fresh("unsafe.page.mmap.result"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 raw = self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 9),
@@ -2456,7 +2457,7 @@ class UnsafeIntrinsicMixin:
                     _I64,
                     name=self._fresh("unsafe.page.munmap.i64"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 ptr_i = self.builder.ptrtoint(
                     ptr,
@@ -2518,7 +2519,7 @@ class UnsafeIntrinsicMixin:
                     ir.Constant(_I64, -1),
                     name=self._fresh("unsafe.page.discard.status"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 ptr_i = self.builder.ptrtoint(
                     ptr,
@@ -2578,7 +2579,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 7)
             if (
                 self._target_sys_platform_text() != "linux"
-                or self._target_machine_text() not in ("x86_64", "aarch64", "arm64")
+                or self._target_machine_text() not in LINUX_MACHINES
             ):
                 raise NotImplementedError(
                     "pcc.unsafe.syscall6 requires Linux x86_64 or AArch64; Darwin raw "
@@ -3128,9 +3129,7 @@ class UnsafeIntrinsicMixin:
                     )
                     raw = self.builder.call(function, [fd, offset])
                 return self._unsafe_darwin_errno_result(raw, intrinsic)
-            if platform_name == "linux" and self._target_machine_text() in (
-                "x86_64", "aarch64", "arm64"
-            ):
+            if platform_name == "linux" and self._target_machine_text() in LINUX_MACHINES:
                 fd_i64 = self.builder.sext(fd, _I64)
                 zero = ir.Constant(_I64, 0)
                 if writing:
@@ -3164,7 +3163,7 @@ class UnsafeIntrinsicMixin:
                 )
             if (
                 self._target_sys_platform_text() == "linux"
-                and self._target_machine_text() in ("x86_64", "aarch64", "arm64")
+                and self._target_machine_text() in LINUX_MACHINES
             ):
                 fd_i64 = self.builder.sext(
                     fd,
@@ -3205,7 +3204,7 @@ class UnsafeIntrinsicMixin:
                 return self._unsafe_darwin_errno_result(raw, intrinsic)
             if (
                 self._target_sys_platform_text() == "linux"
-                and self._target_machine_text() in ("x86_64", "aarch64", "arm64")
+                and self._target_machine_text() in LINUX_MACHINES
             ):
                 fd_i64 = self.builder.sext(
                     fd, _I64, name=self._fresh("unsafe.close.fd")
@@ -3240,7 +3239,7 @@ class UnsafeIntrinsicMixin:
                 )
             if (
                 self._target_sys_platform_text() == "linux"
-                and self._target_machine_text() in ("x86_64", "aarch64", "arm64")
+                and self._target_machine_text() in LINUX_MACHINES
             ):
                 fd_i64 = self.builder.sext(
                     fd, _I64, name=self._fresh("unsafe.seek_file.fd")
@@ -3279,7 +3278,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.open_readonly.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, "open_readonly")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 path_i = self.builder.ptrtoint(
                     path, _I64, name=self._fresh("unsafe.open_readonly.path")
                 )
@@ -3441,7 +3440,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.mkdir_at.result"),
                 )
                 return self._unsafe_darwin_errno_result(result, "mkdir_at")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 return self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 258),
@@ -3468,7 +3467,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.open_file_flags.result"),
                 )
                 return self._unsafe_darwin_errno_result(result, "open_file_flags")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 return self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 257),
@@ -3545,7 +3544,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.open_file.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, "open_file")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 create_flags = self.builder.select(
                     is_truncate,
                     ir.Constant(_I32, 64 | 512),
@@ -3616,7 +3615,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.rename_file.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, "rename_file")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 return self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 82),
@@ -3647,7 +3646,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.chmod_file.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, "chmod_file")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 return self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 90),
@@ -3695,7 +3694,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.symlink_file.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, "symlink_file")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 # symlinkat(target, AT_FDCWD, link)
                 return self._unsafe_linux_syscall6(
@@ -3734,7 +3733,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.utimens_file.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, "utimens_file")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 # utimensat(AT_FDCWD, path, times, AT_SYMLINK_NOFOLLOW=0x100)
                 flags = self.builder.select(
@@ -3765,7 +3764,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.sync_file.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, "sync_file")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 return self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 74),
@@ -3849,7 +3848,7 @@ class UnsafeIntrinsicMixin:
         machine = self._target_machine_text()
         if platform_name == "darwin":
             return _FSTAT_FIELDS_DARWIN
-        if platform_name == "linux" and machine == "x86_64":
+        if platform_name == "linux" and machine in ("x86_64", "wasm64"):
             return _FSTAT_FIELDS_LINUX_X86_64
         if platform_name == "linux" and machine in ("aarch64", "arm64"):
             return _FSTAT_FIELDS_LINUX_AARCH64
@@ -3917,7 +3916,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.socket_open.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, "socket_open")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 return self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 41),
@@ -3953,7 +3952,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.socket_connect.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, "socket_connect")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 address_i = self.builder.ptrtoint(
                     address, _I64, name=self._fresh("unsafe.socket_connect.address")
                 )
@@ -3992,7 +3991,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.socket_bind.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, "socket_bind")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 address_i = self.builder.ptrtoint(
                     address, _I64, name=self._fresh("unsafe.socket_bind.address")
                 )
@@ -4026,7 +4025,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.socket_listen.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, "socket_listen")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 return self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 50),
@@ -4066,7 +4065,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.socket_setsockopt.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, "socket_setsockopt")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 value_i = self.builder.ptrtoint(
                     value, _I64, name=self._fresh("unsafe.socket_setsockopt.value")
                 )
@@ -4117,7 +4116,7 @@ class UnsafeIntrinsicMixin:
                 result = self._unsafe_darwin_errno_result(
                     raw_i32, "socket_getsockopt"
                 )
-            elif platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            elif platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 result = self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 55),
@@ -4187,7 +4186,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.fd_control.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, "fd_control")
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 return self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 72),
@@ -4237,7 +4236,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             if not (
                 self._target_sys_platform_text() == "linux"
-                and self._target_machine_text() in ("x86_64", "aarch64", "arm64")
+                and self._target_machine_text() in LINUX_MACHINES
             ):
                 return ir.Constant(_I64, -38)
             zero = ir.Constant(_I64, 0)
@@ -4387,7 +4386,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe." + intrinsic + ".i64"),
                 )
                 return self._unsafe_darwin_errno_result(raw, intrinsic)
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 buffer_i = self.builder.ptrtoint(
                     buffer, _I64, name=self._fresh("unsafe." + intrinsic + ".buffer")
                 )
@@ -4440,7 +4439,7 @@ class UnsafeIntrinsicMixin:
                         name=self._fresh("unsafe.socket_shutdown.i32"),
                     )
                 return self._unsafe_darwin_errno_result(raw, intrinsic)
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 return self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 43 if intrinsic == "socket_accept" else 48),
@@ -4479,7 +4478,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe." + intrinsic + ".i32"),
                 )
                 result = self._unsafe_darwin_errno_result(raw_i32, intrinsic)
-            elif platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            elif platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 result = self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 51 if intrinsic == "socket_sockname" else 52),
@@ -4574,7 +4573,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe." + intrinsic + ".i32"),
                 )
                 result = self._unsafe_darwin_errno_result(raw_i32, intrinsic)
-            elif platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            elif platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 result = self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 7),
@@ -4631,7 +4630,7 @@ class UnsafeIntrinsicMixin:
                 return self.builder.sext(raw, _I64, name=self._fresh("unsafe.getpid"))
             if (
                 self._target_sys_platform_text() == "linux"
-                and self._target_machine_text() in ("x86_64", "aarch64", "arm64")
+                and self._target_machine_text() in LINUX_MACHINES
             ):
                 zero = ir.Constant(_I64, 0)
                 return self._unsafe_linux_syscall6(
@@ -4664,7 +4663,7 @@ class UnsafeIntrinsicMixin:
                     [buffer, size],
                     name=self._fresh("unsafe.getcwd"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 buffer_i = self.builder.ptrtoint(
                     buffer,
@@ -4714,7 +4713,7 @@ class UnsafeIntrinsicMixin:
                     [path, buffer, size],
                     name=self._fresh("unsafe.readlink"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 path_i = self.builder.ptrtoint(
                     path,
@@ -4761,7 +4760,7 @@ class UnsafeIntrinsicMixin:
                     _I64,
                     name=self._fresh("unsafe.mkdir"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 path_i = self.builder.ptrtoint(
                     path,
@@ -4815,7 +4814,7 @@ class UnsafeIntrinsicMixin:
                     name=self._fresh("unsafe.unlinkat.i32"),
                 )
                 return self._unsafe_darwin_errno_result(raw, intrinsic)
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 path_i = self.builder.ptrtoint(
                     path,
@@ -4868,7 +4867,7 @@ class UnsafeIntrinsicMixin:
                     _I64,
                     name=self._fresh("unsafe.uname"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 buffer_i = self.builder.ptrtoint(
                     buffer,
@@ -4896,7 +4895,7 @@ class UnsafeIntrinsicMixin:
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 width = 256
-            elif platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            elif platform_name == "linux" and machine in LINUX_MACHINES:
                 width = 65
             else:
                 raise NotImplementedError(
@@ -4985,7 +4984,7 @@ class UnsafeIntrinsicMixin:
                     zero,
                     name=self._fresh("unsafe.cpu_query.result"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 buffer_i = self.builder.ptrtoint(
                     buffer,
                     _I64,
@@ -5058,7 +5057,7 @@ class UnsafeIntrinsicMixin:
                     _I64,
                     name=self._fresh("unsafe.clock_gettime"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 buffer_i = self.builder.ptrtoint(
                     buffer,
@@ -5101,7 +5100,7 @@ class UnsafeIntrinsicMixin:
                     _I64,
                     name=self._fresh("unsafe.nanosleep"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 request_i = self.builder.ptrtoint(
                     request,
@@ -5183,7 +5182,7 @@ class UnsafeIntrinsicMixin:
                     raw,
                     name=self._fresh("unsafe.waitpid.result"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 status_i = self.builder.ptrtoint(
                     status, _I64, name=self._fresh("unsafe.waitpid.status")
                 )
@@ -5257,7 +5256,7 @@ class UnsafeIntrinsicMixin:
                     raw,
                     name=self._fresh("unsafe.kill.result"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 return self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 62),
@@ -5284,7 +5283,7 @@ class UnsafeIntrinsicMixin:
                 exit_fn = self._declare_external_function("_exit", _VOID, [_I32])
                 self.builder.call(exit_fn, [status_i32])
                 return self._unsafe_void_result()
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 231),
@@ -5543,7 +5542,7 @@ class UnsafeIntrinsicMixin:
                 result.add_incoming(spawn_error_i64, spawn_fail_end)
                 result.add_incoming(pid_i64, success_end)
                 return result
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 finish_block = self.current_function.append_basic_block(
                     self._fresh("unsafe.spawn_pipe.finish")
                 )
@@ -5902,7 +5901,7 @@ class UnsafeIntrinsicMixin:
                 self.builder.sext(self.builder.load(pid_slot), _I64),
                 name=self._fresh("unsafe.spawn_redirect.result"),
             )
-        if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+        if platform_name == "linux" and machine in LINUX_MACHINES:
             failure = self.builder.alloca(_I64, name=self._fresh("unsafe.spawn_redirect.failure"))
             pid = self._unsafe_redirect_linux(57, [], name=self._fresh("unsafe.spawn_redirect.fork"))
             child_block = self.current_function.append_basic_block(
@@ -6263,7 +6262,7 @@ class UnsafeIntrinsicMixin:
                 result.add_incoming(negative_init_error, init_done_block)
                 result.add_incoming(setup_result, setup_done_block)
                 return result
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 fork_result = self._unsafe_linux_syscall6(
                     ir.Constant(_I64, 57),
@@ -6511,7 +6510,7 @@ class UnsafeIntrinsicMixin:
                     environ_global,
                     name=self._fresh("unsafe.environ"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 envp_global = self.module.globals.get("pcc_initial_envp")
                 if not isinstance(envp_global, ir.GlobalVariable):
                     envp_global = self._declare_external_global(
@@ -6546,7 +6545,7 @@ class UnsafeIntrinsicMixin:
                     _I64,
                     name=self._fresh("unsafe.access"),
                 )
-            if platform_name == "linux" and machine in ("x86_64", "aarch64", "arm64"):
+            if platform_name == "linux" and machine in LINUX_MACHINES:
                 zero = ir.Constant(_I64, 0)
                 path_i = self.builder.ptrtoint(
                     path,
@@ -7662,7 +7661,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 1)
             if not (
                 self._target_sys_platform_text() == "linux"
-                and self._target_machine_text() in ("x86_64", "aarch64", "arm64")
+                and self._target_machine_text() in LINUX_MACHINES
             ):
                 return ir.Constant(_I64, -38)
             zero = ir.Constant(_I64, 0)
@@ -7680,7 +7679,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 5)
             if not (
                 self._target_sys_platform_text() == "linux"
-                and self._target_machine_text() in ("x86_64", "aarch64", "arm64")
+                and self._target_machine_text() in LINUX_MACHINES
             ):
                 return ir.Constant(_I64, -38)
             token_offset = 4 if self._target_machine_text() == "x86_64" else 8
@@ -7728,7 +7727,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 4)
             if not (
                 self._target_sys_platform_text() == "linux"
-                and self._target_machine_text() in ("x86_64", "aarch64", "arm64")
+                and self._target_machine_text() in LINUX_MACHINES
             ):
                 return ir.Constant(_I64, -38)
             if self._target_machine_text() in ("aarch64", "arm64"):

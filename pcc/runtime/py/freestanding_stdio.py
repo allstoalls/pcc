@@ -52,6 +52,7 @@ from pcc.unsafe import (
     store_i64,
     store_i8,
     store_ptr,
+    target_platform_machine,
     target_sys_platform,
     unlinkat,
     unsigned_rem_i64,
@@ -1827,6 +1828,10 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
                 narrow: i64 = 8
                 offset = offset + 1
                 conversion = load_i8(format, offset)
+        elif conversion == 76 and load_i8(target_platform_machine(), 0) == 119:
+            # wasm64: ``long double`` is ``double`` there.
+            offset = offset + 1
+            conversion = load_i8(format, offset)
 
         if conversion == 0:
             break

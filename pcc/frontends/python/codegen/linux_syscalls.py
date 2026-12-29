@@ -8,6 +8,8 @@ lists for the legacy path, poll, fork and dup2 operations.
 from pcc.ir import ir
 
 _I64 = ir.IntType(64)
+# The wasm64 host takes the x86-64 numbers.
+LINUX_MACHINES = ("x86_64", "aarch64", "arm64", "wasm64")
 _DIRECT = {
     0: 63, 1: 64, 3: 57, 8: 62, 9: 222, 11: 215, 14: 135, 16: 29, 18: 68, 28: 233, 35: 101,
     39: 172, 41: 198, 42: 203, 43: 202, 44: 206, 45: 207,
@@ -22,7 +24,7 @@ _DIRECT = {
 def emit_linux_operation(owner, nr, a1, a2, a3, a4, a5, a6, name=""):
     machine = owner._target_machine_text()
     args = [a1, a2, a3, a4, a5, a6]
-    if machine == "x86_64":
+    if machine in ("x86_64", "wasm64"):
         return owner.builder.syscall6(nr, a1, a2, a3, a4, a5, a6, name=name)
     if machine not in ("aarch64", "arm64"):
         raise NotImplementedError("Linux syscall target: " + machine)

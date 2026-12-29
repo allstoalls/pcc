@@ -14,6 +14,7 @@ GAP = "C complex types are not implemented"
 # platform C compiler by tests/c/test_c_complex_values.py.
 TARGETS = frozenset((
     "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "arm64-apple-darwin",
+    "wasm64-unknown-unknown",
 ))
 
 
