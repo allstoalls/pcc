@@ -12,6 +12,9 @@ from .self_backend_aarch64_darwin_abi import (
     reg_name_indexed,
 )
 from .self_backend_aarch64_darwin_mem import (
+    emitted_addsub_immediate_line,
+    emitted_branch_line,
+    emitted_register_offset_memory_line,
     emitted_scalar_register_line,
     emitted_scalar_immediate_line,
     aggregate_copy_chunks,
@@ -28,8 +31,10 @@ from .self_backend_aarch64_darwin_mem import (
 from .self_backend_aarch64_darwin_regs import (
     append_add_offset_parts,
     emit_add_offset,
+    emit_const_to_reg,
     pick_scratch_gpr,
 )
+from .self_backend_aarch64_darwin_symbols import sanitize_label
 from .self_backend_ir import (
     ParsedFunction,
     SlotInfo,
@@ -243,16 +248,51 @@ def store_to_address(addr_reg: str, src_reg: str, value_type: TypeDesc) -> list[
     ]
 
 
+#: A copy or a fill up to this many bytes is one instruction after another.
+#: A longer one is a loop, so its code does not grow with the object.
+IN_LINE_BYTES = 256
+
+
+def _word_loop(func: ParsedFunction, size: int, index: str, words: list[str]) -> list[str]:
+    """Run ``words`` for every 8 bytes at ``index``, from the last to the first.
+
+    CBNZ leaves the flags of an earlier comparison alone.
+    """
+    func.platform_intrinsic_labels += 1
+    label = "L_words_" + sanitize_label(func.name) + "_" + str(func.platform_intrinsic_labels)
+    lines = emit_const_to_reg(TypeDesc("int", 64), index, size)
+    lines.append(label + ":")
+    lines.append(emitted_addsub_immediate_line("sub", index, index, 8))
+    lines.extend(words)
+    lines.append(emitted_branch_line("cbnz", label, index))
+    return lines
+
+
 def copy_address_to_address(
-    src_addr_reg: str, dst_addr_reg: str, size: int
+    src_addr_reg: str, dst_addr_reg: str, size: int, func: ParsedFunction | None = None
 ) -> list[str]:
+    """Copy ``size`` bytes. A long copy needs ``func``, which names its loop."""
     lines: list[str] = []
     # Both bases must survive every chunk, so an offset is never added to one
     # in place, and a large offset is materialized in the result register.
     data_reg = _pick_copy_data_reg(src_addr_reg, dst_addr_reg, chunk_size=8)
     dst_chunk_reg = _pick_temp_xreg(src_addr_reg, dst_addr_reg, data_reg)
     src_chunk_reg = _pick_temp_xreg(src_addr_reg, dst_addr_reg, dst_chunk_reg)
-    for offset, chunk_size in aggregate_copy_chunks(size):
+    looped = 0
+    if func is not None and size > IN_LINE_BYTES:
+        looped = size & ~7
+        # src_chunk_reg may be the data register, so it cannot be the index.
+        index = dst_chunk_reg
+        base = dst_addr_reg
+        if base == "sp":
+            base = _pick_temp_xreg(src_addr_reg, data_reg, index)
+            lines.append(emitted_move_register_line(base, "sp"))
+        lines.extend(_word_loop(func, looped, index, [
+            emitted_register_offset_memory_line("ldr", data_reg, src_addr_reg, index),
+            emitted_register_offset_memory_line("str", data_reg, base, index),
+        ]))
+    for offset, chunk_size in aggregate_copy_chunks(size - looped):
+        offset += looped
         reg = _pick_copy_data_reg(src_addr_reg, dst_addr_reg, chunk_size=chunk_size)
         src_reg = src_addr_reg
         dst_reg = dst_addr_reg
@@ -275,12 +315,12 @@ def copy_address_to_address(
 
 
 def copy_address_to_slot_parts(
-    src_addr_reg: str, offset: int, value_type: TypeDesc
+    src_addr_reg: str, offset: int, value_type: TypeDesc, func: ParsedFunction | None = None
 ) -> list[str]:
     dst_addr_reg = "x14" if src_addr_reg == "x13" else "x13"
     lines = emit_slot_base_address_parts(offset, dst_addr_reg)
     lines.extend(
-        copy_address_to_address(src_addr_reg, dst_addr_reg, value_type.slot_size)
+        copy_address_to_address(src_addr_reg, dst_addr_reg, value_type.slot_size, func)
     )
     return lines
 
@@ -299,19 +339,21 @@ def copy_address_to_value_slot(
             src_addr_reg,
             kernel.slot_offset(slot_id),
             kernel.type_desc(kernel.slot_type_id(slot_id)),
+            func,
         )
     return copy_address_to_slot_parts(
         src_addr_reg,
         parsed_function_value_slot_offset(func, value_name),
         parsed_function_value_slot_type(func, value_name),
+        func,
     )
 
 
 def copy_slot_to_address_parts(
-    offset: int, value_type: TypeDesc, dst_addr_reg: str
+    offset: int, value_type: TypeDesc, dst_addr_reg: str, func: ParsedFunction | None = None
 ) -> list[str]:
     lines = emit_slot_base_address_parts(offset, "x13")
-    lines.extend(copy_address_to_address("x13", dst_addr_reg, value_type.slot_size))
+    lines.extend(copy_address_to_address("x13", dst_addr_reg, value_type.slot_size, func))
     return lines
 
 
@@ -329,11 +371,13 @@ def copy_value_slot_to_address(
             kernel.slot_offset(slot_id),
             kernel.type_desc(kernel.slot_type_id(slot_id)),
             dst_addr_reg,
+            func,
         )
     return copy_slot_to_address_parts(
         parsed_function_value_slot_offset(func, value_name),
         parsed_function_value_slot_type(func, value_name),
         dst_addr_reg,
+        func,
     )
 
 
@@ -342,10 +386,11 @@ def copy_slot_to_slot_parts(
     src_type: TypeDesc,
     dst_offset: int,
     dst_type: TypeDesc,
+    func: ParsedFunction | None = None,
 ) -> list[str]:
     lines = emit_slot_base_address_parts(src_offset, "x12")
     lines.extend(emit_slot_base_address_parts(dst_offset, "x13"))
-    lines.extend(copy_address_to_address("x12", "x13", src_type.slot_size))
+    lines.extend(copy_address_to_address("x12", "x13", src_type.slot_size, func))
     return lines
 
 
@@ -367,21 +412,32 @@ def copy_value_slot_to_value_slot(
             kernel.type_desc(kernel.slot_type_id(src_slot_id)),
             kernel.slot_offset(dst_slot_id),
             kernel.type_desc(kernel.slot_type_id(dst_slot_id)),
+            func,
         )
     return copy_slot_to_slot_parts(
         parsed_function_value_slot_offset(func, src_name),
         parsed_function_value_slot_type(func, src_name),
         parsed_function_value_slot_offset(func, dst_name),
         parsed_function_value_slot_type(func, dst_name),
+        func,
     )
 
 
-def zero_address(addr_reg: str, size: int) -> list[str]:
+def zero_address(addr_reg: str, size: int, func: ParsedFunction | None = None) -> list[str]:
+    """Clear ``size`` bytes. A long fill needs ``func``, which names its loop."""
     if size <= 0:
         return []
     zero_reg = "x14" if addr_reg != "x14" else "x15"
     lines = [emitted_movewide_instruction_line("movz", zero_reg, 0)]
-    for offset, chunk_size in aggregate_copy_chunks(size):
+    looped = 0
+    if func is not None and size > IN_LINE_BYTES:
+        looped = size & ~7
+        index = _pick_temp_xreg(addr_reg, zero_reg, "x17")
+        lines.extend(_word_loop(func, looped, index, [
+            emitted_register_offset_memory_line("str", zero_reg, addr_reg, index),
+        ]))
+    for offset, chunk_size in aggregate_copy_chunks(size - looped):
+        offset += looped
         reg = zero_reg if chunk_size > 4 else f"w{zero_reg[1:]}"
         target_reg = addr_reg
         if offset:
@@ -396,14 +452,14 @@ def zero_address(addr_reg: str, size: int) -> list[str]:
     return lines
 
 
-def zero_slot_parts(offset: int, value_type: TypeDesc) -> list[str]:
+def zero_slot_parts(offset: int, value_type: TypeDesc, func: ParsedFunction | None = None) -> list[str]:
     lines = emit_slot_base_address_parts(offset, "x15")
-    lines.extend(zero_address("x15", value_type.slot_size))
+    lines.extend(zero_address("x15", value_type.slot_size, func))
     return lines
 
 
-def zero_slot(slot: SlotInfo) -> list[str]:
-    return zero_slot_parts(slot.offset, slot.type)
+def zero_slot(slot: SlotInfo, func: ParsedFunction | None = None) -> list[str]:
+    return zero_slot_parts(slot.offset, slot.type, func)
 
 
 def zero_value_slot(func: ParsedFunction, value_name: str) -> list[str]:
@@ -413,10 +469,12 @@ def zero_value_slot(func: ParsedFunction, value_name: str) -> list[str]:
         return zero_slot_parts(
             kernel.slot_offset(slot_id),
             kernel.type_desc(kernel.slot_type_id(slot_id)),
+            func,
         )
     return zero_slot_parts(
         parsed_function_value_slot_offset(func, value_name),
         parsed_function_value_slot_type(func, value_name),
+        func,
     )
 
 

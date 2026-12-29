@@ -56,6 +56,8 @@ def test_a_length_may_be_the_only_use_of_an_extern_object():
 
 @pytest.mark.parametrize("name, expected", [
     ("builtin_setjmp", "3 9 77 99 5\n"), ("alloca_each_call", "12345685 1000 0\n"),
+    ("large_struct_values", "475193511 1860412069 1852692192 1330030441 "
+                            "3502991369 3011567132 2617329812 1875339695\n"),
 ])
 def test_programs_print_what_gcc_prints(capfd, name, expected):
     assert CEvaluator().evaluate((FIXTURES / (name + ".c")).read_text()) == 0
@@ -73,3 +75,15 @@ def test_programs_print_what_gcc_prints(capfd, name, expected):
 def test_every_target_lowers_stack_storage_of_unknown_size(target, source):
     from pcc.backend.owned_object_emit import emit_owned_object
     assert emit_owned_object(_ir(source, target), target)
+
+
+@pytest.mark.parametrize("target", [*TARGETS, "x86_64-w64-windows-gnu"])
+def test_the_code_of_a_structure_copy_does_not_grow_with_the_structure(target):
+    """GCC's pr23135.c passes 128 KiB by value and took 1.5 million instructions."""
+    from pcc.backend.owned_object_emit import emit_owned_object
+    sizes = []
+    for length in (4096, 1 << 17):
+        source = ("typedef struct { char c[%d]; } T; int use(T v); T *p, *q; T give(int k) { T v = {0}; "
+                  "__builtin_memset(q, 7, sizeof v); use(*p); return k ? *q : v; }" % length)
+        sizes.append(len(emit_owned_object(_ir(source, target), target)))
+    assert abs(sizes[1] - sizes[0]) < 200 and sizes[1] < 8000

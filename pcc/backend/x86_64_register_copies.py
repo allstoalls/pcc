@@ -230,6 +230,10 @@ def _effects(mnemonic: str, first_text: str, second_text: str, count: int) -> in
                 | ((_RAX | _RDX | _FLAGS) << _WRITES_SHIFT) | _FIRST_FORWARDABLE)
     if (mnemonic == "cqo" or mnemonic == "cdq") and count == 0:
         return _RAX | (_RDX << _WRITES_SHIFT)
+    if mnemonic == "rep" and count == 1 and first_text == "movsq":
+        return _RSI | _RDI | _RCX | ((_RSI | _RDI | _RCX) << _WRITES_SHIFT)
+    if mnemonic == "rep" and count == 1 and first_text == "stosq":
+        return _RAX | _RDI | _RCX | ((_RDI | _RCX) << _WRITES_SHIFT)
     if mnemonic == "cdqe" and count == 0:
         return _RAX | (_RAX << _WRITES_SHIFT)
     if mnemonic == "call" and count == 1:

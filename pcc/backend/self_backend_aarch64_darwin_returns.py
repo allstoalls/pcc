@@ -56,7 +56,7 @@ def emit_return_terminator(
         else:
             lines = load_slot_to_reg(func.hidden_sret_slot, "x12")
         if value == "zeroinitializer":
-            lines.extend(zero_address("x12", ret_type.slot_size))
+            lines.extend(zero_address("x12", ret_type.slot_size, func))
             lines.extend(emit_epilogue(func))
             return lines
         if is_aggregate_literal_value(value):
@@ -79,7 +79,7 @@ def emit_return_terminator(
                 value_id=value_id,
             )
         )
-        lines.extend(copy_address_to_address("x13", "x12", ret_type.slot_size))
+        lines.extend(copy_address_to_address("x13", "x12", ret_type.slot_size, func))
         lines.extend(emit_epilogue(func))
         return lines
     lines = materialize_value(

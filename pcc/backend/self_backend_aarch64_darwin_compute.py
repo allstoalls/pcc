@@ -1024,7 +1024,7 @@ def _emit_aggregate_select(
     lines.extend(emit_value_slot_base_address(func, dest, "x12"))
     lines.append(emitted_compare_immediate_line("w9", 0))
     lines.append(emitted_scalar_register_line("csel", "x13", "x10", "x11", "ne"))
-    lines.extend(copy_address_to_address("x13", "x12", value_type.slot_size))
+    lines.extend(copy_address_to_address("x13", "x12", value_type.slot_size, func))
     return lines
 
 
@@ -1242,7 +1242,7 @@ def _emit_insertvalue(
         if offset:
             lines.extend(emit_add_offset("x15", "x15", offset))
         if elem_value in {"zeroinitializer", "poison", "undef"}:
-            lines.extend(zero_address("x15", elem_type.slot_size))
+            lines.extend(zero_address("x15", elem_type.slot_size, func))
             return lines
         if is_aggregate_literal_value(elem_value):
             lines.extend(
@@ -1257,7 +1257,7 @@ def _emit_insertvalue(
         lines.extend(
             materialize_aggregate_storage_address(func, elem_value, elem_type, "x16")
         )
-        lines.extend(copy_address_to_address("x16", "x15", elem_type.slot_size))
+        lines.extend(copy_address_to_address("x16", "x15", elem_type.slot_size, func))
         return lines
     lines.extend(materialize_value(func, elem_value, elem_type, 9, module_symbols))
     lines.extend(emit_value_slot_base_address(func, dest, "x15"))

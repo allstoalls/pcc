@@ -1069,7 +1069,7 @@ def emit_phi_assignments(
             phi.type
         ):
             if match.value == "zeroinitializer":
-                lines.extend(zero_address(temp_addr_reg, phi.type.slot_size))
+                lines.extend(zero_address(temp_addr_reg, phi.type.slot_size, func))
             elif is_aggregate_literal_value(match.value):
                 lines.extend(
                     store_large_aggregate_literal_to_address(
@@ -1086,7 +1086,7 @@ def emit_phi_assignments(
                     )
                 )
                 lines.extend(
-                    copy_address_to_address("x14", temp_addr_reg, phi.type.slot_size)
+                    copy_address_to_address("x14", temp_addr_reg, phi.type.slot_size, func)
                 )
             continue
         lines.extend(materialize_value(func, match.value, phi.type, 9, module_symbols))

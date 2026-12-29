@@ -289,7 +289,7 @@ def emit_vararg_stack_arg(
         lines.extend(
             materialize_aggregate_storage_address(func, value, arg_type, "x12")
         )
-        lines.extend(copy_address_to_address("x12", addr_reg, arg_type.slot_size))
+        lines.extend(copy_address_to_address("x12", addr_reg, arg_type.slot_size, func))
         return lines
     if arg_type.is_void:
         raise BackendUnavailable(

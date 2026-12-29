@@ -899,11 +899,38 @@ def _load_temp_to_reg(offset: int, reg: str, type_desc: TypeDesc) -> list[str]:
     return [f"  mov {reg}, {_mem_size(type_desc)} [rsp + {offset}]"]
 
 
+#: A copy or a fill up to this many bytes is one instruction after another.
+#: A longer one is a string instruction, so its code does not grow with the object.
+_IN_LINE_BYTES = 256
+
+
+def _fill_words(dst_reg: str, size: int, qword: int) -> list[str]:
+    """Fill the whole words of ``size`` bytes with REP STOSQ.
+
+    It changes only rax and the two vector registers that the backend keeps for
+    itself. The ABI leaves the direction flag clear.
+    """
+    value = ["  xor eax, eax"] if qword == 0 else [f"  mov rax, {qword}"]
+    return ["  movq xmm10, rcx", "  movq xmm11, rdi", f"  mov rdi, {dst_reg}", f"  mov rcx, {size // 8}", *value,
+            "  rep stosq", "  movq rdi, xmm11", "  movq rcx, xmm10"]
+
+
+def _copy_words(src_reg: str, dst_reg: str, size: int) -> list[str]:
+    """Copy the whole words of ``size`` bytes with REP MOVSQ. See ``_fill_words``."""
+    if dst_reg == "rsi":
+        raise BackendUnavailable("x86_64 self backend cannot copy to the address in rsi")
+    return ["  mov rax, rcx", "  movq xmm10, rsi", "  movq xmm11, rdi", f"  mov rsi, {src_reg}", f"  mov rdi, {dst_reg}",
+            f"  mov rcx, {size // 8}", "  rep movsq", "  movq rdi, xmm11", "  movq rsi, xmm10", "  mov rcx, rax"]
+
+
 def _zero_address(addr_reg: str, size: int) -> list[str]:
     if size <= 0:
         return []
     lines = ["  xor eax, eax"]
     offset = 0
+    if size > _IN_LINE_BYTES:
+        lines = _fill_words(addr_reg, size, 0)
+        offset = size & ~7
     while size - offset >= 8:
         lines.append(f"  mov QWORD PTR [{addr_reg} + {offset}], rax")
         offset += 8
@@ -924,6 +951,9 @@ def _copy_address_to_address(src_reg: str, dst_reg: str, size: int) -> list[str]
         return []
     lines: list[str] = []
     offset = 0
+    if size > _IN_LINE_BYTES:
+        lines = _copy_words(src_reg, dst_reg, size)
+        offset = size & ~7
     while size - offset >= 8:
         lines.append(f"  mov rax, QWORD PTR [{src_reg} + {offset}]")
         lines.append(f"  mov QWORD PTR [{dst_reg} + {offset}], rax")
@@ -1127,6 +1157,8 @@ def _fill_address_with_byte(dst_reg: str, size: int, byte_value: int) -> list[st
     lines: list[str] = []
     offset = 0
     if byte_value == 0:
+        if size > _IN_LINE_BYTES:
+            return _zero_address(dst_reg, size)
         lines.append("  xor eax, eax")
         while size - offset >= 8:
             lines.append(f"  mov QWORD PTR [{dst_reg} + {offset}], rax")
@@ -1145,6 +1177,9 @@ def _fill_address_with_byte(dst_reg: str, size: int, byte_value: int) -> list[st
     word |= word << 8
     word |= word << 16
     qword = word | (word << 32)
+    if size > _IN_LINE_BYTES:
+        lines = _fill_words(dst_reg, size, qword)
+        offset = size & ~7
     while size - offset >= 8:
         lines.append(f"  mov r10, {qword}")
         lines.append(f"  mov QWORD PTR [{dst_reg} + {offset}], r10")

@@ -35,6 +35,13 @@ def test_memory_immediate_mov_encoding(instruction, expected):
     assert not encoded.relocations
 
 
+@pytest.mark.parametrize("instruction, expected", [("rep movsq", "f348a5"), ("rep stosq", "f348ab")])
+def test_repeated_string_instructions(instruction, expected):
+    assert encode_instruction(instruction, pc=0, labels={}, section_name=".text").code.hex() == expected
+    with pytest.raises(X86EncodeError, match="string instruction not proven"):
+        encode_instruction("rep movsb", pc=0, labels={}, section_name=".text")
+
+
 def test_memory_immediate_mov_rip_relocation_accounts_for_immediate():
     encoded = encode_instruction("mov DWORD PTR value[rip], 24", pc=0, labels={}, section_name=".text")
     assert encoded.code.hex() == "c7050000000018000000"

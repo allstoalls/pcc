@@ -721,10 +721,10 @@ def emit_memory_instruction_by_id(
                 == value_type.describe()
             ):
                 return zero_slot_parts(
-                    parsed_function_alloca_slot_offset(func, ptr_name), value_type
+                    parsed_function_alloca_slot_offset(func, ptr_name), value_type, func
                 )
             lines = materialize_pointer(func, ptr_name, 9, module_symbols)
-            lines.extend(zero_address("x9", value_type.slot_size))
+            lines.extend(zero_address("x9", value_type.slot_size, func))
             return lines
         if (value_type.is_array or value_type.is_struct) and not aggregate_fits_reg_abi(value_type):
             if is_aggregate_literal_value(value):
@@ -769,6 +769,7 @@ def emit_memory_instruction_by_id(
                     parsed_function_value_slot_type(func, value),
                     parsed_function_alloca_slot_offset(func, ptr_name),
                     value_type,
+                    func,
                 )
             lines = materialize_pointer(func, ptr_name, 9, module_symbols)
             lines.extend(
@@ -776,6 +777,7 @@ def emit_memory_instruction_by_id(
                     parsed_function_value_slot_offset(func, value),
                     parsed_function_value_slot_type(func, value),
                     "x9",
+                    func,
                 )
             )
             return lines
@@ -1296,6 +1298,7 @@ def emit_memory_instruction_by_id(
                     value_type,
                     parsed_function_value_slot_offset(func, dest),
                     parsed_function_value_slot_type(func, dest),
+                    func,
                 )
             lines = materialize_pointer(func, ptr_name, 9, module_symbols)
             lines.extend(copy_address_to_value_slot("x9", func, dest))

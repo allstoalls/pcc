@@ -612,7 +612,7 @@ def copy_large_aggregate_value_to_slot(
     module_symbols: PreparedModuleSymbols | None = None,
 ) -> list[str]:
     if value == "zeroinitializer":
-        return zero_slot(dest_slot)
+        return zero_slot(dest_slot, func)
     if is_aggregate_literal_value(value):
         lines = emit_slot_base_address(dest_slot, "x15")
         lines.extend(
@@ -630,6 +630,7 @@ def copy_large_aggregate_value_to_slot(
             parsed_function_value_slot_type(func, value),
             dest_slot.offset,
             dest_slot.type,
+            func,
         )
     if (
         parsed_function_has_alloca_slot(func, value)
@@ -641,6 +642,7 @@ def copy_large_aggregate_value_to_slot(
             value_type,
             dest_slot.offset,
             dest_slot.type,
+            func,
         )
     raise BackendUnavailable(
         f"self backend can only move large aggregate SSA values from local storage right now in {func.name!r}: {value}"
@@ -676,6 +678,7 @@ def copy_large_aggregate_value_to_value_slot(
             parsed_function_value_slot_type(func, value),
             dest_offset,
             dest_type,
+            func,
         )
     if (
         parsed_function_has_alloca_slot(func, value)
@@ -687,6 +690,7 @@ def copy_large_aggregate_value_to_value_slot(
             value_type,
             dest_offset,
             dest_type,
+            func,
         )
     raise BackendUnavailable(
         f"self backend can only move large aggregate SSA values from local storage right now in {func.name!r}: {value}"

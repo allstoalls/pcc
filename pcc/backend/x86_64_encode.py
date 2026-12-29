@@ -160,6 +160,8 @@ _X87_FIXED = {
     "frndint": b"\xd9\xfc", "fldz": b"\xd9\xee", "fwait": b"\x9b",
 }
 
+# The string instruction that REP repeats rcx times, 8 bytes each.
+_REPEATED = {"movsq": b"\xf3\x48\xa5", "stosq": b"\xf3\x48\xab"}
 _X87_STACK = {
     ("fxch", "st(1)"): b"\xd9\xc9",
     ("fld", "st(0)"): b"\xd9\xc0",
@@ -1343,6 +1345,10 @@ def _encode_instruction_uncached(
         return EncodedInstruction(_X87_FIXED[mnemonic])
     if (mnemonic, rest.strip()) in _X87_STACK:
         return EncodedInstruction(_X87_STACK[(mnemonic, rest.strip())])
+    if mnemonic == "rep":
+        if rest.strip() not in _REPEATED:
+            raise X86EncodeError(f"x86_64 self emitter string instruction not proven: {line!r}")
+        return EncodedInstruction(_REPEATED[rest.strip()])
     if mnemonic == "lock":
         if not rest.strip():
             # The prefix alone, before a label: a jump can go over it.
