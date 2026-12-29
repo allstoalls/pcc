@@ -24,6 +24,9 @@ _process_exit = extern("pcc_platform_exit", (c_int64,), c_void)
 _isatty = extern("isatty", (c_int,), c_int)
 _fd_integer = extern("py_int_to_i64", (c_obj, c_rawptr), c_int64)
 _errno_message = extern("pcc_errno_message_into", (c_int, c_rawptr, c_int64), c_int)
+_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
+_take_system_code = extern("pcc_errno_take_system", (c_int64,), c_int64)
+_system_text = extern("pcc_errno_system_text", (c_int64, c_rawptr, c_int64), c_int64)
 _new_text = extern("py_str_new", (c_rawptr, c_int64), c_obj)
 _thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
 _error_pending = extern("py_err_occurred", (), c_int64)
@@ -52,6 +55,8 @@ _stat_unsigned64_object = extern("PyLong_FromUInt64", (c_int64,), c_obj)
 _index_value = extern("py_obj_index", (c_obj,), c_obj)
 _settle_executable = extern("py_sys_executable_resolve", (), c_rawptr)
 _bytes_data = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
+_resolved_path = extern("pcc_win_resolved_path", (c_rawptr, c_rawptr, c_int64), c_int64)
+_directory_entry_name = extern("pcc_win_directory_entry_name", (c_rawptr, c_rawptr, c_int64), c_int64)
 _path_skip_root = extern("PathCchSkipRoot", (c_rawptr, c_rawptr), c_int)
 
 F_OK = 0
@@ -559,17 +564,27 @@ def _native_c_int(value):
 
 
 def _os_error(number, filename=None):
-    buffer = stack_alloc(256)
-    status = _errno_message(number, buffer, 256)
-    if status < 0:
-        message = "operating system call failed"
+    """Raise the error ``number`` of the runtime with Windows' own code."""
+    code = _take_system_code(number)
+    if code != 0:
+        _windows_error(code, filename)
+    number = _errno_public(number)
+    message = strerror(number)
+    if filename is not None:
+        raise OSError(number, message, filename)
+    raise OSError(number, message)
+
+
+def _windows_error(code, filename=None):
+    buffer = stack_alloc(1024)
+    if _system_text(code, buffer, 1024) < 0:
+        message = "Windows Error 0x" + hex(code)[2:]
     else:
         message = _new_text(buffer, strlen(buffer))
         if _error_pending():
             raise
-    if filename is not None:
-        raise OSError(number, message, filename)
-    raise OSError(number, message)
+    # OSError takes its errno from the code.
+    raise OSError(0, message, filename, code)
 
 
 def getcwd():
@@ -591,7 +606,7 @@ def chdir(path):
     # The local keeps the bytes, and their final NUL, alive during the call.
     status = change_directory(_bytes_data(encoded))
     if status < 0:
-        raise OSError(-status, strerror(-status), path)
+        _os_error(-status, path)
 
 
 def cpu_count():
@@ -669,12 +684,51 @@ def chmod(path, mode, *, dir_fd=None, follow_symlinks=True):
 def readlink(path, *, dir_fd=None):
     if dir_fd is not None:
         raise NotImplementedError("owned os.readlink dir_fd is not implemented")
-    result = _os_readlink(_native_file_path(path))
+    path = fspath(path)
+    narrow = isinstance(path, bytes)
+    result = _os_readlink(_native_file_path(path.decode("utf-8", "surrogatepass") if narrow else path))
     if _error_pending():
         raise
     if ptr_is_null(result):
         raise RuntimeError('owned os.readlink helper returned NULL without an exception')
-    return result
+    return result.encode("utf-8", "surrogatepass") if narrow else result
+
+
+def _path_answer(path, resolve):
+    """What the system has for a path: with ``resolve`` the path of the file
+    without links, else the name of the file in its directory."""
+    path = fspath(path)
+    narrow = isinstance(path, bytes)
+    encoded = path if narrow else _native_file_path(path).encode("utf-8", "surrogatepass")
+    if b"\0" in encoded:
+        raise ValueError("embedded null byte")
+    # A path has at most 32767 UTF-16 units, of at most three bytes each.
+    buffer = malloc(98304)
+    if ptr_is_null(buffer):
+        raise MemoryError
+    try:
+        if resolve:
+            status = _resolved_path(_bytes_data(encoded), buffer, 98304)
+        else:
+            status = _directory_entry_name(_bytes_data(encoded), buffer, 98304)
+        if status < 0:
+            _os_error(-status, path)
+        answer = _read_bytes(buffer, strlen(buffer))
+        if _error_pending():
+            raise
+    finally:
+        free(buffer)
+    return answer if narrow else answer.decode("utf-8", "surrogatepass")
+
+
+def _getfinalpathname(path, /):
+    """A helper function for samepath on windows."""
+    return _path_answer(path, True)
+
+
+def _findfirstfile(path, /):
+    """A function to get the real file name without accessing the file in Windows."""
+    return _path_answer(path, False)
 
 
 def symlink(src, dst, target_is_directory=False, *, dir_fd=None):

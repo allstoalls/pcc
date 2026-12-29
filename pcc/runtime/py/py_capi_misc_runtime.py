@@ -512,6 +512,7 @@ def _cstr_eq(a, b) -> int:
 # --- PyErr_SetFromErrno / WithFilenameObject -------------------------
 
 pcc_errno_get = extern("pcc_errno_get", (), c_int32)
+pcc_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
 pcc_errno_message_into = extern(
     "pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32
 )
@@ -552,7 +553,7 @@ def py_err_set_string_direct(type_obj, message) -> None:
 @c_abi_typed_export("PyErr_SetFromErrno", "ptr", ("ptr",))
 def PyErr_SetFromErrno(type_obj) -> c_ptr:
     # Snapshot thread errno before formatting or lazy libSystem lookup.
-    saved_errno: int = pcc_errno_get()
+    saved_errno: int = pcc_errno_public(pcc_errno_get())
     message = stack_alloc(2048)
     pcc_errno_message_into(saved_errno, message, 2048)
     py_err_set_string_direct(type_obj, message)
@@ -563,7 +564,7 @@ def PyErr_SetFromErrno(type_obj) -> c_ptr:
 def PyErr_SetFromErrnoWithFilenameObject(type_obj, filename_object) -> c_ptr:
     # Keep the operation's errno stable across path inspection and the first
     # possible libSystem symbol resolution.
-    saved_errno: int = pcc_errno_get()
+    saved_errno: int = pcc_errno_public(pcc_errno_get())
     err = stack_alloc(2048)
     pcc_errno_message_into(saved_errno, err, 2048)
     path = null()

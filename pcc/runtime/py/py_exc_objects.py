@@ -86,6 +86,7 @@ from pcc.unsafe import (
     store_i64,
     store_ptr,
     strlen,
+    target_sys_platform,
 )
 
 py_incref            = extern("py_incref",            (c_ptr,),                    c_void)
@@ -828,6 +829,8 @@ def py_os_error_member(name) -> int:
         return 4
     if strcmp(name, cstr("characters_written")) == 0:
         return 5
+    if strcmp(name, cstr("winerror")) == 0 and load_i8(target_sys_platform(), 0) == 119:
+        return 6
     return -1
 
 
@@ -890,17 +893,17 @@ def py_exc_has_member(exc, name) -> int:
     family of ``exc`` (as py_exc_member_family takes it): ImportError's
     name, path, name_from and msg, AttributeError's name and obj,
     NameError's name, StopIteration's value, SystemExit's code, OSError's
-    errno, strerror, filename, filename2 and characters_written,
-    SyntaxError's msg, filename, lineno, offset, text, end_lineno,
+    errno, strerror, filename, filename2 and characters_written (and winerror
+    on Windows), SyntaxError's msg, filename, lineno, offset, text, end_lineno,
     end_offset and print_file_and_line. CPython keeps them outside the
     instance dict."""
     first: int = load_i8(name, 0)
     # n(ame, name_from), p(ath, print_file_and_line), o(bj, offset), m(sg),
     # e(rrno, end_lineno, end_offset), f(ilename, filename2), l(ineno),
-    # t(ext), c(ode, characters_written), s(trerror), v(alue)
+    # t(ext), c(ode, characters_written), s(trerror), v(alue), w(inerror)
     if (first != 110 and first != 112 and first != 111 and first != 109
             and first != 101 and first != 102 and first != 108 and first != 116
-            and first != 99 and first != 115 and first != 118):
+            and first != 99 and first != 115 and first != 118 and first != 119):
         return 0
     family: int = py_exc_member_family(exc)
     if family == 0:
@@ -1365,6 +1368,7 @@ def py_unicode_error_set_field(error, index: int, value) -> int:
 # positional constructor below builds the same record in the already traced
 # message slot; no exception-layout or collector-specific extension is needed.
 pcc_errno_exception_kind = extern("pcc_errno_exception_kind", (c_int32,), c_int64)
+pcc_errno_from_windows = extern("pcc_errno_from_windows", (c_int64,), c_int64)
 
 # Reuse the existing two-borrowed/eight-owned construction frame. These are
 # byte offsets, matching _unicode_tuple_put and _unicode_finish.
@@ -1378,10 +1382,12 @@ _OS_NEW_FILENAME2 = 48
 _OS_NEW_TEMP = 56
 
 
-# The payload tuple: args, errno, strerror, filename, filename2 and
-# characters_written. NULL is an unset field.
-_OS_PAYLOAD_FIELDS = 6
+# The payload tuple: args, errno, strerror, filename, filename2,
+# characters_written and winerror, which only Windows sets. NULL is an unset
+# field.
+_OS_PAYLOAD_FIELDS = 7
 _OS_FIELD_WRITTEN = 5
+_OS_FIELD_WINERROR = 6
 
 
 def _os_error_written_object(source, destination) -> int:
@@ -1402,6 +1408,51 @@ def _os_error_argument(borrowed, owned, index: int, destination: int) -> int:
     return 0 if ptr_is_null(load_ptr(owned, destination)) else 1
 
 
+def _os_error_adopt_args(owned) -> None:
+    """Move the tuple in the temporary slot to the slot of the arguments."""
+    pcc_py_gc_minor_graph_lock()
+    pcc_gc_store_root(ptr_add(owned, _OS_NEW_ARGS),
+        pcc_gc_load_ptr(null(), ptr_add(owned, _OS_NEW_TEMP)))
+    pcc_py_gc_minor_graph_unlock()
+    pcc_gc_store_root(ptr_add(owned, _OS_NEW_TEMP), null())
+
+
+def _os_error_windows_errno(borrowed, owned, count: int) -> int:
+    """An int winerror gives the error its errno, in the arguments as well."""
+    if _os_error_argument(borrowed, owned, 3, _OS_NEW_TEMP) == 0:
+        return 0
+    slot = ptr_add(owned, _OS_NEW_TEMP)
+    tag: int = _type_of(pcc_gc_load_ptr(null(), slot))
+    if tag != PY_TYPE_INT and tag != PY_TYPE_BOOL:
+        pcc_gc_store_root(slot, null())
+        return 1
+    overflow = stack_alloc(4)
+    store_i32(overflow, 0, 0)
+    code: int = py_int_to_i64(load_ptr(slot, 0), overflow)
+    pcc_gc_store_root(slot, null())
+    if py_err_occurred():
+        return 0
+    if load_i32(overflow, 0) != 0 or code < -2147483648 or code > 2147483647:
+        py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C long")))
+        return 0
+    errno_slot = ptr_add(owned, _OS_NEW_ERRNO)
+    pcc_gc_store_root(errno_slot, null())
+    store_ptr(errno_slot, 0, py_int_from_i64(pcc_errno_from_windows(code)))
+    store_ptr(slot, 0, py_tuple_new(count))
+    if ptr_is_null(load_ptr(errno_slot, 0)) or ptr_is_null(load_ptr(slot, 0)):
+        return 0
+    _unicode_tuple_put(owned, _OS_NEW_TEMP, 0, _OS_NEW_ERRNO)
+    index: int = 1
+    while index < count:
+        if _os_error_argument(borrowed, owned, index, _OS_NEW_FILENAME) == 0:
+            return 0
+        _unicode_tuple_put(owned, _OS_NEW_TEMP, index, _OS_NEW_FILENAME)
+        pcc_gc_store_root(ptr_add(owned, _OS_NEW_FILENAME), null())
+        index = index + 1
+    _os_error_adopt_args(owned)
+    return 1
+
+
 def _os_error_constructor_body(borrowed, owned, exception_tag: int) -> int:
     count: int = 0
     if ptr_is_null(pcc_gc_load_ptr(null(), borrowed)):
@@ -1416,10 +1467,13 @@ def _os_error_constructor_body(borrowed, owned, exception_tag: int) -> int:
         store_ptr(owned, _OS_NEW_ARGS, args)
         pcc_py_gc_minor_graph_unlock()
     kind: int = exception_tag
+    windows: int = 1 if load_i8(target_sys_platform(), 0) == 119 else 0
     if count >= 2 and count <= 5:
         if _os_error_argument(borrowed, owned, 0, _OS_NEW_ERRNO) == 0:
             return 0
         if _os_error_argument(borrowed, owned, 1, _OS_NEW_STRERROR) == 0:
+            return 0
+        if count >= 4 and windows != 0 and _os_error_windows_errno(borrowed, owned, count) == 0:
             return 0
         number_slot = ptr_add(owned, _OS_NEW_ERRNO)
         number_tag: int = _type_of(pcc_gc_load_ptr(null(), number_slot))
@@ -1457,17 +1511,18 @@ def _os_error_constructor_body(borrowed, owned, exception_tag: int) -> int:
                     return 0
                 _unicode_tuple_put(owned, _OS_NEW_TEMP, 0, _OS_NEW_ERRNO)
                 _unicode_tuple_put(owned, _OS_NEW_TEMP, 1, _OS_NEW_STRERROR)
-                pcc_py_gc_minor_graph_lock()
-                pcc_gc_store_root(ptr_add(owned, _OS_NEW_ARGS),
-                    pcc_gc_load_ptr(null(), ptr_add(owned, _OS_NEW_TEMP)))
-                pcc_py_gc_minor_graph_unlock()
-                pcc_gc_store_root(ptr_add(owned, _OS_NEW_TEMP), null())
+                _os_error_adopt_args(owned)
     store_ptr(owned, _OS_NEW_PAYLOAD, py_tuple_new(_OS_PAYLOAD_FIELDS))
     if ptr_is_null(load_ptr(owned, _OS_NEW_PAYLOAD)):
         return 0
     _unicode_tuple_put(owned, _OS_NEW_PAYLOAD, 0, _OS_NEW_ARGS)
     if not ptr_is_null(pcc_gc_load_ptr(null(), ptr_add(owned, _OS_NEW_TEMP))):
         _unicode_tuple_put(owned, _OS_NEW_PAYLOAD, _OS_FIELD_WRITTEN, _OS_NEW_TEMP)
+        pcc_gc_store_root(ptr_add(owned, _OS_NEW_TEMP), null())
+    if windows != 0 and (count == 4 or count == 5):
+        if _os_error_argument(borrowed, owned, 3, _OS_NEW_TEMP) == 0:
+            return 0
+        _unicode_tuple_put(owned, _OS_NEW_PAYLOAD, _OS_FIELD_WINERROR, _OS_NEW_TEMP)
     index: int = 1
     while index < 5:
         field: int = _OS_NEW_ERRNO + (index - 1) * 8
@@ -1630,6 +1685,10 @@ def py_os_error_init(error, args) -> int:
         elif index < 3:
             status = py_os_error_set_field(error, index, null())
         index = index + 1
+    if status == 0 and (present >> _OS_FIELD_WINERROR) & 1 != 0:
+        value = py_os_error_get_field(parsed, _OS_FIELD_WINERROR)
+        status = py_os_error_set_field(error, _OS_FIELD_WINERROR, value)
+        py_decref(value)
     py_decref(parsed)
     return status
 

@@ -74,6 +74,7 @@ __pcc_freestanding__ = True
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 pcc_errno_get = extern("pcc_errno_get", (), c_int32)
 pcc_errno_message_into = extern("pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32)
+pcc_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
 
 # Registry nodes are separate from the public 64-byte owned FILE layout:
 # next@0, stream@8. The lock protects registry traversal and stream lifetime,
@@ -604,7 +605,7 @@ def perror(prefix) -> None:
     saved: i64 = pcc_errno_get()
     message = stack_alloc(256)
     text = message
-    if pcc_errno_message_into(saved, message, 256) != 0:
+    if pcc_errno_message_into(pcc_errno_public(saved), message, 256) != 0:
         text = cstr("Unknown error")
     pcc_errno_set(saved)
     stream = load_ptr(global_addr("stderr"), 0)

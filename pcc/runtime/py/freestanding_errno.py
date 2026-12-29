@@ -17,8 +17,11 @@ from pcc.unsafe import (
     cstr,
     darwin_errno_location,
     darwin_libsystem_symbol,
+    define_global_ptr_null,
     define_thread_local_i32,
     global_addr,
+    global_load_ptr,
+    global_store_ptr,
     load_i32,
     load_i8,
     null,
@@ -59,8 +62,8 @@ def pcc_errno_set(value: i64) -> None:
 def pcc_errno_exception_kind(value: i64) -> i64:
     """Map platform errno to the existing built-in OSError subclass tags.
 
-    Non-Darwin targets use the owned Linux-style errno namespace, including
-    Windows filesystem and socket wrappers (not raw Win32/WSA error codes).
+    ``value`` is a number of the errno module: Linux's on Linux and Darwin's on
+    Darwin. Windows has the numbers of Winsock for the errors of a socket.
     No allocation, Python callback or ambient host errno lookup occurs here.
     """
     platform = target_sys_platform()
@@ -96,6 +99,19 @@ def pcc_errno_exception_kind(value: i64) -> i64:
             return 48
         if value == 58:
             return 45
+    elif load_i8(platform, 0) == 119:
+        if value == 11 or value == 10035 or value == 10036 or value == 10037:
+            return 43
+        if value == 10060:
+            return 41
+        if value == 10053:
+            return 46
+        if value == 10061:
+            return 47
+        if value == 10054:
+            return 48
+        if value == 10058:
+            return 45
     else:
         if value == 11 or value == 114 or value == 115:
             return 43
@@ -110,6 +126,308 @@ def pcc_errno_exception_kind(value: i64) -> i64:
         if value == 108:
             return 45
     return 14
+
+
+@c_abi_typed_export("pcc_errno_public", "i64", ("i64",))
+def pcc_errno_public(value: i64) -> i64:
+    """The number that Python reports for an error number of the runtime.
+
+    They differ on Windows, where the runtime keeps Linux's numbers and the
+    errno module has those of the C library and of Winsock.
+    """
+    if load_i8(target_sys_platform(), 0) != 119:
+        return value
+    if value >= 88 and value <= 111:  # ENOTSOCK to ECONNREFUSED
+        return value + 9950
+    if value == 26:  # ETXTBSY
+        return 139
+    if value >= 35 and value <= 39:  # EDEADLK, ENAMETOOLONG, ENOLCK, ENOSYS, ENOTEMPTY
+        if value == 35:
+            return 36
+        return value + 2
+    if value == 40:  # ELOOP
+        return 10062
+    if value == 42:  # ENOMSG
+        return 122
+    if value == 43:  # EIDRM
+        return 111
+    if value == 60:  # ENOSTR
+        return 125
+    if value == 61:  # ENODATA
+        return 120
+    if value == 62:  # ETIME
+        return 137
+    if value == 63:  # ENOSR
+        return 124
+    if value == 67:  # ENOLINK
+        return 121
+    if value == 71:  # EPROTO
+        return 134
+    if value == 74:  # EBADMSG
+        return 104
+    if value == 75:  # EOVERFLOW
+        return 132
+    if value == 84:  # EILSEQ
+        return 42
+    if value == 87:  # EUSERS
+        return 10068
+    if value == 112 or value == 113:  # EHOSTDOWN, EHOSTUNREACH
+        return value + 9952
+    if value == 114:  # EALREADY
+        return 10037
+    if value == 115:  # EINPROGRESS
+        return 10036
+    if value == 116:  # ESTALE
+        return 10070
+    if value == 122:  # EDQUOT
+        return 10069
+    if value == 125:  # ECANCELED
+        return 105
+    return value
+
+
+@c_abi_typed_export("pcc_errno_from_windows", "i64", ("i64",))
+def pcc_errno_from_windows(code: i64) -> i64:
+    """The errno of a Windows error code, as CPython's PC/errmap.h has it."""
+    if code >= 10000 and code < 12000:
+        if (code == 10004 or code == 10009 or code == 10013 or code == 10014
+                or code == 10022 or code == 10024):
+            return code - 10000
+        return code
+    if (code == 2 or code == 3 or code == 15 or code == 18 or code == 53 or code == 67
+            or code == 161 or code == 206):
+        return 2
+    if code == 10:
+        return 7
+    if code == 11 or (code >= 188 and code <= 202):
+        return 8
+    if code == 6 or code == 114 or code == 130:
+        return 9
+    if code == 128 or code == 129:
+        return 10
+    if code == 89 or code == 164 or code == 215:
+        return 11
+    if code == 7 or code == 8 or code == 9 or code == 1816:
+        return 12
+    if (code == 5 or code == 16 or (code >= 19 and code <= 36) or code == 65 or code == 82
+            or code == 83 or code == 108 or code == 132 or code == 158 or code == 167):
+        return 13
+    if code == 80 or code == 183:
+        return 17
+    if code == 17:
+        return 18
+    if code == 267:
+        return 20
+    if code == 4:
+        return 24
+    if code == 112:
+        return 28
+    if code == 109 or code == 232:
+        return 32
+    if code == 145:
+        return 41
+    if code == 1113:
+        return 42
+    return 22
+
+
+# The last failed system call of this thread that had an error code beside its
+# errno, as every one has on Windows. What raises the errno reports the code.
+define_thread_local_i32("pcc_errno_system_code", 0)
+define_thread_local_i32("pcc_errno_system_number", 0)
+define_global_ptr_null("pcc_errno_system_text_function")
+
+
+@c_abi_typed_export("pcc_errno_note_system", "void", ("i64", "i64", "ptr"))
+def pcc_errno_note_system(code: i64, number: i64, text_function) -> None:
+    store_i32(global_addr("pcc_errno_system_code"), 0, code)
+    store_i32(global_addr("pcc_errno_system_number"), 0, number)
+    global_store_ptr("pcc_errno_system_text_function", text_function)
+
+
+@c_abi_typed_export("pcc_errno_take_system", "i64", ("i64",))
+def pcc_errno_take_system(number: i64) -> i64:
+    """The system's code for the error ``number`` of the runtime, or 0."""
+    code: i64 = load_i32(global_addr("pcc_errno_system_code"), 0)
+    if code == 0:
+        return 0
+    store_i32(global_addr("pcc_errno_system_code"), 0, 0)
+    if load_i32(global_addr("pcc_errno_system_number"), 0) != number:
+        return 0
+    return code
+
+
+@c_abi_typed_export("pcc_errno_system_text", "i64", ("i64", "ptr", "i64"))
+def pcc_errno_system_text(code: i64, output, capacity: i64) -> i64:
+    """The system's text for one of its codes; -1 when it has none."""
+    function = global_load_ptr("pcc_errno_system_text_function")
+    if ptr_is_null(function):
+        return -1
+    return call_i32_i32_ptr_i64(function, code, output, capacity, "win32")
+
+
+@c_abi_typed_export("pcc_errno_windows_message", "ptr", ("i64",))
+def _windows_message(value: i64) -> c_ptr:
+    # The C library of Windows gives every other number this text.
+    if value == 0:
+        return cstr("No error")
+    if value == 1:
+        return cstr("Operation not permitted")
+    if value == 2:
+        return cstr("No such file or directory")
+    if value == 3:
+        return cstr("No such process")
+    if value == 4:
+        return cstr("Interrupted function call")
+    if value == 5:
+        return cstr("Input/output error")
+    if value == 6:
+        return cstr("No such device or address")
+    if value == 7:
+        return cstr("Arg list too long")
+    if value == 8:
+        return cstr("Exec format error")
+    if value == 9:
+        return cstr("Bad file descriptor")
+    if value == 10:
+        return cstr("No child processes")
+    if value == 11:
+        return cstr("Resource temporarily unavailable")
+    if value == 12:
+        return cstr("Not enough space")
+    if value == 13:
+        return cstr("Permission denied")
+    if value == 14:
+        return cstr("Bad address")
+    if value == 16:
+        return cstr("Resource device")
+    if value == 17:
+        return cstr("File exists")
+    if value == 18:
+        return cstr("Improper link")
+    if value == 19:
+        return cstr("No such device")
+    if value == 20:
+        return cstr("Not a directory")
+    if value == 21:
+        return cstr("Is a directory")
+    if value == 22:
+        return cstr("Invalid argument")
+    if value == 23:
+        return cstr("Too many open files in system")
+    if value == 24:
+        return cstr("Too many open files")
+    if value == 25:
+        return cstr("Inappropriate I/O control operation")
+    if value == 27:
+        return cstr("File too large")
+    if value == 28:
+        return cstr("No space left on device")
+    if value == 29:
+        return cstr("Invalid seek")
+    if value == 30:
+        return cstr("Read-only file system")
+    if value == 31:
+        return cstr("Too many links")
+    if value == 32:
+        return cstr("Broken pipe")
+    if value == 33:
+        return cstr("Domain error")
+    if value == 34:
+        return cstr("Result too large")
+    if value == 36:
+        return cstr("Resource deadlock avoided")
+    if value == 38:
+        return cstr("Filename too long")
+    if value == 39:
+        return cstr("No locks available")
+    if value == 40:
+        return cstr("Function not implemented")
+    if value == 41:
+        return cstr("Directory not empty")
+    if value == 42:
+        return cstr("Illegal byte sequence")
+    if value == 100:
+        return cstr("address in use")
+    if value == 101:
+        return cstr("address not available")
+    if value == 102:
+        return cstr("address family not supported")
+    if value == 103:
+        return cstr("connection already in progress")
+    if value == 104:
+        return cstr("bad message")
+    if value == 105:
+        return cstr("operation canceled")
+    if value == 106:
+        return cstr("connection aborted")
+    if value == 107:
+        return cstr("connection refused")
+    if value == 108:
+        return cstr("connection reset")
+    if value == 109:
+        return cstr("destination address required")
+    if value == 110:
+        return cstr("host unreachable")
+    if value == 111:
+        return cstr("identifier removed")
+    if value == 112:
+        return cstr("operation in progress")
+    if value == 113:
+        return cstr("already connected")
+    if value == 114:
+        return cstr("too many symbolic link levels")
+    if value == 115:
+        return cstr("message size")
+    if value == 116:
+        return cstr("network down")
+    if value == 117:
+        return cstr("network reset")
+    if value == 118:
+        return cstr("network unreachable")
+    if value == 119:
+        return cstr("no buffer space")
+    if value == 120:
+        return cstr("no message available")
+    if value == 121:
+        return cstr("no link")
+    if value == 122:
+        return cstr("no message")
+    if value == 123:
+        return cstr("no protocol option")
+    if value == 124:
+        return cstr("no stream resources")
+    if value == 125:
+        return cstr("not a stream")
+    if value == 126:
+        return cstr("not connected")
+    if value == 127:
+        return cstr("state not recoverable")
+    if value == 128:
+        return cstr("not a socket")
+    if value == 129:
+        return cstr("not supported")
+    if value == 130:
+        return cstr("operation not supported")
+    if value == 132:
+        return cstr("value too large")
+    if value == 133:
+        return cstr("owner dead")
+    if value == 134:
+        return cstr("protocol error")
+    if value == 135:
+        return cstr("protocol not supported")
+    if value == 136:
+        return cstr("wrong protocol type")
+    if value == 137:
+        return cstr("stream timeout")
+    if value == 138:
+        return cstr("timed out")
+    if value == 139:
+        return cstr("text file busy")
+    if value == 140:
+        return cstr("operation would block")
+    return cstr("Unknown error")
 
 
 @c_abi_typed_export("pcc_errno_linux_c_locale_message", "ptr", ("i32",))
@@ -456,6 +774,8 @@ def pcc_errno_message_into(value: i64, output, capacity: i64) -> i64:
         return _write_unknown_error(output, capacity, value)
 
     message = _linux_c_locale_message(value)
+    if load_i8(target_sys_platform(), 0) == 119:
+        message = _windows_message(value)
     if ptr_is_null(message):
         return _write_unknown_error(output, capacity, value)
     return _copy_message(output, capacity, message)

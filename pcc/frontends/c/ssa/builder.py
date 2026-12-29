@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.c.c_character_literals import decode_c_character_constant
+from pcc.frontends.c.c_character_literals import c_string_units, decode_c_character_constant
 from pcc.frontends.c.c_abi_layout import builtin_integer_is_unsigned, builtin_scalar_layout, c_ptrdiff_type_name, c_size_type_name, c_target_triple, integer_literal_type_name, integer_literal_value, pointer_scalar_layout
 from pcc.frontends.c.ssa.ir import SSABinaryOp, SSABlock, SSABranch, SSACast, SSACall, SSAConstant, SSAFieldAddr, SSAFieldExtract, SSAFunction, SSAGlobalRef, SSABinding, SSAJump, SSALoad, SSAParam, SSAPhi, SSAReturn, SSAStackAlloc, SSAStringConstant, SSAStore, SSASwitch, SSAUnaryOp, SSAUndef, SSAValue
 
@@ -179,19 +179,6 @@ class SSABuilder:
     _UNARY_OPS = frozenset({"+", "-", "!", "~"})
     _KNOWN_EXTERN_GLOBAL_TYPES = {
         "errno": "int",
-    }
-    _ESCAPE_MAP = {
-        "n": "\n",
-        "t": "\t",
-        "r": "\r",
-        "\\": "\\",
-        "0": "\0",
-        "'": "'",
-        '"': '"',
-        "a": "\a",
-        "b": "\b",
-        "f": "\f",
-        "v": "\v",
     }
 
     def __init__(self, target_triple=None):
@@ -3904,42 +3891,7 @@ class SSABuilder:
                 break
         if len(s) >= 2 and s[0] == '"' and s[-1] == '"':
             s = s[1:-1]
-        decoded = cls._process_escapes(s)
-        return decoded.encode("latin-1", errors="replace")
-
-    @classmethod
-    def _process_escapes(cls, raw: str) -> str:
-        result: list[str] = []
-        i = 0
-        while i < len(raw):
-            if raw[i] == "\\" and i + 1 < len(raw):
-                if raw[i + 1] == "x":
-                    j = i + 2
-                    digits: list[str] = []
-                    while j < len(raw) and raw[j] in "0123456789abcdefABCDEF":
-                        digits.append(raw[j])
-                        j += 1
-                    if digits:
-                        result.append(chr(int("".join(digits), 16) & 0xFF))
-                        i = j
-                        continue
-                if raw[i + 1] in "01234567":
-                    j = i + 1
-                    digits = []
-                    while j < len(raw) and len(digits) < 3 and raw[j] in "01234567":
-                        digits.append(raw[j])
-                        j += 1
-                    result.append(chr(int("".join(digits), 8) & 0xFF))
-                    i = j
-                    continue
-                escape = cls._ESCAPE_MAP.get(raw[i + 1])
-                if escape is not None:
-                    result.append(escape)
-                    i += 2
-                    continue
-            result.append(raw[i])
-            i += 1
-        return "".join(result)
+        return bytes(c_string_units(s))
 
     def _parse_char_constant(self, raw: str) -> int:
         return decode_c_character_constant(raw, self.target_triple)[0]

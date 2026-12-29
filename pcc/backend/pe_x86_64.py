@@ -12,6 +12,7 @@ from .coff_x86_64_layout import (
 )
 from .c_library_names import library_copies, replaced_c_functions
 from .elf_x86_64 import read_archive_payloads
+from .windows_jump_functions import JUMP_FUNCTIONS, jump_object
 
 _KERNEL32 = frozenset("""
 FormatMessageW ExitProcess GetCurrentProcess GetCurrentProcessId GetCurrentThreadId GetProcessHandleCount GetHandleInformation
@@ -457,6 +458,11 @@ def link_executable(objects, *, archives=(), entry="pcc_windows_start",
             for index in pool_definers.get(name, ()):
                 if not taken[index]:
                     dirty[index] = True
+    if any([name in needed and name not in definitions for name in JUMP_FUNCTIONS]):
+        # As in the ELF linker, a program that has its own version of one of
+        # them must bring all that it uses.
+        objects.append(jump_object())
+        _add_symbols(objects[-1], len(objects) - 1, definitions, needed)
     if entry not in definitions:
         raise CoffError("Windows entry is not defined: " + entry)
     # Reserve loader-written TLS index storage even for images without TLS.

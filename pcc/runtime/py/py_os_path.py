@@ -110,6 +110,9 @@ py_bytes_decode_utf8_surrogateescape = extern(
 )
 pcc_errno_get = extern("pcc_errno_get", (), c_int32)
 pcc_errno_message_into = extern("pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32)
+pcc_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
+pcc_errno_take_system = extern("pcc_errno_take_system", (c_int64,), c_int64)
+pcc_errno_system_text = extern("pcc_errno_system_text", (c_int64, c_ptr, c_int64), c_int64)
 
 _FS_PATH = 0
 _FS_NORMALIZED = 1
@@ -435,8 +438,12 @@ def _os_errno_body(slots, borrowed, number: int, paths: int) -> int:
                 ptr_add(borrowed, index * C_POINTER_SIZE)) < 0:
             return _os_errno_fail(7, cstr("os error could not retain its path"))
         index = index + 1
-    message = stack_alloc(256)
-    pcc_errno_message_into(number, message, 256)
+    message = stack_alloc(1024)
+    # Windows has a code and a text for the error beside its errno.
+    system: int = pcc_errno_take_system(number)
+    number = pcc_errno_public(number)
+    if system == 0 or pcc_errno_system_text(system, message, 1024) != 0:
+        pcc_errno_message_into(number, message, 1024)
     store_ptr(slots, _OSE_NUMBER * C_POINTER_SIZE, py_int_from_i64(number))
     if _os_errno_adopt(slots, _OSE_NUMBER) != 0:
         return -1
@@ -445,16 +452,25 @@ def _os_errno_body(slots, borrowed, number: int, paths: int) -> int:
         return -1
     # OSError(errno, strerror, filename[, winerror, filename2]) selects the
     # errno subclass and keeps args == (errno, strerror), as CPython's.
-    store_ptr(slots, _OSE_ARGS * C_POINTER_SIZE, py_tuple_new(5 if paths == 2 else 3))
+    store_ptr(slots, _OSE_ARGS * C_POINTER_SIZE, py_tuple_new(5 if paths == 2 else 4 if system != 0 else 3))
     if _os_errno_adopt(slots, _OSE_ARGS) != 0:
         return -1
     args = load_ptr(slots, _OSE_ARGS * C_POINTER_SIZE)
     py_tuple_set_item(args, 0, load_ptr(slots, _OSE_NUMBER * C_POINTER_SIZE))
     py_tuple_set_item(args, 1, load_ptr(slots, _OSE_MESSAGE * C_POINTER_SIZE))
     py_tuple_set_item(args, 2, load_ptr(slots, _OSE_FIRST * C_POINTER_SIZE))
-    if paths == 2:
+    if system != 0:
+        _os_errno_drop(slots, _OSE_NUMBER)
+        store_ptr(slots, _OSE_NUMBER * C_POINTER_SIZE, py_int_from_i64(system))
+        if _os_errno_adopt(slots, _OSE_NUMBER) != 0:
+            return -1
+        py_tuple_set_item(load_ptr(slots, _OSE_ARGS * C_POINTER_SIZE), 3,
+                          load_ptr(slots, _OSE_NUMBER * C_POINTER_SIZE))
+    elif paths == 2:
         py_tuple_set_item(args, 3, global_load_ptr("py_None"))
-        py_tuple_set_item(args, 4, load_ptr(slots, _OSE_SECOND * C_POINTER_SIZE))
+    if paths == 2:
+        py_tuple_set_item(load_ptr(slots, _OSE_ARGS * C_POINTER_SIZE), 4,
+                          load_ptr(slots, _OSE_SECOND * C_POINTER_SIZE))
     if py_err_occurred():
         return -1
     store_ptr(slots, _OSE_ERROR * C_POINTER_SIZE,
@@ -580,6 +596,9 @@ def py_os_readlink(path):
             number: int = _os_failure_errno(length)
             free(buffer)
             py_decref(owned)
+            if number == 95 and load_i8(target_sys_platform(), 0) == 119:
+                py_raise_owned(py_exc_new(2, cstr("not a symbolic link")))
+                return null()
             _os_raise_errno(number, path, null())
             return null()
         if length < size:

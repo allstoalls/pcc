@@ -26,11 +26,15 @@ _get_buffer = extern("PyObject_GetBuffer", (c_obj, c_rawptr, c_int), c_int)
 _release_buffer = extern("PyBuffer_Release", (c_rawptr,), c_void)
 _thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
 _errno_message = extern("pcc_errno_message_into", (c_int, c_rawptr, c_int64), c_int)
+_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
+_take_system_code = extern("pcc_errno_take_system", (c_int64,), c_int64)
+_system_text = extern("pcc_errno_system_text", (c_int64, c_rawptr, c_int64), c_int64)
 _index_value = extern("py_obj_index", (c_obj,), c_obj)
 _int_to_i64 = extern("py_int_to_i64", (c_obj, c_rawptr), c_int64)
 monotonic_ns = extern("py_time_monotonic_ns", (), c_obj)
 
 DARWIN = _sys.platform == "darwin"
+_WINDOWS = _sys.platform == "win32"
 AT_FDCWD = -2 if DARWIN else -100
 AT_SYMLINK_NOFOLLOW = 32 if DARWIN else 256
 SIGNAL_LIMIT = 32 if DARWIN else 65
@@ -62,9 +66,31 @@ def message(number):
     return new_bytes(text, strlen(text)).decode("utf-8", "replace")
 
 
+def error_number(number):
+    """The errno that Python has for an error number of the runtime."""
+    if _WINDOWS and number == 11:
+        return 10035  # only sockets call this module there
+    return _errno_public(number)
+
+
+def _windows_error(code):
+    """OSError for a code of Windows, which gives it its errno and its text."""
+    text = stack_alloc(1024)
+    if _system_text(code, text, 1024) < 0:
+        words = message(code)
+    else:
+        words = new_bytes(text, strlen(text)).decode("utf-8", "replace")
+    return OSError(0, words, None, code)
+
+
 def fail(result, filename=None, filename2=None):
     """Raise the OSError of a negative result."""
     number = -result
+    if _WINDOWS:
+        code = _take_system_code(number) or error_number(number)
+        if code >= 10000:
+            raise _windows_error(code)
+        number = error_number(number)
     if filename2 is not None:
         raise OSError(number, message(number), filename, None, filename2)
     if filename is not None:

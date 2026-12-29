@@ -363,9 +363,11 @@ def copy(out: c_ptr, text: c_ptr, capacity: i64) -> i64:
 
 @c_abi_export("pcc_win_readlink")
 def readlink(path: c_ptr, output: c_ptr, capacity: i64) -> i64:
+    """The target of a symbolic link or a junction; -95 for other files that
+    redirect to another."""
     wide = utf16(path)
     if ptr_is_null(wide):
-        return -22
+        return error_code(123)  # ERROR_INVALID_NAME
     handle = CreateFileW(wide, 0, 7, null(), 3, 35651584, null())
     failure: i64 = error() if ptr_to_int(handle) == -1 else 0
     free(wide)
@@ -378,9 +380,10 @@ def readlink(path: c_ptr, output: c_ptr, capacity: i64) -> i64:
     count = stack_alloc(4)
     status: i64 = DeviceIoControl(handle, 589992, null(), 0, buffer, 16384, count, null())
     if status == 0:
+        failure = error()
         free(buffer)
         CloseHandle(handle)
-        return -22
+        return failure
     CloseHandle(handle)
     tag: i64 = load_i32(buffer, 0) & 4294967295
     base: i64 = 0
@@ -390,12 +393,11 @@ def readlink(path: c_ptr, output: c_ptr, capacity: i64) -> i64:
         base = 16
     else:
         free(buffer)
-        return -22
-    offset: i64 = u16(buffer, 12)
-    size: i64 = u16(buffer, 14)
-    if size == 0:
-        offset = u16(buffer, 8)
-        size = u16(buffer, 10)
+        return -95
+    # The substitute name is what the system follows. The print name beside it
+    # is only for display and may be missing.
+    offset: i64 = u16(buffer, 8)
+    size: i64 = u16(buffer, 10)
     if base + offset + size > load_i32(count, 0) or size & 1:
         free(buffer)
         return -5
@@ -414,6 +416,9 @@ def readlink(path: c_ptr, output: c_ptr, capacity: i64) -> i64:
     free(buffer)
     if ptr_is_null(converted):
         return -22
+    if (load_i8(converted, 0) == 92 and load_i8(converted, 1) == 63
+            and load_i8(converted, 2) == 63 and load_i8(converted, 3) == 92):
+        store_i8(converted, 1, 92)  # \??\ -> \\?\
     index = 0
     while index < capacity and load_i8(converted, index) != 0:
         store_i8(output, index, load_i8(converted, index))
@@ -546,6 +551,45 @@ def final_path(handle: c_ptr, output: c_ptr, capacity: i64, keep_prefix: i64) ->
     if result >= 0:
         return output
     return null()
+
+
+@c_abi_export("pcc_win_resolved_path")
+def resolved_path(path: c_ptr, output: c_ptr, capacity: i64) -> i64:
+    """Write the path of an existing file without links; 0 or an error."""
+    wide = utf16(path)
+    if ptr_is_null(wide):
+        return error_code(123)  # ERROR_INVALID_NAME
+    # FILE_FLAG_BACKUP_SEMANTICS opens directories as well.
+    handle = CreateFileW(wide, 0, 0, null(), 3, 33554432, null())
+    status: i64 = error() if ptr_to_int(handle) == -1 else 0
+    free(wide)
+    if status != 0:
+        return status
+    if ptr_is_null(final_path(handle, output, capacity, 1)):
+        status = error()
+    CloseHandle(handle)
+    return status
+
+
+@c_abi_export("pcc_win_directory_entry_name")
+def directory_entry_name(path: c_ptr, output: c_ptr, capacity: i64) -> i64:
+    """Write the name that the directory has for a file; 0 or an error."""
+    wide = utf16(path)
+    if ptr_is_null(wide):
+        return error_code(123)  # ERROR_INVALID_NAME
+    data = stack_alloc(592)
+    search = FindFirstFileW(wide, data)
+    status: i64 = error() if ptr_to_int(search) == -1 else 0
+    free(wide)
+    if status != 0:
+        return status
+    FindClose(search)
+    name = utf8(ptr_add(data, 44))
+    if ptr_is_null(name):
+        return -12
+    status = copy(output, name, capacity)
+    free(name)
+    return 0 if status >= 0 else status
 
 
 @c_abi_export("pcc_windows_system_path_root_length")

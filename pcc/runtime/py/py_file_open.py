@@ -71,6 +71,7 @@ pcc_mutex_free = extern("pcc_mutex_free", (c_ptr,), c_void)
 pcc_mutex_lock = extern("pcc_mutex_lock", (c_ptr,), c_int64)
 pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int64)
 errno_message = extern("pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32)
+pcc_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
 
 # Named fixed frame, shared by leaf entrypoints. Every slot owns one reference.
 _FO_SLOTS = 24
@@ -181,9 +182,10 @@ def _fo_os_error(status: int, name):
     py_incref(name)
     _fo_hold(slots, 0, name)
     message = stack_alloc(256)
-    errno_message(0 - status, message, 256)
+    number: int = pcc_errno_public(0 - status)
+    errno_message(number, message, 256)
     _fo_hold(slots, 1, py_exc_new(tag, message))
-    _fo_hold(slots, 2, py_int_from_i64(0 - status))
+    _fo_hold(slots, 2, py_int_from_i64(number))
     _fo_hold(slots, 3, py_str_new(message, strlen(message)))
     _fo_hold(slots, 4, py_tuple_new(2))
     exc = load_ptr(slots, C_POINTER_SIZE)

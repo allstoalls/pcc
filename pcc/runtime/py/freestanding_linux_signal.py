@@ -123,3 +123,15 @@ def signal_c(number: i64, handler: c_ptr) -> c_ptr:
     if sigaction(number, action, previous) != 0:
         return int_to_ptr(-1)
     return load_ptr(previous, 0)
+
+
+@c_abi_typed_export("raise", "i32", ("i32",))
+def raise_c(number: i64) -> i64:
+    arm: i64 = 1 if load_i8(target_platform_machine(), 0) == 97 else 0
+    pid: i64 = syscall6(172 if arm else 39, 0, 0, 0, 0, 0, 0)
+    tid: i64 = syscall6(178 if arm else 186, 0, 0, 0, 0, 0, 0)
+    result: i64 = syscall6(131 if arm else 234, pid, tid, number, 0, 0, 0)
+    if result < 0:
+        set_errno(0 - result)
+        return -1
+    return 0

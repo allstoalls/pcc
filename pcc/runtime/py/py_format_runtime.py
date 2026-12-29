@@ -4510,9 +4510,13 @@ def _os_error_format_body(state, slots, repr_mode: int, present: int) -> int:
     structured: int = has_name
     if (present & 6) == 6:
         structured = 1
-    if structured != 0:
-        _buffer_cstr(state, cstr("[Errno "))
-        if _unicode_format_append(state, slots, 0, 0) != 0:
+    # winerror, which only Windows sets, has priority over errno.
+    windows: int = present & 64
+    if windows != 0 and has_name == 0 and (present & 4) == 0:
+        windows = 0
+    if structured != 0 or windows != 0:
+        _buffer_cstr(state, cstr("[WinError ") if windows != 0 else cstr("[Errno "))
+        if _unicode_format_append(state, slots, 5 if windows != 0 else 0, 0) != 0:
             return -1
         _buffer_cstr(state, cstr("] "))
         if _unicode_format_append(state, slots, 1, 0) != 0:
@@ -4558,6 +4562,7 @@ def py_os_error_format(value, repr_mode: int):
         while i < 4:
             store_ptr(slots, i * 8, py_os_error_get_field(pcc_gc_load_ptr(null(), borrowed), i + 1))
             i = i + 1
+        store_ptr(slots, 40, py_os_error_get_field(pcc_gc_load_ptr(null(), borrowed), 6))
     state = _buffer_new(128)
     if ptr_is_null(state) == 0:
         if _os_error_format_body(state, slots, repr_mode, present) == 0:

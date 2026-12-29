@@ -51,7 +51,7 @@ pcc_mutex_new = extern("pcc_mutex_new", (), c_ptr)
 pcc_mutex_free = extern("pcc_mutex_free", (c_ptr,), c_void)
 pcc_mutex_lock = extern("pcc_mutex_lock", (c_ptr,), c_int64)
 pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int64)
-errno_message = extern("pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32)
+raise_path_errno = extern("py_os_raise_path_errno", (c_int64, c_ptr), c_void)
 py_text_encode_ids = extern("py_text_encode_ids", (c_ptr, c_int64, c_int64), c_ptr)
 
 # Named slots are shared by non-overlapping callback and factory lifetimes.
@@ -63,10 +63,6 @@ _MKDIR_MODE = 1
 _MKDIR_DIR_FD = 2
 _MKDIR_NORMALIZED = 3
 _MKDIR_ENCODED = 4
-_MKDIR_EXCEPTION = 5
-_MKDIR_ERRNO = 6
-_MKDIR_MESSAGE = 7
-_MKDIR_ARGS = 8
 _MKDIR_CANDIDATE = 0
 _MKDIR_NAMES = 1
 _MKDIR_KINDS = 2
@@ -294,47 +290,6 @@ def _mkdir_c_int(slots, index: int) -> int:
     return value
 
 
-def _mkdir_os_error(slots, status: int):
-    tag: int = 14
-    if status == -2:
-        tag = 34
-    elif status == -17:
-        tag = 35
-    elif status == -13 or status == -1:
-        tag = 36
-    elif status == -20:
-        tag = 38
-    message = stack_alloc(256)
-    errno_message(0 - status, message, 256)
-    _mkdir_hold(slots, _MKDIR_EXCEPTION, py_exc_new(tag, message))
-    if py_err_occurred():
-        return
-    _mkdir_hold(slots, _MKDIR_ERRNO, py_int_from_i64(0 - status))
-    if py_err_occurred():
-        return
-    _mkdir_hold(slots, _MKDIR_MESSAGE, py_str_new(message, strlen(message)))
-    if py_err_occurred():
-        return
-    _mkdir_hold(slots, _MKDIR_ARGS, py_tuple_new(2))
-    if not py_err_occurred():
-        py_tuple_set_item(load_ptr(slots, _MKDIR_ARGS * C_POINTER_SIZE), 0,
-                          load_ptr(slots, _MKDIR_ERRNO * C_POINTER_SIZE))
-        py_tuple_set_item(load_ptr(slots, _MKDIR_ARGS * C_POINTER_SIZE), 1,
-                          load_ptr(slots, _MKDIR_MESSAGE * C_POINTER_SIZE))
-        exc = load_ptr(slots, _MKDIR_EXCEPTION * C_POINTER_SIZE)
-        if py_obj_setattr(exc, cstr("errno"), load_ptr(slots, _MKDIR_ERRNO * C_POINTER_SIZE)) != 0:
-            return
-        if py_obj_setattr(exc, cstr("strerror"), load_ptr(slots, _MKDIR_MESSAGE * C_POINTER_SIZE)) != 0:
-            return
-        if py_obj_setattr(exc, cstr("filename"), load_ptr(slots, _MKDIR_NORMALIZED * C_POINTER_SIZE)) != 0:
-            return
-        if py_obj_setattr(exc, cstr("args"), load_ptr(slots, _MKDIR_ARGS * C_POINTER_SIZE)) != 0:
-            return
-        if not py_err_occurred():
-            py_incref(exc)
-            py_raise_owned(exc)
-
-
 @c_abi_export("pcc_os_mkdir_entry")
 def _mkdir_entry(captures, args):
     if py_tuple_len(args) != 3:
@@ -386,7 +341,7 @@ def _mkdir_entry(captures, args):
         while status == -4:
             status = mkdir_at(data, permissions, directory)
         if status < 0:
-            _mkdir_os_error(slots, status)
+            raise_path_errno(0 - status, load_ptr(slots, _MKDIR_NORMALIZED * C_POINTER_SIZE))
         else:
             py_incref(_mkdir_none())
             _mkdir_hold(slots, _MKDIR_OUTPUT, _mkdir_none())

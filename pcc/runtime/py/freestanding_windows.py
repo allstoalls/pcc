@@ -15,7 +15,7 @@ from pcc.unsafe import (
     store_ptr, malloc, calloc, free, cstr,
     define_global_ptr_null, define_global_i64, define_global_i8,
     define_global_i32, define_global_null_ptr_array,
-    define_thread_local_i32, define_thread_local_ptr_null,
+    define_thread_local_i32, define_thread_local_ptr_null, function_addr,
     global_addr, global_load_ptr, global_store_ptr,
     atomic_load_i64, atomic_store_i64, atomic_test_and_set, atomic_clear,
     atomic_cas_i32, atomic_store_i32, call_void_ptr0, ptr_diff,
@@ -33,6 +33,8 @@ GetConsoleScreenBufferInfo = extern("GetConsoleScreenBufferInfo", (c_ptr, c_ptr)
 BCryptGenRandom = extern("BCryptGenRandom", (c_ptr, c_ptr, c_int, c_int), c_int)
 platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
+errno_from_windows = extern("pcc_errno_from_windows", (c_int64,), c_int64)
+errno_note_system = extern("pcc_errno_note_system", (c_int64, c_int64, c_ptr), c_void)
 GetStdHandle = extern("GetStdHandle", (c_int,), c_ptr)
 ReadFile = extern("ReadFile", (c_ptr, c_ptr, c_int, c_ptr, c_ptr), c_int)
 WriteFile = extern("WriteFile", (c_ptr, c_ptr, c_int, c_ptr, c_ptr), c_int)
@@ -111,35 +113,39 @@ def error() -> i64:
 def error_code(value: i64) -> i64:
     # NT calls return NTSTATUS without setting Win32 last-error. Their callers
     # pass RtlNtStatusToDosError's result here instead of reading stale TLS.
-    if value == 2 or value == 3:
-        return -2
-    if value == 5 or value == 32 or value == 33:
-        return -13
-    if value == 6:
-        return -9
-    if value == 8 or value == 14:
-        return -12
-    if value == 80 or value == 183:
-        return -17
-    if value == 87 or value == 123:
-        return -22
-    if value == 109 or value == 232:
-        return -32
-    if value == 112:
-        return -28
-    if value == 145:
-        return -39
-    if value == 206:
-        return -36
-    if value == 267:
-        return -20
-    if value == 681 or value == 1921 or value == 4395:
-        return -40
-    if value == 1314:
-        # ERROR_PRIVILEGE_NOT_HELD: creating a symbolic link without the
-        # privilege or Developer Mode.
+    number: i64 = errno_from_windows(value)
+    # The runtime has Linux's numbers for the two that differ.
+    if number == 41:
+        number = 39  # ENOTEMPTY
+    elif number == 42:
+        number = 84  # EILSEQ
+    note_error(value, number)
+    return 0 - number
+
+
+@c_abi_export("pcc_win_error_note")
+def note_error(code: i64, number: i64) -> None:
+    errno_note_system(code, number, function_addr("pcc_win_error_text"))
+
+
+@c_abi_typed_export("pcc_win_error_text", "i32", ("i32", "ptr", "i64"))
+def error_text(code: i64, output: c_ptr, capacity: i64) -> i64:
+    # FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS
+    wide = stack_alloc(1024)
+    count: i64 = FormatMessageW(4608, null(), code, 0, wide, 512, null())
+    # CPython drops the full stop and the line end of the text.
+    while count > 0:
+        last: i64 = load_i8(wide, count * 2 - 2) & 255
+        if load_i8(wide, count * 2 - 1) != 0 or (last > 32 and last != 46):
+            break
+        count = count - 1
+    if count <= 0 or capacity <= 1:
         return -1
-    return -5
+    size: i64 = WideCharToMultiByte(65001, 0, wide, count, output, capacity - 1, null(), null())
+    if size <= 0:
+        return -1
+    store_i8(output, size, 0)
+    return 0
 
 
 @c_abi_export("pcc_win_utf16")
@@ -519,6 +525,9 @@ def truncate_file(fd: i64, length: i64) -> i64:
     end = stack_alloc(8)
     store_i64(end, 0, length)
     file = handle(fd)
+    if length == 0 and GetFileType(file) == 3:
+        # The C library finds a pipe at its end, position 0, and is done.
+        return 0
     if SetFileInformationByHandle(file, 6, end, 8) != 0:
         return 0
     status: i64 = error()

@@ -209,6 +209,22 @@ def gcc_torture_refusals(path: Path, platform_name: str) -> dict[str, str]:
             for case in gap["cases"]}
 
 
+def gcc_torture_applies(case_path: Path, platform_name: str) -> bool:
+    """Whether GCC runs the program on a platform. Windows has no mmap."""
+    return not (platform_name.startswith("windows") and any(
+        name == "dg-require-effective-target" and body.split()[0] == "mmap"
+        for name, body in _gcc_directives(_read_case_source(case_path))))
+
+
+def without_crash_report(stderr: str, returncode: int) -> str:
+    """The output without what pcc's runtime writes when Windows ends a program
+    for an exception. A reference program ends silently."""
+    if returncode < 0xC0000000:
+        return stderr
+    return "".join(line for line in stderr.splitlines(keepends=True)
+                   if not line.startswith("PCC_UNHANDLED_"))
+
+
 def subprocess_env():
     env = os.environ.copy()
     env.pop("LC_ALL", None)

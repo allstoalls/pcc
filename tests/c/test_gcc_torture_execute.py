@@ -6,11 +6,13 @@ import pytest
 from tests.corpus_manifest import runtime_cases_except
 from tests.gcc_torture_cases import (
     GCC_TORTURE_PLATFORMS,
+    gcc_torture_applies,
     gcc_torture_platform,
     gcc_torture_program,
     gcc_torture_refusals,
     run_native_and_pcc,
     run_pcc,
+    without_crash_report,
 )
 
 REPO_ROOT = Path(__file__).absolute().parents[2]
@@ -70,6 +72,7 @@ def _case_params(cases, refused=False):
         )
         for relative_path in cases
         if refused == (relative_path in GCC_TORTURE_REFUSED)
+        and gcc_torture_applies(_case_path(relative_path), gcc_torture_platform())
     ]
 
 
@@ -117,7 +120,7 @@ if GCC_TORTURE_RUNTIME_COMPARISON_CASES:
             pcc_result.stdout == native_result.stdout
         ), f"{relative_path} stdout mismatch:\nnative={native_result.stdout!r}\npcc={pcc_result.stdout!r}"
         assert (
-            pcc_result.stderr == native_result.stderr
+            without_crash_report(pcc_result.stderr, native_result.returncode) == native_result.stderr
         ), f"{relative_path} stderr mismatch:\nnative={native_result.stderr!r}\npcc={pcc_result.stderr!r}"
 
 

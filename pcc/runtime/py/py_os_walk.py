@@ -47,6 +47,7 @@ py_os_path_join = extern("py_os_path_join", (c_ptr,), c_ptr)
 pcc_errno_get = extern("pcc_errno_get", (), c_int32)
 pcc_errno_exception_kind = extern("pcc_errno_exception_kind", (c_int32,), c_int64)
 pcc_errno_message_into = extern("pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32)
+pcc_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
 pcc_gc_scheduler_root_register_handle = extern("pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr)
 pcc_gc_scheduler_root_unregister_handle = extern("pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void)
 pcc_gc_root_copy = extern("pcc_gc_root_copy", (c_ptr, c_ptr), c_int64)
@@ -204,6 +205,7 @@ def _walk_prepare_path(slots) -> int:
 
 
 def _walk_os_error(slots, number: int) -> int:
+    number = pcc_errno_public(number)
     kind: int = pcc_errno_exception_kind(number)
     message = stack_alloc(256)
     pcc_errno_message_into(number, message, 256)

@@ -218,6 +218,7 @@ int sigprocmask(int how, const sigset_t *set, sigset_t *oldset);
 int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact);
 int sigsuspend(const sigset_t *sigmask);
 int kill(pid_t pid, int sig);
+int raise(int sig);
 void (*signal(int sig, void (*func)(int)))(int);
 
 #endif

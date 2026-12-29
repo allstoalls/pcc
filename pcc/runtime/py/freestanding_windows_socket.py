@@ -32,6 +32,7 @@ getaddrinfo = extern("getaddrinfo", (c_ptr, c_ptr, c_ptr, c_ptr), c_int32)
 ioctlsocket = extern("ioctlsocket", (c_int64, c_int, c_ptr), c_int)
 WSAPoll = extern("WSAPoll", (c_ptr, c_int, c_int), c_int)
 handle = extern("pcc_win_fd_handle", (c_int64,), c_ptr)
+note_error = extern("pcc_win_error_note", (c_int64, c_int64), c_void)
 close_descriptor = extern("pcc_win_close", (c_int64,), c_int64)
 control_descriptor = extern("pcc_win_fd_control", (c_int64, c_int64, c_int64), c_int64)
 register = extern("pcc_win_socket_register", (c_int64,), c_int64)
@@ -59,9 +60,9 @@ def ensure() -> i64:
     return -5
 
 
-@c_abi_export("pcc_windows_socket_failure")
-def failure() -> i64:
-    code: i64 = WSAGetLastError()
+@c_abi_export("pcc_windows_socket_number")
+def number_of(code: i64) -> i64:
+    # The runtime keeps the numbers of Linux.
     if code == 10035:
         return -11
     if code == 10036:
@@ -83,6 +84,14 @@ def failure() -> i64:
     if code > 10000 and code < 10035:
         return 10000 - code
     return -22
+
+
+@c_abi_export("pcc_windows_socket_failure")
+def failure() -> i64:
+    code: i64 = WSAGetLastError()
+    number: i64 = number_of(code)
+    note_error(code, 0 - number)
+    return number
 
 
 @c_abi_export("pcc_windows_socket_raw")

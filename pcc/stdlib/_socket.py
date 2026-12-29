@@ -721,7 +721,7 @@ class socket:
         data = self._packed(address, "connect_ex")
         _sys.audit("socket.connect", self, address)
         number = self._begin_connection(data)
-        return _system._EAGAIN if number == -1 else number
+        return _k.error_number(_system._EAGAIN if number == -1 else number)
 
     def detach(self):
         """detach()

@@ -140,6 +140,7 @@ pcc_errno_get = extern("pcc_errno_get", (), c_int32)
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 pcc_errno_exception_kind = extern("pcc_errno_exception_kind", (c_int32,), c_int64)
 pcc_errno_message_into = extern("pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32)
+pcc_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
 py_str_splitlines_keepends = extern(
     "py_str_splitlines_keepends", (c_ptr, c_int32), c_ptr
 )
@@ -540,6 +541,7 @@ def _file_raise_errno(code: int, filename_slot) -> int:
                 ptr_add(slots, _FILE_ERRNO_FILENAME * _FILE_BYTES), filename_slot) < 0:
             _file_error(19, cstr("file error could not retain its filename"))
     message = stack_alloc(256)
+    code = pcc_errno_public(code)
     pcc_errno_message_into(code, message, 256)
     count: int = 0
     while count < 255 and load_i8(message, count) != 0:

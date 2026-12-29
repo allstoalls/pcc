@@ -2473,6 +2473,7 @@ def _cross_object_signatures_part_9():
 def _cross_object_signatures_part_10():
     return {
     "pcc_errno_linux_c_locale_message": (("c_int32",), "c_ptr"),
+    "pcc_errno_public": (("c_int64",), "c_int64"),
     "pcc_errno_message_into": (
         ("c_int32", "c_ptr", "c_int64"),
         "c_int32",

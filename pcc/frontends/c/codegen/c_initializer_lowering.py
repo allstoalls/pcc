@@ -6,6 +6,7 @@ CCodeGenerator facade; it does not define those shared policies.
 
 import struct
 
+from pcc.frontends.c.c_character_literals import c_string_units
 from pcc.ir.compat import ir_c as ir
 
 from pcc.frontends.c.codegen.c_complex_lowering import ComplexInitializerError
@@ -75,8 +76,7 @@ class CInitializerLoweringMixin:
         return ir.Constant(ir_type, None)
 
     def _make_global_string_constant(self, raw, name_hint="str"):
-        processed = self._process_escapes(raw)
-        data = self._string_bytes(processed + "\00")
+        data = bytearray(c_string_units(raw) + [0])
         arr_type = ir.ArrayType(int8_t, len(data))
         gv = ir.GlobalVariable(
             self.module, arr_type, self.module.get_unique_name(name_hint)

@@ -18,6 +18,7 @@ utf8 = extern("pcc_win_utf8", (c_ptr,), c_ptr)
 initial_environ = extern("pcc_win_initial_environ", (), c_ptr)
 env_init = extern("pcc_platform_env_init", (c_ptr,), c_int)
 main = extern("main", (c_int, c_ptr, c_ptr), c_int)
+signal_fault = extern("pcc_win_signal_fault", (c_int64,), c_int64)
 SetUnhandledExceptionFilter = extern("SetUnhandledExceptionFilter", (c_ptr,), c_ptr)
 GetCurrentThreadStackLimits = extern("GetCurrentThreadStackLimits", (c_ptr, c_ptr), c_void)
 GetModuleHandleW = extern("GetModuleHandleW", (c_ptr,), c_ptr)
@@ -68,8 +69,10 @@ def pcc_windows_unhandled_exception(pointers: c_ptr) -> i64:
     Frames follow the RBP chain the x86-64 backend keeps, bounded by the
     current thread's committed stack range.
     """
-    buffer = stack_alloc(256)
     record = load_ptr(pointers, 0)
+    if signal_fault(load_i32(record, 0)) == 1:
+        return -1  # go on, with the registers that a debugger or a handler may have changed
+    buffer = stack_alloc(256)
     context = load_ptr(pointers, 8)
     base: i64 = ptr_to_int(GetModuleHandleW(null()))
     rip: i64 = load_i64(context, 248)

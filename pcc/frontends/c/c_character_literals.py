@@ -119,3 +119,74 @@ def decode_c_character_constant(raw, target_triple=None):
     if end != len(raw):
         raise ValueError(f"trailing input after character constant at pos {end}")
     return value, type_name
+
+
+_STRING_ESCAPES = {
+    "a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13,
+    "'": 39, '"': 34, "?": 63, "\\": 92,
+    "e": 27, "E": 27,  # GNU
+}
+
+
+def _append_string_character(units, char, width):
+    point = ord(char)
+    if width == 8 and point >= 128:
+        # A byte that was no UTF-8 in the source file stays the byte it is.
+        for byte in char.encode("utf-8", "surrogateescape"):
+            units.append(byte)
+    elif width == 16 and point >= 0x10000:
+        units.append(0xD7C0 + (point >> 10))
+        units.append(0xDC00 + (point & 0x3FF))
+    else:
+        units.append(point)
+
+
+def c_string_units(body, width=8):
+    """The code units of the text between the quotes of a string literal.
+
+    A narrow string (``width`` 8) has the UTF-8 bytes of its characters. The
+    numeric escapes are single units of any value, universal names characters.
+    """
+    units = []
+    mask = (1 << width) - 1
+    pos = 0
+    while pos < len(body):
+        char = body[pos]
+        pos += 1
+        if char != "\\" or pos >= len(body):
+            _append_string_character(units, char, width)
+            continue
+        char = body[pos]
+        digits = pos + 1
+        end = digits
+        if char == "x":
+            while end < len(body) and body[end] in "0123456789abcdefABCDEF":
+                end += 1
+            if end > digits:
+                units.append(int(body[digits:end], 16) & mask)
+                pos = end
+                continue
+        elif char in "01234567":
+            while end < len(body) and end < pos + 3 and body[end] in "01234567":
+                end += 1
+            units.append(int(body[pos:end], 8) & mask)
+            pos = end
+            continue
+        elif char == "u" or char == "U":
+            count = 4 if char == "u" else 8
+            while end < len(body) and end - digits < count and body[end] in "0123456789abcdefABCDEF":
+                end += 1
+            point = int(body[digits:end], 16) if end - digits == count else -1
+            if point < 0 or point > 0x10FFFF or 0xD800 <= point <= 0xDFFF:
+                raise ValueError(f"invalid universal character in a string literal at pos {pos - 1}")
+            _append_string_character(units, chr(point), width)
+            pos = end
+            continue
+        elif char in _STRING_ESCAPES:
+            units.append(_STRING_ESCAPES[char])
+            pos += 1
+            continue
+        # GCC and Clang warn of an unknown escape and drop its backslash.
+        _append_string_character(units, char, width)
+        pos += 1
+    return units

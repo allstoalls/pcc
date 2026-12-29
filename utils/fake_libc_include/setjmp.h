@@ -18,6 +18,10 @@ typedef jmp_buf sigjmp_buf;
 /* glibc AArch64 LP64: machine state and saved mask = 312 B. */
 typedef long jmp_buf[39];
 typedef jmp_buf sigjmp_buf;
+#elif defined(_WIN32)
+/* _JBTYPE[_JBLEN] of the Windows C library: _JUMP_BUFFER, 256 bytes. */
+typedef struct { _Alignas(16) unsigned long long _Part[2]; } _JBTYPE;
+typedef _JBTYPE jmp_buf[16];
 #elif defined(__aarch64__) || defined(__arm64__)
 /* macOS arm64: int[(14+8+2)*2] = int[48] = 192 bytes */
 typedef int jmp_buf[48];
@@ -38,8 +42,12 @@ void _longjmp(jmp_buf env, int val);
 int __sigsetjmp(sigjmp_buf env, int savemask);
 #define sigsetjmp(env, savemask) __sigsetjmp((env), (savemask))
 #else
+#if !defined(_WIN32)
 int sigsetjmp(sigjmp_buf env, int savemask);
 #endif
+#endif
+#if !defined(_WIN32)
 void siglongjmp(sigjmp_buf env, int val);
+#endif
 
 #endif

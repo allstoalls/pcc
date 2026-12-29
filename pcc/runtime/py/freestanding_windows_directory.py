@@ -90,16 +90,6 @@ def directory_not_opened(value: i64) -> c_ptr:
 
 @c_abi_export("pcc_win_directory_open")
 def directory_open(path: c_ptr) -> c_ptr:
-    check = utf16(path)
-    if ptr_is_null(check):
-        return directory_not_opened(123)  # ERROR_INVALID_NAME
-    attributes: i64 = GetFileAttributesW(check)
-    failure: i64 = GetLastError()
-    free(check)
-    if attributes == -1:
-        return directory_not_opened(failure)
-    if not (attributes & 16):
-        return directory_not_opened(267)  # ERROR_DIRECTORY
     length: i64 = 0
     while load_i8(path, length) != 0:
         length = length + 1
@@ -122,9 +112,9 @@ def directory_open(path: c_ptr) -> c_ptr:
     free(pattern)
     if ptr_is_null(wide):
         free(stream)
-        return directory_not_opened(8)
+        return directory_not_opened(123)  # ERROR_INVALID_NAME
     handle = FindFirstFileW(wide, ptr_add(stream, 32))
-    failure = GetLastError()
+    failure: i64 = GetLastError()
     free(wide)
     empty: i64 = 0
     if ptr_to_int(handle) == -1:

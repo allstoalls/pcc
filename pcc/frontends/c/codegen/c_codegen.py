@@ -24,7 +24,7 @@ from pcc.frontends.c.c_abi_layout import (
     integer_scalar_layout,
     pointer_scalar_layout,
 )
-from pcc.frontends.c.c_character_literals import decode_c_character_constant
+from pcc.frontends.c.c_character_literals import c_string_units, decode_c_character_constant
 from pcc.frontends.c.codegen.c_declaration_state import (
     BitFieldAddressError,
     CodegenError,
@@ -2423,58 +2423,6 @@ class CCodeGenerator(
             for priority, _ordinal, function in constructors
         ])
 
-    _escape_map = {
-        "n": "\n",
-        "t": "\t",
-        "r": "\r",
-        "\\": "\\",
-        "0": "\0",
-        "'": "'",
-        '"': '"',
-        "a": "\a",
-        "b": "\b",
-        "f": "\f",
-        "v": "\v",
-    }
-
-    def _process_escapes(self, s):
-        """Process C escape sequences in a string."""
-        result = []
-        i = 0
-        while i < len(s):
-            if s[i] == "\\" and i + 1 < len(s):
-                if s[i + 1] == "x":
-                    j = i + 2
-                    hex_digits = []
-                    while j < len(s) and s[j] in "0123456789abcdefABCDEF":
-                        hex_digits.append(s[j])
-                        j += 1
-                    if hex_digits:
-                        result.append(chr(int("".join(hex_digits), 16) & 0xFF))
-                        i = j
-                        continue
-                if s[i + 1] in "01234567":
-                    j = i + 1
-                    oct_digits = []
-                    while j < len(s) and len(oct_digits) < 3 and s[j] in "01234567":
-                        oct_digits.append(s[j])
-                        j += 1
-                    result.append(chr(int("".join(oct_digits), 8) & 0xFF))
-                    i = j
-                    continue
-                esc = self._escape_map.get(s[i + 1])
-                if esc is not None:
-                    result.append(esc)
-                    i += 2
-                    continue
-            result.append(s[i])
-            i += 1
-        return "".join(result)
-
-    @staticmethod
-    def _string_bytes(s):
-        return bytearray((ord(ch) & 0xFF) for ch in s)
-
     @staticmethod
     def _is_string_constant(node):
         return isinstance(node, c_ast.Constant) and getattr(node, "type", None) in (
@@ -2492,25 +2440,11 @@ class CCodeGenerator(
             )
         )
 
-    def _string_literal_content(self, raw, *, wide=False):
-        if wide or raw.startswith('L"'):
-            body = raw[2:-1]
-        else:
-            body = raw[1:-1]
-        return self._process_escapes(body)
-
     def _string_literal_data(self, node):
         raw = node.value
-        wide = self._is_wide_string_constant(node)
-        content = self._string_literal_content(raw, wide=wide)
-        if wide:
-            units = [ord(ch) for ch in content] + [0]
-            if self._wide_string_element_type().width == 16:
-                units = [unit for value in units for unit in
-                         ((value,) if value < 0x10000 else
-                          (0xD7C0 + (value >> 10), 0xDC00 + (value & 0x3FF)))]
-            return units
-        return list(self._string_bytes(content + "\00"))
+        if self._is_wide_string_constant(node):
+            return c_string_units(raw[2:-1], self._wide_string_element_type().width) + [0]
+        return c_string_units(raw[1:-1]) + [0]
 
     def _wide_string_element_type(self):
         """The target's ``wchar_t``: 16 bits on Windows, 32 elsewhere."""
@@ -8005,8 +7939,7 @@ class CCodeGenerator(
         name = self._function_display_name or (
             self.function.name if self.function is not None else node.name
         )
-        data = self._string_bytes(self._process_escapes(name) + "\00")
-        return name, ir.ArrayType(int8_t, len(data))
+        return name, ir.ArrayType(int8_t, len(c_string_units(name)) + 1)
 
     def codegen_ID(self, node):
         if node.name in {"__func__", "__FUNCTION__", "__PRETTY_FUNCTION__"}:
