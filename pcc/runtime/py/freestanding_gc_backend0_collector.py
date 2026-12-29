@@ -827,7 +827,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
     materialized: i64 = 0
     materialization_owned: i64 = 0
     if ptr_is_null(pairs) != 0:
-        if (load_i32(global_addr("pcc_gc_tracking_flag_mode"), 0) != 0
+        if (atomic_load_i32(global_addr("pcc_gc_tracking_flag_mode"), 0, "acquire") != 0
                 and atomic_load_i32(global_addr("pcc_gc_tracking_materialized"), 0, "acquire") == 0):
             materialization_owned = 1
         materialized = pcc_gc_tracked_materialize()
@@ -1024,7 +1024,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
                 and (tag == PY_TYPE_INSTANCE or (
                     tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE and tag != PY_TYPE_VALUEBOX
                 ))
-                and (flags == 0 or flags == load_i32(global_addr("pcc_gc_tracking_young_bit"), 0))
+                and (flags == 0 or flags == atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire"))
                 and load_i32(global_addr("pcc_class_del_defined_count"), 0) == 0
             ):
                 # The world stayed stopped for this whole batch. Only a

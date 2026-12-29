@@ -439,7 +439,7 @@ def _add(state, obj) -> None:
 def _build(state, deadline: i64, concurrent: i64) -> i64:
     """Give the next old tracked containers a node."""
     batch = stack_alloc(_BATCH * 8)
-    young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
+    young: i64 = atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire")
     while load_i64(state, _STATE_DISCARD) == 0:
         found: i64 = 0
         if load_i64(state, _STATE_CELLS_DONE) == 0:
@@ -969,7 +969,7 @@ def _demote(state, deadline: i64) -> i64:
     if _awaits_verdict(state) != 0:
         return _PASS_MORE
     discard: i64 = load_i64(state, _STATE_DISCARD)
-    young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
+    young: i64 = atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire")
     block = load_ptr(state, _STATE_CANDIDATES)
     demoted: i64 = load_i64(state, _STATE_DEMOTED)
     index: i64 = load_i64(state, _STATE_INDEX)
@@ -1100,9 +1100,9 @@ def _start() -> None:
     # one for which the mutator has explicitly disabled concurrency.
     if atomic_load_i32(global_addr("pcc_gc_full_worker"), 0, "acquire") != 0:
         return
-    if load_i32(global_addr("pcc_gc_tracking_flag_mode"), 0) == 0:
+    if atomic_load_i32(global_addr("pcc_gc_tracking_flag_mode"), 0, "acquire") == 0:
         return
-    if load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) == 0:
+    if atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire") == 0:
         return
     # A manually started second cycle may precede the first young verdict.
     # Keep at most one handover and use exact flag enumeration in that case.

@@ -1955,7 +1955,7 @@ def _gc_maybe_auto_collect() -> None:
         )
         if grown < atomic_load_i32(global_addr("py_gc_threshold0"), 0, "acquire"):
             return
-    if load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) == 0:
+    if atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire") == 0:
         # No generations: every collection is a stopped-world full one.
         pcc_gc_collect(2)
     else:

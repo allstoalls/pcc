@@ -432,11 +432,11 @@ def py_gc_track(obj: c_ptr) -> None:
         # so concurrent trackers count the object once.
         previous: i64 = atomic_rmw_i32(
             "or", obj, 12,
-            _TRACKED | load_i32(global_addr("pcc_gc_tracking_young_bit"), 0), "acq_rel",
+            _TRACKED | atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire"), "acq_rel",
         )
         if (previous & _TRACKED) == 0:
             _tracked_count_note(1)
-            if load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) != 0:
+            if atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire") != 0:
                 _young_log_note(obj)
         return
     merged: i64 = _tracked_table_owned_by_current()
@@ -502,11 +502,11 @@ def py_gc_track(obj: c_ptr) -> None:
     ) + 1
     atomic_rmw_i32(
         "or", obj, 12,
-        _TRACKED | load_i32(global_addr("pcc_gc_tracking_young_bit"), 0), "acq_rel",
+        _TRACKED | atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire"), "acq_rel",
     )
     if merged == 0:
         _tracked_shard_unlock(index)
-    if load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) != 0:
+    if atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire") != 0:
         _young_log_note(obj)
     _tracked_growth(tracked)
 
@@ -605,7 +605,7 @@ def _young_log_sweep(first: c_ptr) -> i64:
     collection is due and only their entries pile up. No other thread runs, so
     a cell stays mapped while it is looked at. pcc/proof/swept_log.py: the
     entries of all other objects stay, in order, and there is room again."""
-    young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
+    young: i64 = atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire")
     wanted: i64 = _TRACKED | young
     entries: i64 = 0
     stay: i64 = 0
@@ -966,7 +966,7 @@ def _tracked_growth(tracked: i64) -> None:
     live: i64 = atomic_load_i64(
         global_addr("pcc_gc_tracked_after_collect"), 0, "relaxed"
     )
-    if tracked < live and load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) != 0:
+    if tracked < live and atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire") != 0:
         # CPython's count of new objects falls with each one that dies, but not
         # below zero. Counting on from the old level would let garbage wait
         # until the program has made as many objects again as it dropped.
@@ -975,7 +975,7 @@ def _tracked_growth(tracked: i64) -> None:
         )
         return
     growth: i64 = threshold
-    if live > growth and load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) == 0:
+    if live > growth and atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire") == 0:
         # Without generations every collection walks the heap: wait for it
         # to double. A young collection examines only the newcomers.
         growth = live
@@ -1007,7 +1007,7 @@ def py_gc_untrack(obj: c_ptr) -> None:
         previous: i64 = atomic_rmw_i32("and", obj, 12, ~_TRACKED, "acq_rel")
         if (previous & _TRACKED) != 0:
             _tracked_count_note(-1)
-            young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
+            young: i64 = atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire")
             if young != 0 and (previous & young) != 0:
                 _young_log_forget(obj)
         return
@@ -1102,7 +1102,7 @@ def pcc_gc_tracked_materialize() -> i64:
         # The view then leaves the incomplete piece out. After a lost log
         # the flags show its prefix too: any subset is safe to judge, and
         # the next full collection finds what this one keeps.
-        young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
+        young: i64 = atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire")
         if young != 0:
             required = _TRACKED | young
             store_i32(global_addr("pcc_gc_tracking_young_view"), 0, 1)
@@ -1236,7 +1236,7 @@ def _release_tracked_view(commit_ages: i64, outer_head, borrowed_young: i64) -> 
     """On failed widening, unlink only the prepended nodes and preserve the outer view."""
     if atomic_load_i32(global_addr("pcc_gc_tracking_materialized"), 0, "acquire") == 0:
         return
-    young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
+    young: i64 = atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire")
     middle: i64 = 0
     if commit_ages != 0 and load_i32(global_addr("pcc_gc_tracking_young_view"), 0) != 0:
         middle = _young_kept_in_middle()
@@ -1278,10 +1278,15 @@ def pcc_gc_tracking_enter_flag_mode() -> None:
     if atomic_load_i32(global_addr("pcc_gc_tracking_flag_mode"), 0, "acquire") != 0:
         return
     pcc_gc_default_table_lock()
+    # Only the first exclusive owner may retire the old representation.
+    # A caller that waited for all shards must recheck the publication.
+    if atomic_load_i32(global_addr("pcc_gc_tracking_flag_mode"), 0, "acquire") != 0:
+        pcc_gc_default_table_unlock()
+        return
     atomic_store_i32(global_addr("pcc_gc_tracking_materialized"), 0, 1, "release")
     pcc_gc_tracked_dematerialize(1)
     # The fused collector collects by generation (131072: its young bit).
-    store_i32(global_addr("pcc_gc_tracking_young_bit"), 0, 131072)
+    atomic_store_i32(global_addr("pcc_gc_tracking_young_bit"), 0, 131072, "release")
     # Publish only after old nodes/index entries are gone and materialized is
     # clear. A fast reader's acquire must never see flag mode before teardown.
     atomic_store_i32(global_addr("pcc_gc_tracking_flag_mode"), 0, 1, "release")

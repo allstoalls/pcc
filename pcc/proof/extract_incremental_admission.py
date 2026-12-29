@@ -13,7 +13,7 @@ PROOF=Path(__file__).parent
 COLLECTOR=direct.RUNTIME/"freestanding_gc_backend0_incremental.py"
 ALLOCATOR=direct.RUNTIME/"freestanding_allocator.py"
 ADD="708bdc653e958286e7cb280fd6e00999c8e28e3bab13524cf618bc6f6dae7932"
-BUILD="7e3372d6c00438bd5ca848af732752fab87e521d47ff6ce18826c3b954363bf1"
+BUILD="bc84ec8c208f7746446ba50932a852e5f57a83815242b93bbbd6a7b03d7acd6b"
 SLICE="e817bf94b6567457551fb9827dd2e71eb2f58fd5bd015431d616e4a1b918d037"
 
 

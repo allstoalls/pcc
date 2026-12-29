@@ -10,7 +10,7 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 PROOF = Path(__file__).parent
 RUNTIME = census.ROOT
-FINGERPRINT = "60419f9fa4bf210f4087de6b03eff4a2d5fbea14b250009565b37d0397ba3457"
+FINGERPRINT = "ed1d38626c0ddccacf224ad4917405fe9466d7faa6986767beb689ad2d1a49b6"
 
 
 def translate(root=RUNTIME):

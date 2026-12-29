@@ -20,7 +20,7 @@ import sys
 SOURCE = Path(__file__).resolve().parents[1] / "runtime/py/freestanding_gc_tracking.py"
 WANTED = '''
 def _young_log_sweep(first: c_ptr) -> i64:
-    young: i64 = load_i32(global_addr('pcc_gc_tracking_young_bit'), 0)
+    young: i64 = atomic_load_i32(global_addr('pcc_gc_tracking_young_bit'), 0, 'acquire')
     wanted: i64 = _TRACKED | young
     entries: i64 = 0
     stay: i64 = 0

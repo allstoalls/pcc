@@ -117,7 +117,7 @@ def test_tracking_header_writes_are_exact_masked_atomic_operations():
         if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
             return mask_value(node.left) | mask_value(node.right)
         if isinstance(node, ast.Call):
-            assert ast.unparse(node) == "load_i32(global_addr('pcc_gc_tracking_young_bit'), 0)"
+            assert ast.unparse(node) == "atomic_load_i32(global_addr('pcc_gc_tracking_young_bit'), 0, 'acquire')"
             return YOUNG
         if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Invert):
             return ~mask_value(node.operand)

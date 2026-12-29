@@ -11,10 +11,10 @@ from pcc.proof.extract_primary_side_index import function
 ROOT=Path(extract.RUNTIME)
 FILES={
     "freestanding_gc_backend0_collector.py":{
-        "_collect":"bef46ad715e381942e5a0a6a1569bfefce25efbb8c3c9d909f6248913275c585",
+        "_collect":"8330eb061bde45b2a2e333cf06f895d17fac0df2d89d8ee5ae86610aea1bb3bd",
     },
     "py_obj_gc.py":{
-        "_tracked_snapshot_enter":"364c39fc5684ae241b4bfea28820a9118eac62e5ee1d0bdbc237eaa0dceacdae",
+        "_tracked_snapshot_enter":"6d0d739211f22f15806dbac397b9639622533bb9bc9e871da2436de33187d83f",
         "_tracked_snapshot_leave":"8a05a548760d143eeaf3e8acdce12860f4910437d924fbecfbb36abfee266235",
         "py_gc_get_objects":"d42695c5d6f41d2e0e8f27343e1940040597850e56aaa53e707897eb17e7f18f",
     },
@@ -23,14 +23,14 @@ FILES={
         "pcc_gc_default_table_reacquire_held":"3cfcfdb02d05101330109d25a58bb38c782b1bfd62b315af5041cabea8235f66",
         "pcc_gc_tracked_node_pool_cached_count":"32147c5ab50b26eecd2dae12e9d80ed449dd36f874401f5e52fa8e32c22a5641",
         "pcc_gc_tracked_node_pool_drain":"d637c772b11cd6e9b7567fb4189611f9a25b364fc2d699a0041abd24910a5632",
-        "pcc_gc_tracking_enter_flag_mode":"40461ccc114a958669608d173fb0c9653ec2d93e82ba2f39219a25e21d45200c",
+        "pcc_gc_tracking_enter_flag_mode":"a8ba2868fe71d37cc938aaf268c2677f06a5042c855e48c806fb26d5a300b5fa",
     },
     "freestanding_gc_permanent.py":{
         "_enter":"981066dc6c31172c991fa40d6fab9e49f3cd087f11290da5ad2fcf202078abe4",
         "_leave":"cf6a004bf931271a5fe9e729c322cc2432edef214627c38ab41fe8da3af3f7fd",
-        "_change":"3abe6d7ccb4ac7eb1c3ce83cf84d1974ecf8a30af6beab354d775e7f9e1a3413",
+        "_change":"19232b6a1ea5d2d0b54867dac12300f1631954d31ae6a9f0fb8b05f2926134b3",
         "_each":"7a15d27bdbe99658cb82cd0240c6b31861523644abd5cfd8120c064a466554eb",
-        "py_gc_get_freeze_count":"9dba02a9be7fa72c55b31d5f93e4b7609e4d5e948a206eb4abc6a5c4eecf64af",
+        "py_gc_get_freeze_count":"6393ad968e9e3ca43358fc1544ded00f277b531c4e82d5b5f9e301f1ac548c47",
     },
     "freestanding_gc_backend0_incremental.py":{
         "_stop":"8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a",
@@ -44,7 +44,7 @@ DIRECT={
     ("freestanding_gc_tracking.py","pcc_gc_default_table_reacquire_held"):(1,0),
     ("freestanding_gc_tracking.py","pcc_gc_tracked_node_pool_cached_count"):(1,1),
     ("freestanding_gc_tracking.py","pcc_gc_tracked_node_pool_drain"):(1,1),
-    ("freestanding_gc_tracking.py","pcc_gc_tracking_enter_flag_mode"):(1,1),
+    ("freestanding_gc_tracking.py","pcc_gc_tracking_enter_flag_mode"):(1,2),
     ("freestanding_gc_permanent.py","_enter"):(1,0),
     ("freestanding_gc_permanent.py","_leave"):(0,1),
     ("freestanding_gc_backend0_incremental.py","_stop"):(1,1),

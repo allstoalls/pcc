@@ -16,7 +16,7 @@ from tests.proof.support import confirm_natively
 
 PROOF = Path(proof.__file__)
 READS = {
-    "load_i32(global_addr('pcc_gc_tracking_young_bit'), 0)": "young",
+    "atomic_load_i32(global_addr('pcc_gc_tracking_young_bit'), 0, 'acquire')": "young",
     "load_i32(global_addr('pcc_class_del_defined_count'), 0)": "del_count",
 }
 

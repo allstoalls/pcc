@@ -86,7 +86,7 @@ LOOPS_OF = ("freestanding_gc_backend0_collector.py", "_collect", (
 INSTANCE_GATE = (
     "finalized == 0 and weak_callbacks == 0 and (tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START "
     "and tag < PY_TYPE_CEXT_TAG_BASE and (tag != PY_TYPE_VALUEBOX))) "
-    "and (flags == 0 or flags == load_i32(global_addr('pcc_gc_tracking_young_bit'), 0)) "
+    "and (flags == 0 or flags == atomic_load_i32(global_addr('pcc_gc_tracking_young_bit'), 0, 'acquire')) "
     "and (load_i32(global_addr('pcc_class_del_defined_count'), 0) == 0)"
 )
 #: Statements of these loops that the translation leaves out: the tracking and

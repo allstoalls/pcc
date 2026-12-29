@@ -6,7 +6,7 @@ pinned, including the real _build caller. Same still-live, tracked object,
 stable resolved side slot, valid distinct block/storage and ownership are
 premises. Allocation discard, hash fallback, generation revalidation and
 concurrent synchronization remain separate.
-Actual AST: _add 708bdc653e958286e7cb280fd6e00999c8e28e3bab13524cf618bc6f6dae7932 ; _build 7e3372d6c00438bd5ca848af732752fab87e521d47ff6ce18826c3b954363bf1 ; sliced census e817bf94b6567457551fb9827dd2e71eb2f58fd5bd015431d616e4a1b918d037
+Actual AST: _add 708bdc653e958286e7cb280fd6e00999c8e28e3bab13524cf618bc6f6dae7932 ; _build bc84ec8c208f7746446ba50932a852e5f57a83815242b93bbbd6a7b03d7acd6b ; sliced census e817bf94b6567457551fb9827dd2e71eb2f58fd5bd015431d616e4a1b918d037
 """
 from __future__ import annotations
 

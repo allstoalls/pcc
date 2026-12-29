@@ -20,7 +20,7 @@ FILES={
         "pcc_gc_backend0_worker_shutdown":"b5875226f9dc9c02ce33016c2091bce64c0a689afd8553a868e01f570e3a117f",
     },
     "py_obj.py":{
-        "_gc_maybe_auto_collect":"1f6a37c678fce42b8bcf85a492930bae1334741845beedae0811cbab89fb8049",
+        "_gc_maybe_auto_collect":"584dd8329684db425b9ac794ff5662811ddab1be7fa5688adea4b46570a716b2",
     },
     "freestanding_runtime_high_substrate.py":{
         "pcc_py_gc_minor_graph_lock_depth":"7d3e9e37d32f9610f15091056c2a916e19e1ce581ad602549f2e311adda92906",

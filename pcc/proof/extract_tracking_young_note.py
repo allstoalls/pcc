@@ -25,12 +25,12 @@ LOG = "_young_log_note"
 TLS_LOG = "pcc_tls_young_log_chunk"
 YOUNG = "pcc_gc_tracking_young_bit"
 SETTER = "pcc_gc_tracking_enter_flag_mode"
-COUNT_SHA256 = "84189bc7231d08e4f9240374672ede02d6ec5f4fc68e7619c0a95b2d33ec9c95"
+COUNT_SHA256 = "3c7f0db2780f707ffc90c25e8da7d25dc3377f7f0ea975b91bb0b3c973fc38c9"
 EXPECTED = {
     LOG: "77ad8507743208703911f73ec99a62440ff6c32acdefc6fd6be9f37ed0b1933f",
     count.CALLER: count.EXPECTED[count.CALLER],
     count.NOTE: count.EXPECTED[count.NOTE],
-    SETTER: "40461ccc114a958669608d173fb0c9653ec2d93e82ba2f39219a25e21d45200c",
+    SETTER: "a8ba2868fe71d37cc938aaf268c2677f06a5042c855e48c806fb26d5a300b5fa",
 }
 CONSTANTS = (
     ("_YOUNG_CHUNK_OWNER_CURRENT", "young_current_offset"),
@@ -71,8 +71,8 @@ def ordinary_young_policy(node):
     # This locks the real positive young word in the ordinary policy, not
     # the implementation or successful execution of the policy transition.
     candidates = [s for s in node.body if isinstance(s, ast.Expr) and isinstance(s.value, ast.Call)
-                  and isinstance(s.value.func, ast.Name) and s.value.func.id == "store_i32"
-                  and len(s.value.args) == 3 and normalized(s.value.args[0]) ==
+                  and isinstance(s.value.func, ast.Name) and s.value.func.id == "atomic_store_i32"
+                  and len(s.value.args) == 4 and normalized(s.value.args[3]) == expression("'release'") and normalized(s.value.args[0]) ==
                   expression(f"global_addr({YOUNG!r})") and normalized(s.value.args[1]) == expression("0")]
     require(len(candidates) == 1 and isinstance(candidates[0].value.args[2], ast.Constant)
             and type(candidates[0].value.args[2].value) is int and candidates[0].value.args[2].value > 0,
@@ -115,7 +115,7 @@ def project_caller(node):
                     normalized(s.test) == expression("(previous & _TRACKED) == 0"))
     expected = ast.parse('''
 _tracked_count_note(1)
-if load_i32(global_addr("pcc_gc_tracking_young_bit"), 0) != 0:
+if atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire") != 0:
     _young_log_note(obj)
 ''').body
     require([normalized(s) for s in selected.body] == [normalized(s) for s in expected],
@@ -129,7 +129,7 @@ def translate(tracking=TRACKING, state=STATE, capture_source=CAPTURE_SOURCE, cou
     rt = ast.parse(Path(tracking).read_text())
     st = ast.parse(Path(state).read_text())
     validate_bindings(rt, {**{n:("pcc.unsafe",n) for n in
-                          ("global_addr","global_load_ptr","load_ptr","load_i32","load_i64",
+                          ("global_addr","global_load_ptr","load_ptr","load_i32","load_i64","atomic_load_i32","atomic_store_i32",
                            "store_ptr","store_i32","store_i64","ptr_is_null","define_thread_local_ptr_null")},
                            **{name:("other",name) for name,_ in CONSTANTS},
                            **{name:("function",name) for name in EXPECTED},

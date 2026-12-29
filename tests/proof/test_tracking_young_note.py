@@ -38,8 +38,8 @@ def test_actual_consecutive_source_uses_existing_count_definition():
 @pytest.mark.parametrize("old,new,pattern",[
     ("store_i64(chunk, _YOUNG_CHUNK_USED, used + 1)",
      "store_i64(chunk, _YOUNG_CHUNK_USED, used + (1 + 0))", "actual selected in-room candidate/store/count order"),
-    ("if load_i32(global_addr(\"pcc_gc_tracking_young_bit\"), 0) != 0:\n                _young_log_note(obj)",
-     "if load_i32(global_addr(\"pcc_gc_tracking_young_bit\"), 0) != (0 + 0):\n                _young_log_note(obj)",
+    ("if atomic_load_i32(global_addr(\"pcc_gc_tracking_young_bit\"), 0, \"acquire\") != 0:\n                _young_log_note(obj)",
+     "if atomic_load_i32(global_addr(\"pcc_gc_tracking_young_bit\"), 0, \"acquire\") != (0 + 0):\n                _young_log_note(obj)",
      "actual selected consecutive count/query/append source cut"),
 ])
 def test_source_only_equivalent_syntax_identity(tmp_path,old,new,pattern):

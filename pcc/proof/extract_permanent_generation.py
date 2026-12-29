@@ -71,7 +71,7 @@ def _each(held: i64, kept_out: i64, taken: i64, given: i64) -> i64:
 
 def _change(freeze: i64) -> None:
     pcc_gc_fix_backend()
-    if load_i32(global_addr('pcc_gc_tracking_flag_mode'), 0) == 0:
+    if atomic_load_i32(global_addr('pcc_gc_tracking_flag_mode'), 0, 'acquire') == 0:
         return
     owned: i64 = _enter()
     if atomic_load_i32(global_addr('pcc_gc_tracking_materialized'), 0, 'acquire') == 0:
@@ -80,7 +80,7 @@ def _change(freeze: i64) -> None:
         pcc_gc_tracked_count_flush()
         moved: i64 = 0
         if freeze != 0:
-            young: i64 = load_i32(global_addr('pcc_gc_tracking_young_bit'), 0)
+            young: i64 = atomic_load_i32(global_addr('pcc_gc_tracking_young_bit'), 0, 'acquire')
             moved = -_each(_TRACKED, _DEALLOCATING, _TRACKED | young, _PERMANENT)
         else:
             _each(_PERMANENT | _TRACKED, _DEALLOCATING, _PERMANENT, 0)

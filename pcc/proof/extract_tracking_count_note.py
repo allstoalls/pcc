@@ -27,7 +27,7 @@ NOTE = "_tracked_count_note"
 CALLER = "py_gc_track"
 EXPECTED = {
     NOTE: "824f18c11b90fffb9998d088c7836b1f3d0ba659694268af3130ad1199ba797f",
-    CALLER: "65dd70fe7f6ae5db9304d90bca86c5b27a28c2fcd35c1963d28d5e846cff2fbb",
+    CALLER: "af0b383ab220d734447e6593eb4cb8a38476ccd2ebcfb32299c755ea0a9f42a5",
 }
 CAPTURE_SHA256 = "80d0e26ff80321d099188eb0bca8f9d745c82efeb8b3f211a703485ab2c8aeba"
 
@@ -98,7 +98,10 @@ class CountFunction(extract.Function):
         # The source lock above ensures this load is of the declared signed
         # local counter, not a flag mask. The existing extractor's numeric
         # read/store paths retain their original operations.
-        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "load_i32":
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and (
+            node.func.id == "load_i32" or (node.func.id == "atomic_load_i32" and
+            len(node.args) == 3 and ast.literal_eval(node.args[2]) == "acquire")
+        ):
             return "Int"
         return super().kind(node, env)
 

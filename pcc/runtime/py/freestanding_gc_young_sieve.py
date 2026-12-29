@@ -22,6 +22,7 @@ object is unreachable too, so no such object is rescued.
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_load_i32,
     atomic_load_i64,
     free,
     function_addr,
@@ -274,7 +275,7 @@ def pcc_gc_young_sieve(rejoin: i64, middle: i64) -> i64:
     if ptr_is_null(items) != 0:
         return _NOT_SIEVED
     context = stack_alloc(_CONTEXT_BYTES)
-    young: i64 = load_i32(global_addr("pcc_gc_tracking_young_bit"), 0)
+    young: i64 = atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire")
     store_i64(context, _YOUNG, young)
     store_i64(context, _LEFT, 0)
     store_i64(context, _COUNT, 0)

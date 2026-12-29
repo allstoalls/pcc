@@ -14,11 +14,11 @@ NAMES = LOCK | UNLOCK
 SCOPES = {
     ("freestanding_gc_backend0_incremental.py", "_find"): ("a36772691f03b72fbc190edcd677077589afb7c2cee53dee99ba7ae75717562b", "shard", None),
     ("freestanding_gc_backend0_incremental.py", "_hold"): ("f017e092436cc69c2d2e64e9f9f7d428017d5be05ca4970cafd63f3f4826636e", "shard", None),
-    ("freestanding_gc_backend0_incremental.py", "_build"): ("7e3372d6c00438bd5ca848af732752fab87e521d47ff6ce18826c3b954363bf1", "shard", None),
+    ("freestanding_gc_backend0_incremental.py", "_build"): ("bc84ec8c208f7746446ba50932a852e5f57a83815242b93bbbd6a7b03d7acd6b", "shard", None),
     ("freestanding_gc_backend0_incremental.py", "_rooted"): ("fb653c220395191c2689449cc998ade317498b01354c54fb82a629ab2ed4ef71", "shard", "concurrent != 0"),
     ("freestanding_gc_backend0_incremental.py", "_sweep"): ("237072d110d6bc366b9d1f96be6e7230db5dc10c776a9184ce8cd4336a6d5dae", "shard", None),
-    ("freestanding_gc_tracking.py", "py_gc_track"): ("65dd70fe7f6ae5db9304d90bca86c5b27a28c2fcd35c1963d28d5e846cff2fbb", "index", "merged == 0"),
-    ("freestanding_gc_tracking.py", "py_gc_untrack"): ("b47bb5498cc8ef0e063ec970c1f01e9802e37a4ab2920bf7d16ae7492303f044", "index", "merged == 0"),
+    ("freestanding_gc_tracking.py", "py_gc_track"): ("af0b383ab220d734447e6593eb4cb8a38476ccd2ebcfb32299c755ea0a9f42a5", "index", "merged == 0"),
+    ("freestanding_gc_tracking.py", "py_gc_untrack"): ("7760cdb822d89c92ad1073737410585cfaf172cf43974e522f4b3f185e580fae", "index", "merged == 0"),
 }
 
 

@@ -27,7 +27,7 @@ FILES={
         '_count_candidates': '61127015c754cf1581a0ae227937db2781470886f3e090a78a206919b8a2c795',
         '_finish': '5bb97a840d88c1ec6ccfe19aa320dd6269cea088321e51d241a576c54b5da63a',
         'pcc_gc_backend0_full_abort': 'f6fafbf1e294b6e70e73c4e25be10c5f312552198e75157e95d6be2fe5132145',
-        '_start': '7415803c251fc35833b0c2373493a36d9567c6e67fcb0c1cc8d7360657e4c4b4',
+        '_start': '45acf604fbfd85ea9ffab45b613fd761911c1030b19dd03e5f069eb7c7ec7af6',
         '_advance': '32fec243db7498d6f38438d435ab5c462c50c386ad7e53c34b3f209a245cbbc0',
         '_stop': '8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a',
         '_concurrent_batch': '977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b',
@@ -46,22 +46,22 @@ FILES={
         'py_gc_set_threshold': '053a043dc9570f844ff3abdf0030ba60e53f0b71d3ce3ed9f4e3cd9bcfc3eca8',
     },
     'freestanding_gc_permanent.py': {
-        '_change': '3abe6d7ccb4ac7eb1c3ce83cf84d1974ecf8a30af6beab354d775e7f9e1a3413',
+        '_change': '19232b6a1ea5d2d0b54867dac12300f1631954d31ae6a9f0fb8b05f2926134b3',
     },
     'freestanding_gc_pressure.py': {
         '_pressure_allowed': '6d60fa65eef2d8aff86ffa85d05e9efa62a53514a1a54d68ed078beeaccecd6d',
     },
     'freestanding_gc_tracking.py': {
         '_young_log_pace_full': 'ca5a709fd72b69d26be2693bb8a5204e7b1afbf29759095be815e39c5fc042ed',
-        '_tracked_growth': '6715e8e604922f5ab1457883e7ed7b8970c52e2f3054127a4452f4ea62fbe773',
+        '_tracked_growth': '9fad2a3d7ff2573bb3d9df11d52b085f721f184ed0a22e2f851af201051589f6',
         '_young_kept_in_middle': '9bbe90b63e3e6d6a9b56fd274aee247ea1f0462eee24532d75cbeb778dd4c379',
-        'pcc_gc_tracked_materialize': '60419f9fa4bf210f4087de6b03eff4a2d5fbea14b250009565b37d0397ba3457',
+        'pcc_gc_tracked_materialize': 'ed1d38626c0ddccacf224ad4917405fe9466d7faa6986767beb689ad2d1a49b6',
     },
     'py_obj.py': {
         '_gc_automatic_collection_enabled': '8e5630212888ec81911845f543c4888dd81c6a71342ffc69461c6f17c7eab9ac',
         '_gc_verdict_generation': '0bdc10392ee22e8a351de7b56286818d63590afb2ca61a63e3a6949534175c3c',
         '_gc_generation_due': '84c1792803075f486bdd3e7209d99a06e7248f7da64f6a3bed4eeea4188b3fcb',
-        '_gc_maybe_auto_collect': '1f6a37c678fce42b8bcf85a492930bae1334741845beedae0811cbab89fb8049',
+        '_gc_maybe_auto_collect': '584dd8329684db425b9ac794ff5662811ddab1be7fa5688adea4b46570a716b2',
     },
 }
 

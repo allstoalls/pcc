@@ -22,7 +22,7 @@ MODE = "pcc_gc_tracking_flag_mode"
 MATERIAL = "pcc_gc_tracking_materialized"
 EMPTY = "pcc_empty_tuple_storage"
 MODE_FN = "_flag_only_tracking"
-YOUNG_SHA = "2c880d65d2838f8c6b40758c6ced32f3a3d83147b5e3f8bf8b59ecc7774ae998"
+YOUNG_SHA = "f84d040b5b41ae4a7a629f9d0df5de02af638a52aab5ca4abb10779ddaba776e"
 FULL_SHA = "6d2393e7fff3771683f018752c8070981fdfb2b0134de7636653a136b00d6292"
 MODE_AST = "6d108f801532840bc793c9228aee02b185e4496a45741795c386cfaa71c1bad5"
 RMW_AST = "a4d6a4e3363e17d6d08addb19e0560561ce5eaafee64f55f5dc2c07f9f9ad8ad"
@@ -90,7 +90,7 @@ if ptr_is_null(global_load_ptr({young.TLS_LOG!r})) != 0 and pcc_current_thread_i
             normalized(actual.test) == expression("_flag_only_tracking() != 0") and len(actual.body) == 3,
             "actual representation branch")
     update, fresh, finish = actual.body
-    load = f"load_i32(global_addr({young.YOUNG!r}), 0)"
+    load = f"atomic_load_i32(global_addr({young.YOUNG!r}), 0, 'acquire')"
     rmw = f'previous: i64 = atomic_rmw_i32("or", obj, {flags_offset}, _TRACKED | {load}, "acq_rel")'
     require(normalized(update) == nodes(rmw)[0] and tracked == 2, "actual ordered old-result OR")
     require(isinstance(fresh, ast.If) and not fresh.orelse and
