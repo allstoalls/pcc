@@ -9,7 +9,7 @@ starting a second thread fails as it does when the system has none left.
 from pcc import i64
 from pcc.extern import c_abi_export, c_abi_typed_export, c_int, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    define_global_i64, function_addr, global_addr, load_i64, null, process_exit, ptr_add, store_i32,
+    define_global_i64, define_global_null_ptr_array, function_addr, global_addr, load_i64, null, process_exit, ptr_add, store_i32,
 )
 
 __pcc_freestanding__ = True
@@ -24,6 +24,9 @@ EAGAIN = 11
 
 # The return address of a signal handler. The host delivers no signals.
 define_global_i64("pcc_linux_rt_sigreturn", 0)
+# What the program publishes to libraries it loads: a header that counts zero
+# names, since the host loads none.
+define_global_null_ptr_array("__pcc_elf_host_exports", 2)
 
 
 @c_abi_export("pcc_linux_allocate_tls")

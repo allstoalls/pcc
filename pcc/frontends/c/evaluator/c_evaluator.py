@@ -1534,8 +1534,8 @@ class CEvaluator(object):
         """Admit the real production runtime before a public C compilation."""
         self._validate_freestanding_link_args(link_args or (), enabled=True)
         triple = str(self.target_triple or "").lower()
-        if not any(name in triple for name in ("linux", "darwin", "apple")):
-            raise BackendUnavailable("owned --freestanding-libc supports Linux and Darwin")
+        if not any(name in triple for name in ("linux", "darwin", "apple", "wasm64")):
+            raise BackendUnavailable("owned --freestanding-libc supports Linux, Darwin and wasm64")
         explicit = str(os.environ.get("PCC_RUNTIME_ARCHIVE", "") or "").strip()
         if explicit and os.path.basename(explicit) != "libpy_runtime_pcc_py.a":
             raise RuntimeError(
@@ -1551,6 +1551,22 @@ class CEvaluator(object):
         # identities and honors the no-provisioning guard. Never create a second
         # archive view or interpret absent member configuration as defaults.
         return _ensure_runtime(False, target_triple=self.target_triple)
+
+    def _emit_wasm64_program(self, units, output, runtime, objects, archives):
+        """Link units for wasm64; the output's suffix chooses its form."""
+        from pcc.backend.owned_object_emit import emit_owned_object
+        from pcc.backend.wasm64_program import link_wasm64_program, package_wasm64_program
+        from pcc.driver.cli_shared_paths import publish_program_output
+        from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
+
+        if objects or archives:
+            raise BackendUnavailable("a wasm64 program takes no other object or archive inputs")
+        if runtime is None:
+            runtime_root = os.path.join(resolve_pcc_dir_from_environment(__file__), "runtime")
+            runtime = ensure_target_runtime(runtime_root, self.target_triple)
+        emitted = [(str(unit[0]), emit_owned_object(str(unit[1]), self.target_triple)) for unit in units]
+        module = link_wasm64_program(emitted, runtime)
+        publish_program_output(output, package_wasm64_program(module, output), executable=False)
 
     def _cxx_allocation_support_units(self, compiled_units):
         """The unwinder and the default allocation functions for a C++ program.
@@ -1617,6 +1633,9 @@ class CEvaluator(object):
         compiled_units = list(compiled_units) + self._cxx_allocation_support_units(compiled_units)
         prepared = self._prepare_self_backend_units(compiled_units, optimize=optimize) if self._normalize_opt_level(optimize) > 0 else compiled_units
         target_id = self._self_link_target_identity(prepared)
+        if target_id == "self-wasm64-v0":
+            self._emit_wasm64_program(prepared, output, runtime, external_objects, external_archives)
+            return
         if target_id in ("self-aarch64-linux-v0", "self-x86_64-linux-v0", "self-x86_64-windows-v0"):
             from pcc.frontends.python.pipeline import _ensure_runtime
             from pcc.frontends.python.owned_runtime_build import ensure_target_runtime

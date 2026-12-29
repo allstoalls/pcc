@@ -412,17 +412,21 @@ class WasmLinker:
                 if kind == R_FUNCTION_INDEX_LEB:
                     work.append(self._function_target(symbol, True))
                 elif kind in (R_TABLE_INDEX_SLEB64, R_TABLE_INDEX_I64):
-                    target = self._function_target(symbol, False)
-                    work.append(target)
-                    if target is not None and target not in self.table_numbers:
-                        self.table_numbers[target] = len(self.table) + 1
-                        self.table.append(target)
+                    self._place_in_table(self._function_target(symbol, False), work)
                 elif symbol.kind == SYMBOL_DATA:
                     found = self._definition(symbol)
-                    if found is not None:
-                        if found.data is None:
-                            raise WasmLinkError("symbol " + symbol.name + " is a function, not data")
+                    if found is not None and found.data is None:
+                        # Declared as a bare external: its address is wanted.
+                        self._place_in_table(found.function, work)
+                    elif found is not None:
                         work.append(found.data)
+
+    def _place_in_table(self, target: object, work: list) -> None:
+        """Give a function whose address is taken its place in the table."""
+        work.append(target)
+        if target is not None and target not in self.table_numbers:
+            self.table_numbers[target] = len(self.table) + 1
+            self.table.append(target)
 
     # Layout and output
 
@@ -437,7 +441,8 @@ class WasmLinker:
     def _data_address(self, symbol: LinkSymbol) -> int:
         found = self._definition(symbol)
         if found is not None:
-            assert found.data is not None
+            if found.data is None:
+                return self.table_numbers[found.function]
             return found.data.address + found.offset
         if symbol.name in self.addresses:
             return self.addresses[symbol.name]

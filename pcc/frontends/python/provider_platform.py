@@ -91,7 +91,8 @@ def platform_of_target(target_triple: Optional[str]) -> str:
     triple = target_triple or ""
     if "apple" in triple or "darwin" in triple:
         return "darwin"
-    if "linux" in triple:
+    # A wasm64 program has Linux's library and system calls, which its host serves.
+    if "linux" in triple or triple.startswith("wasm64"):
         return "linux"
     if "windows" in triple or "mingw" in triple:
         return "win32"

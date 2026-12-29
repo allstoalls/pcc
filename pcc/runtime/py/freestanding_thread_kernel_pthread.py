@@ -35,6 +35,7 @@ from pcc.unsafe import (
     global_load_ptr,
     global_store_ptr,
     int_to_ptr,
+    load_i8,
     load_i32,
     load_i64,
     load_ptr,
@@ -49,6 +50,7 @@ from pcc.unsafe import (
     store_i32,
     store_i64,
     store_ptr,
+    target_platform_machine,
 )
 
 
@@ -751,6 +753,9 @@ def _running_thread_record():
 
 
 def _outermost_frame_pointer() -> int:
+    if load_i8(target_platform_machine(), 0) == 119:
+        # wasm64 keeps return addresses outside memory: no chain, no bound.
+        return 0
     frame = frame_address()
     outer: int = ptr_to_int(frame)
     steps: int = 0

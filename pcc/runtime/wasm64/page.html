@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>pcc program</title>
+<style>
+  :root { color-scheme: light dark; }
+  body { margin: 0; font: 14px/1.5 ui-monospace, Menlo, Consolas, monospace; }
+  #output { margin: 0; padding: 16px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  #output .error { color: #c22; }
+  #status { padding: 0 16px 16px; opacity: .6; }
+</style>
+<pre id="output"></pre>
+<div id="status">running</div>
+<script type="text/plain" id="host">
+__PCC_HOST__
+</script>
+<script type="text/plain" id="module">__PCC_MODULE__</script>
+<script type="module">
+  // The program runs in a worker, where it may wait without freezing the page.
+  const output = document.getElementById('output');
+  const status = document.getElementById('status');
+  const source = document.getElementById('host').textContent + `
+self.onmessage = async ({ data }) => {
+  try {
+    const status = await run(Uint8Array.fromBase64
+      ? Uint8Array.fromBase64(data) : Uint8Array.from(atob(data), (letter) => letter.charCodeAt(0)),
+      { write: (stream, bytes) => self.postMessage({ stream, bytes }) });
+    self.postMessage({ status });
+  } catch (error) {
+    self.postMessage({ failure: String(error && error.stack || error) });
+  }
+};`;
+  const decoders = [null, new TextDecoder(), new TextDecoder()];
+  const show = (text, error) => {
+    const part = document.createElement('span');
+    if (error) part.className = 'error';
+    part.textContent = text;
+    output.append(part);
+  };
+  const worker = new Worker(URL.createObjectURL(new Blob([source], { type: 'text/javascript' })), { type: 'module' });
+  worker.onmessage = ({ data }) => {
+    if (data.bytes) show(decoders[data.stream].decode(data.bytes, { stream: true }), data.stream === 2);
+    else if (data.failure) { show(data.failure, true); status.textContent = 'failed'; }
+    else status.textContent = 'exit status ' + data.status;
+  };
+  worker.onerror = (event) => { show(event.message || 'the worker did not start', true); status.textContent = 'failed'; };
+  worker.postMessage(document.getElementById('module').textContent);
+</script>
+</html>

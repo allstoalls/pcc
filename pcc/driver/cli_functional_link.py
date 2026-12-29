@@ -5,7 +5,7 @@ from the platform. Its exit primitive terminates the process directly.
 """
 import os
 
-from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_x86_64_linux_triple
+from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_wasm64_triple, is_x86_64_linux_triple
 
 
 # Emit the entry in the same object as the program. Normal return releases
@@ -66,10 +66,14 @@ def link_functional_program(module, target) -> bytes:
     from pcc.backend.owned_object_emit import emit_owned_object
 
     darwin = is_aarch64_darwin_triple(target)
-    if not darwin and not is_x86_64_linux_triple(target):
+    if not darwin and not is_x86_64_linux_triple(target) and not is_wasm64_triple(target):
         raise ValueError("no owned functional program link for " + target)
     program = emit_owned_object(str(module) + _MAIN, target)
     archive = _runtime(target)
+    if is_wasm64_triple(target):
+        from pcc.backend.wasm64_program import link_wasm64_program
+
+        return link_wasm64_program([("program", program)], archive)
     if darwin:
         from pcc.backend.macho_exec import link_executable
 

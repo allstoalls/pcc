@@ -36,6 +36,11 @@ class Files {
       this.put(path, typeof content === 'string' ? encoder.encode(content) : content);
     }
     this.makeParents('/tmp/x');
+    for (const device of ['null', 'urandom']) {
+      const node = this.put('/dev/' + device, new Uint8Array(0));
+      node.mode = S_IFCHR | 0o666;
+      node.device = device;
+    }
   }
   directory() { return { inode: this.nextInode++, directory: true, mode: S_IFDIR | 0o755, data: null, size: 0, changed: Date.now() }; }
   resolve(path) {
@@ -187,11 +192,18 @@ class Host {
     } else if ((flags & O_CREAT) && (flags & O_EXCL)) return -EEXIST;
     if (node.directory && (flags & O_ACCMODE)) return -EISDIR;
     if (!node.directory && (flags & O_DIRECTORY)) return -ENOTDIR;
-    if ((flags & O_TRUNC) && !node.directory) this.files.resize(node, 0);
+    if ((flags & O_TRUNC) && node.data !== null) this.files.resize(node, 0);
     let number = 3;
     while (this.descriptors.has(number)) number++;
     this.descriptors.set(number, { node, path, offset: 0, append: Boolean(flags & O_APPEND), entries: null });
     return number;
+  }
+  duplicate(number, lowest) {
+    const open = this.descriptors.get(number);
+    if (open === undefined) return -EBADF;
+    while (this.descriptors.has(lowest)) lowest++;
+    this.descriptors.set(lowest, open);
+    return lowest;
   }
   read(number, address, size, offset) {
     const open = this.descriptors.get(number);
@@ -203,6 +215,7 @@ class Host {
       return chunk.length;
     }
     if (open.node.directory) return -EISDIR;
+    if (open.node.device) return open.node.device === 'null' ? 0 : this.random(address, size);
     const start = offset === undefined ? open.offset : offset;
     const chunk = open.node.data.subarray(start, Math.min(open.node.size, start + size));
     this.bytes.set(chunk, address);
@@ -217,6 +230,7 @@ class Host {
       this.output(open.stream === 2 ? 2 : 1, chunk);
       return size;
     }
+    if (open.node.device) return size;
     const start = offset !== undefined ? offset : open.append ? open.node.size : open.offset;
     if (start + size > open.node.size) this.files.resize(open.node, start + size);
     open.node.data.set(chunk, start);
@@ -358,6 +372,8 @@ class Host {
       case 21: return this.files.nodes.has(this.path(AT_FDCWD, a)) ? 0 : -ENOENT;
       case 24: return 0;
       case 28: if (c === 4) this.bytes.fill(0, a, a + b); return 0;
+      case 32: return this.duplicate(a, 3);
+      case 33: if (!this.descriptors.has(a)) return -EBADF; this.descriptors.set(b, this.descriptors.get(a)); return b;
       case 35: return this.sleep(this.duration(a));
       case 39: case 186: return 1;
       case 60: case 231: throw new ExitStatus(a & 255);
@@ -366,7 +382,7 @@ class Host {
         ['Linux', 'wasm', '1', 'pcc', 'wasm64'].forEach((name, index) => this.bytes.set(encoder.encode(name), a + index * 65));
         return 0;
       }
-      case 72: return this.descriptors.has(a) ? 0 : -EBADF;
+      case 72: return b === 0 || b === 1030 ? this.duplicate(a, c) : this.descriptors.has(a) ? 0 : -EBADF;
       case 74: case 75: return this.descriptors.has(a) ? 0 : -EBADF;
       case 77: { const open = this.descriptors.get(a); if (!open || !open.node) return -EBADF; this.files.resize(open.node, b); return 0; }
       case 79: if (b < 2) return -ERANGE; this.bytes.set([47, 0], a); return 2;
@@ -407,6 +423,7 @@ class Host {
 
   /** argc, argv, envp and their strings, as a kernel leaves them. */
   initialBlock(args, environment) {
+    this.files.put('/proc/self/cmdline', encoder.encode(args.map((word) => word + '\0').join('')));
     const strings = [...args, null, ...Object.entries(environment).map(([key, value]) => key + '=' + value), null];
     const encoded = strings.map((item) => item === null ? null : encoder.encode(item));
     const words = 1 + encoded.length + 2;
@@ -433,11 +450,14 @@ function consoleWriter() {
   }
   const pending = ['', '', ''];
   const decoders = [null, new TextDecoder(), new TextDecoder()];
-  return (stream, chunk) => {
+  const show = (stream, line) => (stream === 2 ? console.error : console.log)(line);
+  const write = (stream, chunk) => {
     const lines = (pending[stream] + decoders[stream].decode(chunk, { stream: true })).split('\n');
     pending[stream] = lines.pop();
-    for (const line of lines) (stream === 2 ? console.error : console.log)(line);
+    for (const line of lines) show(stream, line);
   };
+  write.end = () => pending.forEach((line, stream) => { if (line) show(stream, line); pending[stream] = ''; });
+  return write;
 }
 
 /**
@@ -474,6 +494,8 @@ export async function run(source, options = {}) {
   } catch (error) {
     if (error instanceof ExitStatus) return error.status;
     throw error;
+  } finally {
+    if (program.host.output.end) program.host.output.end();
   }
   return 0;
 }

@@ -43,9 +43,12 @@ def compile_functional_program(language, path, output, write_error, *, emit_ir=F
     try:
         if not os.path.isfile(path):
             raise ValueError("input file not found: " + path)
-        if not emit_ir and (target != host or host not in ("arm64-apple-darwin", "x86_64-unknown-linux-gnu")):
-            raise ValueError("managed programs require a local macOS arm64 or Linux x86_64 runtime")
-        destination = output or os.path.splitext(path)[0] + (".ll" if emit_ir else "")
+        from pcc.backend.self_backend_target_match import is_wasm64_triple
+        wasm = is_wasm64_triple(target)
+        if (not emit_ir and not wasm
+                and (target != host or host not in ("arm64-apple-darwin", "x86_64-unknown-linux-gnu"))):
+            raise ValueError("managed programs require a local macOS arm64 or Linux x86_64 runtime, or a wasm64 target")
+        destination = output or os.path.splitext(path)[0] + (".ll" if emit_ir else ".wasm" if wasm else "")
         if os.path.realpath(destination) == os.path.realpath(path):
             raise ValueError("output would overwrite the source file: " + path)
         text = str(_program_ir(language, os.path.abspath(path), target))
@@ -55,8 +58,12 @@ def compile_functional_program(language, path, output, write_error, *, emit_ir=F
             from pcc.driver.cli_functional_link import link_functional_program
 
             image = link_functional_program(text, target)
+            if wasm:
+                from pcc.backend.wasm64_program import package_wasm64_program
+
+                image = package_wasm64_program(image, destination)
         from pcc.driver.cli_shared_paths import publish_program_output
-        publish_program_output(destination, image, executable=not emit_ir)
+        publish_program_output(destination, image, executable=not emit_ir and not wasm)
     except (OSError, ValueError, RuntimeError) as error:
         write_error("Error: " + str(error))
         return 1

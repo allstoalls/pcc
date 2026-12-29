@@ -1026,6 +1026,23 @@ def run_link_command(
         )
 
 
+def _link_wasm64_program(ir_texts, out_path, runtime_archive, target, *, unsupported) -> None:
+    """Emit every module and write the program that ``out_path``'s suffix names."""
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.backend.wasm64_program import link_wasm64_program, package_wasm64_program
+
+    if unsupported:
+        raise SelfBackendLinkError("a wasm64 program takes no extension modules or other link inputs")
+    if runtime_archive is None:
+        raise SelfBackendLinkError("a wasm64 program needs the runtime archive of its target")
+    objects = []
+    for index, text in enumerate(ir_texts):
+        objects.append(("module " + str(index), emit_owned_object(text, target)))
+    module = link_wasm64_program(objects, runtime_archive)
+    with open(out_path, "wb") as stream:
+        stream.write(package_wasm64_program(module, out_path))
+
+
 def link_ir_texts_run(
     ir_texts: list[str],
     out_path: str,
@@ -1067,6 +1084,13 @@ def link_ir_texts_run(
         if selected_target and selected_target != target:
             raise SelfBackendLinkError("cannot link modules with different targets")
         selected_target = target
+    from pcc.backend.self_backend_target_match import is_wasm64_triple
+    if is_wasm64_triple(selected_target):
+        _link_wasm64_program(
+            [str(text) for text in ir_texts], out_path, runtime_archive, selected_target,
+            unsupported=needs_native_extension_exports or bool(extra_link_inputs) or bool(extra_link_args),
+        )
+        return
     signature_owned_by_pcc = resolve_self_link_mode(
         needs_native_extension_exports=needs_native_extension_exports,
         extra_link_args=extra_link_args,

@@ -488,12 +488,16 @@ def _start(function, args, kwargs, handle, daemon):
     if not daemon:
         with _handles_lock:
             _waited_handles[id(handle)] = handle
-    if _thread_start(native) != 0:
-        handle._native = None
-        with _handles_lock:
-            _waited_handles.pop(id(handle), None)
-        if _error_pending():
-            raise
+    begun = False
+    try:
+        begun = _thread_start(native) == 0
+    finally:
+        if not begun:
+            # Nothing may wait for a thread that never ran.
+            handle._native = None
+            with _handles_lock:
+                _waited_handles.pop(id(handle), None)
+    if not begun:
         raise RuntimeError("can't start new thread")
     # Its identifier exists once the thread runs.
     if _event_wait(started) != 0:
