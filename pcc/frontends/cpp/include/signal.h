@@ -1,5 +1,6 @@
 // PCC-owned <signal.h>: C11 7.14 and the part of POSIX that installs and masks
-// handlers, with the layout and the numbers of Darwin and of 64-bit Linux.
+// handlers, with the layout and the numbers of Darwin and of 64-bit Linux,
+// which the owned Windows library shares.
 // Every function is the target C library's.
 #ifndef _PCC_CXX_SIGNAL_H
 #define _PCC_CXX_SIGNAL_H
@@ -77,7 +78,7 @@ struct sigaction {
 #define sa_handler __sigaction_u.__sa_handler
 #define sa_sigaction __sigaction_u.__sa_sigaction
 #define _PCC_SIGNAL_NOEXCEPT
-#elif defined(__linux__) && defined(__LP64__)
+#elif defined(__linux__) && defined(__LP64__) || defined(_WIN32)
 #define SIGBUS 7
 #define SIGUSR1 10
 #define SIGUSR2 12
@@ -99,7 +100,7 @@ struct sigaction {
 #define SIG_UNBLOCK 1
 #define SIG_SETMASK 2
 struct sigset_t {
-    unsigned long __bits[16];
+    unsigned long long __bits[16];
 };
 union sigval {
     int sival_int;

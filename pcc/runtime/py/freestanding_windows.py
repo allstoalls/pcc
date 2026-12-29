@@ -35,6 +35,7 @@ platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 errno_from_windows = extern("pcc_errno_from_windows", (c_int64,), c_int64)
 errno_note_system = extern("pcc_errno_note_system", (c_int64, c_int64, c_ptr), c_void)
+end_thread_objects = extern("pcc_windows_thread_objects_end", (), c_void)
 GetStdHandle = extern("GetStdHandle", (c_int,), c_ptr)
 ReadFile = extern("ReadFile", (c_ptr, c_ptr, c_int, c_ptr, c_ptr), c_int)
 WriteFile = extern("WriteFile", (c_ptr, c_ptr, c_int, c_ptr, c_ptr), c_int)
@@ -1101,6 +1102,8 @@ def exit_c(status: i64) -> None:
     if atomic_cas_i32(global_addr("pcc_c_exit_started"), 0, 0, 1,
                       "acq_rel", "acquire") != 0:
         immediate_exit(status)
+    # C++ ends the thread_local objects of this thread before those of static storage.
+    end_thread_objects()
     _run_exit_callbacks()
     # The owned PE linker supplies these bounds, including for empty arrays.
     # Both direct exit and return from C main reach this same finalizer path.

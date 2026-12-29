@@ -140,16 +140,16 @@ def test_wrong_cpp_boundary_or_supplied_frame_rejected(support_sources, before, 
         assert_cpp_boundary(library[1].replace(before, after, 1), X86)
 
 
-def test_windows_keeps_allocation_only_support(support_sources):
-    assert not unwinding.available(WINDOWS)
-    assert not exception_runtime.available(WINDOWS)
-    with pytest.raises(ValueError, match="no shared exception unwinder"):
-        unwinding.source(WINDOWS)
-    (allocation,) = exception_runtime.support_units(WINDOWS)
-    assert allocation[0] == "__pcc_cxx_allocation.c"
-    assert allocation[1].count("static void __pcc_cxx_allocation_failed(void) { abort(); }") == 1
-    assert "__pcc_unwind" not in allocation[1] and "entry_point(" not in allocation[1]
-    assert len(support_sources) == 1
+def test_windows_support_has_words_of_64_bits_and_names_of_its_size_type(support_sources):
+    import re
+
+    assert unwinding.available(WINDOWS) and exception_runtime.available(WINDOWS)
+    texts = [unit[1] for unit in exception_runtime.support_units(WINDOWS)]
+    assert len(texts) == len(exception_runtime.support_units(X86)) == 2
+    for text in texts + [unwinding.source(WINDOWS)]:
+        assert not re.search(r"(?<!long )\blong\b(?! long)", text)
+    library = "\n".join(texts)
+    assert "_Znwy" in library and "_Znwm" not in library
 
 
 @pytest.mark.parametrize("target", ["riscv64-unknown-linux-gnu", "i686-unknown-linux-gnu"])

@@ -22,7 +22,11 @@ struct tm {
     int tm_wday;
     int tm_yday;
     int tm_isdst;
+#ifdef _WIN64
+    long long tm_gmtoff; /* The owned library has one layout of this structure. */
+#else
     long tm_gmtoff;
+#endif
     const char *tm_zone;
 };
 

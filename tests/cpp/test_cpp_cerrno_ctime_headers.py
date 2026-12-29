@@ -120,10 +120,13 @@ def test_errno_h_and_cerrno_share_the_exact_target_macro_and_accessor(target, lo
         assert accessor.language_linkage == 'C' and not accessor.defined
 
 
-@pytest.mark.parametrize('target', ['x86_64-pc-windows-msvc', 'x86_64-w64-windows-gnu'])
-def test_errno_h_retains_explicit_unsupported_target_abi(target):
-    with pytest.raises(RuntimeError, match=r'#error owned C\+\+ <cerrno> has no error-number ABI'):
-        preprocess_cpp('#include <errno.h>\n', target_triple=target)
+def test_errno_h_on_windows_reads_the_owned_library_location():
+    target = 'x86_64-pc-windows-msvc'
+    text = preprocess_cpp('#include <errno.h>\n', target_triple=target)
+    parser = CppParser(target_triple=target)
+    parser.parse(text, 'errno.h-windows.cpp')
+    accessor, = parser.scope.names['_errno'].overloads
+    assert accessor.language_linkage == 'C' and not accessor.defined
 
 
 @pytest.mark.parametrize('target,location', [
@@ -182,11 +185,11 @@ def test_errno_h_lvalue_and_strtol_failure_share_runtime_storage(tmp_path, pcc_r
     run_errno_h_native(tmp_path, pcc_runtime_archive, monkeypatch, host_target_triple())
 
 
-@pytest.mark.parametrize('header', ['cerrno', 'ctime'])
-@pytest.mark.parametrize('target', ['x86_64-pc-windows-msvc', 'x86_64-w64-windows-gnu'])
-def test_targets_without_a_modeled_c_library_abi_fail_explicitly(header, target):
-    with pytest.raises(RuntimeError, match=r'#error owned C\+\+ <' + header + '> has no'):
-        preprocess_cpp(f'#include <{header}>\n', target_triple=target)
+def test_ctime_on_windows_has_the_layouts_of_the_owned_library():
+    target = 'x86_64-pc-windows-msvc'
+    CppParser(target_triple=target).parse(preprocess_cpp(
+        '#include <ctime>\nstatic_assert(sizeof(time_t)==8,"");static_assert(sizeof(tm)==56,"");'
+        'static_assert(sizeof(timespec)==16,"");static_assert(CLOCKS_PER_SEC==1000,"");', target_triple=target))
 
 
 @pytest.mark.parametrize('target,clock_type,zone_type', [

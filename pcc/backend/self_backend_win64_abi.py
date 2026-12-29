@@ -46,7 +46,20 @@ def frame_size(func) -> int:
     return func.frame_size + func.platform_frame_extra
 
 
-def prologue(func, *, padding=()):
+def landing_moves(func):
+    """What saves and restores r12-r15 in a function that the unwinder enters
+    without its registers (self_backend_unwind). The ordinary prologue saves
+    the other preserved registers that generated code uses."""
+    from .self_backend_kernel import get_indexed_function_kernel
+    from .self_backend_unwind import has_landing
+    from .x86_64_frame_registers import saved_area_moves
+
+    if not has_landing(get_indexed_function_kernel(func)):
+        return [], []
+    return saved_area_moves(func.platform_frame_extra)
+
+
+def prologue(func, *, padding=(), weak=False):
     from .self_backend_x86_64_linux import (
         _asm_symbol, _store_reg_to_slot, _reg_alias, _copy_address_to_address,
         _slot_addr, _load_address_chunk_to_gp_reg,
@@ -56,6 +69,8 @@ def prologue(func, *, padding=()):
     lines = ["", ".text", ".p2align 4, 0x90"]
     if func.is_global:
         lines.append(".globl " + symbol)
+    if weak:
+        lines.append(".weak " + symbol)
     lines.extend([f".type {symbol}, @function", f".seh_proc {symbol}", symbol + ":",
                   "  push rbp", "  .seh_pushreg rbp", "  mov rbp, rsp"])
     if size >= 4096:
@@ -69,6 +84,7 @@ def prologue(func, *, padding=()):
     for reg, offset in (("xmm10", 32), ("xmm11", 48)):
         lines.extend([f"  movdqu XMMWORD PTR [rsp + {saved + offset}], {reg}", f"  .seh_savexmm {reg}, {saved + offset}"])
     lines.append("  .seh_endprologue")
+    lines.extend(landing_moves(func)[0])
     from .self_backend_x86_frame import emit_fixed_frame_padding
     lines.extend(emit_fixed_frame_padding(padding))
     # Preserve saved registers and outgoing home space. Only the write-before-read MXCSR scratch starts at zero.
@@ -121,6 +137,7 @@ def epilogue(func):
         lines.append(f"  movdqu {reg}, XMMWORD PTR [rsp + {saved + offset}]")
     for reg, offset in (("rbx", 0), ("rsi", 8), ("rdi", 16)):
         lines.append(f"  mov {reg}, QWORD PTR [rsp + {saved + offset}]")
+    lines.extend(landing_moves(func)[1])
     lines.extend([f"  add rsp, {frame_size(func)}", "  pop rbp", "  ret"])
     return lines
 
@@ -160,6 +177,7 @@ def call(func, dest, ret_type, callee, is_indirect, args, is_vararg):
         _load_address_chunk_to_gp_reg,
     )
     from . import BackendUnavailable
+    from .self_backend_x86_intrinsics import unwind_mark_lines
     hidden = indirect(ret_type)
     if hidden and (dest is None or dest not in func.value_slots):
         raise BackendUnavailable("Win64 aggregate call needs result storage")
@@ -183,6 +201,7 @@ def call(func, dest, ret_type, callee, is_indirect, args, is_vararg):
             register = _reg_alias(GPRS[index], min(8, ty.slot_size))
             lines.extend(_materialize_value(func, value, ty, register))
         lines.append("  call " + _asm_symbol(callee))
+        lines.extend(unwind_mark_lines(func))
         if dest is not None and dest in func.value_slots and not ret_type.is_void:
             slot = func.value_slots[dest]
             register = _reg_alias("rax", min(8, ret_type.slot_size))
@@ -221,6 +240,7 @@ def call(func, dest, ret_type, callee, is_indirect, args, is_vararg):
         lines.append("  call r11")
     else:
         lines.append("  call " + _asm_symbol(callee))
+    lines.extend(unwind_mark_lines(func))
     if dest is not None and dest in func.value_slots and not ret_type.is_void and not hidden:
         slot = func.value_slots[dest]
         if ret_type.is_struct or ret_type.is_array:

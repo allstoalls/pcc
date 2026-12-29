@@ -13,19 +13,33 @@ ADDR32NB = 3
 REL32 = 4
 SECTION = 10
 SECREL = 11
+# Storage classes, and how a weak external finds its default.
+EXTERNAL, STATIC, WEAK_EXTERNAL = 2, 3, 105
+WEAK_SEARCH_ALIAS = 3
 
 
 class CoffError(ValueError):
     pass
 
 
+def weak_default_name(name: str) -> str:
+    """The static symbol at the definition that a weak external falls back to."""
+    return ".weak." + name + ".default"
+
+
 @dataclass(frozen=True)
 class CoffSymbol:
+    """A symbol of one object.
+
+    A ``weak`` definition gives way to a strong one of another object, and to
+    an earlier weak one. A weak reference without a definition is address 0.
+    """
     name: str
     section: int
     value: int = 0
     external: bool = True
     function: bool = False
+    weak: bool = False
 
 
 @dataclass(frozen=True)
@@ -81,23 +95,40 @@ def parse_object(data: bytes) -> CoffObject:
         return data[stroff + offset:end].decode("utf-8")
     symbols = []
     symbol_map = {}
+    weak_defaults = {}  # File index: the section, value and function flag there.
+    weak_externals = []
     index = 0
     while index < nsyms:
         name, value, section, kind, storage, aux = struct.unpack_from("<8sIhHBB", data, symoff + index * 18)
         name = string(struct.unpack_from("<I", name, 4)[0]) if name[:4] == b"\0" * 4 else name.rstrip(b"\0").decode()
         if index + aux >= nsyms:
             raise CoffError("truncated auxiliary symbol")
-        if storage == 103 or (storage == 3 and section < 0):
+        if storage == STATIC and section >= -1 and name.startswith(".weak.") and name.endswith(".default"):
+            weak_defaults[index] = (name, section, value, bool(kind & 0x20))
+            index += 1 + aux
+            continue
+        if storage == WEAK_EXTERNAL and section == 0 and aux == 1:
+            weak_externals.append((len(symbols), name, struct.unpack_from("<I", data, symoff + (index + 1) * 18)[0]))
+            symbol_map[index] = len(symbols)
+            symbols.append(None)
+            index += 2
+            continue
+        if storage == 103 or (storage == STATIC and section < 0):
             # Source file names and static absolute or debug symbols, such as
             # the compiler's @feat.00 flags, address nothing in the image. A
             # relocation against one fails below: it has no mapped symbol.
             index += 1 + aux
             continue
-        if storage not in (2, 3) or section < 0 or section > count:
+        if storage not in (EXTERNAL, STATIC) or section < 0 or section > count:
             raise CoffError("unsupported COFF symbol linkage: " + name)
         symbol_map[index] = len(symbols)
-        symbols.append(CoffSymbol(name, section, value, storage == 2, bool(kind & 0x20)))
+        symbols.append(CoffSymbol(name, section, value, storage == EXTERNAL, bool(kind & 0x20)))
         index += 1 + aux
+    for place, name, default in weak_externals:
+        found, section, value, function = weak_defaults.get(default, ("", 0, 0, False))
+        if found != weak_default_name(name) or section > count or not section or (section < 0 and value):
+            raise CoffError("unsupported default of a weak COFF symbol: " + name)
+        symbols[place] = CoffSymbol(name, max(section, 0), value, True, function, True)
     sections = []
     for index in range(count):
         name, _vs, _va, size, raw, relptr, _line, nrel, _nl, flags = struct.unpack_from("<8sIIIIIIHHI", data, 20 + index * 40)
@@ -181,9 +212,10 @@ def assemble_text(text: str, *, phase_timing=None) -> CoffObject:
 
 
 def _coff_from_elf(elf, procedures) -> CoffObject:
-    from .elf_x86_64 import SHF_EXECINSTR, SHF_WRITE, SHF_TLS, STB_LOCAL, STT_FUNC
+    from .elf_x86_64 import SHF_EXECINSTR, SHF_WRITE, SHF_TLS, STB_LOCAL, STB_WEAK, STT_FUNC
     symbols = [CoffSymbol(sym.name, sym.section_index, sym.value,
-                          sym.binding != STB_LOCAL, sym.type == STT_FUNC) for sym in elf.symbols[1:]]
+                          sym.binding != STB_LOCAL, sym.type == STT_FUNC, sym.binding == STB_WEAK)
+               for sym in elf.symbols[1:]]
     sections = []
     for sec in elf.sections:
         name = ".tls$" + ("B" if sec.name == ".tbss" else "A") if sec.flags & SHF_TLS else sec.name
@@ -251,6 +283,10 @@ def _append_unwind(sections, symbols, procedures):
                  "r12": 12, "r13": 13, "r14": 14, "r15": 15}
     for name, actions, prolog_end, end in procedures:
         begin_index, begin = by_name[object_symbol_name(name)]
+        if begin.weak:
+            # The record describes this code, also when another definition prevails.
+            begin_index = len(symbols)
+            symbols.append(CoffSymbol(".Lbegin_" + name, begin.section, begin.value, False, True))
         if not prolog_end or not end:
             raise CoffError("incomplete unwind data for " + name)
         prolog_size = by_name[prolog_end][1].value - begin.value

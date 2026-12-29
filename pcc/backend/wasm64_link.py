@@ -423,7 +423,8 @@ class WasmLinker:
         """An export that ends the program for an exception that nothing caught."""
         ended = self.symbols.get(UNWIND_ENDED)
         params, results = target.signature
-        if (ended is None or ended.function is None or len(results) > 1
+        if (ended is None or ended.function is None or ended.function.signature != EXCEPTION_SIGNATURE
+                or len(results) > 1
                 or not any(item.uses_exceptions for item in self.inputs)):
             return target
         result = results[0] if results else VOID_BLOCK
@@ -435,7 +436,7 @@ class WasmLinker:
             code.extend(uleb(index))
         code.append(OP_CALL)
         wrapper.direct.append((len(code), target))
-        code.extend(bytes(5) + bytes([OP_END, OP_BR, 1, OP_END, OP_DROP, OP_CALL]))
+        code.extend(bytes(5) + bytes([OP_END, OP_BR, 1, OP_END, OP_CALL]))
         wrapper.direct.append((len(code), ended.function))
         code.extend(bytes(5) + bytes([OP_UNREACHABLE, OP_END, OP_END]))
         wrapper.body = bytes(code)

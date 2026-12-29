@@ -3,7 +3,8 @@
 N4659 [expr.new], [expr.delete], [basic.stc.dynamic]/2, [new.delete.single],
 [new.delete.array]. Every translation unit implicitly declares the usual
 global allocation and deallocation functions; their Itanium names are
-_Znwm/_Znam/_ZdlPv/_ZdlPvm/_ZdaPv/_ZdaPvm on LP64 targets. A new-expression
+_Znwm/_Znam/_ZdlPv/_ZdlPvm/_ZdaPv/_ZdaPvm on LP64 targets; on Windows, where
+size_t is an unsigned long long, y stands in place of m. A new-expression
 calls `operator new(sizeof(T))` (or `operator new[](n * sizeof(E))`) and then
 initializes the object; a delete-expression of a non-null pointer destroys the
 object and calls the sized `operator delete` ([expr.delete]/10 selects the
@@ -34,13 +35,16 @@ ALLOCATION_NAMES = {
 }
 
 
+def allocation_name(operation, array, size_type):
+    """The usual allocation function for a target's std::size_t."""
+    name = ALLOCATION_NAMES[(operation, array)]
+    if size_type == 'unsigned long long' and name[-1] == 'm':
+        return name[:-1] + 'y'
+    return name
+
+
 def unsupported(coord, message):
     raise CppDiagnostic('cpp.unsupported.allocation', message, coord)
-
-
-def _require_lp64(parser, coord):
-    if c_size_type_name(parser.types.target_triple) != 'unsigned long':
-        unsupported(coord, 'allocation function names are modeled for LP64 targets only')
 
 
 def _prototype(parser, c_name, result, parameters, coord):
@@ -90,10 +94,10 @@ def check_new_type(parser, dtype, coord):
 
 def _allocate(parser, array, size_type, size, nothrow, coord):
     if nothrow is None:
-        return _call(parser, ALLOCATION_NAMES[('new', array)], PointerType('void'), (size_type,), [size], coord)
+        return _call(parser, allocation_name('new', array, size_type), PointerType('void'), (size_type,), [size], coord)
     # std::nothrow comes from <new>, which declares this function.
     argument = parser._unary_expression('&', nothrow, coord).node
-    return c_ast.FuncCall(c_ast.ID(ALLOCATION_NAMES[('new', array)] + 'RKSt9nothrow_t', coord),
+    return c_ast.FuncCall(c_ast.ID(allocation_name('new', array, size_type) + 'RKSt9nothrow_t', coord),
                           c_ast.ExprList([size, argument], coord), coord)
 
 
@@ -102,7 +106,7 @@ def _deallocate(parser, name, size_type, element_size, nothrow, coord):
     pointer = _cast(parser, c_ast.ID(name, coord), PointerType('void'), coord)
     if nothrow is None:
         size = parser._sizeof_result(element_size, coord).node
-        return _call(parser, ALLOCATION_NAMES[('delete', False)], 'void', (PointerType('void'), size_type),
+        return _call(parser, allocation_name('delete', False, size_type), 'void', (PointerType('void'), size_type),
                      [pointer, size], coord)
     argument = parser._unary_expression('&', nothrow, coord).node
     return c_ast.FuncCall(c_ast.ID('_ZdlPvRKSt9nothrow_t', coord), c_ast.ExprList([pointer, argument], coord), coord)
@@ -116,7 +120,6 @@ def lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow
     None. Returns the typed Expression of the new pointer.
     """
     from pcc.frontends.cpp.parser import Expression
-    _require_lp64(parser, coord)
     check_new_type(parser, dtype, coord)
     _no_class_allocation_functions(dtype, global_only, coord)
     from pcc.frontends.cpp.size_queries import sizeof_type
@@ -312,7 +315,6 @@ def free_after(parser, destructor, name, dtype, coord):
 def lower_delete(parser, expression, global_only, array, coord):
     """`delete p` / `delete[] p` for a pointer to a complete object type."""
     from pcc.frontends.cpp.parser import Expression
-    _require_lp64(parser, coord)
     dtype = unqualified(expression.dtype)
     if dtype == 'nullptr':
         return Expression(c_ast.Cast(c_ast.Typename(None, [], c_ast.TypeDecl(None, [], c_ast.IdentifierType(['void'], coord), coord), coord),

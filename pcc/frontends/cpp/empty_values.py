@@ -5,7 +5,7 @@ empty class copies nothing. Its arguments occupy no register and no stack in
 the arm64 Darwin and x86-64 System V calling conventions, so the C function has
 no parameter for them. On AArch64 Linux they are bytes without a value, and the C
 function has a `char` for each. A named parameter is an object of the function body.
-Windows also passes a byte, which is not implemented.
+Windows also passes a byte.
 
 The C object of such a class is one byte of padding. A base class subobject can
 share that byte with a member, so no value of an empty class is ever stored
@@ -79,21 +79,18 @@ def omitted(dtype, coord):
 
 def left_out(parser, dtype, coord):
     """Whether the C function gets no value for a parameter of this type."""
-    from pcc.backend.self_backend_target_match import is_x86_64_windows_triple
     from pcc.frontends.cpp.classes import ClassType, complete_if_defined
     owner = unqualified(dtype)
     if not isinstance(owner, ClassType):
         return False
     complete_if_defined(owner, coord)
-    return empty_value(owner) and not is_x86_64_windows_triple(parser.types.target_triple)
+    return empty_value(owner)
 
 
 def returned(parser, dtype, retained=False):
     """Whether a function here, or a specialization of a retained template, can return this empty class."""
-    from pcc.backend.self_backend_target_match import is_x86_64_windows_triple
     from pcc.frontends.cpp.references import ordinary_class_result_context
-    return ((retained or ordinary_class_result_context(parser)) and empty_value(dtype)
-            and not is_x86_64_windows_triple(parser.types.target_triple))
+    return (retained or ordinary_class_result_context(parser)) and empty_value(dtype)
 
 
 def initializer(parser, expression, dtype):

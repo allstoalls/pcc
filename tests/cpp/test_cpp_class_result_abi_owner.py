@@ -77,12 +77,10 @@ def test_functions_of_any_linkage_return_through_the_callers_storage(source,targ
     'struct B{int n;};struct H:B{int*p;H(int*);};',
 ])
 def test_a_class_with_constructors_or_bases_and_trivial_copies_is_a_c_aggregate(source):
-    # Itanium ABI 3.1.1; Microsoft's ABI returns the same class through memory.
-    parser,dtype=parsed(source)
-    assert classify_result(parser,dtype,None)=='c-aggregate'
-    parser,dtype=parsed(source,'x86_64-pc-windows-msvc')
-    with pytest.raises(CppDiagnostic,match='class-value-abi'):
-        classify_result(parser,dtype,None)
+    # Itanium ABI 3.1.1, which GNU C++ also follows on Windows.
+    for target in ('x86_64-unknown-linux-gnu','x86_64-pc-windows-msvc'):
+        parser,dtype=parsed(source,target)
+        assert classify_result(parser,dtype,None)=='c-aggregate'
 
 
 def test_a_result_call_is_an_ordinary_call_beside_live_objects():

@@ -15,19 +15,15 @@ the declaration first initializes it. If that throws, the next time tries again.
 The system library runs the registered destructions when the thread ends, or
 before the static objects are destroyed ([basic.start.term]/2).
 
-Explicit gaps: Windows, data members, arrays of classes, inline variables, and
+Explicit gaps: data members, arrays of classes, inline variables, and
 an external variable without such a class whose initializer is not constant:
 another unit would read it without a call.
 """
-from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_x86_64_windows_triple
+from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, require_complete, trivial_special_members
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import PointerType, unqualified
-
-
-def available(parser):
-    return not is_x86_64_windows_triple(parser.types.target_triple)
 
 
 def _function_name(symbol):
@@ -60,7 +56,7 @@ def _needs_function(symbol, coord):
 def used(parser, symbol, coord):
     """The lvalue for a use of the namespace object `symbol`, or None if its name is enough."""
     if symbol.thread_function is None:
-        if not available(parser) or not _needs_function(symbol, coord):
+        if not _needs_function(symbol, coord):
             return None
         symbol.thread_function = _function_name(symbol)
     if parser.unevaluated_depth:
@@ -80,11 +76,6 @@ def define(parser, symbol, initialize, first):
         parser.thread_initializers, parser.dynamic_initializers = parser.dynamic_initializers, code
     coord = symbol.coord
     needed = len(parser.thread_initializers) != before
-    if needed and not available(parser):
-        raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
-                            "a thread_local object that needs code is not implemented for Windows", coord)
-    if not available(parser):
-        return result
     if _needs_function(symbol, coord):
         symbol.thread_function = _function_name(symbol)
     elif needed:

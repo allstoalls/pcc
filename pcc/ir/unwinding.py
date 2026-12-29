@@ -13,6 +13,7 @@ unwinder, exception allocation, handler type matching or GC belongs here.
 """
 
 import functools
+import re
 
 
 # The entry point that the mark at a return address names, 1 if the exception
@@ -67,8 +68,14 @@ def _architecture(target_triple):
 
 def available(target_triple):
     """Whether this target has the owned marks and an unwinder for them."""
-    return ("windows" not in str(target_triple).lower()
-            and _architecture(target_triple) in ("arm64", "aarch64", "x86_64", "amd64", "wasm64"))
+    return _architecture(target_triple) in ("arm64", "aarch64", "x86_64", "amd64", "wasm64")
+
+
+def words(text, target_triple):
+    """C text whose `long` is a word of 64 bits, for a target: on Windows, that is `long long`."""
+    if "windows" not in str(target_triple).lower():
+        return text
+    return re.sub(r"\blong\b(?!\s+long\b)(?<!long long)", "long long", text).replace("UL)", "ULL)")
 
 
 def source(target_triple):
@@ -79,7 +86,7 @@ def source(target_triple):
     if architecture == "wasm64":
         return _WASM64_WALKER
     mark = _X86_64_MARK if architecture in ("x86_64", "amd64") else _AARCH64_MARK
-    return mark + _FRAME_WALKER
+    return words(mark + _FRAME_WALKER, target_triple)
 
 
 @functools.lru_cache(maxsize=None)
@@ -94,13 +101,22 @@ def support_object(target_triple):
 
 def add_support_object(program_object, target_triple):
     """Merge the one weak walker into a complete owned relocatable object."""
-    from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple
+    from pcc.backend.self_backend_target_match import (
+        is_aarch64_darwin_triple, is_wasm64_triple, is_x86_64_windows_triple,
+    )
 
+    if is_wasm64_triple(target_triple):
+        return program_object  # The linker of a wasm64 program supplies the entry.
     walker = support_object(target_triple)
     if is_aarch64_darwin_triple(target_triple):
         from pcc.backend.macho_link import link_relocatable
 
         return link_relocatable([program_object, walker])
+    if is_x86_64_windows_triple(target_triple):
+        from pcc.backend.coff_x86_64 import emit_object, parse_object
+        from pcc.backend.relocatable_merge import merge_coff_objects
+
+        return emit_object(merge_coff_objects([parse_object(program_object), parse_object(walker)]))
     from pcc.backend.elf_x86_64 import emit_relocatable, parse_relocatable
     from pcc.backend.relocatable_merge import merge_elf_objects
 

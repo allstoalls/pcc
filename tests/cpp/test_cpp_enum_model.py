@@ -152,10 +152,11 @@ def test_no_supported_underlying_type_can_hold_negative_and_ull_max_together():
         select_unfixed_underlying(-1, ULL_MAX, LINUX, COORD)
 
 
-def test_non_gnu_windows_unfixed_abi_policy_is_not_inferred():
+def test_windows_unfixed_policy_is_the_gnu_one_with_a_32_bit_long():
     types = ArithmeticTypes("x86_64-pc-windows-msvc")
-    with pytest.raises(CppDiagnostic, match="cpp.unsupported.enum-abi-policy"):
-        select_unfixed_underlying(0, 1, types, COORD)
+    assert select_unfixed_underlying(0, 1, types, COORD) == "unsigned int"
+    assert select_unfixed_underlying(-1, 1, types, COORD) == "int"
+    assert select_unfixed_underlying(0, 1 << 32, types, COORD) == "unsigned long long"
     assert make_enum(underlying="long", types=types).value_range == (INT_MIN, INT_MAX)
 
 

@@ -218,9 +218,9 @@ def test_each_selected_object_is_registered_once_before_budget_prepare(monkeypat
     visits = []
     register = pe._add_symbols
 
-    def record(obj, oi, defined, needed):
+    def record(obj, oi, defined, needed, weak=None):
         visits.append((oi, len(obj.symbols)))
-        return register(obj, oi, defined, needed)
+        return register(obj, oi, defined, needed, weak)
 
     class ObservedBudget(PEHostBudget):
         def prepare(self, objects, imports):

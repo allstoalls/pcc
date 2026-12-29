@@ -1,9 +1,9 @@
-"""The rest of <math.h> for wasm64 programs, which have no system library.
+"""The rest of <math.h> for programs that have no system library (wasm64, Windows).
 
 freestanding_libc_numeric and freestanding_libc_common have the other
 functions. A binary32 function rounds the binary64 result once more; every
-binary32 argument is exact in binary64. ``long double`` is ``double`` on this
-target, so the linker takes ``sinl`` for ``sin`` (wasm64_program.py).
+binary32 argument is exact in binary64. ``long double`` is ``double`` on both,
+so their linkers take ``sinl`` for ``sin`` (c_library_names.py).
 
 References: C17 7.12; IEEE 754-2019 5.4.1 (fusedMultiplyAdd); S. Boldo and
 G. Melquiond, "Emulation of a FMA and correctly rounded sums: proved
@@ -18,7 +18,7 @@ from pcc.unsafe import (
 )
 
 __pcc_freestanding__ = True
-__pcc_wasm64_library__ = True
+__pcc_c_library__ = True
 
 exp = extern("exp", (c_double,), c_double)
 exp2 = extern("exp2", (c_double,), c_double)
@@ -41,19 +41,19 @@ copysign = extern("copysign", (c_double, c_double), c_double)
 frexp = extern("frexp", (c_double, c_ptr), c_double)
 ldexp = extern("ldexp", (c_double, c_int32), c_double)
 
-@c_abi_export("pcc_wasm64_double")
+@c_abi_export("pcc_c_double")
 def from_bits(bits: i64) -> float:
     slot = stack_alloc(8)
     store_i64(slot, 0, bits)
     return load_f64(slot, 0)
 
 
-@c_abi_export("pcc_wasm64_is_nan")
+@c_abi_export("pcc_c_is_nan")
 def is_nan(value: float) -> bool:
     return (f64_bits(value) & 9223372036854775807) > 9218868437227405312
 
 
-@c_abi_export("pcc_wasm64_is_finite")
+@c_abi_export("pcc_c_is_finite")
 def is_finite(value: float) -> bool:
     return (f64_bits(value) & 9223372036854775807) < 9218868437227405312
 
@@ -146,7 +146,7 @@ def logb(value: float) -> float:
     return i64_to_float(ilogb(value))
 
 
-@c_abi_export("scalbln")
+@c_abi_typed_export("scalbln", "f64", ("f64", "long"))
 def scalbln(value: float, exponent: i64) -> float:
     if exponent > 5000:
         exponent = 5000
@@ -201,7 +201,7 @@ def remainder(value: float, divisor: float) -> float:
     return remquo(value, divisor, stack_alloc(4))
 
 
-@c_abi_export("pcc_wasm64_sum")
+@c_abi_export("pcc_c_sum")
 def exact_sum(left: float, right: float, error: c_ptr) -> float:
     """The rounded sum, and what the rounding lost."""
     total: float = left + right
@@ -210,7 +210,7 @@ def exact_sum(left: float, right: float, error: c_ptr) -> float:
     return total
 
 
-@c_abi_export("pcc_wasm64_odd_sum")
+@c_abi_export("pcc_c_odd_sum")
 def odd_sum(left: float, right: float) -> float:
     """The sum rounded to odd: an inexact one keeps its last bit set."""
     error = stack_alloc(8)
@@ -301,7 +301,7 @@ def scalbnf(value: float, exponent: i64) -> float:
     return f32_narrow(ldexp(f32_widen(value), exponent))
 
 
-@c_abi_typed_export("scalblnf", "f32", ("f32", "i64"))
+@c_abi_typed_export("scalblnf", "f32", ("f32", "long"))
 def scalblnf(value: float, exponent: i64) -> float:
     return f32_narrow(scalbln(f32_widen(value), exponent))
 
@@ -443,7 +443,7 @@ def fdimf(left: float, right: float) -> float:
     return f32_narrow(fdim(f32_widen(left), f32_widen(right)))
 
 
-@c_abi_typed_export("lrintf", "i64", ("f32",))
+@c_abi_typed_export("lrintf", "long", ("f32",))
 def lrintf(value: float) -> i64:
     return lrint(f32_widen(value))
 
@@ -453,7 +453,7 @@ def llrintf(value: float) -> i64:
     return llrint(f32_widen(value))
 
 
-@c_abi_typed_export("lroundf", "i64", ("f32",))
+@c_abi_typed_export("lroundf", "long", ("f32",))
 def lroundf(value: float) -> i64:
     return lround(f32_widen(value))
 

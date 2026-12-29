@@ -127,7 +127,7 @@ done:
   ret i64 %more
 }
 
-define weak void @__pcc_unwind_ended() {
+define weak void @__pcc_unwind_ended(ptr %exception) {
   store i64 77, ptr @depth
   ret void
 }

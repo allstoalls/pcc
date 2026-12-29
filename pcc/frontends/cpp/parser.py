@@ -233,14 +233,15 @@ class CppParser:
         self.cpp20 = False
 
     def parse(self, text, filename=""):
-        from pcc.backend.self_backend_target_match import is_aarch64_linux_triple
+        from pcc.backend.self_backend_target_match import is_aarch64_linux_triple, is_x86_64_windows_triple
         from pcc.frontends.cpp.driver import CPP20_MARK, CPP23_MARK
         self.scope = Scope()
         marker = CPP23_MARK if text.startswith(CPP23_MARK) else CPP20_MARK
         self.cpp20 = self.scope.cpp20 = text.startswith(marker)
         if self.cpp20:
             text = text[len(marker):]
-        self.scope.empty_byte = is_aarch64_linux_triple(self.types.target_triple)
+        self.scope.empty_byte = (is_aarch64_linux_triple(self.types.target_triple)
+                                 or is_x86_64_windows_triple(self.types.target_triple))
         self.has_class_result_plans = False
         # The class temporaries of the statement being read, and the statements
         # that construct a temporary no full-expression owns yet.

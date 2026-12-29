@@ -2,13 +2,19 @@
 // errno designates the target C library's thread-local error number through
 // that library's own location function. This header neither implements nor
 // caches it. The macro values are the target C library's ABI constants:
-// generic Linux numbering (x86-64 and AArch64) and Darwin numbering. Any other
+// generic Linux numbering, which the owned Windows library shares, and Darwin
+// numbering. Any other
 // target fails explicitly rather than receiving another platform's values.
 #ifndef _PCC_CXX_CERRNO
 #define _PCC_CXX_CERRNO
-#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__) || defined(__wasm64__))
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__) || defined(__wasm64__)) || defined(_WIN32)
+#ifdef _WIN32
+extern "C" int* _errno();
+#define errno (*_errno())
+#else
 extern "C" int* __errno_location();
 #define errno (*__errno_location())
+#endif
 #define E2BIG 7
 #define EACCES 13
 #define EADDRINUSE 98

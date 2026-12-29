@@ -7,28 +7,47 @@ the program's definition serves the program and the library keeps its own copy.
 
 The allocation functions are not here: memory the library allocates may be
 freed by the program, so replacing them is not a matter of one name.
+
+The end of the file has what the linkers of the targets without a system library
+(wasm64, Windows) add to that archive.
 """
 
 REPLACEABLE_C_FUNCTIONS = frozenset("""
-abort abs accept acos acosf acosh acoshf acoshl acosl asin asinf asinh asinhf
-asinl atan atan2 atan2f atan2l atanf atanh atanhf atanl atexit atoi atol atoll
-bind bsearch bzero cbrt ccos ccosh ceil ceilf cimag cimagf cimagl clock conj
-connect copysign copysignf copysignl cos cosf cosh creal crealf creall csin
-csinh ctan ctanh difftime erf erfc exit exp exp2 explicit_bzero expm1 fabs
-fabsf fclose feclearexcept feraiseexcept ferror fetestexcept fflush fgetc
-fgets fileno floor floorf floorl fmod fmodf fmodl fopen fprintf fputs fread
-frexp fseek fseeko ftell ftello fwrite getc getenv getpeername getsockname getsockopt htonl
-htons hypot isalnum isalpha isblank iscntrl isdigit isgraph islower isprint
-ispunct isspace isupper iswalnum iswalpha iswcntrl iswdigit iswgraph iswlower
-iswprint iswspace iswupper isxdigit labs ldexp listen llabs localeconv
-localtime localtime_r log log10 log1p log1pf log2 log2f log2l logf logl memchr
-memcmp memcpy memmove mempcpy memrchr memset modf modff modfl nextafter ntohl
-ntohs pow printf puts qsort recv rint rintf rintl round roundf scalbn send
-setenv setlocale setsockopt shutdown signal sin sinf sinh snprintf sprintf
-sqrt sqrtf sqrtl strcat strchr strchrnul strcmp strcoll strcpy strcspn
-strerror strftime strlen strncmp strncpy strnlen strpbrk strrchr strspn strstr
-strtod strtol strtoll strtoul strtoull tan tanf tanh time tolower toupper
-towlower towupper trunc truncf unsetenv vfprintf vprintf vsnprintf wcwidth
+abort abs accept access acos acosf acosh acoshf acoshl acosl alarm asctime asin
+asinf asinh asinhf asinl at_quick_exit atan atan2 atan2f atan2l atanf atanh
+atanhf atanl atexit atof atoi atol atoll bcopy bind bsearch btowc bzero cbrt
+cbrtf ccos ccosh ceil ceilf chdir cimag cimagf cimagl clock clock_getres
+clock_gettime close conj connect copysign copysignf copysignl cos cosf cosh
+coshf creal crealf creall csin csinh ctan ctanh ctime difftime dprintf dup erf
+erfc erfcf erff exit exp exp2 exp2f expf explicit_bzero expm1 expm1f fabs fabsf
+fclose fdim fdimf feclearexcept feraiseexcept ferror fetestexcept fflush fgetc
+fgetpos fgets fileno floor floorf floorl fma fmaf fmax fmaxf fmin fminf fmod
+fmodf fmodl fopen fprintf fputs fputwc fputws fread frexp frexpf fseek fseeko
+fsetpos ftell ftello fwrite getc getchar getdelim getentropy getenv getline
+getpeername getsockname getsockopt gettimeofday gmtime gmtime_r htonl htons
+hypot hypotf ilogb ilogbf imaxabs index isalnum isalpha isblank iscntrl isdigit
+isgraph islower isprint ispunct isspace isupper iswalnum iswalpha iswcntrl
+iswdigit iswgraph iswlower iswprint iswspace iswupper isxdigit labs ldexp
+ldexpf listen llabs llrint llrintf llround llroundf localeconv localtime
+localtime_r log log10 log10f log1p log1pf log2 log2f log2l logb logbf logf logl
+lrint lrintf lround lroundf mblen mbrlen mbrtowc mbsinit mbsrtowcs mbstowcs
+mbtowc memchr memcmp memcpy memmem memmove mempcpy memrchr memset mkdtemp
+mkstemp mktime modf modff modfl nan nanf nanosleep nearbyint nearbyintf
+nextafter nextafterf ntohl ntohs pow powf printf puts putwc putwchar qsort
+quick_exit raise rand read recv remainder remainderf remquo remquof rename
+rewind rindex rint rintf rintl rmdir round roundf scalbln scalblnf scalbn
+scalbnf scanf send setbuf setenv setlocale setsockopt setvbuf shutdown signal
+sin sinf sinh sinhf sleep snprintf sprintf sqrt sqrtf sqrtl srand stpcpy
+stpncpy strcasecmp strcasestr strcat strchr strchrnul strcmp strcoll strcpy
+strcspn strerror strerror_r strftime strlcat strlcpy strlen strncasecmp strncat
+strncmp strncpy strnlen strpbrk strrchr strsep strspn strstr strtod strtof
+strtoimax strtok strtok_r strtol strtoll strtoul strtoull strtoumax strxfrm
+system tan tanf tanh tanhf time timegm tmpfile tmpnam tolower toupper towlower
+towupper trunc truncf unlink unsetenv vfprintf vprintf vscanf vsnprintf wcrtomb
+wcscat wcschr wcscmp wcscoll wcscpy wcscspn wcslen wcsncat wcsncmp wcsncpy
+wcspbrk wcsrchr wcsrtombs wcsspn wcsstr wcstod wcstof wcstok wcstol wcstoll
+wcstombs wcstoul wcstoull wctob wctomb wcwidth wmemchr wmemcmp wmemcpy wmemmove
+wmemset write
 """.split())
 
 
@@ -47,3 +66,40 @@ def library_copies(replaced, archive_names, entry: str) -> dict:
     if entry not in archive_names:
         return {}
     return {name: "__pcc_library_" + name for name in replaced if name in archive_names}
+
+
+# ``long double`` is ``double`` on wasm64 and Windows, so each of these also has
+# the name that ends in "l".
+_DOUBLE_FUNCTIONS = (
+    "acos asin atan atan2 cos sin tan acosh asinh atanh cosh sinh tanh exp exp2 expm1 frexp ilogb ldexp log log10 "
+    "log1p log2 logb modf scalbn scalbln cbrt fabs hypot pow sqrt erf erfc ceil floor nearbyint rint lrint llrint "
+    "round lround llround trunc fmod remainder remquo copysign nan nextafter fdim fmax fmin fma"
+)
+# C's functions that return a quotient and a remainder as one structure.
+DIVISIONS = (("div", "int"), ("ldiv", "long"), ("lldiv", "long long"), ("imaxdiv", "long long"))
+
+
+def library_aliases() -> dict:
+    """Other names of the functions that programs link."""
+    names = {"strtold": "strtod", "nexttoward": "nextafter", "nexttowardl": "nextafter", "wcstold": "wcstod"}
+    for name in _DOUBLE_FUNCTIONS.split(" "):
+        names[name + "l"] = name
+    return names
+
+
+def division_object(target: str) -> bytes:
+    """An object with DIVISIONS for a target."""
+    from .owned_object_emit import emit_owned_object
+
+    lines = ['target triple = "' + target + '"']
+    for name, c_type in DIVISIONS:
+        kind = "i32" if c_type == "int" or c_type == "long" and "windows" in target else "i64"
+        pair = "{ " + kind + ", " + kind + " }"
+        lines += [
+            "define " + pair + " @" + name + "(" + kind + " %a, " + kind + " %b) {",
+            "  %q = sdiv " + kind + " %a, %b", "  %r = srem " + kind + " %a, %b",
+            "  %first = insertvalue " + pair + " undef, " + kind + " %q, 0",
+            "  %both = insertvalue " + pair + " %first, " + kind + " %r, 1",
+            "  ret " + pair + " %both", "}",
+        ]
+    return emit_owned_object("\n".join(lines) + "\n", target)

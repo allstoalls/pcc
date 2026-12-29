@@ -11,9 +11,11 @@ An exception object follows its header in one allocation. `handlers` counts
 the active handlers; it is negative while a rethrown exception leaves them.
 """
 import functools
+import re
 
 from pcc.frontends.c.c_abi_layout import c_target_triple
 from pcc.ir import unwinding
+from pcc.ir.unwinding import words
 
 _ALLOCATION = """
 __attribute__((weak)) void *_Znwm(unsigned long size) {
@@ -315,10 +317,14 @@ def support_units(target_triple):
     """The compiled units: the C one, then the C++ one if exceptions are available."""
     from pcc.frontends.c.evaluator.c_evaluator import compile_support_unit
     target = c_target_triple(target_triple)
+    allocation = _ALLOCATION
+    if "windows" in target.lower():
+        # The Itanium names end with the letter of std::size_t there.
+        allocation = re.sub(r"(_Zn[wa]|_Zd[la]Pv)m\b|(_Zn[wa])m(?=RK)", r"\1\2y", allocation)
     if not available(target):
-        text = _LIBRARY + "static void __pcc_cxx_allocation_failed(void) { abort(); }\n" + _ALLOCATION
+        text = words(_LIBRARY + "static void __pcc_cxx_allocation_failed(void) { abort(); }\n" + allocation, target)
         return (compile_support_unit("__pcc_cxx_allocation.c", text, target),)
-    text = (_LIBRARY + "void __pcc_cxx_allocation_failed(void);\n" + _ALLOCATION + _GUARDS
-            + unwinding.source(target) + _UNWINDER)
+    text = (words(_LIBRARY + "void __pcc_cxx_allocation_failed(void);\n" + allocation + _GUARDS, target)
+            + unwinding.source(target) + words(_UNWINDER, target))
     return (compile_support_unit("__pcc_cxx_allocation.c", text, target),
             compile_support_unit("__pcc_cxx_bad_alloc.cpp", _FAILURE, target))

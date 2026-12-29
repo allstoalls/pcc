@@ -2,7 +2,11 @@
 // the numbers of the clocks are those of the target's C library.
 #ifndef _PCC_CXX_CLOCK_FUNCTIONS
 #define _PCC_CXX_CLOCK_FUNCTIONS
+#ifdef _WIN32
+using time_t = long long; // long has 32 bits there.
+#else
 using time_t = long;
+#endif
 struct timespec {
     time_t tv_sec;
     long tv_nsec;

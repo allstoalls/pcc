@@ -194,7 +194,8 @@ def test_variadic_member_cursor_contracts(name, source, code):
     assert caught.value.code == code
 
 
-def test_variadic_member_definition_does_not_borrow_sysv_on_windows():
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser(target_triple='x86_64-pc-windows-msvc').parse('struct S{int f(int,...){return 42;}};')
-    assert caught.value.code == 'cpp.unsupported.varargs-target'
+def test_variadic_member_definition_on_windows_has_a_cursor_of_one_pointer():
+    target = 'x86_64-pc-windows-msvc'
+    CppParser(target_triple=target).parse(preprocess_cpp(
+        HEADER+'struct S{int f(int n,...){va_list a;va_start(a,n);int v=va_arg(a,int);va_end(a);return v;}};'
+        'static_assert(sizeof(va_list)==8,"");', target_triple=target))

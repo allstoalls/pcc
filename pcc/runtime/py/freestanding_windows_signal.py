@@ -17,6 +17,7 @@ from pcc.unsafe import (
 )
 
 __pcc_freestanding__ = True
+__pcc_c_library__ = True
 
 SetConsoleCtrlHandler = extern("SetConsoleCtrlHandler", (c_ptr, c_int), c_int)
 GetCurrentProcess = extern("GetCurrentProcess", (), c_ptr)

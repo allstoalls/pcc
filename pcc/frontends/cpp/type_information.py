@@ -21,6 +21,7 @@ from pcc.frontends.cpp.types import (
     ConstType, PointerType, ReferenceType, VolatileType, array_type, const_qualified, function_type, is_enum_type,
     unqualified,
 )
+from pcc.ir.unwinding import words
 
 FUNCTIONS = """
 void *__pcc_cxx_allocate_exception(unsigned long);
@@ -56,7 +57,8 @@ def internal(dtype):
 class TypeRecords:
     """The records that this unit refers to."""
 
-    def __init__(self):
+    def __init__(self, target_triple=""):
+        self.target_triple = target_triple
         self.names = {}
         self.text = {}  # (the names that it refers to, the definition) of each record.
         self.functions = False  # Whether the unit calls the runtime.
@@ -126,12 +128,13 @@ class TypeRecords:
             add(name)
         if not text and not self.functions:
             return []
-        return make_c_parser().parse(RECORDS + (FUNCTIONS if self.functions else "") + "".join(text)).ext
+        text = words(RECORDS + (FUNCTIONS if self.functions else ""), self.target_triple) + "".join(text)
+        return make_c_parser().parse(text).ext
 
 
 def records(parser):
     if parser.exception_types is None:
-        parser.exception_types = TypeRecords()
+        parser.exception_types = TypeRecords(parser.types.target_triple)
     return parser.exception_types
 
 

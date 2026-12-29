@@ -89,7 +89,7 @@ OP_THROW = 0x08
 OP_TRY_TABLE = 0x1F
 # The one exception tag of a program, whose value is the exception's address.
 EXCEPTION_TAG = 0
-# What the C++ support units define for an exception that nothing catches.
+# What a language does with an exception that nothing catches, given its address.
 UNWIND_ENDED = "__pcc_unwind_ended"
 EXCEPTION_SIGNATURE = ((I64,), ())
 OP_RETURN = 0x0F

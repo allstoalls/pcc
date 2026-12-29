@@ -27,7 +27,7 @@ int pthread_cond_timedwait(pthread_cond_t *, pthread_mutex_t *, const struct tim
 int pthread_cond_signal(pthread_cond_t *);
 int pthread_cond_broadcast(pthread_cond_t *);
 #endif
-#if defined(__linux__)
+#if defined(__linux__) || defined(_WIN32)
 #define PTHREAD_ONCE_INIT 0
 #define PTHREAD_RWLOCK_INITIALIZER {0}
 pthread_t pthread_self(void);

@@ -10,7 +10,7 @@ from .coff_x86_64_layout import (
     CoffError, CoffObject, CoffSection, CoffSymbol, ADDR64, ADDR32, ADDR32NB,
     REL32, SECREL, SECTION, parse_object,
 )
-from .c_library_names import library_copies, replaced_c_functions
+from .c_library_names import DIVISIONS, division_object, library_aliases, library_copies, replaced_c_functions
 from .elf_x86_64 import read_archive_payloads
 from .windows_jump_functions import JUMP_FUNCTIONS, jump_object
 
@@ -36,7 +36,7 @@ TerminateJobObject CreateThread ResumeThread GetExitCodeThread Sleep
 TlsAlloc TlsFree TlsGetValue TlsSetValue InitializeCriticalSection
 DeleteCriticalSection EnterCriticalSection LeaveCriticalSection
 InitializeSRWLock AcquireSRWLockExclusive TryAcquireSRWLockExclusive ReleaseSRWLockExclusive
-AcquireSRWLockShared ReleaseSRWLockShared InitializeConditionVariable
+AcquireSRWLockShared TryAcquireSRWLockShared ReleaseSRWLockShared InitializeConditionVariable
 SleepConditionVariableSRW WakeConditionVariable WakeAllConditionVariable
 WaitOnAddress WakeByAddressSingle WakeByAddressAll
 QueryPerformanceCounter QueryPerformanceFrequency GetSystemTimeAsFileTime
@@ -166,24 +166,36 @@ def _check_image_size(size, sections=(), *, stack_map_bytes=0,
     )
 
 
-def _add_symbols(obj, oi, defined, needed):
-    """Register one selected object's symbols in input order."""
+def _add_symbols(obj, oi, defined, needed, weak=None):
+    """Register one selected object's symbols in input order.
+
+    A strong definition replaces a weak one of an earlier object; ``weak``
+    names the definitions that are weak so far. Any other weak definition
+    gives way to the one before it. A weak reference needs no definition.
+    """
     for si, symbol in enumerate(obj.symbols):
         if not symbol.external:
             continue
         if symbol.section:
             if symbol.name in defined:
-                raise CoffError("duplicate COFF symbol: " + symbol.name)
+                if symbol.weak:
+                    continue
+                if weak is None or symbol.name not in weak:
+                    raise CoffError("duplicate COFF symbol: " + symbol.name)
+                weak.remove(symbol.name)
+            elif symbol.weak and weak is not None:
+                weak.add(symbol.name)
             defined[symbol.name] = (oi, si)
-        else:
+        elif not symbol.weak:
             needed.add(symbol.name)
 
 
 def _symbols(objects):
     defined = {}
     needed = set()
+    weak = set()
     for oi, obj in enumerate(objects):
-        _add_symbols(obj, oi, defined, needed)
+        _add_symbols(obj, oi, defined, needed, weak)
     return defined, needed - set(defined)
 
 
@@ -399,12 +411,42 @@ def _with_library_copies(pool, definitions, entry):
     renamed = []
     for obj in pool:
         symbols = tuple([
-            CoffSymbol(copies[symbol.name], symbol.section, symbol.value, True, symbol.function)
+            CoffSymbol(copies[symbol.name], symbol.section, symbol.value, True, symbol.function, symbol.weak)
             if symbol.external and symbol.name in copies else symbol
             for symbol in obj.symbols
         ])
         renamed.append(CoffObject(obj.sections, symbols))
     return renamed
+
+
+def _with_library_aliases(objects, pool, entry):
+    """Resolve the C library's second names, such as ``sinl`` for ``sin``."""
+    aliases = library_aliases()
+    defined = set()
+    wanted = set()
+    for obj in objects + pool:
+        for symbol in obj.symbols:
+            if symbol.external:
+                (defined if symbol.section else wanted).add(symbol.name)
+    if entry not in defined:
+        return objects, pool
+    if any(name in wanted and name not in defined for name, _type in DIVISIONS):
+        pool = pool + [parse_object(division_object("x86_64-pc-windows-msvc"))]
+    aliases = {name: aliases[name] for name in aliases
+               if name in wanted and name not in defined and aliases[name] in defined}
+    if not aliases:
+        return objects, pool
+    renamed = []
+    for obj in objects:
+        if not any(symbol.external and symbol.name in aliases for symbol in obj.symbols):
+            renamed.append(obj)
+            continue
+        renamed.append(CoffObject(obj.sections, tuple([
+            CoffSymbol(aliases[symbol.name], symbol.section, symbol.value, True, symbol.function, symbol.weak)
+            if symbol.external and symbol.name in aliases else symbol
+            for symbol in obj.symbols
+        ])))
+    return renamed, pool
 
 
 def link_executable(objects, *, archives=(), entry="pcc_windows_start",
@@ -413,10 +455,12 @@ def link_executable(objects, *, archives=(), entry="pcc_windows_start",
     pool = []
     for archive in archives:
         pool.extend(parse_object(payload) for _, payload in read_archive_payloads(archive))
+    objects, pool = _with_library_aliases(objects, pool, entry)
     definitions = {}
     needed = set()
+    weak = set()
     for oi, obj in enumerate(objects):
-        _add_symbols(obj, oi, definitions, needed)
+        _add_symbols(obj, oi, definitions, needed, weak)
     pool = _with_library_copies(pool, definitions, entry)
     # Select archive members in the order a rescan from the first member
     # would: the lowest-index member defining a name that is needed (or the
@@ -451,9 +495,9 @@ def link_executable(objects, *, archives=(), entry="pcc_windows_start",
         taken[selected] = True
         member = pool[selected]
         added = [sym.name for sym in member.symbols
-                 if sym.external and not sym.section and sym.name not in needed]
+                 if sym.external and not sym.section and not sym.weak and sym.name not in needed]
         objects.append(member)
-        _add_symbols(member, len(objects) - 1, definitions, needed)
+        _add_symbols(member, len(objects) - 1, definitions, needed, weak)
         for name in added:
             for index in pool_definers.get(name, ()):
                 if not taken[index]:
@@ -618,6 +662,8 @@ def _link_selected_objects(objects, definitions, imports, boundary_names,
         if not sym.section:
             if sym.name in boundaries:
                 return boundaries[sym.name], None
+            if sym.weak and sym.name not in imports:
+                return None, None
             if sym.name.startswith("__imp_"):
                 return import_slots[sym.name[6:]], None
             return text_thunks[sym.name], None
@@ -636,6 +682,15 @@ def _link_selected_objects(objects, definitions, imports, boundary_names,
             for reloc in source.relocations:
                 patch = base + reloc.offset
                 target, target_section = resolve(oi, reloc.symbol)
+                if target is None:
+                    # Nothing defines this weak reference: its address is 0. A
+                    # direct call of it, which the program guards, goes to itself.
+                    if reloc.kind == ADDR64:
+                        continue
+                    if not 4 <= reloc.kind <= 9:
+                        raise CoffError("a weak reference needs an address slot: "
+                                        + objects[oi].symbols[reloc.symbol].name)
+                    target = output[1] + patch
                 place = output[1] + patch
                 width = 8 if reloc.kind == ADDR64 else 2 if reloc.kind == SECTION else 4
                 signed = 4 <= reloc.kind <= 9

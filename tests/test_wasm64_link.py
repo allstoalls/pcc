@@ -273,7 +273,7 @@ define i64 @throws() {
   call void @llvm.pcc.unwind.enter(ptr null, ptr null, ptr @ended)
   unreachable
 }
-define void @__pcc_unwind_ended() {
+define void @__pcc_unwind_ended(ptr %exception) {
   store i64 55, ptr @ended
   ret void
 }

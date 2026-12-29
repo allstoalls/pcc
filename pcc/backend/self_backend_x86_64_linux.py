@@ -2063,7 +2063,7 @@ def _emit_prologue(func: ParsedFunction, *, padding=()) -> list[str]:
     )
     if _WINDOWS_ABI:
         from .self_backend_win64_abi import prologue
-        return prologue(func, padding=padding)
+        return prologue(func, padding=padding, weak=linkage == "external_odr")
     is_process_entry = _is_linux_process_entry(func)
     symbol = _asm_symbol(func.name)
     lines = ["", ".text", ".p2align 4, 0x90"]

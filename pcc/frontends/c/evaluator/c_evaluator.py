@@ -90,6 +90,7 @@ _SELF_OBJECT_EMITTER_DIRECT_TARGETS = frozenset(
         "self-aarch64-linux-v0",
         "self-x86_64-windows-v0",
         "self-x86_64-linux-v0",
+        "self-wasm64-v0",
     }
 )
 _LINUX_FREESTANDING_NON_EXEC_LINK_OPTIONS = frozenset(
@@ -1559,13 +1560,14 @@ class CEvaluator(object):
         from pcc.driver.cli_shared_paths import publish_program_output
         from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
 
-        if objects or archives:
-            raise BackendUnavailable("a wasm64 program takes no other object or archive inputs")
         if runtime is None:
             runtime_root = os.path.join(resolve_pcc_dir_from_environment(__file__), "runtime")
             runtime = ensure_target_runtime(runtime_root, self.target_triple)
         emitted = [(str(unit[0]), emit_owned_object(str(unit[1]), self.target_triple)) for unit in units]
-        module = link_wasm64_program(emitted, runtime)
+        for path in objects:
+            with open(path, "rb") as stream:
+                emitted.append((path, stream.read()))
+        module = link_wasm64_program(emitted, runtime, archives)
         publish_program_output(output, package_wasm64_program(module, output), executable=False)
 
     def _cxx_allocation_support_units(self, compiled_units):
@@ -1856,6 +1858,13 @@ class CEvaluator(object):
 
                     objects = [assemble(emit_self_asm(unit[1])) for unit in prepared_units]
                     object_bytes = emit_object(merge_coff_objects(objects))
+                elif target_identity == "self-wasm64-v0":
+                    from pcc.backend.owned_object_emit import emit_owned_object
+
+                    if len(ir_texts) != 1:
+                        raise BackendUnavailable(
+                            "a wasm64 object holds one translation unit; emit one object for each source")
+                    object_bytes = emit_owned_object(ir_texts[0], parse_self_backend_target_triple(ir_texts[0]))
                 else:
                     raise BackendUnavailable(
                         "pcc self object emitter lost target validation for "

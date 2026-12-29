@@ -5,11 +5,9 @@ from . import self_backend_unwind as unwind
 from .self_backend_ir import TypeDesc
 
 
-def _emit_unwind(func, dest, ret_type, callee, args, windows):
+def _emit_unwind(func, dest, ret_type, callee, args):
     """The unwind intrinsics (self_backend_unwind)."""
     from .self_backend_x86_64_linux import _asm_symbol, _materialize_value, _store_reg_to_slot
-    if windows:
-        raise BackendUnavailable("C++ exceptions are not implemented for Windows x86-64")
     if callee == unwind.ENTER:
         unwind.require_enter_operands(args)
         lines = []
@@ -73,7 +71,7 @@ def emit(func, dest, ret_type, callee, args, windows=False):
     if callee == "llvm.assume":
         return []
     if callee.startswith(unwind.PREFIX):
-        return _emit_unwind(func, dest, ret_type, callee, args, windows)
+        return _emit_unwind(func, dest, ret_type, callee, args)
     if callee in ("llvm.threadlocal.address", "llvm.threadlocal.address.p0"):
         from .self_backend_x86_64_linux import _materialize_global_address, _tls_global
 

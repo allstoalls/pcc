@@ -13,10 +13,12 @@ def supports_external_odr_function_definitions(target_triple: str) -> bool:
         is_aarch64_linux_triple,
         is_wasm64_triple,
         is_x86_64_linux_triple,
+        is_x86_64_windows_triple,
     )
     return (is_x86_64_linux_triple(target_triple)
             or is_aarch64_darwin_triple(target_triple)
             or is_wasm64_triple(target_triple)
+            or is_x86_64_windows_triple(target_triple)
             or is_aarch64_linux_triple(target_triple))
 
 
@@ -27,7 +29,7 @@ def definition_linkage_from_ir(linkage: str) -> str:
         return "internal"
     if linkage in ("weak_odr", "weak"):
         # Both lower to one weak symbol definition (Mach-O N_WEAK_DEF, ELF
-        # STB_WEAK); a strong definition elsewhere wins at link time. The
+        # STB_WEAK, a COFF weak external); a strong definition elsewhere wins at link time. The
         # IR inliner refuses to inline either, so a C weak body never
         # replaces a call another definition may win.
         return "external_odr"

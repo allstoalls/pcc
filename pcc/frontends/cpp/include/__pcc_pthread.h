@@ -21,6 +21,14 @@ typedef struct { long __sig; char __opaque[48]; } pthread_rwlock_t;
 #define _PCC_MUTEX_MORE_WORDS
 #define _PCC_MUTEX_MORE_ZEROS
 #define _PCC_RWLOCK_SIGNATURE 0
+#elif defined(_WIN32)
+// The owned thread adapters: a slim lock of one word, then what a recursive one needs.
+typedef struct { long long __sig; char __opaque[32]; } pthread_mutex_t;
+typedef struct { long long __sig; char __opaque[48]; } pthread_rwlock_t;
+#define _PCC_MUTEX_SIGNATURE 0
+#define _PCC_MUTEX_MORE_WORDS
+#define _PCC_MUTEX_MORE_ZEROS
+#define _PCC_RWLOCK_SIGNATURE 0
 #elif defined(__linux__) && defined(__aarch64__)
 typedef struct { long __sig; char __opaque[40]; } pthread_mutex_t;
 typedef struct { long __sig; char __opaque[48]; } pthread_rwlock_t;
@@ -33,7 +41,7 @@ typedef struct { long __sig; char __opaque[48]; } pthread_rwlock_t;
 #endif
 
 // Large enough for the attributes of each of these systems.
-typedef struct { long __sig; char __opaque[8]; } pthread_mutexattr_t;
+typedef struct { long long __sig; char __opaque[8]; } pthread_mutexattr_t;
 #if defined(__APPLE__)
 #define _PCC_MUTEX_RECURSIVE 2
 #else

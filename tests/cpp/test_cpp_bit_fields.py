@@ -172,9 +172,7 @@ def test_the_layout_follows_the_abi_of_each_target(source, values):
             source + 'static_assert(sizeof(T) * 100 + alignof(T) == ' + str(value) + ', "");')
 
 
-def test_windows_keeps_other_bit_fields_diagnosed():
-    parse = CppParser(target_triple='x86_64-pc-windows-msvc').parse
-    parse('struct S { bool a : 1, b : 1; };')
-    with pytest.raises(CppDiagnostic) as error:
-        parse('struct S { unsigned a : 1; };')
-    assert error.value.code == 'cpp.unsupported.classes'
+def test_windows_shares_the_itanium_layout():
+    CppParser(target_triple='x86_64-pc-windows-msvc').parse(
+        'struct S { unsigned a : 1; unsigned b : 31; }; static_assert(sizeof(S) == 4, "");'
+        'struct T { char a; int b : 8; }; static_assert(sizeof(T) == 4, "");')

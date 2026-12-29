@@ -377,13 +377,18 @@ PLATFORM_MACHINE_ABIS = {
     "waitid": ("(c_int32,c_uint32,c_ptr,c_int32)", "c_int32"),
     "write": ("(c_int32,c_ptr,c_int64)", "c_int64"),
     "writev": ("(c_int32,c_ptr,c_int32)", "c_int64"),
+    "AcquireSRWLockShared": ("(c_ptr,)", "c_void"),
+    "TryAcquireSRWLockShared": ("(c_ptr,)", "c_uint8"),
+    "ReleaseSRWLockShared": ("(c_ptr,)", "c_void"),
+    "pcc_windows_thread_objects_end": ("()", "c_void"),
 }
 
-# What the C library of wasm64 programs builds on: owned numeric, time, stream
-# and directory leaves. Only the modules that declare WASM64_LIBRARY_MARKER,
-# which no other target links, may bind these public C names.
-WASM64_LIBRARY_MARKER = "__pcc_wasm64_library__"
-WASM64_LIBRARY_ABIS = {
+# What the C library of the targets without a system library (wasm64, Windows)
+# builds on: owned numeric, time, stream and directory leaves. Only the modules
+# that declare C_LIBRARY_MARKER, which no other target links, may bind these
+# public C names.
+C_LIBRARY_MARKER = "__pcc_c_library__"
+C_LIBRARY_ABIS = {
     "exp": ("(c_double,)", "c_double"),
     "exp2": ("(c_double,)", "c_double"),
     "expm1": ("(c_double,)", "c_double"),
@@ -405,8 +410,7 @@ WASM64_LIBRARY_ABIS = {
     "ldexp": ("(c_double,c_int32)", "c_double"),
     "localtime_r": ("(c_ptr,c_ptr)", "c_ptr"),
     "fgetc": ("(c_ptr,)", "c_int64"),
-    "fseek": ("(c_ptr,c_int64,c_int32)", "c_int32"),
-    "ftell": ("(c_ptr,)", "c_int64"),
+    "arc4random_buf": ("(c_ptr,c_int64)", "c_void"),
     "clearerr": ("(c_ptr,)", "c_void"),
     "pcc_stdio_scan_tokens": ("(c_ptr,c_ptr,c_ptr)", "c_int64"),
     "vfscanf": ("(c_ptr,c_ptr,c_ptr)", "c_int32"),
@@ -421,4 +425,24 @@ WASM64_LIBRARY_ABIS = {
     "strrchr": ("(c_ptr,c_int32)", "c_ptr"),
     "strnlen": ("(c_ptr,c_int64)", "c_int64"),
     "pcc_c_run_first_at_exit": ("(c_ptr,)", "c_void"),
+    "pcc_platform_sleep_ns": ("(c_int64,)", "c_int64"),
+    "pcc_platform_write": ("(c_int64,c_ptr,c_int64)", "c_int64"),
+    "pcc_c_create_exclusive": ("(c_ptr,c_int64)", "c_int64"),
+    "fseeko": ("(c_ptr,c_int64,c_int32)", "c_int32"),
+    "ftello": ("(c_ptr,)", "c_int64"),
+    "pcc_errno_location": ("()", "c_ptr"),
+    "pcc_win_read": ("(c_int64,c_ptr,c_int64)", "c_int64"),
+    "pcc_win_write": ("(c_int64,c_ptr,c_int64)", "c_int64"),
+    "pcc_win_access": ("(c_ptr,c_int64)", "c_int64"),
+    "pcc_win_unlinkat": ("(c_ptr,c_int64)", "c_int64"),
+    "pcc_win_rename_path": ("(c_ptr,c_ptr,c_int64)", "c_int64"),
+    "pcc_win_mkdir": ("(c_ptr,c_int64)", "c_int64"),
+    "pcc_win_change_directory": ("(c_ptr,)", "c_int64"),
+    "pcc_win_open_file_flags": ("(c_ptr,c_int64,c_int64,c_int64)", "c_int64"),
+    "pcc_win_clock_gettime": ("(c_int64,c_ptr)", "c_int64"),
+    "pcc_win_nanosleep": ("(c_ptr,c_ptr)", "c_int64"),
+    "pcc_windows_descriptor_duplicate": ("(c_int64,)", "c_int64"),
+    "pcc_windows_process_spawn_with_command": ("(c_ptr,c_ptr,c_ptr,c_ptr,c_ptr,c_ptr,c_ptr,c_ptr)", "c_int64"),
+    "pcc_win_waitpid": ("(c_int64,c_ptr,c_int64)", "c_int64"),
+    "pcc_errno_linux_c_locale_message": ("(c_int32,)", "c_ptr"),
 }

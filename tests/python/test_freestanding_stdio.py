@@ -67,6 +67,7 @@ def test_remove_owns_file_and_empty_directory_semantics(tmp_path):
             "_fcntl",
             "_free",
             "_lseek",
+            "_pcc_stdio_scan_string",
             "_malloc",
             "_memcpy",
             "_open",

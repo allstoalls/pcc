@@ -14,7 +14,6 @@ local_statics.py keeps the objects that need no code. Explicit gaps: a reference
 that extends the lifetime of a temporary object, and shared objects in
 constructors and destructors.
 """
-from pcc.backend.self_backend_target_match import is_x86_64_windows_triple
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.constinit import require_constant
@@ -55,8 +54,6 @@ def declare(parser, owner, dtype, name, for_init, constinit=False, thread=False)
     """The declaration whose declarator, for the object `name`, is ahead. Returns its statements."""
     from pcc.frontends.cpp.static_data_members import has_inline_definitions
     coord = name.coord
-    if is_x86_64_windows_triple(parser.types.target_triple):
-        unsupported(coord, "the initialization of a local static object by code is not implemented for Windows")
     shared = getattr(owner, "definition_linkage", None) == "external_odr"
     if shared and (getattr(owner, "constructor", False) or getattr(owner, "destructor", False)
                    or not has_inline_definitions(parser)):

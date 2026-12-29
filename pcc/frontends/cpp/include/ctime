@@ -2,13 +2,13 @@
 // No time routine is implemented by this header: every function is a C-linkage
 // declaration of the target C library's routine and needs a real definition.
 // clock_t, struct tm and struct timespec follow the target C library's ABI:
-// glibc (x86-64 and AArch64 Linux) and Darwin. struct tm keeps that library's
+// glibc (x86-64 and AArch64 Linux), Darwin and the owned library for Windows. struct tm keeps that library's
 // tm_gmtoff/tm_zone members, so its size and member offsets are not narrowed.
 // Like those libraries, the header also declares the POSIX functions.
 // Any other target fails explicitly rather than borrowing another layout.
 #ifndef _PCC_CXX_CTIME
 #define _PCC_CXX_CTIME
-#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__) || defined(__wasm64__))
+#if defined(__linux__) && (defined(__x86_64__) || defined(__aarch64__) || defined(__wasm64__)) || defined(_WIN32)
 using clock_t = long;
 using __pcc_tm_zone_name = const char*;
 #elif defined(__APPLE__)
@@ -20,7 +20,11 @@ using __pcc_tm_zone_name = char*;
 using size_t = __SIZE_TYPE__;
 #include "__pcc_clock.h"
 #include "__pcc_null.h"
+#ifdef _WIN32
+#define CLOCKS_PER_SEC ((clock_t)1000)
+#else
 #define CLOCKS_PER_SEC ((clock_t)1000000)
+#endif
 #define TIME_UTC 1
 struct tm {
     int tm_sec;
@@ -32,7 +36,11 @@ struct tm {
     int tm_wday;
     int tm_yday;
     int tm_isdst;
+#ifdef _WIN32
+    long long tm_gmtoff;
+#else
     long tm_gmtoff;
+#endif
     __pcc_tm_zone_name tm_zone;
 };
 extern "C" {

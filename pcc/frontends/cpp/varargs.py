@@ -10,6 +10,7 @@ nontrivial argument/array lifetime semantics remain explicit capabilities.
 from pcc.frontends.c.ast import c_ast
 from pcc.backend.self_backend_target_match import (
     is_aarch64_darwin_triple, is_aarch64_linux_triple, is_wasm64_triple, is_x86_64_linux_triple,
+    is_x86_64_windows_triple,
 )
 from pcc.frontends.cpp.bit_fields import promoted
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -24,19 +25,19 @@ BUILTINS = frozenset(('__builtin_va_start', '__builtin_va_arg',
 
 def supports_varargs(triple):
     # SysV x86_64 Linux's one-record array, AAPCS64 Linux's record, and the
-    # char * cursor of Apple arm64 and wasm64 (every variadic argument is on
-    # the stack).
+    # char * cursor of Apple arm64, Windows and wasm64 (every variadic argument
+    # is in memory, one after the other).
     return is_x86_64_linux_triple(triple) or is_aarch64_linux_triple(triple) or _char_cursor(triple)
 
 
 def _char_cursor(triple):
-    return is_aarch64_darwin_triple(triple) or is_wasm64_triple(triple)
+    return is_aarch64_darwin_triple(triple) or is_x86_64_windows_triple(triple) or is_wasm64_triple(triple)
 
 
 def require_varargs_target(parser, coord):
     if not supports_varargs(parser.types.target_triple):
         raise CppDiagnostic('cpp.unsupported.varargs-target',
-                            'owned C++ va_list execution currently requires Linux, arm64 Darwin or wasm64', coord)
+                            'owned C++ va_list execution requires Linux, arm64 Darwin, x86_64 Windows or wasm64', coord)
 
 
 def convert_ellipsis_arguments(parser, arguments, coord):

@@ -9,8 +9,7 @@ definition keeps them, with the number of members before each.
 A bit-field has no address, so a reference to a const type binds to a temporary
 object with its value.
 
-The layout follows the Itanium C++ ABI, which Windows does not use. There, only
-a bool of one bit is implemented.
+The layout follows the Itanium C++ ABI on every target, as the C frontend's does.
 """
 import copy
 from dataclasses import dataclass
@@ -84,7 +83,6 @@ def storage(member, types):
 
 def width(parser, dtype, colon, named):
     """The width after the `:` of a declaration, checked against the declared type. A `=` starts an initializer."""
-    from pcc.backend.self_backend_target_match import is_x86_64_windows_triple
     from pcc.frontends.cpp.static_asserts import constant_expression
     from pcc.frontends.cpp.lowered_unit import constant_argument
     expression = constant_argument(parser, lambda: constant_expression(parser, assignment=False), colon.coord)
@@ -100,8 +98,7 @@ def width(parser, dtype, colon, named):
     if count < 0 or count == 0 and named:
         raise CppDiagnostic("cpp.invalid-bit-field", "only an unnamed bit-field can have the width zero", colon.coord)
     size = unit(kind, parser.types, colon.coord).size
-    if (count > size * 8 or size > 8 or underlying(kind) == "bool" and (count != 1 or not named or kind != "bool")
-            or kind != "bool" and is_x86_64_windows_triple(parser.types.target_triple)):
+    if (count > size * 8 or size > 8 or underlying(kind) == "bool" and (count != 1 or not named or kind != "bool")):
         raise CppDiagnostic("cpp.unsupported.classes", "a bit-field of this type and width is not implemented",
                             colon.coord)
     return count

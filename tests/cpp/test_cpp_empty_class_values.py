@@ -246,10 +246,8 @@ def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
     assert rejected is not valid, output
 
 
-def test_windows_passes_a_byte_which_stays_diagnosed():
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='x86_64-pc-windows-msvc').parse('struct E{};int f(int a,E){return a;}')
-    assert error.value.code == 'cpp.unsupported.class-value-abi'
+def test_windows_admits_an_empty_class_value():
+    CppParser(target_triple='x86_64-pc-windows-msvc').parse('struct E{};int f(int a,E){return a;}int g(){return f(1,E());}')
 
 
 # The parameter types that Clang gives these functions and calls for AArch64 Linux.

@@ -20,7 +20,7 @@ from .wasm64_cfg import (
     BRANCH, EXIT, GOTO, SWITCH, FlowEdge, FlowGraph, emit_structured, make_reducible,
 )
 from .wasm64_encode import (
-    EXCEPTION_TAG, F32, F32_BINARY, F32_COMPARE, F32_UNARY, F64, F64_BINARY, F64_COMPARE, F64_UNARY,
+    EXCEPTION_SIGNATURE, EXCEPTION_TAG, F32, F32_BINARY, F32_COMPARE, F32_UNARY, F64, F64_BINARY, F64_COMPARE, F64_UNARY,
     I32, I32_BINARY, I32_COMPARE, I32_EQZ, I32_EXTEND16_S, I32_EXTEND8_S, I32_WRAP_I64,
     I64, I64_BINARY, I64_COMPARE, I64_EQZ,
     I64_EXTEND_I32_S, I64_EXTEND_I32_U, OP_BLOCK, OP_BR, OP_BR_IF, OP_BR_TABLE, OP_CALL,
@@ -1741,8 +1741,7 @@ class FunctionEmitter:
         if site < 0:
             self.branch(1)
             self.op(OP_END)
-            self.op(OP_DROP)
-            if self.module.function_signature(UNWIND_ENDED, ((), ())) != ((), ()):
+            if self.module.function_signature(UNWIND_ENDED, EXCEPTION_SIGNATURE) != EXCEPTION_SIGNATURE:
                 raise self.unavailable("@" + UNWIND_ENDED + " has another prototype")
             self.relocated(OP_CALL, R_FUNCTION_INDEX_LEB, UNWIND_ENDED)
             self.op(OP_UNREACHABLE)

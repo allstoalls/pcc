@@ -14,6 +14,10 @@
 typedef struct _opaque_pthread_t *pthread_t;
 #define _PCC_COND_SIGNATURE 0x3CB0B1BB
 #define _PCC_ONLINE_PROCESSORS 58
+#elif defined(_WIN32)
+typedef void *pthread_t;
+#define _PCC_COND_SIGNATURE 0
+#define _PCC_ONLINE_PROCESSORS 84
 #else
 typedef unsigned long pthread_t;
 #define _PCC_COND_SIGNATURE 0
@@ -21,7 +25,7 @@ typedef unsigned long pthread_t;
 #endif
 
 // The same size on each of these systems.
-typedef struct { long __sig; char __opaque[40]; } pthread_cond_t;
+typedef struct { long long __sig; char __opaque[40]; } pthread_cond_t;
 struct __pcc_thread_attributes;
 
 extern "C" {

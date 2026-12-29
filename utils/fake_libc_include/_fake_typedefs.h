@@ -209,7 +209,11 @@ typedef int pthread_cond_t;
 typedef int pthread_mutexattr_t;
 typedef int pthread_condattr_t;
 typedef int pthread_key_t;
+#if defined(_WIN32)
+typedef struct { void *__pcc_lock; void *__pcc_written; } pthread_rwlock_t;
+#else
 typedef int pthread_rwlock_t;
+#endif
 typedef int pthread_rwlockattr_t;
 typedef int pthread_barrier_t;
 typedef int pthread_barrierattr_t;

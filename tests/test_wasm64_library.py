@@ -16,7 +16,8 @@ import pytest
 
 from pcc.backend.owned_object_emit import emit_owned_object
 from pcc.backend.wasm64_link import link_wasm64
-from pcc.backend.wasm64_program import HOST_FUNCTIONS, division_object, library_aliases
+from pcc.backend.c_library_names import division_object, library_aliases
+from pcc.backend.wasm64_program import HOST_FUNCTIONS
 from pcc.driver.cli_core import cli_main
 from tests.wasm64_host import HOST, UNAVAILABLE, call_exports, run_script
 
@@ -93,7 +94,7 @@ define i64 @divided(i64 %a, i64 %b) {
   ret i64 %sum
 }
 """)
-    objects = runtime_objects(tmp_path_factory.mktemp("math"), "freestanding_wasm64_math", "freestanding_libc_numeric",
+    objects = runtime_objects(tmp_path_factory.mktemp("math"), "freestanding_c_math", "freestanding_libc_numeric",
                               "freestanding_errno")
     # What the module's other functions need and none of these calls reaches.
     from pcc.backend.wasm64_link import WasmInput
@@ -101,7 +102,7 @@ define i64 @divided(i64 %a, i64 %b) {
     for _name, data in objects:
         for symbol in WasmInput(data, "object").symbols:
             (wanted if symbol.undefined else defined).add(symbol.name)
-    archive = {name: ("division", division_object()) for name in ("div",)}
+    archive = {name: ("division", division_object(TARGET)) for name in ("div",)}
     unit = ("wrappers", emit_owned_object("\n".join(wrappers), TARGET))
     exports = ["fma_bits", "fmal_bits", "remainder_bits", "quotient_bits", "next_bits", "divided"]
     return link_wasm64([unit, *objects], exports, archive=archive, aliases=library_aliases(),
@@ -373,7 +374,7 @@ def test_only_the_wasm64_library_binds_public_c_names():
     from pcc.frontends.python.pipeline_freestanding import freestanding_allowed_external_symbols
 
     source = "from pcc.extern import c_double, extern\n__pcc_freestanding__ = True\n%s\nexp = extern(\"exp\", (%s,), c_double)\n"
-    marker = "__pcc_wasm64_library__ = True"
+    marker = "__pcc_c_library__ = True"
     assert "exp" in freestanding_allowed_external_symbols(source % (marker, "c_double"))
     assert "exp" not in freestanding_allowed_external_symbols(source % ("", "c_double"))
     assert "exp" not in freestanding_allowed_external_symbols(source % (marker, "c_int64"))

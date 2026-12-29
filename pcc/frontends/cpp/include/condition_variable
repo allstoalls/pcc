@@ -94,7 +94,7 @@ class condition_variable {
   }
 
   // The words of a pthread_cond_t, which a constexpr constructor can set.
-  long __signature, __word1, __word2, __word3, __word4, __word5;
+  long long __signature, __word1, __word2, __word3, __word4, __word5;
 };
 static_assert(sizeof(condition_variable) == sizeof(pthread_cond_t),
               "std::condition_variable has the size of the platform's condition");

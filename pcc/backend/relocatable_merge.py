@@ -239,9 +239,17 @@ def merge_coff_objects(objects):
             if sym.name not in references:
                 references[sym.name] = (oi, si)
                 global_order.append(sym.name)
+            elif not sym.weak and not sym.section:
+                first, index = references[sym.name]
+                if objects[first].symbols[index].weak and not objects[first].symbols[index].section:
+                    references[sym.name] = (oi, si)
             if sym.section:
                 if sym.name in definitions:
-                    raise CoffError("duplicate COFF definition: " + sym.name)
+                    first, index = definitions[sym.name]
+                    if sym.weak:
+                        continue
+                    if not objects[first].symbols[index].weak:
+                        raise CoffError("duplicate COFF definition: " + sym.name)
                 definitions[sym.name] = (oi, si)
 
     def rebase(oi, sym):
@@ -251,7 +259,7 @@ def merge_coff_objects(objects):
                 raise CoffError("stack-map sections must not define symbols")
             section, base = placements[(oi, section)]
             value += base
-        return CoffSymbol(sym.name, section, value, sym.external, sym.function)
+        return CoffSymbol(sym.name, section, value, sym.external, sym.function, sym.weak)
 
     symbols = []
     symbol_map = {}

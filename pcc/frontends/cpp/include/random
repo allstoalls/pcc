@@ -10,7 +10,7 @@
 // diagnosed.
 #ifndef _PCC_CXX_RANDOM
 #define _PCC_CXX_RANDOM
-#if !defined(__APPLE__) && !defined(__linux__)
+#if !defined(__APPLE__) && !defined(__linux__) && !defined(_WIN32)
 #error "pcc: <random> has no source of random numbers for this platform"
 #endif
 #include <cmath>

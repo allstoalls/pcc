@@ -2,7 +2,7 @@
 
 Itanium ABI 3.1.3.1 and 3.1.2.1: the caller passes the address of the result
 object. The C function takes that address as its first parameter and returns it.
-On x86-64 this is the AMD64 psABI MEMORY convention. AArch64 passes the address
+On x86-64 this is the AMD64 psABI MEMORY convention, and the one of Windows. AArch64 passes the address
 in x8, so the first parameter is a record there that the backend puts in that
 register (`c_declaration`). A callee need not return the address, and no caller
 may use the C function's result.
@@ -18,7 +18,7 @@ from pcc.backend.self_backend_target_match import (
 from pcc.frontends.cpp.classes import is_class_type, trivial_special_members
 from pcc.frontends.cpp.constructors import is_copy_constructor
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import PointerType, ReferenceType, array_type, unqualified
+from pcc.frontends.cpp.types import PointerType, array_type, unqualified
 
 
 def _unsupported(coord, message):
@@ -41,23 +41,17 @@ def classify_result(parser, dtype, coord):
         _unsupported(coord, 'class result ABI needs a complete class definition')
     from pcc.frontends.cpp.class_values import trivially_copied
     from pcc.frontends.cpp.empty_values import empty_value
-    if (is_x86_64_windows_triple(parser.types.target_triple)
-            and any(isinstance(member.dtype, ReferenceType) for member in plain.definition.members)):
-        # Microsoft's ABI returns such a class through memory.
-        _unsupported(coord, 'the result of a class with a reference member is not implemented for Windows')
     if trivial_special_members(plain):
         # Classification only. Preserve the old declaration-only record path
         # without imposing this new physical transport's target requirement.
         return 'c-aggregate'
     if trivially_copied(plain) or empty_value(plain):
-        # Itanium ABI 3.1.1 looks at copies and destructors alone. Microsoft's
-        # returns a class with a user-provided constructor through memory.
-        if is_x86_64_windows_triple(parser.types.target_triple):
-            _unsupported(coord, 'the result of a class with constructors is not implemented for Windows')
+        # Itanium ABI 3.1.1 looks at copies and destructors alone. pcc's C++ is
+        # Itanium's on Windows too, with Microsoft's calling convention for C.
         return 'c-aggregate'
     if not (is_x86_64_linux_triple(parser.types.target_triple) or is_wasm64_triple(parser.types.target_triple)
-            or _result_register(parser)):
-        _unsupported(coord, 'class result transport requires x86_64 Linux, AArch64 or wasm64')
+            or is_x86_64_windows_triple(parser.types.target_triple) or _result_register(parser)):
+        _unsupported(coord, 'class result transport requires x86_64, AArch64 or wasm64')
     from pcc.frontends.cpp.member_initialization import requires_destruction
     if plain.definition.dynamic or requires_destruction(plain) or _copied_by_call(plain):
         return 'indirect'

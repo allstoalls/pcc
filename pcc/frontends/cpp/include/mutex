@@ -11,6 +11,9 @@
 #include <__pcc_invoke.h>
 #include <__pcc_locks.h>
 #include <__pcc_pthread.h>
+#if defined(_WIN32) || defined(__wasm64__)
+#include <__pcc_threads.h>
+#endif
 #include <atomic>
 #include <cstdlib>
 #include <tuple>
@@ -38,10 +41,53 @@ class mutex {
  private:
   // The words of a pthread_mutex_t, which a constexpr constructor can set. None
   // of these systems keeps anything that pthread_mutex_destroy would release.
-  long __signature, __word1, __word2, __word3, __word4 _PCC_MUTEX_MORE_WORDS;
+  long long __signature, __word1, __word2, __word3, __word4 _PCC_MUTEX_MORE_WORDS;
 };
 static_assert(sizeof(mutex) == sizeof(pthread_mutex_t), "std::mutex has the size of the platform's lock");
 
+#if defined(_WIN32) || defined(__wasm64__)
+// The locks of these systems do not know who holds them.
+class recursive_mutex {
+ public:
+  typedef pthread_mutex_t *native_handle_type;
+
+  recursive_mutex() noexcept : __holder(0), __count(0) {}
+  recursive_mutex(const recursive_mutex &) = delete;
+  recursive_mutex &operator=(const recursive_mutex &) = delete;
+
+  void lock() {
+    if (!__again()) {
+      __lock.lock();
+      __holder.store(::pthread_self(), memory_order_relaxed);
+    }
+    ++__count;
+  }
+  bool try_lock() noexcept {
+    if (!__again()) {
+      if (!__lock.try_lock())
+        return false;
+      __holder.store(::pthread_self(), memory_order_relaxed);
+    }
+    ++__count;
+    return true;
+  }
+  void unlock() {
+    if (--__count == 0) {
+      __holder.store(pthread_t(), memory_order_relaxed);
+      __lock.unlock();
+    }
+  }
+  native_handle_type native_handle() { return __lock.native_handle(); }
+
+ private:
+  // Only the thread itself writes its own name, so no other can read it here.
+  bool __again() const noexcept { return __holder.load(memory_order_relaxed) == ::pthread_self(); }
+
+  mutex __lock;
+  atomic<pthread_t> __holder;
+  unsigned __count;
+};
+#else
 class recursive_mutex {
  public:
   typedef pthread_mutex_t *native_handle_type;
@@ -67,6 +113,7 @@ class recursive_mutex {
  private:
   pthread_mutex_t __lock;
 };
+#endif
 
 template<class _Mutex>
 class lock_guard {

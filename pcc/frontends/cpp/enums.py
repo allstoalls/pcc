@@ -43,7 +43,7 @@ def integer_range(dtype, types):
     return -(1 << (width - 1)), (1 << (width - 1)) - 1
 
 
-def _target_policy(types, coord, unfixed=False):
+def _target_policy(types, coord):
     triple = types.target_triple
     # All of these owned scalar ABIs use two's-complement signed integers.
     # This is an explicit target policy, not an observation about Python ints.
@@ -51,13 +51,11 @@ def _target_policy(types, coord, unfixed=False):
             is_aarch64_darwin_triple, is_aarch64_linux_triple,
             is_x86_64_linux_triple, is_x86_64_windows_triple, is_wasm64_triple)):
         raise CppDiagnostic("cpp.unsupported.enum-abi-policy", "unknown target enum representation policy", coord)
-    if unfixed and is_x86_64_windows_triple(triple) and not triple.lower().endswith("-gnu"):
-        raise CppDiagnostic("cpp.unsupported.enum-abi-policy", "unfixed enum ABI policy for non-GNU Windows is not implemented", coord)
 
 
 def select_unfixed_underlying(minimum, maximum, types, coord=None):
     """Default GNU/Itanium storage policy, with no short-enum option."""
-    _target_policy(types, coord, unfixed=True)
+    _target_policy(types, coord)
     candidates = ("int", "long", "long long")
     if minimum >= 0:
         candidates = tuple("unsigned " + name for name in candidates)
