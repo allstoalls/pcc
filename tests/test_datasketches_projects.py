@@ -8,6 +8,7 @@ performance. These nodes verify every pinned byte and record each project's
 first observed blocker under the owned frontends; a frontier node failing
 because the frontier moved is progress to record, never a regression to mask.
 """
+import re
 import shutil
 
 import pytest
@@ -139,14 +140,15 @@ def preprocess(key, source, base, extra_includes=()):
                           target_triple='x86_64-unknown-linux-gnu', source_name=str(base / 'unit.cpp'))
 
 
-@pytest.mark.parametrize('header,missing', [
-    ('hll.hpp', 'iostream'), ('theta_sketch.hpp', 'iostream'), ('kll_sketch.hpp', 'iostream'), ('cpc_sketch.hpp', 'iostream'),
+@pytest.mark.parametrize('header,name', [
+    ('hll.hpp', 'hll_sketch_alloc'), ('theta_sketch.hpp', 'update_theta_sketch_alloc'),
+    ('kll_sketch.hpp', 'kll_sketch'), ('cpc_sketch.hpp', 'cpc_sketch_alloc'),
 ])
-def test_cpp_headers_stop_at_the_missing_standard_library(header, missing):
+def test_cpp_headers_find_every_header_they_include(header, name):
     load_project('cpp')
-    # The owned headers cover the C library, <vector> and <memory>, not streams.
-    with pytest.raises(RuntimeError, match='owned preprocessor: header not found: ' + missing + '$'):
-        preprocess('cpp', f'#include "{header}"\n', ROOT / 'projects' / PROJECTS['cpp'])
+    # The owned headers cover the C library and all of the C++ one they need.
+    text = preprocess('cpp', f'#include "{header}"\n', ROOT / 'projects' / PROJECTS['cpp'])
+    assert re.search(rf'\bclass {name}\b[^;{{]*{{', text)
 
 
 def test_python_extension_stops_at_the_missing_nanobind_closure():

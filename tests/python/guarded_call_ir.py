@@ -15,44 +15,70 @@ def without_line_stores(ir_text: str) -> str:
     return re.sub(r"^  store i64 \d+, ptr %activation\.frame[-\w.$]*\n", "", ir_text, flags=re.M)
 
 
-def _typed_receiver(lines: list[str]) -> str | None:
-    """Prove the branch uses the exact tag comparison emitted by the frontend."""
-    code = [line.strip() for line in lines if line.strip()]
-    branch = re.fullmatch(
-        r"br i1 (%[-\w.$]+), label %((str|int)\.\w+)\.exact\.\d+, label %\2\.subclass\.\d+",
-        code[-1],
-    )
-    if branch is None:
-        return None
-    condition, label, kind = branch.groups()
-    tags = (PY_TYPE_STR,) if kind == "str" else (PY_TYPE_INT, PY_TYPE_BOOL)
-    # The generator emits a tag read, one equality per tag and an OR for
-    # the int/bool pair. Only these definitions can justify a cold edge.
-    count = 2 * len(tags) + 1
-    if len(code) < count:
-        return None
-    prefix = "%" + re.escape(label) + r"\.recv\."
-    read = re.fullmatch(
-        rf"({prefix}tag\.[-\w.$]+) = call i64 (?:\(ptr\) )?@py_obj_type_tag\(ptr (%[-\w.$]+)\)",
-        code[-count],
-    )
-    if read is None:
-        return None
-    tag, receiver = read.groups()
-    predicates = []
-    for index, value in enumerate(tags, 1):
-        comparison = re.fullmatch(
-            rf"({prefix}is{value}\.[-\w.$]+) = icmp eq i64 {re.escape(tag)}, {value}",
-            code[index - count],
-        )
-        if comparison is None:
+def _typed_receiver(blocks: dict, name: str) -> tuple[str, str, set] | None:
+    """The receiver, fallback block and fallback edges of the exact type test
+    that the frontend emits from block ``name`` on, or None for any other code.
+
+    A small int has no header and is an exact int, NULL has none either, and
+    any other object answers by the tag in its header. Only these comparisons
+    can justify a cold edge.
+    """
+    def code(block):
+        return [line.strip() for line in blocks.get(block, ()) if line.strip()]
+
+    def jump(block, count):
+        """The last ``count`` lines of a block and the targets of its branch."""
+        lines = code(block)[-count - 1:]
+        branch = re.fullmatch(r"br i1 (%[-\w.$]+), label %([-\w.$]+), label %([-\w.$]+)", lines[-1]) if lines else None
+        if (len(lines) != count + 1 or branch is None or not lines[-2].startswith(branch[1] + " = ")
+                or not all(" = " in line for line in lines[:-1])):
             return None
-        predicates.append(comparison[1])
-    if len(tags) == 1:
-        return receiver if condition == predicates[0] else None
-    if code[-2] != f"{condition} = or i1 {predicates[0]}, {predicates[1]}":
+        return [line.split(" = ", 1) for line in lines[:-1]], branch[2], branch[3]
+
+    first = jump(name, 3)
+    if first is None:
         return None
-    return receiver
+    (word, low, small), when_small, some = first
+    label = re.fullmatch(r"%((str|int)\.\w+)\.recv\.type\.small\.[-\w.$]+", small[0])
+    source = re.fullmatch(r"ptrtoint ptr (%[-\w.$]+) to i64", word[1])
+    if (label is None or source is None or low[1] != f"and i64 {word[0]}, 1"
+            or small[1] != f"icmp ne i64 {low[0]}, 0"):
+        return None
+    prefix, kind = label.groups()
+    receiver = source[1]
+    null = jump(some, 1)
+    if null is None or null[0][0][1] != f"icmp eq i64 {word[0]}, 0":
+        return None
+    subclass, header = null[1:]
+    if not re.fullmatch(r"unlikely\." + re.escape(prefix) + r"\.subclass\.\d+", subclass):
+        return None
+    edges = {(some, subclass)}
+    tags = (PY_TYPE_STR,) if kind == "str" else (PY_TYPE_INT, PY_TYPE_BOOL)
+    exact = None
+    tag = ""
+    block = header
+    for index, value in enumerate(tags):
+        test = jump(block, 1 if index else 3)
+        if test is None:
+            return None
+        if index == 0:
+            place, read = test[0][:2]
+            tag = read[0]
+            if place[1] != f"getelementptr i8, ptr {receiver}, i64 8" or read[1] != f"load i32, ptr {place[0]}":
+                return None
+        if test[0][-1][1] != f"icmp eq i32 {tag}, {value}" or exact not in (None, test[1]):
+            return None
+        exact, following = test[1:]
+        if index == len(tags) - 1:
+            if following != subclass:
+                return None
+            edges.add((block, subclass))
+        block = following
+    if when_small != (exact if kind == "int" else subclass):
+        return None
+    if kind == "str":
+        edges.add((name, subclass))
+    return receiver, subclass, edges
 
 
 _DYNAMIC_CALLS = r"py_obj_call\w*|py_valuebox_\w+"
@@ -74,8 +100,8 @@ def hot_dynamic_calls(ir_text: str, symbol: str, reported: str = _DYNAMIC_CALLS)
     through the ordinary call protocol (``%raise.construct.*``). Live imports
     need an exact entry guard and a real direct call to the matching body.
     A builtin-typed receiver (``symbol: str``) admits subclass instances, so
-    its typed method tests the exact type tag: ``<label>.exact`` keeps the
-    native route and only ``<label>.subclass`` loads the receiver's own
+    its typed method tests the exact type: ``<label>.recv.type.exact`` keeps
+    the native route and only ``<label>.subclass`` loads the receiver's own
     attribute. Code reachable only from that subclass edge is the fallback.
     ``reported`` is the pattern of the runtime entries to report.
     """
@@ -95,7 +121,7 @@ def hot_dynamic_calls(ir_text: str, symbol: str, reported: str = _DYNAMIC_CALLS)
         name: re.findall(r"label %([\w.$-]+)", "\n".join(lines)) for name, lines in blocks.items()
     }
 
-    def reachable(start: str, skip_edge=None) -> set:
+    def reachable(start: str, *skipped) -> set:
         seen: set = set()
         pending = [start]
         while pending:
@@ -103,7 +129,7 @@ def hot_dynamic_calls(ir_text: str, symbol: str, reported: str = _DYNAMIC_CALLS)
             if name in seen:
                 continue
             seen.add(name)
-            pending.extend(dest for dest in successors.get(name, ()) if (name, dest) != skip_edge)
+            pending.extend(dest for dest in successors.get(name, ()) if (name, dest) not in skipped)
         return seen
 
     fallback: set = set()
@@ -133,14 +159,12 @@ def hot_dynamic_calls(ir_text: str, symbol: str, reported: str = _DYNAMIC_CALLS)
         assert any("@py_obj_call_slots(ptr " + guard[4] + "," in line
                    for block in cold for line in blocks[block]), dynamic
         fallback.update(cold)
-    for name, lines in blocks.items():
-        if len(successors[name]) != 2 or ".subclass." not in successors[name][1]:
+    for name in blocks:
+        guard = _typed_receiver(blocks, name)
+        if guard is None:
             continue
-        receiver = _typed_receiver(lines)
-        if receiver is None:
-            continue
-        subclass = successors[name][1]
-        cold = ordinary - reachable(entry, (name, subclass))
+        receiver, subclass, edges = guard
+        cold = ordinary - reachable(entry, *edges)
         loads = {
             match[1] for block in cold for line in blocks[block]
             if (match := re.search(

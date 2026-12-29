@@ -16,6 +16,7 @@ from pcc.frontends.python import pipeline, pipeline_profile
 from scripts.verify_nolibpython import check_native_linkage
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.parametrize("entry", ["inline", "execute"])
 @pytest.mark.parametrize("fail", [False, True])
 def test_one_writer_keeps_completed_pipeline_work(tmp_path, monkeypatch, capsys, entry, fail):

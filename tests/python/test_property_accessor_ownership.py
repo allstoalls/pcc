@@ -144,7 +144,7 @@ def _owners_and_cfg(body, expected):
                     root = original(argument)
                     if root in bits:
                         state &= ~bits[root]
-            if line.startswith("br "):
+            if line.startswith(("br ", "switch ")):
                 successors.extend(re.findall(r"label %([-\w.$]+)", line))
             if line.startswith("ret "):
                 return_states.append(state)
@@ -202,7 +202,7 @@ def _owners_and_cfg(body, expected):
                 continue
             cleanup_seen.add(block)
             for line in blocks[block]:
-                if line.startswith("br "):
+                if line.startswith(("br ", "switch ")):
                     cleanup_pending.extend(re.findall(r"label %([-\w.$]+)", line))
 
 

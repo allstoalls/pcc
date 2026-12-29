@@ -119,8 +119,8 @@ def continue_if_exact_type(host, value, tags, other_bb, label) -> None:
     """Go on in a new block if the type of ``value`` is one of ``tags``, else in ``other_bb``.
 
     The test of ``emit_exact_type_test`` as jumps, for a caller that only
-    branches on it: a small int and NULL have no header, and no class but
-    the builtin itself has its tag.
+    branches on it: a small int, which is an exact int, and NULL have no
+    header, and no class but the builtin itself has its tag.
     """
     builder = host.builder
     function = host.current_function
@@ -131,7 +131,8 @@ def continue_if_exact_type(host, value, tags, other_bb, label) -> None:
     exact_bb = function.append_basic_block(host._fresh(label + ".type.exact"))
     word = builder.ptrtoint(value, _I64, name=host._fresh(label + ".type.word"))
     low = builder.and_(word, ir.Constant(_I64, 1), name=host._fresh(label + ".type.low"))
-    builder.cbranch(builder.icmp_unsigned("!=", low, ir.Constant(_I64, 0), name=host._fresh(label + ".type.small")), other_bb, some_bb)
+    builder.cbranch(builder.icmp_unsigned("!=", low, ir.Constant(_I64, 0), name=host._fresh(label + ".type.small")),
+                    exact_bb if PY_TYPE_INT in tags else other_bb, some_bb)
     builder.position_at_end(some_bb)
     builder.cbranch(builder.icmp_unsigned("==", word, ir.Constant(_I64, 0), name=host._fresh(label + ".type.none")), other_bb, header_bb)
     builder.position_at_end(header_bb)

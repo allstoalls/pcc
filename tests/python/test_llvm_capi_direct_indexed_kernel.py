@@ -774,14 +774,23 @@ def test_hot_calls_exclude_only_the_typed_receiver_subclass_branch():
 entry:
   br label %loop
 loop:
-  %str.startswith.recv.tag.1.1 = call i64 (ptr) @py_obj_type_tag(ptr %text)
-  %str.startswith.recv.is4.2.2 = icmp eq i64 %str.startswith.recv.tag.1.1, 4
-  br i1 %str.startswith.recv.is4.2.2, label %str.startswith.exact.3, label %str.startswith.subclass.4
+  %str.startswith.recv.type.word.1 = ptrtoint ptr %text to i64
+  %str.startswith.recv.type.low.2 = and i64 %str.startswith.recv.type.word.1, 1
+  %str.startswith.recv.type.small.3 = icmp ne i64 %str.startswith.recv.type.low.2, 0
+  br i1 %str.startswith.recv.type.small.3, label %unlikely.str.startswith.subclass.4, label %str.startswith.recv.type.some.5
+str.startswith.recv.type.some.5:
+  %str.startswith.recv.type.none.6 = icmp eq i64 %str.startswith.recv.type.word.1, 0
+  br i1 %str.startswith.recv.type.none.6, label %unlikely.str.startswith.subclass.4, label %str.startswith.recv.type.header.7
+str.startswith.recv.type.header.7:
+  %str.startswith.recv.type.tag.place.8 = getelementptr i8, ptr %text, i64 8
+  %str.startswith.recv.type.tag.9 = load i32, ptr %str.startswith.recv.type.tag.place.8
+  %str.startswith.recv.type.is.10 = icmp eq i32 %str.startswith.recv.type.tag.9, 4
+  br i1 %str.startswith.recv.type.is.10, label %str.startswith.recv.type.exact.3, label %unlikely.str.startswith.subclass.4
 
-str.startswith.exact.3:
+str.startswith.recv.type.exact.3:
   %native.5 = call i64 (ptr, ptr) @py_str_startswith(ptr %text, ptr null)
   br label %str.startswith.done.6
-str.startswith.subclass.4:
+unlikely.str.startswith.subclass.4:
   %callable.7 = call ptr (ptr, ptr, ptr) @py_obj_load_method(ptr %text, ptr null, ptr null)
   %result.8 = call ptr (ptr, ptr, ptr) @py_obj_call_method(ptr %callable.7, ptr null, ptr null)
   br label %str.startswith.done.6
@@ -789,22 +798,24 @@ str.startswith.done.6:
   br label %loop
 }"""
     assert _hot_dynamic_calls(body, "probe") == []
-    subclass_call = [("str.startswith.subclass.4", "py_obj_call_method")]
+    subclass_call = [("unlikely.str.startswith.subclass.4", "py_obj_call_method")]
     for original, changed in (
-        ("@py_obj_type_tag(", "@py_obj_hash("),
+        ("ptr %text, i64 8", "ptr %text, i64 12"),
+        ("ptr %text, i64 8", "ptr %other, i64 8"),
+        ("icmp eq i32", "icmp ne i32"),
         ("icmp eq i64", "icmp ne i64"),
-        ("icmp eq i64 %str.startswith.recv.tag.1.1, 4", "icmp eq i64 1, 0"),
-        ("%str.startswith.recv.tag.1.1, 4", "%str.startswith.recv.tag.1.1, 2"),
-        ("br i1 %str.startswith.recv.is4.2.2,", "br i1 %str.startswith.recv.is4.9.9,"),
+        ("icmp eq i32 %str.startswith.recv.type.tag.9, 4", "icmp eq i32 1, 0"),
+        ("%str.startswith.recv.type.tag.9, 4", "%str.startswith.recv.type.tag.9, 2"),
+        ("br i1 %str.startswith.recv.type.is.10,", "br i1 %str.startswith.recv.type.is.99,"),
         ("@py_obj_call_method(ptr %callable.7,", "@py_obj_call_method(ptr %other,"),
     ):
         assert _hot_dynamic_calls(body.replace(original, changed), "probe") == subclass_call, changed
     exact_dynamic = body.replace(
-        "  br label %str.startswith.done.6\nstr.startswith.subclass.4:",
+        "  br label %str.startswith.done.6\nunlikely.str.startswith.subclass.4:",
         "  %slow.9 = call ptr (ptr, ptr, ptr) @py_obj_call_method(ptr %text, ptr null, ptr null)\n"
-        "  br label %str.startswith.done.6\nstr.startswith.subclass.4:",
+        "  br label %str.startswith.done.6\nunlikely.str.startswith.subclass.4:",
     )
-    assert _hot_dynamic_calls(exact_dynamic, "probe") == [("str.startswith.exact.3", "py_obj_call_method")]
+    assert _hot_dynamic_calls(exact_dynamic, "probe") == [("str.startswith.recv.type.exact.3", "py_obj_call_method")]
     with pytest.raises(AssertionError, match="str.startswith.subclass.4"):
         _hot_dynamic_calls(body.replace("@py_obj_load_method(ptr %text", "@py_obj_load_method(ptr %other"),
                            "probe")
@@ -849,13 +860,20 @@ def test_hot_calls_follow_the_emitted_receiver_predicate(kind, method):
     text = str(L1CodeGen(typed, emit_cpy_main_exitcode=False).generate(typed))
     symbol = "user_sample_probe"
     assert _hot_dynamic_calls(text, symbol) == []
-    comparison = f"icmp eq i64 %{kind}."
-    inverted = text.replace(comparison, f"icmp ne i64 %{kind}.", 1)
+    label = re.search(rf"%({kind}\.\w+\.recv\.type)\.is\.", text)[1]
+    comparison = f"icmp eq i32 %{label}.tag."
+    assert comparison in text
+    inverted = text.replace(comparison, f"icmp ne i32 %{label}.tag.", 1)
     assert any(call == "py_obj_call_method" for _, call in _hot_dynamic_calls(inverted, symbol))
     if kind == "int":
-        # The native arm accepts both exact int and bool.
-        broken_union = text.replace("or i1 %int.bit_length.recv.", "and i1 %int.bit_length.recv.")
-        assert any(call == "py_obj_call_method" for _, call in _hot_dynamic_calls(broken_union, symbol))
+        # A small int, which has no header, a larger one and a bool are exact.
+        small = re.search(rf"br i1 %{re.escape(label)}\.small\.[-\w.$]+, label %([-\w.$]+)", text)
+        assert small[1].startswith(label + ".exact.")
+        subclass = re.search(r"unlikely\.int\.bit_length\.subclass\.\d+", text)[0]
+        slow = text.replace(small[0], small[0].replace(small[1], subclass))
+        assert any(call == "py_obj_call_method" for _, call in _hot_dynamic_calls(slow, symbol))
+        other = text.replace(f"{comparison}", f"{comparison}x", 1)
+        assert any(call == "py_obj_call_method" for _, call in _hot_dynamic_calls(other, symbol))
 
 
 def _check_module_span_reads(ir_text, symbol, calls):

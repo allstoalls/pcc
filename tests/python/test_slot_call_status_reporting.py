@@ -9,6 +9,7 @@ import re
 
 import pytest
 
+from pcc.frontends.python.codegen import exception_lowering
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.layer1 import L1CodeGen
 from pcc.frontends.python.py_ast import FuncDef, Module, SourceSpan
@@ -475,12 +476,25 @@ def test_direct_no_text_helper_capture_verifies_and_emits_all_targets(monkeypatc
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK", "1")
-    owner, _ = _sites(spans=(None, SourceSpan("source.py", 1, 0, 1, 2)))
-    owner.module.triple = target
-    direct = owner.module.direct_indexed_module()
-    assert owner.module._direct_indexed_fallback_records == 0
-    records = [r for f in owner.module.functions for b in f.blocks for r in b.instructions]
-    assert records and all(r._direct_record_id >= 0 and not r.text for r in records)
-    verify_parsed_module(direct)
-    actual = encode_assembly_object(emit_indexed_assembly(direct), target)
-    assert actual == expected
+
+    def direct_assembly():
+        owner, _ = _sites(spans=(None, SourceSpan("source.py", 1, 0, 1, 2)))
+        owner.module.triple = target
+        direct = owner.module.direct_indexed_module()
+        assert owner.module._direct_indexed_fallback_records == 0
+        records = [r for f in owner.module.functions for b in f.blocks for r in b.instructions]
+        assert records and all(r._direct_record_id >= 0 and not r.text for r in records)
+        verify_parsed_module(direct)
+        kernel = next(f for f in direct.functions if f.name == "probe").indexed_kernel
+        spans = [kernel.inline_error_edge_span(block) for block in range(len(kernel.block_names))]
+        return emit_indexed_assembly(direct), sum(span.second for span in spans)
+
+    # Only a module without text ends a status check in an exceptional edge of
+    # its block. With the explicit branches of the text it gives the same bytes.
+    inline, edges = direct_assembly()
+    assert edges == 2
+    assert encode_assembly_object(inline, target)
+    monkeypatch.setattr(exception_lowering, "IRBuilder_try_inline_error_edge", lambda *_args: False)
+    explicit, edges = direct_assembly()
+    assert edges == 0
+    assert encode_assembly_object(explicit, target) == expected

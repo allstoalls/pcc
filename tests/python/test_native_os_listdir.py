@@ -60,7 +60,8 @@ def test_os_listdir_dispatches_to_native_helper():
 
     assert body is not None
     assert "@py_os_listdir" in body, body
-    assert "@py_str_endswith" in body, body
+    # The suffix is compared in place with the bytes of the literal.
+    assert "%text.test.agrees." in body, body
     assert "cpy.fn.listdir" not in body, body
     assert "cpy.fn.endswith" not in body, body
 

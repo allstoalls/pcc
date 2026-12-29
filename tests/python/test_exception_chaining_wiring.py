@@ -317,7 +317,7 @@ def test_c_extension_status_slots_guard_failure_before_owned_cleanup():
 
     for source, call, guard, cleanup in ((
             port,
-            "call_ptr3(setattro, o, name_obj, pcc_capi_class_to_type(value))",
+            "call_i64_ptr3(setattro, o, name_obj, pcc_capi_class_to_type(value))",
             "tp_setattro returned failure without setting an exception",
             "py_decref(name_obj)",
         ), (
@@ -347,16 +347,16 @@ def test_user_protocol_dunder_calls_guard_silent_null_before_cleanup():
         assert "user protocol argument tuple allocation failed" in source
         assert "user protocol callback returned NULL without an exception" in source
 
-    for source, call, guard, cleanup in ((
-            protocol_py,
-            "result = py_func_call(method, args)",
-            "_protocol_require_result(",
-            "py_decref(args)",
-        ),):
-        call_pos = source.index(call)
-        guard_pos = source.index(guard, call_pos)
-        cleanup_pos = source.index(cleanup, call_pos)
-        assert call_pos < guard_pos < cleanup_pos
+    # A managed callback runs in a slot body: its result is checked there, and
+    # the wrapper drops the argument slots only after the body returns.
+    for kind in ("unary", "binary"):
+        body = protocol_py.split(f"def _protocol_{kind}_body(", 1)[1].split("\ndef ", 1)[0]
+        call_pos = body.index("py_func_call(")
+        assert call_pos < body.index(
+            'cstr("user protocol callback returned NULL without an exception")', call_pos)
+        wrapper = protocol_py.split(f"def _call_{kind}_function(", 1)[1].split("\ndef ", 1)[0]
+        assert wrapper.index(f"_protocol_{kind}_body(slots, tokens, borrowed)") < wrapper.index(
+            f"_protocol_{kind}_drop(slots, tokens, _PROTOCOL_{kind.upper()}_ARGS)")
 
     for source in (dunder_py,):
         assert "dunder_require_result" in source
@@ -365,7 +365,7 @@ def test_user_protocol_dunder_calls_guard_silent_null_before_cleanup():
 
     for source, call, guard, cleanup in ((
             dunder_py,
-            "out = py_func_call(func, args)",
+            "result = py_func_call(func, args)",
             "_dunder_require_result(",
             "py_decref(args)",
         ),):

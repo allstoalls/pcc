@@ -131,6 +131,7 @@ def test_real_consumers_reject_before_their_integer_power_path(expression, consu
         emit(prefix + "def probe():\n" + bodies[consumer])
 
 
+@pytest.mark.usefixtures("host_compiler")
 @pytest.mark.parametrize("expression", ("(2 ** -1) ** -1", "pow(pow(2, -1), -1)"))
 def test_pipeline_rejects_reported_nested_power(tmp_path, monkeypatch, expression):
     from tests.python.test_dynamic_power_comparison_boundary import compile_ir
@@ -222,11 +223,8 @@ def test_dynamic_augmented_power_cannot_trust_target_annotation(kind, value, tar
 
 
 @pytest.mark.parametrize("target", ("name", "typed-self"))
-@pytest.mark.parametrize("rhs,kernel", (
-    ("(2 ** -1) + 0.0", "pow"),
-    ("(2 ** -1) + 0j", "py_complex_pow"),
-))
-def test_augmented_power_preserves_actual_float_and_complex_rhs_route(target, rhs, kernel):
+@pytest.mark.parametrize("rhs", ("(2 ** -1) + 0.0", "(2 ** -1) + 0j"))
+def test_augmented_power_preserves_actual_float_and_complex_rhs_route(target, rhs):
     from tests.python.test_lambda_constructor_roots import emit
     from tests.python.test_slot_call_operand_roots import _calls
 
@@ -236,16 +234,12 @@ def test_augmented_power_preserves_actual_float_and_complex_rhs_route(target, rh
     else:
         source = ("def probe():\n    value = 2\n    value **= " + rhs
                   + "\n    return value\n")
-        # A name's augmented assignment dispatches on both operands' tags.
-        helper = "py_obj_inplace_op"
     text = emit(source)
     verify_ir_text(text)
     assert len(_calls(text, "py_int_pow")) == 1
-    # A local that changes type goes through the run-time protocol, which sees
-    # the operand's actual type. A typed field selects the kernel here.
-    selected = "py_obj_inplace_op" if target == "name" else kernel
-    assert [len(_calls(text, name)) for name in ("pow", "py_complex_pow", "py_obj_inplace_op")] == [
-        int(name == selected) for name in ("pow", "py_complex_pow", "py_obj_inplace_op")]
+    # An int that becomes a float or a complex number goes through the
+    # run-time protocol, which sees the actual types of both operands.
+    assert [len(_calls(text, name)) for name in ("pow", "py_complex_pow", "py_obj_inplace_op")] == [0, 0, 1]
 
 
 @pytest.mark.parametrize("expression", ("(base ** exponent) ** 2", "2 ** (base ** exponent)",
