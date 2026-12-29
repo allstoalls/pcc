@@ -11,6 +11,13 @@ or libpython. **pcc0** is the compiler running on CPython, invoked as `pcc`
 from a checkout. **pcc1** is the native compiler that pcc0 builds from the
 same source. Both use pcc's own code generator, linker and runtime by default.
 
+- **Get started** · [Install](#install) · [Quick start](#quick-start) · [Compile C](#compile-c)
+- **Check support** · [Current status](#where-pcc-stands) · [Python semantics](#python-semantics) · [Packages](#packages) · [Performance](#performance)
+- **Inside pcc** · [How it works](#how-it-works) · [Self-hosting](#self-hosting) · [Threads without a GIL](#garbage-collection)
+- **[Beyond CPython](#beyond-cpython)** · [Virtual threads](#virtual-threads) · [Value types](#value-types) · [Metal kernels](#gpu-kernels) · [Proofs](#proofs)
+
+## Native NumPy example
+
 **pcc1 can compile programs that use NumPy 2.4.4 on macOS arm64.**
 In the tested scalar configuration, pcc1 built all 19 native extensions.
 Programs compiled by pcc1 imported NumPy and ran array operations, linear
@@ -32,10 +39,6 @@ without NumPy. That command worked in a local test distribution that
 bundled a pcc-native NumPy wheel. The next step, compiling an application
 against the installed package, timed out. See
 [what passed and what remains open](#numpy-244-with-pcc1).
-
-[Install](#install) · [Quick start](#quick-start) · [Packages](#packages) ·
-[Python semantics](#python-semantics) · [Self-hosting](#self-hosting) ·
-[Beyond CPython](#beyond-cpython) · [Performance](#performance)
 
 ## Where pcc stands
 
