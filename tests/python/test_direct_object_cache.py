@@ -96,6 +96,26 @@ def test_the_test_suites_own_variables_cost_no_compile(monkeypatch):
     assert not [name for name in read if name.startswith(suite)]
 
 
+def test_a_test_job_compiles_with_the_library_of_its_wheel_job(monkeypatch):
+    """The library was compiled without settings. One setting in the key of a
+    test's compile makes that compile build every library module again."""
+    root = Path(direct_object_cache.__file__).resolve().parents[3]
+    workflow = (root / ".github/workflows/pcc1-package-parity.yml").read_text(encoding="utf-8")
+    start = workflow.index("\n  pytest-markers:\n")
+    following = re.search(r"\n  [\w-]+:\n", workflow[start + 5:])
+    job = workflow[start:start + 5 + following.start()] if following else workflow[start:]
+    names = set(re.findall(r"\b(PCC_[A-Z0-9_]+)(?=[:=])", job))
+    for path in ("tests/pcc1_route.py", "tests/python/conftest.py"):
+        names.update(re.findall(r"^\s+(PCC_[A-Z0-9_]+)=", (root / path).read_text(encoding="utf-8"), re.M))
+    assert {"PCC_PPROXY_SOURCE", "PCC_DEBUG_WORKER_RERAISE", "PCC_RUNTIME_CC"} <= names
+    for name in os.environ:
+        if name.startswith("PCC_"):
+            monkeypatch.delenv(name)
+    for name in names - set(direct_object_cache._DEFAULTS):
+        monkeypatch.setenv(name, "set by the job")
+    assert direct_object_cache._keyed_settings() == []
+
+
 @pytest.mark.parametrize("name,default,other", [
     ("PCC_SELF_LINK", "pcc", "cc"), ("PCC_SELF_OBJ", "pcc", "system-as"), ("PCC_WITH_THREADS", "1", "0"),
     ("PCC_REFCOUNT_KIND", "atomic", "plain"), ("PCC_IR_TO_OBJ_EMITTER", "pcc", "clang"),

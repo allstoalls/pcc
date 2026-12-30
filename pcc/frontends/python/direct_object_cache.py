@@ -68,10 +68,12 @@ _UNKEYED = frozenset((
     "PCC_LIBRARY_LINK_CACHE_DIR", "PCC_RUNTIME_LINK_CACHE_DIR",
     # The tools of a runtime build. A routed test compile names a false one.
     "PCC_RUNTIME_BUILD", "PCC_RUNTIME_CC", "PCC_RUNTIME_HIGH",
+    # A failed worker prints its traceback as well.
+    "PCC_DEBUG_WORKER_RERAISE",
     # Only tests read these.
     "PCC_ACQUIRE_TEST_PCC1", "PCC_BUILD_BACKEND", "PCC_CURRENT_PCC1", "PCC_DS4_ROOT",
     "PCC_GO_REFERENCE_CACHE", "PCC_JAVA_REFERENCE", "PCC_PCC1_THREADED_GC_STRESS_RUNS",
-    "PCC_PLATFORM_TEST_COMPILER", "PCC_PYTEST_AUTO_CLEAN", "PCC_REQUIRE_CURRENT_PCC1",
+    "PCC_PLATFORM_TEST_COMPILER", "PCC_PPROXY_SOURCE", "PCC_PYTEST_AUTO_CLEAN", "PCC_REQUIRE_CURRENT_PCC1",
     "PCC_RUN_CPYTHON_REFERENCE", "PCC_SHARED_MANAGED_OBJECT",
 ))
 # A setting with this value is read as if it were not set.

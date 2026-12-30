@@ -10,15 +10,23 @@ from .darwin_c_library import DARWIN_C_LIBRARY
 def c_runtime_path(objects, target, archives=()):
     """Select the verified archive for a C link with no PCC Python host.
 
-    An input archive can introduce new C references during extraction.
-    The normal archive linker chooses the needed members, in input order.
+    A member that the link takes from an input archive can add C references.
+    The archive linker chooses the members later, in input order, so every
+    member counts here. An archive without one needs no runtime, which a
+    host of another platform may not have.
     """
+    from .macho_archive import read_member_data
     from .macho_exec import _external_symbol_state
 
-    if not archives:
-        _, imports = _external_symbol_state(objects)
-        if not any(name in imports for name in DARWIN_C_LIBRARY):
-            return None
+    _, imports = _external_symbol_state(objects)
+    for path in archives:
+        with open(path, "rb") as stream:
+            members = read_member_data(stream.read())
+        for member in members:
+            _, undefined = _external_symbol_state([member.data])
+            imports.update(undefined)
+    if not any(name in imports for name in DARWIN_C_LIBRARY):
+        return None
     from pcc.frontends.python.pipeline import _ensure_runtime
     return _ensure_runtime(False, target_triple=target)
 

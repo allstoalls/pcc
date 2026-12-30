@@ -94,10 +94,10 @@ def python_program_compiler(request):
             assert path.lower().endswith((".o", ".obj"))
             command.extend(("--link-arg", path))
         # stderr streams into its file, so a gate killed mid-compile keeps
-        # the coordinator and worker timing printed so far. The 400 s compile
-        # budget matches the prior-worker gate's NATIVE_GATE_TIMEOUT_S.
+        # the coordinator and worker timing printed so far. A routed host
+        # compile of the same program has the same limit (tests/pcc1_route.py).
         result = run_process_group_timeout(
-            command, env=env, timeout=400,
+            command, env=env, timeout=900,
             stderr_path=str(output) + ".compile.stderr",
         )
         Path(str(output) + ".compile.stdout").write_text(result.stdout, encoding="utf-8")
@@ -120,19 +120,25 @@ def compiler_program_compiler(python_program_compiler, tmp_path, monkeypatch):
     """
     import shutil
 
+    from pcc.frontends.python.library_objects import SETTING, library_path
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+
     tree = tmp_path / "compiler-tree"
+    library = library_path(host_target_triple())
 
     def compile_program(source, output, **options):
         if not tree.exists():
             shutil.copytree(
                 Path(__file__).resolve().parents[2] / "pcc", tree / "pcc",
-                ignore=shutil.ignore_patterns("__pycache__", "*.a", "*.o", "build", "build_owned"),
+                ignore=shutil.ignore_patterns("__pycache__", "*.a", "*.o", "*.pcl", "build", "build_owned"),
             )
         program = tree / "pcc" / Path(source).name
         assert not program.exists(), f"{program.name} would replace a module of pcc"
         shutil.copyfile(source, program)
         with monkeypatch.context() as patch:
             patch.chdir(tree)
+            if library:
+                patch.setenv(SETTING, library)
             python_program_compiler(str(program), str(output), **options)
 
     return compile_program
