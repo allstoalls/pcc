@@ -196,7 +196,8 @@ def test_pipeline_wrapper_runs_real_verified_consuming_object_link(tmp_path, mon
     assert prepare.call_args.kwargs["_source_view"] is True
     assert prepare.call_args.kwargs["_consume_inputs"] is True
     roots = prepare.call_args.kwargs["required_symbols"]
-    assert roots == ("_PyFixture_Api",)
+    # An extension takes the C library from the program, so its names stay too.
+    assert roots == ("_PyFixture_Api", "_malloc")
     assert finish.call_args.kwargs["export_symbols"] is roots
     assert isinstance(finish.call_args.args[0], OwnedMergedSourceView)
     assert not Path(str(output) + ".owned.tmp").exists()

@@ -59,9 +59,7 @@ def test_a_result_with_a_destructor_can_be_declared():
 
 
 @pytest.mark.parametrize('source',['struct R{int value;R();};R make();','struct R{int value=42;};R make();'])
-def test_results_that_only_the_itanium_abi_returns_as_c_aggregates(source):
-    CppParser(target_triple='x86_64-unknown-linux-gnu').parse(source)
-    CppParser(target_triple='arm64-apple-darwin').parse(source)
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='x86_64-pc-windows-msvc').parse(source)
-    assert error.value.code=='cpp.unsupported.class-value-abi'
+def test_the_itanium_abi_returns_a_trivially_copied_record_as_a_c_aggregate(source):
+    # pcc's C++ has the Itanium ABI on Windows as well, as its names show.
+    for target in ('x86_64-unknown-linux-gnu', 'arm64-apple-darwin', 'x86_64-pc-windows-msvc'):
+        assert CppParser(target_triple=target).parse(source).ext

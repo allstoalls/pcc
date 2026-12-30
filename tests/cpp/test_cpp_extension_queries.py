@@ -76,8 +76,8 @@ can_popcount
 """
     answer = preprocess_cpp(control, target_triple=target, cpp_args=["-std=" + dialect],
                             line_markers=False)
-    assert ("gnu_extensions" in answer) == (target != WINDOWS)
-    assert ("target_va_list" in answer) == (target != WINDOWS)
+    assert "gnu_extensions" in answer
+    assert "target_va_list" in answer
     assert "can_popcount" in answer
     assert not preprocess(control, target_triple=target).strip()
 
