@@ -171,8 +171,11 @@ rejection case. For [controlled trials](../development-tools.md#compare-and-repl
 replay the first 1, 4 and 16 training modules and 16 disjoint holdout
 modules. Recompute the selection from the original worker logs and the
 four trial reports. Both large sets must beat the independent control
-noise with at least four wins in five pairs. A measured regression at
-any size, including a peak memory regression, keeps the incumbent.
+noise with at least four wins in five pairs. A measured regression in
+time, CPU, instructions or peak process-tree RSS at any size keeps the
+incumbent. The largest individual process is diagnostic. Combining two
+workers can increase that peak even when the whole stage uses less memory.
+Use fresh measurements under `tree-rss-v1` for every size and the holdout.
 The integer search never consumes raw elapsed times.
 
 For a speed claim, follow the [controlled measurement protocol](../performance-workflow.md).

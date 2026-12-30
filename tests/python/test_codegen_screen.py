@@ -10,7 +10,8 @@ from scripts import pcc_optimization_trials as trials
 from scripts.research import screen_codegen_trials as reader
 
 
-def experiment(tmp_path, monkeypatch, *, case="pool", times=(80, 80, 80, 90), rss=(5,) * 4):
+def experiment(tmp_path, monkeypatch, *, case="pool", times=(80, 80, 80, 90),
+               rss=(5,) * 4, tree=(9,) * 4):
     monkeypatch.setattr(trials, "_quiet", lambda _: [0, 0, 0])
     monkeypatch.setattr(trials, "try_exclusive_file_lock", lambda _: nullcontext(True))
     train, held = [[f"{k}{i}" for i in range(16)] for k in ("a", "b")]
@@ -56,7 +57,8 @@ def experiment(tmp_path, monkeypatch, *, case="pool", times=(80, 80, 80, 90), rs
             if case == "pool":
                 count = len(names) * (1 if change else 2)
                 window = dict(attempts={"retire": count}, capacity=dict(launches=count, width=6))
-                row.update(window=window, pidx=pidx, direct=change, fallback_records=0, tree_rss_bytes=9)
+                row.update(window=window, pidx=pidx, direct=change, fallback_records=0,
+                           tree_rss_bytes=tree[i] if change else 9)
             else:
                 n = 2 * len(names)
                 phase = dict(elapsed_s=ms / n, cpu_s=128 / n, instructions=128 // n,
@@ -83,11 +85,47 @@ def test_only_a_confirmed_training_win_reaches_cold_validation(tmp_path, monkeyp
 
 @pytest.mark.parametrize("options", [
     dict(times=(80, 80, 99, 75)), dict(times=(80, 80, 75, 99)),
-    dict(rss=(6, 5, 5, 5)), dict(times=(80, 104, 80, 80)),
+    dict(tree=(10, 9, 9, 9)), dict(times=(80, 104, 80, 80)),
 ])
 def test_noise_or_a_regression_keeps_the_base(tmp_path, monkeypatch, options):
     reports = experiment(tmp_path, monkeypatch, **options)
     assert reader.decide(tmp_path, "generation", reports)["next_step"] == "keep_base"
+
+
+@pytest.mark.parametrize("case", ["pool", "codegen"])
+def test_individual_worker_peak_stays_visible_without_vetoing_a_win(tmp_path, monkeypatch, case):
+    reports = experiment(tmp_path, monkeypatch, case=case, rss=(6,) * 4, tree=(8,) * 4)
+    for report in reports:
+        assert report["plan"]["memory_policy"] == "tree-rss-v1"
+        result = trials.audit(report)
+        assert result["metrics"]["max_rss_bytes"]["verdict"] == "loss"
+        assert result["regressions"] == [] and result["selected"] == "trial"
+        if case == "pool":
+            assert result["metrics"]["tree_rss_bytes"]["verdict"] == "gain"
+    assert reader.decide(tmp_path, "generation", reports)["next_step"] == "cold_trial"
+
+
+def test_holdout_tree_growth_vetoes_a_smaller_worker(tmp_path, monkeypatch):
+    reports = experiment(tmp_path, monkeypatch, rss=(4,) * 4, tree=(9, 9, 9, 10))
+    result = trials.audit(reports[-1])
+    assert result["metrics"]["max_rss_bytes"]["verdict"] == "gain"
+    assert result["regressions"] == ["tree_rss_bytes"]
+    assert reader.decide(tmp_path, "generation", reports)["next_step"] == "keep_base"
+
+
+@pytest.mark.parametrize("policy", [None, "per-process"])
+def test_old_trials_need_new_measurements_even_if_the_decision_would_match(tmp_path, monkeypatch, policy):
+    reports = experiment(tmp_path, monkeypatch)
+    old = reports[0]
+    if policy is None:
+        del old["plan"]["memory_policy"]
+    else:
+        old["plan"]["memory_policy"] = policy
+    old["evidence_sha256"] = trials.digest([old["plan"], old["attempts"]])
+    with pytest.raises(ValueError, match="remeasure"):
+        reader.decide(tmp_path, "generation", reports)
+    with pytest.raises(ValueError, match="remeasure"):
+        trials.choose([old, reports[1]])
 
 
 def test_rejects_training_reuse_or_a_different_policy(tmp_path, monkeypatch):

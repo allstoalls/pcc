@@ -36,6 +36,12 @@ Agents change from one session to the next. The repository has to remember for t
   hot queries against new common-path calls and heap-proportional work. Measure at n, 4n and 16n. Commit the
   change with its tests and execute emitted programs. Before publishing a performance change, complete the
   same-input A/B protocol below.
+- For compiler trials, judge memory by the sampled peak of the entire stage
+  process tree (`tree_rss_bytes`). Keep `max_rss_bytes` in the report for
+  diagnosis only. A serial probe without tree samples cannot establish a
+  memory result. Confirm it on the complete guarded stage. Keep the hard
+  process-tree cap in force. Remeasure any compiler trial from before the
+  `tree-rss-v1` policy before using it for selection.
 
 ## Runtime performance: measure with `scripts/pcc_perf.py`, and keep it current
 

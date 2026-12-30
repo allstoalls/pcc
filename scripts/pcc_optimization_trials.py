@@ -30,9 +30,11 @@ from scripts.pcc_optimization_opportunities import duration, require
 
 SCHEMA = "pcc.optimization_trials.v1"
 ARMS = ("base", "trial", "control")
-# Primary metric first. Secondary metrics can veto a choice. Only QPS
-# increases are favourable. A reference never replaces the duplicate base.
+# Primary metric first. A reference never replaces the duplicate base.
+# Combining two worker lifetimes changes the largest individual process
+# even if the stage uses less memory. Only the tree peak can veto on RSS.
 COMPILATIONS = ("emit", "application", "frontend", "codegen", "pool")
+COMPILER_MEMORY_POLICY = "tree-rss-v1"
 COMPILE_METRICS = ("elapsed_s", "cpu_s", "instructions", "max_rss_bytes")
 METRICS = {
     "emit": COMPILE_METRICS,
@@ -172,6 +174,9 @@ def evaluate(plan, attempts):
     pairs = plan["pairs"]
     require(case in METRICS and type(pairs) is int and pairs >= 5, "need at least five pairs")
     require(plan["metrics"] == list(METRICS[case]), "objective changed")
+    if case in COMPILATIONS:
+        require(plan.get("memory_policy") == COMPILER_MEMORY_POLICY,
+                "compiler memory policy changed, remeasure the original workload")
     require(type(plan["rounds"]) is int and plan["rounds"] > 0, "invalid work size")
     accepted = []
     answer = None
@@ -205,7 +210,8 @@ def evaluate(plan, attempts):
             accepted.append(rows)
     require(len(accepted) == pairs, "insufficient clean pairs")
     metrics = {key: _score(accepted, key) for key in METRICS[case]}
-    losses = [key for key, value in metrics.items() if value["verdict"] == "loss"]
+    losses = [key for key, value in metrics.items()
+              if value["verdict"] == "loss" and key != "max_rss_bytes"]
     winner = metrics[METRICS[case][0]]["verdict"] == "gain" and not losses
     result = dict(selected="trial" if winner else "base", regressions=losses, metrics=metrics,
                   pairs=pairs, excluded=len(attempts) - pairs)
@@ -282,6 +288,8 @@ def run(args, identity, measure, *, on_accepted=None):
                 workers=args.workers, metrics=list(METRICS[args.case]), python=sys.version,
                 platform=platform.platform(), cpus=os.cpu_count(),
                 driver=[sha(__file__), sha(perf.__file__), sha(host.__file__)], **inputs)
+    if args.case in COMPILATIONS:
+        plan["memory_policy"] = COMPILER_MEMORY_POLICY
     prior = None
     if args.replay:
         previous = json.loads(args.replay.read_bytes())
