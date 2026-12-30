@@ -1,0 +1,36 @@
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import pytest
+from pcc.proof import extract_numeric_constructor_roots as source
+
+
+def test_source_current():
+    assert source.translate()==Path('pcc/proof/numeric_constructor_roots_source.py').read_text()
+
+
+@pytest.mark.parametrize('old,new',[
+    ('pcc_gc_store_root(method_slot, method)','pass'),
+    ('if pcc_gc_publish_owned_root(instance_slot) != 0 or py_err_occurred() != 0:',
+     'if py_err_occurred() != 0:'),
+    ('pcc_gc_store_root(method_slot, null())\n    owner = _constructed_class',
+     'pcc_gc_store_root(instance_slot, null())\n    owner = _constructed_class'),
+    ('pcc_gc_root_move(result_slot, result)','pcc_gc_root_move(result, result_slot)'),
+    ('py_tls_exc_swap_slot(ptr_add(roots, _DIRECT_CALL_ERROR * C_POINTER_SIZE))\n        pcc_gc_store_root(result, null())',
+     'pcc_gc_store_root(result, null())\n        py_tls_exc_swap_slot(ptr_add(roots, _DIRECT_CALL_ERROR * C_POINTER_SIZE))'),
+    ('define_global_i32("pcc_direct_call_frame_map", 7)','define_global_i32("pcc_direct_call_frame_map", 6)'),
+])
+def test_changed_source_rejected(tmp_path,old,new):
+    for name in source.PINS:shutil.copy2(source.ROOT/name,tmp_path/name)
+    p=tmp_path/'py_class_special.py';s=p.read_text();assert old in s
+    p.write_text(s.replace(old,new,1))
+    with pytest.raises(ValueError):source.translate(tmp_path)
+
+
+def test_independent(tmp_path):
+    certificate=tmp_path/'numeric-roots.cert'
+    subprocess.run([sys.executable,'-m','pcc.proof','export',str(certificate),
+                    'pcc/proof/numeric_constructor_roots.py','pcc/proof/eqsat_allocator.py',
+                    'pcc/proof/root_transfer.py'],check=True)
+    subprocess.run([sys.executable,'-m','pcc.proof.recheck',str(certificate)],check=True)
