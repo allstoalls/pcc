@@ -123,7 +123,11 @@ def test_backend0_slot_actions_have_exact_raw_object_closure(
         for line in undefined_result.stdout.splitlines()
         if line.strip()
     }
-    assert undefined - COMPILER_SUPPORT == RAW_FUNCTION_IMPORTS | {"pcc_gc_backend0_subset_active", "pcc_gc_full_marking", "pcc_capi_cext_type_count"}
+    assert undefined - COMPILER_SUPPORT == (
+        RAW_FUNCTION_IMPORTS
+        | {"pcc_gc_backend0_subset_active", "pcc_gc_full_marking", "pcc_capi_cext_type_count"}
+        | ({"tlv_bootstrap"} if sys.platform == "darwin" else set())
+    )
 
     symbols_result = subprocess.run(
         ["nm", "-g", str(obj)], capture_output=True, text=True, timeout=30

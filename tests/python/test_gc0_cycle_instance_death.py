@@ -55,8 +55,7 @@ def test_only_a_detached_instance_is_terminal(scope, flags, tag):
 
 @pytest.mark.parametrize("tag,flags", [
     (abi.PY_TYPE_GEN, 0), (abi.PY_TYPE_USER_CLASS_START - 1, 0),
-    (abi.PY_TYPE_VALUEBOX, 0), (abi.PY_TYPE_CEXT_TAG_BASE, 0),
-    (abi.PY_TYPE_CEXT_TAG_BASE + 3, YOUNG),
+    (abi.PY_TYPE_VALUEBOX, 0),
     *[(abi.PY_TYPE_INSTANCE, flag | YOUNG) for flag in (
         abi.PY_FLAG_FINALIZED, abi.PY_FLAG_WEAK_REFERENCED,
         abi.PY_FLAG_GC_MALLOC_ALLOC, abi.PY_FLAG_IMMORTAL, 1 << 29,
@@ -70,6 +69,19 @@ def test_foreign_or_special_objects_keep_their_header(tag, flags):
     model.store(target, 12, flags | abi.PY_FLAG_GC_TRACKED)
     assert model.collect("full", [target]) == 1
     assert notes == {target: (flags, 0)}
+
+
+@pytest.mark.parametrize("tag,flags", ((abi.PY_TYPE_CEXT_TAG_BASE, 0), (abi.PY_TYPE_CEXT_TAG_BASE + 3, YOUNG)))
+def test_an_extension_object_is_not_disposed_in_the_pause(tag, flags):
+    # Its own deallocator is user code: the collector returns its hold once
+    # the world runs again.
+    model = LateWeakrefCollection()
+    notes = observe(model)
+    target = model.target(finalizable=True)
+    model.store(target, 8, tag)
+    model.store(target, 12, flags | abi.PY_FLAG_GC_TRACKED)
+    assert model.collect("full", [target]) == 0
+    assert notes == {} and model.disposed == []
 
 
 @pytest.mark.parametrize("scope", ("full", "subset"))
