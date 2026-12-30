@@ -2993,7 +2993,7 @@ class ClassLowering:
             if meta_info is None or name in seen:
                 continue
             seen.add(name)
-            if "__init__" in meta_info.methods:
+            if "__init__" in meta_info.methods or "__init__" in meta_info.class_attrs:
                 return True
             pending.extend(self._class_declared_base_names(meta_info))
         return False
@@ -3043,7 +3043,7 @@ class ClassLowering:
         current_class = builder.load(class_root, name=self._fresh("metaclass.init.class.current"))
         status = builder.call(
             self.parent.runtime["py_class_metaclass_init"],
-            [current_class, ir.Constant(_I64, 1 if unseen else 0)],
+            [current_class, ir.Constant(_I64, (1 if unseen else 0) + (0 if cd.bases else 2))],
             name=self._fresh("metaclass.init.status"),
         )
         self.parent._slot_call_check_status(status, "__init__", cd.span)

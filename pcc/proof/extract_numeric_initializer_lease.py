@@ -1,4 +1,8 @@
-"""Bind the post-allocator initializer lookup/retain to actual class writers."""
+"""Bind the post-allocator initializer lookup/retain to actual class writers.
+
+An __init__ that the program assigned (py_class_init_is_assigned) goes to
+_direct_assigned_init before the lookup and takes no lease here.
+"""
 from pathlib import Path
 import ast
 import hashlib
@@ -8,7 +12,7 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized,validate_bindings
 ROOT=Path(extract.RUNTIME)
 PINS={
- 'py_class_special.py':{'_direct_class_init':'5978ae4b0ca53328fb540e64bc05e386db65e8c80f5579bcac0337c9fb35c13b',
+ 'py_class_special.py':{'_direct_class_init':'6539177a8651606a58d688491a6d2162054da26052c2e44b1fab87c5b220e4b4',
                         '_direct_number_call':'5b8b265885094dde4ae8665e483333814f4d6a747a2265f7c643db5ce7098015'},
  'py_class_members.py':{'_direct_builtin_parent':'5951f3b28aa25271e7d6ca8e529c2a7888e13d07cfe609d788dcee1e6033231c',
                         '_number_constructor':'1efa3685425c42677f307bb24e4331f603d133f600a0119790cc16cf9a3be1cd'},

@@ -274,6 +274,9 @@ class SpecialCallModel(HandoffModel):
             # No class is plain unless a test says so; the lookup itself is
             # covered by test_plain_class_calls.
             _plain_class_init=lambda cls: 0,
+            # Nor does one bind its __init__ by assignment
+            # (test_init_through_descriptor.py runs such classes).
+            py_class_init_is_assigned=lambda cls: 0,
             _number_constructor=lambda cls: 0,
             pcc_gc_counts_alone=lambda: 1,
             function_addr=lambda name: name,

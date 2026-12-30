@@ -278,6 +278,7 @@ _has_cached_new = extern("pcc_class_has_cached_new", (c_ptr,), c_int64)
 _object_new_cached = extern("pcc_class_object_new_cached", (c_ptr,), c_ptr)
 _class_method_alias_sync = extern("pcc_class_method_alias_sync", (c_ptr, c_ptr, c_ptr), c_void)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
+py_class_init_is_assigned = extern("py_class_init_is_assigned", (c_ptr,), c_int64)
 _number_constructor = extern("pcc_class_number_constructor", (c_ptr,), c_ptr)
 _constructed_class = extern("pcc_constructed_class", (c_ptr, c_ptr), c_ptr)
 _container_constructor_base = extern("pcc_container_constructor_base", (c_ptr, c_ptr), c_int64)
@@ -871,6 +872,8 @@ def _plain_class_init_lookup(cls):
         return null()
     if ptr_is_null(py_class_lookup(cls, cstr("__new__"))) == 0 or _object_overrides(cls, cstr("__new__")) != 0:
         return null()
+    if py_class_init_is_assigned(cls) != 0:
+        return null()
     init = py_class_lookup(cls, cstr("__init__"))
     if ptr_is_null(init) != 0 or is_tagged_int(init) != 0:
         return null()
@@ -1080,6 +1083,8 @@ def _direct_class_init(roots, sources, counts: i64, owner, container: int) -> in
     instance_slot = ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
     returned_slot = ptr_add(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE)
     if ptr_is_null(owner) == 0:
+        if py_class_init_is_assigned(owner) != 0:
+            return _direct_assigned_init(roots, sources, owner)
         # A numeric __new__ was admitted on the sole-carrier path, but
         # arbitrary allocator code may have since started another mutator.
         # The numeric layout's __init__ method-table lookup borrows its
@@ -1121,6 +1126,19 @@ def _direct_class_init(roots, sources, counts: i64, owner, container: int) -> in
         _object_typed_error(cstr("__init__() should return None, not '"), returned, cstr("'"))
         return -1
     return 0
+
+
+def _direct_assigned_init(roots, sources, owner) -> int:
+    """`_direct_class_init` with one argument for an ``__init__`` that
+    py_class_init_is_assigned names."""
+    args = py_tuple_new(1)
+    if ptr_is_null(args) != 0:
+        return -1
+    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE), args)
+    py_decref(args)
+    args = load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE)
+    py_tuple_set_item(args, 0, load_ptr(load_ptr(sources, 0), 0))
+    return py_class_assigned_init(load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE), owner, args, null())
 
 
 def _instance_call_function(value):
@@ -4231,24 +4249,74 @@ def _tuple_class_call_body(slots, tokens) -> int:
         matches = py_obj_issubclass(actual, load_ptr(slots, C_POINTER_SIZE))
     if matches < 0 or py_err_occurred() != 0:
         return -1
-    if matches != 0:
-        if _special_select_owned(slots, tokens, 9, cstr("__init__"), 5, record) != 0:
-            return -1
-        if load_i64(record, 0) != 0:
-            if _special_invoke_selected(ptr_add(slots, 4 * C_POINTER_SIZE),
-                    ptr_add(slots, 9 * C_POINTER_SIZE), ptr_add(slots, 5 * C_POINTER_SIZE),
-                    record, ptr_add(slots, 2 * C_POINTER_SIZE),
-                    ptr_add(slots, 12 * C_POINTER_SIZE), ptr_add(slots, 3 * C_POINTER_SIZE)) != 0:
-                return -1
-            if _special_adopt(slots, tokens, 12) != 0:
-                return -1
-            if ptr_eq(load_ptr(slots, 12 * C_POINTER_SIZE), global_load_ptr("py_None")) == 0:
-                py_raise_owned(py_exc_new(3, cstr("__init__() should return None")))
-                return -1
-            _special_drop(slots, tokens, 12)
+    if matches != 0 and _selected_init(slots, tokens) != 0:
+        return -1
     if py_err_occurred() != 0:
         return -1
     return _special_copy(slots, tokens, 12, ptr_add(slots, 4 * C_POINTER_SIZE), 0)
+
+
+def _selected_init(slots, tokens) -> int:
+    """Call the ``__init__`` of the class in slot 9, if it has one, through
+    its descriptor, for the instance in slot 4 with the arguments in slots 2
+    and 3. Uses slots 5 and 12."""
+    record = stack_alloc(2 * C_POINTER_SIZE)
+    if _special_select_owned(slots, tokens, 9, cstr("__init__"), 5, record) != 0:
+        return -1
+    if load_i64(record, 0) == 0:
+        return 0
+    if _special_invoke_selected(ptr_add(slots, 4 * C_POINTER_SIZE),
+            ptr_add(slots, 9 * C_POINTER_SIZE), ptr_add(slots, 5 * C_POINTER_SIZE),
+            record, ptr_add(slots, 2 * C_POINTER_SIZE),
+            ptr_add(slots, 12 * C_POINTER_SIZE), ptr_add(slots, 3 * C_POINTER_SIZE)) != 0:
+        return -1
+    if _special_adopt(slots, tokens, 12) != 0:
+        return -1
+    returned = load_ptr(slots, 12 * C_POINTER_SIZE)
+    if ptr_eq(returned, global_load_ptr("py_None")) == 0:
+        _object_typed_error(cstr("__init__() should return None, not '"), returned, cstr("'"))
+        return -1
+    _special_drop(slots, tokens, 12)
+    return 0
+
+
+define_global_i32("pcc_assigned_init_borrowed_map", -4)
+
+
+@c_abi_export("py_class_assigned_init")
+def py_class_assigned_init(instance, cls, args, kwargs) -> int:
+    """``type(instance).__init__(instance, *args, **kwargs)`` for a class with
+    an ``__init__`` that py_class_init_is_assigned names: 0, or -1 with an
+    exception. ``args`` and ``kwargs`` may be NULL."""
+    borrowed = stack_alloc(4 * C_POINTER_SIZE)
+    store_ptr(borrowed, 0, instance)
+    store_ptr(borrowed, C_POINTER_SIZE, cls)
+    store_ptr(borrowed, 2 * C_POINTER_SIZE, args)
+    store_ptr(borrowed, 3 * C_POINTER_SIZE, kwargs)
+    pcc_gc_frame_enter(global_addr("pcc_assigned_init_borrowed_map"), borrowed)
+    slots = stack_alloc(14 * C_POINTER_SIZE)
+    tokens = stack_alloc(14 * C_POINTER_SIZE)
+    handles = stack_alloc(14 * C_POINTER_SIZE)
+    count: int = _special_open(slots, tokens, handles)
+    status: int = -1
+    suspended: int = 0
+    if count == 14:
+        py_tls_exc_swap_slot(slots)
+        suspended = 1
+        status = _special_copy(slots, tokens, 4, borrowed, 1)
+        if status == 0:
+            status = _special_copy(slots, tokens, 9, ptr_add(borrowed, C_POINTER_SIZE), 1)
+        if status == 0:
+            status = _special_copy(slots, tokens, 2, ptr_add(borrowed, 2 * C_POINTER_SIZE), 1)
+        if status == 0:
+            status = _special_copy(slots, tokens, 3, ptr_add(borrowed, 3 * C_POINTER_SIZE), 1)
+        if status == 0:
+            status = _selected_init(slots, tokens)
+    if status != 0:
+        _special_error(cstr("class __init__ returned NULL without setting an exception"))
+    _special_close(slots, tokens, handles, count, suspended)
+    pcc_gc_frame_leave(borrowed)
+    return status
 
 
 @c_abi_export("py_tuple_class_call")

@@ -162,6 +162,7 @@ py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 pcc_gc_resolve_root_slot_unlocked = extern("pcc_gc_resolve_root_slot_unlocked", (c_ptr, c_int64), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
+py_class_assigned_init = extern("py_class_assigned_init", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_func_call_kwargs = extern("py_func_call_kwargs", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_func_try_vector_call_method = extern(
     "py_func_try_vector_call_method", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
@@ -4714,6 +4715,45 @@ def _class_new_lookup(cls) -> c_ptr:
     return null()
 
 
+@c_abi_export("py_class_init_is_assigned")
+def py_class_init_is_assigned(cls) -> int:
+    """1 when the ``__init__`` of a program class is not a method that its
+    class statement defines with ``def`` but another object, which has a say
+    in how it binds: a staticmethod, a partialmethod, a C function."""
+    name = cstr("__init__")
+    owned: int = 0
+    key = pcc_cached_name_key(name)
+    if ptr_is_null(key) != 0:
+        key = py_str_new(name, 8)
+        if ptr_is_null(key) != 0:
+            return 0
+        owned = 1
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    assigned: int = 0
+    index: int = 0
+    while index < n_mro:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        index = index + 1
+        if ptr_is_null(owner) != 0 or (load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+            break  # A builtin class: its own initializer follows.
+        found = null()
+        attrs = py_class_attrs_dict(owner, 0)
+        if ptr_is_null(attrs) == 0:
+            found = py_dict_get(attrs, key)
+        method = _own_method(owner, name)
+        if ptr_is_null(found) == 0:
+            if _member_tag(found) != PY_TYPE_FUNC or ptr_is_null(method) != 0:
+                assigned = 1
+            py_decref(found)
+            break
+        if ptr_is_null(method) == 0:
+            break
+    if owned != 0:
+        py_decref(key)
+    return assigned
+
+
 @c_abi_export("py_class_new_override")
 def py_class_new_override(cls):
     """A NEW reference to the ``__new__`` that a program assigned to ``cls``
@@ -6102,7 +6142,7 @@ def py_metaclass_call(metaclass, name, bases, namespace, keywords, cell):
 
 
 @c_abi_export("py_class_metaclass_init")
-def py_class_metaclass_init(cls, unseen: int) -> int:
+def py_class_metaclass_init(cls, statement: int) -> int:
     """``type(cls).__init__(cls, name, bases, namespace)`` for a class a
     class statement made, as type.__call__ runs it after ``__new__``.
 
@@ -6110,39 +6150,48 @@ def py_class_metaclass_init(cls, unseen: int) -> int:
     arguments. The namespace is a copy of the class's, as type.__new__
     copies the one it was given. 0, or -1 with the hook's exception set.
 
-    ``unseen`` is 1 when the class statement could not know the metaclass,
+    Bit 1 of ``statement`` is set when the class statement names no bases;
+    the metaclass then gets none, not object.
+    Bit 0 is set when the class statement could not know the metaclass,
     which a base of another module or an expression gave it. Its
     ``__prepare__`` and ``__new__`` have not run then, and cannot any more.
     """
     metaclass = py_class_metaclass(cls)
     if ptr_is_null(metaclass) != 0:
         return 0
-    if unseen != 0 and _metaclass_hook_was_skipped(cls, metaclass) != 0:
+    if (statement & 1) != 0 and _metaclass_hook_was_skipped(cls, metaclass) != 0:
         py_decref(metaclass)
         return -1
     init = py_class_lookup(metaclass, cstr("__init__"))
-    py_decref(metaclass)
-    if (ptr_is_null(init) != 0 or is_tagged_int(init) != 0
+    assigned: int = py_class_init_is_assigned(metaclass)
+    py_decref(metaclass)  # The class holds it.
+    if assigned == 0 and (ptr_is_null(init) != 0 or is_tagged_int(init) != 0
             or load_i32(init, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC):
         if py_err_occurred() != 0:
             return -1
         return 0
-    args = py_tuple_new(4)
+    # An assigned __init__ gets the class from its descriptor.
+    first: int = 1 - assigned
+    args = py_tuple_new(3 + first)
     if ptr_is_null(args) != 0:
         return -1
-    py_tuple_set_item(args, 0, cls)
+    if first != 0:
+        py_tuple_set_item(args, 0, cls)
     shown = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
     name = py_str_new(shown, strlen(shown))
     if ptr_is_null(name) != 0:
         py_decref(args)
         return -1
-    py_tuple_set_item(args, 1, name)
+    py_tuple_set_item(args, first, name)
     py_decref(name)
-    bases = py_obj_getattr(cls, cstr("__bases__"))
+    if (statement & 2) != 0:
+        bases = py_tuple_new(0)
+    else:
+        bases = py_obj_getattr(cls, cstr("__bases__"))
     if ptr_is_null(bases) != 0:
         py_decref(args)
         return -1
-    py_tuple_set_item(args, 2, bases)
+    py_tuple_set_item(args, first + 1, bases)
     py_decref(bases)
     namespace = py_dict_new()
     if ptr_is_null(namespace) != 0:
@@ -6156,8 +6205,12 @@ def py_class_metaclass_init(cls, unseen: int) -> int:
         py_decref(namespace)
         py_decref(args)
         return -1
-    py_tuple_set_item(args, 3, namespace)
+    py_tuple_set_item(args, first + 2, namespace)
     py_decref(namespace)
+    if assigned != 0:
+        status: int = py_class_assigned_init(cls, metaclass, args, null())
+        py_decref(args)
+        return status
     result = py_func_call_kwargs(init, args, null())
     py_decref(args)
     if ptr_is_null(result) != 0:

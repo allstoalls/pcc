@@ -318,6 +318,8 @@ py_class_new_from_objects = extern("py_class_new_from_objects", (c_ptr, c_ptr, c
 py_subs_object_root = extern("py_subs_object_root", (), c_ptr)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_class_new_override = extern("py_class_new_override", (c_ptr,), c_ptr)
+py_class_init_is_assigned = extern("py_class_init_is_assigned", (c_ptr,), c_int64)
+py_class_assigned_init = extern("py_class_assigned_init", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_container_subclass_storage = extern("py_container_subclass_storage", (c_ptr, c_int64), c_ptr)
 py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
@@ -9484,6 +9486,11 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
         if ptr_is_null(made_class) != 0:
             # ``__new__`` returned something else; CPython skips ``__init__``
             # and hands that object back untouched.
+            return inst
+        if py_class_init_is_assigned(made_class) != 0:
+            if py_class_assigned_init(inst, made_class, args, kwargs) != 0:
+                py_decref(inst)
+                return null()
             return inst
         init_method = py_class_lookup(made_class, cstr("__init__"))
         if (ptr_is_null(init_method) != 0

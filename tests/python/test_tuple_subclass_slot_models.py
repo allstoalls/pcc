@@ -436,7 +436,7 @@ class SelectionMemory(TupleViewMemory):
             'pcc_gc_root_copy_lease_finish':lambda plan:None,
         })
         names={'_special_prepend','_special_bind_and_call','_function_binds_instance','_special_resolve_type',
-               '_special_select_owned','_special_invoke_selected',
+               '_special_select_owned','_special_invoke_selected','_selected_init',
                '_binary_function_slots','_binary_selected_attempt','_binary_selected_same','_binary_special_body','_binary_priority_value',
                'py_obj_binary_special_call_slots','_tuple_sequence_default_operation','_tuple_method_operation_locked',
                '_tuple_method_entry','_super_new_eager_parent','_super_new_select','_super_new_bind',
@@ -457,6 +457,7 @@ class SelectionMemory(TupleViewMemory):
         # No C type is among the model's classes.
         self.ns['_super_c_start']=lambda receiver,origin:None
         self.ns['_is_c_object']=lambda value:0
+        self.ns['_object_typed_error']=lambda head,value,tail:self.raise_error((3,head+tail))
 
     def bind_method(self,function,receiver,name):
         assert function.leases>0 and receiver.leases>0
