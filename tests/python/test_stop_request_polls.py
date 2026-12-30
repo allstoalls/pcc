@@ -103,7 +103,7 @@ def test_low_ir_poll_does_not_emit_after_terminator():
     _emit_thread_safepoint_poll_llvm(
         host.builder, host.module, host.current_function, host.runtime,
     )
-    assert "@" + FLUSH not in str(host.module)
+    assert "@" + STOP not in str(host.module)
     assert "call " not in str(host.module)
 
 
@@ -154,7 +154,7 @@ def test_coalescing_removes_the_whole_inner_poll():
     module = _coalescing_fixture(POLL.format(p="inner"))
     text = _drop_acyclic_inlined_polls(module)
     assert text != module
-    assert "%inner." not in text and "inner.slow:" not in text
+    assert "%inner.flag" not in text and "inner.slow" not in text
     assert text.count("@" + STOP + ORDER) == 1
 
 

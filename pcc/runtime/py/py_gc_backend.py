@@ -746,18 +746,6 @@ def pcc_gc_note_object_freeing(o) -> None:
         # identity or traced-object metadata to remove under the graph lock.
         global_store_ptr("pcc_gc_last_noted_free", o)
         return
-    # The remap-finish struct is written only by the forwarding backends
-    # (3/4): every writer below sits under that backend check, so on 0/1/2 it
-    # is all-null at every exit and the six-way retirement fan-out is pure
-    # per-free overhead.  Gate the fan-out, not the struct init.
-    moving: int = 0
-    finish = stack_alloc(48)
-    store_ptr(finish, 0, null())
-    store_ptr(finish, 8, null())
-    store_ptr(finish, 16, null())
-    store_ptr(finish, 24, null())
-    store_ptr(finish, 32, null())
-    store_ptr(finish, 40, null())
     _object_graph_lock()
     lease_node = pcc_gc_object_index_find(o)
     if ptr_is_null(lease_node) == 0 and load_i64(lease_node, 80) != 0:

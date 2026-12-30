@@ -192,11 +192,6 @@ def _runtime_signatures_part_3():
 
 def _runtime_signatures_part_4():
     return {
-    }
-
-
-def _runtime_signatures_part_5():
-    return {
     "pcc_gc_scheduler_root_count": (_I64, [], False),
     "pcc_gc_frame_root_slot_count": (_I64, [], False),
     "pcc_gc_continuation_root_slot_count": (_I64, [], False),
@@ -218,7 +213,7 @@ def _runtime_signatures_part_5():
     }
 
 
-def _runtime_signatures_part_6():
+def _runtime_signatures_part_5():
     return {
     "pcc_thread_stop_requested_acquire": (_I64, [], False),
     "pcc_thread_scheduler_lock_acquired": (_VOID, [], False),
@@ -274,7 +269,7 @@ def _runtime_signatures_part_6():
     }
 
 
-def _runtime_signatures_part_7():
+def _runtime_signatures_part_6():
     return {
     "pcc_gc_store_root_take": (_VOID, [_PTR, _PYOBJ], False),
     "py_threading_thread_is_alive": (_I64, [_PYOBJ], False),
@@ -297,7 +292,7 @@ def _runtime_signatures_part_7():
     }
 
 
-def _runtime_signatures_part_8():
+def _runtime_signatures_part_7():
     return {
     "py_int_value_i64": (_I64, [_PYOBJ], False),
     "py_int_from_cstr": (_PYOBJ, [_CSTR, _I32], False),
@@ -354,7 +349,7 @@ def _runtime_signatures_part_8():
     }
 
 
-def _runtime_signatures_part_9():
+def _runtime_signatures_part_8():
     return {
     "py_float_fromhex": (_PYOBJ, [_PYOBJ], False),
     "py_float_add": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
@@ -379,7 +374,7 @@ def _runtime_signatures_part_9():
     }
 
 
-def _runtime_signatures_part_10():
+def _runtime_signatures_part_9():
     return {
     "py_complex_real": (_PYOBJ, [_PYOBJ], False),
     "py_complex_imag": (_PYOBJ, [_PYOBJ], False),
@@ -440,7 +435,7 @@ def _runtime_signatures_part_10():
     }
 
 
-def _runtime_signatures_part_11():
+def _runtime_signatures_part_10():
     return {
     "py_md5_state_new": (_PYOBJ, [], False),
     "py_md5_state_update": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
@@ -454,7 +449,7 @@ def _runtime_signatures_part_11():
     }
 
 
-def _runtime_signatures_part_12():
+def _runtime_signatures_part_11():
     return {
     "py_i64_buffer_data": (_CSTR, [_PYOBJ], False),
     "py_i64_buffer_layout_version": (_I64, [_PYOBJ], False),
@@ -514,7 +509,7 @@ def _runtime_signatures_part_12():
     }
 
 
-def _runtime_signatures_part_13():
+def _runtime_signatures_part_12():
     return {
     "py_str_contains_item": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_str_find": (_I64, [_PYOBJ, _PYOBJ], False),
@@ -537,7 +532,7 @@ def _runtime_signatures_part_13():
     }
 
 
-def _runtime_signatures_part_14():
+def _runtime_signatures_part_13():
     return {
     "py_str_maketrans1": (_PYOBJ, [_PYOBJ], False),
     "py_str_maketrans3": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
@@ -584,7 +579,7 @@ def _runtime_signatures_part_14():
     }
 
 
-def _runtime_signatures_part_15():
+def _runtime_signatures_part_14():
     return {
     "py_dict_take": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_str_append_local": (_I64, [_PYOBJ, _PYOBJ, _I64], False),
@@ -647,7 +642,7 @@ def _runtime_signatures_part_15():
     }
 
 
-def _runtime_signatures_part_16():
+def _runtime_signatures_part_15():
     return {
     "py_dict_pop": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_dict_popitem": (_PYOBJ, [_PYOBJ], False),
@@ -703,7 +698,7 @@ def _runtime_signatures_part_16():
     }
 
 
-def _runtime_signatures_part_17():
+def _runtime_signatures_part_16():
     return {
     "py_unpack_into_roots": (_I64, [_PYOBJ, _PTR, _I64, _I64], False),
     "py_unpack_any_into_roots": (_I64, [_PYOBJ, _PTR, _I64], False),
@@ -745,7 +740,7 @@ def _runtime_signatures_part_17():
     }
 
 
-def _runtime_signatures_part_18():
+def _runtime_signatures_part_17():
     return {
     "py_user_binop_dispatch": (
         _PYOBJ,
@@ -809,7 +804,7 @@ def _runtime_signatures_part_18():
     }
 
 
-def _runtime_signatures_part_19():
+def _runtime_signatures_part_18():
     return {
     "py_obj_delitem": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_obj_assign_subscript": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ], False),
@@ -832,7 +827,7 @@ def _runtime_signatures_part_19():
     }
 
 
-def _runtime_signatures_part_20():
+def _runtime_signatures_part_19():
     return {
     "py_recursion_enter": (_I64, [_PTR, _PTR], False),
     "py_recursion_leave": (_VOID, [_PTR, _I64], False),
@@ -890,7 +885,7 @@ def _runtime_signatures_part_20():
     }
 
 
-def _runtime_signatures_part_21():
+def _runtime_signatures_part_20():
     return {
     "py_main_module_publish": (_I64, [_CSTR], False),
     "py_main_module": (_PYOBJ, [], False),
@@ -952,7 +947,7 @@ def _runtime_signatures_part_21():
     }
 
 
-def _runtime_signatures_part_22():
+def _runtime_signatures_part_21():
     return {
     "py_gen_frame_get": (_PYOBJ, [_PYOBJ, _I64], False),
     "py_gen_frame_set": (_VOID, [_PYOBJ, _I64, _PYOBJ], False),
@@ -1004,7 +999,7 @@ def _runtime_signatures_part_22():
     }
 
 
-def _runtime_signatures_part_23():
+def _runtime_signatures_part_22():
     return {
     "py_continuation_class": (_PYOBJ, [], False),
     "py_continuation_new": (_PYOBJ, [_PTR, _PTR, _PTR], False),
@@ -1033,7 +1028,7 @@ def _runtime_signatures_part_23():
     }
 
 
-def _runtime_signatures_part_24():
+def _runtime_signatures_part_23():
     return {
     "py_virtual_thread_unpark": (_I64, [_PYOBJ], False),
     "py_virtual_thread_sleep": (_I64, [_PYOBJ, _I64], False),
@@ -1112,7 +1107,7 @@ def _runtime_signatures_part_24():
     }
 
 
-def _runtime_signatures_part_25():
+def _runtime_signatures_part_24():
     return {
     "py_virtual_thread_run_carrier_pool": (_I64, [_I64, _I64], False),
     "py_virtual_thread_carrier_pool_start": (_I64, [_I64], False),
@@ -1176,7 +1171,7 @@ def _runtime_signatures_part_25():
     }
 
 
-def _runtime_signatures_part_26():
+def _runtime_signatures_part_25():
     return {
     "py_fileinput_lineno": (_PYOBJ, [_PYOBJ], False),
     "py_fileinput_filelineno": (_PYOBJ, [_PYOBJ], False),
@@ -1186,7 +1181,7 @@ def _runtime_signatures_part_26():
     }
 
 
-def _runtime_signatures_part_27():
+def _runtime_signatures_part_26():
     return {
     "py_print": (_VOID, [_PYOBJ], False),
     "py_print_many": (_VOID, [_PYOBJ, _PYOBJ, _PYOBJ], False),
@@ -1220,7 +1215,7 @@ def _runtime_signatures_part_27():
     }
 
 
-def _runtime_signatures_part_28():
+def _runtime_signatures_part_27():
     return {
     "py_time_monotonic": (_PYOBJ, [], False),
     "py_time_perf_counter": (_PYOBJ, [], False),
@@ -1238,7 +1233,7 @@ def _runtime_signatures_part_28():
     }
 
 
-def _runtime_signatures_part_29():
+def _runtime_signatures_part_28():
     return {
     "py_os_environ_getitem": (_PYOBJ, [_PYOBJ], False),
     # dict(os.environ) / os.environ.items() / keys() / values() /
@@ -1297,7 +1292,7 @@ def _runtime_signatures_part_29():
     }
 
 
-def _runtime_signatures_part_30():
+def _runtime_signatures_part_29():
     return {
     "py_raise_from": (_VOID, [_PYOBJ, _PYOBJ], False),
     "py_handled_context_push": (_VOID, [_PTR, _PTR], False),
@@ -1328,7 +1323,7 @@ def _runtime_signatures_part_30():
     }
 
 
-def _runtime_signatures_part_31():
+def _runtime_signatures_part_30():
     return {
     "py_exc_new_with_class": (_PYOBJ, [_PYOBJ, _CSTR], False),
     # py_exc_builtin_class(tag) -> PyClassObject* for a builtin class tag.
@@ -1404,7 +1399,7 @@ def _runtime_signatures_part_31():
     }
 
 
-def _runtime_signatures_part_32():
+def _runtime_signatures_part_31():
     return {
     "py_class_metaclass_call": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_obj_special_call_slots": (_I64, [_PTR, _CSTR, _PTR, _PTR, _PTR, _PTR], False),
@@ -1458,7 +1453,7 @@ def _runtime_signatures_part_32():
     }
 
 
-def _runtime_signatures_part_33():
+def _runtime_signatures_part_32():
     return {
     "py_gc_get_count": (_I64, [_I32], False),
     "py_gc_get_stat": (_I64, [_I64, _I64], False),
@@ -1539,7 +1534,7 @@ def _runtime_signatures_part_33():
     }
 
 
-def _runtime_signatures_part_34():
+def _runtime_signatures_part_33():
     return {
     "pcc_worker_process_stop": (_I64, [_I64], False),
     "pcc_worker_resource_replace": (_I64, [_CSTR, _CSTR], False),
@@ -1601,7 +1596,7 @@ def _runtime_signatures_part_34():
     }
 
 
-def _runtime_signatures_part_35():
+def _runtime_signatures_part_34():
     return {
     "py_obj_delete_subscript": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_cleanup_two_roots_preserving_exception": (_VOID, [_PTR, _PTR], False),
@@ -1633,7 +1628,7 @@ def _runtime_signatures_part_35():
 
 
 
-def _runtime_signatures_part_36():
+def _runtime_signatures_part_35():
     return {
     'pcc_gc_frame_enter_local': (_VOID, [_PTR, _PTR], False),
     'pcc_gc_frame_leave_local': (_VOID, [_PTR], False),
@@ -1663,7 +1658,7 @@ def _runtime_signatures_part_36():
     }
 
 
-def _runtime_signatures_part_37():
+def _runtime_signatures_part_36():
     return {
     "py_list_from_static_items": (_PYOBJ, [_CSTR, _I64], False),
     "py_list_from_owned_roots": (_I64, [_PTR, _I64, _PTR], False),
@@ -1722,10 +1717,9 @@ RUNTIME_SIGNATURES.update(_runtime_signatures_part_31())
 RUNTIME_SIGNATURES.update(_runtime_signatures_part_32())
 RUNTIME_SIGNATURES.update(_runtime_signatures_part_33())
 RUNTIME_SIGNATURES.update(_runtime_signatures_part_34())
-RUNTIME_SIGNATURES.update(_runtime_signatures_part_35())
 
+RUNTIME_SIGNATURES.update(_runtime_signatures_part_35())
 RUNTIME_SIGNATURES.update(_runtime_signatures_part_36())
-RUNTIME_SIGNATURES.update(_runtime_signatures_part_37())
 
 
 # Global constants (extern) from py_runtime.h:
@@ -2305,11 +2299,6 @@ def _cross_object_signatures_part_7():
 
 def _cross_object_signatures_part_8():
     return {
-    }
-
-
-def _cross_object_signatures_part_9():
-    return {
     "py_mem_free": (("c_ptr",), "c_void"),
     "py_tls_exc_get": ((), "c_ptr"),
     "py_tls_exc_set": (("c_ptr",), "c_void"),
@@ -2351,7 +2340,7 @@ def _cross_object_signatures_part_9():
     }
 
 
-def _cross_object_signatures_part_10():
+def _cross_object_signatures_part_9():
     return {
     "pcc_errno_linux_c_locale_message": (("c_int32",), "c_ptr"),
     "pcc_errno_public": (("c_int64",), "c_int64"),
@@ -2412,7 +2401,7 @@ def _cross_object_signatures_part_10():
     }
 
 
-def _cross_object_signatures_part_11():
+def _cross_object_signatures_part_10():
     return {
     "pcc_refcount_forget": (("c_ptr",), "c_void"),
     "py_gc_untrack": (("c_ptr",), "c_void"),
@@ -2468,7 +2457,7 @@ def _cross_object_signatures_part_11():
     }
 
 
-def _cross_object_signatures_part_12():
+def _cross_object_signatures_part_11():
     # Additional frame-registry and allocator ABIs.
     return {
     "malloc_usable_size": (("c_ptr",), "c_int64"),
@@ -2517,7 +2506,7 @@ def _cross_object_signatures_part_12():
 
 
 
-def _cross_object_signatures_part_13():
+def _cross_object_signatures_part_12():
     return {
         "py_weakref_invalidate_gc0_candidates": ((), "c_int64"),
         "py_weakref_clear_gc0_candidates": ((), "c_int64"),
@@ -2555,13 +2544,13 @@ def _cross_object_signatures_part_13():
     }
 
 
-def _cross_object_signatures_part_14():
+def _cross_object_signatures_part_13():
     return {
     "pcc_allocator_object_cell_number": (("c_ptr", "c_ptr"), "c_int64"),
     }
 
 
-def _cross_object_signatures_part_15():
+def _cross_object_signatures_part_14():
     return {
     "pcc_process_main_boundary": ((), "c_ptr"),
     "pcc_process_call_main": (("c_ptr", "c_int64", "c_ptr", "c_ptr", "c_ptr"), "c_int64"),
@@ -2612,12 +2601,11 @@ FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_8()
 FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_9())
 FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_10())
 FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_11())
+
+
 FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_12())
-
-
 FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_13())
 FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_14())
-FREESTANDING_GC_CROSS_OBJECT_SIGNATURES.update(_cross_object_signatures_part_15())
 def is_freestanding_gc_cross_object_runtime_import(
     symbol: str, parameters_source: str, return_source: str
 ) -> bool:

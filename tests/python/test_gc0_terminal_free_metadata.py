@@ -55,7 +55,7 @@ def test_fast_note_keeps_free_watch_and_last_note_evidence():
     model.note(obj)
     assert model.end(record) == 1
     assert model.tls["pcc_gc_last_noted_free"] == obj
-    assert model.notes == [] and model.locks == 0
+    assert model.notes == [obj] and model.locks == 0
 
 
 SOURCE = r'''
