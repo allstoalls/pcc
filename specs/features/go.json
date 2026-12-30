@@ -1689,14 +1689,31 @@
         "arithmetic"
       ],
       "scope": "A dynamic signed shift checks its count after source-order evaluation and before the clamped shift, on every admitted target. Recover remains unadmitted.",
-      "status": "supported",
       "tests": [
         "tests/go/test_runtime_error_panics.py::test_signed_shift_guards_before_the_clamped_shift_on_every_target",
         "tests/go/test_runtime_error_panics.py::test_signed_dynamic_shifts_match_official_go_and_terminal_line",
         "tests/go/test_go_cli_program.py::test_program"
       ],
       "diagnostics": [],
-      "evidence": []
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "3e7f5ef05d02a41dd1b3b470c2fcfeda3e6a91c6",
+        "sources": [
+          {
+            "path": "pcc/frontends/go/builtin_io.py",
+            "sha256": "0817c4ed8db2c346b52374244e21fd55af558811613733d686bce6c02b240ceb"
+          },
+          {
+            "path": "pcc/frontends/go/lowering.py",
+            "sha256": "691f9c1f470dc7d33f7f191a6a4bb01d3230bfe0bf22c6cdab8e16e35de4cbff"
+          },
+          {
+            "path": "pcc/frontends/go/runtime_provider.py",
+            "sha256": "de97fd220f2d9051e8955218515541ab71bb98ae104a2bd79df85dcdbd57df66"
+          }
+        ]
+      }
     },
     {
       "id": "go.string-range.utf8",

@@ -16,6 +16,21 @@ FOLD_CONSTANT = "constant"
 FOLD_POISON = "poison"
 FOLD_UNSUPPORTED = "unsupported"
 
+LLVM_INTEGER_BINARY_OPS = (
+    "add",
+    "sub",
+    "mul",
+    "and",
+    "or",
+    "xor",
+    "shl",
+    "lshr",
+    "ashr",
+    "udiv",
+    "sdiv",
+    "urem",
+    "srem",
+)
 LLVM_INTEGER_COMPARE_PREDS = (
     "eq",
     "ne",

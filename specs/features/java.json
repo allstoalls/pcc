@@ -587,7 +587,7 @@
           },
           {
             "path": "pcc/frontends/java/integer_semantics.py",
-            "sha256": "39084d36923ddabc98b5c2116484714aa80d16bdbb5dc7bff9f6bdb948851181"
+            "sha256": "aeb403da654b41cb6b78f39e2d6f13c9ee4227cad715900a4cee65caa0140b1d"
           },
           {
             "path": "pcc/frontends/java/floating_semantics.py",
@@ -747,7 +747,7 @@
           },
           {
             "path": "pcc/frontends/java/integer_semantics.py",
-            "sha256": "39084d36923ddabc98b5c2116484714aa80d16bdbb5dc7bff9f6bdb948851181"
+            "sha256": "aeb403da654b41cb6b78f39e2d6f13c9ee4227cad715900a4cee65caa0140b1d"
           },
           {
             "path": "pcc/frontends/java/floating_semantics.py",
@@ -890,7 +890,7 @@
           },
           {
             "path": "pcc/frontends/java/integer_semantics.py",
-            "sha256": "39084d36923ddabc98b5c2116484714aa80d16bdbb5dc7bff9f6bdb948851181"
+            "sha256": "aeb403da654b41cb6b78f39e2d6f13c9ee4227cad715900a4cee65caa0140b1d"
           },
           {
             "path": "pcc/frontends/java/managed_objects.py",
@@ -1627,7 +1627,7 @@
           },
           {
             "path": "pcc/frontends/java/source_object_types.py",
-            "sha256": "6dad55e987bc90d4370bc2d6dd4250920c79477f0ddd7c5d62a5003e88424ca3"
+            "sha256": "33dea32671f06450c11984df74e3c5b9eef24ed74cc6fc9af001adf75607cba3"
           },
           {
             "path": "pcc/frontends/java/source_patterns.py",
@@ -1959,7 +1959,7 @@
           },
           {
             "path": "pcc/frontends/java/source_class_initialization.py",
-            "sha256": "766891e6ac07b2585c5262009fa743a1be5ef06213df896081389cbf7ccc079c"
+            "sha256": "6130b52c5875438d7daf12dfaa8c8ba5dbe1a560bef6f569fe610871d368303f"
           },
           {
             "path": "pcc/frontends/java/source_class_model.py",
@@ -2010,7 +2010,7 @@
         "sources": [
           {
             "path": "pcc/frontends/java/source_class_initialization.py",
-            "sha256": "766891e6ac07b2585c5262009fa743a1be5ef06213df896081389cbf7ccc079c"
+            "sha256": "6130b52c5875438d7daf12dfaa8c8ba5dbe1a560bef6f569fe610871d368303f"
           },
           {
             "path": "pcc/frontends/java/source_class_model.py",
@@ -2070,7 +2070,7 @@
           },
           {
             "path": "pcc/frontends/java/source_class_initialization.py",
-            "sha256": "766891e6ac07b2585c5262009fa743a1be5ef06213df896081389cbf7ccc079c"
+            "sha256": "6130b52c5875438d7daf12dfaa8c8ba5dbe1a560bef6f569fe610871d368303f"
           },
           {
             "path": "pcc/frontends/java/source_lowering.py",
@@ -2333,7 +2333,7 @@
           },
           {
             "path": "pcc/frontends/java/integer_semantics.py",
-            "sha256": "39084d36923ddabc98b5c2116484714aa80d16bdbb5dc7bff9f6bdb948851181"
+            "sha256": "aeb403da654b41cb6b78f39e2d6f13c9ee4227cad715900a4cee65caa0140b1d"
           },
           {
             "path": "pcc/frontends/java/floating_semantics.py",
@@ -2818,7 +2818,7 @@
           },
           {
             "path": "pcc/frontends/java/integer_semantics.py",
-            "sha256": "39084d36923ddabc98b5c2116484714aa80d16bdbb5dc7bff9f6bdb948851181"
+            "sha256": "aeb403da654b41cb6b78f39e2d6f13c9ee4227cad715900a4cee65caa0140b1d"
           },
           {
             "path": "pcc/frontends/java/floating_semantics.py",
@@ -3775,7 +3775,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_class_initialization.py",
-            "sha256": "766891e6ac07b2585c5262009fa743a1be5ef06213df896081389cbf7ccc079c"
+            "sha256": "6130b52c5875438d7daf12dfaa8c8ba5dbe1a560bef6f569fe610871d368303f"
           },
           {
             "path": "pcc/frontends/java/source_sema.py",
@@ -3947,7 +3947,7 @@
           },
           {
             "path": "pcc/frontends/java/source_object_types.py",
-            "sha256": "6dad55e987bc90d4370bc2d6dd4250920c79477f0ddd7c5d62a5003e88424ca3"
+            "sha256": "33dea32671f06450c11984df74e3c5b9eef24ed74cc6fc9af001adf75607cba3"
           },
           {
             "path": "pcc/frontends/java/source_syntax.py",
@@ -4331,7 +4331,7 @@
         "source_sites": [
           {
             "path": "pcc/frontends/java/source_class_initialization.py",
-            "sha256": "766891e6ac07b2585c5262009fa743a1be5ef06213df896081389cbf7ccc079c"
+            "sha256": "6130b52c5875438d7daf12dfaa8c8ba5dbe1a560bef6f569fe610871d368303f"
           },
           {
             "path": "pcc/frontends/java/source_native_statics.py",
