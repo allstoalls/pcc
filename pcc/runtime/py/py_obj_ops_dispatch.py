@@ -2026,6 +2026,10 @@ def _func_own_member(name) -> int:
     itself. Its slot holds these; any other name is in ``__dict__``."""
     if load_i8(name, 0) != 95 or load_i8(name, 1) != 95:
         return 0
+    # The longest names in this fixed set are __annotations__ and
+    # __type_params__. Longer decorator attributes are ordinary keys.
+    if strlen(name) > 15:
+        return 0
     if (_cstr_is_dunder_name(name) != 0 or _cstr_is_dunder_qualname(name) != 0
             or _cstr_is_dunder_doc(name) != 0 or _cstr_is_dunder_code(name) != 0
             or _cstr_is_dunder_defaults(name) != 0):
@@ -2049,6 +2053,17 @@ def _func_member_dict(func, create: int):
         pcc_gc_store_ptr(func, ptr_add(func, 88), members)
         py_decref(members)
     return members
+
+
+def _function_attribute_key(name):
+    """NEW key for an attribute operation. The existing name table owns
+    the pinned string, never a function's dictionary or its contents.
+    """
+    key = pcc_cached_name_key(name)
+    if ptr_is_null(key) != 0:
+        return py_str_new(name, strlen(name))
+    py_incref(key)
+    return key
 
 
 def _func_attribute_dict(func, create: int):
@@ -7005,7 +7020,7 @@ def _py_obj_getattr_impl(o, name, fallback):
         else:
             attrs = _func_attribute_dict(o, 0)
         if ptr_is_null(attrs) == 0:
-            key = py_str_new(name, strlen(name))
+            key = _function_attribute_key(name)
             if ptr_is_null(key) != 0:
                 return null()
             value = py_dict_get(attrs, key)

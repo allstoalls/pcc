@@ -353,6 +353,25 @@ ABSTRACT_DECORATOR_AS_A_VALUE = textwrap.dedent("""\
 
     mark = abstractmethod
     print(mark(plain) is plain, plain.__isabstractmethod__, abc.abstractmethod is mark, mark.__name__)
+    saved = plain.__dict__
+    plain.__dict__ = {}
+    print(hasattr(plain, "__isabstractmethod__"), saved["__isabstractmethod__"])
+    print(mark(funcobj=plain) is plain, plain.__dict__["__isabstractmethod__"])
+    del plain.__isabstractmethod__
+    print(hasattr(plain, "__isabstractmethod__"), mark(plain) is plain)
+
+    class Setter:
+        def __setattr__(self, name, value):
+            print("setter", name, value)
+            if fail:
+                raise RuntimeError("setter failed")
+
+    custom = Setter()
+    for fail in (False, True):
+        try:
+            print(mark(custom) is custom)
+        except RuntimeError as error:
+            print(str(error))
     print(mark(Marked).__isabstractmethod__)
     try:
         mark(1)

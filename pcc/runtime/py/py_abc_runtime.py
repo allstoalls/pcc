@@ -50,6 +50,7 @@ from pcc.unsafe import (
     cstr,
     define_global_i32,
     define_global_i64,
+    define_global_i64_array,
     define_global_null_ptr_array,
     function_addr,
     global_addr,
@@ -105,6 +106,7 @@ py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_func_new_named = extern("py_func_new_named", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_func_set_vector_entry = extern("py_func_set_vector_entry", (c_ptr, c_ptr), c_void)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
@@ -1068,6 +1070,21 @@ def _abstractmethod_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return function
 
 
+define_global_i64_array("pcc_abstractmethod_vector", 0, 1)
+
+
+@c_abi_export("pcc_abstractmethod_frame_entry")
+def _abstractmethod_frame_entry(frame: c_ptr) -> c_ptr:
+    """The binder owns the argument through the setter, which can call
+    Python. Acquire the return owner only after a successful write.
+    """
+    if _mark(load_ptr(frame, C_POINTER_SIZE)) != 0:
+        return null()
+    function = load_ptr(frame, C_POINTER_SIZE)
+    py_incref(function)
+    return function
+
+
 @c_abi_export("pcc_abc_decorator_init_entry")
 def _decorator_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     """``__init__`` of abstractclassmethod and abstractstaticmethod, whose
@@ -1165,6 +1182,10 @@ def _publish_function(name, formal, entry, doc) -> int:
     py_decref(captures)
     if ptr_is_null(function) != 0:
         return -1
+    if ptr_eq(entry, function_addr("pcc_abc_abstractmethod_entry")) != 0:
+        descriptor = global_addr("pcc_abstractmethod_vector")
+        atomic_store_i64(descriptor, 0, ptr_to_int(function_addr("pcc_abstractmethod_frame_entry")), "release")
+        py_func_set_vector_entry(function, descriptor)
     if _set_text(function, cstr("__module__"), cstr("abc")) != 0 or _set_text(function, cstr("__doc__"), doc) != 0:
         py_decref(function)
         return -1
