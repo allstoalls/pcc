@@ -322,8 +322,9 @@ nullptr>` (`function_arguments.py`). The argument is the name or the address of
 one function, `f<int>`, or `nullptr`. Its name in the body is a value, and a call
 through it is a direct call. A template specialized for a function without
 external linkage has none either. Member function templates may have such
-parameters too. Classes and aliases with such parameters, and references and object pointers as arguments, are
-diagnosed.
+parameters too. A parameter of the type `R (C::*)(...)`, whose class can be an earlier parameter, takes `&C::f` or
+`nullptr`. Aliases with such parameters, references and object pointers as arguments, and overloaded and virtual
+functions behind `&C::f` are diagnosed.
 
 `template <> R f<A>(P)` specializes a free function template explicitly
 (`explicit_specializations.py`). It must come before the first use of that

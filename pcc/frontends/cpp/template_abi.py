@@ -6,7 +6,7 @@ into template declarations or erase their dependent parameter identity.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ArrayType, FunctionType, PointerType, ReferenceType, _mangle_type, _substitution,
+    ArrayType, FunctionType, MemberPointerType, PointerType, ReferenceType, _mangle_type, _substitution,
     qualifier_code, unqualified,
 )
 
@@ -75,7 +75,8 @@ def mangle_function_argument(symbol, substitutions):
         encode = mangle_instance if owner is None else mangle_member_instance
         return encode(origin, symbol.template_arguments, substitutions)
     if owner is not None:
-        return mangle_member(owner, symbol.name, symbol.parameters, False, symbol.variadic, substitutions)
+        return mangle_member(owner, symbol.name, symbol.parameters, symbol.method_const, symbol.variadic, substitutions,
+                             reference=symbol.method_ref_qualifier)
     return mangle_function(symbol.name, symbol.parameters, symbol.owner.namespace_path(), symbol.variadic,
                            symbol.internal_linkage, substitutions)
 
@@ -135,6 +136,16 @@ def mangle_template_type(dtype, substitutions, private=False):
     elif isinstance(dtype, FunctionType):
         encoded = ('F' + encode(dtype.result)
                    + (''.join(encode(p) for p in dtype.parameters) or 'v') + 'E')
+    elif isinstance(dtype, MemberPointerType):
+        encoded = 'M' + encode(dtype.owner)
+        function, member_key = dtype.function, ('const-member-function', dtype.function)
+        if not dtype.const:
+            encoded += encode(function)
+        elif not complete and member_key in substitutions:
+            encoded += _substitution(substitutions.index(member_key))
+        else:  # Itanium 5.1.5.3: the qualifiers belong to the function type.
+            encoded += 'KF' + encode(function.result) + (''.join(encode(p) for p in function.parameters) or 'v') + 'E'
+            substitutions.append(member_key)
     elif isinstance(dtype, PointerType):
         encoded = 'P' + encode(dtype.pointee)
     elif isinstance(dtype, ArrayType) and isinstance(dtype.bound, ArrayBoundParameter):

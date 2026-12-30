@@ -313,6 +313,12 @@ def substitute(dtype, arguments, instantiate_class=None):
         return ArrayType(element, bound)
     if isinstance(dtype, FunctionType) and dependent(dtype):
         return _substitute_function(dtype, arguments, instantiate_class)
+    if isinstance(dtype, MemberPointerType) and dependent(dtype):
+        owner = substitute(dtype.owner, arguments, instantiate_class)
+        if not dependent(owner) and not getattr(unqualified(owner), 'cpp_class_type', False):
+            raise SubstitutionFailure('cpp.not-a-class', 'a member pointer requires a class', None)  # [temp.deduct]/8
+        return MemberPointerType(owner if dependent(owner) else unqualified(owner),
+                                 substitute(dtype.function, arguments, instantiate_class), dtype.const)
     if getattr(dtype, 'cpp_template_id_pattern', False):
         if instantiate_class is None:
             raise CppDiagnostic('cpp.unsupported.class-templates',
@@ -654,7 +660,7 @@ def bind_explicit(parameters, explicit, types, bind=None):
             if dependent(dtype):
                 raise CppDiagnostic("cpp.unsupported.non-type-template-deduction",
                                     "non-type parameter type requires an earlier explicit type argument", argument.coord)
-            if isinstance(dtype, PointerType):
+            if isinstance(dtype, (PointerType, MemberPointerType)):
                 from pcc.frontends.cpp.function_arguments import convert
                 bindings[parameter.index] = convert(argument.value, dtype, argument.coord)
             else:
@@ -740,7 +746,7 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
                                 "deducing a template argument from this parameter type is not implemented",
                                 parameter.coord)
         if binding is None and isinstance(parameter, ValueParameter):
-            if unbound_is_nonviable or isinstance(parameter.dtype, PointerType):
+            if unbound_is_nonviable or isinstance(parameter.dtype, (PointerType, MemberPointerType)):
                 # This parameter has neither a deduced nor explicit argument,
                 # and there are no defaults in the admitted template syntax.
                 return None

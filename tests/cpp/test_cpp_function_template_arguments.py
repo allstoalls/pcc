@@ -18,6 +18,58 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('member-functions', 450627, r'''
+static int trace;
+static void note(int value) { trace = (trace * 31 + value) % 1000003; }
+class Mutex {
+ public:
+  constexpr Mutex() = default;
+  void lock();
+  void unlock();
+  int held() const { return state; }
+  int shifted(int by) const { return state + by; }
+  static int plain(int by) { return by * 2; }
+ private:
+  int state = 0;
+};
+void Mutex::lock() { state++; note(100 + state); }
+void Mutex::unlock() { state--; note(200 + state); }
+class Named : public Mutex { public: int id = 7; int own() { return ++id; } };
+template <void (Mutex::*Acquire)(), void (Mutex::*Release)()>
+class Guard {
+ public:
+  explicit Guard(Mutex *m) : m_(m) { (m_->*Acquire)(); }
+  ~Guard() { (m_->*Release)(); }
+  Guard(const Guard &) = delete;
+ private:
+  Mutex *const m_;
+};
+using Hold = Guard<&Mutex::lock, &Mutex::unlock>;
+using Reverse = Guard<&Mutex::unlock, &Mutex::lock>;
+template <int (Mutex::*Read)(int) const> int read(const Mutex &m, int by) { return (m.*Read)(by); }
+template <class T, int (T::*Method)()> int invoke(T &object) { return (object.*Method)(); }
+template <class T, int (T::*Method)() const> struct Reader {
+  static int get(const T *object) { return (object->*Method)() * 3; }
+  int (T::*held)() const = Method;
+};
+template <void (Mutex::*Action)() = nullptr> int optional(Mutex &m) {
+  if (Action == nullptr) return -1;
+  (m.*Action)();
+  return m.held();
+}
+template <int (*Function)(int)> int apply(int v) { return Function(v); }
+int cpp_test_entry() {
+  Mutex m; Named n;
+  { Hold hold(&m); note(m.held()); { Hold again(&m); note(m.held()); } }
+  { Reverse other(&n); note(n.held()); }
+  note(read<&Mutex::shifted>(m, 40));
+  note(invoke<Named, &Named::own>(n)); note(n.id);
+  Reader<Mutex, &Mutex::held> reader; note(Reader<Mutex, &Mutex::held>::get(&n)); note((m.*reader.held)());
+  note(optional(m)); note(optional<&Mutex::lock>(m)); note(optional<nullptr>(m));
+  note(apply<&Mutex::plain>(21)); note(apply<Mutex::plain>(4));
+  return trace;
+}
+'''),
     ('callbacks-defaults-and-specializations', 41234928, r'''
 extern "C" {
 static int calls;
@@ -193,6 +245,10 @@ ADMITTED = (
     'int w(int x){return x;} static void (*p)(long)=(void(*)(long))w; int main(){ return p==nullptr; }',
 )
 INVALID = (
+    ('struct S { void f(); void f2() const; int g(); }; struct U { void f(); }; template <void (S::*M)()> void call(S &s) { (s.*M)(); } S s; void h() { call<&U::f>(s); }', 'cpp.invalid-template-argument'),
+    ('struct S { void f(); void f2() const; int g(); }; struct U { void f(); }; template <void (S::*M)()> void call(S &s) { (s.*M)(); } S s; void h() { call<&S::f2>(s); }', 'cpp.invalid-template-argument'),
+    ('struct S { void f(); void f2() const; int g(); }; struct U { void f(); }; template <void (S::*M)()> void call(S &s) { (s.*M)(); } S s; void (S::*p)() = &S::f; void h() { call<p>(s); }', 'cpp.nonconstant-template-argument'),
+    ('template <class T, int (T::*M)()> int h() { return 1; } int k() { return h<int, nullptr>(); }', 'cpp.no-viable-overload'),
     ('int g(int x){return x+1;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<0>(1); }', 'cpp.unsupported.non-type-template-parameters'),
     ('int g(int x){return x+1;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<int>(1); }', 'cpp.template-argument-kind'),
     ('int g(long x){return x+1;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<g>(1); }', 'cpp.invalid-template-argument'),
@@ -212,6 +268,9 @@ INVALID = (
     ('int w(int x){return x;} int (*const p)(int)=w; template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<p>(0); }', 'cpp.nonconstant-template-argument'),
 )
 GAPS = (
+    ('struct S { void f(); void f(int); }; template <void (S::*M)()> void call(S &s) { (s.*M)(); } S s; void h() { call<&S::f>(s); }', 'cpp.unsupported.member-pointers'),
+    ('struct S { virtual void f(); }; template <void (S::*M)()> void call(S &s) { (s.*M)(); } void h(S &s) { call<&S::f>(s); }', 'cpp.unsupported.member-pointers'),
+    ('struct S { int v; }; template <int S::*M> int get(S &s) { return s.*M; } S s; int h() { return get<&S::v>(s); }', 'cpp.unsupported.syntax'),
     ('int g(int x){return x+1;} template<typename T, T (*f)(T)=g> static int h(T x){return f(x);} int main(){ return h(1)-2; }', 'cpp.unsupported.template-default-arguments'),
     ('template<int *p> int h(){return *p;} int x; int main(){return h<&x>();}', 'cpp.unsupported.non-type-template-parameters'),
     ('template<int &p> int h(){return p;} int x; int main(){return h<x>();}', 'cpp.unsupported.non-type-template-parameters'),
@@ -300,3 +359,19 @@ def test_a_function_argument_shares_the_substitutions_of_its_template():
     )
     defined = set(re.findall(r"define [^@]*@(_Z\w+)", ir))
     assert [name for name in names if name not in defined] == []
+
+
+def test_the_names_of_member_function_arguments():
+    # The reference compiler gives these names. The const function type is a substitution candidate.
+    source = '''struct Mutex { void lock(); int held() const; };
+template <void (Mutex::*A)()> void f() {}
+template <class T, int (T::*M)() const> void g() {}
+template <class T, int (T::*M)() const> struct G { static void h() {} };
+template <void (Mutex::*A)() = nullptr> void n() {}
+void use() { f<&Mutex::lock>(); g<Mutex, &Mutex::held>(); G<Mutex, &Mutex::held>::h(); n(); }
+int cpp_test_entry() { use(); return 0; }'''
+    ir = compile_host_cpp(units(source)).ir[0]
+    defined = set(re.findall(r"define [^@]*@(_Z\w+)", ir))
+    for name in ('_Z1fIXadL_ZN5Mutex4lockEvEEEvv', '_Z1gI5MutexTnMT_KFivEXadL_ZNKS0_4heldEvEEEvv',
+                 '_ZN1GI5MutexXadL_ZNKS0_4heldEvEEE1hEv', '_Z1nILM5MutexFvvE0EEvv'):
+        assert name in defined

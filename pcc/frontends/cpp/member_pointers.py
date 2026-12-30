@@ -136,7 +136,8 @@ class OwnerReader:
         owner = naming_type(parser, end)
         parser.cursor.position = after
         parser._expect("*")
-        if not is_class_type(owner) and not (parser.partial_template_patterns and isinstance(owner, TypeParameter)):
+        patterned = parser.partial_template_patterns or getattr(parser, "value_parameter_declarator", False)
+        if not is_class_type(owner) and not (patterned and isinstance(owner, TypeParameter)):
             raise CppDiagnostic("cpp.not-a-class", "a member pointer requires a class", start.coord)
         chunk = DeclaratorChunk("member-pointer", start, parse_cv_qualifiers(parser.cursor))
         chunk.owner = owner
@@ -146,7 +147,7 @@ class OwnerReader:
 def apply(parser, chunk, dtype, const):
     """The type `dtype (owner::*)(...)`, `const` as the function's qualifier."""
     if (parser.parsing_template and not parser.partial_template_patterns
-            or parser.template_function is not None or parser.instantiating_template):
+            and not getattr(parser, "value_parameter_declarator", False) or parser.template_function is not None or parser.instantiating_template):
         unsupported(chunk.coord, "member pointers in this template definition are not implemented")
     if "volatile" in chunk.qualifiers:
         raise CppDiagnostic("cpp.unsupported.volatile", "volatile access lowering is not implemented", chunk.coord)
@@ -224,7 +225,15 @@ def parse_address(parser, coord):
     if selected.method_ref_qualifier:
         unsupported(member.coord, "a pointer to a member function with a ref-qualifier is not implemented")
     dtype = MemberPointerType(declaring, FunctionType(selected.dtype, selected.parameters), selected.method_const)
-    return _value(parser, c_ast.ID(selected.c_name, member.coord), dtype, coord)
+    return constant(parser, selected, dtype, coord)
+
+
+def constant(parser, selected, dtype, coord):
+    """The value `&C::f` of the function `selected`, or null when it is None."""
+    parser.uses_member_pointers = True
+    result = _value(parser, None if selected is None else c_ast.ID(selected.c_name, coord), dtype, coord)
+    result.member_function = selected
+    return result
 
 
 def _value(parser, function, dtype, coord):

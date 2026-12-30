@@ -575,6 +575,11 @@
       "id": "gnu.vector-extensions",
       "title": "Using Vector Instructions through Built-in Functions",
       "url": "https://gcc.gnu.org/onlinedocs/gcc/Vector-Extensions.html"
+    },
+    {
+      "id": "temp.arg.nontype",
+      "title": "Template non-type arguments",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.arg.nontype"
     }
   ],
   "features": [
@@ -7205,6 +7210,45 @@
           {
             "path": "pcc/frontends/cpp/vector_types.py",
             "sha256": "34bee2e4f7d9f6230600fde73a9d3475adb564e6d662681bfb1bc0ca61bf7b59"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.templates.member-function-arguments",
+      "title": "Member functions as template arguments",
+      "chapter_ids": [
+        "temp.arg.nontype"
+      ],
+      "scope": "Parameters of the type R (C::*)(...), also const, of class, function and member templates, whose class can be an earlier type parameter. The argument is &C::f of one non-virtual function, another such parameter or a null value; symbol names follow the Itanium ABI. Overloaded and virtual functions, pointers to data members and alias templates with such parameters are diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_function_template_arguments.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_function_template_arguments.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_function_template_arguments.py::test_invalid_programs_are_rejected",
+        "tests/cpp/test_cpp_function_template_arguments.py::test_the_names_of_member_function_arguments"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:fcce1978f356cd7af0cd933521c2ba2bf67edab3cec382f40dc0228aab94a72b",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/function_arguments.py",
+            "sha256": "2467b50a7f74d5a724afc4f60645a3b72b2d0957d9d4079be64230e4fd144157"
+          },
+          {
+            "path": "pcc/frontends/cpp/member_pointers.py",
+            "sha256": "d947edd48d7aa14ed1d73e585ee17e8f985cc9af761dc1074b6d70af84db2d9a"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_abi.py",
+            "sha256": "ba3ccdd1ce883d818b8acf2cdc7cc34e19b8cc86c8460c836c1d85511e0d24e6"
+          },
+          {
+            "path": "pcc/frontends/cpp/templates.py",
+            "sha256": "bc8420c96e325df8615daa007c8839cc16052cefe408cf71f3f10ad20e243f0e"
           }
         ]
       },
