@@ -12,6 +12,8 @@ operation are separate measurements.
 | Which features cost the most? | [Case groups](python/features/) and [feature_costs](python/feature_costs.py) |
 | Does a change improve a feature beyond normal variation? | [Paired trials](python/feature_trials.py) |
 | Does a C extension really load and run? | [Extension probes](python/capi_features.py) |
+| Did an ordinary program get slower? | [Instruction check](../docs/development-tools.md#check-ordinary-programs-for-a-slowdown) against the [accepted baseline](baselines/) |
+| Was this idea tried before? | [Candidate records](candidates/), searched with [pcc_candidates](../scripts/pcc_candidates.py) |
 | How long does a user program take to compile and run? | [User program comparison](bench_pcc_user.py) |
 | Where does bootstrap spend its time? | [Stage comparison](../scripts/pcc_optimization_opportunities.py) |
 | How does the runtime behave under load? | [Primitive and service workloads](../scripts/pcc_perf.py) |

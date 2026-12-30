@@ -1,0 +1,108 @@
+{
+ "history": [],
+ "host": [
+  "darwin",
+  "27.2.0",
+  "arm64"
+ ],
+ "programs": {
+  "closure_heavy": {
+   "cpython_instructions": 19934612011,
+   "instructions": [
+    14790370069,
+    14786902051,
+    14788404014,
+    14787589739,
+    14782179242
+   ],
+   "program": "6f28024cbd147a2d620dbcc18b98c773232e045523760707ee4be9ef87984ef4",
+   "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
+  },
+  "dict_heavy": {
+   "cpython_instructions": 16247058768,
+   "instructions": [
+    12638863944,
+    12631262812,
+    12629753218,
+    12632166769,
+    12631005913
+   ],
+   "program": "76a843b9c93d0afac37793203cafc894f7d3a37ea491f98273c88ecae1326a57",
+   "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
+  },
+  "floats": {
+   "cpython_instructions": 20589817431,
+   "instructions": [
+    2064649040,
+    2064707926,
+    2061157207,
+    2063854838,
+    2058330207
+   ],
+   "program": "ac7bf73e7664ad5d0d75a8a1b151ebb55b86923a37e57edb85a558ceaeed2353",
+   "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
+  },
+  "function_calls": {
+   "cpython_instructions": 12833832125,
+   "instructions": [
+    8182641742,
+    8180559459,
+    8176763000,
+    8180068094,
+    8183985398
+   ],
+   "program": "3a1c40fe5871dfd30a85927b5073243e485d51e23855119de3aa7ceb172d0f4d",
+   "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
+  },
+  "objects": {
+   "cpython_instructions": 19274011241,
+   "instructions": [
+    35763838578,
+    35807836040,
+    36656055674,
+    35166830648,
+    35661029907
+   ],
+   "program": "cea5e20aeb902b10065488796f17c69841c28fea8e404bf6bc168d44751fd729",
+   "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
+  },
+  "startup": {
+   "cpython_instructions": 101038954,
+   "instructions": [
+    32956702,
+    31976701,
+    31737271,
+    31916622,
+    31372336
+   ],
+   "program": "0ea632de799c650df871b45bae9057c2b8ad74839f5add94e7b691ae6853b8d3",
+   "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
+  },
+  "strings": {
+   "cpython_instructions": 8236677407,
+   "instructions": [
+    9229596554,
+    9220962731,
+    9257522712,
+    9232309573,
+    9223454594
+   ],
+   "program": "ed7988ed98a7939271c602f88f2286e43608778fae729eecd97f283b4141a08a",
+   "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
+  },
+  "typed_loop": {
+   "cpython_instructions": 27661425566,
+   "instructions": [
+    7325020719,
+    7319907419,
+    7320502980,
+    7319857839,
+    7321282044
+   ],
+   "program": "cfe21f660461d900b882ea687008814b954a69a1276f9f15ea659b9504522e24",
+   "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
+  }
+ },
+ "revision": "40d498f91cd6493d984d828a364adec38f06849a",
+ "schema": "pcc.instruction_baseline.v1"
+}

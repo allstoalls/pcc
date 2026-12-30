@@ -1,0 +1,15 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "The final link builds a named row for every private Mach-O symbol. Keeping the fields by position until a caller asks for names avoids most of those objects.",
+ "issue": 392,
+ "paths": [
+  "pcc/backend/macho_exec.py",
+  "pcc/backend/native_object.py"
+ ],
+ "commits": [
+  "80c3114713283ae61b0ddc8aa9527208ba308030"
+ ],
+ "status": "open",
+ "attempts": [],
+ "next": "Replay the retained final link byte for byte against an unchanged control, in pcc0 and in pcc1."
+}

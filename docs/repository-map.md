@@ -24,7 +24,8 @@ missing from this page, or when an entry here no longer exists.
 - `scripts/`: build, measurement, CI and gate tooling;
   [tool index](development-tools.md).
 - `docs/`: status, contracts, plans, investigations and knowledge base.
-- `benchmarks/`: benchmark programs and drivers (`bench.py`, `bench_pcc1.py`,
+- `benchmarks/`: benchmark programs, drivers, accepted baselines and records of
+  tried performance ideas (`candidates/`, `baselines/`, `bench.py`, `bench_pcc1.py`,
   `ci_ab/`, DataSketches workloads).
 - `books/`: the book *The Design and Implementation of pcc*, English (`en/`) and
   Chinese (`cn/`).

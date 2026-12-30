@@ -1,0 +1,28 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "The first merge into a private empty keyword dictionary can start from a null accumulator.",
+ "issue": 390,
+ "paths": [
+  "pcc/frontends/python/codegen/call_object_lowering.py",
+  "pcc/ir/eqsat/calls.py"
+ ],
+ "commits": [
+  "b2336ef4dc79976d4257574fc8a10035120379c2",
+  "ab574886cf086ae1addd70c8c8eeea7a1b8088e4"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-29",
+   "base": "bfe2297815938cd5b4ad1bac1b68e27858867e63",
+   "trial": "f130057c42deeb6a4feccb784a1c6a04e7f7ec7b",
+   "workload": "core.call.unpack, n=1024",
+   "metric": "ns per iteration",
+   "before": 389.97,
+   "after": 309.54,
+   "verdict": "gain",
+   "evidence": "https://github.com/allstoalls/pcc/issues/390#issuecomment-8196455032",
+   "note": "7 of 7 pairs, control noise 12.23%. CPython took 126.11 ns."
+  }
+ ]
+}

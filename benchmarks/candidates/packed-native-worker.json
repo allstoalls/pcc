@@ -1,0 +1,66 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "One native worker that keeps the PIDX and emits the packed object starts half as many processes and removes idle slots between the frontend and backend halves.",
+ "issue": 392,
+ "paths": [
+  "pcc/frontends/python/native_deferred.py",
+  "pcc/frontends/python/pipeline_frontend_worker_execution.py",
+  "pcc/frontends/python/pipeline_frontend_workers.py",
+  "pcc/frontends/python/worker_resource_plan.py"
+ ],
+ "commits": [
+  "4eccdeb6e94fe443d307854a9a2f0e0bc85c2f2c",
+  "654cfde32ef42d2f76e4fd7ac4f2bda73fbd3644"
+ ],
+ "status": "open",
+ "attempts": [
+  {
+   "date": "2026-12-30",
+   "base": "ccdaeac14682f4536933aaa578bc4488071d36b2",
+   "trial": "9ee30f1fcf0e8342d3724b26949ff85171b47f3b",
+   "workload": "cold Stage2 self build, macOS arm64",
+   "metric": "wall seconds with checks",
+   "before": 665.376,
+   "after": 658.256,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8203566654",
+   "note": "Background CPU was 49.05%. Worker launches fell from 2,736 to 1,368."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "ccdaeac14682f4536933aaa578bc4488071d36b2",
+   "trial": "9ee30f1fcf0e8342d3724b26949ff85171b47f3b",
+   "workload": "cold Stage2 self build, macOS arm64",
+   "metric": "peak tree RSS bytes",
+   "before": 4300521472,
+   "after": 4590370816,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8203566654"
+  },
+  {
+   "date": "2026-12-30",
+   "base": "03c316f611ba8a53b3622085ea2544ce40fd84a8",
+   "trial": "654cfde32ef42d2f76e4fd7ac4f2bda73fbd3644",
+   "workload": "cold Stage2 self build, macOS arm64",
+   "metric": "wall seconds with checks",
+   "before": 615.531,
+   "after": 718.762,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8208754143",
+   "note": "Background CPU was 48.23%. Bounded concurrency kept oversize tasks apart."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "03c316f611ba8a53b3622085ea2544ce40fd84a8",
+   "trial": "654cfde32ef42d2f76e4fd7ac4f2bda73fbd3644",
+   "workload": "cold Stage2 self build, macOS arm64",
+   "metric": "peak tree RSS bytes",
+   "before": 4318789632,
+   "after": 4239523840,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8208754143",
+   "note": "The peak was in the final link."
+  }
+ ],
+ "next": "Run the rotating controls on the retained 03c316f61 tasks with peak RSS as a veto, then one cold pair on an idle machine."
+}

@@ -1,0 +1,26 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "Starting late module chains earlier shortens the Stage2 worker window.",
+ "issue": 392,
+ "paths": [
+  "pcc/frontends/python/pipeline_frontend_workers.py"
+ ],
+ "commits": [],
+ "status": "rejected",
+ "attempts": [
+  {
+   "date": "2026-12-29",
+   "base": "9743c2855b04504782e63bd7541c13f9ddc3ba65",
+   "trial": "f34b4b785999b359d44595fdd9ca76984d3662b0",
+   "workload": "Stage2 scheduling model, holdout of 785 modules",
+   "metric": "modeled wall seconds",
+   "before": 588.212,
+   "after": 587.908,
+   "verdict": "inconclusive",
+   "evidence": "docs/design/pcc-self-optimization.md",
+   "note": "The lower bound at fixed work and ten workers is 587.865 s."
+  }
+ ],
+ "reason": "No order can save more than 0.347 s in this model. The time is in the work itself.",
+ "reopen_when": "Task costs, worker width or the split into two processes change so far that the modeled lower bound leaves whole seconds."
+}

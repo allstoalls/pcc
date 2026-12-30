@@ -1,0 +1,38 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "A launch that leaves a free slot and pending work should admit the next worker at once and not wait for another event.",
+ "issue": 200,
+ "paths": [
+  "pcc/frontends/python/worker_process_pool.py"
+ ],
+ "commits": [
+  "daa571703959142c6305e26bb38f5668f9d5b115"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-28",
+   "base": "c8bfcece5601b0d908747e6e6917b439f39ce545",
+   "trial": "daa571703959142c6305e26bb38f5668f9d5b115",
+   "workload": "4 frozen modules, native backend, 6 slots",
+   "metric": "wall seconds",
+   "before": 0.34981,
+   "after": 0.26325,
+   "verdict": "gain",
+   "evidence": "https://github.com/allstoalls/pcc/issues/200#issuecomment-8159219900",
+   "note": "5 of 5 pairs, control noise 13.94%. The base is the revision of the frozen modules."
+  },
+  {
+   "date": "2026-12-28",
+   "base": "c8bfcece5601b0d908747e6e6917b439f39ce545",
+   "trial": "daa571703959142c6305e26bb38f5668f9d5b115",
+   "workload": "16 frozen modules, native backend, 6 slots",
+   "metric": "wall seconds",
+   "before": 1.2171,
+   "after": 1.0858,
+   "verdict": "gain",
+   "evidence": "https://github.com/allstoalls/pcc/issues/200#issuecomment-8159219900",
+   "note": "4 of 5 pairs, control noise 8.54%."
+  }
+ ]
+}

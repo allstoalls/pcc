@@ -1,0 +1,13 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "Generating code directly in the frontend process saves the handoff between two processes.",
+ "issue": 200,
+ "paths": [
+  "pcc/frontends/python/native_deferred.py"
+ ],
+ "commits": [],
+ "status": "rejected",
+ "attempts": [],
+ "reason": "Serial direct generation gave no reliable improvement for 4 or 16 frozen modules, see https://github.com/allstoalls/pcc/issues/200#issuecomment-8159219900.",
+ "reopen_when": "The direct route can run in parallel under the byte guard. The packed-native-worker candidate tests that form."
+}

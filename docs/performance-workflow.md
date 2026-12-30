@@ -8,6 +8,21 @@ For [M1–M7 compiler self-optimization](design/pcc-self-optimization.md),
 use size and scheduling experiments to choose a hypothesis. Check the
 actual consumer and measure it before claiming a performance change.
 
+## Keep what was learned and what was gained
+
+Agents change from one session to the next. The repository has to remember for them.
+
+- **Before you start an idea**, search the [candidate records](../benchmarks/candidates) by word and by path:
+  `uv run --frozen python -m scripts.pcc_candidates find WORDS`. A rejected idea names the condition that reopens
+  it. Leave it alone until that condition holds.
+- **After every measurement**, add the attempt to the candidate's file, also when it was inconclusive or the host
+  was too busy. Close the candidate as `adopted` or `rejected`, or write its next step. The
+  [field guide](development-tools.md#record-a-performance-idea) has an example.
+- **Before a change to the Python frontend, the IR, the backend or the runtime reaches `main`**, the session that
+  integrates it runs the [instruction check](development-tools.md#check-ordinary-programs-for-a-slowdown). It takes
+  about a minute and needs neither a quiet machine nor the performance lock. Fix a reported regression, or accept
+  it with a written reason. Accept a gain in the same commit, so that later work cannot lose it again.
+
 ## Compiler performance: prove the selected pipeline first
 
 - Trace entry, effective passes and skips, cache, emitter and linked runtime. Check changes to hot IR

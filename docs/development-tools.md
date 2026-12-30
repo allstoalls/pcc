@@ -489,6 +489,60 @@ refers to a row in `trials`. Row zero is the reference. Only a strictly
 smaller code section with matching program behavior can replace it.
 Omitting both round options keeps the original single-budget experiment.
 
+## Record a performance idea
+
+```sh
+uv run --frozen python -m scripts.pcc_candidates find dictionary keyword
+uv run --frozen python -m scripts.pcc_candidates find --path pcc/runtime --status rejected
+uv run --frozen python -m scripts.pcc_candidates check
+```
+
+[pcc_candidates.py](../scripts/pcc_candidates.py) reads one JSON file per idea from
+[benchmarks/candidates](../benchmarks/candidates). The file name is the id. A search by words also lists the older
+source packets in `docs/research/unapplied-candidates`. Start a new file from
+[an adopted one](../benchmarks/candidates/private-keyword-vectors.json) and run `check`.
+
+| Field | Meaning |
+| --- | --- |
+| `hypothesis` | What costs time now and why the change removes it |
+| `issue`, `paths`, `commits` | The owning issue, the files that change and full commit ids. Local commits are fine while the idea is open. |
+| `attempts` | One row per measured quantity. Every quantity is a cost, so `after` below `before` is better. `evidence` is a link or a repository path. |
+| `verdict` | `gain`, `loss` or `inconclusive`. Use `ineligible` when the host was too busy or a check failed. |
+| `status` | `open` needs `next`. `rejected` needs `reason` and `reopen_when`. `adopted` needs an eligible gain and commits that landed. |
+
+## Check ordinary programs for a slowdown
+
+Use a source root and the runtime archive built from it. A frozen self build has both. Pass `--revision` with the
+full commit id when the result may become the new baseline. The tool compares the compiler sources with that commit.
+
+```sh
+uv run --frozen python -m scripts.pcc_instruction_ratchet measure --source-root "$ROOT" \
+    --archive "$ARCHIVE" --revision "$COMMIT" --out "$OUT"
+uv run --frozen python -m scripts.pcc_instruction_ratchet check "$OUT/report.json"
+uv run --frozen python -m scripts.pcc_instruction_ratchet accept "$OUT/report.json"
+```
+
+[pcc_instruction_ratchet.py](../scripts/pcc_instruction_ratchet.py) compiles the eight programs in
+`benchmarks/python/scenarios` with host pcc, checks each answer against CPython and counts retired instructions. It
+runs on macOS only, because it reads `/usr/bin/time -l`. `check` exits with 1 on a regression. Exit code 2
+means that nothing could be measured or compared.
+
+| Verdict | Meaning |
+| --- | --- |
+| `gain`, `regression` | The median moved by more than the floor: 1%, or twice the spread of both sides when that is larger |
+| `same` | The change is inside a floor of at most 5% |
+| `unresolved` | The program's own count varies too much. Use [paired trials](#compare-and-replay-performance-trials). |
+
+The baseline in [benchmarks/baselines](../benchmarks/baselines) holds the best accepted result of each program. A
+change inside the floor never moves it, so several small losses add up until the check reports them. `accept` refuses
+a regression without `--because`, and the reason stays in the file. After a macOS update or an edited program, measure
+the accepted revision again and pass `--rebase` with the reason. No other revision can be used for that.
+
+On the M2 Max two revisions measured under a load average of 65 to 95 agreed within 0.12% on the six stable programs.
+`objects` and `startup` were unresolved. The collector starts at a different moment in each run of `objects`, so its
+count moved by 17% between a quiet and an overloaded machine. Instructions also hide cache misses, waiting and
+parallelism. Claim a speedup only from paired trials.
+
 ## Compare and replay performance trials
 
 Use trusted binaries. Each trial tests one named change against a base

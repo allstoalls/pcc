@@ -1,0 +1,30 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "Function headers, frame layouts and code descriptors each walk a definition to learn whether it yields. Classify every frozen definition once and share the answer.",
+ "issue": 392,
+ "paths": [
+  "pcc/frontends/python/codegen/generation_lowering.py",
+  "pcc/frontends/python/codegen/generator_lowering.py",
+  "pcc/frontends/python/codegen/host_contract.py",
+  "pcc/frontends/python/codegen/layer1_init.py"
+ ],
+ "commits": [
+  "8ca012e687ddd0a7611e805345dc1d02c9553023"
+ ],
+ "status": "open",
+ "attempts": [
+  {
+   "date": "2026-12-30",
+   "base": "ccdaeac14682f4536933aaa578bc4488071d36b2",
+   "trial": "8ca012e687ddd0a7611e805345dc1d02c9553023",
+   "workload": "cold Stage2 self build, macOS arm64",
+   "metric": "wall seconds with checks",
+   "before": 665.376,
+   "after": 638.886,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8202550482",
+   "note": "Background CPU was 54.72% and Stage1 took 256.657 s longer than in the base run."
+  }
+ ],
+ "next": "Replay the original training and holdout manifests against an independent pcc2 control."
+}

@@ -1,0 +1,14 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "The collector counts and compares two bounds for every instance field. Bounding the whole visit once removes that work from programs that build many objects.",
+ "issue": 334,
+ "paths": [
+  "pcc/runtime/py/freestanding_gc_object_slots.py"
+ ],
+ "commits": [
+  "cf4bf353ed5bbe3e474e354abb2a8a1a6a7dcb7a"
+ ],
+ "status": "open",
+ "attempts": [],
+ "next": "Check native recovery and primitive parity, then pair it with a control on the objects program. A third of the sampled work in this owner is about 5.2% of that program."
+}

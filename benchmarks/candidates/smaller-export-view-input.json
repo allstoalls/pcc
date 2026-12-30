@@ -1,0 +1,28 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "Each compiler worker decodes the dependency table of all modules. Indexing the root's member and writing a missing argument expression as null leaves less to read and decode.",
+ "issue": 392,
+ "paths": [
+  "pcc/frontends/python/pipeline_exports.py"
+ ],
+ "commits": [
+  "d9a35d50e9eac89db6d2249cfe0b558f45915bb3",
+  "df0cee86e62eb68d59693b0cea733e75be701800"
+ ],
+ "status": "open",
+ "attempts": [
+  {
+   "date": "2026-12-29",
+   "base": "793b6967e1fb1ee82caf9080697eed327d4de1d5",
+   "trial": "7006714f0713c5a1847980f27400aff2d2460352",
+   "workload": "1,348 compiler modules, host cost model",
+   "metric": "cumulative input bytes",
+   "before": 3786685879,
+   "after": 3144695118,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8195610547",
+   "note": "An estimated size. The host round trip kept every decoded record. No worker was timed."
+  }
+ ],
+ "next": "Time matched native export views at 1, 4 and 16 modules against an independent control before a cold run."
+}

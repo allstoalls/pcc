@@ -1,0 +1,29 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "A call whose keyword names are known does not need a private dictionary. Pass the borrowed vector.",
+ "issue": 390,
+ "paths": [
+  "pcc/frontends/python/codegen/call_object_lowering.py",
+  "pcc/frontends/python/codegen/method_call_expression_lowering.py",
+  "pcc/ir/eqsat/calls.py"
+ ],
+ "commits": [
+  "8848448033bfa6429750597c547d41a0c10f4003",
+  "4c090b458e63b073cfe642ebeb45b53a8919442b"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-29",
+   "base": "3d1820795636e8e9893df412fb00bff43a628816",
+   "trial": "7473c49195ed9b0cb95b76d65d9cd338d3529f42",
+   "workload": "python.calls.keyword-only-methods, n=1024",
+   "metric": "ns per iteration",
+   "before": 676.25,
+   "after": 284.24,
+   "verdict": "gain",
+   "evidence": "https://github.com/allstoalls/pcc/issues/390#issuecomment-8191578966",
+   "note": "9 of 9 pairs, control noise 10.91%. The trial also held the tagged truth tests of 4ad4346d1. CPython took 215.10 ns."
+  }
+ ]
+}
