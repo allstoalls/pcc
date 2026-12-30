@@ -7,6 +7,7 @@ emitter or querying the host's C compiler.
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 
 from pcc.backend.self_backend_target_match import (
@@ -250,6 +251,10 @@ def integer_literal_value(raw: str) -> int:
     return int(value, 10)
 
 
+# Literals already reported as too large for their type.
+_LARGE_LITERALS: set[str] = set()
+
+
 def integer_literal_type_name(raw: str, target_triple=None) -> str:
     lower = raw.lower()
     has_unsigned = "u" in lower
@@ -272,4 +277,12 @@ def integer_literal_type_name(raw: str, target_triple=None) -> str:
         limit = (1 << width) - 1 if candidate.startswith("unsigned") else (1 << (width - 1)) - 1
         if parsed <= limit:
             return candidate
+    if not has_unsigned and not non_decimal and parsed < 1 << 64:
+        # No type of the list holds the value (C23 6.4.4.1p6). GCC and Clang
+        # warn and take the unsigned type.
+        if raw not in _LARGE_LITERALS:
+            _LARGE_LITERALS.add(raw)
+            print("warning: integer literal " + raw + " is too large for a signed type, interpreting as unsigned",
+                  file=sys.stderr)
+        return "unsigned long long"
     raise ValueError("integer literal exceeds supported C scalar types: " + raw)
