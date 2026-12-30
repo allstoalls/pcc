@@ -892,25 +892,32 @@
         "compound.class-definitions",
         "datamodel.instance-subclass-checks"
       ],
-      "scope": "A subclass can derive from a qualified class in the module currently being compiled. Type inference preserves the owning module in memory, in the external class preload and in indexed export discovery. A same-named class from another module cannot satisfy the return type.",
+      "scope": "A subclass can derive from a qualified class in the module currently being compiled. Type inference preserves the owning module in memory, in the external class preload and in indexed export discovery. A same-named class from another module cannot satisfy a known, unrelated return type. When a class takes its bases at run time, an empty static base list cannot disprove a nominal object hint. Local and imported instances keep their own layout across annotated assignment and observe changes to __bases__. A dynamic target alone does not relax a check. Machine and value layouts still require a static proof.",
       "implementation": {
         "status": "supported",
         "sources": [
           {
+            "path": "pcc/frontends/python/assigned_bases.py",
+            "sha256": "eceb49136481f4807f68b11d1c7fb4f09a21af0a80aeb0f0fa87f73ffd47ef7b"
+          },
+          {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
-            "sha256": "25ce268d8a2580cd2cab3803d710a19aed1425fe74fc104a9dff5c2d2982d6d6"
+            "sha256": "0c130342e61c40b7dcedf521ccb6e4792e75a424404d2b2d2b50e013bd93c8ff"
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "a9405d34e2ec38825beb7877f3cbc701646fa22a8441fcb7ea7e52733cd5c7c5"
+            "sha256": "79bb128ea7cb35c75bc94957e71d95b548067ef2283987f628ce9828e14792f7"
           }
         ],
-        "source_revision": "sha256:c1e786821ec04c27c37d7ea19dbeeaa3d8c0f3ede3c4a27b0e561877ed364601"
+        "source_revision": "sha256:d193c7251e30aafc4161a87f1b60148052c9819edcb0c311bf2471276201dda2"
       },
       "acceptance": [],
       "tests": [
         "tests/python/test_returning_imported_subclass.py",
-        "tests/python/test_qualified_native_bases.py"
+        "tests/python/test_qualified_native_bases.py",
+        "tests/python/test_returning_imported_subclass.py::test_runtime_bases_leave_the_instance_in_its_own_layout",
+        "tests/python/test_returning_imported_subclass.py::test_only_the_value_can_have_unknown_ancestry",
+        "tests/python/test_returning_imported_subclass.py::test_factory_calls_follow_reassigned_bases"
       ],
       "diagnostics": [],
       "evidence": []

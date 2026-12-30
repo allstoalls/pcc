@@ -13,7 +13,9 @@ from pcc.frontends.python.pipeline_exports import (
 )
 from pcc.frontends.python.type_infer import build_unique_external_class_preload, infer_module
 from pcc.frontends.python.types import PyFrontendError
-from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
+from tests.python import owned_regression_support
+
+explicit_owned_runtime = owned_regression_support.explicit_owned_runtime
 
 
 CORE = """from typing import Optional
@@ -101,7 +103,95 @@ def test_factory_identity_and_inherited_method_match_cpython(
 ):
     _write(tmp_path, "core")
     mode = request.node.callspec.params["python_program_compiler"]
-    assert_owned_program(
+    owned_regression_support.assert_owned_program(
         MAIN, "parent True False\nTrue\n", tmp_path,
+        python_program_compiler, mode, explicit_owned_runtime, capfd, provenance_probe="2",
+    )
+
+
+MUTABLE = """class Parent:
+    def label(self):
+        return "first"
+
+class Other:
+    def label(self):
+        return "second"
+
+class Child(Parent):
+    pass
+"""
+
+FACTORIES = """def make() -> Parent:
+    return Child()
+
+def assigned():
+    item: Parent = Child()
+    return item
+"""
+
+CHANGE = """def change():
+    Child.__bases__ = (Other,)
+"""
+
+
+def _infer_mutable(tmp_path, same_module, source):
+    inputs = {"model": MUTABLE}
+    if same_module:
+        inputs["model"] += source + CHANGE
+    else:
+        inputs["use"] = "from model import Child, Parent, Other\n" + source + CHANGE
+    paths = []
+    for name, text in inputs.items():
+        path = tmp_path / (name + ".py")
+        path.write_text(text)
+        paths.append(str(path))
+    parsed, exports, derived = build_closed_world_context(paths, list(inputs))
+    assert exports["model"]["Child"]["runtime_layout"]
+    assert not exports["model"]["Child"]["base_names"]
+    assert not exports["model"]["Other"]["runtime_layout"]
+    own = exports.pop(parsed[-1].name)
+    return infer_module(parsed[-1], external_exports=exports, own_exports=own, derived_class_map=derived)
+
+
+@pytest.mark.parametrize("same_module", [True, False])
+def test_runtime_bases_leave_the_instance_in_its_own_layout(tmp_path, same_module):
+    module = _infer_mutable(tmp_path, same_module, FACTORIES)
+    assigned = next(s for s in module.body if getattr(s, "name", "") == "assigned")
+    item = assigned.body[0].targets[0].ty
+    assert (item.module, item.name) == ("model", "Child")
+    assert not item.bases
+
+
+@pytest.mark.parametrize("source, message", [
+    ("def f() -> Parent:\n    return Other()\n", "return type mismatch"),
+    ("def f() -> Child:\n    return Other()\n", "return type mismatch"),
+    ("def f():\n    item: Parent = Other()\n", "cannot assign"),
+    ("def f():\n    item: float = Child()\n", "cannot assign"),
+    ("def f() -> int:\n    return Child()\n", "return type mismatch"),
+    ("__pcc_runtime_port__ = True\ndef f() -> Parent:\n    return Child()\n", "return type mismatch"),
+    ("import pcc\n@pcc.valueclass\nclass Point:\n    x: int\ndef f() -> Point:\n    return Child()\n",
+     "return type mismatch"),
+])
+def test_only_the_value_can_have_unknown_ancestry(tmp_path, source, message):
+    with pytest.raises(PyFrontendError, match=message):
+        _infer_mutable(tmp_path, False, source)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_factory_calls_follow_reassigned_bases(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    (tmp_path / "model.py").write_text(MUTABLE)
+    program = "from model import Child, Parent, Other\n" + FACTORIES + CHANGE + """
+obj = make()
+print(obj.label(), isinstance(obj, Parent), assigned().label())
+change()
+print(obj.label(), isinstance(obj, Parent), assigned().label())
+print(type(obj) is Child, make().label(), isinstance(obj, Other))
+"""
+    mode = request.node.callspec.params["python_program_compiler"]
+    owned_regression_support.assert_owned_program(
+        program, "first True first\nsecond False second\nTrue second True\n", tmp_path,
         python_program_compiler, mode, explicit_owned_runtime, capfd, provenance_probe="2",
     )

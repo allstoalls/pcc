@@ -1032,6 +1032,7 @@ class _InferCtx:
     globals: _Scope
     func_types: dict[str, FuncType]
     external_exports: dict
+    own_exports: dict
     derived_class_map: dict
     unique_external_class_preload: object
     contextual_host_params: dict
@@ -1101,6 +1102,7 @@ class _InferCtx:
         # flow into this module's scope at inference time rather than
         # collapsing to DynType.
         self.external_exports = external_exports or {}
+        self.own_exports = own_exports or {}
         # Multi-file compile: this module's own unannotated top-level names
         # whose closed-world export publishes a ``PyObject*`` slot. Importers
         # read ``.modvar.<module>.<name>`` with that published type, so the
@@ -7117,8 +7119,13 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign) -> Assign:
         # ``bind_ty = value.ty`` path instead of falling through to the
         # annotation-compat branch and erasing the RHS type.
         bind_ty = value.ty
+    elif _runtime_ancestry(ctx, ann_ty, value.ty):
+        # The class was created over base *values*. The annotation cannot
+        # give this instance a different layout or fix a method target.
+        bind_ty = value.ty
+        preserve_value_storage = True
     else:
-        if not _class_relation_unknown(ctx, ann_ty, value.ty):
+        if not (_class_schema_unavailable(ctx, ann_ty) or _class_schema_unavailable(ctx, value.ty)):
             _check_assign_compatible(ann_ty, value.ty, stmt.span)
         bind_ty = ann_ty
         if (
@@ -7273,9 +7280,37 @@ def _class_schema_unavailable(ctx, ty) -> bool:
     return False
 
 
+def _runtime_ancestry(ctx: _InferCtx, declared: Type, got: Type) -> bool:
+    """Only the running program knows what this instance derives from.
+
+    In particular, an assignment to __bases__ makes the class statement
+    evaluate its bases at run time. Empty exported base_names then prove
+    nothing about ancestry. A dynamic *target* alone says nothing about
+    the source, and a value or machine layout still needs a static proof.
+    """
+    if ctx.pointer_lane or not _declared_ordinary_class(ctx, got) or not _declared_ordinary_class(ctx, declared):
+        return False
+    owner = _class_type_module(got)
+    if not owner:
+        return False
+    exports = ctx.own_exports if owner == ctx.module_name else ctx.external_exports.get(owner)
+    if not isinstance(exports, dict):
+        return False
+    info = exports.get(got.name)
+    return (
+        isinstance(info, dict) and info.get("kind") == "class"
+        and info.get("owning_module", owner) == owner and info.get("class_name") == got.name
+        and info.get("runtime_layout", False) and not info.get("valueclass", False)
+    )
+
+
 def _class_relation_unknown(ctx, declared: Type, got: Type) -> bool:
     """Whether compatibility of two class types cannot be decided here."""
-    return _class_schema_unavailable(ctx, declared) or _class_schema_unavailable(ctx, got)
+    return (
+        _runtime_ancestry(ctx, declared, got)
+        or _class_schema_unavailable(ctx, declared)
+        or _class_schema_unavailable(ctx, got)
+    )
 
 
 def _check_assign_compatible(ann: Type, rhs: Type, span: SourceSpan) -> None:
