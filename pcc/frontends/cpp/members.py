@@ -295,6 +295,9 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
         bound, arguments = materialize_arguments(parser, arguments, selected.parameters, coord,
                                                  result_type=selected.dtype)
         converted = convert_call_arguments(parser, arguments, selected.parameters, coord)
+        if selected.variadic:
+            from pcc.frontends.cpp.varargs import convert_ellipsis_arguments
+            converted += convert_ellipsis_arguments(parser, arguments[len(selected.parameters):], coord)
         return selected_call(parser, selected, converted, coord, object_expression=object_expression,
                              temporaries=bound, virtual=virtual_dispatch and getattr(selected, "method_virtual", False))
     this_type = object_pointer_type(selected)

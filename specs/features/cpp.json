@@ -6928,6 +6928,42 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "cpp.variadic-class-results",
+      "title": "Class results of functions with an ellipsis",
+      "chapter_ids": [
+        "dcl.fct",
+        "expr.call",
+        "cstdarg.syn"
+      ],
+      "scope": "A free, member, virtual or template function that ends in an ellipsis and returns a class object in memory. The address of the result precedes the other arguments, in x8 on AArch64, and va_start does not count it. Not pointers to such functions. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_variadic_class_results.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_variadic_class_results.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_variadic_class_results.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:e9d66443dd16db40e2a24f6148059410fa93fbe2a452c470640bd370dd12dcad",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_result_abi.py",
+            "sha256": "76ec718876700e074fb286887f938505c3908345263e08ac29ebc050b669f8f1"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_result_calls.py",
+            "sha256": "280200d3a30968306ec134761cadaa5714b46d1a43ba83e1898cc8e9bf88f19f"
+          },
+          {
+            "path": "pcc/frontends/cpp/varargs.py",
+            "sha256": "9e66735cb66ba695d5bc949c0ab737576724a9fea5547555b413103e3a07a215"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

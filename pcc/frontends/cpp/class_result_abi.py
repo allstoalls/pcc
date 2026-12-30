@@ -139,10 +139,9 @@ class IndirectResult:
         if classify_result(parser, symbol.dtype, coord) != 'indirect':
             _unsupported(coord, 'indirect result requires a proven nontrivial class')
         origin = getattr(symbol, 'template_origin', None)
-        if (getattr(symbol, 'variadic', False)
-                or getattr(symbol, 'template_parameters', ())
+        if (getattr(symbol, 'template_parameters', ())
                 or origin is not None and getattr(origin, 'bind_signature_type', None) is None):
-            _unsupported(coord, 'variadic/template class result ABI is not owned')
+            _unsupported(coord, 'template class result ABI is not owned')
         from pcc.frontends.cpp.class_values import trivially_copied
         from pcc.frontends.cpp.class_parameters import indirect
         from pcc.frontends.cpp.empty_values import left_out

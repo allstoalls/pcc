@@ -558,7 +558,9 @@ remain outside this subset.
 and only a use of it is an error. A deleted function template can be a member or a
 constructor. Deleted virtual functions are diagnosed.
 
-A virtual function can end in an ellipsis, also a pure one and one of a class template
+A function that ends in an ellipsis can return a class object that is not trivially copied, as
+`std::string format(const char *, ...)` does ([tests](../tests/cpp/test_cpp_variadic_class_results.py)). A
+virtual function can end in an ellipsis, also a pure one and one of a class template
 ([tests](../tests/cpp/test_cpp_variadic_virtuals.py)). An override of such a function of a second base
 class is diagnosed, because its table entry would have to pass the unknown arguments on.
 
