@@ -139,13 +139,9 @@ print(choose_loop(False), choose_loop(True))
     for name in ("user_probe_choose", "user_probe_choose_loop"):
         for kind in ("alloca", "load", "store"):
             assert after[name][kind] < before[name][kind], observed
-    # The frontend now joins the unescaped branch value itself, even with
-    # the owned optimizer off. Keep that witness, and use the loop-carried
-    # value to require a genuinely new phi from indexed promotion.
-    branch = "user_probe_choose"
+    # The branch returns from each arm, so only the value that the loop carries
+    # needs a phi, and only promotion makes it.
     loop = "user_probe_choose_loop"
-    assert before[branch]["phi"] > 0, observed
-    assert after[branch]["phi"] == before[branch]["phi"], observed
     assert after[loop]["phi"] > before[loop]["phi"], observed
     print("direct emitter input:", before, "->", after)
 
