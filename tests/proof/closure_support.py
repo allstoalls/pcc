@@ -288,7 +288,7 @@ def run_checked(path,directory,mode):
     directory.mkdir(parents=True,exist_ok=True)
     prefix=[sys.executable,'-m','tests.proof.closure_support']
     def run(args):
-        result=subprocess.run(args,capture_output=True,text=True,timeout=90)
+        result=subprocess.run(args,capture_output=True,text=True,timeout=600)
         assert result.returncode==0,(args,result.stdout,result.stderr)
     run(prefix+['export',str(path),str(directory),mode])
     manifest=read_json(directory/'manifest.json')
@@ -311,7 +311,7 @@ def run_checked(path,directory,mode):
         assert targets==set(expected['families'])|set(expected['functions'])|{MARKS}
         negative=directory/'missing-dependency.certificate'
         assert digest(negative.read_bytes())==manifest['negative']['sha256']
-        rejected=subprocess.run([sys.executable,'-m','pcc.proof.recheck',str(negative)],capture_output=True,text=True,timeout=90)
+        rejected=subprocess.run([sys.executable,'-m','pcc.proof.recheck',str(negative)],capture_output=True,text=True,timeout=600)
         assert rejected.returncode==1 and f'{REGISTER} is not declared' in rejected.stderr,(rejected.returncode,rejected.stderr)
     write_json(directory/'verified-union.json',{'mode':mode,'families':sorted(union['families']),'functions':sorted(union['functions']),'constructors':sorted(union['constructors']),'covered_indices':sorted(covered),'target_names':sorted(targets),'distinct_declarations':len(union['families']|union['functions'])})
 

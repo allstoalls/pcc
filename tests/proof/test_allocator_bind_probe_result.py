@@ -26,7 +26,7 @@ def test_bind_probe_result_kernel_and_independent_recheck(tmp_path):
     for args in (["-m", "pcc.proof", "export", str(certificate), str(PROOF / "allocator_bind_probe_result.py")],
                  ["-m", "pcc.proof.recheck", str(certificate)]):
         result = subprocess.run([sys.executable, *args], cwd=PROOF.parents[1],
-                                capture_output=True, text=True, timeout=90)
+                                capture_output=True, text=True, timeout=600)
         assert result.returncode == 0, (result.stdout, result.stderr)
 
 

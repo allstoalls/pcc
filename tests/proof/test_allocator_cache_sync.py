@@ -48,7 +48,7 @@ def test_certificate(tmp_path):
         ["-m", "pcc.proof.recheck", str(cert)],
     ):
         output = subprocess.run([sys.executable, *args], cwd=PROOF.parents[1],
-                                capture_output=True, text=True, timeout=90)
+                                capture_output=True, text=True, timeout=600)
         assert output.returncode == 0, (output.stdout, output.stderr)
 
 

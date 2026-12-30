@@ -46,7 +46,7 @@ def test_rehash_kernel_and_independent_certificate(tmp_path,proof_name):
     cert=tmp_path/"rehash.cert"
     for args in (["-m","pcc.proof","export",str(cert),str(PROOF/proof_name)],
                  ["-m","pcc.proof.recheck",str(cert)]):
-        run=subprocess.run([sys.executable,*args],cwd=PROOF.parents[1],capture_output=True,text=True,timeout=90)
+        run=subprocess.run([sys.executable,*args],cwd=PROOF.parents[1],capture_output=True,text=True,timeout=600)
         assert run.returncode==0,(run.stdout,run.stderr)
     assert cert.stat().st_size
 

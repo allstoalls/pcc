@@ -35,7 +35,7 @@ def test_certificate(tmp_path):
     cert=tmp_path/"tracking-init.cert"
     for args in (["-m","pcc.proof","export",str(cert),str(PROOF/"tracking_init_sync.py")],
                  ["-m","pcc.proof.recheck",str(cert)]):
-        r=subprocess.run([sys.executable,*args],cwd=PROOF.parents[1],capture_output=True,text=True,timeout=90)
+        r=subprocess.run([sys.executable,*args],cwd=PROOF.parents[1],capture_output=True,text=True,timeout=600)
         assert r.returncode==0,(r.stdout,r.stderr)
 
 

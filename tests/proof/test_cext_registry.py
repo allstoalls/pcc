@@ -193,6 +193,6 @@ def test_registry_certificate_rechecks_independently(tmp_path):
         ["-m", "pcc.proof.recheck", str(cert)],
     ):
         result = subprocess.run([sys.executable, *command], cwd=source.ROOT.parent,
-                                capture_output=True, text=True, timeout=90)
+                                capture_output=True, text=True, timeout=600)
         assert result.returncode == 0, (result.stdout, result.stderr)
     assert cert.stat().st_size

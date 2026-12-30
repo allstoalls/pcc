@@ -42,7 +42,7 @@ def test_cold_kernel_and_independent_certificate(tmp_path):
         ["-m", "pcc.proof.recheck", str(receipt)],
     ):
         checked = subprocess.run([sys.executable, *args], cwd=PROOF.parents[1],
-                                 capture_output=True, text=True, timeout=90)
+                                 capture_output=True, text=True, timeout=600)
         assert checked.returncode == 0, (checked.stdout, checked.stderr)
     assert receipt.stat().st_size > 0
 

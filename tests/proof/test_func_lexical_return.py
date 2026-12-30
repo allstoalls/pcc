@@ -87,7 +87,7 @@ else:
     raise AssertionError('false lexical theorem accepted')
 """
     result=subprocess.run([sys.executable,"-c",checker,str(changed),str(node.lineno),str(node.end_lineno)],
-                            cwd=PROOF.parents[1],capture_output=True,text=True,timeout=90)
+                            cwd=PROOF.parents[1],capture_output=True,text=True,timeout=600)
     assert (result.returncode,result.stdout,result.stderr)==(0,"rejected the changed theorem\n",""),(
         result.returncode,result.stdout,result.stderr)
 

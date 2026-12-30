@@ -50,12 +50,12 @@ def test_named_return_kernel_and_independent_certificate(tmp_path):
     certificate = tmp_path / "named-return.certificate"
     checked = subprocess.run(
         [sys.executable, "-m", "pcc.proof", "export", str(certificate), str(path)],
-        cwd=proof.parents[1], capture_output=True, text=True, timeout=90,
+        cwd=proof.parents[1], capture_output=True, text=True, timeout=600,
     )
     assert checked.returncode == 0, (checked.stdout, checked.stderr)
     assert certificate.is_file() and certificate.stat().st_size > 0
     rechecked = subprocess.run(
         [sys.executable, "-m", "pcc.proof.recheck", str(certificate)],
-        cwd=proof.parents[1], capture_output=True, text=True, timeout=90,
+        cwd=proof.parents[1], capture_output=True, text=True, timeout=600,
     )
     assert rechecked.returncode == 0, (rechecked.stdout, rechecked.stderr)

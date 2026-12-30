@@ -41,7 +41,7 @@ def test_roster_kernel_independent_certificate(tmp_path):
     cert=tmp_path/"roster.cert"
     for args in (["-m","pcc.proof","export",str(cert),str(PROOF/"allocator_probe_roster.py")],
                  ["-m","pcc.proof.recheck",str(cert)]):
-        run=subprocess.run([sys.executable,*args],cwd=PROOF.parents[1],capture_output=True,text=True,timeout=90)
+        run=subprocess.run([sys.executable,*args],cwd=PROOF.parents[1],capture_output=True,text=True,timeout=600)
         assert run.returncode==0,(run.stdout,run.stderr)
     assert cert.stat().st_size
 

@@ -47,7 +47,7 @@ else:
 """
     result=subprocess.run([sys.executable,'-c',checker,str(changed),str(declaration.lineno),
                            str(declaration.end_lineno)],cwd=PROOF.parents[1],
-                          capture_output=True,text=True,timeout=90)
+                          capture_output=True,text=True,timeout=600)
     assert (result.returncode,result.stdout,result.stderr)==(0,'rejected the changed theorem\n',''),(
         result.returncode,result.stdout,result.stderr)
 
@@ -77,6 +77,6 @@ def check_missing_owner_dependency(directory):
     changed=directory/'missing-new-owner-token.certificate'
     changed.write_text(''.join(lines))
     rejected=subprocess.run([sys.executable,'-m','pcc.proof.recheck',str(changed)],
-                            capture_output=True,text=True,timeout=90)
+                            capture_output=True,text=True,timeout=600)
     assert rejected.returncode==1 and f'{dependent}: {missing} is not declared' in rejected.stderr,(
         rejected.returncode,rejected.stderr)

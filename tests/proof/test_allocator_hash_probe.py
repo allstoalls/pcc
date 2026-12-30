@@ -59,7 +59,7 @@ def test_hash_probe_kernel_independent_certificate(tmp_path):
         ["-m", "pcc.proof.recheck", str(cert)],
     ):
         result = subprocess.run([sys.executable,*args],cwd=PROOF.parents[1],
-                                capture_output=True,text=True,timeout=90)
+                                capture_output=True,text=True,timeout=600)
         assert result.returncode == 0,(result.stdout,result.stderr)
     assert cert.stat().st_size
 

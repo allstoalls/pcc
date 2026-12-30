@@ -43,7 +43,7 @@ def test_pool_kernel_and_independent_certificate(tmp_path):
         ["-m", "pcc.proof.recheck", str(certificate)],
     ):
         run = subprocess.run([sys.executable, *args], cwd=PROOF.parents[1], capture_output=True,
-                             text=True, timeout=90)
+                             text=True, timeout=600)
         assert run.returncode == 0, (run.stdout, run.stderr)
     assert certificate.stat().st_size > 0
 

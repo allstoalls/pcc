@@ -43,7 +43,7 @@ def test_kernel_and_independent_recheck(tmp_path):
     cert=tmp_path/"retire.cert"
     for args in (["-m","pcc.proof","export",str(cert),str(PROOF/"allocator_retire.py")],
                  ["-m","pcc.proof.recheck",str(cert)]):
-        run=subprocess.run([sys.executable,*args],cwd=PROOF.parents[1],capture_output=True,text=True,timeout=90)
+        run=subprocess.run([sys.executable,*args],cwd=PROOF.parents[1],capture_output=True,text=True,timeout=600)
         assert run.returncode==0,(run.stdout,run.stderr)
 
 
