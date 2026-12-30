@@ -34,7 +34,7 @@ from tests.python.runtime_body_model import RUNTIME, _module_functions, load_fun
 # One worker makes the comparison of the current source once.
 pytestmark = pytest.mark.xdist_group("gc-type-ownership-matrix")
 
-COLLECTOR = "freestanding_gc_backend0_collector.py"
+COLLECTOR = "freestanding_gc_cycle_collector.py"
 VISITOR = "freestanding_gc_object_slots.py"
 SWEEP = "freestanding_gc_sweep_slots.py"
 DEALLOC = "py_obj_dealloc.py"
@@ -118,8 +118,8 @@ class Sources:
 # one that keeps the slot, until the helper is named here.
 BODIES = {
     VISITOR: ["pcc_gc_visit_object_slots", "pcc_gc_visit_object_slots_slice", "_visit_slot", "_has_no_pointer_slots"],
-    SWEEP: ["pcc_gc_backend0_clear_referents", "pcc_gc_backend0_clear_slot", "pcc_gc_clear_container_metadata",
-            "pcc_gc_backend0_direct_dispose_tag"],
+    SWEEP: ["pcc_gc_cycle_clear_referents", "pcc_gc_cycle_clear_slot", "pcc_gc_clear_container_metadata",
+            "pcc_gc_cycle_direct_dispose_tag"],
     COLLECTOR: ["_dealloc_unreachable", "_prepare_memoryview_exports", "_retain_exported_views"],
     DEALLOC: ["_dealloc_dispatch"],
     "py_class_create.py": ["_descriptor_release_slot", "py_descriptor_dealloc", "py_class_dealloc",
@@ -142,7 +142,7 @@ QUIET = {
     "_bytearray_lock", "_bytearray_unlock", "pcc_gc_frame_enter_local", "pcc_gc_frame_leave_local",
     "pcc_diagnostics_runtime_log_event_code", "_debug_check_dict_dealloc_slot", "pcc_gc_release_nonterminal_tail",
     "pcc_capi_is_cext_type_tag", "pcc_capi_visit_cext_object_slots_i64", "pcc_capi_dealloc_cext_object",
-    "pcc_thread_world_stop_epoch_held", "pcc_errno_set", "pcc_gc_backend0_is_unreachable",
+    "pcc_thread_world_stop_epoch_held", "pcc_errno_set", "pcc_gc_cycle_is_unreachable",
 }
 
 WORD = 8
@@ -210,7 +210,7 @@ class Machine:
     def recorder(self, name):
         answers = {
             "pcc_gc_release_nonterminal_tail": lambda items, count: count,
-            "pcc_gc_backend0_is_unreachable": lambda child: 1,
+            "pcc_gc_cycle_is_unreachable": lambda child: 1,
         }
 
         def call(*arguments):
@@ -392,7 +392,7 @@ def collected_end(layout, sources):
     machine.store(batch, 0, node)
     machine.store(node, 0, SELF)
     machine["_prepare_memoryview_exports"](batch, 1)
-    machine["pcc_gc_backend0_clear_referents"](SELF)
+    machine["pcc_gc_cycle_clear_referents"](SELF)
     machine["_dealloc_unreachable"](SELF)
     return machine
 
@@ -409,7 +409,7 @@ def traces(machine):
 
 
 def disposed_by_collector(tag, sources):
-    return sources.machine["pcc_gc_backend0_direct_dispose_tag"](tag) != 0
+    return sources.machine["pcc_gc_cycle_direct_dispose_tag"](tag) != 0
 
 
 def deallocator(tag, sources, name, *arguments):
