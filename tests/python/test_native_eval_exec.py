@@ -152,6 +152,67 @@ def test_eval_reuses_arguments_but_never_the_namespace_or_execution_frame():
         api.run_exec((code, 42, 42), {})
 
 
+def test_two_argument_entry_gets_live_builtins_and_retains_the_real_frame():
+    api = _INTERPRETER
+    expression = api.compile_string("lookup()", "live.py", 258)
+    assign = api.compile_string("x = lookup()", "live.py", 257)
+    scope = {"__builtins__": {"lookup": api.getframe}}
+    old = api.run_eval((expression, scope), {})
+    replacement = {"lookup": lambda: 23}
+    scope["__builtins__"] = replacement
+    assert api.run_exec((assign, scope), {}) is None
+    assert scope["x"] == 23 and old.f_locals is scope
+    assert old.f_builtins is not replacement
+    scope["__builtins__"] = {}
+    with pytest.raises(NameError):
+        api.run_eval((expression, scope), {})
+    assert api.run_eval((expression, scope, {"lookup": lambda: 17}), {}) == 17
+
+
+def test_native_live_module_entry(tmp_path):
+    expected, actual = _compile_and_run(tmp_path, "live_entry", """
+import builtins
+import sys
+
+code = compile('probe()', 'shared.py', 'eval')
+assign = compile('total += probe()', 'shared.py', 'exec')
+scope = {'__builtins__': {'probe': sys._getframe}}
+first = eval(code, scope)
+second = eval(code, scope)
+print(first is second, first.f_globals is scope, second.f_locals is scope)
+scope['__builtins__'] = {'probe': lambda: 7}
+scope['total'] = 5
+print(exec(assign, scope), scope['total'], eval(code, scope))
+print(exec(code, scope), eval(assign, scope), scope['total'])
+scope['__builtins__'] = builtins
+print(eval(compile('len([1])', 'live.py', 'eval'), scope))
+try:
+    eval(code, scope)
+except NameError as error:
+    print(type(error).__name__)
+print(eval(code, scope, {'probe': lambda: 8}))
+events = []
+def get_code():
+    events.append('code')
+    return compile("a + 1", "order.py", "eval")
+def get_scope():
+    events.append('scope')
+    return {'a': 3}
+print(eval(get_code(), get_scope()), events)
+print(exec(get_code(), get_scope()), events)
+for bad in ([], 4):
+    try:
+        eval(code, bad)
+    except TypeError as error:
+        print(str(error))
+try:
+    exec("x = 1", [])
+except TypeError as error:
+    print(str(error))
+""")
+    assert actual == expected
+
+
 def test_eval_frame_tracks_the_actual_callable_and_replaced_location():
     api = _INTERPRETER
     expr = api.compile_string("\nprobe()", "initial.py", 258)

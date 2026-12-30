@@ -2269,6 +2269,12 @@ def _rare_builtin(name):
 def _builtin_names(global_names):
     """The builtins that source with these globals sees."""
     names = _direct(global_names, "__builtins__")
+    if type(names) is dict:
+        return names
+    return _builtin_mapping(names)
+
+
+def _builtin_mapping(names):
     if names is _END:
         return _builtins()
     if isinstance(names, type(sys)):
@@ -2614,10 +2620,44 @@ def _is_globals(value):
     return False
 
 
+def _plain_module(code: _Code) -> bool:
+    return (code._size == 0 and not code._freevars
+            and not code._flags & (1 | _GENERATOR | _COROUTINE | _ASYNC_GENERATOR))
+
+
+def _run_module(code: _Code, namespace: dict):
+    """Two positional arguments already bind an ordinary module and its
+    globals. Preserve both dictionary operations in their original order.
+    In particular a callback can replace the builtins between executions.
+    """
+    if "__builtins__" not in namespace:
+        namespace["__builtins__"] = _builtins()
+    names = namespace.get("__builtins__", _END)
+    if type(names) is not dict:
+        names = _builtin_mapping(names)
+    frame = _Frame(code, namespace, namespace, names, [])
+    module = namespace.get("__name__", _END)
+    if module is not _END:
+        frame.module_at_entry = module
+    return _start(frame)
+
+
+def run_in_namespace(name, source, namespace):
+    """Two positional arguments, already bound in source order."""
+    if type(source) is _Code and type(namespace) is dict and _plain_module(source):
+        return _run_module(source, namespace)
+    return _evaluate_arguments(name, (source, namespace))
+
+
 def run_eval(args, kwargs):
+    if len(args) == 2 and not kwargs:
+        return run_in_namespace("eval", args[0], args[1])
     return _evaluate_arguments("eval", _bound_arguments("eval", args, kwargs, ("globals", "locals")))
 
 
 def run_exec(args, kwargs):
+    if len(args) == 2 and not kwargs:
+        run_in_namespace("exec", args[0], args[1])
+        return None
     _evaluate_arguments(
         "exec", _bound_arguments("exec", args, kwargs, ("globals", "locals", "closure")))

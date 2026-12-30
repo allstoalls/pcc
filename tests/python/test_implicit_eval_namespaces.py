@@ -96,6 +96,20 @@ def test_implicit_eval_builds_caller_namespaces_only_where_needed():
         assert "locals.dict" not in body and "globals.dict" not in body
 
 
+@pytest.mark.parametrize("name", ["eval", "exec"])
+def test_only_explicit_builtin_pairs_use_fixed_arguments(name):
+    marker = "__pcc_builtin_" + name + "_explicit"
+    source = "def probe(code, ns):\n    return " + name + "(code, ns)\n"
+    direct = _function(_emit(source))
+    assert marker + "_native_adapter.vector.desc" in direct
+    assert "__pcc_builtin_value_" + name not in direct
+    for args in ("code", "code, None", "code, ns, ns", "*code", "code, globals=ns"):
+        alternate = _function(_emit(source.replace("(code, ns)\n", "(" + args + ")\n")))
+        assert marker not in alternate
+    shadowed = source.replace("def probe(", "def probe(" + name + ", ")
+    assert marker not in _function(_emit(shadowed))
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
 def test_implicit_eval_exec_match_cpython(

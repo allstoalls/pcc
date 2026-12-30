@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pcc.frontends.python.builtin_function_values import (
+    BUILTIN_HELPER_PREFIX,
     BUILTIN_SOURCE_FILE,
     module_bound_names,
     star_import_modules,
@@ -130,6 +131,16 @@ def _source_call_with_caller_namespaces(host, expr):
         return expr
     in_class_block = active_namespace_root(host) is not None
     if not in_class_block and getattr(host, "_class_namespace_context", None) is not None:
+        return expr
+    if (len(expr.args) == 2 and not expr.kwargs and not in_class_block
+            and not isinstance(expr.args[1], NoneLit)):
+        # The caller proved an unshadowed builtin. Give the two evaluated
+        # arguments to a fixed signature while retaining the normal roots,
+        # error edges and result publication of a call through slots.
+        helper = BUILTIN_HELPER_PREFIX + expr.func.ident + "_explicit"
+        if helper in host.functions and helper not in host.env and helper not in host._module_globals:
+            return Call(span=expr.span, ty=expr.ty, args=expr.args,
+                        func=Name(span=expr.span, ty=DynType(name="dyn"), ident=helper))
         return expr
     for argument in expr.args[1:]:
         if not isinstance(argument, NoneLit):

@@ -32,6 +32,16 @@ ASYNC_GENERATOR_HELPER = BUILTIN_HELPER_PREFIX + "async_generator"
 ASYNC_YIELD_HELPER = BUILTIN_HELPER_PREFIX + "async_yield"
 
 _HELPERS = {
+    "eval_explicit": \
+'''def __pcc_builtin_eval_explicit(source, namespace):
+    import _pcc_eval
+    return _pcc_eval.run_in_namespace("eval", source, namespace)
+''',
+    "exec_explicit": \
+'''def __pcc_builtin_exec_explicit(source, namespace):
+    import _pcc_eval
+    _pcc_eval.run_in_namespace("exec", source, namespace)
+''',
     "exactly_one": \
 '''def __pcc_builtin_exactly_one(name, args, kwargs):
     if kwargs:
@@ -353,11 +363,11 @@ _SOURCES = {
                 "def " + BUILTIN_VALUE_PREFIX + "compile(*args, **kwargs):\n"
                 "    import _pcc_eval\n"
                 "    return _pcc_eval.run_compile(args, kwargs)\n"),
-    "eval": ((),
+    "eval": (("eval_explicit",),
              "def " + BUILTIN_VALUE_PREFIX + "eval(*args, **kwargs):\n"
              "    import _pcc_eval\n"
              "    return _pcc_eval.run_eval(args, kwargs)\n"),
-    "exec": ((),
+    "exec": (("exec_explicit",),
              "def " + BUILTIN_VALUE_PREFIX + "exec(*args, **kwargs):\n"
              "    import _pcc_eval\n"
              "    _pcc_eval.run_exec(args, kwargs)\n"),
