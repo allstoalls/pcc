@@ -76,6 +76,8 @@ pcc_gc_root_copy_borrowed = extern("pcc_gc_root_copy_borrowed", (c_ptr, c_ptr), 
 pcc_gc_root_copy = extern("pcc_gc_root_copy", (c_ptr, c_ptr), c_int64)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 pcc_gc_store_root_take = extern("pcc_gc_store_root_take", (c_ptr, c_ptr), c_void)
+pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_class_instance_field_load = extern("pcc_class_instance_field_load", (c_ptr, c_int64, c_ptr), c_int64)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 
@@ -1769,25 +1771,38 @@ def _map_next(o, quiet: i64):
 
 
 def _state_word(o, field: int):
-    """The word of a state field, borrowed; NULL when the instance keeps its
-    fields elsewhere. A small int in it owns nothing, so another one may
-    replace it by a plain store (_state_set_int)."""
-    return load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE)
+    """Only inspect the bits of a state field, never dereference a heap
+    address from this observation. The tagged-immediate fast path follows
+    the same word-load rule as the ordinary instance field reader."""
+    return int_to_ptr(atomic_load_i64(o, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE, "relaxed"))
+
+
+def _state_snapshot(o, field: int):
+    """NEW owner of a state object, retained within its field transaction."""
+    out = stack_alloc(C_POINTER_SIZE)
+    if pcc_class_instance_field_load(o, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE, out) != 0:
+        return null()
+    return load_ptr(out, 0)
 
 
 def _state_set_int(o, field: int, value: int) -> None:
-    store_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE, tag_int(value))
+    # A stale observed immediate may have been replaced before this store.
+    # The field transaction releases the actual displaced owner and shares
+    # the stripe with GC, including for a newly tracked iterator.
+    pcc_gc_store_field_ptr(o, ptr_add(o, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE), tag_int(value))
 
 
 def _zip_next(o, quiet: i64):
-    # The caller keeps ``o``, which never changes its tuple of iterators.
-    its = _state_word(o, _STATE_SOURCE)
+    its = _state_snapshot(o, _STATE_SOURCE)
     if ptr_is_null(its) != 0:
         return null()
     if py_tuple_len(its) == 0:
+        py_decref(its)
         _iter_exhausted(quiet)
         return null()
-    return _adapter_items(o, cstr("zip()"), its, quiet)
+    result = _adapter_items(o, cstr("zip()"), its, quiet)
+    py_decref(its)
+    return result
 
 
 def _zip_unpack(o, roots, count: int, owned: int) -> int:
@@ -1795,11 +1810,14 @@ def _zip_unpack(o, roots, count: int, owned: int) -> int:
     from the iterators to the roots."""
     if count > _UNPACK_WORDS or load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
         return 1
-    # The loop's root owns ``o``, whose tuple of iterators never changes.
-    its = _state_word(o, _STATE_SOURCE)
+    # The owned snapshot keeps its tuple and the tuple's elements alive
+    # through the iterator calls, even if the receiver's field is rebound.
+    its = _state_snapshot(o, _STATE_SOURCE)
     if ptr_is_null(its) != 0 or is_tagged_int(its) != 0:
+        py_decref(its)
         return 1
     if py_tuple_len(its) != count:
+        py_decref(its)
         return 1
     taken = stack_alloc(_UNPACK_WORDS * C_POINTER_SIZE)
     index: int = 0
@@ -1812,10 +1830,12 @@ def _zip_unpack(o, roots, count: int, owned: int) -> int:
                 py_decref(load_ptr(taken, index * C_POINTER_SIZE))
             if py_err_occurred() == 0:
                 _adapter_end(o, cstr("zip()"), its, ended, 1)
+            py_decref(its)
             return 0
         store_ptr(taken, index * C_POINTER_SIZE, item)
         index = index + 1
     py_unpack_store_roots(taken, roots, count, owned)
+    py_decref(its)
     return 2
 
 
@@ -1859,11 +1879,11 @@ def _filter_next(o, quiet: i64):
 
 
 def _enumerate_next(o, quiet: i64):
-    # The caller keeps ``o``, which never changes its iterator.
-    it = _state_word(o, _STATE_SOURCE)
+    it = _state_snapshot(o, _STATE_SOURCE)
     if ptr_is_null(it) != 0:
         return null()
     item = _adapter_step(it)
+    py_decref(it)
     if ptr_is_null(item) != 0:
         if py_err_occurred() == 0:
             _iter_exhausted(quiet)
@@ -1906,14 +1926,6 @@ def _reverse_index(index: int):
 
 
 def _reversed_next(o, kind: int, quiet: i64):
-    if kind == _ADAPTER_LIST_REVERSE:
-        source = _state_word(o, _STATE_SOURCE)
-        word = _state_word(o, _STATE_AT)
-        if is_tagged_int(word) != 0 and untag_int(word) >= 0 and _type_of(source) == PY_TYPE_LIST:
-            last = pcc_list_item_alone(source, untag_int(word))
-            if ptr_is_null(last) == 0:
-                _state_set_int(o, _STATE_AT, untag_int(word) - 1)
-                return last
     seq = py_instance_get_field(o, _STATE_SOURCE)
     if ptr_is_null(seq) != 0:
         return null()
@@ -1925,14 +1937,18 @@ def _reversed_next(o, kind: int, quiet: i64):
     if kind == _ADAPTER_DICT_REVERSE and _dict_reverse_changed(o) != 0:
         py_decref(seq)
         return null()
-    if kind == _ADAPTER_LIST_REVERSE and is_tagged_int(_state_word(o, _STATE_AT)) != 0:
-        place: int = untag_int(_state_word(o, _STATE_AT))
-        if place >= 0:
-            found = py_list_get(seq, place)
-            if ptr_is_null(found) == 0:
-                _state_set_int(o, _STATE_AT, place - 1)
-                py_decref(seq)
-                return found
+    if kind == _ADAPTER_LIST_REVERSE:
+        word = _state_word(o, _STATE_AT)
+        if is_tagged_int(word) != 0:
+            place: int = untag_int(word)
+            if place >= 0:
+                found = pcc_list_item_alone(seq, place)
+                if ptr_is_null(found) != 0:
+                    found = py_list_get(seq, place)
+                if ptr_is_null(found) == 0:
+                    _state_set_int(o, _STATE_AT, place - 1)
+                    py_decref(seq)
+                    return found
     at = py_instance_get_field(o, _STATE_AT)
     if ptr_is_null(at) != 0:
         py_decref(seq)
@@ -2034,9 +2050,14 @@ def _adapter_new(kind: int):
 
 
 def _state_give(o, field: int, value) -> None:
-    """Move the caller's reference to ``value`` into a state field of ``o``,
-    which is new, holds nothing there and that nobody else has."""
-    store_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE, value)
+    """Move the caller's reference to a tracked iterator's state field.
+
+    The new object may already be observed by the collector. Publish the
+    retained field owner under the ordinary field transaction, then release
+    the caller's owner after unlocking; the new field owns exactly one.
+    """
+    pcc_gc_store_field_ptr(o, ptr_add(o, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE), value)
+    py_decref(value)
 
 
 @c_abi_export("py_iter_coroutine_wrapper")
@@ -2648,7 +2669,7 @@ def _range_make(start, stop, step):
     made = _adapter_new(_RANGE_CLASS)
     if (ptr_is_null(made) == 0 and is_tagged_int(start) != 0 and is_tagged_int(stop) != 0
             and is_tagged_int(step) != 0 and is_tagged_int(length) != 0):
-        # Small ints own nothing, and nobody else has the new object.
+        # Small ints own no count; the tracked fields still use the scan's stripe.
         _state_set_int(made, _RANGE_FIELD_START, untag_int(start))
         _state_set_int(made, _RANGE_FIELD_STOP, untag_int(stop))
         _state_set_int(made, _RANGE_FIELD_STEP, untag_int(step))

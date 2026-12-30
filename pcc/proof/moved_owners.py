@@ -10,13 +10,15 @@ is appended is the list's, or the list counts one and the caller's is released.
 ``fields_apart``: a new iterator gets each of its
 references into a field of its own.
 
-So a reference is neither lost nor in two places, and no count changes on the
-way. ``moved_owners_source.py`` has the places from the runtime.
+A successful iterator move retains the field owner under its transaction and
+then releases the caller's owner; its net counted ownership is unchanged.
+The place theorem remains a statement about distinct fields of a new
+iterator. ``moved_owners_source.py`` has the places from the runtime.
 """
 from __future__ import annotations
 
 from pcc.proof.moved_owners_source import (
-    enumerate_fields, fields, filter_fields, given_added, given_released, pair_lost, pair_places, reversed_fields, take_length, take_to, zip_or_map_fields,
+    enumerate_fields, fields, filter_fields, given_added, given_released, iterator_added, iterator_released, pair_lost, pair_places, reversed_fields, take_length, take_to, zip_or_map_fields,
 )
 from pcc.proof.prelude import And, Both, Eq, Refl, trans
 from pcc.proof.runtime import Bool, Nat, linear
@@ -71,3 +73,10 @@ def apart(words: list[Nat], most: Nat) -> Bool:
 def fields_apart() -> And[Eq[apart(zip_or_map_fields(), fields()), True], And[Eq[apart(enumerate_fields(), fields()), True],
                           And[Eq[apart(filter_fields(), fields()), True], Eq[apart(reversed_fields(), fields()), True]]]]:
     return Both(Refl(), Both(Refl(), Both(Refl(), Refl())))
+
+
+def iterator_given_once(counted: Bool) -> Eq[iterator_added(counted), iterator_released(counted)]:
+    if counted:
+        return Refl()
+    else:
+        return Refl()

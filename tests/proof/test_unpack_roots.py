@@ -127,7 +127,7 @@ def test_a_wrong_position_has_no_proof(old, new):
     (DROP, DROP.replace('py_decref', 'py_incref')),
     (KEEP, KEEP.replace('    py_unpack', '    py_decref(its)\n    py_unpack')),
     (KEEP, KEEP.replace('count, owned', 'count, 0')),
-    ('    if py_tuple_len(its) != count:\n        return 1\n', ''),
+    ('    if py_tuple_len(its) != count:\n        py_decref(its)\n        return 1\n', ''),
     ('count > _UNPACK_WORDS or ', ''),
     (LIST + '        pcc_list_unlock(source)\n', '        pcc_list_unlock(source)\n' + LIST),
     ('        if load_i64(source, PYTUPLEOBJECT_LEN_OFFSET) != count:\n            return 0\n        while',

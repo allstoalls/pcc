@@ -35,6 +35,16 @@ def given_released(taken: Bool) -> Nat:
     return 0 if taken else 1
 
 
+def iterator_added(counted: Bool) -> Nat:
+    """The retaining field transaction adds the field's owner."""
+    return 1 if counted else 0
+
+
+def iterator_released(counted: Bool) -> Nat:
+    """After publication the caller's owner is released."""
+    return 1 if counted else 0
+
+
 def fields() -> Nat:
     """How many fields an iterator has."""
     return 4

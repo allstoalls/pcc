@@ -4,9 +4,11 @@
 tuple, ``_list_take`` moves one behind the items of a list, for
 ``pcc_list_append_new`` the one that its caller gives away, and the makers of
 map, filter, zip, enumerate and reversed move theirs into the fields of a new
-iterator. Nothing is counted on these ways. This translator reads from the
+iterator. The iterator field transaction retains then releases the caller's
+owner, without a net change in its count. This translator reads from the
 source the places that they write, the new length and the references that are
-released without a tuple.
+released without a tuple, and checks that publication precedes the caller's
+release.
 
 A digest covers everything else, such as the lock of the list, the room in it,
 and that nobody else has the new object yet. After a change there, review the
@@ -127,6 +129,14 @@ def project(texts=None):
     require(ways['added'][0] == 'py_list_append(lst, item)', 'order of the append')
     left[0].body = [node for node in left[0].body if ast.unparse(node) != release]
     given.body = [node for node in given.body if ast.unparse(node) != release]
+    move = functions['_state_give']
+    body = [ast.unparse(node) for node in move.body]
+    require(body == [
+        'pcc_gc_store_field_ptr(o, ptr_add(o, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE), value)',
+        'py_decref(value)',
+    ], 'iterator field retain then release')
+    terms['iterator_added'] = str(len(calls(move, 'pcc_gc_store_field_ptr')))
+    terms['iterator_released'] = str(len(calls(move, 'py_decref')))
     for name, maker in (('zip_or_map', '_map_or_zip_new'), ('enumerate', '_enumerate_new'), ('filter', 'py_filter_of'), ('reversed', '_reversed_of')):
         terms[name] = fields(functions[maker], numbers)
     return terms, {name: digest(node) for name, node in functions.items()}
@@ -136,9 +146,9 @@ LOCKS = {
     'pcc_tuple_of_two': '3c3444fda47d8c1dd9ce8d48957462f237a79c8a0f713de6c61810add48e0f1c',
     '_list_take': '86647ba348368c345efb74172c2e3da784c29f8a4d66b9c92d1c262d2707b152',
     'pcc_list_append_new': '1ab3ae3949619b0fd899858e3b0807bcc8b8afa97b6a0080fd1ec8fde82cb3d8',
-    '_state_set_int': 'dc2e1ced1545555c8fbe2bba3cf7c9c50a06723f460a04d528e355c4037aec2f',
+    '_state_set_int': '82a99086b0f0fef5364a8fab5b52c917dfab95e414031e3536105816b6e0b4e5',
     '_adapter_new': 'e7e80d0ffe455efe0a903b8b6a3a3ea5d5e8f22ad791521aa6248d29a2c50582',
-    '_state_give': 'c645de37186793a0e5909198ae9f46b8b5de106df5657187f55eb087e4509066',
+    '_state_give': 'dc97cb7addf107d886d3455b5f54f01ea7ac3c48856c3aa9fd99a648c8353db7',
     '_map_or_zip_new': '25e0e7a6cb551195c9f26ec7519d7d10621df45d41283f7877477ea6137f98e8',
     'py_filter_of': '364eea95ab8834ffee52615e1dd32fc88cd3e552745b766f3a72667f8f1f7a46',
     '_enumerate_new': '0e9d0325a3f555aa91962afe9697fcf6fc0d215e792ad00b26f7a02675ee9a13',
@@ -181,6 +191,16 @@ def given_added(taken: Bool) -> Nat:
 def given_released(taken: Bool) -> Nat:
     """How often it releases the one of its caller."""
     return {released_taken} if taken else {released}
+
+
+def iterator_added(counted: Bool) -> Nat:
+    """The retaining field transaction adds the field's owner."""
+    return {iterator_added} if counted else 0
+
+
+def iterator_released(counted: Bool) -> Nat:
+    """After publication the caller's owner is released."""
+    return {iterator_released} if counted else 0
 
 
 def fields() -> Nat:

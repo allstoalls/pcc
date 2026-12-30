@@ -2,7 +2,8 @@
 
 py_unpack_into_roots retains each item of a tuple or list and keeps it in a
 word of ``taken``. _zip_unpack keeps there what each iterator of a zip()
-answers, and releases these owners when an iterator ends or fails.
+answers, and releases these owners when an iterator ends or fails. It also
+holds its source tuple with a retained snapshot until each exit.
 py_unpack_store_roots stores each word in its root and releases the old value
 of a root whose bit is set in ``owned``. py_unpack_any_into_roots stores what
 an iterator gives in empty roots and asks for one item more.
@@ -102,7 +103,8 @@ def stepping(node):
     require(ast.unparse(address).startswith('PYTUPLEOBJECT_ITEMS_OFFSET + '), 'iterator')
     iterator = scaled(address.right)
     ending = node.body[1].body
-    require(len(ending) == 4 and ast.unparse(ending[0]) == 'ended: int = index', 'position without an item')
+    require(len(ending) == 5 and ast.unparse(ending[0]) == 'ended: int = index', 'position without an item')
+    require(ast.unparse(ending[-2]) == 'py_decref(its)', 'release the source snapshot after item cleanup')
     release = ending[1]
     require(isinstance(release, ast.While) and ast.unparse(release.test) == 'index > 0'
             and len(release.body) == 2, 'releasing loop')
@@ -187,7 +189,7 @@ def project(changed=None):
 LOCKS = {
     'py_unpack_into_roots': '0de3dc7de1d65aa0561218d88340907303cd67d8f01105effb43270fd6bee6e1',
     'py_unpack_store_roots': '42d2cd91b5719e69cd6e2f3e5de31afa5533f5d8e57c392d82169cc868c4ff2c',
-    '_zip_unpack': 'ff66cb6f689793fe452162184335e3e37076d19d14bb0c0f5c6896aee0348104',
+    '_zip_unpack': 'f97f6219b527810592815395b749bfca2b83ecef783a6d42d982888644ba4ec5',
     'py_unpack_any_into_roots': 'c920bc3b2fc805f4dc887141ac23196d5c8b4a0d06307d5d068d7d46662ac81c',
 }
 
