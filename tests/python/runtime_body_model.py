@@ -35,7 +35,6 @@ EXTERN_DEFAULTS = {
     # drop scope. The active transfer is exercised by its own native tests.
     "pcc_gc_defer_last_drop": lambda value: 0,
     "pcc_thread_owns_stopped_world": lambda: 0,
-    "pcc_gc_alloc_stage_thread_exit": lambda: None,
     # An exact object-family allocator cell keeps its object node in its
     # slab's record (pcc_allocator_object_node_record_*), indexed by one key
     # word. Model memory has no object slabs: every modeled object lies

@@ -302,13 +302,6 @@ def test_frame_registry_has_one_strict_source_owner():
     assert FREESTANDING_GC_THREAD_LOCAL_GLOBALS == TLS_STORAGE_SYMBOLS | set(OTHER_GC_TLS_STORAGE) | {
         "pcc_gc_deferred_drop_scope",
         "pcc_gc_cms_worker_current", "pcc_gc_pressure_image_depth", "pcc_gc_pressure_owner",
-        "pcc_gc_gray_local_batch",
-        # The allocation staging ring of freestanding_gc_alloc_stage.
-        "pcc_gc_alloc_stage_local_ring",
-        "pcc_gc_deferred_free_active", "pcc_gc_deferred_free_head",
-        "pcc_gc_deferred_free_tail", "pcc_gc_deferred_free_pending_count",
-        "pcc_gc_deferred_free_pending_bytes", "pcc_gc_deferred_free_local_attempts",
-        "pcc_gc_deferred_free_local_fallbacks",
         # Per-thread accounting storage from the runtime ABI.
         "pcc_gc_tls_alloc_debt", "pcc_gc_tls_alloc_pushes",
     }

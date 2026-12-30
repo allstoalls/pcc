@@ -479,9 +479,7 @@ def _special_lookup_locked(cls, name, record, start_index: int = 0):
                 entry: int = 0
                 while entry < used:
                     offset: int = entry * DICTENTRY_SIZE
-                    # Dictionary entries own their keys. GC3 forwarding must
-                    # transfer that slot's reference, not just heal a borrowed
-                    # raw copy or overwrite it with the uncounted read barrier.
+                    # Dictionary entries own their keys.
                     key = pcc_gc_resolve_root_slot_unlocked(ptr_add(entries, offset + DICTENTRY_KEY_OFFSET), 0)
                     if _special_name_equal(key, name, length) != 0:
                         slot = ptr_add(entries, offset + DICTENTRY_VALUE_OFFSET)

@@ -244,9 +244,9 @@ pcc_gc_object_is_known = extern("pcc_gc_object_is_known", (c_ptr,), c_int64)
 
 
 def _untracked_task_object_is_known(o, backend: int) -> int:
-    """pcc_gc_object_is_known for an untracked task object, lock-free on GC0.
+    """pcc_gc_object_is_known for an untracked task object, lock-free.
 
-    GC0 publishes its object index for lock-free readers, and every caller
+    The object index is published for lock-free readers, and every caller
     here holds a reference to ``o``, which keeps it in the index; the lock
     only ordered the lookup. A container transaction retains and releases
     values while holding its container lock, where the graph lock may not
@@ -353,22 +353,6 @@ def _note_unmanaged_refcount_op(operation: int) -> None:
                 pcc_platform_abort()
 
 
-def _gc_relocation_candidate(o) -> int:
-    if not _ptr_can_have_header(o):
-        return 0
-    return 1 if (load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & 2048) != 0 else 0
-
-
-def _gc_forwarding_population() -> int:
-    """Whether a value this thread holds may be a forwarded address.
-
-    Under the nonmoving protocol that is only inside the stop that moved
-    it, until its references are rewritten (pcc_gc_backend4_remap_owed):
-    edges kept for their grace epochs name sources nothing reaches.
-    """
-    return load_i32(global_addr("pcc_gc_forwarding_population"), 0)
-
-
 # Header layout, stable flags, and public type tags come from the generated
 # C-header-derived ABI module.  Collector-private state bits remain local to
 # their owning implementation because they are not part of PyObjectHeader's
@@ -392,30 +376,6 @@ def py_bool_from_bit(b: int):
     if b != 0:
         return global_load_ptr("py_True")
     return global_load_ptr("py_False")
-
-
-def _gc_graph_leaf_tag(tag: int) -> int:
-    if tag == PY_TYPE_ELLIPSIS or tag == PY_TYPE_NOTIMPLEMENTED:
-        return 1
-    if tag == PY_TYPE_NONE:
-        return 1
-    if tag == PY_TYPE_BOOL:
-        return 1
-    if tag == PY_TYPE_INT:
-        return 1
-    if tag == PY_TYPE_FLOAT:
-        return 1
-    if tag == PY_TYPE_STR:
-        return 1
-    if tag == PY_TYPE_COMPLEX:
-        return 1
-    if tag == PY_TYPE_BYTES:
-        return 1
-    if tag == PY_TYPE_BYTEARRAY:
-        return 1
-    if tag == PY_TYPE_CPY_HANDLE:
-        return 1
-    return 0
 
 
 @c_abi_export("pcc_gc_alloc")
@@ -464,11 +424,6 @@ def pcc_gc_alloc(size: int, type_tag: int, flags: int):
     if published == 0:
         if pcc_gc_pointer_register(obj) < 0:
             return null()
-    # The tracing collectors index the new object; GC0 keeps no index.
-    # Count-free GC1/GC2 stage it in this thread's ring and the next
-    # graph-lock holder that needs the index registers the batch.
-    # An object cell registers through its record without the graph lock
-    # under GC1/GC2 (pcc_gc_register_object_cell).
     # Tracking may rehash the object index, which is read without the lock;
     # with one thread the replaced table can go now.
     if ptr_is_null(global_load_ptr("pcc_py_gc_index_retired_tables")) == 0:
@@ -565,45 +520,18 @@ def pcc_gc_release(o) -> None:
     py_decref(o)
 
 
-def _heal_forwarded_field(slot, shell, copy) -> None:
-    """Point a container field at the GC3 copy of the shell it names.
-
-    GC3 counts a field's reference on the object the field names: promotion
-    heals a field by retaining the copy and releasing the shell
-    (pcc_gc_generational_promote_owned_slot_mode), and the forwarding node
-    holds its own reference on the copy. A plain store left the count on
-    the shell, so the field's later release took the node's reference and
-    the copy died while other fields still named the shell. Only GC3's
-    scalar copies (int, float, str, complex, bytes, bytearray) are forwarded,
-    and a field naming one is an owning data slot. The reader that swaps
-    the field moves the count; a reader that loses the swap moves nothing.
-    """
-    py_incref(copy)
-    if atomic_cas_i64(slot, 0, ptr_to_int(shell), ptr_to_int(copy), "acq_rel", "acquire") == ptr_to_int(shell):
-        py_decref(shell)
-    else:
-        py_decref(copy)
-
-
 @c_abi_export("pcc_gc_load_ptr")
 def pcc_gc_load_ptr(owner, slot):
     if ptr_is_null(slot):
         return null()
-    v = load_ptr(slot, 0)
-    if load_i32(global_addr("pcc_gc_read_barrier_enabled"), 0) == 0:
-        return v
-    backend: int = 0
-    return v
+    return load_ptr(slot, 0)
 
 
 @c_abi_export("pcc_gc_load_borrowed_ptr")
 def pcc_gc_load_borrowed_ptr(owner, slot):
     if ptr_is_null(slot):
         return null()
-    v = load_ptr(slot, 0)
-    if load_i32(global_addr("pcc_gc_read_barrier_enabled"), 0) == 0:
-        return v
-    return v
+    return load_ptr(slot, 0)
 
 
 @c_abi_export("pcc_gc_resolve_owned_ptr")
@@ -772,9 +700,8 @@ def pcc_gc_store_field_ptr_if_empty(owner, slot, value) -> int:
 
 
 # StorePlan keeps its 128-byte ABI: new/old RC records occupy 0..111, then
-# backend, mode and commit state. Count-free stores use only the published
-# value and this tail. Clear unused records once: conservative stack scanning
-# must not interpret old frame contents as additional live object addresses.
+# the collector's number and the commit state. Clear unused records once: old
+# frame contents must not look like live object addresses.
 # Local scalar layout names fold to immediates; module globals would add loads.
 
 
@@ -782,13 +709,10 @@ def pcc_gc_store_field_ptr_if_empty(owner, slot, value) -> int:
 def pcc_gc_store_root_plan_init(plan, backend: int) -> None:
     _STORE_PLAN_BYTES: i64 = 128
     _STORE_PLAN_BACKEND: i64 = 112
-    _STORE_PLAN_MODE: i64 = 120
-    _STORE_PLAN_COUNT_FREE: i64 = 1
     if ptr_is_null(plan) != 0:
         return
     memset(plan, 0, _STORE_PLAN_BYTES)
     store_i64(plan, _STORE_PLAN_BACKEND, backend)
-    store_i32(plan, _STORE_PLAN_MODE, 0)
 
 
 @c_abi_export("pcc_gc_store_ptr_plan_init")
@@ -798,55 +722,13 @@ def pcc_gc_store_ptr_plan_init(plan, owner, backend: int) -> None:
         pcc_diagnostics_runtime_log_event_code(2, 3, backend, 0, owner)
 
 
-def _gc4_old_slot_is_releasable(value) -> int:
-    if pcc_gc_object_is_known_no_lock(value) != 0:
-        return 1
-    # GC0 objects predate the tracing index after a collector-mode switch.
-    # Exact managed provenance covers both slabs and large direct allocations.
-    # A live, nonforwarded positive owner remains releasable even when it is
-    # a container rather than a leaf. Never dereference unknown addresses.
-    if pcc_gc_pointer_is_managed(value) == 0:
-        return 0
-    flags: int = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET)
-    if (flags & (524288 | 2048)) == 0:
-        if load_i64(value, PYOBJECTHEADER_REFCOUNT_OFFSET) > 0:
-            return 1
-    # Graph leaves intentionally have no tracing-index node. Allocation
-    # provenance still proves their header is live; their slot owner must
-    # reach the ordinary decref checks just like a tracked object's owner.
-    # Preserve the existing checked leaf path for terminal headers.
-    return _gc_graph_leaf_tag(load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET))
-
-
 def _pcc_gc_store_plan_commit_locked(plan, owner, slot, value) -> int:
-    _STORE_PLAN_VALUE: i64 = 0
-    _STORE_PLAN_BACKEND: i64 = 112
-    _STORE_PLAN_MODE: i64 = 120
     _STORE_PLAN_STATE: i64 = 124
     if ptr_is_null(plan) != 0 or ptr_is_null(slot) != 0:
         return 0
     if load_i32(plan, _STORE_PLAN_STATE) != 0:
         return 0
     store_i32(plan, _STORE_PLAN_STATE, 1)
-    backend: int = load_i64(plan, _STORE_PLAN_BACKEND)
-    if backend == 1 or backend == 2 or backend == 3 or backend == 4:
-        pcc_gc_note_store()
-    if backend == 4:
-        if _gc_forwarding_population() > 0 and _gc_relocation_candidate(value) != 0:
-            value = value
-    if load_i32(plan, _STORE_PLAN_MODE) != 0:
-        # The existing no-RC prepare/finish routines have no ownership effect.
-        # Keep relocation and the insertion barrier, but do not initialize RC
-        # records or inspect the old reference solely to release nothing.
-        store_ptr(plan, _STORE_PLAN_VALUE, value)
-        # This transaction already owns the graph lock. Immediate values have
-        # no edges; an idle root has no marking work. Keep the owner-aware
-        # barrier for heap fields because generation recording is independent
-        # of the major-mark flag. No nested lock or provenance probe is needed
-        # for the root case while this same outer lock keeps the phase stable.
-        store_ptr(slot, 0, value)
-        store_i32(plan, _STORE_PLAN_STATE, 3)
-        return 1
     _py_incref_prepare(value, plan)
     if load_i64(plan, 48) != 0:
         # Debug-invalid value: the store note and the deferred diagnostic
@@ -854,9 +736,6 @@ def _pcc_gc_store_plan_commit_locked(plan, owner, slot, value) -> int:
         return 0
     old = load_ptr(slot, 0)
     store_ptr(slot, 0, load_ptr(plan, 0))
-    if ptr_is_null(old) == 0 and is_tagged_int(old) == 0:
-        if backend == 4 and _gc4_old_slot_is_releasable(old) == 0:
-            old = null()
     _py_decref_prepare(old, ptr_add(plan, 56))
     store_i32(plan, _STORE_PLAN_STATE, 3)
     return 1
@@ -883,45 +762,19 @@ def _pcc_gc_store_plan_commit_sentinel_aware_locked(
     docs/investigations/runtime-module-optimizer-throughput.md.
 
     Everything the barrier really owes is kept: the store note, the slot write
-    barrier with today's arguments, the relocation read for a real value, the
-    backend-4 known-object guard, and a real old value's release.
+    barrier with today's arguments, and a real old value's release.
     """
-    _STORE_PLAN_VALUE: i64 = 0
-    _STORE_PLAN_BACKEND: i64 = 112
-    _STORE_PLAN_MODE: i64 = 120
     _STORE_PLAN_STATE: i64 = 124
     if ptr_is_null(plan) != 0 or ptr_is_null(slot) != 0:
         return 0
     if load_i32(plan, _STORE_PLAN_STATE) != 0:
         return 0
     store_i32(plan, _STORE_PLAN_STATE, 1)
-    backend: int = load_i64(plan, _STORE_PLAN_BACKEND)
-    if backend == 1 or backend == 2 or backend == 3 or backend == 4:
-        pcc_gc_note_store()
-    if load_i32(plan, _STORE_PLAN_MODE) != 0:
-        if ptr_eq(value, sentinel) == 0:
-            if _gc_forwarding_population() > 0 and _gc_relocation_candidate(value) != 0:
-                value = value
-        store_ptr(plan, _STORE_PLAN_VALUE, value)
-        # This transaction already owns the graph lock. Immediate values have
-        # no edges; an idle root has no marking work. Keep the owner-aware
-        # barrier for heap fields because generation recording is independent
-        # of the major-mark flag. No nested lock or provenance probe is needed
-        # for the root case while this same outer lock keeps the phase stable.
-        store_ptr(slot, 0, value)
-        store_i32(plan, _STORE_PLAN_STATE, 3)
-        return 1
     if ptr_eq(value, sentinel) != 0:
-        # A sentinel carries no forwarding entry and needs no incref.  The
+        # A sentinel needs no incref.  The
         # reset keeps the plan's finish inert.
         _py_refcount_prepared_reset(plan, value)
     else:
-        if backend == 4:
-            if (
-                _gc_forwarding_population() > 0
-                and _gc_relocation_candidate(value) != 0
-            ):
-                value = value
         _py_incref_prepare(value, plan)
         if load_i64(plan, 48) != 0:
             return 0
@@ -929,9 +782,6 @@ def _pcc_gc_store_plan_commit_sentinel_aware_locked(
     store_ptr(slot, 0, load_ptr(plan, 0))
     if ptr_eq(old, sentinel) != 0:
         old = null()
-    if ptr_is_null(old) == 0 and is_tagged_int(old) == 0:
-        if backend == 4 and _gc4_old_slot_is_releasable(old) == 0:
-            old = null()
     _py_decref_prepare(old, ptr_add(plan, 56))
     store_i32(plan, _STORE_PLAN_STATE, 3)
     return 1
@@ -958,7 +808,6 @@ def pcc_gc_store_ptr_plan_commit_locked(plan, owner, slot, value) -> int:
 
 def _pcc_gc_store_plan_finish(plan, emit_store_log: int) -> None:
     _STORE_PLAN_BACKEND: i64 = 112
-    _STORE_PLAN_MODE: i64 = 120
     _STORE_PLAN_STATE: i64 = 124
     if ptr_is_null(plan) != 0:
         return
@@ -973,8 +822,6 @@ def _pcc_gc_store_plan_finish(plan, emit_store_log: int) -> None:
         pcc_diagnostics_runtime_log_event_code(
             2, 3, load_i64(plan, _STORE_PLAN_BACKEND), 0, null()
         )
-    if load_i32(plan, _STORE_PLAN_MODE) != 0:
-        return
     _py_incref_finish(plan)
     if (state & 2) != 0:
         _py_decref_finish(ptr_add(plan, 56))
@@ -1924,14 +1771,12 @@ def _gc_full_pending(tracked: int) -> int:
 
 
 def _gc_maybe_auto_collect() -> None:
-    # The automatic collection pending for GC0..GC3 (they share the flag
-    # that compiled gates poll with GC4's automatic step). py_gc_track
-    # schedules GC0's and GC3's from tracking growth; GC1/GC2's collector
-    # thread requests the sweep of each mark it completes. One thread takes
-    # the request and collects with the world stopped, as an explicit
+    # The automatic collection pending in the flag that compiled gates poll.
+    # py_gc_track schedules it from tracking growth. One thread takes the
+    # request and collects with the world stopped, as an explicit
     # gc.collect() does. A collection already in progress (its finalizers
-    # reach gates too) or a disabled collector drops it; the next growth or
-    # completed mark requests another.
+    # reach gates too) or a disabled collector drops it; the next growth
+    # requests another.
     if pcc_thread_no_park_depth() != 0 or pcc_py_gc_minor_graph_lock_depth() != 0 or pcc_thread_owns_stopped_world() != 0:
         return
     pending = global_addr("pcc_gc_auto_step_pending")
@@ -2227,8 +2072,7 @@ def pcc_gc_collect(reason: int) -> int:
         pcc_diagnostics_runtime_log_event_code(2, 1, reason, backend, null())
     _pcc_gc_fire_callbacks(cstr("start"), 5, reason, 0, 0, 0)
     collected: int = 0
-    # G-P3: time backend 0's explicit cycle collect (its only
-    # pause-like window) so pause telemetry covers all backends.
+    # G-P3: time the explicit cycle collect (its only pause-like window).
     # A collection a finalizer asks for does nothing and is not counted.
     counted: int = 1 if atomic_load_i32(global_addr("py_gc_collecting"), 0, "acquire") == 0 else 0
     pcc_gc_tracked_count_flush()
@@ -2273,9 +2117,7 @@ def pcc_gc_pin_slot_for_take(slot, keep_pinned: int) -> int:
     if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
         return PY_FLAG_GC_PINNED if keep_pinned != 0 else 0
     if load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0:
-        # Nothing can move the object between the load and the pin: GC0 and
-        # the nonmoving GC1/GC2 never relocate, and a count-free collector
-        # keeps in place what this thread's stack slot names.
+        # Nothing can move the object between the load and the pin.
         prior: int = PY_FLAG_GC_PINNED
         if keep_pinned == 0:
             prior = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_PINNED
@@ -2912,8 +2754,8 @@ def _py_decref_checked_tail(o) -> None:
             if pcc_dealloc_alone(o, last_tag) == 0:
                 _finish_dead(o, last_tag, last_flags, 0)
             return
-    # Terminal counts, tracing/moving collectors and diagnostic modes retain
-    # their complete prepare/finish and finalization paths.
+    # Terminal counts and diagnostic modes retain their complete
+    # prepare/finish and finalization paths.
     # As in py_incref; a count that would reach zero keeps the full path, so
     # deallocation, weakrefs and resurrection are untouched.
     if (
@@ -2997,8 +2839,8 @@ def _known_ref_checks() -> int:
 def pcc_gc_retain_known(o):
     """NEW ref for a proven initialized object, immortal, tagged value or NULL.
 
-    Verification and GC1-4 use the original checked path. GC0 shares the
-    refcount primitive; it needs no transaction record for a normal increment.
+    Verification uses the original checked path. A normal increment needs no
+    transaction record.
     """
     if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
         return o

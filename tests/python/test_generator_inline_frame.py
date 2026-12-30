@@ -10,35 +10,6 @@ from tests.owned_c_execution import compile_owned_c_with_runtime
 from tests.python.test_generator_frame_default_bulk import PROGRAM
 
 
-@pytest.mark.parametrize("proven,flags,refs,expected", (
-    (False, 0, 1, 0),
-    (True, 0, 1, 1),
-    (True, 2048, 1, 0),
-    (True, 524288, 1, 0),
-    (True, 0, 0, 0),
-    (True, 0, -1, 0),
-))
-def test_switched_container_release_requires_live_proven_header(proven, flags, refs, expected):
-    from tests.python.test_foreign_address_leases import RUNTIME, _functions
-
-    def load_header(value, offset):
-        assert proven, "an unknown address must not be dereferenced"
-        return {0: refs, 8: 5, 12: flags}[offset]
-
-    namespace = dict(
-        pcc_gc_object_is_known_no_lock=lambda value: 0,
-        pcc_gc_pointer_is_managed=lambda value: int(proven),
-        load_i32=load_header,
-        load_i64=load_header,
-        PYOBJECTHEADER_FLAGS_OFFSET=12,
-        PYOBJECTHEADER_REFCOUNT_OFFSET=0,
-        PYOBJECTHEADER_TYPE_TAG_OFFSET=8,
-        _gc_graph_leaf_tag=lambda tag: 0,
-    )
-    _functions(RUNTIME / "py_obj.py", {"_gc4_old_slot_is_releasable"}, namespace)
-    assert namespace["_gc4_old_slot_is_releasable"](4096) == expected
-
-
 @pytest.mark.integration
 def test_inline_factory_preserves_python_lifetimes(tmp_path, monkeypatch, pcc_runtime_archive):
     monkeypatch.delenv("PCC_INLINE_GENERATOR_FRAMES", raising=False)

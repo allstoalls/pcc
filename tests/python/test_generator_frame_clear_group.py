@@ -8,9 +8,6 @@ NATIVE_SHAPES = r'''
 #include "py_internal.h"
 #include <stdio.h>
 #include <stdint.h>
-extern int32_t pcc_gc_backend4_no_refcounts, pcc_gc_backend_frozen;
-extern int32_t pcc_log_init_state, pcc_diagnostics_runtime_log_fast_state;
-extern int32_t pcc_gc_refcount_provenance_probe;
 extern int64_t pcc_py_gc_minor_graph_lock_depth(void);
 extern int64_t pcc_thread_no_park_depth(void);
 static PyObject *seed(int index) {
@@ -19,7 +16,6 @@ static PyObject *seed(int index) {
     return py_int_from_i64(index + 41);
 }
 int main(void) {
-    int backend = pcc_gc_backend();
     py_gc_disable();
     PyObject *roots[3] = {0};
     int32_t map[1] = {3};
@@ -28,10 +24,6 @@ int main(void) {
     roots[1] = py_list_new(0);
     roots[2] = py_exc_new(19, "preserved");
     if (!roots[0] || !roots[1] || !roots[2]) return 1;
-    int admitted = backend >= 3 && pcc_gc_backend_frozen && pcc_gc_backend4_no_refcounts
-        && pcc_log_init_state == 2 && !pcc_diagnostics_runtime_log_fast_state
-        && !pcc_gc_refcount_provenance_probe;
-    if (backend >= 3 && !pcc_gc_refcount_provenance_probe && !pcc_diagnostics_runtime_log_fast_state && !admitted) return 2;
     for (int i = 0; i < 18; i++)
         if (i % 3 == 2 && !py_mem_ptr_is_tagged_int(seed(i))) return 13;
     int counts[] = {0, 1, 2, 15, 16, 17, 18};
@@ -40,7 +32,7 @@ int main(void) {
         int count = counts[test];
         py_raise(roots[2]);
         int result = py_gen_frame_clear_group(roots[0], 0, count);
-        if (result != (admitted && count >= 2 && count <= 16)) return 3;
+        if (result != (count >= 2 && count <= 16)) return 3;
         if (py_current_exception() != roots[2]) return 4;
         py_clear_exception();
         for (int i = 0; i < 18; i++) {

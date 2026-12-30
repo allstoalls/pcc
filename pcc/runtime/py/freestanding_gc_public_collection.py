@@ -110,11 +110,8 @@ def pcc_gc_config_ensure() -> i64:
         pcc_platform_getenv(cstr("PCC_GC_MINOR_ALLOC_MAX")),
         16, 16, 1073741824,
     )
-    # -1 (unset) trusts the caller. The probe checked that a refcount
-    # operation names a managed object, which a counting relocating
-    # collector could reach at a pre-move address; every collector but GC0
-    # is count-free (tracing_only above) and counts nothing, and GC0 never
-    # moves. An explicit setting still audits.
+    # -1 (unset) trusts the caller. The probe checks that a refcount
+    # operation names a managed object. An explicit setting audits.
     refcount_probe: i64 = pcc_gc_config_parse_env_i32(
         pcc_platform_getenv(cstr("PCC_GC_REFCOUNT_PROVENANCE_PROBE")), -1, -1, 3
     )

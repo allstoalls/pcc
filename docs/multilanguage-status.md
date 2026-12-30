@@ -92,7 +92,7 @@ deliberate non-skip validation must execute the changed source.
 
 NumPy source preprocessing stops at generated `_numpyconfig.h` and `stdarg.h`.
 orjson yyjson preprocessing/parsing passes; Rust build/import remains blocked.
-Their complete owned builds/imports, native pcc1 and full five-GC acceptance
+Their complete owned builds/imports, native pcc1 and full GC acceptance
 remain open. Latest user direction puts execution in CI, not local test runs.
 Keep original failures and reference disagreements; do not weaken assertions,
 resource limits or prerequisites. Interim commits use `[skip ci]`; validation

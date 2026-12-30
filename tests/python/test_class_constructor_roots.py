@@ -263,15 +263,6 @@ def test_constructor_message_append_uses_bounded_stack_bytes():
         memory.store_byte(message, 200, 0)
 
 
-def test_class_constructor_reloads_mro_after_payload_relocation():
-    memory=_C3Memory(force=True)
-    parent=memory.klass("parent",[memory.root])
-    result=memory.construct([parent])
-    assert result.alive and result.fields[48].fields[8] is memory.parents[0]
-    assert memory.moves==1
-    assert not memory.frames and not memory.handles and memory.pin_metric==0
-
-
 def test_managed_bases_give_the_class_one_metaclass_owner():
     memory = _C3Memory()
     meta = memory.klass("Meta", [memory.root])

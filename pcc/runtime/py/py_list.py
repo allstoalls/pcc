@@ -236,10 +236,9 @@ def _list_lock(lst) -> None:
     """Lock ``lst`` for a transaction on its own length, capacity and items.
 
     pcc_gc_fix_backend sets pcc_gc_list_container_mode before the first
-    object exists: GC0 without the refcount provenance probe takes the
-    list's container lock; the tracing and moving collectors (whose markers
-    and relocation take the graph lock) and the probe (whose checked lease
-    path takes it inside a transaction) keep the graph lock. Every site that
+    object exists: without the refcount provenance probe a transaction takes
+    the list's container lock; the probe (whose checked lease path takes the
+    graph lock inside a transaction) keeps the graph lock. Every site that
     reads or writes a list's length, capacity or items goes through
     _list_lock or pcc_list_lock, so a list keeps one discipline for the
     process. The flag is read inline here: a mode function was not inlined,
@@ -667,9 +666,7 @@ def _native_body_py_list_from_owned_roots(sources, count: i64, output) -> i64:
     while index < count:
         # Reload authoritative roots after the lock's possible parking edge.
         # No raw element pointer crosses a lock release or loop safepoint.
-        # GC0 cannot scan this private owner concurrently. GC1/GC2 can:
-        # their shape and source-root transfer use the marker's container
-        # transaction. Relocating collectors retain their graph transaction.
+        # No collection scans this private owner concurrently.
         locked = load_ptr(output, 0)
         if private_gc0 == 0:
             _list_lock(locked)
@@ -736,7 +733,7 @@ def _append_rooted_slots(
         pcc_gc_store_ptr_plan_init(
             store_plan, load_ptr(list_slot, 0), pcc_gc_backend()
         )
-        # The list lock serializes mutations on every backend.
+        # The list lock serializes mutations.
         locked = load_ptr(list_slot, 0)
         _list_lock(locked)
         if caller_item_root != 0:
@@ -781,12 +778,7 @@ def _append_rooted_slots(
 
 
 def _container_fast_admitted() -> int:
-    """GC0's container transactions also serve the nonmoving count-free GC1/GC2.
-
-    Both keep every list in place under its own container lock. GC0 retains
-    with one atomic add; GC1/GC2 retain by reachability, and their first
-    store shades while a cycle is active (pcc_gc_try_init_ptr_locked).
-    """
+    """Whether container transactions run under the list's own lock."""
     if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
         return 0
     return load_i32(global_addr("pcc_gc_refcount_atomic"), 0)
@@ -1257,8 +1249,7 @@ def _list_get_owned_rooted(lst, i: int, raising: int):
     _list_unlock(locked)
     pcc_gc_retain_plan_finish(retain_plan)
     if ptr_is_null(result_handle) != 0:
-        # GC0/1/2 cannot relocate, and the count-free GC3/GC4 do not move
-        # what this stack slot holds: return the retained owner directly.
+        # Nothing moves: return the retained owner directly.
         return v
     return _list_get_finish(result_slot, result_handle)
 

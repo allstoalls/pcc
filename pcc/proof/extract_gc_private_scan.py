@@ -14,7 +14,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                'py_gen_frame_new': '987ba9e84c0a6d8f2b20e2851d4b5a0cd21b457988d7c0e9506404c1e4989419',
                'py_gen_frame_get': '9730fd9a5876960dab8a6f633a34b0e8a2d7a0c022bbc71be8d5fa4385194a16',
                'py_gen_frame_take': '7fc580b4b405be9d184dc8b73ec75afa0d5802fb2355af9cfddb8c04a2462c58',
-               'py_gen_frame_set': '6a0ec3f303b6bad2c33cb36d72bb6637d7b307029117875fdcf9d0876aa06a2b',
+               'py_gen_frame_set': '394cf0531e01462f7dc5e59b857e8aff46f223f3cb38b57c94565c6b4329a5f2',
                'py_gen_frame_save': 'e56df753204770652819525a3d29bc77958da16e618390450d628b295b182dde',
                'py_gen_frame_move': 'f022e63ad0de52a57cae20e7a411f16b54b254b6905efaabe58c78b3ab60562b',
                'py_gen_frame_take_group': '6f7178c4142d8a5b21ca71911b70dc751370731c4417e499e0c5f3ba9f0012c7',

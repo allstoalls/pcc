@@ -40,9 +40,6 @@ pcc_gc_native_root_bind_range = extern(
 # archive linking need not retain this module's initialization for 40/128/8.
 # The equality/pop/remove entries keep a frame for candidate and result
 # cells. A membership scan that needs neither can finish before the frame.
-# pcc_gc_nonmoving_count_free (fixed with the collector) skips the activation
-# protocol for the nonmoving count-free GC1/GC2: their stopped-world seed and
-# remark scan every thread's stack conservatively, which covers these inputs.
 
 pcc_list_body_pcc_list_grow_for_mutation = extern(
     "pcc_list_body_pcc_list_grow_for_mutation", (c_ptr, c_int64), c_ptr

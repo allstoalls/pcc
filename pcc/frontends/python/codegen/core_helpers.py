@@ -206,12 +206,6 @@ class CoreHelperMixin:
             return
         if self._builder_block_is_terminated():
             return
-        # The stop request is the only one. The second request a poll used
-        # to read, pcc_gc_gray_worklist_flush_requested, asked the removed
-        # tracing collectors' mutators to publish their gray batches;
-        # nothing has set it since the one collector, yet every loop
-        # back edge loaded it and or-ed it in (6 instructions instead of 3,
-        # 512 polls per handler request).
         flag_gv = declare_runtime_global(self.module, "pcc_thread_stop_requested")
         flag = self.builder.load_atomic(
             flag_gv,

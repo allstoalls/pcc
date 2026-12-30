@@ -1,4 +1,4 @@
-"""Shared write-barrier and five-backend step dispatch policy."""
+"""Shared write-barrier and collection step dispatch policy."""
 
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
@@ -36,15 +36,7 @@ def _selected_backend() -> i64:
 
 @c_abi_export("pcc_gc_note_slot_write_barrier")
 def pcc_gc_note_slot_write_barrier(owner, slot, value) -> None:
-    """The store barrier of every tracing collector; GC0 owes none.
-
-    GC1-GC4 share one count-free mutator protocol: no object a running
-    thread names moves, so a store owes only the marking work of an active
-    cycle. A cycle's mark_active changes only in a stopped world, so a 0
-    read here is the answer a locked read would give. Since GC4 joined that
-    protocol (pcc_gc_fix_backend sets pcc_gc_nonmoving_count_free for every
-    tracing collector) it records no old-to-young edge here either.
-    """
+    """The store barrier: the one collector owes none."""
     if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
         return
     backend: i64 = _selected_backend()

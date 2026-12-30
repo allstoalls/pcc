@@ -2,7 +2,7 @@
 import pytest
 
 from tests.python.runtime_body_model import load_functions
-from tests.python.test_gc4_count_free_store_plans import SOURCE
+from tests.python.test_gc_store_plans import SOURCE
 
 
 @pytest.mark.parametrize("initialized", [False, True])

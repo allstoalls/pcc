@@ -423,10 +423,10 @@ def _set_scalar_gc0_locked(s, item, hash_value: int, mode: int) -> int:
 
 def _alloc_entries(capacity: int):
     # SetEntry is 16 bytes: i64 hash + ptr key.
-    # Private table trailer, not a PyObject* and not part of the GC4
-    # remembered payload span. All table allocations go through this owner.
-    # It detects a mutation across unlocked Python equality, including ABA
-    # from allocator reuse, without altering the public 48-byte set layout.
+    # Private table trailer, not a PyObject*. All table allocations go
+    # through this owner. It detects a mutation across unlocked Python
+    # equality, including ABA from allocator reuse, without altering the
+    # public 48-byte set layout.
     if capacity <= 0 or capacity > 576460752303423486:
         return null()
     total = capacity * 16 + 16
@@ -1363,7 +1363,6 @@ def _set_call_bulk_retire(owners, groups, capacity: int) -> None:
 def _set_call_exchange_locked(owner, field, root, dummy, backend: int) -> None:
     # Both slots OWN their values. Move, don't retain/release: all fallible
     # preparations precede the first exchange. A set tombstone owns nothing.
-    # Field identity never changes: GC4's owner/remembered span remains valid.
     old = load_ptr(field, 0)
     if ptr_eq(old, dummy) != 0:
         old = null()

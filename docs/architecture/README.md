@@ -12,7 +12,7 @@ This directory is a **navigable, diagram-first map of how pcc actually works** â
 ## What pcc is, in one diagram
 
 pcc has C and Python frontends, a shared IR boundary, an owned self backend,
-and a Python runtime with five GC backends. The public backend default is
+and a Python runtime with one garbage collector. The public backend default is
 `self`; external execution routes still present in the code are migration
 gaps, not the architecture target.
 

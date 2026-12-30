@@ -151,7 +151,6 @@ class ConfiguredConsumer:
         self.configuration = CollectorConfiguration(self.backend, provenance=2)
         for name, value in self.configuration.cells.items():
             self.global_cell(name).fields[0] = value
-        self.count_free = bool(self.configuration.cells["pcc_gc_backend4_no_refcounts"])
         self.thread_gate = ThreadGate()
         # Exercise both sides with the real gate body; denial cannot pass
         # because a predicate double always returns false.

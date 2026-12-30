@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from tests.python.test_gc_deferred_free import RUNTIME, TERMINAL, Runtime, _load
+from tests.python.gc_terminal_model import RUNTIME, TERMINAL, Runtime, _load
 
 
 class TerminalRuntime(Runtime):

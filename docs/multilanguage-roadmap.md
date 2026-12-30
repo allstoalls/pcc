@@ -134,7 +134,7 @@ Preserve Rust lexical rules, scopes, typing, moves, references, traits, macro_ru
 
 Compile original core/alloc and later std with owned intrinsics/lang items and platform operations. Add owned procedural-macro compilation/execution later. Do not label a no_std integer function as core/alloc support.
 
-Rust-owned Box/Vec/Rc memory uses ordinary allocation and language Drop rules. GC interop needs rooted handles, scoped borrows, pinning for exposed raw pointers, write barriers, native/managed thread transitions and explicit finalizer/Drop behavior. Document cross-runtime cycles; test all five collectors and multithreading.
+Rust-owned Box/Vec/Rc memory uses ordinary allocation and language Drop rules. GC interop needs rooted handles, scoped borrows, pinning for exposed raw pointers, write barriers, native/managed thread transitions and explicit finalizer/Drop behavior. Document cross-runtime cycles; test the collector and multithreading.
 
 Use rustc run-pass/UI subsets and unmodified crate projects. Keep arithmetic profile and panic strategy explicit. Research such as Flow Typing can suggest analysis invariants and counterexamples; it is not a replacement for Rust semantics or borrow checking.
 
@@ -274,7 +274,7 @@ runtime/backend publication are serialized.
   still needs error/panic/linkname support. Its table component
   alone is not the complete package or upstream tests.
 - Common raw storage: the first experimental batch is published, but production
-  integration requires the user's Mac arm64 validation under all five GC modes
+  integration requires the user's Mac arm64 validation
   and multithreading. That validation is not established here. Next local work
   is managed-allocation/GC design for Go slices/strings and Java objects/arrays;
   these managed capabilities are not implemented. Production archive integration,
@@ -283,11 +283,11 @@ runtime/backend publication are serialized.
 
 ## NumPy chain
 
-First execute a small real C extension using native pcc1: executable C-API exports; extension symbols bound to the host; public loading through the owned mapper; package build/link wiring; load, call and release under all five GC modes. The process must have one runtime/heap/GC, without cc or host Python in the target chain.
+First execute a small real C extension using native pcc1: executable C-API exports; extension symbols bound to the host; public loading through the owned mapper; package build/link wiring; load, call and release. The process must have one runtime/heap/GC, without cc or host Python in the target chain.
 
 Then close Python subclassing of C extension types, generation scripts run by PCC, PCC execution of the supplied Meson, Cython and a per-option compiler support inventory. Start with bundled lapack_lite/allow-noblas, no external BLAS/Accelerate. Mixed experiments compiling C++ with an external oracle may expose runtime gaps but never count as owned builds.
 
-Final gate: build extensions and package from unmodified NumPy 2.4.4; native import and core tests agree with CPython plus official NumPy under five collectors without crashes/leaks. Missing capabilities fail explicitly; no package-name special cases.
+Final gate: build extensions and package from unmodified NumPy 2.4.4; native import and core tests agree with CPython plus official NumPy without crashes/leaks. Missing capabilities fail explicitly; no package-name special cases.
 
 ## Shared optimization track
 
@@ -321,7 +321,7 @@ whole-affected-language local pre-push gate remains in force.
 - Root publisher alone updates master; integrate fresh complete remote tree and exact path preimages/modes. Never overwrite peers, force-push, rewrite history or create empty progress commits.
 - Save independently reviewable real code/test batches promptly with a subject, blank line and accurate body. Before every future push, finish the complete affected-language tests on the final candidate, with ordinary, integration and reference results separate. Focused checks alone are insufficient; known failures, unavailable prerequisites and unfinished work stay visible. Retain `[skip ci]`; do not change CI/workflows or perform old C/legacy-CI cleanup in this task.
 - Shared runtime/backend/codegen batches are serialized: after the root publisher publishes the selected validated batch, wait for the user's relayed Mac QPS assessment before stacking another shared batch. Independent frontend work, including frontend-specific IR lowering, and tests continue. Preserve candidates; do not revert correct behavior for a score.
-- Preserve the original 90-second/1-GiB language-gate limits, default six-worker pytest execution and thread/five-GC requirements. Only complete bounded whole-language enumeration may use `-x --maxfail=0` to retain all failure outcomes; other pytest invocations remain fail-fast with `-x`. Use actual shared performance locks; no fake lock-held claims or retries that conceal resource failures.
+- Preserve the original 90-second/1-GiB language-gate limits, default six-worker pytest execution and thread requirements. Only complete bounded whole-language enumeration may use `-x --maxfail=0` to retain all failure outcomes; other pytest invocations remain fail-fast with `-x`. Use actual shared performance locks; no fake lock-held claims or retries that conceal resource failures.
 - Include focused tests for every changed contract and finish whole affected-language validation before push. The latest work split leaves legacy CI/bootstrap/whole-project cleanup to the maintainer; do not let it displace frontend implementation. Preserve earlier full-group results and failures honestly. Shared runtime/backend/linker/GC changes are handed to the maintainer for platform validation. Separate host checks, AST/IR, cross objects, native execution and full bootstrap.
 - Missing prerequisites are not selected under the existing collection policy, not pytest.skip or simulated success. Genuine unsupported semantics remain visible failures. Existing failures need fixes or explicit issue tracking.
 - macOS arm64 is required, as are Linux x86-64/arm64 results. Access to and execution on the user's Mac are forbidden. Existing user-reported Mac results are external; separately authorized cloud macOS arm64 CI remains a distinct source-labeled lane, currently unrun here. This does not revoke its existing authorization or permit workflow changes, which remain maintainer-owned. Cloud Linux or Darwin cross-object results cannot substitute for Mac execution or qualify a later source snapshot.

@@ -1,12 +1,9 @@
 """GC telemetry split out from py_gc_backend.
 
-The core GC backend archive member is always pulled into ordinary programs via
+The core GC archive member is always pulled into ordinary programs via
 allocation/barrier symbols. Keep the read-only telemetry switch in a separate
 member so programs that do not query GC counters do not also carry the large
 ``pcc_gc_telemetry`` dispatch body.
-
-``pcc_gc_telemetry_reset`` intentionally stays in ``py_gc_backend.py`` because
-it reseeds backend4 epoch state and clears deferred object flags.
 """
 
 from pcc import i64

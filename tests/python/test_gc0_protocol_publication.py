@@ -76,7 +76,7 @@ class ProtocolModel:
         )
         _functions(RUNTIME / "py_obj.py", {"pcc_gc_publish_owned_root"}, self.ns)
         _functions(RUNTIME / "freestanding_gc_root_operations.py", {
-            "_resolve_root_slot_mode", "pcc_gc_resolve_borrowed_root_slot_unlocked",
+            "pcc_gc_resolve_borrowed_root_slot_unlocked",
             "pcc_gc_resolve_root_slot_unlocked", "pcc_gc_object_is_known_no_lock",
         }, self.ns)
         _functions(joined_source_path(RUNTIME / "py_class.py"), {"_special_adopt", "_special_drop"}, self.ns)
@@ -144,17 +144,6 @@ def test_nonmoving_owner_resolution_needs_no_pointer_index(value):
         assert model.ns[resolver](_SLOTS, _INDEX * 8) == value
     assert model.memory == before
     assert model.events == []
-
-
-@pytest.mark.parametrize("settings", [{"initialized": 0}, {"probe": 1}, {"logging": 1}])
-def test_nonmoving_resolver_keeps_uninitialized_and_checked_paths(settings):
-    model = ProtocolModel(**settings)
-    model.store(_RESULT_SLOT, 0, _OBJECT)
-    assert model.ns["pcc_gc_resolve_root_slot_unlocked"](_RESULT_SLOT, 0) == _OBJECT
-    assert model.events == [("object-index", _OBJECT), ("forwarding-index", _OBJECT)]
-
-
-# Only GC4 relocates (03cbd1849); GC3 is nonmoving like GC1/GC2.
 
 
 @pytest.mark.parametrize("adopt", ["_special_adopt", "_named_adopt"])

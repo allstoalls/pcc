@@ -956,10 +956,7 @@ def pcc_gc_tracked_count_flush() -> None:
 @c_abi_export("pcc_gc_tracked_growth")
 def _tracked_growth(tracked: i64) -> None:
     # Phase 1 retains the exact shared count and the existing growth trigger.
-    # Only GC0's cycle collector is scheduled by tracked-object growth. The
-    # tracing collectors (GC3 included) run whole-heap marks paced by
-    # allocation debt on the shared mark worker; a full stopped-world mark
-    # every threshold0 tracked objects dominated GC3's run time.
+    # The cycle collector is scheduled by tracked-object growth.
     threshold: i64 = atomic_load_i32(global_addr("py_gc_threshold0"), 0, "acquire")
     if threshold <= 0 or atomic_load_i32(global_addr("py_gc_enabled"), 0, "acquire") == 0:
         return

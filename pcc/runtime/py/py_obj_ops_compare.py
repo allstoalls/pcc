@@ -2937,7 +2937,7 @@ def _sorted_reorder_values(values, pairs, scratch, count: int, capacity: int) ->
     # The final merge leaves the same permutation in order and scratch. Read
     # each scratch index before replacing it with the corresponding object.
     # Reuse order's larger allocation for old-slot/new-slot pairs, indexed by
-    # OLD index so GC4 can map remembered slots with a binary search.
+    # OLD index.
     # The values list keeps all element owners: no per-element retain/drop,
     # and no managed pointer is live solely in an unregistered raw buffer.
     pcc_py_gc_minor_graph_lock()
@@ -3135,8 +3135,6 @@ def _sorted_gc0(source_slot, reverse: int, result_slot) -> int:
     with the list in result_slot, 0 when the general protocol must run, -1
     with an exception after an allocation failure.
     """
-    # GC0 and the nonmoving count-free GC1/GC2 (whose retain is reachability
-    # and whose first store shades during a cycle) share this path.
     if (load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0) != 0 or load_i32(global_addr('pcc_gc_refcount_atomic'), 0) == 0):
         return 0
     source = load_ptr(source_slot, 0)
@@ -3272,7 +3270,6 @@ def _sorted_slots_body(source_slot, key_slot, compare_slot, reverse: int, revers
         elif count > 1:
             order = malloc(count * 2 * _SORT_BYTES)
             # This buffer becomes the list payload after the final merge.
-            # Keep the original capacity for GC4 payload span relocation.
             scratch = malloc(capacity * _SORT_BYTES)
             if ptr_is_null(order) != 0 or ptr_is_null(scratch) != 0:
                 status = _sorted_error(cstr("sorted: cannot allocate index buffer"))

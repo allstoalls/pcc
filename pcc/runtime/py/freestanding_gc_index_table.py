@@ -191,16 +191,6 @@ define_global_i64("pcc_py_gc_zpage_page_cap", 0)
 define_global_i64("pcc_py_gc_zpage_page_count", 0)
 define_global_i64("pcc_py_gc_zpage_page_used", 0)
 
-# Exact multiplicities for the GC4 relocation list, using each existing
-# 16-byte slot's value word. Selector admission can create duplicate list
-# entries after a read barrier clears the candidate hint, so membership is
-# not a boolean. count/used still count distinct keys, not list entries.
-# These raw internal APIs require the GC graph lock: note follows one
-# committed insertion, forget follows one committed unlink, and clear is
-# allowed only after the caller proves the whole relocation list empty.
-# Allocation failure, overflow, or inconsistent bookkeeping makes the epoch
-# incomplete. Queries then require the original list walk until an explicit
-# empty-list clear; a later successful operation cannot repair missing history.
 define_global_ptr_null("pcc_py_gc_relocation_member_slots")
 define_global_i64("pcc_py_gc_relocation_member_cap", 0)
 define_global_i64("pcc_py_gc_relocation_member_count", 0)
@@ -208,13 +198,6 @@ define_global_i64("pcc_py_gc_relocation_member_used", 0)
 define_global_i64("pcc_py_gc_relocation_member_incomplete", 0)
 
 
-# Conservative owner superset for GC4 remembered slots. A key may remain after
-# slot/card deletion or retarget; forget is allowed only after a callback-free
-# list walk proves that owner absent. All calls require the GC graph lock.
-# Reentrant allocator callbacks cannot inspect a half-published table: busy
-# queries scan the list, and a nested mutation taints the epoch until an
-# authoritative empty-list clear. Neither object headers nor slot addresses
-# establish negative membership.
 define_global_ptr_null("pcc_py_gc_remembered_member_slots")
 define_global_i64("pcc_py_gc_remembered_member_cap", 0)
 define_global_i64("pcc_py_gc_remembered_member_count", 0)
@@ -222,22 +205,11 @@ define_global_i64("pcc_py_gc_remembered_member_used", 0)
 define_global_i64("pcc_py_gc_remembered_member_incomplete", 0)
 define_global_i64("pcc_py_gc_remembered_member_busy", 0)
 
-# Exact owner set for GC4 store-buffer entries in both queues. note follows
-# an enqueue, forget follows removal of every entry of that owner, and clear
-# follows emptying both queues. Allocation failure (or an entry dropped by a
-# failed medium flush) makes the epoch incomplete; queries then walk the
-# queues until the next clear. All calls hold the GC graph lock. A pcc1 GC4
-# compile walked an 8,384-entry store buffer on every object free and
-# counted its distinct owners quadratically on every enqueue.
 define_global_ptr_null("pcc_py_gc_store_buffer_member_slots")
 define_global_i64("pcc_py_gc_store_buffer_member_cap", 0)
 define_global_i64("pcc_py_gc_store_buffer_member_count", 0)
 define_global_i64("pcc_py_gc_store_buffer_member_used", 0)
 define_global_i64("pcc_py_gc_store_buffer_member_incomplete", 0)
-# GC4 store-buffer entries by owner (an i64 multiplicity in the value word)
-# and by recorded slot (presence). Both mirror the two store-buffer queues; a
-# path that cannot keep them exact marks them incomplete, and callers walk
-# the queues until the next clear.
 define_global_ptr_null("pcc_py_gc_store_buffer_owner_slots")
 define_global_i64("pcc_py_gc_store_buffer_owner_cap", 0)
 define_global_i64("pcc_py_gc_store_buffer_owner_count", 0)
@@ -254,7 +226,7 @@ define_global_i64("pcc_py_gc_store_buffer_index_incomplete", 0)
 def pcc_gc_index_py_hash_ptr(key: c_ptr) -> i64:
     # Fibonacci multiply: consecutive (bump-allocated) addresses previously
     # landed in consecutive slots and linear probing degenerated into giant
-    # primary clusters (find_slot dominated GC3/GC4 profiles).
+    # primary clusters.
     # -7046029254386353131 == 0x9E3779B97F4A7C15 as a two's-complement i64.
     value: i64 = logical_shift_right_i64(ptr_diff(key, null()), 3)
     value = wrapping_mul_i64(value, -7046029254386353131)
@@ -581,8 +553,7 @@ def pcc_gc_index_py_find_slot(slots: c_ptr, cap: i64, key: c_ptr) -> i64:
     # Non-negative means occupied; negative encodes ``-insertion_index - 1``.
     # Backward-shift deletion keeps probe chains gap-free, so slot state is
     # only 0 (empty) or 1 (occupied): churn workloads no longer accumulate
-    # tombstones that force same-capacity rehashes (calloc+memset dominated
-    # the GC4 longrun profile) or lengthen probe runs.
+    # tombstones that force same-capacity rehashes or lengthen probe runs.
     mask: i64 = cap - 1
     index: i64 = pcc_gc_index_py_hash_ptr(key) & mask
     while True:
@@ -1218,11 +1189,6 @@ def pcc_gc_object_index_find(obj: c_ptr) -> c_ptr:
     node = _object_index_find_once(obj)
     if ptr_is_null(node) == 0:
         return node
-    # A count-free GC1/GC2 allocation may still be staged in its thread's
-    # ring. The lock holder registers the staged objects and looks again;
-    # any other miss stands (freestanding_gc_alloc_stage). A collector that
-    # does not stage reads the one enable word and keeps its miss: a
-    # stopped mark or sweep misses once for every immortal referent.
     return node
 
 

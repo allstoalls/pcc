@@ -2653,7 +2653,7 @@ def pcc_thread_native_root_contains(slot) -> int:
 @c_abi_export("pcc_thread_visit_native_root_frames")
 def pcc_thread_visit_native_root_frames(visitor, context) -> int:
     # Every thread record and every other thread's native stack remain live
-    # through this cut. No raw frame pointer escapes to a later GC3 slice.
+    # through this cut.
     if ptr_is_null(visitor) or pcc_thread_owns_stopped_world() == 0:
         pcc_platform_abort()
         return -1
@@ -2665,8 +2665,7 @@ def pcc_thread_visit_native_root_frames(visitor, context) -> int:
             pcc_platform_abort()
             return -1
         # Owned local ranges precede borrowed aliases, including aliases in
-        # explicit native frames. GC3 must transfer the physical slot owner
-        # before a borrowed visit heals that same cell.
+        # explicit native frames.
         count = count + pcc_gc_local_frame_visit_stopped(arena, visitor, context, 0)
         frame = load_ptr(record, _THREAD_NATIVE_FRAME_HEAD)
         while ptr_is_null(frame) == 0:
@@ -2687,11 +2686,8 @@ def pcc_thread_visit_native_root_frames(visitor, context) -> int:
 @c_abi_export("pcc_gc_native_frame_bind_map")
 def pcc_gc_native_frame_bind_map(frame_map, slots) -> None:
     # The signed homogeneous map is the same owned/borrowed contract used by
-    # compiled frames. Preserve GC0's optional frame-root policy; scheduler
+    # compiled frames. Preserve the optional frame-root policy; scheduler
     # replacements bind directly and therefore remain unconditional roots.
-    # The nonmoving count-free GC1/GC2 enter no native list frame
-    # (pcc_gc_nonmoving_count_free): their stopped-world conservative stack
-    # scans find these slots.
     if (load_i32(global_addr('pcc_gc_config_initialized'), 0) != 0):
         return
     if ptr_is_null(frame_map) or ptr_is_null(slots):

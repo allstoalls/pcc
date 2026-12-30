@@ -51,7 +51,7 @@ into two tiers:
 | 3 | Ecosystem generic | no `== "numpy"`-style branch in frontend; C kernel names no ecosystem package | — | package-agnostic conformance suites |
 | 4 | Self-backend first-class | a self-backend gate exists | `--backend self` produces a *running* binary; `=off` never silently links libpython | "no silent fallback" negative test |
 | 5 | Fixed-point contract | pcc2==pcc3 byte-identity recorded for *both* backends; 8 difference categories documented | (heavy stage chain lives in `test_bootstrap_gate_baseline.py`) | GCC `make compare` / Go toolchain identity |
-| 6 | Five-GC comparative | exactly 5 backends; one slot trace/update contract (`pcc_gc_load_ptr`/`store_ptr`/`visit_runtime_roots`); per-backend gate file 0..4 | finalizer+weakref+cycle program identical across PCC_GC_BACKEND=0..4 | Go gccheckmark / HotSpot GC modes |
+| 6 | GC semantics | one slot access contract (`pcc_gc_load_ptr`/`store_ptr`/`visit_runtime_roots`) | finalizer+weakref+cycle programs answer as CPython does | CPython gc tests |
 | 7 | Value model | `valueclass`/`ValueBox`/`ValuePayload` exported; explicit `c_int64`/`c_uint64` raw types; identity regression home exists | `int` value-lane overflow promotes to bignum (never wraps) | Valhalla projection + CPython conformance |
 
 ## Running
@@ -108,8 +108,8 @@ corpus is removed.)
     `id()`-on-valueclass identity-escape diagnostic.
   * `TestObligation6GCEquality` — 12 GC-semantics programs (finalizer, weakref,
     cycle, nested cycle, dict/set/tuple-held refs, self-reference, deep nesting,
-    del-in-loop, exception-held ref, **resurrection**), each required identical
-    across PCC_GC_BACKEND=0..4.
+    del-in-loop, exception-held ref, **resurrection**), each required to
+    answer as CPython does.
   * `TestMetamorphicDifferential` — 60 deterministically-generated (seeded)
     random nested arithmetic/comparison/conditional programs, each diffed
     against CPython (csmith/EMI-style; reproduce a failure with
@@ -180,7 +180,7 @@ fuzzer grammar, both mechanical given the corpus structure.
 Several intents I initially *assumed* were unimplemented turned out to already
 work and were therefore made green constraints, not `xfail`: first-class
 functions (`f = add`), lambdas, `map()` over a *user* function, `filter()`,
-resurrection equality across all five GC backends, and `int` value-lane overflow
+resurrection as in CPython, and `int` value-lane overflow
 promotion (the typed-int wrap hole was already closed — see
 `tests/python/test_native_typed_int_overflow.py`). Every "verified red" entry in
 `TestIntentGaps` was reproduced first. Lesson: probe before marking — in both

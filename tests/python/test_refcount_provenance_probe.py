@@ -81,11 +81,7 @@ def test_python_mirror_guards_every_refcount_probe_site() -> None:
         for line in PY_OBJ_PORT.splitlines()
         if line.strip() == "if not _ptr_can_have_header(o):"
     ]
-    # The one remaining bare probe is _gc_relocation_candidate, a GC-internal
-    # query rather than a refcount operation.
-    assert len(unguarded) == 1
-    candidate = PY_OBJ_PORT.split("def _gc_relocation_candidate(o) -> int:", 1)[1]
-    assert candidate.lstrip().startswith("if not _ptr_can_have_header(o):")
+    assert unguarded == []
 
 
 def test_first_miss_report_is_identical_in_both_mirrors() -> None:

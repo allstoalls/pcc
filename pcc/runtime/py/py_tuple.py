@@ -401,8 +401,8 @@ def _tuple_collect_iterator(slots) -> int:
 
 
 def _tuple_from_iterable(seq):
-    # Explicit roots survive collections inside __iter__/__next__, including
-    # moving collectors. A sixth root preserves errors during owner cleanup.
+    # Explicit roots survive collections inside __iter__/__next__. A sixth
+    # root preserves errors during owner cleanup.
     slots = stack_alloc(48)
     handles = stack_alloc(48)
     memset(slots, 0, 48)

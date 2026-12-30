@@ -177,7 +177,7 @@ macOS arm64, with real `uname` checks. These are host-PCC results, not native
 pcc1 or user-device evidence. Known reference disagreements remain failures.
 
 Original legacy jobs retain their own time/RSS budgets, Stage1 artifact leases,
-platform-local later-stage owners, five-GC checks, prerequisites and publication
+platform-local later-stage owners, GC checks, prerequisites and publication
 boundaries. A source-only lane neither replaces nor claims those guarantees.
 
 The bounded source checkout excludes only `projects/nginx-1.28.3/`, preventing

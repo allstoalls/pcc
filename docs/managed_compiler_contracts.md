@@ -66,18 +66,14 @@ barriers, rooted slot handoffs and allocation publication remain their current
 owners. Adding a Java/Go tag to a Python-class tag range would be unsafe because
 its walker assumes a Python class pointer and Python instance layout.
 
-All five collector modes need descriptor/edge/root integration before managed
-native admission: GC0 RC/cycle, GC1 incremental, GC2 concurrent, GC3 generational,
-and GC4 colored relocating. Count-free mode is currently admitted only for
-GC1/2/4; GC0/3 do not become supported by these plans. No-RC changes root discovery
-and release accounting, not pointer-map correctness or object identity.
+The collector needs descriptor/edge/root integration before managed native
+admission.
 
 The abstract stackmap format contains derived/base information, but the current
 runtime mapped-root validator admits only its narrower stack-indirect pointer
 locations and rejects derived/base entries. Dynamic strings therefore need a
 rooted base and offsets, with addresses rematerialized after safepoints; they
-cannot assume interior-root rewriting. GC3 and GC4 relocation/promotion walkers
-also need explicit support for new payload shapes.
+cannot assume interior-root rewriting.
 
 Existing foreign leases require an already traced owner and do not themselves
 create roots. Foreign callbacks, nested transitions, carrier/logical-thread

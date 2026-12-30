@@ -1,4 +1,4 @@
-"""Raw storage for the five production GC backends.
+"""Raw storage for the collector.
 
 This definition-only module keeps collector state in the strict freestanding
 kernel.  Managed GC APIs and telemetry formatting live in their existing
@@ -35,16 +35,14 @@ define_global_i32("pcc_gc_backend_frozen", 0)
 # before the first object exists, and never changed afterwards.
 define_global_i32("pcc_gc_list_container_mode", 0)
 # 1 once any thread has armed a free watch (pcc_gc_free_watch_begin); never
-# cleared. Only backend 4's delayed zpage notes arm one, so under GC0-GC3 it
-# stays 0 and a terminal free skips the watch's thread-local evidence.
+# cleared. While it is 0 a terminal free skips the watch's thread-local
+# evidence.
 define_global_i32("pcc_gc_free_watch_used", 0)
-# Fixed with the collector: 1 for the nonmoving count-free GC1/GC2. They need
-# no native activation frames for list entries (py_list_native_entry), and
-# the container fast paths admit them beside GC0 (pcc_gc_try_init_ptr_locked).
+# Never set by the one collector: list entries need native activation frames
+# (py_list_native_entry).
 define_global_i32("pcc_gc_nonmoving_count_free", 0)
-# 1 for header-only tracking (GC0 and count-free GC1/2). Cold stopped-world
-# views build nodes from the live objects carrying the flag; the nonmoving
-# tracers keep their separate ObjectNode graph. Fixed with the backend.
+# 1 for header-only tracking. Cold stopped-world views build nodes from the
+# live objects carrying the flag. Fixed when the runtime is configured.
 define_global_i32("pcc_gc_tracking_flag_mode", 0)
 # 1 while pcc_gc_tracked_materialize's nodes exist (stopped world, whole
 # table held); track and untrack then keep the nodes exact.
@@ -91,7 +89,7 @@ define_global_i64("pcc_gc_full_cycles", 0)
 define_global_i64("pcc_gc_full_slices", 0)
 define_global_i64("pcc_gc_full_candidates_found", 0)
 define_global_ptr_null("pcc_gc_full_state")
-# The cycle's collector thread (the concurrent feature of the former GC2).
+# The cycle's collector thread.
 # With pcc_gc_full_concurrent set, a cycle that begins in a threaded program
 # starts a thread (pcc_gc_full_worker is 1 while it lives) that does the
 # cycle's passes with the world running; mutators then only assist, when
@@ -164,7 +162,6 @@ define_global_i64_array(
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
-define_global_i32("pcc_gc_forwarding_population", 0)
 # GC0 adds to and subtracts from the tracked count for every container it
 # allocates and frees, from every thread. Whatever shared its cache line
 # missed on each of those updates, and which words did depended on where
@@ -175,15 +172,15 @@ define_global_i64_array(
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_i32("py_gc_tracked_count", 0)
-# Tracked objects left after the last automatic collection (GC0..GC3): the
-# next is scheduled once tracking has grown by max(threshold0, this) since.
+# Tracked objects left after the last automatic collection: the next is
+# scheduled once tracking has grown by max(threshold0, this) since.
 define_global_i64("pcc_gc_tracked_after_collect", 0)
 define_global_i64_array(
     "pcc_gc_tracked_count_isolation_after",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
 define_global_i32("py_gc_collecting", 0)
-# Collector-private candidate context; nonzero only under stopped-world GC0.
+# Collector-private candidate context; nonzero only in a stopped world.
 define_global_i32("pcc_gc_cycle_subset_active", 0)
 define_global_ptr_null("pcc_gc_cycle_subset_pairs")
 define_global_i64("pcc_gc_cycle_subset_count", 0)
@@ -203,12 +200,11 @@ define_global_i64_array(
 define_global_i32("pcc_gc_backend_selected", 0)
 # pcc_gc_refcount_provenance_probe: whether the
 # refcount hot path asks pcc_gc_pointer_is_managed before it touches a header.
-# 0 trusts the caller (default on the non-moving collectors 0-2), 1 probes and
-# counts misses in pcc_gc_unmanaged_refcount_ops (default on the relocating
-# collectors 3-4), 2 probes, counts and reports the first miss on stderr, 3
-# also aborts on that first miss so the crash report names the site.
-# Starts at 1 so a refcount that runs before pcc_gc_config_ensure has read
-# PCC_GC_REFCOUNT_PROVENANCE_PROBE keeps the historical check.
+# 0 trusts the caller (default), 1 probes and counts misses in
+# pcc_gc_unmanaged_refcount_ops, 2 probes, counts and reports the first miss
+# on stderr, 3 also aborts on that first miss so the crash report names the
+# site. Starts at 1 so a refcount that runs before pcc_gc_config_ensure has
+# read PCC_GC_REFCOUNT_PROVENANCE_PROBE keeps the check.
 define_global_i32("pcc_gc_refcount_provenance_probe", 1)
 # 1 while py_incref/py_decref may update an ordinary object's count in place:
 # backend 0, no provenance probe and the single-threaded kernel (a plain
@@ -219,10 +215,9 @@ define_global_i32("pcc_gc_refcount_fast", 0)
 # atomic reference-count updates (any number of threads), and only a
 # count that would reach zero takes the full release path.
 define_global_i32("pcc_gc_refcount_atomic", 0)
-# Backend 0 without the provenance probe: pcc_gc_pin/pcc_gc_unpin return at
-# once. GC0 never moves an object and its cycle collector reads no pin; only
-# the tracing and relocating collectors (GC1-4) consult the pin bit. Set
-# with pcc_gc_refcount_atomic; 0 before configuration keeps the full path.
+# Without the provenance probe pcc_gc_pin/pcc_gc_unpin return at once: no
+# object moves and the cycle collector reads no pin. Set with
+# pcc_gc_refcount_atomic; 0 before configuration keeps the full path.
 define_global_i32("pcc_gc_pins_inert", 0)
 # Collectors 0-3 without the provenance probe: an address lease guards
 # nothing there (none moves an object, and none can be replaced once an
@@ -230,10 +225,7 @@ define_global_i32("pcc_gc_pins_inert", 0)
 # its slot. Slot calls read this word inline instead of calling. Set with
 # the selected backend; 0 before configuration keeps every lease call.
 define_global_i32("pcc_gc_leases_inert", 0)
-# Effective ownership mode, derived only from the selected collector:
-# GC0 counts references; GC1-4 trace. The exported ABI name is retained.
 # Configuration runs before the first managed allocation publishes a header.
-define_global_i32("pcc_gc_backend4_no_refcounts", 0)
 define_global_i32("pcc_gc_config_initialized", 0)
 # The one collector never moves an object, so no slot can name a forwarded
 # address and no read needs a barrier: the word is 0 for the whole process.
@@ -317,13 +309,6 @@ define_global_i64("pcc_gc_metric_graph_wait_store_max_us", 0)
 # The public byte-count APIs are i64; retain that width in raw state too.
 define_global_i64("pcc_gc_debt_bytes", 0)
 define_global_i32("pcc_gc_auto_step_pending", 0)
-# Set by pcc_gc_relocate_copy around its allocation: a GC4 copy target
-# comes from pcc_allocator_alloc_object_outside_evacuation.
-# A finished mark waiting for mutator-owned cleanup, distinct from a moving
-# collector's pending generation/relocation work (which must not block marking).
-# GC1/GC2's collector thread traced a cycle's gray work and leaves the final
-# remark to a mutator, which finishes the mark and sweeps it in one stopped
-# world, so the sweep keeps the remark's verdict.
 define_global_i64("pcc_gc_live_bytes", 0)
 # Bytes the last completed tracing mark found reachable (Go's heap marked):
 # the pacing threshold grows with it, not with garbage awaiting its sweep.
@@ -332,7 +317,7 @@ define_global_i32("pcc_gc_stepmul", 10000)
 define_global_i64("pcc_gc_debt_threshold_override", 0)
 define_global_i32("pcc_gc_explicit_collect_active", 0)
 
-# Backend-2 concurrent and backend-3 generational state.
+# Counters of removed collectors: telemetry still answers 0 for them.
 define_global_i32("pcc_gc_minor_heap_size", 1048576)
 define_global_i32("pcc_gc_minor_alloc_max", 256)
 define_global_i32("pcc_gc_minor_allocations", 0)
@@ -349,25 +334,13 @@ define_global_i32("pcc_gc_minor_arena_fallbacks", 0)
 define_global_i32("pcc_gc_cms_worker_stops", 0)
 define_global_i32("pcc_gc_cms_wb_flushes", 0)
 
-# Backend-4 relocation, page, store-buffer, and remembered-set metrics.
 define_global_i32("pcc_gc_relocation_forwards", 0)
 define_global_i32("pcc_gc_relocation_barrier_forwards", 0)
 define_global_i32("pcc_gc_relocation_pin_rejects", 0)
 
-# Raw linked structures and root registries shared by all five backends.
+# Raw linked structures and root registries.
 define_global_ptr_null("pcc_gc_last_alloc")
 define_global_ptr_null("pcc_gc_identity_head")
-# Which mark bitmap of each object-slab GC page the current or next mark
-# sets (freestanding_gc_page_marks): 0 or 1.
-# Count of pages whose recycle was deferred (flag at page+104) while a
-# dealloc trash cascade was active; lets the post-drain sweep no-op in O(1)
-# when nothing deferred instead of walking the live page list per cascade.
-# GC4's object slabs being evacuated: nodes {GC page, next}. Separate from
-# the logical-zpage list, whose readers use the zpage layout.
-# Exact evacuation_page_find answer, shared only under the graph lock or
-# without threads; invalidated by every reseed_page_revision list mutation.
-# The remembered pages by page address, and whether the pages and that index
-# still cover every remembered slot (an allocation failure ends both).
 define_global_ptr_null("pcc_gc_object_node_free_head")
 define_global_i32("pcc_gc_object_node_free_count", 0)
 define_global_i32("pcc_gc_mark_active", 0)
@@ -421,14 +394,6 @@ define_global_i64_array(
     "pcc_gc_root_registry_isolation_after",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
-# Nonzero while a GC3 step runs with another mutator outside an application
-# gate: oldification then promotes young objects in place instead of copying.
-define_global_i32("pcc_gc_backend3_oldify_suspended", 0)
 # Single-source compiler proof: 0 unproved, 1 admitted, 2 permanently revoked.
 define_global_ptr_null("pcc_gc_object_head")
 define_global_ptr_null("pcc_gc_trace_cursor")
-# 1 from the moment a forwarding edge is installed until a pass has rewritten
-# every heap and root reference (pcc_gc_backend4_remap_and_retire_unlocked).
-# No world resumes while it is set (pcc_gc_relocation_settle_stopped): a
-# running thread loads a slot without asking whether its value moved.
-define_global_i32("pcc_gc_backend4_remap_owed", 0)

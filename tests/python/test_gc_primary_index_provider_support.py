@@ -93,21 +93,13 @@ def test_owned_provider_object_has_exact_independent_abi_closure(tmp_path):
     assert "define external ptr @pcc_gc_tracked_primary_index_cells(ptr " in ir
 
 
-def test_isolated_dependencies_match_the_current_index_and_staging_abi():
+def test_isolated_dependencies_match_the_current_index_abi():
     index = ast.parse((RUNTIME / "py/freestanding_gc_index_table.py").read_text())
-    stage = ast.parse((RUNTIME / "py/freestanding_gc_alloc_stage.py").read_text())
     imports = {node.targets[0].id: ast.unparse(node.value)
                for node in index.body if isinstance(node, ast.Assign)
                and len(node.targets) == 1 and isinstance(node.targets[0], ast.Name)}
     assert imports["pcc_platform_abort"] == "extern('pcc_platform_abort', (), c_void)"
-    enabled = [node for node in stage.body if isinstance(node, ast.Expr)
-               and isinstance(node.value, ast.Call) and node.value.args
-               and isinstance(node.value.args[0], ast.Constant)
-               and node.value.args[0].value == "pcc_gc_alloc_stage_enabled"]
-    assert len(enabled) == 1
-    assert ast.unparse(enabled[0]) == "define_global_i32('pcc_gc_alloc_stage_enabled', 0)"
     header = (Path(__file__).with_name("fixtures") / "gc_index_native_dependencies.h").read_text()
-    assert "extern int32_t pcc_gc_alloc_stage_enabled;" in header
     assert "_Noreturn void pcc_platform_abort(void);" in header
 
 

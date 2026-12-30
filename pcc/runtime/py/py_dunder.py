@@ -445,13 +445,7 @@ def py_user_repr_dispatch(o):
 
 @c_abi_export("py_obj_id")
 def py_obj_id(o) -> int:
-    """``id(o)``: the address, stable for the object's lifetime.
-
-    The forwarding collectors (GC3/GC4) move objects, so an address is not an
-    identity there; they report the stable object id instead (as
-    ``object.__hash__`` does), scaled by 16 so it never equals a tagged int's
-    odd value.
-    """
+    """``id(o)``: the address, stable for the object's lifetime."""
     if ptr_is_null(o) or is_tagged_int(o):
         return ptr_to_int(o)
     return ptr_to_int(o)

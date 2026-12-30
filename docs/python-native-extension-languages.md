@@ -107,7 +107,7 @@ an earlier one, and a reference-toolchain result is not a PCC result.
 | Package build | A usable Python extension/package is produced by the documented build path for the declared platform and Python ABI. |
 | Import/API | That produced package imports in a clean process and executes the claimed public API with correct outputs and errors. |
 | Upstream behavior | Applicable pinned upstream tests and differential cases pass; adapted tests, exclusions, and unsupported APIs remain explicit. A subset pass is not a full-suite pass. |
-| Five-GC coverage | The claimed extension operations and lifecycle behavior are checked across all five project GC configurations. Results remain per configuration; one passing configuration is not five-GC acceptance. |
+| GC coverage | The claimed extension operations and lifecycle behavior are checked with collections forced between them. |
 
 PCC's runtime and language boundaries should be integrated without erasing the
 observable semantics of Go, Java, Python, or the other source languages. Binding
@@ -122,7 +122,7 @@ semantics are interchangeable.
 2. Use bounded real code: a researched go-enry API slice and ZXing Reed-Solomon,
    with exact source/dependency scope recorded separately.
 3. Establish native package build, clean import, and callable API behavior; then
-   expand upstream-test and five-GC coverage without collapsing these gates.
+   expand upstream-test and GC coverage without collapsing these gates.
 4. Grow the reusable bindings and real-package coverage together. Consider QR
    APIs and later extractous/Tika only as their dependencies and semantics become
    supported.

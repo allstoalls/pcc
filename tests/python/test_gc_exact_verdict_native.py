@@ -10,8 +10,6 @@ import pytest
 PROGRAM = """
 import gc
 import weakref
-from pcc.extern import extern,c_int64
-count = extern("pcc_gc_deferred_free_counter", (c_int64,), c_int64)
 retained = []
 seen = []
 class Node:
@@ -34,7 +32,6 @@ assert sorted(seen) == [0, 1]
 retained.clear()
 gc.collect()
 assert saved() is None and sorted(seen) == [0, 1]
-assert count(0) == 0 and count(1) == 0 and count(2) == 0
 print("terminal owners ok")
 """
 

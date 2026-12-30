@@ -1333,8 +1333,8 @@ define_global_i64("pcc_allocator_partial_discarded_bytes", 0)
 define_global_i64("pcc_allocator_object_slabs_discarded", 0)
 define_global_i64("pcc_allocator_object_slabs_reused", 0)
 define_global_i64("pcc_allocator_object_discarded_bytes", 0)
-# One object-node record per object cell: the tracing collectors' object node
-# (layout owned by freestanding_gc_object_nodes) followed by its index key.
+# One object-node record per object cell: the object node (layout owned by
+# freestanding_gc_object_nodes) followed by its index key.
 OBJECT_NODE_RECORD_BYTES = 96
 # The same mapping, after the records, holds the slab's GC page: a header
 # (generation@0, flags@8, live bytes@16; see freestanding_gc_page_marks)

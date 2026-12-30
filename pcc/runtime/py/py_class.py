@@ -1871,7 +1871,7 @@ _ATTR_RES_ABSENT = 4
 
 # A data descriptor (a property, or an object with `__set__`/`__delete__`)
 # answers for (class, name); payload is the borrowed descriptor, held by the
-# class dict, so it is cached only where methods are (non-moving collectors).
+# class dict, so it is cached only where methods are.
 _ATTR_RES_DATA_DESCRIPTOR = 5
 
 # The class answers with an attribute that is neither a function nor a data
@@ -2549,7 +2549,7 @@ def _attr_res_store_class_outcome(cls, name, class_attr, epoch: int) -> None:
 
 
 def _attr_res_method_cacheable() -> int:
-    # Methods are cached by address; the forwarding collectors can move them.
+    # Methods are cached by address.
     return 1
 
 

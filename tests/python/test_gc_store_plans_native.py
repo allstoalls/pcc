@@ -15,12 +15,6 @@ SOURCE = r'''
 #include <stdio.h>
 extern void pcc_py_gc_minor_graph_lock(void);
 extern void pcc_py_gc_minor_graph_unlock(void);
-extern int32_t pcc_gc_backend4_no_refcounts;
-
-static int records_cleared(PccGcStoreRootPlan *plan) {
-    for (int i = 1; i < 14; ++i) if (plan->opaque[i] != 0) return 0;
-    return 1;
-}
 
 int main(void) {
     int64_t backend = pcc_gc_backend();
@@ -32,11 +26,9 @@ int main(void) {
     PyObject *root = old;
     int64_t old_before = ((PyObjectHeader *)old)->refcount;
     int64_t value_before = ((PyObjectHeader *)value)->refcount;
-    int count_free = pcc_gc_backend4_no_refcounts != 0;
     PccGcStoreRootPlan plan;
     for (int i = 0; i < 16; ++i) plan.opaque[i] = (uintptr_t)old;
     pcc_gc_store_root_plan_init(&plan, backend);
-    if (count_free && !records_cleared(&plan)) return 11;
     pcc_py_gc_minor_graph_lock();
     if (pcc_gc_store_root_plan_commit_locked(&plan, &root, value) != 1) return 12;
     if (pcc_gc_store_root_plan_commit_locked(&plan, &root, old) != 0) return 13;
@@ -44,9 +36,8 @@ int main(void) {
     pcc_gc_store_root_plan_finish(&plan);
     pcc_gc_store_root_plan_finish(&plan);
     if (root != value) return 14;
-    if (((PyObjectHeader *)old)->refcount != old_before - (count_free ? 0 : 1)) return 15;
-    if (((PyObjectHeader *)value)->refcount != value_before + (count_free ? 0 : 1)) return 16;
-    if (count_free && !records_cleared(&plan)) return 17;
+    if (((PyObjectHeader *)old)->refcount != old_before - 1) return 15;
+    if (((PyObjectHeader *)value)->refcount != value_before + 1) return 16;
 
     /* This invalid object address is a sentinel, never an object header. */
     PyObject *sentinel = (PyObject *)(uintptr_t)2;
@@ -56,13 +47,12 @@ int main(void) {
     pcc_py_gc_minor_graph_unlock();
     pcc_gc_store_ptr_plan_finish(&plan);
     if (root != sentinel || ((PyObjectHeader *)value)->refcount != value_before) return 19;
-    if (count_free && !records_cleared(&plan)) return 20;
     pcc_gc_store_ptr_plan_init(&plan, 0, backend);
     pcc_py_gc_minor_graph_lock();
     if (pcc_gc_store_ptr_plan_commit_sentinel_aware_locked(&plan, 0, &root, 0, sentinel) != 1) return 21;
     pcc_py_gc_minor_graph_unlock();
     pcc_gc_store_ptr_plan_finish(&plan);
-    if (root != 0 || (count_free && !records_cleared(&plan))) return 22;
+    if (root != 0) return 22;
     py_decref(old);
     py_decref(value);
     puts("STORE_PLAN_NATIVE_OK");

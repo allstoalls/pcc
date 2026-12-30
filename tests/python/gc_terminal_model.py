@@ -1,10 +1,4 @@
-"""Execute production deferred-free and collection-owner bodies over raw cells.
-
-These deterministic ordering/interleaving controls complement the real owned
-runtime fixtures in test_gc_deferred_free_native.py. They do not prove native
-threading, allocator performance or complete collector correctness.
-Specification: docs/project-intent.md (five-GC lifetime equality).
-"""
+"""Raw-memory model of object frees for test_gc_terminal_transaction."""
 from __future__ import annotations
 
 import ast
@@ -20,8 +14,6 @@ from tests.python.runtime_body_model import (
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "pcc/runtime/py"
-SOURCE = RUNTIME / "freestanding_gc_deferred_free.py"
-PREFIX = "pcc_gc_deferred_free_"
 CANDIDATE, DEALLOCATING, MALLOC = 1024, 524288, 262144
 TERMINAL = CANDIDATE | DEALLOCATING | MALLOC
 
@@ -78,12 +70,10 @@ class Runtime:
         }
         for name, value in {
             "pcc_gc_backend_selected": backend,
-            "pcc_gc_backend4_no_refcounts": int(backend != 0),
             "pcc_gc_config_initialized": 1,
         }.items():
             self.define_global(name, value)
         self.define_tls("pcc_gc_last_noted_free")
-        _load(SOURCE, self.ns)
 
     def lock(self):
         assert self.graph == 0
@@ -210,20 +200,3 @@ class Runtime:
             "pcc_gc_free_object_memory", "_gc_pointer_unregister_unowned_locked",
         })
         return self.ns["pcc_gc_free_object_memory"]
-
-
-def test_owned_allocator_usable_query_requires_exact_raw_signature():
-    from pcc.frontends.python.pipeline_freestanding import freestanding_gc_cross_object_runtime_imports
-    declaration = 'query = extern("malloc_usable_size", (c_ptr,), c_int64)'
-    assert freestanding_gc_cross_object_runtime_imports(declaration) == {"malloc_usable_size"}
-    assert not freestanding_gc_cross_object_runtime_imports(declaration.replace("(c_ptr,)", "(c_int64,)"))
-    assert not freestanding_gc_cross_object_runtime_imports(declaration.replace("c_int64)", "c_ptr)"))
-
-
-
-def test_counter_reports_its_thread_local_pending_totals_and_rejects_unknown_metrics():
-    rt = Runtime(0)
-    rt.write(rt.global_address("pcc_gc_deferred_free_pending_count"), 0, 7)
-    rt.write(rt.global_address("pcc_gc_deferred_free_pending_bytes"), 0, 100)
-    counter = rt.ns["pcc_gc_deferred_free_counter"]
-    assert [counter(i) for i in (0, 1, 99)] == [7, 100, -1]

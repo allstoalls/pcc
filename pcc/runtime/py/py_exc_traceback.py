@@ -1183,7 +1183,7 @@ def _tb_discard_class(candidate) -> None:
     # Only our unexposed, zero-base synthetic class reaches this path.
     # Its self-MRO entries are borrowed, and its initial reference is the sole
     # owner. Demote this unpublished shell so ordinary class disposal can
-    # retire its allocation and MRO even on refcount-only GC0.
+    # retire its allocation and MRO by its count.
     pcc_py_gc_minor_graph_lock()
     value = pcc_gc_load_ptr(null(), candidate)
     atomic_rmw_i32("and", value, 12, ~PY_FLAG_IMMORTAL, "relaxed")

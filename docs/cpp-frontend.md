@@ -1896,7 +1896,7 @@ the C AST/control backend. Ordinary and same-original G++17 execution pairs live
 in `test_cpp_constructors.py`, `test_cpp_constructor_execution.py`,
 `test_cpp_destructors.py` and `test_cpp_destructor_execution.py`; two-TU tests
 exercise actual C1/D1 linkage. These host-pcc0 results do not qualify native
-pcc1, full bootstrap, the five collectors, NumPy or unmodified TinyXML2. Its
+pcc1, full bootstrap, NumPy or unmodified TinyXML2. Its
 in-class constructor/method bodies still require genuine inline/ODR support.
 Rules follow N4659 [class.base.init], [class.dtor], [stmt.jump] and [stmt.return].
 

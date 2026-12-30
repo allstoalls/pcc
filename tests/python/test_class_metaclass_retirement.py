@@ -48,7 +48,6 @@ class Retirement:
         self.globals = {'pcc_gc_backend_selected': 8192,
                         'pcc_gc_config_initialized': 8200,
                         'pcc_diagnostics_runtime_log_fast_state': 8208,
-                        'pcc_gc_backend4_no_refcounts': 8216,
                         # PCC_DEBUG_RUNTIME's cache reads off: prepares skip the debug refusal.
                         'pcc_debug_runtime_enabled_cache': 8224}
         self.words.update({8192: backend, 8200: 1, 8208: 0, 8216: 0, 8224: 0})
@@ -65,8 +64,6 @@ class Retirement:
             memset=self.zero, pcc_py_gc_minor_graph_lock=self.lock,
             pcc_py_gc_minor_graph_unlock=self.unlock,
             pcc_gc_note_store=self.note_store,
-            _gc_forwarding_population=lambda: 0,
-            _gc4_old_slot_is_releasable=lambda value: 1,
             pcc_gc_note_slot_write_barrier=self.barrier,
             # This model observes retirement ordering, not barrier policy.
             # Both barrier entries must execute while its graph lock is held.

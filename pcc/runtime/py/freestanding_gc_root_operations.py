@@ -462,11 +462,9 @@ def _foreign_lease_acquire(slot, borrowed: i64) -> i64:
         elif (flags & 524288) == 0 and (pcc_gc_granule_is_object_start(obj) == 1
                   or pcc_gc_managed_pointer_index_contains(obj) != 0):
             tag: i64 = load_i32(obj, 8)
-            # GC0-GC3 never move. GC4 no-node malloc graph leaves are
-            # intentionally refcount-only; zpage owners are not.
-            # A no-node immortal (the malloc'd standard streams and object
-            # class roots) is stable storage outside the object graph, so
-            # GC4 never moves it either.
+            # Nothing moves. A no-node immortal (the malloc'd standard
+            # streams and object class roots) is stable storage outside the
+            # object graph.
             status = 2
     if status == 2:
         # Graph exclusion fixes this resolved value through publication. Token

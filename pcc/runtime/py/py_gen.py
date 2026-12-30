@@ -218,9 +218,7 @@ def py_gen_frame_take(frame, index: int):
         value = py_list_get(frame, index)
         py_list_set(frame, index, null())
         return value
-    # GC0 moves the counted owner out. GC1/GC2 move it by reachability:
-    # storing NULL owes no barrier, and a marker scanning the frame reads
-    # either the value (one extra mark) or NULL after this thread holds it.
+    # The counted owner moves out: storing NULL owes no barrier.
     if index < 0 or index >= load_i64(frame, PYLISTOBJECT_LENGTH_OFFSET):
         return py_list_get(frame, index)
     if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
@@ -317,9 +315,9 @@ def py_gen_frame_empty_from(frame, start: int) -> None:
 def py_gen_frame_set(frame, index: int, value) -> None:
     """Retaining frame store; caller keeps the private frame alive.
 
-    Its slots contain only Python objects, tagged values or NULL. GC0 needs
-    no tracing barrier; moving/tracing collectors use the original setter.
-    Publication precedes old-value finalization exactly as in py_list_set.
+    Its slots contain only Python objects, tagged values or NULL, and the
+    store needs no barrier. Publication precedes old-value finalization
+    exactly as in py_list_set.
     """
     if ptr_is_null(frame) != 0:
         py_list_set(frame, index, value)

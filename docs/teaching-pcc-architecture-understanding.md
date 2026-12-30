@@ -78,7 +78,7 @@ architecture-learning checklist.
       runtime, growing pcc-Python runtime, C-API shim.
 - [ ] Explain what heap objects, object headers, refcounts, slots, barriers,
       finalizers, weakrefs, and roots are at a high level.
-- [ ] Explain why five GC backends must share one slot/root tracing contract.
+- [ ] Explain why every object kind shares one slot/root tracing contract.
 - [ ] Explain why C and pcc-Python runtime mirrors must stay synchronized.
 
 ### 6. Self Backend And Bootstrap

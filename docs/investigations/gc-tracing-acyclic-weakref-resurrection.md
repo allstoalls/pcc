@@ -394,7 +394,7 @@ cost, implement late refs in the new arm, or admit GC4.
 ## HTTP callback observation
 
 A Linux x86-64 replay reused the exact older stock gateway executable from
-[the HTTP screen](../gc-gray-worklist.md#gc2-private-root-candidate-http-screen)
+the HTTP screen
 (PCC core `ca97bac`, gateway `b1490486`, binary SHA-256
 `58ea650afa64601dbc736b055b84220e268be1e47b93748fe33e50905c1da86c`).
 Each stock leg used a fresh process with `PCC_LOG=weakref,finalizer`,

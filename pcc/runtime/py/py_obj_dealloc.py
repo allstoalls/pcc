@@ -109,12 +109,11 @@ pcc_gc_tripwire_defer_or_fail = extern(
 # its own nesting and queues its own deep deaths, and only it drains them.
 # One process-wide nesting depth and queue let a thread drain another's
 # queue, lose depth updates and judge a cascade over while another thread
-# was still inside one. The process counts below are what the backend-4
-# page-recycle paths read: threads inside a cascade, and queued deaths.
+# was still inside one. The process count below is the queued deaths of all
+# threads, for the compiler's memory profile.
 define_thread_local_i32("pcc_dealloc_depth", 0)
 define_thread_local_ptr_null("pcc_dealloc_trash_head")
 define_thread_local_ptr_null("pcc_dealloc_trash_tail")
-define_global_i64("pcc_dealloc_cascades_active", 0)
 define_global_i64("pcc_dealloc_trash_pending_count", 0)
 define_global_ptr_null("py_cpy_handle_release_fn")
 
@@ -452,26 +451,9 @@ def _trash_drain() -> None:
         atomic_rmw_i64("sub", global_addr("pcc_dealloc_trash_pending_count"), 0, 1, "acq_rel")
 
 
-@c_abi_export("pcc_dealloc_cascade_active")
-def pcc_dealloc_cascade_active() -> int:
-    # Read by the backend-4 zpage recycle paths: while any thread is inside a
-    # dealloc cascade, a count-0 page may still have objects sitting in that
-    # thread's trash queue (their zpage accounting was already decremented
-    # in note_object_freeing), so page recycles defer (flag at page+104) and
-    # complete in pcc_gc_backend4_sweep_deferred_recycles once the last
-    # cascade has drained.
-    if atomic_load_i64(global_addr("pcc_dealloc_cascades_active"), 0, "acquire") > 0:
-        return 1
-    return 0
-
-
 @c_abi_export("pcc_dealloc_trash_pending")
 def pcc_dealloc_trash_pending() -> int:
-    """Deaths queued by any thread whose fields are not torn down yet.
-
-    Their freeing notes may already have run, so a zpage free path must not
-    rewind page bytes those objects still occupy while this is nonzero.
-    """
+    """Deaths queued by any thread whose fields are not torn down yet."""
     return atomic_load_i64(global_addr("pcc_dealloc_trash_pending_count"), 0, "acquire")
 
 
@@ -483,23 +465,10 @@ def pcc_dealloc_with_trash(o, tag: int) -> None:
     # level 50): cascades up to this depth dealloc inline, depth-first, which
     # is also CPython's __del__ order; only deeper chains go through the
     # queue, which keeps the C stack bounded.  Queueing every nested death
-    # paid a 24-byte node malloc/free per contained object (GC4 already
-    # regressed Stage2 past its watchdog that way).  The backend-4 recycle-UAF
-    # protection is independent: page recycles defer on
-    # pcc_dealloc_cascade_active() (depth > 0), not on this threshold.
+    # paid a 24-byte node malloc/free per contained object.
     defer_depth: int = 48
     if depth > defer_depth:
         if _dealloc_should_defer(tag):
-            # zpage-resident objects (header flag 0x10000) defer like
-            # everything else: excluding them turned every deep zpage
-            # dealloc cascade into direct recursion and overflowed the
-            # stack under PCC_GC_BACKEND=4 (100k __del__-chain segfault,
-            # gc4-trashcan-del-chain-dealloc-recursion-overflow.md). The
-            # recycle UAF the old exclusion guarded against is closed at
-            # the source instead: while pcc_dealloc_cascade_active(),
-            # backend-4 page recycles defer and are completed by the
-            # post-drain sweep below, so a queued object's span cannot be
-            # recycled/reset under it.
             if _trash_enqueue(o, tag):
                 return
     store_i32(depth_slot, 0, depth + 1)

@@ -52,8 +52,7 @@ OBJECT_NODE_RECORD_BYTES = 96
 RECORD_INDEX_KEY = 88
 # The allocator's object span descriptor (freestanding_allocator): its cell
 # count, its record array (SPAN_NODE_RECORDS_OFFSET) and the next span with
-# records (SPAN_RECORD_NEXT_OFFSET). A walk reads them directly: every step
-# of every collector pass used to call the allocator three times for them.
+# records (SPAN_RECORD_NEXT_OFFSET). A walk reads them directly.
 SPAN_CELL_COUNT = 24
 SPAN_NODE_RECORDS = 48
 SPAN_RECORD_NEXT = 56

@@ -21,24 +21,18 @@ class Store:
     SLOT = 0x2000
     OWNER = 0x3000
     VALUE = 0x4000
-    COPY = 0x5000
     OLD = 0x6000
     SENTINEL = 0x7000
 
-    def __init__(self, backend=0, count_free=False, logging=False, forwarded=False, marking=True):
+    def __init__(self, backend=0, logging=False):
         self.backend = backend
-        self.count_free = count_free
         self.words = {self.SLOT: self.OLD}
         self.initialized = set()
         self.events = []
         self.old_reads = 0
-        self.locked_heap_barriers = 0
-        self.ready = False
         self.reenter_finish = None
         self.globals = {
-            'pcc_gc_backend4_no_refcounts': int(count_free),
             'pcc_diagnostics_runtime_log_fast_state': int(logging),
-            'pcc_gc_mark_active': int(marking),
         }
         self.ns = dict(
             i64=int, null=lambda: 0, ptr_is_null=lambda p: p == 0,
@@ -49,13 +43,7 @@ class Store:
             store_i32=self.store, store_i64=self.store, store_ptr=self.store,
             memset=self.zero,
             pcc_gc_note_store=lambda: self.events.append('note'),
-            _gc_forwarding_population=lambda: int(forwarded),
-            _gc_relocation_candidate=self.candidate,
             pcc_gc_note_slot_write_barrier=self.barrier,
-            # This fixture checks StorePlan sequencing/RC records, not the
-            # barrier policy. The native heap-barrier test runs that policy.
-            pcc_gc_backend4_note_heap_store_locked=self.locked_heap_barrier,
-            _gc4_old_slot_is_releasable=self.old_known,
             _py_incref_prepare=lambda value, plan: self.prepare('retain', value, plan),
             _py_decref_prepare=lambda value, plan: self.prepare('release', value, plan),
             _py_refcount_prepared_reset=lambda plan, value: self.prepare('sentinel', value, plan),
@@ -80,17 +68,12 @@ class Store:
         address = pointer + offset
         if address == self.SLOT:
             self.old_reads += 1
-            assert not self.count_free, 'count-free store inspected the previous reference'
         if self.PLAN <= address < self.PLAN + 128:
             assert address in self.initialized, ('uninitialized RC record read', offset)
-            if self.count_free:
-                assert not self.PLAN + 8 <= address < self.PLAN + 112, 'count-free API read an RC record'
         return self.words[address]
 
     def store(self, pointer, offset, value):
         address = pointer + offset
-        if self.count_free and self.ready:
-            assert not self.PLAN + 8 <= address < self.PLAN + 112, 'count-free commit rewrote an RC record'
         self.words[address] = value
         if self.PLAN <= address < self.PLAN + 128:
             self.initialized.add(address)
@@ -102,39 +85,16 @@ class Store:
         for offset in range(0, size, 4):
             self.store(pointer, offset, 0)
 
-    def candidate(self, value):
-        assert value != self.SENTINEL, 'sentinel reached relocation lookup'
-        self.events.append(('candidate', value))
-        return value == self.VALUE
-
-    def resolve(self, value):
-        assert value == self.VALUE
-        self.events.append(('resolve', value))
-        return self.COPY
-
     def barrier(self, owner, slot, value):
         assert self.words[slot] == self.OLD
         self.events.append(('barrier', owner, value))
 
-    def locked_heap_barrier(self, owner, slot, value):
-        assert owner == self.OWNER
-        self.locked_heap_barriers += 1
-        self.barrier(owner, slot, value)
-
-    def old_known(self, value):
-        assert not self.count_free, 'count-free store checked old provenance'
-        assert value == self.OLD
-        self.events.append('old-known')
-        return 1
-
     def prepare(self, kind, value, plan):
-        assert not self.count_free, 'count-free store prepared an RC record'
         self.events.append(('prepare', kind, value))
         self.store(plan, 0, value)
         self.store(plan, 48, 0)
 
     def finish_rc(self, kind, plan):
-        assert not self.count_free, 'count-free store finished an RC record'
         self.events.append(('finish', kind, self.load(plan, 0)))
 
     def log(self, category, event, backend, ignored, owner):
@@ -148,7 +108,6 @@ class Store:
             self.ns['pcc_gc_store_ptr_plan_init'](self.PLAN, self.OWNER, self.backend)
         else:
             self.ns['pcc_gc_store_root_plan_init'](self.PLAN, self.backend)
-        self.ready = True
 
     def commit(self, kind, value, slot=None):
         slot = self.SLOT if slot is None else slot
@@ -197,8 +156,8 @@ def test_field_logging_stays_at_initialization_and_does_not_repeat_at_finish():
 
 @pytest.mark.parametrize('backend', (0,))
 @pytest.mark.parametrize('kind', ['root', 'field', 'sentinel'])
-def test_five_counted_collectors_keep_prepare_and_finish(backend, kind):
-    model = Store(backend=backend, count_free=False)
+def test_a_store_prepares_and_finishes_both_counts(backend, kind):
+    model = Store(backend=backend)
     model.init(owner=kind != 'root')
     assert len(model.initialized) == 32
     assert model.commit(kind, model.VALUE) == 1

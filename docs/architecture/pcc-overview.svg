@@ -2,7 +2,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 856" role="img" aria-labelledby="title desc">
   <rect width="1200" height="856" rx="16" fill="#f8f9fa"/>
   <title id="title">pcc architecture overview</title>
-  <desc id="desc">C and typed Python frontends share an IR and backend layer. Host pcc defaults to LLVM; native pcc1 defaults to the self backend. Python executables link a native runtime with five GC backends. The separate, bounded Kernel IR path targets Metal. Gateway and GUI are external packages. The optional libpython bridge is explicitly enabled; LLVM, TVM, TIRx and TileLang oracle relationships are not self-backend runtime dependencies.</desc>
+  <desc id="desc">C and typed Python frontends share an IR and backend layer. Host pcc defaults to LLVM; native pcc1 defaults to the self backend. Python executables link a native runtime with one garbage collector. The separate, bounded Kernel IR path targets Metal. Gateway and GUI are external packages. The optional libpython bridge is explicitly enabled; LLVM, TVM, TIRx and TileLang oracle relationships are not self-backend runtime dependencies.</desc>
   <defs>
     <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
       <path d="M 1 1 L 9 5 L 1 9" fill="none" stroke="#64748b" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/>

@@ -181,15 +181,8 @@ typedef struct PyContinuationObject {
  * foundational ABI for new code. */
 PyObject *pcc_gc_alloc(int64_t size, int32_t type_tag, int32_t flags);
 /* The other half of pcc_gc_alloc, and part of the same public contract.
- * pcc_gc_alloc hands back an object still marked PY_FLAG_GC_FRESH_ALLOC,
- * which is what keeps a half-built object out of the relocating backend's
- * evacuation set: pcc_gc_relocation_set_add and the zpage candidate scan both
- * refuse a fresh owner.  Call this once the object's pointer slots are
- * initialized.  Skipping it is silent -- the object simply never relocates,
- * for the life of the process -- so an allocator that cannot reach this
- * declaration cannot use pcc_gc_alloc correctly.  That is why it lives here
- * and not only in py_internal.h.  Backends other than the relocating one
- * ignore the call. */
+ * pcc_gc_alloc hands back an object still marked PY_FLAG_GC_FRESH_ALLOC.
+ * Call this once the object's pointer slots are initialized. */
 void pcc_gc_publish_initialized(PyObject *obj);
 /* Exact object provenance.  These functions compare pointer values through
  * runtime-owned indexes and never inspect an unproven candidate header. */
@@ -231,8 +224,6 @@ void      pcc_gc_store_root_known(PyObject **slot, PyObject *value);
 void      pcc_gc_store_root_take_known(PyObject **slot, PyObject *value);
 void      pcc_gc_set_known_ref_checks(int64_t enabled);
 extern int32_t pcc_thread_stop_requested;
-/* Publication request only: neither a stop nor a completed-mark signal. */
-extern int32_t pcc_gc_gray_worklist_flush_requested;
 void      pcc_debug_check_release(const char *name, void *obj);
 void      pcc_debug_bad_str_concat(void *a, void *b,
                                    int64_t tag_a, int64_t tag_b);
@@ -1868,7 +1859,6 @@ PyObject *py_virtual_thread_new(PyObject *continuation);
 PyObject *py_virtual_thread_current(void);
 int64_t   py_virtual_thread_current_identity(void);
 /* Dealloc cascades: any thread inside one / deaths queued by any thread. */
-int64_t   pcc_dealloc_cascade_active(void);
 int64_t   pcc_dealloc_trash_pending(void);
 /* Whether a freeing note of `o` ran between begin and end (24-byte record). */
 void      pcc_gc_free_watch_begin(void *record, PyObject *o);

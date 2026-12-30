@@ -89,7 +89,7 @@ instead of falling back to a hidden Stage1 rebuild.
 
 The default is `full_chain=false`, `pytest_selection=both`. In this mode:
 
-* Producer jobs build Stage1 once. Linux/Windows retain their five-GC native
+* Producer jobs build Stage1 once. Linux/Windows retain their native
   canaries; macOS retains its original native publish barrier.
 * Each producer job then runs the bootstrap owner,
   `test_pcc_bootstrap_full_gc0.py`. It owns the real Stage2/Stage3 builds,
@@ -100,7 +100,7 @@ The default is `full_chain=false`, `pytest_selection=both`. In this mode:
 The existing manual producer-owned full-chain route remains available, but
 requires the explicit combination `full_chain=true`, `pytest_selection=not
 integration`. That mode runs the existing Linux/Windows producer `--full-chain`
-five-GC Stage2/Stage3 validation, the non-integration pytest jobs of all
+Stage2/Stage3 validation, the non-integration pytest jobs of all
 platforms, and the macOS integration jobs. The macOS producer builds only Stage1
 and then runs macOS's sole Stage2/Stage3 fixed-point owner. The configuration
 log and input descriptions explicitly identify this exception to the
@@ -127,9 +127,8 @@ active CI run.
 The integration group also runs the unchanged WeakSet regression programs
 with explicit host pcc0 and admitted native pcc1 owners. A fresh CPython process
 owns pcc0 so pytest's native API routing cannot relabel it. Both owners use the
-admitted threaded runtime, default Python IR passes, all five collectors and
-the original semantic expectations; a read-only collector query verifies the
-selected backend. The original peer tests remain selected, and the ordinary
+admitted threaded runtime, default Python IR passes and
+the original semantic expectations. The original peer tests remain selected, and the ordinary
 marker enables their CPython 3.15 reference opt-in. Owner receipts, compile
 logs and host implementation identity are retained under `weakset-owners/`.
 This supplemental coverage is execution-pending until CI runs it; source

@@ -1,4 +1,4 @@
-"""Raw tracing allocation pacing and rooted GC4 safepoint scheduling."""
+"""Allocation debt and pause telemetry."""
 
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
@@ -122,8 +122,6 @@ def pcc_gc_record_collection_stw_pause(start_us: i64, end_us: i64) -> None:
     atomic_rmw_i64("add", bucket, 0, 1, "relaxed")
 
 
-    # GC1 marks on its collector thread, concurrently with every mutator;
-    # allocation sites record debt there (pcc_gc_cms_note_alloc).
 
 
 # Each thread publishes its allocation debt (and allocation count) to the

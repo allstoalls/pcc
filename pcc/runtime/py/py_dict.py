@@ -1462,11 +1462,7 @@ def _dict_set_fast0(d, key, value, kind: int) -> int:
 
 
 def _dict_gc0_admitted_locked() -> int:
-    """The graph-locked GC0 retain applies: no switch, probe or log.
-
-    The nonmoving count-free GC1/GC2 share it: their retain is reachability
-    and pcc_gc_try_init_ptr_locked shades a first store during a cycle.
-    """
+    """The graph-locked retain applies: no switch, probe or log."""
     if (atomic_load_i64(global_addr('pcc_gc_foreign_lease_active'), 0, 'acquire') < 0 or load_i32(global_addr('pcc_gc_refcount_atomic'), 0) == 0 or load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0) != 0):
         return 0
     return 1
@@ -1736,11 +1732,10 @@ def py_dict_from_static_pairs(pairs, count: int):
     if count <= 0:
         return d
     # No pre-sizing: _alloc_tables overwrites the indices/entries pointers
-    # without freeing what py_dict_new already allocated, and it re-registers
-    # the zpage owner payload span.  Growth through the normal insert path is
-    # a startup-only cost; the win here is the ~18x drop in *emitted* calls,
-    # not in rehashing.
-    # The new dict is private until it is returned: GC0 inserts unlocked.
+    # without freeing what py_dict_new already allocated.  Growth through the
+    # normal insert path is a startup-only cost; the win here is the ~18x
+    # drop in *emitted* calls, not in rehashing.
+    # The new dict is private until it is returned: insert unlocked.
     private0: int = 0
     private0 = 1
     index: int = 0

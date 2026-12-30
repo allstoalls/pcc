@@ -94,7 +94,7 @@ class ReleaseModel(Model):
         self.raw_find = self.ns["pcc_gc_object_index_find"]
         self.ns["pcc_gc_object_index_find"] = self.find
         _functions(RUNTIME / "freestanding_gc_root_operations.py", {
-            "pcc_gc_object_is_known_no_lock", "_resolve_root_slot_mode",
+            "pcc_gc_object_is_known_no_lock",
             "pcc_gc_resolve_root_slot_unlocked",
         }, self.ns)
         self.raw_resolve = self.ns["pcc_gc_resolve_root_slot_unlocked"]

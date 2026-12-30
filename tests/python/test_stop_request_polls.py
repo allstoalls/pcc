@@ -1,12 +1,5 @@
 """Thread polls read the stop request only.
 
-The removed GC1/2 tracers asked mutators to publish gray batches through a
-second request, pcc_gc_gray_worklist_flush_requested, which every poll read
-and or-ed in; nothing sets it with the one collector. Both production
-emitters now load only pcc_thread_stop_requested. The inliner still
-recognizes the former two-request polls (the fixtures below), so IR emitted
-before this change keeps its coverage rules.
-
 Host IR contracts exercise both production emitters and the exact inliner
 recognizer. They do not execute a collector or qualify native self-hosting.
 """
@@ -24,13 +17,11 @@ from pcc.ir.compat import ir
 from pcc.ir.optimization.inline import (
     SAFEPOINT_POLL_LOAD_ORDERING,
     _drop_acyclic_inlined_polls,
-    inline_module,
 )
-from tests.python.test_inline_acyclic_polls import MODULE, POLL, _body
+from tests.python.test_inline_acyclic_polls import POLL
 
 
 STOP = "pcc_thread_stop_requested"
-FLUSH = "pcc_gc_gray_worklist_flush_requested"
 PLAIN = "pcc_thread_safepoint"
 ORDER = " " + SAFEPOINT_POLL_LOAD_ORDERING
 GATE = "pcc_thread_safepoint_gate"
@@ -39,7 +30,7 @@ GATE = "pcc_thread_safepoint_gate"
 class _PollHost(CoreHelperMixin):
     def __init__(self, *, library=False, runtime_port=False, enabled=True,
                  function_name="poll_owner"):
-        self.module = ir.Module(name="gray_poll_contract")
+        self.module = ir.Module(name="poll_contract")
         self.current_function = ir.Function(
             self.module, ir.FunctionType(ir.VoidType(), []), function_name,
         )
@@ -60,7 +51,6 @@ class _PollHost(CoreHelperMixin):
 
 def _assert_stop_poll(text, callee):
     assert "@" + STOP + " = external global i32" in text
-    assert "@" + FLUSH not in text
     assert " or i32 " not in text
     match = re.search(r"%([\w.$-]+) = load atomic i32, ptr @" + STOP
                       + ORDER + r", align 4", text)
@@ -70,7 +60,6 @@ def _assert_stop_poll(text, callee):
     assert need, text
     assert "br i1 %" + need[1] + ", label %" in text
     assert re.search(r"call void (?:\(\) )?@" + callee + r"\(\)", text)
-    assert "@pcc_gc_gray_worklist_flush(" not in text
 
 
 @pytest.mark.parametrize("library,runtime_port,callee", [
@@ -105,7 +94,6 @@ def test_core_poll_retains_existing_suppression_conditions(condition):
         host.builder.ret_void()
     text = str(host.module)
     assert "@" + STOP not in text
-    assert "@" + FLUSH not in text
     assert "call " not in text
 
 
@@ -141,83 +129,33 @@ def test_low_ir_poll_does_not_append_branch_after_terminated_slow_path(monkeypat
     assert instructions[1] == "unreachable"
 
 
-DUAL_POLL = POLL.replace(
-    "  %{p}.need = icmp ne i32 %{p}.flag, 0",
-    "  %{p}.flush = load atomic i32, ptr @pcc_gc_gray_worklist_flush_requested" + ORDER + ", align 4\n"
-    "  %{p}.pending = or i32 %{p}.flag, %{p}.flush\n"
-    "  %{p}.need = icmp ne i32 %{p}.pending, 0",
-)
-DUAL_MODULE = MODULE.replace(
-    "@polls = global", "@pcc_gc_gray_worklist_flush_requested = global i32 0, align 4\n@polls = global",
-).replace(POLL.format(p="h"), DUAL_POLL.format(p="h")).replace(
-    POLL.format(p="c"), DUAL_POLL.format(p="c"),
-)
-
-
-def test_dual_request_inlining_keeps_loop_and_uncovered_entry_polls():
-    text, changed = inline_module(DUAL_MODULE, include_definitions=True)
-    assert changed
-    caller = _body(text, "caller")
-    assert "@helper(" not in caller
-    for flag in (STOP, FLUSH):
-        assert caller.count("@" + flag + ORDER) == 2, caller
-        loop = caller.split("\nloop:", 1)[1].split("\nexit:", 1)[0]
-        assert loop.count("@" + flag + ORDER) == 1
-        assert _body(text, "no_entry_poll").count("@" + flag + ORDER) == 1
-
-
-def test_legacy_caller_cannot_cover_an_inlined_publication_poll():
-    module = DUAL_MODULE.replace(DUAL_POLL.format(p="c"), POLL.format(p="c"))
-    text, _changed = inline_module(module, include_definitions=True)
-    caller = _body(text, "caller")
-    assert caller.count("@" + STOP + ORDER) == 3
-    assert caller.count("@" + FLUSH + ORDER) == 2
-
-
-def test_dual_request_caller_can_cover_legacy_stop_only_callee():
-    module = DUAL_MODULE.replace(DUAL_POLL.format(p="h"), POLL.format(p="h"))
-    text, _changed = inline_module(module, include_definitions=True)
-    caller = _body(text, "caller")
-    assert caller.count("@" + STOP + ORDER) == 2
-    assert caller.count("@" + FLUSH + ORDER) == 1
-
-
 def _coalescing_fixture(inner_poll):
-    return ("@" + STOP + " = external global i32\n@" + FLUSH
-            + " = external global i32\ndeclare void @pcc_thread_safepoint()\n"
+    return ("@" + STOP + " = external global i32\ndeclare void @pcc_thread_safepoint()\n"
             "define i32 @coverage() {\nentry:\n"
-            + DUAL_POLL.format(p="entry")
+            + POLL.format(p="entry")
             + "  br label %inl.cfg.1.entry\ninl.cfg.1.entry:\n"
             + inner_poll + "  ret i32 0\n}\n")
 
 
 @pytest.mark.parametrize("before,after", [
-    # Both request loads must share the poll ordering.
-    ("flush_requested" + ORDER, "flush_requested acquire"),
-    (" = or i32 ", " = and i32 "),
-    ("icmp ne i32 %inner.pending", "icmp ne i32 %inner.flag"),
-    ("%inner.flag, %inner.flush", "%inner.flag, %entry.flush"),
-    ("%inner.pending, 0", "%inner.pending, 1"),
-    ("inner.cont:\n", "inner.cont:\n  %extra = add i32 %inner.flush, 1\n"),
-    ("inner.cont:\n", "inner.cont:\n  %extra = add i32 %inner.pending, 1\n"),
+    ("stop_requested" + ORDER, "stop_requested acquire"),
+    ("%inner.flag, 0", "%inner.flag, 1"),
+    ("icmp ne i32 %inner.flag", "icmp ne i32 %entry.flag"),
     ("inner.cont:\n", "inner.cont:\n  %extra = add i32 %inner.flag, 1\n"),
 ])
-def test_coalescing_rejects_inexact_or_shared_dual_poll_values(before, after):
-    inner = DUAL_POLL.format(p="inner").replace(before, after)
-    module = _coalescing_fixture(inner)
+def test_coalescing_rejects_inexact_or_shared_poll_values(before, after):
+    inner = POLL.format(p="inner")
+    assert before in inner
+    module = _coalescing_fixture(inner.replace(before, after))
     assert _drop_acyclic_inlined_polls(module) == module
 
 
-def test_coalescing_removes_all_five_dual_poll_instructions():
-    module = _coalescing_fixture(DUAL_POLL.format(p="inner"))
+def test_coalescing_removes_the_whole_inner_poll():
+    module = _coalescing_fixture(POLL.format(p="inner"))
     text = _drop_acyclic_inlined_polls(module)
     assert text != module
-    assert "%inner.flag" not in text
-    assert "%inner.flush" not in text
-    assert "%inner.pending" not in text
-    assert "%inner.need" not in text
-    assert "inner.slow:" not in text
-    assert text.count("@" + FLUSH + ORDER) == 1
+    assert "%inner." not in text and "inner.slow:" not in text
+    assert text.count("@" + STOP + ORDER) == 1
 
 
 @pytest.mark.parametrize("handler", [
@@ -226,7 +164,7 @@ def test_coalescing_removes_all_five_dual_poll_instructions():
     "  call void () @pcc_thread_safepoint()\n  ret i32 1\n",
 ])
 def test_entry_flag_shape_without_valid_safepoint_cannot_cover_inner_poll(handler):
-    module = _coalescing_fixture(DUAL_POLL.format(p="inner"))
+    module = _coalescing_fixture(POLL.format(p="inner"))
     module = module.replace("declare void @pcc_thread_safepoint()\n",
                             "declare void @pcc_thread_safepoint()\n"
                             "declare void @not_a_safepoint()\n")

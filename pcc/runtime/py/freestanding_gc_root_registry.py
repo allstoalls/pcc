@@ -51,14 +51,10 @@ pcc_thread_exit_unregisters = extern("pcc_thread_exit_unregisters", (), c_int64)
 
 
 # The scheduler-root list is changed only under this word, held for a few
-# loads and stores and never across a safepoint, so no holder parks. The
-# tracing collectors normally also hold the graph lock around each change.
-# GC0 and admitted fixed GC4 NoRC handle writers use this word alone: their
-# full GC walks stop the world, and introspection holds this word throughout.
-# GC3's incremental cursor retains its graph protocol. Cold/non-running GC4
-# callers do not gain fast admission from an existing thread ID. Freed nodes
-# ([0] slot, [8] next, [16] previous, [24] this thread's cache link)
-# are kept for reuse, up to 4096.
+# loads and stores and never across a safepoint, so no holder parks. A
+# collection reads it with the world stopped, and introspection holds this
+# word throughout. Freed nodes ([0] slot, [8] next, [16] previous,
+# [24] this thread's cache link) are kept for reuse, up to 4096.
 define_global_i32("pcc_py_gc_scheduler_root_spin", 0)
 define_global_ptr_null("pcc_py_gc_scheduler_root_free_head")
 define_global_i32("pcc_py_gc_scheduler_root_free_count", 0)
@@ -77,11 +73,10 @@ define_global_ptr_null("pcc_py_gc_scheduler_root_stack_handle")
 
 # The continuation-root list is changed under this word, as the scheduler
 # list is: a few loads and stores, never across a safepoint, so no holder
-# parks. Once the collector is fixed without the provenance probe (container
-# mode) its writers hold this word alone: every collector walks the list
-# with the world stopped (root seeding and remark, GC0's cycle collection,
-# GC4's relocation and remap) and introspection holds this word. Otherwise
-# writers hold the graph lock around it, for GC3's incremental scan cursor.
+# parks. Once the runtime is configured without the provenance probe
+# (container mode) its writers hold this word alone: a collection walks the
+# list with the world stopped and introspection holds this word. Otherwise
+# writers hold the graph lock around it.
 define_global_i32("pcc_py_gc_continuation_root_spin", 0)
 # A thread whose exit unregisters it (pcc_thread_start) keeps up to 64 of its
 # unregistered continuation nodes linked and emptied (null frame map and
@@ -180,9 +175,9 @@ def pcc_gc_cycle_requested_store_release(value: i64) -> None:
 @c_abi_export("pcc_gc_root_registry_note_mutation_locked")
 def pcc_gc_root_registry_note_mutation_locked() -> None:
     slot = global_addr("pcc_gc_root_registry_revision")
-    # GC0 and count-free GC4 scheduler handles, and in container mode the
-    # continuation writers, change roots without the graph lock while frame
-    # writers hold it. Preserve all of their invalidations.
+    # Scheduler handles, and in container mode the continuation writers,
+    # change roots without the graph lock while frame writers hold it.
+    # Preserve all of their invalidations.
     revision: i64 = atomic_load_i64(slot, 0, "acquire")
     while True:
         replacement: i64 = 1

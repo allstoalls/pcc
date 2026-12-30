@@ -9,7 +9,7 @@ import ast
 
 import pytest
 
-from tests.python.test_gc4_count_free_store_plans import SOURCE, Store
+from tests.python.test_gc_store_plans import SOURCE, Store
 
 
 class FieldPlanWords(Store):

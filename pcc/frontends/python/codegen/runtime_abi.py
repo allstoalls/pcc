@@ -1741,7 +1741,6 @@ RUNTIME_GLOBALS: dict[str, ir.Type] = {
     "py_func_code_class_cache": _PYOBJ,
     "pcc_builtin_function_cache": _PYOBJ,
     "pcc_thread_stop_requested": _I32,
-    "pcc_gc_gray_worklist_flush_requested": _I32,
     "pcc_object_type_epoch": _I64,
     "pcc_gc_auto_step_pending": _I32,
     "pcc_gc_list_container_mode": _I32,
@@ -1753,13 +1752,10 @@ RUNTIME_GLOBALS: dict[str, ir.Type] = {
 # extra live LLVM type objects while importing this module.
 FREESTANDING_GC_I32_GLOBALS: frozenset[str] = frozenset(
     {
-        "pcc_gc_deferred_free_active",
         "pcc_gc_pressure_active",
         'pcc_builtin_function_cache_registered',
         'pcc_gc_cycle_frame_roots_enabled',
         'pcc_gc_frame_registry_inactive',
-        'pcc_gc_backend3_oldify_suspended',
-        'pcc_gc_backend4_remap_owed',
         'pcc_gc_backend_selected',
         # PCC_GC_REFCOUNT_PROVENANCE_PROBE mode and its first-miss report flag
         # (py_runtime.h:117).  Written by pcc_gc_config_ensure and the
@@ -1778,7 +1774,6 @@ FREESTANDING_GC_I32_GLOBALS: frozenset[str] = frozenset(
         'pcc_tls_tracked_delta',
         # Slot calls' inline no-op lease gate (collectors 0-3, no probe).
         'pcc_gc_leases_inert',
-        'pcc_gc_backend4_no_refcounts',
         'pcc_gc_cms_mutator_assists',
         'pcc_gc_cms_queue_pushes',
         'pcc_gc_cms_wb_flushes',
@@ -1813,11 +1808,6 @@ FREESTANDING_GC_I32_GLOBALS: frozenset[str] = frozenset(
         'pcc_gc_tracking_materialized',
         'pcc_gc_cycle_requested',
         'pcc_gc_explicit_collect_active',
-        'pcc_gc_forwarding_population',
-        'pcc_gc_gray_worklist_flush_requested',
-        'pcc_gc_gray_worklist_fallback_required',
-        'pcc_gc_alloc_stage_enabled',
-        'pcc_gc_alloc_stage_draining',
         'pcc_gc_auto_step_pending',
         'pcc_gc_mark_active',
         'pcc_gc_callback_candidate_pin_dirty',
@@ -1872,18 +1862,6 @@ FREESTANDING_GC_I64_GLOBALS: frozenset[str] = frozenset(
         "pcc_gc_full_work_due",
         "pcc_gc_full_worker_batches",
         "pcc_gc_full_release_head",
-        "pcc_gc_deferred_free_attempts",
-        "pcc_gc_deferred_free_enqueued",
-        "pcc_gc_deferred_free_drained",
-        "pcc_gc_deferred_free_cap_fallbacks",
-        "pcc_gc_deferred_free_peak_bytes",
-        "pcc_gc_deferred_free_active_drainers",
-        "pcc_gc_deferred_free_handed_off",
-        "pcc_gc_deferred_free_worker_drained",
-        "pcc_gc_deferred_free_local_drained",
-        "pcc_gc_deferred_free_worker_thread",
-        "pcc_gc_deferred_free_worker_count",
-        "pcc_gc_deferred_free_worker_bytes",
         "pcc_gc_object_index_generation",
         "pcc_gc_pressure_publications",
         "pcc_gc_pressure_requests",
@@ -1954,9 +1932,6 @@ FREESTANDING_GC_I64_GLOBALS: frozenset[str] = frozenset(
         'pcc_gc_foreign_lease_active',
         'pcc_gc_static_literal_low',
         'pcc_gc_static_literal_high',
-        'pcc_gc_gray_worklist_allocation_failures',
-        'pcc_gc_alloc_stage_published',
-        'pcc_gc_alloc_stage_full_drains',
     }
 )
 
@@ -1967,13 +1942,6 @@ FREESTANDING_GC_PTR_GLOBALS: frozenset[str] = frozenset(
         "pcc_gc_full_worker_handle",
         "pcc_gc_young_handover_blocks",
         "pcc_gc_middle_blocks",
-        "pcc_gc_deferred_free_worker_head",
-        "pcc_gc_deferred_free_head",
-        "pcc_gc_deferred_free_tail",
-        "pcc_gc_deferred_free_pending_count",
-        "pcc_gc_deferred_free_pending_bytes",
-        "pcc_gc_deferred_free_local_attempts",
-        "pcc_gc_deferred_free_local_fallbacks",
         'pcc_builtin_function_cache',
         'pcc_gc_continuation_root_head',
         'pcc_gc_deferred_node_free_head',
@@ -1986,9 +1954,6 @@ FREESTANDING_GC_PTR_GLOBALS: frozenset[str] = frozenset(
         'pcc_gc_root_slots',
         'pcc_gc_scheduler_root_head',
         'pcc_gc_trace_cursor',
-        'pcc_gc_gray_published_batches',
-        'pcc_gc_gray_pending_batches',
-        'pcc_gc_alloc_stage_rings',
         'py_gc_callbacks',
         'py_gc_head',
         'pcc_gc_cycle_subset_pairs',
@@ -2003,21 +1968,12 @@ FREESTANDING_GC_THREAD_LOCAL_GLOBALS: frozenset[str] = frozenset(
         "pcc_process_main_anchor",
         "pcc_tls_young_log_unbuffered",
         "pcc_gc_deferred_drop_scope",
-        "pcc_gc_deferred_free_active",
-        "pcc_gc_deferred_free_head",
-        "pcc_gc_deferred_free_tail",
-        "pcc_gc_deferred_free_pending_count",
-        "pcc_gc_deferred_free_pending_bytes",
-        "pcc_gc_deferred_free_local_attempts",
-        "pcc_gc_deferred_free_local_fallbacks",
         "pcc_gc_pressure_owner",
         "pcc_gc_pressure_image_depth",
         "pcc_gc_cms_worker_current",
         'pcc_gc_frame_node_pool_counts',
         'pcc_gc_frame_node_pool_heads',
         'pcc_gc_frame_node_pool_total',
-        'pcc_gc_gray_local_batch',
-        'pcc_gc_alloc_stage_local_ring',
         'pcc_gc_tls_alloc_debt',
         'pcc_gc_tls_live_bytes_delta',
         'pcc_gc_tls_alloc_pushes',
@@ -2118,7 +2074,6 @@ def _cross_object_signatures_part_0():
     "pcc_current_native_thread_token": ((), "c_ptr"),
     "pcc_py_gc_minor_graph_lock": ((), "c_void"),
     "pcc_py_gc_minor_graph_unlock": ((), "c_void"),
-    "pcc_dealloc_cascade_active": ((), "c_int64"),
     "pcc_gc_root_slot_count_from_map": (("c_ptr",), "c_int64"),
     "pcc_gc_root_map_is_borrowed": (("c_ptr",), "c_int64"),
     "pcc_gc_store_root_plan_init": (
@@ -2517,8 +2472,6 @@ def _cross_object_signatures_part_12():
     # Additional frame-registry and allocator ABIs.
     return {
     "malloc_usable_size": (("c_ptr",), "c_int64"),
-    "pcc_gc_deferred_free_counter": (("c_int64",), "c_int64"),
-    "pcc_gc_gray_worklist_unregister": ((), "c_void"),
     "pcc_thread_is_running": ((), "c_int64"),
     "py_dealloc_int": (("c_ptr",), "c_void"),
     "pcc_gc_note_frame_enter_checked": (("c_ptr", "c_ptr"), "c_int64"),
@@ -2605,8 +2558,6 @@ def _cross_object_signatures_part_13():
 def _cross_object_signatures_part_14():
     return {
     "pcc_allocator_object_cell_number": (("c_ptr", "c_ptr"), "c_int64"),
-        "pcc_gc_alloc_stage_drain_locked": ((), "c_int64"),
-        "pcc_gc_alloc_stage_thread_exit": ((), "c_void"),
     }
 
 
@@ -2689,7 +2640,6 @@ def is_freestanding_gc_cross_object_runtime_import(
 RUNTIME_MUTABLE_GLOBALS = frozenset(
     {
         "pcc_thread_stop_requested",
-        "pcc_gc_gray_worklist_flush_requested",
         "pcc_gc_auto_step_pending",
         "pcc_gc_list_container_mode",
         "py_func_code_class_cache",

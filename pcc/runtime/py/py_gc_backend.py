@@ -280,16 +280,6 @@ pcc_gc_young_log_thread_exit = extern("pcc_gc_young_log_thread_exit", (), c_void
 # is trusted again before the set is cleared.
 
 
-# ---- Backend-4 remembered pages and ZPage cards ------------------------------
-#
-# Remembered slots are grouped two ways.  A *remembered page* groups them by
-# their real 4 KiB address page: node = page key @0, slot count @8, next @16,
-# one byte per 8-byte slot @24..535 (536 bytes).  A *ZPage card* groups them by
-# owner position: a slot's card is its owner span offset (the owner's ZPage
-# offset plus the slot's offset inside the owner, or the slot's registered
-# payload-span offset) / 512, mod 64.  Each ZPage keeps 64 i32 card refcounts
-# at page+120, and page+48 counts the cards whose refcount is non-zero.  Both
-# are maintained on every remembered-set add, remove and retarget.
 
 
 def _is_known_object(o) -> int:
@@ -312,9 +302,8 @@ def _pointer_is_managed_no_lock(o) -> int:
     if ptr_eq(o, global_load_ptr("py_False")) != 0:
         return 1
     # A granule hit is an exact positive only for a fully initialized LIVE
-    # object-family slot.  Unknown, reserved, free, raw, large, foreign and
-    # moving-arena/zpage addresses all continue through the exact/index/type/
-    # forwarding chain below.
+    # object-family slot.  Unknown, reserved, free, raw, large and foreign
+    # addresses all continue through the exact/index/type chain below.
     if pcc_gc_granule_is_object_start(o) == 1:
         return 1
     # Ordering matters and is not arbitrary.  This is a disjunction of
@@ -361,11 +350,10 @@ def pcc_gc_pointer_is_managed(o) -> int:
     # without the graph lock.
     if pcc_gc_granule_is_object_start(o) == 1:
         return 1
-    # Objects outside the allocator's slabs -- every GC4 zpage object -- are
-    # registered in the GC1-4 object index once tracked and in the
-    # managed-pointer set before that. Both answer an exact positive without
-    # the lock (pcc_gc_index_py_seen). Every other result takes the lock and
-    # executes the complete historical provenance chain.
+    # Objects outside the allocator's slabs are registered in the
+    # managed-pointer set. It answers an exact positive without the lock
+    # (pcc_gc_index_py_seen). Every other result takes the lock and executes
+    # the complete provenance chain.
     if pcc_gc_object_index_seen(o) != 0:
         return 1
     if pcc_gc_managed_pointer_index_seen(o) != 0:
@@ -539,8 +527,7 @@ def pcc_gc_backend() -> int:
     return _init_config()
 
 
-    # Under the nonmoving protocol no store buffer entry or payload span
-    # names the old array: there is nothing to move to the new one.
+    # Nothing names the old array: there is nothing to move to the new one.
 
 
 def _identity_head_acquire():
@@ -743,18 +730,13 @@ def pcc_gc_note_object_freeing(o) -> None:
         backend = _init_config()
     if ptr_is_null(o) != 0:
         return
-    # Only a forwarding target can be kept by an inactive source. Every
-    # target install sets 8192 and GC3 never clears it, so an object without
-    # it is no target: skip the extra graph hold and target-index probe.
-    # GC1/2 can check pending scalar ownership in the metadata transaction
-    # already required below. Keep this node under the same graph hold, and
-    # reject a negative owner before publishing free-watch success.
+    # Keep this node under the graph hold, and reject a negative owner before
+    # publishing free-watch success.
     lease_node = null()
     if (load_i32(global_addr('pcc_gc_free_watch_used'), 0) == 0 and _gc0_terminal_free_has_no_metadata(o) != 0):
-        # No free watch was ever armed (only backend 4's delayed zpage notes
-        # arm one), and this lifetime has no metadata to retire: its note
-        # records nothing, and its free reads no last-note evidence either
-        # (pcc_gc_free_object_memory). Two thread-local accesses per free.
+        # No free watch was ever armed, and this lifetime has no metadata to
+        # retire: its note records nothing, and its free reads no last-note
+        # evidence either (pcc_gc_free_object_memory).
         return
     watch = global_load_ptr("pcc_gc_free_watch")
     if ptr_is_null(watch) == 0 and ptr_eq(load_ptr(watch, _FREE_WATCH_OBJECT), o) != 0:
@@ -789,8 +771,6 @@ def pcc_gc_note_object_freeing(o) -> None:
         _object_graph_unlock()
         global_store_ptr("pcc_gc_last_noted_free", o)
         return
-    # GC1/2's provenance and identity work does not mutate the object index.
-    # Moving backends may detach forwarding metadata and need a fresh lookup.
     node = lease_node
     node = pcc_gc_object_index_find(o)
     if ptr_is_null(node) == 0:
@@ -996,13 +976,7 @@ def pcc_gc_scheduler_queue_pop_into(queue, out_slot) -> int:
     return 1
 
 
-pcc_gc_gray_worklist_unregister = extern(
-    "pcc_gc_gray_worklist_unregister", (), c_void
-)
 py_class_thread_exit = extern("py_class_thread_exit", (), c_void)
-pcc_gc_alloc_stage_thread_exit = extern(
-    "pcc_gc_alloc_stage_thread_exit", (), c_void
-)
 
 
 @c_abi_export("pcc_gc_thread_unregister_buffers")
@@ -1011,22 +985,10 @@ def pcc_gc_thread_unregister_buffers() -> None:
     # After the exception root is retired: its node may be among them.
     pcc_gc_scheduler_root_tls_cache_drain()
     pcc_gc_continuation_root_tls_cache_drain()
-    pcc_gc_gray_worklist_unregister()
-    pcc_gc_alloc_stage_thread_exit()
     pcc_gc_tracked_count_flush()
     # Publish the batch of allocation debt the thread had not yet published.
     _live_bytes_flush()
     pcc_gc_young_log_thread_exit()
     py_class_thread_exit()
-    # Called on thread exit. The removed C runtime flushed and freed a
-    # PER-THREAD backend-4 medium store-buffer state here. This runtime keeps the
-    # backend-4 store buffer as GLOBAL state (see _store_buffer_medium_head;
-    # there is no per-thread TLS buffer), so there is nothing per-thread to
-    # flush or free on thread exit. This mirror MUST exist: pcc_threads.c is
-    # always compiled into every archive variant and references this symbol,
-    # but for PCC_RUNTIME_HIGH=py the archive uses py_gc_backend.py (not the
-    # .c), so without this stub libpy_runtime_pcc_py.a fails to link with
-    # `Undefined symbols: _pcc_gc_thread_unregister_buffers`, breaking every
-    # pcc1 / high=py test. The freestanding frame registry does own a bounded
-    # per-thread cache, and it is drained above before this backend-4 no-op.
+    # Called on thread exit; the thread kernel references this symbol.
     return

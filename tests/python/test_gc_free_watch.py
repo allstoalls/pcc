@@ -47,7 +47,6 @@ class WatchRuntime:
         self.globals = {
             "pcc_gc_config_initialized": {0: 1},
             "pcc_gc_backend_selected": {0: 0},
-            "pcc_gc_backend4_no_refcounts": {0: 0},
             "pcc_diagnostics_runtime_log_fast_state": {0: 0},
             "pcc_gc_free_watch_used": {0: 0},
         }
@@ -58,7 +57,7 @@ class WatchRuntime:
             "i64": int, "null": lambda: 0,
             "ptr_is_null": lambda p: int(p == 0), "ptr_eq": lambda a, b: int(a == b),
             "global_load_ptr": lambda n: self.tls.get(n, 0),
-            "global_store_ptr": lambda n, v: self.tls.__setitem__(n, v),
+            "global_store_ptr": self.store_thread_word,
             "global_addr": lambda n: self.globals[n],
             "load_ptr": self.load, "load_i64": self.load, "load_i32": self.load,
             "store_ptr": self.store, "store_i64": self.store, "store_i32": self.store,
@@ -68,7 +67,7 @@ class WatchRuntime:
             "_object_graph_unlock": lambda: self.lock(-1),
             "pcc_gc_object_index_find": lambda o: 0,
             "pcc_gc_granule_is_object_start": lambda o: 1,
-            "_identity_remove": self.notes.append, "_gc_tracks_objects": lambda: 0,
+            "_gc_tracks_objects": lambda: 0,
             # This fixture isolates free-watch bookkeeping; the separate
             # terminal-free regression executes the metadata-free admission.
             "_gc0_terminal_free_has_no_metadata": lambda o: 0,
@@ -89,6 +88,11 @@ class WatchRuntime:
     def store(self, p, offset, value):
         assert not isinstance(p, int) or p not in self.reused, "stale address write"
         (p if isinstance(p, dict) else self.memory[p])[offset] = value
+
+    def store_thread_word(self, name, value):
+        self.tls[name] = value
+        if name == "pcc_gc_last_noted_free":
+            self.notes.append(value)
 
     def lock(self, delta):
         self.locks += delta

@@ -1,4 +1,4 @@
-"""Native frame-root registry and GC3/GC4 thread-local node storage."""
+"""Native frame-root registry and its thread-local node storage."""
 
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
