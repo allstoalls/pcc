@@ -56,6 +56,8 @@ frexp_c: "extern" = extern("frexp", (c_double, c_ptr), c_double)
 float_from_bits_c: "extern" = extern("pcc_numeric_float_from_bits", (c_int64,), c_double)
 index_c: "extern" = extern("py_obj_index", (c_ptr,), c_obj)
 _real_c: "extern" = extern("py_real_number", (c_ptr,), c_obj)
+_fsum_tuple: "extern" = extern("py_math_fsum_tuple", (c_obj,), c_obj)
+_sumprod_tuple: "extern" = extern("py_math_sumprod_tuple", (c_obj, c_obj), c_obj)
 # Raises TypeError with the type's full name, as CPython writes it.
 _type_error_c: "extern" = extern("py_raise_type_named_error", (c_str, c_obj, c_str), c_obj)
 
@@ -627,14 +629,30 @@ def _vector_norm(values, n: int, largest: float, found_nan: bool) -> float:
     frac1 = 0.0
     frac2 = 0.0
     for value in values:
-        x = value * scale
-        hi, lo = _dl_mul(x, x)
+        # hypot and dist already converted every coordinate, including
+        # subclasses. Restore the scalar type lost in the list iteration.
+        x: float = float(value) * scale
+        # Both factors have the same split. Keep the product components
+        # local instead of boxing three pairs and unpacking them again.
+        t = x * 134217729.0
+        xh = t - (t - x)
+        xl = x - xh
+        p = xh * xh
+        q = xh * xl + xl * xh
+        hi = p + q
+        lo = p - hi + q + xl * xl
         total = csum + hi
         frac2 = frac2 + ((csum - total) + hi)
         csum = total
         frac1 = frac1 + lo
     h = float(sqrt_c(csum - 1.0 + (frac1 + frac2)))
-    hi, lo = _dl_mul(-h, h)
+    t = h * 134217729.0
+    hh = t - (t - h)
+    hl = h - hh
+    p = -hh * hh
+    q = -hh * hl + -hl * hh
+    hi = p + q
+    lo = p - hi + q + -hl * hl
     total = csum + hi
     frac2 = frac2 + ((csum - total) + hi)
     csum = total
@@ -691,6 +709,9 @@ def dist(p, q, /) -> float:
 
 def fsum(seq, /) -> float:
     """Shewchuk's exactly rounded sum (msum), as CPython's math.fsum."""
+    fast = _fsum_tuple(seq)
+    if fast is not None:
+        return fast
     partials = []
     special_sum = 0.0
     inf_sum = 0.0
@@ -825,6 +846,9 @@ def signbit(x, /) -> bool:
 def sumprod(p, q, /):
     """Sum of products, CPython's paths: exact ints, then a triple-length
     float accumulation, then generic arithmetic."""
+    fast = _sumprod_tuple(p, q)
+    if fast is not None:
+        return fast
     p_items = iter(p)
     q_items = iter(q)
     total = 0

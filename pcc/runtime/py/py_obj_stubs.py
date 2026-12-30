@@ -622,6 +622,120 @@ def _f64_abs(x: float) -> float:
     return x
 
 
+def _math_generic():
+    """No user operation has run. Keep the original sequence for math.py."""
+    result = global_load_ptr("py_None")
+    py_incref(result)
+    return result
+
+
+@c_abi_export("py_math_sumprod_tuple")
+def py_math_sumprod_tuple(left, right):
+    """Accumulate exact small integer products without a pair of iterators.
+
+    The next term has magnitude at most 2**60 and the accepted prefix
+    at most 2**61. The addition is safe before the next prefix check.
+    """
+    if _type_of(left) != PY_TYPE_TUPLE or _type_of(right) != PY_TYPE_TUPLE:
+        return _math_generic()
+    count: int = py_tuple_len(left)
+    if count != py_tuple_len(right) or count > 4096:
+        return _math_generic()
+    total: int = 0
+    index: int = 0
+    while index < count:
+        offset: int = PYTUPLEOBJECT_ITEMS_OFFSET + index * 8
+        a = load_ptr(left, offset)
+        b = load_ptr(right, offset)
+        if is_tagged_int(a) == 0 or is_tagged_int(b) == 0:
+            return _math_generic()
+        x: int = untag_int(a)
+        y: int = untag_int(b)
+        if x < -1073741824 or x > 1073741824 or y < -1073741824 or y > 1073741824:
+            return _math_generic()
+        total = total + x * y
+        if total < -2305843009213693952 or total > 2305843009213693952:
+            return _math_generic()
+        index += 1
+    return py_int_from_i64(total)
+
+
+@c_abi_export("py_math_fsum_tuple")
+def py_math_fsum_tuple(seq):
+    """The finite, no-callback part of math.fsum on a short immutable tuple.
+
+    At most one additional partial survives a step. The write position
+    never runs ahead of the read position. An exceptional intermediate
+    or an operand requiring conversion leaves the whole input untouched.
+    """
+    if _type_of(seq) != PY_TYPE_TUPLE:
+        return _math_generic()
+    count: int = py_tuple_len(seq)
+    if count > 32:
+        return _math_generic()
+    partials = stack_alloc(32 * 8)
+    n: int = 0
+    index: int = 0
+    x: float = 0.0
+    y: float = 0.0
+    hi: float = 0.0
+    lo: float = 0.0
+    while index < count:
+        item = pcc_gc_load_ptr(seq, ptr_add(seq, PYTUPLEOBJECT_ITEMS_OFFSET + index * 8))
+        if is_tagged_int(item) != 0:
+            small: int = untag_int(item)
+            if small < -9007199254740992 or small > 9007199254740992:
+                return _math_generic()
+            x = float(small)
+        elif load_i32(item, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FLOAT:
+            x = load_f64(item, 16)
+        else:
+            return _math_generic()
+        kept: int = 0
+        j: int = 0
+        while j < n:
+            y = load_f64(partials, j * 8)
+            if _f64_abs(x) < _f64_abs(y):
+                tmp: float = y
+                y = x
+                x = tmp
+            hi = x + y
+            lo = y - (hi - x)
+            if lo != 0.0:
+                store_f64(partials, kept * 8, lo)
+                kept += 1
+            x = hi
+            j += 1
+        n = kept
+        if x != 0.0:
+            if _f64_is_nan(x) != 0 or _f64_is_inf(x) != 0:
+                return _math_generic()
+            store_f64(partials, n * 8, x)
+            n += 1
+        index += 1
+    if n == 0:
+        return py_float_from_f64(0.0)
+    n -= 1
+    hi = load_f64(partials, n * 8)
+    while n > 0:
+        x = hi
+        n -= 1
+        y = load_f64(partials, n * 8)
+        hi = x + y
+        lo = y - (hi - x)
+        if lo != 0.0:
+            break
+    # The same half-even correction as the general iterable path.
+    if n > 0:
+        following: float = load_f64(partials, (n - 1) * 8)
+        if (lo < 0.0 and following < 0.0) or (lo > 0.0 and following > 0.0):
+            y = lo * 2.0
+            x = hi + y
+            if y == x - hi:
+                hi = x
+    return py_float_from_f64(hi)
+
+
 def _f64_integer_kind(x: float) -> int:
     """For a finite ``x``: 0 when not an integer, 1 even integer, 2 odd."""
     if _f64_abs(x) >= 9007199254740992.0:
