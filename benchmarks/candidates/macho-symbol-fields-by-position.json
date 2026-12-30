@@ -12,10 +12,9 @@
   "pcc/backend/native_object.py"
  ],
  "commits": [
-  "80c3114713283ae61b0ddc8aa9527208ba308030",
-  "6e250e2472468534da7c57725408e3b303b40f49"
+  "7473aa771573768ad645e9eb29bcf3670e8cf674"
  ],
- "status": "open",
+ "status": "adopted",
  "attempts": [
   {
    "date": "2026-12-30",
@@ -148,7 +147,30 @@
    "verdict": "inconclusive",
    "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8218980760",
    "note": "Unresolved on both sides. The other five ordinary programs stayed within their floors."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "6e250e2472468534da7c57725408e3b303b40f49",
+   "trial": "6e250e2472468534da7c57725408e3b303b40f49",
+   "workload": "Stage1 versus Stage2 of the same cold self build, macOS arm64, 1367 modules",
+   "metric": "peak compile-tree RSS bytes",
+   "before": 3812704256,
+   "after": 3629252608,
+   "verdict": "gain",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8223032248",
+   "note": "The maintainer accepted the memory target within this pair with identical images. Both stages used the same source and archive. This is not an estimate of the isolated patch effect. The complete Stage2 still exceeded 3480000000 bytes. Its final link alone with the full compiler and launcher reproduced the same image at 3394240512 bytes."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "6e250e2472468534da7c57725408e3b303b40f49",
+   "trial": "6e250e2472468534da7c57725408e3b303b40f49",
+   "workload": "Stage1 versus Stage2 of the same cold self build, macOS arm64, 1367 modules",
+   "metric": "wall seconds including checks",
+   "before": 736.910,
+   "after": 697.199,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8223032248",
+   "note": "No quiet preflight. The maximum background CPU was 40.89%. Elapsed time was outside the merge criterion and cannot support a speed claim."
   }
- ],
- "next": "Check one quiet cold pair through Stage2 on 6e250e247 and replay its final link with the full compiler and launcher. Compare five quiet triples of the standalone link with two independent c057e1879 builds."
+ ]
 }

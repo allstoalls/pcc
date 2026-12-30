@@ -137,11 +137,19 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    Report cold and repeat costs, peak memory and slower cases. Track [whole programs](../benchmarks/bench_pcc_user.py) separately from feature trials.
    At [03c316f61](https://github.com/allstoalls/pcc/issues/334#issuecomment-8205253916), `objects` took 1.90× CPython's wall time and 3.38× its peak RSS on macOS arm64.
    The other seven matched answers but missed the load check. Repeat with [one frozen self build](../benchmarks/python/README.md#use-the-compiler-from-a-measured-self-build).
+   Qualify [the guarded list and set operators](https://github.com/allstoalls/pcc/issues/400)
+   separately. Across the thirteen features above 10× in the earlier diagnostic run,
+   [rank shared costs](https://github.com/allstoalls/pcc/issues/334#issuecomment-8222555866) and estimate how much time each could remove.
 8. **Self-host and public CLI parity.** Deliver owned [Stage2 and Stage3](https://github.com/allstoalls/pcc/issues/200) and [matching behavior](https://github.com/allstoalls/pcc/issues/199) across pcc, python -m pcc and pcc1.
    Compare Stage2 time and peak RSS against Stage1 with identical sources, workers, cache state and host.
    Keep the shared 3,600-second integration budget and 500 s per stage on M2 Max including execution checks.
    GPU M2 and the proof checker's P3 need current pcc1. One [cold pair at 3a7ae0a7e](https://github.com/allstoalls/pcc/issues/392#issuecomment-8206156483) passed the macOS arm64 load check.
-   Stage1 took 594.807 s and Stage2 took 586.762 s. Linking accounted for the difference. Stage2 peaked 337.8 MiB higher. Repeat [worker and link trials](design/pcc-self-optimization.md#cold-self-build-observations) separately on the same inputs.
+   Stage1 took 594.807 s and Stage2 took 586.762 s. Linking accounted for the difference. Stage2 peaked 337.8 MiB higher.
+   The [private symbol change](https://github.com/allstoalls/pcc/issues/392#issuecomment-8223032248) landed at 7473aa771 after
+   byte-identical images and Stage2 peak tree RSS of 3.629 GB against Stage1 at 3.813 GB.
+   The final link alone passed the 3.48 GB cap. The whole Stage2 still exceeded it.
+   Host load excluded this pair from timing. The [worker merge](https://github.com/allstoalls/pcc/issues/392#issuecomment-8223092335)
+   is parked as inconclusive.
 9. **Review the continuation mechanism.** Once Stage2 and Stage3 pass and Stage2 wall time is at most Stage1,
    a bare “推进” reports that the maintainer review is due and stops. This trigger is still open.
 
