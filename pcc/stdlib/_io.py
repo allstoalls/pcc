@@ -2685,3 +2685,8 @@ _publish_file_class(1, BufferedReader)
 _publish_file_class(2, BufferedWriter)
 _publish_file_class(3, BufferedRandom)
 _publish_file_class(4, FileIO)
+
+# input() discards the error raised by this implementation. A different
+# method, including one attached to an instance, must still be called.
+_publish_no_fileno = extern("py_file_publish_no_fileno", (c_obj,), c_int64)
+_publish_no_fileno(_IOBase.fileno)

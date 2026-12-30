@@ -3884,6 +3884,39 @@ def _iter_type_class(o):
 # The classes of files by py_file_type_kind: the ``_io`` module's once it has
 # been imported, else plain classes of these names made on first use.
 define_global_null_ptr_array("pcc_file_classes", 5)
+define_global_ptr_null("pcc_file_no_fileno_definition")
+
+
+@c_abi_export("py_file_publish_no_fileno")
+def py_file_publish_no_fileno(function) -> int:
+    """Keep the compiled definition, never a borrowed function or receiver."""
+    definition = py_func_definition(function)
+    atomic_store_i64(global_addr("pcc_file_no_fileno_definition"), 0, ptr_to_int(definition), "release")
+    return 0
+
+
+@c_abi_export("py_input_fileno")
+def py_input_fileno(method):
+    """Call the selected fileno in input's protected terminal probe.
+
+    The default method raises UnsupportedOperation unconditionally. Here
+    and only here that has the same result as a nonmatching descriptor.
+    The probe compares against fd 0 or 1 and never exposes this value.
+    """
+    definition = int_to_ptr(atomic_load_i64(global_addr("pcc_file_no_fileno_definition"), 0, "acquire"))
+    if ptr_is_null(definition) == 0:
+        function = py_bound_method_function(method)
+        if ptr_is_null(function) == 0:
+            known: int = ptr_eq(py_func_definition(function), definition)
+            py_decref(function)
+            if known != 0:
+                return py_int_from_i64(-1)
+    args = py_tuple_new(0)
+    if ptr_is_null(args) != 0:
+        return null()
+    result = py_obj_call(method, args, null())
+    py_decref(args)
+    return result
 
 
 def _file_class_name(kind: int):

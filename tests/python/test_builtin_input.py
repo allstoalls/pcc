@@ -134,6 +134,77 @@ def test_input_wrapper_stream_hooks():
     assert actual["responses"] == expected["responses"]
 
 
+MEMORY_STREAMS = r'''
+import io
+import sys
+
+
+class Reader(io.StringIO):
+    def fileno(self):
+        print("override")
+        raise KeyboardInterrupt
+
+
+class Observe:
+    @property
+    def fileno(self):
+        print("lookup")
+        return self.fd
+
+    def fd(self):
+        print("called")
+        return -1
+
+    def readline(self):
+        return "observed\n"
+
+
+def shadow():
+    print("shadow")
+    return "bad"
+
+
+def read(stream):
+    previous = sys.stdin
+    sys.stdin = stream
+    try:
+        print(input("prompt>"))
+    except Exception as exc:
+        print(type(exc).__name__, exc)
+    finally:
+        sys.stdin = previous
+
+
+stream = io.StringIO("one\ntwo\n")
+read(stream)
+stream.fileno = shadow
+read(stream)
+del stream.fileno
+read(stream)
+read(stream)
+try:
+    stream.fileno()
+except io.UnsupportedOperation as error:
+    print(type(error).__name__, error)
+read(Reader("child"))
+read(Observe())
+'''
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_input_selects_live_fileno(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source, binary = tmp_path / "terminal.py", tmp_path / "terminal"
+    source.write_text(MEMORY_STREAMS, encoding="utf-8")
+    expected = subprocess.run([sys.executable, "-I", str(source)], check=True, capture_output=True, timeout=20)
+    assert expected.stdout.count(b"shadow") == 1 and expected.stdout.count(b"lookup") == 1
+    assert b"UnsupportedOperation fileno" in expected.stdout
+    python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    actual = subprocess.run([str(binary)], capture_output=True, timeout=30)
+    assert (actual.returncode, actual.stderr) == (0, b"")
+    assert actual.stdout.splitlines() == expected.stdout.splitlines()
+
+
 @pytest.mark.integration
 def test_input_matches_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
     source = tmp_path / "read_lines.py"

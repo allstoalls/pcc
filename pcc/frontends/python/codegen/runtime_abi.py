@@ -1172,6 +1172,7 @@ def _runtime_signatures_part_24():
     "py_file_tell": (_PYOBJ, [_PYOBJ], False),
     "py_file_flush": (_PYOBJ, [_PYOBJ], False),
     "py_file_fileno": (_PYOBJ, [_PYOBJ], False),
+    "py_input_fileno": (_PYOBJ, [_PYOBJ], False),
     "py_fileinput_new": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_fileinput_readline": (_PYOBJ, [_PYOBJ], False),
     "py_fileinput_filename": (_PYOBJ, [_PYOBJ], False),

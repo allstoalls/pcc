@@ -2,7 +2,11 @@
 
 from __future__ import annotations
 
-from pcc.frontends.python.builtin_function_values import module_bound_names, star_import_modules
+from pcc.frontends.python.builtin_function_values import (
+    BUILTIN_SOURCE_FILE,
+    module_bound_names,
+    star_import_modules,
+)
 from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_global_slot,
     live_import_name_slot,
@@ -1401,6 +1405,15 @@ class CallExpressionLoweringMixin:
         func_name = _call_name_ident(func_expr)
         func_attr_name = _call_attr_name(func_expr)
         func_attr_obj = _call_attr_obj(func_expr)
+        if (func_attr_name == "fileno" and not expr.args and not expr.kwargs
+                and expr.span.file == BUILTIN_SOURCE_FILE
+                and self.current_func_def is not None
+                and self.current_func_def.name == "__pcc_builtin_input_fd"):
+            # Resolve the attribute normally, once. Only input's private
+            # terminal check can discard an unsupported descriptor.
+            return self._emit_owned_operand_runtime_call(
+                expr, "py_input_fileno", 1, operand_exprs=(func_expr,),
+            )
         pcc_intrinsic = self._native_builtin_value_kind_for_expr(func_expr)
         if pcc_intrinsic in ("os.fdopen", "os.open", "os.close", "os.mkdir", "os.pwrite", "os.ftruncate"):
             return self._emit_slot_call_object(expr, pcc_intrinsic)
