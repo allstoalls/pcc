@@ -47,6 +47,8 @@ class FileRuntime(Runtime):
         # Calls that a collection or a fork need not wait for: how many there
         # were, and whether one is running.
         self.blocking_calls=0;self.exited=0
+        # The files that a collection would look at.
+        self.tracked=[]
         self.ns.update({
             'frame_address':lambda:self,
             'pcc_thread_blocking_enter':self.blocking_enter,
@@ -67,6 +69,7 @@ class FileRuntime(Runtime):
             'mul_overflow_i64':lambda a,b:int(a*b>2**63-1),
             'pcc_platform_abort':lambda:pytest.fail('owned runtime aborted'),
             'pcc_gc_alloc':self.alloc_object,
+            'py_gc_track':self.tracked.append,
             'pcc_gc_root_copy_borrowed_lease':self.copy_lease,
             'pcc_gc_root_copy_borrowed':self.root_copy,
             'pcc_gc_foreign_lease_acquire':self.acquire,
@@ -301,6 +304,7 @@ def test_fdopen_adopts_without_truncation_and_closes_once(tmp_path):
     fd=os.open(path,os.O_RDWR)
     stream=runtime.fdopen(fd)
     assert runtime.error is None and stream is not None
+    assert [file.memory for file in runtime.tracked]==[stream.memory]
     assert runtime.ns['py_file_write'](stream,runtime.string('X'))==1, runtime.error.value if runtime.error else None
     runtime.ns['py_file_close_checked'](stream)
     assert path.read_bytes()==b'Xeep'

@@ -866,7 +866,10 @@ def test_file_disposal_closes_before_storage_release():
     owner = RUNTIME_DIR / "py/py_obj_dealloc.py"
     assert "py_dealloc_file(o)" in _body(owner,"_dealloc_dispatch")
     body = _body(owner,"py_dealloc_file")
-    assert body.index("py_file_close(o)") < body.index("pcc_gc_free_object_memory(o)")
+    # The finalizer closes the stream, before the deallocator gives up the layer
+    # below. After a collection it has run and closes nothing here.
+    assert body.index("py_file_finalize(o)") < body.index("ptr_add(o, 56)") < body.index("pcc_gc_free_object_memory(o)")
+    assert "_file_close(" in _body(RUNTIME_DIR / "py/py_file.py", "py_file_finalize")
 
 
 def test_exact_incremental_and_introspection_consume_the_same_slot_layout():
