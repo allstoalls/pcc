@@ -1,7 +1,7 @@
 """Exact GC0 collection interval accounting, excluding unlocked user windows.
 
 A successful initial stop obtains one clock token after the second
-ownership gate. In each first, late-finalizer, or value-clear handoff,
+ownership gate. In each first, late-finalizer, value-clear or managed-buffer handoff,
 the preceding interval is recorded before relinquishing the world;
 successful restoration replaces that token immediately after world
 reacquisition, before table reacquisition. Each helper returns its

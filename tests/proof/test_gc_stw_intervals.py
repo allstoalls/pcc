@@ -33,6 +33,19 @@ def test_interval_certificate(tmp_path):
      "_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 0)"),
     (projection.COLLECTOR,"                if _pending_finalizer_index(unreachable, count, 0) < count:\n                    return collection_stw_start",
      "                if _pending_finalizer_index(unreachable, count, 0) < count:\n                    return pcc_platform_monotonic_us()"),
+    # The window in which a C buffer is given back.
+    (projection.COLLECTOR,
+     "            pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())\n            depth: i64 = pcc_thread_world_release_held()\n            pcc_capi",
+     "            depth: i64 = pcc_thread_world_release_held()\n            pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())\n            pcc_capi"),
+    (projection.COLLECTOR,
+     "            pcc_capi_managed_buffer_drop_record(buffer)\n            pcc_thread_world_reacquire_held(depth)\n            collection_stw_start = pcc_platform_monotonic_us()\n",
+     "            pcc_capi_managed_buffer_drop_record(buffer)\n            pcc_thread_world_reacquire_held(depth)\n"),
+    (projection.COLLECTOR,
+     "collection_stw_start = _settle_late_finalizers(records, unreachable, count, deferred_drops, collection_stw_start, 0)",
+     "_settle_late_finalizers(records, unreachable, count, deferred_drops, collection_stw_start, 0)"),
+    (projection.COLLECTOR,
+     "collection_stw_start = _settle_managed_buffers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)",
+     "_settle_managed_buffers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)"),
     (projection.SCHEDULER,"if pause <= 0:\n        pause = 1","if pause <= 0:\n        pause = 2"),
 ])
 def test_invalid_interval_token_rejected(tmp_path,file,old,new):

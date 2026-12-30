@@ -23,6 +23,10 @@ OWNED_SYMBOLS = {
     "pcc_gc_cycle_rearm_raw_weak_candidates",
     "pcc_gc_cycle_recheck_batch_mode",
     "pcc_gc_cycle_settle_value_only_clear",
+    "pcc_gc_cycle_settle_managed_buffers",
+    "pcc_gc_cycle_pending_managed_buffer",
+    "pcc_gc_cycle_managed_buffer_views_admitted",
+    "pcc_gc_cycle_close_managed_buffer_views",
     "pcc_gc_cycle_open_deferred_drops",
     "pcc_gc_cycle_close_deferred_drops",
     "pcc_gc_defer_last_drop",
@@ -56,6 +60,9 @@ OWNED_SYMBOLS = {
 OWNED_TLS = {"pcc_gc_deferred_drop_scope"}
 RAW_IMPORTS = {
     "pcc_capi_cext_clear_pending",
+    "pcc_capi_managed_buffer_take",
+    "pcc_capi_managed_buffer_drop_record",
+    "pcc_py_gc_minor_graph_lock_depth",
     "pcc_capi_clear_cext_object",
     "pcc_capi_visit_cext_object_edges",
     "pcc_gc_cycle_cext_edge_mode",
@@ -125,6 +132,7 @@ RAW_IMPORTS = {
     "py_dealloc_int",
     "py_dealloc_iter",
     "py_dealloc_list",
+    "py_dealloc_managed_buffer",
     "py_dealloc_memoryview",
     "py_dealloc_set",
     "py_dealloc_str",

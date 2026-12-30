@@ -46,25 +46,30 @@ def translate(root=ROOT):
     root=Path(root)
     tree=ast.parse((root/COLLECTOR).read_text())
     scheduler=ast.parse((root/SCHEDULER).read_text())
-    names=("_collect","_settle_late_finalizers","_settle_value_only_clear")
+    names=("_collect","_settle_late_finalizers","_settle_value_only_clear","_settle_managed_buffers")
     validate_bindings(tree,{n:("function",n) for n in names})
-    collect,late,raw=(function(tree,n) for n in names)
+    collect,late,raw,managed=(function(tree,n) for n in names)
     for n,expected in ((RECORD,'extern("pcc_gc_record_collection_stw_pause", (c_int64, c_int64), c_void)'),
                        (CLOCK,'extern("pcc_platform_monotonic_us", (), c_int64)')):
         decl=normalized(ast.parse(n+" = "+expected).body[0])
         stores=[s for s in tree.body if isinstance(s,ast.Assign) and
                 any(isinstance(t,ast.Name) and t.id==n for t in s.targets)]
         require(len(stores)==1 and normalized(stores[0])==decl,"timer ABI "+n)
-    for helper in (late,raw):
+    for helper in (late,raw,managed):
         token_arg=helper.args.args[-2] if helper is late else helper.args.args[-1]
         require(token_arg.arg==TOKEN and ast.unparse(token_arg.annotation)=="i64"
                 and ast.unparse(helper.returns)=="i64",helper.name+" token type")
     exact_token_sites(collect,{
         entry.TIME:1, entry.PAUSE_END:4, entry.PAUSE_RESTART:1,
         TOKEN+" = "+entry.LATE_CALL:1,TOKEN+" = "+entry.LATE_RAW_CALL:1,TOKEN+" = "+entry.RAW_CALL:1,
+        TOKEN+" = "+entry.MANAGED_CALL:1,
     })
     exact_token_sites(late,{entry.PAUSE_END:1,entry.PAUSE_RESTART:1,RETURN:1})
     exact_token_sites(raw,{entry.PAUSE_END:1,entry.PAUSE_RESTART:1,RETURN:2})
+    # The finalizers that the release of a buffer leaves pending take the
+    # token on, and give back that of the interval they end in.
+    exact_token_sites(managed,{entry.PAUSE_END:1,entry.PAUSE_RESTART:1,RETURN:1,
+        TOKEN+" = "+entry.LATE_CALL.replace("callback_holds","records"):1})
     # The entry checker matches the exact initial acquisition, final stop
     # exits, all-depth first callback, bounded late/readonly windows and
     # private post-verdict tail. The token census above ensures those
@@ -74,7 +79,8 @@ def translate(root=ROOT):
     begin=texts.index(entry.BEGINS)
     end,window=entry.collection_paths(body[begin+1:])
     require(end and window and entry.late_handoff_valid(tree,collect)
-            and entry.raw_handoff_valid(tree,collect),"actual synchronized windows")
+            and entry.raw_handoff_valid(tree,collect)
+            and entry.managed_handoff_valid(tree,collect),"actual synchronized windows")
     require(texts.index(entry.TIME)==texts.index(entry.STOPPED[1])+2,
             "clock must begin after successful stop and owner rejection")
     require(texts[texts.index(entry.STOPPED[1])+1]==entry.GIVES_WAY,"entry owner gate")
@@ -89,7 +95,7 @@ def translate(root=ROOT):
     return '''"""Exact GC0 collection interval accounting, excluding unlocked user windows.
 
 A successful initial stop obtains one clock token after the second
-ownership gate. In each first, late-finalizer, or value-clear handoff,
+ownership gate. In each first, late-finalizer, value-clear or managed-buffer handoff,
 the preceding interval is recorded before relinquishing the world;
 successful restoration replaces that token immediately after world
 reacquisition, before table reacquisition. Each helper returns its

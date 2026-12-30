@@ -107,7 +107,7 @@ PLAIN = " or ".join((
 ))
 #: What the long way asks of a tag. ``check_tags``: for each tag with a yes above, the answer is no.
 STRANGE = (
-    "tag < PY_TYPE_NONE or (tag > PY_TYPE_DESCRIBED_LAYOUT and tag < PY_TYPE_USER)"
+    "tag < PY_TYPE_NONE or (tag > PY_TYPE_MANAGED_BUFFER and tag < PY_TYPE_USER)"
     " or (tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(tag) == 0)",
     "(tag == PY_TYPE_CONTINUATION or tag == PY_TYPE_VIRTUAL_THREAD or tag == PY_TYPE_VTHREAD_CHANNEL)"
     " and (flags & PY_FLAG_GC_TRACKED) == 0 and _untracked_task_object_is_known(o) == 0",

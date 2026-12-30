@@ -129,12 +129,12 @@ def negated(b: Bool, no: Eq[b, False]) -> Eq[not b, True]:
             return Refl()
 
 
-def may_be_refused(tag: Nat, foreign: Bool, low: Eq[tag < 0, False], gap: Eq[(35 < tag) and (tag < 100), False], high: Eq[
+def may_be_refused(tag: Nat, foreign: Bool, low: Eq[tag < 0, False], gap: Eq[(36 < tag) and (tag < 100), False], high: Eq[
     tag < 65536, True
 ]) -> Eq[refused(tag, foreign), False]:
     return neither(
-        (tag < 0) or ((35 < tag) and (tag < 100)), (not (tag < 65536)) and foreign,
-        neither(tag < 0, (35 < tag) and (tag < 100), low, gap), not_first(not (tag < 65536), foreign, turned(tag < 65536, high)),
+        (tag < 0) or ((36 < tag) and (tag < 100)), (not (tag < 65536)) and foreign,
+        neither(tag < 0, (36 < tag) and (tag < 100), low, gap), not_first(not (tag < 65536), foreign, turned(tag < 65536, high)),
     )
 
 
@@ -168,14 +168,14 @@ def counted_there(tag: Nat, foreign: Bool, untracked: Bool, unknown: Bool) -> Ty
 
 def built_in(tag: Nat, foreign: Bool, untracked: Bool, unknown: Bool, small: Eq[tag < 29, True]) -> counted_there(tag, foreign, untracked, unknown):
     return Both(
-        may_be_refused(tag, foreign, Refl(), not_first(35 < tag, tag < 100, linear(small)), linear(small)),
+        may_be_refused(tag, foreign, Refl(), not_first(36 < tag, tag < 100, linear(small)), linear(small)),
         no_task(tag, untracked, unknown, differs(tag, 29, Inl(small)), differs(tag, 30, Inl(linear(small))), differs(tag, 31, Inl(linear(small)))),
     )
 
 
 def handle(tag: Nat, foreign: Bool, untracked: Bool, unknown: Bool, e: Eq[tag, 32]) -> counted_there(tag, foreign, untracked, unknown):
     return Both(
-        may_be_refused(tag, foreign, Refl(), not_first(35 < tag, tag < 100, linear(e)), linear(e)),
+        may_be_refused(tag, foreign, Refl(), not_first(36 < tag, tag < 100, linear(e)), linear(e)),
         no_task(tag, untracked, unknown, differs(tag, 29, Inr(linear(e))), differs(tag, 30, Inr(linear(e))), differs(tag, 31, Inr(linear(e)))),
     )
 
@@ -184,7 +184,7 @@ def of_a_class(tag: Nat, foreign: Bool, untracked: Bool, unknown: Bool, big: Eq[
     tag, foreign, untracked, unknown
 ):
     return Both(
-        may_be_refused(tag, foreign, Refl(), not_second(35 < tag, tag < 100, big), high),
+        may_be_refused(tag, foreign, Refl(), not_second(36 < tag, tag < 100, big), high),
         no_task(tag, untracked, unknown, differs(tag, 29, Inr(linear(big))), differs(tag, 30, Inr(linear(big))), differs(tag, 31, Inr(linear(big)))),
     )
 

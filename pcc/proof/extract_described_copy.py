@@ -23,7 +23,7 @@ KERNEL = RUNTIME / 'freestanding_thread_kernel_pthread.py'
 ABI = RUNTIME / 'py_abi_constants.py'
 CONSTANTS = ('PYOBJECTHEADER_FLAGS_OFFSET', 'PYOBJECTHEADER_REFCOUNT_OFFSET', 'PYOBJECTHEADER_TYPE_TAG_OFFSET',
              'PY_TYPE_NONE', 'PY_TYPE_CONTINUATION', 'PY_TYPE_VIRTUAL_THREAD', 'PY_TYPE_VTHREAD_CHANNEL',
-             'PY_TYPE_CPY_HANDLE', 'PY_TYPE_DESCRIBED_LAYOUT', 'PY_TYPE_USER', 'PY_TYPE_CEXT_TAG_BASE',
+             'PY_TYPE_CPY_HANDLE', 'PY_TYPE_DESCRIBED_LAYOUT', 'PY_TYPE_MANAGED_BUFFER', 'PY_TYPE_USER', 'PY_TYPE_CEXT_TAG_BASE',
              'PY_FLAG_IMMORTAL', 'PY_FLAG_GC_TRACKED')
 OUTSIDE = {'_ptr_can_have_header': 'Bool', '_note_unmanaged_refcount_op': 'Unit',
            '_untracked_task_object_is_known': 'Int', 'pcc_capi_is_cext_type_tag': 'Int',

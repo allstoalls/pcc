@@ -16,7 +16,7 @@ def not_admitted(tag: Nat) -> Bool:
 
 
 def refused(tag: Nat, foreign: Bool) -> Bool:
-    return ((tag < 0) or ((35 < tag) and (tag < 100)) or ((not (tag < 65536)) and foreign))
+    return ((tag < 0) or ((36 < tag) and (tag < 100)) or ((not (tag < 65536)) and foreign))
 
 
 def unknown_task(tag: Nat, untracked: Bool, unknown: Bool) -> Bool:
