@@ -821,6 +821,8 @@ def test_current_runtime_type_tags_have_a_finite_slot_classification_source():
         "PY_TYPE_ITER",
         "PY_TYPE_GEN",
         "PY_TYPE_MEMORYVIEW",
+        # The object that lent a C extension its buffer.
+        "PY_TYPE_MANAGED_BUFFER",
         "PY_TYPE_COROUTINE",
         "PY_TYPE_WEAKREF",
         # The file below it and its dictionary.
