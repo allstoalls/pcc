@@ -1,0 +1,44 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "managed allocations per subclass view exported",
+  "direction": "decrease",
+  "probe": "compare the original export_subclass operation, including a write, identity check and release, at all three scales"
+ },
+ "hypothesis": "Isolate only the immediate __buffer__ lookup of the shared class-call arm. Of 783 samples for exporting a subclass view, 302 were binding the method. Avoiding 65% of that work projects 25.07% less time, with an ideal limit of 7.45 times CPython. Expect to avoid at least four objects per view (capture pair, projected signature carrier, method and argument tuple) and one bound-signature lookup. Retain the class slot check, dynamic lookup, export owner and live error. The combined arm saved nine allocations here. It does not establish the effect of this part.",
+ "issue": 334,
+ "paths": [
+  "pcc/runtime/py/py_memoryview_runtime.py",
+  "pcc/runtime/py/py_class_create.py"
+ ],
+ "commits": [
+  "0d8c04640c3b3f5d77f1c54eb653bdb845233e1f"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "9a2bf41a342e9257268eff5332ef6418aa2c291b",
+   "workload": "mutable_binary group verification, pcc0 macOS arm64",
+   "metric": "instructions retired per launch",
+   "before": 1308666615,
+   "after": 1035434861,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8228421632",
+   "note": "At 1,024 iterations this operation allocated 11,279 objects before and 2,063 after the change. The two native checks included a live class replacement and a static descriptor. This is a mechanism screen only."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "9a2bf41a342e9257268eff5332ef6418aa2c291b",
+   "workload": "core.bytearray.subclass-view, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 1520.3536987304688,
+   "after": 642.9499328613281,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/mutable_binary.py",
+   "note": "160 batches, 5/5 wins, -57.71% elapsed, 0.63% control noise. Independent control 1516.13 ns, CPython 139.16 ns. Maximum admitted background CPU 15.67%. Retain historical instruction alerts. The integrated build has no resolved regression against the preceding measured build. Report SHA-256 e77788cda0aafbb3a596a60be124ecf17f815d0497cc345467e5343bee6a1570."
+  }
+ ]
+}
