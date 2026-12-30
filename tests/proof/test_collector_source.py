@@ -504,7 +504,7 @@ EXPORTED = {"_mark_root_slot": "pcc_gc_cycle_mark_root_slot",
 SYMBOLS = (
     "pcc_gc_cycle_subset_active", "pcc_gc_full_marking", "pcc_gc_cycle_subset_pairs",
     "pcc_gc_scheduler_root_head", "unused_word", "pcc_gc_cycle_subset_count", "py_gc_head",
-    "pcc_gc_root_slots", "pcc_gc_root_count", "pcc_gc_frame_head", "pcc_gc_continuation_root_head",
+    "pcc_gc_frame_head", "pcc_gc_continuation_root_head",
 )
 
 

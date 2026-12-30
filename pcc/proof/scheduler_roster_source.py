@@ -18,15 +18,13 @@ Global(3) is pcc_gc_scheduler_root_head.
 Global(4) is unused_word.
 Global(5) is pcc_gc_cycle_subset_count.
 Global(6) is py_gc_head.
-Global(7) is pcc_gc_root_slots.
-Global(8) is pcc_gc_root_count.
-Global(9) is pcc_gc_frame_head.
-Global(10) is pcc_gc_continuation_root_head.
-Global(11) is pcc_tls_exit_unregisters_py.
-Global(12) is pcc_gc_cycle_requested.
-Global(13) is pcc_gc_scheduler_root_tls_cache.
-Global(14) is pcc_gc_scheduler_root_tls_cache_count.
-Global(15) is pcc_py_gc_scheduler_root_stack_handle.
+Global(7) is pcc_gc_frame_head.
+Global(8) is pcc_gc_continuation_root_head.
+Global(9) is pcc_tls_exit_unregisters_py.
+Global(10) is pcc_gc_cycle_requested.
+Global(11) is pcc_gc_scheduler_root_tls_cache.
+Global(12) is pcc_gc_scheduler_root_tls_cache_count.
+Global(13) is pcc_py_gc_scheduler_root_stack_handle.
 """
 from __future__ import annotations
 
@@ -45,20 +43,20 @@ def trampoline_cleanup_position() -> Nat:
     return 17
 
 def pcc_thread_exit_unregisters(w: World, m: Memory) -> Out[Int]:
-    return bind(load_number(m, Global(11), 0), lambda m: lambda t1: Done(m, t1))
+    return bind(load_number(m, Global(9), 0), lambda m: lambda t1: Done(m, t1))
 
 
 def trampoline_marks_exit(w: World, m: Memory) -> Out[Unit]:
-    return bind(store(m, Global(11), 0, Count(nonneg(1))), lambda m: lambda _: Done(m, Tt()))
+    return bind(store(m, Global(9), 0, Count(nonneg(1))), lambda m: lambda _: Done(m, Tt()))
 
 
 def pcc_gc_cycle_requested_store_release(w: World, m: Memory, value: Int) -> Out[Unit]:
-    return bind(Done(m, Global(12)), lambda m: lambda slot_: bind(load_number(m, slot_, 0), lambda m: lambda t1: (Done(m, Tt()) if (t1 == value) else bind(store(m, slot_, 0, Count(value)), lambda m: lambda _: Done(m, Tt())))))
+    return bind(Done(m, Global(10)), lambda m: lambda slot_: bind(load_number(m, slot_, 0), lambda m: lambda t1: (Done(m, Tt()) if (t1 == value) else bind(store(m, slot_, 0, Count(value)), lambda m: lambda _: Done(m, Tt())))))
 
 
 def pcc_gc_scheduler_root_register_handle(w: World, m: Memory, slot: Ptr) -> Out[Ptr]:
-    return (Done(m, Null()) if is_null(slot) else bind(load_ptr(m, Global(13), 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda cached: (bind(load_ptr(m, cached, 24), lambda m: lambda t2: bind(store(m, Global(13), 0, Link(t2)), lambda m: lambda _: bind(load_number(m, Global(14), 0), lambda m: lambda t3: bind(store(m, Global(14), 0, Count((t3 - nonneg(1)))), lambda m: lambda _: bind(store(m, cached, 24, Link(Null())), lambda m: lambda _: bind(store(m, cached, 0, Link(slot)), lambda m: lambda _: bind(pcc_gc_cycle_requested_store_release(w, m, nonneg(1)), lambda m: lambda _: Done(m, cached)))))))) if (not is_null(cached)) else Fault()))))
+    return (Done(m, Null()) if is_null(slot) else bind(load_ptr(m, Global(11), 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda cached: (bind(load_ptr(m, cached, 24), lambda m: lambda t2: bind(store(m, Global(11), 0, Link(t2)), lambda m: lambda _: bind(load_number(m, Global(12), 0), lambda m: lambda t3: bind(store(m, Global(12), 0, Count((t3 - nonneg(1)))), lambda m: lambda _: bind(store(m, cached, 24, Link(Null())), lambda m: lambda _: bind(store(m, cached, 0, Link(slot)), lambda m: lambda _: bind(pcc_gc_cycle_requested_store_release(w, m, nonneg(1)), lambda m: lambda _: Done(m, cached)))))))) if (not is_null(cached)) else Fault()))))
 
 
 def pcc_gc_scheduler_root_unregister_handle(w: World, m: Memory, handle: Ptr) -> Out[Unit]:
-    return (Done(m, Tt()) if is_null(handle) else (Done(m, Tt()) if same_ptr(handle, Global(15)) else bind(load_number(m, Global(14), 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda cache_count: bind((bind(pcc_thread_exit_unregisters(w, m), lambda m: lambda t2: Done(m, (not (t2 == nonneg(0))))) if (cache_count < nonneg(64)) else Done(m, False)), lambda m: lambda t3: (bind(store(m, handle, 0, Link(Null())), lambda m: lambda _: bind(load_ptr(m, Global(13), 0), lambda m: lambda t4: bind(store(m, handle, 24, Link(t4)), lambda m: lambda _: bind(store(m, Global(13), 0, Link(handle)), lambda m: lambda _: bind(store(m, Global(14), 0, Count((cache_count + nonneg(1)))), lambda m: lambda _: bind(pcc_gc_cycle_requested_store_release(w, m, nonneg(1)), lambda m: lambda _: Done(m, Tt()))))))) if t3 else Fault()))))))
+    return (Done(m, Tt()) if is_null(handle) else (Done(m, Tt()) if same_ptr(handle, Global(13)) else bind(load_number(m, Global(12), 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda cache_count: bind((bind(pcc_thread_exit_unregisters(w, m), lambda m: lambda t2: Done(m, (not (t2 == nonneg(0))))) if (cache_count < nonneg(64)) else Done(m, False)), lambda m: lambda t3: (bind(store(m, handle, 0, Link(Null())), lambda m: lambda _: bind(load_ptr(m, Global(11), 0), lambda m: lambda t4: bind(store(m, handle, 24, Link(t4)), lambda m: lambda _: bind(store(m, Global(11), 0, Link(handle)), lambda m: lambda _: bind(store(m, Global(12), 0, Count((cache_count + nonneg(1)))), lambda m: lambda _: bind(pcc_gc_cycle_requested_store_release(w, m, nonneg(1)), lambda m: lambda _: Done(m, Tt()))))))) if t3 else Fault()))))))

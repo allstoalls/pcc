@@ -68,16 +68,13 @@ from pcc.unsafe import (
     load_i64,
     load_ptr,
     logical_shift_left_i64,
-    malloc,
     memset,
     null,
     ptr_add,
     ptr_is_null,
-    ptr_to_int,
     store_i64,
     store_ptr,
     stack_alloc,
-    untag_int,
 )
 
 
@@ -101,7 +98,6 @@ py_raise          = extern("py_raise",          (c_ptr,),                       
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 pcc_gc_store_ptr  = extern("pcc_gc_store_ptr",  (c_ptr, c_ptr, c_ptr),                c_void)
 pcc_gc_load_ptr   = extern("pcc_gc_load_ptr",   (c_ptr, c_ptr),                       c_ptr)
-pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
 pcc_gc_scheduler_root_register_handle = extern(
     "pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr
 )
@@ -558,22 +554,16 @@ def py_tuple_set_item(tuple_ptr, i: int, item) -> None:
         return
     slot_offset: int = PYTUPLEOBJECT_ITEMS_OFFSET + i * 8
     slot = ptr_add(tuple_ptr, slot_offset)
-    backend: int = -1
-    if load_i32(global_addr("pcc_gc_config_initialized"), 0) != 0:
-        backend = load_i32(global_addr("pcc_gc_backend_selected"), 0)
-    displaced = null()
-    if backend == 0:
-        displaced = load_ptr(slot, 0)
-        if ptr_is_null(item) != 0 or is_tagged_int(item) != 0:
-            # Nothing to count, and nothing that a cycle could go through.
-            store_ptr(slot, 0, item)
-            if ptr_is_null(displaced) == 0:
-                py_decref(displaced)
-            return
-        py_incref(item)
+    # The tuple's own allocation initialized the collector.
+    displaced = load_ptr(slot, 0)
+    if ptr_is_null(item) != 0 or is_tagged_int(item) != 0:
+        # Nothing to count, and nothing that a cycle could go through.
         store_ptr(slot, 0, item)
-    else:
-        pcc_gc_store_ptr(tuple_ptr, slot, item)
+        if ptr_is_null(displaced) == 0:
+            py_decref(displaced)
+        return
+    py_incref(item)
+    store_ptr(slot, 0, item)
     # An already tracked tuple has nothing to decide; the participation test
     # probes the item's provenance.
     flags: int = load_i32(tuple_ptr, PYOBJECTHEADER_FLAGS_OFFSET)
@@ -584,12 +574,6 @@ def py_tuple_set_item(tuple_ptr, i: int, item) -> None:
     # and the tuple is registered. Its finalizer may collect or call back.
     if ptr_is_null(displaced) == 0:
         py_decref(displaced)
-    # Only colored relocation waits for complete payload publication.
-    # Keep the store/ownership/tracking work above for every collector.  The
-    # backend read above answers without a call once configuration ran.
-    if backend < 0:
-        backend = pcc_gc_backend()
-    return
 
 
 @c_abi_export("py_tuple_get")

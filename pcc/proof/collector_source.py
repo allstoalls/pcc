@@ -12,10 +12,8 @@ Written by ``python -m pcc.proof.extract``. Do not edit: change
 ``Global(4)`` is ``unused_word``.
 ``Global(5)`` is ``pcc_gc_cycle_subset_count``.
 ``Global(6)`` is ``py_gc_head``.
-``Global(7)`` is ``pcc_gc_root_slots``.
-``Global(8)`` is ``pcc_gc_root_count``.
-``Global(9)`` is ``pcc_gc_frame_head``.
-``Global(10)`` is ``pcc_gc_continuation_root_head``.
+``Global(7)`` is ``pcc_gc_frame_head``.
+``Global(8)`` is ``pcc_gc_continuation_root_head``.
 """
 from __future__ import annotations
 
@@ -150,7 +148,7 @@ def mark_runtime_roots_loop3(fuel: Nat, w: World, m: Memory, frame: Ptr) -> Out[
         case 0:
             return Unfinished()
         case _:
-            return (bind(load_ptr(m, frame, 0), lambda m: lambda t15: bind(Done(m, t15), lambda m: lambda frame_map: bind(load_ptr(m, frame, 8), lambda m: lambda t16: bind(Done(m, t16), lambda m: lambda slots: bind((bind(visit_mapped_root_slots(fuel, w, m, frame_map, slots), lambda m: lambda t17: Done(m, Tt())) if (not is_null(frame_map)) else Done(m, Tt())), lambda m: lambda _: bind(load_ptr(m, frame, 16), lambda m: lambda t18: bind(Done(m, t18), lambda m: lambda frame: mark_runtime_roots_loop3(fuel - 1, w, m, frame)))))))) if (not is_null(frame)) else Done(m, Tt()))
+            return (bind(load_ptr(m, frame, 0), lambda m: lambda t12: bind(Done(m, t12), lambda m: lambda frame_map: bind(load_ptr(m, frame, 8), lambda m: lambda t13: bind(Done(m, t13), lambda m: lambda slots: bind((bind(visit_mapped_root_slots(fuel, w, m, frame_map, slots), lambda m: lambda t14: Done(m, Tt())) if (not is_null(frame_map)) else Done(m, Tt())), lambda m: lambda _: bind(load_ptr(m, frame, 16), lambda m: lambda t15: bind(Done(m, t15), lambda m: lambda frame: mark_runtime_roots_loop3(fuel - 1, w, m, frame)))))))) if (not is_null(frame)) else Done(m, Tt()))
 
 
 def mark_runtime_roots_loop4(fuel: Nat, w: World, m: Memory, continuation: Ptr) -> Out[Unit]:
@@ -158,11 +156,11 @@ def mark_runtime_roots_loop4(fuel: Nat, w: World, m: Memory, continuation: Ptr) 
         case 0:
             return Unfinished()
         case _:
-            return (bind(load_ptr(m, continuation, 0), lambda m: lambda t20: bind(Done(m, t20), lambda m: lambda frame_map: bind(load_ptr(m, continuation, 8), lambda m: lambda t21: bind(Done(m, t21), lambda m: lambda slots: bind((bind(visit_mapped_root_slots(fuel, w, m, frame_map, slots), lambda m: lambda t22: Done(m, Tt())) if (not is_null(frame_map)) else Done(m, Tt())), lambda m: lambda _: bind(load_ptr(m, continuation, 16), lambda m: lambda t23: bind(Done(m, t23), lambda m: lambda continuation: mark_runtime_roots_loop4(fuel - 1, w, m, continuation)))))))) if (not is_null(continuation)) else Done(m, Tt()))
+            return (bind(load_ptr(m, continuation, 0), lambda m: lambda t17: bind(Done(m, t17), lambda m: lambda frame_map: bind(load_ptr(m, continuation, 8), lambda m: lambda t18: bind(Done(m, t18), lambda m: lambda slots: bind((bind(visit_mapped_root_slots(fuel, w, m, frame_map, slots), lambda m: lambda t19: Done(m, Tt())) if (not is_null(frame_map)) else Done(m, Tt())), lambda m: lambda _: bind(load_ptr(m, continuation, 16), lambda m: lambda t20: bind(Done(m, t20), lambda m: lambda continuation: mark_runtime_roots_loop4(fuel - 1, w, m, continuation)))))))) if (not is_null(continuation)) else Done(m, Tt()))
 
 
 def mark_runtime_roots(fuel: Nat, w: World, m: Memory) -> Out[Unit]:
-    return bind(load_i32(m, Global(0), 0), lambda m: lambda t1: bind((bind(load_i64(m, Global(5), 0), lambda m: lambda t2: bind(Done(m, t2), lambda m: lambda count: bind(Done(m, nonneg(0)), lambda m: lambda index: bind(mark_runtime_roots_loop1(fuel, w, m, count, index), lambda m: lambda _: Done(m, Tt()))))) if (not flags_zero(t1)) else bind(load_ptr(m, Global(6), 0), lambda m: lambda t6: bind(Done(m, t6), lambda m: lambda node: bind(mark_runtime_roots_loop2(fuel, w, m, node), lambda m: lambda _: Done(m, Tt()))))), lambda m: lambda _: bind(load_ptr(m, Global(7), 0), lambda m: lambda t10: bind(Done(m, t10), lambda m: lambda root_slots: bind((bind(load_number(m, Global(8), 0), lambda m: lambda t11: bind(mark_root_slots(fuel, w, m, root_slots, t11), lambda m: lambda t12: Done(m, Tt()))) if (not is_null(root_slots)) else Done(m, Tt())), lambda m: lambda _: bind(pcc_gc_visit_native_root_frames(fuel, w, m), lambda m: lambda t13: bind(load_ptr(m, Global(9), 0), lambda m: lambda t14: bind(Done(m, t14), lambda m: lambda frame: bind(mark_runtime_roots_loop3(fuel, w, m, frame), lambda m: lambda _: bind(load_ptr(m, Global(10), 0), lambda m: lambda t19: bind(Done(m, t19), lambda m: lambda continuation: bind(mark_runtime_roots_loop4(fuel, w, m, continuation), lambda m: lambda _: bind(visit_scheduler_root_slots(fuel, w, m), lambda m: lambda t24: Done(m, Tt()))))))))))))))
+    return bind(load_i32(m, Global(0), 0), lambda m: lambda t1: bind((bind(load_i64(m, Global(5), 0), lambda m: lambda t2: bind(Done(m, t2), lambda m: lambda count: bind(Done(m, nonneg(0)), lambda m: lambda index: bind(mark_runtime_roots_loop1(fuel, w, m, count, index), lambda m: lambda _: Done(m, Tt()))))) if (not flags_zero(t1)) else bind(load_ptr(m, Global(6), 0), lambda m: lambda t6: bind(Done(m, t6), lambda m: lambda node: bind(mark_runtime_roots_loop2(fuel, w, m, node), lambda m: lambda _: Done(m, Tt()))))), lambda m: lambda _: bind(pcc_gc_visit_native_root_frames(fuel, w, m), lambda m: lambda t10: bind(load_ptr(m, Global(7), 0), lambda m: lambda t11: bind(Done(m, t11), lambda m: lambda frame: bind(mark_runtime_roots_loop3(fuel, w, m, frame), lambda m: lambda _: bind(load_ptr(m, Global(8), 0), lambda m: lambda t16: bind(Done(m, t16), lambda m: lambda continuation: bind(mark_runtime_roots_loop4(fuel, w, m, continuation), lambda m: lambda _: bind(visit_scheduler_root_slots(fuel, w, m), lambda m: lambda t21: Done(m, Tt())))))))))))
 
 
 def recheck_batch_loop1(fuel: Nat, w: World, m: Memory, unreachable: Ptr, count: Int, i: Int) -> Out[Unit]:

@@ -308,8 +308,6 @@ define_global_i32("pcc_gc_cycle_requested", 0)
 # Finalizers (__del__, generator close) that ran user code; a sweep
 # rechecks reachability after PASS 0 only when this moved.
 define_global_i64("pcc_gc_user_finalizer_runs", 0)
-define_global_i32("pcc_gc_root_count", 0)
-define_global_ptr_null("pcc_gc_root_slots")
 define_global_ptr_null("pcc_gc_frame_head")
 # Start of the linked precise stack-map table, published by a table-enabled
 # executable's main through pcc_gc_register_precise_stackmap_table.

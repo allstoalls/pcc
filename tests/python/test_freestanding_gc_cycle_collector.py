@@ -102,8 +102,6 @@ RAW_IMPORTS = {
     "pcc_gc_default_unlink_tracked_node",
     "pcc_gc_frame_head",
     "pcc_gc_note_object_freeing",
-    "pcc_gc_root_count",
-    "pcc_gc_root_slots",
     "pcc_gc_scheduler_root_head",
     # Every mutator's mapped stack frames (a13c5b4a1), walked only while
     # GC0's frame roots are on.

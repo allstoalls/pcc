@@ -6,23 +6,23 @@ from dataclasses import dataclass
 from pcc.proof.collector_frames import StackFrames, in_frames, itself_plus, labor, visits_native
 from pcc.proof.collector_lists import Chain, Pairs, marks_chain, marks_pairs, negated, positive, some_pinned
 from pcc.proof.collector_marking import Known
-from pcc.proof.collector_passes import Passed, Stand, Stands, and_then, ends_as, global_now, nothing_done
+from pcc.proof.collector_passes import Passed, Stand, Stands, and_then, ends_as, global_now
 from pcc.proof.collector_progress import room
-from pcc.proof.collector_refinement import Layout, branch, otherwise, reads_count, reads_flags, reads_ptr, step
+from pcc.proof.collector_refinement import branch, otherwise, reads_count, reads_flags, reads_ptr, step
 from pcc.proof.collector_roots import (
-    Frames, Handles, Slots, closing, in_groups, many, marks_array, marks_frames_3, marks_frames_4, marks_handles, named, work,
+    Frames, Handles, closing, in_groups, many, marks_frames_3, marks_frames_4, marks_handles, named, work,
 )
 from pcc.proof.collector_source import (
-    mark_root_slots, mark_runtime_roots, mark_runtime_roots_loop1, mark_runtime_roots_loop2, mark_runtime_roots_loop3,
+    mark_runtime_roots, mark_runtime_roots_loop1, mark_runtime_roots_loop2, mark_runtime_roots_loop3,
     mark_runtime_roots_loop4, pcc_gc_visit_native_root_frames, visit_scheduler_root_slots, visit_scheduler_root_slots_loop1,
 )
 from pcc.proof.collector_worklist import Paint, Setting
 from pcc.proof.memory import (
-    At, Count, Done, Fault, Flags, Global, Link, Memory, Null, Out, Ptr, State, Unfinished, World, bind, flags_zero, is_null,
-    load_i64, load_number, load_ptr,
+    At, Count, Done, Fault, Flags, Global, Link, Memory, Out, Ptr, State, Unfinished, World, bind, flags_zero,
+    load_i64, load_ptr,
 )
-from pcc.proof.prelude import Eq, List, Maybe, Nil, Refl, Tt, Unit
-from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Type, linear, nonneg
+from pcc.proof.prelude import Eq, List, Maybe, Refl, Tt, Unit
+from pcc.proof.runtime import Bool, Data, Fn, Nat, Type, linear, nonneg
 
 
 # -- the runtime's roots -----------------------------------------------------
@@ -34,7 +34,6 @@ class Roots(Data):
 @dataclass(frozen=True)
 class Kinds(Roots):
     pins: List[Maybe[Nat]]
-    slots: List[Maybe[Nat]]
     stack: List[List[List[Maybe[Nat]]]]
     frames: List[List[Maybe[Nat]]]
     waiting: List[List[Maybe[Nat]]]
@@ -42,13 +41,13 @@ class Kinds(Roots):
 
 
 def is_root(r: Roots, own: Fn[Nat, Flags], v: Nat) -> Bool:
-    return some_pinned(own, v, r.pins) or (named(v, r.slots) or (in_frames(v, r.stack) or (
+    return some_pinned(own, v, r.pins) or (in_frames(v, r.stack) or (
         in_groups(v, r.frames) or (in_groups(v, r.waiting) or named(v, r.handles))
-    )))
+    ))
 
 
 def effort(r: Roots) -> Nat:
-    return many(r.pins) + (many(r.slots) + (labor(r.stack) + (work(r.frames) + (work(r.waiting) + many(r.handles)))))
+    return many(r.pins) + (labor(r.stack) + (work(r.frames) + (work(r.waiting) + many(r.handles))))
 
 
 class Listed[s: Setting, base: Memory, own: Fn[Nat, Flags], pins: List[Maybe[Nat]]](Data):
@@ -75,25 +74,6 @@ class ByNodes[s: Setting, base: Memory, own: Fn[Nat, Flags], pins: List[Maybe[Na
     chain: Chain[s.k, base, own, p, pins]
 
 
-class Registry[k: Layout, m: Memory, slots: List[Maybe[Nat]]](Data):
-    """The array of registered slots."""
-
-
-@dataclass(frozen=True)
-class NoRegistry[k: Layout, m: Memory](Registry[k, m, Nil()]):
-    none: Eq[k.words(7), Link(Null())]
-
-
-@dataclass(frozen=True)
-class SomeRegistry[k: Layout, m: Memory, slots: List[Maybe[Nat]]](Registry[k, m, slots]):
-    b: Nat
-    o: Nat
-    has_slots: Eq[k.words(7), Link(At(b, o))]
-    size: Eq[k.words(8), Count(nonneg(many(slots)))]
-    few: Eq[many(slots) <= 100000, True]
-    rows: Slots[k, m, b, o, 0, slots]
-
-
 class Rooted[s: Setting, base: Memory, own: Fn[Nat, Flags], r: Roots](Data):
     """``base`` holds the roots ``r``, and the world is stopped."""
 
@@ -104,11 +84,10 @@ class Rooting[s: Setting, base: Memory, own: Fn[Nat, Flags], r: Roots](Rooted[s,
     wait: Ptr
     handle: Ptr
     stopped: Eq[s.w.stopped, True]
-    has_frame: Eq[s.k.words(9), Link(frame)]
-    has_wait: Eq[s.k.words(10), Link(wait)]
+    has_frame: Eq[s.k.words(7), Link(frame)]
+    has_wait: Eq[s.k.words(8), Link(wait)]
     has_handle: Eq[s.k.words(3), Link(handle)]
     pins: Listed[s, base, own, r.pins]
-    slots: Registry[s.k, base, r.slots]
     stack: StackFrames[s.k, base, s.w.frames, r.stack]
     frames: Frames[s.k, base, frame, r.frames]
     waiting: Frames[s.k, base, wait, r.waiting]
@@ -125,24 +104,18 @@ def pins_part(fuel: Nat, w: World, m: Memory, active: Flags) -> Out[Unit]:
     ))
 
 
-def slots_part(fuel: Nat, w: World, m: Memory, q: Ptr) -> Out[Unit]:
-    return bind(load_number(m, Global(8), 0), lambda m: lambda n: bind(
-        mark_root_slots(fuel, w, m, q, n), lambda m: lambda _: Done(m, Tt())
-    )) if not is_null(q) else Done(m, Tt())
-
-
 def from_handles(fuel: Nat, w: World, m: Memory) -> Out[Unit]:
     return bind(visit_scheduler_root_slots(fuel, w, m), lambda m: lambda _: Done(m, Tt()))
 
 
 def from_waiting(fuel: Nat, w: World, m: Memory) -> Out[Unit]:
-    return bind(load_ptr(m, Global(10), 0), lambda m: lambda p: bind(
+    return bind(load_ptr(m, Global(8), 0), lambda m: lambda p: bind(
         mark_runtime_roots_loop4(fuel, w, m, p), lambda m: lambda _: from_handles(fuel, w, m)
     ))
 
 
 def from_frames(fuel: Nat, w: World, m: Memory) -> Out[Unit]:
-    return bind(load_ptr(m, Global(9), 0), lambda m: lambda p: bind(
+    return bind(load_ptr(m, Global(7), 0), lambda m: lambda p: bind(
         mark_runtime_roots_loop3(fuel, w, m, p), lambda m: lambda _: from_waiting(fuel, w, m)
     ))
 
@@ -151,12 +124,6 @@ def from_stack(fuel: Nat, w: World, m: Memory) -> Out[Unit]:
     return bind(
         pcc_gc_visit_native_root_frames(fuel, w, m), lambda m: lambda _: from_frames(fuel, w, m)
     )
-
-
-def from_slots(fuel: Nat, w: World, m: Memory) -> Out[Unit]:
-    return bind(load_ptr(m, Global(7), 0), lambda m: lambda q: bind(
-        slots_part(fuel, w, m, q), lambda m: lambda _: from_stack(fuel, w, m)
-    ))
 
 
 def global_link(
@@ -222,56 +189,11 @@ def marks_pins(
             )
 
 
-def marks_registry(
-    fuel: Nat, s: Setting, base: Memory, m: Memory, f: Fn[Nat, Flags], slots: List[Maybe[Nat]],
-    registry: Registry[s.k, base, slots], known: Known[s], stands: Stands[s, base, f, m],
-    enough: Eq[room(s.k, s.active, f, s.every) + many(slots) < fuel, True],
-) -> Passed[s, base, f, lambda v: named(v, slots), Unit, bind(
-    load_ptr(m, Global(7), 0), lambda m: lambda q: slots_part(fuel, s.w, m, q)
-)]:
-    match slots, registry:
-        case (Nil(), NoRegistry(none)):
-            return nothing_done(
-                s, base, f, m, Tt(), bind(load_ptr(m, Global(7), 0), lambda m: lambda q: slots_part(fuel, s.w, m, q)),
-                step(global_link(s, base, f, m, stands, 7, Null(), none), Refl()), stands,
-            )
-        case (_, SomeRegistry(b, o, has_slots, size, few, rows)):
-            return ends_as(
-                s, base, f, lambda v: named(v, slots),
-                bind(load_ptr(m, Global(7), 0), lambda m: lambda q: slots_part(fuel, s.w, m, q)),
-                bind(
-                    mark_root_slots(fuel, s.w, m, At(b, o), nonneg(many(slots))), lambda m: lambda _: Done(m, Tt())
-                ),
-                step(global_link(s, base, f, m, stands, 7, At(b, o), has_slots), step(
-                    reads_count(m, Global(8), 0, nonneg(many(slots)), global_now(
-                        s, base, f, m, stands, 8, Count(nonneg(many(slots))), size
-                    )),
-                    Refl(),
-                )),
-                closing(
-                    s, base, f, lambda v: named(v, slots), lambda _: Tt(),
-                    marks_array(fuel, s, base, m, f, b, o, slots, rows, few, known, stands, enough),
-                ),
-            )
-
-
 def inner_step[A: Type, B: Type, C: Type](
     first: Out[A], m: Memory, x: A, then: Fn[Memory, A, Out[B]], last: Fn[Memory, B, Out[C]], e: Eq[first, Done(m, x)],
 ) -> Eq[bind(bind(first, then), last), bind(then(m)(x), last)]:
     match e:
         case Refl():
-            return Refl()
-
-
-def regroup[A: Type, B: Type, C: Type](first: Out[A], then: Fn[Memory, A, Out[B]], last: Fn[Memory, B, Out[C]]) -> Eq[
-    bind(first, lambda m: lambda x: bind(then(m)(x), last)), bind(bind(first, then), last)
-]:
-    match first:
-        case Done(m, x):
-            return Refl()
-        case Fault():
-            return Refl()
-        case Unfinished():
             return Refl()
 
 
@@ -309,11 +231,11 @@ def marks_from_waiting(
     enough: Eq[room(s.k, s.active, f, s.every) + (work(r.waiting) + many(r.handles)) < fuel, True],
 ) -> Passed[s, base, f, lambda v: in_groups(v, r.waiting) or named(v, r.handles), Unit, from_waiting(fuel, s.w, m)]:
     match rooted:
-        case Rooting(frame, wait, handle, _, _, has_wait, has_handle, _, _, _, _, waiting, handles):
+        case Rooting(frame, wait, handle, _, _, has_wait, has_handle, _, _, _, waiting, handles):
             return ends_as(
                 s, base, f, lambda v: in_groups(v, r.waiting) or named(v, r.handles), from_waiting(fuel, s.w, m),
                 bind(mark_runtime_roots_loop4(fuel, s.w, m, wait), lambda m: lambda _: from_handles(fuel, s.w, m)),
-                step(global_link(s, base, f, m, stands, 10, wait, has_wait), Refl()),
+                step(global_link(s, base, f, m, stands, 8, wait, has_wait), Refl()),
                 and_then(
                     s, base, f, lambda v: in_groups(v, r.waiting), lambda v: named(v, r.handles),
                     mark_runtime_roots_loop4(fuel, s.w, m, wait), lambda m: lambda _: from_handles(fuel, s.w, m),
@@ -341,12 +263,12 @@ def marks_from_frames(
     from_frames(fuel, s.w, m),
 ]:
     match rooted:
-        case Rooting(frame, wait, handle, _, has_frame, _, _, _, _, _, frames, _, _):
+        case Rooting(frame, wait, handle, _, has_frame, _, _, _, _, frames, _, _):
             return ends_as(
                 s, base, f, lambda v: in_groups(v, r.frames) or (in_groups(v, r.waiting) or named(v, r.handles)),
                 from_frames(fuel, s.w, m),
                 bind(mark_runtime_roots_loop3(fuel, s.w, m, frame), lambda m: lambda _: from_waiting(fuel, s.w, m)),
-                step(global_link(s, base, f, m, stands, 9, frame, has_frame), Refl()),
+                step(global_link(s, base, f, m, stands, 7, frame, has_frame), Refl()),
                 and_then(
                     s, base, f, lambda v: in_groups(v, r.frames), lambda v: in_groups(v, r.waiting) or named(v, r.handles),
                     mark_runtime_roots_loop3(fuel, s.w, m, frame), lambda m: lambda _: from_waiting(fuel, s.w, m),
@@ -381,7 +303,7 @@ def marks_from_stack(
     enough: Eq[room(s.k, s.active, f, s.every) + (labor(r.stack) + stack_effort(r)) < fuel, True],
 ) -> Passed[s, base, f, lambda v: in_frames(v, r.stack) or after_stack(r, v), Unit, from_stack(fuel, s.w, m)]:
     match rooted:
-        case Rooting(_, _, _, stopped, _, _, _, _, _, stack, _, _, _):
+        case Rooting(_, _, _, stopped, _, _, _, _, stack, _, _, _):
             return and_then(
                 s, base, f, lambda v: in_frames(v, r.stack), lambda v: after_stack(r, v),
                 pcc_gc_visit_native_root_frames(fuel, s.w, m),
@@ -408,65 +330,29 @@ def slots_effort(r: Roots) -> Nat:
     return labor(r.stack) + stack_effort(r)
 
 
-def marks_from_slots(
-    fuel: Nat, s: Setting, base: Memory, m: Memory, f: Fn[Nat, Flags], own: Fn[Nat, Flags], r: Roots, rooted: Rooted[s, base, own, r],
-    known: Known[s], stands: Stands[s, base, f, m],
-    enough: Eq[room(s.k, s.active, f, s.every) + (many(r.slots) + slots_effort(r)) < fuel, True],
-) -> Passed[s, base, f, lambda v: named(v, r.slots) or after_slots(r, v), Unit, from_slots(fuel, s.w, m)]:
-    match rooted:
-        case Rooting(_, _, _, _, _, _, _, _, registry, _, _, _, _):
-            return ends_as(
-                s, base, f, lambda v: named(v, r.slots) or after_slots(r, v), from_slots(fuel, s.w, m),
-                bind(
-                    bind(load_ptr(m, Global(7), 0), lambda m: lambda q: slots_part(fuel, s.w, m, q)),
-                    lambda m: lambda _: from_stack(fuel, s.w, m),
-                ),
-                regroup(
-                    load_ptr(m, Global(7), 0), lambda m: lambda q: slots_part(fuel, s.w, m, q),
-                    lambda m: lambda _: from_stack(fuel, s.w, m),
-                ),
-                and_then(
-                    s, base, f, lambda v: named(v, r.slots), lambda v: after_slots(r, v),
-                    bind(load_ptr(m, Global(7), 0), lambda m: lambda q: slots_part(fuel, s.w, m, q)),
-                    lambda m: lambda _: from_stack(fuel, s.w, m),
-                    marks_registry(
-                        fuel, s, base, m, f, r.slots, registry, known, stands,
-                        a_part(room(s.k, s.active, f, s.every), many(r.slots), slots_effort(r), fuel, enough),
-                    ),
-                    lambda m2: lambda _: lambda g: lambda stands2: lambda less: marks_from_stack(
-                        fuel, s, base, m2, g, own, r, rooted, known, stands2,
-                        the_rest(
-                            room(s.k, s.active, g, s.every), room(s.k, s.active, f, s.every), many(r.slots), slots_effort(r), fuel,
-                            less, enough,
-                        ),
-                    ),
-                ),
-            )
-
-
 def marks_runtime_roots(
     fuel: Nat, s: Setting, base: Memory, m: Memory, f: Fn[Nat, Flags], own: Fn[Nat, Flags], r: Roots, rooted: Rooted[s, base, own, r],
     known: Known[s], stands: Stands[s, base, f, m],
     enough: Eq[room(s.k, s.active, f, s.every) + effort(r) < fuel, True],
 ) -> Passed[s, base, f, lambda v: is_root(r, own, v), Unit, mark_runtime_roots(fuel, s.w, m)]:
     match rooted:
-        case Rooting(_, _, _, _, _, _, _, listed, _, _, _, _, _):
+        case Rooting(_, _, _, _, _, _, _, listed, _, _, _, _):
             return ends_as(
                 s, base, f, lambda v: is_root(r, own, v), mark_runtime_roots(fuel, s.w, m),
-                bind(pins_part(fuel, s.w, m, s.active), lambda m: lambda _: from_slots(fuel, s.w, m)),
+                bind(pins_part(fuel, s.w, m, s.active), lambda m: lambda _: from_stack(fuel, s.w, m)),
                 step(reads_flags(m, Global(0), 0, s.active, paint_active(s, base, f, m, stands)), Refl()),
                 and_then(
-                    s, base, f, lambda v: some_pinned(own, v, r.pins), lambda v: named(v, r.slots) or after_slots(r, v),
-                    pins_part(fuel, s.w, m, s.active), lambda m: lambda _: from_slots(fuel, s.w, m),
+                    s, base, f, lambda v: some_pinned(own, v, r.pins), lambda v: after_slots(r, v),
+                    pins_part(fuel, s.w, m, s.active), lambda m: lambda _: from_stack(fuel, s.w, m),
                     marks_pins(
                         fuel, s, base, m, f, own, r.pins, listed, known, stands,
-                        a_part(room(s.k, s.active, f, s.every), many(r.pins), many(r.slots) + slots_effort(r), fuel, enough),
+                        a_part(room(s.k, s.active, f, s.every), many(r.pins), slots_effort(r), fuel, enough),
                     ),
-                    lambda m2: lambda _: lambda g: lambda stands2: lambda less: marks_from_slots(
+                    lambda m2: lambda _: lambda g: lambda stands2: lambda less: marks_from_stack(
                         fuel, s, base, m2, g, own, r, rooted, known, stands2,
                         the_rest(
                             room(s.k, s.active, g, s.every), room(s.k, s.active, f, s.every), many(r.pins),
-                            many(r.slots) + slots_effort(r), fuel, less, enough,
+                            slots_effort(r), fuel, less, enough,
                         ),
                     ),
                 ),

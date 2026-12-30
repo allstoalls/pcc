@@ -52,7 +52,6 @@ pcc_gc_metric_shard = extern("pcc_gc_metric_shard", (), c_int64)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_object_index_find = extern("pcc_gc_object_index_find", (c_ptr,), c_ptr)
 
-pcc_gc_object_index_remove = extern("pcc_gc_object_index_remove", (c_ptr,), c_ptr)
 pcc_gc_managed_pointer_index_contains = extern(
     "pcc_gc_managed_pointer_index_contains", (c_ptr,), c_int64
 )
@@ -88,18 +87,10 @@ pcc_capi_is_type_object_value = extern(
 )
 
 
-_object_node_size = extern("pcc_gc_object_node_size", (c_ptr,), c_int64)
-_object_node_freeing = extern("pcc_gc_object_node_freeing", (c_ptr,), c_int64)
-_set_object_node_freeing = extern(
-    "pcc_gc_object_node_set_freeing", (c_ptr, c_int64), c_void
-)
 # pcc_allocator_object_cell_locate's answer (freestanding_allocator).
 _CELL_LOCATE_SPAN = 0
 _CELL_LOCATE_CELL = 8
 _CELL_LOCATE_BYTES = 16
-_object_node_release = extern("pcc_gc_object_node_release", (c_ptr,), c_void)
-_unlink_object_node = extern("pcc_gc_object_node_unlink", (c_ptr,), c_void)
-_live_bytes_subtract = extern("pcc_gc_live_bytes_subtract", (c_int64,), c_void)
 _live_bytes_flush = extern("pcc_gc_live_bytes_flush", (), c_void)
 pcc_gc_frame_node_tls_pool_drain = extern(
     "pcc_gc_frame_node_tls_pool_drain",
@@ -166,10 +157,6 @@ def _object_graph_lock() -> None:
 
 def _object_graph_unlock() -> None:
     pcc_py_gc_minor_graph_unlock()
-
-
-def _gc_tracks_objects() -> int:
-    return pcc_gc_backend() != 0
 
 
 pcc_gc_tracked_count_flush = extern("pcc_gc_tracked_count_flush", (), c_void)
@@ -574,25 +561,6 @@ def pcc_gc_note_object_freeing(o) -> None:
         if pcc_gc_managed_pointer_index_insert(o) < 0:
             _object_graph_unlock()
             return
-    if _gc_tracks_objects() == 0:
-        _object_graph_unlock()
-        global_store_ptr("pcc_gc_last_noted_free", o)
-        return
-    node = pcc_gc_object_index_find(o)
-    if ptr_is_null(node) == 0:
-        if _object_node_freeing(node) == 0:
-            # A repeated notification does not subtract the size again.
-            _live_bytes_subtract(_object_node_size(node))
-        _set_object_node_freeing(node, 1)
-        pcc_gc_object_index_remove(o)
-        _unlink_object_node(node)
-        _object_node_release(node)
-        _object_graph_unlock()
-        global_store_ptr("pcc_gc_last_noted_free", o)
-        return
-    last = global_load_ptr("pcc_gc_last_alloc")
-    if ptr_eq(last, o) != 0:
-        global_store_ptr("pcc_gc_last_alloc", null())
     _object_graph_unlock()
     global_store_ptr("pcc_gc_last_noted_free", o)
 

@@ -27,7 +27,7 @@ def _load(filename, names, namespace):
 
 
 class NoteRuntime:
-    def __init__(self, metadata_free=0, tracked=0):
+    def __init__(self, metadata_free=0):
         self.memory = {}
         self.next_address = 1000
         self.tls = {"pcc_gc_last_noted_free": -123}
@@ -57,7 +57,6 @@ class NoteRuntime:
             "pcc_gc_object_index_find": lambda obj: self.event("find", obj) or self.index.get(obj, 0),
             "pcc_gc_object_index_remove": lambda obj: self.event("remove", obj) or self.index.pop(obj),
             "pcc_gc_granule_is_object_start": lambda obj: 1,
-            "_gc_tracks_objects": lambda: tracked,
             "_gc0_terminal_free_has_no_metadata": lambda obj: metadata_free,
             "_object_node_freeing": lambda node: self.load(node, 32),
             "_set_object_node_freeing": lambda node, value: self.store(node, 32, value),
@@ -121,19 +120,8 @@ def test_an_object_without_a_node_is_noted_in_one_transaction():
     assert runtime.notes == [runtime.obj]
 
 
-@pytest.mark.parametrize("already_freeing", [0, 1])
-def test_a_tracked_object_leaves_the_index_and_its_size_counts_once(already_freeing):
-    runtime = NoteRuntime(tracked=1)
-    runtime.memory[runtime.node][32] = already_freeing
-    runtime.note(runtime.obj)
-    assert runtime.kinds().count("lock") == runtime.kinds().count("unlock") == 1
-    assert runtime.index == {} and runtime.reused == {runtime.node}
-    assert runtime.live_bytes == (64 if already_freeing else 0)
-    assert runtime.notes == [runtime.obj]
-
-
 def test_a_leased_object_is_not_noted():
-    runtime = NoteRuntime(tracked=1)
+    runtime = NoteRuntime()
     runtime.memory[runtime.node][80] = 1
     runtime.note(runtime.obj)
     assert runtime.index == {runtime.obj: runtime.node} and runtime.notes == []

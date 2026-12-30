@@ -125,11 +125,6 @@ pcc_gc_store_ptr     = extern("pcc_gc_store_ptr",     (c_ptr, c_ptr, c_ptr),    
 pcc_gc_store_ptr_plan_init = extern(
     "pcc_gc_store_ptr_plan_init", (c_ptr, c_ptr, c_int64), c_void
 )
-pcc_gc_store_ptr_plan_commit_locked = extern(
-    "pcc_gc_store_ptr_plan_commit_locked",
-    (c_ptr, c_ptr, c_ptr, c_ptr),
-    c_int64,
-)
 pcc_gc_store_ptr_plan_commit_sentinel_aware_locked = extern(
     "pcc_gc_store_ptr_plan_commit_sentinel_aware_locked",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr),
@@ -165,7 +160,6 @@ pcc_gc_register_continuation_root_node = extern(
     "pcc_gc_register_continuation_root_node", (c_ptr, c_ptr), c_ptr)
 pcc_gc_unregister_continuation_root_node = extern(
     "pcc_gc_unregister_continuation_root_node", (c_ptr,), c_void)
-pcc_gc_note_store = extern("pcc_gc_note_store", (), c_void)
 define_global_i32("pcc_set_bulk_pending_map", 1)
 
 
@@ -1360,7 +1354,7 @@ def _set_call_bulk_retire(owners, groups, capacity: int) -> None:
         group = group + 1
 
 
-def _set_call_exchange_locked(owner, field, root, dummy, backend: int) -> None:
+def _set_call_exchange_locked(field, root, dummy) -> None:
     # Both slots OWN their values. Move, don't retain/release: all fallible
     # preparations precede the first exchange. A set tombstone owns nothing.
     old = load_ptr(field, 0)
@@ -1369,8 +1363,6 @@ def _set_call_exchange_locked(owner, field, root, dummy, backend: int) -> None:
     elif ptr_is_null(old) == 0:
         old = pcc_gc_resolve_root_slot_unlocked(field, 0)
     new = pcc_gc_resolve_root_slot_unlocked(root, 0)
-    if backend != 0:
-        pcc_gc_note_store()
     store_ptr(root, 0, old)
     store_ptr(field, 0, new)
 
@@ -1417,33 +1409,16 @@ def _set_call_replace(slots, target: int, source: int) -> int:
         # receiver was not touched. Recompute from its active table.
 
 
-def _set_call_prepare_growth_locked(owner, old, old_capacity: int,
-        target, capacity: int, pairs, dummy, backend: int) -> int:
-    # Build a private borrowed image in the same positions. On a failed
-    # preflight, all original slot owners, their order, and capacity survive.
-    # The retarget pair names the *real* old/new owner fields; both are in
-    # this one receiver's graph domain, not fields of another set.
+def _set_call_copy_entries_locked(old, old_capacity: int, target, dummy) -> None:
+    # Build a private borrowed image in the same positions: the original slot
+    # owners, their order and the capacity are published by the caller.
     i: int = 0
-    count: int = 0
     while i < old_capacity:
         old_slot = ptr_add(old, i * 16 + 8)
         key = load_ptr(old_slot, 0)
         if ptr_is_null(key) == 0 and ptr_eq(key, dummy) == 0:
-            key = pcc_gc_resolve_root_slot_unlocked(old_slot, 0)
-            new_slot = ptr_add(target, i * 16 + 8)
-            store_ptr(new_slot, 0, key)
-            store_ptr(pairs, count * 16, old_slot)
-            store_ptr(pairs, count * 16 + 8, new_slot)
-            count = count + 1
+            store_ptr(ptr_add(target, i * 16 + 8), 0, pcc_gc_resolve_root_slot_unlocked(old_slot, 0))
         i = i + 1
-    # Provision a missing *old* span before retargeting. On counted GC4 this
-    # makes a successful retarget cover the exact existing span, with no late
-    # allocation or fallible registration after the commit point. Count-free
-    # and non-GC4 simply have no old slot metadata to transfer.
-    if backend == 4:
-        return 0
-    status: int = 1
-    return status
 
 
 def _set_call_replace_capacity(slots, target: int, source: int, old_capacity: int, capacity: int) -> int:
@@ -1454,17 +1429,14 @@ def _set_call_replace_capacity(slots, target: int, source: int, old_capacity: in
     plans = null()
     expanded = null()
     retired = null()
-    pairs = null()
     if capacity > old_capacity:
         expanded = _alloc_entries(capacity)
-        pairs = malloc(old_capacity * 16)
     if source >= 0:
         replacement = _alloc_entries(capacity)
         plans = malloc(capacity * 128)
     if (ptr_is_null(owners) != 0 or ptr_is_null(groups) != 0
             or (source >= 0 and (ptr_is_null(replacement) != 0 or ptr_is_null(plans) != 0))
-            or (capacity > old_capacity and (ptr_is_null(expanded) != 0 or ptr_is_null(pairs) != 0))):
-        free(pairs)
+            or (capacity > old_capacity and ptr_is_null(expanded) != 0)):
         free(expanded)
         free(plans)
         free(replacement)
@@ -1514,26 +1486,22 @@ def _set_call_replace_capacity(slots, target: int, source: int, old_capacity: in
                         if status != 0:
                             result = 0
                 i = i + 1
-        backend: int = pcc_gc_backend()
         entries = load_ptr(target_set, 40)
         if result == 1 and capacity > old_capacity:
-            if _set_call_prepare_growth_locked(target_set, entries, old_capacity,
-                    expanded, capacity, pairs, dummy, backend) == 0:
-                result = 0
-            else:
-                # All remaining actions are infallible ownership moves. The
-                # old malloc payload is released only after unlocking.
-                retired = entries
-                store_i64(expanded, capacity * 16, load_i64(entries, old_capacity * 16))
-                entries = expanded
-                expanded = null()
-                store_ptr(target_set, 40, entries)
-                store_i64(target_set, 24, capacity)
+            _set_call_copy_entries_locked(entries, old_capacity, expanded, dummy)
+            # All remaining actions are infallible ownership moves. The
+            # old malloc payload is released only after unlocking.
+            retired = entries
+            store_i64(expanded, capacity * 16, load_i64(entries, old_capacity * 16))
+            entries = expanded
+            expanded = null()
+            store_ptr(target_set, 40, entries)
+            store_i64(target_set, 24, capacity)
         if result == 1:
             i = 0
             while i < capacity:
                 field = ptr_add(entries, i * 16 + 8)
-                _set_call_exchange_locked(target_set, field, ptr_add(owners, i * 8), dummy, backend)
+                _set_call_exchange_locked(field, ptr_add(owners, i * 8), dummy)
                 new_hash: int = 0
                 if source >= 0:
                     new_hash = load_i64(replacement, i * 16)
@@ -1558,7 +1526,6 @@ def _set_call_replace_capacity(slots, target: int, source: int, old_capacity: in
     py_clear_exception()
     py_tls_exc_swap_slot(error)
     pcc_gc_frame_leave(error)
-    free(pairs)
     free(expanded)
     free(plans)
     free(replacement)

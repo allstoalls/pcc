@@ -34,7 +34,7 @@ ATOMS = {
     "not _ptr_can_have_header(o)": "False",
     "pcc_capi_is_cext_type_tag(tag) == 0": "foreign",
     "flags & PY_FLAG_GC_TRACKED == 0": "untracked",
-    "_untracked_task_object_is_known(o, backend) == 0": "unknown",
+    "_untracked_task_object_is_known(o) == 0": "unknown",
     "flags & PY_FLAG_IMMORTAL != 0": "immortal",
     "load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL != 0": "immortal",
     "load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) < 0": "freed",

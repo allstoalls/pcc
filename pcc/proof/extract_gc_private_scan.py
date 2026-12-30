@@ -103,7 +103,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                   'py_class_setattr': '60524516e15ea2269437a21437dab04c2a61690128d7c1686d19b3a393c63a96'},
  'py_class_create.py': {'py_class_new': 'db7e0b27dc2cb6df281f01c0a4364779d65924de97ee01d955806468c68b180b'},
  'py_tuple.py': {'py_tuple_new': '1a4fc3f030e19a837042e34a3f3ee9640d64761297fd098a6d230a91960467ef',
-                                  'py_tuple_set_item': 'd2ed70fd6f877fc98dc02d8e4ff4a4b10658cf1b3b2827dfdea0fdfb83f6112a',
+                                  'py_tuple_set_item': 'e6b5e8fce6769de618ab4c1cab940e97390c66a2d24b2afda169bfc91cf7a491',
                                   'py_tuple_from_owned_roots': '83d078ad46026fb0d97a767c9304e35cc105145cd20dde146e4a6570ebb86309',
                                   '_tuple_item_can_participate_in_cycle': 'fd77fe283cb049fada8e37bf170d2a185b80cc707dccdfa4385f4c106898833d',
                                   '_tuple_track_if_needed': '75082fc7971084190b190d01e1e9f918553a1792029ebc81b8d4eac8fa85fadd'},

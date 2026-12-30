@@ -127,7 +127,6 @@ extern int32_t pcc_gc_minor_alloc_max;
 extern int32_t pcc_gc_full_concurrent;
 extern int64_t pcc_gc_table_lock_owner_token;
 extern void *py_gc_head;
-extern void *pcc_gc_root_slots;
 extern void *pcc_gc_young_handover_blocks;
 
 int main(void) {
@@ -140,15 +139,13 @@ int main(void) {
     if (pcc_gc_minor_heap_size != 1048576) return 6;
     if (pcc_gc_minor_alloc_max != 256) return 7;
     if (pcc_gc_full_concurrent != 2) return 8;
-    if (py_gc_head || pcc_gc_root_slots || pcc_gc_young_handover_blocks) return 9;
+    if (py_gc_head || pcc_gc_young_handover_blocks) return 9;
     if (pcc_gc_table_lock_owner_token != 0) return 13;
 
     pcc_gc_pause = 600;
     pcc_gc_full_concurrent = 0;
-    pcc_gc_root_slots = &marker;
     if (pcc_gc_pause != 600) return 10;
     if (pcc_gc_full_concurrent != 0) return 11;
-    if (pcc_gc_root_slots != &marker) return 12;
     return 0;
 }
 """
@@ -179,7 +176,7 @@ def test_freestanding_gc_state_has_complete_raw_abi_and_initial_values(
     expected = _state_definitions(STATE_SOURCE)
     # dc32b7e77 removed pcc_gc_stackmap_index and pcc_gc_stackmap_location_base;
     # pcc_gc_cycle_young_request is thread-local in freestanding_gc_tracking.
-    assert len(expected) == 112
+    assert len(expected) == 110
     assert expected["pcc_gc_full_concurrent"] == ("define_global_i32", 2)
     assert expected["pcc_gc_full_slice_us"] == ("define_global_i64", 200)
     assert expected["pcc_gc_young_handover_blocks"] == ("define_global_ptr_null", None)

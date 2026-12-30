@@ -1008,7 +1008,7 @@ def test_pcc_python_runtime_roots_reuse_root_slot_helpers_source():
 
     runtime_body = py_source.split("def _mark_runtime_roots() -> None:", 1)[1]
     runtime_body = runtime_body.split("\n@c_abi_export", 1)[0]
-    assert "_mark_root_slots(" in runtime_body
+    assert "_visit_scheduler_root_slots(" in runtime_body
     assert "_visit_mapped_root_slots(frame_map, slots)" in runtime_body
     assert "_visit_scheduler_root_slots()" in runtime_body
     assert "_mark_reachable(load_ptr(slot, 0))" not in runtime_body

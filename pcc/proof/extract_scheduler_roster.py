@@ -157,7 +157,7 @@ def translate(registry=REGISTRY, kernel=KERNEL, state=STATE, collector=COLLECTOR
     # root roster is a premise of its Handles/marks_handles proof.
     doc = ast.get_docstring(ast.parse(Path(collector).read_text())) or ''
     pairs=re.findall(r'``Global\((\d+)\)`` is ``([^`]+)``\.',doc)
-    if len(pairs)!=11 or [int(i) for i,_ in pairs]!=list(range(11)) or pairs[3][1]!=HEAD:
+    if len(pairs)!=9 or [int(i) for i,_ in pairs]!=list(range(9)) or pairs[3][1]!=HEAD:
         raise ValueError('scheduler roster collector symbol mapping changed')
     for _,n in pairs: module.symbol(n)
     for n in (TLS_FLAG,REQUEST,CACHE,COUNT,SENTINEL): module.symbol(n)

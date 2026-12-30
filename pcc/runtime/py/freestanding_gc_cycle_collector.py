@@ -74,9 +74,6 @@ py_dealloc_weakref = extern("py_dealloc_weakref", (c_ptr,), c_void)
 py_dealloc_generic = extern("py_dealloc_generic", (c_ptr,), c_void)
 py_user_del_dispatch = extern("py_user_del_dispatch", (c_ptr,), c_void)
 py_weakref_invalidate = extern("py_weakref_invalidate", (c_ptr,), c_void)
-py_weakref_invalidate_gc0_candidates = extern(
-    "py_weakref_invalidate_gc0_candidates", (), c_int64
-)
 py_weakref_clear_gc0_candidates = extern(
     "py_weakref_clear_gc0_candidates", (), c_int64
 )
@@ -357,12 +354,6 @@ def _mark_runtime_roots() -> None:
                 if (load_i32(obj, 12) & 64) != 0:
                     pcc_gc_cycle_mark_reachable(obj)
             node = load_ptr(node, 32)
-    root_slots = global_load_ptr("pcc_gc_root_slots")
-    if ptr_is_null(root_slots) == 0:
-        _mark_root_slots(
-            root_slots,
-            load_i32(global_addr("pcc_gc_root_count"), 0),
-        )
 
     # Mapped stack frames of every mutator (they do not register while the
     # precise walk is active), then the registered frames. Without frame

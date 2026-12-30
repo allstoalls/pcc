@@ -109,7 +109,6 @@ class Memory:
             "pcc_gc_store_root": self.store_root,
             "pcc_gc_root_copy_owned_prepare_locked": self.copy_owned_prepare,
             "pcc_gc_store_root_plan_finish": self.copy_finish,
-            "pcc_gc_note_store": lambda: self.require_lock(),
             "atomic_store_i64": lambda p, o, v, order: self.write(p, o, v),
             "atomic_rmw_i32": self.atomic_or,
             "py_set_len": lambda obj: self.read(obj, 16),

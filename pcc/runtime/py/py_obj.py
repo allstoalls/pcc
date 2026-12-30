@@ -202,7 +202,7 @@ pcc_gc_object_is_known_no_lock = extern(
 pcc_gc_object_is_known = extern("pcc_gc_object_is_known", (c_ptr,), c_int64)
 
 
-def _untracked_task_object_is_known(o, backend: int) -> int:
+def _untracked_task_object_is_known(o) -> int:
     """pcc_gc_object_is_known for an untracked task object, lock-free.
 
     The object index is published for lock-free readers, and every caller
@@ -211,9 +211,7 @@ def _untracked_task_object_is_known(o, backend: int) -> int:
     values while holding its container lock, where the graph lock may not
     be taken.
     """
-    if backend == 0:
-        return pcc_gc_object_is_known_no_lock(o)
-    return pcc_gc_object_is_known(o)
+    return pcc_gc_object_is_known_no_lock(o)
 pcc_gc_external_resource_poll = extern(
     "pcc_gc_external_resource_poll",
     (),
@@ -2172,7 +2170,7 @@ def _py_incref_prepare(o, prepared) -> None:
             or tag == PY_TYPE_VTHREAD_CHANNEL
         )
         and (flags & PY_FLAG_GC_TRACKED) == 0
-        and _untracked_task_object_is_known(o, backend) == 0
+        and _untracked_task_object_is_known(o) == 0
     ):
         return
     if (flags & PY_FLAG_IMMORTAL) != 0:
@@ -2475,7 +2473,7 @@ def _py_incref_checked_tail(o) -> None:
     if tag < PY_TYPE_NONE or (tag > PY_TYPE_DESCRIBED_LAYOUT and tag < PY_TYPE_USER) or (tag >= (PY_TYPE_CEXT_TAG_BASE) and pcc_capi_is_cext_type_tag(tag) == 0):
         return
     flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
-    if (tag == PY_TYPE_CONTINUATION or tag == PY_TYPE_VIRTUAL_THREAD or tag == PY_TYPE_VTHREAD_CHANNEL) and (flags & PY_FLAG_GC_TRACKED) == 0 and _untracked_task_object_is_known(o, 0) == 0:
+    if (tag == PY_TYPE_CONTINUATION or tag == PY_TYPE_VIRTUAL_THREAD or tag == PY_TYPE_VTHREAD_CHANNEL) and (flags & PY_FLAG_GC_TRACKED) == 0 and _untracked_task_object_is_known(o) == 0:
         return
     if (flags & PY_FLAG_IMMORTAL) != 0:
         return
@@ -2531,7 +2529,7 @@ def _py_decref_prepare(o, prepared) -> None:
             or tag_dbg == PY_TYPE_VTHREAD_CHANNEL
         )
         and (flags & PY_FLAG_GC_TRACKED) == 0
-        and _untracked_task_object_is_known(o, backend) == 0
+        and _untracked_task_object_is_known(o) == 0
     ):
         return
     if (flags & PY_FLAG_IMMORTAL) != 0:
@@ -2711,7 +2709,7 @@ def _py_decref_checked_tail(o) -> None:
     if tag < PY_TYPE_NONE or (tag > PY_TYPE_DESCRIBED_LAYOUT and tag < PY_TYPE_USER) or (tag >= (PY_TYPE_CEXT_TAG_BASE) and pcc_capi_is_cext_type_tag(tag) == 0):
         return
     flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
-    if (tag == PY_TYPE_CONTINUATION or tag == PY_TYPE_VIRTUAL_THREAD or tag == PY_TYPE_VTHREAD_CHANNEL) and (flags & PY_FLAG_GC_TRACKED) == 0 and _untracked_task_object_is_known(o, 0) == 0:
+    if (tag == PY_TYPE_CONTINUATION or tag == PY_TYPE_VIRTUAL_THREAD or tag == PY_TYPE_VTHREAD_CHANNEL) and (flags & PY_FLAG_GC_TRACKED) == 0 and _untracked_task_object_is_known(o) == 0:
         return
     if (flags & PY_FLAG_IMMORTAL) != 0:
         return
