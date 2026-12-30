@@ -46,7 +46,7 @@ def described(s):
     return s
 def edit_obj(s):
     s=exact(s,'from pcc.unsafe import (\n    cstr,','from pcc.unsafe import (\n    frame_address,\n    cstr,')
-    anchor='py_dealloc_int = extern("py_dealloc_int", (c_ptr,), c_void)'
+    anchor='py_gc_track = extern("py_gc_track", (c_ptr,), c_void)'
     s=exact(s,anchor,'pcc_perf_alloc_begin = extern("pcc_perf_alloc_begin", (c_int32, c_int64), c_int64)\npcc_perf_alloc_end = extern("pcc_perf_alloc_end", (c_int64, c_int64, c_int32), c_void)\npcc_perf_alloc_reject = extern("pcc_perf_alloc_reject", (c_int32,), c_void)\npcc_perf_string_note = extern("pcc_perf_string_note", (c_int32, c_int64, c_int64), c_void)\npcc_perf_alloc_route_note_pointer = extern("pcc_perf_alloc_route_note_pointer", (c_int64, c_ptr), c_void)\n\n'+anchor)
     return edit_fn(edit_fn(s,'pcc_gc_alloc',ordinary),'pcc_gc_described_alloc_into_root',described)
 def edit_class(s):
