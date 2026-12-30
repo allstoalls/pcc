@@ -7,7 +7,8 @@
   "pcc/backend/native_object.py"
  ],
  "commits": [
-  "80c3114713283ae61b0ddc8aa9527208ba308030"
+  "80c3114713283ae61b0ddc8aa9527208ba308030",
+  "6e250e2472468534da7c57725408e3b303b40f49"
  ],
  "status": "open",
  "attempts": [
@@ -82,7 +83,67 @@
    "verdict": "ineligible",
    "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8217526637",
    "note": "The unmodified linker hit MEMORY_LIMIT. The candidate completed and reproduced the original compiler. The stopped observation is censored. No quiet timing or percentage saving follows from this check."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "c057e187961e725dd96ac99331474e1b08aa6d6a",
+   "trial": "6e250e2472468534da7c57725408e3b303b40f49",
+   "workload": "standalone Darwin link of 1371 retained objects, 3480000000-byte cap, base and candidate",
+   "metric": "sampled tree RSS bytes at termination or peak on completion",
+   "before": 3483320320,
+   "after": 3397550080,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8218980760",
+   "note": "The unmodified linker hit MEMORY_LIMIT. The candidate completed and reproduced the original compiler. The stopped observation is censored. No quiet timing or percentage saving follows from this check."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "c057e187961e725dd96ac99331474e1b08aa6d6a",
+   "trial": "6e250e2472468534da7c57725408e3b303b40f49",
+   "workload": "standalone Darwin link of 1371 retained objects, 3480000000-byte cap, independent base and repeated candidate",
+   "metric": "sampled tree RSS bytes at termination or peak on completion",
+   "before": 3484598272,
+   "after": 3364159488,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8218980760",
+   "note": "The unmodified linker hit MEMORY_LIMIT. The candidate completed and reproduced the original compiler. The stopped observation is censored. No quiet timing or percentage saving follows from this check."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "c057e187961e725dd96ac99331474e1b08aa6d6a",
+   "trial": "6e250e2472468534da7c57725408e3b303b40f49",
+   "workload": "closure_heavy, pcc0 on macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 15023202737,
+   "after": 15020320922,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8218980760",
+   "note": "Both exceeded the historical 14787589739 reference by over 1%. The executables matched byte for byte with one source filename. Track the alert in #334 without relaxing the reference."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "c057e187961e725dd96ac99331474e1b08aa6d6a",
+   "trial": "6e250e2472468534da7c57725408e3b303b40f49",
+   "workload": "objects, pcc0 on macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 35938259003,
+   "after": 35633597795,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8218980760",
+   "note": "Unresolved on both sides against the accepted baseline."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "c057e187961e725dd96ac99331474e1b08aa6d6a",
+   "trial": "6e250e2472468534da7c57725408e3b303b40f49",
+   "workload": "startup, pcc0 on macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 31190215,
+   "after": 31145170,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8218980760",
+   "note": "Unresolved on both sides. The other five ordinary programs stayed within their floors."
   }
  ],
- "next": "Compare five quiet triples of the standalone link under tree-rss-v1. Check the full compiler and launcher against the actual machine budget before claiming a bootstrap fix."
+ "next": "Check one quiet cold pair through Stage2 on 6e250e247 and replay its final link with the full compiler and launcher. Compare five quiet triples of the standalone link with two independent c057e1879 builds."
 }
