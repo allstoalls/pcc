@@ -2891,11 +2891,16 @@ class UnsafeIntrinsicMixin:
                 ir.Constant(_I64, 1),
                 name=self._fresh("unsafe.tag.int.bits"),
             )
-            return self.builder.inttoptr(
+            value = self.builder.inttoptr(
                 tagged,
                 _CSTR,
                 name=self._fresh("unsafe.tag.int.ptr"),
             )
+            if not self._keeps_raw_pointers():
+                # A small int is an object without a count: whoever holds it owns it.
+                self._note_owned_object_value(value)
+                self._note_never_gc_object(value)
+            return value
         if intrinsic == "untag_int":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             ptr_i = self.builder.ptrtoint(

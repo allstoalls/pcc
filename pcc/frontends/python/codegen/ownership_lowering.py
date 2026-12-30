@@ -148,7 +148,6 @@ _UNSAFE_RAW_POINTER_RETURNS = frozenset(
         "null",
         "frame_address",
         "capture_gc_registers",
-        "tag_int",
         "load_ptr",
         "memset",
         "memcpy",
@@ -437,6 +436,10 @@ class OwnershipLoweringMixin:
         the outer AST node.
         """
         self._owned_dynamic_call_values.add(value)
+
+    def _keeps_raw_pointers(self) -> bool:
+        """Whether the module is a part of the runtime, which counts references by hand."""
+        return getattr(self, "_runtime_port_module", False) or getattr(self, "_freestanding_module", False)
 
     def _value_is_owned_object(self, value: ir.Value) -> bool:
         if getattr(self, "_freestanding_module", False):
@@ -855,6 +858,8 @@ class OwnershipLoweringMixin:
         if not isinstance(expr.func, Name):
             return False
         intrinsic = self._unsafe_intrinsic_for_name(expr.func.ident)
+        if intrinsic == "tag_int":
+            return self._keeps_raw_pointers()
         return intrinsic in _UNSAFE_RAW_POINTER_RETURNS
 
     def _container_store_temp_needs_release(
