@@ -1,11 +1,12 @@
 # Performance workflow
 
-Use this for compiler and runtime performance changes. The
+This is the [PCC Tune](design/pcc-self-optimization.md) workflow for
+compiler and runtime performance changes. The
 [standing decisions](../AGENTS.md#standing-decisions) say which session measures.
 The [development tools](development-tools.md#compare-and-replay-performance-trials)
 show the commands.
-For [M1–M7 compiler self-optimization](design/pcc-self-optimization.md),
-use size and scheduling experiments to choose a hypothesis. Check the
+Start with a [real workload and a reference](design/pcc-self-optimization.md#find-the-next-bottleneck).
+Use size and scheduling experiments to choose a hypothesis. Check the
 actual consumer and measure it before claiming a performance change.
 
 ## Keep what was learned and what was gained

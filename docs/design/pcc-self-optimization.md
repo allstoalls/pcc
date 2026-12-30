@@ -1,4 +1,63 @@
-# Compiler self-optimization (M1–M7)
+# PCC Tune
+
+**PCC Tune**, or **Tune** for short, is the framework for optimizing PCC
+and the programs it compiles. Its seven milestones cover observation,
+candidate search, verification and replay. The working session chooses
+the target, makes changes and reports the evidence.
+
+## Asking for an optimization
+
+“Use Tune to reduce peak memory in the final Darwin link” names a target
+and metric. “Use Tune to optimize list and set subclasses against CPython”
+names a workload and reference. These are requests to the working session.
+
+“Use Tune” on its own continues the agreed goal and queue. When both are
+empty, the session starts from the [work order](../status.md#work-order).
+It runs a representative workload, identifies one bottleneck and reports
+the evidence for choosing it. Existing [build and test approvals](../../AGENTS.md#standing-decisions)
+still apply.
+
+Any PCC-owned implementation can be a target, including frontends, IR
+passes, code generation, linkers, runtimes, collectors and library modules.
+The [candidate records](../../benchmarks/candidates) preserve previous
+experiments. A new profile can expose work nobody has proposed changing.
+Equality saturation, a data structure change and a different worker
+schedule are all possible ways to address it.
+
+## Find the next bottleneck
+
+1. Pick a real input and a reference. Verify the program's answer or the
+   compiler's output before comparing costs. Record the revision, platform,
+   runtime, workload size and relevant resource limit.
+2. Run the input and locate the cost. Attribute CPU samples to callers.
+   For memory, locate the phase at the peak of the process tree. For idle
+   time, inspect the outstanding work and the order in which it can run.
+3. Rank by avoidable cost to the whole workload, how often it occurs and
+   the strength of the evidence. A large ratio on a rare operation can
+   matter less than a small cost repeated throughout a build. For a path
+   the workload missed, find a test or application that exercises it and
+   confirm it actually ran. Record any remaining coverage gap.
+4. Check the ledger by keyword and source path, including reopening
+   conditions. Select one change and repeat the original workload.
+
+| Target | Run and inspect | What decides the outcome |
+| --- | --- | --- |
+| Python execution | [Whole programs and feature groups](../../benchmarks/python/README.md) with CPython, then [caller profiles](../../scripts/pcc_flamegraph.py) | Matching output and paired execution costs at representative sizes |
+| Compiler throughput | [Bootstrap phases and workers](../development-tools.md#rank-bootstrap-costs-offline) | Cold wall time with compile, final link and checks reported separately |
+| A memory failure | [Guard the process tree](../../scripts/run_process_tree_sample.py) at the original byte limit | The affected operation completes within the limit and reproduces the required output |
+
+An isolated link can confirm that a representation fits a budget on the
+retained objects. A bootstrap failure still needs the full compiler and
+launcher under the same limit. A terminated run only tells us where the
+guard first observed the overrun.
+
+Follow the [performance workflow](../performance-workflow.md) for one
+measured change per round. Report the reference, candidate, correctness
+checks, observed costs and uncertainty. Record adoption, rejection with
+a reopening condition, or the next check. A busy run can establish output
+parity but cannot establish a speedup.
+
+## Compiler self-optimization (M1–M7)
 
 Can PCC use evidence from compiling itself to make the next build better,
 while preserving the behavior of every program it compiles? The first

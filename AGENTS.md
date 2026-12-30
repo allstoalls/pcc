@@ -141,6 +141,12 @@ An explicit adapter can pass its contract while ordinary use and performance rem
 
 ## Performance changes
 
+[PCC Tune](docs/design/pcc-self-optimization.md), or **Tune**, is the optimization framework.
+Use the named target. If none is given, continue the agreed task and queue. If neither exists,
+choose a representative workload from the [work order](docs/status.md#work-order).
+Run it, verify its answer and profile it to find expensive paths, including ones missing from the
+candidate records. State the target, metric and evidence. Proceed within existing approvals.
+
 Read the [performance workflow](docs/performance-workflow.md) before investigating, implementing or publishing a
 performance change. Fix known correctness failures first. Claim a gain or loss only from sealed same-input arms
 outside the noise floor. Measurements belong to the coordinating session.
