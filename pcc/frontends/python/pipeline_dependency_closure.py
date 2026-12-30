@@ -2054,9 +2054,15 @@ def _packed_string_table_names(data: bytes) -> list[str]:
     as one zlib stream without separators, and their lengths in an array of
     32-bit words. An array fits a stream when its words add up to the size of
     the text and split it into strings with ``__name__`` among them, which
-    every Cython module has.
+    every Cython module has. Cython 3.3 compresses with its own LZSS code by
+    default, and keeps the lengths of str and bytes in two arrays.
     """
     out: list[str] = []
+    if _LZSS_MESSAGE in data:
+        for entry in _lzss_table_entries(data):
+            name = entry.decode("latin-1")
+            if _is_ascii_module_candidate(name):
+                out.append(name)
     at = data.find(b"x\xda")
     while at >= 0:
         text = b""
@@ -2070,12 +2076,102 @@ def _packed_string_table_names(data: bytes) -> list[str]:
         except zlib.error:
             text = b""
         if b"__name__" in text:
-            for entry in _split_by_length_words(data, text):
+            for entry in _split_by_length_words(data, text) or _split_at_known_names(data, text):
                 name = entry.decode("latin-1")
                 if _is_ascii_module_candidate(name):
                     out.append(name)
         at = data.find(b"x\xda", at + 2)
     return out
+
+
+# The error text of Cython's decompressor, in every module that has one.
+_LZSS_MESSAGE = b"LZSS string data decompression failed"
+
+
+def _lzss_table_entries(data: bytes) -> list[bytes]:
+    """The strings of a table that Cython 3.3 compressed. Nothing marks the
+    stream, but it starts with eight literals: a flag byte 0xFF and text."""
+    at = data.find(b"\xff")
+    while at >= 0:
+        first = data[at + 1:at + 9]
+        plain = len(first) == 8
+        for byte in first:
+            if (byte < 32 and byte not in (9, 10, 13)) or byte == 127 or byte == 255:
+                plain = False
+                break
+        if plain:
+            entries = _split_at_known_names(data, _lzss_text(data, at))
+            if entries:
+                return entries
+        at = data.find(b"\xff", at + 1)
+    return []
+
+
+def _lzss_text(data: bytes, at: int) -> bytes:
+    """What Cython's ``__pyx_lzss_decompress`` makes of the bytes at ``at``,
+    up to a reference before the start of the text. The size of the text is
+    not known here, so other data can follow it."""
+    out = bytearray()
+    end = len(data) - 32
+    while at < end and len(out) < 4194304:
+        flags = data[at]
+        at += 1
+        for _ in range(8):
+            if flags & 1:
+                out.append(data[at])
+                at += 1
+            else:
+                low = data[at]
+                high = data[at + 1]
+                at += 2
+                if low < 128:
+                    distance = low
+                    length = high
+                elif high < 128:
+                    distance = 128 + (((high << 2) & 0x180) | (low & 0x7F))
+                    length = high & 0x1F
+                else:
+                    distance = 128 + ((high & 0x7F) << 7 | (low & 0x7F))
+                    length = data[at]
+                    at += 1
+                length += 3
+                start = len(out) - distance - length
+                if start < 0:
+                    return bytes(out)
+                out += out[start:start + length]
+            flags >>= 1
+    return bytes(out)
+
+
+def _split_at_known_names(data: bytes, text: bytes) -> list[bytes]:
+    """``text`` cut by the run of 32-bit lengths in ``data`` for which
+    ``__name__`` and ``__test__``, which every Cython module has, are entries.
+    What follows the run in ``data`` can add entries at the end."""
+    before = text.find(b"__name__")
+    if before < 0:
+        return []
+    at = data.find(b"\x08\x00\x00\x00")
+    while at >= 0:
+        # The lengths ahead of the eight of ``__name__`` add up to its offset.
+        first = at
+        covered = 0
+        while at % 4 == 0 and covered < before and first >= 4:
+            first -= 4
+            covered += int.from_bytes(data[first:first + 4], "little")
+        if at % 4 == 0 and covered == before:
+            entries: list[bytes] = []
+            start = 0
+            while start < len(text) and first + 4 <= len(data):
+                size = int.from_bytes(data[first:first + 4], "little")
+                if start + size > len(text):
+                    break
+                entries.append(text[start:start + size])
+                start += size
+                first += 4
+            if b"__name__" in entries and b"__test__" in entries:
+                return entries
+        at = data.find(b"\x08\x00\x00\x00", at + 1)
+    return []
 
 
 def _split_by_length_words(data: bytes, text: bytes) -> list[bytes]:

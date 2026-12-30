@@ -15,6 +15,43 @@ def _packed_table(*names):
     return b"\xff" * 8 + lengths + b"\xff" * 8 + zlib.compress(b"".join(entries), 9) + b"\xff" * 4
 
 
+def _lzss(text):
+    """``text`` as Cython 3.3's LZSS code writes it: a byte of eight flags, a
+    literal for a set one, else a reference of two or three bytes."""
+    items, at = [], 0
+    while at < len(text):
+        for size in range(min(258, len(text) - at, at), 2, -1):
+            start = text.rfind(text[at:at + size], 0, at)
+            distance = at - start - size
+            if start >= 0 and distance < 128 + (1 << 14):
+                break
+        else:
+            items.append((1, text[at:at + 1]))
+            at += 1
+            continue
+        if distance < 128:
+            code = bytes((distance, size - 3))
+        elif distance < 128 + 512 and size - 3 < 32:
+            code = bytes((0x80 | distance - 128 & 0x7F, (distance - 128 & 0x180) >> 2 | size - 3))
+        else:
+            code = bytes((0x80 | distance - 128 & 0x7F, 0x80 | distance - 128 >> 7, size - 3))
+        items.append((0, code))
+        at += size
+    out = b""
+    for first in range(0, len(items), 8):
+        group = items[first:first + 8]
+        out += bytes((sum(flag << bit for bit, (flag, _) in enumerate(group)),)) + b"".join(code for _, code in group)
+    return out
+
+
+def _lzss_table(strings, raw):
+    """The string table of a Cython 3.3 module, whose bytes have their own
+    array of lengths, and the message of its decompressor."""
+    lengths = [b"".join(struct.pack("<I", len(entry)) for entry in entries) for entries in (strings, raw)]
+    return (b"\0" * 16 + lengths[1] + b"\xff" * 8 + lengths[0] + b"\xff" * 8 + _lzss(b"".join(strings + raw))
+            + b"\xff" * 40 + b"LZSS string data decompression failed\0")
+
+
 @pytest.fixture
 def site(tmp_path, monkeypatch):
     root = tmp_path / "site"
@@ -38,8 +75,23 @@ def test_packed_string_table_is_split_by_its_lengths():
     assert closure._packed_string_table_names(data[:-12]) == []
 
 
-def test_packed_names_bring_in_the_compiled_modules(site):
-    (site / "pkg" / "_native.so").write_bytes(_packed_table("secrets", "ordered"))
+def test_lzss_string_table_gives_its_names():
+    words = b"".join(b"%d " % (number * number) for number in range(400))
+    strings = [b"", b"expected a number: ", words, words[:200], b"again: " + words[300:340], b"__main__", b"__name__",
+               b"__test__", b"decimal", b"collections.abc", words[1500:1800]]
+    data = _lzss_table(strings, [b"", b"\x80\x01" * 90])
+    assert closure._packed_string_table_names(data)[:5] == ["__main__", "__name__", "__test__", "decimal", "collections.abc"]
+    # The lengths have to put both names at the start of an entry.
+    assert closure._packed_string_table_names(data.replace(struct.pack("<3I", 8, 8, 8), struct.pack("<3I", 8, 9, 7))) == []
+    assert closure._packed_string_table_names(data[:-10]) == []
+
+
+@pytest.mark.parametrize("table", (
+    _packed_table("secrets", "ordered"),
+    _lzss_table([b"", b"expected a number", b"__name__", b"__test__", b"ordered", b"secrets"], [b"", b"\x80"]),
+), ids=("zlib", "lzss"))
+def test_packed_names_bring_in_the_compiled_modules(site, table):
+    (site / "pkg" / "_native.so").write_bytes(table)
     source = site / "pkg" / "user.py"
     source.write_text("import pkg._native\n")
     assert "secrets" in _modules(source, "pkg.user")
