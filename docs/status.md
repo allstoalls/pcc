@@ -5,10 +5,9 @@
 Choose an acceptance target here. Track assignment, blocker and next step in its issue.
 Update this page when priorities change and keep it within 200 lines. All hosts follow the [round procedure](../AGENTS.md#continuing-on-推进).
 
-**P0 is replacing CPython.** Prioritize [ordinary Python performance by feature](https://github.com/allstoalls/pcc/issues/334)
-and [Stage2 performance](https://github.com/allstoalls/pcc/issues/200) alongside both compilers building and running NumPy (item 5).
-Installed `python3`, packages and services must work without host Python or libpython.
-Keep every frontend in Stage1. Use [per-feature comparisons](../benchmarks/python/README.md), fix incorrect results first and measure changes with paired controls.
+**P0 is replacing CPython.** Prioritize [Python performance](https://github.com/allstoalls/pcc/issues/334), [Stage2](https://github.com/allstoalls/pcc/issues/200) and building and running NumPy with both compilers (item 5).
+Keep every frontend in Stage1. Installed `python3`, packages and services must run without host Python or libpython.
+Fix wrong [feature results](../benchmarks/python/README.md) first and measure changes with paired controls.
 For architecture work use the [outcome order](design/pcc-ir-optimization.md#independent-work-and-integration-order).
 Track [M1–M7 compiler self-optimization](design/pcc-self-optimization.md) in [#392](https://github.com/allstoalls/pcc/issues/392). Check IR and scheduling choices on real builds.
 The CI owner reduces the failing baseline at its producer. Keep target numbers stable for “推进 3” and “推进 Go”.
@@ -41,19 +40,16 @@ tests. The maintainer raised it from 1,800 s to 3,600 s on 2026-12-23.
 Across nine modules completed on all four targets, direct emission used
 66–73% of cumulative codegen time on Linux and Windows. macOS deferred emission.
 
-The [local arm64 audit](research/reconstructed-runtime-research-directions.md#9-per-stage-hostpcc1-oracle-with-first-divergence-attribution)
-at `a32b8b81b` passed native smoke, CLI, import, C and cross-target IR checks.
-Both targets matched all 834 ASTs and objects, ten pcc0/pcc1 programs against
-CPython and both compiler binaries byte for byte within each target.
+The [local arm64 audit at a32b8b81b](research/reconstructed-runtime-research-directions.md#9-per-stage-hostpcc1-oracle-with-first-divergence-attribution) passed native smoke, CLI, import, C and cross-target IR checks.
+Each target matched 834 ASTs and objects, ten pcc0/pcc1 programs against CPython and both compiler images byte for byte.
 
 | Whole stage including the driver | Stage1 | Stage2 | Stage1 peak tree RSS | Stage2 peak tree RSS |
 | --- | ---: | ---: | ---: | ---: |
 | macOS arm64 | 484.775 s | 843.837 s | 6.75 GiB | 5.16 GiB |
 | Linux arm64 container | 427.062 s | 881.366 s | 4.96 GiB | 6.12 GiB |
 
-Both runs used the maintainer's M2 Max; both Stage1 runs met that machine's 500 s
-reference. Stage2 exceeded Stage1 time on both and RSS on Linux. Keep all gates.
-Qualify Stage3 separately once both stages beat 500 s on that machine.
+On the maintainer's M2 Max, both Stage1 runs met 500 s. Stage2 exceeded Stage1 time on both and RSS on Linux.
+Keep all gates. Qualify Stage3 separately once both stages beat 500 s on that machine.
 [Earlier measurements and checks](https://github.com/allstoalls/pcc/blob/d676382165342194c64619bb54d6ce165df96815/docs/status.md#release-candidate)
 include the traceback and two-root ownership probes. Recheck both zero-fallback
 modes, import closure, Windows execution, linked object receipts and installed
@@ -136,26 +132,17 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    to a native program with CPython's verdicts; the build by pcc1 remains. Take a named branch when requested. For “推进架构演进”
    use the [architecture order](design/pcc-ir-optimization.md#independent-work-and-integration-order).
    Repair semantic failures, then verify shared calls, equivalent IR and the ordinary compiler path before pass tuning.
-7. **CPython replacement and standard library.** Retain issues 157–170. Run the [CPython 3.15.3 matrix](../tests/python/test_pcc1_cpython_language_matrix.py)
-   with both compilers. Check installed pcc1 in the [python3 role](../tests/integration/test_pcc1_python3_dropin_replacement.py).
-   [Compare](../benchmarks/bench_pcc_user.py) pcc1 compilation with pcc0 and script and executable runs with
-   CPython. Report cold and repeat costs, peak memory and slower cases.
-   The [object workload](https://github.com/allstoalls/pcc/issues/334#issuecomment-8200767571)
-   used 1.81 times CPython's elapsed time on a local macOS arm64 build.
-   Track whole-program costs separately from feature trials.
-8. **Self-host and public CLI parity.** Deliver owned Stage2 and Stage3 and matching public behavior
-   across pcc, python -m pcc and pcc1. Use identical sources, workers and cache state. Compare Stage2
-   time and peak RSS against Stage1 on the same host. Keep the shared 3,600-second integration budget
-   and the M2 Max target of 500 seconds per stage including execution checks. GPU M2 and the proof
-   checker's P3 need current pcc1. The [two latest local measurements](design/pcc-self-optimization.md#cold-self-build-observations)
-   reproduced the compiler on macOS arm64. Their Stage2 gaps had opposite signs
-   on a busy host. The later run took 629.999 s and 665.376 s including checks.
-   Repeat on an idle host and test the [frontend candidates](https://github.com/allstoalls/pcc/issues/392#issuecomment-8199996921)
-   against an independent control.
-   Recheck the enlarged [self-host](https://github.com/allstoalls/pcc/issues/200) and [CLI parity](https://github.com/allstoalls/pcc/issues/199).
-9. **Review the continuation mechanism.** Once Stage2 and Stage3 pass and
-   Stage2 wall time is at most Stage1, a bare “推进” reports that the
-   maintainer review is due and stops. This trigger is still open.
+7. **CPython replacement and standard library.** Retain issues 157–170. Run the [CPython 3.15.3 matrix](../tests/python/test_pcc1_cpython_language_matrix.py) with both compilers.
+   Check installed pcc1 in the [python3 role](../tests/integration/test_pcc1_python3_dropin_replacement.py). Compare pcc1 compilation with pcc0 and scripts and executables with CPython.
+   Report cold and repeat costs, peak memory and slower cases. Track [whole programs](../benchmarks/bench_pcc_user.py) separately from feature trials.
+   [Objects](https://github.com/allstoalls/pcc/issues/334#issuecomment-8200767571) took 1.81× CPython on macOS arm64. Recheck with [one frozen self build](../benchmarks/python/README.md#use-the-compiler-from-a-measured-self-build).
+8. **Self-host and public CLI parity.** Deliver owned [Stage2 and Stage3](https://github.com/allstoalls/pcc/issues/200) and [matching behavior](https://github.com/allstoalls/pcc/issues/199) across pcc, python -m pcc and pcc1.
+   Compare Stage2 time and peak RSS against Stage1 with identical sources, workers, cache state and host.
+   Keep the shared 3,600-second integration budget and 500 s per stage on M2 Max including execution checks.
+   GPU M2 and the proof checker's P3 need current pcc1. At [03c316f61](design/pcc-self-optimization.md#cold-self-build-observations), Stage1 took 617.552 s and Stage2 took 615.531 s on macOS arm64.
+   Both stages failed the load check. Repeat on an idle host and check [worker candidates](https://github.com/allstoalls/pcc/issues/392#issuecomment-8204852004) with independent controls and held-out modules.
+9. **Review the continuation mechanism.** Once Stage2 and Stage3 pass and Stage2 wall time is at most Stage1,
+   a bare “推进” reports that the maintainer review is due and stops. This trigger is still open.
 
 ### Assignment and transition
 
