@@ -58,7 +58,31 @@
    "verdict": "inconclusive",
    "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8213212941",
    "note": "Inside the 16.41% floor. The other six workloads were unchanged within resolved floors."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1",
+   "trial": "80c3114713283ae61b0ddc8aa9527208ba308030",
+   "workload": "standalone Darwin link of 1371 Stage2 objects with a 3480000000-byte tree limit, original and pcc1-built candidate",
+   "metric": "sampled tree RSS bytes at termination or peak on completion",
+   "before": 3496067072,
+   "after": 3322216448,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8217526637",
+   "note": "The unmodified linker hit MEMORY_LIMIT. The candidate completed and reproduced the original compiler. The stopped observation is censored. No quiet timing or percentage saving follows from this check."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1",
+   "trial": "80c3114713283ae61b0ddc8aa9527208ba308030",
+   "workload": "standalone Darwin link of 1371 Stage2 objects with a 3480000000-byte tree limit, independent control and pcc0-built candidate",
+   "metric": "sampled tree RSS bytes at termination or peak on completion",
+   "before": 3510976512,
+   "after": 3327606784,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8217526637",
+   "note": "The unmodified linker hit MEMORY_LIMIT. The candidate completed and reproduced the original compiler. The stopped observation is censored. No quiet timing or percentage saving follows from this check."
   }
  ],
- "next": "Measure five quiet triples of the same standalone linker with the independent byte-identical control under tree-rss-v1. Verify the complete guarded stage before claiming a Stage2 memory improvement."
+ "next": "Compare five quiet triples of the standalone link under tree-rss-v1. Check the full compiler and launcher against the actual machine budget before claiming a bootstrap fix."
 }
