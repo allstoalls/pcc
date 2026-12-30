@@ -276,7 +276,8 @@ int cpp_test_entry() { std::unordered_map<int, int> m{{1, 2}, {3, 4}}; const aut
 struct Key { int a, b; }; struct H { using is_transparent = void; size_t operator()(const Key &k) const {
   return k.a * 31u + k.b; } size_t operator()(int v) const { return v * 31u; } }; struct E {
   using is_transparent = void; bool operator()(const Key &x, const Key &y) const { return x.a == y.a && x.b == y.b;
-  } bool operator()(const Key &x, int y) const { return x.a == y && !x.b; } };
+  } bool operator()(const Key &x, int y) const { return x.a == y && !x.b; }
+  bool operator()(int x, const Key &y) const { return (*this)(y, x); } };
 int cpp_test_entry() { std::unordered_map<Key, int, H, E> m; for (int i = 0; i < 40; i++) m[Key{i, i & 1}] = i * 3;
   int r = 0; for (int i = 0; i < 40; i++) { auto it = m.find(i); if (it != m.end()) r += it->second; }
   return r * 10 + m.contains(Key{5, 1}) * 2 + m.contains(5); }
