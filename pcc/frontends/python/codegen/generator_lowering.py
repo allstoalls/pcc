@@ -69,6 +69,7 @@ from pcc.frontends.python.py_ast import (
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names as _ast_field_names
+from pcc.frontends.python.codegen.generator_frame_moves import emit_frame_cells, emit_frame_move, emit_frame_moves, emit_frame_takes, moves_itself
 from pcc.frontends.python.codegen.generator_expressions import is_generator_expression, with_first_iterable
 from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import (
@@ -3537,6 +3538,8 @@ class GeneratorLoweringMixin:
                 name=self._fresh("gen.entry.state"),
             )
 
+        cells = emit_frame_cells(self, frame_current, len(frame_names)) if len(frame_names) > 1 and moves_itself(self) else None
+        taken = []
         receiver_name = fd.args[0].name if fd.args else ""
         receiver_type = _resume_receiver_type(self, fd, class_info, method_kind)
         frame_slots: dict[str, tuple[int, ir.Value]] = {}
@@ -3553,11 +3556,15 @@ class GeneratorLoweringMixin:
                 # Keep the same owned locals and roots without a retaining
                 # list read before the function has executed its first line.
                 item = self._emit_none_literal()
+            elif cells is not None:
+                item = None
+                taken.append((idx, slot))
             else:
                 item = self._generator_frame_take(
                     frame_current, idx, self._fresh(f"gen.frame.{local_name}"),
                 )
-            self.builder.store(item, slot)
+            if item is not None:
+                self.builder.store(item, slot)
             local_type = receiver_type if local_name == receiver_name else DynType(name="dyn")
             self.env[local_name] = (slot, _CSTR, local_type)
             frame_slots[local_name] = (idx, slot)
@@ -3567,6 +3574,8 @@ class GeneratorLoweringMixin:
             self.builder.store(ir.Constant(_I1, 1), flag)
             self._ensure_owned_local_gc_root(local_name, slot, _CSTR)
 
+        if taken:
+            emit_frame_takes(self, frame_current, cells, taken)
         dispatch_bb = fn.append_basic_block(name="gen.dispatch")
         start_bb = fn.append_basic_block(name="gen.start")
         if first_entry_init:
@@ -3577,12 +3586,13 @@ class GeneratorLoweringMixin:
             )
             self.builder.cbranch(is_first, dispatch_bb, restore_bb)
             self.builder.position_at_end(restore_bb)
-            for local_name, (idx, slot) in frame_slots.items():
-                if local_name in argument_names:
-                    continue
-                item = self._generator_frame_take(
-                    frame_current, idx, self._fresh(f"gen.frame.{local_name}"),
-                )
+            restored = [place for local_name, place in frame_slots.items() if local_name not in argument_names]
+            if cells is not None:
+                # These roots still contain only their initial immortal None.
+                emit_frame_takes(self, frame_current, cells, restored)
+                restored = []
+            for idx, slot in restored:
+                item = self._generator_frame_take(frame_current, idx, self._fresh("gen.frame.restored"))
                 # This root still contains only its initial immortal None.
                 self.builder.store(item, slot)
         self.builder.branch(dispatch_bb)
@@ -3822,11 +3832,11 @@ class GeneratorLoweringMixin:
         # its cases with the resume dispatch's cases while lowering the body
         # would corrupt both spans. All resume cases are complete here.
         for info in ctx.get("shared_frame_saves", {}).values():
-            self.builder.position_at_end(info[0])
+            self.builder.position_at_end(info[6])
             cases = info[3]
             if info[5]:
                 spine = self._emit_generator_shared_suffix_spine(ctx, info)
-                self.builder.position_at_end(info[0])
+                self.builder.position_at_end(info[6])
                 if not cases:
                     self.builder.branch(spine)
                 else:
@@ -3958,20 +3968,12 @@ class GeneratorLoweringMixin:
         # One load serves the whole save: its runtime calls reach no gate.
         if frame is None:
             frame = self._generator_current_frame(ctx)
+        if len(plan) > 1 and moves_itself(self) and all(flag is not None for _idx, _slot, flag in plan):
+            emit_frame_moves(self, frame, plan)
+            return
         for idx, slot, flag in plan:
             if flag is not None:
-                # The activation cleanup that follows would release this
-                # owned local: move its reference into the frame instead of
-                # a retained copy plus that release.
-                owned = self.builder.zext(
-                    self.builder.load(flag, name=self._fresh("gen.save.owned")),
-                    _I64, name=self._fresh("gen.save.owned.i64"),
-                )
-                self.builder.call(
-                    self.runtime["py_gen_frame_move"],
-                    [frame, ir.Constant(_I64, idx), self._as_gc_ptr(slot), owned],
-                )
-                self.builder.store(ir.Constant(ir.IntType(1), 0), flag)
+                emit_frame_move(self, frame, idx, slot, flag)
                 continue
             value = self.builder.load(slot, name=self._fresh("gen.save"))
             self.builder.call(
@@ -4033,8 +4035,9 @@ class GeneratorLoweringMixin:
                 ir.Constant(_I64, (1 << _STATE_BITS) - 1), name=self._fresh("gen.save.state"),
             )
             # The terminator and all its cases are emitted together after
-            # the main resume dispatch has received its last case.
-            info = [block, state, prefix, [], [], []]
+            # the main resume dispatch has received its last case, where the
+            # save ends: it may have blocks of its own.
+            info = [block, state, prefix, [], [], [], self.builder._block]
             saved[key] = info
         else:
             self.builder.branch(info[0])

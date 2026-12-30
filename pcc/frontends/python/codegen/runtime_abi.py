@@ -1025,6 +1025,7 @@ def _runtime_signatures_part_22():
     "py_continuation_set_slot": (_I64, [_PYOBJ, _I64, _PYOBJ], False),
     "py_virtual_thread_current": (_PYOBJ, [], False),
     "py_gen_frame_take": (_PYOBJ, [_PYOBJ, _I64], False),
+    "py_gen_frame_cells": (_PTR, [_PYOBJ, _I64], False),
     "py_gen_frame_move": (_VOID, [_PYOBJ, _I64, _PYOBJ, _I64], False),
     "py_gen_frame_take_group": (_I64, [_PYOBJ, _I64, _I64, _PYOBJ], False),
     "py_gen_frame_clear_group": (_I64, [_PYOBJ, _I64, _I64], False),

@@ -228,6 +228,21 @@ def py_gen_frame_take(frame, index: int):
     return value
 
 
+@c_abi_export("py_gen_frame_cells")
+def py_gen_frame_cells(frame, count: int):
+    """The cells of an inline frame that has ``count`` of them, else NULL.
+
+    A resumed body moves its locals out of them and back itself, as
+    py_gen_frame_take and py_gen_frame_move do for one.
+    """
+    if (ptr_is_null(frame) != 0 or load_i32(global_addr("pcc_gc_refcount_atomic"), 0) == 0
+            or load_i32(frame, 8) != PY_TYPE_GEN
+            or (load_i32(frame, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GEN_INLINE_FRAME) == 0
+            or count > load_i64(frame, PYINLINEGENOBJECT_LENGTH_OFFSET)):
+        return null()
+    return ptr_add(frame, PYINLINEGENOBJECT_ITEMS_OFFSET)
+
+
 _GEN_FRAME_GROUP_MAX = 16
 
 
