@@ -1,0 +1,44 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "managed allocations per abstract_decorator iteration",
+  "direction": "decrease",
+  "probe": "unchanged decorator-as-value loop, with custom attribute callbacks and keyword binding tested separately"
+ },
+ "hypothesis": "Use the existing vector binder for an abstractmethod value and a pinned string key for the function attribute read. Check member names by size before comparing bytes. Of 408 samples 124 lie in dispatch outside the decorator body and 61 in reserved member tests. Removing 55% projects 24.94% less time and the ideal limit leaves 5.59 times CPython. Save one argument carrier, up to one temporary string and two scans of the reserved member names. Preserve the existing ownership proofs for the attribute dictionary and writes, both live dictionary lookups and every setter call.",
+ "issue": 334,
+ "paths": [
+  "pcc/runtime/py/py_abc_runtime.py",
+  "pcc/runtime/py/py_obj_ops_dispatch.py"
+ ],
+ "commits": [
+  "3bf1096ed9693165b22482645b96a614383da925"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "e17d6739386b0150c147f107797bc4debf0e45b5",
+   "workload": "classes group verification, pcc0 macOS arm64",
+   "metric": "instructions retired per launch",
+   "before": 18921908766,
+   "after": 18824364590,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8228421632",
+   "note": "Six allocations became four per iteration. Four native tests passed. The existing attribute dictionary and write ownership proofs remain unchanged. This is a mechanism screen only."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "e17d6739386b0150c147f107797bc4debf0e45b5",
+   "workload": "python.abc.decorator-values, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 784.3909810384115,
+   "after": 436.3456319173177,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/classes.py",
+   "note": "192 batches, 5/5 wins, -44.37% elapsed, 2.01% control noise. Independent control 786.95 ns, CPython 76.11 ns. Maximum admitted background CPU 14.84%. The 64-iteration control floor exceeded the change. The 256 and 1024 comparisons cleared it. Retain historical instruction alerts. The integrated build has no resolved regression against the preceding measured build. Report SHA-256 453dd4ec39c68cb273c54f9fde3fd274bf5b56edbb2617290215b92aad35e70e."
+  }
+ ]
+}
