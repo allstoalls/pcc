@@ -13,18 +13,21 @@ int main(void) {
     /* Reserved high metadata bit; leave the real collector color alone.
        There is no concurrent mutation in this native ABI witness. */
     uint32_t prior = header->flags;
+    /* An immortal object leaves the census: its tracked bit (2) is cleared. */
+    if ((prior & 2u) == 0) return 11;
+    uint32_t immortal = (prior & ~2u) | 1u;
     header->flags = prior | 0x80000000u;
     int64_t balance = pcc_gc_metric_pin_balance();
     int64_t refs = header->refcount;
     /* The one collector never moves it: immortalize pins nothing. */
     pcc_gc_immortalize(object);
-    if (header->flags != (prior | 0x80000000u | 1u)) return 2;
+    if (header->flags != (immortal | 0x80000000u)) return 2;
     if (header->refcount != refs) return 3;
     if (pcc_gc_metric_pin_balance() != balance) return 4;
     pcc_gc_immortalize(object);
-    if (header->flags != (prior | 0x80000000u | 1u)) return 5;
+    if (header->flags != (immortal | 0x80000000u)) return 5;
     if (pcc_gc_metric_pin_balance() != balance) return 6;
-    header->flags = prior | 1u;
+    header->flags = immortal;
     PyObject *coroutine = py_coroutine_class();
     PyObject *continuation = py_continuation_class();
     if (!coroutine || !continuation) return 7;

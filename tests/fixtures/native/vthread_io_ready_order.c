@@ -8,6 +8,7 @@ int main(int argc, char **argv) {
     int count = atoi(argv[1]);
     int later_count = atoi(argv[2]) ? count : 0;
     if (count < 1 || count > 1024) return 3;
+    if (fixture_allow_descriptors(count + later_count + 64)) return 16;
     int old_fds[1024];
     PyObject *oldest = NULL;
     for (int i = 0; i < count; ++i) {

@@ -31,13 +31,14 @@ extern int64_t pcc_gc_cycle_collect_candidates(void *, int64_t);
 extern int32_t pcc_gc_tracking_flag_mode;
 extern int32_t pcc_gc_backend_frozen;
 extern int32_t pcc_gc_auto_step_pending;
-/* A process-lifetime empty LIST image, not a managed allocation. */
+/* A process-lifetime empty LIST image, not a managed allocation. It is not
+ * immortal: tracking does not admit an immortal object. */
 static struct {
     PyObjectHeader header;
     int64_t length;
     int64_t capacity;
     PyObject **items;
-} cold_image = { { 1, PY_TYPE_LIST, 1 }, 0, 0, 0 };
+} cold_image = { { 1, PY_TYPE_LIST, 0 }, 0, 0, 0 };
 extern int32_t pcc_gc_tracking_materialized;
 extern int64_t pcc_gc_table_lock_depth;
 extern void *py_gc_index_find(PyObject *);
