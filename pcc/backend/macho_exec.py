@@ -1233,7 +1233,7 @@ def _next_native_flag(flags: i64, index: i64, count: i64) -> i64:
 
 
 def _classify_native_rows(rows: bytes, names, imports, relocated, code, branches,
-                          symbols=None, counts=None) -> None:
+                          symbols=None, counts=None, sym_section="n_sect") -> None:
     """Scan complete compact rows directly without constructing row indices.
 
     Many rows name one symbol, so the scan only marks symbols; each marked
@@ -1273,7 +1273,7 @@ def _classify_native_rows(rows: bytes, names, imports, relocated, code, branches
             if seen & 4:
                 branches.add(name)
                 if counts is not None:
-                    counts[symbols[index]["n_sect"]] += load_i64(tallies, index * 8)
+                    counts[symbols[index][sym_section]] += load_i64(tallies, index * 8)
             index = _next_native_flag(flags_word, index + 1, total)
     finally:
         if not ptr_is_null(tallies):
@@ -1281,7 +1281,7 @@ def _classify_native_rows(rows: bytes, names, imports, relocated, code, branches
         free(flags)
 
 
-def _in_address_order(items, section_order, sym_addr) -> list:
+def _in_address_order(items, section_order, sym_addr, sym_section="n_sect") -> list:
     """Sort ``(name, symbol)`` items by address, then name.
 
     A merge lists each section's symbols by offset, so taking the sections in
@@ -1289,7 +1289,7 @@ def _in_address_order(items, section_order, sym_addr) -> list:
     """
     by_section = {index: [] for index in section_order}
     for item in items:
-        by_section[item[1]["n_sect"]].append(item)
+        by_section[item[1][sym_section]].append(item)
     result = []
     for index in section_order:
         result.extend(by_section[index])
@@ -1305,7 +1305,8 @@ def _in_address_order(items, section_order, sym_addr) -> list:
     return result
 
 
-def _defined_nlist_rows(ordered, string_offsets, section_addr, section_numbers, sym_addr) -> bytes:
+def _defined_nlist_rows(ordered, string_offsets, section_addr, section_numbers, sym_addr,
+                        sym_type="n_type", sym_section="n_sect") -> bytes:
     """The symbol table rows of the image's definitions, in ``ordered`` order."""
     external_bit = spec.N_EXT
     private_bit = spec.N_PEXT
@@ -1317,8 +1318,8 @@ def _defined_nlist_rows(ordered, string_offsets, section_addr, section_numbers, 
     if not _NATIVE_PATCH_WORDS or sys.byteorder != "little":
         pack = spec.NLIST_64_STRUCT.pack
         return b"".join([
-            pack(string_offsets[name], defined_type | (sym["n_type"] & visibility),
-                 numbers[sym["n_sect"]], 0, sym_addr[name])
+            pack(string_offsets[name], defined_type | (sym[sym_type] & visibility),
+                 numbers[sym[sym_section]], 0, sym_addr[name])
             for name, sym in ordered
         ])
     size: int = len(ordered) * 16
@@ -1331,12 +1332,12 @@ def _defined_nlist_rows(ordered, string_offsets, section_addr, section_numbers, 
             string_offset: int = string_offsets[name]
             if string_offset > 0xFFFFFFFF:
                 raise LinkError("symbol string offset exceeds 32 bits")
-            number: int = numbers[sym["n_sect"]]
+            number: int = numbers[sym[sym_section]]
             if number > 0xFF:
                 raise LinkError("symbol section number exceeds 8 bits")
             # n_strx, then n_type, n_sect and a zero n_desc, then n_value.
             store_i32(table, at, string_offset)
-            store_i32(table, at + 4, defined_type | (sym["n_type"] & visibility) | (number << 8))
+            store_i32(table, at + 4, defined_type | (sym[sym_type] & visibility) | (number << 8))
             store_i64(table, at + 8, sym_addr[name])
             at += 16
         result = _py_bytes_new(table, size)
@@ -1879,6 +1880,13 @@ def _data_section_bounds(segment, section):
     return ("section$start$" + suffix, "section$end$" + suffix)
 
 
+def _layout_symbol(positional, name, kind, section, address):
+    """Use the input symbol layout for definitions owned by the linker."""
+    if positional:
+        return name, kind, section, 0, address
+    return {"name": name, "n_type": kind, "n_sect": section, "n_desc": 0, "n_value": address}
+
+
 def _prepare_executable_image(
     merged: NativeObject,
     *,
@@ -1933,12 +1941,19 @@ def _prepare_executable_image(
         obj = merged.link_view()
         del merged
 
+    # Read the private rows in place. An exposed view uses its original
+    # dictionaries, including any changes the caller made before the link.
+    positional = source_view and obj._positional_symbols
     if source_view:
         sections = OwnedMergedSourceView.sections(obj)
-        symbols = OwnedMergedSourceView.symbols(obj)
+        symbols = obj._symbols if positional else OwnedMergedSourceView.symbols(obj)
     else:
         sections = obj.sections()
         symbols = obj.symbols()
+    if positional:
+        sym_name, sym_type, sym_section, sym_desc, sym_value = 0, 1, 2, 3, 4
+    else:
+        sym_name, sym_type, sym_section, sym_desc, sym_value = "name", "n_type", "n_sect", "n_desc", "n_value"
     # Module constants cost an attribute lookup each: read them once for the
     # walks over every symbol.
     type_mask = spec.N_TYPE
@@ -1947,14 +1962,14 @@ def _prepare_executable_image(
     defined = {}
     undefined = []
     for symbol in symbols:
-        kind = symbol["n_type"] & type_mask
+        kind = symbol[sym_type] & type_mask
         if kind == section_type:
-            defined[symbol["name"]] = symbol
+            defined[symbol[sym_name]] = symbol
         elif kind == spec.N_UNDF:
             undefined.append(symbol)
-    imports = {symbol["name"] for symbol in undefined}
+    imports = {symbol[sym_name] for symbol in undefined}
     weak_imports = {
-        symbol["name"] for symbol in undefined if symbol["n_desc"] & spec.N_WEAK_REF
+        symbol[sym_name] for symbol in undefined if symbol[sym_desc] & spec.N_WEAK_REF
     }
     # The linker owns the stack-map table's start symbol: the GC runtime
     # references it weakly, and an executable defines it exactly when it has a
@@ -1964,20 +1979,19 @@ def _prepare_executable_image(
         raise LinkError(f"input defines the linker-owned symbol {table_symbol!r}")
     for index, section in enumerate(sections, start=1):
         if (section["segname_str"], section["sectname_str"]) == ("__DATA", "__pcc_stackmaps"):
-            defined[table_symbol] = {
-                "name": table_symbol, "n_type": spec.N_SECT | spec.N_EXT,
-                "n_sect": index, "n_desc": 0, "n_value": section["addr"],
-            }
+            defined[table_symbol] = _layout_symbol(
+                positional, table_symbol, spec.N_SECT | spec.N_EXT, index, section["addr"],
+            )
             imports.discard(table_symbol)
             weak_imports.discard(table_symbol)
         # Bind only after the last merge. An intermediate object may acquire
         # more contributions, and the end address is one past the payload.
         for edge, name in enumerate(_data_section_bounds(section["segname_str"], section["sectname_str"])):
             if name in imports:
-                defined[name] = {
-                    "name": name, "n_type": spec.N_SECT, "n_sect": index, "n_desc": 0,
-                    "n_value": section["addr"] + (section["size"] if edge else 0),
-                }
+                defined[name] = _layout_symbol(
+                    positional, name, spec.N_SECT, index,
+                    section["addr"] + (section["size"] if edge else 0),
+                )
                 imports.remove(name)
                 weak_imports.discard(name)
     imports = sorted(imports)
@@ -1988,16 +2002,16 @@ def _prepare_executable_image(
         symbol = defined.get(name)
         if symbol is None:
             raise LinkError("requested Mach-O export is not defined: " + name)
-        if symbol["n_desc"] & spec.N_WEAK_DEF:
+        if symbol[sym_desc] & spec.N_WEAK_DEF:
             raise LinkError("exporting weak definitions requires unsupported dynamic coalescing")
-        if not symbol["n_type"] & spec.N_EXT or symbol["n_type"] & spec.N_PEXT:
+        if not symbol[sym_type] & spec.N_EXT or symbol[sym_type] & spec.N_PEXT:
             raise LinkError("requested Mach-O export is not public: " + name)
     if entry == "_main" and RUNTIME_MAIN_ENTRY in defined:
         entry = RUNTIME_MAIN_ENTRY
     if entry not in defined:
         raise LinkError(f"entry symbol {entry!r} is not defined by the inputs")
     entry_symbol = defined[entry]
-    entry_section_index = entry_symbol["n_sect"]
+    entry_section_index = entry_symbol[sym_section]
     if not 1 <= entry_section_index <= len(sections):
         raise LinkError(
             f"entry symbol {entry!r} names section {entry_section_index}"
@@ -2012,7 +2026,7 @@ def _prepare_executable_image(
         )
 
     for symbol in symbols:
-        name = symbol["name"]
+        name = symbol[sym_name]
         if not name or not name.isascii() or "\0" in name:
             raise LinkError(f"symbol name {name!r} is not a valid dyld name")
 
@@ -2024,7 +2038,7 @@ def _prepare_executable_image(
     code_imports_set: set[str] = set()
     relocated_imports: set[str] = set()
     branch_targets_set: set[str] = set()
-    names_all = [s["name"] for s in symbols]
+    names_all = [s[sym_name] for s in symbols]
     imports_set = set(imports)
     patch_data_offset = abi_constant("object.bytes.data_offset") if _NATIVE_PATCH_WORDS else 0
     branch_kind = spec.ARM64_RELOC_BRANCH26
@@ -2056,7 +2070,7 @@ def _prepare_executable_image(
                     if _NATIVE_PATCH_WORDS and type(rows) is bytes:
                         _classify_native_rows(
                             rows, names_all, imports_set, relocated_imports,
-                            code_imports_set, branch_targets_set, symbols, counts,
+                            code_imports_set, branch_targets_set, symbols, counts, sym_section,
                         )
                         continue
                     relocations = range(count)
@@ -2093,7 +2107,7 @@ def _prepare_executable_image(
                     # second layout pass (an unused slot is 12 zero bytes).
                     branch_targets_set.add(nm)
                     if counts is not None:
-                        counts[symbols[reloc_symbolnum]["n_sect"]] += 1
+                        counts[symbols[reloc_symbolnum][sym_section]] += 1
         except BaseException:
             import sys as execution_runtime
             if execution_runtime.implementation.name == "cpython":
@@ -2154,10 +2168,10 @@ def _prepare_executable_image(
             _tblk += sec["size"]
     if thread_bases:
         for sym in symbols:
-            if (sym["n_type"] & type_mask) == section_type:
-                bias = thread_bases.get(sym["n_sect"])
+            if (sym[sym_type] & type_mask) == section_type:
+                bias = thread_bases.get(sym[sym_section])
                 if bias is not None:
-                    thread_block_offset[sym["name"]] = bias + sym["n_value"]
+                    thread_block_offset[sym[sym_name]] = bias + sym[sym_value]
 
     # --- section layout ----------------------------------------------------
     text_out: list[_Out] = []
@@ -2338,7 +2352,7 @@ def _prepare_executable_image(
     sym_addr: dict[str, int] = {}
     dropped_symbols: set[str] = set()
     for name, sym in defined.items():
-        mapping = section_addr.get(sym["n_sect"])
+        mapping = section_addr.get(sym[sym_section])
         if mapping is None:
             # This symbol lived in a dropped unwind section. Keep it out of
             # the address map; it must also not be a relocation target (an
@@ -2347,7 +2361,7 @@ def _prepare_executable_image(
             dropped_symbols.add(name)
             continue
         out, sec_addr = mapping
-        sym_addr[name] = out.addr + (sym["n_value"] - sec_addr)
+        sym_addr[name] = out.addr + (sym[sym_value] - sec_addr)
     stub_addr = {
         name: stubs.addr + i * _STUB_SIZE for i, name in enumerate(code_imports)
     }
@@ -2984,15 +2998,15 @@ def _prepare_executable_image(
     external_defs = []
     for name, sym in defined.items():
         if name in sym_addr:
-            if sym["n_type"] & external_bit:
+            if sym[sym_type] & external_bit:
                 external_defs.append((name, sym))
             else:
                 local_defs.append((name, sym))
     section_order = [
         index for index, mapping in sorted(section_addr.items(), key=lambda item: item[1][0].addr)
     ]
-    local_defs = _in_address_order(local_defs, section_order, sym_addr)
-    external_defs = _in_address_order(external_defs, section_order, sym_addr)
+    local_defs = _in_address_order(local_defs, section_order, sym_addr, sym_section)
+    external_defs = _in_address_order(external_defs, section_order, sym_addr, sym_section)
     # LC_DYSYMTAB describes three contiguous partitions.  Keeping local and
     # external definitions interleaved while claiming nlocalsym == 0 makes
     # the command disagree with the actual nlist entries and confuses tools
@@ -3012,7 +3026,7 @@ def _prepare_executable_image(
         )
     }
     nlist_parts.append(_defined_nlist_rows(
-        ordered, string_offsets, section_addr, section_numbers, sym_addr,
+        ordered, string_offsets, section_addr, section_numbers, sym_addr, sym_type, sym_section,
     ))
     n_local = len(local_defs)
     n_extdef = len(external_defs)
@@ -3040,7 +3054,7 @@ def _prepare_executable_image(
         if name not in sym_addr:
             raise LinkError("requested Mach-O export has no emitted address: " + name)
         symbol = defined[name]
-        section = sections[symbol["n_sect"] - 1]
+        section = sections[symbol[sym_section] - 1]
         flags = 1 if section["flags"] & spec.SECTION_TYPE == _S_THREAD_LOCAL_VARIABLES else 0
         export_rows.append((name.encode("ascii"), sym_addr[name] - TEXT_BASE, flags))
     exports = build_exports_trie(export_rows) if export_symbols else b""

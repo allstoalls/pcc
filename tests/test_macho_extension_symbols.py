@@ -365,7 +365,11 @@ class ExtensionSymbolTests(unittest.TestCase):
         ])
         partial = macho_exec.prepare_executable_object([refs, first], _relinked=True)
         self.assertEqual({s.name for s in partial.symbols if not s.section_index}, set(names))
-        for image, base in ((macho_exec.link_executable([partial, second]), macho_exec.TEXT_BASE),
+        reference = macho_exec.link_executable([partial, second])
+        self.assertEqual(macho_exec.link_executable(
+            [partial, second], _consume_inputs=True, _direct_source_view=True,
+        ), reference)
+        for image, base in ((reference, macho_exec.TEXT_BASE),
                             (_shared_image([partial, second]), 0)):
             parsed = spec.parse_object(image)
             sections = {s["sectname_str"]: s for s in parsed.sections()}

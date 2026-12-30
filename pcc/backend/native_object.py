@@ -1532,8 +1532,12 @@ def _final_section_rows(
     return result
 
 
-def _final_symbol_rows(source_sections, undefined_names, weak_names, addrs) -> list[dict]:
-    """Canonical locals/externals/undefined numbering shared by preparation."""
+def _final_symbol_rows(source_sections, undefined_names, weak_names, addrs, *, positional=False) -> list:
+    """Canonical locals/externals/undefined numbering shared by preparation.
+
+    A private final link can index the five fields by position. The public
+    view and the budgeted host linker keep their named Mach-O rows.
+    """
     result = []
     externals = []
     # Module constants cost an attribute lookup each; read them once.
@@ -1551,23 +1555,26 @@ def _final_symbol_rows(source_sections, undefined_names, weak_names, addrs) -> l
                 target = externals
             if symbol.private_external:
                 n_type |= n_pext
-            target.append({
-                "name": symbol.name,
-                "n_type": n_type,
-                "n_sect": index,
-                "n_desc": n_weak_def if symbol.weak_definition else 0,
-                "n_value": address + symbol.offset,
-            })
+            desc = n_weak_def if symbol.weak_definition else 0
+            value = address + symbol.offset
+            if positional:
+                target.append((symbol.name, n_type, index, desc, value))
+            else:
+                target.append({
+                    "name": symbol.name, "n_type": n_type, "n_sect": index,
+                    "n_desc": desc, "n_value": value,
+                })
     result.extend(externals)
     externals.clear()
     for name in sorted(undefined_names):
-        result.append({
-            "name": name,
-            "n_type": spec.N_UNDF | spec.N_EXT,
-            "n_sect": 0,
-            "n_desc": spec.N_WEAK_REF if name in weak_names else 0,
-            "n_value": 0,
-        })
+        kind = spec.N_UNDF | n_ext
+        desc = spec.N_WEAK_REF if name in weak_names else 0
+        if positional:
+            result.append((name, kind, 0, desc, 0))
+        else:
+            result.append({
+                "name": name, "n_type": kind, "n_sect": 0, "n_desc": desc, "n_value": 0,
+            })
     return result
 
 
@@ -1879,6 +1886,7 @@ class OwnedMergedSourceView:
         _payload_storage=None,
     ) -> None:
         self._text_runs = {}
+        self._positional_symbols = False
         import sys as execution_runtime
         if execution_runtime.implementation.name == "cpython":
             if _compact_rows is not None or _row_storage is not None or _payload_storage is not None:
@@ -1937,11 +1945,16 @@ class OwnedMergedSourceView:
         normalize_items = None
 
         self._sections = _final_section_rows(source_sections, self._payloads, addrs)
-        self._symbols = _final_symbol_rows(source_sections, undefined_names, weak_names, addrs)
+        self._positional_symbols = compact_budget is None
+        self._symbols = _final_symbol_rows(
+            source_sections, undefined_names, weak_names, addrs,
+            positional=self._positional_symbols,
+        )
+        name_field = 0 if self._positional_symbols else "name"
         symbol_index = {}
         index = 0
         for symbol in self._symbols:
-            symbol_index[symbol["name"]] = index
+            symbol_index[symbol[name_field]] = index
             index += 1
         self._symbol_index = symbol_index
         if len(self._symbol_index) != len(self._symbols):
@@ -2040,6 +2053,15 @@ class OwnedMergedSourceView:
         return self._sections
 
     def symbols(self):
+        # Once a caller requests named rows, keep the actual list and its
+        # dictionaries. A later link must observe any edits through them.
+        if self._positional_symbols:
+            self._symbols = [
+                {"name": row[0], "n_type": row[1], "n_sect": row[2],
+                 "n_desc": row[3], "n_value": row[4]}
+                for row in self._symbols
+            ]
+            self._positional_symbols = False
         return self._symbols
 
     def section_data(self, section):

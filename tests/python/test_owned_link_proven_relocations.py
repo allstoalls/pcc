@@ -288,6 +288,46 @@ def test_consuming_executable_releases_private_row_tables(monkeypatch):
     assert not view._raw_relocations and not view._text_runs and not view._symbol_index
 
 
+def test_private_symbol_rows_match_the_named_macho_fields():
+    section = Section(
+        "__text", "__TEXT", _RET * 3, flags=TEXT_SECTION_FLAGS, align_log2=2,
+        symbols=(
+            TextSymbol("_external", 0, weak_definition=True),
+            TextSymbol("_local", 4, external=False),
+            TextSymbol("_private", 8, private_external=True),
+        ),
+    )
+    args = ([section], ["_weak", "_strong"], {"_weak"}, [0x100000010])
+    named = native_object_module._final_symbol_rows(*args)
+    private = native_object_module._final_symbol_rows(*args, positional=True)
+    assert [r[0] for r in private] == ["_local", "_external", "_private", "_strong", "_weak"]
+    fields = ("name", "n_type", "n_sect", "n_desc", "n_value")
+    assert [tuple(row[key] for key in fields) for row in named] == private
+    assert private[1][3:] == (spec.N_WEAK_DEF, 0x100000010)
+    assert private[2][1] & spec.N_PEXT
+    assert private[-1][3] == spec.N_WEAK_REF
+
+
+def test_final_link_reads_private_symbols_without_publishing_dictionaries():
+    from pcc.backend import macho_exec
+
+    view = link_relocatable_native([_caller(), _helper()], _source_view=True)
+    rows = view._symbols
+    assert rows and all(type(row) is tuple for row in rows)
+    image = macho_exec.link_prepared_executable(view, export_symbols=("_helper",))
+    assert image == link_executable([_caller(), _helper()], export_symbols=("_helper",))
+    assert view._symbols is rows
+
+    exposed = link_relocatable_native([_caller(), _helper()], _source_view=True)
+    published = exposed.symbols()
+    assert exposed.symbols() is published
+    entry = next(row for row in published if row["name"] == "_main")
+    entry["n_sect"] = 0
+    with pytest.raises(macho_exec.LinkError, match="names section 0"):
+        macho_exec.link_prepared_executable(exposed)
+    assert exposed.symbols() is published
+
+
 def _macho(obj: NativeObject) -> bytes:
     return obj.to_macho()
 
@@ -603,6 +643,10 @@ def main():
     counts = [0] * 7
     _classify_native_rows(rows, names, set(stubs), relocated, code, branches, symbols, counts)
     print(counts)
+    private = [(names[i], 0x0E, i % 7, 0, 0) for i in range(len(names))]
+    private_counts = [0] * 7
+    _classify_native_rows(rows, names, set(stubs), relocated, code, branches, private, private_counts, 2)
+    print(private_counts == counts)
     try:
         _classify_native_rows(rows, names[:3], set(stubs), relocated, code, branches)
     except LinkError as error:
@@ -632,6 +676,11 @@ def main():
         ordered, {name: 0xFFFFFFF0 + index for index, name in enumerate(names)},
         sections, {id(text): 200, id(out): 3}, addresses).hex())
     print([item[0] for item in _in_address_order(ordered, [2, 1], addresses)])
+    compact = [(name, (name, sym["n_type"], sym["n_sect"], 0, 0)) for name, sym in ordered]
+    print(_defined_nlist_rows(
+        compact, {name: 0xFFFFFFF0 + index for index, name in enumerate(names)},
+        sections, {id(text): 200, id(out): 3}, addresses, 1, 2).hex())
+    print([item[0] for item in _in_address_order(compact, [2, 1], addresses, 2)])
 
 main()
 '''
@@ -734,9 +783,10 @@ def test_native_text_patches_match_the_host_pass(tmp_path, pcc_runtime_archive, 
                   str(sorted(name for name in used if 2 in used[name])))),
         str([sum(1 for _, symbol, shape in packed if shape >> 24 == 2 and symbol % 7 == i)
              for i in range(7)]),
-        "relocation names a symbol outside the merged object",
+        "True", "relocation names a symbol outside the merged object",
         "True", str(sites), struct.pack("<4q", *fields).hex(),
         *["False"] * 6, "3 True", nlist.hex(), str(in_order),
+        nlist.hex(), str(in_order),
     ]
 
 
