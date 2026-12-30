@@ -404,10 +404,11 @@ def contextmanager(func):
         finally:
             <cleanup>
     """
-    @_wraps(func)
+    from functools import _wrap_context
+
     def helper(*args, **kwds):
         return _GeneratorContextManager(func, args, kwds)
-    return helper
+    return _wrap_context(helper, func)
 
 
 def asynccontextmanager(func):
@@ -437,10 +438,11 @@ def asynccontextmanager(func):
         finally:
             <cleanup>
     """
-    @_wraps(func)
+    from functools import _wrap_context
+
     def helper(*args, **kwds):
         return _AsyncGeneratorContextManager(func, args, kwds)
-    return helper
+    return _wrap_context(helper, func)
 
 
 class closing(AbstractContextManager):

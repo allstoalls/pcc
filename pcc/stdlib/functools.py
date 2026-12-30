@@ -68,15 +68,19 @@ def update_wrapper(wrapper,
        are updated with the corresponding attribute from the wrapped
        function (defaults to functools.WRAPPER_UPDATES)
     """
+    return _copy_wrapper(wrapper, wrapped, wrapped, assigned, updated)
+
+
+def _copy_wrapper(wrapper, wrapped, source, assigned, updated):
     for attr in assigned:
         try:
-            value = getattr(wrapped, attr)
+            value = getattr(source, attr)
         except AttributeError:
             pass
         else:
             setattr(wrapper, attr, value)
     for attr in updated:
-        getattr(wrapper, attr).update(getattr(wrapped, attr, {}))
+        getattr(wrapper, attr).update(getattr(source, attr, {}))
     # Issue #17482: set __wrapped__ last so we don't inadvertently copy it
     # from the wrapped function when updating __dict__
     wrapper.__wrapped__ = wrapped
@@ -499,6 +503,28 @@ class partial:
         self._merger = merger
 
     __class_getitem__ = classmethod(_generic_alias)
+
+
+# The decorator built inside contextmanager never escapes. A Python method
+# forwards the stock metadata fields and __dict__ to the same function.
+# Keep the original method as __wrapped__, including its receiver.
+_stock_wraps = wraps
+_stock_update_wrapper = update_wrapper
+_stock_partial = partial
+_stock_assignments = WRAPPER_ASSIGNMENTS
+_stock_updates = WRAPPER_UPDATES
+
+
+def _wrap_context(helper, wrapped):
+    if (type(wrapped) is MethodType and wraps is _stock_wraps
+            and update_wrapper is _stock_update_wrapper and partial is _stock_partial):
+        defaults = wraps.__defaults__
+        if (type(defaults) is tuple and len(defaults) == 2 and defaults[0] is _stock_assignments
+                and defaults[1] is _stock_updates):
+            source = wrapped.__func__
+            if type(source) is FunctionType:
+                return _copy_wrapper(helper, wrapped, source, defaults[0], defaults[1])
+    return wraps(wrapped)(helper)
 
 
 # Descriptor version
