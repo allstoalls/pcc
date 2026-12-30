@@ -40,6 +40,7 @@ from pcc.frontends.python.pipeline_closed_world import _closed_world_dyn_module_
 from pcc.frontends.python.pipeline_exports import instance_field_assignment_statements, _class_is_dataclass, _class_is_valueclass, _closed_world_is_node, _export_annotation_or_none, export_default_factory_name as _export_default_factory_name, _export_call_sig, _export_module_defines_str_default_cells, _expand_local_valueclass_export_refs, _export_func_uses_unboxed_typed_int_abi, _export_literal_value_or_none, _export_method_symbol, _export_param_types, _export_return_ty_or_none, _export_return_type, _export_returns_none, _export_static_all_names, _export_static_literal_type, _normalise_export_annotation_text
 from pcc.frontends.python.pipeline_exports import (
     abc_class_role,
+    builtin_annotation_base,
     class_declares_interface,
     export_dataclass_factory_default, dataclass_field_flags, dataclass_kw_only, dataclass_marker, dataclass_spec_text,
     module_import_origins,
@@ -325,7 +326,9 @@ def build_closed_world_context(
         module_value_names = module_value_binding_names(ast_body)
         import_origins = module_import_origins(ast_body)
         rebound_names = module_value_names | top_level_class_names
-        module_protocol_names, module_record_names = structural_class_names(ast_mod)
+        annotation_modules = annotation_module_bindings(ast_mod)
+        module_protocol_names, module_record_names = structural_class_names(ast_mod, annotation_modules)
+        rebound_bases = rebound_names | top_level_func_names
         run_time_joins = not raw_pointer_source and joins_classes_at_run_time(source)
 
         def decorator_name(expr):
@@ -1314,6 +1317,9 @@ def build_closed_world_context(
             }
             if stmt_name in module_record_names:
                 exports[stmt_name]["typed_dict"] = True
+            builtin_base = builtin_annotation_base(stmt, annotation_modules, rebound_bases)
+            if builtin_base:
+                exports[stmt_name]["builtin_annotation_base"] = builtin_base
             if inherited_metaclass:
                 exports[stmt_name]["inherited_metaclass"] = True
             if subscripted_bases:
@@ -1339,7 +1345,6 @@ def build_closed_world_context(
         # Only verified module imports can qualify an annotation prefix.
         # Do this before sharing export dictionaries with re-exporters: their
         # identically spelled aliases belong to a different lexical owner.
-        annotation_modules = annotation_module_bindings(ast_mod)
         if annotation_modules:
             for exported in exports.values():
                 _qualify_export_annotation_refs(exported, annotation_modules)

@@ -402,6 +402,8 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
                 protocol_metaclass = True
             if base_info.get("typed_dict", False):
                 info["typed_dict"] = True
+            if "builtin_annotation_base" in base_info and "builtin_annotation_base" not in info:
+                info["builtin_annotation_base"] = base_info["builtin_annotation_base"]
             append_fields(base_info)
             for name in base_info.get("class_none_defaults", ()):
                 none_defaults[name] = True

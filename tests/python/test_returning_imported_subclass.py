@@ -195,3 +195,153 @@ print(type(obj) is Child, make().label(), isinstance(obj, Other))
         program, "first True first\nsecond False second\nTrue second True\n", tmp_path,
         python_program_compiler, mode, explicit_owned_runtime, capfd, provenance_probe="2",
     )
+
+
+CONTAINERS = """from typing import List as Items, NamedTuple
+
+class Text(str):
+    def identity(self) -> str:
+        return self
+
+class Names(Items[str]):
+    pass
+
+class Version(NamedTuple):
+    major: int
+    minor: int = 0
+
+class Column:
+    pass
+
+class Heading(Column):
+    pass
+"""
+
+CONSUMER = """from models import Column, Heading, Names, Text, Version
+
+def replace(cls, bases):
+    cls.__bases__ = bases
+
+def text() -> str:
+    return Text("ok")
+
+def items() -> list[str]:
+    return Names(["hi"])
+
+def version() -> tuple[int, int]:
+    return Version(2)
+
+def columns() -> tuple[Column, ...]:
+    result: tuple[Column, ...] = (Heading(),)
+    return result
+"""
+
+
+@pytest.mark.parametrize("mode", ["memory", "indexed"])
+def test_runtime_base_hints_survive_the_export_without_a_layout(tmp_path, mode):
+    names = ["models", "consumer"]
+    paths = [str(tmp_path / (name + ".py")) for name in names]
+    (tmp_path / "models.py").write_text(CONTAINERS)
+    (tmp_path / "consumer.py").write_text(CONSUMER)
+    modules, exports, derived = build_closed_world_context(paths, names)
+    assert exports["models"]["Text"]["runtime_layout"]
+    assert not exports["models"]["Text"]["base_names"]
+    infer_module(modules[0], own_exports=exports["models"])
+    if mode == "indexed":
+        wire = str(tmp_path / "types.indexed")
+        _write_native_exports_wire(
+            wire, exports, derived,
+            module_dependencies=dict(_closed_world_module_dependencies(modules, names, paths, names)),
+        )
+        exports, derived, _, indexed = _read_native_exports_wire_for_module(wire, "consumer")
+        assert indexed
+    own = exports.pop("consumer")
+    typed = infer_module(modules[1], external_exports=exports, own_exports=own, derived_class_map=derived)
+    text = next(s for s in typed.body if getattr(s, "name", "") == "text")
+    assert text.body[-1].value.ty.name == "Text"
+    assert not text.body[-1].value.ty.bases
+
+
+@pytest.mark.parametrize("definition", [
+    "class Text: pass",
+    "class str: pass\nclass Text(str): pass",
+    "class Text(bytes): pass",
+    "from unrelated import str\nclass Text(str): pass",
+])
+def test_unknown_bases_alone_cannot_satisfy_a_builtin_hint(tmp_path, definition):
+    path = tmp_path / "models.py"
+    source = definition + """
+def change(cls, bases):
+    cls.__bases__ = bases
+def value() -> str:
+    return Text()
+"""
+    path.write_text(source)
+    modules, exports, _ = build_closed_world_context([str(path)], ["models"])
+    with pytest.raises(PyFrontendError, match="return type mismatch"):
+        infer_module(modules[0], own_exports=exports["models"])
+
+
+def test_a_subscripted_local_base_keeps_its_resolved_origin(tmp_path):
+    source = """from typing import Generic, TypeVar
+T = TypeVar("T")
+class Base(Generic[T]): pass
+class Leaf(Base[int]): pass
+def make() -> Base:
+    return Leaf()
+"""
+    path = tmp_path / "generic.py"
+    path.write_text(source)
+    modules, exports, _ = build_closed_world_context([str(path)], ["generic"])
+    assert exports["generic"]["Leaf"]["base_names"] == ("Base",)
+    typed = infer_module(modules[0], own_exports=exports["generic"])
+    assert typed.body[-1].body[-1].value.ty.bases[0].name == "Base"
+
+
+def test_custom_subscription_cannot_restore_a_replaced_base(tmp_path):
+    path = tmp_path / "factory.py"
+    path.write_text("""class Actual: pass
+class Template:
+    def __class_getitem__(cls, key):
+        return Actual
+class Object(Template[int]): pass
+def create():
+    return Object()
+""")
+    modules, exports, _ = build_closed_world_context([str(path)], ["factory"])
+    typed = infer_module(modules[0], own_exports=exports["factory"])
+    assert not typed.body[-1].body[-1].value.ty.bases
+
+
+def test_standalone_annotation_bases_do_not_require_a_worker_table():
+    from pcc.frontends.python.py_lift import parse_and_lift
+
+    source = CONTAINERS + """
+def names() -> list[str]:
+    return Names(["hello"])
+def version() -> tuple[int, int]:
+    return Version(2)
+"""
+    module = infer_module(parse_and_lift(source, "models.py", "models"))
+    assert module.body[-2].body[-1].value.ty.name == "Names"
+    assert module.body[-1].body[-1].value.ty.name == "Version"
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_runtime_builtin_bases_and_nested_results_match_cpython(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    (tmp_path / "models.py").write_text(CONTAINERS)
+    program = CONSUMER + """
+value = text()
+print(value, type(value) is Text, value.identity() is value)
+print(items()[0], type(items()) is Names)
+print(version().major, version()[1], type(version()) is Version)
+print(isinstance(columns()[0], Column))
+"""
+    mode = request.node.callspec.params["python_program_compiler"]
+    owned_regression_support.assert_owned_program(
+        program, "ok True True\nhi True\n2 0 True\nTrue\n", tmp_path,
+        python_program_compiler, mode, explicit_owned_runtime, capfd, provenance_probe="2",
+    )

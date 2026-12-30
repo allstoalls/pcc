@@ -7,9 +7,14 @@ import pytest
 
 from pcc.frontends.python.assigned_bases import BASES, assigned_bases, lower_assigned_bases
 from pcc.frontends.python.pipeline_closed_world import _closed_world_raw_module_attribute_writes
+from pcc.frontends.python.pipeline_exports import is_unpacked_base, runtime_base_flags
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.py_parse import parse
 from pcc.frontends.python.rebound_definitions import replaced_definitions
+from tests.python import owned_regression_support
+
+
+explicit_owned_runtime = owned_regression_support.explicit_owned_runtime
 
 
 ROWS = [
@@ -69,7 +74,63 @@ def test_the_bases_become_values():
     assert bases(lower_assigned_bases(module, ["C." + BASES])) == [
         [], ["Subscript", "Subscript"], ["Subscript"], ["Name"]]
     everywhere = lower_assigned_bases(module, [BASES])
-    assert bases(everywhere) == [["Subscript"], ["Subscript", "Subscript"], ["Subscript"], ["Subscript"]]
+    assert bases(everywhere) == [["Call"], ["Subscript", "Subscript"], ["Subscript"], ["Subscript"]]
     assert everywhere.body[2] is module.body[2]
-    value = everywhere.body[0].bases[0]
-    assert (value.obj.elems[0].ident, value.idx.value) == ("object", 0)
+    value = everywhere.body[1].body[0].bases[0]
+    assert (value.obj.elems[0].ident, value.idx.value) == ("A", 0)
+
+
+@pytest.mark.parametrize("header", ["", "(metaclass=meta)", "(**options)"])
+def test_an_unwritten_base_stays_empty_but_has_runtime_layout(header):
+    module = parse_and_lift("class C" + header + ": pass\n", "p.py", "p")
+    for names in ([BASES], ["C." + BASES]):
+        lowered = lower_assigned_bases(module, names)
+        cls = lowered.body[0]
+        assert cls.keywords == module.body[0].keywords
+        assert runtime_base_flags(cls.bases, set(), set()) == (True,)
+        base, = cls.bases
+        assert is_unpacked_base(base)
+        args, = base.args
+        assert args.elems == ()
+        assert lower_assigned_bases(lowered, names) is lowered
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_open_bases_preserve_the_metaclass_arguments(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    program = """def update(cls, bases):
+    cls.__bases__ = bases
+
+class Meta(type):
+    @classmethod
+    def __prepare__(mcls, name, bases):
+        print("prepare", name, len(bases))
+        return {}
+
+    def __new__(mcls, name, bases, ns):
+        print("new", name, len(bases))
+        return type.__new__(mcls, name, bases, ns)
+
+class FromMeta(metaclass=Meta):
+    pass
+
+class Explicit(object, metaclass=Meta):
+    pass
+
+builtin_object = object
+object = Explicit
+
+class Ordinary:
+    pass
+
+print(FromMeta.__bases__ == (builtin_object,), Explicit.__bases__ == (builtin_object,))
+print(Ordinary.__bases__ == (builtin_object,), hasattr(Ordinary, "__orig_bases__"))
+"""
+    mode = request.node.callspec.params["python_program_compiler"]
+    owned_regression_support.assert_owned_program(
+        program, "prepare FromMeta 0\nnew FromMeta 0\nprepare Explicit 1\nnew Explicit 1\n"
+        "True True\nTrue False\n", tmp_path, python_program_compiler, mode,
+        explicit_owned_runtime, capfd, provenance_probe="2",
+    )

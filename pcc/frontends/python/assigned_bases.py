@@ -21,7 +21,9 @@ from __future__ import annotations
 from dataclasses import replace
 
 from pcc.frontends.python.codegen.module_block_definitions import map_statement_blocks
-from pcc.frontends.python.py_ast import Attr, ClassDef, DynType, FuncDef, IntLit, IntType, Name, Subscript, TupleExpr
+from pcc.frontends.python.py_ast import (
+    Attr, Call, ClassDef, DynType, FuncDef, IntLit, IntType, Name, Subscript, TupleExpr,
+)
 
 BASES = "__bases__"
 _DYN = DynType(name="dyn")
@@ -76,7 +78,14 @@ def _statements(body, names, everywhere):
 
 
 def _over_values(stmt):
-    bases = stmt.bases or (Name(stmt.span, _DYN, "object"),)
+    bases = stmt.bases
+    if not bases:
+        # *() requests the same runtime layout without adding a base.
+        # __prepare__ and the metaclass see (). Only type.__new__ supplies
+        # the default object base, independent of any local named object.
+        span = stmt.span
+        unpack = Call(span, _DYN, Name(span, _DYN, "*"), (TupleExpr(span, _DYN, ()),))
+        return replace(stmt, bases=(unpack,))
     for base in bases:
         while isinstance(base, Attr):
             base = base.obj

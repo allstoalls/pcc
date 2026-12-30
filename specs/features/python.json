@@ -922,24 +922,32 @@
         "compound.class-definitions",
         "datamodel.instance-subclass-checks"
       ],
-      "scope": "A subclass can derive from a qualified class in the module currently being compiled. Type inference preserves the owning module in memory, in the external class preload and in indexed export discovery. A same-named class from another module cannot satisfy a known, unrelated return type. When a class takes its bases at run time, an empty static base list cannot disprove a nominal object hint. Local and imported instances keep their own layout across annotated assignment and observe changes to __bases__. A dynamic target alone does not relax a check. Machine and value layouts still require a static proof.",
+      "scope": "A factory can return a subclass of an imported or subscripted class. Inference preserves its owner in memory, in the external class preload and in indexed exports. A custom subscription can still replace its base. Class objects created over runtime base values retain their instance type on assignment and observe changes to __bases__. The same ancestry checks apply inside containers. Builtin object hints require evidence of the corresponding base in the declaration, including typing container aliases and named tuples. These hints do not add a fixed layout. Known unrelated classes and mismatched value or machine layouts retain their checks. Classes whose bases may be reassigned pass an empty tuple to the metaclass when the header omits all bases. Explicit bases keep their order.",
       "implementation": {
         "status": "supported",
         "sources": [
           {
             "path": "pcc/frontends/python/assigned_bases.py",
-            "sha256": "eceb49136481f4807f68b11d1c7fb4f09a21af0a80aeb0f0fa87f73ffd47ef7b"
+            "sha256": "050e6c4fd109b25c713687fba7c42f32d691c59114101a7b3874582fe5046a7b"
           },
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
-            "sha256": "83e1911a0b8a72093dfcdce5a115fb15fd9ab34e7be262f018bf1cfd3585f275"
+            "sha256": "99a2bca99605f47d32a3a0d6850f3064687c71590ce3643a646c6292a737ffa6"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_context.py",
+            "sha256": "4f13f71cbc071a9e9c129f0d2374c7b1749ecdcba0b487beb6116ca35ef0d93b"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_exports.py",
+            "sha256": "e5df6622d0955663bb92838ea474d4586aba14f3f926b763f74b231af378d572"
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "da0f1cf9cc40eb7baafada20874ea5a211c4f6804f3091b8ef81ef37410efbb2"
+            "sha256": "39dec0089802115f5576e5e17132d8356ab1ba66c53cfc1490af39ba046c4ab3"
           }
         ],
-        "source_revision": "sha256:d572cf2b351cd1b156984afd5cac6442287959747b4a3568f5da7aae2a012e3d"
+        "source_revision": "sha256:80bcf653b175e9256d3811a58f7c2907914d346804b4a4810f64b73bc66cdb58"
       },
       "acceptance": [],
       "tests": [
@@ -947,7 +955,16 @@
         "tests/python/test_qualified_native_bases.py",
         "tests/python/test_returning_imported_subclass.py::test_runtime_bases_leave_the_instance_in_its_own_layout",
         "tests/python/test_returning_imported_subclass.py::test_only_the_value_can_have_unknown_ancestry",
-        "tests/python/test_returning_imported_subclass.py::test_factory_calls_follow_reassigned_bases"
+        "tests/python/test_returning_imported_subclass.py::test_factory_calls_follow_reassigned_bases",
+        "tests/python/test_returning_imported_subclass.py::test_runtime_base_hints_survive_the_export_without_a_layout",
+        "tests/python/test_returning_imported_subclass.py::test_unknown_bases_alone_cannot_satisfy_a_builtin_hint",
+        "tests/python/test_returning_imported_subclass.py::test_a_subscripted_local_base_keeps_its_resolved_origin",
+        "tests/python/test_returning_imported_subclass.py::test_custom_subscription_cannot_restore_a_replaced_base",
+        "tests/python/test_returning_imported_subclass.py::test_standalone_annotation_bases_do_not_require_a_worker_table",
+        "tests/python/test_returning_imported_subclass.py::test_runtime_builtin_bases_and_nested_results_match_cpython",
+        "tests/python/test_assigned_bases.py::test_the_bases_become_values",
+        "tests/python/test_assigned_bases.py::test_an_unwritten_base_stays_empty_but_has_runtime_layout",
+        "tests/python/test_assigned_bases.py::test_open_bases_preserve_the_metaclass_arguments"
       ],
       "diagnostics": [],
       "evidence": []
@@ -992,7 +1009,7 @@
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
-            "sha256": "83e1911a0b8a72093dfcdce5a115fb15fd9ab34e7be262f018bf1cfd3585f275"
+            "sha256": "99a2bca99605f47d32a3a0d6850f3064687c71590ce3643a646c6292a737ffa6"
           },
           {
             "path": "pcc/frontends/python/py_lex.py",
@@ -1008,10 +1025,10 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "da0f1cf9cc40eb7baafada20874ea5a211c4f6804f3091b8ef81ef37410efbb2"
+            "sha256": "39dec0089802115f5576e5e17132d8356ab1ba66c53cfc1490af39ba046c4ab3"
           }
         ],
-        "source_revision": "sha256:be1b6bcc4096be963f1ad6f6aca956426f69f928dc09bf8a5566daf116f6bdd6"
+        "source_revision": "sha256:47eb4b7a2ccf19837f793fa707b68043ee817a8f9723701974664d59e8081b6c"
       },
       "acceptance": [],
       "tests": [
@@ -1076,7 +1093,7 @@
       "scope": "A class that lists typing.Protocol (by name, module alias or Protocol[T]) among its bases is a protocol (PEP 544). A parameter, return, variable or container element annotated with it accepts any object with the members, also across modules through the class export's protocol flag, and its receivers dispatch on the object instead of calling the protocol's own body. A class deriving from a protocol without listing Protocol stays nominal and inherits the protocol's default methods. typing.Protocol and typing.Generic, bare or qualified, are the owned _typing module's classes and join the class's bases (python.typing.generic-runtime), and abc.ABC and abc.ABCMeta are runtime classes (python.classes.abstract-base-classes, python.abc.abcmeta-values); an unlowered compile-time-only provider value as a base is PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED. isinstance against a runtime_checkable protocol is still nominal. Host-pcc0 IR obligations and native programs (one module and two modules) matched with CPython are present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:33abd468d71e987eb7965d5b8af9fbe886f09e362810b432dbbf43cc130eab28",
+        "source_revision": "sha256:153354c6230a86befad218e253d81f8c69781e54a1384e4cdac743029cb2a8c9",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -1084,15 +1101,15 @@
           },
           {
             "path": "pcc/frontends/python/pipeline_context.py",
-            "sha256": "bf6bd790b89167f61680f798f4520ccf9814ad6f8f678cd38fb8f5c80e6c8b01"
+            "sha256": "4f13f71cbc071a9e9c129f0d2374c7b1749ecdcba0b487beb6116ca35ef0d93b"
           },
           {
             "path": "pcc/frontends/python/pipeline_exports.py",
-            "sha256": "87ad953f2de2188526885aabe528ab77c88828193c3305c2f90ad70caf9edd5b"
+            "sha256": "e5df6622d0955663bb92838ea474d4586aba14f3f926b763f74b231af378d572"
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "da0f1cf9cc40eb7baafada20874ea5a211c4f6804f3091b8ef81ef37410efbb2"
+            "sha256": "39dec0089802115f5576e5e17132d8356ab1ba66c53cfc1490af39ba046c4ab3"
           }
         ]
       },
@@ -4027,19 +4044,19 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:5f3c16f6484faae1b8b4391a6059cb55bd1d1b589c2e0abdbb5192ee3645d61d",
+        "source_revision": "sha256:afb6e7d1f83c0bbd05e53da2020f30d14c47ce4de5c9f4bd6e5f05f9839771d8",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
-            "sha256": "83e1911a0b8a72093dfcdce5a115fb15fd9ab34e7be262f018bf1cfd3585f275"
+            "sha256": "99a2bca99605f47d32a3a0d6850f3064687c71590ce3643a646c6292a737ffa6"
           },
           {
             "path": "pcc/frontends/python/pipeline_context.py",
-            "sha256": "bf6bd790b89167f61680f798f4520ccf9814ad6f8f678cd38fb8f5c80e6c8b01"
+            "sha256": "4f13f71cbc071a9e9c129f0d2374c7b1749ecdcba0b487beb6116ca35ef0d93b"
           },
           {
             "path": "pcc/frontends/python/pipeline_exports.py",
-            "sha256": "87ad953f2de2188526885aabe528ab77c88828193c3305c2f90ad70caf9edd5b"
+            "sha256": "e5df6622d0955663bb92838ea474d4586aba14f3f926b763f74b231af378d572"
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
@@ -4047,7 +4064,7 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "da0f1cf9cc40eb7baafada20874ea5a211c4f6804f3091b8ef81ef37410efbb2"
+            "sha256": "39dec0089802115f5576e5e17132d8356ab1ba66c53cfc1490af39ba046c4ab3"
           }
         ]
       },
@@ -4077,15 +4094,15 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:7484bd4354a469a95865cb7ea06114f312c693dc82c9a2a21f12a9f188d62938",
+        "source_revision": "sha256:612a55825d6a2c55ce0587cc950b39a7e2cdbef68c9b6e788b80bf5a38de8dd6",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
-            "sha256": "83e1911a0b8a72093dfcdce5a115fb15fd9ab34e7be262f018bf1cfd3585f275"
+            "sha256": "99a2bca99605f47d32a3a0d6850f3064687c71590ce3643a646c6292a737ffa6"
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "da0f1cf9cc40eb7baafada20874ea5a211c4f6804f3091b8ef81ef37410efbb2"
+            "sha256": "39dec0089802115f5576e5e17132d8356ab1ba66c53cfc1490af39ba046c4ab3"
           }
         ]
       },
@@ -4108,11 +4125,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:1d55f3bd9138e3f292367242a8d3f17262468a8cc2296e8d53719ad1dcfe0351",
+        "source_revision": "sha256:c2ad7a9cc7d9929625ab4cf5d1422096e1850b501eaf59b72d12fd7652688f03",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_context.py",
-            "sha256": "bf6bd790b89167f61680f798f4520ccf9814ad6f8f678cd38fb8f5c80e6c8b01"
+            "sha256": "4f13f71cbc071a9e9c129f0d2374c7b1749ecdcba0b487beb6116ca35ef0d93b"
           },
           {
             "path": "pcc/frontends/python/py_ast.py",
@@ -4120,7 +4137,7 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "da0f1cf9cc40eb7baafada20874ea5a211c4f6804f3091b8ef81ef37410efbb2"
+            "sha256": "39dec0089802115f5576e5e17132d8356ab1ba66c53cfc1490af39ba046c4ab3"
           }
         ]
       },

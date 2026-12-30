@@ -1474,6 +1474,39 @@ def _typing_base_path(base, bindings) -> str:
     return ""
 
 
+_BUILTIN_HINT_BASES = ("str", "bytes", "tuple", "list", "dict", "set", "frozenset")
+_TYPING_HINT_BASES = {
+    "typing.List": "list", "typing.Dict": "dict", "typing.Set": "set",
+    "typing.FrozenSet": "frozenset", "typing.Tuple": "tuple",
+}
+
+
+def builtin_annotation_base(statement, bindings, rebound) -> str:
+    """A builtin family in the declaration, for object hints only.
+
+    Runtime class creation still owns the actual MRO. In particular this
+    must not put a mutable base back in the native layout's base_names.
+    """
+    from pcc.frontends.python.py_ast import Name
+
+    for key, value in statement.keywords:
+        if key == "metaclass" and _typing_base_path(value, bindings) == "collections._namedtuple_class":
+            return "tuple"
+    for written in statement.bases:
+        base = _annotation_base(written)
+        path = _typing_base_path(base, bindings)
+        if _closed_world_is_node(base, Name) and base.ident in rebound:
+            continue
+        if path in _TYPING_HINT_BASES:
+            return _TYPING_HINT_BASES[path]
+        provider, _, member = path.rpartition(".")
+        if provider == "builtins" and member in _BUILTIN_HINT_BASES:
+            return member
+        if not path and _closed_world_is_node(base, Name) and base.ident in _BUILTIN_HINT_BASES:
+            return base.ident
+    return ""
+
+
 def structural_class_names(module, bindings=None) -> tuple:
     """Protocols and typed dictionaries, including those in a top-level if.
 

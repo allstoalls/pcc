@@ -1196,6 +1196,7 @@ class _InferCtx:
         self.module_attr_types: dict[str, Type] = {}
         from pcc.frontends.python.pipeline_exports import (
             annotation_module_bindings,
+            builtin_annotation_base,
             class_declares_interface,
             structural_class_names,
         )
@@ -1205,9 +1206,16 @@ class _InferCtx:
         # This module's classes that a value of an unrelated class can pass
         # isinstance() for.
         self.interface_class_names: set = set()
+        self.standalone_builtin_bases: dict = {}
         for stmt in module.body:
-            if isinstance(stmt, ClassDef) and class_declares_interface(stmt):
+            if not isinstance(stmt, ClassDef):
+                continue
+            if class_declares_interface(stmt):
                 self.interface_class_names.add(stmt.name)
+            if not self.own_exports:
+                family = builtin_annotation_base(stmt, self.annotation_module_bindings, self.module_bound_builtin_names)
+                if family:
+                    self.standalone_builtin_bases[stmt.name] = family
         self._l1_codegen_host_type: Optional[ClassType] = None
         self._attribute_interceptors = None
         self._store_interceptors = None
@@ -5168,6 +5176,13 @@ def _class_bases_from_def(ctx: _InferCtx, stmt: ClassDef) -> tuple[ClassType, ..
 
     bases: list[ClassType] = []
     for base_expr in stmt.bases:
+        if isinstance(base_expr, Subscript) and isinstance(base_expr.obj, Name):
+            # The export pass removes subscriptions whose __class_getitem__
+            # can replace the base. Use only a retained, resolved origin.
+            own = ctx.own_exports.get(stmt.name)
+            if (isinstance(own, dict) and base_expr.obj.ident in ctx.class_types
+                    and base_expr.obj.ident in own.get("base_names", ())):
+                base_expr = base_expr.obj
         if isinstance(base_expr, Attr):
             # Prepopulation runs before ordinary import-statement inference.
             # Resolve the source's qualified binding against the export table
@@ -7199,7 +7214,7 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign, class_default: bo
         preserve_value_storage = True
     else:
         if not (_class_schema_unavailable(ctx, ann_ty) or _class_schema_unavailable(ctx, value.ty)):
-            _check_assign_compatible(ann_ty, value.ty, stmt.span)
+            _check_assign_compatible(ann_ty, value.ty, stmt.span, ctx)
         bind_ty = ann_ty
         if (
             scope is not ctx.globals
@@ -7361,20 +7376,27 @@ def _runtime_ancestry(ctx: _InferCtx, declared: Type, got: Type) -> bool:
     nothing about ancestry. A dynamic *target* alone says nothing about
     the source, and a value or machine layout still needs a static proof.
     """
-    if ctx.pointer_lane or not _declared_ordinary_class(ctx, got) or not _declared_ordinary_class(ctx, declared):
+    if ctx.pointer_lane or not _declared_ordinary_class(ctx, got):
         return False
     owner = _class_type_module(got)
     if not owner:
         return False
+    expected = ""
+    if isinstance(declared, (StrType, BytesType, TupleType, ListType, DictType, SetType)):
+        expected = "tuple" if isinstance(declared, TupleType) else declared.name
+        if owner == ctx.module_name and not ctx.own_exports:
+            return ctx.standalone_builtin_bases.get(got.name) == expected
     exports = ctx.own_exports if owner == ctx.module_name else ctx.external_exports.get(owner)
     if not isinstance(exports, dict):
         return False
     info = exports.get(got.name)
-    return (
-        isinstance(info, dict) and info.get("kind") == "class"
-        and info.get("owning_module", owner) == owner and info.get("class_name") == got.name
-        and info.get("runtime_layout", False) and not info.get("valueclass", False)
-    )
+    if (not isinstance(info, dict) or info.get("kind") != "class" or info.get("valueclass", False)
+            or info.get("owning_module", owner) != owner or info.get("class_name") != got.name):
+        return False
+    if _declared_ordinary_class(ctx, declared):
+        return bool(info.get("runtime_layout", False))
+    # Unknown ancestry alone never proves a builtin layout.
+    return bool(expected) and info.get("builtin_annotation_base") == expected
 
 
 def _class_relation_unknown(ctx, declared: Type, got: Type) -> bool:
@@ -7386,7 +7408,7 @@ def _class_relation_unknown(ctx, declared: Type, got: Type) -> bool:
     )
 
 
-def _check_assign_compatible(ann: Type, rhs: Type, span: SourceSpan) -> None:
+def _check_assign_compatible(ann: Type, rhs: Type, span: SourceSpan, ctx=None) -> None:
     """Raise ``PyFrontendError`` if ``rhs`` is incompatible with ``ann``."""
     if isinstance(ann, DynType) or isinstance(rhs, DynType):
         return
@@ -7408,7 +7430,7 @@ def _check_assign_compatible(ann: Type, rhs: Type, span: SourceSpan) -> None:
     if _is_none_type(rhs) and not isinstance(ann, (IntType, FloatType, BoolType)):
         return
     # Container element subsumption with DynType.
-    if _is_assignable(ann, rhs):
+    if _is_assignable(ann, rhs, ctx):
         return
     _raise_frontend_error(
         span,
@@ -8050,7 +8072,7 @@ def _tuple_type_parts(ty: Type) -> Optional[tuple[str, tuple[Type, ...]]]:
     return (name, elems)
 
 
-def _is_assignable(declared: Type, got: Type) -> bool:
+def _is_assignable(declared: Type, got: Type, ctx=None) -> bool:
     """Return True if ``got`` is assignable to a slot declared ``declared``.
 
     Beyond ``type_eq``, this permits ``DynType`` to flow into any
@@ -8069,6 +8091,8 @@ def _is_assignable(declared: Type, got: Type) -> bool:
     if _builtin_container_name_assignable(declared, got):
         return True
     if isinstance(got, ClassType) and _is_builtin_subclass_instance(declared, got):
+        return True
+    if ctx is not None and isinstance(got, ClassType) and _runtime_ancestry(ctx, declared, got):
         return True
     if isinstance(declared, FuncType) and isinstance(got, (FuncType, ClassType)):
         # ``Callable[...]`` is satisfied by any callable object: a function
@@ -8093,34 +8117,34 @@ def _is_assignable(declared: Type, got: Type) -> bool:
         # tuple whose every element is assignable to ``T``.
         if declared_name == "tuple_variadic" and declared_elems:
             elem_ty = declared_elems[0]
-            return all(_is_assignable(elem_ty, g) for g in got_elems)
+            return all(_is_assignable(elem_ty, g, ctx) for g in got_elems)
         # A variadic-got flowing into a fixed-arity declared form is
         # treated conservatively: assignable when the got's element
         # type subsumes every declared slot.
         if got_name == "tuple_variadic" and got_elems:
             got_elem = got_elems[0]
-            return all(_is_assignable(d, got_elem) for d in declared_elems)
+            return all(_is_assignable(d, got_elem, ctx) for d in declared_elems)
         if len(declared_elems) != len(got_elems):
             return False
         i = 0
         while i < len(declared_elems):
-            if not _is_assignable(declared_elems[i], got_elems[i]):
+            if not _is_assignable(declared_elems[i], got_elems[i], ctx):
                 return False
             i += 1
         return True
     declared_list_elem = _list_type_elem(declared)
     got_list_elem = _list_type_elem(got)
     if declared_list_elem is not None and got_list_elem is not None:
-        return _is_assignable(declared_list_elem, got_list_elem)
+        return _is_assignable(declared_list_elem, got_list_elem, ctx)
     if isinstance(declared, SetType) and isinstance(got, SetType):
-        return declared.name == got.name and _is_assignable(declared.elem, got.elem)
+        return declared.name == got.name and _is_assignable(declared.elem, got.elem, ctx)
     declared_dict = _dict_type_parts(declared)
     got_dict = _dict_type_parts(got)
     if declared_dict is not None and got_dict is not None:
         declared_key, declared_value = declared_dict
         got_key, got_value = got_dict
-        return _is_assignable(declared_key, got_key) and _is_assignable(
-            declared_value, got_value
+        return _is_assignable(declared_key, got_key, ctx) and _is_assignable(
+            declared_value, got_value, ctx,
         )
     return False
 
@@ -8367,7 +8391,8 @@ def _check_returns(body: tuple[Stmt, ...], ret_ty: Type, ctx) -> None:
                     continue
                 if isinstance(ret_ty, IntType) and isinstance(vty, BoolType):
                     continue
-                if _is_assignable(ret_ty, vty) or _class_relation_unknown(ctx, ret_ty, vty):
+                if (_is_assignable(ret_ty, vty, ctx)
+                        or _class_schema_unavailable(ctx, ret_ty) or _class_schema_unavailable(ctx, vty)):
                     continue
                 _raise_frontend_error(
                     s.span,
