@@ -75,8 +75,7 @@ class DeleteLoweringMixin:
         a CPython-compatible global is released with ``py_cpy_decref``, and a
         pcc global is unpinned and then cleared through ``pcc_gc_store_root``,
         which drops the old reference itself.  Storing null directly would
-        leave ``PY_FLAG_GC_PINNED`` and its telemetry behind and would bypass
-        the GC3/GC4 slot write barrier.
+        leave ``PY_FLAG_GC_PINNED`` and its telemetry behind.
 
         Deleting a name that is not currently bound raises ``NameError``, as
         Python requires, instead of silently succeeding.

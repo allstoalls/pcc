@@ -881,7 +881,7 @@ def test_exact_incremental_and_introspection_consume_the_same_slot_layout():
     assert "pcc_gc_visit_object_slots_slice(" in inc and "pcc_capi_visit_cext_object_edges(" in inc
 
 
-def test_pcc_python_backend0_cycle_collector_reuses_slot_helpers_source():
+def test_pcc_python_cycle_collector_reuses_slot_helpers_source():
     py_source = STRICT_BACKEND0_COLLECTOR.read_text(encoding="utf-8")
     strict_source = STRICT_OBJECT_SLOTS.read_text(encoding="utf-8")
     backend0_slots = STRICT_BACKEND0_SLOTS.read_text(encoding="utf-8")
@@ -952,7 +952,7 @@ def test_pcc_python_function_slot_walkers_match_current_layout_source():
     assert "_visit_slot(o, 40, 1, visitor, context)" not in func_case.split("return 1", 1)[0]
 
 
-def test_pcc_python_backend0_runtime_roots_reuse_root_slot_helpers_source():
+def test_pcc_python_runtime_roots_reuse_root_slot_helpers_source():
     py_source = STRICT_BACKEND0_COLLECTOR.read_text(encoding="utf-8")
 
     for helper_name in (

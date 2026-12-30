@@ -1260,7 +1260,7 @@ def test_pcc_python_set_lookup_matches_unsigned_hash_perturb(colliding_hash_outp
     assert lines[0] == "set 600 []"
 
 
-def test_runtime_mirror_probe_and_backend0_latch_source_parity():
+def test_runtime_mirror_probe_and_latch_source_parity():
     # The set and dict probes share one unsigned perturbation step: the two
     # mirrors must stay the same function. Probing behavior itself (every
     # colliding key found after inserts, deletes and reinserts, as CPython

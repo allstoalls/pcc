@@ -128,8 +128,8 @@ SYMBOLS = [
     (0x100002000, "work"),
     (0x100003000, "pcc_thread_graph_lock_acquire_for"),
     (0x100004000, WAIT),
-    (0x100005000, "pcc_gc_collect_tracing"),
-    (0x100006000, "pcc_gc_tracing_sweep_unreachable"),
+    (0x100005000, "pcc_gc_collect"),
+    (0x100006000, "pcc_gc_cycle_collect"),
 ]
 
 
@@ -138,7 +138,7 @@ def test_sample_frames_are_resolved_by_address_not_by_the_reported_name():
     names = [row[2] for row in rows]
     # ``sample`` printed wrong_name; the address belongs to the wait loop.
     assert WAIT in names and "wrong_name" not in names
-    assert "pcc_gc_tracing_sweep_unreachable" in names
+    assert "pcc_gc_cycle_collect" in names
     assert names[1] == "start"  # another image keeps its own name
 
 
@@ -150,14 +150,14 @@ def test_self_time_is_split_by_the_owning_category():
     assert shares == {"program": 35, "graph-lock": 25, "collect": 30}
 
 
-def test_gap_charges_gc3_worker_and_cell_registration_at_their_outer_boundary():
+def test_gap_charges_the_worker_and_registration_at_their_outer_boundary():
     rows = [
         [0, 12, "op_str_concat"],
-        [1, 8, "pcc_gc_register_object_cell"],
+        [1, 8, "pcc_gc_note_object_allocated_sized"],
         [2, 5, "pcc_thread_graph_lock_acquire_for"],
-        [0, 20, "pcc_gc_cms_worker_main_py"],
-        [1, 15, "pcc_gc_concurrent_sweep_slice"],
-        [2, 6, "pcc_gc_register_object_cell"],
+        [0, 20, "pcc_gc_cycle_full_worker_main"],
+        [1, 15, "pcc_gc_cycle_full_batch"],
+        [2, 6, "pcc_gc_note_object_allocated_sized"],
         [3, 3, "pcc_allocator_alloc_object"],
         [1, 2, "__psynch_cvwait"],
     ]
@@ -168,17 +168,15 @@ def test_gap_charges_gc3_worker_and_cell_registration_at_their_outer_boundary():
     assert sum(PERF.category_shares(rows).values()) == sum(PERF.function_shares(rows).values())
 
 
-def test_gap_charges_a_mutator_marking_step_to_collection():
-    # A mutator paying allocation debt marks through
-    # pcc_gc_tracing_step_cycle from inside pcc_gc_alloc; that step is
-    # collection work, while the allocation glue around it stays program.
+def test_gap_charges_a_mutator_step_to_collection():
+    # A mutator assists a full collection from inside pcc_gc_alloc; that step
+    # is collection work, while the allocation glue around it stays program.
     rows = [
         [0, 30, "op_str_concat"],
         [1, 26, "pcc_gc_alloc"],
         [2, 12, "pcc_gc_note_alloc"],
-        [3, 9, "pcc_gc_cms_publish_alloc"],
-        [4, 9, "pcc_gc_tracing_step_cycle"],
-        [5, 7, "pcc_gc_page_mark_assign_cell"],
+        [3, 9, "pcc_gc_cycle_full_step"],
+        [4, 7, "pcc_gc_cycle_visit_referents"],
         [2, 10, "pcc_allocator_alloc_object"],
     ]
     assert PERF.category_shares(rows) == {"program": 11, "collect": 9, "allocator": 10}
@@ -188,13 +186,13 @@ def test_gap_charges_a_mutator_marking_step_to_collection():
 def test_self_and_inclusive_samples_by_function():
     rows = PERF.parse_sample(SAMPLE, SYMBOLS, "bench")
     assert PERF.function_shares(rows) == {
-        "main": 10, "work": 25, WAIT: 25, "pcc_gc_tracing_sweep_unreachable": 30,
+        "main": 10, "work": 25, WAIT: 25, "pcc_gc_cycle_collect": 30,
     }
     inclusive = PERF.inclusive_shares(rows)
     # Idle samples are under nobody; a stack counts once for each frame.
     assert inclusive["main"] == 90 and inclusive["work"] == 50
     assert inclusive["pcc_thread_graph_lock_acquire_for"] == inclusive[WAIT] == 25
-    assert inclusive["pcc_gc_collect_tracing"] == 30
+    assert inclusive["pcc_gc_collect"] == 30
 
 
 def test_costs_split_the_unit_time_over_busy_samples():

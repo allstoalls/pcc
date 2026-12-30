@@ -182,7 +182,7 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
     return obj
 
 
-def test_backend0_collector_has_one_strict_source_owner():
+def test_collector_has_one_strict_source_owner():
     strict = STRICT_SOURCE.read_text(encoding="utf-8")
     managed = MANAGED_SOURCE.read_text(encoding="utf-8")
     makefile = MAKEFILE.read_text(encoding="utf-8")
@@ -207,7 +207,7 @@ def test_backend0_collector_has_one_strict_source_owner():
     assert "py_list_append = extern(" not in strict
 
 
-def test_backend0_collector_preserves_ordering_and_graph_contract():
+def test_collector_preserves_ordering_and_graph_contract():
     strict = STRICT_SOURCE.read_text(encoding="utf-8")
     collect = strict.split('@c_abi_export("py_gc_collect")', 1)[1]
 
@@ -247,7 +247,7 @@ def test_backend0_collector_preserves_ordering_and_graph_contract():
 
 
 @pytest.mark.parametrize("emitter", ["llvm", "self"])
-def test_backend0_collector_compiles_as_strict_object(tmp_path: Path, emitter: str):
+def test_collector_compiles_as_strict_object(tmp_path: Path, emitter: str):
     obj = _compile_object(tmp_path, emitter)
     undefined = subprocess.run(
         ["nm", "-u", str(obj)],
@@ -286,7 +286,7 @@ def test_backend0_collector_compiles_as_strict_object(tmp_path: Path, emitter: s
     assert defined == OWNED_SYMBOLS | OWNED_TLS
 
 
-def test_production_archive_uniquely_owns_backend0_collector(
+def test_production_archive_uniquely_owns_collector(
     pcc_runtime_archive: Path,
 ):
     symbols = subprocess.run(

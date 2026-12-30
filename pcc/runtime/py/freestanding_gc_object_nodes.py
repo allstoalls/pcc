@@ -109,14 +109,6 @@ def pcc_gc_object_node_set_prev(node: c_ptr, prev: c_ptr) -> None:
     store_ptr(node, 40, prev)
 
 
-def _clear_links(node: c_ptr) -> None:
-    if ptr_is_null(node) != 0:
-        return
-    store_ptr(node, 64, null())
-    store_ptr(node, 72, null())
-    store_i64(node, 56, 0)
-
-
 @c_abi_export("pcc_gc_object_node_is_record")
 def pcc_gc_object_node_is_record(node: c_ptr) -> i64:
     """1 when ``node`` is a cell record: registration names its span in
@@ -135,7 +127,6 @@ def pcc_gc_object_node_release(node: c_ptr) -> None:
     if load_i64(node, 80) != 0:
         pcc_platform_abort()
         return
-    _clear_links(node)
     if pcc_gc_object_node_is_record(node) != 0:
         return
     count: i64 = load_i32(global_addr("pcc_gc_object_node_free_count"), 0)
@@ -152,13 +143,11 @@ def pcc_gc_object_node_unlink(node: c_ptr) -> None:
     if ptr_is_null(load_ptr(node, NODE_RECORD_SPAN)) == 0:
         # A cell record is not on the object list, and a walk standing on it
         # continues from its cell.
-        _clear_links(node)
         return
     prev = pcc_gc_object_node_prev(node)
     nxt = pcc_gc_object_node_next(node)
     if ptr_eq(pcc_gc_trace_cursor_load(), node) != 0:
         pcc_gc_trace_cursor_store(nxt)
-    _clear_links(node)
     if ptr_is_null(prev) != 0:
         pcc_gc_object_set_list_head(nxt)
     else:

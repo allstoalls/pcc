@@ -80,7 +80,7 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
     return obj
 
 
-def test_backend0_slot_actions_have_one_strict_source_owner():
+def test_slot_actions_have_one_strict_source_owner():
     strict = STRICT_SOURCE.read_text(encoding="utf-8")
     managed = MANAGED_SOURCE.read_text(encoding="utf-8")
     collector = COLLECTOR_SOURCE.read_text(encoding="utf-8")
@@ -108,7 +108,7 @@ def test_backend0_slot_actions_have_one_strict_source_owner():
 
 
 @pytest.mark.parametrize("emitter", ["llvm", "self"])
-def test_backend0_slot_actions_have_exact_raw_object_closure(
+def test_slot_actions_have_exact_raw_object_closure(
     tmp_path: Path, emitter: str
 ):
     obj = _compile_object(tmp_path, emitter)
@@ -173,7 +173,7 @@ int main(void) {
     return executable
 
 
-def test_production_archive_uniquely_owns_backend0_actions_and_collects_cycle(
+def test_production_archive_uniquely_owns_actions_and_collects_cycle(
     tmp_path: Path,
     pcc_runtime_archive: Path,
 ):
@@ -206,7 +206,7 @@ def test_production_archive_uniquely_owns_backend0_actions_and_collects_cycle(
     assert result.stdout == "before:2\ncollected:2\nafter:0\n"
 
 
-def test_backend0_finalizer_may_track_temporaries_without_table_lock_deadlock(
+def test_finalizer_may_track_temporaries_without_table_lock_deadlock(
     tmp_path: Path,
     pcc_runtime_archive: Path,
 ):

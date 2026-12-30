@@ -163,9 +163,9 @@ SMOKE_BATCH = 64
 # program entry wins, so a collection owns everything it calls.
 CATEGORIES = (
     # Every sample on the collector thread is collection work, whatever it
-    # calls.
+    # calls. A mutator assists a full collection with a step of its own.
     ("collect", ("pcc_gc_safepoint", "pcc_gc_collect", "py_gc_collect",
-                 "pcc_gc_cycle_full_worker_main")),
+                 "pcc_gc_cycle_full_worker_main", "pcc_gc_cycle_full_step")),
     ("register", ("pcc_gc_note_object_allocated_sized",)),
     ("unregister", ("pcc_gc_note_object_freeing",)),
     ("barrier", ("pcc_gc_note_slot_write_barrier", "pcc_gc_note_store",

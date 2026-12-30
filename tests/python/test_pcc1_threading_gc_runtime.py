@@ -152,7 +152,7 @@ _PURE_COMPUTE_THREADED_GC_SOURCE = textwrap.dedent(
 ).lstrip()
 
 
-def test_pcc1_c_runtime_threads_lock_backend0(
+def test_pcc1_c_runtime_threads_lock(
     tmp_path: Path,
     threaded_pcc_runtime_archive: Path,
 ) -> None:

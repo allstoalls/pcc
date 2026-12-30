@@ -135,7 +135,7 @@ def test_generator_explicit_next_calls(tmp_path, monkeypatch):
     assert _run(exe).strip().splitlines() == ["10", "20", "30"]
 
 
-def test_generator_overwrite_releases_suspended_frame_local_backend0(
+def test_generator_overwrite_releases_suspended_frame_local(
     tmp_path,
     monkeypatch,
 ):

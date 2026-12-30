@@ -287,8 +287,7 @@ class NativeModuleAliasMixin:
         # pipeline._export_returns_none and the class_gen method plans, which
         # already consume the bool). A dyn-shaped return here declares this
         # extern as returning a pointer against a ``ret void`` definition,
-        # and the caller then roots/increfs whatever the callee left in x0
-        # (pcc1-built pcc2 GC4 graph-lock deadlock).
+        # and the caller then roots/increfs whatever the callee left in x0.
         if "returns_none" in info and bool(info["returns_none"]):
             return _VOID
         ret_ty = decode_type(info["return_ty"])

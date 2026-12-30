@@ -2565,7 +2565,6 @@ def _cross_object_signatures_part_15():
     return {
     "pcc_process_main_boundary": ((), "c_ptr"),
     "pcc_process_call_main": (("c_ptr", "c_int64", "c_ptr", "c_ptr", "c_ptr"), "c_int64"),
-    # GC4 evacuates object slabs (freestanding_gc_relocation_selector).
     # Allocation debt is published per thread in batches.
     # Live bytes are published per thread in batches.
     "pcc_gc_live_bytes_note": (("c_int64",), "c_void"),

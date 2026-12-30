@@ -214,8 +214,7 @@ int64_t pcc_gc_pointer_unregister(PyObject *obj);
 PyObject *pcc_gc_retain(PyObject *o);
 void      pcc_gc_release(PyObject *o);
 /* Compiler-proven initialized object references only (also NULL/tagged/immortal).
- * Foreign/raw pointers must use the checked APIs above. GC1-4 retain their
- * existing path. Enable verification before a diagnostic workload to audit
+ * Foreign/raw pointers must use the checked APIs above. Enable verification before a diagnostic workload to audit
  * the proof via PCC_GC_COUNTER_UNMANAGED_REFCOUNT_OPS. */
 PyObject *pcc_gc_retain_known(PyObject *o);
 void      pcc_gc_release_known(PyObject *o);
@@ -233,8 +232,8 @@ PyObject *pcc_gc_resolve_owned_ptr(PyObject *value);
 void      pcc_gc_store_ptr(PyObject *owner, PyObject **slot, PyObject *value);
 void      pcc_gc_store_root(PyObject **slot, PyObject *value);
 void      pcc_gc_clear_root(PyObject **slot); /* pcc_gc_store_root(slot, NULL) */
-/* A function's shared return slot: a root that owns no reference (GC0
-   stores it uncounted; tracing collectors use pcc_gc_store_root). */
+/* A function's shared return slot: a root that owns no reference,
+   stored uncounted. */
 void      pcc_gc_store_return_root(PyObject **slot, PyObject *value);
 void      pcc_gc_store_root_take(PyObject **slot, PyObject *value); /* consumes value's reference */
 /* A literal's fresh container while it is filled: uncounted and unpinned in
@@ -362,10 +361,6 @@ void      pcc_gc_frame_leave_mapped(PyObject **slots);
 void      pcc_gc_frame_enter_lifo_mapped(const void *frame_map, PyObject **slots);
 void      pcc_gc_frame_leave_lifo_mapped(PyObject **slots);
 int64_t   pcc_gc_frame_slots_walked(PyObject **slots);
-/* Differential consumer for pcc precise-stackmap v1.  backend3/4 may mark
- * (mode=1) or rewrite (mode=3) the exact PC record.  backend0/1/2 are no-op;
- * negative results are fail-closed ABI/PC errors.  Registered slots remain
- * authoritative until root-identity gates prove equality. */
 /* A table-enabled executable's main publishes the linked table's start
  * (pcc_precise_stackmap_table) before any module statement runs. */
 void      pcc_gc_register_precise_stackmap_table(const void *table);
@@ -473,19 +468,6 @@ PyObject *pcc_gc_take_slot(PyObject **slot);
 
 void      pcc_gc_immortalize(PyObject *o);
 int64_t   py_obj_id(PyObject *o);
-/* Historical raw edge installer.  Returns -3 without mutation when the
- * selected backend needs relocation/oldification payload-commit adjuncts
- * which this public seam cannot provide. */
-/* Raw graph-lock-held cross-object transaction used by relocation-source
- * retirement.  prepare allocates and snapshots without mutation; commit
- * detaches owner store/remembered/zpage metadata without decref; finish
- * releases the detached store-buffer references.  prepare/preflight may
- * report failure; an invariant failure after commit starts mutating is an
- * unconditional fail-stop and never returns partial state to the caller. */
-/* Relocation-source ownership cleanup.  The caller holds the GC graph lock
- * and preserves the source forwarding edge/flags through this call.  The
- * transaction also removes any still-live source zpage owner/payload-span
- * accounting before independent raw payload storage is freed. */
 
 enum {
     PCC_GC_KIND_REFCOUNT_CYCLE = 0,
@@ -498,9 +480,7 @@ enum {
 enum {
     PCC_GC_COUNTER_ALLOCATIONS = 0,
     PCC_GC_COUNTER_WRITE_BARRIERS = 1,
-    /* Read-barrier slow-path entries; fast-path returns are excluded.
-     * Backend 4 null/tagged values skip checks. A counted check need not
-     * forward an object; backend 3 keeps its existing counting behavior. */
+    /* Read-barrier slow-path entries; fast-path returns are excluded. */
     PCC_GC_COUNTER_READ_BARRIERS = 2,
     PCC_GC_COUNTER_SAFEPOINTS = 3,
     PCC_GC_COUNTER_PIN_BALANCE = 4,
@@ -641,10 +621,7 @@ enum {
      * self-compile, 3 also aborts on that first miss so the crash report
      * names the site.  PCC_GC_KNOWN_REF_CHECKS=1 makes pcc_gc_retain_known /
      * pcc_gc_release_known take the checked path too, so an audit covers the
-     * compiler-proven lanes.  Unset resolves per backend: 0 on the non-moving
-     * collectors (0-2), 1 on the relocating collectors (3-4), where a refcount
-     * can legitimately reach a pre-move address and the probe is what makes
-     * that a no-op.  The counter only moves in modes 1 and 2. */
+     * compiler-proven lanes.  Unset means 0.  The counter only moves in modes 1 and 2. */
     PCC_GC_COUNTER_UNMANAGED_REFCOUNT_OPS = 116,
     /* Current PCC_GC_REFCOUNT_PROVENANCE_PROBE mode (0..3). */
     PCC_GC_COUNTER_REFCOUNT_PROVENANCE_PROBE = 117,
@@ -667,7 +644,7 @@ enum {
     PCC_GC_COUNTER_COLLECTION_STW_HIST_LT_1MS = 123,
     PCC_GC_COUNTER_COLLECTION_STW_HIST_LT_10MS = 124,
     PCC_GC_COUNTER_COLLECTION_STW_HIST_GE_10MS = 125,
-    /* Local tracing sweep phases (GC1..4), independently accumulated, not
+    /* Sweep phases of removed collectors, always 0: independently accumulated, not
      * additional STW windows. NODES counts ObjectNode list visits, including
      * inactive nodes and repeat passes; it excludes nested root/mark walks.
      * CANDIDATE counts uncached discovery walks only and excludes lock wait;
@@ -756,16 +733,6 @@ PyObject *py_int_to_bytes(PyObject *v, int64_t length, PyObject *byteorder);
 PyObject *py_int_to_bytes_args(PyObject *v, PyObject *length, PyObject *byteorder, PyObject *signed_value);
 PyObject *py_int_from_bytes(PyObject *bytes_obj, PyObject *byteorder);
 PyObject *py_int_from_bytes_signed(PyObject *bytes_obj, PyObject *byteorder, int64_t is_signed);
-/* Deterministic diagnostic seam for relocation-reseed revalidation and OOM
- * tests. pause is a phase bitmask (1=count/prepare, 2=aggregate, 4=page scan).
- * Defaults are
- * pause=0/allocation_limit=-1; production callers should not configure it. */
-/* Deterministic Backend-3 remembered-owner OOM seam.  -1 is the production
- * default, 0 forces overflow fallback, and positive values allow that many
- * remembered-node allocations before forcing fallback. */
-#ifndef PCC_GC_BACKEND4_ZPAGE_SPAN_CARD_BYTES
-#define PCC_GC_BACKEND4_ZPAGE_SPAN_CARD_BYTES 512
-#endif
 int64_t   pcc_gc_scheduler_root_count(void);
 int64_t   pcc_gc_frame_root_slot_count(void);
 int64_t   pcc_gc_continuation_root_slot_count(void);
@@ -823,11 +790,8 @@ int64_t pcc_thread_stop_requested_acquire(void);
  * A raw/extension pthread must register with pcc_current_thread_id() before it
  * acquires a managed owner/raw address.  pcc_thread_no_park_enter() verifies
  * registration defensively, but cannot make a pointer obtained before first
- * registration safe retroactively.  These primitives do not yet wrap GC4
- * graph/collector/container operations, do not prove acquire/release
- * visibility for generated-code stop polls, and do not prove that a managed
- * pcc_thread_start argument or result can survive relocation across its raw
- * native handle/pthread handoff. */
+ * registration safe retroactively.  These primitives do not prove
+ * acquire/release visibility for generated-code stop polls. */
 /* Scheduler ownership is tracked independently of the no-park lease.
  * Mark acquisition immediately after a successful lock and release only
  * after a successful unlock. These markers do not register or safepoint. */
@@ -1192,7 +1156,7 @@ int64_t   py_list_get_i64(PyObject *lst, int64_t i); /* borrowed typed-int fast 
 int64_t   py_list_get_i64_nonnegative(PyObject *lst, int64_t i); /* non-negative typed-int fast path */
 void      py_list_set(PyObject *lst, int64_t i, PyObject *item);
 void py_list_set_from_owned_root(PyObject *lst, int64_t i, void *source_slot, void *owned_flag);
-PyObject *py_list_get_for_frame(PyObject *lst, int64_t i); /* GC0 moves; GC1-4 retain. Private frames only. */
+PyObject *py_list_get_for_frame(PyObject *lst, int64_t i); /* Moves the item out. Private frames only. */
 int64_t   py_list_setitem(PyObject *lst, int64_t i, PyObject *item); /* a[i]=v; IndexError if OOB */
 int64_t   py_list_len(PyObject *lst);
 PyObject *py_list_slice(PyObject *lst, PyObject *lo, PyObject *hi, PyObject *step);
@@ -1752,8 +1716,7 @@ PyObject *py_gen_from_inline_frame(void *resume, PyObject *frame);
 int64_t py_gen_frame_len(PyObject *frame);
 /* Compiler-private fixed-size frames: caller owns the frame, every slot is
  * a managed object, tagged value or NULL. Get returns NEW; take moves the
- * slot's owner out and leaves NULL; set retains. GC1-4 use the ordinary
- * list operations and their existing barriers. */
+ * slot's owner out and leaves NULL; set retains. */
 PyObject *py_gen_frame_get(PyObject *frame, int64_t index);
 PyObject *py_gen_frame_take(PyObject *frame, int64_t index);
 /* Try 2..16 consecutive cells. outputs must be empty, disjoint caller-owned

@@ -26,7 +26,7 @@ class Nodes(Index):
             'pcc_gc_object_is_known_no_lock', 'pcc_gc_object_is_known_stable',
         })
         load_bodies(self.ns, ROOT / 'freestanding_gc_object_nodes.py', {
-            '_clear_promotion_state', 'pcc_gc_object_node_release',
+            'pcc_gc_object_node_is_record', 'pcc_gc_object_node_release',
         })
         self.nodes = {}
         self.add_node(self.removed)
@@ -41,7 +41,6 @@ class Nodes(Index):
         # the new query. Writers in this fixture remove only other objects.
         self.store(self.nodes[self.kept], 80, 1)
         self.store('pcc_gc_object_node_free_count', 0, 8192)
-        self.store('pcc_gc_backend_selected', 0, 4)
         self.reads.clear()
 
     def add_node(self, obj):
