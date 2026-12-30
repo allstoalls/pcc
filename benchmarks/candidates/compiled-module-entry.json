@@ -1,0 +1,45 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "retired instructions for precompiled module eval and exec",
+  "direction": "decrease",
+  "probe": "compare the original explicit-namespace programs on exact dictionaries at three scales with the same Python answers"
+ },
+ "hypothesis": "For an already compiled ordinary module with an explicit plain dictionary and no optional arguments, bind the frame directly. Keep a fresh frame, fast slots and operand stack. No object reuse is needed. Omit one module lookup and at least three calls for argument validation and namespace selection. Disjoint setup regions cover 377 of 984 samples for eval and 383 of 1068 for exec. Removing 65% of that work projects 24.90% and 23.31% less time (ideal limits 12.94 and 12.66 times CPython). Leave specialized scopes, generators, closure handling, monitoring and module-valued builtins to the same owners.",
+ "issue": 334,
+ "paths": [
+  "pcc/frontends/python/builtin_function_values.py",
+  "pcc/frontends/python/codegen/call_expression_lowering.py",
+  "pcc/stdlib/_pcc_eval.py"
+ ],
+ "commits": [
+  "789aa13a4e92e375ca2023e6e9fb997dca5410e7"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "59a77289973b4d6b409f2c378a84331e5b86c8cc",
+   "workload": "builtin_names group verification, pcc0 macOS arm64",
+   "metric": "instructions retired per launch",
+   "before": 13010059191,
+   "after": 12719117014,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8228421632",
+   "note": "Five native checks passed. The 1,024-call exec operation, including compilation once, allocated 7,357 objects before and 3,260 after. Measure eval and exec together and keep code compilation separate. This is a mechanism screen only."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "59a77289973b4d6b409f2c378a84331e5b86c8cc",
+   "workload": "core.builtin.exec, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 2070.9266662597656,
+   "after": 1293.9707489013672,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_names.py",
+   "note": "128 batches, 5/5 wins, -37.52% elapsed, 13.66% control noise. Independent control 2075.75 ns, CPython 110.38 ns. Maximum admitted background CPU 18.14%. At the same size eval took 40.97% less time with 0.71% noise (5/5 wins). Count both entry points as one change. Retain historical instruction alerts. The integrated build has no resolved regression against the preceding measured build. Report SHA-256 a555bd44af4d48278a1c940cfc2d75bcf99fd98ca0250c145bbad8e01fa671d6."
+  }
+ ]
+}
