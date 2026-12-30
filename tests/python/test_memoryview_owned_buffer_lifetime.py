@@ -22,8 +22,8 @@ RUNTIME = Path(__file__).resolve().parents[2] / "pcc/runtime/py"
 class BufferModel:
     OUTER, INNER, EXPORTER, SIBLING = 1000, 2000, 3000, 4000
 
-    def __init__(self, *, backend=3, conservative=True, failure=None, persistent_token=1):
-        self.memory = {("pcc_gc_backend_selected", 0): backend}
+    def __init__(self, *, conservative=True, failure=None, persistent_token=1):
+        self.memory = {}
         self.allocations = {}
         self.freed = []
         self.registered = {}
@@ -333,9 +333,8 @@ class BufferModel:
         assert set(self.allocations) == set(self.freed)
 
 
-@pytest.mark.parametrize("backend", (0,))
-def test_released_view_export_never_frees_uninitialized_internal(backend):
-    model = BufferModel(backend=backend)
+def test_released_view_export_never_frees_uninitialized_internal():
+    model = BufferModel()
     model.store(model.OUTER, abi.PYMEMORYVIEWOBJECT_BASE_OFFSET, 0)
     model.store(model.OUTER, abi.PYMEMORYVIEWOBJECT_START_OFFSET, 0)
     assert model.get_public() == 0
@@ -353,9 +352,8 @@ def test_fresh_initializer_clears_internal_before_early_failure():
     model.assert_no_resources()
 
 
-@pytest.mark.parametrize("backend", (0, 1, 2, 4))
-def test_other_collectors_keep_refresh_contract_without_gc3_metadata(backend):
-    model = BufferModel(backend=backend)
+def test_the_public_buffer_keeps_its_refresh_contract():
+    model = BufferModel()
     buffer = model.get_public()
     assert model.allocations[buffer] == 80 and model.load(buffer, 72) == 0
     # buf, obj and len describe the view; its shape and strides stay in it.
