@@ -19,8 +19,8 @@ def test_format_runtime_builtin_and_user_dunder(tmp_path, pcc_runtime_archive):
             #include <stdint.h>
             #include <string.h>
 
-            static PyObject *fmt(PyObject *self, PyObject *spec) {
-                (void)self; (void)spec;
+            static PyObject *fmt(PyObject *captures, PyObject *args) {
+                (void)captures; (void)args;
                 return py_str_new("custom-format", 13);
             }
 
@@ -30,7 +30,7 @@ def test_format_runtime_builtin_and_user_dunder(tmp_path, pcc_runtime_archive):
                 if (strcmp(py_str_utf8(hex), "ff") != 0) return 1;
 
                 PyClassObject *cls = py_class_new("Fmt", NULL, 0, NULL, 0);
-                py_class_add_method(cls, "__format__", (PyObject *)(uintptr_t)fmt);
+                py_class_add_method(cls, "__format__", py_func_new((void *)(uintptr_t)fmt, NULL));
                 PyObject *obj = py_instance_new(cls);
                 PyObject *out = py_obj_format(obj, py_str_new("", 0));
                 if (strcmp(py_str_utf8(out), "custom-format") != 0) return 2;

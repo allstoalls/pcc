@@ -58,7 +58,10 @@ int main(void){
   long long itemrc=pcc_capi_refcnt(roots[2]);
   py_tuple_set_item(roots[0],0,roots[2]);
   if(pcc_capi_refcnt(roots[2])!=itemrc||py_tuple_len(roots[0])!=0)return 16;
+  /* It takes a reference, also when it fails. */
+  py_incref(roots[2]);
   if(PyTuple_SetItem(roots[0],0,roots[2])!=-1||!py_err_occurred())return 17;
+  if(pcc_capi_refcnt(roots[2])!=itemrc)return 24;
   py_clear_exception();
   if(PyTuple_New(-1)!=0||!py_err_occurred())return 18;
   py_clear_exception();

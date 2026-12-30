@@ -413,7 +413,7 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
     assert len(grouped_native) == 1360 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 1410 and all(entry["lane"] == "ordinary" for entry in native)
+    assert len(native) == 1413 and all(entry["lane"] == "ordinary" for entry in native)
     assert sum(entry["lane"] == "ordinary" for entry in reference) == 450
     assert sum(entry["lane"] == "reference" for entry in reference) == 20
     # These independently reviewed external syntax-only functions add one

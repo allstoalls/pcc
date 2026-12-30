@@ -507,13 +507,13 @@ def emit_module_not_found(host, module_name: str, span) -> None:
 
 
 class ExceptionLoweringMixin:
-    def _begin_handled_exception_scope(self, exception_slot, preserve=False):
+    def _begin_handled_exception_scope(self, exception_slot, preserve=False, suspends=True):
         visible = exception_slot
         if preserve:
             # Exception selection and finally must retain the original
             # independently of the replaceable sys.exception() value.
             original = self.builder.load(exception_slot, name=self._fresh("handled.original"))
-            if self._generator_ctx_stack:
+            if suspends and self._generator_ctx_stack:
                 frames = self._generator_ctx_stack[-1]["frame_slots"]
                 for name, frame in frames.items():
                     if frame[1] is exception_slot:
@@ -1638,7 +1638,9 @@ class ExceptionLoweringMixin:
         The original exception survives class evaluation and its error edges.
         A generator uses the handler's preplanned frame slot so suspension saves
         the exception and a fresh resume activation can reload it. Ordinary
-        functions use an owned local root with balanced exit cleanup.
+        functions use an owned local root with balanced exit cleanup, and so
+        does a generator for a match that the compiler adds: it passes no
+        frame slot, and its class name cannot suspend.
         """
         original = self.builder.call(
             self.runtime["py_current_exception"], [],
@@ -1652,7 +1654,7 @@ class ExceptionLoweringMixin:
                 self.runtime["pcc_gc_store_root"],
                 [self._as_gc_ptr(root), original],
             )
-        scope = self._begin_handled_exception_scope(root, True)
+        scope = self._begin_handled_exception_scope(root, True, frame_slot is not None)
         self.builder.call(self.runtime["py_clear_exception"], [])
         error_bb = self.current_function.append_basic_block(
             name=self._fresh("except.class.error"),

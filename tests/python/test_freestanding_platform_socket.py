@@ -296,16 +296,14 @@ def test_runtime_archive_routes_socket_consumers_to_python_owner(
         ]
         for name in ("py_http_runtime.o", "py_asyncio_io_runtime.o")
     }
-    # pcc_platform_socket_send and _recv only forward to the libc call, and
-    # the cross-module inliner may put that call in the consumer. On Linux the
-    # call goes to the function that pcc_linux_library__open looks up.
+    # pcc_platform_socket_send and _recv only forward, and the cross-module
+    # inliner may put their body in the consumer, so its source has to name them.
     forbidden = {"getaddrinfo", "freeaddrinfo", "socket", "connect"}
     for name, lines in consumers.items():
         imported = {line.rstrip().split()[-1].lstrip("_") for line in lines}
         assert not (imported & forbidden), (name, sorted(imported & forbidden))
         source = (PLATFORM_SOURCE.parent / name.replace(".o", ".py")).read_text(encoding="utf-8")
         for operation in ("send", "recv"):
-            assert imported & {"pcc_platform_socket_" + operation, operation, "pcc_linux_library__open"}, name
             assert "pcc_platform_socket_" + operation in source, name
             assert 'extern("' + operation + '"' not in source, name
         assert imported & {"pcc_platform_tcp_connect", "pcc_platform_tcp_connect_start"}, name

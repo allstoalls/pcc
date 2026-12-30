@@ -913,6 +913,10 @@ def test_marker_platform_compiler_uses_only_admitted_bundle(tmp_path, monkeypatc
     (research / gate.FROZEN_SOURCE).write_text('inert')
     monkeypatch.setattr(gate, 'FROZEN_SHA256', gate.digest(research / gate.FROZEN_SOURCE))
     monkeypatch.setattr(runtime_fixture_provenance, '_verified_test_runtime_archive', lambda *a, **kw: None)
+    from pcc.runtime import shared_managed_build
+    companions = []
+    monkeypatch.setattr(shared_managed_build, 'managed_runtime_objects',
+                        lambda _root, output, target, enabled: companions.append((output, target, enabled)))
     monkeypatch.setattr(gate, 'prepare_shared_input', lambda *a: None)
     def guarded(directory, marker, env, platform, **options):
         assert env['PCC_PLATFORM_TEST_COMPILER'] == env['PCC_TEST_COMPILER'] == str(compiler)
@@ -938,6 +942,7 @@ def test_marker_platform_compiler_uses_only_admitted_bundle(tmp_path, monkeypatc
     else:
         assert gate.run(args)['status'] == 'PASS'
         assert len(admitted) == len(executions) == 1
+        assert companions == ([(str(tmp_path), manifest['target'], True)] if shard else [])
         if not shard:
             # The admitted compiler fixture is inert. Reporting must take place
             # after the existing guard timing and never on an existing cancellation.
