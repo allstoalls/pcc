@@ -11,6 +11,7 @@ block or of an enclosing class are diagnosed.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.declarators import groups_function
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol, next_declaration_serial
 from pcc.frontends.cpp.templates import signature_key
@@ -23,6 +24,10 @@ def _name_ahead(parser):
     while tokens[index].kind == "ID" or tokens[index].value in ("*", "&", ":", "::") or (
             tokens[index].value.isalpha() and tokens[index].value not in ("return", "new", "delete", "operator")):
         index += 1
+    if index > start and groups_function(tokens, index):
+        while tokens[index].kind != "ID" or tokens[index + 1].value != "(":
+            index += 1
+        return index
     name = tokens[index - 1]
     if tokens[index].value != "(" or name.kind != "ID" or index - start < 2 or tokens[index - 2].value in (":", "::"):
         return None
@@ -31,7 +36,8 @@ def _name_ahead(parser):
 
 def ahead(parser):
     from pcc.frontends.cpp.constructors import _function_declaration_ahead
-    if parser.parsing_template or parser.template_function is not None or _name_ahead(parser) is None:
+    name = _name_ahead(parser)
+    if parser.parsing_template or parser.template_function is not None or name is None:
         return False
     with parser.cursor.tentative():
         try:
@@ -39,9 +45,9 @@ def ahead(parser):
             if not parser._is_type(parser._peek()):
                 return False
             dtype = parser._abstract_pointer_type(parser._type(check_lowering=False))
-            if is_class_type(dtype) or parser._peek().kind != "ID":
+            if is_class_type(dtype) or not groups_function(parser.cursor.tokens, parser.cursor.position) and parser._peek().kind != "ID":
                 return False
-            parser.cursor.take()
+            parser.cursor.position = name + 1
             parser._expect("(")
             return _function_declaration_ahead(parser)
         except CppDiagnostic:

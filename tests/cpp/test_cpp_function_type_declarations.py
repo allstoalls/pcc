@@ -63,12 +63,13 @@ def test_alias_function_linkage_is_not_name_linkage_or_alias_scope():
                  'using Copy=C; typedef void T(int);'
                  'int f(C*); int f(CPP*);')
     c, cpp = (parser.scope.names[n].dtype for n in ('C', 'CPP'))
-    assert c != cpp and c.parameters == cpp.parameters == ('int',)
+    # [dcl.link]/1 makes these two types. GCC and Clang make them one, and
+    # C libraries depend on it (test_cpp_function_results.py).
+    assert c == cpp and hash(c) == hash(cpp) and c.parameters == ('int',)
     assert parser.scope.names['Copy'].dtype is c
     assert parser.scope.names['T'].dtype == cpp
-    overloads = parser.scope.names['f'].overloads
-    assert len(overloads) == 2
-    assert {s.c_name for s in overloads} == {'_Z1fPFYviE', '_Z1fPFviE'}
+    function, = parser.scope.names['f'].overloads
+    assert function.c_name == '_Z1fPFviE'
 
 
 def test_parameter_cv_removal_function_adjustment_and_scope():

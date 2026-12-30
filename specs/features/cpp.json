@@ -555,6 +555,16 @@
       "id": "gnu.unnamed-fields",
       "title": "Unnamed Structure and Union Fields",
       "url": "https://gcc.gnu.org/onlinedocs/gcc/Unnamed-Fields.html"
+    },
+    {
+      "id": "dcl.meaning",
+      "title": "Meaning of declarators [dcl.meaning]",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/dcl.meaning"
+    },
+    {
+      "id": "dcl.link",
+      "title": "Linkage specifications [dcl.link]",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/dcl.link"
     }
   ],
   "features": [
@@ -6990,6 +7000,37 @@
           {
             "path": "pcc/frontends/cpp/retained_templates.py",
             "sha256": "b3bed175c7fa8eac5ac8ccf127615fc84193652ea430af9da28c4d72813f439f"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.functions.function-pointer-results",
+      "title": "Functions that return a pointer to a function",
+      "chapter_ids": [
+        "dcl.meaning",
+        "dcl.link"
+      ],
+      "scope": "A function, member function, virtual function, friend, function template or block declaration can return a pointer or reference to a function or an array without an alias, as in int (*pick(bool))(int). A trailing result type can be such a pointer. The language linkage is no part of a function type, as in GCC and Clang, so callbacks of C and C++ linkage have one type and one mangled name. Not a result that points to a noexcept function, a constexpr function of this form in a constant expression, or a definition outside a class template. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_function_results.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_function_results.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_function_results.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:421ccf679da45826d3e1dae570678f7d8b0e6fb338785ecf25a790a4a874e806",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/declarators.py",
+            "sha256": "4f45fe651a042cdbf6cf35fecd7d1caae02cc9ca7a39d6df25edb5f5fb8bb8db"
+          },
+          {
+            "path": "pcc/frontends/cpp/types.py",
+            "sha256": "e0885315658390a6f4beca8577507f6986f73202c9eeeee25f800c086708ac07"
           }
         ]
       },

@@ -734,7 +734,10 @@ results, also in tables at namespace scope (`function_pointers.py`). The target
 type selects one function of an overload set or one specialization of a function
 template, also as an argument of an overloaded function (`overload_sets.py`,
 [tests](../tests/cpp/test_cpp_overload_sets.py)). No analysis assumes that a call
-through a pointer cannot throw. Functions with an ellipsis are diagnosed. In the templates that
+through a pointer cannot throw. Functions with an ellipsis are diagnosed.
+A function can return such a pointer without an alias, as in `int (*pick(bool))(int)`
+([tests](../tests/cpp/test_cpp_function_results.py)). As in GCC and Clang, the language linkage is no
+part of a function type, so a C++ definition matches its declaration in `extern "C"`. In the templates that
 are bound per specialization the type can be dependent, as in `R (*)(A...)`, and a call deduces it.
 A reference can refer to a function ([tests](../tests/cpp/test_cpp_function_references.py)), but it
 cannot be a member.
@@ -1154,8 +1157,8 @@ for the arithmetic types, enumerations and pointers ([tests](../tests/cpp/test_c
 object, or a pointer to one, as the first argument, but not with a `reference_wrapper`. `bind`,
 `mem_fn`, `target_type` and pointers to data members are not provided.
 
-`<cstdlib>` calls the C library's `qsort`, `bsearch`, `atexit` and
-`at_quick_exit` with callbacks of C or C++ linkage, and declares each overload of
+`<cstdlib>` declares the C library's `qsort`, `bsearch`, `atexit` and
+`at_quick_exit`, which take callbacks of C or C++ linkage, and each overload of
 `std::abs` and `std::div`
 ([tests](../tests/cpp/test_cpp_cstdlib_callbacks.py)).
 

@@ -23,6 +23,7 @@ defined.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.deduced_results import bind_member
+from pcc.frontends.cpp.declarators import groups_function
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import unqualified
@@ -210,6 +211,13 @@ def _defaulted_destructor_ahead(tokens, index):
     return tokens[index].value == "~" and _deleted_ahead(tokens, index, defaulted=True)
 
 
+def _grouped_function_ahead(tokens, index):
+    """Whether the member at `index` is a function with a declarator such as `(*name(A))(B)`."""
+    while tokens[index].value not in ("(", ";", "{", "=", "[", ":") and tokens[index].kind != "EOF":
+        index += 1
+    return tokens[index].value == "(" and groups_function(tokens, index)
+
+
 def _function_ahead(tokens, index):
     """Whether the member declaration at `index` declares a function."""
     while tokens[index].value not in ("(", "=", "{", ";"):
@@ -277,7 +285,7 @@ def belongs(parser, pattern, partial):
             return True
         if _ref_qualified_ahead(tokens, start) or _operator_ahead(tokens, start, pattern.name) or _class_template_member(parser, tokens, start):
             return True
-        if _class_result_ahead(parser, tokens, start):
+        if _class_result_ahead(parser, tokens, start) or _grouped_function_ahead(tokens, start):
             return True
         if _exception_specification_ahead(tokens, start, pattern.name):
             return True

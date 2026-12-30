@@ -1,8 +1,8 @@
 """C library functions that take a callback, and the overloads of std::abs and std::div.
 
 N4659 [alg.c.library], [support.start.term], [c.math.abs]. A callback can have
-C or C++ language linkage. The C library defines one function, which the
-owned <cstdlib> calls for both.
+C or C++ language linkage. As in GCC and Clang, the linkage is no part of the
+function type, so the one function of the C library takes both.
 """
 import pytest
 

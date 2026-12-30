@@ -124,8 +124,12 @@ class PlaceholderType:
 class FunctionType:
     """Function type identity, independent of an entity's name linkage.
 
-    N4659 [dcl.fct], [dcl.link]. Callback declarations retain this structure
+    N4659 [dcl.fct]. Callback declarations retain this structure
     through the C AST projection; it is never replaced by an object pointer.
+
+    [dcl.link]/1 makes the language linkage a part of the type. GCC and Clang
+    do not, and C libraries define functions that their headers declare in
+    `extern "C"`, so the linkage takes no part in the identity or the mangling.
     """
     def __init__(self, result, parameters, language_linkage="C++"):
         self.result = result
@@ -134,11 +138,10 @@ class FunctionType:
 
     def __eq__(self, other):
         return (isinstance(other, FunctionType) and self.result == other.result
-                and self.parameters == other.parameters
-                and self.language_linkage == other.language_linkage)
+                and self.parameters == other.parameters)
 
     def __hash__(self):
-        return hash((FunctionType, self.result, self.parameters, self.language_linkage))
+        return hash((FunctionType, self.result, self.parameters))
 
 
 class MemberPointerType:
@@ -512,8 +515,7 @@ def _mangle_type(dtype, substitutions):
     elif isinstance(dtype, ArrayType):
         encoded = "A" + ("" if dtype.bound is None else str(dtype.bound)) + "_" + _mangle_type(dtype.element, substitutions)
     elif isinstance(dtype, FunctionType):
-        encoded = ("F" + ("Y" if dtype.language_linkage == "C" else "")
-                   + _mangle_type(dtype.result, substitutions)
+        encoded = ("F" + _mangle_type(dtype.result, substitutions)
                    + ("".join(_mangle_type(p, substitutions) for p in dtype.parameters) or "v") + "E")
     elif isinstance(dtype, MemberPointerType):
         encoded = "M" + _mangle_type(dtype.owner, substitutions)

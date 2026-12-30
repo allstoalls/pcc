@@ -252,7 +252,7 @@ def type_key(dtype):
         return ("array", type_key(dtype.element),
                 type_key(bound.parameter) if isinstance(bound, ArrayBoundParameter) else bound)
     if isinstance(dtype, FunctionType):
-        return ("function", type_key(dtype.result), tuple(map(type_key, dtype.parameters)), dtype.language_linkage)
+        return ("function", type_key(dtype.result), tuple(map(type_key, dtype.parameters)))
     if isinstance(dtype, MemberPointerType):
         return ("member-pointer", type_key(dtype.owner), type_key(dtype.function), dtype.const)
     if getattr(dtype, 'cpp_template_id_pattern', False):

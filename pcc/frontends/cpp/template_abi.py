@@ -133,7 +133,7 @@ def mangle_template_type(dtype, substitutions, private=False):
     elif not isinstance(dtype, ArrayType) and qualifier_code(dtype):
         encoded = qualifier_code(dtype) + encode(unqualified(dtype))
     elif isinstance(dtype, FunctionType):
-        encoded = ('F' + ('Y' if dtype.language_linkage == 'C' else '') + encode(dtype.result)
+        encoded = ('F' + encode(dtype.result)
                    + (''.join(encode(p) for p in dtype.parameters) or 'v') + 'E')
     elif isinstance(dtype, PointerType):
         encoded = 'P' + encode(dtype.pointee)

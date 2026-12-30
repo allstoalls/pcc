@@ -28,10 +28,8 @@ def test_cstdlib_preprocessing_is_owned_and_byte_stable(monkeypatch):
 def test_cstdlib_does_not_strip_unsupported_declaration_semantics():
     text = HEADER.read_text()
     for declaration in ('using __pcc_c_exit_handler = void();',
-                        'using __pcc_cpp_exit_handler = void();',
                         '[[noreturn]] void abort() noexcept;',
                         'int atexit(__pcc_c_exit_handler*) noexcept;',
-                        'int atexit(__pcc_cpp_exit_handler*) noexcept;',
                         'double strtod(const char*, char**);',
                         'int mbtowc(wchar_t*, const char*, size_t);',
                         'div_t div(int, int);', 'ldiv_t div(long, long);'):
@@ -50,7 +48,7 @@ def test_cstdlib_has_complete_typed_declarations_not_runtime_implementations():
     assert parser.scope.names['div'].overloads[0].dtype is parser.scope.names['div_t'].dtype
     assert parser.scope.names['abort'].overloads[0].nonthrowing
     assert parser.scope.names['abort'].overloads[0].noreturn
-    assert len(parser.scope.names['std'].namespace_scope.names['atexit'].overloads) == 2
+    assert len(parser.scope.names['std'].namespace_scope.names['atexit'].overloads) == 1
     assert 'posix_memalign' in parser.scope.names
     assert 'posix_memalign' not in preprocess_cpp('#include <cstdlib>\n', target_triple='x86_64-pc-windows-msvc')
     assert not any(s.defined for name in ('malloc','strtod','div','abort')

@@ -16,7 +16,7 @@ from pcc.frontends.c.parse.plyparser import Coord
 from pcc.support.instantiation import InstanceRegistry
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.declarators import (
-    DeclaratorParser, check_reference_chunks, parse_cv_qualifiers, parse_qualified_name,
+    Declarator, DeclaratorParser, check_reference_chunks, groups_function, parse_cv_qualifiers, parse_qualified_name,
 )
 from pcc.frontends.cpp.sema import (
     HIDES_TAGS, Scope, Symbol, argument_dependent_lookup, resolve_overload,
@@ -55,7 +55,7 @@ from pcc.frontends.cpp.types import (
     pointer_type, qualify_const, qualify_volatile, restrict_qualified, unqualified, VolatileType, volatile_qualified,
 )
 from pcc.frontends.cpp.inline_methods import define_outside
-from pcc.frontends.cpp.parameter_packs import require_implemented
+from pcc.frontends.cpp.parameter_packs import balanced_end, require_implemented
 from pcc.frontends.cpp.string_literals import encoding_prefix
 from pcc.frontends.cpp.elaborated_types import CLASS_KEYS, class_ahead
 from pcc.frontends.cpp.user_literals import joined
@@ -1192,13 +1192,23 @@ class CppParser:
             from pcc.frontends.cpp.member_pointers import ahead as member_pointer_ahead
             if self._peek().value == "(" and member_pointer_ahead(self, self.cursor.position + 1):
                 return True
+            start = self.cursor.position
             try:
                 self._declarator(dtype, parse_arrays=False)
             except CppDiagnostic:
                 # A type followed by a failed declarator is not permission to
                 # reinterpret unsupported pointer/reference syntax as a value.
-                return pointer_prefix
+                self.cursor.position = start
+                return pointer_prefix or self._nested_function_declarator_ahead()
             return self._peek().value in (";", "=", "(", ",", "[", "{") or (allow_range and self._peek().value == ":")
+
+    def _nested_function_declarator_ahead(self):
+        """Whether `(*(*p)(A))(B)` or `(*f(A))(B)` follows. No expression has this form after a type."""
+        try:
+            chunks = self._type_declarator().parse().chunks
+        except CppDiagnostic:
+            return False
+        return sum(chunk.kind == "function" for chunk in chunks) > 1
 
     @staticmethod
     def _scalar_type(name, dtype, coord):
@@ -1954,7 +1964,11 @@ class CppParser:
             self.signature_parameters = ((template_parameters, declaration_scope, *parameter_symbols)
                                          if retained else None)
             try:
-                result_type = self._abstract_pointer_type(self._type(check_lowering=False))
+                result_type = self._type(check_lowering=False)
+                if self._peek().value == "(" and not retained:
+                    result_type = self._alias_declarator_type(self._type_declarator().parse_abstract(), result_type)
+                else:
+                    result_type = self._abstract_pointer_type(result_type)
             finally:
                 self.dependent_member_types = self.function_template_type_patterns = False
                 self.signature_parameters = None
@@ -1963,17 +1977,45 @@ class CppParser:
         from pcc.frontends.cpp.deleted_functions import declaration_ahead as bodyless_ahead
         bodyless_declaration = not template_parameters and bodyless_ahead(self)
         from pcc.frontends.cpp.objects import parenthesized_ahead
+        grouped = groups_function(self.cursor.tokens, self.cursor.position)
         function_pointer_object = (constexpr is None and not retained and not template_parameters
-                                   and member_definition is None and not trailing_result
+                                   and member_definition is None and not trailing_result and not grouped
                                    and (self._function_pointer_declarator_ahead() or parenthesized_ahead(self)))
+        named_at = None
+
+        def on_name(name):
+            nonlocal named_at
+            named_at = self.cursor.position
+            return declarator_name(name)
+
+        def clause():
+            # The one after the name belongs to the function, and the others to the type of its result.
+            if self.cursor.position == named_at + 1:
+                return parameter_clause()
+            from pcc.frontends.cpp.member_template_calls import signature_operation
+            read = self._sizeof_parameter_syntax
+            return signature_operation(self, read) if template_parameters else read()
+
+        def noexcept_clause():
+            clause_end = self.cursor.position
+            while self.cursor.tokens[clause_end - 1].value in ("const", "volatile", "&", "&&"):
+                clause_end -= 1
+            if clause_end != balanced_end(self.cursor.tokens, named_at):
+                raise CppDiagnostic("cpp.unsupported.exceptions",
+                                    "a result that points to a noexcept function is not implemented", self._peek().coord)
+            return self._declaration_noexcept(retained, None if self.parsing_template
+                                              else parent.definition if befriending else member_definition)
         try:
-            declarator = None if function_pointer_object else DeclaratorParser(self.cursor, lambda: declaration_name(self), parameter_clause, self._array_bound,
-                                          on_name=declarator_name,
-                                          parse_noexcept=lambda: self._declaration_noexcept(
-                                              retained, None if self.parsing_template
-                                              else parent.definition if befriending else member_definition),
+            declarator = None if function_pointer_object else DeclaratorParser(self.cursor, lambda: declaration_name(self), clause, self._array_bound,
+                                          on_name=on_name, parse_noexcept=noexcept_clause,
                                           parse_trailing_type=trailing_type if trailing_result else None).parse()
             is_function = declarator is not None and any(chunk.kind == "function" for chunk in declarator.chunks)
+            if is_function and grouped and any(chunk.kind == "function" for chunk in declarator.chunks[1:]):
+                from pcc.frontends.cpp.member_template_calls import signature_operation
+                outer = Declarator(None, declarator.chunks[1:], declarator.coord), result_type
+                result_type = (signature_operation(self, self._alias_declarator_type, *outer) if template_parameters
+                               else self._alias_declarator_type(*outer))
+                declarator = Declarator(declarator.name, declarator.chunks[:1], declarator.coord)
             self._inert_attributes()
             # A class-qualified object declarator names a static data member.
             if declarator is None:

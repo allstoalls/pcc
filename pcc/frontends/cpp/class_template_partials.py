@@ -159,7 +159,6 @@ def match(partial, arguments):
                 return None
         elif isinstance(pattern, FunctionType):
             if (not isinstance(actual, FunctionType)
-                    or pattern.language_linkage != actual.language_linkage
                     or len(pattern.parameters) != len(actual.parameters)):
                 return None
             pending.append((pattern.result, actual.result))

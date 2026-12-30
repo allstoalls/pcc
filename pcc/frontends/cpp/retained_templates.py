@@ -30,6 +30,7 @@ this lane.
 """
 from pcc.frontends.cpp.alias_templates import names_alias
 from pcc.frontends.cpp.closures import introducer_ahead
+from pcc.frontends.cpp.declarators import groups_function
 from pcc.frontends.cpp.deduced_results import bind_template
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.elaborated_types import CLASS_KEYS
@@ -297,7 +298,7 @@ def declarator_ahead(parser, parameters):
     from pcc.frontends.cpp.template_defaults import named_symbol, names_template
     names = _type_names(parameters)
     tokens, index = parser.cursor.tokens, parser.cursor.position
-    specifiers, depth, opening, closed = set(), 0, None, False
+    specifiers, depth, opening, closed, grouped = set(), 0, None, False, False
     if class_result_ahead(parser, index):
         specifiers.update(("class value", "class result"))
     result = index
@@ -333,6 +334,11 @@ def declarator_ahead(parser, parameters):
             specifiers.add(value)
         elif value == "(":
             if not depth and opening is None:
+                if groups_function(tokens, index):  # `(*name(A))(B)`: the group is not the clause.
+                    specifiers.add("callback")
+                    while tokens[index + 1].value != "(" or tokens[index].kind != "ID":
+                        index += 1
+                    grouped, index = True, index + 1
                 opening = index
             depth += 1
         elif value == ")":
@@ -340,6 +346,9 @@ def declarator_ahead(parser, parameters):
                 specifiers.add("unnamed parameter")
             depth -= 1
             closed = closed or not depth
+            if grouped and not depth:
+                while tokens[index + 1].value not in ("{", ";", ":") and tokens[index + 1].kind != "EOF":
+                    index += 1
         elif value == "operator" and opening is None and not depth:
             index = name_end(tokens, index)
             if tokens[index].value != "(":

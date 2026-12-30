@@ -40,7 +40,7 @@ def test_stdlib_exposes_the_same_global_and_std_overload_entities(includes, monk
     parser = CppParser(target_triple=TARGET)
     parser.parse(pp, 'stdlib-declarations.cpp')
     standard = parser.scope.names['std'].namespace_scope.names
-    for name, count in [('atexit', 2), ('at_quick_exit', 2), ('bsearch', 2), ('qsort', 2),
+    for name, count in [('atexit', 1), ('at_quick_exit', 1), ('bsearch', 1), ('qsort', 1),
                         ('abs', 6), ('div', 3)]:
         global_group = parser.scope.names[name].overloads
         assert len(global_group) == len(standard[name].overloads) == count

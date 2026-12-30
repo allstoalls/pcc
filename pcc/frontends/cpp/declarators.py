@@ -320,6 +320,24 @@ class DeclaratorParser:
         return Declarator(name, chunks, start.coord)
 
 
+def groups_function(tokens, index):
+    """Whether the declarator at `index` names a function whose result a parenthesized group continues.
+
+    `(*f(A))(B)` is a function that returns a pointer to a function, `(*p)(B)` is an object.
+    A parameter clause such as `(T (&a)[2])` has no operator before its first name.
+    """
+    opened = grouped = False
+    while tokens[index].value in ("*", "&", "&&", "(") + _POINTER_QUALIFIERS:
+        grouped = grouped or opened and tokens[index].value != "("
+        opened = opened or tokens[index].value == "("
+        index += 1
+    while tokens[index].kind == "ID" or tokens[index].value == "::" or separator_at(tokens, index):
+        if tokens[index].kind == "ID" and tokens[index + 1].value == "(":
+            return grouped
+        index += 1 + separator_at(tokens, index)
+    return False
+
+
 def require_plain_name(declarator):
     """Capability boundary: syntax success is not permission to lower a type."""
     name = declarator.name

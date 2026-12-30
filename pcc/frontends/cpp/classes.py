@@ -1065,6 +1065,18 @@ def _parse_class_definition(parser, keyword, dtype, *, outside=False):
                     if not parser._accept(","):
                         break
                     continue
+                from pcc.frontends.cpp.declarators import groups_function
+                if groups_function(parser.cursor.tokens, parser.cursor.position):
+                    if prior_data:
+                        _unsupported(parser._peek(), "mixed data/function declarator lists are not implemented")
+                    if mutable:
+                        raise CppDiagnostic("cpp.invalid-mutable", "mutable applies only to data members", token.coord)
+                    if alignment:
+                        raise CppDiagnostic("cpp.invalid-alignment", "alignas applies only to data members", token.coord)
+                    parser.cursor.position = member_start
+                    _append_member(definition, parser._function(member_definition=definition))
+                    function_member = True
+                    break
                 # add_member() requires trivial special members of an array's class.
                 member, member_type = parser._declarator(
                     base, allow_class_element=True, parse_name=lambda: declaration_name(parser))
