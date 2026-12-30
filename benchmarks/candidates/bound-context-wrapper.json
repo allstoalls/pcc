@@ -1,0 +1,44 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "issue": 334,
+ "paths": [
+  "pcc/stdlib/contextlib.py",
+  "pcc/stdlib/functools.py"
+ ],
+ "hypothesis": "Apply the stock context manager decorator to a fresh helper without a transient partial. Read the six assigned attributes and one attribute dictionary from the underlying exact Python function, but store the bound method itself as __wrapped__ last. On 3a7ae0a7e, 1122 of 7565 samples are in factory creation and another 699 in the decorator call outside update_wrapper. Another 1459 are in a single getattr dispatch in update_wrapper. This envelope is 43.36%, leaving at best about 5.21 times CPython from 17.74 versus 1.93 microseconds. Saving 69% of the first two parts and 30% of the third projects a 22.4% reduction. Expect to avoid one partial, the merged keyword dictionary and at least one call tuple per bound factory. Replace seven repeated method-to-function resolutions with one __func__ read. Keep all observations of the function metadata live and preserve the fallback for modified defaults, callables and partial construction.",
+ "mechanism": {
+  "metric": "managed allocations per bound_context iteration",
+  "direction": "decrease",
+  "probe": "Run the registered library workload unmodified at 64, 256 and 1024. Check wrapper identity, metadata, changed attributes, annotations and exception behavior on dynamic sync and async context managers."
+ },
+ "commits": [
+  "57636fcb28a091b116088ed059c33f8b706a83ba"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "75a8f1ceabbd6b6370571aef4493750985653f91",
+   "workload": "library group verification, pcc0 macOS arm64",
+   "metric": "instructions retired per launch",
+   "before": 17882387372,
+   "after": 16020578505,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8230875530",
+   "note": "At every size the change removed 13 allocations per bound context wrapper. Four native checks and 12 host checks passed. The native and host proofs agreed on 175 declarations, with 178 in independent replay. This is a mechanism screen only."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "75a8f1ceabbd6b6370571aef4493750985653f91",
+   "workload": "python.stdlib.bound-generator-context, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 16654.06247965495,
+   "after": 10042.262176513672,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/library.py",
+   "note": "96 batches, 5/5 wins, -39.70% elapsed, 1.16% control noise. Independent control 16618.61 ns, CPython 1872.55 ns. Maximum admitted background CPU 15.08%. Rechecked update_wrapper with the matching checkout and archive. No new resolved instruction increase against the preceding integrated build. Retain the earlier alerts. Report SHA-256 3600d58f2a8d5b2dee5e5b48a3c51c1bd5be54057d712b2612cfc65127f2b8d8."
+  }
+ ]
+}
