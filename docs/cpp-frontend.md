@@ -370,6 +370,11 @@ and has `std::cmp_less`, `std::in_range` and the other integer comparisons of C+
 
 ### Class templates and member templates bound per specialization
 
+A type in a template can be written with its class-key, as in
+`template<class T> struct S make(T)` ([tests](../tests/cpp/test_cpp_class_key_types.py)). Such a
+template is a function template. A class-key before a dependent qualified name, as in
+`struct T::B`, is diagnosed.
+
 A qualified name can declare a specialization or the definition of a class template in an
 enclosing namespace, as in `template<> struct std::hash<Key>`
 ([tests](../tests/cpp/test_cpp_outer_specializations.py)).

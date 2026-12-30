@@ -14,6 +14,7 @@ template ([temp.over.link]) and gives the symbol names of the variants. Overload
 resolution replaces it with the variant for the call.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.elaborated_types import class_ahead
 from pcc.frontends.cpp.pack_expansion import Expansion, Group, clauses, ellipsis, read, unsupported
 from pcc.frontends.cpp.sema import Symbol, retained_serial
 from pcc.frontends.cpp.types import (
@@ -105,7 +106,7 @@ def ahead(parser):
     """Whether the template parameters at the cursor declare a pack of a function template."""
     tokens = parser.cursor.tokens
     after, pack = header_end(tokens, parser.cursor.position)
-    return (pack and tokens[after].value not in ("using", "class", "struct", "union", "friend", "template")
+    return (pack and tokens[after].value not in ("using", "friend", "template") and not class_ahead(tokens, after)
             and _parameters(tokens, after) is not None)
 
 

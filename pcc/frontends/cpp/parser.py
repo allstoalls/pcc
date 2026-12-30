@@ -23,7 +23,7 @@ from pcc.frontends.cpp.sema import (
 )
 from pcc.frontends.cpp.classes import (
     ClassType, c_class_type, default_initialize,
-    elaborated_type_ahead, is_class_type, member_access, parse_class,
+    is_class_type, member_access, parse_class,
     outer_object, parse_elaborated_alias_type, parse_elaborated_type,
     project_class_declarations, require_complete,
 )
@@ -57,6 +57,7 @@ from pcc.frontends.cpp.types import (
 from pcc.frontends.cpp.inline_methods import define_outside
 from pcc.frontends.cpp.parameter_packs import require_implemented
 from pcc.frontends.cpp.string_literals import encoding_prefix
+from pcc.frontends.cpp.elaborated_types import CLASS_KEYS, class_ahead
 from pcc.frontends.cpp.user_literals import joined
 from pcc.frontends.cpp.retained_types import here as retained_type_ahead, take as take_retained_type
 from pcc.frontends.cpp.template_id_members import names_parameter_member, parameter_member_type
@@ -66,7 +67,6 @@ from pcc.frontends.cpp.templates import (
 )
 
 
-_CLASS_KEYS = ("class", "struct", "union")
 _KEYWORDS = frozenset(
     "alignas alignof and and_eq asm auto bitand bitor bool break case catch char "
     "char16_t char32_t class compl const constexpr const_cast continue decltype "
@@ -475,7 +475,7 @@ class CppParser:
                 declarations.extend(self._linkage_specification())
             elif value == "namespace" or (value == "inline" and self.cursor.tokens[self.cursor.position + 1].value == "namespace"):
                 declarations.extend(self._namespace())
-            elif value in _CLASS_KEYS and not elaborated_type_ahead(self):
+            elif class_ahead(self.cursor.tokens, self.cursor.position):
                 declaration = parse_class(self)
                 declarations.extend(project_class_declarations(declaration, self.last_class_definition))
             elif value == "enum" and declared_alone(self):
@@ -762,7 +762,7 @@ class CppParser:
                 return False
             symbol = self._type_symbol()
             return symbol is not None and symbol.kind in ("type", "template-type", "class-template", "alias-template")
-        if token.value in _CLASS_KEYS or token.value == "enum":  # [dcl.type.elab]
+        if token.value in CLASS_KEYS or token.value == "enum":  # [dcl.type.elab]
             following = self.cursor.tokens[self.cursor.position + 1]
             return following.kind == "ID" or following.value in (":", "::")
         return False
@@ -778,7 +778,7 @@ class CppParser:
         if self.parsing_template and contains_array(dtype) and not (
                 member_signature and isinstance(dtype, ReferenceType) and array_type(dtype.referent)):
             raise CppDiagnostic("cpp.unsupported.array-templates", "array template typing/deduction is not implemented", token.coord)
-        if self.parsing_template and is_enum_type(nominal) and not self.dependent_member_types:
+        if self.parsing_template and is_enum_type(nominal) and not (self.dependent_member_types or member_signature):
             raise CppDiagnostic("cpp.unsupported.enum-templates",
                                 "enum-related template semantics are not implemented", token.coord)
         if (self.parsing_template and getattr(self, 'class_template_method', None) is None
@@ -808,7 +808,7 @@ class CppParser:
             from pcc.frontends.cpp.placeholder_types import ahead, unsupported
             if ahead(self):
                 unsupported(token.coord, "a placeholder type is not implemented in this declaration")
-        if not self._is_type(token) and token.value not in _CLASS_KEYS and token.value != "enum":
+        if not self._is_type(token) and token.value not in CLASS_KEYS and token.value != "enum":
             if token.value == "auto":
                 from pcc.frontends.cpp.placeholder_types import unsupported
                 unsupported(token.coord, "a placeholder type is not implemented in this declaration")
@@ -853,9 +853,9 @@ class CppParser:
                 from pcc.frontends.cpp.type_traits_queries import underlying_type
                 dtype = underlying_type(self)
             elif (alias_declarations is not None and not words and dtype is None
-                  and value in _CLASS_KEYS and not requires_typename):
+                  and value in CLASS_KEYS and not requires_typename):
                 dtype = parse_elaborated_alias_type(self, alias_declarations, typedef=typedef)
-            elif not words and dtype is None and value in _CLASS_KEYS and not requires_typename:
+            elif not words and dtype is None and value in CLASS_KEYS and not requires_typename:
                 dtype = parse_elaborated_type(self)
             elif not words and dtype is None and value == "enum" and not requires_typename:
                 dtype = parse_enum_specifier(self, typedef=typedef)
@@ -1124,7 +1124,7 @@ class CppParser:
         if tokens[index].value != "(":
             return False
         first = tokens[index + 1]
-        if first.value in (")", "...") or first.value in _CLASS_KEYS:
+        if first.value in (")", "...") or first.value in CLASS_KEYS:
             return True
         with self.cursor.tentative():
             self.cursor.position = index + 1
@@ -1158,8 +1158,8 @@ class CppParser:
         first = self._peek()
         if first.value in ("static", "thread_local", "alignas", "constinit"):
             return True
-        if first.value in (*_CLASS_KEYS, "enum") or first.value == "const" and (
-                self.cursor.tokens[self.cursor.position + 1].value in (*_CLASS_KEYS, "enum")):
+        if first.value in (*CLASS_KEYS, "enum") or first.value == "const" and (
+                self.cursor.tokens[self.cursor.position + 1].value in (*CLASS_KEYS, "enum")):
             return True  # no expression begins with one of these
         # A single builtin followed by a plain declarator name and its
         # delimiter needs no tentative AST. The committed parse still
@@ -1490,7 +1490,7 @@ class CppParser:
             if self._accept(">"):
                 if member_definition is not None:
                     self._unsupported(keyword, "explicit specializations in a class are not implemented")
-                if self._peek().value not in ("class", "struct"):
+                if not class_ahead(self.cursor.tokens, self.cursor.position):
                     from pcc.frontends.cpp.explicit_specializations import parse as parse_specialization
                     self.scope, self.parsing_template = parent, False
                     return parse_specialization(self)
@@ -1566,9 +1566,10 @@ class CppParser:
             from pcc.frontends.cpp.function_arguments import dependent_parameter, lane_parameter, pointer_parameter
             if any(isinstance(parameter, ValueParameter) and lane_parameter(parameter)
                    and not is_enum_type(parameter.dtype) and not (
-                    self._peek().value in ("class", "struct")
+                    class_ahead(self.cursor.tokens, self.cursor.position)
                     and (dependent_parameter(parameter) or pointer_parameter(parameter)))
-                   for parameter in parameters) and self._peek().value in ("class", "struct", "union", "using", "friend"):
+                   for parameter in parameters) and (self._peek().value in ("using", "friend")
+                                                     or class_ahead(self.cursor.tokens, self.cursor.position)):
                 raise CppDiagnostic("cpp.unsupported.non-type-template-parameters",
                                     "this pointer or dependent value parameter is implemented for class and function "
                                     "templates only", keyword.coord)
@@ -1589,7 +1590,7 @@ class CppParser:
             if self._peek().value == "using":
                 from pcc.frontends.cpp.alias_templates import parse_declaration as parse_alias_template
                 parse_alias_template(self, parameters, parent, member_definition)
-            elif self._peek().value in ("class", "struct", "union"):
+            elif class_ahead(self.cursor.tokens, self.cursor.position):
                 from pcc.frontends.cpp.class_templates import parse_declaration
                 parse_declaration(self, tuple(parameters), parent, member_definition=member_definition)
             else:
@@ -4739,7 +4740,7 @@ class CppParser:
                 from pcc.frontends.cpp.retained_types import partial_argument_here
                 nondeduced = partial_argument_here(self)
             if (template is None and kept is None and nondeduced is None
-                    and (self._peek().value in _CLASS_KEYS or self._peek().value == "enum")):
+                    and (self._peek().value in CLASS_KEYS or self._peek().value == "enum")):
                 is_type_argument = True  # `struct X`, which can declare X.
             elif template is None and kept is None and nondeduced is None and self._is_type(self._peek()):
                 try:

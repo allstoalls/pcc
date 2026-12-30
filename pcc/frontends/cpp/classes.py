@@ -30,6 +30,7 @@ from pcc.frontends.cpp.class_result_guards import pending_node, reject_pending
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import deduced_results
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.elaborated_types import names_type
 from pcc.frontends.cpp.constants import NOT_CONSTANT, glvalue_fact, not_constant, unmodeled
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import (
@@ -529,30 +530,6 @@ def _forward_declaration(dtype, coord):
     return c_ast.Decl(None, [], [], [], c_record(dtype, None, coord), None, None, coord)
 
 
-def elaborated_type_ahead(parser):
-    """A class-key whose name is used as a type, not declared or defined here."""
-    tokens, index = parser.cursor.tokens, parser.cursor.position + 1
-    if tokens[index].value == "alignas":
-        return False
-
-    def scope_separator(at):
-        if tokens[at].value == "::":
-            return 1
-        # A single colon begins a base-clause.
-        return 2 if tokens[at].value == ":" and tokens[at + 1].value == ":" else 0
-
-    index += scope_separator(index)
-    if tokens[index].kind != "ID":
-        return False
-    index += 1
-    while scope_separator(index) and tokens[index + scope_separator(index)].kind == "ID":
-        index += scope_separator(index) + 1
-    if tokens[index].value == "final":
-        # `struct S final {`, unless it is an object of that name.
-        return tokens[index + 1].value not in ("{", ":", ";", "final")
-    return tokens[index].value not in (";", "{", "<", ":")
-
-
 def _allocated(tokens, index):
     """Whether the type at `index` belongs to a new-expression."""
     index -= 1
@@ -575,11 +552,9 @@ def parse_elaborated_type(parser):
     from pcc.frontends.cpp.declarators import parse_qualified_name
 
     keyword = parser.cursor.take()
-    if parser.parsing_template:
-        _unsupported(keyword, "class-key types in templates are not implemented")
     from pcc.frontends.cpp.declarators import separator_at
     tokens, position = parser.cursor.tokens, parser.cursor.position
-    if (parser.scope.kind == "block" and parser.current_function is not None
+    if (parser.scope.kind == "block" and parser.current_function is not None and not _allocated(tokens, position - 1)
             and (parser._peek().value == "{" or parser._peek().kind == "ID" and (
                 tokens[position + 1].value in ("{", "final")
                 or tokens[position + 1].value == ":" and not separator_at(tokens, position + 1)))):
@@ -587,11 +562,12 @@ def parse_elaborated_type(parser):
     if parser._peek().value == "{":
         _unsupported(keyword, "a class definition is not implemented in this declaration")
     path = parse_qualified_name(parser.cursor, parser._identifier)
-    if parser._peek().value == "{":
+    if parser._peek().value == "{" and not _allocated(tokens, position - 1):
         _unsupported(keyword, "a class definition is not implemented in this declaration")
     symbol = parser.scope.resolve_name(path, elaborated_type=True)
     if (parser._peek().value == ";" and parser.current_function is not None and parser.scope.kind == "block"
-            and len(path.parts) == 1 and not path.global_scope and not _allocated(tokens, position - 1)):
+            and len(path.parts) == 1 and not path.global_scope and tokens[position - 2].value != "="
+            and not _allocated(tokens, position - 1)):
         symbol = None  # [basic.scope.pdecl]/7: `struct S;` declares the name in this scope.
     if symbol is not None:
         return _class_for_key(symbol, keyword, path.identifier)
@@ -1005,7 +981,7 @@ def _parse_class_definition(parser, keyword, dtype, *, outside=False):
             if _unnamed_class_ahead(parser):
                 _unnamed_member_class(parser, definition)
                 continue
-            if token.value in ("class", "struct", "union") and not elaborated_type_ahead(parser):
+            if token.value in ("class", "struct", "union") and not names_type(parser.cursor.tokens, parser.cursor.position):
                 declaration = parse_class(parser, member=True)
                 nested = parser.last_class_definition
                 definition.nested_declarations.append(declaration)

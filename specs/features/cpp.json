@@ -1706,11 +1706,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:b09722ef77487757ba6b4deba7cdca2649c0813b6c9e3a3adb527becb3811386",
+        "source_revision": "sha256:de862aa731cdf94df652b25a580d9fb19bebc75db3fe23bf9219b7f9d3ab8a4e",
         "sources": [
           {
             "path": "pcc/frontends/cpp/inline_variables.py",
-            "sha256": "0aa037f7d9a7cc6da731f6c456f2b6f0eccc13775ff6e1b57a8134f69c24a1fa"
+            "sha256": "bea62f0bb8c2733b0f48da480cf7465b6ccf40953654a43da5213decaa961f6f"
           }
         ]
       }
@@ -6788,7 +6788,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:aab8decd49a02f84f62e2de951273a01e4e37994350e783386dd21e7cefd7d88",
+        "source_revision": "sha256:58a0b86c6d6edf49734eaf6c97a43dc326ab935db8ce70746f7736e90aa204aa",
         "sources": [
           {
             "path": "pcc/include/common/arpa/inet.h",
@@ -6828,7 +6828,7 @@
           },
           {
             "path": "pcc/include/common/sys/ioctl.h",
-            "sha256": "2a5afdb3c452d37db77d2163cc7465c72927f46372c18a3e7f8ab41022e3c31b"
+            "sha256": "be3b131766e77ac4188323c5df51992971588d3ccadf7e5dd70246eedadd69b8"
           },
           {
             "path": "pcc/include/common/sys/random.h",
@@ -6960,6 +6960,36 @@
           {
             "path": "pcc/frontends/cpp/varargs.py",
             "sha256": "9e66735cb66ba695d5bc949c0ab737576724a9fea5547555b413103e3a07a215"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.templates.class-key-types",
+      "title": "Types with a class-key in templates",
+      "chapter_ids": [
+        "dcl.type.elab"
+      ],
+      "scope": "The declaration of a function template, a member template or a member of a class template can name a class by its class-key, as in template<class T> struct S make(T), also in template arguments and new expressions. Parameters and results of enumeration type work in member templates and in deduced function templates. Not a class-key before a dependent qualified name. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_class_key_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_class_key_types.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_class_key_types.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:8690b398c6ee7296d9bf2ea1483a21d48c9822b2c89a1e76cc38215e7a086f17",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/elaborated_types.py",
+            "sha256": "8cd2ee831f851784538513f6cc44eb5a6540d805f32dedb9f7c9a1059af31796"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_templates.py",
+            "sha256": "b3bed175c7fa8eac5ac8ccf127615fc84193652ea430af9da28c4d72813f439f"
           }
         ]
       },

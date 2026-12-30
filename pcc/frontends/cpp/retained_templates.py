@@ -32,6 +32,7 @@ from pcc.frontends.cpp.alias_templates import names_alias
 from pcc.frontends.cpp.closures import introducer_ahead
 from pcc.frontends.cpp.deduced_results import bind_template
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.elaborated_types import CLASS_KEYS
 from pcc.frontends.cpp.function_arguments import lane_parameter
 from pcc.frontends.cpp.function_names import NAMES as FUNCTION_NAMES
 from pcc.frontends.cpp.function_pointers import pointer_to_function
@@ -42,7 +43,7 @@ from pcc.frontends.cpp.templates import (
     VALUE_ARGUMENTS, FunctionArgument, TypeParameter, dependent, parameter_members, substitute,
 )
 from pcc.frontends.cpp.types import (
-    TYPE_WORDS, ReferenceType, array_type, contains_array, contains_function, function_type, pointer_type,
+    TYPE_WORDS, ReferenceType, array_type, contains_array, contains_function, is_enum_type, function_type, pointer_type,
     unqualified,
 )
 
@@ -148,7 +149,7 @@ def _body_needs_instantiation(parser, tokens, index, names):
         depth += {"{": 1, "}": -1}.get(value, 0)
         if not depth:
             return False
-        if (value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast", "alignas", "template",
+        if (value in CLASS_KEYS or value in ("typename", "goto", "static_cast", "reinterpret_cast", "const_cast", "alignas", "template",
                       "auto", "try", "throw", "noexcept", "volatile", "static_assert", "<=>", "static", "thread_local",
                       "asm", "__asm__", "__asm", "nullptr")
                 or value == "constexpr" and tokens[index - 1].value != "if"):
@@ -214,7 +215,8 @@ def _names_class_object(parser, tokens, index):
 
 
 _SIGNATURES = frozenset(("reference", "pointer", "*", "typename", "class value", "operator", "const value",
-                         "default argument", "redeclaration", "array argument", "noexcept", "callback", "ellipsis"))
+                         "default argument", "redeclaration", "array argument", "noexcept", "callback", "ellipsis",
+                         "enumeration"))
 
 
 def _names_class(parser, index):
@@ -223,6 +225,12 @@ def _names_class(parser, index):
     symbol = _named_type(parser, index)
     return symbol is not None and (symbol.kind == "class-template"
                                    or symbol.kind == "type" and is_class_type(symbol.dtype))
+
+
+def _names_enumeration(parser, index):
+    """Whether the type that starts at `index` is an enumeration."""
+    symbol = _named_type(parser, index)
+    return symbol is not None and symbol.kind == "type" and is_enum_type(symbol.dtype)
 
 
 def _names_callback(parser, index):
@@ -235,7 +243,7 @@ def _named_type(parser, index):
     """The type or class template that the declaration at `index` starts with, unless it is a template parameter."""
     from pcc.frontends.cpp.parser import _KEYWORDS
     tokens = parser.cursor.tokens
-    while tokens[index].value == "const":
+    while tokens[index].value in ("const", "enum", *CLASS_KEYS):
         index += 1
     token = tokens[index]
     if token.value in _KEYWORDS or token.kind != "ID" and token.value not in (":", "::"):
@@ -252,6 +260,8 @@ def _named_type(parser, index):
 def _type_end(tokens, index):
     """The token after the class name at `index` and its template arguments."""
     depth = 0
+    while tokens[index].value in CLASS_KEYS:
+        index += 1
     while depth or tokens[index].kind == "ID" or tokens[index].value in ("::", ":", "<"):
         depth += {"<": 1, ">": -1, "(": 1, ")": -1, ">>": -2}.get(tokens[index].value, 0)
         if tokens[index].kind == "ID" and tokens[index + 1].kind == "ID" and tokens[index].value != "const" and not depth:
@@ -263,7 +273,7 @@ def _type_end(tokens, index):
 def class_result_ahead(parser, index):
     """Whether the declaration at `index` starts with the name of a class and that of a function."""
     tokens = parser.cursor.tokens
-    while tokens[index].value in ("static", "inline", "constexpr", "const"):
+    while tokens[index].value in ("static", "inline", "constexpr", "const", *CLASS_KEYS):
         index += 1
     if not _names_class(parser, index):
         return False
@@ -297,6 +307,8 @@ def declarator_ahead(parser, parameters):
         specifiers.add("callback")
     if tokens[result].value in names:
         specifiers.add("parameter result")
+    if _names_enumeration(parser, result):
+        specifiers.add("enumeration")
     list_end = index  # Parentheses in the template arguments of the result type are not the declarator's.
     while True:
         value = tokens[index].value
@@ -356,7 +368,7 @@ def declarator_ahead(parser, parameters):
             specifiers.add("ellipsis")
         elif value == "," and depth == 1 and not closed and _unnamed(tokens, index, names):
             specifiers.add("unnamed parameter")
-        if value in ("typename", "auto") or tokens[index + 1].value == "<" and (
+        if value in ("typename", "auto", *CLASS_KEYS) or tokens[index + 1].value == "<" and (
                 names_alias(parser, tokens[index]) or retained_type_ahead(parser, index, parameters)):
             specifiers.add("typename")
         if depth == 1 and not closed and value in ("(", ","):
@@ -366,6 +378,8 @@ def declarator_ahead(parser, parameters):
                     specifiers.add("class object")
             elif _names_callback(parser, index + 1):
                 specifiers.add("callback")
+            elif _names_enumeration(parser, index + 1):
+                specifiers.add("enumeration")
         if depth > 1 and value == "(" and tokens[index + 1].value == "*" and not closed:
             specifiers.add("callback")
         index += 1

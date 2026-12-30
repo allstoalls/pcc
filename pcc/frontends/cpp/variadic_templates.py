@@ -10,6 +10,7 @@ Partial specializations with packs belong to partial_packs.py, function template
 parameter_packs.py.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.elaborated_types import class_ahead
 
 
 def unsupported(coord, message="template parameter packs are not implemented"):
@@ -34,7 +35,7 @@ def parse_declaration(parser, parameters, parent, member_definition=None, pack_t
         from pcc.frontends.cpp.alias_templates import parse_declaration as parse_alias
         parse_alias(parser, parameters, parent, member_definition, pack=(pack, pack_type))
         return
-    if parser._peek().value not in ("class", "struct"):
+    if parser._peek().value == "union" or not class_ahead(parser.cursor.tokens, parser.cursor.position):
         from pcc.frontends.cpp import retained_variable_templates
         if retained_variable_templates.pack_definition_ahead(parser, member_definition, parent):
             retained_variable_templates.parse_definition(parser, parameters, parent, (pack, pack_type))
