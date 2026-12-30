@@ -7100,8 +7100,10 @@ class ClassLowering:
             builder.call(runtime["py_class_mark_valueclass"], [cls_ptr])
         if self._class_subclasses_dict(info):
             builder.call(runtime["py_class_mark_dict_subclass"], [cls_ptr])
+            self.parent._emit_post_call_err_check(cd.span)
         if self._class_builtin_container_base(info) is not None:
             builder.call(runtime["py_class_mark_builtin_container_subclass"], [cls_ptr])
+            self.parent._emit_post_call_err_check(cd.span)
         if self._class_subclasses_exception(info):
             builder.call(runtime["py_class_mark_exception_subclass"], [cls_ptr])
         # CPython's class body namespace starts with ``__module__`` and

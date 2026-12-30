@@ -17,11 +17,11 @@ PINS={'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': '3e
 'py_class_new': 'db7e0b27dc2cb6df281f01c0a4364779d65924de97ee01d955806468c68b180b',
                         'py_class_dealloc': '8311ea20ba534ca256ee0cc1e71abc7f86f3e86ba5c2be02b4582d0c88440ea9',
                         'py_instance_dealloc': '720cc3b05b1cd4269fbf7ee6f636511c844b504e3e321328d1a6fd7273debf1c'},
- 'py_class.py': {'_class_reserve_payload': 'ffd788f074d967053264ce2622abf86e2efa4bd470b7f35049d30a4abe352fd0',
+ 'py_class.py': {'_class_reserve_payload': '43c88194df02931e015c9653ab973777234d2c149e1a3e3c2017e8a4986cec1c',
 '_instance_storage_slot_count': 'b3ac224b09ee9c0b05882d7ff613652276313b86cd2c92191e7c9f49e854f5aa',
                  '_instance_reserved_owner_slot': '32f8a8d4a1b2801251bccfb2d075cebea6fa24e81dcbff78884887c91b2c0021',
                  '_instance_builtin_payload_slot': '23f75f0d399c037b9c580803c113445170b30c9f1317142d559508d55be84599',
-                 'py_instance_new': '373497bde4c8373c7f712a6682e956f1ea55ec452eafe36c7fcb78a813ec699a'},
+                 'py_instance_new': '46b5b6ad8d46bdc081f1da2133c0c1aa06ed69e7da1b1117a2d33888bd3e9eca'},
  'freestanding_class_namespace.py': {'pcc_class_retire_metaclass': 'cb873c1bd5125c4117ed8d261f1ed712d4c4f8583d003d2657614d5017a0c1a4'}}
 
 ABI={

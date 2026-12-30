@@ -73,6 +73,7 @@ from pcc.unsafe import (
     atomic_cas_i64,
     atomic_load_i64,
     atomic_rmw_i32,
+    atomic_store_i32,
     atomic_load_i32,
     cstr,
     define_global_i32,
@@ -273,7 +274,7 @@ _class_attr_exchange = extern("pcc_class_attr_exchange", (c_ptr, c_ptr, c_ptr, c
 _class_attr_drop_displaced = extern("pcc_class_attr_drop_displaced", (c_ptr,), c_void)
 _class_is_structseq = extern("pcc_class_is_structseq", (c_ptr,), c_bool)
 _instance_reserved_owner_slot = extern("pcc_class_instance_reserved_owner_slot", (c_ptr, c_ptr), c_ptr)
-_class_reserve_payload = extern("pcc_class_reserve_payload", (c_ptr,), c_void)
+_class_reserve_payload = extern("pcc_class_reserve_payload", (c_ptr,), c_int64)
 _class_has_exception_base = extern("pcc_class_has_exception_base", (c_ptr,), c_int64)
 _instance_builtin_payload_slot = extern("pcc_class_instance_builtin_payload_slot", (c_ptr, c_ptr), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
@@ -787,6 +788,9 @@ def _class_new_over_classes(name, bases, n_bases: int):
     if layout_n > 0 and _runtime_bases_fields_are_slots(bases, n_bases) != 0:
         atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _SLOT_FIELDS_CLASS_FLAG, "relaxed")
     _class_mark_builtin_roles(cls)
+    if py_err_occurred() != 0:
+        py_decref(cls)
+        return null()
     return cls
 
 
@@ -854,6 +858,9 @@ def _class_new_slots_over_classes(name, bases, n_bases: int, slot_names, n_slots
     if _runtime_bases_fields_are_slots(bases, n_bases) != 0:
         atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _SLOT_FIELDS_CLASS_FLAG, "relaxed")
     _class_mark_builtin_roles(cls)
+    if py_err_occurred() != 0:
+        py_decref(cls)
+        return null()
     if keep_dict == 0:
         py_class_mark_slots_only(cls)
     return cls
@@ -1627,10 +1634,14 @@ def _class_mark_builtin_roles(cls) -> None:
         tag: int = py_builtin_type_class_tag(base)
         if tag == PY_TYPE_DICT or (flags & PY_FLAG_CLASS_DICT_SUBCLASS) != 0:
             py_class_mark_dict_subclass(cls)
+            if py_err_occurred() != 0:
+                return
         if (tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == _FROZENSET_CLASS_TAG
                 or tag == PY_TYPE_PROPERTY or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD
                 or (flags & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS) != 0):
             py_class_mark_builtin_container_subclass(cls)
+            if py_err_occurred() != 0:
+                return
         index = index + 1
 
 
@@ -1952,6 +1963,8 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
     if ptr_is_null(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("class construction failed"))
     _class_mark_builtin_roles(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE))
+    if py_err_occurred() != 0:
+        return -1
     metatype = load_ptr(slots, _CLASS_OBJECTS_METACLASS * C_POINTER_SIZE)
     if ptr_is_null(metatype) == 0:
         py_class_set_metaclass(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE), metatype)
@@ -2265,7 +2278,7 @@ def py_class_mark_valueclass(cls) -> None:
     # compares by its fields, as the boxes the compiler makes do.
     if ptr_is_null(cls) != 0:
         return
-    store_i32(cls, PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET, PY_TYPE_VALUEBOX)
+    atomic_store_i32(cls, PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET, PY_TYPE_VALUEBOX, "release")
 
 
 @c_abi_export("py_class_mark_dict_subclass")
@@ -2278,7 +2291,9 @@ def py_class_mark_dict_subclass(cls) -> None:
     # Special-method lookup reads dict's native namespace under the graph
     # lock, where it cannot build it: publish it before any instance exists.
     _builtin_namespace(2)
-    _class_reserve_payload(cls)
+    if _class_reserve_payload(cls) == 0:
+        py_raise_owned(py_exc_new(3, cstr("class instance layout is already sealed")))
+        return
     atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_CLASS_DICT_SUBCLASS, "relaxed")
 
 

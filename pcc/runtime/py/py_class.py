@@ -2703,15 +2703,39 @@ def py_class_number_base(cls) -> int:
     return 0
 
 
+# A class's storage shape cannot grow after an instance has been allocated
+# or an existing instance has adopted the class. This private bit is in the
+# store-hooks word, outside inherited hooks, pattern/weakref roles and check
+# kind bits. Size writes and the first seal share the graph lock; all later
+# instances take only the acquire-read fast path.
+_CLASS_LAYOUT_SEALED = 16384
+
+
+def _class_seal_layout(cls) -> None:
+    if (atomic_load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, "acquire") & _CLASS_LAYOUT_SEALED) == 0:
+        pcc_py_gc_minor_graph_lock()
+        atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, _CLASS_LAYOUT_SEALED, "release")
+        pcc_py_gc_minor_graph_unlock()
+
+
 @c_abi_export("pcc_class_reserve_payload")
-def _class_reserve_payload(cls) -> None:
-    """Give the instances of a new class the payload owner, if py_class_new
-    did not see a builtin in its MRO."""
+def _class_reserve_payload(cls) -> int:
+    """Return 1 when the payload fits, 0 if the shape cannot grow."""
     n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
     if n_fields < 0:
         n_fields = 0
+    needed: int = PYINSTANCEOBJECT_SIZE + (n_fields + 2) * C_POINTER_SIZE
+    if needed > 0x7FFFFFFF:
+        return 0
+    pcc_py_gc_minor_graph_lock()
+    allowed: int = 1
     if _instance_storage_slot_count(cls) < n_fields + 2:
-        store_i32(cls, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET, PYINSTANCEOBJECT_SIZE + (n_fields + 2) * C_POINTER_SIZE)
+        if (atomic_load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, "acquire") & _CLASS_LAYOUT_SEALED) != 0:
+            allowed = 0
+        else:
+            store_i32(cls, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET, needed)
+    pcc_py_gc_minor_graph_unlock()
+    return allowed
 
 
 @c_abi_export("pcc_class_has_exception_base")
@@ -6176,11 +6200,13 @@ def py_instance_new(cls) -> c_ptr:
     n_fields_i32: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
     if n_fields_i32 < 0:
         n_fields_i32 = 0
+    _class_seal_layout(cls)
     n_slots: int = _instance_storage_slot_count(cls)
     size: int = PYINSTANCEOBJECT_SIZE + n_slots * C_POINTER_SIZE
+    type_tag_alloc: int = atomic_load_i32(cls, PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET, "acquire")
     inst = pcc_gc_alloc(
         size,
-        load_i32(cls, PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET),
+        type_tag_alloc,
         0,
     )
     if ptr_is_null(inst) != 0:
@@ -6191,7 +6217,6 @@ def py_instance_new(cls) -> c_ptr:
         size - PYINSTANCEOBJECT_CLS_OFFSET,
     )
     store_i64(inst, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)
-    type_tag_alloc: int = load_i32(cls, PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET)
     store_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET, type_tag_alloc)
     store_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET, cls)
     # An instance owns its class, as a CPython object owns its heap type;
@@ -7502,6 +7527,7 @@ def _instance_change_class_body(inputs, previous) -> int:
         py_raise_owned(py_exc_new(3, cstr(
             "__class__ assignment only supported for mutable types or ModuleType subclasses")))
         return -1
+    _class_seal_layout(load_ptr(inputs, C_POINTER_SIZE))
     if _same_instance_layout(load_ptr(previous, 0), load_ptr(inputs, C_POINTER_SIZE)) == 0:
         parts = stack_alloc(5 * C_POINTER_SIZE)
         store_ptr(parts, 0, cstr("__class__ assignment: '"))

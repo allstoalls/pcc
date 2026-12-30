@@ -30,7 +30,7 @@ pcc_class_member_decimal = extern("pcc_class_member_decimal", (c_ptr, c_int64), 
 pcc_class_new_receiver_error = extern(
     "pcc_class_new_receiver_error", (c_ptr, c_ptr, c_int64), c_ptr)
 pcc_class_own_member = extern("pcc_class_own_member", (c_ptr, c_ptr), c_int64)
-pcc_class_reserve_payload = extern("pcc_class_reserve_payload", (c_ptr,), c_void)
+pcc_class_reserve_payload = extern("pcc_class_reserve_payload", (c_ptr,), c_int64)
 pcc_class_super_raise_message = extern(
     "pcc_class_super_raise_message", (c_int64, c_ptr, c_int64), c_ptr)
 pcc_gc_immortalize = extern("pcc_gc_immortalize", (c_ptr,), c_void)
@@ -665,13 +665,16 @@ def py_weakref_remove_dead(mapping, key):
 def py_weakref_proxy_types_init(plain, callable) -> int:
     """Make the two classes of Lib ``_weakref`` the proxy types: builtin, with
     a payload slot for the weak reference."""
+    # Complete both layouts before making either proxy type available.
+    if pcc_class_reserve_payload(plain) == 0 or pcc_class_reserve_payload(callable) == 0:
+        py_raise_owned(py_exc_new(_TYPE_ERROR, cstr("proxy class instance layout is already sealed")))
+        return -1
     classes = global_addr("pcc_weakref_proxy_classes")
     index: int = 0
     while index < 2:
         cls = plain
         if index == 1:
             cls = callable
-        pcc_class_reserve_payload(cls)
         pcc_gc_immortalize(cls)
         atomic_cas_i64(classes, index * C_POINTER_SIZE, 0, ptr_to_int(cls), "acq_rel", "acquire")
         index = index + 1
@@ -694,7 +697,7 @@ def py_weakref_proxy_new(target, callback, callable: int):
     offset: int = 0
     if callable != 0:
         offset = C_POINTER_SIZE
-    return py_weakref_new_held(target, callback, load_ptr(classes, offset), 1)
+    return py_weakref_new_held(target, callback, int_to_ptr(atomic_load_i64(classes, offset, "acquire")), 1)
 
 
 @c_abi_export("py_weakref_proxy_target")

@@ -263,7 +263,7 @@ py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
 py_classmethod_new = extern("py_classmethod_new", (c_ptr,), c_ptr)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 _function_binds_instance = extern("pcc_class_function_binds_instance", (c_ptr,), c_int64)
-_class_reserve_payload = extern("pcc_class_reserve_payload", (c_ptr,), c_void)
+_class_reserve_payload = extern("pcc_class_reserve_payload", (c_ptr,), c_int64)
 _instance_builtin_payload_slot = extern("pcc_class_instance_builtin_payload_slot", (c_ptr, c_ptr), c_ptr)
 _field_name_key = extern("pcc_class_field_name_key", (c_ptr, c_int64), c_ptr)
 py_obj_vars = extern("py_obj_vars", (c_ptr,), c_ptr)
@@ -4345,7 +4345,9 @@ def py_class_mark_builtin_container_subclass(cls) -> None:
         if ptr_is_null(base) == 0 and _class_mro_holds(cls, base) != 0:
             _builtin_namespace(index)
         index = index + 1
-    _class_reserve_payload(cls)
+    if _class_reserve_payload(cls) == 0:
+        py_raise_owned(py_exc_new(3, cstr("class instance layout is already sealed")))
+        return
     atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET,
                    PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS, "relaxed")
 
