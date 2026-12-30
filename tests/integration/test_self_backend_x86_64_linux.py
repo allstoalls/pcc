@@ -708,7 +708,7 @@ env -u LC_ALL "$python_bin" -m pcc.tools.ir_to_obj \
   --target __PCC_TARGET__ "$tls_probe_ll" "$tls_probe_obj"
 readelf -rW "$tls_probe_obj" >"$work/tdata-probe.object.relocations.txt"
 tls_probe_relocations="$(
-  grep -c 'R_X86_64_GOTTPOFF' "$work/tdata-probe.object.relocations.txt"
+  grep -c 'R_X86_64_TPOFF32' "$work/tdata-probe.object.relocations.txt"
 )"
 test "$tls_probe_relocations" -eq 2
 ld -static -nostdlib -e _start -Map="$tls_probe_map" \
@@ -753,7 +753,7 @@ printf '%s\n' "$tls_probe_status" >"$work/tdata-probe.status"
 test "$tls_probe_status" -eq 0
 test ! -s "$work/tdata-probe.stdout"
 test ! -s "$work/tdata-probe.stderr"
-printf 'TDATA_TLS_TEMPLATE_OK=filesz4,memsz8,align4,gottpoff2\n'
+printf 'TDATA_TLS_TEMPLATE_OK=filesz4,memsz8,align4,tpoff2\n'
 
 # Lower the identical initialized/zero TLS IR through the self backend and
 # link it into the same zero-libc _start/runtime closure.  The LLVM object
@@ -784,7 +784,7 @@ PYEOF
 as --64 "$tls_probe_self_asm" -o "$tls_probe_self_obj"
 readelf -rW "$tls_probe_self_obj" >"$work/tdata-probe.self.object.relocations.txt"
 tls_probe_self_relocations="$(
-  grep -c 'R_X86_64_GOTTPOFF' "$work/tdata-probe.self.object.relocations.txt"
+  grep -c 'R_X86_64_TPOFF32' "$work/tdata-probe.self.object.relocations.txt"
 )"
 test "$tls_probe_self_relocations" -eq 2
 if grep -E 'R_X86_64_PC32.*pcc_tls_probe_(init|zero)' \
@@ -814,7 +814,7 @@ set -e
 test "$tls_probe_self_status" -eq 0
 test ! -s "$work/tdata-probe.self.stdout"
 test ! -s "$work/tdata-probe.self.stderr"
-printf 'SELF_TDATA_TLS_TEMPLATE_OK=filesz4,memsz8,align4,gottpoff2\n'
+printf 'SELF_TDATA_TLS_TEMPLATE_OK=filesz4,memsz8,align4,tpoff2\n'
 
 readelf -a "$exe" >"$work/pcc-linux-production-runtime.readelf.txt"
 nm -an "$exe" >"$work/pcc-linux-production-runtime.nm.txt"
@@ -1000,9 +1000,9 @@ fi
     assert "statically linked" in result.stdout
     assert "UNDEFINED=0" in result.stdout
     assert "STATIC_TLS=variant-ii-auxv-template" in result.stdout
-    assert "TDATA_TLS_TEMPLATE_OK=filesz4,memsz8,align4,gottpoff2" in result.stdout
+    assert "TDATA_TLS_TEMPLATE_OK=filesz4,memsz8,align4,tpoff2" in result.stdout
     assert (
-        "SELF_TDATA_TLS_TEMPLATE_OK=filesz4,memsz8,align4,gottpoff2"
+        "SELF_TDATA_TLS_TEMPLATE_OK=filesz4,memsz8,align4,tpoff2"
         in result.stdout
     )
     assert "LINKED_PROVENANCE_MEMBERS=" in result.stdout
@@ -1360,7 +1360,7 @@ readelf -sW "$self_obj" >"$work/self.symbols"
 grep -E 'TLS[[:space:]]+GLOBAL.*pcc_tls_probe_init$' "$work/self.symbols" >/dev/null
 grep -E 'TLS[[:space:]]+GLOBAL.*pcc_tls_probe_zero$' "$work/self.symbols" >/dev/null
 readelf -rW "$self_obj" >"$work/self.relocations"
-self_tls_relocs="$(grep -c 'R_X86_64_GOTTPOFF' "$work/self.relocations")"
+self_tls_relocs="$(grep -c 'R_X86_64_TPOFF32' "$work/self.relocations")"
 test "$self_tls_relocs" -eq 4
 if nm -u "$self_obj" | grep -q '__tls_get_addr'; then
   echo 'self initial-exec TLS unexpectedly requires a dynamic TLS resolver' >&2
@@ -1446,7 +1446,7 @@ self_tls_layout="$(awk '$1 == "TLS" {print $5, $6, $8}' "$work/self.program-head
 llvm_tls_layout="$(awk '$1 == "TLS" {print $5, $6, $8}' "$work/llvm.program-headers")"
 test -n "$self_tls_layout"
 test "$self_tls_layout" = "$llvm_tls_layout"
-if readelf -rW "$self_exe" | grep -q 'R_X86_64_GOTTPOFF'; then
+if readelf -rW "$self_exe" | grep -qE 'R_X86_64_(GOT)?TPOFF'; then
   echo 'final self ELF retained an unresolved TLS access relocation' >&2
   exit 1
 fi
@@ -1455,7 +1455,7 @@ fi
 cmp "$work/self.stdout" "$work/llvm.stdout"
 grep -F 'TLS_OK main=37/0/91 workers=37/0/101,37/0/102 distinct=1' \
   "$work/self.stdout" >/dev/null
-printf 'SELF_TLS_FINAL_ELF_OK=layout:%s,gottpoff:%s,pthreads:2\n' \
+printf 'SELF_TLS_FINAL_ELF_OK=layout:%s,tpoff:%s,pthreads:2\n' \
   "$self_tls_layout" "$self_tls_relocs"
 """)
 

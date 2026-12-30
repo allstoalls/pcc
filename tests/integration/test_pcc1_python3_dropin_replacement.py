@@ -6,6 +6,7 @@ the entire published surface, both targets and separate release evidence.
 
 from __future__ import annotations
 
+import importlib.util
 import os
 from pathlib import Path
 import shutil
@@ -136,7 +137,10 @@ def test_installed_python3_preserves_the_launcher_and_arguments(installed_role, 
 @pytest.mark.parametrize("name", PROGRAMS)
 def test_installed_python3_matches_cpython(installed_role, tmp_path, name):
     script = tmp_path / (name + "_program.py")
-    shutil.copyfile(FIXTURES / (name + ".py"), script)
+    program = (FIXTURES / (name + ".py")).read_text(encoding="utf-8")
+    if name == "library_pydecimal" and importlib.util.find_spec("_decimal") is None:
+        program = program.replace("for module in (p, d):", "for module in (p,):")  # d is p in this CPython
+    script.write_text(program, encoding="utf-8")
     reference = _reference(script)
     result = _run_python3(installed_role, tmp_path, [str(script)])
     assert (result.stdout, result.stderr) == (reference.stdout, reference.stderr)
