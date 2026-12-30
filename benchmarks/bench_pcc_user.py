@@ -315,9 +315,14 @@ def _launch_pairs(out, commands, envs, expected, pairs, rounds, timeout, caches=
     from scripts import pcc_optimization_trials as trials, perf_host_load as host
 
     valid, attempts = [], []
-    deadline = time.monotonic() + timeout
+    admission = trials.Admission(timeout)
     while len(valid) < pairs:
-        item = {"preflight": trials._quiet(deadline), "order": [], "rows": {}, "load": []}
+        try:
+            preflight = admission.quiet()
+        except TimeoutError:
+            return attempts, dict(reason="wait_limit", completed=len(valid),
+                                  limit_seconds=min(timeout, trials.MAX_WAIT_SECONDS))
+        item = {"preflight": preflight, "order": [], "rows": {}, "load": []}
         attempts.append(item)
         for arm in trials.order("script", len(valid)):
             samples = []
@@ -343,8 +348,16 @@ def _launch_pairs(out, commands, envs, expected, pairs, rounds, timeout, caches=
                 raise ValueError("missing CPU sample or too few repeats for a 100 ms measurement")
             if load["background_percent"] > 20:
                 break
-        else:
-            valid.append(item["rows"])
+        trials._save(out / f"attempt-{len(attempts):04d}.json", item)
+        if not admission.record(out, len(valid), load["background_percent"]):
+            if admission.consecutive >= 3:
+                return attempts, dict(reason="repeated_exclusion", cause=admission.previous, completed=len(valid))
+            continue
+        valid.append(item["rows"])
+        state = trials.progress(valid, "ms", pairs)
+        trials._save(out / "progress.json", state)
+        if state["reason"]:
+            return attempts, dict(reason=state["reason"], progress=state, completed=len(valid))
     summary = {k: {**trials._score(valid, k),
                       "cpython": statistics.median(row["reference"][k] for row in valid)}
                for k in ("ms", "instructions", "rss")}
@@ -402,6 +415,8 @@ def compare_runtime(python: Path, runs: dict[str, tuple[Path, Path, Path]], out:
     attempts, summary = _launch_pairs(out, commands, envs, expected, pairs, rounds, timeout)
     if any(ab.sha256_path(p) != digest for p, digest in hashes.items()):
         raise ValueError("runtime inputs changed during measurement")
+    if "reason" in summary:
+        return trials.stopped(out, plan, attempts, **summary)
     report = dict(plan, answer=trials.digest(expected), warmup=warmup,
                   attempts=attempts, summary=summary)
     trials._save(out / "report.json", report)
@@ -454,6 +469,9 @@ def compare_cached(script: Path, builds: dict, out: Path, *, pairs=5, rounds=16,
     attempts, summary = _launch_pairs(out, commands, envs, expected, pairs, rounds, timeout, caches)
     if any(ab.sha256_path(p) != digest for p, digest in identities.items()):
         raise ValueError("measurement inputs changed")
+    if "reason" in summary:
+        return trials.stopped(out, dict(pairs=pairs, rounds=rounds, source=identities[program],
+                                        files={str(k): v for k, v in identities.items()}), attempts, **summary)
     report = {
         "schema": "pcc.cached-script.v1", "pairs": pairs, "rounds": rounds,
         "source": identities[program], "answer": trials.digest(expected),

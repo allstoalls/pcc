@@ -232,6 +232,62 @@ def test_feature_pairs_compare_each_size_and_withhold_noisy_wins():
         score(samples, 2)
 
 
+@pytest.mark.parametrize("scenario", ["target", "small", "wrong", "busy", "wait", "group", "late"])
+def test_feature_pairs_stop_before_spending_another_opportunity(tmp_path, monkeypatch, scenario):
+    from benchmarks.python import feature_trials as runner
+
+    t = runner.trials
+    calls = []
+    names = ["target", "neighbour"]
+    plan = dict(commands={k: [k] for k in ("cpython", *t.ARMS)}, size=64, batches=1,
+                pairs=5, features=names, target=None if scenario == "group" else "target",
+                orders=[t.order("python-features", i) for i in range(-1, 5)])
+
+    def quiet(_):
+        if scenario == "wait":
+            raise TimeoutError
+        return [1, 2, 3]
+
+    def invoke(cmd, *_):
+        index = len(calls) // 4
+        calls.append(cmd[0])
+        lines = []
+        for name in names:
+            for count in (64, 256, 1024):
+                cost, answer = 100, 42
+                if cmd[0] == "trial":
+                    cost = 102 if name == "target" else 70
+                    if scenario == "small" and count == 64:
+                        cost = 150
+                    if scenario == "late" and index > 1:
+                        cost = 80
+                    if scenario == "wrong" and index == 1:
+                        answer = 43
+                lines.append(f"{name} {count} {answer} {cost}")
+        return "\n".join(lines), 1
+
+    monkeypatch.setattr(t, "_quiet", quiet)
+    monkeypatch.setattr(runner.host, "sample", lambda: None)
+    monkeypatch.setattr(runner.host, "window", lambda *_: dict(
+        background_percent=75 if scenario in ("wrong", "busy") else 5))
+    monkeypatch.setattr(costs, "invoke", invoke)
+    if scenario == "wrong":
+        with pytest.raises(ValueError, match="differs from the CPython"):
+            runner._execution_pairs(plan, tmp_path, names, 60, 300)
+        assert len(calls) == 8
+        return
+    report = runner._execution_pairs(plan, tmp_path, names, 60, 300)
+    if scenario in ("group", "late"):
+        assert len(calls) == 24 and len(report["results"]) == 6
+        assert report["results"][-1]["comparison"]["wins"] == 5
+        return
+    reason, expected = dict(target=("insufficient_possible_wins", 12), small=("adverse_trend", 8),
+                            busy=("repeated_exclusion", 16), wait=("wait_limit", 4))[scenario]
+    assert report["schema"] == t.STOPPED and report["result"]["reason"] == reason
+    assert len(calls) == expected and not (tmp_path / "report.json").exists()
+    assert len(report["attempts"]) == len(calls) // 4
+
+
 def test_feature_pairs_require_an_independent_byte_identical_control(tmp_path):
     from benchmarks.python.feature_trials import check_controls
 

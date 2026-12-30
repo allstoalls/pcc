@@ -4,12 +4,13 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import sys
 
 from benchmarks import bench_pcc_user as user
 from benchmarks.python import feature_costs as costs
-from scripts import pcc_optimization_trials as trials
+from scripts import pcc_optimization_trials as trials, perf_host_load as host
 
 ARMS = trials.ARMS
 
@@ -72,13 +73,78 @@ def timed_builds(out, pairs, compile_one, expected):
                 elapsed_ns=trials._score(samples, "elapsed_ns"))
 
 
+def _execution_pairs(plan, out, names, timeout, wait_limit):
+    """Check answers immediately. Only clean pairs can spend a win opportunity."""
+    env = user._program_environment(out)
+    size, pairs = plan["size"], plan["pairs"]
+    targets = [plan["target"]] if plan["target"] else names
+    samples, launches, attempts = [], [], []
+    admission = trials.Admission(wait_limit)
+
+    def stop(reason, **details):
+        return trials.stopped(out, plan, attempts, reason, completed=max(0, len(samples) - 1), **details)
+
+    while len(samples) <= pairs:
+        warmup = not samples
+        order = plan["orders"][len(samples)]
+        try:
+            preflight = [] if warmup else admission.quiet()
+        except TimeoutError:
+            return stop("wait_limit", limit_seconds=min(wait_limit, trials.MAX_WAIT_SECONDS))
+        row, launch = {}, {}
+        before = host.sample()
+        for label in order:
+            arm = "cpython" if label == "reference" else label
+            command = [*plan["commands"][arm], str(size), str(plan["batches"]), *plan["features"]]
+            stdout, launch[arm] = costs.invoke(command, env, out, timeout)
+            row[arm] = costs.parse_output(stdout, names, size)
+        load = host.window(before, host.sample(), os.cpu_count())
+        reference = (samples[0] if samples else row)["cpython"]
+        values = []
+        for key, (answer, _) in reference.items():
+            if any(arm[key][0] != answer for arm in row.values()):
+                raise ValueError(f"{key} differs from the CPython warmup")
+            values.append(dict(feature=key[0], count=key[1], answer=answer,
+                               ns={k: v[key][1] for k, v in row.items()}))
+        item = dict(pair=len(samples) - 1, order=order, preflight=preflight, load=load, values=values)
+        attempts.append(item)
+        trials._save(out / f"attempt-{len(attempts):04d}.json", item)
+        if not warmup and not admission.record(out, item["pair"], load["background_percent"]):
+            if admission.consecutive >= 3:
+                return stop("repeated_exclusion", cause=admission.previous)
+            continue
+        samples.append(row)
+        launches.append(launch)
+        if warmup:
+            continue
+        # A neighbouring control need not improve. With no named primary
+        # stop only if no selected feature can still win at the largest size.
+        states = {}
+        for name in targets:
+            for scale in costs.SCALES:
+                key = name, scale * size
+                rows = [{k: {"elapsed_ns": sample[k][key][1]} for k in ARMS} for sample in samples[1:]]
+                state = trials.progress(rows, "elapsed_ns", pairs)
+                states[name] = dict(state, count=key[1])
+                if state["reason"] == "adverse_trend":
+                    break
+        trials._save(out / "progress.json", states)
+        if all(s["reason"] for s in states.values()):
+            reason = ("adverse_trend" if any(s["reason"] == "adverse_trend" for s in states.values())
+                      else "insufficient_possible_wins")
+            return stop(reason, progress=states)
+    return dict(plan, attempts=attempts, launches_ns=launches, results=score(samples, plan["batches"]))
+
+
 def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, timeout=420, features=(),
-            time_builds=False):
+            time_builds=False, target=None, wait_limit=1800):
     if pairs < 5 or min(size, batches, timeout) < 1 or size % 16:
         raise ValueError("use five or more pairs, positive limits and a multiple of 16 for size")
     if time_builds and sys.platform != "darwin":
         raise ValueError("paired build measurements require Darwin /usr/bin/time")
     names = selected_names(group, features)
+    if (target is not None and target not in names) or wait_limit <= 0:
+        raise ValueError("need a selected target and a positive admission limit")
     out.mkdir()
     program = costs.prepare(group, out / "src")
     archives = {arm: root / "runtime/libpy_runtime_pcc_py.a" for arm, root in roots.items()}
@@ -130,25 +196,16 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
     orders = [trials.order("python-features", i) for i in range(-1, pairs)]
     plan = dict(orders=orders, schema="pcc.python-feature-pairs.v1", group=group, revisions=revisions,
                 driver="pcc1" if native else "pcc0", inputs=inputs, builds=builds,
-                commands=commands, size=size, batches=batches, pairs=pairs, features=list(features))
+                commands=commands, size=size, batches=batches, pairs=pairs, features=list(features),
+                target=target, wait_limit=min(wait_limit, trials.MAX_WAIT_SECONDS))
     if time_builds:
         plan["compile_trials"] = timed_builds(out, pairs, compile_one, digests)
     trials._save(out / "plan.json", plan)
-    env = user._program_environment(out)
-    samples, launches = [], []
-    for order in orders:
-        row, launch = {}, {}
-        for label in order:
-            arm = "cpython" if label == "reference" else label
-            command = [*commands[arm], str(size), str(batches), *features]
-            stdout, launch[arm] = costs.invoke(command, env, out, timeout)
-            row[arm] = costs.parse_output(stdout, names, size)
-        samples.append(row)
-        launches.append(launch)
+    report = _execution_pairs(plan, out, names, timeout, wait_limit)
     if any(trials.sha(path) != digest for path, digest in inputs.items()):
         raise ValueError("feature trial input changed")
-    report = dict(plan, launches_ns=launches, results=score(samples, batches))
-    trials._save(out / "report.json", report)
+    if report["schema"] != trials.STOPPED:
+        trials._save(out / "report.json", report)
     return report
 
 
@@ -158,6 +215,8 @@ def main():
         parser.add_argument("--" + arm, type=Path, required=True)
     parser.add_argument("--group", choices=costs.groups(), required=True)
     parser.add_argument("--feature", action="append", default=[], help="measure just this case of the group, repeatable")
+    parser.add_argument("--target", help="judge win feasibility on this selected feature at the largest size")
+    parser.add_argument("--wait-limit", type=int, default=1800, help="quiet admission budget in seconds, at most 1800")
     parser.add_argument("--out", type=Path, required=True)
     parser.add_argument("--native", action="store_true")
     parser.add_argument("--time-builds", action="store_true",
@@ -169,7 +228,9 @@ def main():
     roots = {arm: getattr(args, arm).resolve(strict=True) for arm in ARMS}
     report = compare(roots, args.out.resolve(), args.group, native=args.native,
                      pairs=args.pairs, size=args.size, batches=args.batches, features=args.feature,
-                     time_builds=args.time_builds)
+                     time_builds=args.time_builds, target=args.target, wait_limit=args.wait_limit)
+    if report["schema"] == trials.STOPPED:
+        return
     if args.time_builds:
         for key in ("cpu_s", "elapsed_ns"):
             build = report["compile_trials"][key]

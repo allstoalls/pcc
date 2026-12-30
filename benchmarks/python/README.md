@@ -165,6 +165,16 @@ group. The complete source is still compiled for every arm. Selection happens
 at launch and the report records the requested names. A focused run only
 qualifies the selected cases. Omit the option to measure the whole group.
 
+When one feature is the objective and the others are controls, name it
+with `--target`. Tune checks each complete pair against the warmup answers
+and uses the largest size for the remaining win count. A clear adverse
+trend at a smaller size also returns the target for diagnosis. Without
+a target it waits until every selected feature has a stop reason. The
+first launch and busy pairs cannot earn wins. Use `--wait-limit` to
+shorten the 30-minute admission limit. Read individual observations in
+`attempt-*.json`, the latest decision in `progress.json` and early exits in
+`stopped.json`. A stopped trial has no selectable timing report.
+
 On Darwin, add `--time-builds` to measure compilation separately. The
 three initial builds warm up the host and produce the programs used for
 execution. Each later round rotates the independent control and alternates

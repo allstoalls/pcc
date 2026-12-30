@@ -185,7 +185,7 @@ def test_prebuilt_program_comparison_excludes_warmup_and_checks_inputs(tmp_path,
 
 
 @pytest.mark.parametrize("fault", [
-    "", "shared_program", "shared_archive", "source", "control", "trial", "warm", "run", "input",
+    "", "shared_program", "shared_archive", "source", "control", "trial", "warm", "run", "input", "no-win",
 ])
 def test_runtime_pairs_require_independent_builds_and_equal_work(tmp_path, monkeypatch, fault):
     from scripts import pcc_optimization_trials as trials, perf_host_load
@@ -226,12 +226,20 @@ def test_runtime_pairs_require_independent_builds_and_equal_work(tmp_path, monke
         if fault == "input" and len(calls) == 8:
             dep.write_bytes(b"replaced")
         value = 100 if name.startswith("warm") else (6 if arm == "trial" else 10)
+        if fault == "no-win" and arm == "trial":
+            value = 10
         if (fault == "warm" and name == "warm-control") or (fault == "run" and name == "1-base-0"):
             return {}, ("1", "unexpected")
         return dict(elapsed_ns=value * 1_000_000, instructions=value, max_rss_bytes=2), ("1", "")
 
     monkeypatch.setattr(user, "measure", observe)
     out = tmp_path / "timed"
+    if fault == "no-win":
+        report = user.compare_runtime(python, runs, out, dependencies=[dep], rounds=2)
+        assert report["result"]["reason"] == "insufficient_possible_wins"
+        assert len(calls) == 4 + 2 * 4 * 2
+        assert (out / "stopped.json").exists() and not (out / "report.json").exists()
+        return
     if fault:
         with pytest.raises(ValueError):
             user.compare_runtime(python, runs, out, dependencies=[dep], rounds=2)
