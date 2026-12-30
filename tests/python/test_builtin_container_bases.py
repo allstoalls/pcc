@@ -121,8 +121,37 @@ def main():
         print(type(error).__name__, str(error))
 
 
+def constructor_hooks():
+    class Child(Data):
+        pass
+
+    original = b"hello"
+    first = Child(original)
+    second = Child(original)
+    first[0] = 33
+    print(first is second, bytes(first), bytes(second), original)
+    print(bytes(Child(b"")), bytes(Child([1, 2])), bytes(Child("x", "ascii")))
+
+    def changed(self, source):
+        print("changed", len(self))
+        bytearray.__init__(self, b"override")
+
+    Data.__init__ = changed
+    print(bytes(Child(original)))
+    del Data.__init__
+    print(bytes(Child(original)), bytes(Child(b"fresh")))
+
+    def maker(cls, source):
+        print("new", source)
+        return original
+
+    Child.__new__ = staticmethod(maker)
+    print(Child(b"other") is original)
+
+
 if __name__ == "__main__":
     main()
+    constructor_hooks()
 """
 
 

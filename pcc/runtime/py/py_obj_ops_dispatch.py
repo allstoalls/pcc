@@ -155,6 +155,7 @@ py_memoryview_len = extern("py_memoryview_len", (c_ptr,), c_int64)
 py_memoryview_new = extern("py_memoryview_new", (c_ptr,), c_ptr)
 py_memoryview_setitem = extern("py_memoryview_setitem", (c_ptr, c_ptr, c_ptr), c_int64)
 py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
+py_bytearray_subclass_from_bytes = extern("py_bytearray_subclass_from_bytes", (c_ptr, c_ptr), c_ptr)
 py_bytearray_pop = extern("py_bytearray_pop", (c_ptr, c_ptr), c_ptr)
 py_bytearray_append = extern("py_bytearray_append", (c_ptr, c_ptr), c_ptr)
 py_bytearray_extend = extern("py_bytearray_extend", (c_ptr, c_ptr), c_ptr)
@@ -9467,6 +9468,12 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
         if adapter >= 0:
             # map, filter, zip, enumerate, reversed: CPython's argument rules.
             return py_iter_adapter_call(adapter, args, kwargs)
+        if nargs == 1 and nkwargs == 0 and ptr_is_null(global_load_ptr("pcc_type_cls_bytearray")) == 0:
+            source = pcc_gc_load_ptr(args, ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET))
+            if ptr_is_null(source) == 0 and _type_of(source) == PY_TYPE_BYTES:
+                made = py_bytearray_subclass_from_bytes(callable, source)
+                if ptr_is_null(made) == 0 or py_err_occurred() != 0:
+                    return made
         if (nargs != 0 or nkwargs != 0) and py_class_takes_no_arguments(callable) != 0:
             _raise_class_takes_no_arguments(callable)
             return null()

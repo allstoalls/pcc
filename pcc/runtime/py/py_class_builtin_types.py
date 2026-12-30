@@ -13,6 +13,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PYTUPLEOBJECT_LEN_OFFSET,
     C_POINTER_SIZE,
+    PYCLASSOBJECT_MRO_OFFSET,
     PYCLASSOBJECT_NAME_OFFSET,
     PYCLASSOBJECT_N_FIELDS_OFFSET,
     PYCLASSOBJECT_N_METHODS_OFFSET,
@@ -202,6 +203,7 @@ _attr_res_store = extern("pcc_class_attr_res_store", (c_ptr, c_ptr, c_int64, c_i
 _class_attr_cache_epoch = extern("pcc_class_attr_cache_epoch", (), c_int64)
 # As in py_class: a function that its class passes the instance to.
 _ATTR_RES_METHOD = 2
+_ATTR_RES_BYTEARRAY_CONSTRUCTION = 13
 py_classmethod_new = extern("py_classmethod_new", (c_ptr,), c_ptr)
 py_staticmethod_new = extern("py_staticmethod_new", (c_ptr,), c_ptr)
 py_property_new = extern("py_property_new", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -213,6 +215,7 @@ py_class_is_tuple_subclass = extern("py_class_is_tuple_subclass", (c_ptr,), c_in
 py_class_is_bytes_subclass = extern("py_class_is_bytes_subclass", (c_ptr,), c_int64)
 _class_mro_holds = extern("pcc_class_mro_holds", (c_ptr, c_ptr), c_int64)
 py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,), c_ptr)
+py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
 py_class_number_base = extern("py_class_number_base", (c_ptr,), c_int64)
 py_obj_call_context_is_deferred = extern("py_obj_call_context_is_deferred", (), c_int64)
 pcc_gc_publish_owned_root = extern("pcc_gc_publish_owned_root", (c_ptr,), c_int64)
@@ -1162,6 +1165,63 @@ def py_namedtuple_wrap(cls, values):
     sentinel = global_load_ptr("py_None")
     py_incref(sentinel)
     return sentinel
+
+
+def _inherits_bytearray_slot(cls, base, name, record) -> bool:
+    """Compare the selected slots, including writes after the class body.
+    The graph lock covers both searches. No descriptor is bound here.
+    """
+    slot = _special_lookup_locked(cls, name, record, 0)
+    if ptr_is_null(slot) != 0:
+        return False
+    return ptr_eq(slot, _special_lookup_locked(base, name, record, 0)) != 0
+
+
+define_global_i32("pcc_bytearray_construction_map", 2)
+
+
+@c_abi_export("py_bytearray_subclass_from_bytes")
+def py_bytearray_subclass_from_bytes(cls, source):
+    """Construct the private bytearray once for inherited new and init.
+
+    The caller selected the metaclass call, one exact bytes operand and
+    no keywords. A custom allocator or initializer can observe the empty
+    payload and must still get both calls. A finalizer could observe an
+    instance whose initialization failed, so decline that case too.
+    """
+    base = global_load_ptr("pcc_type_cls_bytearray")
+    if (ptr_is_null(base) != 0 or ptr_eq(cls, base) != 0 or pcc_gc_counts_alone() == 0
+            or _class_mro_holds(cls, base) == 0):
+        return null()
+    # A positive record belongs to this exact class and mutation epoch.
+    # Its payload holds no receiver, data buffer, method or class owner.
+    key = ptr_add(cls, PYCLASSOBJECT_MRO_OFFSET)
+    if ptr_is_null(_attr_res_find(key, cstr("__init__"), _ATTR_RES_BYTEARRAY_CONSTRUCTION)) != 0:
+        epoch: int = _class_attr_cache_epoch()
+        record = stack_alloc(2 * C_POINTER_SIZE)
+        pcc_py_gc_minor_graph_lock()
+        inherited: bool = (_inherits_bytearray_slot(cls, base, cstr("__new__"), record)
+                           and _inherits_bytearray_slot(cls, base, cstr("__init__"), record))
+        if inherited:
+            _special_lookup_locked(cls, cstr("__del__"), record, 0)
+            inherited = load_i64(record, 0) == 0
+        pcc_py_gc_minor_graph_unlock()
+        if not inherited:
+            return null()
+        _attr_res_store(key, cstr("__init__"), _ATTR_RES_BYTEARRAY_CONSTRUCTION, 1, epoch)
+    payload = stack_alloc(2 * C_POINTER_SIZE)
+    output = ptr_add(payload, C_POINTER_SIZE)
+    store_ptr(payload, 0, null())
+    store_ptr(output, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_bytearray_construction_map"), payload)
+    store_ptr(payload, 0, py_bytearray_from_obj(source))
+    if ptr_is_null(load_ptr(payload, 0)) == 0:
+        store_ptr(output, 0, _instance_with_payload(cls, load_ptr(payload, 0)))
+        pcc_gc_store_root(payload, null())
+    if ptr_is_null(load_ptr(output, 0)) != 0:
+        _special_error(cstr("bytearray construction failed without an exception"))
+    pcc_gc_frame_leave(payload)
+    return pcc_gc_take_slot(output)
 
 
 @c_abi_export("pcc_bytearray_new_entry")
