@@ -400,6 +400,8 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
                 info["inherited_metaclass"] = True
             if base_info.get("protocol_metaclass", False):
                 protocol_metaclass = True
+            if base_info.get("typed_dict", False):
+                info["typed_dict"] = True
             append_fields(base_info)
             for name in base_info.get("class_none_defaults", ()):
                 none_defaults[name] = True

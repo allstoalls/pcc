@@ -1447,13 +1447,24 @@ def _bind_annotation_modules(body, module_name, bindings) -> None:
                 bindings.pop(local, None)
 
 
-def _protocol_base_path(base, bindings) -> str:
-    """The import path a class base expression names, or ""."""
-    from pcc.frontends.python.py_ast import Attr, Name, Subscript
+def _annotation_base(base):
+    """Recover a typing marker without asserting a static base layout."""
+    from pcc.frontends.python.py_ast import IntLit, Subscript, TupleExpr
 
-    # ``Protocol[T]`` is the generic form of the same marker.
-    if _closed_world_is_node(base, Subscript):
-        base = base.obj
+    if not _closed_world_is_node(base, Subscript):
+        return base
+    # assigned_bases.py uses (Base,)[0] when the program can change
+    # __bases__. Keep the original hint, never a field or method offset.
+    if (_closed_world_is_node(base.obj, TupleExpr) and len(base.obj.elems) == 1
+            and _closed_world_is_node(base.idx, IntLit) and base.idx.value == 0):
+        return base.obj.elems[0]
+    return base.obj  # Protocol[T] and generic records
+
+
+def _typing_base_path(base, bindings) -> str:
+    """The import path a class base expression names, or ""."""
+    from pcc.frontends.python.py_ast import Attr, Name
+
     if _closed_world_is_node(base, Name):
         return bindings.get(base.ident, "")
     if _closed_world_is_node(base, Attr) and _closed_world_is_node(base.obj, Name):
@@ -1463,38 +1474,44 @@ def _protocol_base_path(base, bindings) -> str:
     return ""
 
 
-def protocol_class_names(module, bindings=None) -> set:
-    """Classes that list typing.Protocol among their bases, at the top level
-    or in an ``if`` statement there, such as ``if TYPE_CHECKING:``.
+def structural_class_names(module, bindings=None) -> tuple:
+    """Protocols and typed dictionaries, including those in a top-level if.
 
     PEP 544 (https://peps.python.org/pep-0544/): such a class is a protocol;
     any object with its members satisfies an annotation naming it, without
     deriving from it. A class that derives from a protocol without listing
-    Protocol again is an ordinary nominal class.
+    Protocol again is an ordinary nominal class. A TypedDict subclass is
+    itself a typed dictionary. An external provider still owns its class
+    statement and metaclass, so only the annotation loses its layout.
     """
     if bindings is None:
         bindings = annotation_module_bindings(module)
-    names = set()
-    _add_protocol_class_names(module.body, module.name, bindings, names)
-    return names
+    protocols = set()
+    records = set()
+    _add_structural_class_names(module.body, module.name, bindings, protocols, records)
+    return protocols, records
 
 
-def _add_protocol_class_names(body, module_name, bindings, names) -> None:
-    from pcc.frontends.python.py_ast import ClassDef, If
+def _add_structural_class_names(body, module_name, bindings, protocols, records) -> None:
+    from pcc.frontends.python.py_ast import ClassDef, If, Name
 
     for statement in body:
         if _closed_world_is_node(statement, If):
             for block in (statement.body, statement.else_body):
                 inner = dict(bindings)
                 _bind_annotation_modules(block, module_name, inner)
-                _add_protocol_class_names(block, module_name, inner, names)
+                _add_structural_class_names(block, module_name, inner, protocols, records)
             continue
         if not _closed_world_is_node(statement, ClassDef):
             continue
-        for base in statement.bases:
-            path = _protocol_base_path(base, bindings)
-            if path == "typing.Protocol" or path == "typing_extensions.Protocol":
-                names.add(statement.name)
+        for written in statement.bases:
+            base = _annotation_base(written)
+            path = _typing_base_path(base, bindings)
+            if path in ("typing.Protocol", "typing_extensions.Protocol"):
+                protocols.add(statement.name)
+            if (path in ("typing.TypedDict", "typing_extensions.TypedDict")
+                    or _closed_world_is_node(base, Name) and base.ident in records):
+                records.add(statement.name)
 
 
 def _codegen_annotation_module_bindings(module, cache: list):

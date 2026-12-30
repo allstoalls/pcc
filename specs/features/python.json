@@ -421,6 +421,21 @@
       "id": "library.typing-containers",
       "title": "Aliases for builtin container types",
       "url": "https://docs.python.org/3.15/library/typing.html#deprecated-aliases"
+    },
+    {
+      "id": "library.typing-callables",
+      "title": "Annotating callable objects",
+      "url": "https://docs.python.org/3.15/library/typing.html#annotating-callable-objects"
+    },
+    {
+      "id": "library.typing-typed-dict",
+      "title": "Typed dictionaries",
+      "url": "https://docs.python.org/3.15/library/typing.html#typing.TypedDict"
+    },
+    {
+      "id": "datamodel.module-getattr",
+      "title": "Module attribute access",
+      "url": "https://docs.python.org/3.15/reference/datamodel.html#customizing-module-attribute-access"
     }
   ],
   "features": [
@@ -902,14 +917,14 @@
           },
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
-            "sha256": "0c130342e61c40b7dcedf521ccb6e4792e75a424404d2b2d2b50e013bd93c8ff"
+            "sha256": "83e1911a0b8a72093dfcdce5a115fb15fd9ab34e7be262f018bf1cfd3585f275"
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "79bb128ea7cb35c75bc94957e71d95b548067ef2283987f628ce9828e14792f7"
+            "sha256": "626bbb59ef58d57171b30ba6a0765f8480bc3fef03be4b7813addad174933a6c"
           }
         ],
-        "source_revision": "sha256:d193c7251e30aafc4161a87f1b60148052c9819edcb0c311bf2471276201dda2"
+        "source_revision": "sha256:ae9a72b98f9587c65ce4e2adc9c8f6e079b6b5e45c7bf7385e115725d5ab43f9"
       },
       "acceptance": [],
       "tests": [
@@ -962,7 +977,7 @@
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
-            "sha256": "0c130342e61c40b7dcedf521ccb6e4792e75a424404d2b2d2b50e013bd93c8ff"
+            "sha256": "83e1911a0b8a72093dfcdce5a115fb15fd9ab34e7be262f018bf1cfd3585f275"
           },
           {
             "path": "pcc/frontends/python/py_lex.py",
@@ -970,14 +985,14 @@
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "468b36bab4eb650e35636856128ce4a8a60bb44b82e5c26196e704ab3b2c7404"
+            "sha256": "c39865eac444a694ce2cf82b074612b25719fb7dc6b5ed23f70beb9eecb24f8d"
           },
           {
             "path": "pcc/frontends/python/py_parse.py",
             "sha256": "de1ec2fb46e192b865411e62f33e61eec130f3d54f271357286bd62609112af7"
           }
         ],
-        "source_revision": "sha256:c269d903c9640e0070c65c008c0b1dad7302acc4a3ba8f4007a5b43225f5186f"
+        "source_revision": "sha256:bb5e17085474fea8d274b6cc47d5f5b1e7618f136d57ba389b3301d0fbe7d7f8"
       },
       "acceptance": [],
       "tests": [
@@ -1038,23 +1053,23 @@
       "scope": "A class that lists typing.Protocol (by name, module alias or Protocol[T]) among its bases is a protocol (PEP 544). A parameter, return, variable or container element annotated with it accepts any object with the members, also across modules through the class export's protocol flag, and its receivers dispatch on the object instead of calling the protocol's own body. A class deriving from a protocol without listing Protocol stays nominal and inherits the protocol's default methods. typing.Protocol and typing.Generic, bare or qualified, are the owned _typing module's classes and join the class's bases (python.typing.generic-runtime), and abc.ABC and abc.ABCMeta are runtime classes (python.classes.abstract-base-classes, python.abc.abcmeta-values); an unlowered compile-time-only provider value as a base is PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED. isinstance against a runtime_checkable protocol is still nominal. Host-pcc0 IR obligations and native programs (one module and two modules) matched with CPython are present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:ce2e07fc64735eb26ec07e3afef5c8e2dfd85b57df8e78ca672c5261d82d093c",
+        "source_revision": "sha256:fc4a8af97671e701821b6bf7f048165272d7807be07d2b8a13c565ed5a606d43",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
-            "sha256": "fdebd957c5ace0c0b5d38272584ec5f8b5bc245bf30e847c3468202f4a1847c3"
+            "sha256": "f77795b0e01fb2174f3b0a87d32d4d1d2ad87b1c4a2f76dbee6428211e6ffe6c"
           },
           {
             "path": "pcc/frontends/python/pipeline_context.py",
-            "sha256": "ad4bbb9c97958304c9926a5f853d357942ec29f07d896c610456bb939444bd99"
+            "sha256": "6a619b8cc86d7aaa7508691139be09c07d27c1535e9cd8c16e6280806f8e085b"
           },
           {
             "path": "pcc/frontends/python/pipeline_exports.py",
-            "sha256": "fc2655910e9c53dcd31b254ce7208f49a27f9dba83fb91cfa1fdf31ad3200e8c"
+            "sha256": "87ad953f2de2188526885aabe528ab77c88828193c3305c2f90ad70caf9edd5b"
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "43581bcd17d0c59be3d17b3889994c67349b4b19ae407e41d26754d4e2559e79"
+            "sha256": "626bbb59ef58d57171b30ba6a0765f8480bc3fef03be4b7813addad174933a6c"
           }
         ]
       },
@@ -3956,11 +3971,60 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e1d25ba4ef9f0fd18897bd5d103d13d1f3bfa4370d01341816aa2327398c5663",
+        "source_revision": "sha256:ace4c2489aaea133100a93be02d5e1274e9af09e2aa12d316b0750060265503e",
         "sources": [
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "468b36bab4eb650e35636856128ce4a8a60bb44b82e5c26196e704ab3b2c7404"
+            "sha256": "c39865eac444a694ce2cf82b074612b25719fb7dc6b5ed23f70beb9eecb24f8d"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.typing.structural-imports",
+      "title": "Imported callables and structural record hints",
+      "chapter_ids": [
+        "library.typing-callables",
+        "library.typing-typed-dict",
+        "datamodel.module-getattr"
+      ],
+      "scope": "An unparameterized Callable from typing or collections.abc has an open callable signature. A typed dictionary declared with an external typing provider describes dictionary keys. Its annotation does not select a nominal receiver layout or replace its constructor. A name supplied only by an imported module's __getattr__ has no fixed class layout. Concrete exports and unrelated same-named classes keep their own types.",
+      "tests": [
+        "tests/python/test_py_class_schema_type_infer.py::test_unsubscripted_callable_takes_a_function_with_any_signature",
+        "tests/python/test_py_class_schema_type_infer.py::test_unrelated_callable_names_keep_their_class_type",
+        "tests/python/test_typing_runtime_values.py::test_record_hints_accept_dictionaries_across_modules",
+        "tests/python/test_typing_runtime_values.py::test_unrelated_typed_dict_names_do_not_erase_class_checks",
+        "tests/python/test_typing_runtime_values.py::test_subclass_of_an_imported_record_keeps_structural_annotations",
+        "tests/python/test_typing_runtime_values.py::test_external_record_constructor_and_callable_match_cpython",
+        "tests/python/test_library_class_annotation_relation.py::test_imported_hint_supplied_by_module_getattr_has_no_fixed_layout",
+        "tests/python/test_library_class_annotation_relation.py::test_explicit_or_unprovided_names_do_not_get_dynamic_hints"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:77642e7d23d62b3c59f1acd9692576520dafa529203a9350d0d6ea3ea16ac92c",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_closed_world.py",
+            "sha256": "83e1911a0b8a72093dfcdce5a115fb15fd9ab34e7be262f018bf1cfd3585f275"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_context.py",
+            "sha256": "6a619b8cc86d7aaa7508691139be09c07d27c1535e9cd8c16e6280806f8e085b"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_exports.py",
+            "sha256": "87ad953f2de2188526885aabe528ab77c88828193c3305c2f90ad70caf9edd5b"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "c39865eac444a694ce2cf82b074612b25719fb7dc6b5ed23f70beb9eecb24f8d"
+          },
+          {
+            "path": "pcc/frontends/python/type_infer.py",
+            "sha256": "626bbb59ef58d57171b30ba6a0765f8480bc3fef03be4b7813addad174933a6c"
           }
         ]
       },

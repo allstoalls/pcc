@@ -121,3 +121,26 @@ def test_known_from_import_cannot_stand_for_an_integer(tmp_path, mode):
     source = "from pkg.model import Module as Size\ndef f() -> Size:\n    return 0\n"
     with pytest.raises(PyFrontendError, match="return type mismatch"):
         _infer_consumer(tmp_path, source, mode=mode)
+
+
+@pytest.mark.parametrize("mode", ["memory", "indexed"])
+def test_imported_hint_supplied_by_module_getattr_has_no_fixed_layout(tmp_path, mode):
+    """https://docs.python.org/3/reference/datamodel.html#module.__getattr__"""
+    from tests.python.test_qualified_annotation_identity import _infer_consumer
+
+    provider = "def __getattr__(name):\n    return dict\n"
+    source = "from provider import Options as Config\ndef f() -> Config:\n    opts: Config = {}\n    return opts\n"
+    module = _infer_consumer(tmp_path, source, mode=mode, provider=provider)
+    assert isinstance(module.body[-1].return_ty, type_infer.DynType)
+
+
+@pytest.mark.parametrize("provider", [
+    "class Options: pass\ndef __getattr__(name):\n    return dict\n",
+    "def ordinary(name):\n    return dict\n",
+])
+def test_explicit_or_unprovided_names_do_not_get_dynamic_hints(tmp_path, provider):
+    from tests.python.test_qualified_annotation_identity import _infer_consumer
+
+    source = "from provider import Options as Config\ndef f() -> Config:\n    return 1\n"
+    with pytest.raises(PyFrontendError, match="return type mismatch"):
+        _infer_consumer(tmp_path, source, provider=provider)

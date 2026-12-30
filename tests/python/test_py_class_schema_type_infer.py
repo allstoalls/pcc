@@ -17,6 +17,7 @@ from pcc.frontends.python.py_ast import (
     DynType,
     For,
     FuncDef,
+    FuncType,
     ListType,
     Module,
     Name,
@@ -681,3 +682,44 @@ def test_a_local_dict_class_is_not_the_typing_alias():
     source = "from typing import Dict\nclass Dict: pass\ndef make():\n    values: Dict = {}\n"
     with pytest.raises(type_infer.PyFrontendError, match="cannot assign value of type 'dict'"):
         _infer(source, external_exports={"typing": {}})
+
+
+@pytest.mark.parametrize("imports, annotation", [
+    ("from typing import Callable", "Callable | None"),
+    ("from typing import Callable as Callback", "'Callback'"),
+    ("import typing as t", "t.Callable"),
+    ("from collections.abc import Callable as Handler", "Handler"),
+    ("import collections.abc as abc", "'abc.Callable'"),
+    ("from collections import abc as interfaces", "interfaces.Callable"),
+    ("import collections.abc", "collections.abc.Callable"),
+])
+def test_unsubscripted_callable_takes_a_function_with_any_signature(imports, annotation):
+    """https://docs.python.org/3.15/library/typing.html#annotating-callable-objects"""
+    from pcc.frontends.python.pipeline_closed_world import (
+        _closed_world_shallow_lift_module,
+    )
+    from pcc.frontends.python.py_parse import parse
+
+    source = f"""{imports}
+def choose() -> {annotation}:
+    item: {annotation} = lambda x: x + 1
+    return item
+"""
+    shallow = _closed_world_shallow_lift_module(parse(source, "schema.py"), "schema.py", "schema")
+    for module in (shallow, _infer(source, external_exports={"typing": {}, "collections.abc": {}})):
+        result = _func(module, "choose").return_ty
+        assert isinstance(result, FuncType)
+        assert result.params == ()
+        assert isinstance(result.ret, DynType)
+
+
+@pytest.mark.parametrize("imports", [
+    "class Callable: pass",
+    "from typing import Callable\nclass Callable: pass",
+    "from elsewhere import Callable",
+])
+def test_unrelated_callable_names_keep_their_class_type(imports):
+    source = f"{imports}\ndef pick(item: Callable) -> Callable:\n    return item\n"
+    result = _func(parse_and_lift(source, "schema.py", "schema"), "pick").return_ty
+    assert isinstance(result, ClassType)
+    assert result.name == "Callable"

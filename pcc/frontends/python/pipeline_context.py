@@ -44,7 +44,7 @@ from pcc.frontends.python.pipeline_exports import (
     export_dataclass_factory_default, dataclass_field_flags, dataclass_kw_only, dataclass_marker, dataclass_spec_text,
     module_import_origins,
     module_value_binding_names,
-    protocol_class_names,
+    structural_class_names,
     runtime_base_flags,
     class_is_joined_at_run_time,
     joins_classes_at_run_time,
@@ -323,7 +323,7 @@ def build_closed_world_context(
         module_value_names = module_value_binding_names(ast_body)
         import_origins = module_import_origins(ast_body)
         rebound_names = module_value_names | top_level_class_names
-        module_protocol_names = protocol_class_names(ast_mod)
+        module_protocol_names, module_record_names = structural_class_names(ast_mod)
         run_time_joins = not raw_pointer_source and joins_classes_at_run_time(source)
 
         def decorator_name(expr):
@@ -1307,6 +1307,8 @@ def build_closed_world_context(
                 "valueclass": class_is_valueclass,
                 "box_int_abi": module_box_int_abi,
             }
+            if stmt_name in module_record_names:
+                exports[stmt_name]["typed_dict"] = True
             if inherited_metaclass:
                 exports[stmt_name]["inherited_metaclass"] = True
             if subscripted_bases:

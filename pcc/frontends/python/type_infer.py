@@ -1196,10 +1196,11 @@ class _InferCtx:
         from pcc.frontends.python.pipeline_exports import (
             annotation_module_bindings,
             class_declares_interface,
-            protocol_class_names,
+            structural_class_names,
         )
         self.annotation_module_bindings = annotation_module_bindings(module)
-        self.protocol_class_names = protocol_class_names(module, self.annotation_module_bindings)
+        protocols, records = structural_class_names(module, self.annotation_module_bindings)
+        self.structural_class_names = protocols | records
         # This module's classes that a value of an unrelated class can pass
         # isinstance() for.
         self.interface_class_names: set = set()
@@ -1333,28 +1334,30 @@ class _InferCtx:
             return imported + "." + suffix
         return imported
 
-    def is_protocol_class_type(self, ty: ClassType) -> bool:
-        """``ty`` names a class that lists typing.Protocol among its bases."""
+    def is_structural_class_type(self, ty: ClassType) -> bool:
+        """``ty`` is a protocol or typed dictionary, including imported ones."""
         module = _class_type_module(ty)
-        if (not module or module == _ctx_module_name(self)) and ty.name in self.protocol_class_names:
-            return True
-        if not module or not self.external_exports:
-            return False
-        exported = self.external_exports.get(module)
+        if not module or module == _ctx_module_name(self):
+            if ty.name in self.structural_class_names:
+                return True
+            exported = self.own_exports
+        else:
+            exported = self.external_exports.get(module)
         if not isinstance(exported, dict):
             return False
         info = exported.get(ty.name)
-        return isinstance(info, dict) and info.get("protocol", False) is True
+        return isinstance(info, dict) and (info.get("protocol") is True or info.get("typed_dict") is True)
 
     def structural_annotation(self, ty: Type) -> Type:
-        """Erase protocol classes from a resolved annotation.
+        """Erase structural classes from a resolved annotation.
 
         PEP 544: any object with a protocol's members satisfies an annotation
         naming it, so such a value has no nominal class for assignability
-        checks or for static method dispatch; it is ``dyn``.
+        checks or for static method dispatch. Likewise, a TypedDict describes
+        the keys in an ordinary dictionary, not an instance layout.
         """
         if isinstance(ty, ClassType):
-            if self.is_protocol_class_type(ty):
+            if self.is_structural_class_type(ty):
                 return TYPE_DYN
             return ty
         if isinstance(ty, ListType):
@@ -6842,11 +6845,19 @@ def _bind_external_import_exports(
             scope.class_objects.add(local_name)
             continue
         if info is None:
+            # A module can supply a missing name with __getattr__. Its
+            # current value is not evidence for a nominal instance layout.
+            # Leave concrete child modules and shadowed imports alone.
+            path = resolved_module + "." + attr_name
+            hook = module_exports.get("__getattr__")
+            if (scope is ctx.globals and not ctx.pointer_lane
+                    and ctx.annotation_module_bindings.get(local_name) == path
+                    and path not in ctx.external_exports
+                    and isinstance(hook, dict) and hook.get("kind") == "function"):
+                ctx.type_aliases[local_name] = TYPE_DYN
             # ``from package import child as alias`` also works when only
             # the child module, rather than its package, is in the closure.
-            _bind_external_module_exports(
-                ctx, resolved_module + "." + attr_name, local_name,
-            )
+            _bind_external_module_exports(ctx, path, local_name)
             continue
         if scope is ctx.globals:
             _record_imported_alias(ctx, resolved_module, local_name, info)

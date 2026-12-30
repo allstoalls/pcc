@@ -16,6 +16,9 @@ from pcc.frontends.python.pipeline_import_scan import _iter_source_import_specs,
 from pcc.frontends.python.py_ast import Assign, DynType, FuncDef
 from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.type_infer import infer_module
+from tests.python import owned_regression_support
+
+explicit_owned_runtime = owned_regression_support.explicit_owned_runtime
 
 FORMS = """
 import typing
@@ -190,3 +193,130 @@ def test_a_quoted_expression_is_no_class_name(annotation):
     lifted = parse_and_lift(source, "values.py", "values")
     statement = [node for node in lifted.body[0].body if isinstance(node, Assign)][0]
     assert isinstance(statement.annotation, DynType)
+
+
+RECORDS = """from typing_extensions import TypedDict as Fields
+
+class Entry(Fields):
+    count: int
+
+class Extra(Entry):
+    tag: str
+
+def local() -> Extra:
+    item: Extra = {"count": 2, "tag": "ok"}
+    return item
+"""
+
+CONSUMER = """from records import Entry, Extra, local
+from typing import Callable as Handler
+
+def callback() -> Handler:
+    fn: Handler | None = lambda x, y: x + y
+    return fn
+
+def check():
+    value: Entry = {"count": 3}
+    other: Extra = local()
+    print(callback()(value["count"], other["count"]), other["tag"])
+    print(type(value) is dict, type(Entry(count=4)) is dict, Entry.origin())
+
+check()
+"""
+
+
+@pytest.mark.parametrize("mutable", [False, True])
+@pytest.mark.parametrize("imports, base", [
+    ("from typing_extensions import TypedDict as Fields", "Fields"),
+    ("import typing_extensions as ext", "ext.TypedDict"),
+])
+def test_record_hints_accept_dictionaries_across_modules(tmp_path, mutable, imports, base):
+    """https://docs.python.org/3.15/library/typing.html#typing.TypedDict"""
+    from pcc.frontends.python.pipeline_context import build_closed_world_context
+    from pcc.frontends.python.py_ast import ClassDef
+
+    source = imports + "\n" + RECORDS[RECORDS.index("class Entry"):].replace("(Fields)", f"({base})")
+    program = CONSUMER
+    if mutable:
+        program += "\ndef change(cls, bases):\n    cls.__bases__ = bases\n"
+    names = ["records", "main"]
+    paths = [tmp_path / (name + ".py") for name in names]
+    paths[0].write_text(source)
+    paths[1].write_text(program)
+    parsed, exports, derived = build_closed_world_context([str(p) for p in paths], names)
+    # The external provider still makes the class at run time.
+    assert any(isinstance(s, ClassDef) and s.name == "Entry" for s in parsed[0].body)
+    for module in parsed:
+        typed = infer_module(
+            module, own_exports=exports[module.name], derived_class_map=derived,
+            external_exports={k: v for k, v in exports.items() if k != module.name},
+        )
+        if module.name == "records":
+            local = next(s for s in typed.body if isinstance(s, FuncDef) and s.name == "local")
+            assert isinstance(local.return_ty, DynType)
+
+
+@pytest.mark.parametrize("imports", [
+    "class TypedDict: pass",
+    "from elsewhere import TypedDict",
+    "from typing_extensions import TypedDict\nclass TypedDict: pass",
+])
+def test_unrelated_typed_dict_names_do_not_erase_class_checks(imports):
+    from pcc.frontends.python.types import PyFrontendError
+
+    source = imports + "\nclass Row(TypedDict): pass\ndef f():\n    value: Row = {}\n"
+    with pytest.raises(PyFrontendError, match="cannot assign"):
+        infer_module(parse_and_lift(source, "table.py", "table"))
+
+
+def test_subclass_of_an_imported_record_keeps_structural_annotations(tmp_path):
+    from pcc.frontends.python.pipeline_context import build_closed_world_context
+
+    source = """from provider import Entry
+class More(Entry):
+    size: int
+
+def build() -> More:
+    fields: More = {"count": 2, "size": 4}
+    return fields
+"""
+    names = ["provider", "consumer"]
+    paths = [tmp_path / (name + ".py") for name in names]
+    paths[0].write_text(RECORDS)
+    paths[1].write_text(source)
+    modules, exports, derived = build_closed_world_context([str(p) for p in paths], names)
+    own = exports.pop("consumer")
+    assert own["More"]["typed_dict"] is True
+    typed = infer_module(modules[1], external_exports=exports, own_exports=own, derived_class_map=derived)
+    assert isinstance(typed.body[-1].return_ty, DynType)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_external_record_constructor_and_callable_match_cpython(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    # A distinct metaclass exposes any substitution of the owned typing implementation.
+    (tmp_path / "typing_extensions.py").write_text("""class Maker(type):
+    def __call__(cls, **fields):
+        return fields
+    def origin(cls):
+        return "external"
+
+class TypedDict(metaclass=Maker):
+    pass
+""")
+    (tmp_path / "records.py").write_text(RECORDS)
+    (tmp_path / "facade.py").write_text("def __getattr__(name):\n    return dict\n")
+    program = CONSUMER + """from facade import Options
+def default() -> Options:
+    opts: Options = {}
+    return opts
+
+print(type(default()) is Options)
+"""
+    mode = request.node.callspec.params["python_program_compiler"]
+    owned_regression_support.assert_owned_program(
+        program, "5 ok\nTrue True external\nTrue\n", tmp_path, python_program_compiler,
+        mode, explicit_owned_runtime, capfd, provenance_probe="2",
+    )
