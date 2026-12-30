@@ -91,7 +91,7 @@ def test_coroutine_pointer_results_guard_silent_null_before_cleanup():
     # Both callers use the same guarded, type-based slot. The named
     # dispatcher now owns the argument lifetime. No bound method or tuple
     # should have to be released before a silent NULL is diagnosed here.
-    run = py_source.split("def py_await(awaitable):", 1)[1].split("def _bad_await_result(", 1)[0]
+    run = py_source.split("def py_await(awaitable):", 1)[1].split("def py_await_iterator(", 1)[0]
     assert run.index("iterator = py_await_iterator(awaitable)") < run.index("py_decref(iterator)")
     adapter = py_source.split("def py_await_iterator(awaitable):", 1)[1].split("def _awaits_as_coroutine", 1)[0]
     call = adapter.index("iterator = py_user_special_dispatch(")

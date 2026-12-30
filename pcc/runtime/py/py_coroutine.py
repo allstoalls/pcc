@@ -24,9 +24,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_GEN_INLINE_FRAME,
     PY_TYPE_COROUTINE,
     PY_TYPE_EXC,
-    PY_TYPE_FILE,
     PY_TYPE_GEN,
-    PY_TYPE_ITER,
     PY_TYPE_TUPLE,
 )
 from pcc.unsafe import (
@@ -54,7 +52,6 @@ from pcc.unsafe import (
     store_i32,
     store_i64,
     store_ptr,
-    strlen,
 )
 
 py_class_new_builtin = extern(
@@ -68,13 +65,7 @@ py_user_special_dispatch = extern(
     "py_user_special_dispatch",
     (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_ptr,
 )
-py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
-pcc_capi_cext_object_is_iterator = extern("pcc_capi_cext_object_is_iterator", (c_ptr,), c_int64)
-py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
-py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
-py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
-py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
-pcc_class_object_typed_error = extern("pcc_class_object_typed_error", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_is_iterator = extern("py_obj_is_iterator", (c_ptr,), c_int64)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
@@ -140,6 +131,7 @@ pcc_gc_unregister_continuation_root = extern(
 )
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 py_obj_raise_not_awaitable = extern("py_obj_raise_not_awaitable", (c_ptr,), c_void)
+py_obj_raise_bad_iterator = extern("py_obj_raise_bad_iterator", (c_ptr, c_ptr, c_ptr), c_void)
 py_obj_raise_not_exception = extern("py_obj_raise_not_exception", (c_ptr,), c_void)
 
 
@@ -1080,27 +1072,6 @@ def py_await(awaitable):
     return result
 
 
-def _bad_await_result(awaitable, iterator, coroutine: int) -> None:
-    """Raise ``Cls.__await__() must return an iterator, not X``."""
-    head = py_obj_type_name(awaitable)
-    text = cstr(".__await__() must return an iterator, not ")
-    if coroutine != 0:
-        text = cstr(".__await__() must return an iterator, not coroutine")
-    tail = py_str_new(text, strlen(text))
-    if ptr_is_null(head) == 0 and ptr_is_null(tail) == 0:
-        joined = py_str_concat(head, tail)
-        if ptr_is_null(joined) == 0:
-            if coroutine != 0:
-                _raise_typeerror(py_str_utf8(joined))
-            else:
-                pcc_class_object_typed_error(py_str_utf8(joined), iterator, cstr(""))
-            py_decref(joined)
-    if ptr_is_null(head) == 0:
-        py_decref(head)
-    if ptr_is_null(tail) == 0:
-        py_decref(tail)
-
-
 @c_abi_export("py_await_iterator")
 def py_await_iterator(awaitable):
     if ptr_is_null(awaitable):
@@ -1137,12 +1108,12 @@ def py_await_iterator(awaitable):
                 return iterator
         elif kind == PY_TYPE_COROUTINE:
             coroutine = 1
-        elif kind == PY_TYPE_ITER or kind == PY_TYPE_FILE:
-            return iterator
-        elif (py_obj_special_present(iterator, cstr("__next__")) != 0
-                or pcc_capi_cext_object_is_iterator(iterator) != 0):
-            return iterator
-    _bad_await_result(awaitable, iterator, coroutine)
+    if coroutine == 0 and py_obj_is_iterator(iterator) != 0:
+        return iterator
+    if coroutine != 0:
+        py_obj_raise_bad_iterator(awaitable, cstr(".__await__() must return an iterator, not coroutine"), null())
+    else:
+        py_obj_raise_bad_iterator(awaitable, cstr(".__await__() must return an iterator, not "), iterator)
     py_decref(iterator)
     return null()
 

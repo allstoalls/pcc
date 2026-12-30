@@ -79,6 +79,7 @@ class Runtime:
             py_current_exception=lambda: self.error, py_raise=lambda e: setattr(self,'error',e),
             py_obj_raise_not_exception=lambda o: setattr(self,'error',TypeError(o)),
             py_obj_raise_not_awaitable=lambda o: setattr(self,'error',TypeError(o)),
+            py_obj_raise_bad_iterator=lambda o,text,result: setattr(self,'error',TypeError(o,text,result)),
             py_raise_owned=lambda e: setattr(self,'error',e),
             py_exc_new=lambda tag,msg: exception_kinds[tag](msg or ''),
             py_exc_new_with_value=lambda tag,value: StopIteration(value),

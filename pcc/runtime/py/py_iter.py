@@ -66,6 +66,7 @@ from pcc.unsafe import (
     store_ptr,
     tag_int,
     untag_int,
+    strlen,
 )
 
 py_tuple_iter_next = extern("py_tuple_iter_next", (c_ptr, c_int64), c_ptr)
@@ -152,6 +153,9 @@ pcc_capi_is_cext_type_tag = extern(
 )
 pcc_capi_cext_object_iter = extern(
     "pcc_capi_cext_object_iter", (c_ptr,), c_ptr
+)
+pcc_capi_cext_object_is_iterator = extern(
+    "pcc_capi_cext_object_is_iterator", (c_ptr,), c_int64
 )
 pcc_capi_cext_object_next = extern(
     "pcc_capi_cext_object_next", (c_ptr,), c_ptr
@@ -892,7 +896,11 @@ def _obj_iter_body(o, unpacking: int):
     store_i64(handled, 0, 0)
     dunder = py_user_special_dispatch(o, cstr("__iter__"), null(), null(), 0, 0, null(), handled)
     if not ptr_is_null(dunder):
-        return dunder
+        if py_obj_is_iterator(dunder) != 0:
+            return dunder
+        py_obj_raise_bad_iterator(o, cstr(".__iter__() must return an iterator, not "), dunder)
+        py_decref(dunder)
+        return null()
     if py_err_occurred() != 0:
         if py_obj_special_state(o, cstr("__iter__")) == 2:
             # __iter__ = None says that the type is not iterable.
@@ -912,6 +920,45 @@ def _obj_iter_body(o, unpacking: int):
     else:
         py_obj_raise_not_iterable(o)
     return null()
+
+
+@c_abi_export("py_obj_is_iterator")
+def py_obj_is_iterator(value) -> int:
+    """PyIter_Check: whether the type of ``value`` has a next step."""
+    if is_tagged_int(value) != 0:
+        return 0
+    tag: int = _type_of(value)
+    if tag == PY_TYPE_ITER or tag == PY_TYPE_GEN or tag == PY_TYPE_FILE:
+        return 1
+    if py_obj_special_state(value, cstr("__next__")) != 0 or py_iter_adapter_kind(value) >= 0:
+        return 1
+    return pcc_capi_cext_object_is_iterator(value)
+
+
+@c_abi_export("py_obj_raise_bad_iterator")
+def py_obj_raise_bad_iterator(o, text, result) -> None:
+    """TypeError "<type(o).__name__><text><type(result).__name__>" for a special
+    method of ``o`` that returned ``result``, which is no iterator. A NULL
+    result adds no name."""
+    message = py_obj_type_name(o)
+    if ptr_is_null(message) == 0:
+        message = _joined(message, py_str_new(text, strlen(text)))
+    if ptr_is_null(message) == 0 and ptr_is_null(result) == 0:
+        message = _joined(message, py_obj_type_name(result))
+    if ptr_is_null(message) == 0:
+        py_raise_owned(py_exc_new(3, py_str_utf8(message)))
+        py_decref(message)
+
+
+def _joined(head, tail):
+    """head + tail, both released; NULL when one of them is."""
+    if ptr_is_null(tail) != 0:
+        py_decref(head)
+        return null()
+    whole = py_str_concat(head, tail)
+    py_decref(head)
+    py_decref(tail)
+    return whole
 
 
 def _raise_cannot_unpack(o) -> None:
