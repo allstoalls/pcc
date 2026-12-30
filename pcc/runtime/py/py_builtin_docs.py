@@ -17,11 +17,13 @@ strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 
 
-def _find(table, name, part: int):
+def _find(table, name, part: int, initial: int):
     """NEW str: field ``part`` (1 signature, 2 docstring) of the record of
     ``name``, or NULL when the table has no such record or it has no such text."""
     at: int = 0
     while load_i8(table, at) != 0:
+        if initial != 0 and load_i8(table, at) != initial:
+            return null()
         index: int = 0
         while load_i8(name, index) != 0 and load_i8(table, at + index) == load_i8(name, index):
             index = index + 1
@@ -47,13 +49,14 @@ def pcc_builtin_doc(owner: c_ptr, name: c_ptr, part: int) -> c_ptr:
     ``name`` of the built-in class ``owner``; the empty owner has the builtins'
     functions and classes. NULL without an exception when there is none."""
     if load_i8(owner, 0) == 0:
-        return _find(_builtins(), name, part)
+        first: int = load_i8(name, 0)
+        return _find(_builtin_start(first), name, part, first)
     table = _members(owner)
     if ptr_is_null(table) == 0:
-        found = _find(table, name, part)
+        found = _find(table, name, part, 0)
         if ptr_is_null(found) == 0:
             return found
-    return _find(_special(), name, part)
+    return _find(_special(), name, part, 0)
 
 
 def _builtins():
@@ -471,6 +474,93 @@ def _builtins():
         ' strict is true and one of the arguments is exhausted before the\nothers, raise a ValueError.\n\n  '
         " >>> list(zip('abcdefg', range(3), range(4)))\n   [('a', 0, 0), ('b', 1, 1), ('c', 2, 2)]\x02"
     )
+
+
+def _builtin_start(first: int):
+    """Start of the contiguous run for this initial byte, or an empty table."""
+    if first == 65:  # 'A'
+        return ptr_add(_builtins(), 0)
+    if first == 66:  # 'B'
+        return ptr_add(_builtins(), 122)
+    if first == 67:  # 'C'
+        return ptr_add(_builtins(), 481)
+    if first == 68:  # 'D'
+        return ptr_add(_builtins(), 684)
+    if first == 69:  # 'E'
+        return ptr_add(_builtins(), 755)
+    if first == 70:  # 'F'
+        return ptr_add(_builtins(), 906)
+    if first == 71:  # 'G'
+        return ptr_add(_builtins(), 1264)
+    if first == 73:  # 'I'
+        return ptr_add(_builtins(), 1454)
+    if first == 75:  # 'K'
+        return ptr_add(_builtins(), 1827)
+    if first == 76:  # 'L'
+        return ptr_add(_builtins(), 1908)
+    if first == 77:  # 'M'
+        return ptr_add(_builtins(), 1951)
+    if first == 78:  # 'N'
+        return ptr_add(_builtins(), 2018)
+    if first == 79:  # 'O'
+        return ptr_add(_builtins(), 2288)
+    if first == 80:  # 'P'
+        return ptr_add(_builtins(), 2383)
+    if first == 82:  # 'R'
+        return ptr_add(_builtins(), 3068)
+    if first == 83:  # 'S'
+        return ptr_add(_builtins(), 3349)
+    if first == 84:  # 'T'
+        return ptr_add(_builtins(), 3886)
+    if first == 85:  # 'U'
+        return ptr_add(_builtins(), 4004)
+    if first == 86:  # 'V'
+        return ptr_add(_builtins(), 4468)
+    if first == 87:  # 'W'
+        return ptr_add(_builtins(), 4528)
+    if first == 90:  # 'Z'
+        return ptr_add(_builtins(), 4572)
+    if first == 95:  # '_'
+        return ptr_add(_builtins(), 4651)
+    if first == 97:  # 'a'
+        return ptr_add(_builtins(), 5967)
+    if first == 98:  # 'b'
+        return ptr_add(_builtins(), 6927)
+    if first == 99:  # 'c'
+        return ptr_add(_builtins(), 8462)
+    if first == 100:  # 'd'
+        return ptr_add(_builtins(), 11055)
+    if first == 101:  # 'e'
+        return ptr_add(_builtins(), 12276)
+    if first == 102:  # 'f'
+        return ptr_add(_builtins(), 13580)
+    if first == 103:  # 'g'
+        return ptr_add(_builtins(), 15213)
+    if first == 104:  # 'h'
+        return ptr_add(_builtins(), 15671)
+    if first == 105:  # 'i'
+        return ptr_add(_builtins(), 16277)
+    if first == 108:  # 'l'
+        return ptr_add(_builtins(), 18225)
+    if first == 109:  # 'm'
+        return ptr_add(_builtins(), 19000)
+    if first == 110:  # 'n'
+        return ptr_add(_builtins(), 20276)
+    if first == 111:  # 'o'
+        return ptr_add(_builtins(), 20450)
+    if first == 112:  # 'p'
+        return ptr_add(_builtins(), 26819)
+    if first == 114:  # 'r'
+        return ptr_add(_builtins(), 28237)
+    if first == 115:  # 's'
+        return ptr_add(_builtins(), 29150)
+    if first == 116:  # 't'
+        return ptr_add(_builtins(), 31610)
+    if first == 118:  # 'v'
+        return ptr_add(_builtins(), 32035)
+    if first == 122:  # 'z'
+        return ptr_add(_builtins(), 32163)
+    return cstr("")
 
 
 def _special():

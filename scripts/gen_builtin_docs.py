@@ -43,11 +43,13 @@ strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 
 
-def _find(table, name, part: int):
+def _find(table, name, part: int, initial: int):
     """NEW str: field ``part`` (1 signature, 2 docstring) of the record of
     ``name``, or NULL when the table has no such record or it has no such text."""
     at: int = 0
     while load_i8(table, at) != 0:
+        if initial != 0 and load_i8(table, at) != initial:
+            return null()
         index: int = 0
         while load_i8(name, index) != 0 and load_i8(table, at + index) == load_i8(name, index):
             index = index + 1
@@ -73,13 +75,14 @@ def pcc_builtin_doc(owner: c_ptr, name: c_ptr, part: int) -> c_ptr:
     ``name`` of the built-in class ``owner``; the empty owner has the builtins'
     functions and classes. NULL without an exception when there is none."""
     if load_i8(owner, 0) == 0:
-        return _find(_builtins(), name, part)
+        first: int = load_i8(name, 0)
+        return _find(_builtin_start(first), name, part, first)
     table = _members(owner)
     if ptr_is_null(table) == 0:
-        found = _find(table, name, part)
+        found = _find(table, name, part, 0)
         if ptr_is_null(found) == 0:
             return found
-    return _find(_special(), name, part)
+    return _find(_special(), name, part, 0)
 
 '''
 
@@ -149,8 +152,21 @@ def generate() -> str:
         for owner, found in members.items()
     }
     parts = [HEADER.format(version=".".join(map(str, VERSION)))]
-    parts.append("\ndef _builtins():\n    return cstr(\n"
-                 + _literal([_record(*item) for item in sorted(top.items()) if any(item[1])], " " * 8) + "\n    )\n")
+    records = [_record(*item) for item in sorted(top.items()) if any(item[1])]
+    parts.append("\ndef _builtins():\n    return cstr(\n" + _literal(records, " " * 8) + "\n    )\n")
+    parts.append('\n\ndef _builtin_start(first: int):\n'
+                 '    """Start of the contiguous run for this initial byte, or an empty table."""\n')
+    # _record only accepts ASCII. Sort order puts all records for one
+    # initial together, and character counts are also native byte offsets.
+    offset = 0
+    previous = None
+    for record in records:
+        if previous != record[0]:
+            previous = record[0]
+            parts.append(f"    if first == {ord(previous)}:  # {previous!r}\n"
+                         f"        return ptr_add(_builtins(), {offset})\n")
+        offset += len(record)
+    parts.append('    return cstr("")\n')
     parts.append("\n\ndef _special():\n    return cstr(\n"
                  + _literal([_record(*item) for item in sorted(common.items())], " " * 8) + "\n    )\n")
     parts.append('\n\ndef _members(owner):\n    """The table of a class, or NULL."""\n')

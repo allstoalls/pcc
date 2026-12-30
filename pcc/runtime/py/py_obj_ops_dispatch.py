@@ -6441,10 +6441,48 @@ def _type_special_kind(name) -> int:
     object, 2 as the type has it, 0 for any other name."""
     if load_i8(name, 0) != 95 or load_i8(name, 1) != 95:  # "__"
         return 0
-    if _names_contain(cstr(" __add__ __and__ __bool__ __call__ __contains__ __delattr__ __delitem__ __dir__ __eq__ __format__ __ge__ __getattribute__ __getitem__ __getnewargs__ __getstate__ __gt__ __hash__ __iadd__ __iand__ __imul__ __init__ __ior__ __isub__ __iter__ __ixor__ __le__ __len__ __lt__ __mod__ __mul__ __ne__ __next__ __or__ __rand__ __reduce__ __reduce_ex__ __repr__ __reversed__ __rmod__ __rmul__ __ror__ __rsub__ __rxor__ __setattr__ __setitem__ __sizeof__ __str__ __sub__ __xor__ "), name) != 0:
-        return 1
-    if _names_contain(cstr(" __class_getitem__ __doc__ __init_subclass__ __subclasshook__ "), name) != 0:
-        return 2
+    # No other special method can match the initial after "__".
+    first: int = load_i8(name, 2)
+    if first == 97:  # 'a'
+        return _names_contain(cstr(" __add__ __and__ "), name)
+    if first == 98:  # 'b'
+        return 1 if strcmp(name, cstr("__bool__")) == 0 else 0
+    if first == 99:  # 'c'
+        if strcmp(name, cstr("__class_getitem__")) == 0:
+            return 2
+        return _names_contain(cstr(" __call__ __contains__ "), name)
+    if first == 100:  # 'd'
+        if strcmp(name, cstr("__doc__")) == 0:
+            return 2
+        return _names_contain(cstr(" __delattr__ __delitem__ __dir__ "), name)
+    if first == 101:  # 'e'
+        return 1 if strcmp(name, cstr("__eq__")) == 0 else 0
+    if first == 102:  # 'f'
+        return 1 if strcmp(name, cstr("__format__")) == 0 else 0
+    if first == 103:  # 'g'
+        return _names_contain(cstr(" __ge__ __getattribute__ __getitem__ __getnewargs__ __getstate__ __gt__ "), name)
+    if first == 104:  # 'h'
+        return 1 if strcmp(name, cstr("__hash__")) == 0 else 0
+    if first == 105:  # 'i'
+        if strcmp(name, cstr("__init_subclass__")) == 0:
+            return 2
+        return _names_contain(cstr(" __iadd__ __iand__ __imul__ __init__ __ior__ __isub__ __iter__ __ixor__ "), name)
+    if first == 108:  # 'l'
+        return _names_contain(cstr(" __le__ __len__ __lt__ "), name)
+    if first == 109:  # 'm'
+        return _names_contain(cstr(" __mod__ __mul__ "), name)
+    if first == 110:  # 'n'
+        return _names_contain(cstr(" __ne__ __next__ "), name)
+    if first == 111:  # 'o'
+        return 1 if strcmp(name, cstr("__or__")) == 0 else 0
+    if first == 114:  # 'r'
+        return _names_contain(cstr(" __rand__ __reduce__ __reduce_ex__ __repr__ __reversed__ __rmod__ __rmul__ __ror__ __rsub__ __rxor__ "), name)
+    if first == 115:  # 's'
+        if strcmp(name, cstr("__subclasshook__")) == 0:
+            return 2
+        return _names_contain(cstr(" __setattr__ __setitem__ __sizeof__ __str__ __sub__ "), name)
+    if first == 120:  # 'x'
+        return 1 if strcmp(name, cstr("__xor__")) == 0 else 0
     return 0
 
 
@@ -6454,6 +6492,10 @@ def _names_contain(table, name) -> int:
     while load_i8(table, at) != 0:
         index: int = 0
         while load_i8(name, index) != 0 and load_i8(table, at + 1 + index) == load_i8(name, index):
+            if load_i8(name, index) == 32:
+                # A name cannot continue through the separator into a
+                # second method when a group has several entries.
+                return 0
             index = index + 1
         if load_i8(name, index) == 0 and load_i8(table, at + 1 + index) == 32:
             return 1
