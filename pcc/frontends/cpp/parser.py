@@ -2074,7 +2074,7 @@ class CppParser:
                                         "a thread_local reference, inline variable or constexpr object is not implemented",
                                         thread_specifier.coord)
                 if kept:
-                    define_variable(self, name, result_type, storage, inline=inline, constexpr=constant)
+                    define_variable(self, name, result_type, storage, implicit_extern, inline=inline, constexpr=constant)
                 elif reference:
                     from pcc.frontends.cpp.static_references import parse as parse_reference
                     if constant:

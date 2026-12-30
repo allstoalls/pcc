@@ -39,16 +39,22 @@ def owns(parser, dtype, storage, inline, constexpr):
     return inline and not (storage is not None and storage.value == "static" or parser.scope.internal_linkage)
 
 
-def define_variable(parser, name, dtype, storage, *, inline, constexpr):
-    """Declare `name` from the initializer ahead, up to the end of the declaration or a comma."""
+def define_variable(parser, name, dtype, storage, implicit_extern=False, *, inline, constexpr):
+    """Declare `name` from the initializer ahead, up to the end of the declaration or a comma.
+
+    `extern "C" inline T x;` implies extern ([dcl.link]/7), `extern "C" { inline T x; }` does not.
+    """
     coord = name.coord
-    if storage is not None and storage.value == "extern" or parser.language_linkage is not None:
-        _gap("an inline or constexpr variable with a linkage specification is not implemented", coord)
+    specifier = storage.value if storage is not None else "extern" if implicit_extern else None
+    if specifier == "extern" and not inline:
+        _gap("a constexpr class object, array or pointer with external linkage is not implemented", coord)
+    if specifier == "extern" and parser._peek().value in (";", ","):
+        _gap("a declaration of an inline variable that does not define it is not implemented", coord)
     if constexpr:
         dtype = qualify_const(dtype)
     fresh = Symbol(name.value, "value", coord, dtype=dtype)
-    fresh.requested_language_linkage, fresh.inline_variable = None, inline
-    symbol = parser.scope.declare_namespace_object(fresh, True, None if storage is None else storage.value)
+    fresh.requested_language_linkage, fresh.inline_variable = parser.language_linkage, inline
+    symbol = parser.scope.declare_namespace_object(fresh, True, specifier)
     if symbol is not fresh:
         _gap("an inline or constexpr definition of a variable declared before is not implemented", coord)
     symbol.object_declaration, symbol.constant_node = None, None

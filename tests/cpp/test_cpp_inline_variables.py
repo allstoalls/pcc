@@ -114,6 +114,34 @@ int cpp_test_entry() {
          + name[1] + *address + c1 + c2 + c3 + c4 + c5 + (text[1] == 'b');
 }
 ''',
+    'linkage': (r'''
+extern "C++" {
+struct Point { int x, y; constexpr Point(int a, int b) : x(a), y(b) {} };
+namespace n { inline constexpr Point corner{1, 2}; constexpr Point local{3, 4}; inline int grows = 5; }
+constexpr int sizes[2] = {6, 7};
+}
+extern "C" { inline int plain_c = 8; namespace n { inline constexpr Point in_c{9, 1}; } }
+extern "C" inline int single_c = 2;
+extern "C++" inline int single_cpp = 4;
+extern inline int spelled = 3;
+const Point *corner_there(); const Point *in_c_there(); int *grows_there(); int *plain_there(); int *single_there(); int *spelled_there();
+int cpp_test_entry() {
+    *plain_there() += 1; *single_there() += 1; *grows_there() += 1; *spelled_there() += 1;
+    int same = (corner_there() == &n::corner) + 2 * (in_c_there() == &n::in_c) + 4 * (grows_there() == &n::grows)
+             + 8 * (plain_there() == &plain_c) + 16 * (single_there() == &single_c) + 32 * (spelled_there() == &spelled);
+    return same * 10000 + (n::corner.y + n::local.y + sizes[1] + single_cpp) * 100
+         + n::grows + plain_c + single_c + spelled + n::in_c.x;
+}
+''', r'''
+struct Point { int x, y; constexpr Point(int a, int b) : x(a), y(b) {} };
+namespace n { inline constexpr Point corner{1, 2}; inline int grows = 5; }
+extern "C" int plain_c, single_c;
+namespace n { extern "C" inline constexpr Point in_c{9, 1}; }
+inline int spelled = 3;
+const Point *corner_there() { return &n::corner; } const Point *in_c_there() { return &n::in_c; }
+int *grows_there() { return &n::grows; } int *plain_there() { return &plain_c; }
+int *single_there() { return &single_c; } int *spelled_there() { return &spelled; }
+'''),
     'empty-classes': r'''
 struct Tag { explicit Tag() = default; };
 struct Plain {};
@@ -133,7 +161,7 @@ int cpp_test_entry() {
 }
 ''',
 }
-EXPECTED = {'units': 31143, 'forms': 1735703, 'empty-classes': 41121, 'shared-objects': 1511130}
+EXPECTED = {'units': 31143, 'forms': 1735703, 'empty-classes': 41121, 'shared-objects': 1511130, 'linkage': 631731}
 ADMITTED = (
     'struct P { int a, b; }; constexpr P p = {1, 2}; static_assert(p.a == 1);',
     'inline constexpr int k = 3; const int *p = &k;',
@@ -154,6 +182,10 @@ GAPS = (
     ('inline thread_local int k = 3; int f() { return k; }', 'cpp.unsupported.thread-local-objects'),
     ('struct S { static inline thread_local int k = 3; }; int f() { return S::k; }', 'cpp.unsupported.static-data-members'),
     ('extern const int k; inline const int k = 3; int f() { return k; }', 'cpp.unsupported.inline-variables'),
+    ('extern "C" constexpr int k[2] = {1, 2}; int f() { return k[1]; }', 'cpp.unsupported.inline-variables'),
+    # These declare the variable; the definition comes later.
+    ('extern inline int k; inline int k = 3; int f() { return k; }', 'cpp.unsupported.inline-variables'),
+    ('extern "C" inline int k; inline int k = 3; int f() { return k; }', 'cpp.unsupported.inline-variables'),
 )
 
 
