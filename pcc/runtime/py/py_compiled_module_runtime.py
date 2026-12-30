@@ -64,7 +64,8 @@ py_sys_modules_owner_drop = extern("py_sys_modules_owner_drop", (c_ptr, c_int64)
 py_sys_modules_owner_finish = extern("py_sys_modules_owner_finish", (c_ptr,), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
-pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_class_instance_field_load = extern("pcc_class_instance_field_load", (c_ptr, c_int64, c_ptr), c_int64)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_weakref_new = extern("py_weakref_new", (c_ptr, c_ptr), c_ptr)
@@ -72,7 +73,6 @@ py_weakref_call = extern("py_weakref_call", (c_ptr,), c_ptr)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_update_object = extern("py_dict_update_object", (c_ptr, c_ptr), c_int64)
 py_dict_clear = extern("py_dict_clear", (c_ptr,), c_void)
-pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
@@ -519,6 +519,8 @@ def _leave_globals(name, slots) -> int:
     copy; compiled functions find one dictionary by the module's name, so that
     its functions read the new module's globals. 0, or -1 with an exception."""
     storage = py_module_attrs_dict(name, 1)
+    if ptr_is_null(storage) or py_err_occurred() != 0:
+        return -1
     aux = ptr_add(slots, _MI_AUX * C_POINTER_SIZE)
     temp = ptr_add(slots, _MI_TEMP * C_POINTER_SIZE)
     py_sys_modules_owner_drop(slots, _MI_AUX)
@@ -529,13 +531,18 @@ def _leave_globals(name, slots) -> int:
         if ptr_is_null(former):
             return -1
         if not ptr_eq(former, global_load_ptr("py_None")):
-            fields = ptr_add(former, PYINSTANCEOBJECT_FIELDS_OFFSET)
-            if ptr_eq(pcc_gc_load_ptr(former, fields), storage):
-                py_sys_modules_owner_drop(slots, _MI_AUX)
+            # The weak-reference result is rooted by TEMP. Reuse AUX
+            # for an owned field snapshot before comparing identities.
+            py_sys_modules_owner_drop(slots, _MI_AUX)
+            if pcc_class_instance_field_load(former, PYINSTANCEOBJECT_FIELDS_OFFSET, aux) != 0:
+                return -1
+            same: int = 1 if ptr_eq(load_ptr(aux, 0), storage) else 0
+            py_sys_modules_owner_drop(slots, _MI_AUX)
+            if same != 0:
                 store_ptr(aux, 0, py_dict_new())
                 if ptr_is_null(load_ptr(aux, 0)) or py_dict_update_object(load_ptr(aux, 0), storage) != 0:
                     return -1
-                pcc_gc_store_ptr(load_ptr(temp, 0), ptr_add(load_ptr(temp, 0), PYINSTANCEOBJECT_FIELDS_OFFSET),
+                pcc_gc_store_field_ptr(load_ptr(temp, 0), ptr_add(load_ptr(temp, 0), PYINSTANCEOBJECT_FIELDS_OFFSET),
                                  load_ptr(aux, 0))
         py_sys_modules_owner_drop(slots, _MI_TEMP)
         py_sys_modules_owner_drop(slots, _MI_AUX)
@@ -586,7 +593,7 @@ def _create_module_object(storage, name, slots) -> int:
     store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, py_instance_new(load_ptr(slots, _MI_AUX * C_POINTER_SIZE)))
     if ptr_is_null(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)) or py_err_occurred():
         return -1
-    pcc_gc_store_ptr(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), ptr_add(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), 24), load_ptr(slots, _MI_TEMP * C_POINTER_SIZE))
+    pcc_gc_store_field_ptr(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), ptr_add(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), PYINSTANCEOBJECT_FIELDS_OFFSET), load_ptr(slots, _MI_TEMP * C_POINTER_SIZE))
     py_sys_modules_owner_drop(slots, _MI_AUX)
     store_ptr(slots, _MI_AUX * C_POINTER_SIZE, py_str_new(name, strlen(name)))
     if ptr_is_null(load_ptr(slots, _MI_AUX * C_POINTER_SIZE)) or py_err_occurred():
@@ -1076,8 +1083,16 @@ def py_linked_module_exec(name, module, reload: int) -> int:
     status: int = 0
     again: int = 0
     storage = py_module_attrs_dict(name, 1)
-    fields = pcc_gc_load_ptr(load_ptr(creator, 0), ptr_add(load_ptr(creator, 0), PYINSTANCEOBJECT_FIELDS_OFFSET))
-    if ptr_eq(fields, storage):
+    temp = ptr_add(slots, _MI_TEMP * C_POINTER_SIZE)
+    if ptr_is_null(storage) or py_err_occurred() != 0:
+        py_sys_modules_owner_finish(slots)
+        return -1
+    if pcc_class_instance_field_load(load_ptr(creator, 0), PYINSTANCEOBJECT_FIELDS_OFFSET, temp) != 0:
+        py_sys_modules_owner_finish(slots)
+        return -1
+    same: int = 1 if ptr_eq(load_ptr(temp, 0), storage) else 0
+    py_sys_modules_owner_drop(slots, _MI_TEMP)
+    if same != 0:
         if load_i32(node, 16) != 0:
             again = _AGAIN_RELOAD
             if reload == 0:
@@ -1104,13 +1119,16 @@ def _take_globals(name, slots) -> int:
     creator = ptr_add(slots, _MI_CREATOR * C_POINTER_SIZE)
     temp = ptr_add(slots, _MI_TEMP * C_POINTER_SIZE)
     storage = py_module_attrs_dict(name, 1)
-    own = pcc_gc_load_ptr(load_ptr(creator, 0), ptr_add(load_ptr(creator, 0), PYINSTANCEOBJECT_FIELDS_OFFSET))
-    if not ptr_is_null(own):
-        py_incref(own)
-        store_ptr(temp, 0, own)
+    if ptr_is_null(storage) or py_err_occurred() != 0:
+        return -1
+    # The receiver stays in CREATOR, the displaced dictionary in TEMP.
+    # Retain the current field while holding the same stripe as the scanner.
+    if pcc_class_instance_field_load(load_ptr(creator, 0), PYINSTANCEOBJECT_FIELDS_OFFSET, temp) != 0:
+        return -1
+    if not ptr_is_null(load_ptr(temp, 0)):
         if py_dict_update_object(storage, load_ptr(temp, 0)) != 0:
             return -1
-    pcc_gc_store_ptr(load_ptr(creator, 0), ptr_add(load_ptr(creator, 0), PYINSTANCEOBJECT_FIELDS_OFFSET), storage)
+    pcc_gc_store_field_ptr(load_ptr(creator, 0), ptr_add(load_ptr(creator, 0), PYINSTANCEOBJECT_FIELDS_OFFSET), storage)
     py_sys_modules_owner_drop(slots, _MI_TEMP)
     return _remember_module(name, slots)
 

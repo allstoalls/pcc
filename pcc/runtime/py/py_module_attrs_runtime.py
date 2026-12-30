@@ -74,6 +74,7 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
+pcc_class_instance_field_load = extern("pcc_class_instance_field_load", (c_ptr, c_int64, c_ptr), c_int64)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
@@ -761,12 +762,24 @@ def py_module_object_stream(module, attr_name) -> int:
     """0, 1 or 2 when ``attr_name`` of the instance ``module`` is sys.stdin,
     sys.stdout or sys.stderr, else -1."""
     stream: int = _sys_stream_number(cstr("sys"), attr_name)
-    if stream < 0 or not ptr_eq(pcc_gc_load_ptr(module, ptr_add(module, PYINSTANCEOBJECT_CLS_OFFSET)), pcc_runtime_module_class()):
+    if stream < 0:
+        return -1
+    out = stack_alloc(C_POINTER_SIZE)
+    cls = pcc_runtime_module_class()
+    if pcc_class_instance_field_load(module, PYINSTANCEOBJECT_CLS_OFFSET, out) != 0:
+        return -1
+    matches: int = 1 if ptr_eq(load_ptr(out, 0), cls) else 0
+    py_decref(load_ptr(out, 0))
+    if matches == 0:
         return -1
     namespace = py_module_attrs_dict(cstr("sys"), 0)
-    if ptr_is_null(namespace) or not ptr_eq(pcc_gc_load_ptr(module, ptr_add(module, PYINSTANCEOBJECT_FIELDS_OFFSET)), namespace):
+    if ptr_is_null(namespace):
         return -1
-    return stream
+    if pcc_class_instance_field_load(module, PYINSTANCEOBJECT_FIELDS_OFFSET, out) != 0:
+        return -1
+    matches = 1 if ptr_eq(load_ptr(out, 0), namespace) else 0
+    py_decref(load_ptr(out, 0))
+    return stream if matches != 0 else -1
 
 
 @c_abi_export("py_module_attr_set")

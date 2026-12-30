@@ -114,6 +114,8 @@ class _Memory:
             "py_sys_modules_finish_import": self.cache_finish,
             "py_instance_new": lambda _cls: self.new_module(),
             "pcc_gc_store_ptr": self.store_ref,
+            "pcc_gc_store_field_ptr": self.store_ref,
+            "pcc_class_instance_field_load": self.field_load,
             "py_str_new": self.string, "py_instance_setattr": self.setattr,
             "py_incref": self.incref, "py_decref": self.decref,
             "py_exc_new": lambda *_args: "out of memory",
@@ -287,6 +289,17 @@ class _Memory:
     def new_module(self):
         self.gate("allocation")
         return None if self.fail == "module" else self.object("module")
+
+    def field_load(self, owner, offset, out):
+        self.gate("field_load")
+        assert self.read(out, 0) is None
+        if self.fail == "field_load":
+            self.raise_error("field load failed")
+            return -1
+        value = self.read(owner, offset)
+        self.incref(value)
+        self.write(out, 0, value)
+        return 0
 
     def store_ref(self, owner, slot, value):
         self.gate("store")
@@ -738,3 +751,90 @@ def test_module_code_runs_in_the_object_that_the_import_system_made():
     assert execute(name, second, 1) == 0 and asked == [0, 1, 2]
     assert second.fields[24] is m.attrs["mod"] and first.fields[24] is not m.attrs["mod"]
     assert not m.frames
+
+
+def test_module_namespace_snapshot_is_owned_until_exchange_finishes():
+    m = _Memory(phase="field_load")
+    m.ns["py_isinstance"] = lambda value, _cls: int(value.kind == "module")
+    m.register("mod")
+    name=m.cstr("mod")
+    module=m.object("module")
+    old=m.object("dict")
+    module.fields[24]=old
+    marker=m.object("str")
+    m.setdict(old,"marker",marker)
+    update=m.dict_update
+    seen=[]
+    def inspect(target,source):
+        if source is old:
+            # Local snapshot and receiver field each own it until commit.
+            assert source.refs==2
+            seen.append(source)
+        return update(target,source)
+    m.ns["py_dict_update_object"]=inspect
+    assert m.ns["py_linked_module_exec"](name,module,1)==0
+    assert seen==[old] and not old.alive
+    assert m.namespace(module)["marker"] is marker
+    assert not m.frames and m.collections>=2
+
+
+def test_failed_module_snapshot_releases_frame_but_not_field():
+    m = _Memory(fail="field_load")
+    m.ns["py_isinstance"] = lambda value, _cls: int(value.kind == "module")
+    m.register("mod")
+    module=m.object("module")
+    old=m.object("dict")
+    module.fields[24]=old
+    assert m.ns["py_linked_module_exec"](m.cstr("mod"),module,1)==-1
+    assert module.refs==1 and old.refs==1 and old.alive
+    assert not m.frames and m.error.text=="field load failed"
+
+
+@pytest.mark.parametrize("failure",["second_load","dict_copy"])
+def test_failed_adoption_drops_temporary_owner_and_keeps_original_field(failure):
+    m=_Memory()
+    m.ns["py_isinstance"]=lambda value,_cls:int(value.kind=="module")
+    m.register("mod")
+    module=m.object("module")
+    old=m.object("dict")
+    module.fields[24]=old
+    calls=[]
+    load=m.field_load
+    def maybe_fail(owner,offset,out):
+        calls.append(owner)
+        if failure=="second_load" and len(calls)==2:
+            m.raise_error("second load failed")
+            return -1
+        return load(owner,offset,out)
+    m.ns["pcc_class_instance_field_load"]=maybe_fail
+    def fail_copy(target,source):
+        assert source is old and old.refs==2
+        m.raise_error("copy failed")
+        return -1
+    if failure=="dict_copy":
+        m.ns["py_dict_update_object"]=fail_copy
+    assert m.ns["py_linked_module_exec"](m.cstr("mod"),module,1)==-1
+    assert len(calls)==2 and module.fields[24] is old
+    assert old.refs==1 and old.alive and module.refs==1
+    assert not m.frames and m.error is not None
+
+
+def test_failed_former_namespace_copy_preserves_both_module_fields():
+    m=_Memory()
+    m.ns["py_isinstance"]=lambda value,_cls:int(value.kind=="module")
+    m.register("mod")
+    former=m.import_module("mod")
+    namespace=m.attrs["mod"]
+    current=m.object("module")
+    old=m.object("dict")
+    current.fields[24]=old
+    before=namespace.refs
+    def fail_copy(target,source):
+        assert source is namespace
+        m.raise_error("former copy failed")
+        return -1
+    m.ns["py_dict_update_object"]=fail_copy
+    assert m.ns["py_linked_module_exec"](m.cstr("mod"),current,1)==-1
+    assert former.fields[24] is namespace and namespace.refs==before
+    assert current.fields[24] is old and old.refs==1
+    assert not m.frames and m.error.text=="former copy failed"
