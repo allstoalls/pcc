@@ -14,6 +14,7 @@ that module in every program that subscripts a builtin generic type.
 from __future__ import annotations
 
 import os
+from itertools import product
 from pathlib import Path
 import runpy
 import subprocess
@@ -163,8 +164,70 @@ def test_nested_alias_observes_the_origins_current_substitution_hook(aliases):
         assert outer[int].__args__ == (bytes,)
 
 
-@pytest.mark.parametrize("program", (PROGRAM, USER_CLASS_UNION, PARAMETERS),
-                         ids=("aliases", "user_class_union", "parameters"))
+def test_ordinary_unions_have_fresh_ordered_arguments(aliases):
+    atoms = (int, str, bool, None, type(None))
+    for a, b, c in product(atoms, repeat=3):
+        x, y, z = (type(None) if t is None else t for t in (a, b, c))
+        pair = aliases._union(a, b)
+        result = aliases._union(pair, c)
+        expected = x | y | z
+        if isinstance(expected, type):
+            assert result is expected
+        else:
+            assert result.__args__ == expected.__args__
+            assert result == aliases._union(aliases._union(c, a), b)
+            assert result != aliases._union(a, bytes)
+            if isinstance(pair, aliases.Union):
+                assert result is not pair and result.__args__ is not pair.__args__
+
+
+def test_unions_still_consult_a_metaclass(aliases):
+    calls = []
+
+    class Meta(type):
+        def __eq__(self, other):
+            calls.append((self, other))
+            return self is other
+
+        def __hash__(self):
+            calls.append(self)
+            return id(self)
+
+    class A(metaclass=Meta):
+        pass
+
+    class B(metaclass=Meta):
+        pass
+
+    first = aliases._union(A, B)
+    assert calls and calls[0][0] is A and calls[0][1] is B
+    other = aliases._union(B, A)
+    calls.clear()
+    assert first == other
+    assert any(value is A for value in calls)
+    assert aliases._union(int, 1) is NotImplemented
+
+
+ORDERED = '''from typing import TypeVar
+
+T = TypeVar("T")
+U = TypeVar("U")
+pair = str | int
+for value in (str, int, bool, None):
+    result = pair | value
+    print(result, result is pair, result.__args__ is pair.__args__)
+    print(result == (int | str), result == (int | None | str))
+print(int | int, None | bool, bool | None)
+for origin in (list, tuple, dict, set, frozenset, type):
+    template = dict[T, origin[U]]
+    applied = template[str, int]
+    print(applied, template.__parameters__ == (T, U), applied.__args__[1].__origin__ is origin)
+print(dict[T, list[T]][int])
+'''
+
+
+@pytest.mark.parametrize("program", (PROGRAM, USER_CLASS_UNION, PARAMETERS, ORDERED),
+                         ids=("aliases", "user_class_union", "parameters", "ordered"))
 def test_generic_alias_program_matches_cpython(tmp_path, program):
     from pcc.frontends.python.pipeline import compile_python
 

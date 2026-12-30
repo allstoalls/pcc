@@ -31,6 +31,13 @@ def _type_repr(obj):
     return str(module) + "." + str(qualname)
 
 
+def _fixed_origin(origin):
+    # These immutable builtin classes cannot acquire a substitution hook.
+    # Query subclasses and user-supplied origins on every use.
+    return (origin is list or origin is tuple or origin is dict or origin is set
+            or origin is frozenset or origin is type)
+
+
 def _make_parameters(args):
     """The type variables in ``args`` in order of first appearance: an
     argument with ``__typing_subst__`` (a TypeVar) or the ``__parameters__``
@@ -43,10 +50,11 @@ def _make_parameters(args):
             continue
         # An exact alias delegates this hook to its origin. Ask the current
         # origin directly, while preserving overrides on alias subclasses.
-        target = argument.__origin__ if type(argument) is GenericAlias else argument
+        exact = type(argument) is GenericAlias
+        target = argument.__origin__ if exact else argument
         if isinstance(argument, tuple):
             found = _make_parameters(argument)
-        elif hasattr(target, "__typing_subst__"):
+        elif not (exact and _fixed_origin(target)) and hasattr(target, "__typing_subst__"):
             found = (argument,)
         else:
             found = getattr(argument, "__parameters__", ())
@@ -113,13 +121,16 @@ E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,)."""
             if isinstance(argument, type):
                 arguments.append(argument)
                 continue
-            target = argument.__origin__ if type(argument) is GenericAlias else argument
-            subst = getattr(target, "__typing_subst__", None)
+            exact = type(argument) is GenericAlias
+            target = argument.__origin__ if exact else argument
+            subst = None if exact and _fixed_origin(target) else getattr(target, "__typing_subst__", None)
             if subst is not None:
                 arguments.append(subst(substitution[id(argument)]))
                 continue
             inner = getattr(argument, "__parameters__", ())
-            if isinstance(inner, tuple) and inner:
+            if type(inner) is tuple and len(inner) == 1:
+                arguments.append(argument[(substitution[id(inner[0])],)])
+            elif isinstance(inner, tuple) and inner:
                 arguments.append(argument[tuple(substitution[id(x)] for x in inner)])
             else:
                 arguments.append(argument)
@@ -234,6 +245,20 @@ E.g. for int | str"""
     def __eq__(self, other):
         if not isinstance(other, Union):
             return NotImplemented
+        if type(self) is Union and type(other) is Union:
+            left = self.__args__
+            if _ordinary_classes(left):
+                right = other.__args__
+                if _ordinary_classes(right):
+                    for member in left:
+                        if member not in right:
+                            return False
+                    for member in right:
+                        if member not in left:
+                            return False
+                    return True
+                return frozenset(left) == frozenset(right)
+            return frozenset(left) == frozenset(other.__args__)
         return frozenset(self.__args__) == frozenset(other.__args__)
 
     def __hash__(self):
@@ -252,6 +277,17 @@ E.g. for int | str"""
         return issubclass(cls, self.__args__)
 
 
+def _ordinary_classes(args):
+    # Exact type has identity equality. A metaclass may supply both a
+    # different equality and observable hashing. Bound the linear probes.
+    if type(args) is not tuple or len(args) > 8:
+        return False
+    for item in args:
+        if type(item) is not type:
+            return False
+    return True
+
+
 def _union_operand(value):
     # An object of the _typing module has the class attribute _union_member.
     return (value is None or isinstance(value, (type, GenericAlias, Union))
@@ -260,6 +296,22 @@ def _union_operand(value):
 
 def _union(left, right):
     """``left | right`` for types, None, generic aliases and unions."""
+    if type(right) is type or right is None:
+        value = _NoneType if right is None else right
+        if type(left) is type or left is None:
+            first = _NoneType if left is None else left
+            if first is value:
+                return first
+            return Union((first, value))
+        if type(left) is Union:
+            args = left.__args__
+            if type(args) is tuple and len(args) == 2:
+                a, b = args
+                if type(a) is type and type(b) is type and a is not b:
+                    # Even a redundant operand makes a fresh union and args.
+                    if value is a or value is b:
+                        return Union((a, b))
+                    return Union((a, b, value))
     if not _union_operand(left) or not _union_operand(right):
         return NotImplemented
     return _union_of((left, right))
