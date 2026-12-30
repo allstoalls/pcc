@@ -25,7 +25,7 @@ LOG = "_young_log_note"
 TLS_LOG = "pcc_tls_young_log_chunk"
 YOUNG = "pcc_gc_tracking_young_bit"
 SETTER = "pcc_gc_tracking_enter_flag_mode"
-COUNT_SHA256 = "05e2283275bb6ec56cd148cf82ebb36f89cf6d0318273d7cbb4d889ea31e6292"
+COUNT_SHA256 = "5fb3bf92fcf203dcc790ed92ce25977e924cbe555529da9b34a6d709a05e8443"
 EXPECTED = {
     LOG: "77ad8507743208703911f73ec99a62440ff6c32acdefc6fd6be9f37ed0b1933f",
     count.CALLER: count.EXPECTED[count.CALLER],
@@ -112,7 +112,7 @@ def project_caller(node):
     flag = next(s for s in node.body if isinstance(s, ast.If) and
                 normalized(s.test) == expression("_flag_only_tracking() != 0"))
     selected = next(s for s in flag.body if isinstance(s, ast.If) and
-                    normalized(s.test) == expression("(previous & _TRACKED) == 0"))
+                    normalized(s.test) == expression("(previous & (_TRACKED | _IMMORTAL)) == 0"))
     expected = ast.parse('''
 _tracked_count_note(1)
 if atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire") != 0:

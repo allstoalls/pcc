@@ -107,7 +107,7 @@ class TrackingState:
             "py_gc_index_insert": self.insert,
             "py_gc_index_remove": self.remove,
         })
-        for name in ("_tracked_table_owned_by_current", "_flag_only_tracking",
+        for name in ("_tracked_table_owned_by_current", "_flag_only_tracking", "_track_flags_if_mortal",
                      "_tracked_growth", "_tracked_count_note", "_tracked_node_pool_take",
                      "_tracked_node_recycle", "pcc_gc_default_unlink_tracked_node",
                      "py_gc_track", "py_gc_untrack"):
@@ -377,3 +377,36 @@ def test_failed_tracking_does_not_publish_membership(allocation):
     assert _tracked_count(state) == 0
     assert state.head() is None
     state.check_locks()
+
+
+@pytest.mark.parametrize("flag_mode", [0, 1])
+def test_immortal_registration_is_rejected_without_credit(flag_mode):
+    state = TrackingState(1 | FINALIZED, "pin", flag_mode=flag_mode)
+    state.namespace["py_gc_track"](state.memory.obj)
+    assert state.memory.obj[12] == (1 | FINALIZED)
+    assert _tracked_count(state) == 0 and state.head() is None
+    assert not state.memory.writes
+    if flag_mode:
+        assert state.events == []
+    else:
+        state.check_locks()
+
+
+def test_flag_mode_tracks_only_after_successful_conditional_cas():
+    state = TrackingState(FINALIZED, "pin", flag_mode=1)
+    # Simulate the independent immortalizer winning between the flag load
+    # and compare exchange. No new count or log credit belongs to this call.
+    state.memory.interference = [("or", 1)]
+    state.namespace["py_gc_track"](state.memory.obj)
+    assert state.memory.obj[12] == (1 | FINALIZED)
+    assert _tracked_count(state) == 0 and not state.memory.writes
+    assert len(state.memory.cas_calls) == 1
+
+
+def test_flag_mode_retry_preserves_unrelated_concurrent_bits():
+    state = TrackingState(FINALIZED, "pin", flag_mode=1)
+    state.memory.interference = [("or", PINNED)]
+    state.namespace["py_gc_track"](state.memory.obj)
+    assert state.memory.obj[12] == (FINALIZED | PINNED | TRACKED)
+    assert _tracked_count(state) == 1 and state.memory.writes == ["cas"]
+    assert len(state.memory.cas_calls) == 2

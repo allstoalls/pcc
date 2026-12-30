@@ -52,7 +52,7 @@ def test_text_identity_fails_closed(tmp_path, which):
             extract.translate(prior=copy)
     else:
         original=(extract.alloc.RUNTIME.parents[1]/"unsafe"/"__init__.py").read_text()
-        node=extract.one(ast.parse(original),"atomic_rmw_i32")
+        node=extract.one(ast.parse(original),"atomic_cas_i32")
         lines=original.splitlines(keepends=True)
         snippet="".join(lines[node.lineno-1:node.end_lineno])
         marker="returns the OLD value"

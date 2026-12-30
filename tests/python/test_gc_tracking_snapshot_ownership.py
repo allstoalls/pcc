@@ -449,7 +449,9 @@ def test_full_collector_releases_owned_empty_view_without_allocating_candidates(
 
 def test_cold_snapshot_fixes_backend_before_retaining_pre_freeze_nodes():
     rt = SnapshotRuntime(flag_mode=0)
-    obj = rt.object(flags=1)
+    # A non-immortal, finalized object carries the same unrelated-bit
+    # preservation obligation across the tracking representation freeze.
+    obj = rt.object(flags=4)
     old_node = rt.index[obj]
 
     def fix_backend():
@@ -461,7 +463,7 @@ def test_cold_snapshot_fixes_backend_before_retaining_pre_freeze_nodes():
     assert rt.lists[out] == [obj] and out not in rt.lists[out]
     assert rt.global_get('pcc_gc_tracking_flag_mode') == 1
     assert rt.global_get('pcc_gc_tracking_materialized') == 0 and not rt.index
-    assert rt.load(obj, 12) == 3 and rt.global_get('py_gc_tracked_count') == 2
+    assert rt.load(obj, 12) == 6 and rt.global_get('py_gc_tracked_count') == 2
     assert old_node not in rt.index.values()
     rt.decref(out)
     rt.drain_pool()

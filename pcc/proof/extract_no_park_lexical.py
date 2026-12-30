@@ -179,11 +179,11 @@ def translate(root=ROOT):
                     own = [n for n in reads if isinstance(n.ctx, ast.Store)]
                     if len(own) != 1:
                         raise ValueError("changed described small-class binding")
-                    parents = {c:p for p in ast.walk(fn) for c in ast.iter_child_nodes(p)}
-                    declaration = parents[own[0]]
+                    local_parents = {c:p for p in ast.walk(fn) for c in ast.iter_child_nodes(p)}
+                    declaration = local_parents[own[0]]
                     if not isinstance(declaration, ast.AnnAssign) or ast.unparse(declaration.value) != "pcc_allocator_size_class(size)":
                         raise ValueError("changed described small-class binding")
-                    if any(ast.unparse(parents[n]) != "small_class != 0" for n in reads if isinstance(n.ctx, ast.Load)):
+                    if any(ast.unparse(local_parents[n]) != "small_class != 0" for n in reads if isinstance(n.ctx, ast.Load)):
                         raise ValueError("changed immutable small-class uses")
                     local = analyse(fn, {"small_class != 0": False}) | analyse(fn, {"small_class != 0": True})
                 else:

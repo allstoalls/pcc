@@ -78,6 +78,7 @@ _NODE_PREV: i64 = 24
 _NODE_NEXT: i64 = 32
 _NODE_BYTES: i64 = 40
 _POOL_LIMIT: i64 = 4096
+_IMMORTAL: i64 = 1
 _TRACKED: i64 = 2
 # Node bit of a full collection in bounded stops
 # (freestanding_gc_cycle_incremental.py): the node lives in that cycle's
@@ -409,6 +410,20 @@ def pcc_gc_tracked_node_pool_drain() -> None:
     pcc_gc_default_table_unlock()
 
 
+@c_abi_export("pcc_gc_track_flags_if_mortal")
+def _track_flags_if_mortal(obj: c_ptr, mask: i64) -> i64:
+    # An immortal header no longer represents counted incoming edges.  It
+    # must not re-enter the cycle census.  Reject it at the same atomic
+    # transition that publishes TRACKED, rather than checking then ORing.
+    previous: i64 = atomic_load_i32(obj, 12, "acquire")
+    while (previous & _IMMORTAL) == 0:
+        observed: i64 = atomic_cas_i32(obj, 12, previous, previous | mask, "acq_rel", "acquire")
+        if observed == previous:
+            return previous
+        previous = observed
+    return previous
+
+
 @c_abi_export("py_gc_track")
 def py_gc_track(obj: c_ptr) -> None:
     if ptr_is_null(obj):
@@ -428,13 +443,12 @@ def py_gc_track(obj: c_ptr) -> None:
         pcc_platform_abort()
         return
     if _flag_only_tracking() != 0:
-        # One atomic: the previous flags say whether this call tracked it,
-        # so concurrent trackers count the object once.
-        previous: i64 = atomic_rmw_i32(
-            "or", obj, 12,
-            _TRACKED | atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire"), "acq_rel",
+        # The successful CAS owns a fresh TRACKED transition.  Concurrent
+        # immortalization makes any retry reject the object instead.
+        previous: i64 = _track_flags_if_mortal(
+            obj, _TRACKED | atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire"),
         )
-        if (previous & _TRACKED) == 0:
+        if (previous & (_TRACKED | _IMMORTAL)) == 0:
             _tracked_count_note(1)
             if atomic_load_i32(global_addr("pcc_gc_tracking_young_bit"), 0, "acquire") != 0:
                 _young_log_note(obj)
@@ -447,19 +461,20 @@ def py_gc_track(obj: c_ptr) -> None:
         # while this caller waits. Recheck under the acquired no-park lease:
         # publishing a permanent node now would outlive flag-only untrack.
         if _flag_only_tracking() != 0:
-            previous: i64 = atomic_rmw_i32("or", obj, 12, _TRACKED, "acq_rel")
+            previous: i64 = _track_flags_if_mortal(obj, _TRACKED)
             tracked: i64 = 0
-            if (previous & _TRACKED) == 0:
+            if (previous & (_TRACKED | _IMMORTAL)) == 0:
                 tracked = atomic_rmw_i32(
                     "add", global_addr("py_gc_tracked_count"), 0, 1, "acq_rel"
                 ) + 1
             _tracked_shard_unlock(index)
-            if (previous & _TRACKED) == 0:
+            if (previous & (_TRACKED | _IMMORTAL)) == 0:
                 _tracked_growth(tracked)
             return
     # This lock owns TRACKED and membership, not color/pin/lifetime bits.
-    flags: i64 = load_i32(obj, 12)
-    if (flags & _TRACKED) != 0:
+    # IMMORTAL is independently published by an atomic header writer.
+    flags: i64 = atomic_load_i32(obj, 12, "acquire")
+    if (flags & (_TRACKED | _IMMORTAL)) != 0:
         if merged == 0:
             _tracked_shard_unlock(index)
         return

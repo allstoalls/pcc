@@ -54,6 +54,7 @@ from pcc.proof.runtime import Bool, Nat
 # py_list_native_entry.py:py_list_count: 1 lexical paths
 # py_list_native_entry.py:py_list_reverse: 2 lexical paths
 # py_obj.py:pcc_gc_described_alloc_into_root: 3 lexical paths
+# py_obj.py:pcc_gc_immortalize: 2 lexical paths
 # py_virtual_thread_runtime.py:_start_fresh_on_carrier: 3 lexical paths
 # py_virtual_thread_runtime.py:py_virtual_thread_poll_ready: 1 lexical paths
 # py_weakref.py:_weakref_run_callback: 2 lexical paths

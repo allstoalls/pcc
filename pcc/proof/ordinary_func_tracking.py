@@ -2,7 +2,7 @@
 
 Stable current carrier throughout one exclusive operation. The inputs
 below name only initialized prestate words, ranges and storage separation.
-The source chooses flag mode, returns the OLD full word from its RMW and
+The source chooses flag mode, returns the OLD full word from its successful CAS and
 executes its existing count/query/log suffix. Its action and poststate
 are derived. This does not yet prove the named constructor return with
 all heap frames, concurrent behavior, a materialized census or collection.
@@ -132,7 +132,7 @@ def actual_registration(w: World,m: Memory,owner: Nat,d: Nat,first: Nat,chunk: N
         ordinary_positive_func_track(w,m,At(owner,0)),Done(registered(m,owner,d,chunk,k),Tt())]:
     # A heap block is neither the distinguished image symbol, a tagged
     # value nor null. The existing first chunk short-circuits admission.
-    # The newly-tracked test reduces on the OLD zero returned by the RMW.
+    # The newly-tracked test reduces on the OLD zero returned by the successful CAS.
     return step(reads_ptr(m,Global(23),0,At(first,0),before.first_word),
         step(ordinary_mode(w,m,before.mode,before.material),
         step(reads_number(m,Global(24),0,nonneg(selected_young_policy()),before.policy),

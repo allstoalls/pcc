@@ -143,8 +143,20 @@ class MetadataRuntime(Runtime):
         n, obj, name = self.ns, self.target, self.site
         if name == "pcc_gc_immortalize":
             untracked = []
-            n["py_gc_untrack"] = untracked.append
+            depth = [0]
+            def enter():
+                depth[0] += 1
+            def leave():
+                assert depth[0] == 1
+                depth[0] -= 1
+            def untrack(value):
+                assert depth[0] == 1 and value.flags & IMMORTAL
+                untracked.append(value)
+            n["pcc_thread_no_park_enter"] = enter
+            n["pcc_thread_no_park_exit"] = leave
+            n["py_gc_untrack"] = untrack
             n[name](obj)
+            assert depth == [0]
             assert untracked == [obj]
             # The one collector never moves it: immortalize pins nothing.
             assert (self.pin_calls, self.unpin_calls, obj.pins) == (0, 0, 0)

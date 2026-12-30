@@ -2092,8 +2092,13 @@ def pcc_gc_immortalize(o) -> None:
         return
     if is_tagged_int(o) != 0:
         return
+    # Keep the publication and census removal in one no-park interval.
+    # Untrack may contend for a shard; exact collection cannot observe the
+    # intermediate counted-membership/immortal-header combination.
+    pcc_thread_no_park_enter()
     atomic_rmw_i32("or", o, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL, "relaxed")
     py_gc_untrack(o)
+    pcc_thread_no_park_exit()
     return
 
 

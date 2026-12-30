@@ -7,7 +7,7 @@ The caller source is locked for the selected note of one, not proved here.
 This is not tracking registration, markability, or a global count census.
 Actual source AST fingerprints:
 _tracked_count_note: 824f18c11b90fffb9998d088c7836b1f3d0ba659694268af3130ad1199ba797f
-py_gc_track: af0b383ab220d734447e6593eb4cb8a38476ccd2ebcfb32299c755ea0a9f42a5
+py_gc_track: b1910cf03239fef210f28dafa25e00e7f394cb6e7a748d41aabdc596253ad159
 Global(0) is pcc_gc_cycle_subset_active.
 Global(1) is pcc_gc_full_marking.
 Global(2) is pcc_gc_cycle_subset_pairs.

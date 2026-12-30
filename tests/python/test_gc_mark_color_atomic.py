@@ -146,14 +146,23 @@ def test_tracking_header_writes_are_exact_masked_atomic_operations():
                 assert ast.literal_eval(node.args[4]) == "acq_rel"
         elif node.func.id == "store_i32":
             assert ast.unparse(node.args[0]) != "obj"
-    # Node-path untrack/track (two ors: tracked and already-indexed), plus
-    # flag-mode entry and the first-freeze race recheck under shard ownership.
+    # Node-path untrack/track (two ors: tracked and already-indexed).
+    # Flag mode and the first-freeze race recheck use the conditional CAS.
+    cas = [node for node in ast.walk(tree) if isinstance(node,ast.Call)
+           and isinstance(node.func,ast.Name) and node.func.id == "atomic_cas_i32"
+           and ast.unparse(node.args[0]) == "obj"]
+    assert len(cas) == 1
+    assert [ast.unparse(arg) for arg in cas[0].args] == [
+        "obj", "12", "previous", "previous | mask", "'acq_rel'", "'acquire'"]
+    calls = [node for node in ast.walk(tree) if isinstance(node,ast.Call)
+             and isinstance(node.func,ast.Name) and node.func.id == "_track_flags_if_mortal"]
+    assert sorted(mask_value(node.args[1]) for node in calls) == [TRACKED,TRACKED | YOUNG]
     # A first track also sets the young bit (flag mode and the node path);
     # every view teardown clears it, which promotes the survivors, and a
     # collection of the middle generation sets it on those it looks at again.
     assert sorted(writes) == (
         [("and", ~YOUNG)] + [("and", ~TRACKED)] * 3
-        + [("or", TRACKED)] * 2 + [("or", YOUNG)] + [("or", TRACKED | YOUNG)] * 2
+        + [("or", TRACKED)] + [("or", YOUNG)] + [("or", TRACKED | YOUNG)]
     )
 
 

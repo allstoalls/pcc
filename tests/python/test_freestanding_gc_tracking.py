@@ -66,6 +66,7 @@ INTERNAL_SYMBOLS = {
     "pcc_gc_tracked_shard_unlock",
     # GC0/count-free GC1/2 flag tracking and its cold temporary nodes.
     "pcc_gc_flag_only_tracking",
+    "pcc_gc_track_flags_if_mortal",
     "pcc_gc_tracked_growth",
     "pcc_gc_tracked_materialize",
     "pcc_gc_tracked_dematerialize",

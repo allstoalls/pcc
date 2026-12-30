@@ -27,7 +27,7 @@ NOTE = "_tracked_count_note"
 CALLER = "py_gc_track"
 EXPECTED = {
     NOTE: "824f18c11b90fffb9998d088c7836b1f3d0ba659694268af3130ad1199ba797f",
-    CALLER: "af0b383ab220d734447e6593eb4cb8a38476ccd2ebcfb32299c755ea0a9f42a5",
+    CALLER: "b1910cf03239fef210f28dafa25e00e7f394cb6e7a748d41aabdc596253ad159",
 }
 CAPTURE_SHA256 = "6b473c0f52cb2ff59bec605c8d57ae56cc29672e0ff50fcd83b05a2c4caf2d9b"
 
@@ -84,7 +84,7 @@ def check_caller(node):
                 normalized(s.test) == expression("_flag_only_tracking() != 0")]
     require(len(selected) == 1 and not selected[0].orelse, "selected tracking caller")
     count = [s for s in selected[0].body if isinstance(s, ast.If) and
-             normalized(s.test) == expression("(previous & _TRACKED) == 0")]
+             normalized(s.test) == expression("(previous & (_TRACKED | _IMMORTAL)) == 0")]
     require(len(count) == 1 and count[0].body and
             normalized(count[0].body[0]) == statement("_tracked_count_note(1)"),
             "actual selected count-one call")

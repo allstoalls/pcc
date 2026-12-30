@@ -16,7 +16,7 @@ PINS={'freestanding_gc_cycle_collector.py': {'_collect': '8e804b69b2c7d7ee9c52a3
  'freestanding_gc_permanent.py': {'_change': '4930505c812037ea3a70524a2043709c96dc047379a52e3e8ea2383942f6faad',
                                   'py_gc_get_freeze_count': '6393ad968e9e3ca43358fc1544ded00f277b531c4e82d5b5f9e301f1ac548c47'},
  'freestanding_gc_tracking.py': {'_flag_only_tracking': '6d108f801532840bc793c9228aee02b185e4496a45741795c386cfaa71c1bad5',
-                                 'py_gc_track': 'af0b383ab220d734447e6593eb4cb8a38476ccd2ebcfb32299c755ea0a9f42a5',
+                                 'py_gc_track': 'b1910cf03239fef210f28dafa25e00e7f394cb6e7a748d41aabdc596253ad159',
                                  '_young_log_sweep': 'ec45c67cd32f49288324fd6e6c34f9f2cf21b6e3eb5ff93c70435f56bd53e4f6',
                                  '_tracked_growth': 'b70cde78e56dffd74ab9d3ecd713ac1a4175038ee31047d1b29953b497ad2f87',
                                  'py_gc_untrack': '7760cdb822d89c92ad1073737410585cfaf172cf43974e522f4b3f185e580fae',
