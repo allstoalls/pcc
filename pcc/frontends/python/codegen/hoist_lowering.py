@@ -413,13 +413,16 @@ def _hoist_body_shadow_names(fd):
 
 
 def _hoist_reads_name_at_statement(node, target):
-    """A read that executes here, excluding deferred function/lambda bodies."""
+    """A read here, excluding deferred bodies. None asks about frame snapshots."""
     if node is None or isinstance(node, (str, int, float, bool, bytes)):
         return False
     if isinstance(node, (tuple, list)):
         return any(_hoist_reads_name_at_statement(item, target) for item in node)
+    if (target is None and isinstance(node, _Call) and isinstance(node.func, _Name)
+            and node.func.ident == "vars" and not node.args and not node.kwargs):
+        return True
     if isinstance(node, _Name):
-        return node.ident == target
+        return node.ident == ("locals" if target is None else target)
     if isinstance(node, (_FuncDef, _Lambda)):
         if isinstance(node, _FuncDef):
             if _hoist_reads_name_at_statement(node.decorators, target):
@@ -446,7 +449,7 @@ def _hoist_source_binding_is_dynamic(stmts, fd):
     for stmt in stmts:
         # A frame snapshot exposes even a nested function used only as a
         # direct call. Keep its source binding and its ordinary bound bit.
-        if _hoist_reads_name_at_statement(stmt, "locals"):
+        if _hoist_reads_name_at_statement(stmt, None):
             return True
         if isinstance(stmt, _FuncDef) and stmt.name == fd.name:
             if seen_definition:

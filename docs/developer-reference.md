@@ -1054,7 +1054,9 @@ identity. [Local snapshots](../tests/python/test_native_locals_snapshot.py)
 preserve bound objects, nested function names and cell contents in ordinary
 functions and methods with tracked slots. This covers the `% locals()` and
 `dict(locals())` shapes in Cython's `Buffer.py` and `MemoryView.py`.
-Generator-frame snapshots and zero-argument `vars()` remain unsupported.
+Direct zero-argument `vars()` calls now use the same snapshots in functions
+and methods. They return the live namespace in a module or class body.
+Generator frames and frames without tracked local slots still have no snapshot.
 
 The native Cython executable then printed `Cython version 3.2.4` with
 only libSystem linked on macOS arm64. Generating C from `_sfc64.pyx`

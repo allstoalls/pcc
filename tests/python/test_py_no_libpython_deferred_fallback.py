@@ -8,12 +8,22 @@ import textwrap
 from pcc.frontends.python.pipeline import compile_python
 
 
+# A module with an explicit C ABI export does not track the bound bits
+# needed for local snapshots. Its vars() still exercises a deferred frame
+# read in an ordinary function, a method and each slot-call consumer.
+_UNTRACKED_FRAME = """from pcc.extern import c_abi_export
+
+@c_abi_export("frame_probe")
+def frame_probe(value: int) -> int:
+    return value
+
+"""
+
+
 def test_deferred_cpython_fallback_becomes_native_error_stub(tmp_path, monkeypatch):
-    # Zero-argument vars() still needs a frame provider. Ordinary locals()
-    # snapshots are now native and exercised by test_native_locals_snapshot.
     src = tmp_path / "deferred_fallback.py"
     src.write_text(
-        textwrap.dedent("""
+        _UNTRACKED_FRAME + textwrap.dedent("""
             def deferred(value):
                 return vars()
 
@@ -52,7 +62,7 @@ def test_deferred_method_and_generator_fallbacks_become_native_stubs(
 ):
     src = tmp_path / "deferred_shapes.py"
     src.write_text(
-        textwrap.dedent("""
+        _UNTRACKED_FRAME + textwrap.dedent("""
             class Deferred:
                 def method(self, value):
                     return vars()
@@ -109,7 +119,7 @@ def test_cpython_value_at_a_slot_call_defers_its_function(
     """
     src = tmp_path / "deferred_operand.py"
     src.write_text(
-        textwrap.dedent("""
+        _UNTRACKED_FRAME + textwrap.dedent("""
             def deferred(value):
                 names = vars()
                 return iter(names)

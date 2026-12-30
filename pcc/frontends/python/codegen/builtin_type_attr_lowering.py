@@ -557,40 +557,30 @@ class BuiltinTypeAttrLoweringMixin:
         arg = expr.args[0]
         if not self._expr_looks_cpython(arg):
             return self._emit_owned_text_conversion(expr, "py_obj_str")
+        v = self._emit_expr(arg)
+        if v in self._cpy_values:
+            self._guard_cpy_value_not_null(v)
+            result = self.builder.call(
+                self.runtime["py_cpy_to_pcc_str"],
+                [v],
+                name=self._fresh("cpy.to_pcc_str"),
+            )
+            # The projection owns a string. Publish that result to a
+            # waiting operand even when the module exposes a raw ABI.
+            sink = self._slot_call_result_sink(expr)
+            if sink is not None:
+                self._publish_slot_call_owned(sink, result, label="converted string")
+            if self._cpy_value_is_owned(v):
+                self.builder.call(self.runtime["py_cpy_decref"], [v])
+                self._forget_owned_cpy_value(v)
+            self._guard_cpy_value_not_null(result)
+            self._emit_post_call_err_check(getattr(arg, "span", None))
+            return result
         if isinstance(arg.ty, StrType):
-            v = self._emit_expr(arg)
-            if v in self._cpy_values:
-                self._guard_cpy_value_not_null(v)
-                result = self.builder.call(
-                    self.runtime["py_cpy_to_pcc_str"],
-                    [v],
-                    name=self._fresh("cpy.to_pcc_str"),
-                )
-                if self._cpy_value_is_owned(v):
-                    self.builder.call(self.runtime["py_cpy_decref"], [v])
-                    self._forget_owned_cpy_value(v)
-                self._guard_cpy_value_not_null(result)
-                self._emit_post_call_err_check(getattr(arg, "span", None))
-                return result
             if self._expr_returns_owned_object(arg):
                 return v
             return self._gc_retain(v, name=self._fresh("str.retain"))
-        if self._expr_looks_cpython(arg):
-            v = self._emit_expr(arg)
-            if v in self._cpy_values:
-                self._guard_cpy_value_not_null(v)
-                result = self.builder.call(
-                    self.runtime["py_cpy_to_pcc_str"],
-                    [v],
-                    name=self._fresh("cpy.to_pcc_str"),
-                )
-                if self._cpy_value_is_owned(v):
-                    self.builder.call(self.runtime["py_cpy_decref"], [v])
-                    self._forget_owned_cpy_value(v)
-                self._guard_cpy_value_not_null(result)
-                self._emit_post_call_err_check(getattr(arg, "span", None))
-                return result
-        boxed = self._emit_expr_as_pcc_object(arg)
+        boxed = self._emit_value_as_pcc_object_or_bridge(v, arg.ty, "obj.str.arg")
         result = self.builder.call(
             self.runtime["py_obj_str"], [boxed], name=self._fresh("obj.str")
         )

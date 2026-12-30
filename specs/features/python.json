@@ -466,6 +466,11 @@
       "id": "library.abc-sequence",
       "title": "Abstract base classes for sequences",
       "url": "https://docs.python.org/3.15/library/collections.abc.html#collections.abc.Sequence"
+    },
+    {
+      "id": "builtins.vars",
+      "title": "Object and local namespaces",
+      "url": "https://docs.python.org/3.15/library/functions.html#vars"
     }
   ],
   "features": [
@@ -2636,35 +2641,45 @@
       "id": "python.builtins.locals-snapshot",
       "title": "Module namespaces and function local snapshots",
       "chapter_ids": [
-        "builtins.locals"
+        "builtins.locals",
+        "builtins.vars"
       ],
-      "scope": "At module top level, locals() returns the live globals() dictionary. Check identity, writes and use as an import argument. Materialize a new dictionary at a direct locals() call in functions and methods with tracked local slots. Test boundness, deletion, nested function bindings, cells, object identity and percent formatting. Class, free-variable and generator frame introspection are outside this check.",
+      "scope": "Direct calls to locals() and zero-argument vars() return the live module dictionary at module scope and the active namespace in class bodies. In ordinary functions and methods with tracked local slots they materialize fresh snapshots. Check boundness, deletion, nested function bindings, cells, object identity, iteration, formatting and shadowed names. Generator frames and untracked local slots keep their deferred diagnostics.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:a1bf2e520e77dd1912b0e9eb16114f990a9c39a5c35fae328151953a4b548909",
+        "source_revision": "sha256:17ca60147dd2b412aefe86877fed501106e25a86e5def9b49372c7dff0c233e8",
         "sources": [
           {
+            "path": "pcc/frontends/python/codegen/builtin_type_attr_lowering.py",
+            "sha256": "93174e37aa0e1e6ef37d8dc119f7f527dbd744beb314ccc3ff1091ff5ddc5bc0"
+          },
+          {
             "path": "pcc/frontends/python/codegen/call_expression_lowering.py",
-            "sha256": "777cf49a2d091937371f6c58a07407ab0d5c8d5980edcacb5ec41e20236aa9f4"
+            "sha256": "d60fece18a6751ee2975ea868268660b576a75912e6c985659fa750ebd702496"
           },
           {
             "path": "pcc/frontends/python/codegen/cpy_return_analysis.py",
-            "sha256": "ebbb857f44fcdaef595132cb71ab477229b5fb504986eaf315e74004fde1d7b0"
+            "sha256": "96a0deafc116155a79f3f618f523620ce29c6e91a99baee6ca0bcf141486fb37"
           },
           {
             "path": "pcc/frontends/python/codegen/hoist_lowering.py",
-            "sha256": "47d8d25e252b8b526fc8569f3f75c09d55cb56454945531a5274bf7773769d9c"
+            "sha256": "185025ad22d1df984d3e1282028fd434f771a11088ba14ada5562ee4dae20b85"
           },
           {
             "path": "pcc/frontends/python/codegen/local_bound_lowering.py",
-            "sha256": "11a4760e77f296e99ac4a4308e11cf781ee0df1609b928a6bb3d9dcd6fd5a659"
+            "sha256": "10a8213119877be49f8dc6eb3b73291aaab29729be33f7c5a0d5f7465912bf0d"
           }
         ]
       },
       "acceptance": [],
       "tests": [
         "tests/python/test_native_locals_snapshot.py::test_snapshot_has_no_deferred_calls",
-        "tests/python/test_native_locals_snapshot.py::test_locals_matches_cpython"
+        "tests/python/test_native_locals_snapshot.py::test_locals_matches_cpython",
+        "tests/python/test_py_no_libpython_deferred_fallback.py::test_deferred_cpython_fallback_becomes_native_error_stub",
+        "tests/python/test_py_no_libpython_deferred_fallback.py::test_deferred_method_and_generator_fallbacks_become_native_stubs",
+        "tests/python/test_py_no_libpython_deferred_fallback.py::test_cpython_value_at_a_slot_call_defers_its_function",
+        "tests/python/test_py_no_libpython_deferred_fallback.py::test_cpython_value_at_a_slot_call_defers_its_generator",
+        "tests/python/test_native_vars_builtin.py::test_vars_user_object_includes_slots_and_dynamic_attrs_no_libpython"
       ],
       "diagnostics": [],
       "evidence": []

@@ -68,8 +68,8 @@ class CpyReturnAnalysisMixin:
             return self._expr_looks_cpython(expr.obj)
         if isinstance(expr, Call):
             if isinstance(expr.func, Name):
-                if expr.func.ident == "locals" and not expr.args and not expr.kwargs:
-                    if self._iterator_builtin_is_shadowed("locals"):
+                if expr.func.ident in ("locals", "vars") and not expr.args and not expr.kwargs:
+                    if not expr.builtin_callee and self._iterator_builtin_is_shadowed(expr.func.ident):
                         return self._expr_looks_cpython(expr.func)
                     return (active_namespace_root(self) is None and not module_locals_are_globals(self)
                             and snapshot_local_bindings(self) is None)

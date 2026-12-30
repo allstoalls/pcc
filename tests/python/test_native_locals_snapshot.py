@@ -3,6 +3,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 
 SOURCE = '''module_item = object()
 namespace = locals()
@@ -73,22 +75,68 @@ main()
 '''
 
 
-def test_snapshot_has_no_deferred_calls():
+VARS_SOURCE = '''class Entry:
+    def __init__(self, tag):
+        self.tag = tag
+
+alpha = Entry("alpha")
+beta = Entry("beta")
+unrelated = 21
+names = [v.tag for v in vars().values() if isinstance(v, Entry)]
+print(sorted(names), "v" in vars(), vars() is globals(), vars() is locals())
+vars()["published"] = alpha
+print(globals()["published"] is alpha, vars(beta)["tag"])
+
+class Table:
+    item = beta
+    same = vars() is locals()
+    saved = vars()["item"]
+
+print(Table.same, Table.saved is beta)
+
+def check(item, keep):
+    def callback():
+        return item
+    if keep:
+        local = 10
+    before = vars()
+    print("local" in before, "before" in before, before["callback"]() is item)
+    before["item"] = None
+    local = 20
+    after = vars()
+    print(after["item"] is item, after is before, after["local"])
+    del local
+    print("local" in vars(), after["local"])
+
+def shadow(vars):
+    return vars()
+
+check(alpha, True)
+check(beta, False)
+print(shadow(lambda: 42))
+'''
+
+
+@pytest.mark.parametrize("source_text", [SOURCE, VARS_SOURCE], ids=["locals", "vars"])
+def test_snapshot_has_no_deferred_calls(source_text):
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
+    from pcc.frontends.python.pipeline_context import count_py_cpy_fallback_calls
     from pcc.frontends.python.py_lift import parse_and_lift
     from pcc.frontends.python.type_infer import infer_module
 
-    module = infer_module(parse_and_lift(SOURCE, "snapshot.py", "snapshot"))
+    module = infer_module(parse_and_lift(source_text, "snapshot.py", "snapshot"))
     ir = str(L1CodeGen(module, ir_scaffold_mode="on").generate(module))
+    assert count_py_cpy_fallback_calls(ir) == 0
     assert "strict.nolib.stub" not in ir
     assert "locals.dict" in ir
     assert "call ptr (ptr) @py_cpy_import(" not in ir
     assert "call ptr (ptr) @py_cpy_call_noargs(" not in ir
 
 
-def test_locals_matches_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
+@pytest.mark.parametrize("source_text", [SOURCE, VARS_SOURCE], ids=["locals", "vars"])
+def test_locals_matches_cpython(tmp_path, pcc_runtime_archive, python_program_compiler, source_text):
     source = tmp_path / "snapshot.py"
-    source.write_text(SOURCE)
+    source.write_text(source_text)
     binary = tmp_path / "snapshot"
     expected = subprocess.run([sys.executable, "-I", str(source)], cwd=tmp_path,
                               capture_output=True, timeout=15, check=True)

@@ -1969,7 +1969,7 @@ class CallExpressionLoweringMixin:
                 and active_namespace_root(self) is not None
                 and (expr.builtin_callee or not self._iterator_builtin_is_shadowed(name))):
             return self._emit_class_block_namespace(expr, name)
-        if (name == "locals" and not expr.args and not expr.kwargs
+        if (name in ("locals", "vars") and not expr.args and not expr.kwargs
                 and not module_locals_are_globals(self)):
             if not expr.builtin_callee and self._iterator_builtin_is_shadowed(name):
                 return self._emit_runtime_bound_user_call(
@@ -1978,7 +1978,7 @@ class CallExpressionLoweringMixin:
             bindings = snapshot_local_bindings(self)
             if bindings is not None:
                 return self._emit_locals_snapshot(expr, bindings)
-        if ((name == "globals" or (name == "locals" and module_locals_are_globals(self)))
+        if ((name == "globals" or (name in ("locals", "vars") and module_locals_are_globals(self)))
                 and not expr.args and not expr.kwargs
                 and (expr.builtin_callee or (not self._iterator_builtin_is_shadowed(name)
                                              and name not in self._native_builtin_value_aliases))):
