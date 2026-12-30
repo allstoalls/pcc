@@ -624,6 +624,9 @@ def install() -> None:
             return None
 
 
+    # What pcc.diagnostics.wiring marks its wrapper with stays readable.
+    compile_python.__dict__.update(vars(host_compile))
+    compile_python_multi.__dict__.update(vars(host_multi))
     pipeline.compile_python = compile_python
     pipeline.compile_python_multi = compile_python_multi
     c_evaluator._compile_translation_unit_artifact_job = partial(

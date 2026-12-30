@@ -153,7 +153,7 @@ def test_recorded_input_cannot_leave_the_staged_source(recorded):
     commands = build / "compile_commands.json"
     entries = json.loads(commands.read_text())
     job = entries[0]
-    outside = str(build.parents[2] / "numpy/../other.pyx")
+    outside = (build.parents[2] / "numpy/../other.pyx").as_posix()
     job["command"] = job["command"].replace(job["file"], outside)
     job["file"] = outside
     commands.write_text(json.dumps(entries))

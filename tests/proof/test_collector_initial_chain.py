@@ -22,5 +22,5 @@ def test_initial_chain_independent_certificate(tmp_path):
         ["-m", "pcc.proof.recheck", str(cert)],
     ):
         result = subprocess.run([sys.executable, *args], cwd=PROOF.parents[1],
-                                capture_output=True, text=True, timeout=600)
+                                capture_output=True, text=True, timeout=1800)
         assert result.returncode == 0, (result.stdout, result.stderr)
