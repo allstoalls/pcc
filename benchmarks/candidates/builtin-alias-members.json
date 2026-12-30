@@ -1,0 +1,43 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "issue": 334,
+ "paths": [
+  "pcc/stdlib/_pcc_type_alias.py"
+ ],
+ "hypothesis": "Build short unions of ordinary classes in first-occurrence order by identity. For an exact nested builtin alias, omit probing an immutable origin for a substitution hook it cannot define, and bind one inner variable without a generator. Preserve new alias, argument tuple and union identities. Of 7537 samples in aliases_and_unions, 5179 lie in alias substitution, binary union formation or union comparison. Reserving 1111 for construction, preparation and substitution hooks leaves 4068, a 53.97% ceiling or 3.80 times CPython. Removing 40% of that envelope projects 21.59% less elapsed time. In the five binary unions, skip five input tuples, five lists and seven singleton tuples. Avoid two lookups on an exact builtin origin, two set constructions on comparison and one generator for the inner substitution. Preserve arbitrary origins, metaclass comparison and string conversion.",
+ "mechanism": {
+  "metric": "managed allocations per aliases_and_unions iteration",
+  "direction": "decrease",
+  "probe": "Count unmodified annotations.py at 64, 256 and 1024. Match the parameter and union operations with CPython, including repeated variables, mutated origins, custom hooks, duplicate members, class identities and item order."
+ },
+ "commits": [
+  "5c8bdb2ffca58b2bee33a75c9e7c040196a2d634"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "33f7595bd952600f5743a1555a4e89cf2f2a0ef6",
+   "workload": "annotations group verification, pcc0 macOS arm64",
+   "metric": "instructions retired per launch",
+   "before": 16326289008,
+   "after": 14656250918,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8229888078",
+   "note": "Each iteration of aliases_and_unions allocated 134 objects on the original and 99 on this revision at all three sizes. Four native comparisons and 194 independent proof checks passed. This is a mechanism screen only."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "33f7595bd952600f5743a1555a4e89cf2f2a0ef6",
+   "workload": "python.types.generic-alias-and-union, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 35193.80146280924,
+   "after": 28107.74442545573,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/annotations.py",
+   "note": "96 batches, 5/5 wins, -20.13% elapsed, 4.44% control noise. Independent control 35268.41 ns, CPython 4238.91 ns. Maximum admitted background CPU 18.07%. The medians fell by 20.22% at 64 and 20.12% at 256. All three point estimates narrowly cleared 20%. Retain historical instruction alerts. The integrated build has no resolved regression against the preceding measured build. Report SHA-256 d7d9d70a7d93260576bf1ae1d41f7f13695ca272827120eadfebb6d79a9e9ac2."
+  }
+ ]
+}
