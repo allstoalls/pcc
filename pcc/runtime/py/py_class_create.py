@@ -106,6 +106,8 @@ from pcc.unsafe import (
 
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
+py_obj_load_method_at = extern("py_obj_load_method_at", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_attribute_error_if_unset = extern("py_attribute_error_if_unset", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
@@ -3041,6 +3043,39 @@ def pcc_obj_load_method_by_record(obj, name, out_self, site):
                         store_ptr(out_self, 0, obj)
                         return func
     return py_obj_getattr_for_call(obj, name, out_self)
+
+
+@c_abi_export("pcc_call_method_by_words")
+def pcc_call_method_by_words(o, name, given, count: int, site):
+    """``o.name(...)`` with the ``count`` values at ``given``, at most 3, which
+    the caller owns: a NEW result, or NULL when the call raised. The answer 2,
+    which no object has for its address, says that the lookup did."""
+    # The method, its receiver where it is not bound to it, and the result.
+    words = stack_alloc(3 * C_POINTER_SIZE)
+    memset(words, 0, 3 * C_POINTER_SIZE)
+    receiver_slot = ptr_add(words, C_POINTER_SIZE)
+    result_slot = ptr_add(words, 2 * C_POINTER_SIZE)
+    store_ptr(words, 0, py_obj_load_method_at(o, name, receiver_slot, site))
+    if ptr_is_null(load_ptr(words, 0)) != 0:
+        py_attribute_error_if_unset(name)
+        return int_to_ptr(2)
+    if ptr_is_null(load_ptr(receiver_slot, 0)) != 0:
+        receiver_slot = null()
+    status: i64 = 0
+    if count == 0:
+        status = py_obj_call_loaded_method_owned_roots(words, receiver_slot, null(), 0, result_slot)
+    else:
+        sources = stack_alloc(3 * C_POINTER_SIZE)
+        index: int = 0
+        while index < count:
+            store_ptr(sources, index * C_POINTER_SIZE, ptr_add(given, index * C_POINTER_SIZE))
+            index = index + 1
+        status = py_obj_call_vector_borrowed_roots(words, receiver_slot, sources, i64(count), result_slot, 1)
+    if status < 0:
+        py_cleanup_one_root_preserving_exception(words)
+        return null()
+    py_decref(load_ptr(words, 0))
+    return load_ptr(result_slot, 0)
 
 
 @c_abi_export("py_obj_method_has_native_entry")

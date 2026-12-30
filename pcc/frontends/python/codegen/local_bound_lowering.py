@@ -429,11 +429,13 @@ def prepare_local_boundness(host, fd, binding_plan=None) -> None:
             host._store_entry_initializer(flag, ir.Constant(_I1, 1))
 
 
+def is_bound_here(host, expr) -> bool:
+    """Whether the name ``expr`` needs no check that it is bound."""
+    return local_bound_flag(host, expr.ident) is None or load_key(expr) in host._definitely_bound_loads
+
+
 def check_local_bound(host, expr) -> None:
-    flag = local_bound_flag(host, expr.ident)
-    if flag is None:
-        return
-    if load_key(expr) in host._definitely_bound_loads:
+    if is_bound_here(host, expr):
         return
     ready = load_local_bound(host, expr.ident)
     ok = host.current_function.append_basic_block(name=host._fresh(expr.ident + ".bound.ok"))

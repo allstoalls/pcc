@@ -134,11 +134,11 @@ def one_name_and_one_use(package):
     """Each call has its own bytes, and an entry is called in this way only with a constant name."""
     compiler, names = module_of(package, COMPILER), module_of(package, NAMES)
     functions = functions_in(compiler)
-    given = {name: calls(function, "_new_call_site") for name, function in functions.items() if calls(function, "_new_call_site")}
-    asked = [ast.unparse(node.test) for name in given for node in ast.walk(functions[name]) if isinstance(node, ast.If) and calls(node, "_new_call_site")]
+    given = {name: calls(function, "new_call_site") for name, function in functions.items() if calls(function, "new_call_site")}
+    asked = [ast.unparse(node.test) for name in given for node in ast.walk(functions[name]) if isinstance(node, ast.If) and calls(node, "new_call_site")]
     keepers = next(item.value for item in names if isinstance(item, ast.Assign) and ast.unparse(item.targets[0]) == "_SITE_KEEPERS")
     return (
-        lines(functions["_new_call_site"].body) == texts(ITS_OWN_BYTES)
+        lines(functions["new_call_site"].body) == texts(ITS_OWN_BYTES)
         and lines(functions["_is_constant_operand"].body) == ["return not value._ref.startswith('%')"]
         and set(given) == {"_irbuilder_call_from_args_list", "_irbuilder_call_direct_exact_fixed"} and all(len(found) == 1 for found in given.values())
         and sum("_is_constant_operand(" in text for text in asked) == 2

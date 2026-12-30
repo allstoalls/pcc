@@ -48,6 +48,7 @@ from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.call_object_lowering import (
     borrowed_receiver_slot,
     emit_slot_call_packs,
+    name_keeps_operand,
 )
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BYTEARRAY,
@@ -59,6 +60,8 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import (
 from pcc.frontends.python.codegen.param_contract_lowering import continue_if_exact_type
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import COMPREHENSION_SENTINELS
+from pcc.frontends.python.codegen.local_bound_lowering import is_bound_here
+from pcc.frontends.python.codegen.static_object_operands import emit_nonmoving_literal_operand
 from pcc.frontends.python.codegen.operand_owner import operand_can_lose_its_owner
 from pcc.frontends.python.codegen.set_lowering import SET_ALGEBRA_METHOD_NAMES
 from pcc.frontends.python.codegen.text_method_contract import (
@@ -347,6 +350,16 @@ def _operands_can_lower_twice(operands) -> bool:
 
 # How a class statement names the adapter it publishes for a method, by kind.
 _PUBLISHED_ENTRY_ROLES = {"instance": "_method", "property_getter": "_property"}
+
+
+def _stands(host, expr) -> bool:
+    """Whether reading ``expr`` runs nothing and cannot fail, and gives the
+    same object before the lookup of a method as after it: a constant, or a
+    bound local that no other function has."""
+    if isinstance(expr, Name):
+        return is_bound_here(host, expr) and name_keeps_operand(host, expr, ())
+    return (isinstance(expr, (StrLit, NoneLit, BoolLit))
+            or isinstance(expr, IntLit) and isinstance(expr.ty, IntType) and expr.ty.name == "int")
 
 
 def _guarded_vector_method(name, args):
@@ -748,6 +761,46 @@ class MethodCallExpressionLoweringMixin:
             return self._emit_slot_call_object(expr, label, loaded_positional_method=eligible)
         return self._emit_slot_loaded_method_call(expr, label, receiver_slot)
 
+    def _emit_method_call_at_once(self, expr, label, receiver, output) -> bool:
+        """``receiver.name(args)`` by one runtime call that finds the method
+        and enters it. Python finds the method before it evaluates an argument;
+        a constant and a private local that is bound are the same after that as
+        before (pcc/proof/method_call.py). Whether the call was emitted.
+        """
+        attr = expr.func
+        if (not self.builder._direct_indexed_no_text or len(expr.args) > 3 or attr.name in ("send", "find")
+                or not self._can_vector_loaded_method_call(expr.args, receiver)
+                or not all(_stands(self, argument) for argument in expr.args)):
+            return False
+        words = [self.builder.load(receiver, name=self._fresh(label + ".receiver.value")),
+                 self._attr_name_ptr(self._slot_attribute_runtime_name(attr))]
+        for argument in expr.args:
+            word = emit_nonmoving_literal_operand(self, argument)
+            if word is None:
+                word = self.builder.load(
+                    self._slot_call_name_source(argument)[0], name=self._fresh(label + ".argument"))
+            words.append(word)
+        made = self.builder.call(
+            self.runtime["py_call_method_at_" + str(len(expr.args))], words + [ir.new_call_site(self.module)],
+            name=self._fresh(label + ".made"),
+        )
+        # NULL: the call raised. 2: the lookup did, which stands elsewhere in the line.
+        answer = self.builder.ptrtoint(made, _I64, name=self._fresh(label + ".answer"))
+        failed = self.builder.icmp_unsigned(
+            "==", self.builder.and_(answer, ir.Constant(_I64, ~2)), ir.Constant(_I64, 0),
+            name=self._fresh(label + ".failed"),
+        )
+        raised = self._append_unlikely_block(label + ".raised")
+        called = self.current_function.append_basic_block(self._fresh(label + ".called"))
+        self.builder.cbranch(failed, raised, called)
+        self.builder.position_at_end(raised)
+        self._emit_post_call_err_check(attr.span, error_status=self.builder.sub(ir.Constant(_I64, 1), answer))
+        self._emit_post_call_err_check(expr.span)
+        self.builder.unreachable()
+        self.builder.position_at_end(called)
+        self._publish_slot_call_owned(output, made, label=label)
+        return True
+
     def _emit_slot_loaded_method_call(self, expr, label, receiver_slot=None):
         """A positional ``obj.name(args)`` object operand without a bound method.
 
@@ -774,6 +827,13 @@ class MethodCallExpressionLoweringMixin:
             receiver = receiver_slot
             if receiver is None:
                 receiver = borrowed_receiver_slot(self, attr.obj, label + ".receiver", roots, expr.args)
+            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            if self._emit_method_call_at_once(expr, label, receiver, output):
+                self._release_slot_call_roots(tuple(roots[1:]) if sink is None else tuple(roots))
+                if sink is None:
+                    return self._take_slot_call_root(output)
+                return self.builder.load(output, name=self._fresh(label + ".output"))
             method = self._new_slot_call_root(label + ".method")
             roots.append(method)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)

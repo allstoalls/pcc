@@ -1306,6 +1306,7 @@ a proof that nothing depended on it:
 | [`same_way_on`, `same_value`](../../pcc/proof/threaded_join.py) | Where several ways bring an answer to a block that only branches on it, each way can branch itself: it goes on in the same place, and the phis there get the same |
 | [`one_each`, `none_left`, `each_once`, `counts`](../../pcc/proof/display_of_values.py) | A tuple or list that one call makes of the words of a display has one reference to each item, and without memory the references that were given are gone |
 | [`as_before`](../../pcc/proof/sequence_death.py) | The last reference to a tuple or list ends its items in the order of the long way, wherever the short way stops and leaves the rest to it |
+| [`same_arguments`, `same_steps`, `both_failures`](../../pcc/proof/method_call.py) | A method that one call finds and enters gets the same words, and is held and let go of, as when it is loaded and then called; the answer tells a failed lookup from a failed call |
 | [`field_as_before`, `entry_as_before`](../../pcc/proof/lone_field.py) | The same as `field_as_before` of a store for a field that is read, and for the question whether an object still has a method's code |
 | [`made_once`](../../pcc/proof/lone_field.py) | A builtin type that is in its place is given without the lock, and it was put there complete |
 | [`item_as_before`, `appended_as_before`, `in_the_list`](../../pcc/proof/lone_list.py) | The same as `field_as_before` for an item read from a list and for an append, and an item comes only from a place that the list has |

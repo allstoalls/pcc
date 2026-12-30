@@ -2349,6 +2349,16 @@ def _nothing_own(o, name, site) -> int:
     return pcc_dict_lacks_name(own, name, load_i32(site, 32), load_i64(site, 24))
 
 
+@c_abi_export("pcc_class_method_alone")
+def pcc_class_method_alone(o, name, site):
+    """The method ``o.name`` that py_obj_load_method_at finds at the site,
+    BORROWED from it; NULL where that has to look further."""
+    if (_site_knows(o, site) != 0 and load_i32(site, 12) == _ATTR_RES_METHOD
+            and _nothing_own(o, name, site) != 0):
+        return load_ptr(site, 16)
+    return null()
+
+
 @c_abi_export("py_obj_load_method_at")
 def py_obj_load_method_at(o, name, out_self, site):
     """py_obj_load_method at a site: a method of a class whose instance has

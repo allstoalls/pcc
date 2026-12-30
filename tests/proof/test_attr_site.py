@@ -171,7 +171,7 @@ def test_another_runtime_does_not_check(tmp_path, function, old, new):
 
 @pytest.mark.parametrize(("name", "function", "old", "new"), [
     # Two calls with the same bytes, a name that is not always the same, and bytes for another entry.
-    (extract_attr_site.COMPILER, "_new_call_site", "module._call_sites = index + 1", "module._call_sites = index"),
+    (extract_attr_site.COMPILER, "new_call_site", "module._call_sites = index + 1", "module._call_sites = index"),
     (extract_attr_site.COMPILER, "_irbuilder_call_from_args_list", " and _is_constant_operand(args_list[1])", ""),
 ])
 def test_another_compiler_does_not_check(tmp_path, name, function, old, new):

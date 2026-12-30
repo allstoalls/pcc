@@ -3685,7 +3685,7 @@ def _irbuilder_call_from_args_list(
         twin = exact_fn.site_twin
         if twin is not None and not render_call_text and not tail and _is_constant_operand(args_list[1]):
             return _irbuilder_call_from_args_list(
-                builder, twin, args_list + [_new_call_site(builder._fn.module)], name,
+                builder, twin, args_list + [new_call_site(builder._fn.module)], name,
             )
         if builder._fn.frame_record is not None and _call_may_run_python(exact_fn):
             _publish_frame_line(builder)
@@ -3904,7 +3904,7 @@ def _is_constant_operand(value: Value) -> bool:
     return not value._ref.startswith("%")
 
 
-def _new_call_site(module: Module) -> Value:
+def new_call_site(module: Module) -> Value:
     """Zero bytes of ``module`` that no other call has."""
     index = module._call_sites
     module._call_sites = index + 1
@@ -3974,7 +3974,7 @@ def _irbuilder_call_direct_exact_fixed(
         return _irbuilder_call_from_args_list(builder, fn.null_twin, [arg0], name)
     if fn.site_twin is not None and _is_constant_operand(arg1):
         return _irbuilder_call_from_args_list(
-            builder, fn.site_twin, [arg0, arg1, _new_call_site(builder._fn.module)], name,
+            builder, fn.site_twin, [arg0, arg1, new_call_site(builder._fn.module)], name,
         )
     if builder._fn.frame_record is not None and _call_may_run_python(fn):
         _publish_frame_line(builder)

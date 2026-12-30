@@ -125,6 +125,9 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
 )
+pcc_gc_retain_alone = extern("pcc_gc_retain_alone", (c_ptr,), c_int64)
+pcc_class_method_alone = extern("pcc_class_method_alone", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_call_method_by_words = extern("pcc_call_method_by_words", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
@@ -3222,6 +3225,110 @@ def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs, words, co
     return -1
 
 
+def _enter_vector(entry, frame):
+    """Run the vector body ``entry`` with its ``frame`` in the dynamic-call
+    context that py_func_call_kwargs gives a plain body."""
+    context: int = load_i32(global_addr("pcc_native_callable_sync_context"), 0)
+    previous_forward: int = load_i32(global_addr("pcc_native_callable_forward_context"), 0)
+    store_i32(global_addr("pcc_native_callable_sync_context"), 0, 1)
+    store_i32(global_addr("pcc_native_callable_forward_context"), 0, 1)
+    result = call_ptr1(entry, frame)
+    store_i32(global_addr("pcc_native_callable_forward_context"), 0, previous_forward)
+    store_i32(global_addr("pcc_native_callable_sync_context"), 0, context)
+    return result
+
+
+def _plain_entry(method, given: int):
+    """The vector body of ``method`` where a call with ``given`` positional
+    arguments has nothing to do but give it their words; NULL elsewhere. These
+    are the questions of py_func_try_vector_call_method_roots, and whether the
+    runtime takes the words of a frame that nobody registered."""
+    if (ptr_is_null(method) != 0 or py_err_occurred() != 0
+            or load_i32(global_addr("pcc_gc_frame_registry_inactive"), 0) == 0):
+        return null()
+    descriptor = load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)
+    if (ptr_is_null(descriptor) != 0
+            or (load_i32(method, PYOBJECTHEADER_FLAGS_OFFSET) & (
+                PY_FLAG_FUNC_TRANSPARENT_CALL | PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0
+            or load_i64(descriptor, _VECTOR_DESCRIPTOR_ARITY_OFFSET) != given
+            or ptr_is_null(load_ptr(method, 80)) == 0):
+        return null()
+    captures = load_ptr(method, 64)
+    if _is_tuple(captures) == 0 or load_i64(captures, PYTUPLEOBJECT_LEN_OFFSET) != 2:
+        return null()
+    return load_ptr(descriptor, _VECTOR_DESCRIPTOR_ENTRY_OFFSET)
+
+
+def _call_plain(method, entry, frame):
+    """Run ``entry``, _plain_entry's answer for ``method``, with ``frame``,
+    which has the arguments. The class may drop the method while it runs."""
+    if pcc_gc_retain_alone(method) == 0:
+        py_incref(method)
+    store_ptr(frame, _VECTOR_FRAME_CAPTURES_SLOT * C_POINTER_SIZE, _tuple_borrow_known(load_ptr(method, 64), 0))
+    result = _enter_vector(entry, frame)
+    if ptr_is_null(result) != 0:
+        _func_runtime_error_if_unset(
+            load_ptr(method, 72), cstr("compiled native function returned NULL without exception"))
+    py_decref(method)
+    return result
+
+
+@c_abi_export("py_call_method_at_0")
+def py_call_method_at_0(o, name, site):
+    """``o.name()`` at a site: a NEW result, or NULL when the call raised and
+    pcc_call_method_by_words's 2 when the lookup did. The caller owns ``o`` and
+    the arguments until this returns. pcc/proof/method_call.py."""
+    frame = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(frame, 1 * C_POINTER_SIZE, o)
+    method = pcc_class_method_alone(o, name, site)
+    entry = _plain_entry(method, 1)
+    if ptr_is_null(entry) != 0:
+        return pcc_call_method_by_words(o, name, null(), 0, site)
+    return _call_plain(method, entry, frame)
+
+
+@c_abi_export("py_call_method_at_1")
+def py_call_method_at_1(o, name, first, site):
+    """``o.name(first)``, as py_call_method_at_0."""
+    frame = stack_alloc(3 * C_POINTER_SIZE)
+    store_ptr(frame, 1 * C_POINTER_SIZE, o)
+    store_ptr(frame, 2 * C_POINTER_SIZE, first)
+    method = pcc_class_method_alone(o, name, site)
+    entry = _plain_entry(method, 2)
+    if ptr_is_null(entry) != 0:
+        return pcc_call_method_by_words(o, name, ptr_add(frame, 2 * C_POINTER_SIZE), 1, site)
+    return _call_plain(method, entry, frame)
+
+
+@c_abi_export("py_call_method_at_2")
+def py_call_method_at_2(o, name, first, second, site):
+    """``o.name(first, second)``, as py_call_method_at_0."""
+    frame = stack_alloc(4 * C_POINTER_SIZE)
+    store_ptr(frame, 1 * C_POINTER_SIZE, o)
+    store_ptr(frame, 2 * C_POINTER_SIZE, first)
+    store_ptr(frame, 3 * C_POINTER_SIZE, second)
+    method = pcc_class_method_alone(o, name, site)
+    entry = _plain_entry(method, 3)
+    if ptr_is_null(entry) != 0:
+        return pcc_call_method_by_words(o, name, ptr_add(frame, 2 * C_POINTER_SIZE), 2, site)
+    return _call_plain(method, entry, frame)
+
+
+@c_abi_export("py_call_method_at_3")
+def py_call_method_at_3(o, name, first, second, third, site):
+    """``o.name(first, second, third)``, as py_call_method_at_0."""
+    frame = stack_alloc(5 * C_POINTER_SIZE)
+    store_ptr(frame, 1 * C_POINTER_SIZE, o)
+    store_ptr(frame, 2 * C_POINTER_SIZE, first)
+    store_ptr(frame, 3 * C_POINTER_SIZE, second)
+    store_ptr(frame, 4 * C_POINTER_SIZE, third)
+    method = pcc_class_method_alone(o, name, site)
+    entry = _plain_entry(method, 4)
+    if ptr_is_null(entry) != 0:
+        return pcc_call_method_by_words(o, name, ptr_add(frame, 2 * C_POINTER_SIZE), 3, site)
+    return _call_plain(method, entry, frame)
+
+
 def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot, handled_out):
     """The vector call of a call that is not exactly positional.
 
@@ -3345,13 +3452,7 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot
                 store_i64(handled_out, 0, 1)
             return null()
     store_i64(handled_out, 0, 1)
-    # The same dynamic-call context py_func_call_kwargs gives a plain body.
-    previous_forward: int = load_i32(global_addr("pcc_native_callable_forward_context"), 0)
-    store_i32(global_addr("pcc_native_callable_sync_context"), 0, 1)
-    store_i32(global_addr("pcc_native_callable_forward_context"), 0, 1)
-    result = call_ptr1(load_ptr(descriptor, _VECTOR_DESCRIPTOR_ENTRY_OFFSET), frame)
-    store_i32(global_addr("pcc_native_callable_forward_context"), 0, previous_forward)
-    store_i32(global_addr("pcc_native_callable_sync_context"), 0, context)
+    result = _enter_vector(load_ptr(descriptor, _VECTOR_DESCRIPTOR_ENTRY_OFFSET), frame)
     if owned != 0:
         _vector_finish_owned(frame, owned, entry_name, result)
     pcc_gc_frame_leave(frame)
@@ -3506,13 +3607,7 @@ def _try_vector_tuple_call(method, self_obj, args, snapshot, handled_out):
         store_ptr(positional, 6 * C_POINTER_SIZE, _tuple_borrow_known(args, 6))
     if n > 7:
         store_ptr(positional, 7 * C_POINTER_SIZE, _tuple_borrow_known(args, 7))
-    # The same dynamic-call context py_func_call_kwargs gives a plain body.
-    previous_forward: int = load_i32(global_addr("pcc_native_callable_forward_context"), 0)
-    store_i32(global_addr("pcc_native_callable_sync_context"), 0, 1)
-    store_i32(global_addr("pcc_native_callable_forward_context"), 0, 1)
-    result = call_ptr1(load_ptr(descriptor, _VECTOR_DESCRIPTOR_ENTRY_OFFSET), frame)
-    store_i32(global_addr("pcc_native_callable_forward_context"), 0, previous_forward)
-    store_i32(global_addr("pcc_native_callable_sync_context"), 0, context)
+    result = _enter_vector(load_ptr(descriptor, _VECTOR_DESCRIPTOR_ENTRY_OFFSET), frame)
     pcc_gc_frame_leave(frame)
     if ptr_is_null(result) != 0:
         if ptr_is_null(entry_name) != 0:
@@ -3599,14 +3694,7 @@ def py_func_try_vector_call_method_roots(method, self_obj, sources, count: i64, 
         store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + 6) * C_POINTER_SIZE, load_ptr(load_ptr(sources, 5 * C_POINTER_SIZE), 0))
     if n > 6:
         store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + 7) * C_POINTER_SIZE, load_ptr(load_ptr(sources, 6 * C_POINTER_SIZE), 0))
-    # The same dynamic-call context py_func_call_kwargs gives a plain body.
-    context: int = load_i32(global_addr("pcc_native_callable_sync_context"), 0)
-    previous_forward: int = load_i32(global_addr("pcc_native_callable_forward_context"), 0)
-    store_i32(global_addr("pcc_native_callable_sync_context"), 0, 1)
-    store_i32(global_addr("pcc_native_callable_forward_context"), 0, 1)
-    result = call_ptr1(load_ptr(descriptor, _VECTOR_DESCRIPTOR_ENTRY_OFFSET), frame)
-    store_i32(global_addr("pcc_native_callable_forward_context"), 0, previous_forward)
-    store_i32(global_addr("pcc_native_callable_sync_context"), 0, context)
+    result = _enter_vector(load_ptr(descriptor, _VECTOR_DESCRIPTOR_ENTRY_OFFSET), frame)
     pcc_gc_frame_leave(frame)
     if ptr_is_null(result) != 0:
         if ptr_is_null(entry_name) != 0:

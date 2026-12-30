@@ -166,7 +166,7 @@ LOCKS = {
     '_vector_rest_mapping': 'd123c1de0d5a1a5f77c4dda80187f567a68b49b3eda69fd90718d8fd61630a1e',
     '_vector_plain_defaults': 'ed1fa475e56bd90b556788e62fc94c445d6848e673c1d9dae290bd979741b01a',
     '_vector_bind_rest': '30329ba6f697d70ca1a83b2f2478b815aef0d2be0bf35d2ea835ea641a72ecc3',
-    '_vector_call_bound': '23b5b67f3b7e339ae329ae100274d90850b8ae93ec38ccf65a1e612b8728745e',
+    '_vector_call_bound': '4164f12d96863ebfa233850e0d7758c000e4753138b43a2867e7c04db4c2c355',
     '_VECTOR_FRAME_BYTES': 'd1937b1346818dd9007e109eb57bce4624b9bcb060789c4d5ce4ab5e74a6b0e7',
     '_VECTOR_FRAME_CAPTURES_SLOT': '3665a31e7cefc7e4d62b864a2de16f8ac2d46f669e7695b79bdeb398cebfcfae',
     '_VECTOR_FRAME_ARGS_SLOT': 'dcce64221460ae02ade35eabf689c8afe44d59a36c7cf9a2a9db244a4284ded2',
