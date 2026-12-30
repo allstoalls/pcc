@@ -1177,7 +1177,7 @@ def test_pcc_python_traceback_helpers_ignore_ambient_exception_tls(tmp_path):
     )
     ir_text = ll.read_text(encoding="utf-8")
     match = re.search(
-        r"define (?:external )?i64 @user_py_exc_traceback__is_exception"
+        r"define (?:external )?i64 @user_py_exc_traceback__is_user_exception"
         r"\([^)]*\)[^{]*\{(?P<body>.*?)\n\}",
         ir_text,
         re.S,

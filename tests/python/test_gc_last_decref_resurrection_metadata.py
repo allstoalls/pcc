@@ -121,7 +121,9 @@ def test_last_decref_resurrection_delays_metadata_removal_in_both_mirrors():
         1
     ].split('@c_abi_export("py_decref")', 1)[0]
     assert "delay_instance_metadata" in py_finish
-    assert "delay_zpage_freeing_note == 0 and delay_instance_metadata == 0" in py_finish
+    # The deallocator does both for an instance, after its finalizer.
+    assert "    if delay_instance_metadata == 0:\n        pcc_gc_note_object_freeing(o)\n" in py_finish
+    assert "    if delay_instance_metadata == 0 and (load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_TRACKED) != 0:\n        py_gc_untrack(o)\n" in py_finish
 
     py_class = joined_source_path(RUNTIME_DIR / "py" / "py_class.py").read_text(encoding="utf-8")
     py_dealloc = py_class.split("def py_instance_dealloc(o) -> None:", 1)[

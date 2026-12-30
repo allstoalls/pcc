@@ -104,7 +104,6 @@ ABI_CONSTANTS: dict[str, int] = {
     'object.type.coroutine': 20,
     'object.type.cpy_handle': 32,
     'object.type.described_layout': 35,
-    'object.type.managed_buffer': 36,
     'object.type.dict': 6,
     'object.type.ellipsis': 33,
     'object.type.exc': 12,
@@ -116,6 +115,7 @@ ABI_CONSTANTS: dict[str, int] = {
     'object.type.int': 2,
     'object.type.iter': 14,
     'object.type.list': 5,
+    'object.type.managed_buffer': 36,
     'object.type.memoryview': 19,
     'object.type.none': 0,
     'object.type.notimplemented': 34,
@@ -235,7 +235,6 @@ PY_TYPE_CONTINUATION = 29
 PY_TYPE_COROUTINE = 20
 PY_TYPE_CPY_HANDLE = 32
 PY_TYPE_DESCRIBED_LAYOUT = 35
-PY_TYPE_MANAGED_BUFFER = 36
 PY_TYPE_DICT = 6
 PY_TYPE_ELLIPSIS = 33
 PY_TYPE_EXC = 12
@@ -247,6 +246,7 @@ PY_TYPE_INSTANCE = 11
 PY_TYPE_INT = 2
 PY_TYPE_ITER = 14
 PY_TYPE_LIST = 5
+PY_TYPE_MANAGED_BUFFER = 36
 PY_TYPE_MEMORYVIEW = 19
 PY_TYPE_NONE = 0
 PY_TYPE_NOTIMPLEMENTED = 34
