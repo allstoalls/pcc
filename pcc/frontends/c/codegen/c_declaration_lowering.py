@@ -678,8 +678,10 @@ class CDeclarationLoweringMixin:
                         if plan.restores and not lifetime:
                             self._restore_vla_stack(self._vla_stack_base)
                         # A known length needs one fixed slot: the array is
-                        # never alive twice in one activation.
-                        if ((plan.restores or lifetime) and not isinstance(dynamic_dim_val, ir.Constant)
+                        # never alive twice in one activation. Any other array
+                        # is bounded by a restore, runs once, or lasts until
+                        # return because the function calls alloca.
+                        if (not isinstance(dynamic_dim_val, ir.Constant)
                                 and is_x86_64_linux_triple(self.module.triple)):
                             var_addr = self.builder.alloca_function_lifetime(
                                 elem_ir_type, dynamic_dim_val, node.name,

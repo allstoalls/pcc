@@ -612,9 +612,8 @@ def test_outer_declaration_does_not_authorize_vla_nested_in_its_bound():
 ))
 def test_c_alloca_storage_is_never_released_with_an_array(source):
     text = _c_source_ir("void*alloca(unsigned long);" + source)
-    assert " = alloca i32, i64 " in text and "llvm.stackrestore" not in text
-    with pytest.raises(BackendUnavailable, match="verified function-lifetime proof"):
-        emit_x86_64_linux_asm(text)
+    assert _restored_allocations(text) == [False] and "llvm.stackrestore" not in text
+    emit_x86_64_linux_asm(text)
 
 
 @NATIVE

@@ -2,9 +2,10 @@
 
 Their storage must be released when control leaves the scope or jumps back
 across the declaration; it accumulated until the stack overflowed. Storage from
-``__builtin_alloca`` still lasts until the function returns. The results of
-the first program come from the platform compiler; Clang itself exhausts the
-stack in the second one, which GCC runs.
+``__builtin_alloca`` still lasts until the function returns: ``al`` reads all
+eight blocks after the loop, which other compilers release with the array. The
+other results of the first program come from the platform compiler; Clang itself
+exhausts the stack in the second one, which GCC runs.
 """
 
 import pytest
@@ -33,7 +34,7 @@ int main(void) {
 }
 """, """\
 2016703312 1101763311 1862211803 1350033456
-462398264 900000000 1116733312 505000 1785 0 0
+462398264 900000000 1116733312 505000 1538 0 0
 1
 """),
     ("computed-goto", r"""
