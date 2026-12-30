@@ -14,8 +14,9 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import resolve_overload
 from pcc.frontends.cpp.operators import declaration_name
 from pcc.frontends.cpp.types import (
-    ALLOCATION_OPERATOR_CODES, ConstType, PointerType, ReferenceType, array_type, function_type, unqualified,
+    ALLOCATION_OPERATOR_CODES, ConstType, PointerType, ReferenceType, array_type, function_type, unqualified, vector_type,
 )
+from pcc.frontends.cpp.vector_types import functional as vector_value
 
 
 OPERATOR_CODES = ALLOCATION_OPERATOR_CODES
@@ -228,6 +229,8 @@ def _list_value(parser, dtype, coord):
     if is_class_type(dtype):
         from pcc.frontends.cpp.class_values import temporary
         return temporary(parser, dtype, coord)
+    if vector_type(dtype):
+        return vector_value(parser, dtype, coord)
     parser._expect('{')
     if parser._peek().value == '}':
         zero = parser._literal('int', '0', 'nullptr' if dtype == 'nullptr' else 'int', coord, 0)

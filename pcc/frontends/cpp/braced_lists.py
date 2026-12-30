@@ -22,8 +22,9 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.initializers import ListInitializer, check_list_conversion, parse_initializer_list
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
 from pcc.frontends.cpp.types import (
-    ArrayType, PointerType, ReferenceType, array_type, function_type, is_enum_type, unqualified,
+    ArrayType, PointerType, ReferenceType, array_type, function_type, is_enum_type, unqualified, vector_type,
 )
+from pcc.frontends.cpp.vector_types import listed as vector_value
 
 
 class BracedType:
@@ -325,6 +326,8 @@ def initialized(parser, initializer, dtype, coord):
             return clauses[0]
         _complete(dtype, coord)
         return listed(parser, dtype, initializer, coord, copy_initialization=True)
+    if vector_type(dtype):
+        return vector_value(parser, dtype, initializer, coord)
     node = _lower_scalar(dtype, initializer, parser.types, parser._convert, coord)
     typename = c_ast.Typename(None, [], parser._scalar_type(None, dtype, coord), coord)
     fact = None

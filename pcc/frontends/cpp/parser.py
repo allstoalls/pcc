@@ -42,7 +42,7 @@ from pcc.frontends.cpp.arrays import (
     const_array_elements, deduce_list_bound, lower_array_initializer, make_array_type,
     require_complete_array,
 )
-from pcc.frontends.cpp import constinit
+from pcc.frontends.cpp import constinit, vector_types
 from pcc.frontends.cpp.objects import parse_namespace_object
 from pcc.frontends.cpp.deduction_guides import (
     conversion_ahead, converted_type as deduced_conversion, declare_guide, declared_type as deduced_class_type, guide_ahead,
@@ -52,7 +52,8 @@ from pcc.frontends.cpp.placeholder_types import ahead as placeholder_ahead, dedu
 from pcc.frontends.cpp.types import (
     FLOAT_RANKS, ArithmeticTypes, ArrayType, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, TYPE_WORDS, array_type, canonical_type, c_type_names, const_qualified, contains_array,
     composite_qualified_pointer, contains_function, function_type, is_enum_type, member_pointer_type,
-    pointer_type, qualify_const, qualify_volatile, restrict_qualified, unqualified, VolatileType, volatile_qualified,
+    pointer_type, qualify_const, qualify_volatile, restrict_qualified, unqualified, VectorType, vector_type,
+    VolatileType, volatile_qualified,
 )
 from pcc.frontends.cpp.inline_methods import define_outside
 from pcc.frontends.cpp.parameter_packs import balanced_end, require_implemented
@@ -936,7 +937,7 @@ class CppParser:
                 name = name_path.identifier
                 dtype = self._type(check_lowering=False, alias_declarations=declarations)
                 declaration = self._type_declarator().parse_abstract()
-                dtype = self._alias_declarator_type(declaration, dtype)
+                dtype = vector_types.typedef_attributes(self, self._alias_declarator_type(declaration, dtype))
             else:
                 while True:
                     if not name_path.global_scope and len(name_path.parts) == 1:
@@ -960,7 +961,7 @@ class CppParser:
             if declaration.name.global_scope or len(declaration.name.parts) != 1:
                 raise CppDiagnostic("cpp.invalid-alias", "typedef name must be unqualified", declaration.coord)
             name = declaration.name.identifier
-            dtype = self._alias_declarator_type(declaration, dtype)
+            dtype = vector_types.typedef_attributes(self, self._alias_declarator_type(declaration, dtype))
         self._expect(";")
         self.scope.declare(Symbol(name.value, "type", name.coord, dtype=dtype)).names_argument = named
 
@@ -1258,6 +1259,8 @@ class CppParser:
             return c_ast.PtrDecl(qualifiers, CppParser._scalar_type(name, "void", coord), coord)
         if isinstance(dtype, PointerType):
             return c_ast.PtrDecl(qualifiers, CppParser._scalar_type(name, dtype.pointee, coord), coord)
+        if isinstance(dtype, VectorType):
+            return vector_types.c_type(name, dtype, qualifiers, coord)
         return c_ast.TypeDecl(name, qualifiers, c_ast.IdentifierType(c_type_names(dtype), coord), coord)
 
     def _decl(self, name, dtype, coord, init=None):
@@ -3604,7 +3607,9 @@ class CppParser:
         pointer_node = c_ast.ID(ptr_name, coord)
         object_node = c_ast.UnaryOp("*", pointer_node, coord)
         left_value = Expression(object_node, dtype, True)
-        right_value = Expression(c_ast.ID(rhs_name, coord), rhs_type)
+        # A constant operand of a vector need not fit in the elements by its type.
+        right_value = Expression(c_ast.ID(rhs_name, coord), rhs_type,
+                                 constant_fact=self._constant_fact(rhs) if vector_type(dtype) else None)
         if pointer:
             result = Expression(c_ast.BinaryOp(operator, object_node, right_value.node, coord), dtype)
         else:
@@ -3803,6 +3808,8 @@ class CppParser:
         self._require_value(lhs)
         self._require_value(rhs)
         left, right = unqualified(lhs.dtype), unqualified(rhs.dtype)
+        if (vector_type(left) or vector_type(right)) and self.template_function is None:
+            return vector_types.binary(self, operator, lhs, rhs, coord)
         if member_pointer_type(left) or member_pointer_type(right):
             from pcc.frontends.cpp import member_pointers
             if operator not in ("&&", "||"):
@@ -3975,6 +3982,8 @@ class CppParser:
             converted = convert_pointer(self, target, expression, coord)
             if converted is not None:
                 return converted
+        if (vector_type(target) or vector_type(source)) and target != "void" and self.template_function is None:
+            return vector_types.cast(self, target, expression, coord)
         same_enum = is_enum_type(target) and source is target
         if is_enum_type(target) and not same_enum:
             from pcc.frontends.cpp.enums import convert as convert_enum
@@ -4117,6 +4126,9 @@ class CppParser:
             if isinstance(dtype, ReferenceType) and self.template_function is None and not self.parsing_template:
                 from pcc.frontends.cpp.cstyle_casts import convert_reference
                 return convert_reference(self, dtype, self._unary(), token.coord)
+            if self._peek().value == "{":
+                # GCC, "Compound Literals": in C++ the literal is a prvalue, like `T{...}`.
+                return self._functional_conversion(dtype, token.coord)
             return self._explicit_arithmetic_cast(dtype, self._unary(), token.coord, "C-style")
         if token.value in ("++", "--"):
             self.cursor.take()
@@ -4240,6 +4252,8 @@ class CppParser:
         if is_class_type(right.dtype):
             from pcc.frontends.cpp.conversion_functions import operand
             right = operand(self, right, coord)
+        if vector_type(left.dtype):
+            return vector_types.subscript(self, left, right, coord)
         if is_class_type(left.dtype) or is_class_type(right.dtype):
             raise CppDiagnostic("cpp.unsupported.class-operators", "subscript overload lookup is not implemented", coord)
         first_pointer = pointer_type(left.dtype)
@@ -4286,8 +4300,8 @@ class CppParser:
         reject_pending('increment', coord, expression)
         dtype = unqualified(expression.dtype)
         self._check_extended_value_type(dtype, expression.node)
-        if array_type(dtype):
-            raise CppDiagnostic("cpp.invalid-operands", "an array is not a modifiable scalar lvalue", coord)
+        if array_type(dtype) or vector_type(dtype):
+            raise CppDiagnostic("cpp.invalid-operands", "an array or a vector is not a modifiable scalar lvalue", coord)
         if is_class_type(dtype):
             from pcc.frontends.cpp.operators import call
             # [over.inc]/1: the postfix form has the argument zero.
@@ -4450,6 +4464,8 @@ class CppParser:
             raise CppDiagnostic("cpp.unsupported.class-operators", "class unary operator lookup/conversion is not implemented", coord)
         if is_enum_type(expression.dtype) and unqualified(expression.dtype).scoped:
             raise CppDiagnostic("cpp.invalid-operands", "scoped enum has no builtin unary arithmetic conversion", coord)
+        if vector_type(expression.dtype) and self.template_function is None:
+            return vector_types.unary(self, operator, expression, coord)
         dtype = None
         if operator != "!":
             from pcc.frontends.cpp.bit_fields import promoted
@@ -4943,6 +4959,8 @@ class CppParser:
         # [expr]/6: a non-class, non-array prvalue loses top-level cv.
         # The named alias itself and entity decltype retain their cv type.
         dtype = unqualified(dtype)
+        if vector_type(dtype) and self.template_function is None:
+            return vector_types.functional(self, dtype, coord)
         if self._peek().value == "{" and self.types.arithmetic_operand(dtype) and not is_enum_type(dtype):
             return self._braced_scalar(dtype)
         if self._peek().value == "{" and self.template_function is None and dtype != "void":

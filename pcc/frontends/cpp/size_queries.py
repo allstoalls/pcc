@@ -12,7 +12,7 @@ from pcc.frontends.c.c_abi_layout import (
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ArrayType, PointerType, ReferenceType, c_type_names, function_type, is_enum_type, member_pointer_type,
+    ArrayType, PointerType, ReferenceType, VectorType, c_type_names, function_type, is_enum_type, member_pointer_type,
     unqualified,
 )
 
@@ -77,6 +77,8 @@ def object_layout(dtype, types, coord):
         if not plain.complete:
             raise CppDiagnostic("cpp.incomplete-enum", "sizeof requires a complete enum type", coord)
         return builtin_scalar_layout(c_type_names(plain.underlying), types.target_triple)
+    elif isinstance(plain, VectorType):
+        return CAbiScalarLayout(types.vector_size(plain), plain.alignment or types.vector_alignment(plain))
     elif isinstance(plain, str):
         return builtin_scalar_layout(c_type_names(plain), types.target_triple)
     else:

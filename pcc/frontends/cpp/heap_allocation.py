@@ -27,7 +27,10 @@ from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.constants import KNOWN, not_constant
 from pcc.frontends.cpp.class_arrays import cookie
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import ConstType, PointerType, array_type, function_type, unqualified, ReferenceType
+from pcc.frontends.cpp.types import (
+    ConstType, PointerType, ReferenceType, array_type, function_type, unqualified, vector_type,
+)
+from pcc.frontends.cpp.vector_types import listed as vector_value
 
 ALLOCATION_NAMES = {
     ('new', False): '_Znwm', ('new', True): '_Znam',
@@ -285,8 +288,10 @@ def initialize(parser, dtype, kind, arguments, pointer, coord):
     if kind == 'default':
         return []
     if kind == 'value':
+        from pcc.frontends.cpp.initializers import ListInitializer
         zero = parser._literal('int', '0', 'int', coord, 0)
-        value = parser._convert(zero, plain, coord, force=True)
+        value = (vector_value(parser, plain, ListInitializer([], coord), coord).node if vector_type(plain)
+                 else parser._convert(zero, plain, coord, force=True))
     else:
         if len(arguments) != 1:
             raise CppDiagnostic('cpp.invalid-initializer', 'a scalar new-initializer takes one expression', coord)

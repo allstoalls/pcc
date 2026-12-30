@@ -570,6 +570,11 @@
       "id": "gnu.int128",
       "title": "128-bit Integers",
       "url": "https://gcc.gnu.org/onlinedocs/gcc/_005f_005fint128.html"
+    },
+    {
+      "id": "gnu.vector-extensions",
+      "title": "Using Vector Instructions through Built-in Functions",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Vector-Extensions.html"
     }
   ],
   "features": [
@@ -7121,6 +7126,85 @@
           {
             "path": "pcc/include/cpp/type_traits",
             "sha256": "b33c2f875d30d6c949eb1aa67279763a4d9d7ec85a2ad6c0fec7e060636f26f9"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.gnu.vector-types",
+      "title": "GNU vector types in C++",
+      "chapter_ids": [
+        "gnu.vector-extensions"
+      ],
+      "scope": "Typedefs and aliases with vector_size over integers and floating-point numbers: arithmetic, bitwise, shift and comparison operators with vector and scalar operands, compound assignment, subscripts, braced lists, compound literals, casts of the same size, overloads, templates, members, new, static storage, and an alignment that aligned lowers for access through a pointer. The logical operators, a vector condition of ?:, operands that differ in the sign of their elements, constexpr vectors and members with a lowered alignment are diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_vector_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_vector_types.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_vector_types.py::test_invalid_programs_are_rejected",
+        "tests/cpp/test_cpp_vector_types.py::test_unimplemented_forms_stay_diagnosed"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:93c304584a1203133821ac6e35a031102475c37b4489332bcd725cac4a43e4f1",
+        "sources": [
+          {
+            "path": "pcc/frontends/c/c_abi_layout.py",
+            "sha256": "5cebe83be3c5735a539b81a9cd07fa71fe9f2a9320800f129ffcd9b52e240ebb"
+          },
+          {
+            "path": "pcc/frontends/c/codegen/c_vector_lowering.py",
+            "sha256": "cb29ea28c997e4e70f67950d6f4463ecce63228d36e4b325f8dffd0a79332d1d"
+          },
+          {
+            "path": "pcc/frontends/cpp/allocation.py",
+            "sha256": "5560b3b1c8f4d42394180991fbfdf60986aafc1f0e5f27cf5ea7a25d4bac9835"
+          },
+          {
+            "path": "pcc/frontends/cpp/braced_lists.py",
+            "sha256": "3ee6ca6b1e7ecdefd91bf050ddd63ae0797a2272099463c49c05f8bc23329269"
+          },
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "678312b8d2cdf9646aa185095a30948549531e36295532182e5d0d7f27987297"
+          },
+          {
+            "path": "pcc/frontends/cpp/dynamic_initialization.py",
+            "sha256": "3b485af95867c1d75a388a7d84a2cbfe8ae4d123e54dcc4a6289099773d5e401"
+          },
+          {
+            "path": "pcc/frontends/cpp/heap_allocation.py",
+            "sha256": "b4220a07be756ede606b186322bf5a8560946fa7ea1fa6d2d3f25c3b301ccf8e"
+          },
+          {
+            "path": "pcc/frontends/cpp/initializers.py",
+            "sha256": "a2cde779d04e143968655349069403b57a551f1c7fa23f246373bd23150d1171"
+          },
+          {
+            "path": "pcc/frontends/cpp/objects.py",
+            "sha256": "c975b4bd893f543938cedcf3864e00a06f6154a54bf2db1802c5744da14d094f"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "cd4d0e0edc80cbbdbc1f5bcc7806c6af2d5cef4ac08cfdc33365d490aa75f045"
+          },
+          {
+            "path": "pcc/frontends/cpp/size_queries.py",
+            "sha256": "57261f7a3d39533fac9e7778143c615afe25c4b7a0f290e06f5922563854b8fb"
+          },
+          {
+            "path": "pcc/frontends/cpp/type_spelling.py",
+            "sha256": "f43de2d3746be53896f34502a510eb9e308b97b71abece30d43848b7e3af747a"
+          },
+          {
+            "path": "pcc/frontends/cpp/types.py",
+            "sha256": "5213b8ce05d221a3fa2a75ee9170ba3d649fe9a0ef106afa58371e97134b0d2c"
+          },
+          {
+            "path": "pcc/frontends/cpp/vector_types.py",
+            "sha256": "34bee2e4f7d9f6230600fde73a9d3475adb564e6d662681bfb1bc0ca61bf7b59"
           }
         ]
       },

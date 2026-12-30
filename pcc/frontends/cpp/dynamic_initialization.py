@@ -28,7 +28,7 @@ from pcc.frontends.cpp.constants import NOT_CONSTANT
 from pcc.frontends.cpp.constinit import require_constant
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.lowered_unit import required_fact
-from pcc.frontends.cpp.types import PointerType, array_type, unqualified
+from pcc.frontends.cpp.types import PointerType, array_type, unqualified, vector_type
 
 
 class NotStatic(CppDiagnostic):
@@ -72,13 +72,13 @@ class Elements:
 
 def _store(parser, target, dtype, value, coord, statements):
     """Initialize `target` from a lowered initializer, one scalar at a time."""
-    if array_type(dtype):
+    if array_type(dtype) or vector_type(dtype) and isinstance(value, c_ast.InitList):
         if not isinstance(value, c_ast.InitList):
             raise CppDiagnostic("cpp.unsupported.dynamic-initialization",
                                 "a string literal in a dynamically initialized aggregate is not implemented", coord)
         for index, element in enumerate(value.exprs):
-            _store(parser, c_ast.ArrayRef(target, c_ast.Constant("int", str(index), coord), coord), dtype.element,
-                   element, coord, statements)
+            _store(parser, c_ast.ArrayRef(target, c_ast.Constant("int", str(index), coord), coord),
+                   unqualified(dtype).element, element, coord, statements)
         return
     if is_class_type(dtype) and isinstance(value, c_ast.InitList):
         definition = unqualified(dtype).definition

@@ -86,6 +86,11 @@ width/signedness and ordinary integer-literal candidates reuse the owned C ABI.
 `__int128` and `unsigned __int128`, and their names `__int128_t` and `__uint128_t`,
 rank above `long long` where the target has them, which is everywhere but Windows and
 wasm64 ([tests](../tests/cpp/test_cpp_wide_integers.py)). A 128-bit bit-field is diagnosed.
+A typedef or alias with the GNU attribute `vector_size` names a vector of integers or
+floating-point numbers with the arithmetic, bitwise and comparison operators, subscripts,
+braced lists and casts of the same size
+([tests](../tests/cpp/test_cpp_vector_types.py)). The logical operators, a vector condition of
+`?:`, constexpr vectors and a member whose vector type has a lowered alignment are diagnosed.
 By-value arithmetic overloads use per-argument standard-conversion ranks, not a
 sum of costs; unresolved or ambiguous calls fail before lowering. Selected calls,
 initializers, assignments, returns and arithmetic operands carry explicit C AST

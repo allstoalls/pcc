@@ -179,6 +179,13 @@ def floating_scalar_layout(bit_width: int) -> CAbiScalarLayout:
     return CAbiScalarLayout(size=size, alignment=size)
 
 
+def vector_alignment(size: int, target_triple=None) -> int:
+    """The alignment of a GNU vector of `size` bytes. AAPCS64 gives no vector more than 16."""
+    from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_aarch64_linux_triple
+    triple = c_target_triple(target_triple)
+    return min(size, 16) if is_aarch64_linux_triple(triple) or is_aarch64_darwin_triple(triple) else size
+
+
 def pointer_scalar_layout() -> CAbiScalarLayout:
     return CAbiScalarLayout(size=8, alignment=8)
 

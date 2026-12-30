@@ -12,10 +12,10 @@ translation unit defines uses the same rule on both sides of a call, so a
 use of any other function with a vector value is an error.
 """
 
-from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_aarch64_linux_triple
 from pcc.ir.compat import ir_c as ir
 
 from pcc.frontends.c.ast import c_ast
+from pcc.frontends.c.c_abi_layout import vector_alignment
 from pcc.frontends.c.codegen.c_declaration_state import CodegenError
 from pcc.frontends.c.codegen.c_types import int32_t, int64_t
 
@@ -67,9 +67,7 @@ class CVectorLoweringMixin:
             set_struct_body(vector, [ir.ArrayType(element, count)])
         size, triple = count * self._ir_type_size(element), str(self.module.triple)
         vector.custom_size = size
-        # AAPCS64 gives no vector more than a 16-byte alignment.
-        limited = is_aarch64_linux_triple(triple) or is_aarch64_darwin_triple(triple)
-        vector.custom_align = min(size, 16) if limited else size
+        vector.custom_align = vector_alignment(size, triple)
         vector.members = [ELEMENTS]
         vector.member_decl_types = [c_ast.ArrayDecl(
             c_ast.TypeDecl(ELEMENTS, [], c_ast.IdentifierType(list(names))),

@@ -24,8 +24,9 @@ from pcc.frontends.cpp.floating_constants import (
     FLOATING, converted as floating_converted, width as floating_width,
 )
 from pcc.frontends.cpp.types import (
-    FLOAT_RANKS, PointerType, ReferenceType, array_type, function_type, is_enum_type, unqualified,
+    FLOAT_RANKS, PointerType, ReferenceType, array_type, function_type, is_enum_type, unqualified, vector_type,
 )
+from pcc.frontends.cpp.vector_types import elements as vector_elements
 
 # The bits of a value's binary significand, with the implicit one.
 _SIGNIFICANDS = {"__fp16": 11, "float": 24, "double": 53}
@@ -229,6 +230,10 @@ def _zero_initializer(dtype, coord):
 
 
 def _lower_scalar(dtype, initializer, types, convert, coord):
+    if vector_type(dtype):
+        if isinstance(initializer, ListInitializer):
+            return vector_elements(dtype, initializer, types, convert)
+        return convert(initializer, dtype, coord)
     if isinstance(initializer, ListInitializer):
         if not initializer.clauses:
             return _zero_initializer(dtype, initializer.coord)

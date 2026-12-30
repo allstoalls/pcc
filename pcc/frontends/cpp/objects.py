@@ -32,7 +32,9 @@ from pcc.frontends.cpp.lowered_unit import full_expression, required_fact
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import (
     ArrayType, ConstType, ReferenceType, array_type, is_enum_type, member_pointer_type, pointer_type, unqualified,
+    vector_type,
 )
+from pcc.frontends.cpp.vector_types import elements as vector_elements
 
 
 _EXPRESSION_KEYWORDS = ("this", "sizeof", "alignof", "new", "true", "false", "nullptr", "static_cast",
@@ -105,6 +107,10 @@ def static_value(parser, expression, dtype, coord):
     if array_type(expression.dtype) and expression.symbol is not None:
         expression = parser._decay_array(expression)
     converted = parser._convert(expression, dtype, coord)
+    if vector_type(dtype):
+        # [basic.start.static]/3 leaves it open whether a constant is stored by code.
+        raise NotStatic("cpp.unsupported.static-initialization-analysis",
+                        "a vector with static storage requires a braced list here", coord, converted, True)
     if unqualified(dtype) == "nullptr":
         # Its only value is a constant. An operand that has to be evaluated may not be one.
         if not expression.null_pointer:
@@ -256,12 +262,26 @@ def define(parser, name, dtype, has_initializer, constexpr, coord):
         return c_ast.InitList([], coord), dtype, None
     if not has_initializer:
         return zero_initializer(parser, dtype, coord), dtype, None
+    if vector_type(dtype) and _list_ahead(parser):
+        from pcc.frontends.cpp.initializers import parse_initializer_list
+        parser._accept("=")
+        elements = Elements(static_element(parser))
+        init = vector_elements(dtype, parse_initializer_list(parser), parser.types, elements.convert)
+        if not elements.finish():
+            return init, dtype, None
+        initialize(parser, name, dtype, init, coord)
+        return c_ast.InitList([c_ast.Constant("int", "0", coord)], coord), dtype, None
     init, proof = full_expression(parser, lambda: _scalar(parser, name, dtype, constexpr, coord))
     if init is not None:
         return init, dtype, proof
     # Its value is no constant for later initializers either.
     fact = not_constant(unqualified(dtype), "read of a dynamically initialized object", coord)
     return zero_initializer(parser, unqualified(dtype), coord), dtype, fact
+
+
+def _list_ahead(parser):
+    tokens, index = parser.cursor.tokens, parser.cursor.position
+    return tokens[index + (tokens[index].value == "=")].value == "{"
 
 
 def static_element(parser):
@@ -286,6 +306,8 @@ def zero_initializer(parser, dtype, coord):
     if isinstance(dtype, ConstType):
         raise CppDiagnostic("cpp.const-initializer", "const objects require an initializer", coord)
     zero = c_ast.Constant("int", "0", coord)
+    if vector_type(dtype):
+        return c_ast.InitList([zero], coord)
     target = c_ast.Typename(None, [], parser._scalar_type(None, dtype, coord), coord)
     return c_ast.Cast(target, zero, coord)
 

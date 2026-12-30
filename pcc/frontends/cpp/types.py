@@ -7,7 +7,7 @@ conversions, then project the selected type to the ordinary C AST.
 
 from pcc.frontends.c.c_abi_layout import (
     builtin_integer_is_unsigned, builtin_scalar_layout, c_target_triple,
-    integer_literal_type_name, integer_literal_value, long_double_width,
+    integer_literal_type_name, integer_literal_value, long_double_width, vector_alignment,
 )
 
 
@@ -109,6 +109,25 @@ class ArrayType:
 
 def array_type(dtype):
     return isinstance(dtype, ArrayType)
+
+
+class VectorType:
+    """A GNU vector (vector_types.py). The alignment that a typedef lowers is no part of the identity, as in GCC."""
+
+    def __init__(self, element, count, alignment=None):
+        self.element = element
+        self.count = count
+        self.alignment = alignment
+
+    def __eq__(self, other):
+        return isinstance(other, VectorType) and self.element == other.element and self.count == other.count
+
+    def __hash__(self):
+        return hash(("vector", self.element, self.count))
+
+
+def vector_type(dtype):
+    return isinstance(unqualified(dtype), VectorType)
 
 
 def contains_array(dtype):
@@ -517,6 +536,8 @@ def _mangle_type(dtype, substitutions):
         encoded = qualifiers + _mangle_type(unqualified(dtype), substitutions)
     elif isinstance(dtype, ArrayType):
         encoded = "A" + ("" if dtype.bound is None else str(dtype.bound)) + "_" + _mangle_type(dtype.element, substitutions)
+    elif isinstance(dtype, VectorType):
+        encoded = "Dv" + str(dtype.count) + "_" + _mangle_type(dtype.element, substitutions)
     elif isinstance(dtype, FunctionType):
         encoded = ("F" + _mangle_type(dtype.result, substitutions)
                    + ("".join(_mangle_type(p, substitutions) for p in dtype.parameters) or "v") + "E")
@@ -657,6 +678,12 @@ class ArithmeticTypes:
     def unsigned(self, name):
         return self._builtin_layout(unqualified(name))[1]
 
+    def vector_size(self, dtype):
+        return dtype.count * (self.width(dtype.element) // 8)
+
+    def vector_alignment(self, dtype):
+        return vector_alignment(self.vector_size(dtype), self.target_triple)
+
     def integral(self, name):
         return unqualified(name) in _RANKS
 
@@ -740,6 +767,11 @@ class ArithmeticTypes:
             return None
         if isinstance(source, PointerType):
             return 2 if destination == "bool" else None
+        if isinstance(source, VectorType) and isinstance(destination, VectorType):
+            # A comparison gives signed integers, so vectors that differ in the sign only convert.
+            return 2 if (source.count == destination.count and self.integral(source.element)
+                         and self.integral(destination.element)
+                         and self.width(source.element) == self.width(destination.element)) else None
         if is_enum_type(destination):
             return None
         if is_enum_type(source):

@@ -450,6 +450,9 @@ class ClassDefinition:
     def c_declaration(self, project_type):
         require_complete(self.dtype, self.dtype.coord)
         from pcc.frontends.cpp.bit_fields import c_field, in_order
+        from pcc.frontends.cpp.vector_types import require_natural_alignment
+        for member in self.members:
+            require_natural_alignment(member.dtype, member.coord)
         declarations = [
             c_field(project_type, member.c_name, member.dtype, member.bit_width, member.coord) if member.bit_width else
             c_field(project_type, None, member.dtype, member.width, member.coord) if member.kind == "unnamed" else

@@ -10,7 +10,7 @@ import re
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ArrayType, FunctionType, MemberPointerType, PlaceholderType, PointerType, ReferenceType, array_type,
+    ArrayType, FunctionType, MemberPointerType, PlaceholderType, PointerType, ReferenceType, VectorType, array_type,
     const_qualified, function_type, is_enum_type, restrict_qualified, unqualified, volatile_qualified,
 )
 
@@ -82,6 +82,8 @@ def type_text(parser, dtype, declarator=""):
         name = _parameter_name(plain)
     elif plain == "nullptr":
         name = "std::nullptr_t"
+    elif isinstance(plain, VectorType):
+        name = "__attribute__((__vector_size__(%d * sizeof(%s)))) %s" % (plain.count, plain.element, plain.element)
     elif isinstance(plain, str):
         name = plain
     elif is_class_type(plain) or is_enum_type(plain):
