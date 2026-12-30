@@ -83,3 +83,14 @@ def test_c_nonnewline_whitespace_separates_tokens_without_advancing_line(lexer, 
     ]
     assert cl.find_tok_column(tokens[1]) == 5
     assert cl.find_tok_column(tokens[5]) == 2
+
+
+def test_many_directives_in_a_row_are_not_nested_calls():
+    # Headers that define only macros leave runs of line markers.
+    lexer = NativeCLexer(lambda message, line, column: pytest.fail(message), lambda: None, lambda: None, lambda name: False)
+    lexer.build(optimize=False)
+    lexer.input('# 7 "a.h" 1\n#pragma once\n' * 3000 + "x\n#")
+    token = lexer.token()
+    assert (token.type, token.value, token.lineno, lexer.filename) == ("ID", "x", 8, "a.h")
+    assert lexer.token().type == "PPHASH"
+    assert lexer.token() is None

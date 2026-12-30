@@ -223,7 +223,10 @@ class CLexer:
 
             # Preprocessor line: ``# <num> "file"`` (cpp-generated)
             if ch == "#":
-                return self._scan_pphash()
+                hash_token = self._scan_pphash()
+                if hash_token is not None:
+                    return hash_token
+                continue
 
             # Char / wide char / prefixed char constant
             if ch == "'":
@@ -514,14 +517,14 @@ class CLexer:
             self.on_rbrace_func()
         return Token(tok_type, ch, self.lineno, start)
 
-    def _scan_pphash(self) -> Token:
+    def _scan_pphash(self) -> Optional[Token]:
         """Handle ``#`` at start of (possibly-indented) line.
 
         Three cases:
           - ``# <num> [...]`` or ``#line <num> [...]`` — GCC/cpp line
             directive. Update self.lineno / self.filename, consume
-            rest of line, loop.
-          - ``#pragma ...`` — consume to EOL, drop.
+            rest of line, return None.
+          - ``#pragma ...`` — consume to EOL, return None.
           - Bare ``#`` — emit PPHASH token.
         """
         src = self._src
@@ -565,8 +568,7 @@ class CLexer:
                 k += 1  # consume newline
             self._pos = k
             self.lineno = lineno
-            # Return the next real token (tail call via scanner loop)
-            return self._scan()
+            return None
         if src.startswith("pragma", rest_start):
             # Consume to end of line
             while self._pos < len(src) and src[self._pos] != "\n":
@@ -574,7 +576,7 @@ class CLexer:
             if self._pos < len(src):
                 self._pos += 1
                 self.lineno += 1
-            return self._scan()
+            return None
         # Bare # — rare; emit PPHASH
         return Token("PPHASH", "#", self.lineno, start)
 
