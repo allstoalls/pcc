@@ -935,17 +935,19 @@ def prepare_executable_object(
     if coordinator_timing is not None:
         coordinator_timing.complete("macho_prepare_validate", validate_started)
         archives_started = coordinator_timing.begin("macho_prepare_archives")
+    already_defined, pending = _external_symbol_state(resolved_objects)
     if archives:
-        already_defined, pending = _external_symbol_state(resolved_objects)
         for name in required_symbols:
             if name not in already_defined:
                 pending.add(name)
-        from .darwin_c_library import library_name_objects
-        named = library_name_objects(pending)
-        if named:
-            resolved_objects.extend(_coerce_link_objects(named, start_index=len(resolved_objects)))
-            already_defined, pending = _external_symbol_state(resolved_objects)
-        named = None
+    # A program without an archive can still call div().
+    from .darwin_c_library import library_name_objects
+    named = library_name_objects(pending)
+    if named:
+        resolved_objects.extend(_coerce_link_objects(named, start_index=len(resolved_objects)))
+        already_defined, pending = _external_symbol_state(resolved_objects)
+    named = None
+    if archives:
         for archive_index, archive in enumerate(archives):
             try:
                 members = with_library_copies(read_archive(archive), already_defined)
@@ -995,9 +997,7 @@ def prepare_executable_object(
         # merge retires its inputs, along with every unused member of the last
         # archive. Leave the caller's archive collection and buffers untouched.
         members = pulled = selected_members = member = None
-        already_defined = None
-    else:
-        pending = _external_symbol_state(resolved_objects)[1]
+    already_defined = None
     if "__setjmp" in pending or "__longjmp" in pending:
         from .arm64_jump_intrinsics import darwin_jump_object
         resolved_objects.append(darwin_jump_object(pending))

@@ -4348,7 +4348,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:56bc592c306cd7392ce448a44dd74cb15cafdd236d419154339f758a31d29457",
+        "source_revision": "sha256:0cfedcdba2e56f6b228f602d08a0c39486b5ee3bfce0c7e742326da3ccb4318a",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_buffer_runtime.py",
@@ -4405,7 +4405,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:0965020eab814f2951d708a8670e1e699682c64fec68469527f524cdc137fca2",
+        "source_revision": "sha256:2bff34c198bd2b8eebebe8eb27ed46ca536c79804f8df4b65be185248acfc4dc",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_seqiter_runtime.py",
@@ -4434,7 +4434,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:245eff2adcf56dff6c9fdce4ced2e3a839656f7b2696e216b097f25c33a81f10",
+        "source_revision": "sha256:c2af11b8d0144c3cb5b75ea4efc20e1fde0008d716d558eeba4a615ce77b761a",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_collections_runtime.py",
@@ -4521,7 +4521,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:ca9b76f0a08404c1cf3d4e184c933d422c0004fb9a1b4131797537ab749c9561",
+        "source_revision": "sha256:306e47f05c07e580c57db2a8cc51d6fada967e63771ea141636a8d30adeb4edb",
         "sources": [
           {
             "path": "pcc/runtime/py/py_coroutine.py",
@@ -4537,7 +4537,7 @@
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
-            "sha256": "bbdf2ad1ffbab2841f22e9be04db54f1420eb2c27967a0fab9da9fcf63fe8c3e"
+            "sha256": "847eddfae6dd416bda1d235aebc992b23ea36d2cb23ce96d3464f7583ddad43b"
           }
         ]
       },
@@ -4559,7 +4559,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:536006e4f924aab266b2ebd6796edce75ae4f04a155a31ab0f28d7f3f390ab43",
+        "source_revision": "sha256:1fc8fc6f7555dd6e48fb01273f37504998f212c0b7df234ed6fb4a3d69eae2ee",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -4571,11 +4571,11 @@
           },
           {
             "path": "pcc/runtime/py/py_class_special.py",
-            "sha256": "22a3431714fae8cdead17219f298c4e5e4732b39da0305a8fd9286a06b64a228"
+            "sha256": "6f0209423eb1dd9f33f999d636882ed1eb5a0d8fce0ff3dfa4cbec8def062634"
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
-            "sha256": "bbdf2ad1ffbab2841f22e9be04db54f1420eb2c27967a0fab9da9fcf63fe8c3e"
+            "sha256": "847eddfae6dd416bda1d235aebc992b23ea36d2cb23ce96d3464f7583ddad43b"
           }
         ]
       },

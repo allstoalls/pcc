@@ -66,6 +66,11 @@
       "id": "posix.headers",
       "title": "POSIX.1-2017 headers",
       "url": "https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/contents.html"
+    },
+    {
+      "id": "c.stdlib.div",
+      "title": "C17 7.22.6 Integer arithmetic functions",
+      "url": "https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2310.pdf"
     }
   ],
   "features": [
@@ -518,6 +523,45 @@
           {
             "path": "pcc/include/common/unistd.h",
             "sha256": "5a5f1bd61a3f87007abbc1b33e288599ae2144e64e09acdb573510d294aee14b"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.stdlib.integer-division",
+      "title": "Division with quotient and remainder",
+      "chapter_ids": [
+        "c.stdlib.div"
+      ],
+      "scope": "The linkers supply div, ldiv, lldiv and imaxdiv to a C or C++ program or extension that names one and does not define it, on macOS, Linux, Windows and wasm64, with or without the runtime archive. Programs run natively on macOS arm64 with owned compile, assemble and link. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/test_c_library_divisions.py::test_only_the_named_functions_are_defined",
+        "tests/test_c_library_divisions.py::test_long_has_the_width_of_each_target",
+        "tests/test_c_library_divisions.py::test_a_macos_program_without_an_archive_gets_the_function",
+        "tests/cpp/test_cpp_cstdlib_callbacks.py::test_programs_run_natively_with_owned_compile_assemble_and_link"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:c33484de2bce86044d396f7ed3a66ee053426991c128e2912e4fd1e4b70035ef",
+        "sources": [
+          {
+            "path": "pcc/backend/c_library_divisions.py",
+            "sha256": "6953716081ec250ad807494ed352addcf8c82e6c27cd6142e02412cd2b050d97"
+          },
+          {
+            "path": "pcc/backend/c_library_names.py",
+            "sha256": "6dbd40300556dde3cb2452bfb2962a11a8bd8fc7bb320423f8b0f5b489fb7d11"
+          },
+          {
+            "path": "pcc/backend/darwin_c_library.py",
+            "sha256": "d41e28c847ed0dfe06cb00ce4e3f2e908c285743fd735124e1b310865fdb042c"
+          },
+          {
+            "path": "pcc/backend/macho_exec.py",
+            "sha256": "4755732acdf35b90ab76047a8402e7887cbc83b066a09956c2ea1f6fc4e5d062"
           }
         ]
       },

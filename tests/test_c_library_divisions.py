@@ -1,8 +1,11 @@
 """The linkers supply ``div`` and its relatives, each only when a program lacks it."""
 import pytest
 
+from pcc.backend.arm64_asm_driver import assemble_file
 from pcc.backend.c_library_divisions import elf_division_object, windows_division_object
 from pcc.backend.darwin_c_library import library_name_objects
+from pcc.backend.macho_exec import prepare_executable_object
+from pcc.backend.native_object import NativeObject
 
 
 def _x86_64(obj):
@@ -26,3 +29,11 @@ def test_long_has_the_width_of_each_target():
     at = {symbol.name: symbol.value for symbol in windows.symbols if symbol.external}
     text = next(bytes(section.data) for section in windows.sections if section.name == ".text")
     assert text[at["ldiv"]:].startswith(b"\x89\xc8") and text[at["lldiv"]:].startswith(b"\x48\x89\xd0")
+
+
+def test_a_macos_program_without_an_archive_gets_the_function():
+    # A C++ program that needs nothing of the runtime is linked from its objects alone.
+    sections, undefined = assemble_file(
+        ".section __TEXT,__text,regular,pure_instructions\n.globl _main\n.p2align 2\n_main:\n  bl _div\n  ret\n")
+    program = prepare_executable_object([NativeObject.from_sections(sections, undefined=undefined)])
+    assert {symbol.name for symbol in program.symbols if symbol.section_index} == {"_main", "_div"}
