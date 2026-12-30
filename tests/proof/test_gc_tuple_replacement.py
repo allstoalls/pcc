@@ -15,7 +15,7 @@ def test_source_current():
 
 
 @pytest.mark.parametrize('file,before,after',[
-    ('py_tuple.py','        py_decref(displaced)\n    # Only colored','        pass\n    # Only colored'),
+    ('py_tuple.py','        py_decref(displaced)\n\n\n@c_abi_export("py_tuple_get")','        pass\n\n\n@c_abi_export("py_tuple_get")'),
     ('py_capi_collections_runtime.py','or pcc_capi_refcnt(obj) != 1',''),
     ('py_capi_collections_runtime.py','        py_decref(value)\n        _raise_collection(7, cstr("tuple index out of range"))','        _raise_collection(7, cstr("tuple index out of range"))'),
 ])
