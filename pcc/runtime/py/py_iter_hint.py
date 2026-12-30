@@ -1,7 +1,10 @@
-"""``__length_hint__`` of the builtin iterators: how many items are left.
+"""Members of the classes of the builtin iterators, generators and coroutines.
 
-The iterators of py_iter have it as a member of their classes, except those
-over a memoryview or a callable, as in CPython.
+py_iter_class_add_members gives them the methods that step them. Their
+instances find the same methods without a look at the class.
+
+``__length_hint__`` tells how many items are left. The iterators of py_iter
+have it, except those over a memoryview or a callable, as in CPython.
 
 py_iterable_ask_length asks an iterable for its length where CPython does. The
 runtime needs no estimate, but the methods that give it are the program's.
@@ -10,7 +13,7 @@ runtime needs no estimate, but the methods that give it are the program's.
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
-    C_POINTER_SIZE, PY_FLAG_ITER_DICT, PY_FLAG_ITER_SET, PY_TYPE_GEN, PY_TYPE_INSTANCE, PY_TYPE_ITER, PY_TYPE_MEMORYVIEW,
+    C_POINTER_SIZE, PYCLASSOBJECT_NAME_OFFSET, PY_FLAG_ITER_DICT, PY_FLAG_ITER_SET, PY_TYPE_GEN, PY_TYPE_INSTANCE, PY_TYPE_ITER, PY_TYPE_MEMORYVIEW,
     PY_TYPE_USER_CLASS_START,
     PY_TYPE_BOOL, PY_TYPE_INT, PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
 )
@@ -25,6 +28,12 @@ pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_builtin_member_begin = extern(
     "py_builtin_member_begin", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_int64)
 py_builtin_member_captures = extern("py_builtin_member_captures", (), c_ptr)
+py_builtin_member_captures_of = extern("py_builtin_member_captures_of", (c_ptr,), c_ptr)
+py_coroutine_bound_method = extern("py_coroutine_bound_method", (c_ptr, c_int64), c_ptr)
+py_obj_isinstance_real = extern("py_obj_isinstance_real", (c_ptr, c_ptr), c_int64)
+py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
+py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_builtin_member_end = extern("py_builtin_member_end", (c_ptr,), c_void)
 py_builtin_member_receiver_error = extern(
     "py_builtin_member_receiver_error", (c_int64, c_ptr, c_ptr, c_ptr), c_void)
@@ -64,6 +73,108 @@ _REVERSED = 4
 _DICT_REVERSE = 6
 _RANGE_ITER = 7
 _LONGRANGE_ITER = 9
+
+
+# What _protocol_call does, in the order of the methods of py_coroutine.py
+# from _STEP_METHOD on.
+_STEP_ITER = 0
+_STEP_NEXT = 1
+_STEP_METHOD = 2
+_STEP_AWAIT = 5
+
+
+def _steps_natively(receiver) -> int:
+    """Whether py_obj_next steps ``receiver`` without a method of its class."""
+    if is_tagged_int(receiver) != 0:
+        return 0
+    tag: int = load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_ITER or tag == PY_TYPE_GEN:
+        return 1
+    return 1 if py_iter_adapter_kind(receiver) >= 0 else 0
+
+
+def _protocol_call(captures, args, name, step: int):
+    """A member of the class in the captures, called with its receiver."""
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    cls = py_tuple_get(captures, 0)
+    owner = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
+    kind: int = 1 if step >= _STEP_METHOD and step != _STEP_AWAIT else 0
+    result = null()
+    # A bound method of py_coroutine.py checks its arguments itself.
+    if py_builtin_member_begin(args, slots, owner, name, kind, -1 if kind != 0 else 0) == 0:
+        receiver = load_ptr(slots, 0)
+        if py_obj_isinstance_real(receiver, cls) == 0 or step < _STEP_METHOD and _steps_natively(receiver) == 0:
+            py_builtin_member_receiver_error(kind, owner, name, receiver)
+        elif step == _STEP_ITER:
+            py_incref(receiver)
+            result = receiver
+        elif step == _STEP_NEXT:
+            result = py_obj_next(receiver)
+        else:
+            method = py_coroutine_bound_method(receiver, step - _STEP_METHOD)
+            if ptr_is_null(method) == 0:
+                result = py_obj_call(method, load_ptr(slots, C_POINTER_SIZE), load_ptr(slots, 2 * C_POINTER_SIZE))
+                py_decref(method)
+    py_builtin_member_end(slots)
+    py_decref(cls)
+    return result
+
+
+def _iter_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _protocol_call(captures, args, cstr("__iter__"), _STEP_ITER)
+
+
+def _next_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _protocol_call(captures, args, cstr("__next__"), _STEP_NEXT)
+
+
+def _send_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _protocol_call(captures, args, cstr("send"), _STEP_METHOD)
+
+
+def _throw_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _protocol_call(captures, args, cstr("throw"), _STEP_METHOD + 1)
+
+
+def _close_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _protocol_call(captures, args, cstr("close"), _STEP_METHOD + 2)
+
+
+def _await_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _protocol_call(captures, args, cstr("__await__"), _STEP_AWAIT)
+
+
+def _add_member(cls, name, function) -> int:
+    if ptr_is_null(function) != 0:
+        return -1
+    status: int = py_class_setattr_raw(cls, name, function)
+    py_decref(function)
+    return -1 if status != 0 else 0
+
+
+@c_abi_export("py_iter_class_add_members")
+def py_iter_class_add_members(cls, members: int) -> int:
+    """Give the class of a builtin iterator, generator or coroutine
+    ``__iter__`` and ``__next__`` (1), ``send``, ``throw`` and ``close`` (2),
+    ``__await__`` (4); -1 with an exception."""
+    captures = py_builtin_member_captures_of(cls)
+    if ptr_is_null(captures) != 0:
+        return -1
+    status: int = 0
+    if (members & 1) != 0:
+        status = _add_member(cls, cstr("__iter__"), py_func_new_bound(
+            _iter_entry, captures, cstr("__iter__"), null()))
+        status |= _add_member(cls, cstr("__next__"), py_func_new_bound(
+            _next_entry, captures, cstr("__next__"), null()))
+    if (members & 2) != 0:
+        status |= _add_member(cls, cstr("send"), py_func_new_bound(_send_entry, captures, cstr("send"), null()))
+        status |= _add_member(cls, cstr("throw"), py_func_new_bound(_throw_entry, captures, cstr("throw"), null()))
+        status |= _add_member(cls, cstr("close"), py_func_new_bound(_close_entry, captures, cstr("close"), null()))
+    if (members & 4) != 0:
+        status |= _add_member(cls, cstr("__await__"), py_func_new_bound(
+            _await_entry, captures, cstr("__await__"), null()))
+    py_decref(captures)
+    return -1 if status != 0 else 0
 
 
 def _sequence_left(iterator) -> int:

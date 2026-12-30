@@ -19,6 +19,7 @@ __pcc_runtime_port__ = True
 from pcc.extern import extern, c_abi_export, c_int32, c_int64, c_ptr, c_void
 from pcc.runtime.py.py_abi_constants import PYGENOBJECT_CODE_OFFSET, PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET, PY_FLAG_IMMORTAL, PY_TYPE_CONTINUATION, PY_TYPE_INT, PY_TYPE_TASK
 from pcc.runtime.py.py_abi_constants import (
+    C_POINTER_SIZE,
     PY_TYPE_CLASS,
     PY_FLAG_GEN_INLINE_FRAME,
     PY_TYPE_COROUTINE,
@@ -104,6 +105,17 @@ py_obj_call_vector_borrowed_roots = extern(
     "py_obj_call_vector_borrowed_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_int64,
 )
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_iter_class_add_members = extern("py_iter_class_add_members", (c_ptr, c_int64), c_int64)
+py_iter_coroutine_wrapper = extern("py_iter_coroutine_wrapper", (c_ptr,), c_ptr)
+py_iter_adapter_kind = extern("py_iter_adapter_kind", (c_ptr,), c_int64)
+py_instance_get_field = extern("py_instance_get_field", (c_ptr, c_int32), c_ptr)
+py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
+py_builtin_member_captures = extern("py_builtin_member_captures", (), c_ptr)
+py_builtin_member_begin = extern(
+    "py_builtin_member_begin", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_int64)
+py_builtin_member_end = extern("py_builtin_member_end", (c_ptr,), c_void)
+py_builtin_member_receiver_error = extern(
+    "py_builtin_member_receiver_error", (c_int64, c_ptr, c_ptr, c_ptr), c_void)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
@@ -163,6 +175,8 @@ def py_coroutine_class():
     if not ptr_is_null(cls):
         return cls
     cls = py_class_new_builtin(cstr("coroutine"), null(), 0, null(), 0)
+    if not ptr_is_null(cls) and py_iter_class_add_members(cls, 6) != 0:
+        return null()
     if not ptr_is_null(cls):
         atomic_rmw_i32(
             "or", cls, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL, "relaxed",
@@ -881,10 +895,15 @@ def _coroutine_method_entry(captures, args, operation: int):
     if operation == 2 and count != 0:
         _raise_typeerror(cstr("close() takes no arguments"))
         return _coroutine_finish(slots, scratch)
+    if operation == 3 and count != 0:
+        _raise_typeerror(cstr("coroutine.__await__() takes no arguments"))
+        return _coroutine_finish(slots, scratch)
     store_ptr(slots, _CORO_RECEIVER, py_tuple_get(load_ptr(slots, _CORO_TEMP), 0))
     _coroutine_slot_drop(slots, scratch, _CORO_TEMP)
     generator: int = 1 if _type_of(load_ptr(slots, _CORO_RECEIVER)) == PY_TYPE_GEN else 0
-    if operation == 0:
+    if operation == 3:
+        store_ptr(slots, _CORO_RESULT, py_iter_coroutine_wrapper(load_ptr(slots, _CORO_RECEIVER)))
+    elif operation == 0:
         store_ptr(slots, _CORO_OPERAND, py_tuple_get(load_ptr(slots, _CORO_ARGS), 0))
         if generator != 0:
             store_ptr(slots, _CORO_RESULT, py_gen_send(load_ptr(slots, _CORO_RECEIVER), load_ptr(slots, _CORO_OPERAND)))
@@ -917,9 +936,14 @@ def _coroutine_close_entry(captures, args):
     return _coroutine_method_entry(captures, args, 2)
 
 
+def _coroutine_await_entry(captures, args):
+    return _coroutine_method_entry(captures, args, 3)
+
+
 @c_abi_export("py_coroutine_bound_method")
 def py_coroutine_bound_method(coro, operation: int):
-    """Bind the shared send/throw/close protocol to a coroutine or generator."""
+    """Bind the shared send/throw/close protocol to a coroutine or generator,
+    or a coroutine's __await__ (3)."""
     borrowed = stack_alloc(8)
     store_ptr(borrowed, 0, coro)
     pcc_gc_frame_enter(global_addr("pcc_coroutine_borrowed_one_map"), borrowed)
@@ -938,9 +962,80 @@ def py_coroutine_bound_method(coro, operation: int):
         store_ptr(slots, _CORO_RESULT, py_func_new_bound(_coroutine_send_entry, load_ptr(slots, _CORO_ARGS), cstr("send"), load_ptr(slots, _CORO_RECEIVER)))
     elif operation == 1:
         store_ptr(slots, _CORO_RESULT, py_func_new_bound(_coroutine_throw_entry, load_ptr(slots, _CORO_ARGS), cstr("throw"), load_ptr(slots, _CORO_RECEIVER)))
-    else:
+    elif operation == 2:
         store_ptr(slots, _CORO_RESULT, py_func_new_bound(_coroutine_close_entry, load_ptr(slots, _CORO_ARGS), cstr("close"), load_ptr(slots, _CORO_RECEIVER)))
+    else:
+        store_ptr(slots, _CORO_RESULT, py_func_new_bound(_coroutine_await_entry, load_ptr(slots, _CORO_ARGS), cstr("__await__"), load_ptr(slots, _CORO_RECEIVER)))
     return _coroutine_finish(slots, scratch)
+
+
+# ---- coroutine_wrapper ---------------------------------------------------------
+#
+# coroutine.__await__() returns one. It is py_iter's lazy iterator of kind 10
+# and holds the coroutine in its first field. Its send, throw and close are
+# members of its class that call those of the coroutine.
+_COROUTINE_WRAPPER_KIND = 10
+
+
+def _wrapper_member(args, name, operation: int):
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    owner = cstr("coroutine_wrapper")
+    result = null()
+    if py_builtin_member_begin(args, slots, owner, name, 1, -1) == 0:
+        wrapper = load_ptr(slots, 0)
+        if py_iter_adapter_kind(wrapper) != _COROUTINE_WRAPPER_KIND:
+            py_builtin_member_receiver_error(1, owner, name, wrapper)
+        else:
+            coro = py_instance_get_field(wrapper, 0)
+            if ptr_is_null(coro) == 0:
+                method = py_coroutine_bound_method(coro, operation)
+                py_decref(coro)
+                if ptr_is_null(method) == 0:
+                    result = py_obj_call(method, load_ptr(slots, C_POINTER_SIZE), load_ptr(slots, 2 * C_POINTER_SIZE))
+                    py_decref(method)
+    py_builtin_member_end(slots)
+    return result
+
+
+def _wrapper_send_entry(captures, args):
+    return _wrapper_member(args, cstr("send"), 0)
+
+
+def _wrapper_throw_entry(captures, args):
+    return _wrapper_member(args, cstr("throw"), 1)
+
+
+def _wrapper_close_entry(captures, args):
+    return _wrapper_member(args, cstr("close"), 2)
+
+
+@c_abi_export("py_coroutine_wrapper_add_members")
+def py_coroutine_wrapper_add_members(cls) -> int:
+    """Give the class coroutine_wrapper its send, throw and close; -1 with an
+    exception."""
+    captures = py_builtin_member_captures()
+    if ptr_is_null(captures) != 0:
+        return -1
+    operation: int = 0
+    while operation < 3:
+        name = cstr("send")
+        if operation == 0:
+            function = py_func_new_bound(_wrapper_send_entry, captures, name, null())
+        elif operation == 1:
+            name = cstr("throw")
+            function = py_func_new_bound(_wrapper_throw_entry, captures, name, null())
+        else:
+            name = cstr("close")
+            function = py_func_new_bound(_wrapper_close_entry, captures, name, null())
+        if ptr_is_null(function) != 0:
+            break
+        added: int = py_class_setattr_raw(cls, name, function)
+        py_decref(function)
+        if added != 0:
+            break
+        operation += 1
+    py_decref(captures)
+    return 0 if operation == 3 else -1
 
 
 def _await_iterator(it):

@@ -527,6 +527,7 @@ py_sys_modules_import_cached = extern("py_sys_modules_import_cached", (c_ptr,), 
 py_annotations_missing = extern("py_annotations_missing", (c_ptr, c_ptr), c_ptr)
 py_annotations_name = extern("py_annotations_name", (c_ptr,), c_int64)
 py_annotations_store = extern("py_annotations_store", (c_ptr, c_ptr, c_ptr, c_int64), c_int64)
+py_iter_class_add_members = extern("py_iter_class_add_members", (c_ptr, c_int64), c_int64)
 py_iter_class_add_hint = extern("py_iter_class_add_hint", (c_ptr,), c_int64)
 py_iter_adapter_type = extern("py_iter_adapter_type", (c_int64,), c_ptr)
 pcc_class_member_decimal = extern("pcc_class_member_decimal", (c_ptr, c_int64), c_ptr)
@@ -3873,6 +3874,8 @@ def _iter_type_class(o):
         made = py_class_new_builtin(_iter_kind_name(kind), null(), 0, null(), 0)
         if ptr_is_null(made) != 0:
             return null()
+        if py_iter_class_add_members(made, 3 if kind == 11 else 1) != 0:
+            return null()
         # memory_iterator, callable_iterator and generator have none.
         if kind != 6 and kind != 9 and kind != 11 and py_iter_class_add_hint(made) != 0:
             return null()
@@ -7131,6 +7134,8 @@ def _py_obj_getattr_impl(o, name, fallback):
             return py_coroutine_bound_method(o, 1)
         elif strcmp(name, cstr("close")) == 0:
             return py_coroutine_bound_method(o, 2)
+        elif strcmp(name, cstr("__await__")) == 0:
+            return py_coroutine_bound_method(o, 3)
         elif strcmp(name, cstr("__qualname__")) == 0:
             coro_name = load_ptr(o, 16)
             return py_str_new(coro_name, strlen(coro_name))

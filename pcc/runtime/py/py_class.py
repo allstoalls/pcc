@@ -4228,6 +4228,16 @@ def _object_member_captures(first) -> c_ptr:
     return _open_signature_captures(first, py_tuple_new(0))
 
 
+@c_abi_export("py_builtin_member_captures_of")
+def py_builtin_member_captures_of(cls) -> c_ptr:
+    """py_builtin_member_captures, and the entry reads ``cls`` in its
+    captures."""
+    held = py_tuple_new(1)
+    if ptr_is_null(held) == 0:
+        py_tuple_set_item(held, 0, cls)
+    return _open_signature_captures(cstr("self"), held)
+
+
 def _exception_new_captures(owner) -> c_ptr:
     """The captures of ``owner.__new__``: its entry reads ``owner``."""
     held = py_tuple_new(1)

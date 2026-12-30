@@ -156,7 +156,10 @@ py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
 py_builtin_len = extern("py_builtin_len", (c_ptr,), c_int64)
+py_iter_class_add_members = extern("py_iter_class_add_members", (c_ptr, c_int64), c_int64)
 py_iter_class_add_hint = extern("py_iter_class_add_hint", (c_ptr,), c_int64)
+py_coroutine_send = extern("py_coroutine_send", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_coroutine_wrapper_add_members = extern("py_coroutine_wrapper_add_members", (c_ptr,), c_int64)
 py_range_class_new = extern("py_range_class_new", (), c_ptr)
 py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
@@ -1442,6 +1445,8 @@ def py_tuple_iter_new(wrapper):
 #                a dict the dict and its size at the start
 #   range_iterator, longrange_iterator
 #                -, the next value, the step, how many are left
+#   coroutine_wrapper
+#                the coroutine whose __await__() made it
 #
 _STATE_SOURCE = 0
 _STATE_FN = 1
@@ -1468,7 +1473,8 @@ _ADAPTER_DICT_REVERSE = 6
 _ADAPTER_RANGE_ITER = 7
 _RANGE_CLASS = 8
 _ADAPTER_LONGRANGE_ITER = 9
-_ADAPTER_KINDS = 10
+_ADAPTER_COROUTINE = 10
+_ADAPTER_KINDS = 11
 
 define_global_null_ptr_array("pcc_iter_adapter_classes", 16)
 
@@ -1492,6 +1498,8 @@ def _adapter_name(kind: int):
         return cstr("range_iterator")
     if kind == _ADAPTER_LONGRANGE_ITER:
         return cstr("longrange_iterator")
+    if kind == _ADAPTER_COROUTINE:
+        return cstr("coroutine_wrapper")
     return cstr("range")
 
 
@@ -1513,7 +1521,12 @@ def _adapter_class(kind: int):
         store_ptr(fields, 2 * C_POINTER_SIZE, cstr("__pcc_step__"))
         store_ptr(fields, 3 * C_POINTER_SIZE, cstr("__pcc_left__"))
         made = py_class_new_builtin(_adapter_name(kind), null(), 0, fields, _STATE_FIELDS)
-        if (kind >= _ADAPTER_REVERSED and ptr_is_null(made) == 0
+        if ptr_is_null(made) == 0 and py_iter_class_add_members(made, 1) != 0:
+            return null()
+        if kind == _ADAPTER_COROUTINE and ptr_is_null(made) == 0:
+            if py_coroutine_wrapper_add_members(made) != 0:
+                return null()
+        elif (kind >= _ADAPTER_REVERSED and ptr_is_null(made) == 0
                 and py_iter_class_add_hint(made) != 0):
             return null()
     if ptr_is_null(made) != 0:
@@ -2002,6 +2015,14 @@ def _adapter_next(o, kind: int, quiet: i64):
         return _enumerate_next(o, quiet)
     if kind == _ADAPTER_RANGE_ITER or kind == _ADAPTER_LONGRANGE_ITER:
         return _range_next(o, quiet)
+    if kind == _ADAPTER_COROUTINE:
+        # Its StopIteration carries what the coroutine returned.
+        coroutine = py_instance_get_field(o, _STATE_SOURCE)
+        if ptr_is_null(coroutine) != 0:
+            return null()
+        item = py_coroutine_send(coroutine, global_load_ptr("py_None"), null())
+        py_decref(coroutine)
+        return item
     return _reversed_next(o, kind, quiet)
 
 
@@ -2016,6 +2037,15 @@ def _state_give(o, field: int, value) -> None:
     """Move the caller's reference to ``value`` into a state field of ``o``,
     which is new, holds nothing there and that nobody else has."""
     store_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + field * C_POINTER_SIZE, value)
+
+
+@c_abi_export("py_iter_coroutine_wrapper")
+def py_iter_coroutine_wrapper(coroutine):
+    """What ``coroutine.__await__()`` returns: a NEW reference, or NULL."""
+    wrapper = _adapter_new(_ADAPTER_COROUTINE)
+    if ptr_is_null(wrapper) != 0 or _adapter_store(wrapper, _STATE_SOURCE, coroutine) != 0:
+        return null()
+    return wrapper
 
 
 def _adapter_store(o, field: int, value) -> int:

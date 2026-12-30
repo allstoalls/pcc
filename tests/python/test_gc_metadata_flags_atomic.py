@@ -163,6 +163,7 @@ class MetadataRuntime(Runtime):
             return
         if name in ("py_coroutine_class", "py_continuation_class"):
             n["py_class_new_builtin"] = lambda *args: obj
+            n["py_iter_class_add_members"] = lambda cls, members: 0
             assert n[name]() is obj
             assert n[name]() is obj  # Cached class must not rewrite its header.
             assert (self.pin_calls, self.unpin_calls, obj.pins) == (0, 0, 0)
