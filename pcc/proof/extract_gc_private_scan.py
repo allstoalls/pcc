@@ -117,12 +117,18 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                  'py_gc_untrack': '7760cdb822d89c92ad1073737410585cfaf172cf43974e522f4b3f185e580fae',
                                  '_release_tracked_view': '5507b596046203f058eaa4c2a4dccfcc5a9b37ef19bef4622e4013f97da76605',
                                  'pcc_gc_tracking_enter_flag_mode': 'a8ba2868fe71d37cc938aaf268c2677f06a5042c855e48c806fb26d5a300b5fa'},
- 'freestanding_gc_cycle_incremental.py': {'_scan_requires_stop': 'd9a4516e1caccdafa6a9bf01dabe2bc35cc3f850d9255eca010e8a26868102bf',
+ 'freestanding_gc_cycle_incremental.py': {'_scan_requires_stop': '4b99c3e4babbfe38f610d5f75577a08a3135be13de1a934384092938dba5857c',
                                              '_scan': '5bf92a8d1f36f5df6e9205c9d17794205765650f13859addef21983237311304',
                                              '_stop': 'c4f79411f619abf9a4bb981ec7948c9d967d1faa238df7de3a764ced104cb991',
                                              '_concurrent_batch': 'b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2',
                                              '_demote': '10ec559c5b6d411df06f241d0a2144f8ec537dab2e0fc5ddfcbb228996c5d794'},
  'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': '35c78f6176c56301a2b662ea12d01184d478e322befd988a7bea96ef820d6296'}}
+
+# What writes the owning slots of a file that is registered.
+PINS['py_file_layers.py'] = {'pcc_file_layer': 'db71ef49bc02cd191ad4b3a6edbed8699472411cb7fc556a4dc3b2a2bd321ac2',
+                        'pcc_file_dict': '2ea9c36df5d89f53fc51cebfd47e358edc9c613f706b47f55b1fe3d498e1e12c',
+                        '_detach': '40dae0a009a1ca521fb9eb18172e122ad221f9de45adcbf11b347b5cb6f9a0e6',
+                        '_use_library_text': 'd73137c0412cf41074ac375164d455d36dc907696e3ad4185d69f7a405c2f348'}
 
 # Actual descriptor publication, replace and common stripe paths.
 DESCRIPTOR_PINS = {'py_class.py': {'py_classmethod_new': '749e89c949dfb40de36fecfdf08f2f3c363eeeaa2eeacf5ded055b8bc34c7444',
@@ -142,6 +148,22 @@ DESCRIPTOR_PINS = {'py_class.py': {'py_classmethod_new': '749e89c949dfb40de36fec
 for file, pins in DESCRIPTOR_PINS.items():
     PINS.setdefault(file,{}).update(pins)
 
+def stopped_types(root, constants):
+    """The types that ``_scan_requires_stop`` compares the tag with, in its order."""
+    body=function(ast.parse((root/"freestanding_gc_cycle_incremental.py").read_text()),"_scan_requires_stop").body
+    chain=[stmt.test for stmt in body if isinstance(stmt,ast.If) and isinstance(stmt.test,ast.BoolOp)]
+    if len(chain)!=1 or not isinstance(chain[0].op,ast.Or):
+        raise ValueError("unsupported private scan types")
+    tags=[]
+    for part in chain[0].values:
+        named=part.comparators[0] if isinstance(part,ast.Compare) and len(part.ops)==1 and isinstance(part.ops[0],ast.Eq) else None
+        if (not isinstance(named,ast.Call) or ast.unparse(part.left)!="tag" or ast.unparse(named.func)!="abi_constant"
+                or len(named.args)!=1 or not isinstance(named.args[0],ast.Constant)):
+            raise ValueError("unsupported private scan types")
+        tags.append(constants[named.args[0].value])
+    return tags
+
+
 def translate(root=ROOT):
     root=Path(root)
     for file, pins in PINS.items():
@@ -154,7 +176,7 @@ def translate(root=ROOT):
     expected={"PY_FLAG_LIST_GENERATOR_FRAME":4194304,"PY_TYPE_LIST":5,
               "PY_TYPE_GEN":15,"PY_TYPE_COROUTINE":20,"PY_TYPE_TASK":28,
               "PY_TYPE_CONTINUATION":29,"PY_TYPE_VIRTUAL_THREAD":30,
-              "PY_TYPE_VTHREAD_CHANNEL":31,"PY_TYPE_EXC":12,"PY_TYPE_ITER":14,"PY_TYPE_THREAD":27,"PY_TYPE_TUPLE":7,"PY_TYPE_FUNC":9,"PY_TYPE_CLASS":10,"PY_TYPE_PROPERTY":101,"PY_TYPE_CLASSMETHOD":102,"PY_TYPE_STATICMETHOD":103}
+              "PY_TYPE_VTHREAD_CHANNEL":31,"PY_TYPE_EXC":12,"PY_TYPE_FILE":13,"PY_TYPE_ITER":14,"PY_TYPE_THREAD":27,"PY_TYPE_TUPLE":7,"PY_TYPE_FUNC":9,"PY_TYPE_CLASS":10,"PY_TYPE_PROPERTY":101,"PY_TYPE_CLASSMETHOD":102,"PY_TYPE_STATICMETHOD":103}
     for name,value in expected.items():
         wanted=normalized(ast.parse(f"{name} = {value}").body[0])
         if sum(normalized(node)==wanted for node in flag.body)!=1:
@@ -164,7 +186,7 @@ def translate(root=ROOT):
     from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
     if ABI_CONSTANTS["object.list.generator_frame_flag"]!=4194304:
         raise ValueError("unsupported private scan ABI flag")
-    for name,value in (("list",5),("gen",15),("coroutine",20),("task",28),("continuation",29),("virtual_thread",30),("vthread_channel",31),("exc",12),("iter",14),("thread",27),("tuple",7),("func",9),("class",10),("property",101),("classmethod",102),("staticmethod",103)):
+    for name,value in (("list",5),("gen",15),("coroutine",20),("task",28),("continuation",29),("virtual_thread",30),("vthread_channel",31),("exc",12),("file",13),("iter",14),("thread",27),("tuple",7),("func",9),("class",10),("property",101),("classmethod",102),("staticmethod",103)):
         if ABI_CONSTANTS["object.type."+name]!=value:
             raise ValueError("unsupported private scan ABI tag")
     for key,value in {
@@ -182,6 +204,7 @@ def translate(root=ROOT):
         if ABI_CONSTANTS[key]!=value:
             raise ValueError("unsupported scheduler slot ABI: "+key)
     resume.translate(root/"freestanding_gc_cycle_incremental.py")
+    stopped=" or ".join(f"tag == {tag}" for tag in stopped_types(root,ABI_CONSTANTS))
     return '''"""Completed private-slot admission and cursor projection.
 
 A successful retained concurrent scan still is not ownership of the
@@ -189,7 +212,7 @@ mutable slot. The classified families return the existing stopped sentinel.
 The LIST flag is type-specific and set by the private frame constructor;
 unmarked lists use the ordinary synchronized list entry. Virtual thread
 and channel pointer readers use stopped turns, not the scheduler mutex.
-Exception and iterator mutable owner slots use stopped turns too.
+Exception, iterator and file mutable owner slots use stopped turns too.
 Tuple construction can become tracked before its remaining plain stores;
 function members and class metadata are mutable after tracking.
 Descriptors publish initial owner slots before tracking. Derived property
@@ -221,7 +244,7 @@ def private_list(tag: Nat, flag: Bool) -> Bool:
     return tag == 5 and flag
 
 def requires_stop(tag: Nat, flag: Bool, cext: Bool) -> Bool:
-    return cext or tag == 15 or tag == 20 or tag == 28 or tag == 29 or tag == 30 or tag == 31 or tag == 12 or tag == 14 or tag == 27 or tag == 7 or tag == 9 or tag == 10 or private_list(tag, flag)
+    return cext or '''+stopped+''' or private_list(tag, flag)
 
 # The actual scan enters this stripe for all three exact descriptor tags.
 def descriptor_stripe(tag:Nat)->Bool:

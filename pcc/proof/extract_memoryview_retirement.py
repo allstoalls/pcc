@@ -43,7 +43,7 @@ PINS = {'py_memoryview_runtime.py': {'_export_storage': '7940d62289a45152b03dff9
                                            '_filter_exported_views': '1136ec286058e3693e8b3aac4cee78fa8cf846b072e5449cc2c7fe06bf5d802f',
                                            '_prepare_memoryview_exports': 'f116dd482d380e82379f5f6e432ae74c72d3319719be10e6af6fe832d67e293e',
                                            '_rearm_raw_weak_candidates': 'c536e2cdd95e6300fb61d9a0b7710e7322a7f2af4197d517f3fb12c4a5f1c21f',
-                                           '_dealloc_unreachable': 'd3cfd9e2841a23fec14ee708df3397b625a5aa23996efec341dcbf03ce63ff5f'},
+                                           '_dealloc_unreachable': 'bfd1ca08c154a4512cc2b7a8991a82242635ef6e7e4084522aa52d7cc857854c'},
  'freestanding_gc_cycle_incremental.py': {'_scan': '5bf92a8d1f36f5df6e9205c9d17794205765650f13859addef21983237311304',
                                              '_concurrent_batch': 'b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2'},
  'freestanding_gc_object_slots.py': {'_visit_fixed_owner_slots': '4c545107b2d03f33c4e41c1f0f0f6945133620c20789a1e4df3184dd006a2151',

@@ -44,11 +44,11 @@ CEXT = 'runtime/py/py_capi_type_runtime.py'
 ABI = 'frontends/python/codegen/freestanding_abi_constants.py'
 RUNTIME_ABI = 'runtime/py/py_abi_constants.py'
 # Exact source owners for raw definition provenance and initialized owning
-# words. No inference about whether a mutable file is admitted to cycle GC.
+# words. That a file is registered and closed once is file_retirement.py.
 OWNERS = {
     FUNC: ('_func_new', 'py_func_init_metadata_slots', '_func_init_metadata',
            'py_dealloc_func', 'py_func_redefine', 'py_func_new_static_def'),
-    FILE: ('_file_open_body', 'py_file_close'),
+    FILE: ('_file_open_body', 'py_file_finalize_pending', 'py_file_finalize', '_file_close'),
     LAYERS: ('_new_lower', 'pcc_file_layer', 'pcc_file_dict'),
     DEALLOC: ('py_dealloc_file',),
     ATTRS: ('_func_member_dict', '_func_attribute_dict'),
@@ -283,13 +283,15 @@ LOCKS = {'_has_no_pointer_slots': '3d3f8b4f7190daf3e0aa656de04aabe21a4f7a18bcaed
  'runtime/py/py_file.py:_FILE_LOWER': '15b365a5ea93b451d5006ea42b55cc852a12c61b886b012ea28a5157c223fef0',
  'runtime/py/py_file.py:_FILE_OPENED': '963929385eb93ff182ee52adef9f958aded2d876f4aa8809de105d65f21c2a76',
  'runtime/py/py_file.py:_FILE_SIZE': '027653fde22d41752dd1c198a7744300d03e0d42001e46d55167033eddac352f',
- 'runtime/py/py_file.py:_file_open_body': 'c95c400293e200940ff1979bb5acd7c105b9acb83a05b49522e63a17396239ec',
- 'runtime/py/py_file.py:py_file_close': '72972d0d2a2d3cfcf76f16d75f417413582f4f01b3588544a989adaff8b2a894',
+ 'runtime/py/py_file.py:_file_open_body': '6d4c46ea0c182f21701598f89c858d1d6f0264f333957b0da5ae72faf8776651',
+ 'runtime/py/py_file.py:_file_close': '12d802da68b69d507a6ed070cad1afdcf742493874fd0630ad9ea39a9ea4ee90',
+ 'runtime/py/py_file.py:py_file_finalize': '230ef629e59ef3a645f6192ee16992352e3ccfc95a9161979defe1ea94bb1b64',
+ 'runtime/py/py_file.py:py_file_finalize_pending': '2e1047155456d504e9702e82729bb1be8eb3b97b46afe09576e724482e74b430',
  'runtime/py/py_file_layers.py:_DICT': '5e18fb2d4da9e9c6410db0fb427bcdaa899254835d0e2c39ffdbf692692797a9',
  'runtime/py/py_file_layers.py:_FILE_SIZE': '027653fde22d41752dd1c198a7744300d03e0d42001e46d55167033eddac352f',
  'runtime/py/py_file_layers.py:_LOWER': 'cdc31d1bc37979b0b67d0152d8e599b57db763868ef35dc4bc943bdf974ce4e1',
  'runtime/py/py_file_layers.py:_OPENED': 'f7ddd09e11fdf1a845b20a25993abde8e9b5c0a376de8762d67056a0c92a4a10',
- 'runtime/py/py_file_layers.py:_new_lower': '386dd8dc2fa7485798ab4618ad80fc644b4d8ebe7d334b7b872fbaa22d0089e3',
+ 'runtime/py/py_file_layers.py:_new_lower': '5070e6cc0c243ed96a576986b1420dd5bc094081afb8d638f95e4a2fa5d81ae8',
  'runtime/py/py_file_layers.py:pcc_file_dict': '7347c0dfab0d70994ab1dd911bde25114dd076d0ffe2322feb985a13a137b2a4',
  'runtime/py/py_file_layers.py:pcc_file_layer': '1adb2f800db51ea936566ee4d96ab1c91c891c170395a76ddb76927f1b91bdbb',
  'runtime/py/py_func.py:_FUNC_DEFINITION_OFFSET': '2eee6da3e3f75a6c7c276aa1676c0810626c73233c864141027f7711011705ac',
@@ -299,7 +301,7 @@ LOCKS = {'_has_no_pointer_slots': '3d3f8b4f7190daf3e0aa656de04aabe21a4f7a18bcaed
  'runtime/py/py_func.py:py_func_init_metadata_slots': '6e07e10640476de5460b2878a980677369431b97fd02a446cd270d3fdb6aa378',
  'runtime/py/py_func.py:py_func_new_static_def': '394f31567a0552228f4a7517d8e314e355146a671c7be2e871ea00b4bbc3c3b8',
  'runtime/py/py_func.py:py_func_redefine': '7c9bae1f0c8a996a464d976b96a5aee59eed510dd07b3f9ebe722a0324151845',
- 'runtime/py/py_obj_dealloc.py:py_dealloc_file': 'bb32af2b816172defdc45b13fde535369861c43d0e44f6838757e2ea7e4c2aa0',
+ 'runtime/py/py_obj_dealloc.py:py_dealloc_file': '88a7d4fc4f10364396ce18db9f2e3f4efab60ff603e591cc18bb8c5405fc62c8',
  'runtime/py/py_obj_ops_dispatch.py:_func_attribute_dict': 'ada6f677b59db56eceb9f44b382c4a31b220fe226652ccf7e6ba1262f1369f57',
  'runtime/py/py_obj_ops_dispatch.py:_func_member_dict': '2eaa557589142b43f25be3d6aa99f2d169febfa22a6940c0b3f1d6edf790feb6',
  # With the extern of the read-only edge walk, which goes through the same slice.

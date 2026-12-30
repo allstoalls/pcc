@@ -4,7 +4,8 @@ This is independent of the described-layout V1/V2 theorems. The required
 layout is a live readable builtin of the exact extent; callbacks preserve the
 layout. The statements identify which slots enumeration and final disposal
 agree on, not when the collector admits or disposes the owner. In particular,
-this proves neither file cycle tracking nor callback/thread safety.
+this proves neither callback nor thread safety, and file_retirement.py has the
+end of a file.
 """
 from __future__ import annotations
 from pcc.proof.memory import At, Field, Slot

@@ -1,7 +1,8 @@
 """Actual finalizer resettlement: bounded retries, then stopped retention.
 
 The pending predicate projects the current validated row: a live node,
-unmarked and with a pending Python/generator or C-extension finalizer.
+unmarked and with a pending finalizer: a class's, a suspended generator's,
+an open file's or a C extension's.
 The scanner tests successive row indices, stopping on the first such row,
 or returns count. The first retry scan starts at zero. At most count
 retries are admitted, incrementing attempts once each. In each retry

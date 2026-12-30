@@ -1,0 +1,204 @@
+"""Read how a file is closed when nothing refers to it any more.
+
+``python -m pcc.proof.extract_file_retirement`` reads the finalizer and the
+deallocator of a file, what the dispatch of finalizers and the collector do
+with one, and prints ``pcc/proof/file_retirement_source.py``. A test repeats
+this. ``ways.py`` goes through the functions; the tables below belong to what
+is trusted.
+
+Known here: the object is a file that ``open``, ``fdopen`` or a layer of one
+made. The standard streams are none of these: they last for the whole run,
+and are neither registered nor freed. The collector holds what it finalizes.
+"""
+from __future__ import annotations
+
+import ast
+import sys
+
+from pcc.proof.ways import RUNTIME, Unsupported, Ways, events, functions_of, loop, statements, written
+
+FILE, LAYERS = "py_file.py", "py_file_layers.py"
+FINALIZER, DEALLOC, COLLECTOR = "py_dunder.py", "py_obj_dealloc.py", "freestanding_gc_cycle_collector.py"
+#: The questions, in the order in which a function takes them.
+QUESTIONS = ("finalized", "other", "library", "detached", "closed", "lower", "stream")
+#: The object is registered when all its words are written: the last statements of the two functions that make one.
+MADE = {
+    FILE: ("_file_open_body", "py_gc_track(out)", """
+py_gc_track(out)
+if descriptor_mode != 0:
+    return 0
+return _file_adopt(slots, _FILE_RESULT)
+"""),
+    # new_lower below is about the two words before that.
+    LAYERS: ("_new_lower", "py_gc_track(out)", """
+store_ptr(out, _STREAM, load_ptr(file, _STREAM))
+store_i32(out, _CLOSED, load_i32(file, _CLOSED))
+if standard == 0:
+    py_gc_track(out)
+return out
+"""),
+}
+#: The words that the questions are about.
+CONSTANTS = {
+    FILE: {"_FILE_DETACHED": 1048576, "_FILE_LIBRARY_TEXT": 8388608, "_FILE_LOWER": 56, "_FILE_DICT": 64, "_FILE_OPENED": 48},
+    LAYERS: {"_STREAM": 16, "_CLOSED": 24, "_METADATA": 32, "_DETACHED": 1048576, "_LIBRARY_TEXT": 8388608, "_LOWER": 56, "_DICT": 64},
+    "py_abi_constants.py": {"PYOBJECTHEADER_FLAGS_OFFSET": 12, "PY_FLAG_FINALIZED": 4, "PY_FLAG_GC_DEALLOCATING": 524288},
+}
+
+
+def pending(name):
+    """The questions of ``py_file_finalize_pending`` about the object that a caller names so."""
+    return {
+        f"load_i32({name}, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_FINALIZED": "finalized",
+        f"load_i32({name}, 24)": "closed", f"load_i64({name}, 32) & _FILE_DETACHED": "detached",
+    }
+
+
+def parts(functions):
+    """(name, about, its function, results, the ways, a body that is not the whole one)"""
+    asked = Ways(functions, pending("file"), {})
+    yield "pending", "``py_file_finalize_pending``.", "py_file_finalize_pending", {"0": "False", "1": "True"}, asked, None
+
+    finalize = Ways(functions, pending("file"), {
+        "atomic_rmw_i32('or', file, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_FINALIZED, 'acq_rel')": "Mark()",
+        "py_tls_exc_swap_slot(pending)": "Swap()", "_file_close(file, 1)": "Close()",
+        "py_err_report_unraisable(cstr('Exception ignored while finalizing file'), file)": "Report()",
+    }, quiet=(
+        "atomic_rmw_i64('add', global_addr('pcc_gc_user_finalizer_runs'), 0, 1, 'relaxed')",
+        "pending = stack_alloc(_FILE_BYTES)", "store_ptr(pending, 0, null())",
+    ), into=("py_file_finalize_pending",))
+    yield "finalize", "``py_file_finalize``.", "py_file_finalize", {"None": "True"}, finalize, None
+
+    close = Ways(functions, {
+        "ptr_is_null(file)": False, "report": True, "_type_of(file) != PY_TYPE_FILE": "other",
+        "load_i64(file, 32) & _FILE_LIBRARY_TEXT": "library", "load_i64(file, 32) & _FILE_DETACHED": "detached",
+        "load_i32(file, 24)": "closed", "ptr_is_null(lower)": "(not lower)", "ptr_is_null(fp)": "(not stream)",
+        "_file_std_fd_plus1(file)": False,
+    }, {
+        "py_decref(_file_foreign_call(file, cstr('close'), 0, null(), null()))": "CloseOther()",
+        "_file_detached_error(file)": "SayDetached()", "store_i32(file, 24, 1)": "Shut()",
+        "store_ptr(file, 16, null())": "DropStream()", "_file_close(lower, report)": "CloseLower()",
+        "_stream_flush(fp)": "Flush()", "if fclose(fp) != 0 and report != 0:\n    _file_write_failed()": "CloseStream()",
+    }, quiet=(
+        "_file_clear_decoder(file)", "fp = load_ptr(file, 16)", "lower = _file_lower(file)", "pcc_errno_set(0)",
+    ), into=("_file_foreign",))
+    yield "close_file", "``_file_close``, which the finalizer asks to report.", "_file_close", {"None": "True"}, close, None
+
+    dealloc = Ways(functions, pending("o"), {
+        "store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & ~PY_FLAG_GC_DEALLOCATING)": "Alive()",
+        "pcc_refcount_incref(o)": "One()", "py_file_finalize(o)": "Finalize()",
+        "if pcc_refcount_decref(o) != 0:\n    pcc_runtime_tripwire_fail(cstr('py_dealloc_file: closing a dead file gave it an owner'), "
+        "cstr('pcc/runtime/py/py_obj_dealloc.py'), 699)": "Zero()",
+        "store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) | PY_FLAG_GC_DEALLOCATING)": "Dying()",
+        "free(load_ptr(o, 48))": "FreeTexts()", "py_decref(pcc_gc_load_ptr(o, ptr_add(o, 56)))": "ReleaseLower()",
+        "py_decref(pcc_gc_load_ptr(o, ptr_add(o, 64)))": "ReleaseDict()", "pcc_gc_free_object_memory(o)": "Free()",
+    }, into=("py_file_finalize_pending",))
+    yield "dealloc", "``py_dealloc_file``.", "py_dealloc_file", {"None": "True"}, dealloc, None
+
+    known = {"ptr_is_null(o)": False, "is_tagged_int(o)": False, "tag == PY_TYPE_GEN": False, "tag == PY_TYPE_FILE": True}
+    quiet = ("tag: int = load_i32(o, 8)",)
+    asks = Ways(functions, {**known, **pending("o")}, {}, quiet=quiet, into=("py_file_finalize_pending",))
+    yield "collector_asks", "``py_user_del_pending`` for a file.", "py_user_del_pending", {"0": "False", "1": "True"}, asks, None
+    dispatch = Ways(functions, known, {"py_file_finalize(o)": "Finalize()"}, quiet=quiet)
+    yield "dispatch", "``py_user_del_dispatch`` for a file.", "py_user_del_dispatch", {"None": "True"}, dispatch, None
+
+    round_ = Ways(functions, {
+        "ptr_is_null(obj)": False, "is_tagged_int(obj)": False, "pcc_capi_is_cext_type_tag(tag)": False,
+        "tag == abi_constant('object.type.instance')": False, "tag == abi_constant('object.type.gen')": False,
+        "tag == abi_constant('object.type.file')": True,
+        # The hold of the batch.
+        "load_i64(obj, 0)": True, "flags_before & 4": "finalized", "load_i32(obj, 12) & 4": True,
+    }, {"py_user_del_dispatch(obj)": "Dispatch()"}, quiet=(
+        "record = ptr_add(records, i * _CALLBACK_RECORD_BYTES)", "obj = load_ptr(record, _CALLBACK_OBJECT)",
+        "tag: i64 = load_i32(obj, 8)", "flags_before: i64 = load_i32(obj, 12)", "finalized = 1", "i = i + 1",
+    ))
+    yield ("finalize_round", "What ``_maybe_finalize_unreachable`` does with a file of its batch.", "_maybe_finalize_unreachable",
+           {"None": "True"}, round_, loop(functions["_maybe_finalize_unreachable"]))
+
+    dispose = Ways(functions, before(functions["_dealloc_unreachable"]), {"py_dealloc_file(obj)": "Dealloc()"},
+                   quiet=("tag: i64 = load_i32(obj, 8)",))
+    yield "dispose", "``_dealloc_unreachable`` for a file.", "_dealloc_unreachable", {"None": "True"}, dispose, None
+
+
+def before(function):
+    """What a file answers to the questions of a chain of types, up to its own."""
+    wanted = "tag == abi_constant('object.type.file')"
+    types = [ast.unparse(node) for node in ast.walk(function) if isinstance(node, ast.Compare)]
+    if types.count(wanted) != 1 or any(not text.startswith("tag == abi_constant('object.type.") for text in types[:types.index(wanted)]):
+        raise Unsupported(f"{function.name}: the types before a file")
+    return dict.fromkeys(types[:types.index(wanted)], False) | {wanted: True}
+
+
+def check(root):
+    """The offsets of the words, and that a file is registered once, last of all."""
+    for file, wanted in CONSTANTS.items():
+        with open(f"{root}/{file}", encoding="utf-8") as handle:
+            tree = ast.parse(handle.read(), file)
+        found = [(target.id, node.value) for node in tree.body if isinstance(node, ast.Assign)
+                 for target in node.targets if isinstance(target, ast.Name) and target.id in wanted]
+        if sorted(name for name, _ in found) != sorted(wanted) or any(ast.literal_eval(value) != wanted[name] for name, value in found):
+            raise Unsupported(f"{file}: the words of a file")
+    for file, (name, call, last) in MADE.items():
+        function = functions_of(root, file)[name]
+        last = [ast.unparse(node) for node in ast.parse(last).body]
+        if ([ast.unparse(node) for node in statements(function)[-len(last):]] != last
+                or [ast.unparse(node) for node in ast.walk(function) if isinstance(node, ast.Call)].count(call) != 1):
+            raise Unsupported(f"{name}: registers a file that is not complete")
+
+
+def translate(root=RUNTIME):
+    check(root)
+    functions = {}
+    for file in (COLLECTOR, FINALIZER, DEALLOC, FILE):
+        functions.update(functions_of(root, file))
+    text = HEADER
+    for title, about, name, results, ways, body in parts(functions):
+        text += written(title, about, ways.write(name, results, body), QUESTIONS)
+        ways.nothing_left()
+    return text + NEW_LOWER
+
+
+HEADER = '''"""How a file is closed when nothing refers to it, translated from the runtime's source.
+
+Written by ``python -m pcc.proof.extract_file_retirement``. Do not edit: change
+the runtime and write it again. A function answers its result, or True where
+it has none, with the list of what it does. The questions:
+
+``finalized``: the header says that the finalizer has run; ``other``: the
+object is no file of the runtime; ``library``: another object does the work of
+the file; ``detached``: the file has given its lower file away; ``closed``: its
+own word says so; ``lower``: there is a file below; ``stream``: it names a C stream.
+
+Left out: the decoder that a closed file frees, the count of finalizers that
+ran, and that the exception's place starts empty.
+"""
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from pcc.proof.lists import append
+from pcc.proof.prelude import And, Both
+from pcc.proof.runtime import Bool, Data
+''' + events((
+    ("Mark", "The header says that the finalizer has run."), ("Swap", "The exception on its way and the kept one change places."),
+    ("Close", "``_file_close`` with a report."), ("Report", "An exception goes to sys.unraisablehook and is gone."),
+    ("CloseOther", "The ``close`` of the object that does the work."), ("SayDetached", "ValueError."),
+    ("Shut", "The file's word says that it is closed."), ("DropStream", "The file names no stream any more."),
+    ("CloseLower", "``_file_close`` of the file below."), ("Flush", "What is written goes out."), ("CloseStream", "``fclose``."),
+    ("Alive", "The header does not say that the object is being freed."), ("One", "The count goes up."),
+    ("Finalize", "``py_file_finalize``."), ("Zero", "The count goes down, or the process stops if that is not to 0."),
+    ("Dying", "The header says that the object is being freed."), ("FreeTexts", "The texts that open was given are freed."),
+    ("ReleaseLower", "The reference to the file below is given back."), ("ReleaseDict", "That to the attributes is."),
+    ("Free", "The memory of the object is freed."), ("Dispatch", "``py_user_del_dispatch``."), ("Dealloc", "``py_dealloc_file``."),
+))
+
+NEW_LOWER = '''
+
+def new_lower(closed: Bool, stream: Bool) -> And[Bool, Bool]:
+    """Whether the file that ``_new_lower`` makes is closed and names the stream, from the same of the file above it."""
+    return Both(closed, stream)
+'''
+
+
+if __name__ == "__main__":
+    sys.stdout.write(translate())

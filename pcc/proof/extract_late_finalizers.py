@@ -16,7 +16,7 @@ FILES = {
         "_settle_value_only_clear": "277f448f9c22c9a936891ae7696a349c0075af234418aeaa6ea4c0b95c15da8e",
         "_pending_finalizer_index": "3c81071f15f8e8afa41c6fd234b3247bc4f8b20d583ff33edae42a1daec84341",
         "_settle_late_finalizers": "cdac96c5c9c1fd45c5670782e2461dc7e6a6834473570033c1484b079b37cd71",
-        "_maybe_finalize_unreachable": "29b7b1ae92437d9d4a42e7d2522b0ffaa7dd7b6fd84aba2c5f03c9dcde7bf6d8",
+        "_maybe_finalize_unreachable": "3a24ea252400a56b9d9f2218a267898e02cfcb0dce30a1482d1331674f6c7851",
         "_revalidate_callback_holds": "ef2072c8fc2b3421a1e999df54c4e4ee2418e1d92116fe51a82f28066ef7d948",
         "_recheck_batch": "4e021fd845acea30a02caa8cf9d54a8ebda7f60b4417578f67f7cdd1855cc129",
     },
@@ -26,12 +26,16 @@ FILES = {
         "pcc_gc_cycle_mark_slot": "77143f487bd11050f1f6b6e1ef380f0b17f4bec6fc55f99895644c4cf95b8fba",
     },
     "py_dunder.py": {
-        "py_user_del_pending": "fc69c9e924c52b08f5677104c4ca798f5e643852a813e32fdf72f9f2a44da9a8",
-        "py_user_del_dispatch": "9269cc2d014ee6691fd3715c4245a80c0370adababa44c6f5909c9512a21660b",
+        "py_user_del_pending": "acbe80115b964243e947d8a6832a8ea9e2821d292d0886056a27a42d4d5b46fa",
+        "py_user_del_dispatch": "fe65530c91ad0accb03f4b827104f9e4d9247c691d0691bc0ca8157def718f8d",
     },
     "py_gen.py": {
         "py_gen_finalize_pending": "08da348fb2b31d6bd1addda3e8f8de178f5c513dc3dd428116a80f2bbb294d8f",
         "_gen_finalize_mode": "fdaad058d8e21aa442fda3e2322d0fdc8394a8c429bbc65560f803b35b551a57",
+    },
+    "py_file.py": {
+        "py_file_finalize_pending": "dc9b0fbe76e8d7880adc9680f5a7a016f29a76fda384d9298976ea48e13258c5",
+        "py_file_finalize": "216bb49dc8f0cc8149524085a2653a0146a8db76c4970f78f9e713e40ab3480c",
     },
     "py_capi_object_runtime.py": {
         "pcc_capi_cext_finalize_pending": "5fb4e63e57c0a1628f0ebf5590dbda8dd7627905c54fc09e0262a119124bfb51",
@@ -71,7 +75,8 @@ def translate(root=ROOT):
     return '''"""Actual finalizer resettlement: bounded retries, then stopped retention.
 
 The pending predicate projects the current validated row: a live node,
-unmarked and with a pending Python/generator or C-extension finalizer.
+unmarked and with a pending finalizer: a class's, a suspended generator's,
+an open file's or a C extension's.
 The scanner tests successive row indices, stopping on the first such row,
 or returns count. The first retry scan starts at zero. At most count
 retries are admitted, incrementing attempts once each. In each retry

@@ -5,7 +5,7 @@ mutable slot. The classified families return the existing stopped sentinel.
 The LIST flag is type-specific and set by the private frame constructor;
 unmarked lists use the ordinary synchronized list entry. Virtual thread
 and channel pointer readers use stopped turns, not the scheduler mutex.
-Exception and iterator mutable owner slots use stopped turns too.
+Exception, iterator and file mutable owner slots use stopped turns too.
 Tuple construction can become tracked before its remaining plain stores;
 function members and class metadata are mutable after tracking.
 Descriptors publish initial owner slots before tracking. Derived property
@@ -37,7 +37,7 @@ def private_list(tag: Nat, flag: Bool) -> Bool:
     return tag == 5 and flag
 
 def requires_stop(tag: Nat, flag: Bool, cext: Bool) -> Bool:
-    return cext or tag == 15 or tag == 20 or tag == 28 or tag == 29 or tag == 30 or tag == 31 or tag == 12 or tag == 14 or tag == 27 or tag == 7 or tag == 9 or tag == 10 or private_list(tag, flag)
+    return cext or tag == 15 or tag == 20 or tag == 28 or tag == 29 or tag == 30 or tag == 31 or tag == 12 or tag == 14 or tag == 27 or tag == 13 or tag == 9 or tag == 10 or tag == 7 or private_list(tag, flag)
 
 # The actual scan enters this stripe for all three exact descriptor tags.
 def descriptor_stripe(tag:Nat)->Bool:

@@ -84,6 +84,11 @@ def fixed_mutable_types_request_stop(flag:Bool)->And[
     return Both(Refl(),Refl())
 
 
+def files_request_stop(flag:Bool)->Eq[stopped_request(13,flag,False,True,True),True]:
+    # A file gets, replaces and gives away its lower layer after it is tracked.
+    return Refl()
+
+
 def publication_families_request_stop(flag:Bool)->And[
         Eq[stopped_request(7,flag,False,True,True),True],
         And[Eq[stopped_request(9,flag,False,True,True),True],

@@ -11,7 +11,7 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 SOURCE = Path(extract.RUNTIME) / "freestanding_gc_cycle_collector.py"
 HASHES = {
     "_capture_callback_holds": "1a66d0f2ca6b9572816ddb83492647f05c69dbfc3d4df2bbd669008b30b15179",
-    "_maybe_finalize_unreachable": "29b7b1ae92437d9d4a42e7d2522b0ffaa7dd7b6fd84aba2c5f03c9dcde7bf6d8",
+    "_maybe_finalize_unreachable": "3a24ea252400a56b9d9f2218a267898e02cfcb0dce30a1482d1331674f6c7851",
     "_revalidate_callback_holds": "ef2072c8fc2b3421a1e999df54c4e4ee2418e1d92116fe51a82f28066ef7d948",
     "_append_dropped_holds": "91c703b1839cd9f304f9b11d26f790493946442d74f15fb953be10e44dcd7671",
     "_collect": "252e5a6a3a9e3dc7429c7f93b710c6ac468c86a2d1b41d1dce595d1f1247b622",
