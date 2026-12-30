@@ -16,7 +16,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYSTROBJECT_BYTE_LEN_OFFSET, PYSTROBJECT_DATA_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_REFCOUNT_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
-    PY_FLAG_GC_MALLOC_ALLOC, PY_FLAG_IMMORTAL, PY_TYPE_BOOL,
+    PY_FLAG_FINALIZED, PY_FLAG_GC_MALLOC_ALLOC, PY_FLAG_IMMORTAL, PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_FILE, PY_TYPE_INT,
     PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_STR, PY_TYPE_TUPLE,
 )
@@ -24,6 +24,8 @@ from pcc.unsafe import (
     abi_constant,
     atomic_cas_i64,
     atomic_load_i64,
+    atomic_rmw_i32,
+    atomic_rmw_i64,
     cstr,
     define_global_ptr_null,
     define_global_i32,
@@ -93,6 +95,8 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_err_report_unraisable = extern("py_err_report_unraisable", (c_ptr, c_ptr), c_void)
+py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 pcc_gc_pointer_register = extern("pcc_gc_pointer_register", (c_ptr,), c_int64)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
@@ -1237,6 +1241,8 @@ def _file_open_body(slots, descriptor_mode: int = 0, buffering: int = -1) -> int
         metadata = metadata | _FILE_DESCRIPTOR_NAME | (descriptor << _FILE_DESCRIPTOR_SHIFT)
     store_i64(out, 32, metadata)
     store_ptr(slots, _FILE_RESULT * _FILE_BYTES, out)
+    # Its layers and its attributes can lead back to it.
+    py_gc_track(out)
     if descriptor_mode != 0:
         return 0
     return _file_adopt(slots, _FILE_RESULT)
@@ -2826,6 +2832,40 @@ def py_file_close(file) -> None:
 @c_abi_export("py_file_close_checked")
 def py_file_close_checked(file) -> None:
     _file_close(file, 1)
+
+
+@c_abi_export("py_file_finalize_pending")
+def py_file_finalize_pending(file) -> int:
+    """1 when py_file_finalize would close ``file``, else 0.
+
+    Reads only the file's own words: a collector asks this in a stopped world
+    to learn whether it must resume the world before finalizing. Whether the
+    object behind a foreign file is closed is not known here.
+    """
+    if (load_i32(file, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_FINALIZED) != 0:
+        return 0
+    if load_i32(file, 24) != 0 or (load_i64(file, 32) & _FILE_DETACHED) != 0:
+        return 0
+    return 1
+
+
+@c_abi_export("py_file_finalize")
+def py_file_finalize(file) -> None:
+    """Close, once, a file that the program cannot reach any more.
+
+    As in CPython the exception on its way stays, and an error of the close
+    goes to sys.unraisablehook. The caller owns a reference to ``file``.
+    """
+    if py_file_finalize_pending(file) == 0:
+        return
+    atomic_rmw_i32("or", file, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_FINALIZED, "acq_rel")
+    atomic_rmw_i64("add", global_addr("pcc_gc_user_finalizer_runs"), 0, 1, "relaxed")
+    pending = stack_alloc(_FILE_BYTES)
+    store_ptr(pending, 0, null())
+    py_tls_exc_swap_slot(pending)
+    _file_close(file, 1)
+    py_err_report_unraisable(cstr("Exception ignored while finalizing file"), file)
+    py_tls_exc_swap_slot(pending)
 
 
 @c_abi_export("py_file_readlines")

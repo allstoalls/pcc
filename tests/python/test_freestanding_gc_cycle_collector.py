@@ -119,6 +119,7 @@ RAW_IMPORTS = {
     "py_dealloc_coroutine",
     "py_dealloc_dict",
     "py_dealloc_exc",
+    "py_dealloc_file",
     "py_dealloc_float",
     "py_dealloc_func",
     "py_dealloc_gen",

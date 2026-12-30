@@ -67,6 +67,7 @@ py_dealloc_vthread_channel = extern(
     "py_dealloc_vthread_channel", (c_ptr,), c_void
 )
 py_dealloc_memoryview = extern("py_dealloc_memoryview", (c_ptr,), c_void)
+py_dealloc_file = extern("py_dealloc_file", (c_ptr,), c_void)
 pcc_memoryview_gc_has_exports = extern("pcc_memoryview_gc_has_exports", (c_ptr,), c_int64)
 pcc_memoryview_gc_prepare_clear = extern("pcc_memoryview_gc_prepare_clear", (c_ptr,), c_void)
 py_dealloc_weakref = extern("py_dealloc_weakref", (c_ptr,), c_void)
@@ -521,6 +522,7 @@ def _maybe_finalize_unreachable(records, count: i64) -> i64:
                 (
                     tag == abi_constant("object.type.instance")
                     or tag == abi_constant("object.type.gen")
+                    or tag == abi_constant("object.type.file")
                     or tag >= abi_constant("object.type.user_class_start")
                 )
                 and pcc_capi_is_cext_type_tag(tag) == 0
@@ -752,6 +754,8 @@ def _dealloc_unreachable(obj) -> None:
         py_dealloc_vthread_channel(obj)
     elif tag == abi_constant("object.type.memoryview"):
         py_dealloc_memoryview(obj)
+    elif tag == abi_constant("object.type.file"):
+        py_dealloc_file(obj)
     elif tag == abi_constant("object.type.weakref"):
         py_dealloc_weakref(obj)
     elif (

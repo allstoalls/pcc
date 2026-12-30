@@ -521,6 +521,7 @@ def _scan_requires_stop(obj, tag: i64) -> i64:
             or tag == abi_constant("object.type.exc")
             or tag == abi_constant("object.type.iter")
             or tag == abi_constant("object.type.thread")
+            or tag == abi_constant("object.type.file")
             or tag == abi_constant("object.type.func")
             or tag == abi_constant("object.type.class")
             or tag == abi_constant("object.type.tuple")):

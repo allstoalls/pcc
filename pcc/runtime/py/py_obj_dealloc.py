@@ -10,6 +10,7 @@ __pcc_runtime_port__ = True
 from pcc.extern import extern, c_abi_export, c_int32, c_int64, c_ptr, c_void
 from pcc.runtime.py.py_abi_constants import (
     PYCPYHANDLEOBJECT_FOREIGN_REF_OFFSET, PYCPYHANDLEOBJECT_SIZE,
+    PY_FLAG_GC_DEALLOCATING,
     PY_FLAG_GC_TRACKED,
     PY_FLAG_STR_INTERNED,
     PY_FLAG_STR_OFFSETS,
@@ -65,7 +66,10 @@ py_dealloc_continuation = extern("py_dealloc_continuation", (c_ptr,), c_void)
 py_dealloc_task = extern("py_dealloc_task", (c_ptr,), c_void)
 py_dealloc_memoryview = extern("py_dealloc_memoryview", (c_ptr,), c_void)
 py_dealloc_weakref = extern("py_dealloc_weakref", (c_ptr,), c_void)
-py_file_close = extern("py_file_close", (c_ptr,), c_void)
+py_file_finalize = extern("py_file_finalize", (c_ptr,), c_void)
+py_file_finalize_pending = extern("py_file_finalize_pending", (c_ptr,), c_int64)
+pcc_refcount_incref = extern("pcc_refcount_incref", (c_ptr,), c_int64)
+pcc_refcount_decref = extern("pcc_refcount_decref", (c_ptr,), c_int64)
 py_dealloc_thread_lock = extern("py_dealloc_thread_lock", (c_ptr,), c_void)
 py_dealloc_thread_rlock = extern("py_dealloc_thread_rlock", (c_ptr,), c_void)
 py_dealloc_thread_event = extern("py_dealloc_thread_event", (c_ptr,), c_void)
@@ -653,7 +657,18 @@ def py_dealloc_set(o) -> None:
 
 @c_abi_export("py_dealloc_file")
 def py_dealloc_file(o) -> None:
-    py_file_close(o)
+    # The collector finalizes a file before it takes the layers out of it.
+    if py_file_finalize_pending(o) != 0:
+        # An error of the close names the file, so it counts once meanwhile.
+        store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET,
+                  load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & ~PY_FLAG_GC_DEALLOCATING)
+        pcc_refcount_incref(o)
+        py_file_finalize(o)
+        if pcc_refcount_decref(o) != 0:
+            pcc_runtime_tripwire_fail(cstr("py_dealloc_file: closing a dead file gave it an owner"),
+                                      cstr("pcc/runtime/py/py_obj_dealloc.py"), 699)
+        store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET,
+                  load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) | PY_FLAG_GC_DEALLOCATING)
     free(load_ptr(o, 48))  # what the file was opened with (py_file._FILE_OPENED)
     # The file below it, a text file's buffer or a buffered file's raw one.
     py_decref(pcc_gc_load_ptr(o, ptr_add(o, 56)))

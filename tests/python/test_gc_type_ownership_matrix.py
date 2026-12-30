@@ -41,12 +41,6 @@ DEALLOC = "py_obj_dealloc.py"
 
 # ---- what is known to differ ------------------------------------------------
 
-# Types whose cycles the collector does not find yet. An entry has to go when
-# its type is complete: test_open_types_are_still_open fails then.
-OPEN = {
-    "FILE": "a file owns its lower layer and its attributes, and is never registered",
-}
-
 # A reference that a type owns without reporting it. No cycle runs through it
 # while its possible targets own nothing, which is checked for these tags.
 UNREPORTED_LEAF = {
@@ -120,7 +114,8 @@ BODIES = {
     VISITOR: ["pcc_gc_visit_object_slots", "pcc_gc_visit_object_slots_slice", "_visit_slot", "_has_no_pointer_slots"],
     SWEEP: ["pcc_gc_cycle_clear_referents", "pcc_gc_cycle_clear_slot", "pcc_gc_clear_container_metadata",
             "pcc_gc_cycle_direct_dispose_tag"],
-    COLLECTOR: ["_dealloc_unreachable", "_prepare_memoryview_exports", "_retain_exported_views"],
+    COLLECTOR: ["_dealloc_unreachable", "_maybe_finalize_unreachable", "_prepare_memoryview_exports",
+                "_retain_exported_views"],
     DEALLOC: ["_dealloc_dispatch"],
     "py_class_create.py": ["_descriptor_release_slot", "py_descriptor_dealloc", "py_class_dealloc",
                            "py_instance_dealloc", "_dealloc_ptr_is_instance"],
@@ -130,8 +125,9 @@ BODIES = {
                                  "_export_storage", "_count_export"],
     "py_obj_stubs.py": ["py_bytearray_view_export"],
     "py_virtual_thread_runtime.py": ["_channel_ring_slot"],
-    "py_file.py": ["py_file_close", "_file_close", "_file_lower", "_file_foreign", "_file_std_fd_plus1", "_type_of",
-                   "_file_clear_decoder"],
+    "py_dunder.py": ["py_user_del_pending", "py_user_del_dispatch"],
+    "py_file.py": ["py_file_finalize_pending", "py_file_finalize", "_file_close", "_file_lower", "_file_foreign",
+                   "_file_std_fd_plus1", "_type_of", "_file_clear_decoder"],
     "py_coroutine.py": [], "py_exc_objects.py": [], "py_func.py": [], "py_gen.py": [], "py_iter.py": [],
     "py_threading.py": [], "py_weakref.py": [],
 }
@@ -143,6 +139,11 @@ QUIET = {
     "pcc_diagnostics_runtime_log_event_code", "_debug_check_dict_dealloc_slot", "pcc_gc_release_nonterminal_tail",
     "pcc_capi_is_cext_type_tag", "pcc_capi_visit_cext_object_slots_i64", "pcc_capi_dealloc_cext_object",
     "pcc_thread_world_stop_epoch_held", "pcc_errno_set", "pcc_gc_cycle_is_unreachable",
+    # The last release counts a file once while it closes it.
+    "pcc_refcount_incref", "pcc_refcount_decref",
+    # No layout is a generator with something left to run: the last release
+    # finalizes one before its deallocator, which is what this module compares.
+    "py_gen_finalize_pending",
 }
 
 WORD = 8
@@ -202,6 +203,11 @@ class Machine:
         if value != 0 and value & 1 == 0:
             self.released.append(self.label(value))
 
+    def add(self, operation, address, offset, value, order):
+        old = self.load(address, offset)
+        self.store(address, offset, {"or": old | value, "add": old + value}[operation])
+        return old
+
     def store_owned(self, owner, slot, value):
         old = self.load(slot)
         self.store(slot, 0, value)
@@ -226,7 +232,7 @@ class Machine:
                               self.load)
         stores = dict.fromkeys(("store_ptr", "store_i64", "store_i32", "store_i8"), self.store)
         return {
-            **loads, **stores,
+            **loads, **stores, "atomic_rmw_i32": self.add, "atomic_rmw_i64": self.add,
             "i64": int, "c_ptr": int, "cstr": lambda text: text, "null": lambda: 0, "int_to_ptr": int,
             "ptr_is_null": lambda value: int(value == 0), "ptr_eq": lambda a, b: int(a == b),
             "ptr_add": lambda address, distance: address + distance, "is_tagged_int": lambda value: value & 1,
@@ -386,13 +392,21 @@ def ordinary_end(layout, sources):
 
 
 def collected_end(layout, sources):
-    """The machine after the collector prepared, emptied and freed the object."""
+    """The machine after the collector finalized, prepared, emptied and freed the object."""
     machine = layout.build(sources)
     batch, node = machine.region("batch"), machine.region("node")
     machine.store(batch, 0, node)
     machine.store(node, 0, SELF)
+    machine.store(SELF, abi.PYOBJECTHEADER_REFCOUNT_OFFSET, 1)
+    if machine["py_user_del_pending"](SELF) != 0:
+        hold = machine.region("hold")
+        machine.store(hold, 0, SELF)
+        assert machine["_maybe_finalize_unreachable"](hold, 1) == 1
+        # Otherwise the collector keeps the object and what it reaches.
+        assert machine["py_user_del_pending"](SELF) == 0
     machine["_prepare_memoryview_exports"](batch, 1)
     machine["pcc_gc_cycle_clear_referents"](SELF)
+    machine.store(SELF, abi.PYOBJECTHEADER_REFCOUNT_OFFSET, 0)
     machine["_dealloc_unreachable"](SELF)
     return machine
 
@@ -576,12 +590,7 @@ def test_every_tag_has_a_layout():
 
 
 def test_registration_visit_and_release_agree(current):
-    assert [text for type_name, text in current if type_name not in OPEN] == []
-
-
-def test_open_types_are_still_open(current):
-    # An entry without a problem would hide the next one: remove it.
-    assert {type_name for type_name, _ in current} == set(OPEN)
+    assert [text for _, text in current] == []
 
 
 def test_exceptions_name_functions_that_exist():
@@ -590,35 +599,6 @@ def test_exceptions_name_functions_that_exist():
     # The reason that the table gives for py_tuple_new.
     setter = Sources().functions("py_tuple.py")["py_tuple_set_item"]
     assert "py_gc_track(tuple_ptr)" in ast.unparse(setter)
-
-
-REGISTER_FILES = (
-    ("py_file.py", "    store_ptr(out, 16, fp)\n    store_i32(out, 28, binary)\n",
-     "    store_ptr(out, 16, fp)\n    py_gc_track(out)\n    store_i32(out, 28, binary)\n"),
-    ("py_file_layers.py", "    store_i32(out, _BINARY, 1)\n",
-     "    store_i32(out, _BINARY, 1)\n    py_gc_track(out)\n"),
-)
-FILE_BRANCH = (
-    COLLECTOR, '    elif tag == abi_constant("object.type.memoryview"):\n        py_dealloc_memoryview(obj)\n',
-    '    elif tag == abi_constant("object.type.memoryview"):\n        py_dealloc_memoryview(obj)\n'
-    '    elif tag == abi_constant("object.type.file"):\n        py_dealloc_file(obj)\n',
-)
-
-
-def test_registering_a_file_is_not_enough(tmp_path):
-    """What has to come with ``py_gc_track`` before FILE can leave OPEN."""
-    found = [text for type_name, text in problems(Sources(tmp_path, REGISTER_FILES)) if type_name == "FILE"]
-    # The collector has no branch for files. It would free the memory, and
-    # neither write what is buffered nor close the descriptor.
-    assert any("the collector ['py_dealloc_generic']" in text for text in found), found
-
-    found = [text for type_name, text in problems(Sources(tmp_path, (*REGISTER_FILES, FILE_BRANCH)))
-             if type_name == "FILE"]
-    # With the branch, emptying the slot of the lower file still changes the
-    # end. The upper file closes the stream, and the lower one keeps it and is
-    # not marked closed: its own end would close the stream again.
-    assert len(found) == 2 and all("text over its buffer" in text for text in found), found
-    assert any("only the collector leaves" in text and "'56+16 = 16'" in text for text in found), found
 
 
 @pytest.mark.parametrize("file, old, new, expected", [
@@ -657,6 +637,24 @@ def test_registering_a_file_is_not_enough(tmp_path):
         COLLECTOR, '    elif tag == abi_constant("object.type.exc"):\n        py_dealloc_exc(obj)\n', "",
         "EXC: the last release calls ['py_dealloc_exc'], the collector ['py_dealloc_generic']",
         id="collector-has-no-branch"),
+    pytest.param(
+        "py_file.py", "    py_gc_track(out)\n", "",
+        "_file_open_body makes a FILE and does not register it", id="an-opened-file-is-not-registered"),
+    pytest.param(
+        "py_file_layers.py", "    py_gc_track(out)\n", "",
+        "_new_lower makes a FILE and does not register it", id="a-lower-file-is-not-registered"),
+    # The collector would free the memory of a file, and neither write what is
+    # buffered nor close the descriptor.
+    pytest.param(
+        COLLECTOR, '    elif tag == abi_constant("object.type.file"):\n        py_dealloc_file(obj)\n', "",
+        "FILE: the last release calls ['py_dealloc_file'], the collector ['py_dealloc_generic']",
+        id="collector-frees-a-file-without-its-deallocator"),
+    # Closed after its slots are empty, the upper file closes the stream, and
+    # the lower one keeps it and is not marked closed: its own end would close
+    # the stream again.
+    pytest.param(
+        "py_dunder.py", "        return py_file_finalize_pending(o)\n", "        return 0\n",
+        "FILE (text over its buffer): only the collector leaves ['56+16 = 16'", id="a-file-is-closed-too-late"),
 ])
 def test_a_forgotten_place_is_reported(tmp_path, file, old, new, expected):
     found = [text for _, text in problems(Sources(tmp_path, [(file, old, new)]))]

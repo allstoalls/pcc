@@ -11,6 +11,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_CLASS,
     PY_TYPE_FUNC,
+    PY_TYPE_FILE,
     PY_TYPE_GEN,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
@@ -104,6 +105,8 @@ py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_gc_pointer_is_managed = extern("pcc_gc_pointer_is_managed", (c_ptr,), c_int64)
 py_gen_finalize = extern("py_gen_finalize", (c_ptr,), c_void)
 py_gen_finalize_pending = extern("py_gen_finalize_pending", (c_ptr,), c_int64)
+py_file_finalize = extern("py_file_finalize", (c_ptr,), c_void)
+py_file_finalize_pending = extern("py_file_finalize_pending", (c_ptr,), c_int64)
 py_str_new_ascii = extern("py_str_new_ascii", (c_ptr, c_int64), c_ptr)
 strlen = extern("strlen", (c_ptr,), c_int64)
 strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
@@ -648,12 +651,12 @@ def py_obj_async_next(iterator):
 
 @c_abi_export("py_user_del_pending")
 def py_user_del_pending(o) -> int:
-    """1 when py_user_del_dispatch(o) would run user code, else 0.
+    """1 when py_user_del_dispatch(o) would run a finalizer, else 0.
 
     The same guards, without calling anything: a collector asks this in a
     stopped world, and resumes the world only for objects whose finalizer
-    (``__del__`` or a suspended generator's close) can take a lock a parked
-    thread holds.
+    (``__del__``, a suspended generator's close or an open file's) can take a
+    lock a parked thread holds.
     """
     if ptr_is_null(o):
         return 0
@@ -662,6 +665,8 @@ def py_user_del_pending(o) -> int:
     tag: int = load_i32(o, 8)
     if tag == PY_TYPE_GEN:
         return py_gen_finalize_pending(o)
+    if tag == PY_TYPE_FILE:
+        return py_file_finalize_pending(o)
     if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
         return 0
     if pcc_capi_is_cext_type_tag(tag) != 0:
@@ -688,6 +693,9 @@ def py_user_del_dispatch(o) -> None:
     if tag == PY_TYPE_GEN:
         # The generator finalizer counts only work that passes its guards.
         py_gen_finalize(o)
+        return
+    if tag == PY_TYPE_FILE:
+        py_file_finalize(o)
         return
     if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
         return

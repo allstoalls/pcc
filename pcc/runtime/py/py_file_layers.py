@@ -41,6 +41,7 @@ pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_file_linked_function = extern("pcc_file_linked_function", (c_ptr,), c_ptr)
+py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 py_bool_from_bit = extern("py_bool_from_bit", (c_int32,), c_ptr)
 pcc_sys_stream_follow = extern("pcc_sys_stream_follow", (c_int64, c_int64), c_void)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
@@ -235,6 +236,8 @@ def _new_lower(file):
     store_ptr(out, _OPENED, pcc_file_copy_opened(file))
     store_ptr(out, _STREAM, load_ptr(file, _STREAM))
     store_i32(out, _CLOSED, load_i32(file, _CLOSED))
+    if standard == 0:
+        py_gc_track(out)
     return out
 
 
