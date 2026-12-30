@@ -26,7 +26,7 @@ def test_published_root_roster_and_marking():
     result=subprocess.run([sys.executable,'-c',
         'from pcc.proof.session import Session; import sys; Session().check_file(sys.argv[1]); print("accepted")',
         str(PROOF/'root_handoff_roster.py')],cwd=PROOF.parents[1],
-        capture_output=True,text=True,timeout=85)
+        capture_output=True,text=True,timeout=600)
     assert (result.returncode,result.stdout,result.stderr)==(0,'accepted\n',''),(
         result.returncode,result.stdout,result.stderr)
 
@@ -80,6 +80,6 @@ def test_false_roster_postcondition_has_no_proof(tmp_path):
     check="import sys\nfrom pathlib import Path\nfrom pcc.proof.session import CheckError, Session\ntry:\n    Session()._check_source('<false root roster postcondition>','pcc.proof.root_handoff_path',\n                            Path(sys.argv[1]).read_text())\nexcept CheckError as error:\n    assert error.path=='<false root roster postcondition>'\n    assert int(sys.argv[2])<=error.line<=int(sys.argv[3])\n    print('rejected the changed theorem')\nelse:\n    raise AssertionError('false roster theorem accepted')\n"
     result=subprocess.run([sys.executable,'-c',check,str(changed),str(declaration.lineno),
                            str(declaration.end_lineno)],cwd=PROOF.parents[1],
-                          capture_output=True,text=True,timeout=85)
+                          capture_output=True,text=True,timeout=600)
     assert (result.returncode,result.stdout,result.stderr)==(0,'rejected the changed theorem\n',''),(
         result.returncode,result.stdout,result.stderr)

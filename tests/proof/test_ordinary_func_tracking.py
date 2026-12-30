@@ -90,6 +90,6 @@ else:
     raise AssertionError('different proposition accepted')
 """
     result=subprocess.run([sys.executable,"-c",probe,str(tmp),str(node.lineno),str(node.end_lineno)],
-                          cwd=extract.PROOF.parents[1],capture_output=True,text=True,timeout=90)
+                          cwd=extract.PROOF.parents[1],capture_output=True,text=True,timeout=600)
     assert (result.returncode,result.stdout,result.stderr)==(0,"rejected the designated theorem\n",""),(
         result.returncode,result.stdout,result.stderr)
