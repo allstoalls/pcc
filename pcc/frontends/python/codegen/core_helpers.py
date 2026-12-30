@@ -182,19 +182,13 @@ class CoreHelperMixin:
             return False
         if actual is expected:
             return True
-        try:
-            actual_width = actual.width
-            expected_width = expected.width
+        actual_width = getattr(actual, "width", None)
+        expected_width = getattr(expected, "width", None)
+        if actual_width is not None and expected_width is not None:
             return actual_width == expected_width
-        except AttributeError:
-            pass
-        try:
-            actual_pointee = actual.pointee
-            expected_pointee = expected.pointee
-            return self._ir_type_matches(actual_pointee, expected_pointee)
-        except AttributeError:
-            pass
-        return False
+        actual_pointee = getattr(actual, "pointee", None)
+        expected_pointee = getattr(expected, "pointee", None)
+        return self._ir_type_matches(actual_pointee, expected_pointee)
 
     def _emit_thread_safepoint(self) -> None:
         """Emit the cheap thread safepoint poll used by loop/function gates."""
