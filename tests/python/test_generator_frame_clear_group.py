@@ -15,12 +15,15 @@ static PyObject *seed(int index) {
     if (index % 3 == 1) return py_None;
     return py_int_from_i64(index + 41);
 }
-int main(void) {
-    py_gc_disable();
+extern PyObject *py_gen_inline_frame_new(int64_t);
+#define CELL(i) (shape ? ((PyInlineGenObject *)roots[0])->items[i] : ((PyListObject *)roots[0])->items[i])
+/* Shape 0 is a list frame, which is never cleared as a group; shape 1 is the
+ * generator with its cells inline, which is for 2 to 16 cells. */
+static int check(int shape) {
     PyObject *roots[3] = {0};
     int32_t map[1] = {3};
     pcc_gc_frame_enter(map, roots);
-    roots[0] = py_gen_frame_new(18);
+    roots[0] = shape ? py_gen_inline_frame_new(18) : py_gen_frame_new(18);
     roots[1] = py_list_new(0);
     roots[2] = py_exc_new(19, "preserved");
     if (!roots[0] || !roots[1] || !roots[2]) return 1;
@@ -32,12 +35,12 @@ int main(void) {
         int count = counts[test];
         py_raise(roots[2]);
         int result = py_gen_frame_clear_group(roots[0], 0, count);
-        if (result != (count >= 2 && count <= 16)) return 3;
+        if (result != (shape && count >= 2 && count <= 16)) return 3;
         if (py_current_exception() != roots[2]) return 4;
         py_clear_exception();
         for (int i = 0; i < 18; i++) {
             PyObject *expected = result && i < count ? py_None : seed(i);
-            if (((PyListObject *)roots[0])->items[i] != expected) return 5;
+            if (CELL(i) != expected) return 5;
         }
         if (!result) {
             /* This is the unchanged caller fallback, with its original order. */
@@ -45,19 +48,18 @@ int main(void) {
                 py_gen_frame_set(pcc_gc_load_ptr(0, &roots[0]), i, py_None);
         }
         for (int i = 0; i < count; i++)
-            if (((PyListObject *)roots[0])->items[i] != py_None) return 6;
+            if (CELL(i) != py_None) return 6;
     }
     for (int i = 0; i < 18; i++) py_gen_frame_set(roots[0], i, seed(i));
     if (py_gen_frame_clear_group(roots[0], -1, 2)
             || py_gen_frame_clear_group(roots[0], 17, 2)
             || py_gen_frame_clear_group(roots[0], INT64_MAX, 2)) return 7;
     for (int i = 0; i < 18; i++)
-        if (((PyListObject *)roots[0])->items[i] != seed(i)) return 8;
+        if (CELL(i) != seed(i)) return 8;
     /* A rejected partially invalid range is left to the serial caller. */
     py_gen_frame_set(roots[0], 17, py_None);
     py_gen_frame_set(roots[0], 18, py_None);
-    if (((PyListObject *)roots[0])->items[17] != py_None
-            || ((PyListObject *)roots[0])->items[16] != seed(16)) return 9;
+    if (CELL(17) != py_None || CELL(16) != seed(16)) return 9;
     /* A nonfinalizable container can own a finalizable/weakly observed graph.
        The whole range must reject, not only objects with direct callbacks. */
     for (int i = 0; i < 18; i++) py_gen_frame_set(roots[0], i, seed(i));
@@ -65,12 +67,20 @@ int main(void) {
     py_gen_frame_set(roots[0], 15, roots[1]);
     if (py_gen_frame_clear_group(roots[0], 0, 16)) return 11;
     for (int i = 0; i < 18; i++)
-        if (((PyListObject *)roots[0])->items[i] != (i == 15 ? roots[1] : seed(i))) return 12;
+        if (CELL(i) != (i == 15 ? roots[1] : seed(i))) return 12;
     py_gen_frame_set(roots[0], 15, seed(15));
     if (pcc_py_gc_minor_graph_lock_depth() || pcc_thread_no_park_depth()) return 10;
     for (int i = 0; i < 3; i++) pcc_gc_store_root(&roots[i], 0);
     pcc_gc_frame_leave(roots);
     py_gc_collect();
+    return 0;
+}
+int main(void) {
+    py_gc_disable();
+    for (int shape = 0; shape < 2; shape++) {
+        int code = check(shape);
+        if (code) return code + 20 * shape;
+    }
     puts("FRAME_CLEAR_GROUP_SHAPES_OK");
     return 0;
 }
