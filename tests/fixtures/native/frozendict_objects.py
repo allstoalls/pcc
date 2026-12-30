@@ -50,6 +50,24 @@ detached = plain.__getnewargs__()[0]
 detached.clear()
 assert plain["a"] == 1 and unpacked["a"] == 1
 
+# Preserve dictionary order across tombstones and keep the new hash private.
+original = {"first": 1, "removed": 2, "third": 3}
+del original["removed"]
+original["last"] = 4
+snapshot = frozendict(original)
+original.clear()
+assert list(snapshot.items()) == [("first", 1), ("third", 3), ("last", 4)]
+assert hash(snapshot) == hash(frozendict(last=4, third=3, first=1))
+
+
+class Custom(frozendict):
+    def __new__(cls, source):
+        print("custom", len(source))
+        return frozendict(source, extra=2)
+
+
+print(Custom({"one": 1}))
+
 attempt("int", lambda: frozendict(1))
 attempt("ints", lambda: frozendict([1]))
 attempt("two", lambda: frozendict({}, {}))

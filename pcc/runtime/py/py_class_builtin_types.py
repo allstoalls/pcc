@@ -36,9 +36,12 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_TUPLE,
 )
 from pcc.unsafe import (
+    atomic_load_i64,
     atomic_rmw_i32,
+    atomic_store_i64,
     cstr,
     define_global_i32,
+    define_global_i64,
     define_global_i64_array,
     function_addr,
     global_addr,
@@ -116,6 +119,9 @@ py_runtime_error_if_unset = extern(
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_class_mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_ptr, c_int64), c_void)
+py_dict_new = extern("py_dict_new", (), c_ptr)
+py_dict_update_slots = extern("py_dict_update_slots", (c_ptr, c_ptr), c_int64)
+py_obj_set_declared_field = extern("py_obj_set_declared_field", (c_ptr, c_ptr, c_ptr), c_int64)
 pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
@@ -2329,6 +2335,10 @@ def py_class_mark_structseq(cls) -> None:
     atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _STRUCTSEQ_CLASS_FLAG, "relaxed")
 
 
+define_global_i64("pcc_frozendict_type_bits", 0)
+define_global_i32("pcc_frozendict_snapshot_map", 3)
+
+
 @c_abi_export("py_frozendict_type_init")
 def py_frozendict_type_init(cls) -> int:
     """Make the class the owned frozendict module defines a builtin type: it
@@ -2338,7 +2348,44 @@ def py_frozendict_type_init(cls) -> int:
         return -1
     py_class_mark_pattern_kind(cls, 2)
     py_class_mark_pattern_kind(cls, 4)
-    return py_builtin_type_init(cls)
+    if py_builtin_type_init(cls) != 0:
+        return -1
+    atomic_store_i64(global_addr("pcc_frozendict_type_bits"), 0, ptr_to_int(cls), "release")
+    return 0
+
+
+@c_abi_export("py_frozendict_snapshot")
+def py_frozendict_snapshot(cls, args):
+    """One positional argument and no keywords. Only the actual immutable
+    builtin and an exact dict can skip the class and mapping protocols.
+    The input dict stays owned independently of the fresh snapshot.
+    """
+    if ptr_to_int(cls) != atomic_load_i64(global_addr("pcc_frozendict_type_bits"), 0, "acquire"):
+        return null()
+    source = pcc_gc_load_ptr(args, ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET))
+    if _member_tag(source) != PY_TYPE_DICT:
+        return null()
+    slots = stack_alloc(3 * C_POINTER_SIZE)
+    memset(slots, 0, 3 * C_POINTER_SIZE)
+    items = ptr_add(slots, C_POINTER_SIZE)
+    result = ptr_add(slots, 2 * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_frozendict_snapshot_map"), slots)
+    pcc_gc_store_root(slots, source)
+    store_ptr(items, 0, py_dict_new())
+    ready: int = 0
+    if ptr_is_null(load_ptr(items, 0)) == 0 and py_dict_update_slots(items, slots) == 0:
+        store_ptr(result, 0, py_instance_new(cls))
+        if (ptr_is_null(load_ptr(result, 0)) == 0
+                and py_obj_set_declared_field(load_ptr(result, 0), cstr("_frozendict__items"), load_ptr(items, 0)) == 0
+                and py_obj_set_declared_field(load_ptr(result, 0), cstr("_frozendict__hash"), global_load_ptr("py_None")) == 0):
+            ready = 1
+    if ready == 0:
+        _special_error(cstr("frozendict snapshot failed without an exception"))
+        pcc_gc_store_root(result, null())
+    pcc_gc_store_root(items, null())
+    pcc_gc_store_root(slots, null())
+    pcc_gc_frame_leave(slots)
+    return pcc_gc_take_slot(result)
 
 
 @c_abi_export("py_builtin_type_init")

@@ -238,6 +238,7 @@ py_dict_setdefault_slots = extern("py_dict_setdefault_slots", (c_ptr, c_ptr, c_p
 py_copy_copy = extern("py_copy_copy", (c_ptr,), c_ptr)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_new = extern("py_dict_new", (), c_ptr)
+py_frozendict_snapshot = extern("py_frozendict_snapshot", (c_ptr, c_ptr), c_ptr)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
 
 py_set_len = extern("py_set_len", (c_ptr,), c_int64)
@@ -9352,6 +9353,10 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
             py_raise_owned(py_exc_new(3, cstr("cannot create 'builtin_function_or_method' instances")))
             return null()
         if (load_i32(callable, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+            if nargs == 1 and nkwargs == 0:
+                frozen = py_frozendict_snapshot(callable, args)
+                if ptr_is_null(frozen) == 0 or py_err_occurred() != 0:
+                    return frozen
             view_kind: int = py_dict_view_class_kind(callable)
             if view_kind == 0:
                 py_raise_owned(py_exc_new(3, cstr("cannot create 'dict_keys' instances")))
