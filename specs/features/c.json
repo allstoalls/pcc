@@ -51,6 +51,11 @@
       "id": "c23.integer-constants",
       "title": "Integer constants",
       "url": "https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf"
+    },
+    {
+      "id": "posix.errno",
+      "title": "errno.h: system error numbers",
+      "url": "https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/errno.h.html"
     }
   ],
   "features": [
@@ -284,6 +289,30 @@
           {
             "path": "pcc/frontends/c/c_abi_layout.py",
             "sha256": "a9f645c4554bd7854f83e5dae3b00aed1fb3f5c49222f8ea8887f6ab564fd270"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.posix.errno-numbers",
+      "title": "Error numbers of the target system",
+      "chapter_ids": [
+        "posix.errno"
+      ],
+      "scope": "<errno.h> in C mode has each number of the macOS SDK and of the Linux kernel for the target.",
+      "tests": [
+        "tests/c/test_errno_numbers.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:cc7cfcd1c7999b67462f4b3dd4f672478ed03ed495aba4332bf91b48554baed8",
+        "sources": [
+          {
+            "path": "utils/fake_libc_include/errno.h",
+            "sha256": "1b73a4b22695e469808d55009a60f0290b57d43b15212eb77083ee166f850381"
           }
         ]
       },
