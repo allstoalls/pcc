@@ -5,6 +5,9 @@ import subprocess
 import sys
 
 from pcc.frontends.python.pipeline import compile_python
+from pcc.frontends.python.pipeline_context import count_py_cpy_fallback_calls
+from tests.python.test_shared_call_binding import _emit
+from tests.python.test_unproven_receiver_field_access import _run_both
 
 SOURCE = '''
 class Loud(list):
@@ -93,3 +96,48 @@ def test_the_methods_answer_as_those_of_cpython(tmp_path):
     ours = subprocess.run([str(tmp_path / "program")], capture_output=True, text=True, timeout=60)
     theirs = subprocess.run([sys.executable, "-I", str(source)], capture_output=True, text=True, timeout=60)
     assert (ours.returncode, ours.stdout, ours.stderr) == (0, theirs.stdout, "")
+
+
+CLASS_CALLS = '''
+events = []
+
+class Values(list):
+    pass
+
+class Redirect(list):
+    @property
+    def __class__(self):
+        events.append("lookup")
+        return tuple
+
+def argument(value):
+    events.append("argument")
+    return value
+
+def copy_list(value: list):
+    return value.__class__(argument(value))
+
+def copy_dict(value: dict):
+    return value.__class__(value, extra=3)
+
+def copy_tuple(value: tuple):
+    return value.__class__(value)
+
+for items in ([1], Values([2]), Redirect([3])):
+    result = copy_list(items)
+    print(type(result).__name__, result, result is items)
+print(events)
+table = {"a": 2}
+print(copy_dict(table), table)
+pair = (1, 2)
+print(copy_tuple(pair) is pair)
+'''
+
+
+def test_container_class_calls_have_no_deferred_fallbacks():
+    assert count_py_cpy_fallback_calls(_emit(CLASS_CALLS)) == 0
+
+
+def test_container_class_calls_match_python(tmp_path, threaded_pcc_runtime_archive):
+    (tmp_path / "main.py").write_text(CLASS_CALLS, encoding="utf-8")
+    _run_both(tmp_path, ["main"], threaded_pcc_runtime_archive)

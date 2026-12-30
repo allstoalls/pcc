@@ -4267,6 +4267,36 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.calls.container-class-attribute",
+      "title": "Calling a container's __class__ attribute",
+      "chapter_ids": [
+        "expressions.calls",
+        "datamodel.descriptor-invocation"
+      ],
+      "scope": "A call through __class__ on a list, dict or tuple receiver loads the actual attribute before its arguments. This preserves subclass construction, overrides provided by descriptors, keyword arguments and the identity of an exact tuple copied by tuple().",
+      "tests": [
+        "tests/python/test_native_container_method_values.py::test_container_class_calls_have_no_deferred_fallbacks",
+        "tests/python/test_native_container_method_values.py::test_container_class_calls_match_python"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:bac3f86281f8a8b8be6146dd2b755472cfcf96855e133f47ba9fae145a2d0fbf",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/call_object_lowering.py",
+            "sha256": "2f58f830878831a2f00553fd6a0e80003a11842ee95ab7d7f65097a646c4c0d9"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/method_call_fallback_lowering.py",
+            "sha256": "44267ab3b609e959678f863b964acf56ffda0bc8d3740f78dc89bd6805d552e9"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

@@ -725,11 +725,10 @@ class MethodCallFallbackLoweringMixin:
             )
             return result
         if isinstance(obj_ty, (ListType, DictType, TupleType)):
-            # The builtin has no native fast path for this name. The receiver
-            # may be a subclass instance (docs/python-howto.md) with a method
-            # of its own, so look the method up on the actual object.
+            # A subclass can supply the callable, including a descriptor for
+            # __class__. Load the attribute before evaluating the arguments.
             if (
-                not attr.name.startswith("__")
+                (attr.name == "__class__" or not attr.name.startswith("__"))
                 and not getattr(self, "_freestanding_module", False)
                 and not getattr(self, "_runtime_port_module", False)
                 and not self._expr_looks_cpython(attr.obj)
