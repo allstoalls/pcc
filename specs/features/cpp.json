@@ -565,6 +565,11 @@
       "id": "dcl.link",
       "title": "Linkage specifications [dcl.link]",
       "url": "https://timsong-cpp.github.io/cppwp/n4659/dcl.link"
+    },
+    {
+      "id": "gnu.int128",
+      "title": "128-bit Integers",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/_005f_005fint128.html"
     }
   ],
   "features": [
@@ -7022,7 +7027,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:421ccf679da45826d3e1dae570678f7d8b0e6fb338785ecf25a790a4a874e806",
+        "source_revision": "sha256:1f953c89f0c47b17896d143faf60da1b1829d5eb3d25882dc410aaf800b905c1",
         "sources": [
           {
             "path": "pcc/frontends/cpp/declarators.py",
@@ -7030,7 +7035,7 @@
           },
           {
             "path": "pcc/frontends/cpp/types.py",
-            "sha256": "e0885315658390a6f4beca8577507f6986f73202c9eeeee25f800c086708ac07"
+            "sha256": "7fd5bfc57617ffc94e0ceaddf9e417c5a3f1c165697371472f926ece39b20398"
           }
         ]
       },
@@ -7062,6 +7067,60 @@
           {
             "path": "pcc/frontends/cpp/pending_signatures.py",
             "sha256": "254b4233084787cc185137874b24a4d3e163bd2d40a2afca18c68b1ff2ac8e7b"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.gnu.int128",
+      "title": "128-bit integers in C++",
+      "chapter_ids": [
+        "gnu.int128"
+      ],
+      "scope": "__int128, unsigned __int128 and their names __int128_t and __uint128_t as extended integer types with a rank above long long: arithmetic, calls and overloads, constants and template arguments, enumerations, casts, floating point, checked operations, and the traits, limits and hash of the library. Not on Windows and wasm64, and not as a bit-field. Programs run natively on macOS arm64 with owned compile, assemble and link. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_wide_integers.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_wide_integers.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_wide_integers.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:24119540fa570f30a95834cd6d5b774ee81d9b065dbc7d51c94bd8ff5847cf95",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/constants.py",
+            "sha256": "9c8d69e25eaa0e45a6550bb60aa2bc945157f16cc1229a10da2b62ab0fd6be2f"
+          },
+          {
+            "path": "pcc/frontends/cpp/driver.py",
+            "sha256": "12b8962c7387b9286daaaa876af5b40463511cbfe17f354cfd7ffdd0a935abb4"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "63b85927776f40b69ecd706de810efeb2441ab472778c75cb9d34f5a7e7901a2"
+          },
+          {
+            "path": "pcc/frontends/cpp/type_spelling.py",
+            "sha256": "4ec40831115c557f3da8fa8d307d04885b42fa5459ee7681e1fb129b7cc0b63b"
+          },
+          {
+            "path": "pcc/frontends/cpp/types.py",
+            "sha256": "7fd5bfc57617ffc94e0ceaddf9e417c5a3f1c165697371472f926ece39b20398"
+          },
+          {
+            "path": "pcc/include/cpp/__pcc_hash.h",
+            "sha256": "cd5284bcccf02e7763ea321dc8c83e5a4678b9b307be60b06077c51f13b0c87a"
+          },
+          {
+            "path": "pcc/include/cpp/limits",
+            "sha256": "21e42b59f02884b4ba617eb24dca30893e80dce2aa026234ad1bc4730b11f257"
+          },
+          {
+            "path": "pcc/include/cpp/type_traits",
+            "sha256": "b33c2f875d30d6c949eb1aa67279763a4d9d7ec85a2ad6c0fec7e060636f26f9"
           }
         ]
       },

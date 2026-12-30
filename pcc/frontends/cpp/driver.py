@@ -59,6 +59,8 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
     # and the Itanium ABI. Report a conservative compatibility level on
     # those targets. Exact builtin availability comes from the parser.
     arguments.append("-D__PCC_CXX__=1")
+    if not is_x86_64_windows_triple(target) and not is_wasm64_triple(target):
+        arguments += ["-D__SIZEOF_INT128__=16", "-U__int128_t", "-U__uint128_t"]
     if (is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target) or is_aarch64_darwin_triple(target)
             or is_wasm64_triple(target) or is_x86_64_windows_triple(target)):
         arguments.extend((

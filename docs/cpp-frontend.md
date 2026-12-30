@@ -83,6 +83,9 @@ blocks, scalar arithmetic/comparison/logical operators, direct calls, returns,
 if/else and while with break/continue. Types keep canonical C++ identity
 and rank, even when `long` and `long long` have the same storage width. Target
 width/signedness and ordinary integer-literal candidates reuse the owned C ABI.
+`__int128` and `unsigned __int128`, and their names `__int128_t` and `__uint128_t`,
+rank above `long long` where the target has them, which is everywhere but Windows and
+wasm64 ([tests](../tests/cpp/test_cpp_wide_integers.py)). A 128-bit bit-field is diagnosed.
 By-value arithmetic overloads use per-argument standard-conversion ranks, not a
 sum of costs; unresolved or ambiguous calls fail before lowering. Selected calls,
 initializers, assignments, returns and arithmetic operands carry explicit C AST

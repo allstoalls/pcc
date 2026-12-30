@@ -23,7 +23,7 @@ _PREFIXES = {"char": "", "wchar_t": "w", "char16_t": "u16", "char32_t": "u32"}
 _CHARACTERS = {"char": "", "wchar_t": "L", "char16_t": "u", "char32_t": "U", "signed char": "(signed char)",
                "unsigned char": "(unsigned char)"}
 _SUFFIXES = {"int": "", "unsigned int": "U", "long": "L", "unsigned long": "UL", "long long": "LL",
-             "unsigned long long": "ULL"}
+             "unsigned long long": "ULL", "__int128": "", "unsigned __int128": ""}
 _ESCAPES = {"\\": "\\\\", "'": "\\'", "\a": "\\a", "\b": "\\b", "\f": "\\f", "\n": "\\n", "\r": "\\r", "\t": "\\t",
             "\v": "\\v"}
 _ELEMENT = re.compile("__pcc_pack_(.*)_[0-9]+")

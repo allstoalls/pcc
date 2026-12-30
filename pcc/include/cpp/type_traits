@@ -92,6 +92,10 @@ _PCC_INTEGRAL(long)
 _PCC_INTEGRAL(unsigned long)
 _PCC_INTEGRAL(long long)
 _PCC_INTEGRAL(unsigned long long)
+#ifdef __SIZEOF_INT128__
+_PCC_INTEGRAL(__int128)
+_PCC_INTEGRAL(unsigned __int128)
+#endif
 #undef _PCC_INTEGRAL
 template<class T> struct is_integral<volatile T> : is_integral<T> {};
 
@@ -105,6 +109,9 @@ _PCC_UNSIGNED(unsigned short)
 _PCC_UNSIGNED(unsigned int)
 _PCC_UNSIGNED(unsigned long)
 _PCC_UNSIGNED(unsigned long long)
+#ifdef __SIZEOF_INT128__
+_PCC_UNSIGNED(unsigned __int128)
+#endif
 #undef _PCC_UNSIGNED
 template<> struct is_unsigned<char> : integral_constant<bool, (static_cast<char>(-1) > 0)> {};
 template<> struct is_unsigned<const char> : integral_constant<bool, (static_cast<char>(-1) > 0)> {};
@@ -126,6 +133,9 @@ _PCC_SIGNED(short)
 _PCC_SIGNED(int)
 _PCC_SIGNED(long)
 _PCC_SIGNED(long long)
+#ifdef __SIZEOF_INT128__
+_PCC_SIGNED(__int128)
+#endif
 _PCC_FLOATING(float)
 _PCC_FLOATING(double)
 _PCC_FLOATING(long double)
@@ -158,6 +168,10 @@ _PCC_SIGN_PAIR(long, long, unsigned long)
 _PCC_SIGN_PAIR(unsigned long, long, unsigned long)
 _PCC_SIGN_PAIR(long long, long long, unsigned long long)
 _PCC_SIGN_PAIR(unsigned long long, long long, unsigned long long)
+#ifdef __SIZEOF_INT128__
+_PCC_SIGN_PAIR(__int128, __int128, unsigned __int128)
+_PCC_SIGN_PAIR(unsigned __int128, __int128, unsigned __int128)
+#endif
 #undef _PCC_SIGN_PAIR
 
 // [meta.unary.cat]

@@ -21,11 +21,13 @@ Comparisons for equality and conversions to `bool` read them. Addresses inside
 an object, pointer arithmetic and ordering remain explicitly unmodeled.
 """
 
+from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import floating_constants
 from pcc.frontends.cpp.floating_constants import FLOATING
 from pcc.frontends.cpp.types import ConstType, is_enum_type, pointer_type, unqualified
 
 
+_SUFFIXES = {"unsigned int": "u", "long": "l", "unsigned long": "ul", "long long": "ll", "unsigned long long": "ull"}
 KNOWN = "KNOWN"
 NOT_CONSTANT = "NOT_CONSTANT"
 UNMODELED = "UNMODELED"
@@ -386,3 +388,14 @@ def binary_fact(operator, lhs, rhs, lhs_type, rhs_type, result_type, types, coor
     else:
         value = int(left >= right)
     return _result(value, result_type, types, coord)
+
+
+def integer_node(value, name, coord):
+    """The C expression of a checked value of this arithmetic type. No literal has 128 bits."""
+    if name not in ("__int128", "unsigned __int128") or -(1 << 63) <= value < 1 << 63:
+        return c_ast.Constant("int", str(value) + _SUFFIXES.get(name, ""), coord)
+    wide = c_ast.Typename(None, [], c_ast.TypeDecl(
+        None, [], c_ast.IdentifierType(["unsigned", "__int128"], coord), coord), coord)
+    high, low = [c_ast.Cast(wide, c_ast.Constant("int", str(value >> shift & (1 << 64) - 1) + "ull", coord), coord)
+                 for shift in (64, 0)]
+    return c_ast.BinaryOp("|", c_ast.BinaryOp("<<", high, c_ast.Constant("int", "64", coord), coord), low, coord)

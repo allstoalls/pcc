@@ -3,8 +3,8 @@
 // Every value comes from the owned preprocessor's target predefines. long
 // double has the limits of the target's own format. `traps` is true where an
 // integer division by zero stops the program, which it does on x86-64 only.
-// signaling_NaN() is not provided, so a use of it is diagnosed. Other types,
-// such as __int128, have the primary template, as in strict ISO C++.
+// signaling_NaN() is not provided, so a use of it is diagnosed. The 128-bit
+// integers have specializations where the target has the types.
 #ifndef _PCC_CXX_LIMITS
 #define _PCC_CXX_LIMITS
 
@@ -140,6 +140,10 @@ _PCC_LIMITS_SIGNED(long, __LONG_MAX__)
 _PCC_LIMITS_UNSIGNED(unsigned long, 2UL * __LONG_MAX__ + 1UL)
 _PCC_LIMITS_SIGNED(long long, __LONG_LONG_MAX__)
 _PCC_LIMITS_UNSIGNED(unsigned long long, 2ULL * __LONG_LONG_MAX__ + 1ULL)
+#ifdef __SIZEOF_INT128__
+_PCC_LIMITS_SIGNED(__int128, static_cast<__int128>(~static_cast<unsigned __int128>(0) >> 1))
+_PCC_LIMITS_UNSIGNED(unsigned __int128, ~static_cast<unsigned __int128>(0))
+#endif
 
 #define _PCC_LIMITS_FLOATING_CONSTANTS(PREFIX) \
     static constexpr bool is_specialized = true; \

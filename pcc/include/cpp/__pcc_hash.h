@@ -53,6 +53,10 @@ _PCC_INTEGER_HASH(long)
 _PCC_INTEGER_HASH(unsigned long)
 _PCC_INTEGER_HASH(long long)
 _PCC_INTEGER_HASH(unsigned long long)
+#ifdef __SIZEOF_INT128__
+_PCC_INTEGER_HASH(__int128)
+_PCC_INTEGER_HASH(unsigned __int128)
+#endif
 #undef _PCC_INTEGER_HASH
 
 // Equal values have equal hashes, so both zeros have one.

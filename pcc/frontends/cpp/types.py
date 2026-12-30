@@ -11,18 +11,19 @@ from pcc.frontends.c.c_abi_layout import (
 )
 
 
-TYPE_WORDS = frozenset("void bool char wchar_t char16_t char32_t short int long signed unsigned float double __fp16".split())
+TYPE_WORDS = frozenset("void bool char wchar_t char16_t char32_t short int long signed unsigned float double __fp16 __int128".split())
 _CODES = {
     "void": "v",
     "bool": "b", "char": "c", "wchar_t": "w", "char16_t": "Ds", "char32_t": "Di", "signed char": "a", "unsigned char": "h",
     "short": "s", "unsigned short": "t", "int": "i", "unsigned int": "j",
     "long": "l", "unsigned long": "m", "long long": "x",
     "unsigned long long": "y", "float": "f", "double": "d", "long double": "e",
-    "__fp16": "Dh",
+    "__fp16": "Dh", "__int128": "n", "unsigned __int128": "o",
 }
 _RANKS = {"bool": 0, "char": 1, "signed char": 1, "unsigned char": 1,
           "short": 2, "unsigned short": 2, "char16_t": 2, "int": 3, "unsigned int": 3, "wchar_t": 3, "char32_t": 3,
-          "long": 4, "unsigned long": 4, "long long": 5, "unsigned long long": 5}
+          "long": 4, "unsigned long": 4, "long long": 5, "unsigned long long": 5,
+          "__int128": 6, "unsigned __int128": 6}  # An extended integer type of GCC and Clang.
 # [basic.fundamental]/5: distinct types with the representation of these. The
 # Arm C Language Extensions make `__fp16` a storage format, promoted to float.
 _STORAGE = {"char16_t": "unsigned short", "char32_t": "unsigned int", "__fp16": "_Float16"}
@@ -38,6 +39,8 @@ def _builtin_type_spellings():
                          ("signed " + name + " int").split()]
         elif name in ("unsigned short", "unsigned long", "unsigned long long"):
             variants.append((name + " int").split())
+        elif name == "__int128":
+            variants.append(["signed", name])
         elif name == "int":
             variants += [["signed"], ["signed", "int"]]
         elif name == "unsigned int":

@@ -32,8 +32,8 @@ from pcc.frontends.cpp.initializers import (
 )
 from pcc.frontends.cpp import deduced_results, floating_constants
 from pcc.frontends.cpp.constants import (
-    KNOWN, UNMODELED, binary_fact, converted_fact, floating, glvalue_fact, known, not_constant, operands_fact, pointer,
-    pointer_equality_fact, unary_fact, unmodeled,
+    KNOWN, UNMODELED, binary_fact, converted_fact, floating, glvalue_fact, integer_node, known, not_constant,
+    operands_fact, pointer, pointer_equality_fact, unary_fact, unmodeled,
 )
 from pcc.frontends.cpp.conditional_expressions import expression_sequence
 from pcc.frontends.cpp.enums import declared_alone, parse_enum, parse_enum_specifier
@@ -236,6 +236,9 @@ class CppParser:
         from pcc.backend.self_backend_target_match import is_aarch64_linux_triple, is_x86_64_windows_triple
         from pcc.frontends.cpp.driver import CPP20_MARK, CPP23_MARK
         self.scope = Scope()
+        for name, dtype in (("__int128_t", "__int128"), ("__uint128_t", "unsigned __int128")):
+            if name in text:  # The names that GCC and Clang declare in each unit.
+                self.scope.names[name] = Symbol(name, "type", None, dtype=dtype)
         marker = CPP23_MARK if text.startswith(CPP23_MARK) else CPP20_MARK
         self.cpp20 = self.scope.cpp20 = text.startswith(marker)
         if self.cpp20:
@@ -5322,9 +5325,7 @@ class CppParser:
         if is_enum_type(dtype) and not unqualified(dtype).complete:
             raise CppDiagnostic("cpp.incomplete-enum", "enum value initialization requires a complete type", coord)
         scalar = unqualified(dtype).underlying if is_enum_type(dtype) else unqualified(dtype)
-        suffix = {"unsigned int": "u", "long": "l", "unsigned long": "ul",
-                  "long long": "ll", "unsigned long long": "ull"}.get(scalar, "")
-        node = c_ast.Constant("int", str(value) + suffix, coord)
+        node = integer_node(value, scalar, coord)
         typename = c_ast.Typename(None, [], self._scalar_type(None, dtype, coord), coord)
         return Expression(c_ast.Cast(typename, node, coord), dtype,
                           constant_fact=known(dtype, value, coord))
@@ -5376,9 +5377,7 @@ class CppParser:
             argument = (bindings[pattern.value.index] if kind == "template-value" else pattern.value[1])
             # Project a checked typed value; bool/character/small integers need
             # an explicit C cast because an integer AST token alone is int.
-            suffix = {"unsigned int": "u", "long": "l", "unsigned long": "ul",
-                      "long long": "ll", "unsigned long long": "ull"}.get(argument.dtype, "")
-            node = c_ast.Constant("int", str(argument.value) + suffix, coord)
+            node = integer_node(argument.value, argument.dtype, coord)
             typename = c_ast.Typename(None, [], self._scalar_type(None, argument.dtype, coord), coord)
             return Expression(c_ast.Cast(typename, node, coord), argument.dtype,
                               constant_fact=known(argument.dtype, argument.value, coord))
