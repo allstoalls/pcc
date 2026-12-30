@@ -77,6 +77,30 @@ complete(anext(aiter(WithClass()), 17))
 failed(aiter, Bad())
 failed(aiter, 1)
 failed(anext, 1)
+
+class Live:
+    def __aiter__(self):
+        return self
+
+    async def __anext__(self):
+        print("old")
+        return 10
+
+
+async def changed(self):
+    print("changed")
+    raise StopAsyncIteration
+
+
+live = Live()
+pending = anext(live)
+Live.__anext__ = changed
+complete(pending)
+complete(anext(live, 20))
+complete(anext(live, 21))
+Live.__anext__ = NextSlot()
+live.value = it.value
+complete(anext(live))
 failed(aiter, Broken())
 failed(anext, Broken())
 failed(aiter, Callback())
@@ -107,6 +131,7 @@ def test_builtin_async_reference(tmp_path):
     assert rows[8:10] == [
         "17", "TypeError elsewhere.Bad.__aiter__() must return an async iterator, not int",
     ]
+    assert rows[12:20] == ["old", "10", "changed", "20", "changed", "21", "next slot False False", "41"]
     assert rows[-4:] == [
         "AttributeError object Broken does not have __aiter__ method",
         "AttributeError object Broken does not have __anext__ method",

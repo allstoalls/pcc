@@ -36,6 +36,7 @@ from pcc.runtime.py.py_abi_constants import (
     PYINSTANCEOBJECT_CLS_OFFSET,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PY_FLAG_FUNC_ASYNC,
     PY_FLAG_IMMORTAL,
     PYPROPERTYOBJECT_FGET_OFFSET,
     PYSTATICMETHODOBJECT_FUNC_OFFSET,
@@ -2093,7 +2094,7 @@ def _protocol_vector_call(function, receiver, arg0, arg1, nargs: int, handled):
 def py_instance_protocol_call(o, name, arg0, arg1, nargs: int, handled):
     """``type(o).name(o, arg0, arg1)``, of which the first ``nargs`` arguments
     count, for a native instance whose class's method is a plain function with
-    a vector entry: the method's own result, or NULL with an exception, and 1
+    a vector entry or a plain async binder: its result, or NULL with an exception, and 1
     in ``handled``. 2 says that the class selects no such method; 0, with
     nothing called, that the named protocol must decide.
 
@@ -2120,6 +2121,16 @@ def py_instance_protocol_call(o, name, arg0, arg1, nargs: int, handled):
     if ptr_is_null(function) != 0:
         return null()
     result = _protocol_vector_call(function, o, arg0, arg1, nargs, handled)
+    if (nargs == 0 and load_i64(handled, 0) == 0
+            and (load_i32(function, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_FUNC_ASYNC) != 0
+            and pcc_gc_counts_alone() != 0 and py_err_occurred() == 0
+            and py_obj_call_context_is_deferred() == 0):
+        # The vector binder declined without calling. Keep the selected
+        # function and own the receiver through the coroutine's tuple call.
+        store_i64(handled, 0, 1)
+        py_incref(o)
+        result = py_obj_call_method(function, o, null())
+        py_decref(o)
     py_decref(function)
     return result
 
