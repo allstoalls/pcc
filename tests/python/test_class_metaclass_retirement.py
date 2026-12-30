@@ -82,6 +82,8 @@ class Retirement:
             pcc_dealloc_with_trash=self.deallocate,
             # The process has another thread.
             pcc_gc_counts_alone=lambda: 0,
+            # No collection runs, so no last count waits for one.
+            _defer_collector_last_owner=lambda value: 0,
         )
         self.env = env
         load_functions(ROOT / 'pcc/runtime/py/py_obj.py', (

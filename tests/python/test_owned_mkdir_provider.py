@@ -5,6 +5,7 @@ These are host semantic and ownership checks, not native qualification.
 import ast
 import errno
 import os
+import sys
 from pathlib import Path
 import re
 import stat
@@ -23,6 +24,13 @@ ROOT = Path(__file__).resolve().parents[2]
 POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 
 
+# The error that mkdir shares with the other functions of paths.
+PATH_ERROR_BODIES = {'_os_errno_fail', '_os_errno_adopt', '_os_errno_drop', '_os_errno_body',
+                     '_os_raise_errno', 'py_os_raise_path_errno'}
+# A Unix runtime has no second error number of the system.
+UNIX_ERRNO = {'pcc_errno_public': lambda number: number, 'pcc_errno_take_system': lambda number: 0}
+
+
 class MkdirRuntime(FileRuntime):
     def __init__(self):
         super().__init__()
@@ -34,6 +42,9 @@ class MkdirRuntime(FileRuntime):
             '_str_encode_guarded', 'py_text_encode_ids',
         })
         self.load(ROOT/'pcc/runtime/py/py_os_mkdir.py')
+        self.load_selected(ROOT/'pcc/runtime/py/py_os_path.py', PATH_ERROR_BODIES, ('_OSE_',))
+        self.ns.update(raise_path_errno=self.ns['py_os_raise_path_errno'], py_os_error_new=self.os_error,
+                       strlen=lambda text: len(self.raw(text)), **UNIX_ERRNO)
 
     def read(self, value, offset):
         if isinstance(value, Obj) and value.kind == 'str' and offset == abi.PYSTROBJECT_BYTE_LEN_OFFSET:
@@ -52,6 +63,14 @@ class MkdirRuntime(FileRuntime):
             pointer.memory.data[:] = raw
             return pointer
         return super().ptr_add(value, offset)
+
+    def os_error(self, tag, args):
+        """OSError(number, text, filename): the subclass of the number, with two args."""
+        assert tag == 14
+        number, text, filename = args.value
+        error = Obj('exception', (self.ns['pcc_errno_exception_kind'](number), text.value))
+        error.attrs.update(errno=number, strerror=text, filename=filename, args=Obj('tuple', [number, text]))
+        return error
 
     def encoding_error(self, value, codec, start, end, reason):
         self.error = Obj('exception', ('UnicodeEncodeError', value.value, start, end))
@@ -307,6 +326,8 @@ def test_windows_directory_permissions_and_errors(mode, private, created, winerr
         'null': lambda: None, 'ptr_is_null': lambda value: value is None,
         'stack_alloc': lambda size: next(serial), 'store_ptr': store, 'store_i64': store,
         'load_ptr': lambda cell, offset: cells[cell, offset],
+        'note_error': lambda code, number: None,
+        'errno_from_windows': {183: errno.EEXIST, 3: errno.ENOENT}.__getitem__,
         'free': release, 'LocalFree': release, 'GetLastError': lambda: last[0],
         'ConvertStringSecurityDescriptorToSecurityDescriptorW': convert, 'CreateDirectoryW': make,
     }
@@ -368,13 +389,22 @@ def test_mkdir_error_uses_real_shared_metadata_and_exception_owners(phase):
     from test_os_error_attribute_owner import ErrorMemory, bodies
     memory=ErrorMemory(phase)
     memory.maps['pcc_mkdir_frame_map']=12
+    memory.namespace['target_sys_platform']=lambda: memory.namespace['cstr'](sys.platform)
+    bodies(ROOT/'pcc/runtime/py/freestanding_errno.py', memory.namespace, names={'pcc_errno_exception_kind'})
     n=memory.namespace.copy()
+    memory.maps.update(pcc_os_errno_borrowed_map=-2, pcc_os_errno_owned_map=7)
+    n.update(pcc_errno_message_into=n['errno_message'], **UNIX_ERRNO)
+    def copy_borrowed(target, source):
+        n['pcc_gc_store_root'](target, n['load_ptr'](source, 0))
+        return 0
+    n['pcc_gc_root_copy_borrowed'] = copy_borrowed
+    bodies(ROOT/'pcc/runtime/py/py_os_path.py', n, names=PATH_ERROR_BODIES)
     bodies(ROOT/'pcc/runtime/py/py_os_mkdir.py', n)
     slots=n['stack_alloc'](12*8)
     n['memset'](slots,0,12*8)
     n['pcc_gc_frame_enter'](n['global_addr']('pcc_mkdir_frame_map'),slots)
     n['_mkdir_hold'](slots,n['_MKDIR_NORMALIZED'],memory.string('/missing/owned',0))
-    n['_mkdir_os_error'](slots,-2)
+    n['py_os_raise_path_errno'](2,n['load_ptr'](slots,n['_MKDIR_NORMALIZED']*8))
     assert n['_mkdir_finish'](slots) is None
     error=memory.pending.fields[0]
     assert error.fields[16].fields['exception_tag']==34
@@ -450,16 +480,19 @@ def test_callable_factory_allocation_failure_stops_and_cleans_slots(allocation):
     runtime.clean()
 
 
-@pytest.mark.parametrize('field',['errno','strerror','filename','args'])
-def test_metadata_failure_stops_later_setters_and_preserves_error(tmp_path,field):
-    runtime=MkdirRuntime();calls=[];original=Obj('exception',(19,'metadata failed'))
-    setter=runtime.ns['py_obj_setattr']
-    def failing_setter(owner,name,value):
-        key=runtime.raw(name).decode();calls.append(key)
-        if key==field:runtime.error=original;return -1
-        return setter(owner,name,value)
-    runtime.ns['py_obj_setattr']=failing_setter
+@pytest.mark.parametrize('failing', ('py_int_from_i64', 'py_str_new', 'py_tuple_new', 'py_os_error_new'))
+def test_metadata_failure_stops_the_later_steps_and_preserves_its_error(tmp_path, failing):
+    runtime = MkdirRuntime(); calls = []; original = Obj('exception', (19, 'metadata failed'))
+    steps = ('py_int_from_i64', 'py_str_new', 'py_tuple_new', 'py_os_error_new')
+    def watched(name, body):
+        def step(*arguments):
+            if runtime.frames and runtime.calls:
+                calls.append(name)
+                if name == failing: runtime.error = original; return None
+            return body(*arguments)
+        return step
+    for name in steps: runtime.ns[name] = watched(name, runtime.ns[name])
     assert runtime.invoke(str(tmp_path)) is None
     assert runtime.error is original
-    assert calls==['errno','strerror','filename','args'][:['errno','strerror','filename','args'].index(field)+1]
+    assert calls == list(steps[:steps.index(failing) + 1])
     runtime.clean()

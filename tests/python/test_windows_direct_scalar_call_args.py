@@ -21,7 +21,7 @@ from pcc.backend import BackendUnavailable
 from pcc.backend import self_backend_win64_abi as win64
 from pcc.backend import self_backend_x86_64_linux as emitter
 from pcc.backend.self_backend_ir import AllocaInfo, SlotInfo, TypeDesc
-from pcc.backend.self_backend_kernel import get_indexed_function_kernel
+from pcc.backend.self_backend_kernel import IndexedFunctionKernel, get_indexed_function_kernel
 from pcc.backend.self_backend_prepare import prepare_module_for_target
 from tests.python.owned_regression_support import explicit_owned_runtime
 from tests.python.process_timeout import run_process_group_timeout
@@ -51,9 +51,15 @@ def _win64_context(monkeypatch):
     monkeypatch.setenv("PCC_SELF_TARGET_PASS_TRANSPORT", "text")
 
 
+# The unwinder enters no function of these tests.
+NO_LANDING = object.__new__(IndexedFunctionKernel)
+NO_LANDING.call_texts = ()
+
+
 def _frame():
     return SimpleNamespace(
-        name="probe", frame_size=256, platform_frame_extra=240,
+        name="probe", frame_size=256, platform_frame_extra=240, unwind_mark="",
+        indexed_kernel=NO_LANDING,
         alloca_slots={"root": AllocaInfo(24, PTR)},
         value_slots={
             "r9": SlotInfo(40, I64), "rcx": SlotInfo(48, I64),

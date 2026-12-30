@@ -124,7 +124,8 @@ def test_method_variadics_use_body_carriers(kind):
 
 @pytest.mark.parametrize("argument,entry,other", (
     ("value=3", "py_obj_call_keywords_borrowed_roots", "py_obj_call_slots"),
-    ('**{"value": 3}', "py_obj_call_slots", "py_obj_call_keywords_borrowed_roots"),
+    ('**{"value": 3}', "py_obj_call_keywords_borrowed_roots", "py_obj_call_slots"),
+    ('**dict(value=3)', "py_obj_call_slots", "py_obj_call_keywords_borrowed_roots"),
 ))
 def test_scalar_variadic_calls_bind_and_forward_pointer_carriers(argument, entry, other):
     text = _emit('''def target(*parts: int, **named: int):

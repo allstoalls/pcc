@@ -158,7 +158,8 @@ class TrackingState:
         assert any(slot is self.globals[name] for name in (
             "pcc_gc_tracked_node_pool_count", "py_gc_tracked_count",
             "pcc_gc_tracking_flag_mode", "pcc_gc_tracking_materialized",
-            "pcc_gc_full_view_active",
+            "pcc_gc_full_view_active", "pcc_gc_tracking_young_bit",
+            "py_gc_threshold0",
         ))
         return slot[offset]
 
@@ -166,6 +167,10 @@ class TrackingState:
         if obj is self.memory.obj:
             return self.memory.load(obj, offset, order)
         assert order == "acquire"
+        if obj is self.node:
+            # Another thread's collection may set phase bits of a linked node.
+            assert offset == self.layout["_NODE_REACHABLE"]
+            return obj[offset]
         return self.counter(obj, offset)
 
     def cas32(self, obj, offset, expected, desired, order, fail_order):

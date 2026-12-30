@@ -102,7 +102,7 @@ class FileRuntime(Runtime):
         self.ns['_registry_acquire']=acquire_outside_blocking_calls
         self.load(ROOT/'pcc/runtime/py/py_file.py')
         self.load_selected(ROOT/'pcc/runtime/py/freestanding_errno.py',
-                           {'pcc_errno_exception_kind'})
+                           {'pcc_errno_exception_kind','pcc_errno_public'})
         self.load_selected(ROOT/'pcc/runtime/py/py_os_mkdir.py',
                            {'_os_append','_mkdir_error','py_os_fspath'})
         self.install_integer_runtime()

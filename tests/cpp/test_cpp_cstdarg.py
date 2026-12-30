@@ -149,12 +149,6 @@ def test_record_array_storage_does_not_claim_nontrivial_or_static_lifetimes(sour
     assert error.value.code==code
 
 
-def test_variadic_definition_execution_does_not_borrow_another_target_abi():
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='x86_64-pc-windows-msvc').parse('int f(int n,...){return n;}')
-    assert error.value.code=='cpp.unsupported.varargs-target'
-
-
 CROSS_TU=(
     ('provider.cpp',HEADER+'int take(int tag,...){va_list ap;va_start(ap,tag);int n=va_arg(ap,int);va_end(ap);return n;}'),
     ('caller.cpp','int take(int,...);int cpp_test_entry(){return take(0,42);}'),

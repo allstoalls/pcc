@@ -90,7 +90,6 @@ in `TreeBuilder.close()`, which refuses a tree without an element.
 | `Lib/pdb.py` | 142635 | `12e17671498807d412f2463381e89550406be6f8bc0033550949aabd0e4d7960` |
 | `Lib/pickletools.py` | 95082 | `6f8b8bdd681d07e3d27add2d92e13d5b49492232d4c110fe8d64265226480d94` |
 | `Lib/pkgutil.py` | 16578 | `5df90db7c9682e3738e2b63cf105628d740fb8a461d15c90f8da3e2bbd224fc0` |
-| `Lib/platform.py` | 46704 | `6eea3ae748e936f61d298469b77086c07c0387117809f4864dfd48002648463c` |
 | `Lib/plistlib.py` | 30372 | `3ce0261737a709d18cfb9575918b1aeded331ce6e5268116dedeade044c6c581` |
 | `Lib/poplib.py` | 14727 | `a6ffff188814b56d95b043c31d9e0dfee51ac6d6e92afe74ab070cb6136b076f` |
 | `Lib/pprint.py` | 35949 | `fa053614940cf0021d688cf30bef1cdf6bd571887340931cea98b0ab3824f0fa` |
@@ -114,7 +113,6 @@ in `TreeBuilder.close()`, which refuses a tree without an element.
 | `Lib/socket.py` | 37843 | `5505ab72fad4d3f96becab4510cf3c6c9df902078a0b3d170f53cf0bfe641d28` |
 | `Lib/socketserver.py` | 28334 | `e13cc60543946045479cbd093005fd31bea2deee8bce300ddd5ad7c54f4f76d6` |
 | `Lib/ssl.py` | 55465 | `52c1bcf21c99e466b18452551bfc0c2d8bc592dbe3559dfec5041d147d228e95` |
-| `Lib/stat.py` | 6753 | `f83dea46958993c0e4b2a83b7d635d79a60c999b15805649195337eff774ba18` |
 | `Lib/statistics.py` | 62238 | `a37d2238bf63d464b16aaa76e017061bd06061a56b7d49ebf9da987513382bc5` |
 | `Lib/stringprep.py` | 27004 | `8af662ca53f21d5f29f4ddaf8866d62472f1368b3ca6d422aff7b8c10b460a9e` |
 | `Lib/subprocess.py` | 102766 | `73010bcf88746953cd8d59f4118efd985e35d8bd4e8ba0ac4b6ccc72a257721a` |

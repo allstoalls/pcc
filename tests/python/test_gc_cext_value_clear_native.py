@@ -52,6 +52,7 @@ static void dealloc(PyObject *self){
     Probe *p=(Probe *)self;
     retired++;
     Py_XDECREF(p->child);p->child=0;
+    PyObject_GC_Del(self);
 }
 static void finalize(PyObject *self){(void)self;finalizers++;}
 static PyTypeObject Type={

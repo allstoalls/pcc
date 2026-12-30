@@ -10,6 +10,8 @@ import platform
 import re
 import sys
 
+import pytest
+
 from tests.cpp.owned_execution import (
     ENTRY,
     TARGET as LINUX_TARGET,
@@ -146,11 +148,9 @@ def link_main_object(data, target, ir_texts=(), *, test_support_objects=()):
     ``ir_texts`` is its IR, which tells whether it needs the C++ runtime.
     """
     if target == DARWIN_TARGET:
-        from pcc.backend.macho_exec import link_executable
-
         if test_support_objects:
             raise ValueError("explicit ELF test support is not a Darwin runtime")
-        return link_executable([data, *exception_support(ir_texts)])
+        return _link_with_system_library([data, *exception_support(ir_texts)])
     from tests.cpp.static_runtime import memory_objects, runtime_objects
     support, memory = runtime_objects(target, ir_texts), memory_objects(target, ir_texts)
     # Explicit observer/test objects do not select the thread-storage runtime.
@@ -160,6 +160,16 @@ def link_main_object(data, target, ir_texts=(), *, test_support_objects=()):
     if target == LINUX_TARGET:
         return linux_x86_main_object(data, support, extras)
     raise ValueError("unsupported C++ test target: " + target)
+
+
+def _link_with_system_library(objects):
+    """A Darwin program of the C++ frontend's objects, without the owned runtime."""
+    from pcc.backend.macho_exec import link_executable
+    from tests.darwin_system_library import lend_system_library
+
+    with pytest.MonkeyPatch.context() as patch:
+        lend_system_library(patch)
+        return link_executable(objects)
 
 
 def exception_support(ir_texts):
@@ -183,11 +193,9 @@ def compile_native_cpp(units) -> HostArtifact:
                                           compiled.entry_symbol, observe=True,
                                           thread_storage=bool(support))
         return HostArtifact(compiled.ir, compiled.objects, executable)
-    from pcc.backend.macho_exec import link_executable
-
     observer = darwin_observer_object(compiled.entry_symbol)
     support = exception_support(compiled.ir)
-    executable = link_executable([observer, *compiled.objects, *support])
+    executable = _link_with_system_library([observer, *compiled.objects, *support])
     return HostArtifact(
         compiled.ir, compiled.objects, executable,
         owner="host-python/pcc-cpp/pcc-self/pcc-macho",

@@ -46,6 +46,7 @@ class BodyModel:
             "f64_signbit": lambda a: struct.pack("<d", a)[7] >> 7,
             "va_start": lambda: self.args, "va_end": self.end, "va_cursor": lambda ap: ap,
             "pcc_errno_set": self.set_errno,
+            "pcc_errno_public": lambda number: number,
             "target_sys_platform": lambda: self.bytes(b"linux\0"),
         }
         for name in ("va_arg_i32", "va_arg_u32", "va_arg_i64", "va_arg_ptr", "va_arg_f64"):

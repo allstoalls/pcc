@@ -895,9 +895,6 @@ class Lowerer:
         # Counts are evaluated once after the already captured left operand.
         amount = self.expression(expr.args[1])
         if integer_signed(expr.args[1].type):
-            if not self.builtin_io.owned:
-                raise UnsupportedGo(expr.token, "go.unsupported.negative-shift-panic",
-                                    "dynamic signed shifts require owned terminal panic support")
             from pcc.frontends.go.runtime_provider import NEGATIVE_SHIFT_ERROR
             panic = self.function.append_basic_block("negative_shift_count")
             shift = self.function.append_basic_block("nonnegative_shift_count")

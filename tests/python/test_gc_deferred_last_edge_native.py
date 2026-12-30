@@ -39,7 +39,7 @@ static void observe(int kind) {
     printf("mode=%d kind=%d table=%d world=%d no-park=%d worker=%d\n",
         mode,kind,table,world,park,worker_done);
 }
-static void probe_dealloc(PyObject *self) { observe(((Probe*)self)->kind); }
+static void probe_dealloc(PyObject *self) { observe(((Probe*)self)->kind);PyObject_GC_Del(self);}
 static PyTypeObject ProbeType={
     PyVarObject_HEAD_INIT(NULL,0)
     .tp_name="pcc_probe.LastEdge",

@@ -197,21 +197,8 @@ def test_import_capability_codes_are_file_graph_boundaries():
         assert caught.value.code=='go.unsupported.'+suffix
 
 
-TARGET_LIMITED_CASES = ((GRADUATED_SIGNED_SHIFT_CASE, "arm64-apple-darwin"),)
-
-
-@pytest.mark.parametrize("case,target", TARGET_LIMITED_CASES)
-def test_platform_limited_capability_has_an_exact_unqualified_witness(case, target):
-    name, source = case
-    with pytest.raises(UnsupportedGo) as caught:
-        compile_go(source, filename="platform.go", target_triple=target)
-    assert caught.value.code == "go.unsupported." + name
-    assert caught.value.filename == "platform.go" and caught.value.line > 0
-
-
 def test_registry_has_no_unused_codes_and_every_code_has_one_canonical_feature():
-    expected=({'go.unsupported.'+name for _,name,_ in ACTIVE_CASES}
-              | {'go.unsupported.'+case[0] for case, _ in TARGET_LIMITED_CASES})
+    expected={'go.unsupported.'+name for _,name,_ in ACTIVE_CASES}
     assert expected==set(UNIMPLEMENTED_FEATURES)
     assert len(set(UNIMPLEMENTED_FEATURES.values()))==len(UNIMPLEMENTED_FEATURES)
     with pytest.raises(ValueError,match='unknown Go capability'):

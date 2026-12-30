@@ -54,10 +54,10 @@ def test_apple_cursor_contracts_fail_before_emission(body, code):
     assert error.value.code == code
 
 
-def test_the_windows_va_list_abi_stays_explicit():
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='x86_64-pc-windows-msvc').parse('int f(int n,...){return n;}')
-    assert error.value.code == 'cpp.unsupported.varargs-target'
+@pytest.mark.parametrize('target', ('x86_64-pc-windows-msvc', 'wasm64-unknown-unknown'))
+def test_windows_and_wasm64_have_the_char_pointer_cursor(target):
+    text = preprocess_cpp('#include <cstdarg>\nint f(int n,...){va_list ap;va_start(ap,n);return va_arg(ap,int);}', target_triple=target)
+    assert CppParser(target_triple=target).parse(text).ext
 
 
 MAIN = '\n#include <cstdio>\nint main(){std::printf("%d\\n", cpp_test_entry());return 0;}\n'

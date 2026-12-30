@@ -7,9 +7,13 @@ not Darwin execution or the five-GC extension lifetime boundary.
 
 from __future__ import annotations
 
+import ctypes
 import hashlib
+import re
 import struct
+import sys
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 from pcc.backend import BackendUnavailable, macho_exec, macho_shared
@@ -574,6 +578,26 @@ class ExtensionSymbolTests(unittest.TestCase):
                           host_import_symbols=inventory + ("_unused_host_api",)),
             image,
         )
+
+    @unittest.skipUnless(sys.platform == "darwin", "asks libSystem for the names")
+    def test_every_system_function_of_the_library_is_admitted(self):
+        """A module that declares a function outside the inventory does not link."""
+        from pcc.backend.darwin_platform_abi import DARWIN_SYSTEM_ABI
+        from pcc.frontends.python.owned_runtime_build import runtime_modules
+
+        root = Path(macho_exec.__file__).resolve().parents[1]
+        runtime = root / "runtime/py"
+        built = {runtime / (name + ".py") for name in runtime_modules(str(root / "runtime"), "arm64-apple-darwin")}
+        library = {path for path in (root / "stdlib").rglob("*.py")
+                   if not re.search("linux|windows|wasm", path.name)}
+        text = {path: path.read_text(encoding="utf-8") for path in (built | library) if path.is_file()}
+        defined = {name for source in text.values()
+                   for name in re.findall(r"""c_abi(?:_typed)?_export\(\s*["'](\w+)["']""", source)}
+        system = ctypes.CDLL(None)
+        missing = {name: path.name for path, source in text.items()
+                   for name in re.findall(r"""\bextern(?:_optional)?\(\s*["'](\w+)["']""", source)
+                   if name not in defined and "_" + name not in DARWIN_SYSTEM_ABI and hasattr(system, name)}
+        self.assertEqual(missing, {})
 
     def test_host_inventory_cannot_supply_a_local_definition(self):
         with self.assertRaises((LinkError, BackendUnavailable)):

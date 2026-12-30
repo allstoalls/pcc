@@ -573,7 +573,6 @@ def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):
 
 
 @pytest.mark.parametrize('source', ('void f(){throw 1;}', 'void f(){try{}catch(...){}}'))
-def test_windows_has_no_unwinder(source):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='x86_64-pc-windows-msvc').parse(source, 'unit.cpp')
-    assert error.value.code == 'cpp.unsupported.exceptions'
+def test_windows_and_wasm64_have_an_unwinder(source):
+    for target in ('x86_64-pc-windows-msvc', 'wasm64-unknown-unknown'):
+        assert CppParser(target_triple=target).parse(source, 'unit.cpp').ext

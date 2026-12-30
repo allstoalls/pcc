@@ -145,7 +145,9 @@ class ErrorMemory(DecodeMemory):
                  pcc_platform_abort=lambda: pytest.fail('exception root registration failed'),
                  py_handled_exception_slot=lambda: self.handled,
                  pcc_gc_unpin=self.unpin, pcc_gc_note_write_barrier=lambda *_: None,
-                 errno_message=self.errno_message)
+                 errno_message=self.errno_message,
+                 # The model is a Unix runtime: its numbers are the public ones.
+                 pcc_errno_public=lambda number: number)
         bodies(ROOT / 'pcc/runtime/py/py_exc_match.py', n)
         tls = n.copy()
         bodies(ROOT / 'pcc/runtime/py/py_exc_tls.py', tls)

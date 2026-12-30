@@ -179,6 +179,7 @@ def test_single_collector_marks_gc_nodes_not_object_headers(subset):
     nodes = {obj: {16: bits} for obj, bits in zip(objects, original, strict=True)}
     globals_ = {
         "pcc_gc_full_marking": {0: 0},
+        "pcc_gc0_cext_edge_mode": {0: 0},
         "pcc_gc_backend0_subset_active": {0: int(subset)},
     }
     visited = []
@@ -199,15 +200,20 @@ def test_single_collector_marks_gc_nodes_not_object_headers(subset):
         "py_gc_index_find": lambda obj: nodes.get(object_names[obj]),
         "stack_alloc": lambda n: {},
         "load_i32": lambda base, index: base[index],
+        "atomic_load_i32": lambda base, index, order: base[index],
         "load_i64": lambda base, index: base[index],
         "load_ptr": lambda base, index: base[index],
         "store_i32": store, "store_i64": store, "store_ptr": store,
         "pcc_gc_load_ptr": lambda owner, slot: slot,
         "pcc_gc_visit_object_slots": visit,
+        # The runtime passes its visitors by their exported names.
+        "function_addr": lambda name: namespace[name],
     }
     load_functions(RUNTIME / "freestanding_gc_backend0_slots.py",
-                   ("pcc_gc_backend0_mark_reachable", "pcc_gc_backend0_is_unreachable"),
+                   ("pcc_gc_backend0_mark_reachable", "pcc_gc_backend0_is_unreachable",
+                    "_in_collection", "_readonly_edges", "pcc_gc_backend0_mark_slot", "_mark_value"),
                    namespace)
+    namespace["pcc_gc_backend0_mark_value"] = namespace["_mark_value"]
     mark = namespace["pcc_gc_backend0_mark_reachable"]
     is_unreachable = namespace["pcc_gc_backend0_is_unreachable"]
     mark(headers["root"])

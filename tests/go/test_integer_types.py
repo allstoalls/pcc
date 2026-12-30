@@ -103,7 +103,7 @@ def test_giant_decimal_literal_gets_frontend_precision_diagnostic_not_host_int_e
     "x86_64", "x86_64-unknown-imaginary", "x86_64--linux-gnu",
     "x86_64-unknown-linux-gnu-extra", "x86_64-unknown-linux-unknownabi",
     'x86_64-unknown-linux-gnu\"\nsource_filename = \"injected',
-    "x86_64-pc-windows-msvc", "aarch64-unknown-freebsd", None,
+    "aarch64-pc-windows-msvc", "wasm32-unknown-unknown", "aarch64-unknown-freebsd", None,
 ])
 def test_unsupported_or_malformed_target_never_reaches_ir(target, monkeypatch):
     from pcc.frontends.go.lowering import Lowerer
@@ -118,6 +118,7 @@ def test_unsupported_or_malformed_target_never_reaches_ir(target, monkeypatch):
     "x86_64-linux", "x86_64-linux-gnu", "x86_64-unknown-linux-musl",
     "amd64-unknown-linux-gnu", "aarch64-linux-gnu", "arm64-unknown-linux-musl",
     "arm64-apple-darwin25.0", "aarch64-apple-macosx15.0",
+    "x86_64-pc-windows-msvc", "wasm64-unknown-unknown",
 ])
 def test_explicit_64_bit_target_aliases_keep_original_target_identity(target):
     module = compile_go(program("var p uintptr;_ = p"), target_triple=target)

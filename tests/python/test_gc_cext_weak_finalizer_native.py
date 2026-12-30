@@ -59,7 +59,7 @@ static int clear(PyObject *self){
     }
     Py_CLEAR(p->child);return 0;
 }
-static void dealloc(PyObject *self){Probe *p=(Probe *)self;retired++;Py_XDECREF(p->child);p->child=0;}
+static void dealloc(PyObject *self){Probe *p=(Probe *)self;retired++;Py_XDECREF(p->child);p->child=0;PyObject_GC_Del(self);}
 static PyTypeObject PlainType={PyVarObject_HEAD_INIT(NULL,0)
     .tp_name="pcc_probe.PlainDirect",.tp_basicsize=sizeof(Probe),
     .tp_flags=Py_TPFLAGS_DEFAULT|Py_TPFLAGS_HAVE_GC|PCC_TPFLAGS_MANAGED_DEALLOC,

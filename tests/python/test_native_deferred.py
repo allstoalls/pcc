@@ -152,7 +152,7 @@ def test_wrapper_preserves_coordinator_status_after_successful_check(
     assert capsys.readouterr() == ("", "")
 
 
-@pytest.mark.parametrize("platform", ["linux", "win32"])
+@pytest.mark.parametrize("platform", ["linux"])
 def test_wrapper_preserves_same_compiler_continuation_after_successful_check(
     tmp_path, monkeypatch, capsys, platform,
 ):
@@ -189,8 +189,9 @@ def test_wrapper_preserves_same_compiler_continuation_after_successful_check(
 
 @pytest.mark.parametrize("phase", ["codegen", "link"])
 @pytest.mark.parametrize("status", [0, 23, -15])
-def test_darwin_wrapper_waits_for_same_compiler_and_retains_status(
-    tmp_path, monkeypatch, phase, status,
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+def test_wrapper_waits_for_same_compiler_and_retains_status(
+    tmp_path, monkeypatch, phase, status, platform,
 ):
     from scripts import run_pcc_native_deferred as wrapper
 
@@ -209,7 +210,7 @@ def test_darwin_wrapper_waits_for_same_compiler_and_retains_status(
         return subprocess.CompletedProcess(command, status if len(calls) == 3 else 0)
 
     monkeypatch.setenv("PCC_STAGE2_LINK_PHASE_TIMING", "1")
-    monkeypatch.setattr(wrapper.sys, "platform", "darwin")
+    monkeypatch.setattr(wrapper.sys, "platform", platform)
     monkeypatch.setattr(wrapper.os, "execv", lambda *_: pytest.fail("exec discards waited CPU"))
     monkeypatch.setattr(wrapper.subprocess, "run", run)
     args = [compiler, str(codegen), str(link), "--", compiler, "source with spaces"]

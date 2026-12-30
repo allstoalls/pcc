@@ -5,6 +5,14 @@ names, including the Mach-O underscore. Keep the platform and the freestanding
 C function inventories separate even when Linux implements an OS entry itself.
 """
 
+# C11's complex functions. The runtime on Darwin has no implementation of its
+# own, so a C program takes them from the system, as it does the environment
+# of floating point below.
+_COMPLEX = """
+cabs cacos cacosh carg casin casinh catan catanh ccos ccosh cexp cimag clog conj
+cpow cproj creal csin csinh csqrt ctan ctanh
+""".split()
+
 DARWIN_SYSTEM_ABI = frozenset("""
 ___error ___stack_chk_fail ___stack_chk_guard __tlv_bootstrap
 _backtrace _backtrace_symbols _backtrace_symbols_fd
@@ -39,6 +47,7 @@ _if_freenameindex _if_indextoname _if_nameindex _if_nametoindex
 _getsockname _getsockopt _kevent _kqueue _listen _poll _recv _recvfrom
 _recvmsg _select _send _sendfile _sendmsg _sendto _sethostname _setsockopt
 _shutdown _socket _socketpair
+_closelog _openlog _setlogmask _syslog _uuid_generate_time
 _utimes _getpwuid _getgrent _getgrgid_r _getgrnam_r _getpwent _getpwnam_r _getpwuid_r
 _endgrent _endpwent _setgrent _setpwent
 _confstr _execve _fork _getegid _geteuid _getgid _getgrouplist _getgroups
@@ -66,4 +75,4 @@ _pthread_rwlock_init _pthread_rwlock_rdlock _pthread_rwlock_tryrdlock
 _pthread_rwlock_trywrlock _pthread_rwlock_unlock _pthread_rwlock_wrlock
 _pthread_self _pthread_setname_np _pthread_setspecific _pthread_sigmask
 _pthread_threadid_np _sched_get_priority_max _sched_get_priority_min _sched_yield
-""".split())
+""".split() + ["_" + name + kind for name in _COMPLEX for kind in ("", "f", "l")])

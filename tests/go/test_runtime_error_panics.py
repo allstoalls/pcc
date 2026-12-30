@@ -125,13 +125,13 @@ func main() {
 """
 
 
-def test_signed_shift_guards_before_the_clamped_shift_and_keeps_other_targets_closed():
-    text = str(compile_go(SIGNED_SHIFT_SOURCE, "signed.go"))
+@pytest.mark.parametrize("target", [
+    "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "arm64-apple-darwin", "x86_64-pc-windows-msvc", "wasm64-unknown-unknown",
+])
+def test_signed_shift_guards_before_the_clamped_shift_on_every_target(target):
+    text = str(compile_go(SIGNED_SHIFT_SOURCE, "signed.go", target_triple=target))
     assert "negative_shift_count" in text and "icmp slt i16" in text
     assert "select i1" in text and "ashr i8" in text
-    with pytest.raises(UnsupportedGo, match="owned Linux terminal panic") as caught:
-        compile_go(SIGNED_SHIFT_SOURCE, "signed.go", target_triple="arm64-apple-darwin")
-    assert caught.value.code == "go.unsupported.negative-shift-panic"
 
 
 @pytest.mark.integration

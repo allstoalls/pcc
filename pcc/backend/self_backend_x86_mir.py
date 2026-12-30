@@ -310,7 +310,8 @@ def _machine_constraints(kernel: IndexedFunctionKernel, metadata: CompilerInt4, 
         special = False
         indirect_result = 0
         result_register = 0 if _scalar_width(kernel, header.first) else -1
-        if kernel.type_header(header.first).first in (TYPE_KIND_FP, TYPE_KIND_STRUCT, TYPE_KIND_ARRAY):
+        type_header = kernel.type_header(header.first)
+        if type_header.first in (TYPE_KIND_FP, TYPE_KIND_STRUCT, TYPE_KIND_ARRAY):
             returned = kernel.type_desc(header.first)
             if abi.windows or _scalar_width(kernel, header.first) < 0 and not _record_size(returned):
                 return None
@@ -323,7 +324,8 @@ def _machine_constraints(kernel: IndexedFunctionKernel, metadata: CompilerInt4, 
             argument = kernel.call_arg(header.fourth + index)
             if argument.fourth or argument.first < 0:
                 return None
-            if kernel.type_header(argument.first).first in (TYPE_KIND_FP, TYPE_KIND_STRUCT, TYPE_KIND_ARRAY):
+            type_header = kernel.type_header(argument.first)
+            if type_header.first in (TYPE_KIND_FP, TYPE_KIND_STRUCT, TYPE_KIND_ARRAY):
                 if abi.windows or (_scalar_width(kernel, argument.first) < 0
                                    and not _record_size(kernel.type_desc(argument.first))):
                     return None
@@ -331,7 +333,10 @@ def _machine_constraints(kernel: IndexedFunctionKernel, metadata: CompilerInt4, 
             elif _scalar_width(kernel, argument.first) <= 0:
                 return None
         if special:
-            types = [kernel.type_desc(kernel.call_arg(header.fourth + index).first) for index in range(span.first)]
+            types = []
+            for index in range(span.first):
+                argument = kernel.call_arg(header.fourth + index)
+                types.append(kernel.type_desc(argument.first))
             return abi.caller_mask, _argument_registers(types, abi, indirect_result), result_register, False
         fixed = tuple(abi.argument_registers[index] if index < len(abi.argument_registers) else -1
                       for index in range(span.first))
@@ -410,7 +415,8 @@ def _frame_part(kernel: IndexedFunctionKernel, values: list, ins: int, block_id:
         return None
     place = values[base].place
     distance += values[base].displacement
-    if not 0 <= distance < kernel.type_span(kernel.alloca_type_id(place)).third:
+    place_span = kernel.type_span(kernel.alloca_type_id(place))
+    if not 0 <= distance < place_span.third:
         return None
     return place, distance
 

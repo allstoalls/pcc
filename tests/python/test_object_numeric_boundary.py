@@ -135,11 +135,9 @@ class ModuloProtocolMemory(SelectionMemory):
         result.value = value
         return result
 
-    def call_slots(self, callable_slot, args_slot, kwargs_slot, result_slot):
-        function = self.read(callable_slot, 0)
-        arguments = self.read(args_slot, 0)
-        values = [self.read(arguments, 24 + index * 8)
-                  for index in range(self.read(arguments, 16))]
+    def invoke_selection(self, function, values, kwargs_slot, result_slot):
+        """The callback of a call by slots and of one by operands."""
+        assert kwargs_slot is None or self.read(kwargs_slot, 0) in (None, self.none)
         self.collect('callback')
         assert function.alive and function.leases > 0
         assert all(value.alive and value.leases > 0 for value in values)

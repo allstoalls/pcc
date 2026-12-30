@@ -37,7 +37,6 @@ UNIMPLEMENTED_FEATURES = {
     'go.unsupported.function-values': 'go.capability.function-values',
     'go.unsupported.owned-runtime-surface': 'go.capability.owned-runtime-surface',
     'go.unsupported.method-values': 'go.capability.method-values',
-    'go.unsupported.negative-shift-panic': 'go.capability.negative-shift-panic',
     'go.unsupported.package-initialization': 'go.capability.package-initialization',
     'go.unsupported.pointer-escape': 'go.capability.pointer-escape',
     'go.unsupported.pointer-signatures': 'go.capability.pointer-signatures',

@@ -157,7 +157,7 @@ save.exit:
 
     for old, new, expected in (
         ("%cell0, i64 %owned64", "%cell1, i64 %owned64", "clear the transferred owner"),
-        ("i64 %owned64)", "i64 1)", "feed just one frame move"),
+        ("i64 %owned64)", "i64 1)", "feed just one move or clear"),
         ("[ 0, %normal ]", "[ 1, %normal ]", "clear the transferred owner"),
     ):
         assert text.count(old) == 1

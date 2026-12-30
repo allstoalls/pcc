@@ -1683,23 +1683,19 @@
       "evidence": []
     },
     {
-      "id": "go.capability.negative-shift-panic",
+      "id": "go.negative-shift-panic",
       "title": "Negative shift panic",
       "chapter_ids": [
         "arithmetic"
       ],
-      "scope": "Linux dynamic signed shifts check the negative count after source-order evaluation and before the clamped shift. Other targets and general unwind or recover remain unadmitted.",
-      "status": "explicitly_unimplemented",
+      "scope": "A dynamic signed shift checks its count after source-order evaluation and before the clamped shift, on every admitted target. Recover remains unadmitted.",
+      "status": "supported",
       "tests": [
-        "tests/go/test_runtime_error_panics.py::test_signed_shift_guards_before_the_clamped_shift_and_keeps_other_targets_closed",
+        "tests/go/test_runtime_error_panics.py::test_signed_shift_guards_before_the_clamped_shift_on_every_target",
         "tests/go/test_runtime_error_panics.py::test_signed_dynamic_shifts_match_official_go_and_terminal_line",
-        "tests/go/test_diagnostics.py::test_platform_limited_capability_has_an_exact_unqualified_witness",
-        "tests/go/test_diagnostics.py::test_capability_codes_are_explicit_source_located_and_fail_before_ir",
-        "tests/go/test_diagnostics.py::test_registry_and_feature_ledger_are_bijective_and_source_hash_bound"
+        "tests/go/test_go_cli_program.py::test_program"
       ],
-      "diagnostics": [
-        "go.unsupported.negative-shift-panic"
-      ],
+      "diagnostics": [],
       "evidence": []
     },
     {
@@ -3981,7 +3977,7 @@
         "feature_id": "go.capability.map-storage",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -3989,7 +3985,7 @@
         "feature_id": "go.capability.array-bounds-panic",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -3997,7 +3993,7 @@
         "feature_id": "go.capability.array-element-types",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4005,7 +4001,7 @@
         "feature_id": "go.capability.blank-method-declarations",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4013,7 +4009,7 @@
         "feature_id": "go.capability.blank-package-variables",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4021,7 +4017,7 @@
         "feature_id": "go.capability.blank-struct-fields",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4029,7 +4025,7 @@
         "feature_id": "go.capability.builtin-io",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4037,7 +4033,7 @@
         "feature_id": "go.capability.complex-types",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4045,7 +4041,7 @@
         "feature_id": "go.capability.dynamic-string-concatenation",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4053,7 +4049,7 @@
         "feature_id": "go.capability.dynamic-string-conversion",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4061,7 +4057,7 @@
         "feature_id": "go.capability.embedded-fields",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4069,7 +4065,7 @@
         "feature_id": "go.capability.floating-types",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4077,7 +4073,7 @@
         "feature_id": "go.capability.generic-boundaries",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4085,7 +4081,7 @@
         "feature_id": "go.capability.interface-types",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4093,7 +4089,7 @@
         "feature_id": "go.capability.limit-array-elements",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4101,7 +4097,7 @@
         "feature_id": "go.capability.limit-constant-precision",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4109,7 +4105,7 @@
         "feature_id": "go.capability.limit-function-arity",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4117,7 +4113,7 @@
         "feature_id": "go.capability.limit-generic-instances",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4125,7 +4121,7 @@
         "feature_id": "go.capability.limit-record-layout",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4133,7 +4129,7 @@
         "feature_id": "go.capability.limit-string-bytes",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4141,7 +4137,7 @@
         "feature_id": "go.capability.limit-struct-fields",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4149,7 +4145,7 @@
         "feature_id": "go.capability.limit-type-expansion",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4157,7 +4153,7 @@
         "feature_id": "go.capability.linkname-directives",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4165,7 +4161,7 @@
         "feature_id": "go.capability.local-type-declarations",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4173,7 +4169,7 @@
         "feature_id": "go.capability.defer",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4181,7 +4177,7 @@
         "feature_id": "go.capability.goroutines",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4189,7 +4185,7 @@
         "feature_id": "go.capability.channel-storage",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4197,7 +4193,7 @@
         "feature_id": "go.capability.select",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4205,7 +4201,7 @@
         "feature_id": "go.capability.external-function-owner",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4213,7 +4209,7 @@
         "feature_id": "go.capability.function-values",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4221,7 +4217,7 @@
         "feature_id": "go.capability.owned-runtime-surface",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4229,15 +4225,7 @@
         "feature_id": "go.capability.method-values",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
-        }
-      },
-      {
-        "code": "go.unsupported.negative-shift-panic",
-        "feature_id": "go.capability.negative-shift-panic",
-        "source": {
-          "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4245,7 +4233,7 @@
         "feature_id": "go.capability.package-initialization",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4253,7 +4241,7 @@
         "feature_id": "go.capability.pointer-composite-address",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4261,7 +4249,7 @@
         "feature_id": "go.capability.pointer-conversions",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4269,7 +4257,7 @@
         "feature_id": "go.capability.pointer-escape",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4277,7 +4265,7 @@
         "feature_id": "go.capability.pointer-iteration-identity",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4285,7 +4273,7 @@
         "feature_id": "go.capability.pointer-nil",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4293,7 +4281,7 @@
         "feature_id": "go.capability.pointer-signatures",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4301,7 +4289,7 @@
         "feature_id": "go.capability.pointer-storage",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4309,7 +4297,7 @@
         "feature_id": "go.capability.predeclared-shadowing",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4317,7 +4305,7 @@
         "feature_id": "go.capability.slice-storage",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4325,7 +4313,7 @@
         "feature_id": "go.capability.string-bounds-panic",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       },
       {
@@ -4333,7 +4321,7 @@
         "feature_id": "go.capability.unsafe-operations",
         "source": {
           "path": "pcc/frontends/go/diagnostics.py",
-          "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+          "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
         }
       }
     ],

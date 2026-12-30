@@ -55,6 +55,7 @@ static void probe_dealloc(PyObject *self) {
         Py_SET_REFCNT(self,1);
         saved=self;
     }
+    PyObject_GC_Del(self);
 }
 static PyTypeObject ProbeType={
     PyVarObject_HEAD_INIT(NULL,0)

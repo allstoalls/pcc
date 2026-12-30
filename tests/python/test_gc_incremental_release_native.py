@@ -53,6 +53,7 @@ static void dealloc(PyObject *self) {
         pcc_py_gc_minor_graph_unlock();
         if(pcc_gc_backend0_full_drain_releases()!=1) bad=1;
     }
+    PyObject_GC_Del(self);
 }
 static PyTypeObject ProbeType={
     PyVarObject_HEAD_INIT(NULL,0)

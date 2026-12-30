@@ -27,7 +27,8 @@ that bring them back.
 | `nt` | finite port | The Windows functions of `os` that the runtime has. `dup`, `pipe` and `rename` raise `NotImplementedError`; the others of CPython's are absent. |
 | `errno` | complete | CPython's names and numbers for macOS, Linux and Windows |
 | `posixpath`, `ntpath`, `genericpath` | port | CPython 3.15's files; `expandvars` scans the text without `re`, and `commonprefix` warns without `warnings` |
-| `stat` | port | CPython 3.15's file, unchanged; see `unchanged_modules.README.md` |
+| `stat` | port | CPython 3.15's file, with the reparse tags of Windows in it, which CPython has in `_stat` |
+| `platform` | port | CPython 3.15's file. On Windows the version comes from the system call, not from the `ver` command |
 | `pwd`, `grp` | port | macOS: the re-entrant functions of libSystem. Linux: `/etc/passwd` and `/etc/group`, without other name services. |
 | `io`, `_io` | port | CPython 3.15's `Lib/io.py`, see `unchanged_modules.README.md`, over a Python `_io`. The position that a text file's `tell()` gives is a plain offset, not CPython's cookie |
 | `asyncio` | port | CPython 3.15's `Lib/asyncio` on kqueue (macOS arm64), epoll (Linux x86_64 and arm64) or WSAPoll (Windows x86_64); see `asyncio.README.md` for what is absent. [Programs for each part](../../tests/python/test_native_asyncio_package.py) are compared with CPython; [stream tests](../../tests/python/test_native_asyncio_nonblocking_streams.py) cover readiness, backpressure, close and refused connections. |

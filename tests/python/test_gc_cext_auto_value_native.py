@@ -28,6 +28,7 @@ static int clear(PyObject *obj) {
 }
 static void dealloc(PyObject *obj) {
     Probe *p=(Probe*)obj;retired++;Py_XDECREF(p->child);p->child=0;
+    PyObject_GC_Del(obj);
 }
 static PyTypeObject Type={PyVarObject_HEAD_INIT(NULL,0)
     .tp_name="pcc_probe.AutomaticDirect",.tp_basicsize=sizeof(Probe),

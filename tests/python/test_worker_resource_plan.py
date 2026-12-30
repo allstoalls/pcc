@@ -1885,7 +1885,7 @@ def test_macos_failure_workflow_preserves_narrow_guard_evidence():
     assert "if: always()" in evidence
     assert "uses: actions/upload-artifact@v6" in evidence
     paths = evidence.split("          path: |\n", 1)[1].splitlines()
-    assert [path.strip() for path in paths if path.strip()] == [
+    assert [path.strip() for path in paths if path.strip() and not path.strip().startswith("#")] == [
         "build/bootstrap-pytest-self*/profile/stage*.result.json",
         "build/bootstrap-pytest-self*/profile/stage*.process.*/result.json",
         # Stage2/3 transports only the single collector's finite text evidence.

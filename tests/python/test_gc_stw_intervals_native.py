@@ -31,6 +31,7 @@ static int clear(PyObject *self){
 static void finalize(PyObject *self){(void)self;callback_wait();}
 static void dealloc(PyObject *self){
     Probe *p=(Probe *)self;Py_XDECREF(p->child);p->child=0;
+    PyObject_GC_Del(self);
 }
 static PyTypeObject ClearType={PyVarObject_HEAD_INIT(NULL,0)
     .tp_name="pcc_probe.ClearTiming",.tp_basicsize=sizeof(Probe),
