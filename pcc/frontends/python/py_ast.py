@@ -343,6 +343,20 @@ def is_python_scalar_annotation(annotation: Optional[Type]) -> bool:
     return annotation is not None and annotation.name in ("int", "float", "bool", "complex")
 
 
+def class_default_may_be_descriptor(annotation: Type | None, value: Expr) -> bool:
+    """An ordinary class can bind an object whose read has a different type.
+
+    A call can supply a descriptor or a declaration consumed by a metaclass.
+    Neither the annotation nor the call proves a builtin representation for
+    reads before an instance shadows the class attribute.
+    """
+    if not isinstance(value, Call):
+        return False
+    if isinstance(annotation, IntType):
+        return annotation.name == "int" and annotation.width == 64
+    return isinstance(annotation, (BoolType, FloatType, ComplexType, StrType, BytesType))
+
+
 def assignment_storage_annotation(annotation: Optional[Type], value: Expr,
                                   has_value: bool) -> Optional[Type]:
     """Keep annotation metadata separate from a nullable scalar value lane.

@@ -4290,7 +4290,13 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
         # must not lower iteration over a real tuple to py_list_get.
         saved_field_read_locals = ctx.field_read_locals
         ctx.field_read_locals = {}
+        from pcc.frontends.python.pipeline_exports import _class_is_dataclass
+        from pcc.frontends.python.py_ast import class_default_may_be_descriptor
+
         class_scope = _Scope(parent=scope, kind="class")
+        ordinary_class = (
+            not ctx.pointer_lane and not _class_has_valueclass_decorator(stmt) and not _class_is_dataclass(stmt)
+        )
         new_body: list = []
         for s in stmt.body:
             if (
@@ -4308,6 +4314,11 @@ def _infer_stmt(ctx: _InferCtx, scope: _Scope, stmt: Stmt) -> Stmt:
                 # explicit None initializers as real class assignments,
                 # including annotations naming scalar types.
                 new_body.append(s)
+                continue
+            if (ordinary_class and isinstance(s, Assign) and s.has_value
+                    and class_default_may_be_descriptor(_annotation_or_none(s), s.value)
+                    and len(s.targets) == 1 and isinstance(s.targets[0], Name)):
+                new_body.append(_infer_assign(ctx, class_scope, s, class_default=True))
                 continue
             if isinstance(s, FuncDef):
                 self_ty = ctx.class_types.get(stmt.name)
@@ -5728,7 +5739,9 @@ def _class_fields_from_def(
     from pcc.frontends.python.pipeline_exports import instance_field_assignment_statements
     from pcc.frontends.python.pipeline_exports import _class_is_dataclass, dataclass_marker, export_dataclass_factory_default
     from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
-    from pcc.frontends.python.py_ast import assignment_storage_annotation, is_python_scalar_annotation
+    from pcc.frontends.python.py_ast import (
+        assignment_storage_annotation, class_default_may_be_descriptor, is_python_scalar_annotation,
+    )
     from pcc.frontends.python.private_names import mangle_private_name
     import os
     import sys
@@ -5736,7 +5749,7 @@ def _class_fields_from_def(
     trace_fields = os.environ.get("PCC_DEBUG_FIELD_INFER", "") == "1"
 
     fields: list[tuple[str, Type]] = []
-    nullable_scalar_fields: set[str] = set()
+    boxed_default_fields: set[str] = set()
     class_none_defaults: set[str] = set()
     for base in bases:
         owner = _class_type_module(base)
@@ -5784,10 +5797,13 @@ def _class_fields_from_def(
                 storage_ty = assignment_storage_annotation(
                     field_ty, default if default is not None else body_stmt.value, body_stmt.has_value,
                 )
+                if (body_stmt.has_value and not ctx.pointer_lane and not _class_is_dataclass(stmt)
+                        and class_default_may_be_descriptor(field_ty, body_stmt.value)):
+                    storage_ty = TYPE_DYN
                 if storage_ty is not field_ty:
                     for target in body_stmt.targets:
                         if isinstance(target, Name):
-                            nullable_scalar_fields.add(target.ident)
+                            boxed_default_fields.add(target.ident)
                 field_ty = storage_ty
             for target in body_stmt.targets:
                 if isinstance(target, Name):
@@ -5936,7 +5952,7 @@ def _class_fields_from_def(
                         field_ty = DynType(name="dyn")
                     if trace_fields:
                         print("FIELD append", target.name, type(field_ty).__name__, widen_from_none, file=sys.stderr)
-                    if target.name in nullable_scalar_fields:
+                    if target.name in boxed_default_fields:
                         field_ty = TYPE_DYN
                     _append_field(fields, target.name, field_ty)
     # This schema describes every constructor path, not its final source
@@ -7085,7 +7101,7 @@ def _may_be_class_binding(ctx: _InferCtx, scope: _Scope, value: Expr) -> bool:
     return False
 
 
-def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign) -> Assign:
+def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign, class_default: bool = False) -> Assign:
     from pcc.frontends.python.py_ast import assignment_storage_annotation
     if not stmt.has_value:
         # A bare annotation neither reads a name nor overwrites its current
@@ -7151,6 +7167,11 @@ def _infer_assign(ctx: _InferCtx, scope: _Scope, stmt: Assign) -> Assign:
         bind_ty = existing_raw_ty
     elif storage_ann is not ann_ty:
         bind_ty = storage_ann
+    elif class_default and (isinstance(value.ty, DynType) or _declared_ordinary_class(ctx, value.ty)):
+        # The class namespace holds the descriptor or metaclass input
+        # itself. The field annotation can describe the later instance
+        # read. Retain both, including for the next class-body statement.
+        bind_ty = value.ty
     elif (scope is ctx.globals and isinstance(ann_ty, ClassType)
           and not ctx.freestanding and not ctx.runtime_port
           and _class_type_is_unresolved_shell(ann_ty)

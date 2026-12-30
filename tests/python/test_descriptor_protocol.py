@@ -24,6 +24,125 @@ import textwrap
 
 import pytest
 
+from tests.python import owned_regression_support
+
+explicit_owned_runtime = owned_regression_support.explicit_owned_runtime
+
+
+DECLARATIONS = """class Setting:
+    def __init__(self, value):
+        self.value = value
+
+    def __get__(self, obj, owner):
+        if obj is None:
+            return self
+        return self.value
+
+class Token:
+    def __init__(self, value):
+        self.value = value
+
+class Collect(type):
+    def __new__(mcls, name, bases, namespace):
+        for key, item in list(namespace.items()):
+            if isinstance(item, Token):
+                namespace[key] = item.value
+        return super().__new__(mcls, name, bases, namespace)
+
+class Base(metaclass=Collect):
+    pass
+"""
+
+FIELDS = """import declarations as d
+
+class Options:
+    size: int = d.Setting(41)
+    same = size
+
+    def read(self):
+        return self.size
+
+    class Nested(d.Base):
+        title: str = d.Token("hello")
+        enabled: bool = d.Token(True)
+
+class Preset:
+    limit: int = d.Token(3)
+
+    def read(self):
+        return self.limit
+
+    def change(self):
+        self.limit = 7
+"""
+
+
+def test_class_body_keeps_the_initializer_object_and_the_annotation(tmp_path):
+    """https://docs.python.org/3.15/reference/datamodel.html#creating-the-class-object"""
+    from pcc.frontends.python.pipeline_context import build_closed_world_context
+    from pcc.frontends.python.py_ast import Assign, ClassDef, DynType, FuncDef, IntType
+    from pcc.frontends.python.type_infer import infer_module
+
+    names = ["declarations", "config"]
+    paths = [tmp_path / (name + ".py") for name in names]
+    paths[0].write_text(DECLARATIONS)
+    paths[1].write_text(FIELDS)
+    parsed, exports, derived = build_closed_world_context([str(p) for p in paths], names)
+    own = exports.pop("config")
+    module = infer_module(parsed[1], external_exports=exports, own_exports=own, derived_class_map=derived)
+    options = next(s for s in module.body if isinstance(s, ClassDef) and s.name == "Options")
+    bindings = {s.targets[0].ident: s for s in options.body if isinstance(s, Assign)}
+    assert isinstance(bindings["size"].annotation, IntType)
+    assert bindings["size"].targets[0].ty.name == "Setting"
+    assert bindings["same"].value.ty.name == "Setting"
+    read = next(s for s in options.body if isinstance(s, FuncDef) and s.name == "read")
+    assert isinstance(read.body[0].value.ty, DynType)
+    assert "size" not in own["Options"]["field_names"]
+    assert dict(own["Preset"]["field_types"])["limit"] == ("dyn",)
+
+
+@pytest.mark.parametrize("statement", [
+    "size: int = Setting(1)",
+    "def f():\n    size: int = Setting(1)",
+    "from pcc import i64\nclass C:\n    size: i64 = Setting(1)",
+    "__pcc_runtime_port__ = True\nclass C:\n    size: int = Setting(1)",
+    "import pcc\n@pcc.valueclass\nclass C:\n    size: int = Setting(1)",
+    "class C:\n    size: int = 'invalid'",
+])
+def test_class_defaults_do_not_change_other_assignment_checks(statement):
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+    from pcc.frontends.python.types import PyFrontendError
+
+    source = DECLARATIONS + "\n" + statement + "\n"
+    with pytest.raises(PyFrontendError, match="cannot assign"):
+        infer_module(parse_and_lift(source, "settings.py", "settings"))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_descriptor_and_metaclass_defaults_match_cpython(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    (tmp_path / "declarations.py").write_text(DECLARATIONS)
+    (tmp_path / "config.py").write_text(FIELDS)
+    program = """from config import Options, Preset
+
+print(Options.size is Options.same, Options().read() + 1)
+print(Options.__annotations__["size"] is int)
+print(Options.Nested.title, Options.Nested().enabled)
+print(Options.Nested.__annotations__["enabled"] is bool)
+preset = Preset()
+print(preset.read() is Preset.limit, preset.read().value)
+preset.change()
+print(preset.read(), Preset.limit.value)
+"""
+    mode = request.node.callspec.params["python_program_compiler"]
+    owned_regression_support.assert_owned_program(
+        program, "True 42\nTrue\nhello True\nTrue\nTrue 3\n7 3\n", tmp_path, python_program_compiler,
+        mode, explicit_owned_runtime, capfd, provenance_probe="2",
+    )
+
 
 def _compile_and_run(tmp_path, source: str) -> subprocess.CompletedProcess[str]:
     from pcc.frontends.python.pipeline import compile_python

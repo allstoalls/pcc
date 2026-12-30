@@ -104,7 +104,9 @@ def build_closed_world_context(
     _profile_counter(profile, "build_closed_world_context_entered", len(src_paths))
     import_t = _profile_begin(profile)
     from pcc.frontends.python.py_ast import Assign as _Assign
-    from pcc.frontends.python.py_ast import assignment_storage_annotation, is_python_scalar_annotation
+    from pcc.frontends.python.py_ast import (
+        assignment_storage_annotation, class_default_may_be_descriptor, is_python_scalar_annotation,
+    )
     from pcc.frontends.python.py_ast import Attr as _Attr
     from pcc.frontends.python.py_ast import BinOp as _BinOp
     from pcc.frontends.python.py_ast import BoolLit as _BoolLit
@@ -727,6 +729,9 @@ def build_closed_world_context(
                         declared_field_annotations[declared_name] = assignment_storage_annotation(
                             declared_ann, declared_stmt.value, declared_stmt.has_value,
                         ) if not class_is_valueclass else declared_ann
+                        if (not class_uses_declared_fields and not manual_pointer_abi and declared_stmt.has_value
+                                and class_default_may_be_descriptor(declared_ann, declared_stmt.value)):
+                            declared_field_annotations[declared_name] = _DynType(name="dyn")
             for base_expr in stmt_bases:
                 if not _closed_world_is_node(base_expr, _Name):
                     continue

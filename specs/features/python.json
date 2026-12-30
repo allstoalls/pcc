@@ -446,6 +446,11 @@
       "id": "simple.import-star",
       "title": "The import statement",
       "url": "https://docs.python.org/3.15/reference/simple_stmts.html#the-import-statement"
+    },
+    {
+      "id": "datamodel.class-creation",
+      "title": "Creating the class object",
+      "url": "https://docs.python.org/3.15/reference/datamodel.html#creating-the-class-object"
     }
   ],
   "features": [
@@ -931,10 +936,10 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "172be991e431bc4a6da14d76362ebdb98dd156a7fa09aa4d377a01de2ad7a6cc"
+            "sha256": "da0f1cf9cc40eb7baafada20874ea5a211c4f6804f3091b8ef81ef37410efbb2"
           }
         ],
-        "source_revision": "sha256:f52b8a8447e442e044980b18e228dc09c16da470c67ac5d7c89f47b305ab67f3"
+        "source_revision": "sha256:d572cf2b351cd1b156984afd5cac6442287959747b4a3568f5da7aae2a012e3d"
       },
       "acceptance": [],
       "tests": [
@@ -1003,10 +1008,10 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "172be991e431bc4a6da14d76362ebdb98dd156a7fa09aa4d377a01de2ad7a6cc"
+            "sha256": "da0f1cf9cc40eb7baafada20874ea5a211c4f6804f3091b8ef81ef37410efbb2"
           }
         ],
-        "source_revision": "sha256:87dae46350c15c9d59d15d5c8b5aef6a94d7b3941dc07446ca2586fe231ecaa8"
+        "source_revision": "sha256:be1b6bcc4096be963f1ad6f6aca956426f69f928dc09bf8a5566daf116f6bdd6"
       },
       "acceptance": [],
       "tests": [
@@ -1071,7 +1076,7 @@
       "scope": "A class that lists typing.Protocol (by name, module alias or Protocol[T]) among its bases is a protocol (PEP 544). A parameter, return, variable or container element annotated with it accepts any object with the members, also across modules through the class export's protocol flag, and its receivers dispatch on the object instead of calling the protocol's own body. A class deriving from a protocol without listing Protocol stays nominal and inherits the protocol's default methods. typing.Protocol and typing.Generic, bare or qualified, are the owned _typing module's classes and join the class's bases (python.typing.generic-runtime), and abc.ABC and abc.ABCMeta are runtime classes (python.classes.abstract-base-classes, python.abc.abcmeta-values); an unlowered compile-time-only provider value as a base is PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED. isinstance against a runtime_checkable protocol is still nominal. Host-pcc0 IR obligations and native programs (one module and two modules) matched with CPython are present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e13e16050eb80f4e475916e26bb70388f369092f18b8166f81201e0e22c26c60",
+        "source_revision": "sha256:33abd468d71e987eb7965d5b8af9fbe886f09e362810b432dbbf43cc130eab28",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -1079,7 +1084,7 @@
           },
           {
             "path": "pcc/frontends/python/pipeline_context.py",
-            "sha256": "6a619b8cc86d7aaa7508691139be09c07d27c1535e9cd8c16e6280806f8e085b"
+            "sha256": "bf6bd790b89167f61680f798f4520ccf9814ad6f8f678cd38fb8f5c80e6c8b01"
           },
           {
             "path": "pcc/frontends/python/pipeline_exports.py",
@@ -1087,7 +1092,7 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "172be991e431bc4a6da14d76362ebdb98dd156a7fa09aa4d377a01de2ad7a6cc"
+            "sha256": "da0f1cf9cc40eb7baafada20874ea5a211c4f6804f3091b8ef81ef37410efbb2"
           }
         ]
       },
@@ -4022,7 +4027,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:d03a2572d3ed5a9c3c43f336a0d1e5107613265a7d4c177b6e9230f6a0151445",
+        "source_revision": "sha256:5f3c16f6484faae1b8b4391a6059cb55bd1d1b589c2e0abdbb5192ee3645d61d",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
@@ -4030,7 +4035,7 @@
           },
           {
             "path": "pcc/frontends/python/pipeline_context.py",
-            "sha256": "6a619b8cc86d7aaa7508691139be09c07d27c1535e9cd8c16e6280806f8e085b"
+            "sha256": "bf6bd790b89167f61680f798f4520ccf9814ad6f8f678cd38fb8f5c80e6c8b01"
           },
           {
             "path": "pcc/frontends/python/pipeline_exports.py",
@@ -4042,7 +4047,7 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "172be991e431bc4a6da14d76362ebdb98dd156a7fa09aa4d377a01de2ad7a6cc"
+            "sha256": "da0f1cf9cc40eb7baafada20874ea5a211c4f6804f3091b8ef81ef37410efbb2"
           }
         ]
       },
@@ -4072,7 +4077,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:c8a070f46575836a5bd975ebef416cd0599c2639d9f464526ad170fcc2726311",
+        "source_revision": "sha256:7484bd4354a469a95865cb7ea06114f312c693dc82c9a2a21f12a9f188d62938",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
@@ -4080,7 +4085,42 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "172be991e431bc4a6da14d76362ebdb98dd156a7fa09aa4d377a01de2ad7a6cc"
+            "sha256": "da0f1cf9cc40eb7baafada20874ea5a211c4f6804f3091b8ef81ef37410efbb2"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.classes.annotated-default-objects",
+      "title": "Objects assigned to annotated class attributes",
+      "chapter_ids": [
+        "datamodel.class-creation",
+        "compound.class-definitions"
+      ],
+      "scope": "An ordinary class can assign a descriptor or a metaclass input to a name annotated with a Python scalar, str or bytes. Preserve the object in the class namespace and the written annotation in metadata. Local and imported field reads cannot rely on a call-initialized attribute having the hinted builtin layout before an instance assignment. Dataclass, value class, runtime and machine declarations retain their existing storage rules.",
+      "tests": [
+        "tests/python/test_descriptor_protocol.py::test_class_body_keeps_the_initializer_object_and_the_annotation",
+        "tests/python/test_descriptor_protocol.py::test_class_defaults_do_not_change_other_assignment_checks",
+        "tests/python/test_descriptor_protocol.py::test_descriptor_and_metaclass_defaults_match_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:1d55f3bd9138e3f292367242a8d3f17262468a8cc2296e8d53719ad1dcfe0351",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_context.py",
+            "sha256": "bf6bd790b89167f61680f798f4520ccf9814ad6f8f678cd38fb8f5c80e6c8b01"
+          },
+          {
+            "path": "pcc/frontends/python/py_ast.py",
+            "sha256": "e8a0af3307cabef512b3392b7cddf69b745c2d3dc502829f61bbf6d3c3fdcaf9"
+          },
+          {
+            "path": "pcc/frontends/python/type_infer.py",
+            "sha256": "da0f1cf9cc40eb7baafada20874ea5a211c4f6804f3091b8ef81ef37410efbb2"
           }
         ]
       },
