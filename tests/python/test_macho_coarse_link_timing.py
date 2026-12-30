@@ -419,6 +419,7 @@ def _prepare_owner(timer, *, archives=(b"archive",), consume=True, budget=None,
         precise_stackmap_runtime_format=runtime_format,
         _coerce_link_objects=coerce, _validate_input_load_commands=validate,
         _external_symbol_state=state, read_archive=read, select_members=select,
+        with_library_copies=lambda members, definitions: members,
         link_relocatable_native=merge,
     )
     # Keep inventory admission real: it runs before the timed preparation

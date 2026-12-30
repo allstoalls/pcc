@@ -1,4 +1,5 @@
 import json
+import sys
 from pathlib import Path
 
 import pytest
@@ -80,6 +81,17 @@ def _case_path(relative_path: str) -> Path:
     return GCC_TORTURE_DIR / relative_path
 
 
+def _lacks_a_gcc_builtin(native_result):
+    """Whether Apple's clang could not link a program that calls GCC's own builtins.
+
+    ``__builtin_puts`` is one of them. The programs of the suite abort on a
+    wrong result, so without a reference the status has to be 0.
+    """
+    last = native_result.stages[-1]
+    return (sys.platform == "darwin" and last.stage == "link" and last.returncode != 0
+            and '"___builtin_' in last.stderr)
+
+
 if GCC_TORTURE_RUNTIME_RETURNCODE_CASES:
 
     @pytest.mark.parametrize(
@@ -91,8 +103,11 @@ if GCC_TORTURE_RUNTIME_RETURNCODE_CASES:
 
         native_result, pcc_result = run_native_and_pcc(case_path, REPO_ROOT)
 
-        native_result.require_execution("host reference")
         pcc_result.require_execution("owned pcc")
+        if _lacks_a_gcc_builtin(native_result):
+            assert pcc_result.returncode == 0, pcc_result.stderr
+            return
+        native_result.require_execution("host reference")
 
         assert (
             pcc_result.returncode == native_result.returncode

@@ -145,6 +145,56 @@ def read_archive(data: bytes) -> list[Member]:
         raise ArchiveError(f"parallel archive inspection failed: {exc}") from exc
 
 
+def _renamed_symbols(data: bytes, names: dict[str, str]) -> bytes:
+    """The object with its external symbols in ``names`` called by their new names.
+
+    The longer string table goes to the end of the file. Relocations name
+    symbols by index, so nothing else changes.
+    """
+    obj = spec.parse_object(data)
+    table = obj.command(spec.LC_SYMTAB)
+    body = table.body
+    start, size = body["stroff"], body["strsize"]
+    strings = bytearray(data[start:start + size])
+    out = bytearray(data)
+    for index, symbol in enumerate(obj.symbols()):
+        new_name = names.get(symbol["name"])
+        if new_name is None or not symbol["n_type"] & spec.N_EXT:
+            continue
+        row = body["symoff"] + index * spec.NLIST_64_STRUCT.size
+        out[row:row + 4] = len(strings).to_bytes(4, "little")
+        strings.extend(new_name.encode("ascii") + b"\0")
+    # symtab_command: cmd, cmdsize, symoff, nsyms, stroff, strsize.
+    fields = table.offset + 16
+    out[fields:fields + 4] = len(out).to_bytes(4, "little")
+    out[fields + 4:fields + 8] = len(strings).to_bytes(4, "little")
+    out.extend(strings)
+    return bytes(out)
+
+
+def with_library_copies(members: list[Member], definitions) -> list[Member]:
+    """Rename the C functions the program defines inside the C library archive."""
+    from .c_library_names import library_copies, replaced_c_functions
+    replaced = replaced_c_functions([name[1:] for name in definitions if name[:1] == "_"])
+    if not replaced or RUNTIME_MAIN_ENTRY in definitions:
+        return members
+    archive_names = {name[1:] for member in members for name in member.defines if name[:1] == "_"}
+    copies = {"_" + name: "_" + copy
+              for name, copy in library_copies(replaced, archive_names, RUNTIME_MAIN_ENTRY[1:]).items()}
+    if not copies:
+        return members
+    renamed = []
+    for member in members:
+        if any(name in member.defines or name in member.undefined for name in copies):
+            member = Member(
+                member.name, _renamed_symbols(member.data, copies),
+                frozenset([copies.get(name, name) for name in member.defines]),
+                frozenset([copies.get(name, name) for name in member.undefined]),
+            )
+        renamed.append(member)
+    return renamed
+
+
 def select_members(
     members: list[Member],
     undefined: set[str],

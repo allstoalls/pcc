@@ -26,7 +26,10 @@ import pytest
 from pcc.backend import macho_obj
 from pcc.backend.ar_writer import write_archive
 from pcc.backend.arm64_asm_driver import assemble_file
-from pcc.backend.macho_archive import ArchiveError, read_archive, select_members
+from pcc.backend.macho_archive import (
+    ArchiveError, RUNTIME_MAIN_ENTRY, read_archive, select_members, with_library_copies,
+)
+from pcc.backend.macho_link import LinkError, link_relocatable
 
 _CC = shutil.which(os.environ.get("CC", "cc"))
 _AR = shutil.which("ar")
@@ -172,3 +175,31 @@ def test_fails_closed_on_non_archives(tmp_path):
         read_archive(b"not an archive at all")
     with pytest.raises(ArchiveError):
         read_archive(b"!<arch>\n" + b"\x00" * 30)  # truncated header
+
+
+def _library_archive(entry: str) -> bytes:
+    text = _unit("memcpy").replace(".subsections_via_symbols\n", "") + _unit("memmove", calls="memcpy")
+    return write_archive([("library.o", _object(text)), ("start.o", _object(_unit(entry)))])
+
+
+def test_a_program_may_define_a_function_that_the_c_library_has():
+    """The program gets its own memcpy; the library's memmove keeps the library's."""
+    program = _object(_unit("memcpy").replace(".subsections_via_symbols\n", "") + _unit("main", calls="memmove"))
+    members = read_archive(_library_archive(RUNTIME_MAIN_ENTRY[1:]))
+    defined = {"_memcpy", "_main"}
+    renamed = with_library_copies(members, defined)
+    assert renamed[0].defines == {"___pcc_library_memcpy", "_memmove"}
+    assert renamed[1] is members[1]
+    pulled, pending = select_members(renamed, {"_memmove"}, already_defined=defined)
+    assert not pending
+    link_relocatable([program, *pulled])
+    pulled, _pending = select_members(members, {"_memmove"}, already_defined=defined)
+    with pytest.raises(LinkError, match="duplicate definition of '_memcpy'"):
+        link_relocatable([program, *pulled])
+
+
+def test_only_the_c_library_archive_gives_way():
+    members = read_archive(_library_archive("other"))
+    assert with_library_copies(members, {"_memcpy"}) is members
+    members = read_archive(_library_archive(RUNTIME_MAIN_ENTRY[1:]))
+    assert with_library_copies(members, {"_main", "_early"}) is members

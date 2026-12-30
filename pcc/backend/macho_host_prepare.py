@@ -1501,7 +1501,7 @@ def _ordered_provenance_admitted(exact_owners, distinct_definitions, occurrences
 def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *,
                  _staged_rows=False, required_symbols=()):
     """Return only detached final sections/rows; retire every input owner."""
-    from .macho_archive import ArchiveError, read_archive, select_members
+    from .macho_archive import ArchiveError, read_archive, select_members, with_library_copies
     from .macho_exec import _accumulate_external_symbol_state
 
     descriptors, archive_buffers, members = [], [], []
@@ -1538,9 +1538,16 @@ def _merge_paths(paths, archives, archive_paths, ledger, _phase_callback=None, *
             archive_reservation += reservation
             archive_buffers.append(raw)
             try:
-                members = read_archive(raw)
+                archived = read_archive(raw)
+                members = with_library_copies(archived, already_defined)
             except (ArchiveError, spec.MachOFormatError) as exc:
                 raise link.LinkError(f"archive {archive_index} is outside the proven subset: {exc}") from exc
+            if members is not archived:
+                reservation = sum(ledger.immutable(len(member.data)) for member, before in zip(members, archived)
+                                  if member is not before)
+                ledger.keep(reservation, label="Mach-O archive library copies")
+                archive_reservation += reservation
+            archived = None
             pulled, _pending = select_members(
                 members, undefined - already_defined, already_defined=already_defined,
                 runtime_main=True,

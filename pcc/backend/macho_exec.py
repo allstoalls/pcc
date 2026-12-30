@@ -44,7 +44,7 @@ from . import macho_spec as spec
 from .macho_codesign import _CD_HEADER_SIZE as _CD_FIXED
 from .macho_codesign import _align8, build_signature
 from .macho_exports import build_exports_trie
-from .macho_archive import ArchiveError, RUNTIME_MAIN_ENTRY, read_archive, select_members
+from .macho_archive import ArchiveError, RUNTIME_MAIN_ENTRY, read_archive, select_members, with_library_copies
 from .macho_obj import _build_string_table, is_user_data_section
 from .macho_link import (
     LinkInput,
@@ -948,7 +948,7 @@ def prepare_executable_object(
         named = None
         for archive_index, archive in enumerate(archives):
             try:
-                members = read_archive(archive)
+                members = with_library_copies(read_archive(archive), already_defined)
             except (ArchiveError, spec.MachOFormatError) as exc:
                 raise LinkError(
                     f"archive {archive_index} is outside the proven subset: {exc}"
