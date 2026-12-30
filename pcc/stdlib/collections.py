@@ -37,6 +37,8 @@ _mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_obj, c_int64), c_vo
 # An item of a tuple or of an instance of a subclass, which this asks nothing.
 _tuple_field = extern("py_tuple_field", (c_obj, c_int64), c_obj)
 _namedtuple_values = extern("py_namedtuple_values", (c_obj, c_obj, c_obj, c_obj), c_obj)
+_namedtuple_wrap = extern("py_namedtuple_wrap", (c_obj, c_obj), c_obj)
+_namedtuple_changes = extern("py_namedtuple_changes", (c_obj, c_obj, c_obj, c_obj, c_obj), c_obj)
 
 
 def _count_of(item):
@@ -1232,17 +1234,28 @@ def _namedtuple_namespace(typename, field_names, rename, defaults, module):
         values = _namedtuple_values(field_names, defaults, args, kwargs)
         if values is None:
             values = _namedtuple_arguments(typename, field_names, field_defaults, args, kwargs)
+        result = _namedtuple_wrap(_cls, values)
+        if result is not None:
+            return result
         return tuple.__new__(_cls, values)
 
     @classmethod
     def _make(cls, iterable):
-        result = tuple.__new__(cls, iterable)
+        result = _namedtuple_wrap(cls, iterable)
+        if result is None:
+            result = tuple.__new__(cls, iterable)
         if len(result) != num_fields:
             raise TypeError(f'Expected {num_fields} arguments, got {len(result)}')
         return result
 
     def _replace(self, /, **kwds):
-        result = self._make(map(kwds.pop, field_names, self))
+        # Select the live descriptor once, before creating the iterator.
+        # An override must still receive a lazy map, including on errors.
+        make = self._make
+        values = _namedtuple_changes(self, make, _make, field_names, kwds)
+        if values is not None:
+            return make(values)
+        result = make(map(kwds.pop, field_names, self))
         if kwds:
             raise TypeError(f'Got unexpected field names: {list(kwds)!r}')
         return result

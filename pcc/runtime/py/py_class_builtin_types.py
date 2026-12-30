@@ -62,6 +62,7 @@ from pcc.unsafe import (
 )
 
 py_incref = extern("py_incref", (c_ptr,), c_void)
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -1144,6 +1145,23 @@ def _instance_with_payload(cls, value):
             return null()
         pcc_gc_store_field_ptr(instance, slot, value)
     return instance
+
+
+@c_abi_export("py_namedtuple_wrap")
+def py_namedtuple_wrap(cls, values):
+    """The exact-tuple branch of tuple.__new__ for the record factory.
+
+    Both arguments are owned by the caller. Never skip iteration of a
+    subtype, the struct sequence check, or the ordinary constructor errors.
+    """
+    if (pcc_gc_counts_alone() != 0 and _member_tag(values) == PY_TYPE_TUPLE
+            and _ptr_is_class(cls)
+            and (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) == 0
+            and py_class_is_tuple_subclass(cls) != 0 and not _class_is_structseq(cls)):
+        return _instance_with_payload(cls, values)
+    sentinel = global_load_ptr("py_None")
+    py_incref(sentinel)
+    return sentinel
 
 
 @c_abi_export("pcc_bytearray_new_entry")

@@ -66,6 +66,7 @@ from pcc.unsafe import (
     call_ptr3,
     call_ptr4,
     free,
+    function_addr,
     global_addr,
     global_load_ptr,
     global_store_ptr,
@@ -101,6 +102,8 @@ py_str_instance_value = extern("py_str_instance_value", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
+py_namedtuple_values = extern("py_namedtuple_values", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_call_default = extern("py_obj_call_default", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -4034,6 +4037,7 @@ def _tuple_view_rooted(receiver, args, operation: int, iteration_index: int):
     return pcc_gc_take_slot(output)
 
 
+@c_abi_export("pcc_tuple_method_entry")
 def _tuple_method_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     operation: int = py_int_value_i64(load_ptr(captures, PYTUPLEOBJECT_ITEMS_OFFSET))
     return _tuple_view_rooted(null(), args, operation, 0)
@@ -4498,22 +4502,82 @@ _TUPLE_METHOD_ENTRY_OFFSET = 56
 _TUPLE_METHOD_CAPTURES_OFFSET = 64
 
 
-def _tuple_sequence_default_operation(slots, record) -> int:
-    if load_i64(record, 0) != 1 and load_i64(record, 0) != 2:
-        return 0
+def _tuple_method_operation_locked(function) -> int:
     operation: int = 0
-    pcc_py_gc_minor_graph_lock()
-    function = load_ptr(slots, _BINARY_LEFT_METHOD * C_POINTER_SIZE)
     if ptr_is_null(function) == 0 and is_tagged_int(function) == 0:
         if load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
-            if ptr_eq(load_ptr(function, _TUPLE_METHOD_ENTRY_OFFSET), _tuple_method_entry) != 0:
+            # Match the code address installed by py_func_new_bound. A bare
+            # function reference as an operand would allocate a PyFunc here.
+            if ptr_eq(load_ptr(function, _TUPLE_METHOD_ENTRY_OFFSET), function_addr("pcc_tuple_method_entry")) != 0:
                 captures = pcc_gc_load_ptr(function, ptr_add(function, _TUPLE_METHOD_CAPTURES_OFFSET))
                 if ptr_is_null(captures) == 0:
                     code = pcc_gc_load_ptr(captures, ptr_add(captures, PYTUPLEOBJECT_ITEMS_OFFSET))
                     if is_tagged_int(code) != 0:
                         operation = untag_int(code)
+    return operation
+
+
+def _tuple_sequence_default_operation(slots, record) -> int:
+    if load_i64(record, 0) != 1 and load_i64(record, 0) != 2:
+        return 0
+    pcc_py_gc_minor_graph_lock()
+    operation: int = _tuple_method_operation_locked(load_ptr(slots, _BINARY_LEFT_METHOD * C_POINTER_SIZE))
     pcc_py_gc_minor_graph_unlock()
     return operation
+
+
+def _namedtuple_source(source, make, expected, fields):
+    """Hold the original defaults only while iteration has no Python hook."""
+    if (pcc_gc_counts_alone() == 0 or not _special_native_instance(source)
+            or not _ptr_can_have_header(expected)
+            or load_i32(expected, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_CLASSMETHOD
+            or not _ptr_can_have_header(fields)
+            or load_i32(fields, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE):
+        return null()
+    actual = py_bound_method_function(make)
+    if ptr_is_null(actual) != 0:
+        return null()
+    matches: int = ptr_eq(actual, pcc_gc_load_ptr(expected, ptr_add(expected, PYCLASSMETHODOBJECT_FUNC_OFFSET)))
+    py_decref(actual)
+    if matches == 0:
+        return null()
+    cls = pcc_gc_load_ptr(source, ptr_add(source, PYINSTANCEOBJECT_CLS_OFFSET))
+    if py_class_is_tuple_subclass(cls) == 0 or _class_is_structseq(cls):
+        return null()
+    entry = _class_special_selection(cls, ptr_to_int(cstr("__iter__")))
+    if ptr_is_null(entry) != 0 or load_i32(entry, 12) != _SELECTS_FUNCTION:
+        return null()
+    result = null()
+    pcc_py_gc_minor_graph_lock()
+    if _tuple_method_operation_locked(load_ptr(entry, 16)) == 2:
+        payload = _instance_builtin_part(source, cls)
+        if (_ptr_can_have_header(payload) and load_i32(payload, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_TUPLE
+                and py_tuple_len(payload) == py_tuple_len(fields)):
+            py_incref(payload)
+            result = payload
+    pcc_py_gc_minor_graph_unlock()
+    return result
+
+
+@c_abi_export("py_namedtuple_changes")
+def py_namedtuple_changes(source, make, expected, fields, keywords):
+    """Use the existing binder with one default per field. On a decline
+    the caller still has every keyword and the original selected maker.
+    """
+    defaults = _namedtuple_source(source, make, expected, fields)
+    if ptr_is_null(defaults) != 0:
+        if py_err_occurred() != 0:
+            return null()
+        sentinel = global_load_ptr("py_None")
+        py_incref(sentinel)
+        return sentinel
+    empty = py_tuple_new(0)
+    values = null()
+    if ptr_is_null(empty) == 0:
+        values = py_namedtuple_values(fields, defaults, empty, keywords)
+        py_decref(empty)
+    py_decref(defaults)
+    return values
 
 
 def _binary_priority_value(slots, tokens, descriptor_index: int,
