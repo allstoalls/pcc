@@ -1,0 +1,80 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "managed allocations in math_protocols per iteration",
+  "direction": "decrease",
+  "probe": "compare the same unmodified arithmetic workload across 64, 256 and 1024 iterations after warming it up"
+ },
+ "hypothesis": "Use exact immutable inputs for sumprod and fsum, and keep the norm products in scalar locals. The three disjoint regions in the original math workload cover 760 + 503 + 691 = 1954 of 4019 samples. Removing 60% projects 29.17% less time. The optimistic limit would leave 5.68 times CPython. Expect to avoid nine two-value product or split tuples, four partial lists, six iterators, and at least two list append lookups per iteration. Exact tuple bounds exclude callbacks, and the existing general cases handle subclasses, large values and exceptions.",
+ "issue": 334,
+ "paths": [
+  "pcc/stdlib/math.py",
+  "pcc/runtime/py/py_obj_stubs.py"
+ ],
+ "commits": [
+  "66f5fa281cf62738f9b592be8c8ef35cb0742815"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-30",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "01ec64a1f4c70b5239076eed6dd675f6723a0d41",
+   "workload": "math_protocols, pcc0 macOS arm64",
+   "metric": "allocations per iteration",
+   "before": 92.625,
+   "after": 81,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8227126306",
+   "note": "The first lowering still had 17 object add sites, eight subtracts and seven multiplies in _vector_norm. Explicitly converting the normalized coordinate should avoid at least twelve more boxes without another protocol lookup."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "f835ef6ca31898ade3b67a86c308b69f370f5c89",
+   "workload": "math_protocols, pcc0 macOS arm64",
+   "metric": "allocations per iteration",
+   "before": 92.625,
+   "after": 27,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8227126306",
+   "note": "Mechanism only. The coordinate is unboxed once and subsequent arithmetic stays scalar. All three native tests passed with rebuilt archive provenance."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "f835ef6ca31898ade3b67a86c308b69f370f5c89",
+   "workload": "python.stdlib.math, 1024, pcc0 macOS arm64, first warmup",
+   "metric": "ns per iteration",
+   "before": 7651.876376681857,
+   "after": 4383.666144476996,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8227380641",
+   "note": "Warmup with 40.22% background CPU, followed by 520 s of failed quiet admission. No eligible pairs."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "f835ef6ca31898ade3b67a86c308b69f370f5c89",
+   "workload": "closure_heavy, pcc0 macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 15022610143,
+   "after": 15012107851,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8229598669",
+   "note": "All eight CPython answers matched. The historical floor flagged +1.52% on this arm and +1.59% on the unchanged control. The 0.07% matched decrease is below the 1% resolution. Accept this instance of the warning without moving the best."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "f835ef6ca31898ade3b67a86c308b69f370f5c89",
+   "workload": "python.stdlib.math, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 7675.574978298611,
+   "after": 4333.673828125,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/library.py",
+   "note": "144 batches, 5/5 wins, -43.54% elapsed, 1.06% control noise. Independent control 7649.00 ns, CPython 739.27 ns. Maximum admitted background CPU 14.01%. Retain historical instruction alerts. The integrated build has no resolved regression against the preceding measured build. Report SHA-256 64e5815b66bcc0a8d3895cde8b907d219d699afd4c3b9fc2af06a4ee04748489."
+  }
+ ]
+}
