@@ -17,26 +17,24 @@ Global(3) is pcc_gc_scheduler_root_head.
 Global(4) is unused_word.
 Global(5) is pcc_gc_cycle_subset_count.
 Global(6) is py_gc_head.
-Global(7) is pcc_gc_root_slots.
-Global(8) is pcc_gc_root_count.
-Global(9) is pcc_gc_frame_head.
-Global(10) is pcc_gc_continuation_root_head.
-Global(11) is pcc_tls_exit_unregisters_py.
-Global(12) is pcc_gc_cycle_requested.
-Global(13) is pcc_gc_scheduler_root_tls_cache.
-Global(14) is pcc_gc_scheduler_root_tls_cache_count.
-Global(15) is pcc_py_gc_scheduler_root_stack_handle.
-Global(16) is pcc_diagnostics_runtime_log_fast_state.
-Global(17) is pcc_gc_backend_frozen.
-Global(18) is pcc_debug_runtime_enabled_cache.
-Global(19) is pcc_py_gc_index_retired_tables.
-Global(20) is pcc_gc_config_initialized.
-Global(21) is pcc_gc_backend_selected.
-Global(22) is pcc_gc_refcount_atomic.
-Global(23) is pcc_tls_tracked_delta.
-Global(24) is py_gc_tracked_count.
-Global(25) is pcc_tls_young_log_chunk.
-Global(26) is pcc_gc_tracking_young_bit.
+Global(7) is pcc_gc_frame_head.
+Global(8) is pcc_gc_continuation_root_head.
+Global(9) is pcc_tls_exit_unregisters_py.
+Global(10) is pcc_gc_cycle_requested.
+Global(11) is pcc_gc_scheduler_root_tls_cache.
+Global(12) is pcc_gc_scheduler_root_tls_cache_count.
+Global(13) is pcc_py_gc_scheduler_root_stack_handle.
+Global(14) is pcc_diagnostics_runtime_log_fast_state.
+Global(15) is pcc_gc_backend_frozen.
+Global(16) is pcc_debug_runtime_enabled_cache.
+Global(17) is pcc_py_gc_index_retired_tables.
+Global(18) is pcc_gc_config_initialized.
+Global(19) is pcc_gc_backend_selected.
+Global(20) is pcc_gc_refcount_atomic.
+Global(21) is pcc_tls_tracked_delta.
+Global(22) is py_gc_tracked_count.
+Global(23) is pcc_tls_young_log_chunk.
+Global(24) is pcc_gc_tracking_young_bit.
 """
 from __future__ import annotations
 
@@ -66,8 +64,8 @@ def selected_young_policy() -> Nat:
 
 
 def young_log_note(w: World, m: Memory, obj: Ptr) -> Out[Unit]:
-    return bind(load_ptr(m, Global(25), 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda first: bind(Done(m, first), lambda m: lambda chunk: (bind(load_ptr(m, first, 40), lambda m: lambda t2: bind(Done(m, t2), lambda m: lambda chunk: bind(load_i64(m, chunk, 8), lambda m: lambda t3: bind(Done(m, t3), lambda m: lambda used: (bind(store(m, item(chunk, (nonneg(48) + (used * nonneg(8)))), 0, Link(obj)), lambda m: lambda _: bind(store(m, chunk, 8, Count((used + nonneg(1)))), lambda m: lambda _: Done(m, Tt()))) if (used < nonneg(1018)) else Fault()))))) if (not is_null(first)) else Fault()))))
+    return bind(load_ptr(m, Global(23), 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda first: bind(Done(m, first), lambda m: lambda chunk: (bind(load_ptr(m, first, 40), lambda m: lambda t2: bind(Done(m, t2), lambda m: lambda chunk: bind(load_i64(m, chunk, 8), lambda m: lambda t3: bind(Done(m, t3), lambda m: lambda used: (bind(store(m, item(chunk, (nonneg(48) + (used * nonneg(8)))), 0, Link(obj)), lambda m: lambda _: bind(store(m, chunk, 8, Count((used + nonneg(1)))), lambda m: lambda _: Done(m, Tt()))) if (used < nonneg(1018)) else Fault()))))) if (not is_null(first)) else Fault()))))
 
 
 def ordinary_count_log_suffix(w: World, m: Memory, obj: Ptr) -> Out[Unit]:
-    return bind(tracked_count_note(w, m, nonneg(1)), lambda m: lambda _: bind(load_number(m, Global(26), 0), lambda m: lambda t1: bind((bind(young_log_note(w, m, obj), lambda m: lambda _: Done(m, Tt())) if (not (t1 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, Tt()))))
+    return bind(tracked_count_note(w, m, nonneg(1)), lambda m: lambda _: bind(load_number(m, Global(24), 0), lambda m: lambda t1: bind((bind(young_log_note(w, m, obj), lambda m: lambda _: Done(m, Tt())) if (not (t1 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, Tt()))))

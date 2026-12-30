@@ -177,21 +177,21 @@ def no_batch_beside_counted_objects(first: Switch, worker: Worker, steps: List[S
 
 
 def nobody_lifts_the_bar(
-    fuel: Nat, w: World, h: Host, m: Memory, enabled: Int, p: Int, word: Eq[m.globals(12), Count(p)], low: Eq[p < nonneg(0), True],
+    fuel: Nat, w: World, h: Host, m: Memory, enabled: Int, p: Int, word: Eq[m.globals(10), Count(p)], low: Eq[p < nonneg(0), True],
 ) -> Eq[pcc_gc_cycle_full_set_concurrent(suc(fuel), w, h, m, enabled), Done(m, nonneg(0))]:
     return barred_stays(fuel, w, h, m, enabled, p, word, low)
 
 
 def a_late_thread_leaves(
-    fuel: Nat, w: World, h: Host, m: Memory, arg: Ptr, stop: Int, p: Int, alive: Int, shutdown: Eq[m.globals(11), Count(stop)],
-    word: Eq[m.globals(12), Count(p)], low: Eq[p < nonneg(0), True], lives: Eq[m.globals(14), Count(alive)],
-) -> Eq[pcc_gc_cycle_full_worker_main(suc(fuel), w, h, m, arg), Done(put(m, Global(14), 0, Count(nonneg(0))), Null())]:
+    fuel: Nat, w: World, h: Host, m: Memory, arg: Ptr, stop: Int, p: Int, alive: Int, shutdown: Eq[m.globals(9), Count(stop)],
+    word: Eq[m.globals(10), Count(p)], low: Eq[p < nonneg(0), True], lives: Eq[m.globals(12), Count(alive)],
+) -> Eq[pcc_gc_cycle_full_worker_main(suc(fuel), w, h, m, arg), Done(put(m, Global(12), 0, Count(nonneg(0))), Null())]:
     return ends_quietly(fuel, w, h, m, arg, stop, p, alive, shutdown, word, low, lives)
 
 
 def the_preparation(
-    fuel: Nat, w: World, h: Host, m: Memory, fair: Fair(h), frozen: Int, p: Int, alive: Int, ready: Int, fixed: Eq[m.globals(15), Count(frozen)],
-    word: Eq[m.globals(12), Count(p)], lives: Eq[m.globals(14), Count(alive)], flag: Eq[m.globals(16), Count(ready)],
+    fuel: Nat, w: World, h: Host, m: Memory, fair: Fair(h), frozen: Int, p: Int, alive: Int, ready: Int, fixed: Eq[m.globals(13), Count(frozen)],
+    word: Eq[m.globals(10), Count(p)], lives: Eq[m.globals(12), Count(alive)], flag: Eq[m.globals(14), Count(ready)],
 ) -> Prepared[prepare(suc(suc(fuel)), w, h, m)]:
     return prepares(fuel, w, h, m, fair, frozen, p, alive, ready, fixed, word, lives, flag)
 '''

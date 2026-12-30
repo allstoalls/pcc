@@ -22,7 +22,7 @@ NAMES = (
     "pcc_counted_objects_ready", "pcc_gc_auto_step_pending",
 )
 SHUTDOWN, CONCURRENT, PHASE, WORKER, _, READY, PENDING = range(len(NAMES))
-FIRST = 11  # the number of the first of these globals
+FIRST = 9  # the number of the first of these globals
 NONE = tuple(Count(0) for _ in NAMES)
 
 

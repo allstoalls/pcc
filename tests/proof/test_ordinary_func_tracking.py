@@ -19,8 +19,8 @@ def test_exact_actual_source_and_appended_symbols():
     def symbols(text):
         return [s for s in ast.get_docstring(ast.parse(text)).splitlines() if s.startswith("Global(")]
     assert symbols(generated) == symbols((extract.PROOF/"tracking_young_note_source.py").read_text()) + [
-        "Global(27) is pcc_gc_tracking_flag_mode.", "Global(28) is pcc_gc_tracking_materialized.",
-        "Global(29) is pcc_empty_tuple_storage."]
+        "Global(25) is pcc_gc_tracking_flag_mode.", "Global(26) is pcc_gc_tracking_materialized.",
+        "Global(27) is pcc_empty_tuple_storage."]
     track = extract.one(ast.parse(generated), "ordinary_positive_func_track")
     def calls(name):
         return sum(isinstance(n,ast.Call) and isinstance(n.func,ast.Name) and n.func.id==name for n in ast.walk(track))

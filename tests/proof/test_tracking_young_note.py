@@ -22,7 +22,7 @@ def test_prior_count_map_and_actual_appended_symbols():
     new=ast.get_docstring(ast.parse((PROOF/"tracking_young_note_source.py").read_text()))
     assert [line for line in new.splitlines() if line.startswith("Global(")]==[
         line for line in old.splitlines() if line.startswith("Global(")]+[
-        "Global(25) is pcc_tls_young_log_chunk.","Global(26) is pcc_gc_tracking_young_bit."]
+        "Global(23) is pcc_tls_young_log_chunk.","Global(24) is pcc_gc_tracking_young_bit."]
 
 
 def test_actual_consecutive_source_uses_existing_count_definition():

@@ -29,7 +29,7 @@ EXPECTED = {
     NOTE: "824f18c11b90fffb9998d088c7836b1f3d0ba659694268af3130ad1199ba797f",
     CALLER: "af0b383ab220d734447e6593eb4cb8a38476ccd2ebcfb32299c755ea0a9f42a5",
 }
-CAPTURE_SHA256 = "a6efc0b5ffe025a98b9ad0b90460526f2c8e579bfa066aaa853cdc935bcd6a06"
+CAPTURE_SHA256 = "bf033ae8e1828cd1080da818e163f42670c06ad62fd654f6aed6391ee6a7083f"
 
 
 def require(ok, message):
@@ -128,8 +128,8 @@ def translate(tracking=TRACKING, state=STATE, capture_source=CAPTURE_SOURCE):
             "unchanged previous capture source symbols")
     doc = ast.get_docstring(ast.parse(source_bytes.decode("utf-8"))) or ""
     rows = re.findall(r"^Global\((\d+)\) is ([A-Za-z_][A-Za-z0-9_]*)\.$",doc,re.M)
-    require([int(i) for i,_ in rows] == list(range(23)) and
-            len({name for _,name in rows}) == 23 and all(name not in (TLS,SHARED) for _,name in rows),
+    require([int(i) for i,_ in rows] == list(range(21)) and
+            len({name for _,name in rows}) == 21 and all(name not in (TLS,SHARED) for _,name in rows),
             "prior exact global symbol domain")
     module = extract.Module()
     for _,name in rows: module.symbol(name)

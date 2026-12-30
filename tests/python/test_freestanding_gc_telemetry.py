@@ -299,12 +299,13 @@ def test_production_archive_owns_and_runs_freestanding_gc_telemetry(
     assert all(len(lines) == 1 for lines in owners.values())
     assert all(":py_gc_telemetry.o:" in lines[0] for lines in owners.values())
 
-    # Every declared counter id answers >= 0; the first id past the last
-    # declared counter answers -1.
+    # Exactly the declared counter ids answer; every other id answers -1.
     header = (RUNTIME_DIR / "include" / "py_runtime.h").read_text(encoding="utf-8")
-    last_metric = max(
+    declared = sorted({
         int(value) for value in re.findall(r"PCC_GC_COUNTER_\w+\s*=\s*(\d+)", header)
-    )
+    })
+    last_metric = declared[-1]
+    known = " || ".join(f"metric == {metric}" for metric in declared)
     harness = tmp_path / "production_telemetry.c"
     executable = tmp_path / "production_telemetry"
     harness.write_text(
@@ -312,9 +313,9 @@ def test_production_archive_owns_and_runs_freestanding_gc_telemetry(
         "#include <stdio.h>\n"
         "int main(void) {\n"
         f"  for (int64_t metric = 0; metric <= {last_metric}; metric++) {{\n"
-        "    int retired = (metric >= 24 && metric <= 27) || (metric >= 41 && metric <= 115);\n"
-        "    if (retired ? pcc_gc_telemetry(metric) != -1 : pcc_gc_telemetry(metric) < 0) {\n"
-        '      fprintf(stderr, "metric %lld < 0\\n", (long long)metric);\n'
+        f"    int known = {known};\n"
+        "    if (known ? pcc_gc_telemetry(metric) < 0 : pcc_gc_telemetry(metric) != -1) {\n"
+        '      fprintf(stderr, "metric %lld is wrong\\n", (long long)metric);\n'
         "      return 1;\n"
         "    }\n"
         "  }\n"

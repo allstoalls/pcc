@@ -33,22 +33,20 @@ Global(3) is pcc_gc_scheduler_root_head.
 Global(4) is unused_word.
 Global(5) is pcc_gc_cycle_subset_count.
 Global(6) is py_gc_head.
-Global(7) is pcc_gc_root_slots.
-Global(8) is pcc_gc_root_count.
-Global(9) is pcc_gc_frame_head.
-Global(10) is pcc_gc_continuation_root_head.
-Global(11) is pcc_tls_exit_unregisters_py.
-Global(12) is pcc_gc_cycle_requested.
-Global(13) is pcc_gc_scheduler_root_tls_cache.
-Global(14) is pcc_gc_scheduler_root_tls_cache_count.
-Global(15) is pcc_py_gc_scheduler_root_stack_handle.
-Global(16) is pcc_diagnostics_runtime_log_fast_state.
-Global(17) is pcc_gc_backend_frozen.
-Global(18) is pcc_debug_runtime_enabled_cache.
-Global(19) is pcc_py_gc_index_retired_tables.
-Global(20) is pcc_gc_config_initialized.
-Global(21) is pcc_gc_backend_selected.
-Global(22) is pcc_gc_refcount_atomic.
+Global(7) is pcc_gc_frame_head.
+Global(8) is pcc_gc_continuation_root_head.
+Global(9) is pcc_tls_exit_unregisters_py.
+Global(10) is pcc_gc_cycle_requested.
+Global(11) is pcc_gc_scheduler_root_tls_cache.
+Global(12) is pcc_gc_scheduler_root_tls_cache_count.
+Global(13) is pcc_py_gc_scheduler_root_stack_handle.
+Global(14) is pcc_diagnostics_runtime_log_fast_state.
+Global(15) is pcc_gc_backend_frozen.
+Global(16) is pcc_debug_runtime_enabled_cache.
+Global(17) is pcc_py_gc_index_retired_tables.
+Global(18) is pcc_gc_config_initialized.
+Global(19) is pcc_gc_backend_selected.
+Global(20) is pcc_gc_refcount_atomic.
 """
 from __future__ import annotations
 
@@ -60,7 +58,7 @@ from pcc.proof.runtime import Int, nonneg
 
 
 def py_incref(w: World, m: Memory, o: Ptr) -> Out[Unit]:
-    return (Done(m, Tt()) if (is_null(o) or is_tagged(o)) else bind(load_number(m, Global(22), 0), lambda m: lambda t1: bind((bind(load_number(m, Global(16), 0), lambda m: lambda t2: Done(m, (t2 == nonneg(0)))) if (not (t1 == nonneg(0))) else Done(m, False)), lambda m: lambda t3: (bind(load_number(m, o, 8), lambda m: lambda t4: bind(Done(m, t4), lambda m: lambda atomic_tag: (bind(load_i32(m, o, 12), lambda m: lambda t5: (Done(m, Tt()) if (not flags_zero(flags_and(t5, Bits(True, False, False, False, False, False, False)))) else bind(load_i64(m, o, 0), lambda m: lambda t6: (bind(relaxed_add_old(m, o, 1), lambda m: lambda t7: Done(m, Tt())) if (not (t6 < nonneg(0))) else Fault())))) if (((not (atomic_tag < nonneg(0))) and (atomic_tag < nonneg(29))) or ((atomic_tag == nonneg(32)) or ((not (atomic_tag < nonneg(100))) and (atomic_tag < nonneg(65536))))) else Fault()))) if t3 else Fault()))))
+    return (Done(m, Tt()) if (is_null(o) or is_tagged(o)) else bind(load_number(m, Global(20), 0), lambda m: lambda t1: bind((bind(load_number(m, Global(14), 0), lambda m: lambda t2: Done(m, (t2 == nonneg(0)))) if (not (t1 == nonneg(0))) else Done(m, False)), lambda m: lambda t3: (bind(load_number(m, o, 8), lambda m: lambda t4: bind(Done(m, t4), lambda m: lambda atomic_tag: (bind(load_i32(m, o, 12), lambda m: lambda t5: (Done(m, Tt()) if (not flags_zero(flags_and(t5, Bits(True, False, False, False, False, False, False)))) else bind(load_i64(m, o, 0), lambda m: lambda t6: (bind(relaxed_add_old(m, o, 1), lambda m: lambda t7: Done(m, Tt())) if (not (t6 < nonneg(0))) else Fault())))) if (((not (atomic_tag < nonneg(0))) and (atomic_tag < nonneg(29))) or ((atomic_tag == nonneg(32)) or ((not (atomic_tag < nonneg(100))) and (atomic_tag < nonneg(65536))))) else Fault()))) if t3 else Fault()))))
 
 
 def py_decref(w: World, m: Memory, o: Ptr) -> Out[Unit]:
@@ -68,7 +66,7 @@ def py_decref(w: World, m: Memory, o: Ptr) -> Out[Unit]:
 
 
 def pcc_gc_store_ptr(w: World, m: Memory, owner: Ptr, slot: Ptr, value: Ptr) -> Out[Unit]:
-    return (Done(m, Tt()) if is_null(slot) else bind(Done(m, nonneg(0)), lambda m: lambda backend: bind(load_number(m, Global(20), 0), lambda m: lambda t1: bind((Fault() if (t1 == nonneg(0)) else bind(load_number(m, Global(21), 0), lambda m: lambda t2: bind(Done(m, t2), lambda m: lambda backend: Done(m, backend)))), lambda m: lambda backend: bind(load_number(m, Global(16), 0), lambda m: lambda t3: bind((Fault() if (not (t3 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(load_ptr(m, slot, 0), lambda m: lambda t4: bind(Done(m, t4), lambda m: lambda old: (Done(m, Tt()) if same_ptr(old, value) else bind(py_incref(w, m, value), lambda m: lambda _: bind(store(m, slot, 0, Link(value)), lambda m: lambda _: bind(py_decref(w, m, old), lambda m: lambda _: Done(m, Tt())))))))))))))
+    return (Done(m, Tt()) if is_null(slot) else bind(Done(m, nonneg(0)), lambda m: lambda backend: bind(load_number(m, Global(18), 0), lambda m: lambda t1: bind((Fault() if (t1 == nonneg(0)) else bind(load_number(m, Global(19), 0), lambda m: lambda t2: bind(Done(m, t2), lambda m: lambda backend: Done(m, backend)))), lambda m: lambda backend: bind(load_number(m, Global(14), 0), lambda m: lambda t3: bind((Fault() if (not (t3 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(load_ptr(m, slot, 0), lambda m: lambda t4: bind(Done(m, t4), lambda m: lambda old: (Done(m, Tt()) if same_ptr(old, value) else bind(py_incref(w, m, value), lambda m: lambda _: bind(store(m, slot, 0, Link(value)), lambda m: lambda _: bind(py_decref(w, m, old), lambda m: lambda _: Done(m, Tt())))))))))))))
 
 
 def func_capture_tail(w: World, m: Memory, fn: Ptr, captures_tuple: Ptr) -> Out[Ptr]:

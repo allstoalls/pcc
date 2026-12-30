@@ -543,11 +543,9 @@ class RandomHeap:
         for i, (node, o) in enumerate(records):
             heap[41, 16 * i], heap[41, 16 * i + 8] = Link(node), Link(o)
         self.frames = [self.native_frame() for _ in range(rng.randrange(0, 3))]
-        registered = self.array(rng.randrange(0, 3))
         values = (
             State(flags(subset)), State(flags(0)), Link(At(41, 0)), Link(self.handles()), Count(0), Count(len(records)),
-            Link(listed[0] if listed else Null()), Link(registered[0]), Count(registered[1]), Link(self.chain()),
-            Link(self.chain()),
+            Link(listed[0] if listed else Null()), Link(self.chain()), Link(self.chain()),
         )
         self.symbols = dict(zip(SYMBOLS, values, strict=True))
 

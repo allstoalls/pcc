@@ -46,12 +46,12 @@ class OrdinaryInput[m: Memory,owner: Nat,d: Nat,first: Nat,chunk: Nat,k: Nat,old
 @dataclass(frozen=True)
 class WithOrdinaryWords[m: Memory,owner: Nat,d: Nat,first: Nat,chunk: Nat,k: Nat,old: Ptr](
         OrdinaryInput[m,owner,d,first,chunk,k,old]):
-    mode: Eq[cell(m,Global(27),0),Count(nonneg(1))]
-    material: Eq[cell(m,Global(28),0),Count(nonneg(0))]
-    policy: Eq[cell(m,Global(26),0),Count(nonneg(selected_young_policy()))]
-    count: Eq[cell(m,Global(23),0),Count(nonneg(d))]
+    mode: Eq[cell(m,Global(25),0),Count(nonneg(1))]
+    material: Eq[cell(m,Global(26),0),Count(nonneg(0))]
+    policy: Eq[cell(m,Global(24),0),Count(nonneg(selected_young_policy()))]
+    count: Eq[cell(m,Global(21),0),Count(nonneg(d))]
     local_room: Eq[d<63,True]
-    first_word: Eq[cell(m,Global(25),0),Link(At(first,0))]
+    first_word: Eq[cell(m,Global(23),0),Link(At(first,0))]
     current_word: Eq[cell(m,At(first,0),young_current_offset()),Link(At(chunk,0))]
     used_word: Eq[cell(m,At(chunk,0),young_used_offset()),Count(nonneg(k))]
     candidate_word: Eq[cell(m,At(chunk,candidate_offset(k)),0),Link(old)]
@@ -91,11 +91,11 @@ def headed(m: Memory,owner: Nat) -> Memory:
 
 
 def ordinary_mode(w: World,m: Memory,
-        flag: Eq[cell(m,Global(27),0),Count(nonneg(1))],
-        material: Eq[cell(m,Global(28),0),Count(nonneg(0))]) -> Eq[
+        flag: Eq[cell(m,Global(25),0),Count(nonneg(1))],
+        material: Eq[cell(m,Global(26),0),Count(nonneg(0))]) -> Eq[
         flag_only_tracking(w,m),Done(m,nonneg(1))]:
-    return step(reads_number(m,Global(27),0,nonneg(1),flag),
-        step(reads_number(m,Global(28),0,nonneg(0),material),Refl()))
+    return step(reads_number(m,Global(25),0,nonneg(1),flag),
+        step(reads_number(m,Global(26),0,nonneg(0),material),Refl()))
 
 
 def or_returns_zero(w: World,m: Memory,owner: Nat,
@@ -133,9 +133,9 @@ def actual_registration(w: World,m: Memory,owner: Nat,d: Nat,first: Nat,chunk: N
     # A heap block is neither the distinguished image symbol, a tagged
     # value nor null. The existing first chunk short-circuits admission.
     # The newly-tracked test reduces on the OLD zero returned by the RMW.
-    return step(reads_ptr(m,Global(25),0,At(first,0),before.first_word),
+    return step(reads_ptr(m,Global(23),0,At(first,0),before.first_word),
         step(ordinary_mode(w,m,before.mode,before.material),
-        step(reads_number(m,Global(26),0,nonneg(selected_young_policy()),before.policy),
+        step(reads_number(m,Global(24),0,nonneg(selected_young_policy()),before.policy),
         step(or_returns_zero(w,m,owner,fresh),
         step(step(suffix_after_header(w,m,owner,d,first,chunk,k,old,before),Refl()),Refl())))))
 
@@ -174,7 +174,7 @@ def registered_header_semantics(m: Memory,owner: Nat,d: Nat,chunk: Nat,k: Nat,
 
 
 def recorded_words(m: Memory,owner: Nat,d: Nat,chunk: Nat,k: Nat) -> And[
-        Eq[cell(registered(m,owner,d,chunk,k),Global(23),0),Count(nonneg(d)+nonneg(1))],
+        Eq[cell(registered(m,owner,d,chunk,k),Global(21),0),Count(nonneg(d)+nonneg(1))],
         And[Eq[cell(registered(m,owner,d,chunk,k),At(chunk,0),young_used_offset()),Count(nonneg(k)+nonneg(1))],
             Eq[cell(registered(m,owner,d,chunk,k),At(chunk,candidate_offset(k)),0),Link(At(owner,0))]]]:
     return Both(combined_local_count(headed(m,owner),d,chunk,k,owner),

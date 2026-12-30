@@ -75,10 +75,10 @@ def actual_initialization_words(w: World,n: Memory,entry: Ptr,tuple_: Nat,name: 
 
 def actual_prefix_words(w: World,n: Memory,entry: Ptr,tuple_: Nat,name: Ptr,count: Nat,
                         fresh: Fresh(n),
-                        initialized: Eq[n.globals(20),Count(nonneg(1))],
-                        selected: Eq[n.globals(21),Count(nonneg(0))],
-                        atomic_on: Eq[n.globals(22),Count(nonneg(1))],
-                        no_log: Eq[n.globals(16),Count(nonneg(0))],
+                        initialized: Eq[n.globals(18),Count(nonneg(1))],
+                        selected: Eq[n.globals(19),Count(nonneg(0))],
+                        atomic_on: Eq[n.globals(20),Count(nonneg(1))],
+                        no_log: Eq[n.globals(14),Count(nonneg(0))],
                         tag: Eq[n.heap(tuple_)(8),Count(nonneg(7))],
                         flags: Eq[n.heap(tuple_)(12),State(disabled())],
                         header: Eq[n.heap(tuple_)(0),Count(nonneg(count))],
@@ -104,7 +104,7 @@ def actual_source_words(w: World,h: Host,m: Memory,entry: Ptr,tuple_: Nat,name: 
         lambda m: lambda obj: capture_given(w,m,obj,ws,At(tuple_,0))),sym(plan))
 
 
-def generic_allocation_result(w: World, h: Host, m: Memory, n: Memory, entry: Ptr, tuple_: Nat, name: Ptr, count: Nat, entry_present: Eq[is_null(entry), False], gate_result: Eq[h.gate(m), n], room: Eq[w.room(n.next), True], no_log: Eq[n.globals(16), Count(nonneg(0))], frozen: Eq[n.globals(17), Count(nonneg(1))], no_debug: Eq[n.globals(18), Count(nonneg(0))], no_retired: Eq[n.globals(19), Link(Null())], initialized: Eq[n.globals(20), Count(nonneg(1))], selected: Eq[n.globals(21), Count(nonneg(0))], atomic_on: Eq[n.globals(22), Count(nonneg(1))], published: Eq[h.publish(At(n.next, 0)), nonneg(1)], fresh: Fresh(n), tag: Eq[n.heap(tuple_)(8), Count(nonneg(7))], flags: Eq[n.heap(tuple_)(12), State(disabled())], header: Eq[n.heap(tuple_)(0), Count(nonneg(count))], positive: Eq[0 < count, True], fits: Eq[nonneg(count) + nonneg(1) <= nonneg(9223372036854775807), True], words: List[PointerWord], plan: Eq[words, func_initial_words(entry, name)]) -> Eq[
+def generic_allocation_result(w: World, h: Host, m: Memory, n: Memory, entry: Ptr, tuple_: Nat, name: Ptr, count: Nat, entry_present: Eq[is_null(entry), False], gate_result: Eq[h.gate(m), n], room: Eq[w.room(n.next), True], no_log: Eq[n.globals(14), Count(nonneg(0))], frozen: Eq[n.globals(15), Count(nonneg(1))], no_debug: Eq[n.globals(16), Count(nonneg(0))], no_retired: Eq[n.globals(17), Link(Null())], initialized: Eq[n.globals(18), Count(nonneg(1))], selected: Eq[n.globals(19), Count(nonneg(0))], atomic_on: Eq[n.globals(20), Count(nonneg(1))], published: Eq[h.publish(At(n.next, 0)), nonneg(1)], fresh: Fresh(n), tag: Eq[n.heap(tuple_)(8), Count(nonneg(7))], flags: Eq[n.heap(tuple_)(12), State(disabled())], header: Eq[n.heap(tuple_)(0), Count(nonneg(count))], positive: Eq[0 < count, True], fits: Eq[nonneg(count) + nonneg(1) <= nonneg(9223372036854775807), True], words: List[PointerWord], plan: Eq[words, func_initial_words(entry, name)]) -> Eq[
     bind(ordinary_func_alloc(w,h,m),lambda m: lambda obj: capture_given(w,m,obj,words,At(tuple_,0))),
     Done(captured(finish_words(headed(n), n.next, words), n.next, tuple_, count), Tt())]:
     return step(allocates(w,h,m,n,gate_result,room,no_log,frozen,no_debug,no_retired,published),
@@ -113,7 +113,7 @@ def generic_allocation_result(w: World, h: Host, m: Memory, n: Memory, entry: Pt
                                 tag,flags,header,positive,fits,words,plan)))
 
 
-def allocation_then_capture_words(w: World, h: Host, m: Memory, n: Memory, entry: Ptr, tuple_: Nat, name: Ptr, count: Nat, entry_present: Eq[is_null(entry), False], gate_result: Eq[h.gate(m), n], room: Eq[w.room(n.next), True], no_log: Eq[n.globals(16), Count(nonneg(0))], frozen: Eq[n.globals(17), Count(nonneg(1))], no_debug: Eq[n.globals(18), Count(nonneg(0))], no_retired: Eq[n.globals(19), Link(Null())], initialized: Eq[n.globals(20), Count(nonneg(1))], selected: Eq[n.globals(21), Count(nonneg(0))], atomic_on: Eq[n.globals(22), Count(nonneg(1))], published: Eq[h.publish(At(n.next, 0)), nonneg(1)], fresh: Fresh(n), tag: Eq[n.heap(tuple_)(8), Count(nonneg(7))], flags: Eq[n.heap(tuple_)(12), State(disabled())], header: Eq[n.heap(tuple_)(0), Count(nonneg(count))], positive: Eq[0 < count, True], fits: Eq[nonneg(count) + nonneg(1) <= nonneg(9223372036854775807), True], words: List[PointerWord], plan: Eq[words, func_initial_words(entry, name)]) -> Eq[
+def allocation_then_capture_words(w: World, h: Host, m: Memory, n: Memory, entry: Ptr, tuple_: Nat, name: Ptr, count: Nat, entry_present: Eq[is_null(entry), False], gate_result: Eq[h.gate(m), n], room: Eq[w.room(n.next), True], no_log: Eq[n.globals(14), Count(nonneg(0))], frozen: Eq[n.globals(15), Count(nonneg(1))], no_debug: Eq[n.globals(16), Count(nonneg(0))], no_retired: Eq[n.globals(17), Link(Null())], initialized: Eq[n.globals(18), Count(nonneg(1))], selected: Eq[n.globals(19), Count(nonneg(0))], atomic_on: Eq[n.globals(20), Count(nonneg(1))], published: Eq[h.publish(At(n.next, 0)), nonneg(1)], fresh: Fresh(n), tag: Eq[n.heap(tuple_)(8), Count(nonneg(7))], flags: Eq[n.heap(tuple_)(12), State(disabled())], header: Eq[n.heap(tuple_)(0), Count(nonneg(count))], positive: Eq[0 < count, True], fits: Eq[nonneg(count) + nonneg(1) <= nonneg(9223372036854775807), True], words: List[PointerWord], plan: Eq[words, func_initial_words(entry, name)]) -> Eq[
     bind(ordinary_func_alloc(w, h, m), lambda m: lambda obj: func_capture_prefix(w, m, obj, entry, At(tuple_, 0), name)),
     Done(captured(finish_words(headed(n), n.next, words), n.next, tuple_, count), Tt())]:
     return trans(actual_source_words(w,h,m,entry,tuple_,name,words,plan),

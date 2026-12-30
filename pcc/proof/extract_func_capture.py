@@ -239,9 +239,9 @@ return
     # pure relaxed-RMW helper below has no global dependency.
     doc = ast.get_docstring(ast.parse(Path(handoff_source).read_text())) or ""
     mapped = re.findall(r"Global\((\d+)\) is ([^.\s]+)\.", doc)
-    require([int(n) for n,_ in mapped] == list(range(22)) and len({p for _,p in mapped}) == 22 and
-            dict(mapped)["16"] == "pcc_diagnostics_runtime_log_fast_state" and
-            dict(mapped)["20"] == "pcc_gc_config_initialized" and dict(mapped)["21"] == "pcc_gc_backend_selected" and
+    require([int(n) for n,_ in mapped] == list(range(20)) and len({p for _,p in mapped}) == 20 and
+            dict(mapped)["14"] == "pcc_diagnostics_runtime_log_fast_state" and
+            dict(mapped)["18"] == "pcc_gc_config_initialized" and dict(mapped)["19"] == "pcc_gc_backend_selected" and
             CONTROLS[-1] not in {p for _,p in mapped},
             "existing collector/allocator/root memory identity")
     for _, name in mapped:

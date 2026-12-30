@@ -25,7 +25,7 @@ LOG = "_young_log_note"
 TLS_LOG = "pcc_tls_young_log_chunk"
 YOUNG = "pcc_gc_tracking_young_bit"
 SETTER = "pcc_gc_tracking_enter_flag_mode"
-COUNT_SHA256 = "defe304058fe7c04d62ccaa977b280daceb78968fa4e1241e6e227dd423b20ee"
+COUNT_SHA256 = "05e2283275bb6ec56cd148cf82ebb36f89cf6d0318273d7cbb4d889ea31e6292"
 EXPECTED = {
     LOG: "77ad8507743208703911f73ec99a62440ff6c32acdefc6fd6be9f37ed0b1933f",
     count.CALLER: count.EXPECTED[count.CALLER],
@@ -151,7 +151,7 @@ def translate(tracking=TRACKING, state=STATE, capture_source=CAPTURE_SOURCE, cou
             "unchanged actual prior count-note projection")
     doc = ast.get_docstring(ast.parse(previous.decode("utf-8"))) or ""
     rows = re.findall(r"^Global\((\d+)\) is ([A-Za-z_][A-Za-z0-9_]*)\.$",doc,re.M)
-    require([int(i) for i,_ in rows] == list(range(25)) and len({name for _,name in rows}) == 25 and
+    require([int(i) for i,_ in rows] == list(range(23)) and len({name for _,name in rows}) == 23 and
             all(name not in (TLS_LOG,YOUNG) for _,name in rows), "prior exact count-note symbol domain")
     module = extract.Module()
     for _,name in rows: module.symbol(name)

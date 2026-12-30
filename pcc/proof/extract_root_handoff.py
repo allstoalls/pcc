@@ -106,11 +106,11 @@ def translate(source=SOURCE, allocation=ALLOCATION):
     module=extract.Module()
     doc=ast.get_docstring(ast.parse(Path(allocation).read_text())) or ''
     mapped=re.findall(r'Global\((\d+)\) is ([^.\s]+)\.',doc)
-    required([int(x) for x,_ in mapped]==list(range(20)) and
-             len({name for _,name in mapped})==20 and
+    required([int(x) for x,_ in mapped]==list(range(18)) and
+             len({name for _,name in mapped})==18 and
              all(control not in {name for _,name in mapped} for control in CONTROL_WORDS[:2]) and
              mapped[3][1]=='pcc_gc_scheduler_root_head' and
-             mapped[16][1]=='pcc_diagnostics_runtime_log_fast_state','existing allocation/roster memory identity')
+             mapped[14][1]=='pcc_diagnostics_runtime_log_fast_state','existing allocation/roster memory identity')
     for _,name in mapped:module.symbol(name)
     for name in CONTROL_WORDS[:2]:module.symbol(name)
     for node in (backend,transfer):

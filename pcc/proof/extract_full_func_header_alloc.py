@@ -25,7 +25,7 @@ CODEGEN_ABI = alloc.CODEGEN_ABI
 ROSTER_SOURCE = alloc.ROSTER_SOURCE
 PRIOR = Path(extract.__file__).with_name("fixed_func_alloc_source.py")
 HEADER_MAP_SOURCE = Path(extract_counted.__file__)
-PRIOR_SHA256 = "89cfd6d74170358b0654264cf720b51d61b2d306a0989d7db459aaa64ff86b06"
+PRIOR_SHA256 = "75fbcdd016e5b54a3d4afa353551f1f222ff30e865c2e749b91b1be6be1e3ceb"
 MASK_MAP = {"PY_FLAG_IMMORTAL":0,"PY_FLAG_GC_TRACKED":1,"PY_FLAG_GC_DEALLOCATING":2}
 MASK_FUNCTIONS = (("PY_FLAG_IMMORTAL","full_immortal_mask"), ("PY_FLAG_GC_TRACKED","full_tracked_mask"),
                   ("PY_FLAG_GC_DEALLOCATING","full_deallocating_mask"))
@@ -116,7 +116,7 @@ def translate(objects=OBJECTS,func=FUNC,allocator=ALLOCATOR,abi=ABI,codegen=CODE
     fingerprints={n.name:hashlib.sha256(normalized(n).encode()).hexdigest() for n in (real,ctor)}
     doc=ast.get_docstring(ast.parse(source.decode("utf-8"))) or ""
     mapped=re.findall(r"^Global\((\d+)\) is ([A-Za-z_][A-Za-z0-9_]*)\.$",doc,re.M)
-    require([int(i) for i,_ in mapped]==list(range(20)) and len({name for _,name in mapped})==20,
+    require([int(i) for i,_ in mapped]==list(range(18)) and len({name for _,name in mapped})==18,
             "existing allocator source symbol map")
     module=extract.Module();module.constants=values;module.header={k:values[k] for k in expected_map}
     for _,name in mapped: module.symbol(name)
@@ -124,7 +124,7 @@ def translate(objects=OBJECTS,func=FUNC,allocator=ALLOCATOR,abi=ABI,codegen=CODE
     selected.body=selected.body[:1]+ast.parse("ordinary_preallocation_gate(size)").body+selected.body[3:]
     selected.name=ALLOC_NAME
     OrdinaryFull(module,selected).write()
-    require(len(module.lines)==1 and len(module.globals)==20,"exact full numeric allocator definition and symbols")
+    require(len(module.lines)==1 and len(module.globals)==18,"exact full numeric allocator definition and symbols")
     numeric=ast.parse(module.lines[0]).body[0]
     stores=translated_projection(source.decode("utf-8"),numeric,values["PYOBJECTHEADER_FLAGS_OFFSET"])
     header='''"""Actual ordinary FUNC allocation, selected full numeric flag word.

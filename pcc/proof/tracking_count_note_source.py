@@ -15,24 +15,22 @@ Global(3) is pcc_gc_scheduler_root_head.
 Global(4) is unused_word.
 Global(5) is pcc_gc_cycle_subset_count.
 Global(6) is py_gc_head.
-Global(7) is pcc_gc_root_slots.
-Global(8) is pcc_gc_root_count.
-Global(9) is pcc_gc_frame_head.
-Global(10) is pcc_gc_continuation_root_head.
-Global(11) is pcc_tls_exit_unregisters_py.
-Global(12) is pcc_gc_cycle_requested.
-Global(13) is pcc_gc_scheduler_root_tls_cache.
-Global(14) is pcc_gc_scheduler_root_tls_cache_count.
-Global(15) is pcc_py_gc_scheduler_root_stack_handle.
-Global(16) is pcc_diagnostics_runtime_log_fast_state.
-Global(17) is pcc_gc_backend_frozen.
-Global(18) is pcc_debug_runtime_enabled_cache.
-Global(19) is pcc_py_gc_index_retired_tables.
-Global(20) is pcc_gc_config_initialized.
-Global(21) is pcc_gc_backend_selected.
-Global(22) is pcc_gc_refcount_atomic.
-Global(23) is pcc_tls_tracked_delta.
-Global(24) is py_gc_tracked_count.
+Global(7) is pcc_gc_frame_head.
+Global(8) is pcc_gc_continuation_root_head.
+Global(9) is pcc_tls_exit_unregisters_py.
+Global(10) is pcc_gc_cycle_requested.
+Global(11) is pcc_gc_scheduler_root_tls_cache.
+Global(12) is pcc_gc_scheduler_root_tls_cache_count.
+Global(13) is pcc_py_gc_scheduler_root_stack_handle.
+Global(14) is pcc_diagnostics_runtime_log_fast_state.
+Global(15) is pcc_gc_backend_frozen.
+Global(16) is pcc_debug_runtime_enabled_cache.
+Global(17) is pcc_py_gc_index_retired_tables.
+Global(18) is pcc_gc_config_initialized.
+Global(19) is pcc_gc_backend_selected.
+Global(20) is pcc_gc_refcount_atomic.
+Global(21) is pcc_tls_tracked_delta.
+Global(22) is py_gc_tracked_count.
 """
 from __future__ import annotations
 
@@ -42,4 +40,4 @@ from pcc.proof.runtime import Int, nonneg
 
 
 def tracked_count_note(w: World, m: Memory, change: Int) -> Out[Unit]:
-    return bind(Done(m, Global(23)), lambda m: lambda slot_: bind(load_number(m, slot_, 0), lambda m: lambda t1: bind(Done(m, (t1 + change)), lambda m: lambda pending: (bind(store(m, slot_, 0, Count(pending)), lambda m: lambda _: Done(m, Tt())) if ((pending < nonneg(64)) and ((nonneg(0) - nonneg(64)) < pending)) else Fault()))))
+    return bind(Done(m, Global(21)), lambda m: lambda slot_: bind(load_number(m, slot_, 0), lambda m: lambda t1: bind(Done(m, (t1 + change)), lambda m: lambda pending: (bind(store(m, slot_, 0, Count(pending)), lambda m: lambda _: Done(m, Tt())) if ((pending < nonneg(64)) and ((nonneg(0) - nonneg(64)) < pending)) else Fault()))))

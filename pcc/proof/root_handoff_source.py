@@ -14,21 +14,19 @@ Global(3) is pcc_gc_scheduler_root_head.
 Global(4) is unused_word.
 Global(5) is pcc_gc_cycle_subset_count.
 Global(6) is py_gc_head.
-Global(7) is pcc_gc_root_slots.
-Global(8) is pcc_gc_root_count.
-Global(9) is pcc_gc_frame_head.
-Global(10) is pcc_gc_continuation_root_head.
-Global(11) is pcc_tls_exit_unregisters_py.
-Global(12) is pcc_gc_cycle_requested.
-Global(13) is pcc_gc_scheduler_root_tls_cache.
-Global(14) is pcc_gc_scheduler_root_tls_cache_count.
-Global(15) is pcc_py_gc_scheduler_root_stack_handle.
-Global(16) is pcc_diagnostics_runtime_log_fast_state.
-Global(17) is pcc_gc_backend_frozen.
-Global(18) is pcc_debug_runtime_enabled_cache.
-Global(19) is pcc_py_gc_index_retired_tables.
-Global(20) is pcc_gc_config_initialized.
-Global(21) is pcc_gc_backend_selected.
+Global(7) is pcc_gc_frame_head.
+Global(8) is pcc_gc_continuation_root_head.
+Global(9) is pcc_tls_exit_unregisters_py.
+Global(10) is pcc_gc_cycle_requested.
+Global(11) is pcc_gc_scheduler_root_tls_cache.
+Global(12) is pcc_gc_scheduler_root_tls_cache_count.
+Global(13) is pcc_py_gc_scheduler_root_stack_handle.
+Global(14) is pcc_diagnostics_runtime_log_fast_state.
+Global(15) is pcc_gc_backend_frozen.
+Global(16) is pcc_debug_runtime_enabled_cache.
+Global(17) is pcc_py_gc_index_retired_tables.
+Global(18) is pcc_gc_config_initialized.
+Global(19) is pcc_gc_backend_selected.
 """
 from __future__ import annotations
 
@@ -38,8 +36,8 @@ from pcc.proof.runtime import Int, nonneg
 
 
 def gc_backend_fast(w: World, m: Memory) -> Out[Int]:
-    return bind(load_number(m, Global(20), 0), lambda m: lambda t1: (Fault() if (t1 == nonneg(0)) else bind(load_number(m, Global(21), 0), lambda m: lambda t2: Done(m, t2))))
+    return bind(load_number(m, Global(18), 0), lambda m: lambda t1: (Fault() if (t1 == nonneg(0)) else bind(load_number(m, Global(19), 0), lambda m: lambda t2: Done(m, t2))))
 
 
 def pcc_gc_store_root_take(w: World, m: Memory, slot: Ptr, value: Ptr) -> Out[Unit]:
-    return (Done(m, Tt()) if is_null(slot) else bind(gc_backend_fast(w, m), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda backend: bind(load_number(m, Global(16), 0), lambda m: lambda t2: bind((Fault() if (not (t2 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(load_ptr(m, slot, 0), lambda m: lambda t3: bind(Done(m, t3), lambda m: lambda old: bind(store(m, slot, 0, Link(value)), lambda m: lambda _: bind((Fault() if ((not is_tagged(old)) and (not is_null(old))) else Done(m, Tt())), lambda m: lambda _: Done(m, Tt()))))))))))
+    return (Done(m, Tt()) if is_null(slot) else bind(gc_backend_fast(w, m), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda backend: bind(load_number(m, Global(14), 0), lambda m: lambda t2: bind((Fault() if (not (t2 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(load_ptr(m, slot, 0), lambda m: lambda t3: bind(Done(m, t3), lambda m: lambda old: bind(store(m, slot, 0, Link(value)), lambda m: lambda _: bind((Fault() if ((not is_tagged(old)) and (not is_null(old))) else Done(m, Tt())), lambda m: lambda _: Done(m, Tt()))))))))))

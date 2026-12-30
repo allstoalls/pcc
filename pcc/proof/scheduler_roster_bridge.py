@@ -186,13 +186,13 @@ def roundtrip_head(k: Layout, m: Memory, head: Ptr, h: Nat, following: Ptr, n: N
 def complete_empty_private_roundtrip(w: World, k: Layout, m: Memory, head: Ptr, h: Nat, following: Ptr, n: Nat,
                                      sb: Nat, so: Nat, pending: Bool, before: List[Maybe[Nat]], after: List[Maybe[Nat]],
                                      below: Eq[n<64, True],
-                                     cache_head: Eq[cell(m, Global(13), 0), Link(At(h, 0))],
-                                     cache_count: Eq[cell(m, Global(14), 0), Count(nonneg(n+1))],
+                                     cache_head: Eq[cell(m, Global(11), 0), Link(At(h, 0))],
+                                     cache_count: Eq[cell(m, Global(12), 0), Count(nonneg(n+1))],
                                      cache_link: Eq[cell(m, At(h, 24), 0), Link(following)],
                                      empty_slot: Eq[cell(m, At(h, 0), 0), Link(Null())],
                                      private_empty: Eq[cell(m, At(sb, so), 0), Link(Null())],
-                                     marked: Eq[cell(m, Global(11), 0), Count(nonneg(1))],
-                                     cycle: Eq[cell(m, Global(12), 0), Count(request_word(pending))],
+                                     marked: Eq[cell(m, Global(9), 0), Count(nonneg(1))],
+                                     cycle: Eq[cell(m, Global(10), 0), Count(request_word(pending))],
                                      head_link: Eq[cell(m, Global(3), 0), Link(head)],
                                      path: RosterEdit[k, m, head, h, Null(), At(sb, so), before, after, True]) -> And[
         Eq[register_then_unregister(w, m, At(sb, so)), Done(roundtrip(m, h, following, n, At(sb, so), pending), Tt())],
@@ -206,11 +206,11 @@ def complete_empty_private_roundtrip(w: World, k: Layout, m: Memory, head: Ptr, 
 def complete_registration(w: World, k: Layout, m: Memory, head: Ptr, h: Nat, following: Ptr, n: Nat,
                           sb: Nat, so: Nat, pending: Bool, before: List[Maybe[Nat]], after: List[Maybe[Nat]],
                           positive: Eq[0<n, True], bounded: Eq[n<=64, True],
-                          cache_head: Eq[cell(m,Global(13),0),Link(At(h,0))],
-                          cache_count: Eq[cell(m,Global(14),0),Count(nonneg(n))],
+                          cache_head: Eq[cell(m,Global(11),0),Link(At(h,0))],
+                          cache_count: Eq[cell(m,Global(12),0),Count(nonneg(n))],
                           cache_link: Eq[cell(m,At(h,24),0),Link(following)],
                           empty_slot: Eq[cell(m,At(h,0),0),Link(Null())],
-                          cycle: Eq[cell(m,Global(12),0),Count(request_word(pending))],
+                          cycle: Eq[cell(m,Global(10),0),Count(request_word(pending))],
                           head_link: Eq[cell(m,Global(3),0),Link(head)],
                           path: RosterEdit[k,m,head,h,Null(),At(sb,so),before,after,True]) -> And[
         Eq[pcc_gc_scheduler_root_register_handle(w,m,At(sb,so)),Done(registered(m,h,following,n,At(sb,so),pending),At(h,0))],
@@ -224,13 +224,13 @@ def complete_registration(w: World, k: Layout, m: Memory, head: Ptr, h: Nat, fol
 def complete_withdrawal(w: World, k: Layout, m: Memory, head: Ptr, h: Nat, cache: Ptr, n: Nat,
                         sb: Nat, so: Nat, pending: Bool, before: List[Maybe[Nat]], after: List[Maybe[Nat]],
                         below: Eq[n<64,True],
-                        cache_head: Eq[cell(m,Global(13),0),Link(cache)],
-                        cache_count: Eq[cell(m,Global(14),0),Count(nonneg(n))],
+                        cache_head: Eq[cell(m,Global(11),0),Link(cache)],
+                        cache_count: Eq[cell(m,Global(12),0),Count(nonneg(n))],
                         cache_link: Eq[cell(m,At(h,24),0),Link(Null())],
                         slot: Eq[cell(m,At(h,0),0),Link(At(sb,so))],
                         cleared: Eq[cell(m,At(sb,so),0),Link(Null())],
-                        marked: Eq[cell(m,Global(11),0),Count(nonneg(1))],
-                        cycle: Eq[cell(m,Global(12),0),Count(request_word(pending))],
+                        marked: Eq[cell(m,Global(9),0),Count(nonneg(1))],
+                        cycle: Eq[cell(m,Global(10),0),Count(request_word(pending))],
                         head_link: Eq[cell(m,Global(3),0),Link(head)],
                         path: RosterEdit[k,m,head,h,At(sb,so),Null(),before,after,True]) -> And[
         Eq[pcc_gc_scheduler_root_unregister_handle(w,m,At(h,0)),Done(unregistered(m,h,cache,n,pending),Tt())],
@@ -281,13 +281,13 @@ def sample_globals(g: Nat) -> Cell:
     match g:
         case 3:
             return Link(At(1,0))
-        case 11:
+        case 9:
             return Count(nonneg(1))
-        case 12:
+        case 10:
             return Count(nonneg(0))
-        case 13:
+        case 11:
             return Link(At(2,0))
-        case 14:
+        case 12:
             return Count(nonneg(1))
         case _:
             return Gone()

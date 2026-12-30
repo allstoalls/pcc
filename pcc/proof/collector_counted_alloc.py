@@ -113,9 +113,9 @@ class Ready[m: Memory](Data):
 class IsReady[m: Memory](Ready[m]):
     ready: Int
     pending: Int
-    word: Eq[m.globals(16), Count(ready)]
+    word: Eq[m.globals(14), Count(ready)]
     some: Eq[ready == nonneg(0), False]
-    waits: Eq[m.globals(17), Count(pending)]
+    waits: Eq[m.globals(15), Count(pending)]
 
 
 def blank_word(n: Memory, size: Nat, o: Nat, e: Eq[o + 8 <= size, True]) -> Eq[blank(n, size).heap(n.next)(o), Zero()]:
@@ -399,8 +399,8 @@ def comes_to_gate(
                 step(reads_count(m, At(f.descriptor, 0), 8, nonneg(f.prefix), prefix),
                 step(reads_count(m, At(f.descriptor, 0), 16, nonneg(f.stride), stride),
                 otherwise(in_bounds(f, elements, p, s, e), step(
-                    reads_count(m, Global(16), 0, r, word), step(not_first(fuel, w, h, m, r, some), step(
-                        reads_count(m, Global(17), 0, wait, waits), step(one_gate(not (wait == nonneg(0)), h, m), Refl())
+                    reads_count(m, Global(14), 0, r, word), step(not_first(fuel, w, h, m, r, some), step(
+                        reads_count(m, Global(15), 0, wait, waits), step(one_gate(not (wait == nonneg(0)), h, m), Refl())
                     ))
                 )))),
             )

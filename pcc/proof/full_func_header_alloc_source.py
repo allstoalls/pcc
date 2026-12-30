@@ -16,19 +16,17 @@ Global(3) is pcc_gc_scheduler_root_head.
 Global(4) is unused_word.
 Global(5) is pcc_gc_cycle_subset_count.
 Global(6) is py_gc_head.
-Global(7) is pcc_gc_root_slots.
-Global(8) is pcc_gc_root_count.
-Global(9) is pcc_gc_frame_head.
-Global(10) is pcc_gc_continuation_root_head.
-Global(11) is pcc_tls_exit_unregisters_py.
-Global(12) is pcc_gc_cycle_requested.
-Global(13) is pcc_gc_scheduler_root_tls_cache.
-Global(14) is pcc_gc_scheduler_root_tls_cache_count.
-Global(15) is pcc_py_gc_scheduler_root_stack_handle.
-Global(16) is pcc_diagnostics_runtime_log_fast_state.
-Global(17) is pcc_gc_backend_frozen.
-Global(18) is pcc_debug_runtime_enabled_cache.
-Global(19) is pcc_py_gc_index_retired_tables.
+Global(7) is pcc_gc_frame_head.
+Global(8) is pcc_gc_continuation_root_head.
+Global(9) is pcc_tls_exit_unregisters_py.
+Global(10) is pcc_gc_cycle_requested.
+Global(11) is pcc_gc_scheduler_root_tls_cache.
+Global(12) is pcc_gc_scheduler_root_tls_cache_count.
+Global(13) is pcc_py_gc_scheduler_root_stack_handle.
+Global(14) is pcc_diagnostics_runtime_log_fast_state.
+Global(15) is pcc_gc_backend_frozen.
+Global(16) is pcc_debug_runtime_enabled_cache.
+Global(17) is pcc_py_gc_index_retired_tables.
 Semantic object-header b0: PY_FLAG_IMMORTAL = 1
 Semantic object-header b1: PY_FLAG_GC_TRACKED = 2
 Semantic object-header b2: PY_FLAG_GC_DEALLOCATING = 524288
@@ -59,7 +57,7 @@ def corresponding_header_store_count() -> Nat:
 
 
 def pcc_gc_alloc_full_numeric(w: World, h: Host, m: Memory, size: Int, type_tag: Int, flags: Int) -> Out[Ptr]:
-    return (Done(m, Null()) if ((size < nonneg(16)) or (type_tag == nonneg(35))) else bind(gate(h, m), lambda m: lambda _: bind(load_number(m, Global(16), 0), lambda m: lambda t1: bind((Fault() if (not (t1 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(17), 0), lambda m: lambda t2: bind((Fault() if (t2 == nonneg(0)) else Done(m, Tt())), lambda m: lambda _: bind(malloc(w, m, size), lambda m: lambda t3: bind(Done(m, t3), lambda m: lambda obj: (Done(m, obj) if is_null(obj) else bind(zero(m, obj, size), lambda m: lambda _: bind(store(m, obj, 0, Count(nonneg(1))), lambda m: lambda _: bind(store(m, obj, 8, Count(type_tag)), lambda m: lambda _: bind(store(m, obj, 12, Count(flags)), lambda m: lambda _: bind(load_number(m, Global(18), 0), lambda m: lambda t4: bind((Fault() if (not (t4 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(Done(m, h.publish(obj)), lambda m: lambda published: (Done(m, Null()) if (published < nonneg(0)) else (Fault() if (published == nonneg(0)) else bind(load_ptr(m, Global(19), 0), lambda m: lambda t5: bind((Fault() if (not is_null(t5)) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(16), 0), lambda m: lambda t6: bind((Fault() if (not (t6 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, obj)))))))))))))))))))))))
+    return (Done(m, Null()) if ((size < nonneg(16)) or (type_tag == nonneg(35))) else bind(gate(h, m), lambda m: lambda _: bind(load_number(m, Global(14), 0), lambda m: lambda t1: bind((Fault() if (not (t1 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(15), 0), lambda m: lambda t2: bind((Fault() if (t2 == nonneg(0)) else Done(m, Tt())), lambda m: lambda _: bind(malloc(w, m, size), lambda m: lambda t3: bind(Done(m, t3), lambda m: lambda obj: (Done(m, obj) if is_null(obj) else bind(zero(m, obj, size), lambda m: lambda _: bind(store(m, obj, 0, Count(nonneg(1))), lambda m: lambda _: bind(store(m, obj, 8, Count(type_tag)), lambda m: lambda _: bind(store(m, obj, 12, Count(flags)), lambda m: lambda _: bind(load_number(m, Global(16), 0), lambda m: lambda t4: bind((Fault() if (not (t4 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(Done(m, h.publish(obj)), lambda m: lambda published: (Done(m, Null()) if (published < nonneg(0)) else (Fault() if (published == nonneg(0)) else bind(load_ptr(m, Global(17), 0), lambda m: lambda t5: bind((Fault() if (not is_null(t5)) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(14), 0), lambda m: lambda t6: bind((Fault() if (not (t6 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, obj)))))))))))))))))))))))
 
 
 def ordinary_full_func_alloc(w: World,h: Host,m: Memory) -> Out[Ptr]:

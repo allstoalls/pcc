@@ -101,13 +101,13 @@ def keeps_used_before_update(m: Memory,chunk: Nat,k: Nat,owner: Nat,
 
 
 def actual_log_append(w: World,m: Memory,first: Nat,chunk: Nat,k: Nat,owner: Nat,old: Ptr,
-        first_word: Eq[cell(m,Global(25),0),Link(At(first,0))],
+        first_word: Eq[cell(m,Global(23),0),Link(At(first,0))],
         current_word: Eq[cell(m,At(first,0),young_current_offset()),Link(At(chunk,0))],
         used_word: Eq[cell(m,At(chunk,0),young_used_offset()),Count(nonneg(k))],
         candidate_word: Eq[cell(m,At(chunk,candidate_offset(k)),0),Link(old)],
         below: Eq[k<young_capacity(),True]) -> Eq[
         young_log_note(w,m,At(owner,0)),Done(appended(m,chunk,k,owner),Tt())]:
-    return rewrite(reads_ptr(m,Global(25),0,At(first,0),first_word),
+    return rewrite(reads_ptr(m,Global(23),0,At(first,0),first_word),
         rewrite(reads_ptr(m,At(first,0),young_current_offset(),At(chunk,0),current_word),
         rewrite(reads_count(m,At(chunk,0),young_used_offset(),nonneg(k),used_word),
         rewrite(actual_capacity_guard(k,below),
@@ -161,9 +161,9 @@ def combined(m: Memory,d: Nat,chunk: Nat,k: Nat,owner: Nat) -> Memory:
 
 
 def after_count_log_first(m: Memory,d: Nat,first: Nat,
-        before: Eq[cell(m,Global(25),0),Link(At(first,0))]) -> Eq[
-        cell(noted(m,d),Global(25),0),Link(At(first,0))]:
-    return trans(note_other_global(m,d,25,Refl()),before)
+        before: Eq[cell(m,Global(23),0),Link(At(first,0))]) -> Eq[
+        cell(noted(m,d),Global(23),0),Link(At(first,0))]:
+    return trans(note_other_global(m,d,23,Refl()),before)
 
 
 def count_preserves_at_word(m: Memory,d: Nat,b: Nat,o: Nat) -> Eq[
@@ -193,15 +193,15 @@ def after_count_log_candidate(m: Memory,d: Nat,chunk: Nat,k: Nat,old: Ptr,
 
 
 def after_count_young_policy(m: Memory,d: Nat,
-        before: Eq[cell(m,Global(26),0),Count(nonneg(selected_young_policy()))]) -> Eq[
-        cell(noted(m,d),Global(26),0),Count(nonneg(selected_young_policy()))]:
-    return trans(note_other_global(m,d,26,Refl()),before)
+        before: Eq[cell(m,Global(24),0),Count(nonneg(selected_young_policy()))]) -> Eq[
+        cell(noted(m,d),Global(24),0),Count(nonneg(selected_young_policy()))]:
+    return trans(note_other_global(m,d,24,Refl()),before)
 
 
 def actual_count_log_suffix(w: World,m: Memory,d: Nat,first: Nat,chunk: Nat,k: Nat,owner: Nat,old: Ptr,
-        count_below: Eq[d<63,True], count_word: Eq[cell(m,Global(23),0),Count(nonneg(d))],
-        policy_word: Eq[cell(m,Global(26),0),Count(nonneg(selected_young_policy()))],
-        first_word: Eq[cell(m,Global(25),0),Link(At(first,0))],
+        count_below: Eq[d<63,True], count_word: Eq[cell(m,Global(21),0),Count(nonneg(d))],
+        policy_word: Eq[cell(m,Global(24),0),Count(nonneg(selected_young_policy()))],
+        first_word: Eq[cell(m,Global(23),0),Link(At(first,0))],
         current_word: Eq[cell(m,At(first,0),young_current_offset()),Link(At(chunk,0))],
         used_word: Eq[cell(m,At(chunk,0),young_used_offset()),Count(nonneg(k))],
         candidate_word: Eq[cell(m,At(chunk,candidate_offset(k)),0),Link(old)],
@@ -212,7 +212,7 @@ def actual_count_log_suffix(w: World,m: Memory,d: Nat,first: Nat,chunk: Nat,k: N
         after_count_log_first(m,d,first,first_word),after_count_log_current(m,d,first,chunk,current_word),
         after_count_log_used(m,d,chunk,k,used_word),after_count_log_candidate(m,d,chunk,k,old,candidate_word),log_below)
     return step(actual_count_result(w,m,d,count_below,count_word),
-        step(reads_number(n,Global(26),0,nonneg(selected_young_policy()),after_count_young_policy(m,d,policy_word)),
+        step(reads_number(n,Global(24),0,nonneg(selected_young_policy()),after_count_young_policy(m,d,policy_word)),
             step(step(log_run,Refl()),Refl())))
 
 
@@ -227,11 +227,11 @@ def combined_used(m: Memory,d: Nat,chunk: Nat,k: Nat,owner: Nat) -> Eq[
 
 
 def combined_local_count(m: Memory,d: Nat,chunk: Nat,k: Nat,owner: Nat) -> Eq[
-        cell(combined(m,d,chunk,k,owner),Global(23),0),Count(nonneg(d)+nonneg(1))]:
-    return trans(appended_global(noted(m,d),chunk,k,owner,23),note_local_count(m,d))
+        cell(combined(m,d,chunk,k,owner),Global(21),0),Count(nonneg(d)+nonneg(1))]:
+    return trans(appended_global(noted(m,d),chunk,k,owner,21),note_local_count(m,d))
 
 
-def combined_other_global(m: Memory,d: Nat,chunk: Nat,k: Nat,owner: Nat,s: Nat,apart: Eq[s==23,False]) -> Eq[
+def combined_other_global(m: Memory,d: Nat,chunk: Nat,k: Nat,owner: Nat,s: Nat,apart: Eq[s==21,False]) -> Eq[
         cell(combined(m,d,chunk,k,owner),Global(s),0),cell(m,Global(s),0)]:
     return trans(appended_global(noted(m,d),chunk,k,owner,s),note_other_global(m,d,s,apart))
 

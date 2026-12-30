@@ -67,24 +67,24 @@ def full_headed(n: Memory) -> Memory:
 def full_allocates(w: World, h: Host, m: Memory, n: Memory,
               gate_result: Eq[h.gate(m),n],
               room: Eq[w.room(n.next),True],
-              no_log: Eq[n.globals(16),Count(nonneg(0))],
-              frozen: Eq[n.globals(17),Count(nonneg(1))],
-              no_debug: Eq[n.globals(18),Count(nonneg(0))],
-              no_retired: Eq[n.globals(19),Link(Null())],
+              no_log: Eq[n.globals(14),Count(nonneg(0))],
+              frozen: Eq[n.globals(15),Count(nonneg(1))],
+              no_debug: Eq[n.globals(16),Count(nonneg(0))],
+              no_retired: Eq[n.globals(17),Link(Null())],
               published: Eq[h.publish(At(n.next,0)),nonneg(1)]) -> Eq[
                   ordinary_full_func_alloc(w,h,m),Done(full_headed(n),At(n.next,0))]:
     return rewrite(gate_result,
-        rewrite(reads_number(n,Global(16),0,nonneg(0),no_log),
-        rewrite(reads_number(n,Global(17),0,nonneg(1),frozen),
+        rewrite(reads_number(n,Global(14),0,nonneg(0),no_log),
+        rewrite(reads_number(n,Global(15),0,nonneg(1),frozen),
         rewrite(has_room(w,n,96,room),
         rewrite(clears(n,96,Refl()),
         rewrite(writes_zero(blank(n,96),n.next,0,Count(nonneg(1)),blank_word(n,96,0,Refl())),
         rewrite(writes_zero(after_count(n),n.next,8,Count(nonneg(9)),tag_was_zero(n)),
         rewrite(writes_zero(after_tag(n),n.next,full_flags_offset(),Count(nonneg(func_initial_flags())),flags_were_zero(n)),
-        rewrite(reads_number(full_headed(n),Global(18),0,nonneg(0),no_debug),
+        rewrite(reads_number(full_headed(n),Global(16),0,nonneg(0),no_debug),
         rewrite(published,
-        rewrite(reads_ptr(full_headed(n),Global(19),0,Null(),no_retired),
-        rewrite(reads_number(full_headed(n),Global(16),0,nonneg(0),no_log),Refl()))))))))))))
+        rewrite(reads_ptr(full_headed(n),Global(17),0,Null(),no_retired),
+        rewrite(reads_number(full_headed(n),Global(14),0,nonneg(0),no_log),Refl()))))))))))))
 
 
 def full_initialized_word(n: Memory) -> Eq[cell(full_headed(n),At(n.next,full_flags_offset()),0),Count(nonneg(0))]:
@@ -149,10 +149,10 @@ class AllocatedFullPair[w: World,h: Host,m: Memory,n: Memory](FullAllocationPair
 def actual_full_allocation_pair(w: World, h: Host, m: Memory, n: Memory,
               gate_result: Eq[h.gate(m),n],
               room: Eq[w.room(n.next),True],
-              no_log: Eq[n.globals(16),Count(nonneg(0))],
-              frozen: Eq[n.globals(17),Count(nonneg(1))],
-              no_debug: Eq[n.globals(18),Count(nonneg(0))],
-              no_retired: Eq[n.globals(19),Link(Null())],
+              no_log: Eq[n.globals(14),Count(nonneg(0))],
+              frozen: Eq[n.globals(15),Count(nonneg(1))],
+              no_debug: Eq[n.globals(16),Count(nonneg(0))],
+              no_retired: Eq[n.globals(17),Link(Null())],
               published: Eq[h.publish(At(n.next,0)),nonneg(1)]) -> FullAllocationPair[w,h,m,n]:
     return AllocatedFullPair(full_allocates(w,h,m,n,gate_result,room,no_log,frozen,no_debug,no_retired,published),
         allocates(w,h,m,n,gate_result,room,no_log,frozen,no_debug,no_retired,published),initial_header_pair(n))

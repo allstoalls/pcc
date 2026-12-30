@@ -32,21 +32,21 @@ def trampoline_callback_before_cleanup() -> Eq[trampoline_callback_position() < 
 
 
 def trampoline_mark_result(w: World, m: Memory, previous: Int,
-                            present: Eq[cell(m, Global(11), 0), Count(previous)]) -> Eq[
-        trampoline_marks_exit(w, m), Done(put(m, Global(11), 0, Count(nonneg(1))), Tt())]:
-    return rewrite(stores_count(m, Global(11), 0, previous, nonneg(1), present), Refl())
+                            present: Eq[cell(m, Global(9), 0), Count(previous)]) -> Eq[
+        trampoline_marks_exit(w, m), Done(put(m, Global(9), 0, Count(nonneg(1))), Tt())]:
+    return rewrite(stores_count(m, Global(9), 0, previous, nonneg(1), present), Refl())
 
 
 def exit_unregisters_result(w: World, m: Memory,
-                           marked: Eq[cell(m, Global(11), 0), Count(nonneg(1))]) -> Eq[
+                           marked: Eq[cell(m, Global(9), 0), Count(nonneg(1))]) -> Eq[
         pcc_thread_exit_unregisters(w, m), Done(m, nonneg(1))]:
-    return rewrite(reads_number(m, Global(11), 0, nonneg(1), marked), Refl())
+    return rewrite(reads_number(m, Global(9), 0, nonneg(1), marked), Refl())
 
 
 def marked_getter(w: World, m: Memory) -> Eq[
-        pcc_thread_exit_unregisters(w, put(m, Global(11), 0, Count(nonneg(1)))),
-        Done(put(m, Global(11), 0, Count(nonneg(1))), nonneg(1))]:
-    return exit_unregisters_result(w, put(m, Global(11), 0, Count(nonneg(1))), Refl())
+        pcc_thread_exit_unregisters(w, put(m, Global(9), 0, Count(nonneg(1)))),
+        Done(put(m, Global(9), 0, Count(nonneg(1))), nonneg(1))]:
+    return exit_unregisters_result(w, put(m, Global(9), 0, Count(nonneg(1))), Refl())
 
 
 def request_word(already: Bool) -> Int:
@@ -54,18 +54,18 @@ def request_word(already: Bool) -> Int:
 
 
 def requested(m: Memory, already: Bool) -> Memory:
-    return m if already else put(m, Global(12), 0, Count(nonneg(1)))
+    return m if already else put(m, Global(10), 0, Count(nonneg(1)))
 
 
 def request_result(w: World, m: Memory, already: Bool,
-                   present: Eq[cell(m, Global(12), 0), Count(request_word(already))]) -> Eq[
+                   present: Eq[cell(m, Global(10), 0), Count(request_word(already))]) -> Eq[
         pcc_gc_cycle_requested_store_release(w, m, nonneg(1)), Done(requested(m, already), Tt())]:
     match already:
         case True:
-            return rewrite(reads_number(m, Global(12), 0, nonneg(1), present), Refl())
+            return rewrite(reads_number(m, Global(10), 0, nonneg(1), present), Refl())
         case False:
-            return rewrite(reads_number(m, Global(12), 0, nonneg(0), present),
-                rewrite(stores_count(m, Global(12), 0, nonneg(0), nonneg(1), present), Refl()))
+            return rewrite(reads_number(m, Global(10), 0, nonneg(0), present),
+                rewrite(stores_count(m, Global(10), 0, nonneg(0), nonneg(1), present), Refl()))
 
 
 def stores_pointer(m: Memory, p: Ptr, o: Nat, old: Ptr, new: Ptr,
@@ -75,11 +75,11 @@ def stores_pointer(m: Memory, p: Ptr, o: Nat, old: Ptr, new: Ptr,
 
 
 def cache_popped(m: Memory, following: Ptr) -> Memory:
-    return put(m, Global(13), 0, Link(following))
+    return put(m, Global(11), 0, Link(following))
 
 
 def count_reduced(m: Memory, following: Ptr, n: Nat) -> Memory:
-    return put(cache_popped(m, following), Global(14), 0, Count(nonneg(n)-nonneg(1)))
+    return put(cache_popped(m, following), Global(12), 0, Count(nonneg(n)-nonneg(1)))
 
 
 def cache_detached(m: Memory, h: Nat, following: Ptr, n: Nat) -> Memory:
@@ -96,22 +96,22 @@ def registered(m: Memory, h: Nat, following: Ptr, n: Nat, slot: Ptr, pending: Bo
 
 def register_result(w: World, m: Memory, h: Nat, following: Ptr, n: Nat, sb: Nat, so: Nat, pending: Bool,
                     positive: Eq[0<n, True], bounded: Eq[n<=64, True],
-                    cache_head: Eq[cell(m, Global(13), 0), Link(At(h, 0))],
-                    cache_count: Eq[cell(m, Global(14), 0), Count(nonneg(n))],
+                    cache_head: Eq[cell(m, Global(11), 0), Link(At(h, 0))],
+                    cache_count: Eq[cell(m, Global(12), 0), Count(nonneg(n))],
                     cache_link: Eq[cell(m, At(h, 24), 0), Link(following)],
                     empty_slot: Eq[cell(m, At(h, 0), 0), Link(Null())],
-                    cycle: Eq[cell(m, Global(12), 0), Count(request_word(pending))]) -> Eq[
+                    cycle: Eq[cell(m, Global(10), 0), Count(request_word(pending))]) -> Eq[
         pcc_gc_scheduler_root_register_handle(w, m, At(sb, so)),
         Done(registered(m, h, following, n, At(sb, so), pending), At(h, 0))]:
     popped = cache_popped(m, following)
     reduced = count_reduced(m, following, n)
     detached = cache_detached(m, h, following, n)
     published = cache_published(m, h, following, n, At(sb, so))
-    return rewrite(reads_ptr(m, Global(13), 0, At(h, 0), cache_head),
+    return rewrite(reads_ptr(m, Global(11), 0, At(h, 0), cache_head),
         rewrite(reads_ptr(m, At(h, 0), 24, following, cache_link),
-        rewrite(stores_link(m, Global(13), At(h, 0), following, cache_head),
-        rewrite(reads_number(popped, Global(14), 0, nonneg(n), cache_count),
-        rewrite(stores_count(popped, Global(14), 0, nonneg(n), nonneg(n)-nonneg(1), cache_count),
+        rewrite(stores_link(m, Global(11), At(h, 0), following, cache_head),
+        rewrite(reads_number(popped, Global(12), 0, nonneg(n), cache_count),
+        rewrite(stores_count(popped, Global(12), 0, nonneg(n), nonneg(n)-nonneg(1), cache_count),
         rewrite(stores_pointer(reduced, At(h, 0), 24, following, Null(), cache_link),
         rewrite(stores_link(detached, At(h, 0), Null(), At(sb, so), empty_slot),
         rewrite(request_result(w, published, pending, cycle), Refl()))))))))
@@ -133,11 +133,11 @@ def chain_to_cache(m: Memory, h: Nat, cache: Ptr) -> Memory:
 
 
 def cache_new_head(m: Memory, h: Nat, cache: Ptr) -> Memory:
-    return put(chain_to_cache(m, h, cache), Global(13), 0, Link(At(h, 0)))
+    return put(chain_to_cache(m, h, cache), Global(11), 0, Link(At(h, 0)))
 
 
 def count_increased(m: Memory, h: Nat, cache: Ptr, n: Nat) -> Memory:
-    return put(cache_new_head(m, h, cache), Global(14), 0, Count(nonneg(n)+nonneg(1)))
+    return put(cache_new_head(m, h, cache), Global(12), 0, Count(nonneg(n)+nonneg(1)))
 
 
 def unregistered(m: Memory, h: Nat, cache: Ptr, n: Nat, pending: Bool) -> Memory:
@@ -146,12 +146,12 @@ def unregistered(m: Memory, h: Nat, cache: Ptr, n: Nat, pending: Bool) -> Memory
 
 def unregister_result(w: World, m: Memory, h: Nat, cache: Ptr, n: Nat, sb: Nat, so: Nat, pending: Bool,
                       below: Eq[n<64, True],
-                      cache_head: Eq[cell(m, Global(13), 0), Link(cache)],
-                      cache_count: Eq[cell(m, Global(14), 0), Count(nonneg(n))],
+                      cache_head: Eq[cell(m, Global(11), 0), Link(cache)],
+                      cache_count: Eq[cell(m, Global(12), 0), Count(nonneg(n))],
                       cache_link: Eq[cell(m, At(h, 24), 0), Link(Null())],
                       registered_slot: Eq[cell(m, At(h, 0), 0), Link(At(sb, so))],
-                      marked: Eq[cell(m, Global(11), 0), Count(nonneg(1))],
-                      cycle: Eq[cell(m, Global(12), 0), Count(request_word(pending))]) -> Eq[
+                      marked: Eq[cell(m, Global(9), 0), Count(nonneg(1))],
+                      cycle: Eq[cell(m, Global(10), 0), Count(request_word(pending))]) -> Eq[
         pcc_gc_scheduler_root_unregister_handle(w, m, At(h, 0)),
         Done(unregistered(m, h, cache, n, pending), Tt())]:
     cleared = clear_registered_slot(m, h)
@@ -159,13 +159,13 @@ def unregister_result(w: World, m: Memory, h: Nat, cache: Ptr, n: Nat, sb: Nat, 
     pushed = cache_new_head(m, h, cache)
     counted = count_increased(m, h, cache, n)
     under: Eq[nonneg(n)<nonneg(64), True] = linear(below)
-    return rewrite(reads_number(m, Global(14), 0, nonneg(n), cache_count),
+    return rewrite(reads_number(m, Global(12), 0, nonneg(n), cache_count),
         rewrite(under, rewrite(exit_unregisters_result(w, m, marked),
         rewrite(stores_link(m, At(h, 0), At(sb, so), Null(), registered_slot),
-        rewrite(reads_ptr(cleared, Global(13), 0, cache, cache_head),
+        rewrite(reads_ptr(cleared, Global(11), 0, cache, cache_head),
         rewrite(stores_pointer(cleared, At(h, 0), 24, Null(), cache, cache_link),
-        rewrite(stores_link(linked, Global(13), cache, At(h, 0), cache_head),
-        rewrite(stores_count(pushed, Global(14), 0, nonneg(n), nonneg(n)+nonneg(1), cache_count),
+        rewrite(stores_link(linked, Global(11), cache, At(h, 0), cache_head),
+        rewrite(stores_count(pushed, Global(12), 0, nonneg(n), nonneg(n)+nonneg(1), cache_count),
         rewrite(request_result(w, counted, pending, cycle), Refl())))))))))
 
 
@@ -177,27 +177,27 @@ def unregister_null(w: World, m: Memory) -> Eq[pcc_gc_scheduler_root_unregister_
     return Refl()
 
 
-def unregister_sentinel(w: World, m: Memory) -> Eq[pcc_gc_scheduler_root_unregister_handle(w, m, Global(15)), Done(m, Tt())]:
+def unregister_sentinel(w: World, m: Memory) -> Eq[pcc_gc_scheduler_root_unregister_handle(w, m, Global(13)), Done(m, Tt())]:
     return Refl()
 
 
-def cold_unmodeled(w: World, m: Memory, sb: Nat, so: Nat, empty: Eq[cell(m, Global(13), 0), Link(Null())]) -> Eq[
+def cold_unmodeled(w: World, m: Memory, sb: Nat, so: Nat, empty: Eq[cell(m, Global(11), 0), Link(Null())]) -> Eq[
         pcc_gc_scheduler_root_register_handle(w, m, At(sb, so)), Fault()]:
-    return rewrite(reads_ptr(m, Global(13), 0, Null(), empty), Refl())
+    return rewrite(reads_ptr(m, Global(11), 0, Null(), empty), Refl())
 
 
-def full_cache_unmodeled(w: World, m: Memory, h: Nat, present: Eq[cell(m, Global(14), 0), Count(nonneg(64))]) -> Eq[
+def full_cache_unmodeled(w: World, m: Memory, h: Nat, present: Eq[cell(m, Global(12), 0), Count(nonneg(64))]) -> Eq[
         pcc_gc_scheduler_root_unregister_handle(w, m, At(h, 0)), Fault()]:
-    return rewrite(reads_number(m, Global(14), 0, nonneg(64), present), Refl())
+    return rewrite(reads_number(m, Global(12), 0, nonneg(64), present), Refl())
 
 
 def foreign_thread_unmodeled(w: World, m: Memory, h: Nat, n: Nat, lower: Eq[n<64, True],
-                            present: Eq[cell(m, Global(14), 0), Count(nonneg(n))],
-                            not_marked: Eq[cell(m, Global(11), 0), Count(nonneg(0))]) -> Eq[
+                            present: Eq[cell(m, Global(12), 0), Count(nonneg(n))],
+                            not_marked: Eq[cell(m, Global(9), 0), Count(nonneg(0))]) -> Eq[
         pcc_gc_scheduler_root_unregister_handle(w, m, At(h, 0)), Fault()]:
     under: Eq[nonneg(n)<nonneg(64), True] = linear(lower)
-    return rewrite(reads_number(m, Global(14), 0, nonneg(n), present), rewrite(under,
-        rewrite(reads_number(m, Global(11), 0, nonneg(0), not_marked), Refl())))
+    return rewrite(reads_number(m, Global(12), 0, nonneg(n), present), rewrite(under,
+        rewrite(reads_number(m, Global(9), 0, nonneg(0), not_marked), Refl())))
 
 
 # -- The exact poststate preserves every heap word except the handle's two
@@ -281,7 +281,7 @@ def unregistered_head_unchanged(m: Memory, h: Nat, cache: Ptr, n: Nat, pending: 
 
 
 def registered_cached_next(m: Memory, h: Nat, following: Ptr, n: Nat, slot: Ptr, pending: Bool) -> Eq[
-        cell(registered(m, h, following, n, slot, pending), Global(13), 0), Link(following)]:
+        cell(registered(m, h, following, n, slot, pending), Global(11), 0), Link(following)]:
     match pending:
         case True:
             return Refl()
@@ -290,7 +290,7 @@ def registered_cached_next(m: Memory, h: Nat, following: Ptr, n: Nat, slot: Ptr,
 
 
 def registered_count_predecessor(m: Memory, h: Nat, following: Ptr, n: Nat, slot: Ptr, pending: Bool) -> Eq[
-        cell(registered(m, h, following, n+1, slot, pending), Global(14), 0), Count(nonneg(n))]:
+        cell(registered(m, h, following, n+1, slot, pending), Global(12), 0), Count(nonneg(n))]:
     arithmetic: Eq[nonneg(n+1)-nonneg(1), nonneg(n)] = linear()
     match pending:
         case True:
@@ -311,8 +311,8 @@ def registered_cache_link_empty(m: Memory, h: Nat, following: Ptr, n: Nat, slot:
 
 
 def registered_exit_mark(m: Memory, h: Nat, following: Ptr, n: Nat, slot: Ptr, pending: Bool,
-                         marked: Eq[cell(m, Global(11), 0), Count(nonneg(1))]) -> Eq[
-        cell(registered(m, h, following, n, slot, pending), Global(11), 0), Count(nonneg(1))]:
+                         marked: Eq[cell(m, Global(9), 0), Count(nonneg(1))]) -> Eq[
+        cell(registered(m, h, following, n, slot, pending), Global(9), 0), Count(nonneg(1))]:
     match pending:
         case True:
             return marked
@@ -321,8 +321,8 @@ def registered_exit_mark(m: Memory, h: Nat, following: Ptr, n: Nat, slot: Ptr, p
 
 
 def registered_requested(m: Memory, h: Nat, following: Ptr, n: Nat, slot: Ptr, pending: Bool,
-                         cycle: Eq[cell(m, Global(12), 0), Count(request_word(pending))]) -> Eq[
-        cell(registered(m, h, following, n, slot, pending), Global(12), 0), Count(nonneg(1))]:
+                         cycle: Eq[cell(m, Global(10), 0), Count(request_word(pending))]) -> Eq[
+        cell(registered(m, h, following, n, slot, pending), Global(10), 0), Count(nonneg(1))]:
     match pending:
         case True:
             return cycle
@@ -331,7 +331,7 @@ def registered_requested(m: Memory, h: Nat, following: Ptr, n: Nat, slot: Ptr, p
 
 
 def unregistered_cache_head(m: Memory, h: Nat, cache: Ptr, n: Nat, pending: Bool) -> Eq[
-        cell(unregistered(m, h, cache, n, pending), Global(13), 0), Link(At(h, 0))]:
+        cell(unregistered(m, h, cache, n, pending), Global(11), 0), Link(At(h, 0))]:
     match pending:
         case True:
             return Refl()
@@ -340,7 +340,7 @@ def unregistered_cache_head(m: Memory, h: Nat, cache: Ptr, n: Nat, pending: Bool
 
 
 def unregistered_count(m: Memory, h: Nat, cache: Ptr, n: Nat, pending: Bool) -> Eq[
-        cell(unregistered(m, h, cache, n, pending), Global(14), 0), Count(nonneg(n+1))]:
+        cell(unregistered(m, h, cache, n, pending), Global(12), 0), Count(nonneg(n+1))]:
     arithmetic: Eq[nonneg(n)+nonneg(1), nonneg(n+1)] = linear()
     match pending:
         case True:
@@ -369,12 +369,12 @@ def register_then_unregister(w: World, m: Memory, slot: Ptr) -> Out[Unit]:
 
 def roundtrip_result(w: World, m: Memory, h: Nat, following: Ptr, n: Nat, sb: Nat, so: Nat, pending: Bool,
                     below: Eq[n<64, True],
-                    cache_head: Eq[cell(m, Global(13), 0), Link(At(h, 0))],
-                    cache_count: Eq[cell(m, Global(14), 0), Count(nonneg(n+1))],
+                    cache_head: Eq[cell(m, Global(11), 0), Link(At(h, 0))],
+                    cache_count: Eq[cell(m, Global(12), 0), Count(nonneg(n+1))],
                     cache_link: Eq[cell(m, At(h, 24), 0), Link(following)],
                     empty_slot: Eq[cell(m, At(h, 0), 0), Link(Null())],
-                    marked: Eq[cell(m, Global(11), 0), Count(nonneg(1))],
-                    cycle: Eq[cell(m, Global(12), 0), Count(request_word(pending))]) -> Eq[
+                    marked: Eq[cell(m, Global(9), 0), Count(nonneg(1))],
+                    cycle: Eq[cell(m, Global(10), 0), Count(request_word(pending))]) -> Eq[
         register_then_unregister(w, m, At(sb, so)), Done(roundtrip(m, h, following, n, At(sb, so), pending), Tt())]:
     positive: Eq[0<n+1, True] = linear()
     bounded: Eq[n+1<=64, True] = linear(below)
@@ -393,12 +393,12 @@ def roundtrip_result(w: World, m: Memory, h: Nat, following: Ptr, n: Nat, sb: Na
 
 
 def roundtrip_cache_head(m: Memory, h: Nat, following: Ptr, n: Nat, slot: Ptr, pending: Bool) -> Eq[
-        cell(roundtrip(m,h,following,n,slot,pending),Global(13),0), Link(At(h,0))]:
+        cell(roundtrip(m,h,following,n,slot,pending),Global(11),0), Link(At(h,0))]:
     return unregistered_cache_head(registered(m,h,following,n+1,slot,pending), h, following, n, True)
 
 
 def roundtrip_cache_count(m: Memory, h: Nat, following: Ptr, n: Nat, slot: Ptr, pending: Bool) -> Eq[
-        cell(roundtrip(m,h,following,n,slot,pending),Global(14),0), Count(nonneg(n+1))]:
+        cell(roundtrip(m,h,following,n,slot,pending),Global(12),0), Count(nonneg(n+1))]:
     return unregistered_count(registered(m,h,following,n+1,slot,pending), h, following, n, True)
 
 

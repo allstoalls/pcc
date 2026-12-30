@@ -136,7 +136,6 @@ missing from this page, or when an entry here no longer exists.
 - Top-level scripts: build, measurement (`pcc_perf.py`), CI and gate drivers.
 - `scripts/cpython_conformance/`: CPython conformance runner.
 - `scripts/data/`: CI validation inputs and import-scan cases.
-- `scripts/one_collector/`: one-collector fold and sweep tools.
 - `scripts/qualification/`: qualification drivers (async gateway, CPython
   replacement).
 - `scripts/release_stats/`: release statistics and charts.

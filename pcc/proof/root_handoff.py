@@ -31,21 +31,21 @@ def handed(m: Memory, b: Nat, o: Nat, owner: Nat) -> Memory:
 
 
 def ordinary_backend(w: World, m: Memory,
-                     initialized: Eq[cell(m,Global(20),0),Count(nonneg(1))],
-                     selected: Eq[cell(m,Global(21),0),Count(nonneg(0))]) -> Eq[
+                     initialized: Eq[cell(m,Global(18),0),Count(nonneg(1))],
+                     selected: Eq[cell(m,Global(19),0),Count(nonneg(0))]) -> Eq[
     gc_backend_fast(w,m),Done(m,nonneg(0))]:
-    return rewrite(reads_number(m,Global(20),0,nonneg(1),initialized),
-                   rewrite(reads_number(m,Global(21),0,nonneg(0),selected),Refl()))
+    return rewrite(reads_number(m,Global(18),0,nonneg(1),initialized),
+                   rewrite(reads_number(m,Global(19),0,nonneg(0),selected),Refl()))
 
 
 def handoff_result(w: World, m: Memory, b: Nat, o: Nat, owner: Nat,
-                   initialized: Eq[cell(m,Global(20),0),Count(nonneg(1))],
-                   selected: Eq[cell(m,Global(21),0),Count(nonneg(0))],
-                   no_log: Eq[cell(m,Global(16),0),Count(nonneg(0))],
+                   initialized: Eq[cell(m,Global(18),0),Count(nonneg(1))],
+                   selected: Eq[cell(m,Global(19),0),Count(nonneg(0))],
+                   no_log: Eq[cell(m,Global(14),0),Count(nonneg(0))],
                    empty: Eq[cell(m,At(b,o),0),Link(Null())]) -> Eq[
     pcc_gc_store_root_take(w,m,At(b,o),At(owner,0)),Done(handed(m,b,o,owner),Tt())]:
     return rewrite(ordinary_backend(w,m,initialized,selected),
-        rewrite(reads_number(m,Global(16),0,nonneg(0),no_log),
+        rewrite(reads_number(m,Global(14),0,nonneg(0),no_log),
         rewrite(reads_ptr(m,At(b,o),0,Null(),empty),
         rewrite(stores_link(m,At(b,o),Null(),At(owner,0),empty),Refl()))))
 
@@ -85,9 +85,9 @@ def header_preserved(h: Heap, m: Memory, b: Nat, o: Nat, owner: Nat,
 
 
 def handoff_sound(w: World, h: Heap, m: Memory, b: Nat, o: Nat, owner: Nat, others: Fn[Nat,Nat],
-                  initialized: Eq[cell(m,Global(20),0),Count(nonneg(1))],
-                  selected: Eq[cell(m,Global(21),0),Count(nonneg(0))],
-                  no_log: Eq[cell(m,Global(16),0),Count(nonneg(0))],
+                  initialized: Eq[cell(m,Global(18),0),Count(nonneg(1))],
+                  selected: Eq[cell(m,Global(19),0),Count(nonneg(0))],
+                  no_log: Eq[cell(m,Global(14),0),Count(nonneg(0))],
                   empty: Eq[cell(m,At(b,o),0),Link(Null())],
                   apart: Eq[same_ptr(At(owner,0),At(b,o)),False],
                   count: Eq[cell(m,At(owner,0),0),Count(nonneg(h.counts(owner)))],

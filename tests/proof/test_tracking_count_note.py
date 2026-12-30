@@ -38,7 +38,7 @@ def test_old_symbol_mapping_and_appended_actual_words():
     new=ast.get_docstring(ast.parse((PROOF/"tracking_count_note_source.py").read_text()))
     assert [line for line in new.splitlines() if line.startswith("Global(")] == [
         line for line in old.splitlines() if line.startswith("Global(")]+[
-        "Global(23) is pcc_tls_tracked_delta.", "Global(24) is py_gc_tracked_count."]
+        "Global(21) is pcc_tls_tracked_delta.", "Global(22) is py_gc_tracked_count."]
 
 
 @pytest.mark.parametrize("name,old,new",[

@@ -84,10 +84,10 @@ def full_prefix_from_empty(w: World,n: Memory,tuple_: Nat,count: Nat,words: List
                            no64: Eq[includes_offset(words,64),False],
                            zero64: Eq[cell(full_headed(n),At(n.next,64),0),Zero()],
                            apart: Eq[tuple_==n.next,False],
-                           initialized: Eq[n.globals(20),Count(nonneg(1))],
-                           selected: Eq[n.globals(21),Count(nonneg(0))],
-                           atomic_on: Eq[n.globals(22),Count(nonneg(1))],
-                           no_log: Eq[n.globals(16),Count(nonneg(0))],
+                           initialized: Eq[n.globals(18),Count(nonneg(1))],
+                           selected: Eq[n.globals(19),Count(nonneg(0))],
+                           atomic_on: Eq[n.globals(20),Count(nonneg(1))],
+                           no_log: Eq[n.globals(14),Count(nonneg(0))],
                            tag: Eq[n.heap(tuple_)(8),Count(nonneg(7))],
                            flags: Eq[n.heap(tuple_)(12),State(disabled())],
                            header: Eq[n.heap(tuple_)(0),Count(nonneg(count))],
@@ -96,8 +96,8 @@ def full_prefix_from_empty(w: World,n: Memory,tuple_: Nat,count: Nat,words: List
     w,n,tuple_,count,words]:
     return FullPrefixReached(empty,unique,no64,zero64,
         valid_prefix_witness(w,full_headed(n),n.next,tuple_,words,count,empty,unique,no64,zero64,apart,
-            trans(before.globals_same(20),initialized),trans(before.globals_same(21),selected),
-            trans(before.globals_same(22),atomic_on),trans(before.globals_same(16),no_log),
+            trans(before.globals_same(18),initialized),trans(before.globals_same(19),selected),
+            trans(before.globals_same(20),atomic_on),trans(before.globals_same(14),no_log),
             full_tuple_word(n,tuple_,8,Count(nonneg(7)),before,apart,tag),
             full_tuple_word(n,tuple_,12,State(disabled()),before,apart,flags),
             full_tuple_word(n,tuple_,0,Count(nonneg(count)),before,apart,header),positive,fits))
@@ -106,10 +106,10 @@ def full_prefix_from_empty(w: World,n: Memory,tuple_: Nat,count: Nat,words: List
 def actual_full_prefix_words(w: World,n: Memory,entry: Ptr,tuple_: Nat,name: Ptr,count: Nat,
                              words: List[PointerWord],plan: Eq[words,func_initial_words(entry,name)],
                              before: HeaderPair[full_headed(n),headed(n),n.next,0],
-                             fresh: Fresh(n),initialized: Eq[n.globals(20),Count(nonneg(1))],
-                             selected: Eq[n.globals(21),Count(nonneg(0))],
-                             atomic_on: Eq[n.globals(22),Count(nonneg(1))],
-                             no_log: Eq[n.globals(16),Count(nonneg(0))],
+                             fresh: Fresh(n),initialized: Eq[n.globals(18),Count(nonneg(1))],
+                             selected: Eq[n.globals(19),Count(nonneg(0))],
+                             atomic_on: Eq[n.globals(20),Count(nonneg(1))],
+                             no_log: Eq[n.globals(14),Count(nonneg(0))],
                              tag: Eq[n.heap(tuple_)(8),Count(nonneg(7))],
                              flags: Eq[n.heap(tuple_)(12),State(disabled())],
                              header: Eq[n.heap(tuple_)(0),Count(nonneg(count))],
@@ -196,10 +196,10 @@ def join_full_lexical_pair(w: World,h: Host,m: Memory,n: Memory,entry: Ptr,tuple
 def full_lexical_after_allocation(w: World,h: Host,m: Memory,n: Memory,entry: Ptr,tuple_: Nat,name: Ptr,count: Nat,
                                    words: List[PointerWord],plan: Eq[words,func_initial_words(entry,name)],
                                    allocation: FullAllocationPair[w,h,m,n],entry_present: Eq[is_null(entry),False],
-                                   fresh: Fresh(n),initialized: Eq[n.globals(20),Count(nonneg(1))],
-                                   selected: Eq[n.globals(21),Count(nonneg(0))],
-                                   atomic_on: Eq[n.globals(22),Count(nonneg(1))],
-                                   no_log: Eq[n.globals(16),Count(nonneg(0))],
+                                   fresh: Fresh(n),initialized: Eq[n.globals(18),Count(nonneg(1))],
+                                   selected: Eq[n.globals(19),Count(nonneg(0))],
+                                   atomic_on: Eq[n.globals(20),Count(nonneg(1))],
+                                   no_log: Eq[n.globals(14),Count(nonneg(0))],
                                    tag: Eq[n.heap(tuple_)(8),Count(nonneg(7))],
                                    flags: Eq[n.heap(tuple_)(12),State(disabled())],
                                    header: Eq[n.heap(tuple_)(0),Count(nonneg(count))],
@@ -226,7 +226,7 @@ def reached_projected_word(w: World,h: Host,m: Memory,n: Memory,entry: Ptr,tuple
     return trans(pair.relation.semantic_word,cong(lambda flags:State(flags),projection_zero()))
 
 
-def actual_full_lexical_pair(w: World, h: Host, m: Memory, n: Memory, entry: Ptr, tuple_: Nat, name: Ptr, count: Nat, entry_present: Eq[is_null(entry), False], gate_result: Eq[h.gate(m), n], room: Eq[w.room(n.next), True], no_log: Eq[n.globals(16), Count(nonneg(0))], frozen: Eq[n.globals(17), Count(nonneg(1))], no_debug: Eq[n.globals(18), Count(nonneg(0))], no_retired: Eq[n.globals(19), Link(Null())], initialized: Eq[n.globals(20), Count(nonneg(1))], selected: Eq[n.globals(21), Count(nonneg(0))], atomic_on: Eq[n.globals(22), Count(nonneg(1))], published: Eq[h.publish(At(n.next, 0)), nonneg(1)], fresh: Fresh(n), tag: Eq[n.heap(tuple_)(8), Count(nonneg(7))], flags: Eq[n.heap(tuple_)(12), State(disabled())], header: Eq[n.heap(tuple_)(0), Count(nonneg(count))], positive: Eq[0 < count, True], fits: Eq[nonneg(count) + nonneg(1) <= nonneg(9223372036854775807), True], words: List[PointerWord], plan: Eq[words, func_initial_words(entry, name)]) -> FullLexicalPair[w,h,m,n,entry,tuple_,name,count,words]:
+def actual_full_lexical_pair(w: World, h: Host, m: Memory, n: Memory, entry: Ptr, tuple_: Nat, name: Ptr, count: Nat, entry_present: Eq[is_null(entry), False], gate_result: Eq[h.gate(m), n], room: Eq[w.room(n.next), True], no_log: Eq[n.globals(14), Count(nonneg(0))], frozen: Eq[n.globals(15), Count(nonneg(1))], no_debug: Eq[n.globals(16), Count(nonneg(0))], no_retired: Eq[n.globals(17), Link(Null())], initialized: Eq[n.globals(18), Count(nonneg(1))], selected: Eq[n.globals(19), Count(nonneg(0))], atomic_on: Eq[n.globals(20), Count(nonneg(1))], published: Eq[h.publish(At(n.next, 0)), nonneg(1)], fresh: Fresh(n), tag: Eq[n.heap(tuple_)(8), Count(nonneg(7))], flags: Eq[n.heap(tuple_)(12), State(disabled())], header: Eq[n.heap(tuple_)(0), Count(nonneg(count))], positive: Eq[0 < count, True], fits: Eq[nonneg(count) + nonneg(1) <= nonneg(9223372036854775807), True], words: List[PointerWord], plan: Eq[words, func_initial_words(entry, name)]) -> FullLexicalPair[w,h,m,n,entry,tuple_,name,count,words]:
     return full_lexical_after_allocation(w,h,m,n,entry,tuple_,name,count,words,plan,
         actual_full_allocation_pair(w,h,m,n,gate_result,room,no_log,frozen,no_debug,no_retired,published),
         entry_present,fresh,initialized,selected,atomic_on,no_log,tag,flags,header,positive,fits)

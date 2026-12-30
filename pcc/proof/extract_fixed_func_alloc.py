@@ -190,7 +190,7 @@ def translate(objects=OBJECTS,func=FUNC,allocator=ALLOCATOR,abi=ABI,codegen=CODE
     module=extract.Module();module.constants=values;module.header={n:values[n] for n in HEADER_FLAGS}
     doc=ast.get_docstring(ast.parse(Path(roster).read_text())) or ''
     mapped=re.findall(r'Global\((\d+)\) is ([^.\s]+)\.',doc)
-    require([int(x) for x,_ in mapped]==list(range(16)) and mapped[3][1]=='pcc_gc_scheduler_root_head','existing scheduler memory identity')
+    require([int(x) for x,_ in mapped]==list(range(14)) and mapped[3][1]=='pcc_gc_scheduler_root_head','existing scheduler memory identity')
     for _,n in mapped:module.symbol(n)
     for n in ('pcc_diagnostics_runtime_log_fast_state','pcc_gc_backend_frozen','pcc_debug_runtime_enabled_cache','pcc_py_gc_index_retired_tables'):module.symbol(n)
     for node in (selector,actual):Ordinary(module,node).write()

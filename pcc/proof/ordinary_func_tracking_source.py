@@ -13,29 +13,27 @@ Global(3) is pcc_gc_scheduler_root_head.
 Global(4) is unused_word.
 Global(5) is pcc_gc_cycle_subset_count.
 Global(6) is py_gc_head.
-Global(7) is pcc_gc_root_slots.
-Global(8) is pcc_gc_root_count.
-Global(9) is pcc_gc_frame_head.
-Global(10) is pcc_gc_continuation_root_head.
-Global(11) is pcc_tls_exit_unregisters_py.
-Global(12) is pcc_gc_cycle_requested.
-Global(13) is pcc_gc_scheduler_root_tls_cache.
-Global(14) is pcc_gc_scheduler_root_tls_cache_count.
-Global(15) is pcc_py_gc_scheduler_root_stack_handle.
-Global(16) is pcc_diagnostics_runtime_log_fast_state.
-Global(17) is pcc_gc_backend_frozen.
-Global(18) is pcc_debug_runtime_enabled_cache.
-Global(19) is pcc_py_gc_index_retired_tables.
-Global(20) is pcc_gc_config_initialized.
-Global(21) is pcc_gc_backend_selected.
-Global(22) is pcc_gc_refcount_atomic.
-Global(23) is pcc_tls_tracked_delta.
-Global(24) is py_gc_tracked_count.
-Global(25) is pcc_tls_young_log_chunk.
-Global(26) is pcc_gc_tracking_young_bit.
-Global(27) is pcc_gc_tracking_flag_mode.
-Global(28) is pcc_gc_tracking_materialized.
-Global(29) is pcc_empty_tuple_storage.
+Global(7) is pcc_gc_frame_head.
+Global(8) is pcc_gc_continuation_root_head.
+Global(9) is pcc_tls_exit_unregisters_py.
+Global(10) is pcc_gc_cycle_requested.
+Global(11) is pcc_gc_scheduler_root_tls_cache.
+Global(12) is pcc_gc_scheduler_root_tls_cache_count.
+Global(13) is pcc_py_gc_scheduler_root_stack_handle.
+Global(14) is pcc_diagnostics_runtime_log_fast_state.
+Global(15) is pcc_gc_backend_frozen.
+Global(16) is pcc_debug_runtime_enabled_cache.
+Global(17) is pcc_py_gc_index_retired_tables.
+Global(18) is pcc_gc_config_initialized.
+Global(19) is pcc_gc_backend_selected.
+Global(20) is pcc_gc_refcount_atomic.
+Global(21) is pcc_tls_tracked_delta.
+Global(22) is py_gc_tracked_count.
+Global(23) is pcc_tls_young_log_chunk.
+Global(24) is pcc_gc_tracking_young_bit.
+Global(25) is pcc_gc_tracking_flag_mode.
+Global(26) is pcc_gc_tracking_materialized.
+Global(27) is pcc_empty_tuple_storage.
 """
 from __future__ import annotations
 
@@ -82,8 +80,8 @@ def ordinary_previous_clear(w: World, m: Memory, previous: Int) -> Out[Int]:
 
 
 def flag_only_tracking(w: World, m: Memory) -> Out[Int]:
-    return bind(load_number(m, Global(27), 0), lambda m: lambda t1: (Done(m, nonneg(0)) if (t1 == nonneg(0)) else bind(load_number(m, Global(28), 0), lambda m: lambda t2: (Done(m, nonneg(0)) if (not (t2 == nonneg(0))) else Done(m, nonneg(1))))))
+    return bind(load_number(m, Global(25), 0), lambda m: lambda t1: (Done(m, nonneg(0)) if (t1 == nonneg(0)) else bind(load_number(m, Global(26), 0), lambda m: lambda t2: (Done(m, nonneg(0)) if (not (t2 == nonneg(0))) else Done(m, nonneg(1))))))
 
 
 def ordinary_positive_func_track(w: World, m: Memory, obj: Ptr) -> Out[Unit]:
-    return (Done(m, Tt()) if is_null(obj) else (Done(m, Tt()) if is_tagged(obj) else (Done(m, Tt()) if same_ptr(obj, Global(29)) else bind(load_ptr(m, Global(25), 0), lambda m: lambda t1: bind((Fault() if is_null(t1) else Done(m, Tt())), lambda m: lambda _: bind(flag_only_tracking(w, m), lambda m: lambda t2: (bind(load_number(m, Global(26), 0), lambda m: lambda t3: bind(ordinary_or_previous(w, m, obj, t3), lambda m: lambda t4: bind(Done(m, t4), lambda m: lambda previous: bind(ordinary_previous_clear(w, m, previous), lambda m: lambda t5: bind((bind(ordinary_count_log_suffix(w, m, obj), lambda m: lambda _: Done(m, Tt())) if (not (t5 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, Tt())))))) if (not (t2 == nonneg(0))) else Fault())))))))
+    return (Done(m, Tt()) if is_null(obj) else (Done(m, Tt()) if is_tagged(obj) else (Done(m, Tt()) if same_ptr(obj, Global(27)) else bind(load_ptr(m, Global(23), 0), lambda m: lambda t1: bind((Fault() if is_null(t1) else Done(m, Tt())), lambda m: lambda _: bind(flag_only_tracking(w, m), lambda m: lambda t2: (bind(load_number(m, Global(24), 0), lambda m: lambda t3: bind(ordinary_or_previous(w, m, obj, t3), lambda m: lambda t4: bind(Done(m, t4), lambda m: lambda previous: bind(ordinary_previous_clear(w, m, previous), lambda m: lambda t5: bind((bind(ordinary_count_log_suffix(w, m, obj), lambda m: lambda _: Done(m, Tt())) if (not (t5 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, Tt())))))) if (not (t2 == nonneg(0))) else Fault())))))))
