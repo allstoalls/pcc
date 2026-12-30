@@ -14,6 +14,7 @@ from pcc.runtime.py.py_abi_constants import (
 )
 from pcc.unsafe import (
     atomic_load_i32,
+    atomic_load_i64,
     atomic_store_i32,
     abi_constant,
     define_thread_local_ptr_null,
@@ -73,6 +74,7 @@ pcc_capi_managed_buffer_drop_record = extern("pcc_capi_managed_buffer_drop_recor
 pcc_py_gc_minor_graph_lock_depth = extern("pcc_py_gc_minor_graph_lock_depth", (), c_int64)
 py_dealloc_file = extern("py_dealloc_file", (c_ptr,), c_void)
 pcc_memoryview_gc_has_exports = extern("pcc_memoryview_gc_has_exports", (c_ptr,), c_int64)
+pcc_gc_cycle_is_unreachable = extern("pcc_gc_cycle_is_unreachable", (c_ptr,), c_int64)
 pcc_memoryview_gc_prepare_clear = extern("pcc_memoryview_gc_prepare_clear", (c_ptr,), c_void)
 py_dealloc_weakref = extern("py_dealloc_weakref", (c_ptr,), c_void)
 py_dealloc_generic = extern("py_dealloc_generic", (c_ptr,), c_void)
@@ -711,10 +713,12 @@ def _managed_buffer_views_admitted(unreachable, count: i64, base) -> i64:
             view = load_ptr(node, 0)
             if (load_i32(view, 8) == abi_constant("object.type.memoryview")
                     and ptr_eq(load_ptr(view, 16), base) != 0):
-                if ((load_i32(node, 16) & _SUBSET_REACHABLE) != 0
-                        or pcc_memoryview_gc_has_exports(view) != 0):
-                    pcc_gc_cycle_mark_reachable(view)
+                if (load_i32(node, 16) & _SUBSET_REACHABLE) != 0:
                     pcc_gc_cycle_mark_reachable(base)
+                    return 0
+                # Internal leases are dependencies, not roots. Return their
+                # other managed resource first, then retry the inner view.
+                if pcc_memoryview_gc_has_exports(view) != 0:
                     return 0
         i = i + 1
     return 1
@@ -747,7 +751,7 @@ def _settle_managed_buffers(records, unreachable, count: i64, deferred_drops, co
     # the intact raw record (its original returned obj still owns a count).
     # Each released record is unique; after any callback a fresh verdict
     # protects resurrected owners and newly visible leases.
-    _retain_exported_views(unreachable, count)
+    _retain_external_buffer_views()
     index: i64 = _pending_managed_buffer(unreachable, count, 0)
     attempts: i64 = 0
     while index < count and attempts < count:
@@ -777,11 +781,15 @@ def _settle_managed_buffers(records, unreachable, count: i64, deferred_drops, co
             _revalidate_callback_holds(records, unreachable, count)
             _recheck_batch_mode(unreachable, count, 0)
             collection_stw_start = _settle_late_finalizers(records, unreachable, count, deferred_drops, collection_stw_start, 0)
-            _retain_exported_views(unreachable, count)
-        attempts = attempts + 1
-        index = _pending_managed_buffer(unreachable, count, 0)
-    # Never let a still-active buffer reach ordinary destructive clearing.
-    # A changed tracking identity or hostile callback can defer a resource.
+            _retain_external_buffer_views()
+            attempts = attempts + 1
+            # A returned resource may have unlocked an earlier dependency.
+            index = _pending_managed_buffer(unreachable, count, 0)
+            continue
+        index = _pending_managed_buffer(unreachable, count, index + 1)
+    # No further progress in a pass, or the callback bound was reached.
+    # Retain unresolved dependencies rather than clearing active storage.
+    index = _pending_managed_buffer(unreachable, count, 0)
     while index < count:
         node = load_ptr(unreachable, index * 8)
         pcc_gc_cycle_mark_reachable(load_ptr(node, 0))
@@ -1017,11 +1025,32 @@ def _retain_exported_views(unreachable, count: i64) -> i64:
     return result
 
 
+@c_abi_export("pcc_gc_cycle_retain_external_buffer_views")
+def _retain_external_buffer_views() -> i64:
+    # Publication and removal of the lease list use the graph lease; a
+    # stopped world cannot race those operations. External records are
+    # roots. Internal ones are traced through their authenticated owners.
+    if pcc_thread_owns_stopped_world() == 0:
+        pcc_platform_abort()
+    changed: i64 = 0
+    meta = global_load_ptr("pcc_capi_buffer_lease_head")
+    while ptr_is_null(meta) == 0:
+        if atomic_load_i64(meta, 40, "acquire") == 0:
+            obj = load_ptr(meta, 24)
+            if (ptr_is_null(obj) == 0 and is_tagged_int(obj) == 0
+                    and load_i32(obj, 8) == abi_constant("object.type.memoryview")
+                    and pcc_gc_cycle_is_unreachable(obj) != 0):
+                pcc_gc_cycle_mark_reachable(obj)
+                changed = 1
+        meta = load_ptr(meta, 32)
+    return changed
+
+
 @c_abi_export("pcc_gc_cycle_filter_exported_views")
 def _filter_exported_views(unreachable, count: i64) -> i64:
     # Do not clear weak links or acquire callback holds for graph members
     # needed by an active buffer. Compact before capturing any identities.
-    if _retain_exported_views(unreachable, count) >= 0:
+    if _retain_external_buffer_views() == 0:
         return count
     kept: i64 = 0
     i: i64 = 0

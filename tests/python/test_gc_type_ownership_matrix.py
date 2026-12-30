@@ -316,6 +316,7 @@ def _managed_buffer_record(machine):
     record = machine.load(SELF, 24)
     machine.store(owner, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET, abi.PY_TYPE_CEXT_TAG_BASE)
     machine.store(record, 8, owner)
+    machine.store(SELF, 32, 0)  # no authenticated runtime view lease for a C owner
 
 
 def _continuation_frame(machine):

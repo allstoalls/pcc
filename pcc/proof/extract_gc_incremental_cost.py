@@ -44,7 +44,7 @@ FILES={
     'freestanding_gc_cycle_collector.py': {
         '_collect': '8e804b69b2c7d7ee9c52a3138eb42d2fea6df9b16d591fc69f3f74cdf7634bf8',
         "_settle_value_only_clear": "277f448f9c22c9a936891ae7696a349c0075af234418aeaa6ea4c0b95c15da8e",
-        "_settle_managed_buffers": "473d4a1fb06705b484fc4c9dae23bef2cad3ef8dea2f8c1a36db8c81040793b2",
+        "_settle_managed_buffers": "3bf6fda83f997393ac64c65b27df62923626e794a32b23c4cd5aba62017c3f26",
         '_settle_late_finalizers': 'cdac96c5c9c1fd45c5670782e2461dc7e6a6834473570033c1484b079b37cd71',
         'pcc_gc_defer_last_drop': '7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07',
         '_drain_deferred_drops': 'cfdb20fad9b7ba93583720c037c60d3bfa98e8b08434b01d29ca9419cf1be8f2',
@@ -140,8 +140,13 @@ completed batches and remainder of 32 loop units. It does not charge
 all physical positions, every hash probe, demote, allocator waits, full
 root visitors, kept-block free or terminal callbacks. The managed-buffer
 resource cut additionally searches the candidate set, scans its views,
-returns the record and rechecks after each chosen resource callback. These
-scans and callbacks are outside regular slice units.
+returns the record and rechecks after each chosen resource callback.
+External raw lease marking walks the current lease list; blocked internal
+dependencies advance the search, successful release restarts it. With N
+candidates and at most N releases, the dependency search admits at most
+(N+1)^2 row positions, apart from per-resource view checks, external lease
+list walks, verdict rechecks and callback work. These are outside regular
+slice units; none is a microsecond limit.
 
 The regular/resumable slot loops advance cursor and examined together;
 a nonfinal positive slice fills its {c["_SLOT_BATCH"]} position limit.

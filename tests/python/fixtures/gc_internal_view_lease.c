@@ -1,0 +1,114 @@
+#include "Python.h"
+#include "py_runtime.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+extern PyObject *py_memoryview_over_memory(PyObject *,const void *,int64_t,int64_t);
+extern int64_t py_memoryview_release(PyObject *);
+typedef struct { PyObject_HEAD PyObject *target; } Forward;
+static int forward_releases,forward_retired;
+static int callback_opened,callback_bad,callback_retired;
+static Py_buffer callback_lease;
+extern int64_t pcc_gc_tracked_table_owned_by_current(void);
+extern int64_t pcc_py_gc_minor_graph_lock_depth(void);
+typedef struct { PyObject_HEAD PyObject *self,*target; } CallbackOwner;
+static int callback_traverse(PyObject *o,visitproc visit,void *arg) {
+    CallbackOwner *x=(CallbackOwner*)o;
+    if(x->self){int result=visit(x->self,arg);if(result)return result;}
+    return x->target?visit(x->target,arg):0;
+}
+static int callback_clear(PyObject *o) {
+    CallbackOwner *x=(CallbackOwner*)o;
+    if(x->target&&!callback_opened) {
+        if(pcc_thread_owns_stopped_world()||pcc_gc_tracked_table_owned_by_current()
+           ||pcc_py_gc_minor_graph_lock_depth())callback_bad=1;
+        if(PyObject_GetBuffer(x->target,&callback_lease,PyBUF_SIMPLE))callback_bad=2;
+        else callback_opened=1;
+    }
+    Py_CLEAR(x->self);Py_CLEAR(x->target);return 0;
+}
+static void callback_dealloc(PyObject *o) {++callback_retired;callback_clear(o);PyObject_GC_Del(o);}
+static PyTypeObject CallbackType={PyVarObject_HEAD_INIT(NULL,0)
+    .tp_name="pcc_probe.LeaseCallback",.tp_basicsize=sizeof(CallbackOwner),
+    .tp_flags=Py_TPFLAGS_DEFAULT|Py_TPFLAGS_HAVE_GC|PCC_TPFLAGS_MANAGED_DEALLOC,
+    .tp_traverse=callback_traverse,.tp_clear=callback_clear,.tp_dealloc=callback_dealloc,.tp_new=PyType_GenericNew};
+static int acquire(PyObject *o,Py_buffer *v,int flags) {
+    return PyObject_GetBuffer(((Forward*)o)->target,v,flags);
+}
+static void release(PyObject *o,Py_buffer *v) {(void)o;(void)v;++forward_releases;}
+static int traverse(PyObject *o,visitproc visit,void *arg) {
+    PyObject *x=((Forward*)o)->target;return x?visit(x,arg):0;
+}
+static int clear(PyObject *o) {Py_CLEAR(((Forward*)o)->target);return 0;}
+static void dealloc(PyObject *o) {++forward_retired;clear(o);PyObject_GC_Del(o);}
+static PyBufferProcs slots={.bf_getbuffer=acquire,.bf_releasebuffer=release};
+static PyTypeObject Type={PyVarObject_HEAD_INIT(NULL,0)
+    .tp_name="pcc_probe.ViewForward",.tp_basicsize=sizeof(Forward),
+    .tp_flags=Py_TPFLAGS_DEFAULT|Py_TPFLAGS_HAVE_GC|PCC_TPFLAGS_MANAGED_DEALLOC,
+    .tp_as_buffer=&slots,.tp_traverse=traverse,.tp_clear=clear,.tp_dealloc=dealloc,.tp_new=PyType_GenericNew};
+
+static PyObject *forward(PyObject **temporary,PyObject *owner) {
+    Forward *f=(Forward*)PyType_GenericAlloc(&Type,0);
+    if(!f)return NULL;
+    *temporary=(PyObject*)f;
+    if(!py_gc_is_tracked(*temporary))PyObject_GC_Track(f);
+    pcc_gc_store_ptr(*temporary,&f->target,owner);
+    return PyMemoryView_FromObject(*temporary);
+}
+static int64_t exports(PyObject *v) {return *(int64_t*)((char*)v+72);}
+int main(int argc,char **argv) {
+    if(argc!=3)return 1;int fixed=atoi(argv[1]),callback=atoi(argv[2]);
+    py_gc_init();py_gc_disable();if(PyType_Ready(&Type)||PyType_Ready(&CallbackType))return 2;
+    PyObject *r[7]={0};int32_t map=7;pcc_gc_frame_enter(&map,r);
+    r[0]=py_list_new(0);r[1]=py_bytes_new("abc",3);
+    if(!r[0]||!r[1])return 3;
+    py_list_append(r[0],r[1]);
+    r[2]=py_memoryview_over_memory(r[0],py_bytes_data_ptr(r[1]),3,1);
+    if(!r[2])return 4;
+    r[3]=forward(&r[6],r[2]);if(!r[3])return 5;
+    pcc_gc_store_root(&r[6],NULL);
+    r[4]=forward(&r[6],r[3]);if(!r[4])return 6;
+    pcc_gc_store_root(&r[6],NULL);
+    r[5]=forward(&r[6],r[2]);if(!r[5])return 7;
+    pcc_gc_store_root(&r[6],NULL);
+    PyObject *list=r[0],*a=r[2],*b=r[3],*c=r[4],*d=r[5];
+    PyObject *ma=*(PyObject**)((char*)b+16),*mb=*(PyObject**)((char*)c+16),*mc=*(PyObject**)((char*)d+16);
+    if(PyMemoryView_GET_BASE(b)!=a||PyMemoryView_GET_BASE(c)!=b||PyMemoryView_GET_BASE(d)!=a)return 8;
+    if(exports(a)!=2||exports(b)!=1||exports(c)!=0||exports(d)!=0)return 9;
+    if(py_memoryview_release(a)!=-1||!PyErr_ExceptionMatches(PyExc_BufferError))return 10;
+    PyErr_Clear();
+    py_list_append(list,b);py_list_append(list,c);py_list_append(list,d);
+    Py_buffer ext_a,ext_c;
+    if(PyObject_GetBuffer(a,&ext_a,PyBUF_SIMPLE)||PyObject_GetBuffer(c,&ext_c,PyBUF_SIMPLE))return 11;
+    if(!ext_a.buf||!ext_c.buf||exports(a)!=3||exports(c)!=1)return 12;
+    for(int i=0;i<7;++i)pcc_gc_store_root(&r[i],NULL);
+    if(forward_retired!=3||forward_releases||py_gc_collect()!=0||((char*)ext_a.buf)[1]!='b'||((char*)ext_c.buf)[2]!='c')return 13;
+    PyBuffer_Release(&ext_c);
+    if(py_gc_collect()!=0||((char*)ext_a.buf)[1]!='b'||exports(c)!=0||exports(a)!=3)return 14;
+    PyBuffer_Release(&ext_a);
+    if(callback) {
+        if(!pcc_gc_pointer_is_managed(a))return 17;
+        CallbackOwner *x=(CallbackOwner*)PyType_GenericAlloc(&CallbackType,0);
+        if(!x)return 18;
+        r[6]=(PyObject*)x;if(!py_gc_is_tracked(r[6]))PyObject_GC_Track(x);
+        pcc_gc_store_ptr(r[6],&x->self,r[6]);
+        pcc_gc_store_ptr(r[6],&x->target,a);
+        pcc_gc_store_root(&r[6],NULL);
+        int64_t first=py_gc_collect();
+        if(first!=1||!callback_opened||callback_bad||callback_retired!=1||
+           !callback_lease.buf||((char*)callback_lease.buf)[1]!='b')return 19;
+        if(!pcc_gc_pointer_is_managed(list)||!pcc_gc_pointer_is_managed(d))return 20;
+        PyBuffer_Release(&callback_lease);
+    }
+    int64_t n=py_gc_collect();
+    int live=pcc_gc_pointer_is_managed(list)+pcc_gc_pointer_is_managed(a)+
+        pcc_gc_pointer_is_managed(b)+pcc_gc_pointer_is_managed(c)+
+        pcc_gc_pointer_is_managed(d)+pcc_gc_pointer_is_managed(ma)+
+        pcc_gc_pointer_is_managed(mb)+pcc_gc_pointer_is_managed(mc);
+    printf("collected=%lld live=%d forward_retired=%d forward_released=%d callback=%d\n",
+           (long long)n,live,forward_retired,forward_releases,callback_opened);
+    if(fixed?(n!=8||live!=0):(n!=0||live!=8))return 15;
+    if(py_gc_collect()!=0||forward_retired!=3||forward_releases)return 16;
+    pcc_gc_frame_leave(r);
+    return 0;
+}

@@ -60,6 +60,7 @@ from pcc.unsafe import (
     atomic_cas_i64,
     atomic_load_i64,
     atomic_rmw_i64,
+    atomic_store_i64,
     call_c_abi,
     cstr,
     define_global_i32,
@@ -77,6 +78,7 @@ from pcc.unsafe import (
     memset,
     null,
     ptr_add,
+    ptr_eq,
     ptr_is_null,
     ptr_to_int,
     stack_alloc,
@@ -118,6 +120,7 @@ pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
+pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_bytearray_payload_lock = extern("py_bytearray_payload_lock", (c_ptr,), c_void)
 py_bytearray_payload_unlock = extern("py_bytearray_payload_unlock", (c_ptr,), c_void)
 pcc_gc_memoryview_initialize_owned_buffer = extern(
@@ -357,7 +360,7 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
     if registered == _GET_REFUSED:
         py_raise_owned(py_exc_new(62, _view_request_error(obj, flags)))  # PY_EXC_BUFFERERROR
         return -1
-    meta = PyMem_Malloc(40)
+    meta = PyMem_Malloc(48)
     if ptr_is_null(meta):
         _buffer_get_close_roots(roots, registered)
         _runtime_error(cstr("out of memory creating buffer view"))
@@ -392,6 +395,7 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
     store_i64(meta, 8, 1)  # strides
     store_ptr(meta, 16, lease_owner)
     store_ptr(meta, 24, obj)
+    store_i64(meta, 40, 0)  # external until the actual managed owner adopts it
     store_ptr(meta, 32, global_load_ptr("pcc_capi_buffer_lease_head"))
     global_store_ptr("pcc_capi_buffer_lease_head", meta)
     store_ptr(view, 0, buf)  # buf
@@ -500,6 +504,7 @@ def pcc_capi_exporter_bytes(obj) -> c_ptr:
 # at 16 owns exactly the reference returned in Py_buffer.obj; the record's
 # copy is an alias until the intact record takes that owner back for release.
 # Offset 24 holds the actual, not copied, Py_buffer allocation.
+# Offset 32 remembers an authenticated internal lease node, or NULL.
 
 
 def _managed_buffer(base) -> c_ptr:
@@ -515,6 +520,16 @@ def pcc_capi_managed_buffer_take(base) -> c_ptr:
     # views' admission. Detach both fields before invoking any C callback.
     buffer = _managed_buffer(base)
     if not ptr_is_null(buffer):
+        meta = load_ptr(base, 32)
+        if not ptr_is_null(meta):
+            # This record is still ours; the list node cannot retire before
+            # its one PyBuffer_Release. Reclassify the intact raw lease as
+            # external BEFORE removing its counted graph edge. A stop
+            # between these stores is conservative rather than missing it.
+            if atomic_load_i64(meta, 40, "acquire") != ptr_to_int(base):
+                pcc_platform_abort()
+            atomic_store_i64(meta, 40, 0, "release")
+            store_ptr(base, 32, null())
         store_ptr(base, 24, null())
         store_ptr(base, 16, null())
     return buffer
@@ -571,6 +586,31 @@ def _view_of_buffer(base, buffer) -> c_ptr:
         load_ptr(buffer, 56), load_i64(buffer, 16))
 
 
+def _adopt_internal_view_lease(base, buffer) -> None:
+    # A forwarding exporter can return an existing view's real lease.
+    # Authenticate the opaque word through actual list membership AND
+    # returned owner identity; never dereference a foreign internal word.
+    owner = load_ptr(buffer, 8)
+    if _is_view(owner) == 0:
+        return
+    internal = load_ptr(buffer, 72)
+    if ptr_is_null(internal):
+        return
+    pcc_py_gc_minor_graph_lock()
+    meta = global_load_ptr("pcc_capi_buffer_lease_head")
+    while not ptr_is_null(meta):
+        if ptr_eq(meta, internal):
+            if ptr_eq(load_ptr(meta, 24), owner):
+                # Successful GetBuffer transfers a fresh acquisition.
+                if atomic_load_i64(meta, 40, "acquire") != 0:
+                    pcc_platform_abort()
+                store_ptr(base, 32, meta)
+                atomic_store_i64(meta, 40, ptr_to_int(base), "release")
+            break
+        meta = load_ptr(meta, 32)
+    pcc_py_gc_minor_graph_unlock()
+
+
 @c_abi_typed_export("pcc_capi_exporter_view", "ptr", ("ptr",))
 def pcc_capi_exporter_view(obj) -> c_ptr:
     """A NEW memoryview of the memory that a C object exports; NULL, without an
@@ -587,7 +627,7 @@ def pcc_capi_exporter_view(obj) -> c_ptr:
     if PyObject_GetBuffer(obj, buffer, 0x011C) != 0:  # PyBUF_FULL_RO
         PyMem_Free(buffer)
         return null()
-    base = pcc_gc_alloc(32, PY_TYPE_MANAGED_BUFFER, 0)
+    base = pcc_gc_alloc(40, PY_TYPE_MANAGED_BUFFER, 0)
     if ptr_is_null(base):
         PyBuffer_Release(buffer)
         PyMem_Free(buffer)
@@ -599,6 +639,7 @@ def pcc_capi_exporter_view(obj) -> c_ptr:
     store_ptr(base, 16, load_ptr(buffer, 8))
     store_ptr(base, 24, buffer)
     py_gc_track(base)
+    _adopt_internal_view_lease(base, buffer)
     view = _view_of_buffer(base, buffer)
     py_decref(base)
     return view

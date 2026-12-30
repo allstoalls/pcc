@@ -6,8 +6,13 @@ completed batches and remainder of 32 loop units. It does not charge
 all physical positions, every hash probe, demote, allocator waits, full
 root visitors, kept-block free or terminal callbacks. The managed-buffer
 resource cut additionally searches the candidate set, scans its views,
-returns the record and rechecks after each chosen resource callback. These
-scans and callbacks are outside regular slice units.
+returns the record and rechecks after each chosen resource callback.
+External raw lease marking walks the current lease list; blocked internal
+dependencies advance the search, successful release restarts it. With N
+candidates and at most N releases, the dependency search admits at most
+(N+1)^2 row positions, apart from per-resource view checks, external lease
+list walks, verdict rechecks and callback work. These are outside regular
+slice units; none is a microsecond limit.
 
 The regular/resumable slot loops advance cursor and examined together;
 a nonfinal positive slice fills its 128 position limit.

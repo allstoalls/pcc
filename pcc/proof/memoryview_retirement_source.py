@@ -4,8 +4,10 @@ its actual storage receives exactly one decrement if it is a bytearray or
 a bytearray subclass. Both graph identity and base count are unchanged by
 preparation. The final slot clear debits the base according to its verdict;
 the deallocator sees NULL and performs no second export decrement.
-Active C exports conservatively retain their view and its graph. Array
-compaction takes place before callback records are acquired, never after.
+Externally held C exports retain their view and its graph at initial
+admission. The authenticated internal buffer edges are handled separately
+by internal_buffer_lease. The final preparation still conservatively retains
+any remaining active exports. Array compaction precedes callback holds.
 Exact export census, graph verdict, no callback during preparation, and
 unique selected identities are premises. Opaque C exporter ownership is
 not closed by this projection.

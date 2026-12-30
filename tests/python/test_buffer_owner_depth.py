@@ -375,7 +375,7 @@ def test_getbuffer_length_linearizes_when_record_is_committed(container):
         return model.malloc(size)
     model.ns["PyMem_Malloc"] = allocate_record
     assert model.ns["PyObject_GetBuffer"](original, view, 0x1d) == 0
-    assert allocations == [40] and model.load(view, 8) == original
+    assert allocations == [48] and model.load(view, 8) == original
     actual = (model.load(view, 16), model.load(model.load(view, 48)))
     model.ns["PyBuffer_Release"](view)
     assert not model.pins and not model.frames and not model.allocations and not model.errors

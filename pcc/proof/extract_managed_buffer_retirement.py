@@ -17,11 +17,12 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 ROOT = Path(extract.RUNTIME)
 PINS = {'py_capi_buffer_runtime.py': {'_managed_buffer': 'e87e655659e1212e91303d20c441f6738cab76f7f956c5982e7915533e10d46d',
-                               'pcc_capi_managed_buffer_take': 'e725c17c2d5df2a5b50726d7eece25c48872d60eabde743a5e9ef19191f8ef11',
+                               'pcc_capi_managed_buffer_take': '1e3c295ddef1f625803c9af535a9843209c405ad320ec299b550c27645797240',
                                'pcc_capi_managed_buffer_drop_record': '8061a2c339a2645f110c68da5c512feec1e2d23a45a9c26880c7b052263d874b',
                                'py_dealloc_managed_buffer': 'c3958f8f80f35d7d7edb9908202d1f1f38d15d9f65851f85a9fa545fa031ae71',
                                'pcc_capi_managed_buffer_exporter': '77d40ea0a9c7cbed180c0da1128e0b17a722d8f7a7a360d36946faef68a06d17',
-                               'pcc_capi_exporter_view': '7fdb6cd7f8a9c58531c0b644b6c8c665669740cea56cd8e25df46716eaa3c7f7',
+                               '_adopt_internal_view_lease': '7ed371220bd91f54e9f45e365f8ed929556103ca6045ef4f55b47cff181c3eee',
+                               'pcc_capi_exporter_view': 'c02e583e82640ee7ed7ba2e123efa135465455c31bd0337acb431c1101de73f4',
                                '_memoryview_owned_buffer': 'a4314b0be8b1120eb68636caa1986cc8bc386b10d460805fa6a150d051df3361',
                                '_refresh_record': 'bda978639e107ebde676682103663f90fdc7a0d8e6fe6df7a145e11476946cad',
                                'pcc_PyMemoryView_GET_BASE': '4668e9c82223d0ab28da1d9970fc944cdf150a4e630304707901e3c774bc0c37'},
@@ -36,10 +37,11 @@ PINS = {'py_capi_buffer_runtime.py': {'_managed_buffer': 'e87e655659e1212e91303d
                                      'pcc_gc_visit_object_slots_slice': '3e44b6721a0d0343f9cb55d59aa913ef76207f81fa34f7d965a410507fd1267f'},
  'freestanding_gc_cycle_collector.py': {'_collect': '8e804b69b2c7d7ee9c52a3138eb42d2fea6df9b16d591fc69f3f74cdf7634bf8',
                                         '_pending_managed_buffer': 'f71113d44e292c9fc4ea0f59fe3761bc31c8c1991682fdd8b3fd7006511c6c90',
-                                        '_managed_buffer_views_admitted': '46044dd48c5cfde3729305299e191dea51ace6c5c6ef406b2765f57f045674aa',
+                                        '_managed_buffer_views_admitted': 'cb0380e09eee95a942a1cfebbe18bbc273470664cf0d42b98eb00a6e46cf3ad2',
                                         '_close_managed_buffer_views': 'b573428580602cb8c8be48a593bf6cac6bf91b16e7a0c9159ba1caf55144a8f2',
-                                        '_settle_managed_buffers': '473d4a1fb06705b484fc4c9dae23bef2cad3ef8dea2f8c1a36db8c81040793b2',
-                                        '_retain_exported_views': '71bff8a99358d80904d19d60a61acbbe6b86ae77fa6b7b0b9268e11bf138ee3a',
+                                        '_settle_managed_buffers': '3bf6fda83f997393ac64c65b27df62923626e794a32b23c4cd5aba62017c3f26',
+                                        '_retain_external_buffer_views': '072d600a9ba13d0c964f7356e621f91b5576ff67a46d05c2c17be461e2e152ea',
+                               '_retain_exported_views': '71bff8a99358d80904d19d60a61acbbe6b86ae77fa6b7b0b9268e11bf138ee3a',
                                         '_dealloc_unreachable': 'adb5e3d3f5667665ddb8b179f6dc981978d7cb6a0f38ddf648721132ca40d92c',
                                         '_revalidate_callback_holds': 'ef2072c8fc2b3421a1e999df54c4e4ee2418e1d92116fe51a82f28066ef7d948',
                                         '_settle_late_finalizers': 'cdac96c5c9c1fd45c5670782e2461dc7e6a6834473570033c1484b079b37cd71'},
@@ -107,7 +109,10 @@ def translate(root=ROOT):
         "_revalidate_callback_holds(records, unreachable, count)",
         "_recheck_batch_mode(unreachable, count, 0)",
         "collection_stw_start = _settle_late_finalizers(records, unreachable, count, deferred_drops, collection_stw_start, 0)",
-        "_retain_exported_views(unreachable, count)",
+        "_retain_external_buffer_views()",
+        "attempts = attempts + 1",
+        "index = _pending_managed_buffer(unreachable, count, 0)",
+        "continue",
     ]
     if [ast.unparse(n) for n in branch[0].body]!=expected:
         raise ValueError("unsupported resource handoff sequence")

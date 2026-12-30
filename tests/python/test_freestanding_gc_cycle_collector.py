@@ -19,6 +19,7 @@ OWNED_SYMBOLS = {
     "pcc_gc_cycle_filter_exported_views",
     "pcc_gc_cycle_prepare_memoryview_exports",
     "pcc_gc_cycle_retain_exported_views",
+    "pcc_gc_cycle_retain_external_buffer_views",
     "pcc_gc_cycle_ignore_value_edge",
     "pcc_gc_cycle_rearm_raw_weak_candidates",
     "pcc_gc_cycle_recheck_batch_mode",
@@ -59,6 +60,9 @@ OWNED_SYMBOLS = {
 }
 OWNED_TLS = {"pcc_gc_deferred_drop_scope"}
 RAW_IMPORTS = {
+    # Authenticated external buffer leases are roots before resource settlement.
+    "pcc_capi_buffer_lease_head",
+    "pcc_gc_cycle_is_unreachable",
     "pcc_capi_cext_clear_pending",
     "pcc_capi_managed_buffer_take",
     "pcc_capi_managed_buffer_drop_record",

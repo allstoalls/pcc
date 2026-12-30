@@ -249,7 +249,10 @@ def managed_handoff_valid(tree, collect):
         "_revalidate_callback_holds(records, unreachable, count)",
         "_recheck_batch_mode(unreachable, count, 0)",
         "collection_stw_start = _settle_late_finalizers(records, unreachable, count, deferred_drops, collection_stw_start, 0)",
-        "_retain_exported_views(unreachable, count)",
+        "_retain_external_buffer_views()",
+        "attempts = attempts + 1",
+        "index = _pending_managed_buffer(unreachable, count, 0)",
+        "continue",
     ]
     if seq[-len(wanted):] != wanted:
         return False

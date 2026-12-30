@@ -30,7 +30,7 @@ PINS = {'py_memoryview_runtime.py': {'_export_storage': '7940d62289a45152b03dff9
                               'py_memoryview_over_memory': '21a7ad1c8e68bb3296c44e7b52f5f94125bfe44de49b81785a0bf961219fe1a2'},
  'py_capi_buffer_runtime.py': {'_view_of_buffer': '7e978790bce0ac6e844c4397d3ebd63a1ffae7dc4806b58a0e946905efbfe4bf',
                                '_view_describe': 'f8457546a8c9a009ddb85d99462cf01677603e20ac8135c93f67ed7e5af10d87',
-                               'PyObject_GetBuffer': 'b03e5db8d1512d7ddf7b7faeebfb41134b99ebad515a9f9d937678480eed2228'},
+                               'PyObject_GetBuffer': '2003c0b110b05ab7c25e4bf4994b3431b641221b83cb516e812232d862a515f8'},
  'py_capi_misc_runtime.py': {'PyBuffer_Release': '5410e012e3ea33bd19021027aeb1aae58fe5f75b94d598a23d9921917e36ee6f'},
  'py_class.py': {'py_bytearray_payload': '2939816246d334cfb4bd268b998a8e27163e55bab0cecf6283129c212ccbb672',
                  '_instance_builtin_payload_slot': '23f75f0d399c037b9c580803c113445170b30c9f1317142d559508d55be84599'},
@@ -39,8 +39,9 @@ PINS = {'py_memoryview_runtime.py': {'_export_storage': '7940d62289a45152b03dff9
                'pcc_gc_store_field_ptr': '96dffc62aca59ec8499f702be81c03898055aeff2d1a675e3ecda70468046978',
                'pcc_gc_alloc': '2bdc192445d2677b70a9759a246a656b8d8e93667a00548c0e5f9f9fa54d19df'},
  'freestanding_gc_cycle_collector.py': {'_collect': '8e804b69b2c7d7ee9c52a3138eb42d2fea6df9b16d591fc69f3f74cdf7634bf8',
-                                           '_retain_exported_views': '71bff8a99358d80904d19d60a61acbbe6b86ae77fa6b7b0b9268e11bf138ee3a',
-                                           '_filter_exported_views': '1136ec286058e3693e8b3aac4cee78fa8cf846b072e5449cc2c7fe06bf5d802f',
+                                           '_retain_external_buffer_views': '072d600a9ba13d0c964f7356e621f91b5576ff67a46d05c2c17be461e2e152ea',
+                               '_retain_exported_views': '71bff8a99358d80904d19d60a61acbbe6b86ae77fa6b7b0b9268e11bf138ee3a',
+                                           '_filter_exported_views': '09af69bfe8cc962fb33e22d255d4df67fe2c64fb44d62e1d4f988554b25d50eb',
                                            '_prepare_memoryview_exports': 'f116dd482d380e82379f5f6e432ae74c72d3319719be10e6af6fe832d67e293e',
                                            '_rearm_raw_weak_candidates': 'c536e2cdd95e6300fb61d9a0b7710e7322a7f2af4197d517f3fb12c4a5f1c21f',
                                            '_dealloc_unreachable': 'adb5e3d3f5667665ddb8b179f6dc981978d7cb6a0f38ddf648721132ca40d92c'},
@@ -97,8 +98,10 @@ its actual storage receives exactly one decrement if it is a bytearray or
 a bytearray subclass. Both graph identity and base count are unchanged by
 preparation. The final slot clear debits the base according to its verdict;
 the deallocator sees NULL and performs no second export decrement.
-Active C exports conservatively retain their view and its graph. Array
-compaction takes place before callback records are acquired, never after.
+Externally held C exports retain their view and its graph at initial
+admission. The authenticated internal buffer edges are handled separately
+by internal_buffer_lease. The final preparation still conservatively retains
+any remaining active exports. Array compaction precedes callback holds.
 Exact export census, graph verdict, no callback during preparation, and
 unique selected identities are premises. Opaque C exporter ownership is
 not closed by this projection.
