@@ -942,7 +942,7 @@
         "compound.class-definitions",
         "datamodel.instance-subclass-checks"
       ],
-      "scope": "A factory can return a subclass of an imported or subscripted class. Inference preserves its owner in memory, in the external class preload and in indexed exports. A custom subscription can still replace its base. Class objects created over runtime base values retain their instance type on assignment and observe changes to __bases__. The same ancestry checks apply inside containers. Builtin object hints require evidence of the corresponding base in the declaration, including typing container aliases and named tuples. These hints do not add a fixed layout. Known unrelated classes and mismatched value or machine layouts retain their checks. Classes whose bases may be reassigned pass an empty tuple to the metaclass when the header omits all bases. Explicit bases keep their order.",
+      "scope": "A factory can return a subclass of an imported or subscripted class. Inference preserves its owner in memory, in the external class preload and in indexed exports. A custom subscription can still replace its base. Class objects created over runtime base values retain their instance type on assignment and observe changes to __bases__. The same ancestry checks apply inside containers. Builtin object hints require evidence of the corresponding base in the declaration, including typing container aliases and named tuples. These hints do not add a fixed layout. Known unrelated classes and mismatched value or machine layouts retain their checks. Classes whose bases may be reassigned pass an empty tuple to the metaclass when the header omits all bases. Explicit bases keep their order. An unshadowed positive isinstance test can narrow an ordinary instance to a class with runtime bases, preserving a known more specific type and excluding interface checks.",
       "implementation": {
         "status": "supported",
         "sources": [
@@ -964,10 +964,10 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "f355a39d141bf6c7e74dd463c7c73bd2274005efcc004d88e6254159e0f032f9"
+            "sha256": "a108679c508e70127ee443b1b5219cbc45391d53edb37c875c4fdab27a577eae"
           }
         ],
-        "source_revision": "sha256:e09071e906f41c990a525075a046d3378d33c760a164ddd22a4aee97260c254f"
+        "source_revision": "sha256:9113edbf305fd70342663e82034121fd2e64e388ac578dd45ae48efda1ca44b2"
       },
       "acceptance": [],
       "tests": [
@@ -984,7 +984,12 @@
         "tests/python/test_returning_imported_subclass.py::test_runtime_builtin_bases_and_nested_results_match_cpython",
         "tests/python/test_assigned_bases.py::test_the_bases_become_values",
         "tests/python/test_assigned_bases.py::test_an_unwritten_base_stays_empty_but_has_runtime_layout",
-        "tests/python/test_assigned_bases.py::test_open_bases_preserve_the_metaclass_arguments"
+        "tests/python/test_assigned_bases.py::test_open_bases_preserve_the_metaclass_arguments",
+        "tests/python/test_returning_imported_subclass.py::test_successful_guard_keeps_an_instance_with_open_bases",
+        "tests/python/test_returning_imported_subclass.py::test_open_bases_do_not_replace_a_negative_or_shadowed_guard",
+        "tests/python/test_returning_imported_subclass.py::test_check_against_an_open_parent_keeps_a_known_subclass",
+        "tests/python/test_returning_imported_subclass.py::test_a_metaclass_can_accept_an_unrelated_object",
+        "tests/python/test_returning_imported_subclass.py::test_runtime_guard_preserves_the_original_object"
       ],
       "diagnostics": [],
       "evidence": []

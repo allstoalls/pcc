@@ -345,3 +345,87 @@ print(isinstance(columns()[0], Column))
         program, "ok True True\nhi True\n2 0 True\nTrue\n", tmp_path,
         python_program_compiler, mode, explicit_owned_runtime, capfd, provenance_probe="2",
     )
+
+
+GUARDED_MODEL = """class Element:
+    pass
+
+class Text(str, Element):
+    pass
+"""
+
+GUARDED_READ = """def reroute(cls, bases):
+    cls.__bases__ = bases
+
+def content(nodes: list[Element]) -> str:
+    item = nodes[0]
+    if isinstance(item, Text):
+        return item
+    return None
+"""
+
+
+def _infer_guard(tmp_path, model, reader, separate):
+    sources = {"shapes": model}
+    if separate:
+        sources["reader"] = "from shapes import Element, Text\n" + reader
+    else:
+        sources["shapes"] += reader
+    paths = []
+    for name, text in sources.items():
+        path = tmp_path / (name + ".py")
+        path.write_text(text)
+        paths.append(str(path))
+    modules, exports, derived = build_closed_world_context(paths, list(sources))
+    own = exports.pop(modules[-1].name)
+    return infer_module(modules[-1], external_exports=exports, own_exports=own, derived_class_map=derived)
+
+
+@pytest.mark.parametrize("separate", [False, True])
+def test_successful_guard_keeps_an_instance_with_open_bases(tmp_path, separate):
+    typed = _infer_guard(tmp_path, GUARDED_MODEL, GUARDED_READ, separate)
+    read = next(s for s in typed.body if getattr(s, "name", "") == "content")
+    value = read.body[1].body[0].value.ty
+    assert (value.module, value.name, value.bases) == ("shapes", "Text", ())
+    assert read.body[0].targets[0].ty.name == "Element"
+
+
+@pytest.mark.parametrize("reader", [
+    GUARDED_READ.replace("-> str", "-> bytes"),
+    GUARDED_READ.replace("return None", "return item"),
+    GUARDED_READ.replace("def content(", "def content(isinstance, "),
+])
+def test_open_bases_do_not_replace_a_negative_or_shadowed_guard(tmp_path, reader):
+    with pytest.raises(PyFrontendError, match="return type mismatch"):
+        _infer_guard(tmp_path, GUARDED_MODEL, reader, False)
+
+
+def test_check_against_an_open_parent_keeps_a_known_subclass(tmp_path):
+    model = GUARDED_MODEL + "class Special(Text): pass\n"
+    read = GUARDED_READ.replace("list[Element]", "list[Special]").replace("-> str", "-> Special")
+    typed = _infer_guard(tmp_path, model, read.replace("cls.__bases__", "Text.__bases__"), False)
+    assert typed.body[-1].body[1].body[0].value.ty.name == "Special"
+
+
+def test_a_metaclass_can_accept_an_unrelated_object(tmp_path):
+    model = "class Meta(type): pass\n" + GUARDED_MODEL.replace("str, Element", "str, Element, metaclass=Meta")
+    with pytest.raises(PyFrontendError, match="expected 'str', got 'Element'"):
+        _infer_guard(tmp_path, model, GUARDED_READ, False)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_runtime_guard_preserves_the_original_object(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    (tmp_path / "shapes.py").write_text(GUARDED_MODEL)
+    program = "from shapes import Element, Text\n" + GUARDED_READ + """
+item = Text("word")
+print(content([item]) is item, content([Element()]) is None)
+print(isinstance(item, Element), type(content([item])) is Text)
+"""
+    owned_regression_support.assert_owned_program(
+        program, "True True\nTrue True\n", tmp_path, python_program_compiler,
+        request.node.callspec.params["python_program_compiler"], explicit_owned_runtime, capfd,
+        provenance_probe="2",
+    )

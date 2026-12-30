@@ -4948,7 +4948,14 @@ def _narrow_scope_for_isinstance(
     if (
         isinstance(current, ClassType)
         and isinstance(candidate, ClassType)
-        and _class_type_assignable(current, candidate)
+        and (
+            _class_type_assignable(current, candidate)
+            # An open base list cannot show the subclass relation. The
+            # guard has established it for this value on the true edge.
+            # Keep a statically more specific type when we already have one.
+            or (_runtime_ancestry(ctx, current, candidate)
+                and not _class_type_assignable(candidate, current))
+        )
     ):
         narrowed = _Scope(parent=scope)
         narrowed.update(var_name, candidate)
