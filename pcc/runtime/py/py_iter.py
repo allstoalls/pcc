@@ -78,6 +78,11 @@ pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 pcc_gc_store_root_take = extern("pcc_gc_store_root_take", (c_ptr, c_ptr), c_void)
 pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_class_instance_field_load = extern("pcc_class_instance_field_load", (c_ptr, c_int64, c_ptr), c_int64)
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
+pcc_container_lock = extern("pcc_container_lock", (c_ptr,), c_void)
+pcc_container_unlock = extern("pcc_container_unlock", (c_ptr,), c_void)
+pcc_py_gc_minor_graph_lock_for = extern("pcc_py_gc_minor_graph_lock_for", (c_int64,), c_void)
+pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 
@@ -2963,18 +2968,41 @@ def py_range_reversed(r):
 
 
 def _range_next(o, quiet: i64):
-    start = _state_word(o, _STATE_AT)
-    stride = _state_word(o, _STATE_STEP)
-    count = _state_word(o, _STATE_LEFT)
+    # The three small-int observations and both stores form one field
+    # transaction. The ordinary instance field lock policy is fixed before
+    # this object is allocated. With the sole-thread counts guard true no
+    # other carrier or concurrent marker can run. Otherwise use the same
+    # stripe (or graph lease) as the ordinary field store and scan.
+    lock_mode: int = 0
+    if pcc_gc_counts_alone() == 0:
+        if load_i32(global_addr("pcc_gc_list_container_mode"), 0) != 0:
+            lock_mode = 1
+            pcc_container_lock(o)
+        else:
+            lock_mode = 2
+            pcc_py_gc_minor_graph_lock_for(3)
+    start = load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + _STATE_AT * C_POINTER_SIZE)
+    stride = load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + _STATE_STEP * C_POINTER_SIZE)
+    count = load_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + _STATE_LEFT * C_POINTER_SIZE)
+    result = null()
     if is_tagged_int(start) != 0 and is_tagged_int(stride) != 0 and is_tagged_int(count) != 0:
-        # Small ints: the next position is in the 64-bit range, and it is
-        # stored only when it is a small int too.
+        # No heap reference is read through or displaced. All three observed
+        # words are immediate under the lease, and both successors are
+        # checked before either write. No callback or allocation runs here.
         remains: int = untag_int(count)
         reached: int = untag_int(start) + untag_int(stride)
         if remains > 0 and reached <= 4611686018427387903 and reached >= -4611686018427387904:
-            _state_set_int(o, _STATE_AT, reached)
-            _state_set_int(o, _STATE_LEFT, remains - 1)
-            return start
+            store_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + _STATE_AT * C_POINTER_SIZE, tag_int(reached))
+            store_ptr(o, PYINSTANCEOBJECT_FIELDS_OFFSET + _STATE_LEFT * C_POINTER_SIZE, tag_int(remains - 1))
+            result = start
+    if lock_mode == 1:
+        pcc_container_unlock(o)
+    elif lock_mode == 2:
+        pcc_py_gc_minor_graph_unlock()
+    if ptr_is_null(result) == 0:
+        return result
+    # Declining the immediate transaction changes nothing. The existing
+    # counted path runs only once the stripe or graph lease is released.
     left = py_instance_get_field(o, _STATE_LEFT)
     if ptr_is_null(left) != 0:
         return null()

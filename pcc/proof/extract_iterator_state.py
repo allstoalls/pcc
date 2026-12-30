@@ -9,6 +9,7 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 from pcc.proof.extract_instance_payload_publication import translate as publication
 from pcc.proof.extract_moved_owners import translate as moved
 from pcc.proof.extract_unpack_roots import translate as unpack, FUNCTIONS as UNPACK_FUNCTIONS
+from pcc.proof.extract_range_pair import translate as range_pair
 
 ROOT=Path(extract.RUNTIME)
 PINS={'py_iter.py': {'_state_word': '11c8a1b2485dbde9b40df5b8d94358332efc023280abe98e18bae906a7eb9bd5',
@@ -19,7 +20,7 @@ PINS={'py_iter.py': {'_state_word': '11c8a1b2485dbde9b40df5b8d94358332efc023280a
                 '_zip_unpack': '899a2306f49ccff2d1a114d6256b3d3ce6e6f822a172ca65f2b9e1f1507797a2',
                 '_enumerate_next': 'b4876d89db2e232282340565508d3cff34e0503583d7ac414eacf7aebd5090d6',
                 '_reversed_next': 'a49af2875b9da845228e487eafad9df1a31aaea8536042e9dd1be7d595ba17ee',
-                '_range_next': '1d3194495838143c7dbd82a166760a30aad8adf50677a53b2b94fd785ac28b7a',
+                '_range_next': 'e135ca5bc186fd94672f041880bf498abed56bc4ec6acd8dbc525e8f74ade55d',
                 'py_range_small_numbers': '8ef41b09c4ddc8314b9a209dbd5f6e1af550a5ff6136ade00232835b4d0a8153',
                 '_range_make': '34ae300ba2c221fdaa677fbc9f202a6bd1f5c04eea6dd42bef72fc24e7d5ec30',
                 '_adapter_new': 'e7e80d0ffe455efe0a903b8b6a3a3ea5d5e8f22ad791521aa6248d29a2c50582',
@@ -95,14 +96,11 @@ def translate(root=ROOT):
         ("py_range_small_numbers","_state_word","_RANGE_FIELD_STOP"),
         ("py_range_small_numbers","_state_word","_RANGE_FIELD_STEP"),
         ("py_range_small_numbers","_state_word","_RANGE_FIELD_LEN"),
-        ("_range_next","_state_word","_STATE_AT"),
-        ("_range_next","_state_word","_STATE_STEP"),
-        ("_range_next","_state_word","_STATE_LEFT"),
-        ("_range_next","_state_set_int","_STATE_AT"),
-        ("_range_next","_state_set_int","_STATE_LEFT"),
     ]):
         raise ValueError("unaccounted iterator state access")
     proof=Path(__file__).parent
+    if range_pair(root)!=(proof/"range_pair_source.py").read_text():
+        raise ValueError("stale iterator state range pair dependency")
     if publication(root)!=(proof/"instance_payload_publication_source.py").read_text():
         raise ValueError("stale iterator state field dependency")
     if moved({f:(root/f).read_text() for f in ("py_tuple.py","py_list.py","py_iter.py")})!=(proof/"moved_owners_source.py").read_text():
