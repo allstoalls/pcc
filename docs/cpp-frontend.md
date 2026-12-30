@@ -1092,8 +1092,11 @@ class, as in `T::~T() = default;`, but not the copies of a class template. Anony
 diagnosed.
 
 `struct A::B { ... };` and `enum class A::E { ... };` define a class or an enumeration that a class or
-a namespace declares ([tests](../tests/cpp/test_cpp_outside_definitions.py)). A member class of a class
-template is defined in the template only.
+a namespace declares ([tests](../tests/cpp/test_cpp_outside_definitions.py)). For a class template this is
+`template <class T> struct A<T>::B { ... };` ([tests](../tests/cpp/test_cpp_outside_member_classes.py)). A
+specialization reads the definition where a use needs the complete class. Diagnosed are this form with a
+parameter pack or for one specialization only, a function or a class of `B` that is defined outside `B`,
+and new parameter names that also mean something else.
 
 ### Constants, `<array>`, `<atomic>` and `<functional>`
 

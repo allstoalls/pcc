@@ -8,8 +8,14 @@ The class template keeps the tokens of the definition. When a specialization is
 complete, they are read as the definition of a member of an ordinary class,
 which the name before the `::` denotes there. A use of the member then requests
 its body or its initializer, also if the use comes first.
+
+    template <class T> class List<T>::Node { ... };
+
+This is read where the specialization's member class must be complete
+([temp.mem.class], [temp.inst]/2), and sees what is declared before it.
 """
 from contextlib import contextmanager, nullcontext
+from copy import copy
 
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.operators import name_end
@@ -17,6 +23,7 @@ from pcc.frontends.cpp.parameter_packs import _declaration_end, balanced_end, he
 from pcc.frontends.cpp.sema import declaration_serial
 
 _AFTER_NAME = ("(", "=", ";", "{", "[")
+_CLASS_KEYS = ("class", "struct", "union")
 
 
 class OutsideDefinition:
@@ -47,6 +54,49 @@ class OutsideDefinition:
         finally:
             scope.names.clear()
             scope.names.update(saved)
+
+
+class OutsideClass:
+    """The definition of a member class. Its tokens name the template parameters as the class template does."""
+
+    def __init__(self, tokens, member):
+        self.tokens, self.member, self.serial = tokens, member, declaration_serial()
+        self.members = ()  # As of a class template that is defined.
+        self.declares_friends = any([token.value == "friend" for token in tokens])
+
+    def announce(self, parser, dtype):
+        """Let the first use that needs this member class to be complete read the definition."""
+        from pcc.frontends.cpp.class_templates import complete_with
+        instantiation = dtype.instantiation
+        # Its members see what is declared before this definition, not before that of the class template.
+        own = copy(instantiation)
+        own.pattern = copy(instantiation.pattern)
+        own.pattern.definition_serial = self.serial
+        dtype.instantiation = own
+        dtype.layout_state, dtype.layout_pattern, dtype.layout_failure = "incomplete", self, None
+        dtype.complete_layout = lambda coord: complete_with(
+            parser, dtype, coord, lambda: self._define(parser, own, dtype))
+
+    def _define(self, parser, instantiation, dtype):
+        from pcc.frontends.cpp.classes import parse_class, project_class_declarations
+        from pcc.frontends.cpp.retained_class_templates import enter, leave
+        saved = enter(parser, self.tokens, instantiation.declaration_scope, instantiation.scope, self.serial)
+        parser.outside_member = instantiation
+        try:
+            declaration = parse_class(parser)
+            parser.class_template_declarations.extend(project_class_declarations(declaration, dtype.definition))
+        except CppDiagnostic as error:
+            raise CppDiagnostic(error.code, error.message + " (while instantiating class "
+                                + instantiation.pattern.name + "::" + dtype.name + ")", error.coord)
+        finally:
+            leave(parser, saved)
+
+
+def announce_class(parser, dtype):
+    """A specialization declares the member class `dtype`, which can be defined after the class template."""
+    for outside in dtype.instantiation.pattern.outside_definitions:
+        if isinstance(outside, OutsideClass) and outside.member.value == dtype.name:
+            outside.announce(parser, dtype)
 
 
 class UndefinedMember:
@@ -90,9 +140,105 @@ def _member_at(tokens, index):
     return None
 
 
+def _class_at(tokens, index):
+    """The name, the `<` and the member of `class name<...>::member {`, which starts at `index`, or None."""
+    from pcc.frontends.cpp.member_pointers import separator_at
+    if tokens[index].value not in _CLASS_KEYS:
+        return None
+    index += 1
+    while tokens[index].value in ("alignas", "__attribute__"):
+        index = balanced_end(tokens, index + 1)
+    while tokens[index].kind != "ID" or tokens[index + 1].value != "<":
+        step = separator_at(tokens, index) or (1 if tokens[index].kind == "ID" else 0)
+        if not step:
+            return None
+        index += step
+    end = header_end(tokens, index + 1)[0]
+    member = end + separator_at(tokens, end)
+    if member == end or tokens[member].kind != "ID":
+        return None
+    return index, index + 1, member
+
+
+def _class_declared(body, name):
+    """Whether the class template itself declares the class `name`, and whether it defines it."""
+    depth, declared = 0, False
+    for index, token in enumerate(body[:-2]):
+        depth += {"{": 1, "}": -1}.get(token.value, 0)
+        if depth == 1 and token.value in _CLASS_KEYS and body[index + 1].value == name.value:
+            if body[index + 2].value in ("{", ":", "final"):
+                return True, True
+            declared = declared or body[index + 2].value == ";"
+    return declared, False
+
+
+def _renamed(tokens, names, pattern, body):
+    """The tokens with the parameter names of the class template ([temp.param]/6)."""
+    own = [parameter.name for parameter in pattern.body_parameters]
+    changed = {name: known for name, known in zip(names, own) if name and name != known}
+    values, inside = {token.value for token in tokens}, {token.value for token in body}
+    if not changed:
+        return tokens
+    # A member of the class template hides a parameter with its name ([temp.local]/8), and `a.T` names a member.
+    if not all(changed.values()) or values & set(changed.values()) or inside & set(changed) or any(
+            [token.value in changed and before.value in (".", "->", "::", ":")
+             for before, token in zip(tokens, tokens[1:])]):
+        raise CppDiagnostic("cpp.unsupported.class-templates",
+                            "a member class whose definition renames the parameters of its class template is not "
+                            "implemented with these names", tokens[0].coord)
+    renamed = []
+    for token in tokens:
+        if token.kind == "ID" and token.value in changed:
+            token = copy(token)
+            token.value = changed[token.value]
+        renamed.append(token)
+    return tuple(renamed)
+
+
+def _parse_class(parser, parameters, parent, place):
+    """Keep `class C<...>::member { ... };`. Returns whether it is one."""
+    tokens, start = parser.cursor.tokens, parser.cursor.position
+    name, angle, member = place
+    end = member + 1
+    while tokens[end].value not in ("{", ";") and tokens[end].kind != "EOF":
+        end = balanced_end(tokens, end) if tokens[end].value in ("(", "[") else end + 1
+    template, first = _template(parser, parent, start, name)
+    if template is None or tokens[end].value != "{":
+        return False
+    if tokens[member + 1].value not in ("{", ":", "final") or tokens[member + 2].value == ":":
+        raise CppDiagnostic("cpp.unsupported.class-templates",
+                            "this member of a member class of a class template is not defined here", tokens[member].coord)
+    after = header_end(tokens, angle)[0]
+    pattern = _pattern(parser, template, parameters, angle, after)
+    if pattern.members is None:
+        raise CppDiagnostic("cpp.incomplete-class", "a member of a class template is defined after the class",
+                            tokens[name].coord)
+    body = pattern.member_tokens if pattern.retained_body is None else pattern.retained_body
+    declared, defined = _class_declared(body, tokens[member])
+    if not declared:
+        raise CppDiagnostic("cpp.no-matching-member", "class template '" + pattern.name + "' declares no class '"
+                            + tokens[member].value + "'", tokens[member].coord)
+    if defined or any([isinstance(outside, OutsideClass) and outside.member.value == tokens[member].value
+                       for outside in pattern.outside_definitions]):
+        raise CppDiagnostic("cpp.redefinition", "class '" + tokens[member].value + "' is already defined",
+                            tokens[member].coord)
+    end = balanced_end(tokens, end)
+    parser.cursor.position = end
+    parser._expect(";")
+    outside = OutsideClass(_renamed((*tokens[start:first], tokens[name], *tokens[after:end + 1]),
+                                    [parameter.name for parameter in parameters], pattern, body), tokens[member])
+    pattern.outside_definitions.append(outside)
+    for instantiation in pattern.instantiations:
+        outside.announce(parser, instantiation.dtype.definition.scope.names[tokens[member].value].dtype)
+    return True
+
+
 def parse(parser, parameters, parent):
     """Keep the definition ahead, whose template parameters were read. Returns whether one is."""
     tokens, start = parser.cursor.tokens, parser.cursor.position
+    place = _class_at(tokens, start)
+    if place is not None:
+        return _parse_class(parser, parameters, parent, place)
     place = _member_at(tokens, start)
     if place is None:
         return False
@@ -267,7 +413,8 @@ def complete(parser, instantiation):
     """Read the definitions that precede the completion of a specialization."""
     instantiation.pattern.instantiations.append(instantiation)
     for outside in instantiation.pattern.outside_definitions:
-        define(parser, instantiation, outside)
+        if not isinstance(outside, OutsideClass):
+            define(parser, instantiation, outside)
 
 
 def define(parser, instantiation, outside):

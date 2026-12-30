@@ -925,21 +925,26 @@ def substitute_member(dtype, arguments, instance, coord, parser=None):
 
 
 def complete_layout(parser, dtype, pattern, arguments, coord):
+    from pcc.frontends.cpp.retained_class_templates import instantiate
+    if dtype.layout_state == 'incomplete' and pattern.members is None:
+        raise CppDiagnostic('cpp.incomplete-class', 'class template definition is unavailable', coord)
+    complete_with(parser, dtype, coord, lambda: instantiate(parser, dtype, pattern, arguments, coord))
+
+
+def complete_with(parser, dtype, coord, define):
+    """Complete a class that a template declares, once. `define` reads its definition."""
     if dtype.layout_state == 'complete':
         return
     if dtype.layout_state == 'failed':
         raise dtype.layout_failure
     if dtype.layout_state == 'in-progress':
         raise CppDiagnostic('cpp.incomplete-class', 'recursive by-value class template layout', coord)
-    if pattern.members is None:
-        raise CppDiagnostic('cpp.incomplete-class', 'class template definition is unavailable', coord)
     dtype.layout_state = 'in-progress'
     outermost, parser.completing_class = not parser.completing_class, True
     from pcc.frontends.cpp.constant_calls import resume, suspend
     evaluation = suspend(parser)
     try:
-        from pcc.frontends.cpp.retained_class_templates import instantiate
-        instantiate(parser, dtype, pattern, arguments, coord)
+        define()
         dtype.layout_state = 'complete'
     except BaseException as error:
         if dtype.definition is not None:

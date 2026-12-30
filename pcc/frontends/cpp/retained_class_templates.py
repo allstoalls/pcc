@@ -414,6 +414,10 @@ class Instantiation:
 
     def instantiate_explicitly(self, parser):
         """[temp.explicit]/10: emit the members that are defined here, also those of the member classes."""
+        from pcc.frontends.cpp.classes import complete_if_defined
+        for symbol in tuple(self.dtype.definition.scope.names.values()):
+            if getattr(unqualified(symbol.dtype), "enclosing_class", None) is self.dtype:
+                complete_if_defined(symbol.dtype, symbol.coord)
         self.request_all(parser)
         parser.explicit_instantiations.update(member.pending.symbol for member in self.members)
         self._define_static_members(self.dtype)
@@ -425,8 +429,8 @@ class Instantiation:
             if symbol.kind == "value" and symbol.template_definition is not None:
                 symbol.template_definition()
             elif (symbol.kind == "type" and is_class_type(member) and getattr(member, "enclosing_class", None) is dtype
-                    and member.instantiation is self):
-                if member.definition is not None or getattr(member, "layout_state", None) == "failed":
+                    and member.instantiation.scope is self.scope):
+                if member.definition is not None or getattr(member, "layout_state", None) is not None:
                     require_complete(member, member.coord)
                     self._define_static_members(member)
 

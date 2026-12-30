@@ -6868,6 +6868,34 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "cpp.member-classes-after-class-template",
+      "title": "Member classes that are defined after their class template",
+      "chapter_ids": [
+        "temp.mem.class",
+        "temp.inst",
+        "class.nest"
+      ],
+      "scope": "template <class T> struct A<T>::B { ... }; for a class or union that the class template or a partial specialization declares. A use that needs the complete class reads the definition, which sees what is declared before it. Not with a parameter pack, for one specialization, for a class or function of B itself, or with new parameter names that also mean something else. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_outside_member_classes.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_outside_member_classes.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_outside_member_classes.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0cfe412c28343c4b178f136def8145d3b8b3b4442a45ce4f644e1932c3a7d2a8",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/outside_members.py",
+            "sha256": "80d273cbc2923f6ea8319df5a62d2ddca9155e236c1db14a46e0ab498d7bd882"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

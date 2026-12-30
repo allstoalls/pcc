@@ -507,6 +507,9 @@ def _declare_class(parser, keyword, name):
             # Itanium 5.1.2: a nested-name under this specialization.
             dtype.instantiation, dtype.enclosing_class = getattr(enclosing, "instantiation", None), enclosing
             dtype.c_tag = enclosing.c_tag + "_" + str(len(name.value)) + name.value
+            if dtype.instantiation is not None and dtype.instantiation.dtype is enclosing:
+                from pcc.frontends.cpp.outside_members import announce_class
+                announce_class(parser, dtype)
         previous = Symbol(name.value, "type", name.coord, dtype=dtype)
         previous.class_declaration = True
         previous = parser.scope.declare(previous)
@@ -767,7 +770,7 @@ def parse_class(parser, member=False):
         _unsupported(keyword, "unknown class-key")
     if parser.parsing_template:
         _unsupported(keyword, "class template semantics are not implemented")
-    if parser.scope.kind not in ("namespace", "class"):
+    if parser.scope.kind not in ("namespace", "class") and parser.outside_member is None:
         _unsupported(keyword, "local and nested class semantics are not implemented")
     requested = requested_alignment(parser, "class") if parser._peek().value == "alignas" else 0
     if _qualified_ahead(parser):
@@ -844,9 +847,10 @@ def declared_member(parser, name):
     if target is not None and target.kind == "namespace":
         scope = target.namespace_scope
     elif target is not None and target.kind == "type" and is_class_type(target.dtype):
-        if getattr(target.dtype, "template_origin", None) is not None:
-            _unsupported(name.identifier, "a member class of a class template is not defined here")
-        require_complete(target.dtype, name.coord)
+        if parser.outside_member is None:
+            if getattr(target.dtype, "template_origin", None) is not None:
+                _unsupported(name.identifier, "a member class of a class template is not defined here")
+            require_complete(target.dtype, name.coord)
         scope = target.dtype.definition.scope
     symbol = None if scope is None else scope.names.get(name.identifier.value)
     if symbol is None or symbol.kind != "type" or symbol.owner is not scope or not (

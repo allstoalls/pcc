@@ -125,7 +125,6 @@ GAPS = (
     ('enum class E:char;enum class ::E:char{x};', 'cpp.enum-name-required'),
     ('int f(){struct A{struct B;};struct A::B{int v;};return 0;}', 'cpp.unsupported.classes'),
     ('template<class T>struct S{S(const S&);S();T t;};template<class T>S<T>::S(const S&)=default;S<int> f(S<int>&a){return S<int>(a);}', 'cpp.unsupported.class-initialization'),
-    ('template<class T>struct S{struct B;B*b;};template<class T>struct S<T>::B{T t;};', 'cpp.unsupported.class-templates'),
 )
 
 
