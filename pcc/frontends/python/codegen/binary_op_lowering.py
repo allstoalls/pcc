@@ -37,6 +37,7 @@ from pcc.frontends.python.codegen.call_object_lowering import (
     set_frame_operand_modes,
 )
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.tagged_int_words import EITHER_WAY, emit_operation
 
 
 _I1 = ir.IntType(1)
@@ -342,6 +343,14 @@ class BinaryOpLoweringMixin:
             return marked[1]
         return None
 
+    def _block_for_other_operands(self, label, expr):
+        """A new block for operands that are not both small ints. Where one is
+        an int the other mostly is too, but any object can fill in a format."""
+        ints = [isinstance(operand.ty, (IntType, BoolType)) for operand in (expr.lhs, expr.rhs)]
+        if ints[0] or ints[1] and getattr(expr, "op", "") != "%":
+            return self._append_unlikely_block(label)
+        return self.current_function.append_basic_block(name=self._fresh(label))
+
     def _emit_slot_call_binary_in_place(self, expr, label, runtime_name, output):
         """``local <op> literal`` and friends without staging their operands.
 
@@ -356,17 +365,14 @@ class BinaryOpLoweringMixin:
         try:
             self._try_err_block = self._slot_call_cleanup_block((output,), target)
             self._cpy_operand_cleanup_block = self._try_err_block
+            # The order of two operands without an effect cannot be seen.
+            turned = isinstance(expr.lhs, IntLit) and expr.op in EITHER_WAY
+            words = []
             operands = []
             for operand in (expr.lhs, expr.rhs):
                 if isinstance(operand, IntLit):
                     word = self._alloca_in_entry(_CSTR, name=self._fresh(label + ".word"))
-                    self.builder.store(
-                        self.builder.inttoptr(
-                            ir.Constant(_I64, (operand.value << 1) | 1), _CSTR,
-                            name=self._fresh(label + ".word.tagged"),
-                        ),
-                        word,
-                    )
+                    words.append((ir.Constant(_I64, (operand.value << 1) | 1).inttoptr(_CSTR), word))
                     operands.append(word)
                 else:
                     source = self._slot_call_name_source(operand)
@@ -374,19 +380,25 @@ class BinaryOpLoweringMixin:
                         raise L1CodegenError("in-place binary operand lost its rooted slot: " + operand.ident)
                     operands.append(source[0])
             left, right = operands
-            slow = self.current_function.append_basic_block(name=self._fresh("binary.inplace.slow"))
+            first, second, second_expr = (right, left, expr.lhs) if turned else (left, right, expr.rhs)
+            if isinstance(expr.lhs, IntLit) and first is left:
+                self.builder.store(*words.pop(0))
+            slow = self._block_for_other_operands("binary.inplace.slow", expr)
             join = self.current_function.append_basic_block(name=self._fresh("binary.inplace.join"))
             fast_result = self._emit_tagged_int_fast_path(
                 expr.op,
-                self.builder.load(left, name=self._fresh("binary.inplace.left")),
-                self.builder.load(right, name=self._fresh("binary.inplace.right")),
+                self.builder.load(first, name=self._fresh("binary.inplace.left")),
+                None if isinstance(second_expr, IntLit)
+                else self.builder.load(second, name=self._fresh("binary.inplace.right")),
                 slow,
-                rhs_expr=expr.rhs,
+                rhs_expr=second_expr,
             )
             self.builder.store(fast_result, output)
             self._slot_call_note_published(output)
             self.builder.branch(join)
             self.builder.position_at_end(slow)
+            for value, word in words:
+                self.builder.store(value, word)
             inplace_code = self._inplace_binop_code(expr)
             if inplace_code is not None:
                 self._slot_call_runtime_call(
@@ -406,13 +418,14 @@ class BinaryOpLoweringMixin:
                 self._slot_call_runtime_call(
                     runtime_name, (left, right), result_slot=output, span=expr.span,
                 )
-            self.builder.branch(join)
-            self.builder.position_at_end(join)
+            # The word of a small int is not null.
             current = self.builder.load(output, name=self._fresh("binary.inplace.result"))
             if runtime_name == "py_obj_mod":
                 self._emit_zero_division_if_null(current, "division by zero")
             else:
                 self._guard_cpy_value_not_null(current)
+            self.builder.branch(join)
+            self.builder.position_at_end(join)
         finally:
             self._try_err_block = previous
             self._cpy_operand_cleanup_block = saved_cpy
@@ -510,9 +523,7 @@ class BinaryOpLoweringMixin:
                 # Two tagged ints whose result is again a tagged int need no
                 # lease, call or owner: the immediate goes straight into the
                 # empty output root, as the unrooted binop's fast path does.
-                slow = self.current_function.append_basic_block(
-                    name=self._fresh("binary.slot.slow"),
-                )
+                slow = self._block_for_other_operands("binary.slot.slow", expr)
                 join = self.current_function.append_basic_block(
                     name=self._fresh("binary.slot.join"),
                 )
@@ -549,9 +560,6 @@ class BinaryOpLoweringMixin:
                 self._slot_call_runtime_call(
                     runtime_name, (left, right), result_slot=output, argument_order=order, span=expr.span,
                 )
-            if join is not None:
-                self.builder.branch(join)
-                self.builder.position_at_end(join)
             current = self.builder.load(output, name=self._fresh("binary.slot.result"))
             if runtime_name in ("py_obj_mod", "py_obj_floordiv"):
                 # The existing integer modulo/floor ABI leaves zero-divisor raising
@@ -560,6 +568,10 @@ class BinaryOpLoweringMixin:
                 self._emit_zero_division_if_null(current, "division by zero")
             else:
                 self._guard_cpy_value_not_null(current)
+            if join is not None:
+                # The word of a small int is not null.
+                self.builder.branch(join)
+                self.builder.position_at_end(join)
             # The output and any captured expressions belong to this
             # operation. Reused frame inputs still belong to their caller.
             self._release_slot_call_roots(tuple(staged_operands))
@@ -1854,9 +1866,10 @@ class BinaryOpLoweringMixin:
         fn = self.current_function
         if fn is None:
             return None
-        slow_bb = fn.append_basic_block(
-            name=self._fresh("int.tag.slow"),
-        )
+        if fn_name.startswith("py_int_"):
+            slow_bb = self._append_unlikely_block("int.tag.slow")
+        else:
+            slow_bb = fn.append_basic_block(name=self._fresh("int.tag.slow"))
         join_bb = fn.append_basic_block(
             name=self._fresh("int.tag.join"),
         )
@@ -1899,7 +1912,7 @@ class BinaryOpLoweringMixin:
         self,
         op: str,
         lhs_obj: ir.Value,
-        rhs_obj: ir.Value,
+        rhs_obj: ir.Value | None,
         slow_bb,
         rhs_expr=None,
     ) -> ir.Value:
@@ -1907,183 +1920,11 @@ class BinaryOpLoweringMixin:
         ``op`` result is again a tagged int; otherwise compute it inline.
 
         Returns the tagged result with the builder at the end of the
-        (unterminated) fast block. ``op`` is one of ``+ - * % & | ^``.
+        (unterminated) fast block. ``op`` is one of ``+ - * % & | ^``. An int
+        literal ``rhs_expr`` stands for the right operand.
         """
-        fn = self.current_function
-        ptr_one = ir.Constant(_I64, 1)
-        lhs_bits = self.builder.ptrtoint(
-            lhs_obj,
-            _I64,
-            name=self._fresh("tag.l.bits"),
-        )
-        lhs_tag = self.builder.icmp_signed(
-            "==",
-            self.builder.and_(
-                lhs_bits,
-                ptr_one,
-                name=self._fresh("tag.l.low"),
-            ),
-            ptr_one,
-            name=self._fresh("tag.l.ok"),
-        )
-        fast_bb = fn.append_basic_block(name=self._fresh("int.tag.fast"))
-        if op == "%" and isinstance(rhs_expr, IntLit) and 0 < rhs_expr.value < (1 << 62):
-            divisor = rhs_expr.value
-            if divisor & (divisor - 1) == 0:
-                # For d = 2**k Python's remainder is the low k bits, even
-                # for negative x. Keep one more bit for the tag in 2*x+1.
-                self.builder.cbranch(lhs_tag, fast_bb, slow_bb)
-                self.builder.position_at_end(fast_bb)
-                bits = self.builder.and_(
-                    lhs_bits, ir.Constant(_I64, 2 * divisor - 1), name=self._fresh("tag.mod.mask"),
-                )
-                return self.builder.inttoptr(bits, _CSTR, name=self._fresh("tag.ptr"))
-        rhs_bits = self.builder.ptrtoint(
-            rhs_obj,
-            _I64,
-            name=self._fresh("tag.r.bits"),
-        )
-        rhs_tag = self.builder.icmp_signed(
-            "==",
-            self.builder.and_(
-                rhs_bits,
-                ptr_one,
-                name=self._fresh("tag.r.low"),
-            ),
-            ptr_one,
-            name=self._fresh("tag.r.ok"),
-        )
-        both_tagged = self.builder.and_(
-            lhs_tag,
-            rhs_tag,
-            name=self._fresh("tag.both"),
-        )
+        return emit_operation(self, op, lhs_obj, rhs_obj, slow_bb, rhs_expr)
 
-        self.builder.cbranch(both_tagged, fast_bb, slow_bb)
-
-        self.builder.position_at_end(fast_bb)
-        lhs_val = self.builder.ashr(
-            lhs_bits,
-            ptr_one,
-            name=self._fresh("tag.l.val"),
-        )
-        rhs_val = self.builder.ashr(
-            rhs_bits,
-            ptr_one,
-            name=self._fresh("tag.r.val"),
-        )
-        if op == "+":
-            raw = self.builder.add(
-                lhs_val,
-                rhs_val,
-                name=self._fresh("tag.add"),
-            )
-        elif op == "-":
-            raw = self.builder.sub(
-                lhs_val,
-                rhs_val,
-                name=self._fresh("tag.sub"),
-            )
-        elif op == "*":
-            pair_type = ir.LiteralStructType([_I64, _I1])
-            intrinsic_name = "llvm.smul.with.overflow.i64"
-            intrinsic = self.module.globals.get(intrinsic_name)
-            if intrinsic is None:
-                intrinsic = ir.Function(
-                    self.module,
-                    ir.FunctionType(pair_type, [_I64, _I64]),
-                    name=intrinsic_name,
-                )
-            pair = self.builder.call(
-                intrinsic,
-                [lhs_val, rhs_val],
-                name=self._fresh("tag.mul.ov"),
-            )
-            raw = self.builder.extract_value(
-                pair,
-                [0],
-                name=self._fresh("tag.mul"),
-            )
-            mul_overflow = self.builder.extract_value(
-                pair,
-                [1],
-                name=self._fresh("tag.mul.overflow"),
-            )
-        elif op == "%":
-            # Both integers are 63-bit signed. The remainder fits the
-            # same range and the signed i64 division cannot overflow.
-            raw = self._python_mod_i64(lhs_val, rhs_val)
-        elif op == "&":
-            raw = self.builder.and_(
-                lhs_val,
-                rhs_val,
-                name=self._fresh("tag.and"),
-            )
-        elif op == "|":
-            raw = self.builder.or_(
-                lhs_val,
-                rhs_val,
-                name=self._fresh("tag.or"),
-            )
-        else:
-            raw = self.builder.xor(
-                lhs_val,
-                rhs_val,
-                name=self._fresh("tag.xor"),
-            )
-        if op != "*":
-            mul_overflow = None
-
-        if op in ("+", "-", "*"):
-            min_tagged = ir.Constant(_I64, -(1 << 62))
-            max_tagged = ir.Constant(_I64, (1 << 62) - 1)
-            ge_min = self.builder.icmp_signed(
-                ">=",
-                raw,
-                min_tagged,
-                name=self._fresh("tag.ge_min"),
-            )
-            le_max = self.builder.icmp_signed(
-                "<=",
-                raw,
-                max_tagged,
-                name=self._fresh("tag.le_max"),
-            )
-            fits = self.builder.and_(
-                ge_min,
-                le_max,
-                name=self._fresh("tag.fits"),
-            )
-            if mul_overflow is not None:
-                no_overflow = self.builder.not_(
-                    mul_overflow,
-                    name=self._fresh("tag.mul.no_overflow"),
-                )
-                fits = self.builder.and_(
-                    no_overflow,
-                    fits,
-                    name=self._fresh("tag.mul.fits"),
-                )
-            tag_bb = fn.append_basic_block(
-                name=self._fresh("int.tag.pack"),
-            )
-            self.builder.cbranch(fits, tag_bb, slow_bb)
-            self.builder.position_at_end(tag_bb)
-
-        tag_bits = self.builder.or_(
-            self.builder.shl(
-                raw,
-                ptr_one,
-                name=self._fresh("tag.shift"),
-            ),
-            ptr_one,
-            name=self._fresh("tag.bits"),
-        )
-        return self.builder.inttoptr(
-            tag_bits,
-            _CSTR,
-            name=self._fresh("tag.ptr"),
-        )
     def _emit_boxed_int_ratio(self, lhs, lhs_ty, rhs, rhs_ty) -> ir.Value:
         """``lhs / rhs`` of two ints, one of them an object of any size."""
         operands = []

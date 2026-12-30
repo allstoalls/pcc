@@ -20,6 +20,7 @@ from pcc.frontends.python.py_ast import (
     ClassDef, Lambda, NoneLit, assignment_storage_annotation, augmented_scalar_changes_type,
 )
 from pcc.frontends.python.codegen.ownership_lowering import note_owned_cell
+from pcc.frontends.python.codegen.tagged_int_words import are_small, number_of, word_of
 
 
 _I1 = ir.IntType(1)
@@ -1584,26 +1585,12 @@ class ExactIntLoweringMixin:
         instances, whose rich comparison runs there and may raise; the
         caller's ``slow_err_cleanup`` releases its owned operands then."""
         fn = self.current_function
-        ptr_one = ir.Constant(_I64, 1)
-        lhs_bits = self.builder.ptrtoint(lhs, _I64, name=self._fresh("cmp.l.bits"))
-        rhs_bits = self.builder.ptrtoint(rhs, _I64, name=self._fresh("cmp.r.bits"))
-        both_tagged = self.builder.and_(
-            self.builder.icmp_signed(
-                "==",
-                self.builder.and_(lhs_bits, ptr_one, name=self._fresh("cmp.l.low")),
-                ptr_one,
-                name=self._fresh("cmp.l.ok"),
-            ),
-            self.builder.icmp_signed(
-                "==",
-                self.builder.and_(rhs_bits, ptr_one, name=self._fresh("cmp.r.low")),
-                ptr_one,
-                name=self._fresh("cmp.r.ok"),
-            ),
-            name=self._fresh("cmp.both"),
-        )
+        known = number_of(self, lhs), number_of(self, rhs)
+        lhs_bits = word_of(self, lhs, known[0], "cmp.l.bits")
+        rhs_bits = word_of(self, rhs, known[1], "cmp.r.bits")
+        both_tagged = are_small(self, lhs_bits, rhs_bits, known)
         fast_bb = fn.append_basic_block(name=self._fresh("int.cmp.fast"))
-        slow_bb = fn.append_basic_block(name=self._fresh("int.cmp.slow"))
+        slow_bb = self._append_unlikely_block("int.cmp.slow")
         join_bb = fn.append_basic_block(name=self._fresh("int.cmp.join"))
         self.builder.cbranch(both_tagged, fast_bb, slow_bb)
 

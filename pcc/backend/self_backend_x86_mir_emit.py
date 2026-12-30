@@ -1312,8 +1312,14 @@ class Lowerer:
         elif kind in ("load","store","load_atomic","store_atomic"):lines=self.loads_stores(kind,data,ins)
         elif kind=="atomicrmw":lines=self.atomic(data,ins)
         elif kind=="cmpxchg":lines=self.compare_exchange(data,ins)
-        elif kind=="extractvalue":
-            lines=self.extract_pair(data,ins) if ins in self.mir.pair_extracts else self.extract_part(data)
+        elif kind=="extractvalue" and ins in self.mir.pair_extracts:
+            _pair,component,condition=self.mir.pair_extracts[ins]
+            if component==1 and self._decides_the_end(block_id,position,operation):
+                # The branch reads the flags of the operation.
+                self.flag_branches[block_id]=condition;lines=[]
+                if live_after is not None:live_after &= ~(1<<operation.result)
+            else:lines=self.extract_pair(data,ins)
+        elif kind=="extractvalue":lines=self.extract_part(data)
         elif kind=="insertvalue":lines=self.insert_part(data)
         elif kind=="select":lines=self.select(data,self.flag_selects.get(ins,""))
         elif kind=="freeze":

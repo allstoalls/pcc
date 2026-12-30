@@ -224,6 +224,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_star_function_names",
     "_native_module_object_aliases",
     "_never_gc_object_values",
+    "_small_int_literals",
     "_owned_local_flag_allocas",
     "_owned_local_flag_slots",
     "_owned_local_has_value",

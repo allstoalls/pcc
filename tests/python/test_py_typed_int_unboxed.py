@@ -1294,7 +1294,7 @@ def test_tagged_int_mul_uses_inline_overflow_fast_path(tmp_path):
     assert "llvm.smul.with.overflow.i64" in ir_text, ir_text
     assert "tag.mul" in body, body
     assert "@py_obj_mul_slots" in body, body
-    assert "tag.fits" in body, body
+    assert "int.tag.fits" in body, body
 
 
 def test_tagged_int_mul_fast_path_runs_without_libpython(tmp_path):

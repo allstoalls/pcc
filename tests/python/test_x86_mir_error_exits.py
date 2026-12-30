@@ -53,6 +53,15 @@ def unwind(open_file, names):
         with open_file(name) as file:
             done.append(file.read().strip().upper())
     return done
+
+
+def mix(names, a, b, c, d, e):
+    for name in names:
+        a, b, c = b + c, c - d, d * e
+        d, e = names[a] + b, names[b] - a
+        names[c] = [a, b, c, d, e, name]
+        a, b, c, d, e = e % 7, d & a, a | b, b ^ c, c + d
+    return a + b + c + d + e
 """
 
 

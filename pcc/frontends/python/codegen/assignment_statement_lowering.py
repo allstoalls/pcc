@@ -269,7 +269,7 @@ def _emit_float_assignment(host, stmt, target) -> bool:
 
 def _emit_number_update(host, stmt, op, slot, source, done):
     """``x <op>= y`` for small ints, by a store into the slot of ``x``; ``y``
-    is in ``source``.
+    is in ``source``, or is a literal without one.
 
     A small int is its own word and has no owner. What the slot held was one
     too, so there is nothing to release, whatever the slot's owned flag says.
@@ -286,6 +286,11 @@ def _emit_number_update(host, stmt, op, slot, source, done):
         return
     general = host.current_function.append_basic_block(name=host._fresh("augassign.general"))
     left = host.builder.load(slot, name=host._fresh("accumulator.current"))
+    if source is None:
+        host.builder.store(host._emit_tagged_int_fast_path(op, left, None, general, stmt.value), slot)
+        host.builder.branch(done)
+        host.builder.position_at_end(general)
+        return
     right = host.builder.load(source, name=host._fresh("accumulator.value"))
     if not boolean:
         objects = general
@@ -340,11 +345,12 @@ def _emit_local_augassign(host, stmt, op, slot):
     saved_cpy = host._cpy_operand_cleanup_block
     roots = ()
     stored = done
+    word = None
     try:
         if isinstance(stmt.value, IntLit) and host._slot_call_in_place_operand(stmt.value):
             # A small int, no managed object, so its word needs no root.
             source = host._alloca_in_entry(_CSTR, name=host._fresh("augassign.word"))
-            host.builder.store(ir.Constant(_I64, (stmt.value.value << 1) | 1).inttoptr(_CSTR), source)
+            word = ir.Constant(_I64, (stmt.value.value << 1) | 1).inttoptr(_CSTR)
         elif host._slot_call_in_place_operand(stmt.value):
             source = host._slot_call_name_source(stmt.value)[0]
         else:
@@ -356,7 +362,9 @@ def _emit_local_augassign(host, stmt, op, slot):
         if (names is None and op in host._INLINE_TAGGED_BINOPS
                 and isinstance(stmt.target.ty, (DynType, IntType, BoolType))
                 and isinstance(stmt.value.ty, (DynType, IntType, BoolType))):
-            _emit_number_update(host, stmt, op, slot, source, stored)
+            _emit_number_update(host, stmt, op, slot, source if word is None else None, stored)
+        if word is not None:
+            host.builder.store(word, source)
         result = host._new_slot_call_root("accumulator.replacement")
         host._try_err_block = host._slot_call_cleanup_block((result,) + roots, target)
         host._cpy_operand_cleanup_block = host._try_err_block

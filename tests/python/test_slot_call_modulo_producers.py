@@ -84,7 +84,7 @@ def test_generic_modulo_original_lambda_shape():
 def test_power_of_two_remainder_masks_tagged_words(divisor):
     body = _function(emit_binding(f"def probe(left):\n    return left % {divisor}\n"))
     assert_modulo_publication(body)
-    assert "br i1 %tag.l.ok." in body and "srem i64" not in body
+    assert body.count("br i1 %tag.ok.") == 1 and "srem i64" not in body
     mask = int(re.search(r"%tag\.mod\.mask\S* = and i64 %tag\.l\.bits\S+, (\d+)", body)[1])
     for value in (-(1 << 62), -divisor - 1, -1, 0, divisor + 1, (1 << 62) - 1):
         assert (2 * value + 1) & mask == 2 * (value % divisor) + 1
@@ -95,7 +95,7 @@ def test_other_remainders_guard_both_tags_and_zero_before_signed_division(rhs):
     body = _function(emit_binding(f"def probe(left, right):\n    return left % {rhs}\n"))
     assert_modulo_publication(body)
     assert "tag.mod.mask" not in body
-    assert body.index("br i1 %tag.both.") < body.index("br i1 %mod_bz.") < body.index("srem i64")
+    assert body.index("br i1 %tag.ok.") < body.index("br i1 %mod_bz.") < body.index("srem i64")
     assert "select i1 %need_fix." in body
 
 

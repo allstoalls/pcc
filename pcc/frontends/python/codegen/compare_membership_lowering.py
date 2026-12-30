@@ -57,6 +57,7 @@ from pcc.frontends.python.codegen.unary_call_lowering import (
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 from pcc.frontends.python.codegen.param_contract_lowering import emit_exact_type_test
+from pcc.frontends.python.codegen.tagged_int_words import are_small, number_of, word_of
 
 _I1 = ir.IntType(1)
 _I32 = ir.IntType(32)
@@ -210,17 +211,12 @@ class CompareMembershipLoweringMixin:
             rhs_word = self.builder.load(roots[1], name=self._fresh(name_prefix + ".cmp.rhs"))
         else:
             lhs_word, rhs_word = lhs_obj, rhs_obj
-        lhs_bits = self.builder.ptrtoint(lhs_word, _I64, name=self._fresh(name_prefix + ".cmp.lbits"))
-        rhs_bits = self.builder.ptrtoint(rhs_word, _I64, name=self._fresh(name_prefix + ".cmp.rbits"))
-        both_bits = self.builder.and_(lhs_bits, rhs_bits, name=self._fresh(name_prefix + ".cmp.tags"))
-        both_tagged = self.builder.icmp_unsigned(
-            "!=",
-            self.builder.and_(both_bits, ir.Constant(_I64, 1)),
-            ir.Constant(_I64, 0),
-            name=self._fresh(name_prefix + ".cmp.tagged"),
-        )
+        known = number_of(self, lhs_word, expr.lhs), number_of(self, rhs_word, expr.rhs)
+        lhs_bits = word_of(self, lhs_word, known[0], name_prefix + ".cmp.lbits")
+        rhs_bits = word_of(self, rhs_word, known[1], name_prefix + ".cmp.rbits")
+        both_tagged = are_small(self, lhs_bits, rhs_bits, known)
         fast_block = self.current_function.append_basic_block(self._fresh("int.cmp.fast"))
-        slow_block = self.current_function.append_basic_block(self._fresh("int.cmp.slow"))
+        slow_block = self._block_for_other_operands("int.cmp.slow", expr)
         done_block = self.current_function.append_basic_block(self._fresh("int.cmp.done"))
         self.builder.cbranch(both_tagged, fast_block, slow_block)
         self.builder.position_at_end(fast_block)
@@ -481,19 +477,12 @@ class CompareMembershipLoweringMixin:
                 else self.builder.load(operand, name=self._fresh("rich.word"))
                 for operand in operands
             ]
-            lhs_bits = self.builder.ptrtoint(words[0], _I64, name=self._fresh("rich.lhs.bits"))
-            rhs_bits = self.builder.ptrtoint(words[1], _I64, name=self._fresh("rich.rhs.bits"))
-            both_tagged = self.builder.icmp_unsigned(
-                "!=",
-                self.builder.and_(
-                    self.builder.and_(lhs_bits, rhs_bits, name=self._fresh("rich.tags")),
-                    ir.Constant(_I64, 1),
-                ),
-                ir.Constant(_I64, 0),
-                name=self._fresh("rich.tagged"),
-            )
+            known = number_of(self, words[0], expr.lhs), number_of(self, words[1], expr.rhs)
+            lhs_bits = word_of(self, words[0], known[0], "rich.lhs.bits")
+            rhs_bits = word_of(self, words[1], known[1], "rich.rhs.bits")
+            both_tagged = are_small(self, lhs_bits, rhs_bits, known)
             fast_block = self.current_function.append_basic_block(self._fresh(label + ".fast"))
-            slow_block = self.current_function.append_basic_block(self._fresh(label + ".slow"))
+            slow_block = self._block_for_other_operands(label + ".slow", expr)
             done_block = self.current_function.append_basic_block(self._fresh(label + ".done"))
             self.builder.cbranch(both_tagged, fast_block, slow_block)
             self.builder.position_at_end(fast_block)

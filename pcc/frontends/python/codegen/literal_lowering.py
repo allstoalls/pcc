@@ -14,6 +14,7 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_DICT
 from pcc.frontends.python.codegen.operand_owner import PLAIN_OPERANDS
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.static_object_operands import dict_display_evaluates_operands_first
+from pcc.frontends.python.codegen.tagged_int_words import note_literal
 
 
 _I8 = ir.IntType(8)
@@ -299,6 +300,7 @@ class LiteralLoweringMixin:
                 name=self._fresh("int.lit.tagged"),
             )
             self._note_never_gc_object(boxed)
+            note_literal(self, boxed, value)
             return boxed
         return self._static_int_literal_object(value)
 

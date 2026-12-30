@@ -208,7 +208,7 @@ def test_the_sum_goes_straight_into_the_slot(tmp_path):
     compile_python(str(source), str(ir_path), backend="self", ir_scaffold_mode="on", emit_llvm_only=True)
     text = ir_path.read_text(encoding="utf-8")
     body = re.search(r"^define[^\n]*@user_small_add\(.*?^}", text, re.M | re.S).group(0)
-    packed = re.search(r"^int\.tag\.pack\.\d+:\n(.*?)\n\n", body, re.M | re.S).group(1)
+    packed = re.search(r"^int\.tag\.fits\.\d+:\n(.*?)\n\n", body, re.M | re.S).group(1)
     assert re.search(r"store ptr %tag\.ptr\.\S+, ptr %t\.addr", packed), packed
     assert re.search(r"br label %augassign\.done", packed), packed
     # A bool is added as the int it is; the other pairs find the operator's protocol.
