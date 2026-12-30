@@ -1664,8 +1664,12 @@ def _finalize_structured_seed(
     if "mem2reg" in passes:
         from .optimization.indexed_flags import settle_flags
 
+        from .optimization.indexed_joins import thread_joins
+
         started = time.monotonic()
-        if settle_flags(function, builder, reachable_old_ids, terminator_indexes, name_to_old, edges):
+        closed = settle_flags(function, builder, reachable_old_ids, terminator_indexes, name_to_old, edges)
+        if thread_joins(function, builder, reachable_old_ids, terminator_indexes, name_to_old, edges,
+                        _DIRECT_RECORD_KIND_PHI) or closed:
             pruned_target_names = _pruned_targets(function, builder, terminator_indexes)
             reachable_old_ids = _reachable_blocks(function, builder, block_names, name_to_old, terminator_indexes, edges)
         function.module._direct_indexed_pass_seconds += time.monotonic() - started
