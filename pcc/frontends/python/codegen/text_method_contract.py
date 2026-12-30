@@ -43,8 +43,9 @@ CHARS = "chars"              # text or None
 PREFIX = "prefix"            # text or a tuple of text
 SEP = "sep"                  # a non-empty text literal
 FILL = "fill"                # a text literal of length one
-ITEMS = "items"              # a list or tuple (str: py_str_join checks each
-                             # item; bytes: of statically bytes-like items)
+ITEMS = "items"              # str: any value, which py_str_join iterates and
+                             # checks; bytes: a list or tuple of statically
+                             # bytes-like items
 SUB = "sub"                  # text; for bytes also an int literal in range(256)
 INDEX = "index"              # an int or bool
 BOUND = "bound"              # an int, bool or None
@@ -177,10 +178,10 @@ def _is_index(expr) -> bool:
 
 def _text_items(expr, family: str) -> bool:
     if family == "str":
-        # py_str_join raises CPython's "sequence item N: expected str
-        # instance" itself, but reads nothing other than a list or tuple.
-        return (isinstance(expr, (ListExpr, TupleExpr))
-                or isinstance(getattr(expr, "ty", None), (ListType, TupleType)))
+        # py_str_join collects what is no list or tuple, and raises
+        # CPython's "can only join an iterable" and "sequence item N:
+        # expected str instance" itself.
+        return True
     if isinstance(expr, (ListExpr, TupleExpr)):
         return all(_is_text(item, family) for item in expr.elems)
     ty = getattr(expr, "ty", None)
