@@ -12,8 +12,9 @@ from pcc.frontends.python.py_lift import parse_and_lift
 from pcc.frontends.python.py_parse import parse
 from pcc.frontends.python.type_infer import infer_module
 from pcc.frontends.python.types import PyFrontendError
-from tests.python.owned_regression_support import assert_owned_program, explicit_owned_runtime
+from tests.python import owned_regression_support
 
+explicit_owned_runtime = owned_regression_support.explicit_owned_runtime
 
 PROVIDER = """from __future__ import annotations
 
@@ -142,6 +143,92 @@ def make() -> Item:
         infer_module(module)
 
 
+FACTORY = """from __future__ import annotations
+
+class Event:
+    pass
+
+class Detail(Event):
+    pass
+
+def read(value: Event) -> Event:
+    return value
+
+def detail(value: Event) -> Detail:
+    return read(value)  # type: ignore
+"""
+
+
+@pytest.mark.parametrize("shallow", [False, True])
+@pytest.mark.parametrize("result", [
+    "return read(value)  # type: ignore",
+    "return read(value)  # type: ignore[return-value]",
+    "return (\n        read(value)\n    )  # type: ignore[arg-type, return-value]  # intentional",
+    "if value:\n        return read(value)  # type: ignore\n    return read(value)  # type: ignore",
+])
+def test_ignored_nominal_factory_results_keep_the_runtime_object(tmp_path, result, shallow):
+    """https://typing.python.org/en/latest/spec/directives.html#type-ignore-comments"""
+    from pcc.frontends.python.pipeline_context import build_closed_world_context
+
+    path = tmp_path / "provider.py"
+    path.write_text(FACTORY.replace("return read(value)  # type: ignore", result))
+    module = _module(path.read_text(), shallow)
+    if not shallow:
+        infer_module(module)
+    assert isinstance(module.body[-1].return_ty, DynType)
+    assert module.body[-1].has_return_annotation
+    _, exports, _ = build_closed_world_context([str(path)], ["provider"], lift_indices=[] if shallow else None)
+    assert exports["provider"]["detail"]["return_ty"] == ("dyn",)
+
+
+@pytest.mark.parametrize("result", [
+    "return read(value)",
+    "return read(value)  # type: ignore[arg-type]",
+    "return read(value)  # type: ignored",
+    "return read(value)  # not a directive: # type: ignore",
+    "return read(value) if '# type: ignore' else read(value)",
+    "# type: ignore\n    return read(value)",
+    "def inner():\n        return value  # type: ignore\n    return read(value)",
+    "if value:\n        return read(value)  # type: ignore\n    return Event()",
+])
+def test_only_return_directives_on_the_functions_own_value_paths_count(result):
+    module = _module(FACTORY.replace("return read(value)  # type: ignore", result), False)
+    assert isinstance(module.body[-1].return_ty, ClassType)
+    with pytest.raises(PyFrontendError, match="return type mismatch"):
+        infer_module(module)
+
+
+def test_return_directives_cannot_change_a_native_result_contract():
+    source = """from pcc.extern import c_rawptr as Handle
+def pointer(value) -> Handle:
+    return value  # type: ignore
+"""
+    assert isinstance(_module(source, False).body[-1].return_ty, ClassType)
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_ignored_factory_preserves_identity_and_annotations(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    (tmp_path / "provider.py").write_text(FACTORY)
+    program = """from provider import Event, Detail, detail
+
+def main():
+    first = Event()
+    second = Detail()
+    print(detail(first) is first, detail(second) is second)
+    print(type(detail(first)).__name__, detail.__annotations__["return"])
+
+main()
+"""
+    owned_regression_support.assert_owned_program(
+        program, "True True\nEvent Detail\n", tmp_path, python_program_compiler,
+        request.node.callspec.params["python_program_compiler"], explicit_owned_runtime, capfd,
+        provenance_probe="2",
+    )
+
+
 @pytest.mark.parametrize("shallow", [False, True])
 def test_only_explicit_native_declarations_keep_their_native_result(shallow):
     source = """from pcc.extern import c_rawptr as Handle, c_abi_export
@@ -169,7 +256,7 @@ def test_return_values_cross_a_module_boundary(
 ):
     (tmp_path / "provider.py").write_text(PROVIDER)
     mode = request.node.callspec.params["python_program_compiler"]
-    assert_owned_program(
+    owned_regression_support.assert_owned_program(
         MAIN, "True True True\nTrue True True None None\nNone Item\n", tmp_path,
         python_program_compiler, mode, explicit_owned_runtime, capfd, provenance_probe="2",
     )

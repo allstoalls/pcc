@@ -2058,12 +2058,19 @@ def _needs_boxed_result(ret_ty, results, bindings) -> bool:
     hint cannot establish a layout for a container display, including one
     returned through a local whose bindings all have that shape.
     """
-    for expr in results:
+    # A nominal hint with every value return explicitly unchecked gives
+    # callers no layout proof. Leave other paths subject to their usual
+    # checks, and keep explicit foreign results in enter_marker_scope.
+    all_ignored = bool(results)
+    for result in results:
+        expr = result.value
+        if not result.ignores_result:
+            all_ignored = False
         if isinstance(ret_ty, pa.NoneType) or _container_display(expr):
             return True
         if isinstance(expr, pp._Name) and bindings.get(_node_ident(expr)) == _CONTAINER_BINDING:
             return True
-    return False
+    return all_ignored
 
 
 def scope_bindings(statements, bindings: dict, declared: list, results=None) -> None:
@@ -2072,7 +2079,7 @@ def scope_bindings(statements, bindings: dict, declared: list, results=None) -> 
     Nested function and class bodies are separate scopes and are not read.
     ``global`` and ``nonlocal`` names go to ``declared``, each with whether
     it is global. Where the result layout matters, collect non-None return
-    expressions in the same scope without walking a second time.
+    statements in the same scope without walking a second time.
     """
     for s in statements:
         if isinstance(s, pp._Assign):
@@ -2090,7 +2097,7 @@ def scope_bindings(statements, bindings: dict, declared: list, results=None) -> 
                     _bind_marker_chain(value.target, bindings)
         elif results is not None and isinstance(s, pp._Return):
             if s.value is not None and not isinstance(s.value, pp._None):
-                results.append(s.value)
+                results.append(s)
         elif isinstance(s, pp._AugAssign):
             _bind_marker_target(s.target, bindings)
         elif isinstance(s, pp._FuncDef) or isinstance(s, pp._ClassDef):

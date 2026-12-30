@@ -165,6 +165,7 @@ class _Pass:
 class _Return:
     value: "object | None"
     line: int
+    ignores_result: bool = False
 
 
 @dataclass
@@ -837,6 +838,7 @@ class Parser:
         self.token_start_lines: list[int] = lexer.token_start_lines
         self.token_end_lines: list[int] = lexer.token_end_lines
         self.token_end_cols: list[int] = lexer.token_end_cols
+        self.ignored_return_lines: set[int] = lexer.ignored_return_lines
         # Expression nodes get source ranges unless this is cleared (an
         # f-string's embedded expression is parsed on its own).
         self._track_positions = True
@@ -2611,8 +2613,9 @@ class Parser:
             self._advance()
             return _Return(value=None, line=kw.line)
         value = self._parse_star_expressions(kw.line)
-        self._expect(TK_NEWLINE)
-        return _Return(value=value, line=kw.line)
+        end = self._expect(TK_NEWLINE)
+        ignored = kw.line in self.ignored_return_lines or end.line in self.ignored_return_lines
+        return _Return(value=value, line=kw.line, ignores_result=ignored)
 
     def _parse_if(self) -> _If:
         kw = self._expect(TK_KEYWORD, "if")

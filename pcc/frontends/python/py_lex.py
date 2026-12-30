@@ -41,6 +41,19 @@ KEYWORDS = (
 )
 
 
+def _ignores_return_value(comment: str) -> bool:
+    """Recognize an inline typing directive in an actual comment token."""
+    text = comment.partition("#")[0].strip()
+    if not text.startswith("type:"):
+        return False
+    directive = text[5:].strip()
+    if directive == "ignore":
+        return True
+    if not directive.startswith("ignore[") or not directive.endswith("]"):
+        return False
+    return any(code.strip() == "return-value" for code in directive[7:-1].split(","))
+
+
 def _is_digit_code(c: int) -> bool:
     return c >= 48 and c <= 57
 
@@ -223,6 +236,7 @@ class Lexer:
         self.token_start_lines: list[int] = []
         self.token_end_lines: list[int] = []
         self.token_end_cols: list[int] = []
+        self.ignored_return_lines: set[int] = set()
 
     # ------------------------------------------------------ entry
 
@@ -245,8 +259,12 @@ class Lexer:
                 self.col += 1
                 continue
             if ch == 35:
+                start = self.pos + 1
                 while self.pos < self._src_len and self._peek_code(0) != 10:
                     self.pos += 1
+                if (out and out[-1].line == self.line
+                        and _ignores_return_value(self._slice(start, self.pos))):
+                    self.ignored_return_lines.add(self.line)
                 continue
             if ch == 92 and self._peek_code(1) == 10:
                 self.pos += 2

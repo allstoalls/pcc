@@ -949,26 +949,38 @@
       "chapter_ids": [
         "simple.return"
       ],
-      "scope": "For ordinary Python functions and methods, an explicit value other than literal None keeps a boxed return even under a None hint. A container display returned directly or through a local bound only by such displays does not acquire a nominal class layout from a hint. Full lifting and export-only lifting agree. Bare returns and literal None keep the existing void convention. Foreign pointer declarations, explicit exports and runtime ports retain their own ABI.",
+      "scope": "For ordinary Python functions and methods, an explicit value other than literal None keeps a boxed return even under a None hint. A container display returned directly or through a local bound only by such displays does not acquire a nominal class layout from a hint. When all value returns carry an inline type: ignore or type: ignore[return-value] directive, a nominal class hint cannot establish a layout either. Full lifting and export-only lifting agree. Bare returns and literal None keep the existing void convention. Foreign pointer declarations, explicit exports and runtime ports retain their own ABI.",
       "implementation": {
         "status": "supported",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
-            "sha256": "25ce268d8a2580cd2cab3803d710a19aed1425fe74fc104a9dff5c2d2982d6d6"
+            "sha256": "0c130342e61c40b7dcedf521ccb6e4792e75a424404d2b2d2b50e013bd93c8ff"
+          },
+          {
+            "path": "pcc/frontends/python/py_lex.py",
+            "sha256": "ec23287ba3aaeca6deab7347b0703df61c895af1209ad55126f14571b43dd40b"
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "e26999e425c36a74b5c5ee0076f03b920eb3e4499cccedb8aaca70db6e1303b4"
+            "sha256": "468b36bab4eb650e35636856128ce4a8a60bb44b82e5c26196e704ab3b2c7404"
+          },
+          {
+            "path": "pcc/frontends/python/py_parse.py",
+            "sha256": "de1ec2fb46e192b865411e62f33e61eec130f3d54f271357286bd62609112af7"
           }
         ],
-        "source_revision": "sha256:8068896c764935c7f930cee2444ec0e6d3344b72d0fa6c7547c3f826adcad2bf"
+        "source_revision": "sha256:c269d903c9640e0070c65c008c0b1dad7302acc4a3ba8f4007a5b43225f5186f"
       },
       "acceptance": [],
       "tests": [
         "tests/python/test_boxed_result_hints.py",
         "tests/python/test_cross_module_none_return_abi.py",
-        "tests/python/test_cross_module_valueclass_abi.py"
+        "tests/python/test_cross_module_valueclass_abi.py",
+        "tests/python/test_boxed_result_hints.py::test_ignored_nominal_factory_results_keep_the_runtime_object",
+        "tests/python/test_boxed_result_hints.py::test_only_return_directives_on_the_functions_own_value_paths_count",
+        "tests/python/test_boxed_result_hints.py::test_return_directives_cannot_change_a_native_result_contract",
+        "tests/python/test_boxed_result_hints.py::test_ignored_factory_preserves_identity_and_annotations"
       ],
       "diagnostics": [],
       "evidence": []
@@ -3937,11 +3949,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:867f4595421b9ac989613158e0ec1575bbf0af1f16926d7a2db6da36903b62f4",
+        "source_revision": "sha256:e1d25ba4ef9f0fd18897bd5d103d13d1f3bfa4370d01341816aa2327398c5663",
         "sources": [
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "3bd43b137d7fb0ee22f197e180fd9aa729a0b9b7187f321975df3be725edf348"
+            "sha256": "468b36bab4eb650e35636856128ce4a8a60bb44b82e5c26196e704ab3b2c7404"
           }
         ]
       },
