@@ -68,13 +68,17 @@ def test_native_root_reads_preserve_immediates_and_tracked_objects(tmp_path, pcc
 
 
 def _reader_module_ir(pcc_runtime_archive):
-    """Keep the real compiled readers and turn unrelated bodies into externs."""
+    """Keep the real compiled readers and turn unrelated bodies into externs.
+
+    ir/optimization/outline_slow_paths.py moves the slow part of a reader to
+    `reader.slow.N`, which belongs to the reader.
+    """
     text = runtime_module_ir(pcc_runtime_archive, "py_obj")
 
     def keep_reader(match):
         body = match.group(0)
         name = body.split("@", 1)[1].split("(", 1)[0]
-        if name in NAMES:
+        if name.split(".slow.")[0] in NAMES:
             return body
         header = body.splitlines()[0].removesuffix("{").rstrip()
         return re.sub(r"^define (?:external |internal )?", "declare ", header)
@@ -92,10 +96,13 @@ def test_compiled_read_entries_preserve_stop_poll_and_protection(pcc_runtime_arc
         ir_body = re.search(r"^define [^\n]*@" + name + r"\([^\n]*\{\n.*?^}",
                             text, re.M | re.S).group(0)
         assert ir_body.index("@pcc_thread_stop_requested") < ir_body.index("load ptr")
-        assert "@pcc_thread_safepoint()" in ir_body
-        body = re.search(r"_" + name + r":\n(.*?)(?=\n\.p2align 2|\n\.section|\Z)",
-                         assembly, re.S).group(1)
-        assert "paciasp" in body and "  bl _pcc_thread_safepoint" in body, body
+        parts = re.findall(r"^define [^\n]*@" + name + r"(?:\.slow\.\d+)?\([^\n]*\{\n.*?^}", text, re.M | re.S)
+        assert "@pcc_thread_safepoint()" in "".join(parts)
+        bodies = re.findall(r'^"?_(?:__pccmod_[0-9a-f]+_)?' + name + r'(?:\.slow\.\d+)?"?:\n(.*?)(?=\n\.p2align 2|\n\.section|\Z)',
+                            assembly, re.M | re.S)
+        assert len(bodies) == len(parts)
+        polls = [body for body in bodies if "  bl _pcc_thread_safepoint" in body]
+        assert polls and all("paciasp" in body for body in polls), bodies
 
 
 @pytest.mark.parametrize("name", NAMES)

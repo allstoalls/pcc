@@ -31,6 +31,7 @@ OWNED_SYMBOLS = {
     "pcc_gc_cycle_open_deferred_drops",
     "pcc_gc_cycle_close_deferred_drops",
     "pcc_gc_defer_last_drop",
+    "pcc_gc_defers_last_drops",
     "pcc_gc_cycle_drain_deferred_drops",
     "pcc_gc_cycle_subset_node",
     "pcc_gc_cycle_subset_prepare",

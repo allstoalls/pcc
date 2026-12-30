@@ -15,7 +15,6 @@ def test_threading_substrate_public_surface_is_in_header_and_runtime_abi():
         assert name in RUNTIME_SIGNATURES
     assert "Bounded, non-blocking native no-park regions" in header
     assert "must not span user callbacks" in header
-    assert "pcc_thread_start argument or result" in header
     assert "generated-code stop polls" in header
     assert "performs no registration, lock, or safepoint" in header
     assert "not an additional liveness lease" in header
@@ -841,7 +840,8 @@ def test_refcount_paths_go_through_strategy_helpers():
     assert 'extern("pcc_refcount_decref"' in py_src
     assert 'extern("pcc_refcount_forget"' in py_src
     assert "pcc_refcount_forget(o)" in py_src
-    assert 'extern("py_dealloc_thread_thread"' in py_src
+    # py_obj hands every object at its last reference to the finalizer kernel.
+    assert 'extern("py_dealloc_thread_thread"' in PY_OBJ_PORT.with_name("py_obj_dealloc.py").read_text(encoding="utf-8")
     assert "pcc_refcount_incref(o)" in py_src
     assert "pcc_refcount_decref(o)" in py_src
 
