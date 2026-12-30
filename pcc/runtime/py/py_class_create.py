@@ -3514,6 +3514,49 @@ def py_obj_call_method_kwargs(method, self_obj, args, kwargs):
     return out
 
 
+define_global_i32("pcc_immediate_member_map", 5)
+
+
+@c_abi_export("pcc_immediate_member_one")
+def _immediate_member_one(obj, name, value):
+    """Immediate obj.name(value), retaining the live lookup across the call.
+
+    The member and receiver are separate. A descriptor result already
+    bound by lookup has no extra receiver. The borrowed vector call owns
+    the sole fallback, including errors and result publication.
+    """
+    roots = stack_alloc(5 * C_POINTER_SIZE)
+    memset(roots, 0, 5 * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_immediate_member_map"), roots)
+    method = ptr_add(roots, C_POINTER_SIZE)
+    argument = ptr_add(roots, 2 * C_POINTER_SIZE)
+    output = ptr_add(roots, 3 * C_POINTER_SIZE)
+    error = ptr_add(roots, 4 * C_POINTER_SIZE)
+    pcc_gc_store_root(roots, obj)
+    pcc_gc_store_root(argument, value)
+    receiver = stack_alloc(C_POINTER_SIZE)
+    failed: int = 1
+    store_ptr(method, 0, py_obj_load_method(load_ptr(roots, 0), name, receiver))
+    if ptr_is_null(load_ptr(method, 0)) == 0:
+        sources = stack_alloc(C_POINTER_SIZE)
+        store_ptr(sources, 0, argument)
+        self_slot = null() if ptr_is_null(load_ptr(receiver, 0)) != 0 else roots
+        if py_obj_call_vector_borrowed_roots(method, self_slot, sources, 1, output, 1) != 0:
+            _special_error(cstr("immediate member call failed without an exception"))
+        else:
+            failed = 0
+    py_tls_exc_swap_slot(error)
+    if failed != 0:
+        pcc_gc_store_root(output, null())
+    pcc_gc_store_root(method, null())
+    pcc_gc_store_root(argument, null())
+    pcc_gc_store_root(roots, null())
+    py_clear_exception()
+    py_tls_exc_swap_slot(error)
+    pcc_gc_frame_leave(roots)
+    return pcc_gc_take_slot(output)
+
+
 define_global_i32("pcc_call_method_snapshot_frame_map", 3)
 
 

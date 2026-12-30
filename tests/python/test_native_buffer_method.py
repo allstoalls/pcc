@@ -33,6 +33,29 @@ class Plain:
     pass
 
 
+class Swapped(Exporter):
+    pass
+
+
+def replace(self, flags):
+    print("replacement", self.data)
+    return memoryview(b"after")
+
+
+class Static:
+    @staticmethod
+    def __buffer__(flags):
+        print("static")
+        return memoryview(b"static")
+
+
+live = Swapped(b"before")
+for i in range(3):
+    print(memoryview(live).tobytes())
+Swapped.__buffer__ = replace
+print(memoryview(live).tobytes(), memoryview(Static()).tobytes())
+
+
 def show(function):
     try:
         print(repr(function()))

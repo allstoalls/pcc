@@ -157,7 +157,7 @@ py_member_formal = extern("py_member_formal", (c_ptr, c_int64, c_ptr, c_int64, c
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise_conversion_result_error = extern("py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr)
-py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_immediate_member_one = extern("pcc_immediate_member_one", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
 py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
@@ -408,17 +408,7 @@ def py_buffer_method_view(source):
     The class's ``__release_buffer__`` is not called."""
     if py_obj_special_state(source, cstr("__buffer__")) != 1:
         return null()
-    method = py_obj_getattr(source, cstr("__buffer__"))
-    if ptr_is_null(method) != 0:
-        return null()
-    args = py_tuple_new(1)
-    if ptr_is_null(args) != 0:
-        py_decref(method)
-        return null()
-    py_tuple_set_item(args, 0, tag_int(284))  # PyBUF_FULL_RO
-    view = py_obj_call(method, args, global_load_ptr("py_None"))
-    py_decref(args)
-    py_decref(method)
+    view = pcc_immediate_member_one(source, cstr("__buffer__"), tag_int(284))  # PyBUF_FULL_RO
     if ptr_is_null(view) != 0:
         return null()
     if _tag(view) != PY_TYPE_MEMORYVIEW:
