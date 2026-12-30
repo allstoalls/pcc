@@ -22,6 +22,7 @@ from pcc.runtime.py.py_abi_constants import (
 
 from pcc.extern import extern, c_abi_export, c_int32, c_int64, c_ptr, c_void
 from pcc.unsafe import (
+    atomic_load_i32,
     atomic_rmw_i32,
     atomic_rmw_i64,
     call_void_ptr1,
@@ -126,10 +127,10 @@ def _finalizer_owner_enter(slot: c_ptr) -> None:
     pcc_py_gc_minor_graph_lock()
     value = load_ptr(slot, 0)
     pcc_refcount_incref(value)
-    flags: int = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET)
     # Match py_gen_finalize_from_dealloc: a real temporary owner revives the
-    # terminal object for its callback.
-    store_i32(value, PYOBJECTHEADER_FLAGS_OFFSET, flags & ~524288)
+    # terminal object for its callback. Independent header writers keep
+    # their bits even while this graph lease owns the lifetime transition.
+    atomic_rmw_i32("and", value, PYOBJECTHEADER_FLAGS_OFFSET, ~524288, "acq_rel")
     pcc_py_gc_minor_graph_unlock()
 
 
@@ -140,8 +141,7 @@ def _finalizer_owner_leave(slot: c_ptr, was_deallocating: int) -> None:
     # a positive count belongs to a real resurrection owner.
     remaining: int = pcc_refcount_decref(value)
     if was_deallocating != 0 and remaining == 0:
-        flags: int = load_i32(value, PYOBJECTHEADER_FLAGS_OFFSET)
-        store_i32(value, PYOBJECTHEADER_FLAGS_OFFSET, flags | 524288)
+        atomic_rmw_i32("or", value, PYOBJECTHEADER_FLAGS_OFFSET, 524288, "acq_rel")
     store_ptr(slot, 0, null())
     pcc_py_gc_minor_graph_unlock()
 
@@ -715,13 +715,30 @@ def py_user_del_dispatch(o) -> None:
         return
     if pcc_class_lacks_special(cls, _SPECIAL_DEL) != 0:
         return
+    # The method table borrows the class namespace's attribute. Its writer
+    # may replace or retire that alias. Keep the selection and the actual
+    # method owner in one graph transaction, including the finalization
+    # claim and temporary owner of the instance. No program callback here.
+    pcc_py_gc_minor_graph_lock()
+    flags = atomic_load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, "acquire")
+    if (flags & 4) != 0:
+        pcc_py_gc_minor_graph_unlock()
+        return
     func = py_class_lookup(cls, cstr("__del__"))
     if ptr_is_null(func):
+        pcc_py_gc_minor_graph_unlock()
         return
-    store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, flags | 4)
+    # Raw native callbacks are code, never counted object pointers.
+    managed: int = pcc_gc_pointer_is_managed(func)
+    shown = null()
+    if managed != 0:
+        shown = func
+        py_incref(shown)
+    prior: int = atomic_rmw_i32("or", o, PYOBJECTHEADER_FLAGS_OFFSET, 4, "acq_rel")
     finalizer_owner = stack_alloc(C_POINTER_SIZE)
     store_ptr(finalizer_owner, 0, o)
     _finalizer_owner_enter(finalizer_owner)
+    pcc_py_gc_minor_graph_unlock()
     saved_exc = py_current_exception()
     if ptr_is_null(saved_exc) == 0:
         # TLS stops owning this exception during the user finalizer; this
@@ -731,13 +748,8 @@ def py_user_del_dispatch(o) -> None:
         py_tls_exc_set(null())
     pcc_diagnostics_runtime_log_event_code(5, 2, tag, 0, o)
     atomic_rmw_i64("add", global_addr("pcc_gc_user_finalizer_runs"), 0, 1, "relaxed")
-    # Keep a Python finalizer alive even if it removes itself. Native
-    # callbacks are code addresses and have neither a header nor a count.
-    managed: int = pcc_gc_pointer_is_managed(func)
-    shown = null()
-    if managed != 0:
-        shown = func
-        py_incref(shown)
+    # The exact managed method owner survives even if the callback removes
+    # itself, and the graph lease was released before entering program code.
     _call_user_unary_method_void(func, o, managed)
     pcc_diagnostics_runtime_log_event_code(5, 3, tag, 0, o)
     py_err_report_unraisable(cstr("Exception ignored while calling deallocator"), shown)
@@ -746,4 +758,4 @@ def py_user_del_dispatch(o) -> None:
     if ptr_is_null(saved_exc) == 0:
         py_tls_exc_set(saved_exc)
         py_decref(saved_exc)
-    _finalizer_owner_leave(finalizer_owner, flags & 524288)
+    _finalizer_owner_leave(finalizer_owner, prior & 524288)

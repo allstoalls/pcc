@@ -62,6 +62,7 @@ class FinalizerModel:
             atomic_store_i32=lambda base, offset, value, order: self.store(base, offset, value),
             atomic_cas_i64=self.compare_exchange,
             atomic_rmw_i64=self.atomic_add,
+            atomic_rmw_i32=self.atomic_flags,
             pcc_gc_config_ensure=lambda: 0,
             pcc_gc_object_index_find=lambda obj: self.nodes.get(obj, 0),
             pcc_gc_resolve_root_slot_unlocked=lambda slot, offset: self.load(slot, offset),
@@ -132,6 +133,12 @@ class FinalizerModel:
         assert op == "add"
         previous = self.load(base, offset)
         self.store(base, offset, previous + delta)
+        return previous
+
+    def atomic_flags(self, op, base, offset, mask, order):
+        assert op in ("and", "or") and order == "acq_rel"
+        previous = self.load(base, offset)
+        self.store(base, offset, previous & mask if op == "and" else previous | mask)
         return previous
 
     def ref(self, value, change):
@@ -230,6 +237,51 @@ def test_finalizer_never_reads_or_retains_machine_code(managed):
     m.ns["py_user_del_dispatch"](1000)
     assert reports == ([(3000, 2)] if managed else [(0, 0)])
     assert m.load(3000, 0) == int(managed) and m.calls == 1
+
+
+def test_finalizer_acquires_selected_method_before_namespace_writer_can_retire_it():
+    m = FinalizerModel()
+    m.nodes[3000] = 13000
+    m.store(3000, 0, 1)  # the class namespace's owning reference
+    callback = m.callback
+    lookup = m.ns['py_class_lookup']
+    retain = m.ns['py_incref']
+    def lookup_under_lease(cls, name):
+        # A selected method is borrowed; a writer may proceed at unlock.
+        assert m.depth > 0
+        return lookup(cls, name)
+    def retain_while_live(obj):
+        if obj == 3000:
+            assert m.depth > 0 and m.load(obj, 0) > 0
+        return retain(obj)
+    def retire_namespace_value():
+        assert m.depth == 0
+        m.ref(3000, -1)
+    def observe(func, value, managed):
+        assert m.load(func, 0) == 1  # only the callback's temporary owner
+        callback(func, value, managed)
+    m.on_unlock = retire_namespace_value
+    m.ns.update(py_class_lookup=lookup_under_lease, py_incref=retain_while_live,
+                _call_user_unary_method_void=observe)
+    m.ns['py_user_del_dispatch'](1000)
+    assert (m.calls,m.depth,m.load(3000,0)) == (1,0,0)
+
+
+def test_finalizer_claim_and_terminal_updates_preserve_independent_header_bits():
+    m = FinalizerModel()
+    rmw = m.ns['atomic_rmw_i32']
+    seen = []
+    def interfere(op, base, offset, mask, order):
+        if base == 1000 and offset == 12:
+            bit = 1 << (24 + len(seen))
+            m.store(base, offset, m.load(base, offset) | bit)
+            seen.append(bit)
+        return rmw(op, base, offset, mask, order)
+    m.ns['atomic_rmw_i32'] = interfere
+    m.ns['py_user_del_dispatch'](1000)
+    assert len(seen) == 3  # claim, temporary revival, terminal restoration
+    assert all(m.load(1000,12) & bit for bit in seen)
+    assert m.load(1000,12) & TERMINAL and m.load(1000,12) & 4
 
 
 @pytest.mark.parametrize('provenance_probe, expected', [(0, 0), (2, -1)])

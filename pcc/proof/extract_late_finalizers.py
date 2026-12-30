@@ -27,7 +27,7 @@ FILES = {
     },
     "py_dunder.py": {
         "py_user_del_pending": "acbe80115b964243e947d8a6832a8ea9e2821d292d0886056a27a42d4d5b46fa",
-        "py_user_del_dispatch": "fe65530c91ad0accb03f4b827104f9e4d9247c691d0691bc0ca8157def718f8d",
+        "py_user_del_dispatch": "e27bd5f85dfb792ecb6f25d3eab08cac4ea19366aed210098cc91835fd3d7796",
     },
     "py_gen.py": {
         "py_gen_finalize_pending": "08da348fb2b31d6bd1addda3e8f8de178f5c513dc3dd428116a80f2bbb294d8f",
