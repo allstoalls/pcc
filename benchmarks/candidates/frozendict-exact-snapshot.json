@@ -1,0 +1,44 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "managed allocations per call_frozendict iteration",
+  "direction": "decrease",
+  "probe": "exact dictionary source, unchanged keyword-free constructor, then item lookup at the three feature scales"
+ },
+ "hypothesis": "Publish the actual immutable frozendict class and snapshot an exact dict with the existing dictionary update and field stores. Skip three class lookups for argument validation, __new__ and __init__, and at least two managed argument carriers. Of 701 samples 517 enter generic class dispatch, and 96 of those include the constructor code. Removing half the remaining 421 projects 30.03% less time. The ideal limit from that envelope leaves 5.62 times CPython. Keep dictionary order, shared key and value identities and an independent table. Subtypes, user mapping protocols and keywords use the ordinary constructor.",
+ "issue": 334,
+ "paths": [
+  "pcc/runtime/py/py_class_builtin_types.py",
+  "pcc/runtime/py/py_obj_ops_dispatch.py"
+ ],
+ "commits": [
+  "e24aa77fcd5a12498ad6c5b1859c361efd4f3c6c"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "fd9bf5680fa0bea6f45bf5f005eb3d7d3151c9d4",
+   "workload": "builtin_containers group verification, pcc0 macOS arm64",
+   "metric": "instructions retired per launch",
+   "before": 1895028836,
+   "after": 1660148361,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8228421632",
+   "note": "Six allocations became four per iteration. Two native checks passed, including independent snapshots and overridden construction. This is a mechanism screen only."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "fd9bf5680fa0bea6f45bf5f005eb3d7d3151c9d4",
+   "workload": "core.builtin.frozendict, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 1354.6707153320312,
+   "after": 655.1033020019531,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_containers.py",
+   "note": "160 batches, 5/5 wins, -51.64% elapsed, 1.49% control noise. Independent control 1346.26 ns, CPython 95.33 ns. Maximum admitted background CPU 14.31%. At 64 iterations the control spread exceeded the change. At 256 and 1024 the trial cleared the floor. Retain the earlier instruction alerts, with no resolved increase against the preceding build. Report SHA-256 70ea876bdd358681a4cccd62116610992a8a67436a963cfaf5c454fdbfe4dcb2."
+  }
+ ]
+}
