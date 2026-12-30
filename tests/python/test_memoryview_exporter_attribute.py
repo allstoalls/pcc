@@ -26,6 +26,8 @@ class ViewModel:
             pcc_gc_load_ptr=lambda owner, slot: self.load(slot, 0),
             pcc_gc_store_ptr=self.store_member, pcc_gc_store_field_ptr=self.store_member,
             py_gc_track=lambda obj: None,
+            pcc_py_gc_minor_graph_lock=lambda: None,
+            pcc_py_gc_minor_graph_unlock=lambda: None,
             pcc_memoryview_free_owned_buffer=lambda buffer: pytest.fail("no buffer was made"),
             py_bytearray_view_export=self.export,
             py_bytes_len=lambda leaf: 3, py_bytes_data_ptr=lambda leaf: leaf + 64,

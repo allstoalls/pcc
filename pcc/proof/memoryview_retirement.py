@@ -65,3 +65,37 @@ def compact_preserves_order(prefix:list[Nat],node:Nat,alive:Fn[Nat,Bool])->Eq[
 def compact_does_not_overrun(prefix:list[Nat],alive:Fn[Nat,Bool])->Eq[
         length(kept(prefix,alive))<=length(prefix),True]:
     return length_kept(prefix,alive)
+
+
+from pcc.proof.memoryview_retirement_source import lease_count, release_live, release_wins, return_count
+
+
+def committed_export_excludes_release(exports:Nat)->And[
+        Eq[release_live(True,lease_count(True,exports)),True],
+        Eq[release_wins(True,lease_count(True,exports)),False]]:
+    return Both(linear(),linear())
+
+
+def closed_admission_refuses_delayed_get()->And[
+        Eq[release_live(True,0),False],
+        Eq[lease_count(release_live(True,0),0),0]]:
+    return Both(Refl(),Refl())
+
+
+def rejected_get_preserves_count(exports:Nat)->Eq[lease_count(False,exports),exports]:
+    return Refl()
+
+
+def only_one_release_winner()->And[
+        Eq[release_wins(True,0),True],
+        Eq[release_wins(release_live(True,0),0),False]]:
+    return Both(Refl(),Refl())
+
+
+def return_balances_registration(exports:Nat)->Eq[return_count(lease_count(True,exports)),exports]:
+    return linear()
+
+
+def remaining_export_refuses_release(exports:Nat)->Eq[
+        release_live(True,return_count(exports+2)),True]:
+    return linear()

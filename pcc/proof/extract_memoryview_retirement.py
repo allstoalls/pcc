@@ -23,14 +23,14 @@ PINS = {'py_memoryview_runtime.py': {'_export_storage': '7940d62289a45152b03dff9
                               '_cast_member': '320862fea2540f506a2871ffc3baaa42b0d8ffa552289c808c50cbe86ba42c81',
                               '_toreadonly_member': '48f8b4b9a5ffb62b7eac5850753055b242483f4c1c70360278330c2fa2b60afb',
                               '_buffer_member': '7295ecd6af5109f5326f96973070c6f71113ab0b7091206df0674ce2f2eec3cb',
-                              'py_memoryview_release': 'dd501ab381685d185bda6868d5c28bba99561c578b7125cd164c3dc593435798',
+                              'py_memoryview_release': 'b8635c4b76affbda250c35deb03f29be08f955dacbddb7ffb0a3b7ec88050b35',
                               'pcc_memoryview_gc_has_exports': 'e852ac18ee58f978a0b1f41ba6e1cf4d83048d8d9e99675b8b5ba33e69cf2a86',
                               'pcc_memoryview_gc_prepare_clear': 'abe1639d5cf83b0fd87baf407d0521b38895d3fe1efa0e75acf72a4bcdf71d7c',
                               'py_dealloc_memoryview': '8f51225ef646f23191d750f9b93586445a09d412ed27367872dd1f2f61976c62',
                               'py_memoryview_over_memory': '21a7ad1c8e68bb3296c44e7b52f5f94125bfe44de49b81785a0bf961219fe1a2'},
  'py_capi_buffer_runtime.py': {'_view_of_buffer': '7e978790bce0ac6e844c4397d3ebd63a1ffae7dc4806b58a0e946905efbfe4bf',
                                '_view_describe': 'f8457546a8c9a009ddb85d99462cf01677603e20ac8135c93f67ed7e5af10d87',
-                               'PyObject_GetBuffer': '9bf00174aa68ca319ffb118ee44540820db59d0e9d3d350400cfb2880fa8e543'},
+                               'PyObject_GetBuffer': 'b03e5db8d1512d7ddf7b7faeebfb41134b99ebad515a9f9d937678480eed2228'},
  'py_capi_misc_runtime.py': {'PyBuffer_Release': '5410e012e3ea33bd19021027aeb1aae58fe5f75b94d598a23d9921917e36ee6f'},
  'py_class.py': {'py_bytearray_payload': '2939816246d334cfb4bd268b998a8e27163e55bab0cecf6283129c212ccbb672',
                  '_instance_builtin_payload_slot': '23f75f0d399c037b9c580803c113445170b30c9f1317142d559508d55be84599'},
@@ -55,6 +55,20 @@ PINS = {'py_memoryview_runtime.py': {'_export_storage': '7940d62289a45152b03dff9
                                            'pcc_container_unlock': '585bcdfce1890acdf5462154a01ad9bf001ace30b5e6f38716d12d7258279293'},
  'freestanding_gc_tracking.py': {'py_gc_track': 'af0b383ab220d734447e6593eb4cb8a38476ccd2ebcfb32299c755ea0a9f42a5'},
  'freestanding_gc_cycle_slots.py': {'pcc_gc_cycle_mark_reachable': '7cbd12df386ed8a00b42d18b63aa68eba9c6c5b5817c8520a43d0d7e96e587af'}}
+for file, pins in {'py_memoryview_runtime.py': {'_start': '7755c26b72e926f169ef03927db5d91d176bf29dfe1cae0f85e6637ed418984c'},
+ 'py_capi_buffer_runtime.py': {'_is_view': '7b08816fe283b8e09b9bd694aa6a8e0ec98862cb117aa47fca8e5aeb90fcd6cc',
+                               '_buffer_leaf': '872b5bd6cd0f1582aff16506b6a9b8a3fd90b9dc6419e4a2b615636b9ba1fae3',
+                               '_buffer_get_open_roots': 'cc4567bf5ff50c69ff8d7c9e196c46330b28518680287a434f8b1a95a7596f35',
+                               '_buffer_get_close_roots': 'cbe08128bc2a83234fdb8a3fe1b1a763d122eec069b9c52c14cef65f6cfa57bc'},
+ 'freestanding_runtime_high_substrate.py': {'pcc_py_gc_minor_graph_lock': 'e9ad513627885e7b5f052cf08e4fb24c3c264d3b5281f4d7ae196175dec00fc8',
+                                            'pcc_py_gc_minor_graph_unlock': '7982b49cd6b55ca67fe077ab5613f84103673fc73dc798a7f68ae028c5035f16'},
+ 'freestanding_thread_kernel_pthread.py': {'pcc_thread_graph_lock_acquire_for': '7f4d005e07ed0bd2fea18ed243c91f1be9fc39090dcf58ef94ff4ed84838b302',
+                                           'pcc_thread_graph_lock_release': '955efcba42291f1c6c53c9bde2f66cfb597638829d1ce96975a61670f3c01bbf',
+                                           '_graph_wait_acquire': '55f81a5ca5691a290a86d3d8018b84cafa876c8a73b5f6844cd75286090401ed',
+                                           '_graph_wait_release': '820742df868d88edba78f9d3d0d80fce13851c981c35c7af1bd897c4b7e0da67'},
+ 'freestanding_gc_frame_registry.py': {'pcc_gc_note_frame_enter_local_checked': 'cd5c6f432d4a5790cecb9ce69d7b6ee7aefac1c31008acc03e4f4edb5cfeefd6'},
+ 'freestanding_gc_root_operations.py': {'pcc_gc_resolve_borrowed_root_slot_unlocked': '07e7cf65f75131181a7831bacc2ea52de32d15c569f97b6c638062c7a5bd7661'}}.items():
+    PINS.setdefault(file, {}).update(pins)
 
 
 def translate(root=ROOT):
@@ -71,6 +85,12 @@ def translate(root=ROOT):
         wanted=normalized(ast.parse(f"{name} = {value}").body[0])
         if sum(normalized(stmt)==wanted for stmt in abi.body)!=1:
             raise ValueError("unsupported memoryview resource ABI: "+name)
+    buffer=ast.parse((Path(root)/"py_capi_buffer_runtime.py").read_text())
+    for statement in ('_GET_ORIGINAL = 0', '_GET_ROOT_BYTES = 8',
+                      'define_global_i32("pcc_capi_buffer_get_borrowed_map", -1)'):
+        wanted=normalized(ast.parse(statement).body[0])
+        if sum(normalized(stmt)==wanted for stmt in buffer.body)!=1:
+            raise ValueError("unsupported buffer borrowed-root map: "+statement)
     return '''"""Stopped resource preparation before any candidate owner slots clear.
 Source-bound local projection: each selected live view names a stable base;
 its actual storage receives exactly one decrement if it is a bytearray or
@@ -117,6 +137,23 @@ from pcc.proof.runtime import Fn
 
 def compact_append(prefix:list[Nat],node:Nat,keep:Fn[Nat,Bool])->list[Nat]:
     return append(prefix,kept([node],keep))
+
+# Live is the start word's non-null test. Only the original is borrowed;
+# the base is sampled after revalidation at commit. The graph lease admits
+# the record and increments exports before unlocking. Release checks count
+# under the same lease and closes admission before unlocking. C returns
+# debit an existing count and cannot reopen admission.
+def lease_count(live:Bool,exports:Nat)->Nat:
+    return exports+1 if live else exports
+
+def release_live(live:Bool,exports:Nat)->Bool:
+    return live and exports>0
+
+def release_wins(live:Bool,exports:Nat)->Bool:
+    return live and exports==0
+
+def return_count(exports:Nat)->Nat:
+    return exports-1 if exports>0 else 0
 '''
 
 

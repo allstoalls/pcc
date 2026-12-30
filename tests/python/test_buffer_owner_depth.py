@@ -98,7 +98,7 @@ class BufferModel:
 
     def leave_borrowed(self, slots):
         assert not self.locked and not self.no_park
-        assert self.load(slots) == self.load(slots, 8) == 0
+        assert self.load(slots) == 0
         del self.frames[slots]
 
     def resolve_borrowed(self, slots, off):
@@ -402,10 +402,10 @@ def test_getbuffer_registration_failure_does_not_mask_readonly_or_publish():
     assert not model.no_park and not model.locked
 
 
-def test_getbuffer_reloads_both_registered_aliases_at_commit():
+def test_getbuffer_reloads_original_and_samples_live_base_at_commit():
     # Two generations of the same model graph. No native storage or actual
     # payload pointer is observed; a moving collector's update is modeled
-    # only on the two activation-private registered aliases at allocation.
+    # on the original borrowed root, whose current base is sampled at commit.
     model = BufferModel()
     leaf, outer = model.chain(2, True)
     moved_leaf, moved_outer = model.chain(2, True)
@@ -413,9 +413,9 @@ def test_getbuffer_reloads_both_registered_aliases_at_commit():
     def allocate_after_forwarding(size):
         assert not model.locked and not model.no_park
         (slots,) = model.frames
-        assert (model.load(slots), model.load(slots, 8)) == (outer, leaf)
+        assert model.load(slots) == outer
+        assert model.load(slots, 8) == 0
         model.store(slots, 0, moved_outer)
-        model.store(slots, 8, moved_leaf)
         return model.malloc(size)
     model.ns["PyMem_Malloc"] = allocate_after_forwarding
     assert model.ns["PyObject_GetBuffer"](outer, view, 0x1c) == 0
@@ -425,3 +425,27 @@ def test_getbuffer_reloads_both_registered_aliases_at_commit():
     model.ns["PyBuffer_Release"](view)
     assert model.retains == {moved_outer: 0}
     assert not model.pins and not model.frames and not model.allocations
+
+
+def test_getbuffer_revalidates_view_after_record_allocation():
+    model = BufferModel()
+    leaf, outer = model.chain(2, True)
+    view = model.raw(80)
+    def allocate_after_release(size):
+        assert not model.locked and not model.no_park
+        model.store(outer, abi.PYMEMORYVIEWOBJECT_START_OFFSET, 0)
+        (slots,) = model.frames
+        assert model.load(slots) == outer and model.load(slots, 8) == 0
+        return model.malloc(size)
+    model.ns["PyMem_Malloc"] = allocate_after_release
+    assert model.ns["PyObject_GetBuffer"](outer, view, 0x1c) == -1
+    assert model.errors == [("value", "operation forbidden on released memoryview object")]
+    assert all(model.load(view, off) == 0 for off in range(80))
+    assert model.load(outer, abi.PYMEMORYVIEWOBJECT_EXPORTS_OFFSET) == 0
+    assert model.load(leaf, abi.PYBYTEARRAYOBJECT_EXPORTS_OFFSET) == 0
+    assert not model.frames and not model.allocations and not model.retains
+    assert not model.globals["pcc_capi_buffer_lease_head"]
+    assert not model.locked and not model.no_park
+    model.ns["PyMem_Malloc"] = lambda n: pytest.fail("released view allocated a record")
+    assert model.ns["PyObject_GetBuffer"](outer, view, 0x1c) == -1
+    assert not model.frames and not model.allocations

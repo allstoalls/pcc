@@ -101,6 +101,8 @@ pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
+pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 pcc_thread_world_stop_epoch_held = extern("pcc_thread_world_stop_epoch_held", (), c_int64)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
@@ -530,10 +532,15 @@ def _over_items(owner, address, text, itemsize: int, readonly: int, ndim: int, s
 def py_memoryview_release(view) -> int:
     """memoryview.release(): 0, or -1 with BufferError while C code holds a
     buffer of the view. Releasing twice is allowed."""
+    # GetBuffer publishes the record and increments exports under this same
+    # graph lease. Close admission before giving up the lease.
+    pcc_py_gc_minor_graph_lock()
     if ptr_is_null(_start(view)) != 0:
+        pcc_py_gc_minor_graph_unlock()
         return 0
     exports: int = atomic_load_i64(view, PYMEMORYVIEWOBJECT_EXPORTS_OFFSET, "acquire")
     if exports > 0:
+        pcc_py_gc_minor_graph_unlock()
         message = stack_alloc(80)
         at: int = _append(message, 0, cstr("memoryview has "))
         at = _append_decimal(message, at, exports)
@@ -545,6 +552,10 @@ def py_memoryview_release(view) -> int:
     slot = ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET)
     base = pcc_gc_load_ptr(view, slot)
     store_ptr(view, PYMEMORYVIEWOBJECT_START_OFFSET, null())
+    pcc_py_gc_minor_graph_unlock()
+    # The base still has its counted field owner. Only the winning release
+    # returns the resize exclusion and clears the field. The potentially
+    # reentrant last-owner drop must not run inside the graph lease.
     _count_export(base, -1)
     pcc_gc_store_field_ptr(view, slot, null())
     return 0

@@ -12,6 +12,14 @@ def test_source_current():
 
 @pytest.mark.parametrize("filename,old,new",[
     ("py_memoryview_runtime.py","py_gc_track(view)","pass"),
+    ("py_memoryview_runtime.py","pcc_py_gc_minor_graph_lock()\n    if ptr_is_null(_start(view))", "pass\n    if ptr_is_null(_start(view))"),
+    ("py_memoryview_runtime.py","store_ptr(view, PYMEMORYVIEWOBJECT_START_OFFSET, null())\n    pcc_py_gc_minor_graph_unlock()", "pcc_py_gc_minor_graph_unlock()\n    store_ptr(view, PYMEMORYVIEWOBJECT_START_OFFSET, null())"),
+    ("py_capi_buffer_runtime.py","if _is_view(obj) != 0 and ptr_is_null(load_ptr(obj, PYMEMORYVIEWOBJECT_START_OFFSET)):", "if False:"),
+    ("py_capi_buffer_runtime.py","if ptr_is_null(load_ptr(obj, PYMEMORYVIEWOBJECT_START_OFFSET)):", "if False:"),
+    ("py_capi_buffer_runtime.py","lease_owner = _buffer_leaf(obj)", "lease_owner = obj"),
+    ("py_capi_buffer_runtime.py","_GET_ROOT_BYTES = 8", "_GET_ROOT_BYTES = 16"),
+    ("py_capi_buffer_runtime.py","atomic_rmw_i64(\"add\", obj, PYMEMORYVIEWOBJECT_EXPORTS_OFFSET, 1, \"acq_rel\")", "pass"),
+
     ("py_memoryview_runtime.py","pcc_gc_store_field_ptr(view, slot, null())","pcc_gc_store_ptr(view, slot, null())"),
     ("py_memoryview_runtime.py","store_i64(storage, PYBYTEARRAYOBJECT_EXPORTS_OFFSET, exports - 1)","pass"),
     ("freestanding_gc_cycle_collector.py","count = _filter_exported_views(unreachable, count)","pass"),

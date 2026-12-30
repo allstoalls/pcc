@@ -44,3 +44,20 @@ from pcc.proof.runtime import Fn
 
 def compact_append(prefix:list[Nat],node:Nat,keep:Fn[Nat,Bool])->list[Nat]:
     return append(prefix,kept([node],keep))
+
+# Live is the start word's non-null test. Only the original is borrowed;
+# the base is sampled after revalidation at commit. The graph lease admits
+# the record and increments exports before unlocking. Release checks count
+# under the same lease and closes admission before unlocking. C returns
+# debit an existing count and cannot reopen admission.
+def lease_count(live:Bool,exports:Nat)->Nat:
+    return exports+1 if live else exports
+
+def release_live(live:Bool,exports:Nat)->Bool:
+    return live and exports>0
+
+def release_wins(live:Bool,exports:Nat)->Bool:
+    return live and exports==0
+
+def return_count(exports:Nat)->Nat:
+    return exports-1 if exports>0 else 0

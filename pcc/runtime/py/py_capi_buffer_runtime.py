@@ -138,16 +138,15 @@ pcc_gc_resolve_borrowed_root_slot_unlocked = extern(
 
 define_global_ptr_null("pcc_capi_buffer_lease_head")
 
-# Private temporary borrowed roots, never part of either public record.
+# Private temporary borrowed original, never part of either public record.
 _GET_ORIGINAL = 0
-_GET_LEAF = 8
-_GET_ROOT_BYTES = 16
+_GET_ROOT_BYTES = 8
 _GET_UNSUPPORTED = -1
 _GET_READONLY = -2
 _GET_NO_ROOTS = -3
 _GET_RELEASED = -4
 _GET_REFUSED = -5
-define_global_i32("pcc_capi_buffer_get_borrowed_map", -2)
+define_global_i32("pcc_capi_buffer_get_borrowed_map", -1)
 
 # The cached Py_buffer; its opaque internal word stays NULL.
 _OWNED_BUFFER_INTERNAL = 72
@@ -235,31 +234,32 @@ def PyObject_CheckBuffer(obj) -> int:
 
 
 def _buffer_get_open_roots(obj, flags: int, roots) -> int:
-    # The C caller keeps its input alive, and a view owns its base.
-    # Caller has already entered no-park. Validate and initialize both
-    # borrowed cells before that guard's first exit. Invalid native inputs
-    # are never registered, and flag errors precede fallible registration.
+    # The C caller keeps its input alive. Borrow only the original across
+    # metadata allocation: its view may release and drop the base there.
+    # Caller has already entered no-park. Validate before fallible registration.
     pcc_py_gc_minor_graph_lock()
-    leaf = _buffer_leaf(obj)
     status: int = 0
-    if ptr_is_null(leaf):
-        status = _GET_RELEASED if _is_view(obj) != 0 else _GET_UNSUPPORTED
-    elif _is_view(obj) != 0 and not ptr_is_null(_view_request_error(obj, flags)):
-        status = _GET_REFUSED
-    elif _is_view(obj) == 0 and (flags & 0x0001) != 0 and load_i32(leaf, 8) == PY_TYPE_BYTES:
-        status = _GET_READONLY
+    if _is_view(obj) != 0:
+        if ptr_is_null(load_ptr(obj, PYMEMORYVIEWOBJECT_START_OFFSET)):
+            status = _GET_RELEASED
+        elif not ptr_is_null(_view_request_error(obj, flags)):
+            status = _GET_REFUSED
     else:
+        leaf = _buffer_leaf(obj)
+        if ptr_is_null(leaf):
+            status = _GET_UNSUPPORTED
+        elif (flags & 0x0001) != 0 and load_i32(leaf, 8) == PY_TYPE_BYTES:
+            status = _GET_READONLY
+    if status == 0:
         store_ptr(roots, _GET_ORIGINAL, obj)
-        store_ptr(roots, _GET_LEAF, leaf)
     pcc_py_gc_minor_graph_unlock()
-    # The outer no-park still protects the initialized pair. Frame arena
-    # allocation, when needed, stays outside the graph transaction.
+    # No-park still protects the initialized original. Allocate a frame
+    # arena outside the graph transaction if needed.
     if status == 0:
         if pcc_gc_note_frame_enter_local_checked(
             global_addr("pcc_capi_buffer_get_borrowed_map"), roots
         ) != 1:
             store_ptr(roots, _GET_ORIGINAL, null())
-            store_ptr(roots, _GET_LEAF, null())
             status = _GET_NO_ROOTS
         else:
             status = 1
@@ -268,7 +268,6 @@ def _buffer_get_open_roots(obj, flags: int, roots) -> int:
 
 def _buffer_get_close_roots(roots, registered: int) -> None:
     store_ptr(roots, _GET_ORIGINAL, null())
-    store_ptr(roots, _GET_LEAF, null())
     if registered == 1:
         pcc_gc_note_frame_leave_local(roots)
 
@@ -365,7 +364,15 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
         return -1
     pcc_py_gc_minor_graph_lock()
     obj = pcc_gc_resolve_borrowed_root_slot_unlocked(roots, _GET_ORIGINAL)
-    lease_owner = pcc_gc_resolve_borrowed_root_slot_unlocked(roots, _GET_LEAF)
+    # The borrowed original survives; its former base need not. Revalidate
+    # admission before sampling the base or publishing any lease record.
+    if _is_view(obj) != 0 and ptr_is_null(load_ptr(obj, PYMEMORYVIEWOBJECT_START_OFFSET)):
+        pcc_py_gc_minor_graph_unlock()
+        PyMem_Free(meta)
+        _buffer_get_close_roots(roots, registered)
+        _value_error(cstr("operation forbidden on released memoryview object"))
+        return -1
+    lease_owner = _buffer_leaf(obj)
     # Sample once, at registration, never across the metadata allocation.
     # A bytearray's pointer and length are one pair under its payload lock.
     # Another owner holds memory that only its view describes.
