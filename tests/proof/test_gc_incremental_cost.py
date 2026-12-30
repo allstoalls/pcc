@@ -68,7 +68,10 @@ def test_archived_cost_evidence_matches_reproducers_and_counts():
     root=PROOF.parents[1]
     data=json.loads((root/"benchmarks/results/gc-cost-linux-x86_64-d546e978.json").read_text())
     for name,digest in data["source_sha256"].items():
-        assert hashlib.sha256((root/"benchmarks/c"/name).read_bytes()).hexdigest()==digest
+        # The runs were made before these entry points were renamed; nothing
+        # else in the reproducer may differ from what was measured.
+        measured=(root/"benchmarks/c"/name).read_bytes().replace(b"pcc_gc_cycle_full_",b"pcc_gc_backend0_full_")
+        assert hashlib.sha256(measured).hexdigest()==digest
     assert data["repetitions"]==5 and len(data["full"])==105 and len(data["young"])==55
     for row in data["full"]:
         assert row["retired"]==(row["pairs"] if row["ring"] else 2*(row["pairs"]//2))
