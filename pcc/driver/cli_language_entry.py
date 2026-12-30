@@ -1,5 +1,7 @@
 """Program file types shared by pcc, python -m pcc and pcc1."""
 
+import os
+
 ROADMAP = "docs/multilanguage-roadmap.md, Command-line entry"
 
 # (suffix, language, what the program entry still needs)
@@ -38,7 +40,20 @@ RUST_SUFFIX = ".rs"
 
 
 def is_go_program(path: str) -> bool:
-    return (path or "").lower().endswith(GO_SUFFIX)
+    if (path or "").lower().endswith(GO_SUFFIX):
+        return True
+    if not path or not os.path.isdir(path):
+        return False
+    # Keep the directory route for C projects, including mixed trees. Only
+    # regular Go package files in the requested directory select this route.
+    go = False
+    for name in os.listdir(path):
+        if name.endswith(".c") and os.path.isfile(os.path.join(path, name)):
+            return False
+        if (name.endswith(GO_SUFFIX) and not name.startswith((".", "_"))
+                and not name.endswith("_test.go") and os.path.isfile(os.path.join(path, name))):
+            go = True
+    return go
 
 
 def is_rust_program(path: str) -> bool:

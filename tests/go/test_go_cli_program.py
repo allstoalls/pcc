@@ -11,6 +11,7 @@ then prints a goroutine trace).
 import os
 import shutil
 import subprocess
+import zipfile
 
 import pytest
 
@@ -152,6 +153,149 @@ def test_go_command_finds_original_packages_in_the_main_module(tmp_path):
                           'func main() { println(lib.Answer()) }\n')
     assert built == 0
     assert run(binary) == (0, "", "42\n")
+
+
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_go_directory_compiles_a_target_selected_package(tmp_path, monkeypatch, capsys):
+    """https://pkg.go.dev/cmd/go#hdr-Compile_packages_and_dependencies"""
+    monkeypatch.setenv("PATH", "")
+    app = tmp_path / "cmd" / "demo"
+    app.mkdir(parents=True)
+    (tmp_path / "go.mod").write_text("module example.org/demo\n")
+    entry = app / "run.go"
+    entry.write_text("package main\nfunc main(){ println(answer()) }\n")
+    (app / "value.go").write_text("package main\nfunc answer() int { return 42 }\n")
+    for name in ("empty_test.go", ".dot.go", "_hidden.go", "foreign_plan9.go"):
+        (app / name).write_text("package foreign\n")
+    (app / "excluded.go").write_text("//go:build cgo\n\npackage foreign\n")
+    binary = tmp_path / "demo"
+    assert cli_main([str(app), "-o", str(binary)]) == 0
+    assert run(binary) == (0, "", "42\n")
+    # An explicitly named file must not pull in siblings.
+    single = tmp_path / "single"
+    assert cli_main([str(entry), "-o", str(single)]) == 1
+    assert "answer" in capsys.readouterr().err
+    assert not single.exists()
+
+
+def test_go_directory_rejects_missing_inputs_and_protects_source(tmp_path, capsys):
+    from pcc.driver.cli_language_entry import is_go_program
+
+    app = tmp_path / "app"
+    app.mkdir()
+    binary = tmp_path / "out"
+    (app / "ignored_test.go").write_text("package ignored\n")
+    assert not is_go_program(str(app))
+    source = app / "entry.go"
+    source.write_text("//go:build cgo\n\npackage main\nfunc main() {}\n")
+    assert cli_main([str(app), "-o", str(binary)]) == 1
+    assert "no Go source files for the target" in capsys.readouterr().err
+    assert not binary.exists()
+    original = "package main\nfunc main() {}\n"
+    source.write_text(original)
+    assert cli_main([str(app), "-o", str(source)]) == 1
+    assert "overwrite" in capsys.readouterr().err
+    assert source.read_text() == original
+    (app / "main.c").write_text("int main(void) { return 0; }\n")
+    assert not is_go_program(str(app))
+
+
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_go_required_local_replacements_use_the_main_manifest(tmp_path, monkeypatch):
+    """https://go.dev/ref/mod#go-mod-file-replace"""
+    monkeypatch.setenv("PATH", "")
+    root = tmp_path / "application"
+    root.mkdir()
+    (root / "go.mod").write_text(
+        "module example.org/demo\n"
+        "require (\n example.org/demo/core v1.2.0\n example.org/lib v0.1.0 // indirect\n)\n"
+        "replace (\n example.org/demo/core => ./core\n example.org/lib => ./wrong\n"
+        ' example.org/lib v0.1.0 => "../other library"\n)\n'
+    )
+    core = root / "core"
+    core.mkdir()
+    (core / "go.mod").write_text("module example.org/demo/core\nreplace example.org/lib => ./wrong\n")
+    (core / "answer.go").write_text(
+        'package core\nimport "example.org/lib/value"\nfunc Answer() int { return value.N + 1 }\n'
+    )
+    lib = tmp_path / "other library"
+    (lib / "value").mkdir(parents=True)
+    (lib / "go.mod").write_text("module example.org/lib\n")
+    (lib / "value" / "n.go").write_text("package value\nconst N = 41\n")
+    status, binary = build(root, "main", 'package main\nimport "example.org/demo/core"\n'
+                           'func main() { println(core.Answer()) }\n')
+    assert status == 0
+    assert run(binary) == (0, "", "42\n")
+
+
+def test_go_dependency_selection_does_not_guess_an_unlisted_version(tmp_path, monkeypatch):
+    from pcc.frontends.go.module_sources import module_loader
+
+    monkeypatch.delenv("GOMODCACHE", raising=False)
+    mod = tmp_path / "go.mod"
+    target = "arm64-apple-darwin"
+    base = "module example.org/app\n"
+    required = "require example.org/lib v1.0.0\n"
+    replace = "replace example.org/lib => ./lib\n"
+    for entry in (replace, required + "replace example.org/lib v1.1.0 => ./lib\n"):
+        mod.write_text(base + entry)
+        assert module_loader(str(tmp_path), target)("example.org/lib") is None
+    mod.write_text(base + required + replace)
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "go.mod").write_text("module example.org/other\n")
+    with pytest.raises(ValueError, match="replacement module path"):
+        module_loader(str(tmp_path), target)("example.org/lib")
+    (lib / "go.mod").write_text("module example.org/lib\n")
+    nested = lib / "nested"
+    nested.mkdir()
+    (nested / "go.mod").write_text("module example.org/lib/nested\n")
+    (nested / "data.go").write_text("package nested\n")
+    load = module_loader(str(tmp_path), target)
+    for part in ("nested", "..", ".", "vendor", "nested//child"):
+        assert load("example.org/lib/" + part) is None
+
+
+@pytest.mark.parametrize("bad", (
+    'module "unfinished', "require (\nexample.org/lib v1.0.0", "require example.org/lib",
+    "replace example.org/lib => ./path v1.0.0", "replace a => b", "replace a => ./one\nreplace a => ./two",
+    "require a v1.0.0\nexclude a v1.0.0", "module duplicate",
+))
+def test_go_manifest_rejects_incomplete_or_conflicting_directives(tmp_path, bad):
+    from pcc.frontends.go.module_sources import module_loader
+
+    (tmp_path / "go.mod").write_text("module example.org/app\n" + bad + "\n")
+    with pytest.raises(ValueError):
+        module_loader(str(tmp_path / "entry.go"), "arm64-apple-darwin")
+
+
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_go_archives_are_selected_by_requirement_and_checked_before_parsing(tmp_path, monkeypatch, capsys):
+    """Go Modules Reference, module zip files and go.sum checksums."""
+    cache = tmp_path / "modules"
+    monkeypatch.setenv("GOMODCACHE", str(cache))
+    monkeypatch.setenv("PATH", "")
+    (tmp_path / "go.mod").write_text("module example.org/app\nrequire example.org/Lib v1.2.3\n")
+    archive = cache / "cache/download/example.org/!lib/@v/v1.2.3.zip"
+    archive.parent.mkdir(parents=True)
+    source = 'package main\nimport "example.org/Lib/pkg"\nfunc main() { println(amount.Value()) }\n'
+    with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as stream:
+        stream.writestr("example.org/Lib@v1.2.3/pkg/a_test.go", "package broken\n")
+        stream.writestr("example.org/Lib@v1.2.3/pkg/a.go", "package amount\nfunc Value() int { return 42 }\n")
+        stream.writestr("example.org/Lib@v1.2.3/go.mod", "module example.org/Lib\n")
+    status, binary = build(tmp_path, "missing", source)
+    assert status == 1 and not binary.exists()
+    assert "go.sum" in capsys.readouterr().err
+    # Independently computed with sha256sum over the hash/name records.
+    (tmp_path / "go.sum").write_text("example.org/Lib v1.2.3 h1:WzIfikqkiIs/yW8Nsiqi8liT6O1Z5vfWZGOekbp175g=\n")
+    status, binary = build(tmp_path, "valid", source)
+    assert status == 0
+    assert run(binary) == (0, "", "42\n")
+    with zipfile.ZipFile(archive, "a") as stream:
+        stream.writestr("example.org/Lib@v1.2.3/other/unused.go", "invalid source")
+    status, binary = build(tmp_path, "broken", source)
+    assert status == 1 and not binary.exists()
+    assert "checksum mismatch" in capsys.readouterr().err
 
 
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE, platforms=("darwin", "linux"))

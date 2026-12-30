@@ -25,6 +25,7 @@ _HELP_TEXT = """Usage: pcc [OPTIONS] PATH [PROG_ARGS...]
 Pcc - an owned C and Python compiler.
 
 PATH can be a Python or C source file or a directory of C files.
+Use GO_PACKAGE_DIR -o OUT to build a directory of Go sources for the target.
 Use FILE -o OUT for C++, Go, Java, Rust, Scala, TypeScript, Scheme, OCaml,
 Prolog and Haskell programs. Supported constructs depend on the frontend.
 Any arguments after PATH (or after --) are passed to the compiled program.

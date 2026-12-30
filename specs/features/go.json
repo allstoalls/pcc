@@ -3992,30 +3992,44 @@
         "imports",
         "packages"
       ],
-      "scope": "Load imports from the nearest go.mod and target-selected files from a verified Go 1.27.3 source snapshot supplied through GOROOT. Exclude cgo and tests. Arbitrary host libraries, assembly and dependency downloads are outside this scope.",
+      "scope": "Compile a named .go file or a target-selected main package directory. Resolve the nearest go.mod, its listed pins and local replacements, verified GOMODCACHE zips checked against go.sum, and the pinned Go 1.27.3 sources under GOROOT. Exclude tests and cgo. Version solving, downloads, workspaces and assembly are outside this scope.",
       "tests": [
         "tests/go/test_go_cli_program.py::test_go_command_finds_original_packages_in_the_main_module",
         "tests/go/test_go_cli_program.py::test_go_cli_uses_the_checked_standard_sources_in_a_module",
         "tests/go/test_go_cli_program.py::test_go_source_selection_uses_the_target_and_checks_all_constraints",
-        "tests/go/test_go_cli_program.py::test_go_cli_checks_the_pinned_bytes_before_parsing"
+        "tests/go/test_go_cli_program.py::test_go_cli_checks_the_pinned_bytes_before_parsing",
+        "tests/go/test_go_cli_program.py::test_go_directory_compiles_a_target_selected_package",
+        "tests/go/test_go_cli_program.py::test_go_required_local_replacements_use_the_main_manifest",
+        "tests/go/test_go_cli_program.py::test_go_archives_are_selected_by_requirement_and_checked_before_parsing",
+        "tests/go/test_go_cli_program.py::test_go_directory_rejects_missing_inputs_and_protects_source",
+        "tests/go/test_go_cli_program.py::test_go_dependency_selection_does_not_guess_an_unlisted_version",
+        "tests/go/test_go_cli_program.py::test_go_manifest_rejects_incomplete_or_conflicting_directives"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:5f4ecb78ce9b3637d0e7decd275c438299874fc3aac12f030504e6cd5326b8c9",
+        "source_revision": "sha256:07d664a69a1a694f32bde073557f19d30a056fb899991dd9a5975b17ac1d3340",
         "sources": [
           {
             "path": "pcc/driver/cli_go_program.py",
-            "sha256": "7eb0365f13b3d3ba5179c84516a5ecf17587832c878384aabd8acacf19d8da08"
+            "sha256": "89d2081024d908e654519c6b181cb81b3b06414a3bae4373a9717944f2e89a78"
+          },
+          {
+            "path": "pcc/driver/cli_language_entry.py",
+            "sha256": "6a6088246c6893543c44a86f63af3687b6c0b96aa22f67440e2d8fbad0eb577c"
           },
           {
             "path": "pcc/frontends/go/build_constraints.py",
             "sha256": "118155acc0ae736e117af269ee0d59ec18c602bdd29d117e3a9909a35d0f4d9f"
           },
           {
+            "path": "pcc/frontends/go/module_files.py",
+            "sha256": "00e18b816fdf4c18c1a0e9123dead98ab43918a0d93ac3ebf246fc773472541b"
+          },
+          {
             "path": "pcc/frontends/go/module_sources.py",
-            "sha256": "f497cb02b67ede13a6639ed85e1ee27780339ff0ebc3e01d702bab2ce98fb3ee"
+            "sha256": "7ff0d0ee699203d1ee83f3b7302b072e09b3ccacce0d120b387b48e327dae5e4"
           },
           {
             "path": "pcc/frontends/go/packages.py",

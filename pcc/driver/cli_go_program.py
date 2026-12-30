@@ -1,4 +1,4 @@
-"""`pcc FILE.go -o OUT`: one Go package main source file to an executable.
+"""Compile an explicit Go file or a package directory to an executable.
 
 Step 3 of "Command-line entry" in docs/multilanguage-roadmap.md. The program
 is compiled by the owned Go frontend, emitted by the self backend and linked
@@ -66,16 +66,22 @@ def link_managed_go_program(compilation, target, *, archive="", companion=""):
 def compile_go_program(path, output, write_error, target=""):
     """Compile PATH to OUTPUT; report through write_error; return the exit status."""
     from pcc.frontends.go import GoDiagnostic, UnsupportedGo
-    from pcc.frontends.go.module_sources import module_loader
+    from pcc.frontends.go.module_sources import module_loader, package_sources
     from pcc.frontends.go.packages import compile_packages
-    if not os.path.isfile(path):
-        write_error("Error: input file not found: " + path)
-        return 1
-    with open(path, encoding="utf-8") as stream:
-        source = stream.read()
     try:
         target = program_target(target, host_go_target())
-        units = ((os.path.basename(path), source),)
+        if os.path.isdir(path):
+            if not output:
+                raise ValueError("Go package directory requires -o OUT")
+            units = package_sources(path, target)
+            destination = os.path.realpath(output)
+            if any(destination == os.path.realpath(name) for name, _ in units):
+                raise ValueError("output would overwrite a Go source file: " + output)
+        else:
+            if not os.path.isfile(path):
+                raise ValueError("input file not found: " + path)
+            with open(path, encoding="utf-8") as stream:
+                units = ((os.path.basename(path), stream.read()),)
         try:
             module = compile_packages({"main": units}, main_package="main", target_triple=target,
                                       source_loader=module_loader(path, target))

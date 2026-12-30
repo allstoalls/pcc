@@ -5,17 +5,27 @@ source and return `pcc.ir.ir.Module`. Object emission and linking use the shared
 PCC self backend and owned linker. There is no Go-to-C/Python source rewrite,
 external compiler fallback, independent collector, or scheduler.
 
-The command line resolves imports inside the nearest `go.mod` module. It
-reads packages on demand, in filename order, excluding tests, hidden files
-and nested modules. File suffixes and `//go:build` or legacy `// +build`
-constraints select pure Go files for the program target with cgo disabled.
-Experiment tags need an explicit implementation.
+`pcc ./cmd/example -o example` selects the package's Go files in filename
+order. A directory containing C sources at its top level keeps the C route.
+`pcc main.go -o example` selects just that file. Imported packages and main
+directories exclude tests and hidden files. File suffixes and `//go:build`
+or legacy `// +build` constraints select files for the target with cgo
+disabled. Experiment tags need an explicit implementation.
+
+The command line reads the nearest `go.mod` on demand. It honors the main
+module's explicit requirements, including indirect ones, and replacements
+for those versions. Local replacements are relative to that manifest. An
+absolute `GOMODCACHE` can supply original module zips from `cache/download`.
+Every member contributes to the `go.sum` check before any source is parsed.
+Unlisted nested modules stay outside the package. Ambiguous providers fail.
+The loader does not run Go, fetch dependencies, solve new version constraints,
+read `go.work`, or rewrite module files.
 
 An absolute `GOROOT` can name the pinned source snapshot under
 `tests/go/upstream/go1.27.3`. The loader checks the manifest and original
 file bytes before parsing. It leaves `unsafe` and runtime packages with their
-compiler owners. Standard packages outside the snapshot and other third-party
-dependencies still need explicit inputs through the package API. For example,
+compiler owners. Packages outside these inputs still need explicit sources
+through the package API. For example,
 `math/bits` runs from source. The `time` dependency graph reaches
 `internal/abi/abi.go:47:19`, where a method receiver requires pointer storage.
 
