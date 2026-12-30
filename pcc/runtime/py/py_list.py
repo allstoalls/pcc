@@ -44,6 +44,7 @@ from pcc.unsafe import (
     load_i64,
     load_i8,
     load_ptr,
+    logical_shift_right_i64,
     malloc,
     memmove,
     memset,
@@ -597,6 +598,36 @@ def _native_body_py_list_new(initial_capacity: int):
     l = load_ptr(slots, 0)
     py_gc_track(l)
     return _list_factory_finish(slots, 1)
+
+
+@c_abi_export("py_list_of_values")
+def py_list_of_values(items, count: int, given: int):
+    """A NEW list of the ``count`` words at ``items``, 1 to 64 of them, or
+    NULL with MemoryError.
+
+    The caller gives its reference to the item ``i`` where bit ``i`` of
+    ``given`` is set, whatever the answer is; the list takes a new one to
+    each other item. pcc/proof/display_of_values.py.
+    """
+    made = py_list_new(count)
+    index: int = 0
+    if ptr_is_null(made) != 0:
+        while index < count:
+            if (logical_shift_right_i64(given, index) & 1) != 0:
+                py_decref(load_ptr(items, index * C_POINTER_SIZE))
+            index = index + 1
+        return null()
+    # The list stays empty until all its words are there. Nothing here can
+    # stop the thread before that.
+    words = load_ptr(made, PYLISTOBJECT_ITEMS_OFFSET)
+    while index < count:
+        item = load_ptr(items, index * C_POINTER_SIZE)
+        if (logical_shift_right_i64(given, index) & 1) == 0:
+            py_incref(item)
+        store_ptr(words, index * C_POINTER_SIZE, item)
+        index = index + 1
+    store_i64(made, PYLISTOBJECT_LENGTH_OFFSET, count)
+    return made
 
 
 @c_abi_export("pcc_list_body_py_list_from_static_items")

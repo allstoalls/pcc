@@ -136,12 +136,12 @@ def test_the_theorem_gives_the_steps_of_the_long_way():
     # Nobody would know that the object is dead, a weak reference least of all.
     (OBJ, "_py_decref_checked_tail", "last_flags | 524288)", "last_flags)"),
     # The cell of a str would be freed that a table still has, or that an identity stands for.
-    (OBJ, "_end_alone", "| PY_FLAG_STR_INTERNED ", ""),
-    (OBJ, "_end_alone", "        and pcc_gc_frees_unnoted() != 0\n", ""),
+    (OBJ, "_leaf_ends_alone", "| PY_FLAG_STR_INTERNED ", ""),
+    (OBJ, "_leaf_ends_alone", "        and pcc_gc_frees_unnoted() != 0\n", ""),
     # A str that somebody else has.
-    (OBJ, "_end_alone", "        and load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1\n", ""),
+    (OBJ, "_leaf_ends_alone", "        and load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1\n", ""),
     # A tuple would keep what it holds for ever.
-    (OBJ, "_end_alone", "tag == PY_TYPE_COMPLEX)", "tag == PY_TYPE_TUPLE)"),
+    (OBJ, "_leaf_ends_alone", "tag == PY_TYPE_COMPLEX)", "tag == PY_TYPE_TUPLE)"),
     (OBJ, "_finish_dead", "tag_dbg == PY_TYPE_COMPLEX)", "tag_dbg == PY_TYPE_TUPLE)"),
     (DEALLOC, "pcc_dealloc_alone", "tag == PY_TYPE_COMPLEX)", "tag == PY_TYPE_TUPLE)"),
     # Something more is let go of with the bytes.

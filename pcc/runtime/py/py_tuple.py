@@ -68,6 +68,7 @@ from pcc.unsafe import (
     load_i64,
     load_ptr,
     logical_shift_left_i64,
+    logical_shift_right_i64,
     memset,
     null,
     ptr_add,
@@ -280,6 +281,42 @@ def py_tuple_new(n: int):
 define_global_i32("pcc_tuple_construction_error_map", 1)
 
 
+@c_abi_export("py_tuple_of_values")
+def py_tuple_of_values(items, count: int, given: int):
+    """A NEW tuple of the ``count`` words at ``items``, 1 to 64 of them, or
+    NULL with MemoryError.
+
+    The caller gives its reference to the item ``i`` where bit ``i`` of
+    ``given`` is set, whatever the answer is; the tuple takes a new one to
+    each other item. pcc/proof/display_of_values.py.
+    """
+    made = py_tuple_new(count)
+    index: int = 0
+    if ptr_is_null(made) != 0:
+        while index < count:
+            if (logical_shift_right_i64(given, index) & 1) != 0:
+                py_decref(load_ptr(items, index * C_POINTER_SIZE))
+            index = index + 1
+        return null()
+    # Nobody else has the tuple before it is complete, and nothing here can
+    # stop the thread, so the words are plain stores and the look at an item
+    # decides at the end whether the collector gets the tuple.
+    in_cycles: int = 0
+    while index < count:
+        item = load_ptr(items, index * C_POINTER_SIZE)
+        if ptr_is_null(item) == 0 and is_tagged_int(item) == 0:
+            if (logical_shift_right_i64(given, index) & 1) == 0:
+                py_incref(item)
+            if (in_cycles == 0 and load_i32(item, PYOBJECTHEADER_TYPE_TAG_OFFSET) > PY_TYPE_STR
+                    and _tuple_item_can_participate_in_cycle(item) != 0):
+                in_cycles = 1
+        store_ptr(made, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE, item)
+        index = index + 1
+    if in_cycles != 0:
+        py_gc_track(made)
+    return made
+
+
 def _tuple_owned_construction_failed(output) -> i64:
     error = stack_alloc(C_POINTER_SIZE)
     store_ptr(error, 0, null())
@@ -329,7 +366,9 @@ def py_tuple_from_owned_roots(sources, count: i64, output) -> i64:
     while index < count:
         source = load_ptr(sources, index * stride)
         value = load_ptr(source, 0)
-        if needs_track == 0 and _tuple_item_can_participate_in_cycle(value) != 0:
+        if (needs_track == 0 and ptr_is_null(value) == 0 and is_tagged_int(value) == 0
+                and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) > PY_TYPE_STR
+                and _tuple_item_can_participate_in_cycle(value) != 0):
             needs_track = 1
         store_ptr(ptr_add(owner, items_offset + index * stride), 0, value)
         store_ptr(source, 0, null())

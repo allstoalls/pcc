@@ -18,6 +18,7 @@ FILES = {
         "_settle_managed_buffers": "3bf6fda83f997393ac64c65b27df62923626e794a32b23c4cd5aba62017c3f26",
         "_open_deferred_drops": "170f86621b593c3aa05841b2cf5c13a6ef7ea92be9dd5e788a8fb24d41d95a46",
         "_close_deferred_drops": "0cfd79b9eec66c33b5a0b671c194dd90c6a2eccb959dc19f720cb4658700e6d1",
+        "pcc_gc_defers_last_drops": "872091155835c9ea57bfe3160d6b004539f44f83339fed75c4f045848fe29e3d",
         "pcc_gc_defer_last_drop": "7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07",
         "_drain_deferred_drops": "cfdb20fad9b7ba93583720c037c60d3bfa98e8b08434b01d29ca9419cf1be8f2",
     },
@@ -26,7 +27,9 @@ FILES = {
         "_py_decref_prepare": "f0459709428cbd9969cfbcbdb2b0dcccda310b39c8262aa359542233756cbc69",
         "_py_decref_checked_tail": "6afe39b6c654ad9c1891595678130e5b2456ad0836165293a45e7ba0980ec700",
         "_release_known_counted": "549c1e1ec6ea1992bf60e74fa375911f6105bb2aab524531c925326cd922edc4",
-        "_end_alone": "de01bd11baedb83fc72621792889713b23414ececdf7d75998116fde444cc625",
+        "_end_alone": "24a109a5d5fc96e39c2d95cf7e720416600f98685422c29db6824b9523a127c2",
+        "_leaf_ends_alone": "6c0cd099f83d1293fc58126d38bf8ff599191bac77d1665374f405998fd775c2",
+        "_sequence_ends_alone": "127152c455a0331e2b545d64e8611701cce6486e94205794e434b17bc53842f4",
         "_gc_maybe_auto_collect": "0a233ebea4f054e447ceb858feeb8dcd13e7df63d2cac86666450e9c0b477a96",
     },
 }
@@ -50,6 +53,7 @@ def translate(root=ROOT):
         ("freestanding_gc_cycle_collector.py","_open_deferred_drops"),
         ("freestanding_gc_cycle_collector.py","_close_deferred_drops"),
         ("freestanding_gc_cycle_collector.py","pcc_gc_defer_last_drop"),
+        ("freestanding_gc_cycle_collector.py","pcc_gc_defers_last_drops"),
     }:
         raise ValueError("unexpected deferred drop scope access")
     managed = ast.parse((root/"py_obj.py").read_text())

@@ -39,10 +39,11 @@ class TupleFactoryMemory:
             'i64': int, 'C_POINTER_SIZE': 8, 'PYTUPLEOBJECT_SIZE': 24,
             'PYTUPLEOBJECT_LEN_OFFSET': 16, 'PYTUPLEOBJECT_ITEMS_OFFSET': 24,
             'PY_TYPE_TUPLE': 7, 'null': lambda: None,
+            'PY_TYPE_STR': 4, 'PYOBJECTHEADER_TYPE_TAG_OFFSET': 'tag', 'is_tagged_int': lambda value: 0,
             'ptr_is_null': lambda value: value is None, 'ptr_add': lambda p, n: p + n,
             'cstr': lambda value: value, 'global_addr': lambda name: 1,
             'stack_alloc': self.stack, 'memset': self.zero,
-            'load_ptr': self.load, 'load_i32': self.load, 'store_ptr': self.write, 'store_i64': self.write,
+            'load_ptr': self.load, 'load_i32': self.load_word, 'store_ptr': self.write, 'store_i64': self.write,
             'pcc_gc_alloc': self.allocate, 'pcc_gc_foreign_lease_acquire': self.acquire,
             'pcc_gc_foreign_lease_release': self.release,
             'pcc_py_gc_minor_graph_lock': self.lock,
@@ -70,6 +71,11 @@ class TupleFactoryMemory:
 
     def load(self, address, offset):
         return self.memory.get(address + offset)
+
+    def load_word(self, address, offset):
+        if offset == 'tag':
+            return 8  # any object that is not a number or a string
+        return self.load(address, offset)
 
     def write(self, address, offset, value):
         self.memory[address + offset] = value

@@ -943,6 +943,12 @@ def _close_deferred_drops(pending) -> None:
     global_store_ptr("pcc_gc_deferred_drop_scope", null())
 
 
+@c_abi_export("pcc_gc_defers_last_drops")
+def pcc_gc_defers_last_drops() -> i64:
+    """Whether pcc_gc_defer_last_drop would take an owner now."""
+    return 0 if ptr_is_null(global_load_ptr("pcc_gc_deferred_drop_scope")) != 0 else 1
+
+
 @c_abi_export("pcc_gc_defer_last_drop")
 def pcc_gc_defer_last_drop(o) -> i64:
     """Move the caller's actual last counted owner into the local queue.

@@ -708,6 +708,8 @@ L1_CODEGEN_HOST_METHODS = (
     "_generator_tuple_build_name",
     "_generator_expr_may_suspend",
     "_emit_suspending_tuple_literal",
+    "_emit_display_of_values",
+    "_makes_display_in_one_call",
     "_emit_cancel_pending_return_roots",
     "_emit_owned_return_through_finally",
     "_emit_generator_yield_expr",

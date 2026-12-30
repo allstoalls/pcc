@@ -759,7 +759,9 @@ class LiteralLoweringMixin:
                     and isinstance(expr.ty.elem, FuncType)
                 ),
             )
-        if not has_splat and not any(
+        in_one_call = (not has_splat and not self._runtime_port_module
+                       and self._makes_display_in_one_call(expr.elems))
+        if not has_splat and not in_one_call and not any(
             self._expr_looks_cpython(el)
             or isinstance(el.ty, DynType)
             or self._is_valueclass_payload_type(el.ty)
@@ -958,6 +960,10 @@ class LiteralLoweringMixin:
                 if pinned:
                     self._gc_release_if_owned(value, src_expr)
             return result
+        if in_one_call and not any(op[3] for op in ops):
+            return self._emit_display_of_values(
+                "py_list_of_values", [(op[1], op[2], op[4]) for op in ops], live_pinned_pcc, expr.span,
+            )
         n_val = ir.Constant(_I64, len(expr.elems))
         lst = self.builder.call(
             self.runtime["py_list_new"],
@@ -2212,6 +2218,59 @@ class LiteralLoweringMixin:
         self.builder.position_at_end(continuation)
         return result
 
+    def _makes_display_in_one_call(self, elems) -> bool:
+        """Whether one call makes a tuple or list of ``elems`` when their
+        values are there. A long one gets them one by one, so few of them
+        live at once."""
+        return self.builder._direct_indexed_no_text and 1 <= len(elems) <= 16
+
+    def _emit_display_of_values(self, maker: str, items, pins, span) -> ir.Value:
+        """The tuple or list of a display by one call of ``maker``. ``items``
+        has the value, type and expression of each item.
+
+        The object gets the reference of each value that the display owns, and
+        the call takes it from there whatever its answer is; until then an
+        error releases them: ``pins`` as they are, and a value that was boxed
+        for its item.
+        """
+        words: list[ir.Value] = []
+        boxed: list[ir.Value] = []
+        sources: list[ir.Value] = []
+        given = 0
+        for index, (value, value_ty, source) in enumerate(items):
+            word = self._emit_value_as_pcc_object_or_bridge(
+                value, value_ty, "display.item",
+                consume_valueclass_payload_fields=self._valueclass_payload_expr_fields_are_owned(source),
+                pinned_pcc_on_error=tuple(pins),
+                pcc_release_on_error=tuple(boxed),
+            )
+            owned = any(pin[0] is value and pin[1] for pin in pins)
+            if owned and word is value:
+                given |= 1 << index
+            elif self._container_store_temp_needs_release(source, value_ty, False, word):
+                given |= 1 << index
+                boxed.append(word)
+            elif owned:
+                sources.append(value)
+            words.append(word)
+        array = self._alloca_in_entry(ir.ArrayType(_CSTR, len(words)), name=self._fresh("display.items"))
+        for index, word in enumerate(words):
+            self.builder.store(
+                self._as_gc_ptr(word),
+                self.builder.gep(array, [ir.Constant(_I32, 0), ir.Constant(_I32, index)], inbounds=True),
+            )
+        made = self.builder.call(
+            self.runtime[maker],
+            [self._as_gc_ptr(array), ir.Constant(_I64, len(words)), ir.Constant(_I64, given)],
+            name=self._fresh("display.made"),
+        )
+        self._emit_post_call_err_check(
+            span, pinned_release_on_error=tuple((value, True) for value in sources), error_value=made,
+        )
+        for value in sources:
+            self._gc_release(value)
+        return made
+
     def _emit_tuple_literal(self, expr: TupleExpr) -> ir.Value:
         # Internal call-argument tuples have no source span and are not part
         # of the generator's source-AST frame plan (e.g. a zero-argument f()).
@@ -2262,7 +2321,8 @@ class LiteralLoweringMixin:
                 tuple_result=True,
             )
         if not has_splat:
-            if not any(
+            in_one_call = self._makes_display_in_one_call(expr.elems)
+            if not in_one_call and not any(
                 self._expr_looks_cpython(el)
                 or isinstance(el.ty, DynType)
                 or self._is_valueclass_payload_type(el.ty)
@@ -2374,6 +2434,10 @@ class LiteralLoweringMixin:
                         )
                     )
                 ops.append(("append", v, el.ty, is_cpy, pinned, el))
+            if in_one_call and not any(op[3] for op in ops):
+                return self._emit_display_of_values(
+                    "py_tuple_of_values", [(op[1], op[2], op[5]) for op in ops], live_pinned_pcc, expr.span,
+                )
             n = len(ops)
             n_val = ir.Constant(_I64, n)
             tup = self.builder.call(

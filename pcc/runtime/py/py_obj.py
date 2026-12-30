@@ -16,9 +16,14 @@ from pcc import i64
 from pcc.extern import extern, c_abi_export, c_double, c_int32, c_int64, c_ptr, c_void
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
+    PYLISTOBJECT_ITEMS_OFFSET,
+    PYLISTOBJECT_LENGTH_OFFSET,
+    PYLISTOBJECT_SIZE,
     PYOBJECTHEADER_FLAGS_OFFSET,
     PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PYTUPLEOBJECT_ITEMS_OFFSET,
+    PYTUPLEOBJECT_LEN_OFFSET,
     PY_FLAG_GC_DEALLOCATING,
     PY_FLAG_GC_PINNED,
     PY_FLAG_GC_TRACKED,
@@ -118,6 +123,8 @@ pcc_gc_note_generation = extern(
 )
 py_gc_collect = extern("py_gc_collect", (), c_int64)
 py_gc_untrack = extern("py_gc_untrack", (c_ptr,), c_void)
+pcc_gc_defers_last_drops = extern("pcc_gc_defers_last_drops", (), c_int64)
+pcc_gc_release_nonterminal_alone = extern("pcc_gc_release_nonterminal_alone", (c_ptr, c_int64), c_int64)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
@@ -2433,6 +2440,17 @@ def _end_alone(o) -> None:
     an int, a float, a complex or bytes frees its cell at once: the count and the flag of a dead
     object would be on words that the free cell uses for itself.
     pcc/proof/lone_death.py."""
+    if _leaf_ends_alone(o) != 0:
+        return
+    tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if (tag == PY_TYPE_TUPLE or tag == PY_TYPE_LIST) and _sequence_ends_alone(o, tag) != 0:
+        return
+    _py_decref_checked_tail(o)
+
+
+def _leaf_ends_alone(o) -> int:
+    """The end of an object that has no references, for _end_alone: 1, or 0
+    with nothing done."""
     tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if (
         (tag == PY_TYPE_STR or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
@@ -2442,10 +2460,50 @@ def _end_alone(o) -> None:
             PY_FLAG_IMMORTAL | PY_FLAG_WEAK_REFERENCED | PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS | 65536
         )) == 0
         and pcc_gc_frees_unnoted() != 0
-        and pcc_allocator_free_live_alone(o) != 0
     ):
-        return
-    _py_decref_checked_tail(o)
+        return pcc_allocator_free_live_alone(o)
+    return 0
+
+
+def _sequence_ends_alone(o, tag: int) -> int:
+    """The end of a tuple or a list whose items stay or are leaves, for
+    _end_alone: 1, or 0 where the long way takes it from here.
+
+    From the last item on, the object gives up each that somebody else has or
+    that has no end of its own to run. No item can come back or make more
+    garbage here, so no depth is counted. The object is then as long as what
+    is left: with another item there, the long way lets go of that one next,
+    and of the rest. pcc/proof/sequence_death.py.
+    """
+    flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (
+        load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) != 1
+        or (flags & (PY_FLAG_IMMORTAL | PY_FLAG_WEAK_REFERENCED | 65536)) != 0
+        or pcc_gc_frees_unnoted() == 0
+        or pcc_gc_defers_last_drops() != 0
+    ):
+        return 0
+    if (flags & PY_FLAG_GC_TRACKED) != 0:
+        py_gc_untrack(o)
+    length_at: int = PYTUPLEOBJECT_LEN_OFFSET
+    items = ptr_add(o, PYTUPLEOBJECT_ITEMS_OFFSET)
+    if tag == PY_TYPE_LIST:
+        length_at = PYLISTOBJECT_LENGTH_OFFSET
+        items = load_ptr(o, PYLISTOBJECT_ITEMS_OFFSET)
+    left: int = pcc_gc_release_nonterminal_alone(items, load_i64(o, length_at))
+    while left > 0:
+        item = load_ptr(items, (left - 1) * C_POINTER_SIZE)
+        # The first of the next 64 may be NULL or a number.
+        if ptr_is_null(item) != 0 or is_tagged_int(item) != 0 or _leaf_ends_alone(item) == 0:
+            break
+        left = pcc_gc_release_nonterminal_alone(items, left - 1)
+    store_i64(o, length_at, left)
+    if left != 0:
+        return 0
+    if tag == PY_TYPE_LIST and ptr_eq(items, ptr_add(o, PYLISTOBJECT_SIZE)) == 0:
+        store_ptr(o, PYLISTOBJECT_ITEMS_OFFSET, null())
+        free(items)
+    return pcc_allocator_free_live_alone(o)
 
 
 def _py_incref_checked_tail(o) -> None:

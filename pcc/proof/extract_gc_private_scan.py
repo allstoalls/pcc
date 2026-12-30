@@ -104,7 +104,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
  'py_class_create.py': {'py_class_new': 'db7e0b27dc2cb6df281f01c0a4364779d65924de97ee01d955806468c68b180b'},
  'py_tuple.py': {'py_tuple_new': '1a4fc3f030e19a837042e34a3f3ee9640d64761297fd098a6d230a91960467ef',
                                   'py_tuple_set_item': 'e6b5e8fce6769de618ab4c1cab940e97390c66a2d24b2afda169bfc91cf7a491',
-                                  'py_tuple_from_owned_roots': '83d078ad46026fb0d97a767c9304e35cc105145cd20dde146e4a6570ebb86309',
+                                  'py_tuple_from_owned_roots': '5a37865770509d87ac0e3d7fff0a4b6b7032ca38511fe124c26c2b5673dfc949',
                                   '_tuple_item_can_participate_in_cycle': 'fd77fe283cb049fada8e37bf170d2a185b80cc707dccdfa4385f4c106898833d',
                                   '_tuple_track_if_needed': '75082fc7971084190b190d01e1e9f918553a1792029ebc81b8d4eac8fa85fadd'},
  'py_capi_collections_runtime.py': {'PyTuple_New': '729e791cd130bc908e9ae00443479ee04996b1c75757576c4238ef5bb73136c5',

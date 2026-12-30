@@ -616,8 +616,9 @@ def test_frontend_post_call_error_check_uses_inline_direct_edge(monkeypatch):
     _text_source, text = generate(direct=False)
     text_labels = re.findall(r"^([A-Za-z_.][^ :]*):", text, re.MULTILINE)
     assert any(label.startswith("call.cont") for label in text_labels)
+    # ``[T(tag)]`` is made by one call here, which has a failure of its own.
     assert (
-        sum(1 for label in text_labels if label.startswith("call.err.cleanup"))
+        sum(1 for label in text_labels if label.startswith("call.err.cleanup")) + 1
         == stats["call_err_cleanup_blocks"]
     )
     assert emit_aarch64_darwin_asm(text, optimize=False)

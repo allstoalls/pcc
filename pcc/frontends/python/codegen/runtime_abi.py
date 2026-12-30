@@ -660,6 +660,8 @@ def _runtime_signatures_part_15():
     "py_dict_update": (_VOID, [_PYOBJ, _PYOBJ], False),
     # ---- Tuple -----------------------------------------------------
     "py_tuple_new": (_PYOBJ, [_I64], False),
+    "py_tuple_of_values": (_PYOBJ, [_PTR, _I64, _I64], False),
+    "py_list_of_values": (_PYOBJ, [_PTR, _I64, _I64], False),
     "py_tuple_from_list": (_PYOBJ, [_PYOBJ], False),
     "py_tuple_from_object": (_PYOBJ, [_PYOBJ], False),
     "py_tuple_from_splat": (_PYOBJ, [_PYOBJ], False),
