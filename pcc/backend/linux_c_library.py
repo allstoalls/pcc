@@ -14,25 +14,25 @@ from .elf_x86_64 import EM_X86_64
 _NAMES = """
     _Exit __assert_fail __cxa_atexit __cxa_finalize __cxa_thread_atexit_impl __errno_location
     __fprintf_chk __memcpy_chk __memmove_chk __memset_chk __snprintf_chk __stack_chk_fail
-    __stack_chk_guard __strcpy_chk __vsnprintf_chk _exit abort abs
-    accept access acos acosf acosh acoshf alarm aligned_alloc arc4random_buf asctime asin asinf
-    asinh asinhf at_quick_exit atan atan2 atan2f atanf atanh atanhf atexit atof atoi atol atoll bcmp
-    bcopy bind bsearch btowc bzero calloc cbrt cbrtf ccos ccosf ccosh ccoshf ceil ceilf cfgetispeed
-    cfgetospeed cfsetispeed cfsetospeed chdir chmod chown cimag cimagf clearerr clock clock_getres
-    clock_gettime close closedir conj conjf connect copysign copysignf cos cosf cosh coshf creal
-    crealf csin csinf csinh csinhf ctan ctanf ctanh ctanhf ctime difftime dirfd dlclose dlerror
-    dlopen dlsym dprintf dup dup2 endpwent erf erfc erfcf erff exit exp exp2 exp2f expf
-    explicit_bzero expm1 expm1f fabs fabsf fchmod fchown fclose fcntl fdim fdimf fdopen fdopendir
-    feof ferror fflush fgetc fgetpos fgets fileno flock floor floorf fma fmaf fmax fmaxf fmin fminf
-    fmod fmodf fnmatch fopen fork fprintf fputc fputs fputwc fputws fread free freopen frexp frexpf
-    fscanf fseek fseeko fsetpos fstat fsync ftell ftello ftruncate fwrite getauxval getc getchar
-    getcwd getdelim getentropy getenv geteuid getgid getline getpagesize getpeername getpid getpwuid
-    getrlimit getrusage getsockname getsockopt gettimeofday getuid gmtime gmtime_r htonl htons hypot
-    hypotf ilogb ilogbf imaxabs index ioctl isalnum isalpha isatty isblank iscntrl isdigit isgraph
-    islower isprint ispunct isspace isupper iswalnum iswalpha iswblank iswcntrl iswctype iswdigit
-    iswgraph iswlower iswprint iswpunct iswspace iswupper iswxdigit isxdigit kill labs ldexp ldexpf
-    listen llabs llrint llrintf llround llroundf localeconv localtime localtime_r log log10 log10f
-    log1p log1pf log2 log2f logb logbf logf lrint lrintf lround lroundf lseek lstat madvise malloc
+    __stack_chk_guard __strcpy_chk __vsnprintf_chk _exit abort abs accept access acos acosf acosh
+    acoshf alarm aligned_alloc arc4random_buf asctime asin asinf asinh asinhf at_quick_exit atan
+    atan2 atan2f atanf atanh atanhf atexit atof atoi atol atoll bcmp bcopy bind bsearch btowc bzero
+    calloc cbrt cbrtf ccos ccosf ccosh ccoshf ceil ceilf cfgetispeed cfgetospeed cfsetispeed
+    cfsetospeed chdir chmod chown cimag cimagf clearerr clock clock_getres clock_gettime close
+    closedir conj conjf connect copysign copysignf cos cosf cosh coshf creal crealf csin csinf csinh
+    csinhf ctan ctanf ctanh ctanhf ctime difftime dirfd dlclose dlerror dlopen dlsym dprintf dup
+    dup2 endpwent erf erfc erfcf erff exit exp exp2 exp2f expf explicit_bzero expm1 expm1f fabs
+    fabsf fchmod fchown fclose fcntl fdim fdimf fdopen fdopendir feof ferror fflush fgetc fgetpos
+    fgets fileno flock floor floorf fma fmaf fmax fmaxf fmin fminf fmod fmodf fnmatch fopen fork
+    fprintf fputc fputs fputwc fputws fread free freopen frexp frexpf fscanf fseek fseeko fsetpos
+    fstat fsync ftell ftello ftruncate fwrite getauxval getc getchar getcwd getdelim getentropy
+    getenv geteuid getgid getline getpagesize getpeername getpid getpwuid getrlimit getrusage
+    getsockname getsockopt gettimeofday getuid gmtime gmtime_r htonl htons hypot hypotf ilogb ilogbf
+    imaxabs index ioctl isalnum isalpha isatty isblank iscntrl isdigit isgraph islower isprint
+    ispunct isspace isupper iswalnum iswalpha iswblank iswcntrl iswctype iswdigit iswgraph iswlower
+    iswprint iswpunct iswspace iswupper iswxdigit isxdigit kill labs ldexp ldexpf listen llabs
+    llrint llrintf llround llroundf localeconv localtime localtime_r log log10 log10f log1p log1pf
+    log2 log2f logb logbf logf lrint lrintf lround lroundf lseek lstat madvise malloc
     malloc_usable_size mblen mbrlen mbrtowc mbsinit mbsrtowcs mbstowcs mbtowc memalign memchr memcmp
     memcpy memmem memmove mempcpy memrchr memset mkdir mkdtemp mkstemp mktime mmap modf modff
     mprotect munmap nan nanf nanosleep nearbyint nearbyintf nextafter nextafterf ntohl ntohs open
@@ -46,19 +46,20 @@ _NAMES = """
     pthread_setspecific pthread_sigmask putc putchar puts putwc putwchar pwrite qsort quick_exit
     raise rand read readdir readlink realloc recv remainder remainderf remove remquo remquof rename
     rewind rewinddir rindex rint rintf rmdir round roundf scalbln scalblnf scalbn scalbnf scanf
-    sched_yield select send setbuf setenv setitimer setlocale setpgid setrlimit setsockopt setvbuf
-    shutdown sigaction sigaddset sigdelset sigemptyset sigfillset sigismember signal sigpending
-    sigprocmask sigsuspend sin sinf sinh sinhf sleep snprintf socket sprintf sqrt sqrtf srand sscanf
-    stat stderr stdin stdout stpcpy stpncpy strcasecmp strcasestr strcat strchr strchrnul strcmp
-    strcoll strcpy strcspn strdup strerror strerror_r strftime strlcat strlcpy strlen strncasecmp
-    strncat strncmp strncpy strndup strnlen strpbrk strrchr strsep strspn strstr strtod strtof
-    strtoimax strtok strtok_r strtol strtoll strtoul strtoull strtoumax strxfrm sysconf system tan
-    tanf tanh tanhf tcdrain tcflow tcflush tcgetattr tcsendbreak tcsetattr time timegm tmpfile
-    tmpnam tolower toupper towlower towupper trunc truncf umask uname ungetc unlink unsetenv usleep
-    utime utimes vfprintf vfscanf vprintf vscanf vsnprintf vsprintf vsscanf waitpid wcrtomb wcscat
-    wcschr wcscmp wcscoll wcscpy wcscspn wcslen wcsncat wcsncmp wcsncpy wcspbrk wcsrchr wcsrtombs
-    wcsspn wcsstr wcstod wcstof wcstok wcstol wcstoll wcstombs wcstoul wcstoull wcsxfrm wctob wctomb
-    wctype wcwidth wmemchr wmemcmp wmemcpy wmemmove wmemset write
+    sched_yield select sem_close sem_destroy sem_getvalue sem_init sem_open sem_post sem_timedwait
+    sem_trywait sem_unlink sem_wait send setbuf setenv setitimer setlocale setpgid setrlimit
+    setsockopt setvbuf shutdown sigaction sigaddset sigdelset sigemptyset sigfillset sigismember
+    signal sigpending sigprocmask sigsuspend sin sinf sinh sinhf sleep snprintf socket sprintf sqrt
+    sqrtf srand sscanf stat stderr stdin stdout stpcpy stpncpy strcasecmp strcasestr strcat strchr
+    strchrnul strcmp strcoll strcpy strcspn strdup strerror strerror_r strftime strlcat strlcpy
+    strlen strncasecmp strncat strncmp strncpy strndup strnlen strpbrk strrchr strsep strspn strstr
+    strtod strtof strtoimax strtok strtok_r strtol strtoll strtoul strtoull strtoumax strxfrm
+    sysconf system tan tanf tanh tanhf tcdrain tcflow tcflush tcgetattr tcsendbreak tcsetattr time
+    timegm tmpfile tmpnam tolower toupper towlower towupper trunc truncf umask uname ungetc unlink
+    unsetenv usleep utime utimes vfprintf vfscanf vprintf vscanf vsnprintf vsprintf vsscanf waitpid
+    wcrtomb wcscat wcschr wcscmp wcscoll wcscpy wcscspn wcslen wcsncat wcsncmp wcsncpy wcspbrk
+    wcsrchr wcsrtombs wcsspn wcsstr wcstod wcstof wcstok wcstol wcstoll wcstombs wcstoul wcstoull
+    wcsxfrm wctob wctomb wctype wcwidth wmemchr wmemcmp wmemcpy wmemmove wmemset write
 """.split()
 _X86_64_NAMES = """
     acoshl acosl asinl atan2l atanl ccoshl ccosl cimagl conjl copysignl creall csinhl csinl

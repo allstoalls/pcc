@@ -144,7 +144,7 @@ def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
         if is_wasm64_triple(target):
             names.append("freestanding_wasm64_libc")
         elif threads:
-            names.append("freestanding_linux_thread_data")
+            names.extend(("freestanding_linux_thread_data", "freestanding_linux_semaphores"))
         if target.startswith(("arm64-", "aarch64-")):
             names.append("freestanding_linux_aarch64")
         if is_x86_64_linux_triple(target):

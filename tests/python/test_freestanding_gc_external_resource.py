@@ -122,9 +122,10 @@ static int64_t threaded_releases = 0;
 #define PCC_EXPECTED_METAL_RELEASE_ERROR (-73)
 #endif
 
-/* The runtime archive has its own. */
-__attribute__((weak)) int32_t pcc_sole_thread = 1;
-__attribute__((weak)) int32_t pcc_counts_alone = 1;
+#ifndef PCC_HARNESS_NO_STDIO /* The runtime archive has its own. */
+int32_t pcc_sole_thread = 1;
+int32_t pcc_counts_alone = 1;
+#endif
 
 int64_t pcc_gc_backend(void) { return selected_backend; }
 void pcc_thread_safepoint(void) {

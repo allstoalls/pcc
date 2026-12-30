@@ -100,6 +100,7 @@ def test_remove_owns_file_and_empty_directory_semantics(tmp_path):
             "pcc_errno_public",
             "pcc_errno_message_into",
             "pcc_errno_set",
+            "pcc_stdio_scan_string",
         }
         if platform.machine() == "x86_64":
             expected.add("pcc_sole_thread")

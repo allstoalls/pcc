@@ -18,12 +18,13 @@ import sys
 import pytest
 
 from pcc.frontends.python.pipeline_targets import host_target_triple
+from pcc.frontends.python.runtime_object_step import cross_module_inline_target
 from pcc.tools.runtime_archive_provenance import verify_runtime_archive_manifest
 
 
 ROOT = Path(__file__).resolve().parents[1]
 TARGET = host_target_triple()
-IMPORTS_ACROSS_MODULES = TARGET.startswith(("arm64-apple-darwin", "aarch64-apple-darwin"))
+IMPORTS_ACROSS_MODULES = cross_module_inline_target(TARGET)
 KERNEL = "freestanding_thread_kernel_pthread"
 
 DEFINER = '''"""Defines a small function and a global that other modules use."""
@@ -73,6 +74,7 @@ DRIVER = '''
 import json, sys
 from pcc.frontends.python import owned_runtime_build as build
 from pcc.frontends.python.pipeline_targets import host_target_triple
+from pcc.frontends.python.runtime_object_step import cross_module_inline_target
 
 steps = {"ir": [], "object": []}
 run = build._build_runtime_modules_in_workers

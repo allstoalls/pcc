@@ -4084,9 +4084,13 @@ class CCodeGenerator(
         """The alignment every target gives a function: one instruction, or a byte on x86."""
         return 1 if "x86_64" in str(self.module.triple) else 4
 
+    def _function_code_placement(self):
+        """The alignment at which the owned emitters place every function."""
+        return 16 if "x86_64" in str(self.module.triple) else 4
+
     def _check_function_alignment(self, decl):
         requested = self._declared_alignment(decl)
-        if requested is not None and requested > self._function_code_alignment():
+        if requested is not None and requested > self._function_code_placement():
             raise CodegenError(f"GNU aligned({requested}) on function '{decl.name}' is not implemented")
 
     @staticmethod
