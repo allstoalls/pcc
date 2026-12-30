@@ -2011,6 +2011,12 @@ def _resize_member(receiver, value):
     size: int = _size_argument(value, 0)
     if py_err_occurred() != 0:
         return null()
+    return py_bytearray_resize(receiver, size)
+
+
+@c_abi_export("py_bytearray_resize")
+def py_bytearray_resize(receiver, size: int):
+    """bytearray.resize: None, NEW, or NULL with an exception."""
     if size < 0:
         message = stack_alloc(80)
         position: int = _append_text(message, 0, cstr("Can only resize to positive sizes, got "))

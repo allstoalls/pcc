@@ -20,7 +20,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HEADER = (ROOT / "utils/fake_libc_include/Python.h").read_text(encoding="utf-8")
 NAMES = sorted(set(re.findall(r"\bPyExc_(\w+)\s*;", HEADER)))
 # They take more arguments than the text that PyErr_SetString passes on.
-TEXT_ONLY = [name for name in NAMES if name not in ("UnicodeDecodeError", "UnicodeEncodeError")]
+TEXT_ONLY = [name for name in NAMES if name not in ("UnicodeDecodeError", "UnicodeEncodeError", "UnicodeTranslateError")]
 
 EXTENSION = r"""
 #define PY_SSIZE_T_CLEAN

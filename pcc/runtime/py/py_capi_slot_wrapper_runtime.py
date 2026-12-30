@@ -1696,7 +1696,7 @@ def pcc_capi_class_fill_slots(type_obj, cls) -> None:
             if iterates != 0 and table == 0 and offset == 224:
                 value = global_addr("PyObject_SelfIter")
             elif iterates != 0 and table == 0 and offset == 232:
-                value = global_addr("PyIter_Next")
+                value = global_addr("pcc_capi_iter_next_slot")
             else:
                 value = _class_slot(type_obj, index, count)
             store_ptr(_table_of(type_obj, table), offset, value)

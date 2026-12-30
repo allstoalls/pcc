@@ -1688,7 +1688,7 @@
         "dcl.dcl",
         "basic"
       ],
-      "scope": "inline constexpr and inline const variables of scalar, array and class type, which are one object for all units, and constexpr objects of class type at namespace scope. A use of the value needs no object. Not inline variables that code can modify, inline pointers and arrays of pointers, or a linkage specification. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "inline constexpr and inline const variables of scalar, array and class type, which are one object for all units, and constexpr objects of class type at namespace scope. A use of the value needs no object. An inline variable in a linkage specification has its language linkage. Not a constexpr object that is not inline and has external linkage, or an extern declaration before the definition. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_inline_variables.py"
       ],
@@ -1696,11 +1696,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:8416710e94e84235c514bdc07990bd6209f7e4ff1a53d1fe3ccf1be0cd1709da",
+        "source_revision": "sha256:b09722ef77487757ba6b4deba7cdca2649c0813b6c9e3a3adb527becb3811386",
         "sources": [
           {
             "path": "pcc/frontends/cpp/inline_variables.py",
-            "sha256": "b6bb9f54fe7fab5bf6a1cade7059aa86293d8d4768b5137356d2e6df6727af9e"
+            "sha256": "0aa037f7d9a7cc6da731f6c456f2b6f0eccc13775ff6e1b57a8134f69c24a1fa"
           }
         ]
       }

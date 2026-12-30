@@ -44,6 +44,7 @@ malloc_c = extern("malloc", (c_int64,), c_ptr)
 free_c = extern("free", (c_ptr,), c_void)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
+py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 PyTuple_GetItem = extern("PyTuple_GetItem", (c_ptr, c_int64), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
@@ -523,30 +524,35 @@ def _as_class(type_obj) -> c_ptr:
 
 
 def _class_tuple(types) -> c_ptr:
+    """``types`` itself, as in CPython, where a type answers with its own
+    tuple and C code can change that. Each entry becomes its Python value.
+    The readers of the tuple ask PyTuple_GetItem, which gives the type back."""
     if ptr_is_null(types) or load_i32(types, 8) != PY_TYPE_TUPLE:
         return null()
     count: int = py_tuple_len(types)
-    result = py_tuple_new(count)
-    if ptr_is_null(result):
-        return null()
     index: int = 0
     while index < count:
-        entry = _as_class(PyTuple_GetItem(types, index))
-        py_tuple_set_item(result, index, entry)
-        py_decref(entry)
+        held = py_tuple_get(types, index)
+        if load_i32(held, 8) != PY_TYPE_CLASS:
+            entry = _as_class(held)
+            if not ptr_eq(entry, held):
+                py_tuple_set_item(types, index, entry)
+            py_decref(entry)
+        py_decref(held)
         index += 1
-    return result
+    py_incref(types)
+    return types
 
 
 @c_abi_typed_export("pcc_capi_type_mro_classes", "ptr", ("ptr",))
 def pcc_capi_type_mro_classes(type_obj) -> c_ptr:
-    """NEW tuple: ``cls.__mro__`` of a C type."""
+    """NEW reference: ``cls.__mro__`` of a C type."""
     return _class_tuple(load_ptr(type_obj, 352))
 
 
 @c_abi_typed_export("pcc_capi_type_bases_classes", "ptr", ("ptr",))
 def pcc_capi_type_bases_classes(type_obj) -> c_ptr:
-    """NEW tuple: ``cls.__bases__`` of a C type."""
+    """NEW reference: ``cls.__bases__`` of a C type."""
     return _class_tuple(load_ptr(type_obj, 344))
 
 

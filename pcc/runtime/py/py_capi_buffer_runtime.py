@@ -22,7 +22,8 @@ Owned surface (stable C ABI names):
 
   PyObject_CheckBuffer, PyObject_GetBuffer, PyByteArray_FromStringAndSize,
   PyMemoryView_Check,
-  PyMemoryView_FromObject, PyMemoryView_FromMemory
+  PyMemoryView_FromObject, PyMemoryView_FromMemory, PyMemoryView_GetContiguous,
+  PyBuffer_IsContiguous
 
 py_memoryview_new takes the views of extension objects from
 pcc_capi_exporter_view. The base of such a view is a private tracked owner of the
@@ -103,6 +104,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_buffer_method_view = extern("py_buffer_method_view", (c_ptr,), c_ptr)
 py_memoryview_format = extern("py_memoryview_format", (c_ptr,), c_ptr)
 py_memoryview_tobytes = extern("py_memoryview_tobytes", (c_ptr,), c_ptr)
+py_memoryview_tobytes_in_order = extern("py_memoryview_tobytes_in_order", (c_ptr, c_int64), c_ptr)
 py_obj_special_state = extern("py_obj_special_state", (c_ptr, c_ptr), c_int64)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
@@ -678,6 +680,99 @@ def PyMemoryView_FromMemory(mem, size: int, flags: int) -> c_ptr:
     view = py_memoryview_new(base)
     py_decref(base)
     return view
+
+
+def _contiguous_strides(strides, shape, ndim: int, itemsize: int, fortran: int) -> None:
+    """The strides of ``ndim`` dimensions without gaps, in Fortran or in C order."""
+    step: int = itemsize
+    done: int = 0
+    while done < ndim:
+        axis: int = done if fortran != 0 else ndim - 1 - done
+        store_i64(strides, axis * 8, step)
+        step = step * load_i64(shape, axis * 8)
+        done = done + 1
+
+
+@c_abi_typed_export("PyMemoryView_GetContiguous", "ptr", ("ptr", "i32", "i32"))
+def PyMemoryView_GetContiguous(obj, buffertype: int, order: int) -> c_ptr:
+    """memoryobject.c: a view of ``obj`` itself when that is contiguous, else a
+    read-only view of a copy in the order asked for."""
+    order = order & 0xFF  # A C char.
+    view = PyMemoryView_FromObject(obj)
+    if ptr_is_null(view):
+        return null()
+    if buffertype == 0x0200 and load_i32(view, PYMEMORYVIEWOBJECT_READONLY_OFFSET) != 0:  # PyBUF_WRITE
+        py_raise_owned(py_exc_new(62, cstr("underlying buffer is not writable")))  # PY_EXC_BUFFERERROR
+        py_decref(view)
+        return null()
+    contiguous: int = 0
+    if order != 70:  # 'F'
+        contiguous = py_memoryview_is_contiguous(view)
+    if contiguous == 0 and order != 67:  # 'C'
+        contiguous = py_memoryview_is_fortran_contiguous(view)
+    if contiguous != 0:
+        return view
+    if buffertype == 0x0200:
+        py_raise_owned(py_exc_new(62, cstr("writable contiguous buffer requested for a non-contiguous object.")))
+        py_decref(view)
+        return null()
+    fortran: int = 1 if order == 70 else 0
+    copied = py_memoryview_tobytes_in_order(view, fortran)
+    result = null()
+    if not ptr_is_null(copied):
+        ndim: int = load_i32(view, PYMEMORYVIEWOBJECT_NDIM_OFFSET)
+        itemsize: int = load_i64(view, PYMEMORYVIEWOBJECT_ITEMSIZE_OFFSET)
+        shape = ptr_add(view, PYMEMORYVIEWOBJECT_DIMS_OFFSET)
+        strides = stack_alloc(512)  # 64 dimensions
+        _contiguous_strides(strides, shape, ndim, itemsize, fortran)
+        result = pcc_memoryview_over_strided_items(
+            copied, py_bytes_data_ptr(copied), py_memoryview_format(view), itemsize, 1, ndim, shape, strides,
+            load_i64(view, PYMEMORYVIEWOBJECT_NBYTES_OFFSET))
+        py_decref(copied)
+    py_decref(view)
+    return result
+
+
+def _buffer_has_strides(view, fortran: int) -> int:
+    """Whether a Py_buffer's strides are those of one run of memory in the given order."""
+    strides = load_ptr(view, 56)
+    shape = load_ptr(view, 48)
+    ndim: int = load_i32(view, 36)
+    if ptr_is_null(strides):
+        # C order by definition; Fortran order too when one dimension at most has several items.
+        if fortran == 0 or ndim <= 1:
+            return 1
+        several: int = 0
+        axis: int = 0
+        while axis < ndim:
+            if load_i64(shape, axis * 8) > 1:
+                several = several + 1
+            axis = axis + 1
+        return 1 if several <= 1 else 0
+    step: int = load_i64(view, 24)
+    done: int = 0
+    while done < ndim:
+        axis = done if fortran != 0 else ndim - 1 - done
+        items: int = load_i64(shape, axis * 8)
+        if items > 1 and load_i64(strides, axis * 8) != step:
+            return 0
+        step = step * items
+        done = done + 1
+    return 1
+
+
+@c_abi_typed_export("PyBuffer_IsContiguous", "i32", ("ptr", "i32"))
+def PyBuffer_IsContiguous(view, order: int) -> int:
+    order = order & 0xFF  # A C char.
+    if not ptr_is_null(load_ptr(view, 64)):  # suboffsets
+        return 0
+    if load_i64(view, 16) == 0:
+        return 1 if order == 67 or order == 70 or order == 65 else 0
+    if (order == 67 or order == 65) and _buffer_has_strides(view, 0) != 0:
+        return 1
+    if (order == 70 or order == 65) and _buffer_has_strides(view, 1) != 0:
+        return 1
+    return 0
 
 
 # --- pcc_PyMemoryView_GET_BASE ---------------------------------------

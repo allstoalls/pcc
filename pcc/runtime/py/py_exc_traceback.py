@@ -72,6 +72,8 @@ _RECORD_IN_CHAIN = 2
 _RECORD_IS_LINK = 4
 
 fflush = extern("fflush", (c_ptr,), c_int32)
+c_exit = extern("exit", (c_int32,), c_void)
+py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
 pcc_thread_blocking_leave = extern("pcc_thread_blocking_leave", (c_int64,), c_void)
 getpid = extern("pcc_platform_getpid", (), c_int64)
@@ -2418,6 +2420,87 @@ def _run_excepthook(exc) -> int:
     py_cleanup_one_root_preserving_exception(held)
     pcc_gc_frame_leave(slots)
     return ran
+
+
+def _end_program(status: int) -> None:
+    """Leave the process as the end of the main program does: the same calls of
+    the imported modules, in the same order (_PROGRAM_END_CALLS)."""
+    index: int = 0
+    while index < 3:
+        owner = cstr("threading")
+        name = cstr("_shutdown")
+        if index == 1:
+            owner = cstr("atexit")
+            name = cstr("_run_exitfuncs")
+        elif index == 2:
+            owner = cstr("_posix_programs")
+            name = cstr("_forget_fork_hooks")
+        module = py_sys_modules_import_cached(owner)
+        if ptr_is_null(module) == 0:
+            function = py_obj_getattr(module, name)
+            args = py_tuple_new(0)
+            if ptr_is_null(function) == 0 and ptr_is_null(args) == 0:
+                result = py_obj_call(function, args, null())
+                if ptr_is_null(result) == 0:
+                    py_decref(result)
+            if ptr_is_null(args) == 0:
+                py_decref(args)
+            if ptr_is_null(function) == 0:
+                py_decref(function)
+            py_decref(module)
+        py_clear_exception()
+        index = index + 1
+    fflush(null())
+    c_exit(status)
+
+
+def _set_sys_last(exc) -> None:
+    """sys.last_exc and the three older names for the exception ``exc``."""
+    module = py_sys_modules_import_cached(cstr("sys"))
+    if ptr_is_null(module) == 0:
+        kind = py_obj_getattr(exc, cstr("__class__"))
+        traceback = py_obj_getattr(exc, cstr("__traceback__"))
+        py_obj_setattr(module, cstr("last_exc"), exc)
+        py_obj_setattr(module, cstr("last_value"), exc)
+        if ptr_is_null(kind) == 0:
+            py_obj_setattr(module, cstr("last_type"), kind)
+            py_decref(kind)
+        if ptr_is_null(traceback) == 0:
+            py_obj_setattr(module, cstr("last_traceback"), traceback)
+            py_decref(traceback)
+        py_decref(module)
+    py_clear_exception()
+
+
+@c_abi_export("py_err_print")
+def py_err_print(set_sys_last: int) -> None:
+    """PyErr_PrintEx: print the pending exception and clear it. SystemExit ends
+    the program instead, as an uncaught one does."""
+    exc = py_current_exception()
+    if ptr_is_null(exc) != 0:
+        return
+    system_exit = py_exc_builtin_class(53)  # PY_EXC_SYSTEMEXIT
+    if ptr_is_null(system_exit) == 0 and py_exc_matches(exc, system_exit) != 0:
+        status: int = py_exc_handle_uncaught(exc)
+        py_clear_exception()
+        _end_program(status)
+        return
+    slots = stack_alloc(_TB_SLOT_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _TB_SLOT_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_traceback_owned_map"), slots)
+    held = ptr_add(slots, _TB_EXCEPTION * C_POINTER_SIZE)
+    # The exception leaves the thread state: an attribute read answers nothing
+    # while one is pending.
+    py_incref(exc)
+    pcc_gc_store_root(held, exc)
+    py_clear_exception()
+    if set_sys_last != 0:
+        _set_sys_last(load_ptr(held, 0))
+    if _run_excepthook(load_ptr(held, 0)) == 0:
+        py_exc_print_unhandled(load_ptr(held, 0))
+    py_clear_exception()
+    py_cleanup_one_root_preserving_exception(held)
+    pcc_gc_frame_leave(slots)
 
 
 @c_abi_export("py_err_report_ignored")

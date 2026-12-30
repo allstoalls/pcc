@@ -191,6 +191,15 @@ def pcc_capi_datetime_field(value, name) -> int:
     return number
 
 
+@c_abi_typed_export("pcc_capi_datetime_tzinfo", "ptr", ("ptr",))
+def pcc_capi_datetime_tzinfo(value) -> c_ptr:
+    """The time zone of a datetime or time, BORROWED from it as the macros give it."""
+    zone = PyObject_GetAttrString(value, cstr("_tzinfo"))
+    if ptr_is_null(zone) == 0:
+        py_decref(zone)
+    return zone
+
+
 def _publish_type(module, name, offset: int) -> int:
     kind = py_obj_getattr(module, name)
     if ptr_is_null(kind) != 0:

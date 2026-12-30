@@ -74,7 +74,18 @@ extern PyDateTime_CAPI *PyDateTimeAPI;
     PyDateTimeAPI->Date_FromTimestamp(                                   \
         (PyObject *)(PyDateTimeAPI->DateType), (args))
 
+/* Objects of the date types: the class, then a word for each __slots__ name in
+ * stdlib/datetime.py. Read them with the macros below. */
+typedef struct { PyObject_HEAD void *__class; void *__slots[4]; } PyDateTime_Delta;
+typedef struct { PyObject_HEAD void *__class; } PyDateTime_TZInfo;
+typedef struct { PyObject_HEAD void *__class; void *__slots[4]; } PyDateTime_Date;
+typedef struct { PyObject_HEAD void *__class; void *__slots[7]; } PyDateTime_Time;
+typedef struct { PyObject_HEAD void *__class; void *__slots[10]; } PyDateTime_DateTime;
+
 int pcc_capi_datetime_field(PyObject *value, const char *name);
+PyObject *pcc_capi_datetime_tzinfo(PyObject *value);
+#define PyDateTime_DATE_GET_TZINFO(o) pcc_capi_datetime_tzinfo((PyObject *)(o))
+#define PyDateTime_TIME_GET_TZINFO(o) pcc_capi_datetime_tzinfo((PyObject *)(o))
 #define _PCC_DATE_FIELD(o, name) pcc_capi_datetime_field((PyObject *)(o), (name))
 #define PyDateTime_GET_YEAR(o) _PCC_DATE_FIELD((o), "year")
 #define PyDateTime_GET_MONTH(o) _PCC_DATE_FIELD((o), "month")

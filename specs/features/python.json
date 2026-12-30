@@ -471,6 +471,41 @@
       "id": "builtins.vars",
       "title": "Object and local namespaces",
       "url": "https://docs.python.org/3.15/library/functions.html#vars"
+    },
+    {
+      "id": "capi.object-helpers",
+      "title": "Unicode objects and formats",
+      "url": "https://docs.python.org/3.15/c-api/unicode.html#c.PyUnicode_FromFormat"
+    },
+    {
+      "id": "capi.iteration",
+      "title": "Iterator protocol: PyIter_Send",
+      "url": "https://docs.python.org/3.15/c-api/iter.html#c.PyIter_Send"
+    },
+    {
+      "id": "capi.datetime",
+      "title": "DateTime objects",
+      "url": "https://docs.python.org/3.15/c-api/datetime.html"
+    },
+    {
+      "id": "capi.tuple-items",
+      "title": "Tuple items without checks",
+      "url": "https://docs.python.org/3.15/c-api/tuple.html#c.PyTuple_SET_ITEM"
+    },
+    {
+      "id": "datamodel.awaitable-objects",
+      "title": "Awaitable objects",
+      "url": "https://docs.python.org/3.15/reference/datamodel.html#awaitable-objects"
+    },
+    {
+      "id": "datamodel.object-init",
+      "title": "object.__init__",
+      "url": "https://docs.python.org/3.15/reference/datamodel.html#object.__init__"
+    },
+    {
+      "id": "library.iterator-types",
+      "title": "Iterator types",
+      "url": "https://docs.python.org/3.15/library/stdtypes.html#iterator-types"
     }
   ],
   "features": [
@@ -4293,6 +4328,280 @@
           {
             "path": "pcc/frontends/python/codegen/method_call_fallback_lowering.py",
             "sha256": "44267ab3b609e959678f863b964acf56ffda0bc8d3740f78dc89bd6805d552e9"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-object-helpers",
+      "title": "Set, bytes, Unicode, buffer and slice helpers for extensions",
+      "chapter_ids": [
+        "capi.object-helpers"
+      ],
+      "scope": "A dynamically loaded extension uses sequence slices, set removal, bytes resizing, UTF-16 decoding, contiguous buffer copies and native-owned objects with CPython's results and errors. PyUnicode_FromFormat takes every documented conversion with its flags, width and precision, has no limit on the length of its result and refuses an unknown conversion with SystemError.",
+      "tests": [
+        "tests/python/test_capi_extension_programs.py::test_cpython_reference",
+        "tests/python/test_capi_extension_programs.py::test_owned_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:398c4897112c1e7f6737c39798829ad7e77f07d7672e0234368affbcb966115a",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_buffer_runtime.py",
+            "sha256": "9a2aee9f45e1dd53cf1c96188ea670fb6887f06d3a61139b88c5f4df35295006"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_exc_runtime.py",
+            "sha256": "c49d28084f18706f51c1b7716d2a4f4ccf4c5dc1d778390560021db6beddc3b4"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_misc_runtime.py",
+            "sha256": "f01787dc5938dbee9ad5a9f122a404f03657ad0b6373ab8be046112306ff58e6"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_sequence_runtime.py",
+            "sha256": "205e500d68642451e6a349acd881062cc87a14014aca19936237fee007707341"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_set_runtime.py",
+            "sha256": "e715773e55822a48f6145178e7b871bc02eee80a116074248083a444bdb7b6f0"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_descriptor_runtime.py",
+            "sha256": "33ac8e945e21811f2751b18c25aebc032989f08154652b350127ed6a9a7c301a"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_unicode_runtime.py",
+            "sha256": "6d29a5a8a8e47897cad5d4bf03e8c89e0e32422f917bf3ca2262836db8045c0e"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_unicode_writer_runtime.py",
+            "sha256": "8fffdd9fb9dbb48b766d302b57822739833bc4c238b78c9d25756a02aeb499b2"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "7c8a074b320e53c51eb1b596200ffa4c4295d3018eec4e026e468ec8c675212a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-send",
+      "title": "Generator results through tp_iternext and PyIter_Send",
+      "chapter_ids": [
+        "capi.iteration"
+      ],
+      "scope": "An extension that steps a generator, a coroutine or another iterator gets each item and then the returned value, through the tp_iternext slot as a StopIteration with the value and through PyIter_Send as PYGEN_RETURN. An exception of the body is passed on.",
+      "tests": [
+        "tests/python/test_capi_extension_programs.py::test_cpython_reference",
+        "tests/python/test_capi_extension_programs.py::test_owned_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a2c4ded07b5dbaf9c38897e9cee16d551afaf456e38f1e28e93cc980c191e4f7",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_seqiter_runtime.py",
+            "sha256": "a4cec08abe14cd1fb7fc994d19efbd28aec3aa7de679952d12701acfb6b0b0f5"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "7c8a074b320e53c51eb1b596200ffa4c4295d3018eec4e026e468ec8c675212a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-type-tuples",
+      "title": "Identity of tp_bases and tp_mro and direct tuple writes",
+      "chapter_ids": [
+        "capi.tuple-items"
+      ],
+      "scope": "Every read of tp_bases and tp_mro of a class gives the same tuple object, and PyTuple_SET_ITEM through the address of the first item stores into the tuple that Python code then reads.",
+      "tests": [
+        "tests/python/test_capi_extension_programs.py::test_cpython_reference",
+        "tests/python/test_capi_extension_programs.py::test_owned_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0307d6a56881fac02afc094339840747e31fb6d6e9e1816bb30711c1e0c486a6",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_collections_runtime.py",
+            "sha256": "b86455df978ad9be93b9f80cd5cf35d8504c35c7be31630788ff02ec39c353ba"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_inherit_runtime.py",
+            "sha256": "55dbb8e6cddb984bf05bf15e8d63befa2666691433c85e3cd123168fa4aab02d"
+          },
+          {
+            "path": "utils/fake_libc_include/Python.h",
+            "sha256": "7c8a074b320e53c51eb1b596200ffa4c4295d3018eec4e026e468ec8c675212a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-datetime-layout",
+      "title": "Sizes of the datetime structures",
+      "chapter_ids": [
+        "capi.datetime"
+      ],
+      "scope": "sizeof of each PyDateTime structure and the tp_basicsize of its class have CPython's values, so the import checks of a Cython module accept them. The fields are read through the documented macros.",
+      "tests": [
+        "tests/python/test_capi_datetime.py::test_cpython_reference",
+        "tests/python/test_capi_datetime.py::test_owned_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a2c089847675620bb2c6a7983575be5e7c8efecafd74421248f6fac978034083",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_datetime_runtime.py",
+            "sha256": "5ef5cda1bce4849f4893315c5561d310557de8be93baee496632a3fc7a6a331a"
+          },
+          {
+            "path": "utils/fake_libc_include/datetime.h",
+            "sha256": "fc557b6523677a49e64548bfbce08800d677f0cf48e907098292909a83ab7d08"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.cython-string-tables",
+      "title": "Modules named by the string tables of Cython 3.3",
+      "chapter_ids": [
+        "capi.cython-modules"
+      ],
+      "scope": "The compile-time search for the modules that an extension imports reads the names in the packed string tables of Cython 3.3 and brings these modules into the program.",
+      "tests": [
+        "tests/python/test_native_extension_module_discovery.py::test_lzss_string_table_gives_its_names",
+        "tests/python/test_native_extension_module_discovery.py::test_packed_names_bring_in_the_compiled_modules"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0a5b1a9a52415bf801a24d4994279a1b67b3e05f9c9d7da49ed4c859de0e9f8b",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_dependency_closure.py",
+            "sha256": "d13b9cd0ef2a86677e08c3e2e7b8510da98d68d631649a70924fa6bd40dac61a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.iterator-class-members",
+      "title": "Stepping methods on the classes of iterators, generators and coroutines",
+      "chapter_ids": [
+        "library.iterator-types",
+        "datamodel.awaitable-objects"
+      ],
+      "scope": "The classes of builtin iterators have __iter__ and __next__, those of generators and coroutines also send, throw and close, with CPython's checks of the receiver. coroutine.__await__ gives a coroutine_wrapper that steps the coroutine and is an Iterator and a Generator for collections.abc.",
+      "tests": [
+        "tests/python/test_iterator_class_members.py::test_iterator_class_members_match_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ca9b76f0a08404c1cf3d4e184c933d422c0004fb9a1b4131797537ab749c9561",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_coroutine.py",
+            "sha256": "bcbca0ff60601fe7fc6a5b3018b94a89440001897783d1783e539de5696d13c4"
+          },
+          {
+            "path": "pcc/runtime/py/py_iter.py",
+            "sha256": "3ce6a78edacd25cd53206ec318557c687e93f4700e4dbffd7b7259e578957326"
+          },
+          {
+            "path": "pcc/runtime/py/py_iter_hint.py",
+            "sha256": "777040f505037c2db8084c7d03444be7dc8df0dfcb6ad5e8b2ebe44cdc00461e"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
+            "sha256": "bbdf2ad1ffbab2841f22e9be04db54f1420eb2c27967a0fab9da9fcf63fe8c3e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.init-through-descriptor",
+      "title": "An __init__ that is not a plain function",
+      "chapter_ids": [
+        "datamodel.object-init",
+        "datamodel.descriptor-invocation",
+        "datamodel.class-creation"
+      ],
+      "scope": "Construction binds __init__ as an attribute of the class when it is a descriptor, a staticmethod, a classmethod, a partialmethod, a callable instance or None, for ordinary classes, subclasses of builtin types and metaclasses. A class statement without bases hands its metaclass an empty tuple.",
+      "tests": [
+        "tests/python/test_init_through_descriptor.py::test_init_binds_like_any_attribute"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:f0ad080fa09a8d286107ec3808d2e853718fde2bbb7f0e9cec9bfc723c50fd4b",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/class_gen.py",
+            "sha256": "7568bca1114fc24ffbc9079ee25da87d6a3d72a4100c16a1d043a8635efc302f"
+          },
+          {
+            "path": "pcc/runtime/py/py_class.py",
+            "sha256": "5533afe69b0693a91b4f544a53358ee975099cf9355dec5310be13f64a48f741"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_special.py",
+            "sha256": "f1e0204bc8f22a37bf0478069d422a9538ba8867bf625ea3dc96d2448ed433ae"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
+            "sha256": "bbdf2ad1ffbab2841f22e9be04db54f1420eb2c27967a0fab9da9fcf63fe8c3e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.operators.foreign-operand",
+      "title": "Operators between a program's class and an extension type",
+      "chapter_ids": [
+        "datamodel.emulating-numeric-types"
+      ],
+      "scope": "An arithmetic operator with an instance of a program's class as one operand asks the number slots of an extension type on the other side, then looks up __op__ and __rop__ in the order of CPython, and reports both types when none applies.",
+      "tests": [
+        "tests/python/test_capi_extension_programs.py::test_cpython_reference",
+        "tests/python/test_capi_extension_programs.py::test_owned_extension",
+        "tests/python/test_binary_dunder_dispatch_runtime.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:3811c5a7493999225af0e2956cc4cdecc671f857ae211e8d1f1cf5bd53cb8122",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/expr_dispatch_lowering.py",
+            "sha256": "1704bf903a5fe2969bed55fc1618fa54a8cbaffda615597f841bb5dfc2c1d7fe"
           }
         ]
       },

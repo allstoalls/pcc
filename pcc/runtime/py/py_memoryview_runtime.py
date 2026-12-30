@@ -866,6 +866,12 @@ def _tobytes(view, fortran: int):
     return result
 
 
+@c_abi_export("py_memoryview_tobytes_in_order")
+def py_memoryview_tobytes_in_order(view, fortran: int):
+    """py_memoryview_tobytes, in Fortran order when ``fortran`` is set."""
+    return _tobytes(view, fortran)
+
+
 @c_abi_export("py_memoryview_tobytes")
 def py_memoryview_tobytes(view):
     """The view's elements in C order as bytes, NEW; NULL with ValueError

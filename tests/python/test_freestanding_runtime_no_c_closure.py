@@ -2360,6 +2360,7 @@ def test_c_api_exception_runtime_is_owned_by_pcc_python(
         "PyErr_WarnFormat",
         "PyErr_WriteUnraisable",
         "PyErr_Print",
+        "PyErr_PrintEx",
         "PyErr_CheckSignals",
         "PyErr_Format",
         "PyErr_FormatV",
@@ -3336,6 +3337,8 @@ def test_c_api_unicode_thin_wrappers_are_owned_by_pcc_python(
         "PyUnicode_DecodeASCII",
         "PyUnicode_DecodeLatin1",
         "PyUnicode_DecodeUTF8",
+        "PyUnicode_DecodeUTF16",
+        "PyUnicode_Equal",
         "PyUnicode_FromEncodedObject",
         "PyUnicode_FromKindAndData",
         "PyUnicode_FromOrdinal",
@@ -3386,6 +3389,8 @@ def test_c_api_set_surface_is_owned_by_pcc_python(
         "PySet_Add",
         "PySet_Contains",
         "PySet_Discard",
+        "PySet_Clear",
+        "PySet_Pop",
         "PySet_Size",
         "PySet_Check",
         "PySet_CheckExact",
@@ -3406,6 +3411,10 @@ def test_c_api_misc_surface_is_owned_by_pcc_python(
         "PyException_SetContext",
         "PyException_GetTraceback",
         "PyException_SetTraceback",
+        "PyException_GetCause",
+        "PyException_GetContext",
+        "PyException_GetArgs",
+        "PyException_SetArgs",
         "PyInterpreterState_Main",
         "PyInterpreterState_Get",
         "PyInterpreterState_GetID",
@@ -3563,6 +3572,9 @@ def test_c_api_sequence_surface_is_owned_by_pcc_python(
         "PySequence_Size",
         "PySequence_Length",
         "PySequence_GetItem",
+        "PySequence_GetSlice",
+        "PySequence_SetSlice",
+        "PySequence_DelSlice",
         "PySequence_SetItem",
         "PySequence_Contains",
         "PySequence_Concat",
@@ -3695,6 +3707,8 @@ def test_c_api_buffer_surface_is_owned_by_pcc_python(
         "PyMemoryView_Check",
         "PyMemoryView_FromObject",
         "PyMemoryView_FromMemory",
+        "PyMemoryView_GetContiguous",
+        "PyBuffer_IsContiguous",
         "pcc_PyMemoryView_GET_BASE",
         "pcc_PyMemoryView_GET_BUFFER",
     ):
@@ -3861,6 +3875,7 @@ def test_c_api_seqiter_surface_is_owned_by_pcc_python(
         "pcc_capi_seqiter_next",
         "pcc_capi_seqiter_dealloc",
         "pcc_capi_seqiter_traverse",
+        "pcc_capi_iter_next_slot",
     ):
         assert owners[symbol] == expected_owner, symbol
 
@@ -4117,6 +4132,7 @@ def test_c_api_recovered_drift_symbols_are_owned_by_pcc_python(
         "PyIter_Check": "py_capi_seqiter_runtime.o",
         "PyIter_Next": "py_capi_seqiter_runtime.o",
         "PyIter_NextItem": "py_capi_seqiter_runtime.o",
+        "PyIter_Send": "py_capi_seqiter_runtime.o",
     }
     for symbol, owner in expected.items():
         assert owners.get(symbol) == {owner}, symbol

@@ -17,11 +17,11 @@ NAMES = sorted(set(re.findall(r"\bPyExc_(\w+)\s*;", HEADER.read_text())))
 
 
 def _cases():
-    # NumPy publishes Exception as "error". Also check IOError's alias
-    # and every other data symbol exposed by the PCC header.
+    # NumPy publishes Exception as "error". Also check the two aliases of
+    # OSError and every other data symbol exposed by the PCC header.
     for name in NAMES:
         key = "error" if name == "Exception" else "export_" + name
-        yield key, name, "OSError" if name == "IOError" else name
+        yield key, name, "OSError" if name in ("IOError", "EnvironmentError") else name
 
 
 EXTENSION = r"""

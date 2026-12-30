@@ -275,6 +275,7 @@ GENERIC_ABSTRACT_PROTOCOL_SYMBOLS = [
     "PyObject_GetIter",
     "PyIter_Next",
     "PyIter_NextItem",
+    "PyIter_Send",
     "PyIter_Check",
     "PySequence_Contains",
     "PySequence_SetItem",

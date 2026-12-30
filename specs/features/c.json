@@ -46,6 +46,11 @@
       "id": "darwin.mach-task",
       "title": "Mach task interfaces",
       "url": "https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/task.defs"
+    },
+    {
+      "id": "c23.integer-constants",
+      "title": "Integer constants",
+      "url": "https://www.open-std.org/jtc1/sc22/wg14/www/docs/n3220.pdf"
     }
   ],
   "features": [
@@ -253,6 +258,32 @@
           {
             "path": "utils/fake_libc_include/mach/task.h",
             "sha256": "e36c97aef642e6ea1901a7058ec798c959acae1e9ba248e80b9aa272b154d64d"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.large-decimal-constants",
+      "title": "Decimal constants beyond the range of long long",
+      "chapter_ids": [
+        "c23.integer-constants"
+      ],
+      "scope": "A decimal constant above the range of long long that fits 64 bits has no standard type. As in GCC and Clang it takes unsigned long long with one warning, in constant expressions, initializers, casts and ordinary code. A wider constant is an error.",
+      "tests": [
+        "tests/c/test_large_integer_literals.py::test_the_type_of_a_large_literal",
+        "tests/c/test_large_integer_literals.py::test_a_literal_wider_than_64_bits_is_refused",
+        "tests/c/test_large_integer_literals.py::test_a_program_with_large_literals"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a365135e287eaae76961c38340e2d624e868fd2b620092fe0ae1840fd6a66da3",
+        "sources": [
+          {
+            "path": "pcc/frontends/c/c_abi_layout.py",
+            "sha256": "a9f645c4554bd7854f83e5dae3b00aed1fb3f5c49222f8ea8887f6ab564fd270"
           }
         ]
       },

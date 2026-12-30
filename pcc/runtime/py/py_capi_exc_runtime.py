@@ -19,7 +19,7 @@ Owned surface (stable C ABI names):
          PyErr_GetHandledException, PyErr_SetHandledException,
          PyErr_GetExcInfo, PyErr_SetExcInfo, PyTraceBack_Here,
          PyErr_NewException, PyErr_WarnEx, PyErr_WarnFormat,
-         PyErr_WriteUnraisable, PyErr_Print, PyErr_CheckSignals,
+         PyErr_WriteUnraisable, PyErr_Print, PyErr_PrintEx, PyErr_CheckSignals,
          PyErr_Format, PyErr_FormatV, PyErr_NormalizeException,
          PyUnicode_FromFormat, PyUnicode_FromFormatV
 
@@ -54,6 +54,7 @@ from pcc.unsafe import (
     atomic_store_i32,
     cstr,
     define_global_i32,
+    define_global_i64_array,
     define_global_ptr_array,
     define_global_ptr_to_global,
     free,
@@ -128,7 +129,7 @@ PyException_GetTraceback = extern("PyException_GetTraceback", (c_ptr,), c_ptr)
 PyException_SetTraceback = extern("PyException_SetTraceback", (c_ptr, c_ptr), c_int32)
 pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 py_cleanup_one_root_preserving_exception = extern("py_cleanup_one_root_preserving_exception", (c_ptr,), c_void)
-py_exc_print_unhandled = extern("py_exc_print_unhandled", (c_ptr,), c_void)
+py_err_print = extern("py_err_print", (c_int64,), c_void)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
@@ -197,6 +198,35 @@ define_global_i32("pcc_capi_user_warning_sentinel", 0)
 define_global_i32("pcc_capi_runtime_warning_sentinel", 0)
 define_global_i32("pcc_capi_deprecation_warning_sentinel", 0)
 define_global_i32("pcc_capi_future_warning_sentinel", 0)
+define_global_i32("pcc_capi_pending_deprecation_warning_sentinel", 0)
+define_global_i32("pcc_capi_syntax_warning_sentinel", 0)
+define_global_i32("pcc_capi_unicode_warning_sentinel", 0)
+define_global_i32("pcc_capi_bytes_warning_sentinel", 0)
+define_global_i32("pcc_capi_encoding_warning_sentinel", 0)
+define_global_i32("pcc_capi_resource_warning_sentinel", 0)
+define_global_i32("pcc_capi_file_not_found_error_sentinel", 0)
+define_global_i32("pcc_capi_file_exists_error_sentinel", 0)
+define_global_i32("pcc_capi_permission_error_sentinel", 0)
+define_global_i32("pcc_capi_is_a_directory_error_sentinel", 0)
+define_global_i32("pcc_capi_not_a_directory_error_sentinel", 0)
+define_global_i32("pcc_capi_process_lookup_error_sentinel", 0)
+define_global_i32("pcc_capi_child_process_error_sentinel", 0)
+define_global_i32("pcc_capi_timeout_error_sentinel", 0)
+define_global_i32("pcc_capi_interrupted_error_sentinel", 0)
+define_global_i32("pcc_capi_blocking_io_error_sentinel", 0)
+define_global_i32("pcc_capi_connection_error_sentinel", 0)
+define_global_i32("pcc_capi_broken_pipe_error_sentinel", 0)
+define_global_i32("pcc_capi_connection_aborted_error_sentinel", 0)
+define_global_i32("pcc_capi_connection_refused_error_sentinel", 0)
+define_global_i32("pcc_capi_connection_reset_error_sentinel", 0)
+define_global_i32("pcc_capi_syntax_error_sentinel", 0)
+define_global_i32("pcc_capi_indentation_error_sentinel", 0)
+define_global_i32("pcc_capi_tab_error_sentinel", 0)
+define_global_i32("pcc_capi_eof_error_sentinel", 0)
+define_global_i32("pcc_capi_system_exit_sentinel", 0)
+define_global_i32("pcc_capi_keyboard_interrupt_sentinel", 0)
+define_global_i32("pcc_capi_unicode_translate_error_sentinel", 0)
+define_global_i32("pcc_capi_environment_error_sentinel", 0)
 
 define_global_ptr_to_global("PyExc_ValueError", "pcc_capi_value_error_sentinel")
 define_global_ptr_to_global("PyExc_TypeError", "pcc_capi_type_error_sentinel")
@@ -236,25 +266,66 @@ define_global_ptr_to_global("PyExc_UserWarning", "pcc_capi_user_warning_sentinel
 define_global_ptr_to_global("PyExc_RuntimeWarning", "pcc_capi_runtime_warning_sentinel")
 define_global_ptr_to_global("PyExc_DeprecationWarning", "pcc_capi_deprecation_warning_sentinel")
 define_global_ptr_to_global("PyExc_FutureWarning", "pcc_capi_future_warning_sentinel")
+define_global_ptr_to_global("PyExc_PendingDeprecationWarning", "pcc_capi_pending_deprecation_warning_sentinel")
+define_global_ptr_to_global("PyExc_SyntaxWarning", "pcc_capi_syntax_warning_sentinel")
+define_global_ptr_to_global("PyExc_UnicodeWarning", "pcc_capi_unicode_warning_sentinel")
+define_global_ptr_to_global("PyExc_BytesWarning", "pcc_capi_bytes_warning_sentinel")
+define_global_ptr_to_global("PyExc_EncodingWarning", "pcc_capi_encoding_warning_sentinel")
+define_global_ptr_to_global("PyExc_ResourceWarning", "pcc_capi_resource_warning_sentinel")
+define_global_ptr_to_global("PyExc_FileNotFoundError", "pcc_capi_file_not_found_error_sentinel")
+define_global_ptr_to_global("PyExc_FileExistsError", "pcc_capi_file_exists_error_sentinel")
+define_global_ptr_to_global("PyExc_PermissionError", "pcc_capi_permission_error_sentinel")
+define_global_ptr_to_global("PyExc_IsADirectoryError", "pcc_capi_is_a_directory_error_sentinel")
+define_global_ptr_to_global("PyExc_NotADirectoryError", "pcc_capi_not_a_directory_error_sentinel")
+define_global_ptr_to_global("PyExc_ProcessLookupError", "pcc_capi_process_lookup_error_sentinel")
+define_global_ptr_to_global("PyExc_ChildProcessError", "pcc_capi_child_process_error_sentinel")
+define_global_ptr_to_global("PyExc_TimeoutError", "pcc_capi_timeout_error_sentinel")
+define_global_ptr_to_global("PyExc_InterruptedError", "pcc_capi_interrupted_error_sentinel")
+define_global_ptr_to_global("PyExc_BlockingIOError", "pcc_capi_blocking_io_error_sentinel")
+define_global_ptr_to_global("PyExc_ConnectionError", "pcc_capi_connection_error_sentinel")
+define_global_ptr_to_global("PyExc_BrokenPipeError", "pcc_capi_broken_pipe_error_sentinel")
+define_global_ptr_to_global("PyExc_ConnectionAbortedError", "pcc_capi_connection_aborted_error_sentinel")
+define_global_ptr_to_global("PyExc_ConnectionRefusedError", "pcc_capi_connection_refused_error_sentinel")
+define_global_ptr_to_global("PyExc_ConnectionResetError", "pcc_capi_connection_reset_error_sentinel")
+define_global_ptr_to_global("PyExc_SyntaxError", "pcc_capi_syntax_error_sentinel")
+define_global_ptr_to_global("PyExc_IndentationError", "pcc_capi_indentation_error_sentinel")
+define_global_ptr_to_global("PyExc_TabError", "pcc_capi_tab_error_sentinel")
+define_global_ptr_to_global("PyExc_EOFError", "pcc_capi_eof_error_sentinel")
+define_global_ptr_to_global("PyExc_SystemExit", "pcc_capi_system_exit_sentinel")
+define_global_ptr_to_global("PyExc_KeyboardInterrupt", "pcc_capi_keyboard_interrupt_sentinel")
+define_global_ptr_to_global("PyExc_UnicodeTranslateError", "pcc_capi_unicode_translate_error_sentinel")
+define_global_ptr_to_global("PyExc_EnvironmentError", "pcc_capi_environment_error_sentinel")
 # Native C-API users observe the same valid object as compiled Python.
 define_global_ptr_to_global("Py_Ellipsis", "py_ellipsis_storage")
 
 define_global_i32("pcc_capi_exceptions_ready", 0)
+# The runtime's tag of each exported class stands at the same index below.
+_EXCEPTION_EXPORT_COUNT = 67
 define_global_ptr_array(
     "pcc_capi_exception_exports",
-    "PyExc_ValueError", "PyExc_TypeError", "PyExc_RuntimeError",
-    "PyExc_KeyError", "PyExc_IndexError", "PyExc_AttributeError",
-    "PyExc_MemoryError", "PyExc_OverflowError", "PyExc_SystemError",
-    "PyExc_NameError", "PyExc_UnboundLocalError", "PyExc_GeneratorExit",
-    "PyExc_NotImplementedError", "PyExc_BaseException", "PyExc_Exception",
-    "PyExc_ArithmeticError", "PyExc_LookupError", "PyExc_OSError",
-    "PyExc_IOError", "PyExc_AssertionError", "PyExc_StopIteration",
-    "PyExc_StopAsyncIteration", "PyExc_ZeroDivisionError", "PyExc_ReferenceError",
-    "PyExc_BufferError", "PyExc_ImportError", "PyExc_ModuleNotFoundError",
-    "PyExc_ImportWarning", "PyExc_FloatingPointError", "PyExc_RecursionError",
-    "PyExc_UnicodeDecodeError", "PyExc_UnicodeEncodeError", "PyExc_UnicodeError",
-    "PyExc_Warning", "PyExc_UserWarning", "PyExc_RuntimeWarning",
-    "PyExc_DeprecationWarning", "PyExc_FutureWarning",
+    "PyExc_ValueError", "PyExc_TypeError", "PyExc_RuntimeError", "PyExc_KeyError", "PyExc_IndexError",
+    "PyExc_AttributeError", "PyExc_MemoryError", "PyExc_OverflowError", "PyExc_SystemError", "PyExc_NameError",
+    "PyExc_UnboundLocalError", "PyExc_GeneratorExit", "PyExc_NotImplementedError", "PyExc_BaseException",
+    "PyExc_Exception", "PyExc_ArithmeticError", "PyExc_LookupError", "PyExc_OSError", "PyExc_IOError",
+    "PyExc_AssertionError", "PyExc_StopIteration", "PyExc_StopAsyncIteration", "PyExc_ZeroDivisionError",
+    "PyExc_ReferenceError", "PyExc_BufferError", "PyExc_ImportError", "PyExc_ModuleNotFoundError",
+    "PyExc_ImportWarning", "PyExc_FloatingPointError", "PyExc_RecursionError", "PyExc_UnicodeDecodeError",
+    "PyExc_UnicodeEncodeError", "PyExc_UnicodeError", "PyExc_Warning", "PyExc_UserWarning",
+    "PyExc_RuntimeWarning", "PyExc_DeprecationWarning", "PyExc_FutureWarning",
+    "PyExc_PendingDeprecationWarning", "PyExc_SyntaxWarning", "PyExc_UnicodeWarning", "PyExc_BytesWarning",
+    "PyExc_EncodingWarning", "PyExc_ResourceWarning", "PyExc_FileNotFoundError", "PyExc_FileExistsError",
+    "PyExc_PermissionError", "PyExc_IsADirectoryError", "PyExc_NotADirectoryError", "PyExc_ProcessLookupError",
+    "PyExc_ChildProcessError", "PyExc_TimeoutError", "PyExc_InterruptedError", "PyExc_BlockingIOError",
+    "PyExc_ConnectionError", "PyExc_BrokenPipeError", "PyExc_ConnectionAbortedError",
+    "PyExc_ConnectionRefusedError", "PyExc_ConnectionResetError", "PyExc_SyntaxError", "PyExc_IndentationError",
+    "PyExc_TabError", "PyExc_EOFError", "PyExc_SystemExit", "PyExc_KeyboardInterrupt",
+    "PyExc_UnicodeTranslateError", "PyExc_EnvironmentError",
+)
+define_global_i64_array(
+    "pcc_capi_exception_tags",
+    2, 3, 7, 4, 5, 6, 19, 15, 64, 10, 63, 55, 11, 0, 1, 12, 13, 14, 14, 16, 8, 17, 9, 18, 62, 20, 21, 29, 61,
+    56, 58, 59, 57, 22, 23, 27, 24, 28, 25, 26, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45,
+    46, 47, 48, 49, 50, 51, 52, 53, 54, 60, 14,
 )
 
 
@@ -266,10 +337,10 @@ def pcc_capi_publish_exceptions() -> int:
     # Racing loaders may build the same classes. Only the loader that
     # still sees the original slot value can replace that value.
     i: int = 0
-    while i < 38:
+    while i < _EXCEPTION_EXPORT_COUNT:
         slot = load_ptr(global_addr("pcc_capi_exception_exports"), i * 8)
         old: int = atomic_load_i64(slot, 0, "acquire")
-        tag: int = pcc_capi_exception_tag(int_to_ptr(old))
+        tag: int = load_i64(global_addr("pcc_capi_exception_tags"), i * 8)
         # C code compares these pointers with the classes it reads elsewhere,
         # so they are type objects like every class it sees.
         cls = pcc_capi_class_to_type(py_exc_builtin_class(tag))
@@ -284,82 +355,11 @@ def pcc_capi_publish_exceptions() -> int:
 
 @c_abi_typed_export("pcc_capi_exception_tag", "i32", ("ptr",))
 def pcc_capi_exception_tag(type) -> int:
-    if ptr_eq(type, global_load_ptr("PyExc_BaseException")):
-        return 0
-    if ptr_eq(type, global_load_ptr("PyExc_Exception")):
-        return 1
-    if ptr_eq(type, global_load_ptr("PyExc_ValueError")):
-        return 2
-    if ptr_eq(type, global_load_ptr("PyExc_TypeError")):
-        return 3
-    if ptr_eq(type, global_load_ptr("PyExc_KeyError")):
-        return 4
-    if ptr_eq(type, global_load_ptr("PyExc_IndexError")):
-        return 5
-    if ptr_eq(type, global_load_ptr("PyExc_AttributeError")):
-        return 6
-    if ptr_eq(type, global_load_ptr("PyExc_RuntimeError")):
-        return 7
-    if ptr_eq(type, global_load_ptr("PyExc_StopIteration")):
-        return 8
-    if ptr_eq(type, global_load_ptr("PyExc_ZeroDivisionError")):
-        return 9
-    if ptr_eq(type, global_load_ptr("PyExc_NameError")):
-        return 10
-    if ptr_eq(type, global_load_ptr("PyExc_NotImplementedError")):
-        return 11
-    if ptr_eq(type, global_load_ptr("PyExc_ArithmeticError")):
-        return 12
-    if ptr_eq(type, global_load_ptr("PyExc_LookupError")):
-        return 13
-    if ptr_eq(type, global_load_ptr("PyExc_OSError")) or ptr_eq(
-        type, global_load_ptr("PyExc_IOError")
-    ):
-        return 14
-    if ptr_eq(type, global_load_ptr("PyExc_OverflowError")):
-        return 15
-    if ptr_eq(type, global_load_ptr("PyExc_AssertionError")):
-        return 16
-    if ptr_eq(type, global_load_ptr("PyExc_StopAsyncIteration")):
-        return 17
-    if ptr_eq(type, global_load_ptr("PyExc_ReferenceError")):
-        return 18
-    if ptr_eq(type, global_load_ptr("PyExc_MemoryError")):
-        return 19
-    if ptr_eq(type, global_load_ptr("PyExc_UnicodeError")):
-        return 57
-    if ptr_eq(type, global_load_ptr("PyExc_UnicodeDecodeError")):
-        return 58
-    if ptr_eq(type, global_load_ptr("PyExc_UnicodeEncodeError")):
-        return 59
-    if ptr_eq(type, global_load_ptr("PyExc_ImportError")):
-        return 20
-    if ptr_eq(type, global_load_ptr("PyExc_ModuleNotFoundError")):
-        return 21
-    if ptr_eq(type, global_load_ptr("PyExc_Warning")):
-        return 22
-    if ptr_eq(type, global_load_ptr("PyExc_UserWarning")):
-        return 23
-    if ptr_eq(type, global_load_ptr("PyExc_DeprecationWarning")):
-        return 24
-    if ptr_eq(type, global_load_ptr("PyExc_RuntimeWarning")):
-        return 27
-    if ptr_eq(type, global_load_ptr("PyExc_FutureWarning")):
-        return 28
-    if ptr_eq(type, global_load_ptr("PyExc_ImportWarning")):
-        return 29
-    if ptr_eq(type, global_load_ptr("PyExc_GeneratorExit")):
-        return 55
-    if ptr_eq(type, global_load_ptr("PyExc_RecursionError")):
-        return 56
-    if ptr_eq(type, global_load_ptr("PyExc_FloatingPointError")):
-        return 61
-    if ptr_eq(type, global_load_ptr("PyExc_BufferError")):
-        return 62
-    if ptr_eq(type, global_load_ptr("PyExc_UnboundLocalError")):
-        return 63
-    if ptr_eq(type, global_load_ptr("PyExc_SystemError")):
-        return 64
+    i: int = 0
+    while i < _EXCEPTION_EXPORT_COUNT:
+        if ptr_eq(type, load_ptr(load_ptr(global_addr("pcc_capi_exception_exports"), i * 8), 0)):
+            return load_i64(global_addr("pcc_capi_exception_tags"), i * 8)
+        i += 1
     return 1  # PY_EXC_EXCEPTION
 
 
@@ -1002,13 +1002,14 @@ def PyErr_WriteUnraisable(obj) -> None:
     py_decref(exc)
 
 
+@c_abi_typed_export("PyErr_PrintEx", "void", ("i32",))
+def PyErr_PrintEx(set_sys_last_vars: int) -> None:
+    py_err_print(set_sys_last_vars)
+
+
 @c_abi_typed_export("PyErr_Print", "void", ())
 def PyErr_Print() -> None:
-    cur = py_current_exception()
-    if ptr_is_null(cur):
-        return
-    py_exc_print_unhandled(cur)
-    py_clear_exception()
+    py_err_print(1)
 
 
 @c_abi_typed_export("PyErr_CheckSignals", "i32", ())
@@ -1023,13 +1024,23 @@ def PyErr_NormalizeException(exc, val, tb) -> None:
 
 # --- printf-style message formatter -------------------------------------
 # Faithful pcc-Python port of the removed py_capi_shim.c's pcc_capi_format_message
-# (C's %-mini-language: %s %R %S %U %d %i %u %x %X %o %p %c %f %e %g and
-# their length/precision variants).  Numeric text is produced without a host
+# (C's %-mini-language: %s %R %S %U %A %V %T %N %d %i %u %x %X %o %p %c %f %e
+# %g with flags, width, length and precision).  Numeric text is produced without a host
 # snprintf dependency; float text reuses the freestanding stdio emitter.
 
 
 PyUnicodeWriter_WriteUTF8 = extern("PyUnicodeWriter_WriteUTF8", (c_ptr, c_ptr, c_int64), c_int32)
 PyUnicodeWriter_WriteChar = extern("PyUnicodeWriter_WriteChar", (c_ptr, c_int32), c_int32)
+PyUnicodeWriter_Create = extern("PyUnicodeWriter_Create", (c_int64,), c_ptr)
+PyUnicodeWriter_Finish = extern("PyUnicodeWriter_Finish", (c_ptr,), c_ptr)
+PyUnicodeWriter_Discard = extern("PyUnicodeWriter_Discard", (c_ptr,), c_void)
+PyObject_Type = extern("PyObject_Type", (c_ptr,), c_ptr)
+PyType_GetFullyQualifiedName = extern("PyType_GetFullyQualifiedName", (c_ptr,), c_ptr)
+pcc_capi_type_name_with_colon = extern("pcc_capi_type_name_with_colon", (c_ptr,), c_ptr)
+PyUnicodeWriter_WriteStr = extern("PyUnicodeWriter_WriteStr", (c_ptr, c_ptr), c_int32)
+PyUnicode_Substring = extern("PyUnicode_Substring", (c_ptr, c_int64, c_int64), c_ptr)
+py_obj_ascii = extern("py_obj_ascii", (c_ptr,), c_ptr)
+py_text_decode = extern("py_text_decode", (c_ptr, c_int64, c_int64, c_int64), c_ptr)
 
 
 def _append_bytes(out, cap: int, out_len: int, text, text_len: int) -> int:
@@ -1054,10 +1065,55 @@ def _append_bytes(out, cap: int, out_len: int, text, text_len: int) -> int:
 def _append_cstr(out, cap: int, out_len: int, text, precision: int) -> int:
     if ptr_is_null(text):
         text = cstr("(null)")
-    n = strlen(text)
-    if precision >= 0 and precision < n:
-        n = precision
-    return _append_bytes(out, cap, out_len, text, n)
+    # With a precision the text need not end with a NUL.
+    n: int = 0
+    if precision < 0:
+        n = strlen(text)
+    else:
+        while n < precision and load_i8(text, n) != 0:
+            n += 1
+        if n == precision:
+            n = _whole_characters(text, n)
+    if cap != -1:
+        return _append_bytes(out, cap, out_len, text, n)
+    decoded = py_text_decode(text, n, 0, 2)  # utf-8, replace
+    if ptr_is_null(decoded):
+        return -1
+    out_len = _append_text_object(out, out_len, decoded, -1)
+    py_decref(decoded)
+    return out_len
+
+
+def _whole_characters(text, n: int) -> int:
+    """``n`` less the bytes of a character that byte ``n`` cuts."""
+    at: int = n - 1
+    while at >= 0 and at > n - 4 and (load_i8(text, at) & 192) == 128:
+        at -= 1
+    if at < 0:
+        return n
+    lead: int = load_i8(text, at) & 255
+    size: int = 1
+    if lead >= 240:
+        size = 4
+    elif lead >= 224:
+        size = 3
+    elif lead >= 192:
+        size = 2
+    return at if at + size > n else n
+
+
+def _append_text_object(writer, out_len: int, text, precision: int) -> int:
+    """Append a str to a writer, at most ``precision`` characters of it."""
+    part = null()
+    if precision >= 0:
+        part = PyUnicode_Substring(text, 0, precision)
+        if ptr_is_null(part):
+            return -1
+        text = part
+    failed: int = PyUnicodeWriter_WriteStr(writer, text)
+    if not ptr_is_null(part):
+        py_decref(part)
+    return -1 if failed != 0 else out_len + 1
 
 
 def _append_object_format(
@@ -1080,10 +1136,14 @@ def _append_object_format(
         if not ptr_is_null(text):
             py_decref(text)
         return _append_cstr(out, cap, out_len, cstr("<object>"), precision)
+    if cap == -1:
+        out_len = _append_text_object(out, out_len, text, precision)
+        py_decref(text)
+        return out_len
     raw = py_str_utf8(text)
     n = py_str_byte_len(text)
     if precision >= 0 and precision < n:
-        n = precision
+        n = _whole_characters(raw, precision)
     out_len = _append_bytes(out, cap, out_len, raw, n)
     py_decref(text)
     return out_len
@@ -1166,6 +1226,175 @@ def _append_pointer(out, cap: int, out_len: int, value) -> int:
     return out_len
 
 
+def _append_type_name(out, cap: int, out_len: int, value, conv: int, alternate: int, precision: int) -> int:
+    """The full name of the type ``value`` (%N) or of the type of the object
+    ``value`` (%T), with a colon after the module for the ``#`` flag."""
+    type_object = value
+    if conv == 84:
+        type_object = PyObject_Type(value)
+        if ptr_is_null(type_object):
+            return -1
+    if alternate != 0:
+        name = pcc_capi_type_name_with_colon(type_object)
+    else:
+        name = PyType_GetFullyQualifiedName(type_object)
+    if conv == 84:
+        py_decref(type_object)
+    if ptr_is_null(name):
+        return -1
+    out_len = _append_object_format(out, cap, out_len, name, 0, precision)
+    py_decref(name)
+    return out_len
+
+
+def _character_count(text, size: int) -> int:
+    count: int = 0
+    index: int = 0
+    while index < size:
+        if (load_i8(text, index) & 192) != 128:  # not a continuation byte
+            count += 1
+        index += 1
+    return count
+
+
+def _append_fill(out, cap: int, out_len: int, fill, count: int) -> int:
+    while count > 0 and out_len >= 0:
+        out_len = _append_bytes(out, cap, out_len, fill, 1)
+        count -= 1
+    return out_len
+
+
+def _append_field(out, cap: int, out_len: int, piece, width: int, left: int, zeros: int) -> int:
+    """Append ``piece`` in a field of at least ``width`` characters. It is a
+    str for a writer and a C string for a buffer."""
+    raw = piece
+    if cap == -1:
+        raw = py_str_utf8(piece)
+    size: int = 0
+    if cap == -1:
+        size = py_str_byte_len(piece)
+    else:
+        size = strlen(piece)
+    missing: int = width - _character_count(raw, size)
+    if zeros != 0 and left == 0:
+        if size > 0 and load_i8(raw, 0) == 45:  # '-'
+            out_len = _append_bytes(out, cap, out_len, raw, 1)
+            raw = ptr_add(raw, 1)
+            size -= 1
+        out_len = _append_fill(out, cap, out_len, cstr("0"), missing)
+        return _append_bytes(out, cap, out_len, raw, size) if out_len >= 0 else -1
+    if left == 0:
+        out_len = _append_fill(out, cap, out_len, cstr(" "), missing)
+    if out_len < 0:
+        return -1
+    if cap == -1:
+        out_len = _append_text_object(out, out_len, piece, -1)
+    else:
+        out_len = _append_bytes(out, cap, out_len, raw, size)
+    if left != 0:
+        out_len = _append_fill(out, cap, out_len, cstr(" "), missing)
+    return out_len
+
+
+def _append_conversion(out, cap: int, out_len: int, conv: int, length: int, precision: int,
+                       alternate: int, cursor) -> int:
+    """Append the next argument as the conversion ``conv`` says."""
+    if conv == 115:  # 's'
+        value = va_arg_ptr(cursor)
+        out_len = _append_cstr(out, cap, out_len, value, precision)
+    elif conv == 82 or conv == 83 or conv == 85:  # 'R' 'S' 'U'
+        obj = va_arg_ptr(cursor)
+        use_repr = 0
+        if conv == 82:
+            use_repr = 1
+        out_len = _append_object_format(
+            out, cap, out_len, obj, use_repr, precision
+        )
+    elif conv == 65:  # 'A'
+        text = py_obj_ascii(pcc_capi_type_to_value(va_arg_ptr(cursor)))
+        if ptr_is_null(text):
+            return -1
+        out_len = _append_object_format(out, cap, out_len, text, 0, precision)
+        py_decref(text)
+    elif conv == 86:  # 'V': an object, or else a C string
+        obj = va_arg_ptr(cursor)
+        value = va_arg_ptr(cursor)
+        if ptr_is_null(obj):
+            out_len = _append_cstr(out, cap, out_len, value, precision)
+        else:
+            out_len = _append_object_format(out, cap, out_len, obj, 0, precision)
+    elif conv == 84 or conv == 78:  # 'T' 'N'
+        out_len = _append_type_name(out, cap, out_len, va_arg_ptr(cursor), conv, alternate, precision)
+    elif conv == 100 or conv == 105:  # 'd' 'i'
+        if length != 0:
+            value = va_arg_i64(cursor)
+        else:
+            value = va_arg_i32(cursor)
+        out_len = _append_signed(out, cap, out_len, value)
+    elif conv == 117 or conv == 120 or conv == 88 or conv == 111:
+        if length != 0:
+            value = va_arg_i64(cursor)
+        else:
+            value = va_arg_u32(cursor)
+        out_len = _append_unsigned(out, cap, out_len, value, conv)
+    elif conv == 112:  # 'p'
+        value = va_arg_ptr(cursor)
+        out_len = _append_pointer(out, cap, out_len, value)
+    elif conv == 99:  # 'c'
+        value = va_arg_i32(cursor)
+        if cap == -1:
+            if PyUnicodeWriter_WriteChar(out, value) != 0:
+                return -1
+            return out_len
+        ch = stack_alloc(1)
+        store_i8(ch, 0, value & 255)
+        out_len = _append_bytes(out, cap, out_len, ch, 1)
+    elif (
+        conv == 102
+        or conv == 70
+        or conv == 101
+        or conv == 69
+        or conv == 103
+        or conv == 71
+    ):
+        value = va_arg_f64(cursor)
+        raw_float = stack_alloc(512)
+        raw_heap = null()
+        if pcc_stdio_float_raw_capacity(precision) > 512:
+            raw_heap = malloc(pcc_stdio_float_raw_capacity(precision))
+            if not ptr_is_null(raw_heap):
+                raw_float = raw_heap
+        if ptr_is_null(raw_heap) and pcc_stdio_float_raw_capacity(precision) > 512:
+            out_len = _append_bytes(out, cap, out_len, cstr("?"), 1)
+        else:
+            raw_length = pcc_stdio_format_float_raw(
+                raw_float, value, conv, precision, 0, 0, 0
+            )
+            out_len = _append_bytes(
+                out, cap, out_len, raw_float, raw_length
+            )
+        if not ptr_is_null(raw_heap):
+            free(raw_heap)
+    else:
+        out_len = _append_bytes(out, cap, out_len, cstr("%"), 1)
+        ch = stack_alloc(1)
+        store_i8(ch, 0, conv)
+        out_len = _append_bytes(out, cap, out_len, ch, 1)
+    return out_len
+
+
+def _conversion_known(conv: int, length: int, width: int, precision: int) -> int:
+    if conv == 99 or conv == 112:  # 'c' 'p'
+        return 1 if length == 0 and width == 0 and precision < 0 else 0
+    index: int = 0
+    known = cstr("sRSUAVTNdiuxXofFeEgG")
+    while load_i8(known, index) != 0:
+        if load_i8(known, index) == conv:
+            return 1
+        index += 1
+    return 0
+
+
 def _format_message(message, message_cap: int, format, cursor) -> int:
     """Append to a fixed diagnostic buffer or an unbounded Unicode writer (cap -1)."""
     out_len = 0
@@ -1175,6 +1404,7 @@ def _format_message(message, message_cap: int, format, cursor) -> int:
         store_i8(message, 0, 0)
     if ptr_is_null(format):
         return -1
+    piece = null()
     p = format
     while out_len >= 0 and load_i8(p, 0) != 0:
         if load_i8(p, 0) != 37:  # '%'
@@ -1185,23 +1415,37 @@ def _format_message(message, message_cap: int, format, cursor) -> int:
             out_len = _append_bytes(message, message_cap, out_len, p, size)
             p = ptr_add(p, size)
             continue
+        start = p
         p = ptr_add(p, 1)
         if load_i8(p, 0) == 37:
             out_len = _append_bytes(message, message_cap, out_len, cstr("%"), 1)
             p = ptr_add(p, 1)
             continue
         # flags: # 0 - space +
+        alternate: int = 0
+        zeros: int = 0
+        left: int = 0
         while True:
             flag = load_i8(p, 0)
-            if flag == 35 or flag == 48 or flag == 45 or flag == 32 or flag == 43:
-                p = ptr_add(p, 1)
-            else:
+            if flag == 35:
+                alternate = 1
+            elif flag == 48:
+                zeros = 1
+            elif flag == 45:
+                left = 1
+            elif flag != 32 and flag != 43:
                 break
+            p = ptr_add(p, 1)
+        width: int = 0
         if load_i8(p, 0) == 42:  # '*'
-            va_arg_i32(cursor)
+            width = va_arg_i32(cursor)
+            if width < 0:
+                left = 1
+                width = -width
             p = ptr_add(p, 1)
         else:
             while load_i8(p, 0) >= 48 and load_i8(p, 0) <= 57:
+                width = width * 10 + load_i8(p, 0) - 48
                 p = ptr_add(p, 1)
         precision = -1
         if load_i8(p, 0) == 46:  # '.'
@@ -1224,7 +1468,7 @@ def _format_message(message, message_cap: int, format, cursor) -> int:
             if load_i8(target_sys_platform(), 0) != 119:
                 length = 1
             p = ptr_add(p, 1)
-        elif first == 122:  # 'z'
+        elif first == 122 or first == 106 or first == 116:  # 'z' 'j' 't'
             length = 3
             p = ptr_add(p, 1)
         elif first == 104:  # 'h'/'hh'
@@ -1233,87 +1477,60 @@ def _format_message(message, message_cap: int, format, cursor) -> int:
             else:
                 p = ptr_add(p, 1)
         conv = load_i8(p, 0)
+        if message_cap == -1 and _conversion_known(conv, length, width, precision) == 0:
+            pcc_capi_raise_joined(64, cstr("invalid format string: "), start, null(), null(), null())  # SystemError
+            return -1
         if conv == 0:
             break
         p = ptr_add(p, 1)
 
-        if conv == 115:  # 's'
-            value = va_arg_ptr(cursor)
-            out_len = _append_cstr(message, message_cap, out_len, value, precision)
-        elif conv == 82 or conv == 83 or conv == 85:  # 'R' 'S' 'U'
-            obj = va_arg_ptr(cursor)
-            use_repr = 0
-            if conv == 82:
-                use_repr = 1
-            out_len = _append_object_format(
-                message, message_cap, out_len, obj, use_repr, precision
-            )
-        elif conv == 100 or conv == 105:  # 'd' 'i'
-            if length != 0:
-                value = va_arg_i64(cursor)
-            else:
-                value = va_arg_i32(cursor)
-            out_len = _append_signed(message, message_cap, out_len, value)
-        elif conv == 117 or conv == 120 or conv == 88 or conv == 111:
-            if length != 0:
-                value = va_arg_i64(cursor)
-            else:
-                value = va_arg_u32(cursor)
-            out_len = _append_unsigned(message, message_cap, out_len, value, conv)
-        elif conv == 112:  # 'p'
-            value = va_arg_ptr(cursor)
-            out_len = _append_pointer(message, message_cap, out_len, value)
-        elif conv == 99:  # 'c'
-            value = va_arg_i32(cursor)
-            if message_cap == -1:
-                if PyUnicodeWriter_WriteChar(message, value) != 0:
-                    return -1
-                continue
-            ch = stack_alloc(1)
-            store_i8(ch, 0, value & 255)
-            out_len = _append_bytes(message, message_cap, out_len, ch, 1)
-        elif (
-            conv == 102
-            or conv == 70
-            or conv == 101
-            or conv == 69
-            or conv == 103
-            or conv == 71
-        ):
-            value = va_arg_f64(cursor)
-            raw_float = stack_alloc(512)
-            raw_heap = null()
-            if pcc_stdio_float_raw_capacity(precision) > 512:
-                raw_heap = malloc(pcc_stdio_float_raw_capacity(precision))
-                if not ptr_is_null(raw_heap):
-                    raw_float = raw_heap
-            if ptr_is_null(raw_heap) and pcc_stdio_float_raw_capacity(precision) > 512:
-                out_len = _append_bytes(message, message_cap, out_len, cstr("?"), 1)
-            else:
-                raw_length = pcc_stdio_format_float_raw(
-                    raw_float, value, conv, precision, 0, 0, 0
-                )
-                out_len = _append_bytes(
-                    message, message_cap, out_len, raw_float, raw_length
-                )
-            if not ptr_is_null(raw_heap):
-                free(raw_heap)
+        if width <= 0:
+            out_len = _append_conversion(
+                message, message_cap, out_len, conv, length, precision, alternate, cursor)
+            continue
+        # Only the integer conversions take the 0 flag.
+        if conv != 100 and conv != 105 and conv != 117 and conv != 120 and conv != 88 and conv != 111:
+            zeros = 0
+        if message_cap == -1:
+            piece = PyUnicodeWriter_Create(0)
+            if ptr_is_null(piece):
+                return -1
+            if _append_conversion(piece, -1, 0, conv, length, precision, alternate, cursor) < 0:
+                PyUnicodeWriter_Discard(piece)
+                return -1
+            piece = PyUnicodeWriter_Finish(piece)
+            if ptr_is_null(piece):
+                return -1
         else:
-            out_len = _append_bytes(message, message_cap, out_len, cstr("%"), 1)
-            ch = stack_alloc(1)
-            store_i8(ch, 0, conv)
-            out_len = _append_bytes(message, message_cap, out_len, ch, 1)
+            if ptr_is_null(piece):
+                piece = stack_alloc(2048)
+            store_i8(piece, 0, 0)
+            if _append_conversion(piece, 2048, 0, conv, length, precision, alternate, cursor) < 0:
+                return -1
+        out_len = _append_field(message, message_cap, out_len, piece, width, left, zeros)
+        if message_cap == -1:
+            py_decref(piece)
     return -1 if out_len < 0 else 0
+
+
+def _formatted_text(format, cursor):
+    """A NEW str of any length, or NULL with an exception."""
+    writer = PyUnicodeWriter_Create(0)
+    if ptr_is_null(writer):
+        return null()
+    if _format_message(writer, -1, format, cursor) != 0:
+        PyUnicodeWriter_Discard(writer)
+        return null()
+    return PyUnicodeWriter_Finish(writer)
 
 
 @c_abi_typed_export("PyUnicode_FromFormat", "ptr", ("ptr",))
 @c_abi_variadic_export("PyUnicode_FromFormat")
 def PyUnicode_FromFormat(format):
-    message = stack_alloc(2048)
     cursor = va_start()
-    _format_message(message, 2048, format, cursor)
+    text = _formatted_text(format, cursor)
     va_end(cursor)
-    return py_str_new(message, strlen(message))
+    return text
 
 
 @c_abi_typed_export("PyUnicodeWriter_Format", "i32", ("ptr", "ptr"))
@@ -1327,10 +1544,8 @@ def PyUnicodeWriter_Format(writer, format) -> int:
 
 @c_abi_typed_export("PyUnicode_FromFormatV", "ptr", ("ptr", "ptr"))
 def PyUnicode_FromFormatV(format, vargs):
-    message = stack_alloc(2048)
     cursor = va_cursor(vargs)
-    _format_message(message, 2048, format, cursor)
-    return py_str_new(message, strlen(message))
+    return _formatted_text(format, cursor)
 
 
 # PyBytes_FromFormat shares the str formatter: the same 2048-byte message

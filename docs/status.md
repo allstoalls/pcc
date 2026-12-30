@@ -116,8 +116,9 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    For [Python extension projects](repository-map.md#python-extension-project-priorities),
    pcc0 and Stage1 pcc1 each built all 73 C units and imported
    [protobuf's upb extension](https://github.com/allstoalls/pcc/issues/391) on macOS arm64.
-   Host pcc0 also built and ran [asyncpg's Record](https://github.com/allstoalls/pcc/issues/393)
-   in isolation. Its two Cython protocol modules still block the full package.
+   Host pcc0 also built the three extensions of [asyncpg 0.32.0](https://github.com/allstoalls/pcc/issues/393)
+   on macOS arm64. The package then ran queries with 20 data types, transactions, cursors, COPY, errors,
+   timeouts and a pool against PostgreSQL 18 with CPython's output. No pcc1 has run it yet.
    The Rust extensions through pydantic-core and then grpcio follow asyncpg.
 6. **Maintainer-selected branches.** The [local model and GPU](design/pcc-local-model-architecture.md)
    completed M4 and the engine half of M5 with host pcc0. Before extraction,

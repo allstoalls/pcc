@@ -125,6 +125,8 @@ def _writer_append(writer, data, size: int) -> int:
     if ptr_is_null(writer) or size < 0 or (ptr_is_null(data) and size > 0):
         _system_error(cstr("invalid unicode writer append"))
         return -1
+    if size == 0:
+        return 0  # An empty writer may have no buffer yet.
     if _writer_reserve(writer, size) < 0:
         return -1
     if size > 0:

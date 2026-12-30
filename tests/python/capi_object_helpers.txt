@@ -1,0 +1,131 @@
+[1, 2] [3, 4] []
+(1, 2) (3, 4) ()
+bc de 
+b'bc' b'de' b''
+bytearray(b'bc') bytearray(b'de') bytearray(b'')
+range(1, 3) range(3, 5) range(4, 2)
+view b'bcd'
+keys slice(-4, 9223372036854775807, None)
+set slice(1, 2, None) v
+del slice(3, 4, None)
+[0, 'x', 'y', 'z']
+refused TypeError 'int' object is unsliceable
+refused TypeError 'set' object is unsliceable
+refused TypeError 'tuple' object doesn't support slice assignment
+refused TypeError 'str' object doesn't support slice deletion
+refused TypeError 'int' object doesn't support slice deletion
+3 set()
+pop KeyError 'pop from an empty set'
+set()
+clear SystemError 
+clear SystemError 
+pop SystemError 
+bytearray(b'a')
+bytearray(b'') 0
+6 bytearray(b'xyz')
+resize ValueError Can only resize to positive sizes, got -1
+resize BufferError Existing exports of data: object cannot be re-sized
+resize BufferError Existing exports of data: object cannot be re-sized
+6
+True False True True
+equal TypeError first argument must be str, not int
+equal TypeError second argument must be str, not bytes
+utf-16 ('hé😀', 0)
+utf-16 ('栀椀', 0)
+utf-16 ('hé😀', -1)
+utf-16 ('栀椀', -1)
+utf-16 ('栀\ue900㷘Þ', 1)
+utf-16 ('hi', 1)
+utf-16 ('hé😀', 9)
+utf-16 ('栀椀', 9)
+bom ('a', -1)
+bom ('a', 1)
+bom ('', 0)
+bom UnicodeDecodeError 'utf-16-le' codec can't decode byte 0xff in position 0: truncated data
+bom UnicodeDecodeError 'utf-16-le' codec can't decode byte 0xff in position 2: truncated data
+bom kept ('\ufeffa', -1)
+replaced ('a�b', -1)
+refused UnicodeDecodeError 'utf-16-le' codec can't decode bytes in position 4-5: illegal encoding
+bytes (1, 1, 1)
+C [97, 98, 99] (3,) (1,) B True True
+F [97, 98, 99] (3,) (1,) B True True
+A [97, 98, 99] (3,) (1,) B True True
+bytearray (1, 1, 1)
+C [97, 98, 99] (3,) (1,) B False True
+F [97, 98, 99] (3,) (1,) B False True
+A [97, 98, 99] (3,) (1,) B False True
+grid (1, 0, 1)
+C [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]] (3, 4) (4, 1) B True True
+F [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]] (3, 4) (1, 3) B True True
+A [[0, 1, 2, 3], [4, 5, 6, 7], [8, 9, 10, 11]] (3, 4) (4, 1) B True True
+strided (0, 0, 0)
+C [0, 3, 6, 9] (4,) (1,) B True True
+F [0, 3, 6, 9] (4,) (1,) B True True
+A [0, 3, 6, 9] (4,) (1,) B True True
+bytearray(b'zbc')
+write BufferError underlying buffer is not writable
+write BufferError writable contiguous buffer requested for a non-contiguous object.
+write TypeError memoryview: a bytes-like object is required, not 'int'
+(('second', 2), ProcessLookupError(3, 'third'), KeyError('first'))
+changed ('changed',)
+((), None, None)
+((2,), None, None)
+7 7.5 True False 40 Number(-7) Number(-8) Number(10) Number(4) Number(21) Number(1) Number(2)
+Number(3) Number(7) Number(4) Number(56) Number(3) Number(703)
+Number(10) True 0xa
+mixed TypeError unsupported operand type(s) for +: 'objprobe.Number' and 'int'
+got None
+slot [('item', 1), ('item', 2), ('return', 'done')]
+got None
+send [('next', 1), ('next', 2), ('return', 'done')]
+got None
+slot [('item', 1), ('item', 2), ('end', None)]
+got None
+send [('next', 1), ('next', 2), ('return', None)]
+got None
+slot [('item', 1), ('item', 2), ('return', (1, 2))]
+got None
+send [('next', 1), ('next', 2), ('return', (1, 2))]
+got None
+slot [('item', 1), ('item', 2), ('return', ValueError('made'))]
+got None
+send [('next', 1), ('next', 2), ('return', ValueError('made'))]
+slot [('item', 1), ('item', 2), ('end', None)]
+send [('next', 1), ('next', 2), ('return', None)]
+slot [('item', '5'), ('item', '6'), ('end', None)]
+send [('next', '5'), ('next', '6'), ('return', None)]
+slot [('item', 'one'), ('return', None), ('return', None)]
+send [('next', 'one'), ('return', None), ('return', None)]
+slot [('item', 'one'), ('return', 7), ('return', 7)]
+send [('next', 'one'), ('return', 7), ('return', 7)]
+slot [('item', 'pause'), ('return', 'awaited'), ('end', None)]
+send [('next', 'pause'), ('return', 'awaited'), ('return', None)]
+slot LookupError in the body
+send LookupError in the body
+got x
+send value [('next', 1), ('next', 2), ('return', 'sent')]
+coroutine [('next', 'pause'), ('return', ['awaited', 'value'])]
+wrapper [('item', 'pause'), ('return', ['awaited', 'value'])]
+no send AttributeError 'int' object has no attribute 'send'
+no send AttributeError 'list_iterator' object has no attribute 'send'
+['Standard|Standard|Standard|Standard', '<standard \\xe9>|café|café|<st|<s', '   42|42   |00042|-0042|1234|00ab|AB  |   7|7   ', '    ab|ab    |    ab|caf|café|�.', '<standard é>|<standard é>|x|€', '-1|-2|-3|-4|-5|6'] 3001 %|ll TypeError("object Standard can't be used, Standard,    7")
+['int|int|int|int', '5|café|café|5|5', '   42|42   |00042|-0042|1234|00ab|AB  |   7|7   ', '    ab|ab    |    ab|caf|café|�.', '           5|5           |x|€', '-1|-2|-3|-4|-5|6'] 3001 %|ll TypeError("object int can't be used, int,    7")
+['str|str|str|str', "'caf\\xe9 \\U0001f600'|café|café|caf|'c", '   42|42   |00042|-0042|1234|00ab|AB  |   7|7   ', '    ab|ab    |    ab|caf|café|�.', '      café 😀|café 😀      |x|€', '-1|-2|-3|-4|-5|6'] 3001 %|ll TypeError("object str can't be used, str,    7")
+['list|list|list|list', '[1]|café|café|[1]|[1', '   42|42   |00042|-0042|1234|00ab|AB  |   7|7   ', '    ab|ab    |    ab|caf|café|�.', '         [1]|[1]         |x|€', '-1|-2|-3|-4|-5|6'] 3001 %|ll TypeError("object list can't be used, list,    7")
+['ValueError|ValueError|ValueError|ValueError', "ValueError('v')|café|café|v|Va", '   42|42   |00042|-0042|1234|00ab|AB  |   7|7   ', '    ab|ab    |    ab|caf|café|�.', '           v|v           |x|€', '-1|-2|-3|-4|-5|6'] 3001 %|ll TypeError("object ValueError can't be used, ValueError,    7")
+['type|type|type|type', "<class 'KeyError'>|café|café|<cl|<c", '   42|42   |00042|-0042|1234|00ab|AB  |   7|7   ', '    ab|ab    |    ab|caf|café|�.', "<class 'KeyError'>|<class 'KeyError'>|x|€", '-1|-2|-3|-4|-5|6'] 3001 %|ll TypeError("object type can't be used, type,    7")
+['objprobe.Number|objprobe:Number|objprobe.Number|objprobe:Number', 'Number(5)|café|café|Num|Nu', '   42|42   |00042|-0042|1234|00ab|AB  |   7|7   ', '    ab|ab    |    ab|caf|café|�.', '   Number(5)|Number(5)   |x|€', '-1|-2|-3|-4|-5|6'] 3001 %|ll TypeError("object objprobe.Number can't be used, objprobe.Number,    7")
+format 'A'
+format SystemError 
+format SystemError 
+format SystemError 
+format SystemError 
+format SystemError 
+True True False
+True True True True
+True True False True
+True False
+<class 'ValueError'> True None
+True True True <class 'ValueError'> None
+True True 3
+at exit

@@ -8,7 +8,8 @@ is built here.
 Owned surface (stable C ABI names):
 
   PySeqIter_New, pcc_capi_is_seqiter, pcc_capi_seqiter_next,
-  pcc_capi_seqiter_dealloc, pcc_capi_seqiter_traverse
+  pcc_capi_seqiter_dealloc, pcc_capi_seqiter_traverse,
+  pcc_capi_iter_next_slot, PyIter_Send
 
 Constants:
   Py_TPFLAGS_READY = 0x1000, Py_TPFLAGS_HAVE_GC = 0x4000,
@@ -35,6 +36,8 @@ from pcc.extern import (
 )
 from pcc.unsafe import (
     atomic_load_i32,
+    call_i64_ptr3,
+    call_ptr1,
     cstr,
     define_global_i64_array,
     function_addr,
@@ -46,6 +49,7 @@ from pcc.unsafe import (
     load_ptr,
     null,
     ptr_add,
+    ptr_eq,
     ptr_is_null,
     store_i64,
     store_ptr,
@@ -54,6 +58,7 @@ from pcc.unsafe import (
 pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
 pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
 py_type_of = extern("pcc_py_type_of", (c_ptr,), c_int64)
+py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
@@ -74,6 +79,10 @@ pcc_capi_cext_object_is_iterator = extern(
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
 PyErr_ExceptionMatches = extern("PyErr_ExceptionMatches", (c_ptr,), c_int32)
 PyErr_Clear = extern("PyErr_Clear", (), c_void)
+PyErr_GetRaisedException = extern("PyErr_GetRaisedException", (), c_ptr)
+PyErr_SetRaisedException = extern("PyErr_SetRaisedException", (c_ptr,), c_void)
+PyObject_GetAttrString = extern("PyObject_GetAttrString", (c_ptr, c_ptr), c_ptr)
+PyObject_CallOneArg = extern("PyObject_CallOneArg", (c_ptr, c_ptr), c_ptr)
 
 define_global_i64_array(
     "pcc_capi_seqiter_type",
@@ -166,6 +175,67 @@ def PyIter_Next(obj) -> c_ptr:
     ) != 0:
         PyErr_Clear()
     return pcc_capi_class_to_type_new(item)
+
+
+def _stop_value() -> c_ptr:
+    """Take the pending StopIteration and return its value as a new reference.
+    NULL leaves another exception pending. No exception at all means None."""
+    if py_err_occurred() == 0:
+        none = global_load_ptr("py_None")
+        py_incref(none)
+        return none
+    if PyErr_ExceptionMatches(global_load_ptr("PyExc_StopIteration")) == 0:
+        return null()
+    raised = PyErr_GetRaisedException()
+    value = PyObject_GetAttrString(raised, cstr("value"))
+    py_decref(raised)
+    return value
+
+
+@c_abi_typed_export("pcc_capi_iter_next_slot", "ptr", ("ptr",))
+def pcc_capi_iter_next_slot(obj) -> c_ptr:
+    """tp_iternext of a builtin iterator or generator. Like CPython's
+    gen_iternext it ends with StopIteration only to give a return value."""
+    item = py_obj_next(obj)
+    if not ptr_is_null(item):
+        return pcc_capi_class_to_type_new(item)
+    if PyErr_ExceptionMatches(global_load_ptr("PyExc_StopIteration")) != 0:
+        raised = PyErr_GetRaisedException()
+        value = PyObject_GetAttrString(raised, cstr("value"))
+        if ptr_eq(value, global_load_ptr("py_None")):
+            py_decref(raised)
+        else:
+            PyErr_SetRaisedException(raised)
+        py_decref(value)
+    return null()
+
+
+@c_abi_typed_export("PyIter_Send", "i32", ("ptr", "ptr", "ptr"))
+def PyIter_Send(iterator, value, result_out) -> int:
+    """PYGEN_NEXT (1) with an item, PYGEN_RETURN (0) with the return value or
+    PYGEN_ERROR (-1)."""
+    type_obj = pcc_capi_type(iterator)
+    table = load_ptr(type_obj, 88)  # tp_as_async
+    if not ptr_is_null(table):
+        send = load_ptr(table, 24)  # am_send
+        if not ptr_is_null(send):
+            status: int = call_i64_ptr3(send, iterator, value, result_out) & 0xFFFFFFFF  # an enum
+            return -1 if status == 0xFFFFFFFF else status
+    if ptr_eq(value, global_load_ptr("py_None")) and PyIter_Check(iterator) != 0:
+        item = call_ptr1(load_ptr(type_obj, 232), iterator)  # tp_iternext
+    else:
+        method = PyObject_GetAttrString(iterator, cstr("send"))
+        if ptr_is_null(method):
+            store_ptr(result_out, 0, null())
+            return -1
+        item = PyObject_CallOneArg(method, value)
+        py_decref(method)
+    if not ptr_is_null(item):
+        store_ptr(result_out, 0, item)
+        return 1
+    item = _stop_value()
+    store_ptr(result_out, 0, item)
+    return -1 if ptr_is_null(item) else 0
 
 
 @c_abi_typed_export("PyIter_NextItem", "i32", ("ptr", "ptr"))

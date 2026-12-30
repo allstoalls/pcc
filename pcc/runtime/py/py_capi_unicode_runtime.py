@@ -75,6 +75,7 @@ PyErr_BadInternalCall = extern("PyErr_BadInternalCall", (), c_void)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 memcmp_c = extern("memcmp", (c_ptr, c_ptr, c_int64), c_int64)
 py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int64)
 py_obj_lt = extern("py_obj_lt", (c_ptr, c_ptr), c_int64)
@@ -305,6 +306,23 @@ def PyUnicode_Compare(left, right) -> int:
     if py_obj_lt(left, right) != 0:
         return -1
     return 1
+
+
+@c_abi_typed_export("PyUnicode_Equal", "i32", ("ptr", "ptr"))
+def PyUnicode_Equal(left, right) -> int:
+    """Whether two strings have the same text. An ``__eq__`` of a subclass is not asked."""
+    first = py_str_payload(left)
+    if ptr_is_null(first):
+        py_raise_type_named_error(cstr("first argument must be str, not "), left, cstr(""))
+        return -1
+    second = py_str_payload(right)
+    if ptr_is_null(second):
+        py_raise_type_named_error(cstr("second argument must be str, not "), right, cstr(""))
+        return -1
+    length: int = py_str_byte_len(first)
+    if length != py_str_byte_len(second):
+        return 0
+    return 1 if memcmp_c(py_str_utf8(first), py_str_utf8(second), length) == 0 else 0
 
 
 @c_abi_typed_export("PyUnicode_CompareWithASCIIString", "i32", ("ptr", "ptr"))
@@ -557,6 +575,36 @@ def PyUnicode_DecodeASCII(text, size: int, errors) -> c_ptr:
 @c_abi_typed_export("PyUnicode_DecodeLatin1", "ptr", ("ptr", "i64", "ptr"))
 def PyUnicode_DecodeLatin1(text, size: int, errors) -> c_ptr:
     return _decode(text, size, cstr("latin-1"), errors)
+
+
+@c_abi_typed_export("PyUnicode_DecodeUTF16", "ptr", ("ptr", "i64", "ptr", "ptr"))
+def PyUnicode_DecodeUTF16(text, size: int, errors, byteorder) -> c_ptr:
+    """``*byteorder`` is -1 for little and 1 for big endian. 0, or NULL, is the
+    native order unless the text starts with a byte order mark, which is left
+    out of the result. ``*byteorder`` receives the order in use at the end."""
+    order: int = 0
+    if not ptr_is_null(byteorder):
+        order = load_i32(byteorder, 0)
+    marked: int = 0
+    if order == 0 and size >= 2:
+        mark: int = (load_i8(text, 0) & 0xFF) | ((load_i8(text, 1) & 0xFF) << 8)
+        if mark == 0xFEFF:
+            order = -1
+        elif mark == 0xFFFE:
+            order = 1
+        marked = 0 if order == 0 else 1
+    # Every target is little-endian.
+    result = _decode(text, size, cstr("utf-16-be") if order > 0 else cstr("utf-16-le"), errors)
+    if ptr_is_null(result):
+        return null()
+    if marked != 0:
+        # Decoded with the text, so that an error names CPython's positions.
+        rest = PyUnicode_Substring(result, 1, py_str_len(result))
+        py_decref(result)
+        result = rest
+    if not ptr_is_null(byteorder):
+        store_i32(byteorder, 0, order)
+    return result
 
 
 @c_abi_typed_export("PyUnicode_DecodeUTF8", "ptr", ("ptr", "i64", "ptr"))

@@ -62,6 +62,7 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_exc_set_cause = extern("py_exc_set_cause", (c_ptr, c_ptr), c_void)
 py_exc_set_context = extern("py_exc_set_context", (c_ptr, c_ptr), c_void)
 py_exc_state_setattr = extern("py_exc_state_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_exc_state_attr = extern("py_exc_state_attr", (c_ptr, c_ptr), c_ptr)
 py_exc_traceback_object = extern("py_exc_traceback_object", (c_ptr,), c_ptr)
 pcc_capi_cext_type_for_object = extern("pcc_capi_cext_type_for_object", (c_ptr,), c_ptr)
 PyType_GetSlot = extern("PyType_GetSlot", (c_ptr, c_int32), c_ptr)
@@ -102,6 +103,36 @@ def PyException_SetCause(self_obj, cause) -> None:
 @c_abi_typed_export("PyException_SetContext", "void", ("ptr", "ptr"))
 def PyException_SetContext(self_obj, context) -> None:
     py_exc_set_context(self_obj, context)
+
+
+def _linked_exception(self_obj, name) -> c_ptr:
+    """A NEW reference to a linked exception, NULL for the Python value None."""
+    linked = py_exc_state_attr(self_obj, name)
+    if ptr_eq(linked, global_load_ptr("py_None")):
+        py_decref(linked)
+        return null()
+    return linked
+
+
+@c_abi_typed_export("PyException_GetCause", "ptr", ("ptr",))
+def PyException_GetCause(self_obj) -> c_ptr:
+    return _linked_exception(self_obj, cstr("__cause__"))
+
+
+@c_abi_typed_export("PyException_GetContext", "ptr", ("ptr",))
+def PyException_GetContext(self_obj) -> c_ptr:
+    return _linked_exception(self_obj, cstr("__context__"))
+
+
+@c_abi_typed_export("PyException_GetArgs", "ptr", ("ptr",))
+def PyException_GetArgs(self_obj) -> c_ptr:
+    # As CPython reads the field, an ``args`` of a subclass is not consulted.
+    return py_exc_state_attr(self_obj, cstr("args"))
+
+
+@c_abi_typed_export("PyException_SetArgs", "void", ("ptr", "ptr"))
+def PyException_SetArgs(self_obj, args) -> None:
+    py_exc_state_setattr(self_obj, cstr("args"), args)
 
 
 @c_abi_typed_export("PyException_GetTraceback", "ptr", ("ptr",))

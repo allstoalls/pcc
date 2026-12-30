@@ -48,14 +48,14 @@ _I64 = ir.IntType(64)
 _DOUBLE = ir.DoubleType()
 _NATIVE_DEFAULT_FUNC_SENTINEL = "__pcc_native_default_func_ref__"
 _NATIVE_DEFAULT_GLOBAL_SENTINEL = "__pcc_native_default_global_ref__"
-_BINARY_OP_DUNDERS = {
-    "+": ("__add__", "__radd__"),
-    "-": ("__sub__", "__rsub__"),
-    "*": ("__mul__", "__rmul__"),
-    "/": ("__truediv__", "__rtruediv__"),
-    "//": ("__floordiv__", "__rfloordiv__"),
-    "%": ("__mod__", "__rmod__"),
-    "**": ("__pow__", "__rpow__"),
+_BINARY_OP_RUNTIME = {
+    "+": "py_obj_add",
+    "-": "py_obj_sub",
+    "*": "py_obj_mul",
+    "/": "py_obj_truediv",
+    "//": "py_obj_floordiv",
+    "%": "py_obj_mod",
+    "**": "py_obj_pow",
 }
 
 
@@ -344,17 +344,13 @@ class ExprDispatchLoweringMixin:
         op: str,
         rhs_expr: Expr,
     ) -> ir.Value:
-        """``lhs <op> rhs`` through the runtime's binary dunder protocol.
+        """``lhs <op> rhs``, one of them of a class, by the actual operands.
 
-        ``py_user_binop_dispatch`` calls ``__op__`` from the lhs class and,
-        when it is missing or returns NotImplemented, ``__rop__`` from the rhs
-        class, operands in source order.  The former route fetched the dunder
-        with getattr -- which binds ``self`` on a pcc instance -- and passed
-        the receiver again, so every call failed with "too many positional
-        arguments".  ``%`` goes through ``py_obj_mod``: a str or bytes lhs
-        formats the instance, as ``str.__mod__`` does, before any dunder.
+        Only one operand's type is known here. The other may be an object of a
+        C type, whose number slot takes the class as an operand, or a builtin
+        sequence. The runtime's operator asks those before it looks up
+        ``__op__`` and ``__rop__`` in source order.
         """
-        forward, reflected = _BINARY_OP_DUNDERS[op]
         span = getattr(lhs_expr, "span", None)
         lhs = self._emit_as_object(lhs_expr)
         lhs_owned = self._pcc_pointer_source_is_owned(lhs_expr)
@@ -367,30 +363,11 @@ class ExprDispatchLoweringMixin:
             as_object=True,
         )
         rhs_owned = self._pcc_pointer_source_is_owned(rhs_expr)
-        if op == "%":
-            result = self.builder.call(
-                self.runtime["py_obj_mod"],
-                [lhs, rhs],
-                name=self._fresh(f"dyn.dunder.{forward}.call"),
-            )
-        else:
-            # The runtime appends both operand type names; ``**`` reads
-            # "** or pow()" in CPython's message.
-            message_gv, _ = self._cstr_literal(
-                "unsupported operand type(s) for "
-                + ("** or pow()" if op == "**" else op)
-            )
-            result = self.builder.call(
-                self.runtime["py_user_binop_dispatch"],
-                [
-                    lhs,
-                    rhs,
-                    self._attr_name_ptr(forward),
-                    self._attr_name_ptr(reflected),
-                    self._ptr_to_cstr(message_gv),
-                ],
-                name=self._fresh(f"dyn.dunder.{forward}.call"),
-            )
+        result = self.builder.call(
+            self.runtime[_BINARY_OP_RUNTIME[op]],
+            [lhs, rhs],
+            name=self._fresh("dyn.binop"),
+        )
         self._emit_post_call_err_check(
             span,
             pinned_release_on_error=((lhs, lhs_owned), (rhs, rhs_owned)),

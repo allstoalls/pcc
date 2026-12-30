@@ -48,6 +48,12 @@ static PyObject *fields(PyObject *self, PyObject *o) {
         PyDateTime_DELTA_GET_MICROSECONDS(o));
 }
 
+static PyObject *zone(PyObject *self, PyObject *o) {
+    /* Borrowed, and cast to the types that <datetime.h> names. */
+    return Py_NewRef(PyDateTime_Check(o) ? PyDateTime_DATE_GET_TZINFO((PyDateTime_DateTime *)o)
+                                         : PyDateTime_TIME_GET_TZINFO((PyDateTime_Time *)o));
+}
+
 static PyObject *bad(PyObject *self, PyObject *args) { return PyDate_FromDate(2023, 2, 29); }
 
 static PyObject *kinds(PyObject *self, PyObject *args) {
@@ -55,9 +61,20 @@ static PyObject *kinds(PyObject *self, PyObject *args) {
         PyDateTimeAPI->DeltaType, PyDateTimeAPI->TZInfoType, PyDateTime_TimeZone_UTC);
 }
 
+#define SAME_SIZE(name, type) \
+    (sizeof(name) == (size_t)PyLong_AsLong(PyObject_GetAttrString((PyObject *)PyDateTimeAPI->type, "__basicsize__")))
+
+/* Cython compares these when it imports the types. */
+static PyObject *sizes(PyObject *self, PyObject *args) {
+    return Py_BuildValue("(iiiii)", SAME_SIZE(PyDateTime_Date, DateType), SAME_SIZE(PyDateTime_DateTime, DateTimeType),
+        SAME_SIZE(PyDateTime_Time, TimeType), SAME_SIZE(PyDateTime_Delta, DeltaType),
+        SAME_SIZE(PyDateTime_TZInfo, TZInfoType));
+}
+
 static PyMethodDef methods[] = {
     {"make", make, METH_NOARGS, NULL}, {"checks", checks, METH_O, NULL}, {"fields", fields, METH_O, NULL},
-    {"bad", bad, METH_NOARGS, NULL}, {"kinds", kinds, METH_NOARGS, NULL}, {NULL, NULL, 0, NULL}};
+    {"bad", bad, METH_NOARGS, NULL}, {"zone", zone, METH_O, NULL}, {"sizes", sizes, METH_NOARGS, NULL},
+    {"kinds", kinds, METH_NOARGS, NULL}, {NULL, NULL, 0, NULL}};
 static PyModuleDef module = {PyModuleDef_HEAD_INIT, "dateprobe", NULL, -1, methods};
 PyMODINIT_FUNC PyInit_dateprobe(void) {
     PyDateTime_IMPORT;
@@ -90,6 +107,8 @@ class Mine(datetime.datetime):
 
 
 print(dateprobe.checks(Mine(2024, 1, 1)), dateprobe.checks(3), dateprobe.checks('x'))
+print([dateprobe.zone(value) is value.tzinfo for value in made[1:7]], dateprobe.zone(made[4]))
+print(dateprobe.sizes())
 print(made[0] == datetime.date(2024, 2, 29), hash(made[7]) == hash(datetime.timedelta(0, 3600, -5)))
 """
 OUTPUT = """\
@@ -116,6 +135,8 @@ datetime.date(1970, 1, 6) (1, 1, 0, 0, 0, 0, 0, 0, 0, 0)
 ValueError
 [True, True, True, True, True, True]
 (1, 0, 1, 0, 0, 0, 0, 0, 0, 0) (0, 0, 0, 0, 0, 0, 0, 0, 0, 0) (0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+[True, True, True, True, True, True] UTC+01:00
+(1, 1, 1, 1, 1)
 True True
 """
 

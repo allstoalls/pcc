@@ -9,7 +9,7 @@ machinery (which stays C-side for a later slice).
 
 Owned surface (stable C ABI names):
 
-  PySet_New, PySet_Add, PySet_Contains, PySet_Discard, PySet_Size,
+  PySet_New, PySet_Add, PySet_Contains, PySet_Discard, PySet_Clear, PySet_Pop, PySet_Size,
   PySet_Check, PySet_CheckExact, PyAnySet_Check, PyAnySet_CheckExact,
   PyFrozenSet_New, PyFrozenSet_Check, PyFrozenSet_CheckExact
 
@@ -40,6 +40,10 @@ py_set_add = extern("py_set_add", (c_ptr, c_ptr), c_void)
 py_set_contains = extern("py_set_contains", (c_ptr, c_ptr), c_int64)
 py_set_remove = extern("py_set_remove", (c_ptr, c_ptr), c_int64)
 py_set_len = extern("py_set_len", (c_ptr,), c_int64)
+py_set_clear = extern("py_set_clear", (c_ptr,), c_void)
+py_set_pop = extern("py_set_pop", (c_ptr,), c_ptr)
+PyErr_BadInternalCall = extern("PyErr_BadInternalCall", (), c_void)
+pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
@@ -136,6 +140,23 @@ def PySet_Discard(set_obj, key) -> int:
     if rc == 0:
         return 1
     return 0
+
+
+@c_abi_typed_export("PySet_Clear", "i32", ("ptr",))
+def PySet_Clear(set_obj) -> int:
+    if PySet_Check(set_obj) == 0:
+        PyErr_BadInternalCall()
+        return -1
+    py_set_clear(set_obj)
+    return 0 if py_err_occurred() == 0 else -1
+
+
+@c_abi_typed_export("PySet_Pop", "ptr", ("ptr",))
+def PySet_Pop(set_obj) -> c_ptr:
+    if PySet_Check(set_obj) == 0:
+        PyErr_BadInternalCall()
+        return null()
+    return pcc_capi_class_to_type_new(py_set_pop(set_obj))
 
 
 @c_abi_typed_export("PySet_Size", "i64", ("ptr",))

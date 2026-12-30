@@ -7,7 +7,7 @@ statements (py_obj_getitem/setitem/delitem/len/contains/add).
 Owned surface (stable C ABI names):
 
   PyRange_Check, PySequence_Check, PySequence_Size, PySequence_GetItem, PySequence_SetItem,
-  PySequence_DelItem,
+  PySequence_DelItem, PySequence_GetSlice, PySequence_SetSlice, PySequence_DelSlice,
   PySequence_Contains, PySequence_Concat, PySequence_InPlaceConcat,
   PySequence_Repeat, PySequence_InPlaceRepeat, PySequence_Fast,
   PySequence_Fast_GET_SIZE, PySequence_Fast_ITEMS, PySequence_List,
@@ -53,6 +53,11 @@ py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_obj_contains = extern("py_obj_contains", (c_ptr, c_ptr), c_int64)
 py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+py_slice_new = extern("py_slice_new", (c_ptr, c_ptr, c_ptr), c_ptr)
+PyObject_GetItem = extern("PyObject_GetItem", (c_ptr, c_ptr), c_ptr)
+PyObject_SetItem = extern("PyObject_SetItem", (c_ptr, c_ptr, c_ptr), c_int32)
+PyObject_DelItem = extern("PyObject_DelItem", (c_ptr, c_ptr), c_int32)
+PyMapping_Check = extern("PyMapping_Check", (c_ptr,), c_int32)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
@@ -266,6 +271,75 @@ def PySequence_DelItem(obj, index: int) -> int:
         _missing_argument()
         return -1
     return _store_item(obj, index, null())
+
+
+def _slice_from_indices(low: int, high: int) -> c_ptr:
+    """slice(low, high), NEW. As in CPython a negative index counts from the end."""
+    result = null()
+    start = py_int_from_i64(low)
+    stop = py_int_from_i64(high)
+    if not ptr_is_null(start) and not ptr_is_null(stop):
+        result = py_slice_new(start, stop, null())
+    if not ptr_is_null(start):
+        py_decref(start)
+    if not ptr_is_null(stop):
+        py_decref(stop)
+    return result
+
+
+@c_abi_typed_export("PySequence_GetSlice", "ptr", ("ptr", "i64", "i64"))
+def PySequence_GetSlice(obj, low: int, high: int) -> c_ptr:
+    if ptr_is_null(obj):
+        _missing_argument()
+        return null()
+    if PyMapping_Check(obj) == 0:
+        py_raise_type_named_error(cstr("'"), obj, cstr("' object is unsliceable"))
+        return null()
+    key = _slice_from_indices(low, high)
+    if ptr_is_null(key):
+        return null()
+    value = PyObject_GetItem(obj, key)
+    py_decref(key)
+    return value
+
+
+def _sliceable(obj) -> int:
+    """Whether ``obj[a:b] = value`` reaches the object: it has the mapping slot for it."""
+    mapping = load_ptr(pcc_capi_type(obj), 120)  # tp_as_mapping
+    if ptr_is_null(mapping) or ptr_is_null(load_ptr(mapping, 16)):  # mp_ass_subscript
+        return 0
+    return 1
+
+
+@c_abi_typed_export("PySequence_SetSlice", "i32", ("ptr", "i64", "i64", "ptr"))
+def PySequence_SetSlice(obj, low: int, high: int, value) -> int:
+    if ptr_is_null(obj):
+        _missing_argument()
+        return -1
+    if _sliceable(obj) == 0:
+        py_raise_type_named_error(cstr("'"), obj, cstr("' object doesn't support slice assignment"))
+        return -1
+    key = _slice_from_indices(low, high)
+    if ptr_is_null(key):
+        return -1
+    status: int = 0
+    if ptr_is_null(value):
+        status = PyObject_DelItem(obj, key)
+    else:
+        status = PyObject_SetItem(obj, key, value)
+    py_decref(key)
+    return status
+
+
+@c_abi_typed_export("PySequence_DelSlice", "i32", ("ptr", "i64", "i64"))
+def PySequence_DelSlice(obj, low: int, high: int) -> int:
+    if ptr_is_null(obj):
+        _missing_argument()
+        return -1
+    if _sliceable(obj) == 0:
+        py_raise_type_named_error(cstr("'"), obj, cstr("' object doesn't support slice deletion"))
+        return -1
+    return PySequence_SetSlice(obj, low, high, null())
 
 
 @c_abi_typed_export("PySequence_Contains", "i32", ("ptr", "ptr"))

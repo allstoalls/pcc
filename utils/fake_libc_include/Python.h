@@ -475,6 +475,50 @@ typedef struct PyType_Spec {
 #define Py_mp_ass_subscript 3
 #define Py_mp_length 4
 #define Py_mp_subscript 5
+#define Py_slot_end 0
+#define Py_nb_absolute 6
+#define Py_nb_add 7
+#define Py_nb_and 8
+#define Py_nb_bool 9
+#define Py_nb_divmod 10
+#define Py_nb_float 11
+#define Py_nb_floor_divide 12
+#define Py_nb_index 13
+#define Py_nb_inplace_add 14
+#define Py_nb_inplace_and 15
+#define Py_nb_inplace_floor_divide 16
+#define Py_nb_inplace_lshift 17
+#define Py_nb_inplace_multiply 18
+#define Py_nb_inplace_or 19
+#define Py_nb_inplace_power 20
+#define Py_nb_inplace_remainder 21
+#define Py_nb_inplace_rshift 22
+#define Py_nb_inplace_subtract 23
+#define Py_nb_inplace_true_divide 24
+#define Py_nb_inplace_xor 25
+#define Py_nb_int 26
+#define Py_nb_invert 27
+#define Py_nb_lshift 28
+#define Py_nb_multiply 29
+#define Py_nb_negative 30
+#define Py_nb_or 31
+#define Py_nb_positive 32
+#define Py_nb_power 33
+#define Py_nb_remainder 34
+#define Py_nb_rshift 35
+#define Py_nb_subtract 36
+#define Py_nb_true_divide 37
+#define Py_nb_xor 38
+#define Py_sq_concat 40
+#define Py_sq_inplace_concat 42
+#define Py_sq_inplace_repeat 43
+#define Py_sq_repeat 46
+#define Py_tp_getattr 57
+#define Py_tp_is_gc 61
+#define Py_tp_setattr 68
+#define Py_nb_matrix_multiply 75
+#define Py_nb_inplace_matrix_multiply 76
+#define Py_tp_vectorcall 82
 #define Py_sq_ass_item 39
 #define Py_sq_contains 41
 #define Py_sq_item 44
@@ -749,6 +793,10 @@ int PyExceptionClass_Check(PyObject *obj);
 int PyExceptionInstance_Check(PyObject *obj);
 PyObject *PyException_GetTraceback(PyObject *self);
 int PyException_SetTraceback(PyObject *self, PyObject *tb);
+PyObject *PyException_GetCause(PyObject *self);
+PyObject *PyException_GetContext(PyObject *self);
+PyObject *PyException_GetArgs(PyObject *self);
+void PyException_SetArgs(PyObject *self, PyObject *args);
 int PyObject_AsFileDescriptor(PyObject *o);
 int PyType_Ready(PyTypeObject *type);
 void PyType_Modified(PyTypeObject *type);
@@ -996,7 +1044,6 @@ extern PyObject *PyExc_ReferenceError;
 extern PyObject *PyExc_BufferError;
 extern PyObject *PyExc_ImportError;
 extern PyObject *PyExc_ModuleNotFoundError;
-extern PyObject *PyExc_ModuleNotFoundError;
 extern PyObject *PyExc_ImportWarning;
 extern PyObject *PyExc_FloatingPointError;
 extern PyObject *PyExc_RecursionError;
@@ -1008,6 +1055,35 @@ extern PyObject *PyExc_DeprecationWarning;
 extern PyObject *PyExc_FutureWarning;
 extern PyObject *PyExc_UnicodeEncodeError;
 extern PyObject *PyExc_UnicodeError;
+extern PyObject *PyExc_PendingDeprecationWarning;
+extern PyObject *PyExc_SyntaxWarning;
+extern PyObject *PyExc_UnicodeWarning;
+extern PyObject *PyExc_BytesWarning;
+extern PyObject *PyExc_EncodingWarning;
+extern PyObject *PyExc_ResourceWarning;
+extern PyObject *PyExc_FileNotFoundError;
+extern PyObject *PyExc_FileExistsError;
+extern PyObject *PyExc_PermissionError;
+extern PyObject *PyExc_IsADirectoryError;
+extern PyObject *PyExc_NotADirectoryError;
+extern PyObject *PyExc_ProcessLookupError;
+extern PyObject *PyExc_ChildProcessError;
+extern PyObject *PyExc_TimeoutError;
+extern PyObject *PyExc_InterruptedError;
+extern PyObject *PyExc_BlockingIOError;
+extern PyObject *PyExc_ConnectionError;
+extern PyObject *PyExc_BrokenPipeError;
+extern PyObject *PyExc_ConnectionAbortedError;
+extern PyObject *PyExc_ConnectionRefusedError;
+extern PyObject *PyExc_ConnectionResetError;
+extern PyObject *PyExc_SyntaxError;
+extern PyObject *PyExc_IndentationError;
+extern PyObject *PyExc_TabError;
+extern PyObject *PyExc_EOFError;
+extern PyObject *PyExc_SystemExit;
+extern PyObject *PyExc_KeyboardInterrupt;
+extern PyObject *PyExc_UnicodeTranslateError;
+extern PyObject *PyExc_EnvironmentError;
 
 /* --- C++ umath layer compat (numpy _core/*.cpp dispatch loops). */
 typedef size_t Py_uhash_t;
@@ -1144,6 +1220,7 @@ Py_UCS4 *PyUnicode_AsUCS4Copy(PyObject *unicode);
 PyObject *PyUnicode_FromEncodedObject(PyObject *obj, const char *encoding, const char *errors);
 PyObject *PyUnicode_DecodeASCII(const char *str, Py_ssize_t size, const char *errors);
 PyObject *PyUnicode_DecodeLatin1(const char *str, Py_ssize_t size, const char *errors);
+PyObject *PyUnicode_DecodeUTF16(const char *str, Py_ssize_t size, const char *errors, int *byteorder);
 PyObject *PyUnicode_DecodeUTF8(
     const char *str,
     Py_ssize_t size,
@@ -1165,6 +1242,7 @@ int PyUnicode_CheckExact(PyObject *obj);
 Py_ssize_t PyUnicode_GetLength(PyObject *obj);
 #define PyUnicode_GET_LENGTH(obj) PyUnicode_GetLength((obj))
 int PyUnicode_Compare(PyObject *left, PyObject *right);
+int PyUnicode_Equal(PyObject *left, PyObject *right);
 int PyUnicode_CompareWithASCIIString(PyObject *left, const char *right);
 Py_ssize_t PyUnicode_Tailmatch(PyObject *str, PyObject *substr, Py_ssize_t start, Py_ssize_t end, int direction);
 Py_ssize_t PyUnicode_Find(PyObject *str, PyObject *substr, Py_ssize_t start, Py_ssize_t end, int direction);
@@ -1273,6 +1351,7 @@ PyObject *PyObject_SelfIter(PyObject *obj);
 PyObject *PyObject_GetIter(PyObject *obj);
 PyObject *PyIter_Next(PyObject *obj);
 int PyIter_NextItem(PyObject *iter, PyObject **item);
+PySendResult PyIter_Send(PyObject *iter, PyObject *arg, PyObject **result);
 int PyIter_Check(PyObject *obj);
 
 PyObject *PyNumber_InPlaceAdd(PyObject *left, PyObject *right);
@@ -1388,6 +1467,8 @@ PyObject *PySet_New(PyObject *iterable);
 int PySet_Add(PyObject *set, PyObject *key);
 int PySet_Contains(PyObject *set, PyObject *key);
 int PySet_Discard(PyObject *set, PyObject *key);
+int PySet_Clear(PyObject *set);
+PyObject *PySet_Pop(PyObject *set);
 Py_ssize_t PySet_Size(PyObject *set);
 int PySet_Check(PyObject *obj);
 int PySet_CheckExact(PyObject *obj);
@@ -1414,6 +1495,7 @@ int PyByteArray_Check(PyObject *obj);
 int PyByteArray_CheckExact(PyObject *obj);
 char *PyByteArray_AsString(PyObject *obj);
 Py_ssize_t PyByteArray_Size(PyObject *obj);
+int PyByteArray_Resize(PyObject *obj, Py_ssize_t size);
 #define PyByteArray_AS_STRING(obj) PyByteArray_AsString((obj))
 #define PyByteArray_GET_SIZE(obj) PyByteArray_Size((obj))
 
@@ -1446,6 +1528,7 @@ int PyErr_WarnEx(PyObject *category, const char *message, Py_ssize_t stack_level
 int PyErr_WarnFormat(PyObject *category, Py_ssize_t stack_level, const char *format, ...);
 void PyErr_WriteUnraisable(PyObject *obj);
 void PyErr_Print(void);
+void PyErr_PrintEx(int set_sys_last_vars);
 int PyErr_CheckSignals(void);
 PyObject *PyErr_Occurred(void);
 void PyErr_Clear(void);
@@ -1467,6 +1550,8 @@ int PyBuffer_FillInfo(Py_buffer *view, PyObject *exporter, void *buf, Py_ssize_t
 int PyMemoryView_Check(PyObject *obj);
 PyObject *PyMemoryView_FromObject(PyObject *obj);
 PyObject *PyMemoryView_FromMemory(char *mem, Py_ssize_t size, int flags);
+PyObject *PyMemoryView_GetContiguous(PyObject *obj, int buffertype, char order);
+int PyBuffer_IsContiguous(const Py_buffer *view, char order);
 Py_buffer *pcc_PyMemoryView_GET_BUFFER(PyObject *obj);
 PyObject *pcc_PyMemoryView_GET_BASE(PyObject *obj);
 #define PyMemoryView_GET_BUFFER(obj) pcc_PyMemoryView_GET_BUFFER((PyObject *)(obj))
@@ -1494,6 +1579,9 @@ int PySequence_Check(PyObject *obj);
 Py_ssize_t PySequence_Size(PyObject *obj);
 Py_ssize_t PySequence_Length(PyObject *obj);
 PyObject *PySequence_GetItem(PyObject *obj, Py_ssize_t index);
+PyObject *PySequence_GetSlice(PyObject *obj, Py_ssize_t low, Py_ssize_t high);
+int PySequence_SetSlice(PyObject *obj, Py_ssize_t low, Py_ssize_t high, PyObject *value);
+int PySequence_DelSlice(PyObject *obj, Py_ssize_t low, Py_ssize_t high);
 int PySequence_SetItem(PyObject *obj, Py_ssize_t index, PyObject *value);
 int PySequence_DelItem(PyObject *obj, Py_ssize_t index);
 int PySequence_Contains(PyObject *obj, PyObject *value);
@@ -1534,7 +1622,9 @@ PyObject **_PyTuple_Items(PyObject *obj);
 #define PyTuple_GET_ITEM(obj, index) PyTuple_GetItem((obj), (index))
 #endif
 #define PyTuple_GET_SIZE(obj) PyTuple_Size((obj))
-#define PyTuple_SET_ITEM(obj, index, value) ((void)PyTuple_SetItem((obj), (index), (value)))
+void pcc_capi_tuple_set_slot(PyObject *obj, Py_ssize_t index, PyObject *value);
+#define PyTuple_SET_ITEM(obj, index, value) \
+    pcc_capi_tuple_set_slot((PyObject *)(obj), (index), (PyObject *)(value))
 #define PyList_GET_ITEM(obj, index) PyList_GetItem((obj), (index))
 #define PyList_GET_SIZE(obj) PyList_Size((obj))
 #define PyList_SET_ITEM(obj, index, value) ((void)PyList_SetItem((obj), (index), (value)))

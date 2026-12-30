@@ -86,6 +86,7 @@ py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 PyErr_BadInternalCall = extern("PyErr_BadInternalCall", (), c_void)
+py_bytearray_resize = extern("py_bytearray_resize", (c_ptr, c_int64), c_ptr)
 PyObject_CheckBuffer = extern("PyObject_CheckBuffer", (c_ptr,), c_int32)
 pcc_capi_exporter_bytes = extern("pcc_capi_exporter_bytes", (c_ptr,), c_ptr)
 PyObject_GetIter = extern("PyObject_GetIter", (c_ptr,), c_ptr)
@@ -171,6 +172,17 @@ def PyTuple_SetItem(obj, index: int, value) -> int:
     # PyTuple_SetItem steals the caller's reference on every outcome.
     py_decref(value)
     return 0
+
+
+@c_abi_typed_export("pcc_capi_tuple_set_slot", "void", ("ptr", "i64", "ptr"))
+def pcc_capi_tuple_set_slot(obj, index: int, value) -> None:
+    """PyTuple_SET_ITEM. It takes the caller's reference to ``value``. Unlike
+    PyTuple_SetItem it also changes a tuple with other owners, and it does not
+    release the reference to the item that was there."""
+    items = py_tuple_payload(obj)
+    py_tuple_get(items, index)
+    py_tuple_set_item(items, index, pcc_capi_type_to_value(value))
+    py_decref(value)
 
 
 @c_abi_typed_export("PyTuple_Pack", "ptr", ("i64",))
@@ -525,6 +537,18 @@ def PyByteArray_AsString(obj):
         _raise_collection(3, cstr("expected bytearray"))
         return null()
     return py_bytes_data_ptr(obj)
+
+
+@c_abi_typed_export("PyByteArray_Resize", "i32", ("ptr", "i64"))
+def PyByteArray_Resize(obj, size: int) -> int:
+    if _is_exact_type(obj, PY_TYPE_BYTEARRAY) == 0:
+        _raise_collection(3, cstr("expected bytearray"))
+        return -1
+    done = py_bytearray_resize(obj, size)
+    if ptr_is_null(done):
+        return -1
+    py_decref(done)
+    return 0
 
 
 @c_abi_typed_export("PyByteArray_Size", "i64", ("ptr",))

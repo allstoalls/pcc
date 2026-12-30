@@ -1140,7 +1140,7 @@ def pcc_capi_type_object_repr(type_object) -> c_ptr:
         tp_repr = load_ptr(meta, 96)  # tp_repr
         if not ptr_is_null(tp_repr) and not ptr_eq(tp_repr, load_ptr(global_addr("PyBaseObject_Type"), 96)):
             return call_ptr1(tp_repr, type_object)
-    return _type_display_text(type_object, cstr("<class '"), 8, cstr("'>"), 2, 0)
+    return _type_display_text(type_object, cstr("<class '"), 8, cstr("'>"), 2, 0, 46)
 
 
 @c_abi_typed_export("pcc_capi_cext_object_type_name", "ptr", ("ptr",))
@@ -1151,7 +1151,7 @@ def pcc_capi_cext_object_type_name(o) -> c_ptr:
     type_object = pcc_capi_cext_type_for_object(o)
     if ptr_is_null(type_object):
         return null()
-    return _type_display_text(type_object, cstr(""), 0, cstr(""), 0, 0)
+    return _type_display_text(type_object, cstr(""), 0, cstr(""), 0, 0, 46)
 
 
 @c_abi_typed_export("PyType_GetName", "ptr", ("ptr",))
@@ -1171,13 +1171,20 @@ def PyType_GetModuleName(type_object) -> c_ptr:
 
 @c_abi_typed_export("PyType_GetFullyQualifiedName", "ptr", ("ptr",))
 def PyType_GetFullyQualifiedName(type_object) -> c_ptr:
-    return _type_display_text(type_object, cstr(""), 0, cstr(""), 0, 1)
+    return _type_display_text(type_object, cstr(""), 0, cstr(""), 0, 1, 46)
+
+
+@c_abi_typed_export("pcc_capi_type_name_with_colon", "ptr", ("ptr",))
+def pcc_capi_type_name_with_colon(type_object) -> c_ptr:
+    """PyType_GetFullyQualifiedName with ``module:qualname``, for %#N."""
+    return _type_display_text(type_object, cstr(""), 0, cstr(""), 0, 1, 58)
 
 
 def _type_display_text(type_object, prefix, prefix_length: int, suffix, suffix_length: int,
-                       qualified_api: int) -> c_ptr:
-    """NEW str prefix + ``module.qualname`` + suffix for a C type; the module
-    is left out when it is builtins."""
+                       qualified_api: int, separator: int) -> c_ptr:
+    """NEW str prefix + ``module.qualname`` + suffix for a C type, with the
+    byte ``separator`` for the dot; the module is left out when it is
+    builtins."""
     if qualified_api:
         qualname = pcc_capi_type_object_getattr(type_object, cstr("__qualname__"))
         module = pcc_capi_type_object_getattr(type_object, cstr("__module__"))
@@ -1212,7 +1219,7 @@ def _type_display_text(type_object, prefix, prefix_length: int, suffix, suffix_l
         at: int = _copy_text(buffer, 0, prefix, prefix_length)
         if not ptr_is_null(module_text):
             at = _copy_text(buffer, at, module_text, module_length - 1)
-            store_i8(buffer, at, 46)  # '.'
+            store_i8(buffer, at, separator)
             at += 1
         at = _copy_text(buffer, at, qualname_text, qualname_length)
         at = _copy_text(buffer, at, suffix, suffix_length)
