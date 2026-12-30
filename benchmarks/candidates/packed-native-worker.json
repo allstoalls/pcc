@@ -60,7 +60,43 @@
    "verdict": "ineligible",
    "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8208754143",
    "note": "The peak was in the final link."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "03c316f611ba8a53b3622085ea2544ce40fd84a8",
+   "trial": "654cfde32ef42d2f76e4fd7ac4f2bda73fbd3644",
+   "workload": "pcc.frontends.python.codegen.layer1 with 6 worker slots, old memory policy",
+   "metric": "wall seconds",
+   "before": 1.77,
+   "after": 1.64,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8211594814",
+   "note": "The old rule vetoed this group. Five complete pairs and three excluded pairs. Do not rescore under a different rule."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "03c316f611ba8a53b3622085ea2544ce40fd84a8",
+   "trial": "654cfde32ef42d2f76e4fd7ac4f2bda73fbd3644",
+   "workload": "pcc.frontends.python.codegen.layer1 with 6 worker slots, old memory policy",
+   "metric": "peak tree RSS bytes",
+   "before": 468729856,
+   "after": 451903488,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8211594814",
+   "note": "Historical observation only. The four-module run stopped before completion."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "03c316f611ba8a53b3622085ea2544ce40fd84a8",
+   "trial": "654cfde32ef42d2f76e4fd7ac4f2bda73fbd3644",
+   "workload": "pcc.frontends.python.codegen.layer1 with 6 worker slots, old memory policy",
+   "metric": "largest process RSS bytes",
+   "before": 458178560,
+   "after": 468582400,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8211594814",
+   "note": "Diagnostic only for new trials. The first fresh preflight timed out after 2,700 seconds without starting a single arm."
   }
  ],
- "next": "Run the rotating controls on the retained 03c316f61 tasks with peak RSS as a veto, then one cold pair on an idle machine."
+ "next": "Remeasure 1, 4 and 16 training modules and 16 held-out modules under tree-rss-v1 from 7a5e40300 when idle. Use the retained 03c316f61 inputs. Only tree RSS can veto on memory."
 }
