@@ -46,7 +46,7 @@ print(copy.__name__, importlib.__name__)
 
 
 @pytest.mark.integration
-def test_missing_module_raises_module_not_found_error_on_five_collectors(
+def test_missing_module_raises_module_not_found_error(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "missing_module.py"

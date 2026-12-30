@@ -83,7 +83,7 @@ main()
 
 
 @pytest.mark.integration
-def test_sorted_matches_cpython_on_five_collectors(tmp_path, threaded_pcc_runtime_archive):
+def test_sorted_matches_cpython(tmp_path, threaded_pcc_runtime_archive):
     source = tmp_path / "sorted_plain.py"
     source.write_text(PROGRAM, encoding="utf-8")
     expected = subprocess.run([sys.executable, str(source)], capture_output=True,

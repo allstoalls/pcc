@@ -87,7 +87,7 @@ def test_str_literal_operands_emit_no_gc_protocol():
     assert protocol == [], protocol[:5]
 
 
-def test_str_literal_operands_match_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_str_literal_operands_match_cpython(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "lits.py"

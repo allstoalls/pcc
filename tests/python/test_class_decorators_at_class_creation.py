@@ -200,7 +200,7 @@ def _environment():
 
 
 @pytest.mark.integration
-def test_class_decorators_match_cpython_on_five_collectors(
+def test_class_decorators_match_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "class_decorators.py"

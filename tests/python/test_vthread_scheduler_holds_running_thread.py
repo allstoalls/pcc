@@ -10,7 +10,7 @@ children) returned None in its second round. The step now holds a counted
 lease on the thread and on its continuation until it is done with them.
 
 The program is the gateway benchmark with its structured-concurrency scope
-inlined; it must finish every round on all five collectors.
+inlined; it must finish every round.
 """
 import json
 import os
@@ -232,7 +232,7 @@ main()
 '''
 
 
-def test_scheduler_step_keeps_the_running_thread_on_five_collectors(
+def test_scheduler_step_keeps_the_running_thread(
     tmp_path: Path, pcc_runtime_archive
 ):
     from pcc.frontends.python.pipeline import compile_python_multi

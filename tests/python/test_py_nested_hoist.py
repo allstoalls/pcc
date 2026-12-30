@@ -329,7 +329,7 @@ def test_value_position_nested_capture_propagates_through_sibling_cycle():
     assert m is not None, ir
     # Either the captures are forwarded or the later sibling's executable
     # binding is captured; both reach ``dom`` (the latter matches CPython
-    # natively under GC0-GC4 for a terminating variant of this program).
+    # natively for a terminating variant of this program).
     assert "ptr %dom" in m.group(1) or "ptr %block_entry_value" in m.group(1)
 
 

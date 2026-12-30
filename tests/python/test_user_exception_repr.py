@@ -64,7 +64,7 @@ main()
 '''
 
 
-def test_user_exception_repr_matches_cpython_under_five_collectors(tmp_path, pcc_runtime_archive,
+def test_user_exception_repr_matches_cpython(tmp_path, pcc_runtime_archive,
                                                                    python_program_compiler):
     source = tmp_path / "exception_repr.py"
     source.write_text(_PROGRAM, encoding="utf-8")

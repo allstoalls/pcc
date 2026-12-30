@@ -318,7 +318,7 @@ def test_sequential_tcp_gc_matrix(
     pcc_runtime_archive: Path,
     exchange_carriers: int,
 ) -> None:
-    """Compile once from current source and execute the flat API on GC0..4."""
+    """Compile once from current source and execute the flat API."""
     source = tmp_path / "sequential_tcp_gc.py"
     executable = tmp_path / "sequential_tcp_gc"
     source.write_text(_tcp_source(_reserve_port(), exchange_carriers), encoding="utf-8")

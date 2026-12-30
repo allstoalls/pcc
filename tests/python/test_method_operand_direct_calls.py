@@ -14,7 +14,7 @@ raw-pointer result keep the bound call.
 
 The program covers object, int, big int, float, str, bool and None results in
 operands, an exception raised by a method in an operand, a subclass override
-and a classmethod; its output must equal CPython's on all five collectors.
+and a classmethod; its output must equal CPython's.
 A method a subclass overrides keeps the run-time lookup.
 """
 from pathlib import Path
@@ -123,7 +123,7 @@ def _compile(tmp_path: Path, archive) -> tuple[Path, str]:
     return binary, expected.stdout
 
 
-def test_method_operands_match_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_method_operands_match_cpython(tmp_path: Path, pcc_runtime_archive):
     binary, expected = _compile(tmp_path, pcc_runtime_archive)
     ran = subprocess.run([str(binary)], env=dict(os.environ),
                          capture_output=True, text=True, timeout=120)

@@ -7,12 +7,12 @@ local protocol ordering, not real-thread fairness or timing accuracy.
 
 The ELF component uses host pcc and its owned self emitter/assembler/linker.
 Complete high-substrate and pthread-kernel sources are compiled separately;
-the executed image exercises the three-argument recorder ABI and all twelve
-real state cells. This is not full-runtime, five-GC or native-pcc1 acceptance.
+the executed image exercises the three-argument recorder ABI and all nine
+real state cells. This is not full-runtime, GC or native-pcc1 acceptance.
 
 The separately marked integration case reuses the complete native queued-lock
-harness and its FIFO/stop/registration/reuse/depth oracles under all five GC
-selections. It adds classified wait counters, not whole-collector correctness
+harness and its FIFO/stop/registration/reuse/depth oracles.
+It adds classified wait counters, not whole-collector correctness
 or performance acceptance.
 """
 from __future__ import annotations
@@ -595,7 +595,7 @@ def _native_threaded_source():
 
 
 @pytest.mark.integration
-def test_graph_wait_native_five_gc_handoff_stop_registration_and_reuse(
+def test_graph_wait_native_handoff_stop_registration_and_reuse(
     tmp_path, threaded_pcc_runtime_archive,
 ):
     from tests.owned_c_execution import compile_owned_c_with_runtime

@@ -2,7 +2,7 @@
 
 Execute the production public/automatic collection bodies over finite clock,
 world-stop and collector providers. These tests cover timing ownership and
-exit paths on five backend selections, not full GC semantics or throughput.
+exit paths, not full GC semantics or throughput.
 The existing phase-counter fixture supplies exact-width state and real reset.
 """
 from __future__ import annotations
@@ -310,7 +310,7 @@ class CollectionWindow:
 
 @pytest.mark.parametrize("backend", (0,))
 @pytest.mark.parametrize("retries", [0, 2])
-def test_explicit_collection_counts_one_complete_window_on_five_backends(backend, retries):
+def test_explicit_collection_counts_one_complete_window(backend, retries):
     state = CollectionWindow(backend, retries=retries)
     assert state.ns["pcc_gc_collect"](0) == (0 if backend == 0 else 7)
     state.assert_one_window()
@@ -423,7 +423,7 @@ def test_owned_strict_collection_timing_objects_have_exact_symbol_closure(tmp_pa
 
 
 @pytest.mark.pcc_gate(probe=_linux_x86_64)
-def test_owned_native_collection_counter_body_on_five_backend_selections(tmp_path, monkeypatch):
+def test_owned_native_collection_counter_body(tmp_path, monkeypatch):
     """Native counter ABI/width proof, not five complete native collectors."""
     if not _linux_x86_64():
         pytest.fail("this owned ELF requires x86-64 Linux")

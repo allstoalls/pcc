@@ -2,7 +2,7 @@
 
 Explicit source/config/target/codegen-matched threaded/atomic runtime required.
 There is no provisioning or pcc1 claim. Select with -m integration -n0 -x;
-compilation is once per source per worker, with separate GC0..4 execution nodes.
+compilation is once per source per worker.
 The three fixtures without explicit collection remain default-only evidence.
 Artifacts live under pytest's constructor-native directory; retain --basetemp.
 """

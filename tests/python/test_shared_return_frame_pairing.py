@@ -144,7 +144,7 @@ def test_shared_return_lifo_abi_is_paired(source, mapped):
     assert rooted
 
 
-def test_shared_object_return_unregisters_carrier_on_five_collectors(
+def test_shared_object_return_unregisters_carrier(
     tmp_path: Path, threaded_pcc_runtime_archive,
 ):
     from pcc.frontends.python.pipeline import compile_python

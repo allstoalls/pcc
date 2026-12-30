@@ -220,7 +220,7 @@ main()
 
 
 @pytest.mark.integration
-def test_protocol_publication_executes_rich_comparison_on_five_collectors(tmp_path, pcc_runtime_archive):
+def test_protocol_publication_executes_rich_comparison(tmp_path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "protocol_publication.py"

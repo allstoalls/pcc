@@ -4,7 +4,7 @@ An owned-IR pass is not a semantic pass. In particular, a compile-time
 L1CodegenError is a failure for every cell whose source catches TypeError.
 There are no xfails, error-prefix normalizations, or automatic native builds
 in the reference/IR tests. The integration controller requires an explicitly
-selected, provenance-verified runtime and executes each cell under GC0--4.
+selected, provenance-verified runtime and executes each cell.
 """
 
 from __future__ import annotations
@@ -272,7 +272,7 @@ def test_binder_contract_owned_ir(tmp_path, monkeypatch, cell_id):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("cell_id", CELL_IDS)
-def test_binder_contract_native_five_gc(tmp_path, monkeypatch, cell_id):
+def test_binder_contract_native(tmp_path, monkeypatch, cell_id):
     """Central execution controller: supplied runtime only, never provisioning."""
     from pcc.frontends.python.pipeline import compile_python_multi
     import pcc

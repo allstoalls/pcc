@@ -85,7 +85,7 @@ def test_reference_output(tmp_path):
 
 
 @pytest.mark.integration
-def test_raw_int_module_globals_execute_on_five_gcs(tmp_path, monkeypatch, pcc_runtime_archive):
+def test_raw_int_module_globals_execute(tmp_path, monkeypatch, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
     from pcc.tools.runtime_archive_provenance import manifest_is_stale_for_current_codegen
 

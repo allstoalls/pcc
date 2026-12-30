@@ -1,6 +1,6 @@
 """Execute protocol/iterator helper bodies in a relocating ownership model.
 
-This is source-body model evidence, not a native runtime or five-GC receipt.
+This is source-body model evidence, not a native runtime or GC receipt.
 The slot-dispatch kernel is mocked at its documented owning-slot boundary.
 """
 from __future__ import annotations

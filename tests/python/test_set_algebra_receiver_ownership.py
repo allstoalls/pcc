@@ -217,7 +217,7 @@ def test_shared_update_semantics_owned_ir():
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_shared_update_native_five_gc(python_program_compiler, request,
+def test_shared_update_native(python_program_compiler, request,
                                      explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(PROGRAM, 'SET_RECEIVER_OWNERS_OK\n', tmp_path,

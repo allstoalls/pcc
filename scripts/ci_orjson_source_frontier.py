@@ -189,11 +189,7 @@ def initial_report():
         "upstream_tests": unrun(
             "complete original suite/dependencies/data and PCC-native extension missing; selected files not run"
         ),
-        "five_gc": {
-            "status": "UNRUN",
-            "backends": {str(index): unrun("PCC-native extension lifecycle/roots/ownership evidence missing")
-                         for index in range(5)},
-        },
+        "managed_lifecycle": unrun("PCC-native extension lifecycle/roots/ownership evidence missing"),
         "external_reference": {
             "status": "UNRUN",
             "required_rust_version": "1.95",
@@ -225,9 +221,6 @@ def require_bounded_source_frontier(report, directory):
         if isinstance(value, dict) and value.get("status") == "UNRUN" and key not in {
                 "bounded_source_frontier", "source_integrity", "package_source_store", "locked_library_unit_plan"}:
             require(report[key]["status"] == "UNRUN", "unexpected qualification stage: " + key)
-    require(set(report["five_gc"]["backends"]) == set(baseline["five_gc"]["backends"])
-            and all(row["status"] == "UNRUN" for row in report["five_gc"]["backends"].values()),
-            "unexpected extension lifecycle claim")
     require(set(report["rust"]) == set(RUST_ROOTS)
             and all(row["frontend_object"]["status"] == "UNRUN" for row in report["rust"].values()),
             "unexpected Rust object claim")

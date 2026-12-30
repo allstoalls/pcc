@@ -1,7 +1,7 @@
 """GPU_LEVEL_4 gate for the bounded TileLang static row ``reduce_sum``.
 
 The host harness may prove a real runtime-source Metal device result.  It does
-not prove pcc1-native launch, five-GC parity, full TileLang execution, softmax,
+not prove pcc1-native launch, GC parity, full TileLang execution, softmax,
 norm, attention, or whole-program GPU execution.
 """
 
@@ -78,5 +78,4 @@ def test_tilelang_static_row_reduce_sum_real_metal_device_result_or_reason(tmp_p
     assert checked.fence_completed is True
     assert checked.cpu_oracle_matched is True
     assert checked.pcc1_native_executed is False
-    assert checked.gc_backend_parity == ()
     assert checked.whole_program_gpu is False

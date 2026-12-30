@@ -15,7 +15,7 @@ RESOURCE = "tests/python/test_worker_resource_plan.py"
 EXPECTED = [
     *(f"{WEAKSET}::test_ci_weakset_explicit_owners[{program}-{owner}]"
       for program in ("weakset_order", "dynamic_set") for owner in ("pcc0", "pcc1")),
-    *(f"{RESOURCE}::test_resource_acceptance_driver_native_five_collectors[{owner}]"
+    *(f"{RESOURCE}::test_resource_acceptance_driver_native[{owner}]"
       for owner in ("pcc0", "pcc1")),
 ]
 
@@ -106,8 +106,8 @@ SHARED = {
         "tests/python/test_native_object_fastpath.py::test_packed_relocation_native_link_executes_under_all_collectors[pcc1]",
         "tests/python/test_native_object_fastpath.py::test_final_link_row_kernels_execute_natively[pcc1]",
         "tests/python/test_native_object_fastpath.py::test_native_relocation_packing_matches_the_codec",
-        "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc0]",
-        "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc1]",
+        "tests/python/test_native_open_errno.py::test_open_errno_native[pcc0]",
+        "tests/python/test_native_open_errno.py::test_open_errno_native[pcc1]",
         "tests/python/test_macho_native_symbol_rows.py::test_native_rows_match_the_generic_reader[pcc0]",
         "tests/python/test_macho_native_symbol_rows.py::test_native_rows_match_the_generic_reader[pcc1]",
         "tests/python/test_native_os_errno_errors.py::test_native_os_errors_match_cpython[pcc1]",
@@ -130,7 +130,7 @@ SHARED_MACOS_INTEGRATION = [
     "tests/python/test_macho_archive.py::test_parses_the_real_runtime_archive",
     "tests/python/test_macho_link_bodies_match_ld.py::test_every_function_body_matches_ld_r",
     "tests/python/test_macho_link_lossless.py::test_merging_runtime_members_loses_no_relocation",
-    "tests/python/test_owned_dwarf_exec.py::test_real_python_source_runs_on_five_collectors_and_hits_native_breakpoint",
+    "tests/python/test_owned_dwarf_exec.py::test_real_python_source_runs_and_hits_native_breakpoint",
 ]
 
 
@@ -227,7 +227,7 @@ def test_one_test_batches_compile_on_three_host_workers():
         return [{"canonical_nodeid": node} for node in nodes]
     parser = run.SHARED_SINGLETON_NODES["ordinary"][0]
     drivers = [node for node in run.CI_CONTRACT_INTEGRATION_SINGLETON_NODES
-               if "test_resource_acceptance_driver_native_five_collectors" in node]
+               if "test_resource_acceptance_driver_native" in node]
     assert [node[-6:] for node in drivers] == ["[pcc0]", "[pcc1]"]
     widened = dict(environment, PCC_PY_FRONTEND_JOBS="3")
     select = run.singleton_compile_environment
@@ -435,7 +435,7 @@ def test_exact_shared_native_singletons_use_one_real_controller_receipt(tmp_path
     import copy
 
     exact = (
-        "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc1]",
+        "tests/python/test_native_open_errno.py::test_open_errno_native[pcc1]",
         "tests/python/test_native_os_errno_errors.py::test_native_os_errors_match_cpython[pcc1]",
         "tests/python/test_pcc1_python_smoke.py::test_pcc1_pytest_marker_selection_matches_repo_gates",
     )
@@ -465,7 +465,7 @@ from pathlib import Path
 
 @pytest.mark.integration
 @pytest.mark.parametrize("owner", ["pcc0", pytest.param("pcc1", marks=pytest.mark.xdist_group("unreviewed")) if os.getenv("PCC_SYNTHETIC_GROUPED") else "pcc1"])
-def test_open_errno_native_five_gc(owner, worker_id):
+def test_open_errno_native(owner, worker_id):
     assert owner == "pcc1" and worker_id == "master"
     Path(__file__).with_suffix(".controller").write_text(worker_id)
 """)

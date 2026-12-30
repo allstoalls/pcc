@@ -129,7 +129,7 @@ def test_bytes_literals_lower_to_registered_static_immortal_objects():
     assert protocol == [], protocol[:5]
 
 
-def test_bytes_literal_programs_match_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_bytes_literal_programs_match_cpython(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "bytes_lits.py"

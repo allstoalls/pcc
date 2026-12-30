@@ -41,7 +41,6 @@ WASM64_PROGRAMS = ("main.c", "library.c", "main.cpp", "main.py", "files.py", "ma
 # Each key is the start of a node name, up to a complete test name.
 NOT_RUN_IN_CI = {
     "tests/ds4/test_ds4_primitive_oracle.py::": METAL,
-    "tests/gpu_hardware/test_metal_5gc_lifetime_real.py::": METAL,
     "tests/gpu_hardware/test_metal_dlpack_framework.py::": METAL,
     "tests/gpu_hardware/test_metal_dlpack_pcc1.py::": METAL,
     "tests/gpu_hardware/test_metal_tilelang_reduce_sum_runtime.py::": METAL,

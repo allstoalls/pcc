@@ -176,7 +176,7 @@ int main(void) {
 '''
 
 
-def test_owned_c_batch_admission_and_balance_five_gc(tmp_path, pcc_runtime_archive):
+def test_owned_c_batch_admission_and_balance(tmp_path, pcc_runtime_archive):
     source = tmp_path / "batch.c"
     source.write_text(PROBE)
     output = tmp_path / "batch"
@@ -227,7 +227,7 @@ main()
 '''
 
 
-def test_native_terminal_order_reentry_and_resurrection_five_gc(tmp_path, pcc_runtime_archive):
+def test_native_terminal_order_reentry_and_resurrection(tmp_path, pcc_runtime_archive):
     source = tmp_path / "lifetime.py"
     source.write_text(PROGRAM)
     reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=15)

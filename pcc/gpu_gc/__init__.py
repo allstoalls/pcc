@@ -23,7 +23,7 @@ What this slice IS
   is absent (``metal_adapter``).
 * A local-only content-hash block directory for immutable restartable blocks
   with explicit recompute/fallback semantics (``tiered``).
-* A five-GC-visible external-resource seam over Kernel IR's
+* A GC-visible external-resource seam over Kernel IR's
   ``PccBufferHandle`` / ``PccFenceToken`` primitives. It records opaque GPU
   buffers and runs native release callbacks only after the protecting fence
   completes (``external_resource``).
@@ -35,9 +35,8 @@ This is a **CPU-only research oracle**. It does **not**:
 * run any GPU/Metal/CUDA kernel, allocate device memory, or touch a driver;
 * implement a *moving* / relocating collector — every "evacuation" here is a
   metadata transition in a model, not a real object copy;
-* integrate with pcc's five production GC backends
-  (``PCC_GC_KIND_*`` 0..4 in ``pcc/runtime``); it only *borrows their
-  vocabulary* so a later integration has a shared state model to target;
+* integrate with pcc's production collector in ``pcc/runtime``; it only
+  *borrows its vocabulary* so a later integration has a shared state model to target;
 * claim MLX / vLLM / vLLM-Metal / Mooncake interoperability;
 * claim whole-Python-on-GPU execution.
 

@@ -1,4 +1,4 @@
-"""Native gate for traversal actually used by metadata, with five-GC pressure."""
+"""Native gate for traversal actually used by metadata, with GC pressure."""
 import gc
 import os
 from pathlib import Path

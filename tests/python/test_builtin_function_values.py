@@ -10,7 +10,7 @@ The values program calls each builtin through a first-class reference with
 ordinary, keyword and wrong-arity arguments; the objects program checks
 identity across spellings, repr, type objects, metadata, ``types``
 membership, hashing, and builtins passed as sorted/max keys and through
-``*args``. Both compare with CPython on all five collectors.
+``*args``. Both compare with CPython.
 """
 
 from __future__ import annotations
@@ -373,7 +373,7 @@ PROGRAMS = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize("program", PROGRAMS)
-def test_builtin_functions_match_cpython_on_five_collectors(
+def test_builtin_functions_match_cpython(
     program, tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "builtin_values.py"

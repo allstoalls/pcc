@@ -65,7 +65,7 @@ def test_module_handler_uses_predeclared_global_and_checked_function_reads():
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_module_handler_global_binding_native_five_gc(python_program_compiler, request,
+def test_module_handler_global_binding_native(python_program_compiler, request,
                                                      explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(PROGRAM, 'MODULE_EXCEPTION_BINDING_OK\n', tmp_path,

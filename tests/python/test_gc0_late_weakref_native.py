@@ -9,7 +9,7 @@ GC1-GC4 late-weakref behavior is outside this regression's scope.
 
 The shared helper fixes Python IR passes off and limits each emitted/reference
 program to ten seconds with process-group cleanup. This is not default-pass,
-five-GC, bootstrap, Mac, or performance qualification. Compiler routes and
+GC, bootstrap, Mac, or performance qualification. Compiler routes and
 provenance probes are labeled separately; the probe does not select GC mode.
 """
 

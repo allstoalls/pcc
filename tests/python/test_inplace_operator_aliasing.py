@@ -6,7 +6,7 @@ was not a user instance, and codegen sent only ``+ - * / // %`` to it, so
 ``lst *= 2``, ``d |= {...}`` and ``holder["s"] |= {...}`` built new objects
 while aliases kept the old ones, and ``|= &= ^= <<= >>= **= @=`` never
 reached a user ``__i*__`` method. The program below compares every route
-with CPython on all five collectors.
+with CPython.
 """
 
 from __future__ import annotations

@@ -41,7 +41,7 @@ main()
 '''
 
 
-def test_native_sha256_matches_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_native_sha256_matches_cpython(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
     source = tmp_path / "sha.py"
     source.write_text(PROGRAM, encoding="utf-8")

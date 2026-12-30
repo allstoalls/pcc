@@ -1,7 +1,7 @@
 """Actual Call producers publish before error checks or argument cleanup.
 
 These exercise host frontend lowering and its emitted root protocol. Native
-five-GC execution remains an independent qualification gate.
+GC execution remains an independent qualification gate.
 """
 from __future__ import annotations
 

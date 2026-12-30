@@ -284,8 +284,7 @@ def test_native_ordering_matches_cpython(tmp_path):
             runtime_archive=str(archive),
         )
         record["binary_sha256"] = sha(exe)
-        # Revalidate the exact archive/provenance/inventory for EACH launch;
-        # neither a request nor a GC0-only artifact counts as five backends.
+        # Revalidate the exact archive/provenance/inventory for EACH launch.
         before = runtime_identity(archive)
         assert before == runtime
         assert _source_fingerprints() == inputs

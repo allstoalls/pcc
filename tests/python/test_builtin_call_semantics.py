@@ -9,7 +9,7 @@ ints, issubclass(bool, int), len() of an unsized object and ord()'s checks
 follow CPython as well. any()/all() follow the iterator
 protocol with CPython's short circuit (they walked len/getitem, answering
 generators, sets and user iterables wrongly) after the argument is fully
-evaluated. Each program is compared with CPython on all five collectors.
+evaluated. Each program is compared with CPython.
 """
 
 from __future__ import annotations
@@ -149,7 +149,7 @@ PROGRAMS = [
 
 @pytest.mark.integration
 @pytest.mark.parametrize("program", PROGRAMS)
-def test_builtin_calls_match_cpython_on_five_collectors(
+def test_builtin_calls_match_cpython(
     program, tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "builtin_calls.py"

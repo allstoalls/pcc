@@ -9,8 +9,8 @@ remove then returns None. Python Language Reference 3.15, "Sequence types":
 
 The runtime used to delete only when the compared element was still at
 index, and otherwise scan again from the start, so an ``__eq__`` that kept
-inserting before itself made remove compare forever. The program runs on all
-five collectors and must print what CPython prints.
+inserting before itself made remove compare forever. The program must
+print what CPython prints.
 """
 import os
 from pathlib import Path
@@ -81,7 +81,7 @@ main()
 '''
 
 
-def test_remove_deletes_at_the_compared_index_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_remove_deletes_at_the_compared_index(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "list_remove_reentry.py"

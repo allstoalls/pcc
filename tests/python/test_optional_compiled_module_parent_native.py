@@ -5,7 +5,7 @@ import pytest
 
 
 @pytest.mark.integration
-def test_dotted_provider_without_parent_native_five_gc(tmp_path, monkeypatch, pcc_runtime_archive):
+def test_dotted_provider_without_parent_native(tmp_path, monkeypatch, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python_multi
     provider = tmp_path / 'child.py'
     entry = tmp_path / 'entry.py'

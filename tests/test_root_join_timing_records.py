@@ -162,7 +162,7 @@ def simulation(tmp_path, monkeypatch):
                 monkeypatch.setenv("PCC_TEST_COMPILER", str(native_compiler))
             compiler = strict_compiler
         case = next(case for case in harness.CASES if case.name == state.case_name)
-        return harness.test_aggregate_ownership_native_five_gc(
+        return harness.test_aggregate_ownership_native(
             case, compiler, request, archive, directory,
             SimpleNamespace(readouterr=capture),
         )

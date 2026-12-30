@@ -25,7 +25,7 @@ MANIFEST = ROOT / "tests/fixtures/numpy_source_frontier.json"
 STAGES = (
     "native_pcc1", "build_scripts_meson", "generated_sources",
     "c_target_compile", "cxx_target_compile", "owned_link",
-    "runtime_capi_load", "numpy_import", "numpy_tests", "five_gc",
+    "runtime_capi_load", "numpy_import", "numpy_tests", "managed_lifecycle",
 )
 TIMEOUT = 600
 RSS_LIMIT = 1024 ** 3

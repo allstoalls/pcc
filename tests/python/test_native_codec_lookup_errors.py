@@ -78,7 +78,7 @@ def test_codec_name_table_is_current():
 
 
 @pytest.mark.integration
-def test_codec_lookup_errors_match_cpython_on_five_collectors(
+def test_codec_lookup_errors_match_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "codec_lookup.py"

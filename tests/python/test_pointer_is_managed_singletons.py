@@ -1,7 +1,7 @@
 """pcc_gc_pointer_is_managed answers the immortal singletons without the graph lock.
 
 Runs the production body over doubles for the three lock-free probes and the
-locked chain. The native five-collector answers are covered by
+locked chain. The native GC answers are covered by
 test_runtime_pointer_provenance.py; this pins which path produces them.
 """
 from __future__ import annotations

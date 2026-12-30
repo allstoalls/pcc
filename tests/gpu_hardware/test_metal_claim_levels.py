@@ -147,7 +147,6 @@ def test_level4_classifier_accepts_only_complete_mode_labeled_device_result():
     assert evidence.device_result_proven is True
     assert evidence.metallib_produced is False
     assert evidence.pcc1_native_executed is False
-    assert evidence.gc_backend_parity == ()
     assert evidence.whole_program_gpu is False
 
 
@@ -406,7 +405,6 @@ def _assert_claim_level_4_or_skip(evidence):
     assert checked.cpu_oracle_matched is True
     assert checked.whole_program_gpu is False
     assert checked.pcc1_native_executed is False
-    assert checked.gc_backend_parity == ()
     return checked
 
 

@@ -179,7 +179,7 @@ main()
 '''
 
 
-def test_bounded_tuple_unpack_native_five_gc(tmp_path, python_program_compiler, pcc_runtime_archive):
+def test_bounded_tuple_unpack_native(tmp_path, python_program_compiler, pcc_runtime_archive):
     source = tmp_path / "bounded_tuple_unpack.py"
     source.write_text(PROGRAM)
     reference = subprocess.run(

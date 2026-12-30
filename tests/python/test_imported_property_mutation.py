@@ -12,7 +12,7 @@ import pytest
 
 
 @pytest.mark.integration
-def test_imported_property_mutation_matches_cpython_on_five_collectors(
+def test_imported_property_mutation_matches_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = Path(__file__).resolve().parents[1] / 'fixtures/property_import_mutation/main.py'

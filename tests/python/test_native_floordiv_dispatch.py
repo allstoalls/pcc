@@ -1,4 +1,4 @@
-"""User ``//`` dispatch matches CPython on all five collectors.
+"""User ``//`` dispatch matches CPython.
 
 Forward ``__floordiv__``, reflected ``__rfloordiv__`` after the left side
 returns NotImplemented, a subclass right operand's reflected method winning
@@ -74,7 +74,7 @@ main()
 '''
 
 
-def test_user_floordiv_dispatch_matches_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_user_floordiv_dispatch_matches_cpython(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "floordiv.py"

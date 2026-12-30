@@ -4,8 +4,7 @@ py_err_occurred answers 0 without reading thread-local storage while no
 thread holds a pending exception (py_exc_pending_threads); each thread counts
 only its own empty <-> set transitions of its TLS slot. Four threads raise,
 propagate through a call and catch exceptions concurrently, so a lost count
-would let a thread miss its own exception. The program runs under all five
-collectors and must print CPython 3.15's output.
+would let a thread miss its own exception. The program runs and must print CPython 3.15's output.
 """
 
 import os

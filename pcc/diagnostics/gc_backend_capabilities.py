@@ -1,8 +1,6 @@
 """Source-policy capability table for PCC's one current collector.
 
-The surviving ABI identifier is 0; the names/IDs of the former collectors
-are retained separately for reading historical evidence, not advertised as
-available runtime configurations. This table is not an execution receipt.
+This table is not an execution receipt.
 """
 from __future__ import annotations
 
@@ -22,16 +20,6 @@ class GcBackendCapability:
     notes: str
 
 
-# Historical numeric labels only. They are deliberately not capability rows:
-# old artifact/report vocabulary must not become a selectable backend again.
-LEGACY_BACKEND_LABELS: tuple[tuple[int, str], ...] = (
-    (0, "refcount-cycle"),
-    (1, "incremental-tricolor"),
-    (2, "concurrent-mark-sweep"),
-    (3, "generational-minor-major"),
-    (4, "colored-relocating"),
-)
-
 # These flags describe source policy, not a qualified performance result.
 # concurrent means the one collector has a conditional concurrent full-cycle
 # worker (mode 2 is the default, multiple registered mutators required).
@@ -41,21 +29,20 @@ BACKENDS: tuple[GcBackendCapability, ...] = (
     GcBackendCapability(
         0, "refcount-cycle", True, True, False, False, False, True,
         "One nonmoving reference-counting and tracing/cycle collector. "
-        "The numeric ABI identifier and legacy label remain 0/refcount-cycle. "
         "Incremental full-cycle work and a conditional concurrent worker are "
-        "parts of this collector, not other selectable backends. "
+        "parts of this collector. "
         "Source policy only; cross-platform execution is not evaluated here.",
     ),
 )
 
 
 def all_backends() -> tuple[GcBackendCapability, ...]:
-    """Return the currently supported collector policy, not historical labels."""
+    """Return the currently supported collector policy."""
     return BACKENDS
 
 
 def by_id(backend_id: int) -> GcBackendCapability:
-    """Find a current policy row; retired numeric IDs are not available."""
+    """Find a current policy row."""
     for backend in BACKENDS:
         if backend.backend_id == backend_id:
             return backend
@@ -78,5 +65,3 @@ def validate_capabilities() -> None:
         raise AssertionError("retired moving/tracing barrier protocols must not be advertised")
     if not current.uses_safepoints or not current.concurrent:
         raise AssertionError("the one collector includes safepoints and conditional concurrent work")
-    if tuple(backend_id for backend_id, _ in LEGACY_BACKEND_LABELS) != (0, 1, 2, 3, 4):
-        raise AssertionError("historical numeric labels must remain separately identified")

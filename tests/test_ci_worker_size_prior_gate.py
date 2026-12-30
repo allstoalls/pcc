@@ -715,7 +715,7 @@ def test_integration_selects_one_owner_without_changing_workers(tmp_path):
         scope = {"PROCESS_TEST": gate.PROCESS_TEST, "X87_NATIVE_TEST": gate.X87_NATIVE_TEST, "owner": owner}
         exec(compile(ast.Module(body=setup, type_ignores=[]), "<native-node-selection-only>", "exec"), scope)
         worker = gate.PROCESS_TEST + "::test_size_prior_native_processes_single_collector[" + owner + "]"
-        expected = ([gate.X87_NATIVE_TEST + "::test_x87_tables_native_five_gc[pcc0]", worker]
+        expected = ([gate.X87_NATIVE_TEST + "::test_x87_tables_native[pcc0]", worker]
                     if owner == "pcc0" else [worker])
         assert scope["nodes"] == expected
         command = gate.pytest_command(tmp_path, expected, integration=True)

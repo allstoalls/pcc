@@ -499,10 +499,9 @@ def test_property_lookup_fixture_reference(tmp_path, fixture):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_property_lookup_native_five_selectors(
+def test_property_lookup_native(
     tmp_path, python_program_compiler, explicit_owned_runtime, request, capfd,
 ):
-    # Selector runs are not evidence that all five collectors collected.
     # The unchanged original time fixture remains the observed-collector gate.
     assert_owned_program(
         SOURCE.read_text(), "LIVE_PROPERTY_LOOKUP_OK\n", tmp_path,

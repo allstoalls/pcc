@@ -1,4 +1,4 @@
-"""First-class str search methods: CPython, strict IR, and admitted five-GC gates."""
+"""First-class str search methods: CPython, strict IR, and admitted GC gates."""
 from __future__ import annotations
 from pathlib import Path
 import re
@@ -174,7 +174,7 @@ def test_detached_search_owned_ir(case):
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
 @pytest.mark.parametrize('case', PROGRAMS)
-def test_detached_search_native_five_gc(case, python_program_compiler, request,
+def test_detached_search_native(case, python_program_compiler, request,
                                       explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(PROGRAMS[case], 'DETACHED_STR_OK\n', tmp_path,

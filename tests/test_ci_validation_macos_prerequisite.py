@@ -34,7 +34,7 @@ HISTORICAL = (
      ("linux-x86_64", "macos-arm64"), ()),
     ("tests/python/test_native_object_fastpath.py::test_packed_relocation_native_link_executes_under_all_collectors[pcc1]",
      ("linux-x86_64", "macos-arm64"), ()),
-    ("tests/python/test_owned_dwarf_exec.py::test_real_python_source_runs_on_five_collectors_and_hits_native_breakpoint",
+    ("tests/python/test_owned_dwarf_exec.py::test_real_python_source_runs_and_hits_native_breakpoint",
      ("macos-arm64",), ()),
     ("tests/python/test_owned_link_driver.py::test_owned_link_driver_large_relocations_execute_natively[pcc0]",
      ("macos-arm64",), ()),

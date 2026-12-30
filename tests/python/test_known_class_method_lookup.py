@@ -8,7 +8,7 @@ import sys
 import textwrap
 
 
-def _run_on_five_collectors(tmp_path, stem, source, expected):
+def _run_native(tmp_path, stem, source, expected):
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / (stem + ".py")
@@ -119,4 +119,4 @@ def test_undeclared_method_is_not_another_classes_method(
         "AttributeError 'Blob' object has no attribute 'area'\n"
     )
     assert _cpython_output(source) == expected
-    _run_on_five_collectors(tmp_path, "known_class_lookup", source, expected)
+    _run_native(tmp_path, "known_class_lookup", source, expected)

@@ -85,7 +85,7 @@ def test_weakref_nonreflexive_equality_cpython_reference(tmp_path):
 
 
 @pytest.mark.integration
-def test_weakref_nonreflexive_equality_native_five_gc(
+def test_weakref_nonreflexive_equality_native(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "weakref_equality.py"

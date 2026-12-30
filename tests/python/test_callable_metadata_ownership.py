@@ -1,7 +1,7 @@
 """Execute reconstructed production metadata initialization and lease bodies.
 
 These deterministic models prove owners, root ordering, failure cleanup and
-TLS preservation. They do not replace matched five-GC native qualification.
+TLS preservation. They do not replace matched GC native qualification.
 """
 from __future__ import annotations
 

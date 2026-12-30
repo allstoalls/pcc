@@ -1,7 +1,7 @@
 """Call-producer boundaries: Arm ARM instruction forms and AAPCS64 saves.
 
 These component tests isolate materialization. Whole-route native execution,
-varargs, tail calls and all-five-GC integration remain separate requirements.
+varargs, tail calls and GC integration remain separate requirements.
 """
 import ast
 from pathlib import Path

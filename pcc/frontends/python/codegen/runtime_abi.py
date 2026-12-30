@@ -1738,7 +1738,7 @@ RUNTIME_GLOBALS: dict[str, ir.Type] = {
     "pcc_gc_list_container_mode": _I32,
 }
 
-# Raw five-GC storage is consumed only through pcc.unsafe.  Keep its
+# Raw GC storage is consumed only through pcc.unsafe.  Keep its
 # finite validator registry string-only: these symbols are not managed
 # globals for declare_runtime_global, and pcc1 must not materialize 130
 # extra live LLVM type objects while importing this module.

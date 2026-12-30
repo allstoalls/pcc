@@ -650,7 +650,7 @@ def test_weakset_owner_matrix_uses_the_native_resource_driver_loadgroup(tmp_path
     weak = "tests/python/test_ci_weakset_owners.py"
     driver = "tests/python/test_worker_resource_plan.py"
     owner_test = "test_ci_weakset_explicit_owners"
-    driver_test = "test_resource_acceptance_driver_native_five_collectors"
+    driver_test = "test_resource_acceptance_driver_native"
     ordinary = "test_ci_weakset_host_command_is_a_fresh_cpython_not_fixture_label"
 
     def declarations(path, name):
@@ -2235,7 +2235,7 @@ def test_i64_min_max_oracles_keep_native_only_ownership_in_integration():
     registry = json.loads(run.REFERENCES.read_text())["functions"]
     reference_calls = {
         "test_i64_min_max_reference": "assert_reference_program",
-        "test_i64_min_max_five_gc": "assert_owned_program",
+        "test_i64_min_max": "assert_owned_program",
     }
     native_only = "test_i64_min_max_releases_boxed_items"
     ir_only = "test_i64_fold_publishes_each_item_before_cleanup"
@@ -2250,7 +2250,7 @@ def test_i64_min_max_oracles_keep_native_only_ownership_in_integration():
         marks = {ast.unparse(mark.func if isinstance(mark, ast.Call) else mark)
                  for mark in function.decorator_list}
         integration = "pytest.mark.integration" in marks
-        assert integration == (name in {"test_i64_min_max_five_gc", native_only})
+        assert integration == (name in {"test_i64_min_max", native_only})
         if name in reference_calls:
             assert reference_calls[name] in calls
             assert registry[module][name]["activity"] == "external-reference"

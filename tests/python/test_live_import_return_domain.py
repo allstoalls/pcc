@@ -115,7 +115,7 @@ def test_lexical_foreign_slot_does_not_inherit_live_global_domain(tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('reverse', (False, True))
-def test_live_package_return_domain_executes_rebinding_five_gc(tmp_path, monkeypatch, pcc_runtime_archive, reverse):
+def test_live_package_return_domain_executes_rebinding(tmp_path, monkeypatch, pcc_runtime_archive, reverse):
     from pcc.frontends.python.pipeline import compile_python_multi
     from pcc.tools.runtime_archive_provenance import manifest_is_stale_for_current_codegen
     from pcc.diagnostics.gc_log import parse_log_lines

@@ -233,7 +233,7 @@ main()
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_indexed_receipts_execute_owned_protocol_five_gc(
+def test_indexed_receipts_execute_owned_protocol(
     tmp_path, compiler_program_compiler, explicit_owned_runtime,
 ):
     from scripts.owned_image_linkage import inspect_owned_image

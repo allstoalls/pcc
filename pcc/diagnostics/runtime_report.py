@@ -511,7 +511,7 @@ def build_runtime_report(evidence_path: Path | None = None) -> RuntimeReport:
         Capability(
             name="gc.single.refcount-tracing",
             status="source-policy",
-            summary="one nonmoving collector with reference counting and tracing/cycle collection; historical GC0–4 names are not selectable modes",
+            summary="one nonmoving collector with reference counting and tracing/cycle collection",
             evidence=(
                 "pcc/runtime/py/freestanding_gc_public_collection.py",
                 "pcc/runtime/py/freestanding_gc_cycle_collector.py",

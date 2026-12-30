@@ -3,7 +3,7 @@
 The shared slot-memory adapter injects relocation at ABI boundaries. Runtime
 dispatch, arity, ownership cleanup, payload access and byte scanning execute
 the actual current source. Allocation, root/lease primitives and __index__ are
-host adapters: these tests are NOT native, five-GC or bootstrap evidence.
+host adapters: these tests are NOT native, GC or bootstrap evidence.
 
 The native corpus in test_bound_find_protocol.py supplies the separate real
 execution gate. Bytes-subclass payloads and sliced/released memoryviews are

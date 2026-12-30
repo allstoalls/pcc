@@ -83,7 +83,7 @@ def test_type_value_does_not_stub_the_function(tmp_path):
     assert "call ptr (ptr) @py_cpy_import(" not in text
 
 
-def test_type_value_matches_cpython_under_five_collectors(tmp_path, pcc_runtime_archive, python_program_compiler):
+def test_type_value_matches_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
     source = tmp_path / "type_value.py"
     source.write_text(_PROGRAM, encoding="utf-8")
     expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=60)

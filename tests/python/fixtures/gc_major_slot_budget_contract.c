@@ -1,7 +1,7 @@
 /* Original authored input for the common slot API, not a major-mark fix.
  * No managed object is fabricated: these raw lists are only enumerated by
  * the slot API with our address-counting callback, never passed to tracing.
- * The five backend configurations share this API; this is not lifecycle,
+ * This is not lifecycle,
  * concurrent mutation, relocation, pause or throughput qualification. */
 typedef long long i64;
 struct List {

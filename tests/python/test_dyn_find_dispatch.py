@@ -56,7 +56,7 @@ def test_unbound_str_find_uses_native_descriptor(operands, tmp_path):
 def test_complete_bound_find_native_corpus_has_no_main_stub(case, tmp_path):
     # Reuse every unchanged native fixture, including its module-level main()
     # call. This is host IR evidence only: it cannot replace native execution,
-    # the aggregate entry, or exit/stdout/stderr checks under all five GCs.
+    # the aggregate entry, or exit/stdout/stderr checks.
     _strict_find_ir(PROGRAMS[case], "bound_find_" + case, tmp_path)
 
 

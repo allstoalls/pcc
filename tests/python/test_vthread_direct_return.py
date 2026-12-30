@@ -4,7 +4,7 @@ The scheduler resumes a task's generator through py_gen_next_direct: a
 return parks its value in the finished generator and the driver completes
 the task with it, while generators the task drives itself keep the ordinary
 StopIteration protocol (next(), for, a caught StopIteration's value). The
-expected lines are the previous protocol's output on GC0-4.
+expected lines are the previous protocol's output.
 """
 
 from __future__ import annotations
@@ -113,7 +113,7 @@ EXPECTED = (
 
 
 @pytest.mark.integration
-def test_task_returns_and_nested_generators_on_five_collectors(tmp_path, pcc_runtime_archive):
+def test_task_returns_and_nested_generators(tmp_path, pcc_runtime_archive):
     source = tmp_path / "direct_return.py"
     source.write_text(PROGRAM, encoding="utf-8")
     executable = tmp_path / "direct_return"

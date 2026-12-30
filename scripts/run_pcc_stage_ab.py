@@ -743,7 +743,7 @@ def summarize_compile_windows(pairs: list[dict[str, Any]]) -> dict[str, Any]:
             arm: {name: _complete_median(values) if values else None
                   for name, values in metrics.items()} for arm, metrics in ratios.items()},
         "automatic_acceptance": False,
-        "remaining_gates": ["five_gc", "native_public_cli", "stage1_stage2_stage3_fixed_point"],
+        "remaining_gates": ["managed_lifecycle", "native_public_cli", "stage1_stage2_stage3_fixed_point"],
     }
 
 

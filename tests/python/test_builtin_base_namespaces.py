@@ -9,7 +9,7 @@ import textwrap
 from py_class_sources import joined_source_path
 
 
-def _run_on_five_collectors(tmp_path, stem, source, expected):
+def _run_native(tmp_path, stem, source, expected):
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / (stem + ".py")
@@ -181,7 +181,7 @@ def test_super_through_builtin_bases_matches_cpython(tmp_path, monkeypatch, pcc_
         "noted ['hint']\n"
     )
     assert _cpython_output(source) == expected
-    _run_on_five_collectors(tmp_path, "super_builtin_bases", source, expected)
+    _run_native(tmp_path, "super_builtin_bases", source, expected)
 
 
 def test_builtin_base_members_by_class_and_instance_match_cpython(tmp_path, monkeypatch, pcc_runtime_archive):
@@ -279,7 +279,7 @@ def test_builtin_base_members_by_class_and_instance_match_cpython(tmp_path, monk
         'builtin-repr "ValueError(\'builtin\')"\n'
     )
     assert _cpython_output(source) == expected
-    _run_on_five_collectors(tmp_path, "builtin_base_members", source, expected)
+    _run_native(tmp_path, "builtin_base_members", source, expected)
 
 
 def test_object_members_through_the_class_match_cpython(tmp_path, monkeypatch, pcc_runtime_archive):
@@ -325,7 +325,7 @@ def test_object_members_through_the_class_match_cpython(tmp_path, monkeypatch, p
         "True True\n"
     )
     assert _cpython_output(source) == expected
-    _run_on_five_collectors(tmp_path, "object_members", source, expected)
+    _run_native(tmp_path, "object_members", source, expected)
 
 
 def test_object_access_methods_through_builtin_types_match_cpython(tmp_path, monkeypatch, pcc_runtime_archive):
@@ -423,7 +423,7 @@ def test_object_access_methods_through_builtin_types_match_cpython(tmp_path, mon
         print(looked_up(tuple)((1, 2)).count(1))
         """
     )
-    _run_on_five_collectors(
+    _run_native(
         tmp_path, "builtin_type_access_methods", source, _cpython_output(source),
     )
 
@@ -523,4 +523,4 @@ def test_builtin_base_members_survive_collection_pressure(tmp_path, monkeypatch,
     )
     expected = "2400\n"
     assert _cpython_output(source) == expected
-    _run_on_five_collectors(tmp_path, "builtin_members_pressure", source, expected)
+    _run_native(tmp_path, "builtin_members_pressure", source, expected)

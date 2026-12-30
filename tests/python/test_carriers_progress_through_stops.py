@@ -110,7 +110,7 @@ EXPECTED = (str([36, 600] * 8 + [2016, 64]) + "\n") * 4
 
 
 @pytest.mark.integration
-def test_carriers_progress_through_stops_on_five_collectors(tmp_path, threaded_pcc_runtime_archive):
+def test_carriers_progress_through_stops(tmp_path, threaded_pcc_runtime_archive):
     source = tmp_path / "carrier_stops.py"
     source.write_text(PROGRAM, encoding="utf-8")
     executable = tmp_path / "carrier_stops"

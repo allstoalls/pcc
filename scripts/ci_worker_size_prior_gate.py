@@ -643,7 +643,7 @@ def native_gate(out, owner, env):
     # watchdog. Give it selection priority; the unchanged xdist scheduler may
     # still run both nodes concurrently and -x may stop in-flight work.
     # Native-pcc1 scope stays the original worker control.
-    nodes = ([X87_NATIVE_TEST + "::test_x87_tables_native_five_gc[pcc0]", node]
+    nodes = ([X87_NATIVE_TEST + "::test_x87_tables_native[pcc0]", node]
              if owner == "pcc0" else [node])
     run_pytest(out, name, nodes, env, integration=True, timeout=NATIVE_GATE_TIMEOUT_S)
     files = list((out / name).rglob("native-worker-size-priors.json"))

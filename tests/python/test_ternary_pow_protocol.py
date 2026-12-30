@@ -9,7 +9,7 @@ py_obj_ternary_pow follows ternary_op: the base's slot, then the exponent's
 (first when its class derives from the base's type), then the modulus's;
 float_pow and complex_pow refuse a modulus, long_pow takes the modular
 inverse, and the error names all three types. The program is compared with
-CPython on all five collectors.
+CPython.
 """
 
 from __future__ import annotations
@@ -118,7 +118,7 @@ attempt("dyn float operand", lambda: pow(mixed[0], mixed[1], mixed[2]))
 
 
 @pytest.mark.integration
-def test_ternary_pow_matches_cpython_on_five_collectors(
+def test_ternary_pow_matches_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "ternary_pow.py"

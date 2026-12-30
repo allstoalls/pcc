@@ -431,7 +431,7 @@ main()
 
 
 @pytest.mark.integration
-def test_dict_get_set_match_cpython_on_five_collectors(tmp_path, threaded_pcc_runtime_archive):
+def test_dict_get_set_match_cpython(tmp_path, threaded_pcc_runtime_archive):
     source = tmp_path / "dict_get_set.py"
     source.write_text(PROGRAM, encoding="utf-8")
     expected = subprocess.run([sys.executable, str(source)], capture_output=True,

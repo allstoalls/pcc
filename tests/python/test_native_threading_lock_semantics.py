@@ -1,6 +1,6 @@
 """threading locks keep CPython 3.15's semantics on the threaded runtime.
 
-Two programs, each compiled once and run under all five collectors; their
+Two programs, each compiled once and run; their
 output must equal CPython's byte for byte:
 
 * the API program checks every argument rule and error of Lock, RLock,

@@ -93,7 +93,7 @@ def test_guard_storage_is_one_scalar_pair_per_parameter_activation(monkeypatch):
         assert "@py_obj_load_method(" in body
 
 
-def test_stable_list_guards_preserve_dynamic_semantics_five_gc(tmp_path, pcc_runtime_archive):
+def test_stable_list_guards_preserve_dynamic_semantics(tmp_path, pcc_runtime_archive):
     source = tmp_path / "list_guards.py"
     source.write_text(PROGRAM)
     reference = subprocess.run([sys.executable, str(source)], capture_output=True,

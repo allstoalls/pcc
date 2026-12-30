@@ -1,7 +1,7 @@
 """Exception/finalizer contract from docs/project-intent.md.
 
 The ordinary program has a CPython reference lane and owned pcc0/self native
-lanes across all five GC selections (pytest pcc1 routing is recorded if active).
+lanes (pytest pcc1 routing is recorded if active).
 Current native GC1-GC4 selections are count-free; the provenance probe does not
 select counted ownership. Joined producer threads retire their stacks before
 the unchanged four collections and exact finally-once check on the main thread.

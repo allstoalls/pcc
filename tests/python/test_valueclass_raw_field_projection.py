@@ -57,7 +57,7 @@ def test_raw_payload_or_field_cannot_be_published_as_a_managed_operand(operand):
 
 
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_raw_field_native_five_gc(python_program_compiler, explicit_owned_runtime, tmp_path):
+def test_raw_field_native(python_program_compiler, explicit_owned_runtime, tmp_path):
     # stack_alloc is an explicit native intrinsic, with no CPython execution
     # counterpart. The memory canaries and native ABI calls are its oracle.
     source = tmp_path / "program.py"

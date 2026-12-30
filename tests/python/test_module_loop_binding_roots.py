@@ -383,7 +383,7 @@ def test_unpack_loop_exception_reference_program(capsys):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_unpack_loop_exception_native_five_gc(python_program_compiler, request,
+def test_unpack_loop_exception_native(python_program_compiler, request,
                                              explicit_owned_runtime, tmp_path, capfd):
     from tests.python.owned_regression_support import assert_owned_program
     mode = request.node.callspec.params['python_program_compiler']
@@ -394,7 +394,7 @@ def test_unpack_loop_exception_native_five_gc(python_program_compiler, request,
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_unpack_loop_lifetime_native_five_gc(python_program_compiler, request,
+def test_unpack_loop_lifetime_native(python_program_compiler, request,
                                             explicit_owned_runtime, tmp_path, capfd):
     from tests.python.owned_regression_support import assert_owned_program
     mode = request.node.callspec.params['python_program_compiler']
@@ -405,7 +405,7 @@ def test_unpack_loop_lifetime_native_five_gc(python_program_compiler, request,
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_module_loop_binding_native_five_gc(python_program_compiler, request,
+def test_module_loop_binding_native(python_program_compiler, request,
                                             explicit_owned_runtime, tmp_path, capfd):
     from tests.python.owned_regression_support import assert_owned_program
     mode = request.node.callspec.params['python_program_compiler']

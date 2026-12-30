@@ -423,7 +423,7 @@ def test_cpython_reference_outputs(tmp_path):
 
 
 @pytest.mark.integration
-def test_weakset_and_weakref_order_native_five_gc(
+def test_weakset_and_weakref_order_native(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "weakset_order.py"
@@ -441,7 +441,7 @@ def test_weakset_and_weakref_order_native_five_gc(
 
 
 @pytest.mark.integration
-def test_dynamic_set_methods_native_five_gc(
+def test_dynamic_set_methods_native(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "dynamic_set.py"

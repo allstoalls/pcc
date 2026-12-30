@@ -133,11 +133,9 @@ def test_every_project_stage_starts_unrun_and_no_lane_can_claim_runtime_success(
         "source_integrity", "owned_cargo_graph", "build_rs_execution", "procedural_macros",
         "core_alloc_std", "rust_c_dependency_objects", "complete_build", "shared_extension_link",
         "python_capi_load", "pcc_native_import", "dumps", "loads", "upstream_tests",
-        "five_gc", "external_reference",
+        "managed_lifecycle", "external_reference",
     ):
         assert report[key]["status"] == "UNRUN"
-    assert set(report["five_gc"]["backends"]) == {"0", "1", "2", "3", "4"}
-    assert all(value["status"] == "UNRUN" for value in report["five_gc"]["backends"].values())
     for flag in ("project_accepted", "complete_build_closure", "source_rewritten",
                  "build_script_executed", "external_compiler_used", "borrow_certified",
                  "high_level_pyo3_qualified"):

@@ -8,7 +8,7 @@ from the class; the absence of `__getattribute__` is recorded per class, and
 first instead of allocating a bound method.  Each check below repeats the
 operation so the second and later calls run from the cache, then mutates the
 class or the instance and checks that the next call sees the change -- in the
-C runtime and in the pcc-Python runtime, under all five collectors.
+C runtime and in the pcc-Python runtime.
 """
 from __future__ import annotations
 

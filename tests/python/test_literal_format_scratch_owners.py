@@ -102,7 +102,7 @@ class _FormatHost(FormatLoweringMixin):
 
     This tests emitter lifetime decisions, not the native GC implementation.
     Runtime publication/leases and error preservation have separate IR/runtime
-    regressions; real compiled five-GC coverage remains an integration gate.
+    regressions; real compiled GC coverage remains an integration gate.
     """
     _emit_root_slot_move = CallObjectLoweringMixin._emit_root_slot_move
     _slot_call_root_is_registered = CallObjectLoweringMixin._slot_call_root_is_registered

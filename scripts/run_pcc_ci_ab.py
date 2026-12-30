@@ -2,7 +2,7 @@
 """CI-only, qualification-gated compiler A/B under one admitted tree budget.
 
 This orchestrates compile slices and mandatory matched full compiler windows.
-It does not replace the original correctness, five-GC or fixed-point owners.
+It does not replace the original correctness, GC or fixed-point owners.
 It never applies a patch, downloads sources, builds a runtime, or runs a shell.
 Both complete read-only source trees and a qualified runtime are explicit inputs.
 Input expected_output is complete stdout and must end in a newline, matching
@@ -63,7 +63,7 @@ FULL_STAGE_CONTROL_PAIRS = 5
 FULL_STAGE_SCOPE = "launch_to_observed_owned_tree_exit_including_compile_wrappers"
 NOT_PROVEN = [
     "new Stage1 -> Stage2 -> Stage3 fixed point",
-    "new five-GC production qualification",
+    "new GC production qualification",
 ]
 
 
@@ -551,7 +551,7 @@ def _run_mechanism(args, output, frozen, roots, trees, arms, ab):
              "elapsed_seconds": time.monotonic() - started, "phase_ceiling_seconds": mechanism.PHASE_SECONDS,
              "source_sha256": _identity(trees["candidate"]), "candidate_sha": frozen["target_sha"], "run_token": args.run_token,
              "compiler_receipt_sha256": loaded["sha256"], "budget": guard.receipt,
-             "scope": "candidate exact-str identity; CPython and host/native emitted execution on GC0-4",
+             "scope": "candidate exact-str identity; CPython and host/native emitted execution",
              "does_not_prove": ["total allocation count", "Stage2 <= Stage1", "original gates"]}
     _remaining(request["phase_deadline_monotonic"], mechanism.PHASE_SECONDS)
     _MECHANISM_PROOFS[id(proof)] = (proof, _identity(proof))

@@ -230,7 +230,7 @@ def test_shlex_control_matches_cpython(tmp_path):
 
 
 @pytest.mark.integration
-def test_shlex_provider_native_five_collectors(
+def test_shlex_provider_native(
     tmp_path, explicit_owned_runtime, python_program_compiler, request, capfd,
 ):
     binary = tmp_path / "owned-shlex.out"

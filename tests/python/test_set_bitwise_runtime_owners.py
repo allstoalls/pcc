@@ -1,7 +1,7 @@
 """Execute real set bitwise bodies against counted owners and moving slots.
 
 The host model establishes causal ownership at each boundary. Native tests need
-an explicitly source-matched archive and are separate five-GC qualification.
+an explicitly source-matched archive and are separate GC qualification.
 Threaded entry polls additionally require the enclosing dispatcher's address
 leases; the entry tests model that precondition explicitly.
 """
@@ -355,7 +355,7 @@ def test_bitwise_reference_program(capsys):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_bitwise_native_five_gc(python_program_compiler, request,
+def test_bitwise_native(python_program_compiler, request,
                                 explicit_owned_runtime, tmp_path, capfd):
     from tests.python.owned_regression_support import assert_owned_program
     mode = request.node.callspec.params['python_program_compiler']

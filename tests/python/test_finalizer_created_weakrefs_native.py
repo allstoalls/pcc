@@ -12,7 +12,7 @@ Reference: Python 3.15 library/weakref.html#weakref.ref.
 
 The reference lane is separately selected with PCC_RUN_CPYTHON_REFERENCE=1
 and requires CPython 3.15.3 exactly. Owned pcc0/pcc1 lanes execute the same
-source under all five GCs, using an explicit source/codegen-matched runtime
+source, using an explicit source/codegen-matched runtime
 and existing compiler fixtures, with no provisioning or foreign fallback.
 The shared helper fixes Python IR passes off and limits each emitted/reference
 program to ten seconds with process-group cleanup; collection attempts stay
@@ -246,7 +246,7 @@ def no_native_provisioning(monkeypatch):
     "python_program_compiler", ("pcc0", "pcc1"),
     indirect=True, ids=("host-pcc0", "native-pcc1"),
 )
-def test_finalizer_created_weakrefs_native_five_gc(
+def test_finalizer_created_weakrefs_native(
     explicit_owned_runtime, python_program_compiler, request, tmp_path, capfd,
 ):
     compiler = python_program_compiler

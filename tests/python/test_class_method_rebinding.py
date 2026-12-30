@@ -8,7 +8,7 @@ import sys
 import textwrap
 
 
-def _run_on_five_collectors(tmp_path, stem, source, expected):
+def _run_native(tmp_path, stem, source, expected):
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / (stem + ".py")
@@ -170,7 +170,7 @@ def test_rebound_and_deleted_methods_reach_construction_and_dispatch(tmp_path, m
         "dynamic 'rebound'\n"
     )
     assert _cpython_output(source) == expected
-    _run_on_five_collectors(tmp_path, "class_method_rebinding", source, expected)
+    _run_native(tmp_path, "class_method_rebinding", source, expected)
 
 
 def test_rebinding_in_one_function_reaches_calls_in_another(tmp_path, monkeypatch, pcc_runtime_archive):
@@ -209,4 +209,4 @@ def test_rebinding_in_one_function_reaches_calls_in_another(tmp_path, monkeypatc
     )
     expected = "1\n3\n2\n4\n"
     assert _cpython_output(source) == expected
-    _run_on_five_collectors(tmp_path, "class_method_rebinding_across", source, expected)
+    _run_native(tmp_path, "class_method_rebinding_across", source, expected)

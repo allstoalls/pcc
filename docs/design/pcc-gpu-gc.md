@@ -1,7 +1,7 @@
 # pcc GPU-participating GC — first slice design (CPU-only oracle)
 
 Status: **first slice — metadata-only CPU oracle.** No GPU kernels, no real
-collector integration, no five-GC production wiring. This document specifies
+collector integration, no production wiring. This document specifies
 the partitioned, mostly-non-moving design, the CPU-owned correctness control
 plane, and the explicit claim boundary. Package: `pcc/gpu_gc/`. Tests:
 `tests/gpu_gc/`.

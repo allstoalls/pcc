@@ -1,4 +1,4 @@
-"""Checked production-body/IR evidence, not native/five-collector acceptance."""
+"""Checked production-body/IR evidence, not native/GC acceptance."""
 import ast
 from pathlib import Path
 import re

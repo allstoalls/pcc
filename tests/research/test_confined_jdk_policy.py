@@ -1,4 +1,4 @@
-"""Count/retention controls, not native timing or a five-GC qualification."""
+"""Count/retention controls, not native timing or a GC qualification."""
 
 from concurrent.futures import ThreadPoolExecutor
 import os

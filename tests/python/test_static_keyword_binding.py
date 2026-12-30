@@ -245,7 +245,7 @@ def test_exact_keyword_calls_lower_to_direct_calls(tmp_path, monkeypatch):
 
 
 @pytest.mark.integration
-def test_keyword_binding_matches_cpython_on_five_gcs(tmp_path, monkeypatch, pcc_runtime_archive):
+def test_keyword_binding_matches_cpython(tmp_path, monkeypatch, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python_multi
     from pcc.tools.runtime_archive_provenance import manifest_is_stale_for_current_codegen
 

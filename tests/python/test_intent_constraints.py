@@ -557,7 +557,7 @@ def test_every_obligation_has_constraints():
         # static locks, one class per obligation + layering
         "TestObligation1ModeLabeling", "TestObligation2PerformanceProven",
         "TestObligation3EcosystemGeneric", "TestObligation4SelfBackendFirstClass",
-        "TestObligation5FixedPointContract", "TestObligation6FiveGCComparativeStatic",
+        "TestObligation5FixedPointContract", "TestObligation6GCStatic",
         "TestObligation7ValueModelStatic",
         # behavioural coverage
         "TestObligation4SelfBackendBehavioural", "TestPythonSemanticsDifferential",
@@ -719,7 +719,7 @@ class TestObligation5FixedPointContract:
 
 
 @pytest.mark.intent
-class TestObligation6FiveGCComparativeStatic:
+class TestObligation6GCStatic:
     """The counted collector, common slot traversal, and bootstrap gate."""
 
     def test_counted_collector_is_the_configured_runtime(self):

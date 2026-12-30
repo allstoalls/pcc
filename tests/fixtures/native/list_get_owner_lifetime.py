@@ -1,4 +1,4 @@
-"""Draft native five-GC getter owner test. Compile with a threaded archive."""
+"""Draft native GC getter owner test. Compile with a threaded archive."""
 import gc
 import weakref
 

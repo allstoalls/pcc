@@ -65,8 +65,8 @@ The GPU route has moved past the first Metal demo:
   through the real CPython `dltensor -> used_dltensor` capsule boundary,
   accepts foreign kDLMetal producers for contiguous/default-stream tensors,
   and defers the foreign deleter until a `PccFenceToken` completes. External
-  torch/MLX/MPS round-trip, non-default stream synchronization, pcc1 capsules,
-  and five-GC device execution remain separate gates.
+  torch/MLX/MPS round-trip, non-default stream synchronization and pcc1 capsules
+  remain separate gates.
 - `pcc/dist/` and `tests/dist/` contain local session, sharding, KV, and
   collective oracles plus explicit no-fallback localhost TCP-ring and
   transport-collective owners. They are not multi-Mac execution, tensor/KV
@@ -83,7 +83,7 @@ Therefore the correct claim is:
 ```text
 pcc has a host/device-split Kernel IR and selected runtime-source Metal device
 result proofs. It does not have whole-program GPU execution, metallib-backed
-launch proof, pcc1-native GPU launcher proof, five-GC GPU lifetime parity, full
+launch proof, pcc1-native GPU launcher proof, full
 TileLang/TVM pass execution, or ds4 support.
 ```
 
@@ -140,7 +140,6 @@ higher one.
 | `GPU_LEVEL_3_RUNTIME_ABI` | Host ABI invoked or packet packed; fake/injected calls are still not GPU execution |
 | `GPU_LEVEL_4_DEVICE_RESULT` | Real command buffer submitted, fence completed, readback equals CPU oracle |
 | `GPU_LEVEL_5_PCC1_NATIVE` | pcc1-built no-libpython binary runs the same launcher path |
-| `GPU_LEVEL_6_5GC_PARITY` | Same workload/lifetime gate passes under `PCC_GC_BACKEND=0..4` |
 
 `DONE_STRONG` for a GPU primitive requires at least:
 
@@ -150,7 +149,6 @@ higher one.
   shape.
 - `GPU_LEVEL_4_DEVICE_RESULT`.
 - pcc1 no-libpython launcher proof.
-- five-GC lifetime proof.
 - toolchain/device absence represented as `SKIPPED_WITH_REASON`, not success.
 
 ## Canonical Lowering Path
@@ -294,7 +292,7 @@ tests/gpu_hardware/test_metal_claim_levels.py
 It proves `GPU_LEVEL_4_DEVICE_RESULT` for the current runtime-source copy,
 imported TileLang/TIRx scalar GEMM, and opt-in 8x8 simdgroup GEMM primitives
 when strict mode is enabled on this machine. It also asserts no `.metallib`,
-pcc1-native launcher, five-GC parity, or whole-program GPU claim.
+pcc1-native launcher or whole-program GPU claim.
 
 Remaining dedicated gates to add:
 
@@ -303,7 +301,6 @@ tests/gpu_hardware/test_metal_copy_runtime_real.py
 tests/gpu_hardware/test_metal_gemm_runtime_real.py
 tests/gpu_hardware/test_metal_fence_deferred_free_real.py
 tests/gpu_hardware/test_metal_pcc1_launch_real.py
-tests/gpu_hardware/test_metal_5gc_lifetime_real.py
 ```
 
 The primitive parity matrix is mandatory for copy, fill, reduce_sum,
@@ -327,7 +324,6 @@ The actionable rows are in `docs/goal/task-board.yaml`:
 - `GPU-P0-CANONICAL-KERNEL-IR-PATH`
 - `GPU-P0-HARDWARE-LEVEL-GATES`
 - `GPU-P0-METAL-PCC1-LAUNCH-REAL`
-- `GPU-P0-METAL-5GC-LIFETIME-REAL`
 - `GPU-P0-DLPACK-EXTERNAL-CAPSULE-INTEROP`
 - `GPU-P0-GC-EXTERNAL-RESOURCE-SEAM`
 - `GPU-P1-BROADER-TILELANG-TIRX-PASSES`
@@ -346,7 +342,7 @@ runtime-source copy/GEMM/simdgroup, pcc-owned DLPack-shaped ownership, local
 distributed oracles, and GPU-GC CPU/external-resource oracles all need
 higher-level gates before production claims.
 
-The two remaining GPU claim-level rows are deliberately split from
+The remaining GPU claim-level row is deliberately split from
 `GPU-P0-HARDWARE-LEVEL-GATES`: Level 4 device-result gates are not Level 5
-pcc1-native launcher proof, and neither is Level 6 five-GC lifetime parity.
-Keep them separate until the same workload proves each boundary.
+pcc1-native launcher proof. Keep them separate until the same workload proves
+each boundary.

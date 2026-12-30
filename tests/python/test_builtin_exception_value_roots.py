@@ -49,7 +49,7 @@ def test_shadowed_exception_spelling_uses_its_actual_binding(source):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_original_name_attribute_tuple_native_five_gc(python_program_compiler, request,
+def test_original_name_attribute_tuple_native(python_program_compiler, request,
                                                      explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(NAME_ATTR_TUPLE_SOURCE, 'EXCEPTION_CLASS_NAME_ATTR_TUPLE_OK\n', tmp_path,

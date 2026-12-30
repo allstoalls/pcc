@@ -118,7 +118,7 @@ def test_literal_unpack_callback_program_owned_ir():
 
 
 @pytest.mark.integration
-def test_literal_unpack_callback_program_native_five_gc(
+def test_literal_unpack_callback_program_native(
     tmp_path, python_program_compiler, pcc_runtime_archive,
 ):
     source = tmp_path / 'literal_unpack_native.py'

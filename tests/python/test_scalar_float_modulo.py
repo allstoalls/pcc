@@ -2,7 +2,7 @@
 
 The host checks inspect the real ordinary-source lowering and reach the owned
 IR verifier/object emitter. Only the integration case executes the Python
-program and compares its output with CPython on all five collectors.
+program and compares its output with CPython.
 """
 from __future__ import annotations
 
@@ -191,7 +191,7 @@ main()
 
 @pytest.mark.integration
 @pytest.mark.parametrize("scaffold", ("on", "off"))
-def test_scalar_modulo_matches_cpython_on_five_collectors(
+def test_scalar_modulo_matches_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler, scaffold,
 ):
     source = tmp_path / "scalar_float_modulo.py"

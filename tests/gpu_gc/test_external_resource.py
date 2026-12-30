@@ -16,7 +16,7 @@ def test_external_resource_release_waits_for_fence_completion():
     released: list[int] = []
     handle = PccBufferHandle(nbytes=64, dtype="f32", device="metal:0")
     fence = PccFenceToken()
-    registry = ExternalResourceRegistry(gc_backend=0)
+    registry = ExternalResourceRegistry()
     record = registry.register_buffer(
         handle,
         native_handle=0xABC000,
@@ -47,7 +47,7 @@ def test_external_resource_retain_delays_last_release_only():
     released: list[int] = []
     handle = PccBufferHandle(nbytes=32, dtype="i32", device="metal:0")
     fence = PccFenceToken()
-    registry = ExternalResourceRegistry(gc_backend=0)
+    registry = ExternalResourceRegistry()
     record = registry.register_buffer(
         handle,
         native_handle=0xFA1000,
@@ -72,11 +72,8 @@ def test_external_resource_retain_delays_last_release_only():
     assert released == [0xFA1000]
 
 
-def test_external_resource_rejects_pyobject_payload_and_bad_backend():
-    with pytest.raises(ExternalResourceError, match="backend 0..4"):
-        ExternalResourceRegistry(gc_backend=5)
-
-    registry = ExternalResourceRegistry(gc_backend=0)
+def test_external_resource_rejects_pyobject_payload():
+    registry = ExternalResourceRegistry()
     with pytest.raises(ExternalResourceError, match="must not store PyObject payloads"):
         registry.register_buffer(
             PccBufferHandle(nbytes=16, dtype="f32", device="metal:0"),
@@ -87,7 +84,7 @@ def test_external_resource_rejects_pyobject_payload_and_bad_backend():
 
 
 def test_external_resource_registry_dict_is_device_frontier_safe():
-    registry = ExternalResourceRegistry(gc_backend=0)
+    registry = ExternalResourceRegistry()
     record = registry.register_buffer(
         PccBufferHandle(nbytes=8, dtype="u32", device="metal:0"),
         native_handle=0xBEEF,
@@ -95,7 +92,6 @@ def test_external_resource_registry_dict_is_device_frontier_safe():
     )
     data = registry.to_dict()
 
-    assert data["gc_backend"] == 0
     assert data["whole_program_gpu"] is False
     assert data["records"][0]["resource_id"] == record.resource_id
     assert data["records"][0]["descriptor_contains_pyobject"] is False

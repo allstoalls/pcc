@@ -119,7 +119,7 @@ main()
 
 
 @pytest.mark.integration
-def test_cancellation_and_state_on_four_carriers_and_five_collectors(tmp_path, threaded_pcc_runtime_archive):
+def test_cancellation_and_state_on_four_carriers(tmp_path, threaded_pcc_runtime_archive):
     source = tmp_path / "cancel_state.py"
     source.write_text(PROGRAM, encoding="utf-8")
     executable = tmp_path / "cancel_state"

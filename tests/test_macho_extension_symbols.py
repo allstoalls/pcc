@@ -2,7 +2,7 @@
 
 These host tests do not invoke a compiler, external linker, dynamic loader, or
 native program. They qualify object/archive closure and emitted byte contracts,
-not Darwin execution or the five-GC extension lifetime boundary.
+not Darwin execution or the GC extension lifetime boundary.
 """
 
 from __future__ import annotations

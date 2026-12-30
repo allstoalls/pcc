@@ -281,7 +281,7 @@ def probe(seed: i64) -> i64:
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_variadic_carriers_execute_five_gc(
+def test_variadic_carriers_execute(
     python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
 ):
     assert_owned_program(

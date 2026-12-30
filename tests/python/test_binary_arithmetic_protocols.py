@@ -7,8 +7,7 @@ the runtime protocols they now use already took those operands. Float floor
 division computed floor(a / b), so 1.0 // 0.1 was 10.0; it now shares
 CPython's _float_div_mod with divmod. Every unsupported binary operation
 names both operand types (CPython's binop_type_error), and a float modulo by
-zero reads "division by zero" (3.14+). Compared with CPython on all five
-collectors.
+zero reads "division by zero" (3.14+). Compared with CPython.
 """
 
 from __future__ import annotations
@@ -127,7 +126,7 @@ print(typed(-7.5, 2.0))
 
 
 @pytest.mark.integration
-def test_binary_arithmetic_matches_cpython_on_five_collectors(
+def test_binary_arithmetic_matches_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "binary_arithmetic.py"

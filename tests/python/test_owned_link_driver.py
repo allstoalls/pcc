@@ -93,7 +93,7 @@ def test_owned_link_driver_large_relocations_execute_natively(
     )
 
     # Exercise indexed reads, repeated validation, sorted relocation
-    # application and section targets across all five GC backends.
+    # application and section targets.
     rows = [Relocation(i * 8, "_main", spec.ARM64_RELOC_UNSIGNED, False, length=3)
             for i in range(8195)]
     rows[4096] = Relocation(4096 * 8, "", spec.ARM64_RELOC_UNSIGNED, False,

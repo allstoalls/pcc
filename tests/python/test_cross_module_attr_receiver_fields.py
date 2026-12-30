@@ -108,7 +108,7 @@ def test_attr_receiver_with_known_class_reads_a_declared_field():
     ), read
 
 
-def test_attr_receiver_fields_match_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_attr_receiver_fields_match_cpython(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     entry = _write_package(tmp_path)

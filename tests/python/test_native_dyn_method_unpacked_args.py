@@ -63,7 +63,7 @@ main()
 
 
 @pytest.mark.integration
-def test_unpacked_arguments_reach_dynamic_receivers_on_five_collectors(
+def test_unpacked_arguments_reach_dynamic_receivers(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "dyn_unpacked.py"

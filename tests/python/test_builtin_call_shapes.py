@@ -7,8 +7,7 @@ libpython, and min/max with key= inside a lambda failed to
 compile. A call shape the direct lowering does not parse now runs the
 builtin's Python wrapper (CPython's own argument parsing and messages);
 min/max with keywords iterate once and call the key before each
-comparison, interleaved like CPython. The program is compared with CPython
-on all five collectors.
+comparison, interleaved like CPython. The program is compared with CPython.
 """
 
 from __future__ import annotations
@@ -118,7 +117,7 @@ print(nested([4, 5, 6]))
 
 
 @pytest.mark.integration
-def test_builtin_call_shapes_match_cpython_on_five_collectors(
+def test_builtin_call_shapes_match_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "builtin_shapes.py"

@@ -8,7 +8,7 @@ checks. The original "today/current" comparisons in sections 2.1–2.4 and 3
 refer to the baseline, not the current annotated-kernel CLI.
 
 This document does not reorder priorities. `docs/project-intent.md` places
-accelerator execution as breadth that must not displace the self-host, five-GC,
+accelerator execution as breadth that must not displace the self-host,
 value-model and runtime-efficiency spine, and `AGENTS.md` names the source
 frontends and the GC program as the active work.
 

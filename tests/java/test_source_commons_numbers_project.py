@@ -218,7 +218,7 @@ def test_jdk_and_junit_reference_stages_cannot_stand_in_for_owned_project_execut
     assert report["reference"]["upstream_test_compile"]["status"] == "UNRUN"
     assert report["reference"]["upstream_test_execution"]["status"] == "UNRUN"
     assert report["production_bytecode_or_jar_used"] is False
-    assert report["native_pcc1"]["status"] == report["five_gc"]["status"] == "UNRUN"
+    assert report["native_pcc1"]["status"] == report["managed_lifecycle"]["status"] == "UNRUN"
     assert report["source_rewritten"] is False and report["project_accepted"] is False
 
 

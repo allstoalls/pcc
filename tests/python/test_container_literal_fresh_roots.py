@@ -15,8 +15,8 @@ literal's own, an error cleanup's, a function exit's -- takes the matching
 leave.
 
 The run test builds literals whose elements allocate and collect, abandons a
-literal half built when an element raises, and compares with CPython on all
-five collectors.
+literal half built when an element raises, and compares with CPython on all.
+
 """
 from __future__ import annotations
 

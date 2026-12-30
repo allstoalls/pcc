@@ -133,7 +133,7 @@ def test_returns_leave_root_frames_once_per_exit():
             assert not any(alias + ")" in line or alias + "," in line for alias in aliases), line
 
 
-def test_shared_return_exit_matches_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_shared_return_exit_matches_cpython(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "exits.py"

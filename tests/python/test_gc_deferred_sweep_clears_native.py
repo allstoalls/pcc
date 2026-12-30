@@ -1,6 +1,6 @@
 """The collector thread clears and destroys a settled sweep's plain garbage.
 
-Specification: docs/project-intent.md (five-GC lifetime equality); Python
+Specification: docs/project-intent.md (GC lifetime equality); Python
 language reference 3.1 (objects are never destroyed while reachable) and
 the threading and weakref library documentation. A GC1-GC3 automatic sweep
 that ran no finalizer or weak callback leaves its eligible candidates

@@ -8,7 +8,7 @@ import sys
 import textwrap
 
 
-def _run_on_five_collectors(tmp_path, stem, source, expected):
+def _run_native(tmp_path, stem, source, expected):
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / (stem + ".py")
@@ -136,7 +136,7 @@ def test_function_local_class_methods_close_over_the_definition_cells(
         "11 10 10\n11 11 Local:11 22 22\n100 100 Local:100 106\n"
         "105 100 Sub:100 True\n1 100 False True\n['total']\n100 100 1\n"
     )
-    _run_on_five_collectors(tmp_path, "local_class_cells", source, expected)
+    _run_native(tmp_path, "local_class_cells", source, expected)
 
 
 def test_function_local_class_with_runtime_bases(
@@ -196,7 +196,7 @@ def test_function_local_class_with_runtime_bases(
     ).lstrip()
     expected = _cpython_output(source)
     assert expected == "1107 10 7 True\n13 ['Both', 'Local', 'Local', 'Base', 'object']\n"
-    _run_on_five_collectors(tmp_path, "local_class_bases", source, expected)
+    _run_native(tmp_path, "local_class_bases", source, expected)
 
 
 def test_class_body_binding_does_not_shadow_a_method_capture(
@@ -260,4 +260,4 @@ def test_class_body_binding_does_not_shadow_a_method_capture(
         "('enclosing', 'class attribute'), 'enclosing')\n"
         "(5, 42)\n"
     )
-    _run_on_five_collectors(tmp_path, "local_class_shadowed_capture", source, expected)
+    _run_native(tmp_path, "local_class_shadowed_capture", source, expected)

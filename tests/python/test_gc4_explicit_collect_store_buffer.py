@@ -85,7 +85,7 @@ main()
 
 
 @pytest.mark.integration
-def test_explicit_collect_releases_store_buffer_values_on_five_collectors(
+def test_explicit_collect_releases_store_buffer_values(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "store_buffer_hold.py"

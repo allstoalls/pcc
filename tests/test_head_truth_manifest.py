@@ -793,7 +793,7 @@ def test_single_collector_manifest_does_not_admit_a_legacy_matrix_receipt() -> N
     manifest = _manifest()
     manifest["schema"] = "pcc.head_truth.v1"
     gate = _gate(manifest, "self-single-gc-bootstrap")
-    gate["gate_id"] = "self-five-gc-bootstrap"
+    gate["gate_id"] = "self-gc-bootstrap"
     errors = validate_manifest(manifest, require_complete=True)
     assert "unexpected schema 'pcc.head_truth.v1'" in errors
     assert any("self-single-gc-bootstrap" in error for error in errors)

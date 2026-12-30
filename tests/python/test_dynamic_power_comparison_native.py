@@ -78,7 +78,7 @@ def test_dynamic_power_native_source_reference():
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_dynamic_power_comparisons_native_five_gc(
+def test_dynamic_power_comparisons_native(
     tmp_path, python_program_compiler, explicit_owned_runtime, request, capfd,
 ):
     import contextlib

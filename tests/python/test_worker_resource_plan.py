@@ -1507,7 +1507,7 @@ RESOURCE_DRIVER_COLLECTORS = (0,)
 
 def _require_resource_execution_inventory(executions):
     # Each row has already passed the real driver owner/child/output checks.
-    # Require the complete ordered case inventory, not an old GC0-4 count.
+    # Require the complete ordered case inventory.
     expected = [(collector, case) for collector in RESOURCE_DRIVER_COLLECTORS
                 for case in RESOURCE_DRIVER_CASES]
     assert all(type(row["requested_collector"]) is int for row in executions)
@@ -1739,7 +1739,7 @@ def test_resource_acceptance_growth_uses_child_not_retired_parent_peak(tmp_path)
 @pytest.mark.pcc_gate(probe=lambda: sys.platform.startswith("linux") and platform.machine().lower() in (
     "x86_64", "amd64", "aarch64", "arm64",
 ))
-def test_resource_acceptance_driver_native_five_collectors(
+def test_resource_acceptance_driver_native(
     tmp_path, explicit_owned_runtime, python_program_compiler, request, capfd,
 ):
     """Compile once, then execute all six real resource cases on one collector.

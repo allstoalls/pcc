@@ -1,6 +1,6 @@
 """Real construction helper bodies under deterministic moving/callback models.
 
-Host models and IR contracts are not native five-collector qualification.
+Host models and IR contracts are not native GC qualification.
 """
 from __future__ import annotations
 import ast

@@ -115,7 +115,7 @@ def test_file_re_program_reference(tmp_path, monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_file_re_result_native_five_gc(python_program_compiler, request,
+def test_file_re_result_native(python_program_compiler, request,
                                       explicit_owned_runtime, tmp_path, capfd, monkeypatch):
     monkeypatch.chdir(tmp_path)
     mode = request.node.callspec.params["python_program_compiler"]

@@ -122,7 +122,7 @@ main()
 # The application program runs /bin/true and /bin/false.
 @pytest.mark.pcc_gate(probe=lambda: all(
     os.path.isfile(command) and os.access(command, os.X_OK) for command in ('/bin/true', '/bin/false')))
-def test_subprocess_status_native_five_gc(tmp_path, monkeypatch, pcc_runtime_archive,
+def test_subprocess_status_native(tmp_path, monkeypatch, pcc_runtime_archive,
                                          python_program_compiler):
     import os
     import subprocess

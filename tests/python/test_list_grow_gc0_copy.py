@@ -166,7 +166,7 @@ EXPECTED = (
 
 
 @pytest.mark.integration
-def test_concurrent_growth_on_four_carriers_and_five_collectors(tmp_path, threaded_pcc_runtime_archive):
+def test_concurrent_growth_on_four_carriers(tmp_path, threaded_pcc_runtime_archive):
     source = tmp_path / "list_grow.py"
     source.write_text(PROGRAM, encoding="utf-8")
     executable = tmp_path / "list_grow"

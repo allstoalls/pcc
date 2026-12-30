@@ -6,7 +6,7 @@ gates feed it the Metal source and the validated launch plan that the existing
 Kernel IR path produces, and compare the device output with the CPU oracle.
 
 Host Python builds the launcher and encodes the packets, so this is host-pcc0
-evidence on the machine that ran it: not pcc1-native and not five-GC evidence.
+evidence on the machine that ran it: not pcc1-native and not GC evidence.
 An unavailable device is reported in band and rejected when
 ``PCC_GPU_HARDWARE_STRICT=1``.
 """

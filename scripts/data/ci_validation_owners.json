@@ -3897,7 +3897,7 @@
     {
       "domain": "shared",
       "lane": "integration",
-      "nodeid": "tests/python/test_owned_dwarf_exec.py::test_real_python_source_runs_on_five_collectors_and_hits_native_breakpoint",
+      "nodeid": "tests/python/test_owned_dwarf_exec.py::test_real_python_source_runs_and_hits_native_breakpoint",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

@@ -7,7 +7,7 @@ each pending slot in the growth's list of (old slot, new slot) pairs, one pair
 per element, so one growth cost pending slots times list length: building a
 200,000-node list took 36 s on GC4 and 0.8 s on GC0.
 
-The program must print what CPython prints on all five collectors. Each run
+The program must print what CPython prints. Each run
 takes about 3.4 s on GC4 and under 2.1 s on the others; the 40 s bound holds
 under load, and the quadratic move needed about twice that.
 """
@@ -46,7 +46,7 @@ main()
 '''
 
 
-def test_old_list_growth_with_young_items_is_linear_on_five_collectors(
+def test_old_list_growth_with_young_items_is_linear(
     tmp_path: Path, pcc_runtime_archive
 ):
     from pcc.frontends.python.pipeline import compile_python

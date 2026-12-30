@@ -10,7 +10,7 @@ for an empty list. Such containers -- and a user iterator, whose elements are
 unknown -- now go through ``py_obj_min_max``, which compares the objects and
 raises CPython's ValueError; only declared ``pcc.i64`` elements keep the fold.
 A set, dict or range had no route at all and raised NameError for the builtin.
-The run test compares every shape with CPython on all five collectors.
+The run test compares every shape with CPython.
 """
 from __future__ import annotations
 

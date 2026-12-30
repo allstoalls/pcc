@@ -54,7 +54,7 @@ main()
 EXPECTED = "True\nsend arity\nclose arity\n10\nthrow type\nTrue\nTrue\nfinalized\nNone None\nexhausted\n"
 
 
-def test_dynamic_generator_bound_methods_native_five_gc(tmp_path, pcc_runtime_archive):
+def test_dynamic_generator_bound_methods_native(tmp_path, pcc_runtime_archive):
     (tmp_path / "generator_provider.py").write_text(PROVIDER)
     source = tmp_path / "generator_consumer.py"
     source.write_text(PROGRAM)

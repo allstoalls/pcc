@@ -185,7 +185,7 @@ def test_list_copies_a_set_or_dict_that_another_thread_changes(tmp_path: Path, p
 def test_native_set_clear_detaches_before_key_destructor_reentry(tmp_path: Path, pcc_runtime_archive):
     # Ordinary RC runs qualifying finalizers synchronously. Do not require
     # other collectors to mimic its scheduling; moving/retention are covered
-    # separately by the real selected GC4 and five-backend public programs.
+    # separately by the real selected GC4 and GC public programs.
     source = tmp_path / "clear_callback.py"
     exe = tmp_path / "clear_callback"
     source.write_text('''import gc

@@ -169,7 +169,7 @@ def test_unmodelled_shapes_fail_closed(statement):
 
 
 @pytest.mark.integration
-def test_class_body_compound_statements_match_cpython_on_five_collectors(
+def test_class_body_compound_statements_match_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "class_blocks.py"

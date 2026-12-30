@@ -388,7 +388,7 @@ def _select_dict_program_ir(modules):
 @pytest.mark.integration
 @pytest.mark.parametrize("method", ("copy", "pop"))
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_dict_method_result_owners_native_five_gc(
+def test_dict_method_result_owners_native(
     python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd, method,
 ):
     mode = request.node.callspec.params['python_program_compiler']

@@ -298,7 +298,7 @@ def test_lifecycle_validation_rejects_missing_or_mismatched_events(fault):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_native_thread_lifecycle_logging_five_gc(python_program_compiler, request, monkeypatch, tmp_path, capfd):
+def test_native_thread_lifecycle_logging(python_program_compiler, request, monkeypatch, tmp_path, capfd):
     import pcc
 
     selected = os.environ.get('PCC_THREADED_RUNTIME_ARCHIVE') or os.environ.get('PCC_RUNTIME_ARCHIVE')

@@ -212,7 +212,7 @@ completed in 87.79 seconds at 135,368,704 bytes sampled tree RSS. No performance
 lock was acquired because no native/runtime/build work was launched.
 
 The native integration node is
-`test_binder_contract_native_five_gc[CELL]`. It requires an explicit
+`test_binder_contract_native[CELL]`. It requires an explicit
 `PCC_RUNTIME_ARCHIVE`, validates its production provenance and current codegen
 identity, compiles with self/no-libpython/scaffold-on, and runs GC0–4 with host
 Python/PCC disabled and an empty PATH. It has **not** been launched here.

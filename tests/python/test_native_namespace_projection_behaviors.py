@@ -408,7 +408,7 @@ def test_namespace_projection_reference(tmp_path, scenario, monkeypatch):
 @pytest.mark.integration
 @pytest.mark.parametrize('scenario', SCENARIOS)
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_namespace_projection_native_five_gc(
+def test_namespace_projection_native(
     tmp_path, scenario, request, monkeypatch, explicit_owned_runtime,
     python_program_compiler, capfd,
 ):

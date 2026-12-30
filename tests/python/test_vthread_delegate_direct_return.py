@@ -88,7 +88,7 @@ def test_delegation_steps_children_through_direct_return(tmp_path):
 
 
 @pytest.mark.integration
-def test_delegated_returns_on_five_collectors(tmp_path, pcc_runtime_archive):
+def test_delegated_returns(tmp_path, pcc_runtime_archive):
     source = tmp_path / "delegate_return.py"
     source.write_text(PROGRAM, encoding="utf-8")
     executable = tmp_path / "delegate_return"

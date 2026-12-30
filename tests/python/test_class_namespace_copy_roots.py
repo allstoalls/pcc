@@ -1,6 +1,6 @@
 """Execute class namespace copying with independently moving item owners.
 
-These production-body models supplement, and do not replace, native five-GC
+These production-body models supplement, and do not replace, native GC
 replays of prepared dict subclasses and type(name, bases, namespace).
 """
 import ast

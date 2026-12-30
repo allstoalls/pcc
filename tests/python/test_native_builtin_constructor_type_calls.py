@@ -197,7 +197,7 @@ direct_complex()
 
 
 @pytest.mark.integration
-def test_builtin_constructor_type_calls_match_cpython_on_five_collectors(
+def test_builtin_constructor_type_calls_match_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "constructor_type_calls.py"

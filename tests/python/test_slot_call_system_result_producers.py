@@ -95,7 +95,7 @@ def test_system_result_native_program_reference(tmp_path):
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))  # /bin/echo
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_system_result_native_five_gc(python_program_compiler, request,
+def test_system_result_native(python_program_compiler, request,
                                      explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(PROGRAM, 'SYSTEM_RESULT_OWNERSHIP_OK\n', tmp_path,

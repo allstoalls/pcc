@@ -8,7 +8,7 @@ py_builtin_sum iterates once and keeps CPython's order: the iterator, then
 the str/bytes/bytearray start refusal, then the exact-int, exact-float
 (Neumaier compensated, int items through PyLong_AsDouble) and exact-complex
 runs, each entered at most once, and the generic + loop for anything else.
-The program is compared with CPython on all five collectors.
+The program is compared with CPython.
 """
 
 from __future__ import annotations
@@ -161,7 +161,7 @@ main()
 
 
 @pytest.mark.integration
-def test_sum_matches_cpython_on_five_collectors(
+def test_sum_matches_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "sum_protocol.py"

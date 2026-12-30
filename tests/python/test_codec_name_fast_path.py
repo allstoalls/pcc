@@ -12,7 +12,7 @@ iso-8859-1 now give their codec at once and validation steps over nonzero
 ASCII bytes; every other spelling, case or punctuation keeps the
 normalizing path, and NUL, surrogate and non-ASCII names keep their
 errors. The native program encodes and decodes under each spelling and
-error case against CPython on all five collectors.
+error case against CPython.
 """
 import os
 from pathlib import Path
@@ -49,7 +49,7 @@ main()
 '''
 
 
-def test_codec_spellings_match_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_codec_spellings_match_cpython(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "codec_names.py"

@@ -1,6 +1,6 @@
 """Production declaration snapshots under independently moving child owners.
 
-These deterministic runtime-body tests do not replace native five-GC replay.
+These deterministic runtime-body tests do not replace native GC replay.
 """
 import ast
 from pathlib import Path

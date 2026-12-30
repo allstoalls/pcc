@@ -1,4 +1,4 @@
-"""Concurrent append keeps every owned value across all five GC backends."""
+"""Concurrent append keeps every owned value."""
 
 from __future__ import annotations
 

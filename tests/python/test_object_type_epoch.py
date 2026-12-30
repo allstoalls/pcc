@@ -101,7 +101,7 @@ int main(void) {
 '''
 
 
-def test_owned_c_type_mutation_epoch_native_five_gc(tmp_path, pcc_runtime_archive):
+def test_owned_c_type_mutation_epoch_native(tmp_path, pcc_runtime_archive):
     source = tmp_path / "epoch.c"
     source.write_text(PROBE)
     binary = tmp_path / "epoch"

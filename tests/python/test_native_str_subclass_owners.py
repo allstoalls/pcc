@@ -286,7 +286,7 @@ def test_native_str_subclass_reference(shape, tmp_path):
 @pytest.mark.integration
 @pytest.mark.parametrize('shape', tuple(PROGRAMS))
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_native_str_subclass_five_gc(shape, python_program_compiler, request,
+def test_native_str_subclass(shape, python_program_compiler, request,
                                      explicit_owned_runtime, tmp_path, capfd):
     program, expected = PROGRAMS[shape]
     mode = request.node.callspec.params['python_program_compiler']

@@ -89,7 +89,7 @@ main()
 
 
 @pytest.mark.parametrize("probe", ("0", "2"))
-def test_threaded_growth_and_argument_lifetimes_native_five_gc(tmp_path, pcc_runtime_archive, probe):
+def test_threaded_growth_and_argument_lifetimes_native(tmp_path, pcc_runtime_archive, probe):
     source = tmp_path / "source_slot_append.py"
     source.write_text(PROGRAM)
     reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=20)

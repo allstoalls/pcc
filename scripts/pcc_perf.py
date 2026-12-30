@@ -1301,7 +1301,7 @@ def summarize_pairs(first: list[dict], second: list[dict],
 
 
 # A candidate whose measured gain stays below this is one of the three that
-# freeze a collector (docs/status.md, GC0-4 optimization).
+# freeze the collector (docs/status.md).
 FREEZE_PERCENT = 5.0
 
 

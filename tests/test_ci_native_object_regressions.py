@@ -356,9 +356,9 @@ def test_gate_selects_exact_dict_pcc0_nodes_and_program_sources():
 
     assert gate.NODES[2:4] == (
         "tests/python/test_dict_method_result_ownership.py::"
-        "test_dict_method_result_owners_native_five_gc[pcc0-copy]",
+        "test_dict_method_result_owners_native[pcc0-copy]",
         "tests/python/test_dict_method_result_ownership.py::"
-        "test_dict_method_result_owners_native_five_gc[pcc0-pop]",
+        "test_dict_method_result_owners_native[pcc0-pop]",
     )
     programs = gate.expected_programs()
     assert programs["dict-copy-result"] == (_program("copy"), "DICT_METHOD_OWNERS_OK\n")
@@ -373,7 +373,7 @@ def test_gate_selects_exact_two_root_pcc0_node_and_program_source():
 
     assert gate.NODES[4:] == (
         "tests/python/test_slot_call_exception_cleanup.py::"
-        "test_two_root_cleanup_error_path_native_five_gc[pcc0]",
+        "test_two_root_cleanup_error_path_native[pcc0]",
     )
     assert gate.expected_programs()["two-root-cleanup"] == (
         TWO_ROOT_PROGRAM, "TWO_ROOT_CLEANUP_EXCEPTION_OK\n",
@@ -528,7 +528,7 @@ def test_super_regression_uses_explicit_owned_helper_without_pcc1(tmp_path, monk
     calls = []
     monkeypatch.setattr(probe, "assert_owned_program", lambda *args, **kwargs: calls.append((args, kwargs)))
     archive, capfd = object(), object()
-    probe.test_super_result_native_matches_cpython_under_five_collectors(tmp_path, archive, capfd)
+    probe.test_super_result_native_matches_cpython(tmp_path, archive, capfd)
     assert calls == [((probe.NATIVE_SOURCE, "5\nTrue\ncaught\n", tmp_path,
                       compile_python, "pcc0", archive, capfd), {})]
     tree = ast.parse((ROOT / "tests/python/test_super_call_result_roots.py").read_text())
@@ -548,7 +548,7 @@ def test_dict_regressions_reuse_the_explicit_owned_helper(tmp_path, monkeypatch,
     request = SimpleNamespace(node=SimpleNamespace(
         callspec=SimpleNamespace(params={"python_program_compiler": "pcc0"}),
     ))
-    probe.test_dict_method_result_owners_native_five_gc(
+    probe.test_dict_method_result_owners_native(
         compiler, request, archive, tmp_path, capfd, method,
     )
     assert calls == [((probe._program(method), "DICT_METHOD_OWNERS_OK\n", tmp_path,
@@ -901,7 +901,7 @@ def test_object_regression_selects_its_original_program_ir(tmp_path, monkeypatch
     (tmp_path / "compiler-wrapper.stderr").write_text("")
     compiler, archive, capfd = object(), object(), object()
     request = SimpleNamespace(node=SimpleNamespace(callspec=SimpleNamespace(params={"python_program_compiler": "pcc0"})))
-    probe.test_object_identity_native_five_gc(compiler, request, archive, tmp_path, capfd)
+    probe.test_object_identity_native(compiler, request, archive, tmp_path, capfd)
     assert calls == [((probe.PROGRAM, "OBJECT_TYPE_IDENTITY_OK\n", tmp_path,
                       compiler, "pcc0", archive, capfd),
                      {"provenance_probe": "2", "emitted_ir_check": probe._select_identity_program_ir, "retain_dump_evidence": True})]
@@ -925,7 +925,7 @@ def test_two_root_regression_reuses_the_explicit_owned_helper(tmp_path, monkeypa
     request = SimpleNamespace(node=SimpleNamespace(
         callspec=SimpleNamespace(params={"python_program_compiler": "pcc0"}),
     ))
-    probe.test_two_root_cleanup_error_path_native_five_gc(
+    probe.test_two_root_cleanup_error_path_native(
         compiler, request, archive, tmp_path, capfd,
     )
     assert calls == [
@@ -946,7 +946,7 @@ def test_two_root_regression_reuses_the_explicit_owned_helper(tmp_path, monkeypa
         assert (tmp_path / name).read_text() == "host-only IR control\n"
     tree = ast.parse((ROOT / gate.NODES[4].split("::")[0]).read_text())
     native = next(node for node in tree.body if isinstance(node, ast.FunctionDef)
-                  and node.name == "test_two_root_cleanup_error_path_native_five_gc")
+                  and node.name == "test_two_root_cleanup_error_path_native")
     assert [arg.arg for arg in native.args.args] == [
         "python_program_compiler", "request", "explicit_owned_runtime", "tmp_path", "capfd",
     ]

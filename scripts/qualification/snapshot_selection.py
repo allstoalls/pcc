@@ -80,7 +80,7 @@ def make_plan(core, gateway, source_manifest, *, affected=(), previous=None):
             "native": "All native nodes, including whole async and gateway scope, need actual execution with source-matched admitted runtime/compiler artifacts.",
             "outcomes": "Report PASS, FAIL, SKIP, DEFERRED, INFRA_ERROR and UNRUN per node; continue untouched nodes after -x. Collection or host success never closes native execution.",
             "qualification": "Require complete inventories and source-stable receipts. Skips, deferred, infrastructure errors and unrun nodes remain incomplete; a green subset is not whole qualification.",
-            "heavy_corpus": "Full native corpus and bootstrap/five-GC qualification are separately scheduled; this plan does not launch them under the host cap.",
+            "heavy_corpus": "Full native corpus and bootstrap/GC qualification are separately scheduled; this plan does not launch them under the host cap.",
         },
     }
 

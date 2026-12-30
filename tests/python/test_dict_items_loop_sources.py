@@ -5,7 +5,7 @@ its result iterated, each item unpacked into k and v. pcc walks the entries
 of an exact dict, or of a dict subclass instance whose items() is dict's own,
 without building pairs; any other x, including an overriding subclass and an
 instance attribute named items, takes the call, lazy iteration, StopIteration
-and unpack errors of CPython. Each program runs under all five collectors and
+and unpack errors of CPython. Each program runs and
 must print CPython 3.15's output.
 """
 

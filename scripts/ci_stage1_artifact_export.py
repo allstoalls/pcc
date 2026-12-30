@@ -144,7 +144,7 @@ def export_bundle(root, admitted_archive=None, admitted_source_sha256=None, comm
         snapshots[name] = (_file_snapshot(info), _file_snapshot(fd_info))
     manifest = {
         "schema": SCHEMA, "platform": platform_id, "producer": lease, "paths": paths,
-        "claim": "Stage1 identity only; not five-GC, prior, wheel or fixed-point qualification",
+        "claim": "Stage1 identity only; not GC, prior, wheel or fixed-point qualification",
         "source": {"commit": commit, "source_sha256": admitted_source_sha256, "clean_commit": True},
         "target": target, "runtime_config": CONFIG, "files": files,
     }

@@ -1238,7 +1238,7 @@ def _error_output(value):
 
 @pytest.mark.parametrize("case", CASES, ids=lambda case: case.name)
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_aggregate_ownership_native_five_gc(
+def test_aggregate_ownership_native(
     case, python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
 ):
     """Keep the historical CI node ID and verify the production collector."""

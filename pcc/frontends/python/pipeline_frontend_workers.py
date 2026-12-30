@@ -399,7 +399,7 @@ def compiled_native_summary_jobs(jobs: int) -> int:
 def summary_worker_peak_bytes(ast_bytes: int, export_bytes: int, collector: int) -> int:
     """Sample-calibrated reservation, not an enforced resident-memory limit.
 
-    The same largest eight-module batch was replayed under GC0..4. Coefficients
+    The same largest eight-module batch was replayed. Coefficients
     20/40/40/26/44 bytes per input byte cover all observed peaks before the
     existing 25% + 128 MiB margin. Include both AST and shared effect wire;
     exports-size extrapolation remains an estimate. See the retained fixture.

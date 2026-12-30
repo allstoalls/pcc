@@ -41,7 +41,7 @@ main()
 
 
 @pytest.mark.integration
-def test_extend_matches_cpython_on_five_collectors(tmp_path, threaded_pcc_runtime_archive):
+def test_extend_matches_cpython(tmp_path, threaded_pcc_runtime_archive):
     source = tmp_path / "extend_semantics.py"
     source.write_text(SEMANTICS, encoding="utf-8")
     expected = subprocess.run([sys.executable, str(source)], capture_output=True,
@@ -108,7 +108,7 @@ main()
 
 
 @pytest.mark.integration
-def test_concurrent_extend_and_clear_keep_pairs_on_five_collectors(tmp_path, threaded_pcc_runtime_archive):
+def test_concurrent_extend_and_clear_keep_pairs(tmp_path, threaded_pcc_runtime_archive):
     source = tmp_path / "extend_concurrent.py"
     source.write_text(CONCURRENT, encoding="utf-8")
     executable = tmp_path / "extend_concurrent"

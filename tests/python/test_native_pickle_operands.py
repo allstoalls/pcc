@@ -42,7 +42,7 @@ main()
 
 
 @pytest.mark.integration
-def test_pickle_results_as_operands_on_five_collectors(
+def test_pickle_results_as_operands(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "pickle_operands.py"

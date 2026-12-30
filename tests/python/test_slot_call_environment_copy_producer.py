@@ -108,7 +108,7 @@ def test_environment_copy_native_program_reference(tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_environment_copy_native_five_gc(python_program_compiler, request,
+def test_environment_copy_native(python_program_compiler, request,
                                          explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(PROGRAM, "ENVIRONMENT_COPY_OWNERSHIP_OK\n", tmp_path,

@@ -1320,7 +1320,7 @@ rule the self backend applies to LLVM). Usable seams: `import_tilelang_source()`
 parses a strict TileLang Python-DSL subset into Kernel IR (unknown constructs
 fail closed); `lower_to_plain_tir()` freezes tile primitives to a TIRx-shaped
 plain-TIR form; `project_to_tir_shape()` is a golden comparison oracle with no
-TVM import. GPU evidence is claim-leveled (`GPU_LEVEL_0`..`GPU_LEVEL_6`); the
+TVM import. GPU evidence is claim-leveled (`GPU_LEVEL_0`..`GPU_LEVEL_5`); the
 route contract and level definitions are in
 [docs/design/pcc-gpu-next-work.md](design/pcc-gpu-next-work.md).
 

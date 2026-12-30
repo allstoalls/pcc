@@ -10,7 +10,7 @@ released the same old value twice.
 
 Writers now swap a shared slot inside a graph transaction and release the old
 value after it; readers load and retain inside one. Closure cells (a list
-item) already did. Every shape runs on four carriers and five collectors.
+item) already did. Every shape runs on four carriers.
 
 On GC0 a field read takes no transaction when the field holds NULL, a tagged
 int or a static singleton: no writer can free those. The mixed shape rebinds

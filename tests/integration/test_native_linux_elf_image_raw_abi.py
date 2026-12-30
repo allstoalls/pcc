@@ -9,7 +9,7 @@ watchdogs do not acquire it. With that lock held, select this gate using:
     uv run pytest -x -m integration tests/integration/test_native_linux_elf_image_raw_abi.py
 
 This arithmetic/raw-storage component is not a pcc1, public dlopen, managed
-extension-import, NumPy, leak-freedom or five-GC acceptance test.
+extension-import, NumPy, leak-freedom or GC acceptance test.
 """
 
 import json

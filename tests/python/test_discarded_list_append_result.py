@@ -82,7 +82,7 @@ main()
 '''
 
 
-def test_discard_preserves_results_exceptions_and_resurrection_five_gc(tmp_path, pcc_runtime_archive):
+def test_discard_preserves_results_exceptions_and_resurrection(tmp_path, pcc_runtime_archive):
     source = tmp_path / "discard_append.py"
     source.write_text(PROGRAM)
     reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=15)

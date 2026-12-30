@@ -45,7 +45,7 @@ main()
 
 
 @pytest.mark.integration
-def test_str_decode_constructor_as_operand_on_five_collectors(
+def test_str_decode_constructor_as_operand(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "str_decode.py"

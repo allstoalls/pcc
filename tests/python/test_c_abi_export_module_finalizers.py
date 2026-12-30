@@ -60,7 +60,7 @@ main()
 
 
 @pytest.mark.integration
-def test_temporary_instances_finalize_on_five_collectors(tmp_path, pcc_runtime_archive):
+def test_temporary_instances_finalize(tmp_path, pcc_runtime_archive):
     source = tmp_path / "export_module_finalizers.py"
     source.write_text(PROGRAM, encoding="utf-8")
     executable = tmp_path / "export_module_finalizers"

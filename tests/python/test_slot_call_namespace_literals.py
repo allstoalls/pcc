@@ -99,7 +99,7 @@ GLOBAL_SHADOW_PROGRAM = textwrap.dedent('''\
 @pytest.mark.integration
 @pytest.mark.parametrize('program', (PROGRAM, GLOBAL_SHADOW_PROGRAM), ids=('pooled', 'global-shadow'))
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_namespace_literals_native_five_gc(program, python_program_compiler, request,
+def test_namespace_literals_native(program, python_program_compiler, request,
                                            explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(program, 'NAMESPACE_LITERAL_OK\n', tmp_path, python_program_compiler,

@@ -175,7 +175,7 @@ EXPECTED = (
 
 
 @pytest.mark.integration
-def test_shared_containers_survive_four_carriers_on_five_collectors(tmp_path, threaded_pcc_runtime_archive):
+def test_shared_containers_survive_four_carriers(tmp_path, threaded_pcc_runtime_archive):
     source = tmp_path / "shared_containers.py"
     source.write_text(PROGRAM, encoding="utf-8")
     executable = tmp_path / "shared_containers"

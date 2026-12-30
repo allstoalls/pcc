@@ -142,7 +142,7 @@ def test_non_constant_defaults_keep_the_general_path(tmp_path):
     assert "@py_tuple_set_item" in main
 
 
-def test_static_signatures_match_cpython_on_five_collectors(
+def test_static_signatures_match_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "signatures.py"

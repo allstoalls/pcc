@@ -4,7 +4,7 @@
 call goes through its class. The iterator reaches a consumer's operand root on
 the instruction after the call.
 Host lowering and CFG checks do not qualify the runtime iterator itself or
-replace native execution under all five collectors.
+replace native execution.
 """
 import re
 

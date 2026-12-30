@@ -1,4 +1,4 @@
-"""Real pcc1 DLPack/Metal ownership parity across all five GC backends."""
+"""Real pcc1 DLPack/Metal ownership."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ pytestmark = [
 ]
 
 
-def test_pcc1_dlpack_real_metal_device_lifetime_under_gc0_through_gc4(
+def test_pcc1_dlpack_real_metal_device_lifetime(
     tmp_path,
     monkeypatch,
 ):

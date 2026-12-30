@@ -104,7 +104,7 @@ def test_decoder_exhaustive_native_owned_c(tmp_path, threaded_pcc_runtime_archiv
     compile_owned_c_with_runtime(source, binary, runtime_archive=threaded_pcc_runtime_archive,
                                  cpp_args=("-I" + str(runtime / "src"),))
     # A raw scalar/span control on GC0. The managed encoding programs test
-    # the actual source/output lifetime and exceptions separately on GC0–4.
+    # the actual source/output lifetime and exceptions separately.
     run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
                          env=dict(os.environ, PATH="/nonexistent"))
     (tmp_path / "stdout").write_text(run.stdout)

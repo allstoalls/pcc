@@ -551,7 +551,7 @@ def _select_identity_program_ir(modules):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_object_identity_native_five_gc(python_program_compiler, request,
+def test_object_identity_native(python_program_compiler, request,
                                         explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params["python_program_compiler"]
     assert_owned_program(PROGRAM, "OBJECT_TYPE_IDENTITY_OK\n", tmp_path,

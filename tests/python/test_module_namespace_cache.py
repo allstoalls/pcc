@@ -168,7 +168,7 @@ main()
 
 
 @pytest.mark.integration
-def test_module_reads_on_four_carriers_and_five_collectors(tmp_path, threaded_pcc_runtime_archive):
+def test_module_reads_on_four_carriers(tmp_path, threaded_pcc_runtime_archive):
     (tmp_path / "nscache_helper.py").write_text(HELPER, encoding="utf-8")
     source = tmp_path / "nscache_main.py"
     source.write_text(MAIN, encoding="utf-8")

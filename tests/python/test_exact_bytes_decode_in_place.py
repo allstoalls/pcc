@@ -14,7 +14,7 @@ actual decoding. The native program decodes exact bytes (literals, slices,
 results, empty), bytearray and memoryview operands through every entry
 (no arguments, encoding, encoding and errors, keywords), bad codec and
 handler names, wrong argument types and undecodable input while threads
-decode concurrently, against CPython on all five collectors.
+decode concurrently, against CPython.
 """
 import os
 from pathlib import Path
@@ -78,7 +78,7 @@ main()
 '''
 
 
-def test_bytes_decode_operands_match_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_bytes_decode_operands_match_cpython(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "decode_in_place.py"

@@ -41,15 +41,15 @@ from scripts.ci_worker_size_prior_gate import (
 NAME = "native-object-regressions"
 TIMEOUT_S = 300
 NODES = (
-    "tests/python/test_object_type_identity.py::test_object_identity_native_five_gc[pcc0]",
+    "tests/python/test_object_type_identity.py::test_object_identity_native[pcc0]",
     "tests/python/test_super_call_result_roots.py::"
-    "test_super_result_native_matches_cpython_under_five_collectors",
+    "test_super_result_native_matches_cpython",
     "tests/python/test_dict_method_result_ownership.py::"
-    "test_dict_method_result_owners_native_five_gc[pcc0-copy]",
+    "test_dict_method_result_owners_native[pcc0-copy]",
     "tests/python/test_dict_method_result_ownership.py::"
-    "test_dict_method_result_owners_native_five_gc[pcc0-pop]",
+    "test_dict_method_result_owners_native[pcc0-pop]",
     "tests/python/test_slot_call_exception_cleanup.py::"
-    "test_two_root_cleanup_error_path_native_five_gc[pcc0]",
+    "test_two_root_cleanup_error_path_native[pcc0]",
 )
 WINDOWS_NODES = (
     WIN64_DIRECT_SCALAR_TEST + "::test_native_win64_home_space_and_rooted_callback",

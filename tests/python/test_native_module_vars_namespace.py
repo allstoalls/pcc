@@ -129,7 +129,7 @@ def test_module_vars_namespace_reference(tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_module_vars_namespace_native_five_gc(
+def test_module_vars_namespace_native(
     tmp_path, request, python_program_compiler, explicit_owned_runtime, capfd,
 ):
     _write_provider(tmp_path)

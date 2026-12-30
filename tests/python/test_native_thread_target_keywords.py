@@ -46,7 +46,7 @@ main()
 
 
 @pytest.mark.integration
-def test_thread_target_receives_keyword_arguments_on_five_collectors(
+def test_thread_target_receives_keyword_arguments(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "thread_keywords.py"

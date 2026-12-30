@@ -53,8 +53,8 @@ PCC1 = _find_pcc1()
 pytestmark = [
     pytest.mark.pcc_gate(probe="pcc1"),
     # The session-scoped fixture builds a complete threaded runtime archive.
-    # Keep this file on one worker so the five backend parameters share that
-    # build instead of compiling one archive per xdist worker.
+    # Keep this file on one worker so its tests share that build
+    # instead of compiling one archive per xdist worker.
     pytest.mark.xdist_group(name="pcc1_threaded_gc"),
 ]
 

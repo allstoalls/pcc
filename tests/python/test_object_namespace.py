@@ -8,7 +8,7 @@ import sys
 import textwrap
 
 
-def _run_on_five_collectors(tmp_path, stem, source, expected):
+def _run_native(tmp_path, stem, source, expected):
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / (stem + ".py")
@@ -195,7 +195,7 @@ def test_object_members_match_cpython(tmp_path, monkeypatch, pcc_runtime_archive
         "hooked ('set:4', 'intercepted')\n"
     )
     assert _cpython_output(source) == expected
-    _run_on_five_collectors(tmp_path, "object_members", source, expected)
+    _run_native(tmp_path, "object_members", source, expected)
 
 
 def test_super_through_object_matches_cpython(tmp_path, monkeypatch, pcc_runtime_archive):
@@ -294,7 +294,7 @@ def test_super_through_object_matches_cpython(tmp_path, monkeypatch, pcc_runtime
         "dict-get 'abc'\n"
     )
     assert _cpython_output(source) == expected
-    _run_on_five_collectors(tmp_path, "super_object", source, expected)
+    _run_native(tmp_path, "super_object", source, expected)
 
 
 def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runtime_archive):
@@ -343,7 +343,7 @@ def test_super_stops_at_an_unported_builtin_base(tmp_path, monkeypatch, pcc_runt
         "dict NotImplementedError super(): attribute '__class_getitem__' of builtin"
         " base 'dict' is not implemented natively\n"
     )
-    _run_on_five_collectors(tmp_path, "super_builtin_gap", source, expected)
+    _run_native(tmp_path, "super_builtin_gap", source, expected)
 
 
 def test_object_members_survive_collection_pressure(tmp_path, monkeypatch, pcc_runtime_archive):
@@ -415,4 +415,4 @@ def test_object_members_survive_collection_pressure(tmp_path, monkeypatch, pcc_r
     )
     expected = "5000 5000\n"
     assert _cpython_output(source) == expected
-    _run_on_five_collectors(tmp_path, "object_members_pressure", source, expected)
+    _run_native(tmp_path, "object_members_pressure", source, expected)

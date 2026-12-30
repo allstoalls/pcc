@@ -1,7 +1,7 @@
-"""Five-GC-visible external resource seam for GPU buffers and fences.
+"""GC-visible external resource seam for GPU buffers and fences.
 
 This is still a CPU-only state machine. It is the production-shaped boundary
-that pcc's five GC backends can target uniformly: register an opaque device
+that pcc's collector can target: register an opaque device
 resource, retain/release it through host ownership, and run the native release
 callback only after the protecting ``PccFenceToken`` completes.
 
@@ -39,7 +39,6 @@ ReleaseCallback = Callable[[int], None]
 
 
 _resource_ids = itertools.count(1)
-_VALID_GC_BACKENDS = frozenset({0, 1, 2, 3, 4})
 
 
 @dataclass
@@ -50,7 +49,6 @@ class ExternalResourceRecord:
     kind: ExternalResourceKind
     buffer_handle: PccBufferHandle
     native_handle: int
-    gc_backend: int
     release_callback: ReleaseCallback = field(repr=False)
     retain_count: int = 1
     state: ExternalResourceState = ExternalResourceState.LIVE
@@ -63,7 +61,6 @@ class ExternalResourceRecord:
             "kind": self.kind.value,
             "buffer_handle": self.buffer_handle.dlpack_descriptor(),
             "native_handle": self.native_handle,
-            "gc_backend": self.gc_backend,
             "retain_count": self.retain_count,
             "state": self.state.value,
             "pending_fence_id": (
@@ -100,14 +97,12 @@ class ExternalResourceReleaseResult:
 class ExternalResourcePollResult:
     """Result of polling fence-completed external resource releases."""
 
-    gc_backend: int
     released_resource_ids: tuple[int, ...]
     released_native_handles: tuple[int, ...]
     pending_count: int
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "gc_backend": self.gc_backend,
             "released_resource_ids": list(self.released_resource_ids),
             "released_native_handles": list(self.released_native_handles),
             "pending_count": self.pending_count,
@@ -117,17 +112,10 @@ class ExternalResourcePollResult:
 
 @dataclass
 class ExternalResourceRegistry:
-    """Uniform external-resource registry for GC backends 0..4."""
+    """External-resource registry of the collector."""
 
-    gc_backend: int
     _records: dict[int, ExternalResourceRecord] = field(default_factory=dict, init=False, repr=False)
     _pending_release_ids: list[int] = field(default_factory=list, init=False, repr=False)
-
-    def __post_init__(self) -> None:
-        if self.gc_backend not in _VALID_GC_BACKENDS:
-            raise ExternalResourceError(
-                f"external resource registry requires GC backend 0..4, got {self.gc_backend!r}"
-            )
 
     def register_buffer(
         self,
@@ -159,7 +147,6 @@ class ExternalResourceRegistry:
             kind=ExternalResourceKind.GPU_BUFFER,
             buffer_handle=buffer_handle,
             native_handle=native_handle,
-            gc_backend=self.gc_backend,
             release_callback=release_callback,
         )
         self._records[resource_id] = record
@@ -227,7 +214,6 @@ class ExternalResourceRegistry:
 
         self._pending_release_ids = still_pending
         return ExternalResourcePollResult(
-            gc_backend=self.gc_backend,
             released_resource_ids=tuple(released_ids),
             released_native_handles=tuple(released_native_handles),
             pending_count=len(self._pending_release_ids),
@@ -245,7 +231,6 @@ class ExternalResourceRegistry:
 
     def to_dict(self) -> dict[str, Any]:
         return {
-            "gc_backend": self.gc_backend,
             "pending_count": self.pending_count,
             "records": [
                 record.to_dict()

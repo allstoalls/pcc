@@ -294,7 +294,7 @@ def test_set_difference_reference_program(capsys):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_set_difference_native_five_gc(python_program_compiler, request,
+def test_set_difference_native(python_program_compiler, request,
                                         explicit_owned_runtime, tmp_path, capfd):
     from tests.python.owned_regression_support import assert_owned_program
     mode = request.node.callspec.params['python_program_compiler']

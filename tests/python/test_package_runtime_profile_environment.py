@@ -1,6 +1,6 @@
 """Runtime-policy changes must reuse one pcc package environment.
 
-Exit contract for PKG-P1-RUNTIME-PROFILE-ENVIRONMENT-INVARIANCE: GC0..4,
+Exit contract for PKG-P1-RUNTIME-PROFILE-ENVIRONMENT-INVARIANCE:
 LLVM/self, threaded-runtime, virtual-thread-scheduler, and accelerator
 policy switches preserve one environment identity, identical
 installed-artifact digests, and zero acquisition/rebuild work.

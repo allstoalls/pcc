@@ -134,7 +134,7 @@ def test_dynamic_append_result_reaches_a_statically_bound_keyword_call():
 @pytest.mark.integration
 @pytest.mark.parametrize("program", ("binder", "direct"))
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_dynamic_append_owned_result_and_error_native_five_gc(
+def test_dynamic_append_owned_result_and_error_native(
     python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd, program,
 ):
     mode = request.node.callspec.params["python_program_compiler"]

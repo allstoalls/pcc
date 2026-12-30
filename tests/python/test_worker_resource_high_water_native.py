@@ -70,7 +70,7 @@ main()
 
 
 @pytest.mark.integration
-def test_committed_high_water_native_five_collectors(
+def test_committed_high_water_native(
     tmp_path, explicit_owned_runtime, compiler_program_compiler, request,
 ):
     source = tmp_path / "high_water.py"

@@ -167,7 +167,7 @@ def test_semantic_program_lowers_without_ownership_exemptions(program):
                                                (ELLIPSIS_SHADOW_PROGRAM, "ELLIPSIS_SHADOW_OK\n")),
                          ids=("singleton", "global_shadow"))
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_native_ellipsis_five_gc(python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd, program, expected):
+def test_native_ellipsis(python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd, program, expected):
     mode = request.node.callspec.params["python_program_compiler"]
     assert_owned_program(program, expected, tmp_path,
                          python_program_compiler, mode, explicit_owned_runtime,

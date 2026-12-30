@@ -8,7 +8,7 @@ lock: it runs the codec on the operands it was given and returns the new
 bytes object, or NULL with the codec's exception. The model executes the
 checked-in entry bodies; the codec itself has its own source-body tests
 (test_str_encode_binding.py), and the native cases below run the compiled
-runtime on all five collectors.
+runtime.
 """
 from __future__ import annotations
 

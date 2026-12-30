@@ -46,7 +46,7 @@ main()
 '''
 
 
-def test_local_class_names_match_cpython_under_five_collectors(tmp_path, pcc_runtime_archive,
+def test_local_class_names_match_cpython(tmp_path, pcc_runtime_archive,
                                                                python_program_compiler):
     source = tmp_path / "local_class.py"
     source.write_text(_PROGRAM, encoding="utf-8")

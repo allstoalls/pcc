@@ -140,7 +140,7 @@ def test_tuple_payload_iteration_uses_healed_leaf_inputs(tmp_path):
 
 
 @pytest.mark.integration
-def test_leaf_tuple_iteration_matches_cpython_on_five_collectors(tmp_path, pcc_runtime_archive):
+def test_leaf_tuple_iteration_matches_cpython(tmp_path, pcc_runtime_archive):
     source = tmp_path / "tuple_leaf.py"
     source.write_text(PROGRAM, encoding="utf-8")
     reference = subprocess.run([sys.executable, str(source)], capture_output=True,

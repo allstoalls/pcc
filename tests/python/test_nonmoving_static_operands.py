@@ -141,7 +141,7 @@ main()
 '''
 
 
-def test_static_and_heap_operands_preserve_lifetimes_native_five_gc(tmp_path, pcc_runtime_archive):
+def test_static_and_heap_operands_preserve_lifetimes_native(tmp_path, pcc_runtime_archive):
     source = tmp_path / "static_inputs.py"
     source.write_text(PROGRAM)
     reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=15)
@@ -215,7 +215,7 @@ main()
 
 
 @pytest.mark.integration
-def test_permanent_runtime_inputs_match_cpython_five_gc(tmp_path, pcc_runtime_archive):
+def test_permanent_runtime_inputs_match_cpython(tmp_path, pcc_runtime_archive):
     source = tmp_path / "permanent_runtime_inputs.py"
     source.write_text(RUNTIME_INPUT_PROGRAM)
     reference = subprocess.run([sys.executable, str(source)], capture_output=True,

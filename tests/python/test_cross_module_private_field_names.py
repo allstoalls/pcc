@@ -138,7 +138,7 @@ main()
 
 
 @pytest.mark.integration
-def test_inherited_private_fields_native_five_gc(tmp_path, pcc_runtime_archive):
+def test_inherited_private_fields_native(tmp_path, pcc_runtime_archive):
     from pcc.diagnostics.gc_log import parse_log_lines
     paths, names = _inputs(tmp_path)
     executable = tmp_path / 'private_fields'

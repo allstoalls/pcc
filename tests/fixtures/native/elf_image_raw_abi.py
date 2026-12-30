@@ -85,7 +85,7 @@ def build(directory, *, pic=False):
         "codegen_checksum": codegen_checksum(), "inputs": inputs,
         "runtime_archive": str(archive), "runtime_members": manifest["member_count"],
         "runtime_config": config,
-        "claim": "native raw ABI only; not pcc1, managed import, NumPy, public dlopen, leaks or five-GC",
+        "claim": "native raw ABI only; not pcc1, managed import, NumPy, public dlopen, leaks or GC",
     }
     _write_json(directory / "build.json", receipt)
     print("source-matched owned runtime admitted; compiling raw mapper", flush=True)

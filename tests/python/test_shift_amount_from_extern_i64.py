@@ -1,6 +1,6 @@
 """A shift amount derived inline from an extern's i64 result must be exact.
 
-Minimised from the five-GC bootstrap matrix failing on all five backends. The
+Minimised from the GC bootstrap matrix failing. The
 chain was: `cmp pcc2 pcc3` differs by 100 bytes in `__TEXT,__text` -> 13 numeric
 formatting functions -> `double 1000.0` encoded as `0x408F400000000004` -> `2**52`
 fails its `str()` round trip -> the exact-conversion fix could not be written

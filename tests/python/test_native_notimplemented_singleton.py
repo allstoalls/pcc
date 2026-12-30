@@ -8,7 +8,7 @@ import sys
 import textwrap
 
 
-def _run_on_five_collectors(tmp_path, stem, source, expected):
+def _run_native(tmp_path, stem, source, expected):
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / (stem + ".py")
@@ -102,4 +102,4 @@ def test_notimplemented_is_a_distinct_singleton(tmp_path, monkeypatch, pcc_runti
         "if TypeError NotImplemented should not be used in a boolean context\n"
     )
     assert _cpython_output(source) == expected
-    _run_on_five_collectors(tmp_path, "notimplemented_singleton", source, expected)
+    _run_native(tmp_path, "notimplemented_singleton", source, expected)

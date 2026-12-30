@@ -47,7 +47,7 @@ main()
 
 
 @pytest.mark.integration
-def test_bool_is_an_int_like_cpython_on_five_collectors(tmp_path, pcc_runtime_archive):
+def test_bool_is_an_int_like_cpython(tmp_path, pcc_runtime_archive):
     source = tmp_path / "bool_is_int.py"
     source.write_text(PROGRAM, encoding="utf-8")
     expected = subprocess.run([sys.executable, str(source)], capture_output=True,

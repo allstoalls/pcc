@@ -2,8 +2,8 @@
 
 The call is one owned runtime call (py_builtin_sum, py_builtin_sum1 without
 a start) over rooted operands; the native program runs iterators that
-collect garbage, fail and finalize on all five collectors. Host IR/CFG and
-reference cases are independent of the native five-GC gate.
+collect garbage, fail and finalize. Host IR/CFG and
+reference cases are independent of the native GC gate.
 """
 from __future__ import annotations
 
@@ -214,7 +214,7 @@ def test_sum_full_native_fixture_uses_owned_sum_paths():
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_sum_native_five_gc(python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd):
+def test_sum_native(python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(PROGRAM, 'SUM_RESULT_OWNERS_OK\n', tmp_path,
                          python_program_compiler, mode, explicit_owned_runtime, capfd)

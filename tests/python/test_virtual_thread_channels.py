@@ -181,7 +181,7 @@ def test_current_pcc1_self_no_libpython_channels(
     tmp_path: Path,
     pcc_runtime_archive: Path,
 ) -> None:
-    """Compile once with current pcc1/self, then exercise channels on GC0..4."""
+    """Compile once with current pcc1/self, then exercise channels."""
     pcc1 = find_current_pcc1(REPO)
     if pcc1 is None:
         pytest.fail("a source-current pcc1 is required for the channel gate")

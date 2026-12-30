@@ -10,7 +10,7 @@ replacement watchdog. It holds build/.pcc-performance.lock, never provisions a
 runtime, discovers no closure, uses only owned object/link implementations, and
 runs the resulting fixture once with a 10-second process-group deadline.
 Application IR passes are explicitly OFF; this is not a default-pass performance,
-pcc1, full-bootstrap, five-GC or generic CPython-interop qualification.
+pcc1, full-bootstrap, GC or generic CPython-interop qualification.
 """
 from __future__ import annotations
 

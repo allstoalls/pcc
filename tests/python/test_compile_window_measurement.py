@@ -400,7 +400,7 @@ def test_same_source_ratios_require_five_alternating_pairs_and_never_accept_sour
     }
     assert summary["automatic_acceptance"] is False
     assert "stage1_stage2_stage3_fixed_point" in summary["remaining_gates"]
-    assert "five_gc" in summary["remaining_gates"]
+    assert "managed_lifecycle" in summary["remaining_gates"]
     assert "PASS" not in json.dumps(summary)
 
 

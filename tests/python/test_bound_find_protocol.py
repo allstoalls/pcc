@@ -1,7 +1,7 @@
 """Dynamic/bound find: CPython controls and a separately selected native gate.
 
 The integration test uses the repository's source-matched owned-runtime
-contract, with pcc0/pcc1 and real execution under all five GC backends. It must
+contract, with pcc0/pcc1 and real execution. It must
 not be replaced by collection, IR, or the slot-adapter suite. Missing archives
 or compiler fixtures are errors, never a reason to provision or silently skip.
 
@@ -425,7 +425,7 @@ def _write_native_suite(directory):
     """Preserve each complete case in its own module, then import them all.
 
     Both compilers build this same entry once; each emitted binary executes
-    every original assertion under all five GC backends. Hashes are generated
+    every original assertion. Hashes are generated
     beside run artifacts, never checked-in expectations for mutable inputs.
     """
     module_hashes = {}
@@ -456,7 +456,7 @@ def _write_native_find_and_str_len_suite(directory):
 
     This separate entry preserves the original six-module native gate. The CI
     aggregate imports those same six modules in order, then the complete length
-    program, with one compilation per compiler and the existing five-GC gate.
+    program, with one compilation per compiler and the existing GC gate.
     """
     module_hashes = {}
     for name, program in FIND_AND_STR_LEN_NATIVE_MODULES.items():

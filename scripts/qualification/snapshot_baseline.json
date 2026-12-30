@@ -376,5 +376,5 @@
     "tests/python/test_virtual_thread_park_effect.py",
     "tests/python/test_virtual_thread_public_import.py"
   ],
-  "heavy_execution": "Any admitted native compiler/runtime construction, full native corpus, bootstrap/five-GC chain or direct-publication stage1 context must be scheduled separately from the 512 MiB bounded host lane. Mixed files keep every original node in inventory."
+  "heavy_execution": "Any admitted native compiler/runtime construction, full native corpus, bootstrap/GC chain or direct-publication stage1 context must be scheduled separately from the 512 MiB bounded host lane. Mixed files keep every original node in inventory."
 }

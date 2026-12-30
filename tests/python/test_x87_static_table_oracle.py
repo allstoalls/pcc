@@ -1,7 +1,7 @@
 """Real source-derived IR positive and fail-closed x87 oracle mutations.
 
 No native acceptance claim: the unchanged native test still executes real
-source-derived lookups under five collectors in the existing gate.
+source-derived lookups in the existing gate.
 """
 import ast
 from pathlib import Path

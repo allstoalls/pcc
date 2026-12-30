@@ -60,7 +60,7 @@ def probe():
 def test_host_compile_executes_c_obj_contract_on_all_gc_backends(
     tmp_path, pcc_runtime_archive,
 ):
-    """Host frontend compilation followed by native GC0–4 execution.
+    """Host frontend compilation followed by native execution.
 
     This is deliberately separate from the integration test's pcc1 compiler
     gate. An explicit PCC_RUNTIME_ARCHIVE selects the prebuilt runtime.

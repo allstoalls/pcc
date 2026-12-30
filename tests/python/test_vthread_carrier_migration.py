@@ -16,8 +16,7 @@ threads with None (about every other run):
 
 A thread now carries a running mark from its dequeue until the step's last
 action (_step_finished), wakeups in that window only make it READY, and the
-step queues it then. Every count and every result must be exact on all five
-collectors.
+step queues it then. Every count and every result must be exact.
 """
 from __future__ import annotations
 

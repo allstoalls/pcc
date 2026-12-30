@@ -176,7 +176,7 @@ def test_export_preserves_exact_bytes_modes_receipts_and_whitelist(admitted, mon
     assert set(path.name for path in directory.iterdir()) == {exporter.ARCHIVE_NAME, "manifest.json"}
     assert set(result["files"]) == set(inputs)
     assert result["schema"] == "pcc.ci-stage1-bundle.v2"
-    assert result["claim"] == "Stage1 identity only; not five-GC, prior, wheel or fixed-point qualification"
+    assert result["claim"] == "Stage1 identity only; not GC, prior, wheel or fixed-point qualification"
     assert result["source"] == {"commit": COMMIT, "source_sha256": SOURCE, "clean_commit": True}
     assert result["target"] == exporter.TARGET and result["runtime_config"] == RUNTIME_CONFIG
     manifest_bytes = (directory / "manifest.json").read_bytes()
@@ -500,7 +500,7 @@ def test_exported_relocated_tree_passes_the_real_platform_consumer(tmp_path, mon
         source_root=root, gc_backend=0, threads=True, refcount="atomic",
     )
     assert admitted["compiler"]["path"] == str(relocated / SHARED / "pcc1")
-    assert "five-GC, fixed point and application benchmark unproven" in admitted["qualification"]
+    assert "GC, fixed point and application benchmark unproven" in admitted["qualification"]
     assert all(str(relocated / SHARED / name) in admitted["files"] for name in AUXILIARY)
     assert receipt.read_bytes() == original_receipt
 

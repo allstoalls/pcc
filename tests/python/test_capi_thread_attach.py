@@ -102,7 +102,7 @@ int main(void) {
 '''
 
 
-def test_gilstate_attaches_and_save_thread_detaches_on_five_collectors(
+def test_gilstate_attaches_and_save_thread_detaches(
     tmp_path: Path
 ):
     executable = _compile_runtime_probe(

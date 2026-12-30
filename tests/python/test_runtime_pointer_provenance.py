@@ -238,7 +238,7 @@ def _assert_all_backends(executable: Path) -> None:
 
 
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))  # The probe maps guard pages with mmap.
-def test_pointer_provenance_pcc_python_runtime_gc0_through_gc4(
+def test_pointer_provenance_pcc_python_runtime(
     tmp_path: Path, pcc_runtime_archive: Path
 ):
     _assert_all_backends(

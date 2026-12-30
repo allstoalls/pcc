@@ -4,7 +4,7 @@ docs/plans/p0-threaded-concurrent-gc-runtime.md, packages 2-6: every native
 runtime is threaded, stack frames of every mutator are rooted by the
 precise stack walk (Darwin) or by registration, blocked waits run exited,
 GC0 reference counts are inline atomics, and GC1/GC2 mark on a collector
-thread. Each program is compiled once and run under all five collectors;
+thread. Each program is compiled once and run;
 its output must equal CPython's.
 """
 

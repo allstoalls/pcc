@@ -762,7 +762,7 @@ def test_two_root_cyclic_program_reference_and_error_edge(tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_two_root_cleanup_error_path_native_five_gc(
+def test_two_root_cleanup_error_path_native(
     python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
 ):
     from tests.python.two_root_lifecycle_support import (
@@ -813,7 +813,7 @@ def test_cleanup_callback_program_reference(tmp_path):
 
 
 @pytest.mark.integration
-def test_cleanup_callback_program_native_five_gc(tmp_path):
+def test_cleanup_callback_program_native(tmp_path):
     from tests.python.test_native_container_builtin_error_paths import _run_native
 
     assert os.environ.get("PCC_RUNTIME_ARCHIVE"), "Select an explicit source-matched runtime archive"

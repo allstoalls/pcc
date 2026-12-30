@@ -1,4 +1,4 @@
-"""Classes created and dropped at runtime are collected on all five collectors.
+"""Classes created and dropped at runtime are collected.
 
 Each collected class frees the name copy py_class_new made. The program builds
 classes in a loop, uses an instance of each, keeps weak references and churns
@@ -180,7 +180,7 @@ main()
 '''
 
 
-def _assert_matches_cpython_on_five_collectors(tmp_path: Path, archive, name: str, program: str):
+def _assert_matches_cpython(tmp_path: Path, archive, name: str, program: str):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / (name + ".py")
@@ -196,11 +196,11 @@ def _assert_matches_cpython_on_five_collectors(tmp_path: Path, archive, name: st
     assert ran.stdout == expected.stdout, f"{ran.stdout}"
 
 
-def test_runtime_classes_are_collected_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
-    _assert_matches_cpython_on_five_collectors(tmp_path, pcc_runtime_archive, "classes", PROGRAM)
+def test_runtime_classes_are_collected(tmp_path: Path, pcc_runtime_archive):
+    _assert_matches_cpython(tmp_path, pcc_runtime_archive, "classes", PROGRAM)
 
 
 def test_method_call_releases_its_temporary_receiver(tmp_path: Path, pcc_runtime_archive):
-    _assert_matches_cpython_on_five_collectors(
+    _assert_matches_cpython(
         tmp_path, pcc_runtime_archive, "receivers", RECEIVER_PROGRAM,
     )

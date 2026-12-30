@@ -197,7 +197,7 @@ main()
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_floor_division_producer_native_five_gc(
+def test_floor_division_producer_native(
     python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
 ):
     mode = request.node.callspec.params["python_program_compiler"]

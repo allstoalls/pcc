@@ -2,7 +2,7 @@
 
 Consumes pcc.platform-bootstrap.v1 directly. It neither converts another
 receipt protocol nor builds or executes a compiler. A completed Stage1/canary
-is not a five-GC result, fixed point or application benchmark. Process sampling
+is not a GC result, fixed point or application benchmark. Process sampling
 and ELF dependency headers are not an exhaustive execution-ownership proof.
 """
 
@@ -451,7 +451,7 @@ def verify_platform_compiler(receipt_path, *, compiler, runtime_archive,
                 "compiler": compiler_record, "source_identity": source, "source_files": source_files,
                 "runtime": runtime, "configuration": expected_config, "gc_backend": gc_backend,
                 "executable": executable, "files": files.files,
-                "qualification": "Stage1/native-canary artifact only; five-GC, fixed point and application benchmark unproven",
+                "qualification": "Stage1/native-canary artifact only; GC, fixed point and application benchmark unproven",
                 "execution_owner_limit": "producer process sampling is not an exhaustive subprocess trace"}
     except (OSError, ValueError, TypeError, KeyError, struct.error, RuntimeError, OverflowError,
             subprocess.SubprocessError) as exc:

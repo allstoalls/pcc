@@ -8,7 +8,7 @@ import sys
 import textwrap
 
 
-def _run_on_five_collectors(tmp_path, stem, source, expected):
+def _run_native(tmp_path, stem, source, expected):
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / (stem + ".py")
@@ -78,7 +78,7 @@ def test_root_initializer_reaches_a_later_mixin(tmp_path, monkeypatch, pcc_runti
         print(events, item.replacements["answer"])
         """
     )
-    _run_on_five_collectors(tmp_path, "cooperative_init", source, _cpython_output(source))
+    _run_native(tmp_path, "cooperative_init", source, _cpython_output(source))
 
 
 def test_super_receiver_rules_and_runtime_lookup_match_cpython(
@@ -194,7 +194,7 @@ def test_super_receiver_rules_and_runtime_lookup_match_cpython(
         "7 15\n"
     )
     assert _cpython_output(source) == expected
-    _run_on_five_collectors(tmp_path, "super_runtime", source, expected)
+    _run_native(tmp_path, "super_runtime", source, expected)
 
 
 def test_super_unpacked_arguments_use_the_parent_signature(
@@ -249,7 +249,7 @@ def test_super_unpacked_arguments_use_the_parent_signature(
         """
     )
     expected = _cpython_output(source)
-    _run_on_five_collectors(tmp_path, "super_unpack", source, expected)
+    _run_native(tmp_path, "super_unpack", source, expected)
 
 
 def test_single_star_super_call_iterates_after_the_keyword_merge(tmp_path, monkeypatch, pcc_runtime_archive):
@@ -436,7 +436,7 @@ def test_super_calls_bind_defaults_and_keywords_like_the_parent(
         attempt("items", lambda: DataChild(1).items is DataChild(2).items)
         """
     )
-    _run_on_five_collectors(tmp_path, "super_defaults", source, _cpython_output(source))
+    _run_native(tmp_path, "super_defaults", source, _cpython_output(source))
 
 
 def test_super_calls_parent_functions_with_captures(tmp_path, monkeypatch, pcc_runtime_archive):
@@ -478,4 +478,4 @@ def test_super_calls_parent_functions_with_captures(tmp_path, monkeypatch, pcc_r
         print(D().run(5))
         """
     )
-    _run_on_five_collectors(tmp_path, "super_captures", source, _cpython_output(source))
+    _run_native(tmp_path, "super_captures", source, _cpython_output(source))

@@ -13,8 +13,8 @@ its entry poll (an application gate). The comments that root objects
 "before the entry poll" protect against that poll; none depends on it.
 
 The native program stops the world from one thread (gc.collect) while
-others allocate through runtime-heavy loops, and compares with CPython on
-all five collectors.
+others allocate through runtime-heavy loops, and compares with CPython on.
+
 """
 import os
 from pathlib import Path
@@ -127,7 +127,7 @@ def test_application_functions_keep_their_entry_poll():
     assert "load atomic i32, ptr @pcc_thread_stop_requested" in straight
 
 
-def test_stops_reach_runtime_heavy_threads_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_stops_reach_runtime_heavy_threads(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "entry_poll.py"

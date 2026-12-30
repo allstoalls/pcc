@@ -146,7 +146,7 @@ def test_sorted_native_program_reference(tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_sorted_native_five_gc(python_program_compiler, request,
+def test_sorted_native(python_program_compiler, request,
                                explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(PROGRAM, 'SORTED_OWNERSHIP_OK\n', tmp_path,

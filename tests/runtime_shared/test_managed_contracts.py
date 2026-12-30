@@ -1,4 +1,4 @@
-"""Compiler plans, not managed-runtime or all-five-GC acceptance; all UNRUN.
+"""Compiler plans, not managed-runtime or GC acceptance; all UNRUN.
 
 The language meaning is retained by adapters: JLS 4.3/10/15.21.3 and Go
 Types, String_types and Interface_types. This owner checks only explicit

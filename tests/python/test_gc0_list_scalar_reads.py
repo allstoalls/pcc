@@ -32,7 +32,7 @@ def test_native_gc0_scalar_replace_and_growth(tmp_path, threaded_pcc_runtime_arc
                 ), (getter, growth, probe, result.returncode, result.stdout, result.stderr)
 
 
-def test_compiled_scalar_consumer_keeps_effects_and_runs_on_five_gcs(
+def test_compiled_scalar_consumer_keeps_effects_and_runs(
     tmp_path, threaded_pcc_runtime_archive,
 ):
     from pcc.frontends.python.pipeline import compile_python

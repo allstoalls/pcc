@@ -72,7 +72,7 @@
           "Calls assert_reference_program to execute the explicit i64 min/max semantic corpus in actual CPython. Checks empty ValueError messages, defaults, singleton and signed i64 boundary values. This reference does not establish native compilation, collector ownership or Stage2 acceptance."
         ]
       },
-      "test_i64_min_max_five_gc": {
+      "test_i64_min_max": {
         "activity": "external-reference",
         "reason": [
           "Calls assert_owned_program, which first executes the same corpus in actual CPython and then compares self-backed native results using the existing pcc0/pcc1 compiler fixtures and five collector selectors. This mixed reference/native test belongs to the reference lane; requested fixture labels do not alone establish actual compiler routing. The separate boxed-item allocation test is native-only and remains integration."
@@ -139,7 +139,7 @@
       "test_weakref_nonreflexive_equality_cpython_reference": {
         "activity": "external-reference",
         "reason": [
-          "Executes the identical strongly-live-target weakref equality program in actual CPython 3.15.3. Checks direct same-handle and boxed equality, genuinely distinct callback-bearing references, referent __eq__ side effects, and independent list/tuple/set identity-or-equality controls. Requires exact stdout, zero exit status and empty stderr. Native execution remains a separate integration test on all five collectors; this does not certify inequality, non-bool comparison results, collection timing, bootstrap or performance."
+          "Executes the identical strongly-live-target weakref equality program in actual CPython 3.15.3. Checks direct same-handle and boxed equality, genuinely distinct callback-bearing references, referent __eq__ side effects, and independent list/tuple/set identity-or-equality controls. Requires exact stdout, zero exit status and empty stderr. Native execution remains a separate integration test; this does not certify inequality, non-bool comparison results, collection timing, bootstrap or performance."
         ]
       }
     },
@@ -147,7 +147,7 @@
       "test_weakref_failed_outer_hash_cpython_reference": {
         "activity": "external-reference",
         "reason": [
-          "Executes the identical strongly-live-target reentrant weakref hash program in actual CPython 3.15.3: nested success caches 73, the outer ValueError invalidates that cache, and retry calls the target again to cache 99. Requires exact stdout, zero exit status and empty stderr. Native execution remains a separate integration test using the existing compiler/runtime fixtures on all five collectors; this reference does not establish bootstrap, moving-GC lifetime safety or performance."
+          "Executes the identical strongly-live-target reentrant weakref hash program in actual CPython 3.15.3: nested success caches 73, the outer ValueError invalidates that cache, and retry calls the target again to cache 99. Requires exact stdout, zero exit status and empty stderr. Native execution remains a separate integration test using the existing compiler/runtime fixtures; this reference does not establish bootstrap, moving-GC lifetime safety or performance."
         ]
       }
     },
@@ -713,7 +713,7 @@
       "test_stdio_originals_execute_against_system_header_reference": {
         "activity": "external-reference",
         "reason": [
-          "Compiles and executes unchanged repeated/mixed stdio.h/cstdio and cross-object sources with the owned host-pcc0/self route and an explicit C++17 reference via compile_reference_cpp using real system headers. Exact return code, four-byte stdout and empty stderr are required. No-call programs prove header acquisition/type identity only, not I/O runtime semantics, native pcc1, NumPy, five-GC or full C++17 acceptance."
+          "Compiles and executes unchanged repeated/mixed stdio.h/cstdio and cross-object sources with the owned host-pcc0/self route and an explicit C++17 reference via compile_reference_cpp using real system headers. Exact return code, four-byte stdout and empty stderr are required. No-call programs prove header acquisition/type identity only, not I/O runtime semantics, native pcc1, NumPy, GC or full C++17 acceptance."
         ]
       }
     },
@@ -3108,7 +3108,7 @@
       "test_native_json_whole_string_paths_match_cpython": {
         "activity": "mandatory-same-input-certification-and-owned-contract",
         "reason": [
-          "Runs the identical JSON string corpus in actual CPython and self-backed native code on five collectors. Compares exact UTF-8 hex output and decoded codepoints, including host-generated canonical backspace/form-feed JSON inputs. This mixed comparison does not establish Stage2 or fixed-point execution."
+          "Runs the identical JSON string corpus in actual CPython and self-backed native code. Compares exact UTF-8 hex output and decoded codepoints, including host-generated canonical backspace/form-feed JSON inputs. This mixed comparison does not establish Stage2 or fixed-point execution."
         ]
       }
     },

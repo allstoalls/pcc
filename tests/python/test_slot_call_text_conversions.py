@@ -266,7 +266,7 @@ SHADOW_FORMAT_PROGRAM = textwrap.dedent('''\
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_text_conversions_native_five_gc(python_program_compiler, request,
+def test_text_conversions_native(python_program_compiler, request,
                                          explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(PROGRAM, 'TEXT_CONVERSIONS_OK\n', tmp_path, python_program_compiler,
@@ -280,7 +280,7 @@ def test_text_conversions_native_five_gc(python_program_compiler, request,
     (SHADOW_FORMAT_PROGRAM, 'BASE_FORMAT_SHADOW_OK\n'),
 ), ids=('base-format-ownership', 'base-format-shadow'))
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_base_format_conversions_native_five_gc(program, expected, python_program_compiler, request,
+def test_base_format_conversions_native(program, expected, python_program_compiler, request,
                                                explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(program, expected, tmp_path,

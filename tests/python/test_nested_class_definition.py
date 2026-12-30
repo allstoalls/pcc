@@ -57,7 +57,7 @@ main()
 '''
 
 
-def test_nested_classes_match_cpython_under_five_collectors(tmp_path, pcc_runtime_archive,
+def test_nested_classes_match_cpython(tmp_path, pcc_runtime_archive,
                                                             python_program_compiler):
     source = tmp_path / "nested_class.py"
     source.write_text(_PROGRAM, encoding="utf-8")

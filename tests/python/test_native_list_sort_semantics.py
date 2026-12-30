@@ -132,7 +132,7 @@ show("sorted", sorted([1, 1.0, True], reverse=True))
 
 
 @pytest.mark.integration
-def test_list_sort_matches_cpython_on_five_collectors(
+def test_list_sort_matches_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "list_sort.py"

@@ -1,9 +1,9 @@
-"""pcc1 must run under every runtime GC backend.
+"""pcc1 must run programs that collect.
 
 ``test_pcc_bootstrap_full.py`` proves that the self-host chain can build
 ``pcc1`` under the default runtime environment. This file is the narrower GC
-matrix: reuse an existing bootstrapped ``pcc1`` binary and run the pcc1
-compiler process itself under ``PCC_GC_BACKEND=0..4``.
+check: reuse an existing bootstrapped ``pcc1`` binary and run the pcc1
+compiler process itself.
 """
 from __future__ import annotations
 

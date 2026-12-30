@@ -2,7 +2,7 @@
 
 py_complex_neg and py_complex_conjugate computed 0.0 - part, which turns a
 zero part into +0.0: -0j printed 0j, -(1+0j) printed (-1+0j) and
-(0j).conjugate() printed 0j. Compared with CPython on five collectors.
+(0j).conjugate() printed 0j. Compared with CPython.
 """
 
 from __future__ import annotations
@@ -32,7 +32,7 @@ print(repr(w), repr(-w), repr(-(-w)), sum([1], w), sum([], w))
 
 
 @pytest.mark.integration
-def test_complex_negation_matches_cpython_on_five_collectors(
+def test_complex_negation_matches_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "complex_negation.py"

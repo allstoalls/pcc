@@ -1,4 +1,4 @@
-"""Method roots retain legacy registration, paired exits, and five-GC coverage.
+"""Method roots retain legacy registration, paired exits, and GC coverage.
 
 Specification: docs/compiler-contract.md; docs/project-intent.md shared
 slot/root, ordinary-class identity, value-payload, and suspension contracts.
@@ -422,7 +422,7 @@ def test_factory_methods_keep_legacy_cells_without_resume_wrapper(tmp_path, monk
     ("suspended", SUSPEND_PROGRAM, "METHOD_SUSPENDED_ROOTS_OK", True),
     ("factory", FACTORY_PROGRAM, "METHOD_FACTORY_ROOTS_OK", False),
 ])
-def test_native_method_private_roots_five_gc(
+def test_native_method_private_roots(
     tmp_path, monkeypatch, pcc_runtime_archive, python_program_compiler,
     case, program, marker, reference,
 ):

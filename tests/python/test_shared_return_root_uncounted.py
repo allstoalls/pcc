@@ -12,7 +12,7 @@ stores it uncounted on GC0, and every tracing collector (which counts
 nothing) keeps pcc_gc_store_root. The native program returns owned locals,
 borrowed parameters and temporaries while a released local's __del__
 collects and allocates, and checks totals and finalizer counts against
-CPython on all five collectors.
+CPython.
 """
 import os
 from pathlib import Path
@@ -95,7 +95,7 @@ def test_shared_return_slot_takes_the_uncounted_root_store():
     assert any(value != "null" for _name, value in stores)
 
 
-def test_shared_return_roots_match_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_shared_return_roots_match_cpython(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "ret_root.py"

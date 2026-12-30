@@ -1,8 +1,8 @@
 """Native execution control for the exact production Linux metadata packer.
 
 This is deliberately separate from the fixture-free emission tests: it needs
-an explicitly qualified runtime and a compiler, and runs the result under all
-five collectors. Source copying follows test_precise_stackmap_record_sort.py.
+an explicitly qualified runtime and a compiler, and runs the result under all.
+Source copying follows test_precise_stackmap_record_sort.py.
 """
 
 import inspect

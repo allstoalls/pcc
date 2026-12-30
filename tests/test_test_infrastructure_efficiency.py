@@ -51,7 +51,6 @@ _RUNTIME_SOURCE_COPY_SUITES = (
 )
 
 _NESTED_PYTEST_STRATEGIES = {
-    "tests/test_gc_bootstrap_xdist_group.py": "test_full_gc_bootstraps_remain_independently_schedulable",
     # Inner runs over a two-test temporary file under ``-c /dev/null``.
     "tests/python/test_pytest_live_report_tool.py": '"/dev/null"',
     # Inner runs only collect a temporary source tree, bounded by timeout=15.

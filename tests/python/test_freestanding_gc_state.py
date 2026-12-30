@@ -352,7 +352,7 @@ def test_built_production_archive_owns_and_runs_freestanding_gc_state(
     assert result.stdout == ""
 
 
-def test_current_production_archive_gc_state_drives_all_five_collectors(
+def test_current_production_archive_gc_state_drives(
     tmp_path: Path, pcc_runtime_archive: Path
 ):
     source = tmp_path / "gc_state_runtime.py"

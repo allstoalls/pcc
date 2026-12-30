@@ -4063,7 +4063,7 @@ def _intent_parity_inputs() -> tuple[tuple[str, str], ...]:
 
     Prefixes preserve the originating contract, so equal short ids in two
     registries cannot silently collapse.  GC programs run here in the default
-    backend; their five-backend equality remains a separate final gate.
+    backend; their GC equality remains a separate final gate.
     """
 
     inputs: list[tuple[str, str]] = []

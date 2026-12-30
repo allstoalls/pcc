@@ -3,8 +3,8 @@
 py_obj_special_present read the instance's class slot one byte off (it
 passed 1, a byte offset, to pcc_gc_resolve_root_slot_unlocked), so
 f(*obj) for a class instance crashed in _special_lookup_locked on every
-collector (test_binder_contract_native_five_gc's star-iteration cells on
-master). Compared with CPython on all five collectors.
+collector (test_binder_contract_native's star-iteration cells on
+master). Compared with CPython.
 """
 
 from __future__ import annotations

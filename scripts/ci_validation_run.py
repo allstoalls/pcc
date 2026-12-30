@@ -337,8 +337,8 @@ CI_CONTRACT_INTEGRATION_SINGLETON_NODES = (
     "tests/python/test_ci_weakset_owners.py::test_ci_weakset_explicit_owners[weakset_order-pcc1]",
     "tests/python/test_ci_weakset_owners.py::test_ci_weakset_explicit_owners[dynamic_set-pcc0]",
     "tests/python/test_ci_weakset_owners.py::test_ci_weakset_explicit_owners[dynamic_set-pcc1]",
-    "tests/python/test_worker_resource_plan.py::test_resource_acceptance_driver_native_five_collectors[pcc0]",
-    "tests/python/test_worker_resource_plan.py::test_resource_acceptance_driver_native_five_collectors[pcc1]",
+    "tests/python/test_worker_resource_plan.py::test_resource_acceptance_driver_native[pcc0]",
+    "tests/python/test_worker_resource_plan.py::test_resource_acceptance_driver_native[pcc1]",
 )
 
 
@@ -405,8 +405,8 @@ SHARED_SINGLETON_NODES = {
         "tests/python/test_native_object_fastpath.py::test_packed_relocation_native_link_executes_under_all_collectors[pcc1]",
         "tests/python/test_native_object_fastpath.py::test_final_link_row_kernels_execute_natively[pcc1]",
         "tests/python/test_native_object_fastpath.py::test_native_relocation_packing_matches_the_codec",
-        "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc0]",
-        "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc1]",
+        "tests/python/test_native_open_errno.py::test_open_errno_native[pcc0]",
+        "tests/python/test_native_open_errno.py::test_open_errno_native[pcc1]",
         *SHARED_PRESSURE_SINGLETON_NODES["integration"],
         # Both start the admitted native compiler. Run 51303888732 already had
         # a ten-test batch of this lane at 970 of its 1024 MiB.
@@ -423,7 +423,7 @@ SHARED_SINGLETON_NODES = {
 # 2.33MB respectively. Admit only these exact singleton owners through real
 # controller-only pytest execution, preserving the source and guard policy.
 SHARED_SERIAL_INTEGRATION_NODES = (
-    "tests/python/test_native_open_errno.py::test_open_errno_native_five_gc[pcc1]",
+    "tests/python/test_native_open_errno.py::test_open_errno_native[pcc1]",
     "tests/python/test_native_os_errno_errors.py::test_native_os_errors_match_cpython[pcc1]",
     "tests/python/test_pcc1_python_smoke.py::test_pcc1_pytest_marker_selection_matches_repo_gates",
 )
@@ -452,7 +452,7 @@ SHARED_MACOS_INTEGRATION_NODES = (
     "tests/python/test_macho_archive.py::test_parses_the_real_runtime_archive",
     "tests/python/test_macho_link_bodies_match_ld.py::test_every_function_body_matches_ld_r",
     "tests/python/test_macho_link_lossless.py::test_merging_runtime_members_loses_no_relocation",
-    "tests/python/test_owned_dwarf_exec.py::test_real_python_source_runs_on_five_collectors_and_hits_native_breakpoint",
+    "tests/python/test_owned_dwarf_exec.py::test_real_python_source_runs_and_hits_native_breakpoint",
 )
 
 

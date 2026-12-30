@@ -109,7 +109,7 @@ def initial_report():
             "upstream_test_units": list(TESTS),
         },
         "native_pcc1": unrun("no native compiler project evidence"),
-        "five_gc": unrun("no original project managed-lifecycle execution evidence"),
+        "managed_lifecycle": unrun("no original project managed-lifecycle execution evidence"),
     }
 
 

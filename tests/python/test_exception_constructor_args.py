@@ -8,7 +8,7 @@ import sys
 import textwrap
 
 
-def _run_on_five_collectors(tmp_path, stem, source, expected):
+def _run_native(tmp_path, stem, source, expected):
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / (stem + ".py")
@@ -138,4 +138,4 @@ def test_exception_construction_keeps_new_args(tmp_path, monkeypatch, pcc_runtim
         'TypeError A() takes no keyword arguments\n'
     )
     assert _cpython_output(source) == expected
-    _run_on_five_collectors(tmp_path, "exception_args", source, expected)
+    _run_native(tmp_path, "exception_args", source, expected)

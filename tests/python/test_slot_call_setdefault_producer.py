@@ -101,7 +101,7 @@ def test_setdefault_behavior_compiles_without_stub():
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_setdefault_owners_native_five_gc(python_program_compiler, request,
+def test_setdefault_owners_native(python_program_compiler, request,
                                           explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(PROGRAM, 'SETDEFAULT_OWNERS_OK\n', tmp_path,

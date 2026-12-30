@@ -180,7 +180,7 @@ main()
 
 @pytest.mark.integration
 @pytest.mark.parametrize("program", (IDENTIFIER_PROGRAM, LEXER_PROGRAM), ids=("names", "owned-lexer"))
-def test_unicode_identifier_programs_match_cpython_on_five_collectors(
+def test_unicode_identifier_programs_match_cpython(
     tmp_path, monkeypatch, program, pcc_runtime_archive, python_program_compiler,
 ):
     # The reference sees this source tree through PYTHONPATH; give the native

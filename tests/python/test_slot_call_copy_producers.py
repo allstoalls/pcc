@@ -239,7 +239,7 @@ def test_copy_native_control_emits_owned_ir(tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_copy_native_five_gc(python_program_compiler, request,
+def test_copy_native(python_program_compiler, request,
                              explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params["python_program_compiler"]
     assert_owned_program(PROGRAM, "COPY_PRODUCER_OWNERSHIP_OK\n", tmp_path,

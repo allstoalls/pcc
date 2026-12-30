@@ -64,7 +64,7 @@ def test_receivers_take_the_exact_int_attribute_boundary(tmp_path):
 
 
 @pytest.mark.integration
-def test_fresh_receivers_finalize_on_five_collectors(tmp_path, pcc_runtime_archive):
+def test_fresh_receivers_finalize(tmp_path, pcc_runtime_archive):
     source = tmp_path / "exact_int_attr_receiver.py"
     source.write_text(PROGRAM, encoding="utf-8")
     executable = tmp_path / "exact_int_attr_receiver"

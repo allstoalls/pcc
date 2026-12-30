@@ -4,7 +4,7 @@
 definitions. The program checks what that constructor owns -- names,
 qualified names, module, docstrings, defaults, keyword-only parameters,
 identity of each definition and of redefinitions, methods and hoisted nested
-functions -- under all five collectors, with collections between definitions,
+functions --, with collections between definitions,
 against CPython's output.
 """
 import os
@@ -89,7 +89,7 @@ main()
 '''
 
 
-def test_static_definitions_match_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_static_definitions_match_cpython(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
     source = tmp_path / "static_defs.py"
     source.write_text(PROGRAM, encoding="utf-8")

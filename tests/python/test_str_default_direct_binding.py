@@ -10,7 +10,7 @@ across modules this way thousands of times.
 A module pools one immortal object per ``str`` literal, so a same-module call
 site names the default's own object. Across modules the defining module
 publishes a pointer cell per pooled default value and the caller loads it.
-Identity and values are checked natively on all five collectors.
+Identity and values are checked natively.
 """
 import os
 from pathlib import Path
@@ -129,7 +129,7 @@ def test_omitted_str_defaults_call_directly(tmp_path, monkeypatch):
     assert re.search(r"call [^\n]*@user_pkg_main_local\(", lowered)
 
 
-def test_str_defaults_keep_identity_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_str_defaults_keep_identity(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     entry = _write(tmp_path)

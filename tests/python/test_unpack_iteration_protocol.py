@@ -4,7 +4,7 @@ Python reference 7.2 (assignment) and CPython's UNPACK_SEQUENCE/UNPACK_EX: a
 non-iterable value raises "cannot unpack non-iterable int object" (an error
 from __iter__ itself passes through); a starred target iterates the value
 once, collects the middle items and raises "not enough values to unpack
-(expected at least N, got M)". Each program runs under all five collectors
+(expected at least N, got M)". Each program runs
 and must print CPython 3.15's output.
 """
 

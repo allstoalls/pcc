@@ -1,7 +1,7 @@
 """Boolean operands transfer one owner through selected branches and cleanup.
 
 Native cases use the owned self backend without libpython, with separate
-pcc0 and pcc1 fixture parameters. Every emitted binary executes under GC0-4.
+pcc0 and pcc1 fixture parameters. Every emitted binary executes.
 PCC_RUNTIME_ARCHIVE must explicitly select the matching immutable archive;
 PCC_NO_AUTO_PCC1=1 and PCC_TEST_NO_NATIVE_PROVISIONING=1 are the suite gates.
 """
@@ -434,7 +434,7 @@ def test_boolean_ownership_reference(case, tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("case", tuple(PROGRAMS))
-def test_boolean_ownership_native_five_gc(
+def test_boolean_ownership_native(
     case,
     tmp_path,
     explicit_owned_runtime,

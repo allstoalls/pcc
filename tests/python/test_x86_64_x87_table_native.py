@@ -4,7 +4,7 @@ Production tables, result classes, function ABI and changed lookup branches
 are copied from source. Unrelated encoder paths are explicitly excluded, so
 these controls do not claim a complete native encoder or self-host fixed point.
 The actual operand-name predicate and same-runtime preimage share this one
-compilation and existing five-collector execution; no extra native node runs.
+compilation and existing GC execution; no extra native node runs.
 """
 
 import pytest
@@ -18,10 +18,10 @@ from tests.x86_64_x87_source import x87_native_program
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0",), indirect=True)
-def test_x87_tables_native_five_gc(
+def test_x87_tables_native(
     tmp_path, python_program_compiler, request, explicit_owned_runtime, capfd,
 ):
-    """Host-pcc0 native output under five collectors; not native-pcc1 evidence."""
+    """Host-pcc0 native output; not native-pcc1 evidence."""
     from scripts.verify_nolibpython import linked_libraries
 
     mode = request.node.callspec.params["python_program_compiler"]

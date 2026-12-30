@@ -412,7 +412,7 @@ def test_dir_native_witness_reference(tmp_path, monkeypatch):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_dir_native_five_gc(python_program_compiler, request, explicit_owned_runtime,
+def test_dir_native(python_program_compiler, request, explicit_owned_runtime,
                             tmp_path, capfd):
     (tmp_path / "dir_fixture.py").write_text(DIR_MODULE_SOURCE)
     mode = request.node.callspec.params["python_program_compiler"]

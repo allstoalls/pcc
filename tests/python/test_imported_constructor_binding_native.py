@@ -81,7 +81,7 @@ main()
 '''
 
 
-def test_imported_constructor_binding_native_five_gc(tmp_path, monkeypatch, pcc_runtime_archive):
+def test_imported_constructor_binding_native(tmp_path, monkeypatch, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python_multi
 
     monkeypatch.setenv('PCC_PYTHON_IR_PASSES', 'off')

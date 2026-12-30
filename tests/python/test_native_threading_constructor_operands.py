@@ -46,7 +46,7 @@ main()
 
 
 @pytest.mark.integration
-def test_threading_constructors_as_operands_on_five_collectors(
+def test_threading_constructors_as_operands(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "threading_operands.py"

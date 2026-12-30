@@ -250,7 +250,7 @@ def test_super_result_cpython_reference(tmp_path):
 
 
 @pytest.mark.integration
-def test_super_result_native_matches_cpython_under_five_collectors(
+def test_super_result_native_matches_cpython(
     tmp_path, explicit_owned_runtime, capfd,
 ):
     from pcc.frontends.python.pipeline import compile_python

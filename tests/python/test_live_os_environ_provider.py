@@ -2,7 +2,7 @@
 
 These ordinary-Python programs are shared unchanged by the CPython reference
 and both maintained compiler fixtures. Native qualification requires an
-explicit source-matched owned runtime and independent observed GC0--4 runs.
+explicit source-matched owned runtime and independent runs.
 """
 
 from __future__ import annotations
@@ -554,7 +554,7 @@ def test_live_os_environ_reference(tmp_path, scenario, monkeypatch):
 @pytest.mark.integration
 @pytest.mark.parametrize('scenario', SCENARIOS)
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_live_os_environ_native_five_gc(
+def test_live_os_environ_native(
     tmp_path, scenario, request, monkeypatch, explicit_owned_runtime,
     python_program_compiler, capfd,
 ):

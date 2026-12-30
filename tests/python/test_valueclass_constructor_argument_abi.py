@@ -402,7 +402,7 @@ class TestConditionalProjectionNative:
         monkeypatch.setenv("PCC_TEST_COMPILER_STRICT", "1")
 
     @pytest.mark.parametrize("python_program_compiler", ["pcc0", "pcc1"], indirect=True)
-    def test_conditional_projection_branch_selection_and_errors_on_five_collectors(
+    def test_conditional_projection_branch_selection_and_errors(
         self, tmp_path, python_program_compiler, explicit_owned_runtime, capfd, request,
     ):
         assert_owned_program(

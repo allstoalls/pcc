@@ -7350,9 +7350,6 @@ def test_level5_pcc1_compiled_program_runs_real_runtime_source_copy(tmp_path):
                 if rc != 0:
                     print(rc)
                     return
-                gc_backend = getenv(cstr("PCC_GC_BACKEND"))
-                if not ptr_is_null(gc_backend):
-                    print(load_i8(gc_backend, 0))
                 print(0)
 
                 free(readback)

@@ -142,7 +142,7 @@ main()
 
 
 @pytest.mark.integration
-def test_sort_order_matches_cpython_listsort_on_five_collectors(tmp_path, threaded_pcc_runtime_archive):
+def test_sort_order_matches_cpython_listsort(tmp_path, threaded_pcc_runtime_archive):
     source = tmp_path / "timsort_order.py"
     source.write_text(PROGRAM, encoding="utf-8")
     expected = subprocess.run([sys.executable, str(source)], capture_output=True,

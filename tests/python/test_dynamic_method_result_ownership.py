@@ -105,7 +105,7 @@ main()
 '''
 
 
-def test_dynamic_list_method_results_are_released_under_five_collectors(
+def test_dynamic_list_method_results_are_released(
         tmp_path, pcc_runtime_archive, python_program_compiler):
     source = tmp_path / "dynamic_method_results.py"
     source.write_text(_PROGRAM, encoding="utf-8")

@@ -8,7 +8,7 @@ import sys
 import textwrap
 
 
-def _run_on_five_collectors(tmp_path, stem, source, expected):
+def _run_native(tmp_path, stem, source, expected):
     from pcc.frontends.python.pipeline import compile_python
 
     src = tmp_path / (stem + ".py")
@@ -125,4 +125,4 @@ def test_dynamic_power_and_float_ordering_match_cpython(
     assert "sq=(-1+0j)" in expected
     assert "unsupported operand type(s) for ** or pow(): 'str' and 'int'" in expected
     assert "lt=TypeError: '<' not supported between instances of 'complex' and 'float'" in expected
-    _run_on_five_collectors(tmp_path, "dynamic_power_protocol", SOURCE, expected)
+    _run_native(tmp_path, "dynamic_power_protocol", SOURCE, expected)

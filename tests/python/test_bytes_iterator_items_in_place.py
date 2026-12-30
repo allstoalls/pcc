@@ -12,7 +12,7 @@ returns it as a tagged int; a memoryview keeps the format-aware path. The
 native program iterates bytes (literal, slice, empty, high bytes),
 bytearray (shrinking and cleared while iterated), memoryview and
 explicit iter()/next() through exhaustion, while threads iterate
-concurrently, against CPython on all five collectors. Two gaps exist on
+concurrently, against CPython. Two gaps exist on
 HEAD as well and are left out: a bytearray that grows while iterated stops
 at its old length (CPython continues), and ``del ba[i]`` on a bytearray is
 not native.
@@ -83,7 +83,7 @@ main()
 '''
 
 
-def test_bytes_iteration_matches_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_bytes_iteration_matches_cpython(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "bytes_iter.py"

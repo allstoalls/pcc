@@ -94,7 +94,7 @@ PROGRAM = textwrap.dedent('''\
 
 @pytest.mark.integration
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_native_type_five_gc(python_program_compiler, request,
+def test_native_type(python_program_compiler, request,
                             explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     assert_owned_program(PROGRAM, 'TYPE_PRODUCER_OK\n', tmp_path, python_program_compiler,

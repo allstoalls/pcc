@@ -166,7 +166,7 @@ def test_existing_download_abi_keeps_arguments_and_status(tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_owned_os_path_provider_native_five_gc(
+def test_owned_os_path_provider_native(
     tmp_path, request, monkeypatch, explicit_owned_runtime,
     python_program_compiler, capfd,
 ):

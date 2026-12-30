@@ -1,6 +1,6 @@
 """Native namespace producers preserve real roots and ordinary Name lookup.
 
-Host IR contracts only; runtime identity and five-GC execution are separate gates.
+Host IR contracts only; runtime identity and GC execution are separate gates.
 """
 from __future__ import annotations
 

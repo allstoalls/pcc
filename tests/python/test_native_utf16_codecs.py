@@ -8,7 +8,7 @@ import pytest
 
 
 @pytest.mark.integration
-def test_explicit_utf16_codecs_match_cpython_on_five_collectors(
+def test_explicit_utf16_codecs_match_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = Path(__file__).resolve().parents[1] / 'fixtures/native_utf16_codec.py'

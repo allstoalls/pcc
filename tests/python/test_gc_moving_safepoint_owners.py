@@ -1,7 +1,7 @@
 """Moving-GC owners at generator, iterator and runtime callback boundaries.
 
 IR checks do not qualify execution. Integration cases require the rebuilt
-owned runtime and execute the same native program under all five collectors.
+owned runtime and execute the same native program.
 """
 
 import os

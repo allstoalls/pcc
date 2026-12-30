@@ -296,7 +296,7 @@ def evaluate_stage_campaign(pairs, control_pairs, *, expected, observed):
                               "diagnostic_cpu_s": control_cpu,
                               "drift_subtracted_from_ab": False, "ab_thresholds_relaxed": False},
         "remaining_gates": ["live_current_campaign_revalidation", "original_compile_slice_acceptance",
-                            "native_public_cli", "five_gc", "stage1_stage2_stage3_fixed_point"],
+                            "native_public_cli", "managed_lifecycle", "stage1_stage2_stage3_fixed_point"],
     }
 
 

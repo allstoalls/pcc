@@ -319,7 +319,7 @@ def test_descriptor_assignment_alias_materializes_canonical_type(tmp_path, name,
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_descriptor_identity_and_lifetime_native_five_gc(
+def test_descriptor_identity_and_lifetime_native(
     python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
 ):
     mode = request.node.callspec.params["python_program_compiler"]
@@ -332,7 +332,7 @@ def test_descriptor_identity_and_lifetime_native_five_gc(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_descriptor_constructor_results_native_five_gc(
+def test_descriptor_constructor_results_native(
     python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
 ):
     mode = request.node.callspec.params["python_program_compiler"]
@@ -362,7 +362,7 @@ main()
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_descriptor_global_values_native_five_gc(
+def test_descriptor_global_values_native(
     python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
 ):
     mode = request.node.callspec.params["python_program_compiler"]

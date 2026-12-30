@@ -1,7 +1,7 @@
 """Real owner-list functions under forced concurrent, modeled atomic operations.
 
 This is host concurrency evidence. Native memory ordering and complete import
-serialization/five-GC behavior require separate emitted-program gates.
+serialization/GC behavior require separate emitted-program gates.
 """
 import threading
 from concurrent.futures import ThreadPoolExecutor

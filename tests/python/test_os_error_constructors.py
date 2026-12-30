@@ -480,7 +480,7 @@ def test_os_error_constructor_reference(tmp_path):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_os_error_constructor_native_five_gc(python_program_compiler, request,
+def test_os_error_constructor_native(python_program_compiler, request,
                                           explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params["python_program_compiler"]
     assert_owned_program(PROGRAM, "OS_ERROR_CONSTRUCTORS_OK\n", tmp_path,
@@ -583,7 +583,7 @@ main()
 @pytest.mark.integration
 @pytest.mark.parametrize("case", tuple(BLOCKING_INDEX_PROGRAMS))
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
-def test_blocking_indexable_third_argument_native_five_gc(
+def test_blocking_indexable_third_argument_native(
         case, python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd):
     assert_owned_program(BLOCKING_INDEX_PROGRAMS[case], "BLOCKING_INDEX_OK\n", tmp_path,
                          python_program_compiler, request.node.callspec.params["python_program_compiler"],

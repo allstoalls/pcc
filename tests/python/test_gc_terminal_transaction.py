@@ -1,6 +1,6 @@
 """Production terminal/unregister bodies with deterministic raw-memory owners.
 
-Specification: docs/project-intent.md (five-GC lifetime equality). These host
+Specification: docs/project-intent.md (GC lifetime equality). These host
 contracts count transactions, not native instructions or performance. Native
 deferred-free and tracking fixtures exercise the real allocation lifecycles.
 """

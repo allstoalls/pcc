@@ -145,7 +145,7 @@ def test_nested_import_prescan_preserves_the_import_binding(
 
 @pytest.mark.integration
 @pytest.mark.parametrize("imports,base,expected", IMPORT_CASES)
-def test_package_parent_class_execution_matches_cpython_on_five_collectors(
+def test_package_parent_class_execution_matches_cpython(
     tmp_path, imports, base, expected, pcc_runtime_archive, python_program_compiler,
 ):
     sources = package_sources(tmp_path, imports, base)

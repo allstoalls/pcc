@@ -159,7 +159,7 @@ def test_virtual_thread_ready_entry_pool_preserves_roots_across_backends(
 
 
 @pytest.mark.integration
-def test_local_deque_overflow_and_queued_roots_on_five_collectors(
+def test_local_deque_overflow_and_queued_roots(
     tmp_path: Path, threaded_pcc_runtime_archive: Path,
 ) -> None:
     """C-linked runtime probe: one carrier deterministically fills its deque."""

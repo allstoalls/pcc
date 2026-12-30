@@ -11,7 +11,7 @@ an exact int, or _Py_dg_dtoa mode 3 rounding of the exact binary value with
 NDIGITS_MAX 323 / NDIGITS_MIN -308 and "rounded value too large to
 represent"), int.__round__ (_PyLong_DivmodNear for a negative ndigits) or the
 class's own __round__, and CPython's TypeError for a type without one. The
-program is compared with CPython on all five collectors.
+program is compared with CPython.
 """
 
 from __future__ import annotations
@@ -124,7 +124,7 @@ print("sum", total)
 
 
 @pytest.mark.integration
-def test_round_matches_cpython_on_five_collectors(
+def test_round_matches_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "round_protocol.py"

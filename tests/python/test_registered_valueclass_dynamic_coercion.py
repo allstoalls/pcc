@@ -169,7 +169,7 @@ def test_distinct_semantic_payload_types_with_equal_layout_lower_strictly(tmp_pa
 
 
 @pytest.mark.integration
-def test_dynamic_payload_native_retention_types_and_disposal_five_gc(
+def test_dynamic_payload_native_retention_types_and_disposal(
     tmp_path, explicit_owned_runtime, capfd,
 ):
     from pcc.diagnostics.gc_log import parse_log_lines

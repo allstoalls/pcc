@@ -1,7 +1,7 @@
 """Completed hoist operands die before a later suspension, not at statement end.
 
-These are host frontend/owned-IR checks. Native finalizers, weakrefs and all
-five collectors remain covered by the independent repository fixture gate.
+These are host frontend/owned-IR checks. Native finalizers, weakrefs and
+collection remain covered by the independent repository fixture gate.
 """
 import pytest
 

@@ -1,4 +1,4 @@
-"""Execute live imported-binding coherence and lifetimes on all five GCs."""
+"""Execute live imported-binding coherence and lifetimes."""
 
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ pytestmark = pytest.mark.integration
 
 
 @pytest.mark.parametrize('scenario', SCENARIOS)
-def test_live_import_namespace_native_five_gc(tmp_path, monkeypatch, pcc_runtime_archive, scenario):
+def test_live_import_namespace_native(tmp_path, monkeypatch, pcc_runtime_archive, scenario):
     from pcc.frontends.python.pipeline import compile_python_multi
     from pcc.tools.runtime_archive_provenance import manifest_is_stale_for_current_codegen
 

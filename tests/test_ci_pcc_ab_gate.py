@@ -499,7 +499,7 @@ def test_missing_original_receipts_cannot_be_replaced_by_caller_pass(tmp_path, m
         monkeypatch.setenv(key, value)
     monkeypatch.setattr(gate, "set_deadline", lambda value: None)
     fake = tmp_path / "claimed-pass.json"
-    fake.write_text(json.dumps(dict(status="PASS", five_gc=True, fixed_point=True)))
+    fake.write_text(json.dumps(dict(status="PASS", managed_lifecycle=True, fixed_point=True)))
     spec = dict(target_sha="c" * 40, qualification=dict(path=str(fake), sha256=gate.digest(fake)))
     with pytest.raises(ValueError, match="qualification selectors"):
         gate.verify_campaign(spec, baseline_files={}, candidate_files={})

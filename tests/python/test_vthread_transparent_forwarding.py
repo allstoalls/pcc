@@ -77,7 +77,7 @@ EXPECTED = (
 
 
 @pytest.mark.integration
-def test_partial_and_forwarders_park_through_vthread_call_on_five_collectors(
+def test_partial_and_forwarders_park_through_vthread_call(
     tmp_path, pcc_runtime_archive,
 ):
     source = tmp_path / "transparent_forwarding.py"

@@ -12,8 +12,7 @@ unpins per parsed HTTP request on the gateway, whose headers are all
 UTF-8 and Latin-1. The high half is at most 0x3FF, so ``* 1024`` is the
 same machine value and keeps ``point`` an i64. The native program decodes
 BMP, astral and invalid UTF-16 in both byte orders under every error
-handler the native decoder owns, and UTF-8 and Latin-1, against CPython
-on all five collectors.
+handler the native decoder owns, and UTF-8 and Latin-1, against CPython.
 """
 import os
 from pathlib import Path
@@ -81,7 +80,7 @@ def test_decoder_code_points_are_machine_integers(tmp_path: Path):
     assert "exact.int" not in body
 
 
-def test_utf16_and_byte_codecs_match_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
+def test_utf16_and_byte_codecs_match_cpython(tmp_path: Path, pcc_runtime_archive):
     from pcc.frontends.python.pipeline import compile_python
 
     source = tmp_path / "decode_points.py"

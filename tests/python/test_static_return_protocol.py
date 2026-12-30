@@ -103,7 +103,7 @@ def test_static_returns_skip_retain_and_return_roots(tmp_path):
     assert "@pcc_gc_store_root(" in _body(text, "user_static_return_make_then_none")
 
 
-def test_static_returns_run_on_five_collectors(tmp_path, pcc_runtime_archive):
+def test_static_returns_run(tmp_path, pcc_runtime_archive):
     source = tmp_path / "static_return.py"
     source.write_text(PROGRAM, encoding="utf-8")
     executable = tmp_path / "static_return"

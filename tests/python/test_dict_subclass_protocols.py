@@ -5,7 +5,7 @@ CPython's ``dict`` subclasses inherit ``dict.__init__``, ``__iter__``,
 isinstance/issubclass). pcc keeps their items in a backing dict; ``dict`` is
 not an entry of their MRO, so isinstance, issubclass, construction and
 special-method lookup consult the class's dict-subclass flag. The program runs
-under all five collectors and must print exactly CPython 3.15's output.
+and must print exactly CPython 3.15's output.
 """
 
 import os

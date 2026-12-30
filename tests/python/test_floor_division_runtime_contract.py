@@ -2,7 +2,7 @@
 
 The user-operand cases run the real named slot dispatch in
 test_object_numeric_boundary (FloorDispatchMemory); the integration test runs
-the whole protocol natively against CPython on five collectors.
+the whole protocol natively against CPython.
 """
 from __future__ import annotations
 
@@ -267,7 +267,7 @@ attempt("dyn zero", lambda: values[0] // values[1])
 
 
 @pytest.mark.integration
-def test_floor_division_protocol_matches_cpython_on_five_collectors(
+def test_floor_division_protocol_matches_cpython(
     tmp_path, pcc_runtime_archive, python_program_compiler,
 ):
     source = tmp_path / "floor_protocol.py"

@@ -308,7 +308,7 @@ def test_iterator_native_program_reference(name, tmp_path):
 @pytest.mark.integration
 @pytest.mark.parametrize('name', tuple(PROGRAMS))
 @pytest.mark.parametrize('python_program_compiler', ('pcc0', 'pcc1'), indirect=True)
-def test_iterator_native_five_gc(name, python_program_compiler, request,
+def test_iterator_native(name, python_program_compiler, request,
                                  explicit_owned_runtime, tmp_path, capfd):
     mode = request.node.callspec.params['python_program_compiler']
     program = textwrap.dedent(PROGRAMS[name]).lstrip()

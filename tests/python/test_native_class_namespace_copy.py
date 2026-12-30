@@ -52,7 +52,7 @@ def test_class_namespace_storage_reference(tmp_path):
 
 
 @pytest.mark.integration
-def test_class_namespace_storage_native_five_gc(tmp_path, explicit_owned_runtime,
+def test_class_namespace_storage_native(tmp_path, explicit_owned_runtime,
         python_program_compiler, request, capfd):
     assert_owned_program(PROGRAM, EXPECTED, tmp_path, python_program_compiler,
         request.node.callspec.params['python_program_compiler'], explicit_owned_runtime,

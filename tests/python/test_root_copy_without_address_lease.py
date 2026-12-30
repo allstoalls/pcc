@@ -96,7 +96,7 @@ main()
 '''
 
 
-def test_native_dict_snapshots_keep_identity_and_finalizers_five_gc(tmp_path, pcc_runtime_archive):
+def test_native_dict_snapshots_keep_identity_and_finalizers(tmp_path, pcc_runtime_archive):
     source = tmp_path / "snapshot.py"
     source.write_text(PROGRAM)
     reference = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=15)

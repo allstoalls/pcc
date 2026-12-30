@@ -212,7 +212,7 @@ def test_imported_intercepted_result_ir_stays_boxed(tmp_path, shape, annotation,
 @pytest.mark.integration
 @pytest.mark.parametrize("shape", ("direct", "inherited", "subclass", "multiple", "local"))
 @pytest.mark.parametrize("annotation,literal", (("float", "1.25"), ("bool", "True")))
-def test_imported_intercepted_result_pcc0_emitted_five_gc(tmp_path, explicit_owned_runtime,
+def test_imported_intercepted_result_pcc0_emitted(tmp_path, explicit_owned_runtime,
                                                        shape, annotation, literal):
     # Host compile_python_multi emits these binaries. Native-pcc1 imported
     # replay remains a separate qualification requirement.

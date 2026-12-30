@@ -1,6 +1,6 @@
 """Source guards for native-root publication; not execution qualification.
 
-Contract: docs/project-intent.md, shared five-GC slot/root contract and native
+Contract: docs/project-intent.md, shared GC slot/root contract and native
 runtime ownership. These guards supplement the emitted native caller regressions.
 """
 import ast

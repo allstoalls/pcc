@@ -8,7 +8,7 @@ word as its index entry; only objects outside the object slabs still take a
 pooled node and the hash. This drives the production allocator, registration,
 lookups, the object walk (records are reached through their slab spans, not
 the object list), the page mark bits and the freeing note of the runtime
-archive under all five collectors.
+archive.
 """
 
 from __future__ import annotations

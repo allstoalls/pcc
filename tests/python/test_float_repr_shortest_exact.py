@@ -9,7 +9,7 @@ a mantissa, so a pcc-built compiler inherited the error: `1000.0` came out as
 `0x408F400000000004` instead of `0x408F400000000000`, which needs one extra
 `movk` to materialise. Across 13 numeric/time-formatting functions that is +100
 bytes of `__TEXT,__text`, which is exactly why `cmp pcc2 pcc3` failed and the
-five-GC bootstrap matrix was red on all five backends.
+GC bootstrap matrix was red.
 
 See docs/investigations/pcc1-float-repr-strtod-17-digit-defect.md
 """

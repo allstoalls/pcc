@@ -86,7 +86,7 @@ def test_same_module_call_branches_on_null_result(tmp_path):
     assert "call.ret.root" not in main[call.start():call.start() + 600]
 
 
-def test_null_result_errors_propagate_on_five_collectors(tmp_path, pcc_runtime_archive):
+def test_null_result_errors_propagate(tmp_path, pcc_runtime_archive):
     source = tmp_path / "null_result.py"
     source.write_text(PROGRAM, encoding="utf-8")
     executable = tmp_path / "null_result"

@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from pcc.diagnostics.gc_backend_capabilities import (
-    LEGACY_BACKEND_LABELS, all_backends, by_id, production_backends,
+    all_backends, by_id, production_backends,
     validate_capabilities,
 )
 
@@ -13,21 +13,11 @@ from pcc.diagnostics.gc_backend_capabilities import (
 ROOT = Path(__file__).resolve().parents[2]
 
 
-def test_gc_backend_capabilities_cover_all_five_backends():
-    # The old test ID is kept: all five labels are still represented in
-    # historical evidence, but four are explicitly not current capabilities.
+def test_gc_backend_capabilities_cover_the_collector():
     validate_capabilities()
     assert [b.backend_id for b in all_backends()] == [0]
-    assert LEGACY_BACKEND_LABELS == (
-        (0, "refcount-cycle"),
-        (1, "incremental-tricolor"),
-        (2, "concurrent-mark-sweep"),
-        (3, "generational-minor-major"),
-        (4, "colored-relocating"),
-    )
-    for backend_id, _ in LEGACY_BACKEND_LABELS[1:]:
-        with pytest.raises(KeyError):
-            by_id(backend_id)
+    with pytest.raises(KeyError):
+        by_id(1)
 
 
 def test_gc_backend_capability_flags_match_design_intent():
