@@ -12,7 +12,7 @@ from tests.cpp.darwin_execution import (
 from tests.cpp.owned_execution import TRAPPING_LIBRARY, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
-LIBRARY = TRAPPING_LIBRARY + '.globl access\naccess:\n  ud2\n.globl backtrace\nbacktrace:\n  ud2\n.globl backtrace_symbols\nbacktrace_symbols:\n  ud2\n.globl close\nclose:\n  ud2\n.globl dup\ndup:\n  ud2\n.globl fcntl\nfcntl:\n  ud2\n.globl ftruncate\nftruncate:\n  ud2\n.globl geteuid\ngeteuid:\n  ud2\n.globl getpagesize\ngetpagesize:\n  ud2\n.globl getpid\ngetpid:\n  ud2\n.globl getppid\ngetppid:\n  ud2\n.globl getuid\ngetuid:\n  ud2\n.globl isatty\nisatty:\n  ud2\n.globl lseek\nlseek:\n  ud2\n.globl madvise\nmadvise:\n  ud2\n.globl mkstemp\nmkstemp:\n  ud2\n.globl mmap\nmmap:\n  ud2\n.globl mprotect\nmprotect:\n  ud2\n.globl munmap\nmunmap:\n  ud2\n.globl open\nopen:\n  ud2\n.globl pipe\npipe:\n  ud2\n.globl pthread_equal\npthread_equal:\n  ud2\n.globl pthread_getname_np\npthread_getname_np:\n  ud2\n.globl pthread_getspecific\npthread_getspecific:\n  ud2\n.globl pthread_key_create\npthread_key_create:\n  ud2\n.globl pthread_key_delete\npthread_key_delete:\n  ud2\n.globl pthread_setname_np\npthread_setname_np:\n  ud2\n.globl pthread_setspecific\npthread_setspecific:\n  ud2\n.globl read\nread:\n  ud2\n.globl unlink\nunlink:\n  ud2\n.globl usleep\nusleep:\n  ud2\n.globl write\nwrite:\n  ud2\n.globl free\nfree:\n  ud2\n.globl strcmp\nstrcmp:\n  ud2\n.globl strcpy\nstrcpy:\n  ud2\n.globl strstr\nstrstr:\n  ud2\n'
+LIBRARY = TRAPPING_LIBRARY + '.globl access\naccess:\n  ud2\n.globl backtrace\nbacktrace:\n  ud2\n.globl backtrace_symbols\nbacktrace_symbols:\n  ud2\n.globl close\nclose:\n  ud2\n.globl dup\ndup:\n  ud2\n.globl fcntl\nfcntl:\n  ud2\n.globl ftruncate\nftruncate:\n  ud2\n.globl geteuid\ngeteuid:\n  ud2\n.globl getpagesize\ngetpagesize:\n  ud2\n.globl getpid\ngetpid:\n  ud2\n.globl getppid\ngetppid:\n  ud2\n.globl getuid\ngetuid:\n  ud2\n.globl isatty\nisatty:\n  ud2\n.globl lseek\nlseek:\n  ud2\n.globl madvise\nmadvise:\n  ud2\n.globl mkstemp\nmkstemp:\n  ud2\n.globl mmap\nmmap:\n  ud2\n.globl mprotect\nmprotect:\n  ud2\n.globl munmap\nmunmap:\n  ud2\n.globl open\nopen:\n  ud2\n.globl pipe\npipe:\n  ud2\n.globl pthread_equal\npthread_equal:\n  ud2\n.globl pthread_getname_np\npthread_getname_np:\n  ud2\n.globl pthread_getspecific\npthread_getspecific:\n  ud2\n.globl pthread_key_create\npthread_key_create:\n  ud2\n.globl pthread_key_delete\npthread_key_delete:\n  ud2\n.globl pthread_once\npthread_once:\n  ud2\n.globl pthread_rwlock_init\npthread_rwlock_init:\n  ud2\n.globl pthread_setname_np\npthread_setname_np:\n  ud2\n.globl pthread_setspecific\npthread_setspecific:\n  ud2\n.globl read\nread:\n  ud2\n.globl unlink\nunlink:\n  ud2\n.globl usleep\nusleep:\n  ud2\n.globl write\nwrite:\n  ud2\n.globl free\nfree:\n  ud2\n.globl strcmp\nstrcmp:\n  ud2\n.globl strcpy\nstrcpy:\n  ud2\n.globl strstr\nstrstr:\n  ud2\n'
 PROGRAMS = (
     ('first-look', 377953170, r'''
 #include <fcntl.h>
@@ -80,6 +80,59 @@ pthread_setname_np(pthread_self(), "worker");
 pthread_getname_np(pthread_self(), name, sizeof name); int k = std::strcmp(name, "worker") == 0;
   k += 2 * (pthread_getspecific(key) == nullptr); k += 4 * (pthread_equal(pthread_self(), pthread_self()) != 0);
   pthread_key_delete(key); return gone * 10 + k + (r[0] == &v[0] && r[1] == &v[1]) * 100; }
+'''),
+    ('locks-attributes-and-one-time-initialization', 280587, r'''
+static int trace;
+static void note(int value) { trace = (trace * 31 + value) % 1000003; }
+#include <pthread.h>
+static pthread_once_t guard = PTHREAD_ONCE_INIT;
+static int made, finished;
+static void make() { made++; }
+static pthread_mutex_t lock;
+static pthread_cond_t ready;
+static void *work(void *argument) {
+  pthread_once(&guard, make);
+  pthread_mutex_lock(&lock);
+  finished += *static_cast<int *>(argument);
+  pthread_cond_signal(&ready);
+  pthread_mutex_unlock(&lock);
+  return argument;
+}
+static int prepared, resumed;
+static void before() { prepared++; }
+static void after() { resumed++; }
+int cpp_test_entry() {
+  note(pthread_mutex_init(&lock, nullptr)); note(pthread_cond_init(&ready, nullptr));
+  pthread_rwlock_t shared; note(pthread_rwlock_init(&shared, nullptr));
+  note(pthread_rwlock_rdlock(&shared)); note(pthread_rwlock_tryrdlock(&shared)); note(pthread_rwlock_unlock(&shared));
+  note(pthread_rwlock_unlock(&shared)); note(pthread_rwlock_destroy(&shared));
+  int values[3] = {1, 10, 100};
+  pthread_t threads[3];
+  pthread_attr_t *attributes = nullptr;
+#if defined(__APPLE__)
+  pthread_attr_t own;
+  note(pthread_attr_init(&own)); note(pthread_attr_setstacksize(&own, 1 << 20));
+  note(pthread_attr_setdetachstate(&own, PTHREAD_CREATE_JOINABLE)); attributes = &own;
+  note(pthread_atfork(before, after, nullptr));
+#endif
+  for (int i = 0; i < 3; i++) note(pthread_create(&threads[i], attributes, work, &values[i]));
+  pthread_mutex_lock(&lock);
+  while (finished != 111) pthread_cond_wait(&ready, &lock);
+  pthread_mutex_unlock(&lock);
+  for (int i = 0; i < 3; i++) { void *result; pthread_join(threads[i], &result); note(result == &values[i]); }
+  note(made); note(finished); note(prepared + resumed); note(pthread_once(&guard, make)); note(made);
+#if defined(__APPLE__)
+  int policy = -1; sched_param parameters{};
+  note(pthread_getschedparam(pthread_self(), &policy, &parameters)); note(policy == SCHED_OTHER);
+  note(parameters.sched_priority >= sched_get_priority_min(policy));
+  note(parameters.sched_priority <= sched_get_priority_max(policy));
+  const timespec brief = {0, 1000}; pthread_mutex_lock(&lock);
+  note(pthread_cond_timedwait_relative_np(&ready, &lock, &brief)); pthread_mutex_unlock(&lock);
+  note(pthread_attr_destroy(attributes));
+#endif
+  note(pthread_cond_destroy(&ready)); note(pthread_mutex_destroy(&lock));
+  return trace;
+}
 '''),
     ('frames', 11, r'''
 #include <execinfo.h>

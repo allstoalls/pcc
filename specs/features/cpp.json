@@ -7253,6 +7253,39 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "cpp.posix.thread-initialization",
+      "title": "One-time initialization, lock construction and thread attributes in C++",
+      "chapter_ids": [
+        "posix.headers"
+      ],
+      "scope": "<pthread.h> in C++ declares pthread_once, pthread_rwlock_init and pthread_cond_init for macOS arm64 and 64-bit Linux, and on macOS the attributes of a thread, pthread_atfork, pthread_cancel, pthread_getschedparam and pthread_cond_timedwait_relative_np. <sched.h> has the policies and struct sched_param. The owned Mach-O linker resolves these functions of the platform. A program runs them on macOS arm64. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_posix_headers.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_posix_headers.py::test_reference_compiler_returns_the_same_value"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:f2fd847d42dc9806a4602db22397b0e72bb078fd183b0f04ec906c402a8b7568",
+        "sources": [
+          {
+            "path": "pcc/backend/darwin_platform_abi.py",
+            "sha256": "fcabae4d05416a1bf758be7b9193a1edf7754d6c1a7f531048182049f0c2bce8"
+          },
+          {
+            "path": "pcc/include/common/sched.h",
+            "sha256": "beb9a2030c4a936aea0bc54ae444b8b99601031b1013ab22b92aa9d06499ce87"
+          },
+          {
+            "path": "pcc/include/cpp/pthread.h",
+            "sha256": "6b73313c029eb8afcf631fe5ce67f185c01e9c75ba25ce16a1cf10ff466067ac"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {
