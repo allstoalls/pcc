@@ -96,7 +96,55 @@
    "verdict": "ineligible",
    "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8211594814",
    "note": "Diagnostic only for new trials. The first fresh preflight timed out after 2,700 seconds without starting a single arm."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "03c316f611ba8a53b3622085ea2544ce40fd84a8",
+   "trial": "654cfde32ef42d2f76e4fd7ac4f2bda73fbd3644",
+   "workload": "1 training module, 6 worker slots, tree-rss-v1",
+   "metric": "wall seconds",
+   "before": 1.74,
+   "after": 1.77,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8222155245",
+   "note": "Two wins in five qualified triples. Control noise was 22.32%. Eleven attempts were excluded. Retired instructions fell by 0.39% but CPU time was unchanged."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "03c316f611ba8a53b3622085ea2544ce40fd84a8",
+   "trial": "654cfde32ef42d2f76e4fd7ac4f2bda73fbd3644",
+   "workload": "1 training module, 6 worker slots, tree-rss-v1",
+   "metric": "peak tree RSS bytes",
+   "before": 469811200,
+   "after": 488783872,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8222155245",
+   "note": "Three of five tree peaks were higher. Largest process RSS rose from 458227712 to 468713472 bytes in the medians and remains diagnostic only. No veto."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "03c316f611ba8a53b3622085ea2544ce40fd84a8",
+   "trial": "654cfde32ef42d2f76e4fd7ac4f2bda73fbd3644",
+   "workload": "4 training modules, 6 worker slots, tree-rss-v1, interrupted study",
+   "metric": "wall seconds",
+   "before": 1.955,
+   "after": 3.3,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8222155245",
+   "note": "Four complete quiet triples and twelve exclusions. The wait stopped before the fifth. The base reached four concurrent workers and the combined route reached two in all four traces."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "03c316f611ba8a53b3622085ea2544ce40fd84a8",
+   "trial": "654cfde32ef42d2f76e4fd7ac4f2bda73fbd3644",
+   "workload": "4 training modules, 6 worker slots, tree-rss-v1, interrupted study",
+   "metric": "peak tree RSS bytes",
+   "before": 863617024,
+   "after": 485711872,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8222155245",
+   "note": "Medians of four complete triples only. Lower concurrency confounds the observed memory difference."
   }
  ],
- "next": "Remeasure 1, 4 and 16 training modules and 16 held-out modules under tree-rss-v1 from 7a5e40300 when idle. Use the retained 03c316f61 inputs. Only tree RSS can veto on memory."
+ "next": "Check how admission accounts for the frontend and packed object lifetimes. Run the 4 and 16 training modules and the 16 held-out modules under tree-rss-v1. Repeat the single module if the schedule changes. Keep the split implementation until all four studies qualify."
 }
