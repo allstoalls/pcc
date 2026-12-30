@@ -47,6 +47,7 @@ from pcc.unsafe import (
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_dict_setdefault_slots = extern("py_dict_setdefault_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 pcc_dict_name_value_alone = extern("pcc_dict_name_value_alone", (c_ptr, c_ptr, c_int64, c_int64, c_ptr), c_int64)
 pcc_dict_place_of_name = extern("pcc_dict_place_of_name", (c_ptr, c_ptr), c_int64)
 pcc_dict_value_at_place = extern("pcc_dict_value_at_place", (c_ptr, c_ptr, c_int64), c_ptr)
@@ -88,6 +89,8 @@ pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int64)
 
 
 define_global_ptr_null("pcc_module_attrs_cache")
+define_global_ptr_null("pcc_module_attrs_root_handle")
+define_global_i64("pcc_module_attrs_mutex_bits", 0)
 # The namespace that py_module_namespace_of_file found last: the frames of a
 # traceback often follow one another in one file.
 define_global_ptr_null("pcc_module_of_file_last")
@@ -622,14 +625,58 @@ def pcc_cached_name_key(text):
     return _cached_name_key(text)
 
 
+def _module_attrs_mutex():
+    slot = global_addr("pcc_module_attrs_mutex_bits")
+    bits: int = atomic_load_i64(slot, 0, "acquire")
+    if bits != 0:
+        return int_to_ptr(bits)
+    candidate = pcc_mutex_new()
+    if ptr_is_null(candidate):
+        py_raise_owned(py_exc_new(19, cstr("module namespace lock allocation failed")))
+        return null()
+    previous: int = atomic_cas_i64(slot, 0, 0, ptr_to_int(candidate), "acq_rel", "acquire")
+    if previous != 0:
+        pcc_mutex_free(candidate)
+        return int_to_ptr(previous)
+    return candidate
+
+
 def _module_cache(create: int):
-    cache = global_load_ptr("pcc_module_attrs_cache")
-    if ptr_is_null(cache) and create != 0:
-        cache = py_dict_new()
-        if ptr_is_null(cache):
-            return null()
-        global_store_ptr("pcc_module_attrs_cache", cache)
-    return cache
+    slot = global_addr("pcc_module_attrs_cache")
+    bits: int = atomic_load_i64(slot, 0, "acquire")
+    if bits != 0 or create == 0:
+        return int_to_ptr(bits)
+    # Allocate before taking the publication mutex: dictionary allocation can
+    # collect and run callbacks. The registered candidate root owns this
+    # unpublished dictionary across lock acquisition.
+    slots = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _SM_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_sys_modules_frame_map"), slots)
+    fresh = ptr_add(slots, _SM_VALUE * C_POINTER_SIZE)
+    store_ptr(fresh, 0, py_dict_new())
+    if not ptr_is_null(load_ptr(fresh, 0)):
+        mutex = _module_attrs_mutex()
+        if not ptr_is_null(mutex):
+            if pcc_mutex_lock(mutex) != 0:
+                py_raise_owned(py_exc_new(7, cstr("module namespace lock failed")))
+            else:
+                bits = atomic_load_i64(slot, 0, "acquire")
+                if bits == 0:
+                    handle = global_load_ptr("pcc_module_attrs_root_handle")
+                    if ptr_is_null(handle):
+                        handle = pcc_gc_scheduler_root_register_handle(slot)
+                        if not ptr_is_null(handle):
+                            global_store_ptr("pcc_module_attrs_root_handle", handle)
+                    if not ptr_is_null(handle):
+                        bits = ptr_to_int(load_ptr(fresh, 0))
+                        atomic_store_i64(slot, 0, bits, "release")
+                        store_ptr(fresh, 0, null())
+                pcc_mutex_unlock(mutex)
+                if bits == 0 and py_err_occurred() == 0:
+                    py_raise_owned(py_exc_new(19, cstr("module namespace root registration failed")))
+    # Release any losing candidate after unlocking, preserving the exception.
+    _sys_modules_finish(slots)
+    return int_to_ptr(bits) if py_err_occurred() == 0 else null()
 
 
 def _module_find(module_name):
@@ -647,9 +694,13 @@ def _module_find(module_name):
                 return int_to_ptr(known)
             attrs = py_dict_get(cache, load_ptr(entry, _NAME_CACHE_KEY * C_POINTER_SIZE))
             if not ptr_is_null(attrs):
+                # Publish only while the lookup's retained reference is live.
+                # The immutable registry entry owns the dictionary permanently.
+                previous: int = atomic_cas_i64(entry, _NAME_CACHE_MODULE * C_POINTER_SIZE,
+                                              0, ptr_to_int(attrs), "acq_rel", "acquire")
                 py_decref(attrs)
-                atomic_cas_i64(entry, _NAME_CACHE_MODULE * C_POINTER_SIZE,
-                               0, ptr_to_int(attrs), "acq_rel", "acquire")
+                if previous != 0:
+                    return int_to_ptr(previous)
             return attrs
     key = _module_name_key(module_name)
     if ptr_is_null(key):
@@ -663,23 +714,44 @@ def _module_find(module_name):
     return attrs
 
 
+def _module_insert(cache, module_name):
+    """NEW reference to the one namespace registered under the exact name."""
+    slots = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _SM_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_sys_modules_frame_map"), slots)
+    cache_slot = ptr_add(slots, _SM_CACHE * C_POINTER_SIZE)
+    key_slot = ptr_add(slots, _SM_KEY * C_POINTER_SIZE)
+    value_slot = ptr_add(slots, _SM_VALUE * C_POINTER_SIZE)
+    result_slot = ptr_add(slots, _SM_OUTPUT * C_POINTER_SIZE)
+    pcc_gc_store_root(cache_slot, cache)
+    store_ptr(key_slot, 0, _module_name_key(module_name))
+    if not ptr_is_null(load_ptr(key_slot, 0)):
+        store_ptr(value_slot, 0, py_dict_new())
+        if not ptr_is_null(load_ptr(value_slot, 0)):
+            # Do not replace a dictionary another caller published. The exact
+            # string key and ordinary dict use the setdefault transaction.
+            status: int = py_dict_setdefault_slots(cache_slot, key_slot, value_slot, result_slot)
+            if status != 0:
+                _sys_modules_drop(slots, _SM_OUTPUT)
+                if py_err_occurred() == 0:
+                    py_raise_owned(py_exc_new(7, cstr("module namespace insertion failed")))
+    return _sys_modules_finish(slots)
+
+
 def _module_ensure(module_name):
     attrs = _module_find(module_name)
     if not ptr_is_null(attrs):
         return attrs
+    if py_err_occurred() != 0:
+        return null()
     cache = _module_cache(1)
     if ptr_is_null(cache):
         return null()
-    key = _module_name_key(module_name)
-    if ptr_is_null(key):
-        return null()
-    attrs = py_dict_new()
-    if ptr_is_null(attrs):
-        py_decref(key)
-        return null()
-    py_dict_set(cache, key, attrs)
-    py_decref(key)
-    py_decref(attrs)
+    attrs = _module_insert(cache, module_name)
+    if not ptr_is_null(attrs):
+        # Only this temporary owner is dropped; the registry never replaces
+        # or removes the winning dictionary.
+        py_decref(attrs)
     return attrs
 
 

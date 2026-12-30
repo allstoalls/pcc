@@ -7,6 +7,7 @@ from pcc.proof import extract
 from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized, validate_bindings
 from pcc.proof.extract_instance_payload_publication import translate as publication
+from pcc.proof.extract_module_registry import translate as registry
 
 ROOT=Path(extract.RUNTIME)
 PINS={'py_compiled_module_runtime.py': {'_create_module_object': '925dfce8188ad27d5fd5154d2cbbc427717000f11d65921aefd607f6bfcec0af',
@@ -23,8 +24,8 @@ PINS={'py_compiled_module_runtime.py': {'_create_module_object': '925dfce8188ad2
                                 '_sys_modules_drop': '1c2690a05e6a0db0e851e84fe5e1c9dd6f2224a7475c2f97cc89380a853875b1',
                                 '_sys_modules_finish': '2045e63dd392084d0ff58348eaa4fbb1213951d83a9703a221c57304589a41e5',
                                 'py_module_attrs_dict': 'e692810fa158676cec9fa9996b5a8b951db4fc9f73fcdeb06341d8961c848460',
-                                '_module_ensure': '8d1f8900f29991f83c0e6a3f710690e7ca2c7cce903796fa509dcc7c372fac56',
-                                '_module_find': '3c6daf79d8474ee3c4703e0bb910609dd77760d66fa5ab0165adf71df904e69a'},
+                                '_module_ensure': 'e7cdf1f2a59f523cdd3dadb241487a4887ef6234bb288920803bf39750f2ce8d',
+                                '_module_find': '3422e95f45c9af0cacbed1920554764fbb51560a02cf98b3ccdb5bcd6ba9d583'},
  'py_class.py': {'_instance_field_load': '498108c520475de6f00e1d405d362451348cc801d34a67b5abf2f1872f795034',
                  '_fields_lock_themselves': '42db361536e024c5c380b71f149ffd9da808e36ca7c42c483a1846d55f84f3d6',
                  'py_instance_new': '46b5b6ad8d46bdc081f1da2133c0c1aa06ed69e7da1b1117a2d33888bd3e9eca'},
@@ -78,6 +79,8 @@ def translate(root=ROOT):
         ("py_module_attrs_runtime.py","py_module_object_stream","pcc_class_instance_field_load"),
     ]):
         raise ValueError("unaccounted module namespace reader/writer")
+    if registry(root)!=(Path(__file__).parent/"module_registry_source.py").read_text():
+        raise ValueError("stale module namespace registry dependency")
     if publication(root)!=(Path(__file__).parent/"instance_payload_publication_source.py").read_text():
         raise ValueError("stale module namespace publication dependency")
     return '"""Ownership projection for a valid module instance namespace field.\n\nThe registry namespace stays owned for the operation, the receiver is live,\nand all observed instance slots are valid. A retained snapshot and the\nfield\'s owner are separate units. The old and new objects can also alias.\nThe import protocol and dictionary copying are independent premises.\n"""\nfrom __future__ import annotations\nfrom pcc.proof.runtime import Bool, Nat\n\ndef units(present:Bool)->Nat:\n    return 1 if present else 0\n\ndef total(outside:Nat,field:Bool,snapshot:Bool)->Nat:\n    return outside+units(field)+units(snapshot)\n\ndef old_before(outside:Nat,present:Bool)->Nat:\n    return total(outside,present,False)\n\ndef old_after_snapshot(outside:Nat,present:Bool)->Nat:\n    return total(outside,present,present)\n\ndef old_after_swap(outside:Nat,present:Bool)->Nat:\n    return total(outside,False,present)\n\ndef old_after_drop(outside:Nat)->Nat:\n    return total(outside,False,False)\n\ndef alias_after_swap(outside:Nat)->Nat:\n    return total(outside,True,True)\n\ndef alias_after_drop(outside:Nat)->Nat:\n    return total(outside,True,False)\n\ndef new_prepared(outside:Nat)->Nat:\n    return outside+1\n\ndef new_published(outside:Nat)->Nat:\n    return total(outside,True,False)\n\ndef reader_uses_stripe(alone:Bool,immediate:Bool,containers:Bool)->Bool:\n    if immediate or alone:\n        return False\n    return containers\n'
