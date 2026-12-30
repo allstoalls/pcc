@@ -40,7 +40,7 @@ pcc_class_object_receiver_class = extern("pcc_class_object_receiver_class", (c_p
 pcc_class_own_member = extern("pcc_class_own_member", (c_ptr, c_ptr), c_int64)
 pcc_class_slot_exchange = extern("pcc_class_slot_exchange", (c_ptr, c_int64, c_ptr, c_int64), c_ptr)
 pcc_class_slots_declare = extern("pcc_class_slots_declare", (c_ptr, c_ptr), c_int64)
-pcc_descriptor_behind = extern("pcc_descriptor_behind", (c_ptr, c_ptr), c_ptr)
+pcc_descriptor_behind_owned = extern("pcc_descriptor_behind_owned", (c_ptr, c_ptr), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_builtin_member_begin = extern(
     "py_builtin_member_begin", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_int64)
@@ -213,9 +213,10 @@ def _slot_access(descriptor, instance, name, value, operation: int):
                 py_decref(owner_name)
     elif builtin != 0:
         # An instance of a class derived from property keeps a property.
-        source = pcc_descriptor_behind(owner, instance)
+        source = pcc_descriptor_behind_owned(owner, instance)
         if ptr_is_null(source) == 0:
             result = _attribute_access(owner, source, name, value, operation)
+            py_decref(source)
     else:
         index: int = pcc_class_lookup_field_index(pcc_class_object_receiver_class(instance), name)
         if index < 0:

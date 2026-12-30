@@ -299,7 +299,7 @@ _dir_default_names = extern("pcc_class_dir_default_names", (c_ptr, c_ptr), c_int
 _super_new_prepare = extern("pcc_class_super_new_prepare", (c_ptr,), c_void)
 pcc_attribute_error_context = extern("pcc_attribute_error_context", (c_ptr, c_ptr), c_void)
 pcc_class_slot_member = extern("pcc_class_slot_member", (c_ptr, c_ptr), c_ptr)
-pcc_descriptor_held = extern("pcc_descriptor_held", (c_ptr, c_int64), c_ptr)
+pcc_descriptor_owned = extern("pcc_descriptor_owned", (c_ptr, c_int64), c_ptr)
 pcc_descriptor_is_attribute = extern("pcc_descriptor_is_attribute", (c_ptr,), c_int64)
 pcc_descriptor_namespace_fill = extern("pcc_descriptor_namespace_fill", (c_ptr, c_int64, c_ptr), c_int64)
 pcc_descriptor_namespace_names = extern("pcc_descriptor_namespace_names", (c_int64,), c_ptr)
@@ -1314,13 +1314,19 @@ def _type_namespace_get(name):
 
 def _property_own_name(descriptor):
     """A NEW str: the name of a property's getter, or NULL."""
-    descriptor = pcc_descriptor_held(descriptor, PY_TYPE_PROPERTY)
+    descriptor = pcc_descriptor_owned(descriptor, PY_TYPE_PROPERTY)
     if ptr_is_null(descriptor) != 0:
         return null()
-    getter = pcc_gc_load_ptr(descriptor, ptr_add(descriptor, PYPROPERTYOBJECT_FGET_OFFSET))
+    out = stack_alloc(C_POINTER_SIZE)
+    status: int = _instance_field_load(descriptor, PYPROPERTYOBJECT_FGET_OFFSET, out)
+    py_decref(descriptor)
+    if status != 0:
+        return null()
+    getter = load_ptr(out, 0)
     if ptr_is_null(getter) != 0:
         return null()
     name = py_obj_getattr(getter, cstr("__name__"))
+    py_decref(getter)
     if ptr_is_null(name) != 0:
         py_clear_exception()
     elif _object_is_str(name) == 0:

@@ -22,7 +22,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_rmw_i32, cstr, global_load_ptr, is_tagged_int, load_i32, load_i8, load_ptr, null, ptr_add, ptr_eq,
-    ptr_is_null, stack_alloc, store_ptr, strlen,
+    ptr_is_null, ptr_diff, stack_alloc, store_ptr, strlen,
 )
 
 pcc_class_has_container_base = extern("pcc_class_has_container_base", (c_ptr, c_int64), c_int64)
@@ -38,7 +38,10 @@ pcc_class_super_raise_message = extern(
     "pcc_class_super_raise_message", (c_int64, c_ptr, c_int64), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
-pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_gc_store_field_ptr_if_empty = extern(
+    "pcc_gc_store_field_ptr_if_empty", (c_ptr, c_ptr, c_ptr), c_int64)
+pcc_class_instance_field_load = extern(
+    "pcc_class_instance_field_load", (c_ptr, c_int64, c_ptr), c_int64)
 py_builtin_member_begin = extern(
     "py_builtin_member_begin", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_int64)
 py_builtin_member_end = extern("py_builtin_member_end", (c_ptr,), c_void)
@@ -118,10 +121,15 @@ def _payload_slot(value, tag: int):
     own: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if own != PY_TYPE_INSTANCE and (own < PY_TYPE_USER_CLASS_START or own >= PY_TYPE_CEXT_TAG_BASE):
         return null()
-    cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
-    if pcc_class_has_container_base(cls, tag) == 0:
+    out = stack_alloc(C_POINTER_SIZE)
+    if pcc_class_instance_field_load(value, PYINSTANCEOBJECT_CLS_OFFSET, out) != 0:
         return null()
-    return pcc_class_instance_builtin_payload_slot(value, cls)
+    cls = load_ptr(out, 0)
+    slot = null()
+    if ptr_is_null(cls) == 0 and pcc_class_has_container_base(cls, tag) != 0:
+        slot = pcc_class_instance_builtin_payload_slot(value, cls)
+    py_decref(cls)
+    return slot
 
 
 def _is_exact(value, tag: int) -> int:
@@ -130,17 +138,28 @@ def _is_exact(value, tag: int) -> int:
     return 1 if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == tag else 0
 
 
-@c_abi_export("pcc_descriptor_held")
-def pcc_descriptor_held(value, tag: int):
-    """The property, staticmethod or classmethod behind ``value``, borrowed:
-    itself, or what an instance of a subclass holds. NULL, with an exception
-    when the instance has none, for anything else."""
+def _load_held(value, slot):
+    """A retained snapshot of the descriptor payload, not a borrowed edge."""
+    out = stack_alloc(C_POINTER_SIZE)
+    if pcc_class_instance_field_load(value, ptr_diff(slot, value), out) != 0:
+        return null()
+    return load_ptr(out, 0)
+
+
+@c_abi_export("pcc_descriptor_owned")
+def pcc_descriptor_owned(value, tag: int):
+    """NEW reference to an exact descriptor or a subclass's current payload.
+
+    Keep the snapshot across calls that can replace the receiver's payload.
+    An uninitialized property installs at most one empty descriptor.
+    """
     if _is_exact(value, tag) != 0:
+        py_incref(value)
         return value
     slot = _payload_slot(value, tag)
     if ptr_is_null(slot) != 0:
         return null()
-    held = pcc_gc_load_ptr(value, slot)
+    held = _load_held(value, slot)
     if ptr_is_null(held) == 0:
         return held
     # Made by __new__ alone. A property then has no accessors.
@@ -148,9 +167,12 @@ def pcc_descriptor_held(value, tag: int):
         empty = py_property_new(null(), null(), null())
         if ptr_is_null(empty) != 0:
             return null()
-        pcc_gc_store_ptr(value, _payload_slot(value, tag), empty)
+        # A concurrent __init__ may already have supplied a descriptor.
+        # Never replace that descriptor with the lazy empty value.
+        if pcc_gc_store_field_ptr_if_empty(value, slot, empty) != 0:
+            return empty
         py_decref(empty)
-        return pcc_gc_load_ptr(value, _payload_slot(value, tag))
+        return _load_held(value, slot)
     message = cstr("uninitialized classmethod object")
     if tag == PY_TYPE_STATICMETHOD:
         message = cstr("uninitialized staticmethod object")
@@ -158,13 +180,13 @@ def pcc_descriptor_held(value, tag: int):
     return null()
 
 
-@c_abi_export("pcc_descriptor_behind")
-def pcc_descriptor_behind(owner, value):
-    """What an attribute of the builtin class ``owner`` acts on, borrowed: for
-    property, staticmethod and classmethod pcc_descriptor_held."""
+@c_abi_export("pcc_descriptor_behind_owned")
+def pcc_descriptor_behind_owned(owner, value):
+    """NEW reference to what a builtin attribute acts on."""
     tag: int = py_builtin_type_class_tag(owner)
     if tag == PY_TYPE_PROPERTY or tag == PY_TYPE_STATICMETHOD or tag == PY_TYPE_CLASSMETHOD:
-        return pcc_descriptor_held(value, tag)
+        return pcc_descriptor_owned(value, tag)
+    py_incref(value)
     return value
 
 
@@ -244,7 +266,11 @@ def _init(receiver, tag: int, arguments, keywords) -> int:
     if _is_exact(receiver, tag) != 0:
         _replace(receiver, made, tag)
     else:
-        pcc_gc_store_ptr(receiver, _payload_slot(receiver, tag), made)
+        slot = _payload_slot(receiver, tag)
+        if ptr_is_null(slot) != 0:
+            py_decref(made)
+            return -1
+        pcc_gc_store_field_ptr(receiver, slot, made)
         status = _init_property_doc(receiver, made) if tag == PY_TYPE_PROPERTY else _name_after(receiver, made)
     py_decref(made)
     return status
@@ -470,9 +496,8 @@ def _entry(captures: c_ptr, args: c_ptr) -> c_ptr:
             if _init(receiver, tag, load_ptr(slots, C_POINTER_SIZE), keywords) == 0:
                 result = _none()
         else:
-            held = pcc_descriptor_held(receiver, tag)
+            held = pcc_descriptor_owned(receiver, tag)
             if ptr_is_null(held) == 0:
-                py_incref(held)
                 result = _apply(receiver, held, tag, name, slots)
                 py_decref(held)
     py_builtin_member_end(slots)

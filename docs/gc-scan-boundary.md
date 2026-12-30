@@ -105,3 +105,10 @@ The publication parent advanced to
 `62037013ca96200134753a73587acef2ba59aac5`, changing only a research
 census script and unrelated infrastructure test. Runtime/compiler
 sources are identical, and the source-bound validation passed again.
+
+Subsequent source-bound work sealed ordinary class geometry before instance
+allocation and synchronized the builtin construction/copy payload writers.
+The descriptor subclass replacement and snapshot contract is documented
+separately in [Descriptor subclass payload ownership](gc-descriptor-payload.md).
+These scoped results do not discharge the full remaining source-to-heap
+binding column.
