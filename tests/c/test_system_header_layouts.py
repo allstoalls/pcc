@@ -11,7 +11,7 @@ import pytest
 
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
 
-HEADERS = Path(__file__).resolve().parents[2] / "utils/fake_libc_include"
+HEADERS = Path(__file__).resolve().parents[2] / "pcc/include/c"
 FIELDS = {
     "struct termios": ("c_iflag", "c_oflag", "c_cflag", "c_lflag", "c_cc", "c_ispeed", "c_ospeed"),
     "struct passwd": ("pw_name", "pw_passwd", "pw_uid", "pw_gid", "pw_gecos", "pw_dir", "pw_shell"),

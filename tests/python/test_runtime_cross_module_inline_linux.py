@@ -171,7 +171,7 @@ def test_owned_xinline_external_tls_concurrent_threads(tmp_path, imported):
         (tmp_path/'harness.c').write_text(C_HARNESS)
         units=evaluator.compile_translation_units([TranslationUnit('harness.c',str(tmp_path/'harness.c'),C_HARNESS)],
             use_system_cpp=False,use_compile_cache=False,
-            include_dirs=[str(ROOT/'pcc/runtime/include'),str(ROOT/'utils/fake_libc_include')])
+            include_dirs=[str(ROOT/'pcc/runtime/include'),str(ROOT/'pcc/include/c')])
         executable=tmp_path/'xinline-threaded'
         with patch.dict(os.environ,{'PCC_RUNTIME_ARCHIVE':str(archive),'PCC_SELF_LINK':'pcc','PCC_SELF_OBJ':'pcc'}):
             evaluator.emit_executable(units,str(executable),link_args=[str(provider),str(consumer),str(archive)])

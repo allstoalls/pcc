@@ -194,7 +194,7 @@ def test_scalar_complex_originals_match_separate_system_cxx17(tmp_path):
     # independent external oracle; compiling our bounded header in a second
     # invocation checks its source-level (not just PCC-parser) semantics.
     from pathlib import Path
-    owned_include = Path(__file__).resolve().parents[2] / 'pcc/frontends/cpp/include'
+    owned_include = Path(__file__).resolve().parents[2] / 'pcc/include/cpp'
     for label, settings in (('system', ()), ('owned', ('-nostdinc++', '-I' + str(owned_include)))):
         def check_syntax(source, accepts, case):
             action = subprocess.run([compiler, '-std=c++17', *settings, '-x', 'c++',
@@ -378,7 +378,7 @@ def test_external_type_traits_destructibility(standard, record_property):
     from pathlib import Path
     compiler = shutil.which(os.environ.get('PCC_CPP_ORACLE', 'clang++'))
     assert compiler, 'explicit C++ reference is required'
-    owned_include = Path(__file__).resolve().parents[2] / 'pcc/frontends/cpp/include'
+    owned_include = Path(__file__).resolve().parents[2] / 'pcc/include/cpp'
 
     def syntax(source, settings=()):
         return subprocess.run([compiler, '-std=' + standard, '-pedantic-errors',

@@ -279,7 +279,7 @@ def test_index_lookups_without_the_lock_survive_concurrent_growth(
         obj = _index_object(tmp_path)
         artifact = build(
             [harness, INDEX_DEPENDENCIES], backend="self", kind="exe", optimize=1,
-            include_dirs=[REPO_ROOT / "utils/fake_libc_include"],
+            include_dirs=[REPO_ROOT / "pcc/include/c"],
             link_args=[str(obj)], out_dir=tmp_path / "owned",
             use_compile_cache=False,
         )

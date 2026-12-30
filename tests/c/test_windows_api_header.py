@@ -13,7 +13,7 @@ TARGET = "x86_64-pc-windows-msvc"
 
 
 def test_every_declared_function_has_a_system_library():
-    text = (ROOT / "utils" / "fake_libc_include" / "windows.h").read_text(encoding="utf-8")
+    text = (ROOT / "pcc/include/c/windows.h").read_text(encoding="utf-8")
     names = re.findall(r"^(?!typedef|#)[A-Za-z][\w *]*?(\w+)\(", text, re.M)
     assert len(names) > 25 and "FormatMessageA" in names
     for name in names:

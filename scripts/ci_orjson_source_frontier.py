@@ -157,7 +157,7 @@ def initial_report():
             "rust_option_scope": "public admission diagnostic only, NOT Cargo release/dev profile acceptance",
             "c_defines": [list(item) for item in DEFINES],
             "c_configuration_owner": "unchanged build.rs declarations; build.rs was NOT executed",
-            "c_header_owner": "same pinned yyjson.h plus PCC-owned utils/fake_libc_include",
+            "c_header_owner": "same pinned yyjson.h plus PCC-owned pcc/include",
         },
         "source_integrity": {"status": "UNRUN"},
         "rust": {name: {
@@ -412,8 +412,8 @@ def run_worker(directory):
             base_dir=str(include), include_dirs=[str(include)],
             defines=dict(DEFINES), target_triple=TARGET, language="c",
         )
-        expected = (ROOT / "utils/fake_libc_include").resolve()
-        if [Path(path).resolve() for path in preprocessor.system_include_dirs] != [expected]:
+        expected = [(ROOT / "pcc/include" / name).resolve() for name in ("c", "python")]
+        if [Path(path).resolve() for path in preprocessor.system_include_dirs] != expected:
             raise ValueError("C preprocessor selected headers outside the frozen owned source tree")
         return preprocessor.preprocess(files[C_UNIT].decode("utf-8"))
 

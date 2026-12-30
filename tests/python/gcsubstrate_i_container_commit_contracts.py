@@ -216,7 +216,7 @@ def test_dict_raising_equality_leaves_the_dict_unmodified(
                 return 0;
             }
         ''',
-        extra_include_dirs=(REPO_ROOT / "utils" / "fake_libc_include",),
+        extra_include_dirs=(REPO_ROOT / "pcc/include/python",),
     )
     run = subprocess.run(
         [str(executable)], capture_output=True, text=True, timeout=30

@@ -149,7 +149,7 @@ microbenchmark win     != whole-program performance win
 
 **测量纪律。** 闸门与基线只在其前提成立时才有意义;前提坏了,绿色比红色更危险。仓库里有三次成文的假信心事故,各自留下了一条不变式:
 
-*事故一:陈旧缓存制造假 "gap 0"(2026-05-29)。* [docs/investigations/python-no-libpython-numpy-build-pcc-capi-include-redirect.md](../../docs/investigations/python-no-libpython-numpy-build-pcc-capi-include-redirect.md) 有一节自我更正:此前宣布的"全模块宿主 C-API 链接缺口 = 0"里程碑,是对着一个**过期的** `/tmp/pcc_capi/Python.h` 测出来的——陈旧头文件让 38 个文件根本编译不过,于是它们的宿主符号引用**从未进入测量**。用当前 [utils/fake_libc_include/](../../utils/fake_libc_include) 刷新后重测:可编译文件从 60 升到 95,真实缺口是 10 个符号而非 0。不变式:测量前刷新测量基底;被测集合的缺员本身就是测量错误。
+*事故一:陈旧缓存制造假 "gap 0"(2026-05-29)。* [docs/investigations/python-no-libpython-numpy-build-pcc-capi-include-redirect.md](../../docs/investigations/python-no-libpython-numpy-build-pcc-capi-include-redirect.md) 有一节自我更正:此前宣布的"全模块宿主 C-API 链接缺口 = 0"里程碑,是对着一个**过期的** `/tmp/pcc_capi/Python.h` 测出来的——陈旧头文件让 38 个文件根本编译不过,于是它们的宿主符号引用**从未进入测量**。用当前 [pcc/include/python/](../../pcc/include/python) 刷新后重测:可编译文件从 60 升到 95,真实缺口是 10 个符号而非 0。不变式:测量前刷新测量基底;被测集合的缺员本身就是测量错误。
 
 *事故二:`PCC_RUNTIME_CC=cc` 钉死了神谕路径(2026-05-30)。* [docs/current-goal-state.md](../../docs/current-goal-state.md) 记录了一条加星号的关键更正:默认运行时模式链接的是 pcc-Python 端口(Makefile `PY_MODULES` 列出的 `py_dunder`、`py_str_accessors`、`py_set` 等),而当时的回归测试全部设了 `PCC_RUNTIME_CC=cc`、链接 C 源——它们验证的只是 cc 神谕路径,**遮蔽了**真正的目标模式。后果具体:默认模式下调用 `bin(5)` 链接失败(`undefined _py_builtin_bin`,端口里没有这个新符号),同一程序在 cc 模式下正常;四个切片的自举闸门"通过"仅仅因为 pcc 自身代码不触碰那些特性。修正是把每个 C 改动镜像进 pcc-Python 端口([AGENTS.md](../../AGENTS.md) 本就有的镜像规则)、测试改用默认模式重新验证。不变式:测试必须跑在声明所指的模式里;在神谕模式下测目标模式的声明,是 §0.10 表格的又一行。
 

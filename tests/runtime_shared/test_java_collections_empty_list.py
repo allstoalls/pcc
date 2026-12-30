@@ -58,7 +58,7 @@ def test_empty_singletons_and_actual_mutation_failures_survive_managed_collectio
         evaluator=CEvaluator(backend="self",target_triple=TARGET)
         units=evaluator.compile_translation_units([TranslationUnit("empty-list-client.c",None,source)],
                                                   use_system_cpp=False,use_compile_cache=False,
-            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"utils/fake_libc_include")])
+            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"pcc/include/c")])
         exe=tmp_path/"empty-list-client"
         evaluator.emit_executable(units,str(exe),link_args=[str(obj),str(payload),str(archive)])
     for mode,(status,out,error) in enumerate(EXPECTED):

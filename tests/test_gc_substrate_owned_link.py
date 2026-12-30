@@ -99,7 +99,7 @@ def test_owned_harness_pins_admitted_archive_and_restores_environment(
             assert kwargs == {
                 "use_system_cpp": False, "use_compile_cache": False,
                 "include_dirs": [str(owned.ROOT / "pcc/runtime/include"),
-                                 str(tmp_path), str(owned.ROOT / "utils/fake_libc_include")],
+                                 str(tmp_path), str(owned.ROOT / "pcc/include/c")],
                 "cpp_args": ["-DVALUE=1"],
             }
             calls.append("compile")

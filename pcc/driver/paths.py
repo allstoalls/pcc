@@ -427,6 +427,14 @@ def resolve_pcc_dir_from_environment(pipeline_file: str) -> str:
     return raw_pcc_dir
 
 
+def owned_header_directories(pipeline_file: str, names: list[str]) -> list[str]:
+    """The named directories below ``pcc/include``, which holds the C and C++
+    headers of pcc: ``c``, ``cpp``, ``python`` for the Python C API, and one
+    for each system."""
+    root = os.path.join(resolve_pcc_dir_from_environment(pipeline_file), "include")
+    return [os.path.join(root, name) for name in names]
+
+
 def bind_native_compiler_package_root(package, pcc_dir: str) -> None:
     """Make native compiler imports use the same selected package as codegen."""
     # A linked package's __path__ initially names its build-time source
@@ -509,6 +517,7 @@ __all__ = [
     "host_python_command",
     "native_executable",
     "native_executable_paths",
+    "owned_header_directories",
     "resolve_pcc_dir_from_environment",
     "resolve_runtime_paths",
     "runtime_dir_has_runtime_files",

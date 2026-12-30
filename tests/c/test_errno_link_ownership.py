@@ -37,7 +37,7 @@ from pcc.ir.optimization.ir_mutator import MutableModule
 pytestmark = pytest.mark.xdist_group("errno-link-ownership")
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "pcc/runtime/py/freestanding_linux_libc.py"
-HEADERS = ROOT / "utils/fake_libc_include"
+HEADERS = ROOT / "pcc/include/c"
 FIXTURE = Path(__file__).parent / "fixtures/owned_linux_c_exports/errno_ownership.c"
 LINUX_TARGETS = ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu")
 _STDLIB_POPEN = subprocess.Popen

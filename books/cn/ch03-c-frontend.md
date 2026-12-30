@@ -1,6 +1,6 @@
 # 第 3 章 C 前端:解析、伪 libc 与求值器
 
-pcc 的 C 前端是仓库中最成熟的子系统:它编译并运行过 Lua、SQLite、PostgreSQL `libpq`、zlib、lz4、zstd、PCRE、OpenSSL 这一级别的真实项目。本章讲它如何把一份(或一个目录的)C 源码变成可解析的翻译单元(translation unit,TU),再送进求值器流水线。具体来说:解析器从 PLY 到原生 LR 驱动的双轨结构、两条预处理路径、[utils/fake_libc_include/](../../utils/fake_libc_include) 这套"只有声明没有实现"的伪 libc、[pcc/frontends/c/evaluator/c_evaluator.py](../../pcc/frontends/c/evaluator/c_evaluator.py) 的 preprocess→parse→IR→optimize→execute 流水线,以及 [pcc/driver/project.py](../../pcc/driver/project.py) 的源收集与 `--sources-from-make`。表达式如何低层化(lowering)为 LLVM IR、符号性如何跟踪,是第 4 章的内容;本章止步于"AST 进了代码生成器"这条线。
+pcc 的 C 前端是仓库中最成熟的子系统:它编译并运行过 Lua、SQLite、PostgreSQL `libpq`、zlib、lz4、zstd、PCRE、OpenSSL 这一级别的真实项目。本章讲它如何把一份(或一个目录的)C 源码变成可解析的翻译单元(translation unit,TU),再送进求值器流水线。具体来说:解析器从 PLY 到原生 LR 驱动的双轨结构、两条预处理路径、[pcc/include/c/](../../pcc/include/c) 这套"只有声明没有实现"的伪 libc、[pcc/frontends/c/evaluator/c_evaluator.py](../../pcc/frontends/c/evaluator/c_evaluator.py) 的 preprocess→parse→IR→optimize→execute 流水线,以及 [pcc/driver/project.py](../../pcc/driver/project.py) 的源收集与 `--sources-from-make`。表达式如何低层化(lowering)为 LLVM IR、符号性如何跟踪,是第 4 章的内容;本章止步于"AST 进了代码生成器"这条线。
 
 ## 本章导读:C 前端的四个阶段
 
@@ -79,7 +79,7 @@ def make_c_parser():
 
 ### 3.3.1 内置预处理器
 
-[pcc/frontends/c/preprocessor.py](../../pcc/frontends/c/preprocessor.py) 的 `Preprocessor` 是纯 Python 实现,模块 docstring 列出支持面:`#include "..."`(读入内联)、`#include <...>`(在 `utils/fake_libc_include/` 等系统目录中查找)、对象宏/函数宏/标志宏、`#undef`、完整的 `#ifdef`/`#ifndef`/`#if`/`#elif`/`#else`/`#endif` 与 `defined()` 求值、`##` 粘接、`__VA_ARGS__`。常用类型和宏(`size_t`、`va_list`、`FILE`、`NULL`、`INT_MAX` 等)来自这些头文件,预处理器自己只预载目标平台与语言标准的宏(`__STDC_VERSION__`、`__LP64__` 等)。
+[pcc/frontends/c/preprocessor.py](../../pcc/frontends/c/preprocessor.py) 的 `Preprocessor` 是纯 Python 实现,模块 docstring 列出支持面:`#include "..."`(读入内联)、`#include <...>`(在 `pcc/include/c/`、`pcc/include/python/` 等系统目录中查找)、对象宏/函数宏/标志宏、`#undef`、完整的 `#ifdef`/`#ifndef`/`#if`/`#elif`/`#else`/`#endif` 与 `defined()` 求值、`##` 粘接、`__VA_ARGS__`。常用类型和宏(`size_t`、`va_list`、`FILE`、`NULL`、`INT_MAX` 等)来自这些头文件,预处理器自己只预载目标平台与语言标准的宏(`__STDC_VERSION__`、`__LP64__` 等)。
 
 最值得一读的是 `#if` 表达式求值器。直觉写法是把展开后的表达式丢给 Python 的 `eval()`——但 `eval` 在自举审计([scripts/audit_selfhost.py](../../scripts/audit_selfhost.py))的禁用内建列表上,源码注释明说了这一点。于是 `_eval_cpp_expr()` 配了一个完整的递归下降解析器 `_CppExprParser`,产出带标签元组树,由 `_eval_tree()` 按 **C 语义**求值:`&&`/`||` 与 `?:` 未取分支短路(死分支里的 `1/0` 不会炸,与 C 一致)、整数除法向零截断(`int(l / r) if (l < 0) ^ (r < 0) else l // r`)、`!0 == 1`。求值失败抛 `_CppExprError`,上层 `_eval_condition()` 发 warning 并按假处理。这是一个缩影:**自举约束会一路渗透到看似无关的工具代码里**。
 
@@ -90,7 +90,7 @@ def make_c_parser():
 主路径在 `CEvaluator._system_cpp()`([pcc/frontends/c/evaluator/c_evaluator.py](../../pcc/frontends/c/evaluator/c_evaluator.py)):有系统编译器时(`_has_system_cpp()` 探测 `cc`/`gcc`),预处理交给真家伙,但用三个手段保证输出仍落在 pcc 可消化的子集内:
 
 ```text
-cc -E -P -nostdinc -isystem utils/fake_libc_include  -I <用户目录>...  <大量 -D>  file.c
+cc -E -P -nostdinc -isystem pcc/include/c -isystem pcc/include/python  -I <用户目录>...  <大量 -D>  file.c
 ```
 
 1. **`-nostdinc` + `-isystem fake_libc`**:掐断宿主系统头,换上伪 libc(3.4 节)。
@@ -103,7 +103,7 @@ cc -E -P -nostdinc -isystem utils/fake_libc_include  -I <用户目录>...  <大�
 
 ## 3.4 伪 libc:声明即接口
 
-[utils/fake_libc_include/](../../utils/fake_libc_include) 沿用 pycparser 的 fake-libc 思路并大幅扩展,现有 83 个条目(含 `sys/`、`arpa/`、`netinet/`、`linux/`、`openssl/`、`numpy/` 子目录)。其设计原则可以概括为:**编译期只需要声明和布局,实现属于链接期。**
+[pcc/include/c/](../../pcc/include/c) 沿用 pycparser 的 fake-libc 思路并大幅扩展,现有 88 个条目(含 `sys/`、`arpa/`、`netinet/`、`linux/`、`openssl/` 子目录)。Python C-API 头和 NumPy 桩头在旁边的 `pcc/include/python/`,C++ 模式的头在 `pcc/include/cpp/`。其设计原则可以概括为:**编译期只需要声明和布局,实现属于链接期。**
 
 结构上一切收敛到两个根文件。多数头只有两行:
 

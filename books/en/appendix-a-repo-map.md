@@ -22,7 +22,7 @@ Organized by subsystem; paths are relative to the repository root.
 | [pcc/frontends/c/preprocessor.py](../../pcc/frontends/c/preprocessor.py) | Preprocessing |
 | [pcc/frontends/c/evaluator/c_evaluator.py](../../pcc/frontends/c/evaluator/c_evaluator.py) | C preprocess/parse/IR/optimize/execute pipeline |
 | [pcc/frontends/c/codegen/c_codegen.py](../../pcc/frontends/c/codegen/c_codegen.py) | Main C semantic lowering (home of the signedness invariants) |
-| [utils/fake_libc_include/](../../utils/fake_libc_include) | Fake libc headers (host ABI mismatches surface here) |
+| [pcc/include/c/](../../pcc/include/c) | Fake libc headers (host ABI mismatches surface here) |
 
 ## Python frontend (Chapters 5–6)
 

@@ -89,8 +89,8 @@ Current frontier (per `docs/current-goal-state.md`, hard data 2026-05-29): in `p
 
 ### The shim headers (pcc-native build path)
 
-- `utils/fake_libc_include/Python.h` — wraps `py_runtime.h`, defines `struct PyObject` over pcc's 16-byte header, maps the CPython C-API onto pcc's runtime.
-- `utils/fake_libc_include/numpy/arrayobject.h` (+ `ufuncobject.h`) — minimal NumPy type/capsule stubs so an extension's C compiles; the real symbol table is provided at runtime via the pcc native extension loader (`py_extension_loader.c`).
+- `pcc/include/python/Python.h` — wraps `py_runtime.h`, defines `struct PyObject` over pcc's 16-byte header, maps the CPython C-API onto pcc's runtime.
+- `pcc/include/python/numpy/arrayobject.h` (+ `ufuncobject.h`) — minimal NumPy type/capsule stubs so an extension's C compiles; the real symbol table is provided at runtime via the pcc native extension loader (`py_extension_loader.c`).
 
 ## Key files
 

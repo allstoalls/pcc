@@ -183,7 +183,7 @@ Primary logic lives in `pcc/frontends/c/evaluator/c_evaluator.py`.
 
 `pcc` can use the host C preprocessor (`cc -E`) while steering it toward a pycparser-friendly environment via:
 
-- shipped fake libc headers in `utils/fake_libc_include/`
+- shipped fake libc headers in `pcc/include/c/`
 - user include directories
 - explicit `--cpp-arg` flags
 - make-derived CPP flag collection from `pcc/driver/project.py`
@@ -388,7 +388,7 @@ That is the basis for the project's self-hosting and FFI-oriented experiments.
 
 ### 10.1 Fake libc headers
 
-`utils/fake_libc_include/` provides a minimal libc header surface that keeps preprocessing/parser flows manageable.
+`pcc/include/c/` provides a minimal libc header surface that keeps preprocessing/parser flows manageable.
 
 This layer is not just a convenience. It is part of the frontend compatibility contract for many C inputs.
 
@@ -476,7 +476,7 @@ The following map is the fastest way to orient yourself in the repo:
 | `pcc/runtime/` | Python runtime archive |
 | `pcc/extern/` | extern-C bridge for Python frontend |
 | `pcc/stdlib/` | pcc-side stdlib support |
-| `utils/fake_libc_include/` | fake libc headers |
+| `pcc/include/c/` | fake libc headers |
 | `tests/` | regression and integration tests |
 | `projects/` | real third-party project inputs |
 | `bench/`, `benchmarks/` | benchmark harnesses |

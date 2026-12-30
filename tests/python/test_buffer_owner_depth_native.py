@@ -170,7 +170,7 @@ def test_export_leaf_copy_native(tmp_path, explicit_owned_runtime, python_progra
     (unit,) = CEvaluator(backend="self", target_triple=target).compile_translation_units(
         [TranslationUnit(c_source.name, str(c_source), COPY_C)],
         use_system_cpp=False, use_compile_cache=False,
-        include_dirs=[str(root / "pcc/runtime/include"), str(root / "utils/fake_libc_include")],
+        include_dirs=[str(root / "pcc/runtime/include"), str(root / "pcc/include/python")],
     )
     helper, source, binary = (tmp_path / name for name in ("copy_export.o", "copy.py", "copy.out"))
     helper.write_bytes(emit_owned_object(unit[1], target))

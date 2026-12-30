@@ -133,9 +133,9 @@ PyObject *py_extension_load_native_so(const char *so_path, const char *mod_name)
 
 ### 17.3.4 构建表面:include 重定向
 
-源码工件要变成 pcc-native 扩展,必须对着 pcc 的 `Python.h` 编译,而真实包的构建系统(NumPy 用 meson)在 `compile_commands.json` 里烤死了 CPython 的 `-I` 路径。[pcc/package/build_exec.py](../../pcc/package/build_exec.py) 的解法是两个通用函数:`_materialize_pcc_capi_include()` 把 [utils/fake_libc_include/](../../utils/fake_libc_include) 中**仅限** `_PCC_CAPI_HEADERS` 列出的八个 C-API 头(`Python.h`、`structmember.h`、`pymem.h`、`frameobject.h`、`pythread.h`、`pyerrors.h`、`abstract.h`、`datetime.h`)物化到 `<build>/pcc-package/pcc-capi-include`;`_redirect_pcc_native_includes()` 按 `_CPYTHON_INCLUDE_DIR_RE` 丢弃 CPython 头目录的 `-I`/`-isystem`,把 pcc 的 C-API 目录与 [pcc/runtime/include](../../pcc/runtime/include) **追加在末尾**——包自己的头永远优先,pcc 只填补被丢弃的 `Python.h` 空缺。
+源码工件要变成 pcc-native 扩展,必须对着 pcc 的 `Python.h` 编译,而真实包的构建系统(NumPy 用 meson)在 `compile_commands.json` 里烤死了 CPython 的 `-I` 路径。[pcc/package/build_exec.py](../../pcc/package/build_exec.py) 的解法是两个通用函数:`_materialize_pcc_capi_include()` 把 [pcc/include/python/](../../pcc/include/python) 中**仅限** `_PCC_CAPI_HEADERS` 列出的八个 C-API 头(`Python.h`、`structmember.h`、`pymem.h`、`frameobject.h`、`pythread.h`、`pyerrors.h`、`abstract.h`、`datetime.h`)物化到 `<build>/pcc-package/pcc-capi-include`;`_redirect_pcc_native_includes()` 按 `_CPYTHON_INCLUDE_DIR_RE` 丢弃 CPython 头目录的 `-I`/`-isystem`,把 pcc 的 C-API 目录与 [pcc/runtime/include](../../pcc/runtime/include) **追加在末尾**——包自己的头永远优先,pcc 只填补被丢弃的 `Python.h` 空缺。
 
-"仅限八个头"不是吝啬,是一次真实教训的固化:[utils/fake_libc_include/](../../utils/fake_libc_include) 整目录里有桩版 `math.h`/`complex.h`,整目录上 include 路径会遮蔽 NumPy C 核心需要的真实系统 libm。重定向只在 `abi_mode == "pcc-native"` 且语言为 C 时生效,头文件定位失败时发出 `PCC-PKG-CAPI-INCLUDE-MISSING` 诊断并跳过,而不是带病构建。
+"仅限八个头"不是吝啬,是一次真实教训的固化:[pcc/include/c/](../../pcc/include/c) 整目录里有桩版 `math.h`/`complex.h`,整目录上 include 路径会遮蔽 NumPy C 核心需要的真实系统 libm。重定向只在 `abi_mode == "pcc-native"` 且语言为 C 时生效,头文件定位失败时发出 `PCC-PKG-CAPI-INCLUDE-MISSING` 诊断并跳过,而不是带病构建。
 
 ## 17.4 import 闸:两个拒绝点与一条回退路
 
@@ -161,7 +161,7 @@ PyObject *py_extension_load_native_so(const char *so_path, const char *mod_name)
 
 ### 17.5.2 shim 的自我设限与 PyModuleDef
 
-[pcc/runtime/src/py_capi_shim.c](../../pcc/runtime/src/py_capi_shim.c) 开头的注释是这份五千余行文件的契约:"deliberately narrow ... It does not claim CPython binary object-layout parity."。它自带一套 C-API 类型定义(`Py_buffer`、`PyMethodDef`、`PyModuleDef`),其中 `PyModuleDef` 上方的注释点出一条布局不变式:**必须与 [utils/fake_libc_include/Python.h](../../utils/fake_libc_include/Python.h) 的 `PyModuleDef` 完全一致**——扩展对着后者编译,shim 对着前者读 `m_slots`,两边漂移就是越界读。这与第 7 章 C/pcc-Python 镜像布局纪律同构,只是这次镜像的两端是"扩展看到的头文件"与"运行时自己的结构体"。
+[pcc/runtime/src/py_capi_shim.c](../../pcc/runtime/src/py_capi_shim.c) 开头的注释是这份五千余行文件的契约:"deliberately narrow ... It does not claim CPython binary object-layout parity."。它自带一套 C-API 类型定义(`Py_buffer`、`PyMethodDef`、`PyModuleDef`),其中 `PyModuleDef` 上方的注释点出一条布局不变式:**必须与 [pcc/include/python/Python.h](../../pcc/include/python/Python.h) 的 `PyModuleDef` 完全一致**——扩展对着后者编译,shim 对着前者读 `m_slots`,两边漂移就是越界读。这与第 7 章 C/pcc-Python 镜像布局纪律同构,只是这次镜像的两端是"扩展看到的头文件"与"运行时自己的结构体"。
 
 多阶段初始化(PEP 489)的处理是一个朴素而有效的标记技巧:`PyModuleDef_Init()` 把静态变量 `pcc_capi_moduledef_marker` 的地址盖进 `def->m_base.ob_base`;加载器拿到 `PyInit_*` 返回值后用 `pcc_capi_is_moduledef()` 检查这个标记——真模块的头 8 字节是 refcount,不可能等于该地址。命中则走 `pcc_capi_module_exec()`:先 `PyModule_Create2()` 建模块,再遍历 `m_slots` 执行每个 `Py_mod_exec` 槽(NumPy 正是在这里注册类型与 `PyArray_API` capsule)。
 
@@ -195,11 +195,11 @@ cpython-compat 模式有一个对象图难题:挂起的生成器帧只能持有 
 
 ### 17.7.1 过期的 C-API 头给出假"gap 0"(2026-05-29)
 
-`python-no-libpython-numpy-build-pcc-capi-include-redirect.md` 记录的这场测量事故,是本仓库最干净的"测量基底腐烂"标本。背景:为回答"NumPy 还差 pcc 多少宿主 C-API 符号",工作流是把 NumPy `_core` 的 C 文件对着 `/tmp/pcc_capi`(从 [utils/fake_libc_include/](../../utils/fake_libc_include) 拷出的精选头)编译成 `.o`,再用 `nm` 对照运行时归档统计未提供符号。经过十几个批次的符号实现,batch 17 打出里程碑:"FULL-MODULE host C-API LINK gap = 0",随后的扩展测量进一步得出"剩余 506 个符号全部是 NumPy 内部符号,宿主侧零缺口"。
+`python-no-libpython-numpy-build-pcc-capi-include-redirect.md` 记录的这场测量事故,是本仓库最干净的"测量基底腐烂"标本。背景:为回答"NumPy 还差 pcc 多少宿主 C-API 符号",工作流是把 NumPy `_core` 的 C 文件对着 `/tmp/pcc_capi`(从 [pcc/include/python/](../../pcc/include/python) 拷出的精选头)编译成 `.o`,再用 `nm` 对照运行时归档统计未提供符号。经过十几个批次的符号实现,batch 17 打出里程碑:"FULL-MODULE host C-API LINK gap = 0",随后的扩展测量进一步得出"剩余 506 个符号全部是 NumPy 内部符号,宿主侧零缺口"。
 
 两个结论都错了。调查里题为 CORRECTION 的小节记录了根因:测量用的 60 个 `.o` 是对着一份**过期的** `/tmp/pcc_capi/Python.h` 编译的——其 mtime 早于当个会话后来追加的一批声明。过期头编不过 38 个文件,这 38 个文件就**静默地**缺席了 `.o` 集合,它们引用的宿主符号从未进入统计。错误假设是"编译基底不变";证据链是头文件 mtime 与文件计数(60/98 对 95/98)。刷新 `/tmp/pcc_capi` 重测:95 个文件可编译,真实缺口是 **10 个符号,不是 0**——`PyArg_UnpackTuple`、`PySlice_New`、`PyUnicode_Format` 等,全部"声明了所以编译过,但没有运行时实现所以链接缺"。
 
-修复本身平淡:batch 18/19 用真实 pcc 原语补齐 10 个符号,再次到达 gap 0——这次调查特意写明"(CORRECTLY verified this time)",并附测量基底(95 个新鲜 `.o`、当前头);batch 20/21 再关掉最后三个编译缺口后,以"refreshed /tmp/pcc_capi per the stale-header lesson"复测出 98/98 编译、链接缺口 0。留下的不变式有三条:测量前必须从 [utils/fake_libc_include/](../../utils/fake_libc_include) 刷新精选头目录(已固化为工作流规则);"gap 0"类声明必须随附测量基底描述;以及一条元教训——**假里程碑被以书面 CORRECTION 公开撤销,而不是悄悄覆盖**。调查文件里 batch 17 的错误结论原文保留,后接更正,这使下一个读到"gap 0"的 agent 能看到它曾经怎样错过。声明卫生不只约束怎么说成功,也约束怎么撤回成功。
+修复本身平淡:batch 18/19 用真实 pcc 原语补齐 10 个符号,再次到达 gap 0——这次调查特意写明"(CORRECTLY verified this time)",并附测量基底(95 个新鲜 `.o`、当前头);batch 20/21 再关掉最后三个编译缺口后,以"refreshed /tmp/pcc_capi per the stale-header lesson"复测出 98/98 编译、链接缺口 0。留下的不变式有三条:测量前必须从 [pcc/include/python/](../../pcc/include/python) 刷新精选头目录(已固化为工作流规则);"gap 0"类声明必须随附测量基底描述;以及一条元教训——**假里程碑被以书面 CORRECTION 公开撤销,而不是悄悄覆盖**。调查文件里 batch 17 的错误结论原文保留,后接更正,这使下一个读到"gap 0"的 agent 能看到它曾经怎样错过。声明卫生不只约束怎么说成功,也约束怎么撤回成功。
 
 ### 17.7.2 看似 NumPy 的 bug,其实谁都跑不了(2026-05-29)
 

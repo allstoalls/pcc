@@ -151,26 +151,26 @@
       "scope": "Construct a float or double complex pair from matching real components with __builtin_complex. Support _Complex_I, I, CMPLXF and CMPLX in complex.h, and CMPLXL where long double is binary64. Check static storage, signed zeros, component precision and single evaluation. Extended precision components and products of two complex values remain outside this subset.",
       "implementation": {
         "status": "supported",
-        "source_revision": "b1ccaaf6b6f9946a3b277de9d80a87b988477156",
+        "source_revision": "sha256:a22f388bc20f3ed16d6e13ef58ae01b9c0693753e9054fc8d243bc59311ad041",
         "sources": [
           {
-            "path": "pcc/frontends/c/codegen/c_complex_lowering.py",
-            "sha256": "156b8ea512a40c09bf09b908be4a15de263fc07b2ca615ea6a753d336f6a9c25"
+            "path": "pcc/frontends/c/codegen/c_codegen.py",
+            "sha256": "9f2b041fb075cae9d1947435f293f046c13793be5eb995ad711f4df4cd1e127f"
           },
           {
             "path": "pcc/frontends/c/codegen/c_complex_admission.py",
             "sha256": "768fe7780ba9bc4203d90dfaea3820b61eb06b336a79eb751e7b0c6e1bdf7b80"
           },
           {
+            "path": "pcc/frontends/c/codegen/c_complex_lowering.py",
+            "sha256": "156b8ea512a40c09bf09b908be4a15de263fc07b2ca615ea6a753d336f6a9c25"
+          },
+          {
             "path": "pcc/frontends/c/codegen/c_gnu_attributes.py",
             "sha256": "7eb648ad5f36e777902a8a1dc5214718050f254c3067a377288ebdc6a1d3155d"
           },
           {
-            "path": "pcc/frontends/c/codegen/c_codegen.py",
-            "sha256": "9f2b041fb075cae9d1947435f293f046c13793be5eb995ad711f4df4cd1e127f"
-          },
-          {
-            "path": "utils/fake_libc_include/complex.h",
+            "path": "pcc/include/c/complex.h",
             "sha256": "164d0fd67bd07ed9b022369110681e6fa8509304a265bd411d66c4089d760836"
           }
         ]
@@ -251,22 +251,22 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:7c62eb941ca304a65df44625b889e2dbb3917ee0621b2db5afaff8e4466ee76d",
+        "source_revision": "sha256:0b28efaf250f1d8b50336c29fa41c1c7b4ab48687236b5474518813be07a83f3",
         "sources": [
           {
             "path": "pcc/backend/darwin_platform_abi.py",
             "sha256": "b32bfe45cfbc4b4eec4f34993883fed20e5a7a39b76e848cfcb0290e834c6a0f"
           },
           {
-            "path": "utils/fake_libc_include/mach/mach.h",
+            "path": "pcc/include/c/mach/mach.h",
             "sha256": "4a9f5e970cdb937fd5047f9b7a7890ef043d614e64a814b93bbb36bce527e12e"
           },
           {
-            "path": "utils/fake_libc_include/mach/semaphore.h",
+            "path": "pcc/include/c/mach/semaphore.h",
             "sha256": "b2a91c406627b2bbe76417702d0eae43dbf30fc5b85f0a673107e8df40b09334"
           },
           {
-            "path": "utils/fake_libc_include/mach/task.h",
+            "path": "pcc/include/c/mach/task.h",
             "sha256": "e36c97aef642e6ea1901a7058ec798c959acae1e9ba248e80b9aa272b154d64d"
           }
         ]
@@ -313,10 +313,10 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:cc7cfcd1c7999b67462f4b3dd4f672478ed03ed495aba4332bf91b48554baed8",
+        "source_revision": "sha256:e2b3076743884d0f34fdf37f490cb1eb18b59bc184438d896c89d61046c08763",
         "sources": [
           {
-            "path": "utils/fake_libc_include/errno.h",
+            "path": "pcc/include/c/errno.h",
             "sha256": "1b73a4b22695e469808d55009a60f0290b57d43b15212eb77083ee166f850381"
           }
         ]
@@ -338,7 +338,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:63c6ab201a2729b8875809f1c1ea6a154f3bf38ba2c0944b36cbdc8ee15ea0c1",
+        "source_revision": "sha256:1349988f05d880169a09a130b74c1e5820d5d4ecd407236ee54df515580f8e94",
         "sources": [
           {
             "path": "pcc/runtime/py/freestanding_internet_text.py",
@@ -349,7 +349,7 @@
             "sha256": "d965dedfb0bed313dd8e447850a6131e8947f37e66aa937591732821940403a9"
           },
           {
-            "path": "utils/fake_libc_include/arpa/inet.h",
+            "path": "pcc/include/c/arpa/inet.h",
             "sha256": "9abb27d4a05af2c8dcfd1a189270a334a4300def4460c08bdc7a4316ab3d8dab"
           }
         ]

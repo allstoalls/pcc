@@ -371,14 +371,18 @@ def build_source_files(source_root: Path) -> list[Path]:
     skipped_suffixes = {".a", ".dylib", ".ll", ".o", ".pyc", ".so", ".tmp"}
     files: list[Path] = []
     pcc_root = root / "pcc"
-    fake_libc_root = root / "utils" / "fake_libc_include"
-    if pcc_root.is_symlink() or fake_libc_root.is_symlink():
+    # Historical snapshots keep their C headers outside the package.
+    header_root = root / "utils/fake_libc_include"
+    if not header_root.exists():
+        header_root = pcc_root / "include"
+    if pcc_root.is_symlink() or header_root.is_symlink():
         raise CompileABError("stage source closure must not contain symlinks")
     if not pcc_root.is_dir():
         raise CompileABError(f"stage source has no pcc package: {root}")
-    if not fake_libc_root.is_dir():
-        raise CompileABError(f"stage source has no fake-libc headers: {root}")
-    for closure_root in (pcc_root, fake_libc_root):
+    if not header_root.is_dir():
+        raise CompileABError(f"stage source has no C headers: {root}")
+    closure_roots = [pcc_root] if header_root.is_relative_to(pcc_root) else [pcc_root, header_root]
+    for closure_root in closure_roots:
         for path in closure_root.rglob("*"):
             relative = path.relative_to(root)
             if any(part in skipped_dirs for part in relative.parts):

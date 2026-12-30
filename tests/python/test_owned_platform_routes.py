@@ -225,7 +225,7 @@ def test_native_batch_rejects_external_assembler_before_workers(tmp_path, monkey
     "pcc/backend/owned_elf_link.py", "pcc/frontends/c/codegen/c_codegen.py",
     "pcc/runtime/py/freestanding_linux_threads.py", "pcc/runtime/Makefile",
     "scripts/bootstrap_platform.py", "scripts/platform_process_watchdog.py",
-    "utils/fake_libc_include/_fake_typedefs.h",
+    "pcc/include/c/_fake_typedefs.h",
 ])
 def test_qualification_source_identity_binds_full_input_closure(tmp_path, monkeypatch, relative):
     target = tmp_path / relative

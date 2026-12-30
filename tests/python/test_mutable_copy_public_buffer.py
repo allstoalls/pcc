@@ -52,7 +52,7 @@ def test_mutable_leaf_copy_public_buffer(tmp_path, python_program_compiler, pcc_
     units = evaluator.compile_translation_units(
         [TranslationUnit(str(c_file), str(c_file), c_file.read_text())],
         use_system_cpp=False, use_compile_cache=False,
-        include_dirs=[str(root/'pcc/runtime/include'), str(root/'utils/fake_libc_include')],
+        include_dirs=[str(root/'pcc/runtime/include'), str(root/'pcc/include/c')],
     )
     assert len(units) == 1
     helper = tmp_path/'signature.o'

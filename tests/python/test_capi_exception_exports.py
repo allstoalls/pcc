@@ -12,7 +12,7 @@ import pytest
 from tests.python.capi_extension_probe import NO_SHARED_LINKER, run_native, run_reference
 
 
-HEADER = Path(__file__).resolve().parents[2] / "utils/fake_libc_include/Python.h"
+HEADER = Path(__file__).resolve().parents[2] / "pcc/include/python/Python.h"
 NAMES = sorted(set(re.findall(r"\bPyExc_(\w+)\s*;", HEADER.read_text())))
 
 

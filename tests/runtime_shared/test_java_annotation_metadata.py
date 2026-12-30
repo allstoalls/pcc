@@ -62,7 +62,7 @@ def test_annotated_method_explicit_native_call_and_retained_executable_metadata(
         evaluator=CEvaluator(backend="self",target_triple=TARGET)
         units=evaluator.compile_translation_units([TranslationUnit("metadata-client.c",None,code)],
             use_system_cpp=False,use_compile_cache=False,
-            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"utils/fake_libc_include")])
+            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"pcc/include/c")])
         exe=tmp_path/"metadata-client"
         evaluator.emit_executable(units,str(exe),link_args=[str(obj),str(companion),str(archive)])
     # Retention through actual owned link, independent of a runtime reflection

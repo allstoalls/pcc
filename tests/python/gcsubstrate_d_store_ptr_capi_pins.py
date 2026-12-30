@@ -104,7 +104,7 @@ def _publishes(*relative_paths: str) -> None:
 
 def test_capi_unicode_bytes_raw_accessors_pin_without_polluting_internal_utf8():
     header = (
-        REPO_ROOT / "utils" / "fake_libc_include" / "Python.h"
+        REPO_ROOT / "pcc/include/python/Python.h"
     ).read_text(encoding="utf-8")
     for macro in (
         "PyUnicode_1BYTE_DATA", "PyUnicode_2BYTE_DATA",

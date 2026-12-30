@@ -256,7 +256,7 @@ pcc/frontends/python/pipeline.py :: compile_python
 | GUI 框架 | 声明式 GUI kernel 与产品 canary(第 20 章);2026-09-06 迁至 [allstoalls/pcc-gui](https://github.com/allstoalls/pcc-gui) |
 | [pcc/ir/](../../pcc/ir)、[pcc/backend/](../../pcc/backend) | LLVM-C 构建层(第 12 章)与 self 后端(第 13 章) |
 | [pcc/extern/](../../pcc/extern)、[pcc/unsafe/](../../pcc/unsafe) | pcc-Python 写底层的两件工具(第 14 章) |
-| [utils/fake_libc_include/](../../utils/fake_libc_include) | 伪 libc 头(第 3 章) |
+| [pcc/include/c/](../../pcc/include/c) | 伪 libc 头(第 3 章) |
 | [tests/bootstrap_gate_baseline.json](../../tests/bootstrap_gate_baseline.json)、[tests/fallback_baseline.json](../../tests/fallback_baseline.json) | 自举与回退的权威基线(第 15 章) |
 
 ## 2.6 历史与教训

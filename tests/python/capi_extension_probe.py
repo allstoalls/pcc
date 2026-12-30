@@ -53,7 +53,7 @@ def extension_library(source, name, symbols, runtime_archive, work):
 
     artifact = build(source, kind="object", backend="self", use_compile_cache=False,
                      out_dir=work / "obj", include_dirs=[
-                         ROOT / "utils/fake_libc_include", ROOT / "pcc/runtime/include"])
+                         ROOT / "pcc/include/python", ROOT / "pcc/runtime/include"])
     capi = set(Path(str(runtime_archive) + ".capi_syms").read_text().splitlines())
     if sys.platform == "darwin":
         from pcc.backend.macho_exec import _external_symbol_state

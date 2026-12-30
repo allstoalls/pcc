@@ -103,7 +103,7 @@ def test_header_runtime_symbols_are_what_python_h_reaches():
     # owned runtime needs every one exported, and nothing else is.
     # PyTraceBack_Check comes from traceback.h, which Python.h includes;
     # datetime.h is the other public header with runtime accessors.
-    headers = REPO / "utils" / "fake_libc_include"
+    headers = REPO / "pcc/include/python"
     text = (headers / "Python.h").read_text(encoding="utf-8")
     assert '#include "traceback.h"' in text
     text += (headers / "traceback.h").read_text(encoding="utf-8")

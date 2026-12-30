@@ -550,7 +550,7 @@ def test_cpp_project_host_upstream_command_and_execution_keep_explicit_owner(
     receipt = json.loads((tmp_path / "host-compile-receipt.json").read_text())
     assert receipt["owner"] == "host-pcc0" and receipt["compiler_unchanged"]
     assert "pcc/frontends/cpp/parser.py" in receipt["compiler_source_identity"]
-    assert "pcc/frontends/cpp/include/cstdio" in receipt["compiler_source_identity"]
+    assert "pcc/include/cpp/cstdio" in receipt["compiler_source_identity"]
     assert receipt["runtime_sha256"] is None and receipt["runtime_unchanged"]
     assert receipt["status"] == "compiled-not-executed" and receipt["returncode"] == 0
     for name in ("first-run", "second-run"):

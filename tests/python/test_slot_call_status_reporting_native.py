@@ -146,7 +146,7 @@ def test_generated_status_helper_matches_inline_real_runtime_all_gc(
         units = evaluator.compile_translation_units(
             [TranslationUnit(source.name, str(source), _HARNESS)],
             use_system_cpp=False, use_compile_cache=False,
-            include_dirs=[str(root / "pcc/runtime/include"), str(root / "utils/fake_libc_include")],
+            include_dirs=[str(root / "pcc/runtime/include"), str(root / "pcc/include/c")],
         )
         evaluator.emit_executable(
             units + generated, str(executable), optimize=False,

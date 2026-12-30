@@ -33,7 +33,7 @@ def forbid_external_compilation(monkeypatch):
 
 def _module(source, target="arm64-apple-darwin", *, preprocess=False):
     if preprocess:
-        header_dir = Path(c_codegen.__file__).resolve().parents[4] / "utils/fake_libc_include"
+        header_dir = Path(c_codegen.__file__).resolve().parents[4] / "pcc/include/c"
         processor = Preprocessor(target_triple=target, include_dirs=[str(header_dir)])
         source = processor.preprocess(source)
     generator = CCodeGenerator(translation_unit_name="stdio_symbols")

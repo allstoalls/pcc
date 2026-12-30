@@ -45,7 +45,7 @@ def _units(source, target):
     return evaluator, evaluator.compile_translation_units(
         [TranslationUnit("control.c", "control.c", source)],
         use_system_cpp=False, use_compile_cache=False,
-        include_dirs=[str(ROOT / "utils/fake_libc_include")],
+        include_dirs=[str(ROOT / "pcc/include/c")],
     )
 
 

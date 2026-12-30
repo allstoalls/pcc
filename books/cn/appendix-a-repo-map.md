@@ -21,7 +21,7 @@
 | [pcc/frontends/c/preprocessor.py](../../pcc/frontends/c/preprocessor.py) | 预处理 |
 | [pcc/frontends/c/evaluator/c_evaluator.py](../../pcc/frontends/c/evaluator/c_evaluator.py) | C 预处理/解析/IR/优化/执行流水线 |
 | [pcc/frontends/c/codegen/c_codegen.py](../../pcc/frontends/c/codegen/c_codegen.py) | C 语义低层化主体(符号性不变式所在) |
-| [utils/fake_libc_include/](../../utils/fake_libc_include) | 伪 libc 头(host ABI 失配在此暴露) |
+| [pcc/include/c/](../../pcc/include/c) | 伪 libc 头(host ABI 失配在此暴露) |
 
 ## Python 前端(第 5–6 章)
 

@@ -406,7 +406,7 @@ def test_pcc_native_redirects_cpython_includes_to_pcc_capi(tmp_path):
     assert cpython_inc not in cmd
     assert all("python3.14" not in tok for tok in cmd), cmd
     assert all("Python.framework" not in tok for tok in cmd), cmd
-    # pcc's curated C-API include injected (NOT the whole fake_libc_include).
+    # pcc's curated C-API include injected (NOT the C library headers).
     assert any(
         tok.startswith("-I") and tok.endswith("pcc-capi-include") for tok in cmd
     ), cmd
@@ -665,7 +665,7 @@ def test_execute_build_actions_builds_reusable_numpy_capi_provider_with_include_
         pytest.fail("C compiler is required for native provider build smoke")
     provider_dir = Path("utils/pcc_numpy_capi_provider").resolve()
     provider_source = provider_dir / "pccnpapi.c"
-    fake_include = Path("utils/fake_libc_include").resolve()
+    fake_include = Path("pcc/include/python").resolve()
     runtime_include = Path("pcc/runtime/include").resolve()
     runtime_lib = Path(pcc_runtime_archive).parent
     if not provider_source.exists():
@@ -1104,7 +1104,7 @@ def test_pcc1_build_exec_builds_reusable_numpy_capi_provider_without_host_python
         pytest.fail("C compiler is required for native provider build smoke")
     provider_dir = Path("utils/pcc_numpy_capi_provider").resolve()
     provider_source = provider_dir / "pccnpapi.c"
-    fake_include = Path("utils/fake_libc_include").resolve()
+    fake_include = Path("pcc/include/python").resolve()
     runtime_include = Path("pcc/runtime/include").resolve()
     runtime_lib = Path(pcc_runtime_archive).parent
     if not provider_source.exists():

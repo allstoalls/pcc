@@ -91,7 +91,7 @@ def load_source_lock(directory, expected_lock_sha256):
 
 def source_identity(root, driver_paths):
     paths = set((root / "pcc").rglob("*.py"))
-    paths.update(path for path in (root / "utils/fake_libc_include").rglob("*") if path.is_file())
+    paths.update(path for path in (root / "pcc/include").rglob("*") if path.is_file())
     paths.update(root / name for name in driver_paths)
     return {path.relative_to(root).as_posix(): sha256(path.read_bytes()) for path in sorted(paths)}
 

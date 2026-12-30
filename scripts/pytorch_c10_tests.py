@@ -58,7 +58,7 @@ def compile_unit(options, path, out, reference=False):
         command = [options.reference, '-std=c++20', '-O1', '-w', '-c', str(path), '-o', str(item)]
         command += ['-I%s' % i for i in includes] + ['-D' + d for d in defines]
     else:
-        includes.insert(2, ROOT / 'pcc/frontends/cpp/include')
+        includes.insert(2, ROOT / 'pcc/include/cpp')
         command = [options.compiler] if options.compiler else [sys.executable, '-m', 'pcc']
         command += [str(path), '--backend', 'self', '--no-cache', '--target', options.target,
                     '--cpp-arg=-std=c++20']

@@ -89,7 +89,7 @@ def test_dict_missing_key_raise_leaves_single_tls_reference(
                 return 0;
             }
         ''',
-        extra_include_dirs=(REPO_ROOT / "utils" / "fake_libc_include",),
+        extra_include_dirs=(REPO_ROOT / "pcc/include/python",),
     )
     run = subprocess.run(
         [str(executable)], capture_output=True, text=True, timeout=30

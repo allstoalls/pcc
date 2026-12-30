@@ -32,23 +32,23 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
         is_x86_64_windows_triple,
     )
     from pcc.frontends.c.c_abi_layout import c_target_triple
-    from pcc.driver.paths import resolve_pcc_dir_from_environment
+    from pcc.driver.paths import owned_header_directories
     from pcc.frontends.c.preprocessor import preprocess
     from pcc.frontends.cpp.exception_runtime import available as exceptions_available
 
     # The C compatibility headers are not C++ standard-library implementations.
-    # Select only the owned C++ headers, not host or fake-libc headers. They may
+    # Select only the owned C++ headers, not host or C headers. They may
     # declare runtime operations whose definitions are not yet available: an
     # include is not a promise of a complete C++ library or successful linking.
     # A caller's later -nostdinc still disables this default search directory.
-    directory = os.path.join(resolve_pcc_dir_from_environment(__file__), "frontends", "cpp")
-    defaults = [os.path.join(directory, "include")]
+    names = ["cpp"]
     target = c_target_triple(target_triple)
     if is_aarch64_darwin_triple(target):
         # Keep __has_include and include lookup on the same target surface.
-        defaults.append(os.path.join(directory, "include-darwin"))
+        names.append("darwin")
     elif is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target) or is_wasm64_triple(target):
-        defaults.append(os.path.join(directory, "include-linux"))
+        names.append("linux")
+    defaults = owned_header_directories(__file__, names)
     values = list(cpp_args or ())
     standards = [argument for argument in values if argument.startswith("-std=") or argument == "-ansi"]
     for argument in standards:

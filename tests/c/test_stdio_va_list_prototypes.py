@@ -70,7 +70,7 @@ def owned_only(monkeypatch):
 def test_stdio_va_list_prototypes_preserve_target_type(target, shape, includes, owned_only):
     source = preprocess(
         includes + WRAPPERS,
-        include_dirs=[str(ROOT / "utils/fake_libc_include")],
+        include_dirs=[str(ROOT / "pcc/include/c")],
         target_triple=target,
     )
     codegen = CCodeGenerator(translation_unit_name="stdio_va_list.c")

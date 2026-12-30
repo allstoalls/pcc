@@ -1017,7 +1017,7 @@ def test_pcc_python_runtime_roots_reuse_root_slot_helpers_source():
 
 
 def test_capi_py_visit_routes_native_module_state_slots_through_load_barrier_source():
-    python_h = (REPO_ROOT / "utils" / "fake_libc_include" / "Python.h").read_text(
+    python_h = (REPO_ROOT / "pcc/include/python/Python.h").read_text(
         encoding="utf-8"
     )
     # The visit + module-state-roots helpers are owned by pcc-Python runtime

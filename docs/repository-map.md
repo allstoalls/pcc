@@ -31,7 +31,10 @@ missing from this page, or when an entry here no longer exists.
   Chinese (`cn/`).
 - `specs/`: conformance and feature specifications (`conformance/`,
   `features/`) and TLA+ models (`tla/`).
-- `utils/`: `fake_libc_include/` headers, `internal/` helpers and the NumPy
+- `pcc/include/`: every C and C++ header of pcc. `c/` is for C mode, `cpp/` for
+  C++ mode, `python/` holds the Python C API, and `darwin/` and `linux/` hold
+  the C++ headers of one system.
+- `utils/`: `internal/` helpers and the NumPy
   C-API provider `pcc_numpy_capi_provider/`.
 - `docker/`: the Linux x86-64 self-backend image.
 - `.github/`: CI workflows.

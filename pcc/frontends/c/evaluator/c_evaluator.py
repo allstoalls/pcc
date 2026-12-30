@@ -23,7 +23,7 @@ from pcc.frontends.c.preprocessor_compat import (
     _C_EXTENSION_COMPAT_DEFINES, _OWNED_C_EXTENSION_COMPAT_DEFINES, keep_type_attributes,
 )
 from pcc.driver.project import TranslationUnit
-from pcc.driver.paths import resolve_pcc_dir_from_environment
+from pcc.driver.paths import owned_header_directories, resolve_pcc_dir_from_environment
 
 lazy from ctypes import (
     c_float,
@@ -2314,14 +2314,12 @@ class CEvaluator(object):
     def _system_cpp(source, base_dir=None, include_dirs=None, cpp_args=None):
         """Use system C preprocessor (cc -E) for fast preprocessing.
 
-        Uses -nostdinc + fake libc headers so output is pycparser-compatible.
+        Uses -nostdinc and the headers of pcc/include, so the output is pycparser-compatible.
         """
         cc = CEvaluator._system_cc()
         cpp_args = list(cpp_args or [])
 
-        # Find fake libc headers (shipped with pcc)
-        pcc_root = os.path.dirname(resolve_pcc_dir_from_environment(__file__))
-        fake_libc = os.path.join(pcc_root, "utils", "fake_libc_include")
+        owned_headers = owned_header_directories(__file__, ["c", "python"])
         base_dir = os.path.abspath(base_dir) if base_dir else os.getcwd()
         user_include_dirs = []
         seen = set()
@@ -2370,7 +2368,7 @@ class CEvaluator(object):
                     text = re.sub(r"\b__int128\b", "long long", text)
                 return text
             if sys.platform == "darwin":
-                # fake libc headers do not provide the stdio macro remaps that
+                # pcc's own headers do not provide the stdio macro remaps that
                 # macOS uses for FILE* globals.
                 platform_defs.extend(
                     [
@@ -2546,8 +2544,7 @@ class CEvaluator(object):
                     "-E",
                     "-P",
                     "-nostdinc",  # skip real system headers
-                    "-isystem",
-                    fake_libc,  # fake libc as system headers
+                    *[opt for directory in owned_headers for opt in ("-isystem", directory)],
                     *[
                         opt
                         for include_dir in user_include_dirs

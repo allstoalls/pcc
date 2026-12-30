@@ -31,7 +31,7 @@ def handover_probe(request, tmp_path_factory, threaded_pcc_runtime_archive):
     built = run_process_group_timeout([
         *command, "--backend", "self", "--no-cache",
         "--cpp-arg=-I" + str(root / "pcc/runtime/include"),
-        "--cpp-arg=-I" + str(root / "utils/fake_libc_include"),
+        "--cpp-arg=-I" + str(root / "pcc/include/c"),
         "--link-arg=" + archive, str(source), "-o", str(binary),
     ], cwd=root, env=env, timeout=60)
     assert built.returncode == 0, built.stdout + built.stderr

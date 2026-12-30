@@ -39,7 +39,7 @@
 ### 第 3 章 C 前端:解析、伪 libc 与求值器 (The C Frontend: Parsing, fake-libc, and the Evaluator)
 文件:`ch03-c-frontend.md`
 - 边界:`pcc/frontends/c/parse/c_parser.py`(PLY、解析器缓存与版本号)、`pcc/frontends/c/preprocessor.py`、
-  `utils/fake_libc_include/` 的设计(为什么伪造 libc 头;host ABI 失配在哪暴露)、
+  `pcc/include/c/` 的设计(为什么伪造 libc 头;host ABI 失配在哪暴露)、
   `pcc/frontends/c/evaluator/c_evaluator.py` 流水线(preprocess/parse/IR/optimize/execute)、
   `pcc/driver/project.py` 源收集与 `--sources-from-make` 的原理及限制。
 - 素材:上列文件 + `AGENTS.md` Common Pitfalls 里 stale parser cache、目录探针误编译。

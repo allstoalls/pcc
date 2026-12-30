@@ -122,7 +122,7 @@ def _extension_driver(tmp_path, pcc_runtime_archive, compiler, monkeypatch):
 
 
 def _compile_object(run, source, obj, *include_dirs):
-    includes = (REPO / "utils/fake_libc_include", REPO / "pcc/runtime/include", *include_dirs)
+    includes = (REPO / "pcc/include/python", REPO / "pcc/runtime/include", *include_dirs)
     run("--backend=self", "--no-cache", "--emit-obj", str(obj),
         *(f"--cpp-arg=-I{path}" for path in includes), str(source))
 

@@ -395,7 +395,7 @@ def _c_object(source_text, target):
         units = evaluator.compile_translation_units(
             [TranslationUnit("posix_io.c", "posix_io.c", source_text)],
             use_system_cpp=False, use_compile_cache=False,
-            include_dirs=[str(ROOT / "utils/fake_libc_include")],
+            include_dirs=[str(ROOT / "pcc/include/c")],
         )
         return emit_owned_object(units[0][1], target)
 

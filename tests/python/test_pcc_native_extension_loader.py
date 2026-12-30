@@ -21,7 +21,7 @@ from pcc1_gate import repo_root
 from scripts.verify_nolibpython import linked_libraries
 
 REPO = repo_root()
-if not (REPO / "utils" / "fake_libc_include" / "Python.h").exists():
+if not (REPO / "pcc/include/python/Python.h").exists():
     REPO = REPO / "pcc"
 
 pytestmark = pytest.mark.pcc_gate(platforms=("darwin", "linux"))
@@ -46,7 +46,7 @@ def _compile_extension_source(tmp_path: Path, module_name: str, source: Path) ->
         "-shared",
         "-fPIC",
         "-I",
-        str(REPO / "utils" / "fake_libc_include"),
+        str(REPO / "pcc/include/python"),
         "-I",
         str(REPO / "pcc" / "runtime" / "include"),
         str(source),

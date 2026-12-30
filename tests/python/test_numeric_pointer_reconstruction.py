@@ -87,7 +87,7 @@ int main(void) {
         units = evaluator.compile_translation_units(
             [TranslationUnit(str(source), str(source), source.read_text())],
             use_system_cpp=False, use_compile_cache=False,
-            include_dirs=[str(ROOT / "utils/fake_libc_include")],
+            include_dirs=[str(ROOT / "pcc/include/c")],
         )
         evaluator.emit_executable(units, str(binary), link_args=[str(obj)])
     run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20)

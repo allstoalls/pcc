@@ -412,7 +412,7 @@ def _run_managed_fixture(tmp_path, monkeypatch, fixture_name, *, extra_object=No
         units = evaluator.compile_translation_units(
             [TranslationUnit(fixture.name, str(fixture), fixture.read_text())],
             use_system_cpp=False, use_compile_cache=False, cpp_args=list(cpp_args),
-            include_dirs=[str(ROOT / "pcc/runtime/include"), str(ROOT / "utils/fake_libc_include")],
+            include_dirs=[str(ROOT / "pcc/runtime/include"), str(ROOT / "pcc/include/c")],
         )
         if extra_object is not None:
             objects.append(str(extra_object))

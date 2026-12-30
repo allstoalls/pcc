@@ -462,8 +462,8 @@ def test_no_pairs_is_unavailable_not_zero_memory_or_time():
 def _source_fixture(tool, root, *, supports_measurement):
     (root / "pcc").mkdir(parents=True)
     (root / "pcc" / "__main__.py").write_text("pass\n")
-    (root / "utils" / "fake_libc_include").mkdir(parents=True)
-    (root / "utils" / "fake_libc_include" / "stdio.h").write_text("/* fixture */\n")
+    (root / "pcc/include/c").mkdir(parents=True)
+    (root / "pcc/include/c/stdio.h").write_text("/* fixture */\n")
     for name in tool.BUILD_SOURCE_SUPPORT:
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)

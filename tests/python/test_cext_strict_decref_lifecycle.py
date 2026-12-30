@@ -91,7 +91,7 @@ def test_dynamic_cext_object_retains_and_deallocs_through_strict_refcount(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",
-            f"-I{REPO_ROOT / 'utils' / 'fake_libc_include'}",
+            f"-I{REPO_ROOT / 'pcc/include/python'}",
             f"-I{runtime / 'include'}",
             f"-I{runtime / 'src'}",
             str(src),
@@ -178,7 +178,7 @@ def test_dynamic_cext_object_list_retain_release_deallocs(
         [
             os.environ.get("CC", "cc"),
             "-std=c11",
-            f"-I{REPO_ROOT / 'utils' / 'fake_libc_include'}",
+            f"-I{REPO_ROOT / 'pcc/include/python'}",
             f"-I{runtime / 'include'}",
             f"-I{runtime / 'src'}",
             str(src),

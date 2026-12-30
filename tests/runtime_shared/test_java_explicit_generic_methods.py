@@ -55,7 +55,7 @@ def test_explicit_generic_methods_keep_actual_reference_identity_and_roots(tmp_p
         evaluator=CEvaluator(backend="self",target_triple=TARGET)
         units=evaluator.compile_translation_units([TranslationUnit("generic-client.c",None,source)],
                                                   use_system_cpp=False,use_compile_cache=False,
-            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"utils/fake_libc_include")])
+            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"pcc/include/c")])
         exe=tmp_path/"generic-client"
         evaluator.emit_executable(units,str(exe),link_args=[str(target),str(companion),str(archive)])
     result=subprocess.run([str(exe)],capture_output=True,timeout=20)

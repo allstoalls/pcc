@@ -90,7 +90,7 @@ def test_managed_reference_native_abi_restores_real_roots(tmp_path,monkeypatch):
         units=evaluator.compile_translation_units([TranslationUnit(observer.name,str(observer),code),
                 TranslationUnit(statics.name,str(statics),static_code)],
                 use_system_cpp=False,use_compile_cache=False,
-                include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"utils/fake_libc_include")])
+                include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"pcc/include/c")])
         exe=tmp_path/"observe"
         evaluator.emit_executable(units,str(exe),link_args=[*objects,str(local),str(archive)])
         # Three old gap witnesses have the same source owner and exported
@@ -550,7 +550,7 @@ def test_nominal_final_fields_native_child_edges_survive_collection(tmp_path, mo
                       "-DNOMINAL_LEAF=" + method_symbol("Leaf", "make", "(I)LLeaf;"),
                       "-DNOMINAL_FRESH=" + method_symbol("Cross", "fresh", "()LCross;"),
                       "-DNOMINAL_ALIAS=" + method_symbol("Cross", "make", "(LLeaf;)LCross;")],
-            include_dirs=[str(ROOT/"pcc/runtime/include"), str(ROOT/"utils/fake_libc_include")])
+            include_dirs=[str(ROOT/"pcc/runtime/include"), str(ROOT/"pcc/include/c")])
         executable = tmp_path / "observe-nominal-fields"
         evaluator.emit_executable(units, str(executable), link_args=[str(adapter), str(local), str(archive)])
     def limit():
@@ -612,7 +612,7 @@ def test_mixed_managed_fields_native_slot_identity_and_root_cleanup(tmp_path, mo
                       "-DMIXED_ROOT=" + method_symbol("Mixed", "root", "()LMixed;"),
                       "-DMIXED_BASE=" + method_symbol("Mixed", "base", "()LMixed;"),
                       "-DMIXED_FRESH=" + method_symbol("Mixed", "fresh", "(LMixed;)LMixed;")],
-            include_dirs=[str(ROOT/"pcc/runtime/include"), str(ROOT/"utils/fake_libc_include")])
+            include_dirs=[str(ROOT/"pcc/runtime/include"), str(ROOT/"pcc/include/c")])
         executable = tmp_path / "observe-mixed-fields"
         evaluator.emit_executable(units, str(executable), link_args=[str(adapter), str(local), str(archive)])
     def limit():

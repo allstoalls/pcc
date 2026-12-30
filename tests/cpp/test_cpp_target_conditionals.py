@@ -64,7 +64,7 @@ def test_conditionals_agree_with_the_installed_macos_sdk(tmp_path):
         input="#include <TargetConditionals.h>\n", text=True, capture_output=True,
         timeout=10, check=True,
     ).stdout
-    header = Path(__file__).resolve().parents[2] / "pcc/frontends/cpp/include-darwin/TargetConditionals.h"
+    header = Path(__file__).resolve().parents[2] / "pcc/include/darwin/TargetConditionals.h"
     pattern = r"^#define (TARGET_\w+) (\d+)$"
     expected = dict(re.findall(pattern, macros, re.MULTILINE))
     actual = dict(re.findall(pattern, header.read_text(), re.MULTILINE))

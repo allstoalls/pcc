@@ -2848,8 +2848,20 @@
       "scope": "Exchange the pending exception with native code. Fetch and restore an exception instance with its traceback, preserve cached traceback identity, reject a non-traceback and clear with None. This covers normalized exception triples. Handled exceptions have separate state.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:0523771b54709d661833294c77b27d3702f36ee6d7032b390a96f296ac4df55d",
+        "source_revision": "sha256:f7ecda3c2405c6b11bebec60534241a0897b9c4fe1ec1132b5a807e7a3081520",
         "sources": [
+          {
+            "path": "pcc/include/python/Python.h",
+            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
+          },
+          {
+            "path": "pcc/include/python/traceback.h",
+            "sha256": "d012541f86587b0a539f3d6ca187d61cf455db4687c65fa9054729c9d574bc43"
+          },
+          {
+            "path": "pcc/package/schema.py",
+            "sha256": "6bec2cc6734b4278cc732eaeeac370a7c2fd710e49eb293a6fd39fe82e1c0409"
+          },
           {
             "path": "pcc/runtime/py/py_capi_exc_runtime.py",
             "sha256": "e3c14abd80e6bf7b641fd61487ecdc04298fbe6ab7b3ad35dfccf9e7bdb9c765"
@@ -2861,18 +2873,6 @@
           {
             "path": "pcc/tools/runtime_archive_provenance.py",
             "sha256": "add2863576d692febd86bcd4e9a8c045fcf9f365d82d75d8f8a1eb8396d3f877"
-          },
-          {
-            "path": "pcc/package/schema.py",
-            "sha256": "6bec2cc6734b4278cc732eaeeac370a7c2fd710e49eb293a6fd39fe82e1c0409"
-          },
-          {
-            "path": "utils/fake_libc_include/Python.h",
-            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
-          },
-          {
-            "path": "utils/fake_libc_include/traceback.h",
-            "sha256": "d012541f86587b0a539f3d6ca187d61cf455db4687c65fa9054729c9d574bc43"
           }
         ]
       },
@@ -2894,11 +2894,23 @@
       "scope": "Recover descriptor getter and setter pointers on a spec type and use them to read and replace a Python instance dictionary. Check Py_Version against the C ABI version in Python.h, the PySendResult constants and the callback types used by Cython. General descriptor dispatch is outside this test.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:ec99753094c1baa55364ac1cdd6999398c37f346780a9139e5a29ac337a0330d",
+        "source_revision": "sha256:189c50a7284b2a7d4fa674492861dd8a54a3ae62c5287c887161612bfac93776",
         "sources": [
           {
-            "path": "pcc/runtime/py/py_capi_type_runtime.py",
-            "sha256": "7e54fcdd4a733366e19c18a51c5e93f4c4204665801ef26f4c9e1cb919113bdd"
+            "path": "pcc/driver/cli_bootstrap.py",
+            "sha256": "d076c21f2e8d74aa572650b04ff8d09ec92d9af5c3e81c52a8dceaea593ee365"
+          },
+          {
+            "path": "pcc/frontends/c/capi_surface.py",
+            "sha256": "adeb9c72ee89687fc7c6e09626f77a65bb4ae8f2b3d67e446055b4ab3c3cebc4"
+          },
+          {
+            "path": "pcc/include/python/Python.h",
+            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
+          },
+          {
+            "path": "pcc/include/python/compile.h",
+            "sha256": "80230e370bff50c4ea3c60fa5745ee0cde92a8ed86181b7a21811a92f26360d7"
           },
           {
             "path": "pcc/runtime/py/py_capi_cext_runtime.py",
@@ -2909,20 +2921,8 @@
             "sha256": "3db5c2a70c3b24eabaf5b7cdbd0c5b8fca91c10f7fa4fd751afdb213918f2b58"
           },
           {
-            "path": "utils/fake_libc_include/Python.h",
-            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
-          },
-          {
-            "path": "utils/fake_libc_include/compile.h",
-            "sha256": "80230e370bff50c4ea3c60fa5745ee0cde92a8ed86181b7a21811a92f26360d7"
-          },
-          {
-            "path": "pcc/driver/cli_bootstrap.py",
-            "sha256": "d076c21f2e8d74aa572650b04ff8d09ec92d9af5c3e81c52a8dceaea593ee365"
-          },
-          {
-            "path": "pcc/frontends/c/capi_surface.py",
-            "sha256": "adeb9c72ee89687fc7c6e09626f77a65bb4ae8f2b3d67e446055b4ab3c3cebc4"
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "7e54fcdd4a733366e19c18a51c5e93f4c4204665801ef26f4c9e1cb919113bdd"
           }
         ]
       },
@@ -2975,8 +2975,12 @@
       "scope": "Install and inherit getbuffer and releasebuffer slots on spec types. Honor a read-only exporter, keep its view alive and call release exactly once. The exporter owns its internal pointer. This check does not exercise arbitrary memoryview slicing.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:4480d77b74163debb3e9af8d4120f0a0792643ec7725a988ac3b1ac5b8a60fb8",
+        "source_revision": "sha256:71595f911f110f571fe7ed00302a365ebbd7039558c16a556980700ace4f1883",
         "sources": [
+          {
+            "path": "pcc/include/python/Python.h",
+            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
+          },
           {
             "path": "pcc/runtime/py/py_capi_buffer_runtime.py",
             "sha256": "618805aae0bca27842bfc0ea30f65f9158fda55638345eea427d762d66964efb"
@@ -2988,10 +2992,6 @@
           {
             "path": "pcc/runtime/py/py_capi_type_runtime.py",
             "sha256": "7e54fcdd4a733366e19c18a51c5e93f4c4204665801ef26f4c9e1cb919113bdd"
-          },
-          {
-            "path": "utils/fake_libc_include/Python.h",
-            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
           }
         ]
       },
@@ -3013,7 +3013,7 @@
       "scope": "Visit an addressable pointer field through pointer casts in the owned C frontend. Evaluate the operand once and give the garbage collector the actual slot. Reject temporary values and integer conversions. Ordinary address-of still requires an lvalue.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:15b7f1d8aa7179020f126202bb8b69924eed1c2bb78d4d807e99ca0f1c4a3843",
+        "source_revision": "sha256:270494bae1327c21eb44b8e3c8f8b16e85934cacdec9e975f82e664c6c367438",
         "sources": [
           {
             "path": "pcc/frontends/c/codegen/c_codegen.py",
@@ -3024,7 +3024,7 @@
             "sha256": "23a34330d4783b43bbabede1110fc84367d8fa60b1b5c7427ef4d94f7a7f6801"
           },
           {
-            "path": "utils/fake_libc_include/Python.h",
+            "path": "pcc/include/python/Python.h",
             "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
           }
         ]
@@ -3141,27 +3141,27 @@
       "scope": "Merge dictionaries and mapping objects with PyDict_Update. Retain values across mapping callbacks, require keys() and propagate failures. Observe changes to later values when a displaced value runs its finalizer. Validate string keys including str subclasses. The extension also checks that the current interpreter and its identifier are stable on the same thread.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:cf0709f62ee5d0c02eee52d4c69084f887ecf65dad62ddfc3bbcca5c26cdec8d",
+        "source_revision": "sha256:d86018753a5e5ab503f9e3cad9c99f5fb00ae9ce3139de147110c340a0393059",
         "sources": [
           {
-            "path": "pcc/runtime/py/py_capi_dict_runtime.py",
-            "sha256": "c7d6e0476d3a218452fdd64a44653c03a656b81d4fb7edf6b40f3868e19464f8"
+            "path": "pcc/include/python/Python.h",
+            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
           },
           {
             "path": "pcc/runtime/py/py_capi_arg_runtime.py",
             "sha256": "29c473f552d6c205747c4e739a4985fd094c99763e6643a97872ebbfc49cd43a"
           },
           {
-            "path": "pcc/runtime/py/py_dict.py",
-            "sha256": "52a6ebec2ba9ccdbaf23f3d22d6d47ab71f86088409fd82d37ea016eb291c133"
+            "path": "pcc/runtime/py/py_capi_dict_runtime.py",
+            "sha256": "c7d6e0476d3a218452fdd64a44653c03a656b81d4fb7edf6b40f3868e19464f8"
           },
           {
             "path": "pcc/runtime/py/py_capi_misc_runtime.py",
             "sha256": "6dd7a2cb391aef63bfca321b6bbf55b638b8ba98c51afa4b077a49518fcb49c7"
           },
           {
-            "path": "utils/fake_libc_include/Python.h",
-            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
+            "path": "pcc/runtime/py/py_dict.py",
+            "sha256": "52a6ebec2ba9ccdbaf23f3d22d6d47ab71f86088409fd82d37ea016eb291c133"
           }
         ]
       },
@@ -3182,8 +3182,12 @@
       "scope": "Construct bound functions from static method definitions with PyCFunction_New and PyCFunction_NewEx. Keep receiver identity and module metadata through collection. Check exception classes and instances and copy sized byte arrays including embedded nulls.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:cb1fcf410cec5529c3578820e63e8a7efab8fc346304846a31517cc676e50dba",
+        "source_revision": "sha256:7ee9e2fbacd82dbf2dafdfb2ccd53338d2a3c6a431e4964f2feeff8a4c7b2e6b",
         "sources": [
+          {
+            "path": "pcc/include/python/Python.h",
+            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
+          },
           {
             "path": "pcc/runtime/py/py_capi_buffer_runtime.py",
             "sha256": "7e359858f805d84b923e2ec0e87ec6717fd03f776e804ec567b2c8e9c1d601a6"
@@ -3199,10 +3203,6 @@
           {
             "path": "pcc/runtime/py/py_capi_type_runtime.py",
             "sha256": "46620c497fe523ed1e64d09f74d5c0f519d6d49abb56896669e865924029ff63"
-          },
-          {
-            "path": "utils/fake_libc_include/Python.h",
-            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
           }
         ]
       },
@@ -3223,23 +3223,19 @@
       "scope": "Retain the state, definition and root of each successfully registered extension module across overlapping registrations. Single-phase modules become visible to PyState_FindModule after loader attachment. Identify registered extension types by exact address across collisions and chunk growth. Publish a retained module separately from its type tag. This covers the append-only registry and excludes unloading, m_clear and m_free.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:77ea08d959e8f61fd8df69411d95fd72eb9b601b24151c2ff23dfcdf539dc3ad",
+        "source_revision": "sha256:05e8f4d5074e8037692115dbb9df30956c18344a4308d3b6e2ff47d6f19137a4",
         "sources": [
           {
-            "path": "pcc/runtime/py/py_capi_module_state_runtime.py",
-            "sha256": "281f5c78c1efab56b3a8f2577fca201a007f73ecc74629dbf9b0a366e8f58b76"
-          },
-          {
-            "path": "pcc/runtime/py/py_capi_type_runtime.py",
-            "sha256": "6d453770206c08c97b90b2c9fe56910c528ff1be614654299983a4e5ae3bdf8e"
+            "path": "pcc/include/python/Python.h",
+            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
           },
           {
             "path": "pcc/runtime/py/py_capi_cext_runtime.py",
             "sha256": "9dafcd890e4b6ab89e93d79e45519d3f86637bf8ec1741b6045995e490cb158b"
           },
           {
-            "path": "pcc/runtime/py/py_capi_visit_runtime.py",
-            "sha256": "67a86126e79d58cb01dcde95ec71bf965f3c740f6a3bfcbeced8d57529595d29"
+            "path": "pcc/runtime/py/py_capi_module_state_runtime.py",
+            "sha256": "281f5c78c1efab56b3a8f2577fca201a007f73ecc74629dbf9b0a366e8f58b76"
           },
           {
             "path": "pcc/runtime/py/py_capi_seqiter_runtime.py",
@@ -3250,8 +3246,12 @@
             "sha256": "97df3de5febe9d4617cb4a496c255f245e8f943688564a4485f393a745824bfa"
           },
           {
-            "path": "utils/fake_libc_include/Python.h",
-            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "6d453770206c08c97b90b2c9fe56910c528ff1be614654299983a4e5ae3bdf8e"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_visit_runtime.py",
+            "sha256": "67a86126e79d58cb01dcde95ec71bf965f3c740f6a3bfcbeced8d57529595d29"
           }
         ]
       },
@@ -3277,19 +3277,19 @@
       "scope": "Create unregistered modules by name and share the interpreter cache with C extensions. Retain the module across a collection. Distinguish borrowed and owned results, handle non-module entries, delete attributes and check range objects. Object imports accept absolute names and observe fromlist. Relative imports remain unsupported.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:7e676563ff702f19fc3d248de232048abcdd19efa84883c8b92d158dc9ff5c49",
+        "source_revision": "sha256:214e1b878a5aca02ecb810af71201b38b55a8a6a8bddb843f05595643346ff8e",
         "sources": [
           {
-            "path": "pcc/runtime/py/py_capi_module_runtime.py",
-            "sha256": "f1bda2dd7ef2bdda464617f34493b0bec8210084a5cfb2fe8abba9331457372a"
+            "path": "pcc/include/python/Python.h",
+            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
           },
           {
             "path": "pcc/runtime/py/py_capi_import_runtime.py",
             "sha256": "2116331992cc5ae3195d5e83ac3ae2f9383203bfffd7f516064a2f9b0df9dcbe"
           },
           {
-            "path": "pcc/runtime/py/py_module_attrs_runtime.py",
-            "sha256": "ae6db44561c04615c05e235840bf0ae6ed9e1e886991f62cc02862370f0ed47b"
+            "path": "pcc/runtime/py/py_capi_module_runtime.py",
+            "sha256": "f1bda2dd7ef2bdda464617f34493b0bec8210084a5cfb2fe8abba9331457372a"
           },
           {
             "path": "pcc/runtime/py/py_capi_object_attr_runtime.py",
@@ -3300,8 +3300,8 @@
             "sha256": "9f72cb691de347f7a548c84ff54572c0199dd70e5cf830a3696a5a981dba94a6"
           },
           {
-            "path": "utils/fake_libc_include/Python.h",
-            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
+            "path": "pcc/runtime/py/py_module_attrs_runtime.py",
+            "sha256": "ae6db44561c04615c05e235840bf0ae6ed9e1e886991f62cc02862370f0ed47b"
           }
         ]
       },
@@ -3322,15 +3322,15 @@
       "scope": "Route +=, *=, /=, //=, >>= and matrix multiplication through the native number protocol. Exercise list identity, NotImplemented and reflected methods. Decode sized ASCII and Latin-1 spans with embedded nulls and check error handling.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:3dededbd0657f2ef8cffc39ba7f586197c80876b97e26978bf1050fbc7e0c733",
+        "source_revision": "sha256:f165531e6cefd81c807155adf34061e9499a621f2168cf83ee239bd2dd349fad",
         "sources": [
+          {
+            "path": "pcc/include/python/Python.h",
+            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
+          },
           {
             "path": "pcc/runtime/py/py_capi_number_runtime.py",
             "sha256": "15ac141fb66e37f403fd60a1720365326a05283101afb8ed6065ac675163f493"
-          },
-          {
-            "path": "pcc/runtime/py/py_protocol_runtime.py",
-            "sha256": "905cb67ae44eff787dcf0fafa7b7b4e331e724c84d2aaec3139f70b0fec31cb2"
           },
           {
             "path": "pcc/runtime/py/py_capi_unicode_runtime.py",
@@ -3341,8 +3341,8 @@
             "sha256": "f3d285246b4657e38b1918bd33ad4b344f0d166a4fd96d3aa08abd2188fb5214"
           },
           {
-            "path": "utils/fake_libc_include/Python.h",
-            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
+            "path": "pcc/runtime/py/py_protocol_runtime.py",
+            "sha256": "905cb67ae44eff787dcf0fafa7b7b4e331e724c84d2aaec3139f70b0fec31cb2"
           }
         ]
       },
@@ -3363,8 +3363,12 @@
       "scope": "Read ASCII digits and separators with base detection or bases 2 through 36. Return arbitrary-precision integers and set the end pointer in the original source. Check adjacent base-32 constants, errors and a null output pointer.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:564f1145db920f214be18a1e6a45aae980107f6bea6e56167e9fa4832b2dd1c3",
+        "source_revision": "sha256:11ee83a3365a3bb46ec05f1e69f66d0955c8ed6943cdd4e84ba81a100e398b80",
         "sources": [
+          {
+            "path": "pcc/include/python/Python.h",
+            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
+          },
           {
             "path": "pcc/runtime/py/py_capi_str_conv_runtime.py",
             "sha256": "1a5061a6a30f3613f2e905ee459a4cae33a25cca05843375b479f77831a2d522"
@@ -3372,10 +3376,6 @@
           {
             "path": "pcc/runtime/py/py_int_parse.py",
             "sha256": "e408853b488e88b482b4f0802722ff38395ee01637367eb72998718ab36bcb16"
-          },
-          {
-            "path": "utils/fake_libc_include/Python.h",
-            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
           }
         ]
       },
@@ -3396,23 +3396,23 @@
       "scope": "Select a compatible metaclass in the single-base extension layout. Preserve module ownership and use the Python qualified name for user classes, builtin classes and C types. Metaclasses with a custom tp_new or larger instance layout remain outside this subset.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:4c535672edc9c06302498f38322f0aecfe866202cc2d5344c23c38e4a76a3468",
+        "source_revision": "sha256:8f4137381cd26d6da131ac391b79e17a71c07ef48e25d40a9a146b18abc0fda9",
         "sources": [
+          {
+            "path": "pcc/include/python/Python.h",
+            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
+          },
           {
             "path": "pcc/runtime/py/py_capi_module_state_runtime.py",
             "sha256": "041c3f012631452d528b0d4c1599c6845c5b2bd47485e48f0d65afd133427f77"
-          },
-          {
-            "path": "pcc/runtime/py/py_capi_type_runtime.py",
-            "sha256": "c0ce2f50f50e818acbcd9d6e28ca95a9d197eb189e012dd37348e73f6388bca4"
           },
           {
             "path": "pcc/runtime/py/py_capi_type_descriptor_runtime.py",
             "sha256": "23ed958dcd04c631aedcae5417df6150805b3f92fff3afcbdeaeb3a0d088bdb2"
           },
           {
-            "path": "utils/fake_libc_include/Python.h",
-            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "c0ce2f50f50e818acbcd9d6e28ca95a9d197eb189e012dd37348e73f6388bca4"
           }
         ]
       },
@@ -3721,8 +3721,12 @@
       "scope": "Retrieving a method, member, getset or rich comparison descriptor on a C extension type preserves its type and identity. Python and the C API agree on callability and type. The PyDescrObject prefix exposes the declaring type and the original definition after collection. Exercise no-argument and variable-argument methods, ownership and docstrings.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:5cac9f4cb62906a6d879fbfcfd4ff6cc19e8d44d65930e671817cfa8e09c23e9",
+        "source_revision": "sha256:e657ff6a18f34cb6385a67b9ac6bb3c4629ab048fdf7197109ca041e4fc96d90",
         "sources": [
+          {
+            "path": "pcc/include/python/Python.h",
+            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
+          },
           {
             "path": "pcc/runtime/py/py_capi_type_descriptor_runtime.py",
             "sha256": "a4008a0b71046d02cd396cebfe83aebd68b90e0c7adc8f2f3bf63d83f0ee974a"
@@ -3738,10 +3742,6 @@
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
             "sha256": "06b1de94771db4f235fcf96cb087ab20b3648011beb5efd23da8ec0fbdc62688"
-          },
-          {
-            "path": "utils/fake_libc_include/Python.h",
-            "sha256": "2bd6cabd3ac37fa206fb2ec4e6a779cf3f254cc907ccb5c30146db2491ec2f9c"
           }
         ]
       },
@@ -4348,7 +4348,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:398c4897112c1e7f6737c39798829ad7e77f07d7672e0234368affbcb966115a",
+        "source_revision": "sha256:56bc592c306cd7392ce448a44dd74cb15cafdd236d419154339f758a31d29457",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_buffer_runtime.py",
@@ -4383,7 +4383,7 @@
             "sha256": "8fffdd9fb9dbb48b766d302b57822739833bc4c238b78c9d25756a02aeb499b2"
           },
           {
-            "path": "utils/fake_libc_include/Python.h",
+            "path": "pcc/include/python/Python.h",
             "sha256": "7c8a074b320e53c51eb1b596200ffa4c4295d3018eec4e026e468ec8c675212a"
           }
         ]
@@ -4405,14 +4405,14 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:a2c4ded07b5dbaf9c38897e9cee16d551afaf456e38f1e28e93cc980c191e4f7",
+        "source_revision": "sha256:0965020eab814f2951d708a8670e1e699682c64fec68469527f524cdc137fca2",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_seqiter_runtime.py",
             "sha256": "a4cec08abe14cd1fb7fc994d19efbd28aec3aa7de679952d12701acfb6b0b0f5"
           },
           {
-            "path": "utils/fake_libc_include/Python.h",
+            "path": "pcc/include/python/Python.h",
             "sha256": "7c8a074b320e53c51eb1b596200ffa4c4295d3018eec4e026e468ec8c675212a"
           }
         ]
@@ -4434,7 +4434,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:0307d6a56881fac02afc094339840747e31fb6d6e9e1816bb30711c1e0c486a6",
+        "source_revision": "sha256:245eff2adcf56dff6c9fdce4ced2e3a839656f7b2696e216b097f25c33a81f10",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_collections_runtime.py",
@@ -4445,7 +4445,7 @@
             "sha256": "55dbb8e6cddb984bf05bf15e8d63befa2666691433c85e3cd123168fa4aab02d"
           },
           {
-            "path": "utils/fake_libc_include/Python.h",
+            "path": "pcc/include/python/Python.h",
             "sha256": "7c8a074b320e53c51eb1b596200ffa4c4295d3018eec4e026e468ec8c675212a"
           }
         ]
@@ -4467,14 +4467,14 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:a2c089847675620bb2c6a7983575be5e7c8efecafd74421248f6fac978034083",
+        "source_revision": "sha256:239809250d5ff3f76d944c300a59a96c5676c949fc14b10ae761a3a1bdec0bc0",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_datetime_runtime.py",
             "sha256": "5ef5cda1bce4849f4893315c5561d310557de8be93baee496632a3fc7a6a331a"
           },
           {
-            "path": "utils/fake_libc_include/datetime.h",
+            "path": "pcc/include/python/datetime.h",
             "sha256": "fc557b6523677a49e64548bfbce08800d677f0cf48e907098292909a83ab7d08"
           }
         ]

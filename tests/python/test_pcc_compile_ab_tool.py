@@ -53,7 +53,7 @@ def _write_build_evidence(
         (root / "pcc" / "ir").mkdir(parents=True)
         (root / "pcc" / "driver").mkdir()
         (root / "scripts").mkdir()
-        (root / "utils" / "fake_libc_include").mkdir(parents=True)
+        (root / "pcc/include/python").mkdir(parents=True)
         (root / tool.PRIMARY_SOURCE).write_text("exact = True\n", encoding="utf-8")
         variable = root / source_variable
         variable.parent.mkdir(parents=True, exist_ok=True)
@@ -73,7 +73,7 @@ def _write_build_evidence(
         )
         (root / "scripts" / "pcc_link_macho.py").write_text("# macho\n", encoding="utf-8")
         (root / "scripts" / "pcc_link_elf.py").write_text("# elf\n", encoding="utf-8")
-        (root / "utils" / "fake_libc_include" / "Python.h").write_text(
+        (root / "pcc/include/python/Python.h").write_text(
             "/* fake */\n", encoding="utf-8"
         )
 
@@ -412,7 +412,7 @@ def test_measurement_environment_rejects_relative_path(monkeypatch, tmp_path):
         )
 
 
-def test_host_source_closure_contains_link_and_fake_libc_owners():
+def test_host_source_closure_contains_link_and_header_owners():
     tool = _load_tool()
     names = {
         path.relative_to(tool.REPO_ROOT).as_posix()
@@ -424,7 +424,7 @@ def test_host_source_closure_contains_link_and_fake_libc_owners():
         "scripts/run_pcc_native_deferred.py",
         "scripts/pcc_link_macho.py",
         "scripts/pcc_link_elf.py",
-        "utils/fake_libc_include/Python.h",
+        "pcc/include/python/Python.h",
     } <= names
 
 

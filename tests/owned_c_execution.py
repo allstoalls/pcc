@@ -82,7 +82,7 @@ def compile_owned_c_with_runtime(
         units = evaluator.compile_translation_units(
             [TranslationUnit(str(source), str(source), source.read_text())],
             use_system_cpp=False, use_compile_cache=False,
-            include_dirs=[str(root / "pcc/runtime/include"), str(root / "utils/fake_libc_include")],
+            include_dirs=[str(root / "pcc/runtime/include"), str(root / "pcc/include/c")],
             cpp_args=list(cpp_args),
         )
         # ELF/PE executables always link the target runtime; a Mach-O C
@@ -160,7 +160,7 @@ def _run_owned_c_build(command):
                 [TranslationUnit(os.path.basename(name), name, Path(name).read_text(encoding="utf-8"))
                  for name in sources],
                 use_system_cpp=False, use_compile_cache=False,
-                include_dirs=includes + [str(root / "utils/fake_libc_include")],
+                include_dirs=includes + [str(root / "pcc/include/c")],
                 cpp_args=defines,
             )
             evaluator.emit_executable(units, output, link_args=objects)

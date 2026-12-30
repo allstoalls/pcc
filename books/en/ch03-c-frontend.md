@@ -1,6 +1,6 @@
 # Chapter 3: The C Frontend — Parsing, fake-libc, and the Evaluator
 
-The C frontend is the most mature subsystem in the pcc repository: it has compiled and run real projects at the scale of Lua, SQLite, PostgreSQL `libpq`, zlib, lz4, zstd, PCRE, and OpenSSL. This chapter covers how a C source file — or a directory of them — becomes parseable translation units (TUs) and flows through the evaluator pipeline. Concretely: the parser's dual-track structure from PLY to a native LR driver, the two preprocessing paths, the declaration-only fake libc under [utils/fake_libc_include/](../../utils/fake_libc_include), the preprocess→parse→IR→optimize→execute pipeline in [pcc/frontends/c/evaluator/c_evaluator.py](../../pcc/frontends/c/evaluator/c_evaluator.py), and source collection plus `--sources-from-make` in [pcc/driver/project.py](../../pcc/driver/project.py). How expressions are lowered to LLVM IR and how signedness is tracked belongs to Chapter 4; this chapter stops at the line where the AST enters the code generator.
+The C frontend is the most mature subsystem in the pcc repository: it has compiled and run real projects at the scale of Lua, SQLite, PostgreSQL `libpq`, zlib, lz4, zstd, PCRE, and OpenSSL. This chapter covers how a C source file — or a directory of them — becomes parseable translation units (TUs) and flows through the evaluator pipeline. Concretely: the parser's dual-track structure from PLY to a native LR driver, the two preprocessing paths, the declaration-only fake libc under [pcc/include/c/](../../pcc/include/c), the preprocess→parse→IR→optimize→execute pipeline in [pcc/frontends/c/evaluator/c_evaluator.py](../../pcc/frontends/c/evaluator/c_evaluator.py), and source collection plus `--sources-from-make` in [pcc/driver/project.py](../../pcc/driver/project.py). How expressions are lowered to LLVM IR and how signedness is tracked belongs to Chapter 4; this chapter stops at the line where the AST enters the code generator.
 
 ## Chapter Overview: Read the C Frontend as Four Gates
 
@@ -79,7 +79,7 @@ Why go to this trouble? Because the parser is inside the bootstrap closure. pcc1
 
 ### 3.3.1 The Built-in Preprocessor
 
-The `Preprocessor` in [pcc/frontends/c/preprocessor.py](../../pcc/frontends/c/preprocessor.py) is pure Python. Its module docstring lists the supported surface: `#include "..."` (read and inlined), `#include <...>` (looked up in the system directories, `utils/fake_libc_include/` by default), object-like/function-like/flag macros, `#undef`, full `#ifdef`/`#ifndef`/`#if`/`#elif`/`#else`/`#endif` with `defined()` evaluation, `##` token pasting, `__VA_ARGS__`. Common types and macros (`size_t`, `va_list`, `FILE`, `NULL`, `INT_MAX`, ...) come from those headers; the preprocessor itself only preloads the macros of the target and the language standard (`__STDC_VERSION__`, `__LP64__`, ...).
+The `Preprocessor` in [pcc/frontends/c/preprocessor.py](../../pcc/frontends/c/preprocessor.py) is pure Python. Its module docstring lists the supported surface: `#include "..."` (read and inlined), `#include <...>` (looked up in the system directories, `pcc/include/c/` and `pcc/include/python/` by default), object-like/function-like/flag macros, `#undef`, full `#ifdef`/`#ifndef`/`#if`/`#elif`/`#else`/`#endif` with `defined()` evaluation, `##` token pasting, `__VA_ARGS__`. Common types and macros (`size_t`, `va_list`, `FILE`, `NULL`, `INT_MAX`, ...) come from those headers; the preprocessor itself only preloads the macros of the target and the language standard (`__STDC_VERSION__`, `__LP64__`, ...).
 
 The most instructive piece is the `#if` expression evaluator. The intuitive implementation would feed the macro-expanded expression to Python's `eval()` — but `eval` is on the banned-builtin list of the self-host audit ([scripts/audit_selfhost.py](../../scripts/audit_selfhost.py)), and the source comment says so explicitly. So `_eval_cpp_expr()` comes with a full recursive-descent parser, `_CppExprParser`, producing a tagged-tuple tree that `_eval_tree()` evaluates with **C semantics**: `&&`/`||` and the untaken `?:` branch short-circuit (a dead `1/0` on the other side does not raise — matching C), integer division truncates toward zero (`int(l / r) if (l < 0) ^ (r < 0) else l // r`), and `!0 == 1`. Failures raise `_CppExprError`; the caller `_eval_condition()` warns and treats the condition as false. This is a microcosm: **bootstrap constraints leak all the way into apparently unrelated utility code.**
 
@@ -90,7 +90,7 @@ Macro expansion is a per-line fixed-point iteration: `_expand_line()` calls `_ex
 The main path is `CEvaluator._system_cpp()` in [pcc/frontends/c/evaluator/c_evaluator.py](../../pcc/frontends/c/evaluator/c_evaluator.py): when a system compiler exists (`_has_system_cpp()` probes for `cc`/`gcc`), preprocessing is delegated to the real thing, with three mechanisms keeping the output inside pcc's digestible subset:
 
 ```text
-cc -E -P -nostdinc -isystem utils/fake_libc_include  -I <user dirs>...  <many -D>  file.c
+cc -E -P -nostdinc -isystem pcc/include/c -isystem pcc/include/python  -I <user dirs>...  <many -D>  file.c
 ```
 
 1. **`-nostdinc` + `-isystem fake_libc`**: cut off the host system headers and substitute the fake libc (Section 3.4).
@@ -103,7 +103,7 @@ The preprocessed output still passes through one normalization stage before the 
 
 ## 3.4 fake-libc: Declarations as the Interface
 
-[utils/fake_libc_include/](../../utils/fake_libc_include) follows pycparser's fake-libc idea and extends it substantially; it currently holds 83 entries (including the `sys/`, `arpa/`, `netinet/`, `linux/`, `openssl/`, and `numpy/` subdirectories). The design fits in one sentence: **compilation needs declarations and layouts; implementations belong to link time.**
+[pcc/include/c/](../../pcc/include/c) follows pycparser's fake-libc idea and extends it substantially; it currently holds 88 entries (including the `sys/`, `arpa/`, `netinet/`, `linux/`, and `openssl/` subdirectories). The Python C API and the NumPy stubs are next to it in `pcc/include/python/`, and the headers of C++ mode in `pcc/include/cpp/`. The design fits in one sentence: **compilation needs declarations and layouts; implementations belong to link time.**
 
 Structurally, everything converges on two root files. Most headers are two lines:
 

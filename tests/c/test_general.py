@@ -36,7 +36,7 @@ class TestParsing(unittest.TestCase):
         self.assertTrue(isinstance(ast, c_ast.FileAST))
 
         fake_libc = os.path.join(c_files_path, '..', '..',
-                                 'utils', 'fake_libc_include')
+                                 'pcc', 'include', 'c')
         # GCC is only the preprocessor here, not the C parser. Tell PCC's
         # fake headers to declare their target va_list type rather than
         # relying on a host GCC builtin that the PCC parser never sees.

@@ -10,7 +10,7 @@ from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 
 ROOT = Path(__file__).resolve().parents[2]
-HEADER = ROOT/'pcc/frontends/cpp/include/cstdlib'
+HEADER = ROOT/'pcc/include/cpp/cstdlib'
 
 
 def test_cstdlib_preprocessing_is_owned_and_byte_stable(monkeypatch):

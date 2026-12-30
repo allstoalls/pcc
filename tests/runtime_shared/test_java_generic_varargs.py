@@ -55,7 +55,7 @@ def test_generic_varargs_keep_actual_array_identity_component_and_roots(tmp_path
         evaluator=CEvaluator(backend="self",target_triple=TARGET)
         units=evaluator.compile_translation_units([TranslationUnit("generic-varargs-client.c",None,source)],
                                                   use_system_cpp=False,use_compile_cache=False,
-            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"utils/fake_libc_include")])
+            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"pcc/include/c")])
         exe=tmp_path/"generic-varargs-client"
         evaluator.emit_executable(units,str(exe),link_args=[str(target),str(companion),str(archive)])
     result=subprocess.run([str(exe)],capture_output=True,timeout=20)

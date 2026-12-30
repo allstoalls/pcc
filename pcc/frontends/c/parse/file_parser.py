@@ -59,7 +59,7 @@ def parse_file(filename, use_cpp=False, cpp_path='cpp', cpp_args='',
             If use_cpp is True, set this to the command line arguments strings
             to cpp. Be careful with quotes - it's best to pass a raw string
             (r'') here. For example:
-            r'-I../utils/fake_libc_include'
+            r'-I../pcc/include/c'
             If several arguments are required, pass a list of strings.
 
         parser:

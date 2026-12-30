@@ -18,7 +18,7 @@ PY_OUTPUT = (
     REPO_ROOT / "pcc" / "frontends" / "python" / "codegen" / "freestanding_abi_constants.py"
 )
 HEADER_OUTPUT = REPO_ROOT / "pcc" / "runtime" / "include" / "pcc_stdio_abi.h"
-CPP_HEADER_OUTPUT = REPO_ROOT / "pcc" / "frontends" / "cpp" / "include" / "__pcc_stdio_file.h"
+CPP_HEADER_OUTPUT = REPO_ROOT / "pcc" / "include" / "cpp" / "__pcc_stdio_file.h"
 
 
 def render_python() -> str:

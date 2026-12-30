@@ -54,7 +54,7 @@ def test_go_scalar_slice_group_native_retirement_and_original_cache_values(tmp_p
             use_system_cpp=False, use_compile_cache=False,
             cpp_args=["-DGROUP=" + group_symbol, "-DCACHE=" + cache_symbol,
                       "-DCPUID=" + function_symbol("cpuid", "internal/cpu")],
-            include_dirs=[str(ROOT/"pcc/runtime/include"), str(ROOT/"utils/fake_libc_include")])
+            include_dirs=[str(ROOT/"pcc/runtime/include"), str(ROOT/"pcc/include/c")])
         executable = tmp_path / "observe-go-scalar-group"
         evaluator.emit_executable(units, str(executable),
             link_args=[str(group_obj),str(cache_obj),str(cpu_obj),str(local),str(archive)])

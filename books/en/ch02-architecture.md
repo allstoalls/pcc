@@ -267,7 +267,7 @@ The authoritative full table is the Repository Map in [AGENTS.md](../../AGENTS.m
 | GUI framework | Declarative GUI kernel and product canary (Chapter 20); moved to [allstoalls/pcc-gui](https://github.com/allstoalls/pcc-gui) on 2026-09-06 |
 | [pcc/ir/](../../pcc/ir), [pcc/backend/](../../pcc/backend) | LLVM-C construction layer (Chapter 12) and the self backend (Chapter 13) |
 | [pcc/extern/](../../pcc/extern), [pcc/unsafe/](../../pcc/unsafe) | The two tools for writing low-level code in pcc-Python (Chapter 14) |
-| [utils/fake_libc_include/](../../utils/fake_libc_include) | Fake libc headers (Chapter 3) |
+| [pcc/include/c/](../../pcc/include/c) | Fake libc headers (Chapter 3) |
 | [tests/bootstrap_gate_baseline.json](../../tests/bootstrap_gate_baseline.json), [tests/fallback_baseline.json](../../tests/fallback_baseline.json) | Authoritative bootstrap and fallback baselines (Chapter 15) |
 
 ## 2.6 History and Lessons

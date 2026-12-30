@@ -1305,7 +1305,7 @@ standard library.
 ### Class members and declarations used by C-style headers
 
 For arm64 macOS, the owned C++ preprocessor searches a
-[target-specific directory](../pcc/frontends/cpp/include-darwin/TargetConditionals.h)
+[target-specific directory](../pcc/include/darwin/TargetConditionals.h)
 for CPU, OS and runtime macros. The [platform tests](../tests/cpp/test_cpp_target_conditionals.py)
 compare the supported definitions against the installed SDK and check
 that `__has_include` respects the selected target and `-nostdinc`.
@@ -1589,7 +1589,7 @@ objects. The [linkage tests](../tests/python/test_aarch64_elf_odr.py)
 check calls, stored addresses and strong overrides in both link orders,
 with and without an intermediate relocatable link.
 
-The owned [typeinfo header](../pcc/frontends/cpp/include/typeinfo) provides
+The owned [typeinfo header](../pcc/include/cpp/typeinfo) provides
 ordinary construction, copying, assignment and virtual messages for
 `bad_cast` and `bad_typeid`, and `type_info`, which refers to the record of a type.
 
@@ -1615,11 +1615,11 @@ headers are not implemented, except `<iosfwd>`
 [the declarations on four targets](../tests/cpp/test_cpp_iosfwd.py) and
 [string streams](../tests/cpp/test_cpp_string_streams.py).
 
-The owned [optional header](../pcc/frontends/cpp/include/optional) holds
+The owned [optional header](../pcc/include/cpp/optional) holds
 scalars, aggregates and classes, also move-only and const ones, with `nullopt`,
 `std::in_place`, the converting constructors and assignments, `emplace`,
 `value`, `value_or`, swap and the comparisons. The
-[variant header](../pcc/frontends/cpp/include/variant) has the constructors and
+[variant header](../pcc/include/cpp/variant) has the constructors and
 assignments of [variant], `emplace`, `get`, `get_if`, `holds_alternative`,
 swap, the comparisons, `monostate` and `visit` with one variant. A type that
 cannot be copied, moved or assigned takes that function from both classes. The

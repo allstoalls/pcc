@@ -294,7 +294,7 @@ def _host_split_entry_chain(tmp_path, monkeypatch, split, tamper=None):
     # A complete, sealed source fixture, not a bypass of strict receipt loading.
     names = {*support.BUILD_SOURCE_SUPPORT, support.PRIMARY_SOURCE,
              "pcc/__main__.py", "pcc/driver/cli_core.py",
-             "utils/fake_libc_include/Python.h"}
+             "pcc/include/c/stdio.h"}
     for name in sorted(names):
         path = source / name
         path.parent.mkdir(parents=True, exist_ok=True)

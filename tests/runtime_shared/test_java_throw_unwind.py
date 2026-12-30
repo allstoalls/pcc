@@ -79,7 +79,7 @@ def test_java_throw_uses_real_managed_handles(tmp_path, monkeypatch):
         evaluator = CEvaluator(backend='self', target_triple=TARGET)
         units = evaluator.compile_translation_units([TranslationUnit('throw-client.c', None, code)],
                     use_system_cpp=False, use_compile_cache=False,
-                    include_dirs=[str(ROOT/'pcc/runtime/include'), str(ROOT/'utils/fake_libc_include')])
+                    include_dirs=[str(ROOT/'pcc/runtime/include'), str(ROOT/'pcc/include/c')])
         executable = tmp_path / 'throw-client'
         evaluator.emit_executable(units, str(executable), link_args=[str(obj), str(local), str(archive)])
     for selector, expected in enumerate(EXPECTED):

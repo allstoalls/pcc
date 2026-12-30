@@ -20,7 +20,7 @@ import re
 import os
 import platform
 import warnings
-from pcc.driver.paths import resolve_pcc_dir_from_environment
+from pcc.driver.paths import owned_header_directories
 from pcc.frontends.c.cxx_literals import SEPARATOR, joined, translate
 
 # GCC and Clang accept `$` in identifiers of C and C++, as in Accelerate's `dgesv$NEWLAPACK`.
@@ -599,9 +599,8 @@ class Preprocessor:
         self.language = language
         self.base_dir = base_dir or "."
         self.include_dirs = list(include_dirs or [])
-        self.system_include_dirs = list(default_system_dirs) if default_system_dirs is not None else [os.path.join(
-            os.path.dirname(resolve_pcc_dir_from_environment(__file__)), "utils", "fake_libc_include",
-        )]
+        self.system_include_dirs = (list(default_system_dirs) if default_system_dirs is not None
+                                    else owned_header_directories(__file__, ["c", "python"]))
         self.forced_includes = []
         self.macros = {}
         self._expand_cache = {}

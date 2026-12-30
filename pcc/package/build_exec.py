@@ -84,7 +84,7 @@ def _repo_root() -> Path:
 
 
 def _pcc_capi_source_dir() -> Path | None:
-    candidate = _repo_root() / "utils" / "fake_libc_include"
+    candidate = _repo_root() / "pcc" / "include" / "python"
     return candidate if (candidate / "Python.h").is_file() else None
 
 
@@ -96,8 +96,8 @@ def _pcc_runtime_include_dir() -> Path | None:
 def _materialize_pcc_capi_include(build_dir: Path, *, execute: bool) -> Path | None:
     """Curated include dir holding ONLY pcc's Python C-API headers.
 
-    Deliberately NOT the whole ``utils/fake_libc_include``: its stub ``math.h``
-    / ``complex.h`` would shadow the system libm that numpy's C core needs.
+    Deliberately without ``pcc/include/c``: its stub ``math.h`` and
+    ``complex.h`` would shadow the system libm that numpy's C core needs.
     Mirrors the validated ``/tmp/pcc_capi`` probe shape (Python.h + the three
     directly-included helpers). Returns the dir path (always, so the include
     flag can be planned without executing); copies the headers only when
@@ -1657,7 +1657,7 @@ def execute_build_actions(
                         "code": "PCC-PKG-CAPI-INCLUDE-MISSING",
                         "message": (
                             "pcc-native build could not locate pcc's Python C-API "
-                            "headers (utils/fake_libc_include/Python.h); compiling "
+                            "headers (pcc/include/python/Python.h); compiling "
                             "against the build's CPython includes instead."
                         ),
                     }

@@ -229,7 +229,7 @@ def test_seal_rejects_mutated_completed_observations(tmp_path, changed):
 @pytest.mark.parametrize("mutation", ["writable_file", "writable_directory", "extra_file"])
 def test_retained_snapshot_revalidates_exact_read_only_closure(tmp_path, mutation):
     root = tmp_path / "snapshot"
-    for name in ["pcc/__main__.py", "utils/fake_libc_include/fixture.h", *ab.BUILD_SOURCE_SUPPORT]:
+    for name in ["pcc/__main__.py", "pcc/include/c/fixture.h", *ab.BUILD_SOURCE_SUPPORT]:
         path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text("fixture\n")

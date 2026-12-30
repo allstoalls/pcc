@@ -1294,7 +1294,7 @@ def test_extension_abi_plan_tracks_numpy_capi_provider_subset():
 
 
 def test_extension_abi_plan_sees_fake_numpy_headers_and_provider_subset():
-    fake_include = Path("utils/fake_libc_include").resolve()
+    fake_include = Path("pcc/include/python").resolve()
     assert (fake_include / "numpy/arrayobject.h").exists()
     assert (fake_include / "numpy/ufuncobject.h").exists()
     plan = extension_abi_plan(

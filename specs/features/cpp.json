@@ -573,14 +573,14 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:b13644f52fa8417ec5b183605c7407bd0fb6de6a12814c42fb6312e633b2496b",
+        "source_revision": "sha256:775241aec6dca29436b804edbe411a2bcf559b1b850ab22126523dfcb588b34f",
         "sources": [
           {
-            "path": "pcc/frontends/cpp/include/__pcc_filesystem_path.h",
+            "path": "pcc/include/cpp/__pcc_filesystem_path.h",
             "sha256": "d546dabcab473d27b8ff2a8882524bc02397cce632da1a61132709dcb7e28a1a"
           },
           {
-            "path": "pcc/frontends/cpp/include/filesystem",
+            "path": "pcc/include/cpp/filesystem",
             "sha256": "23b236065bad3cb236edb96a814e8ddce95da6eee58b5fee7fb3e6b51650a4ea"
           }
         ]
@@ -601,23 +601,23 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:9a67db0cbf459c282a6ee7fee07d6b00a92dc00f5d086d07217888ecd604fb57",
+        "source_revision": "sha256:d3c30a5a0f85ae4d7a52efe29d21d12cfced95f75875e3d27bb5e77f1b516fe7",
         "sources": [
-          {
-            "path": "pcc/frontends/cpp/include/__pcc_filesystem_iterator.h",
-            "sha256": "0e8c71e5e2655646953e1f9ff22b4816c6eb295f4842cfd1c421934ff188412c"
-          },
-          {
-            "path": "pcc/frontends/cpp/include/__pcc_filesystem_path.h",
-            "sha256": "d546dabcab473d27b8ff2a8882524bc02397cce632da1a61132709dcb7e28a1a"
-          },
-          {
-            "path": "pcc/frontends/cpp/include/filesystem",
-            "sha256": "23b236065bad3cb236edb96a814e8ddce95da6eee58b5fee7fb3e6b51650a4ea"
-          },
           {
             "path": "pcc/frontends/cpp/range_loops.py",
             "sha256": "b0b70024e71aa018ddc54b0c5bd15563e4e19a15fb18693fedb7861f6bec890d"
+          },
+          {
+            "path": "pcc/include/cpp/__pcc_filesystem_iterator.h",
+            "sha256": "0e8c71e5e2655646953e1f9ff22b4816c6eb295f4842cfd1c421934ff188412c"
+          },
+          {
+            "path": "pcc/include/cpp/__pcc_filesystem_path.h",
+            "sha256": "d546dabcab473d27b8ff2a8882524bc02397cce632da1a61132709dcb7e28a1a"
+          },
+          {
+            "path": "pcc/include/cpp/filesystem",
+            "sha256": "23b236065bad3cb236edb96a814e8ddce95da6eee58b5fee7fb3e6b51650a4ea"
           }
         ]
       }
@@ -636,7 +636,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:a25815394a7a6ab38f478136240eda1102ffaa09dd3184ccdaae9038148d5aab",
+        "source_revision": "sha256:dde645fa6babf1f00de180389670444fc858f75894de5f0f0d7d8b793d88c0e6",
         "sources": [
           {
             "path": "pcc/frontends/cpp/driver.py",
@@ -647,15 +647,15 @@
             "sha256": "a2a9cb5fdb7f1c09a4d4d56b38ee91cc33547eef440652a8e73c040e790246f8"
           },
           {
-            "path": "pcc/frontends/cpp/include/__pcc_string_view.h",
-            "sha256": "81c64c30de8e3c7d7ca1a70fb12021e83b3ccd55976a06362547e3ab6865d8ab"
-          },
-          {
-            "path": "pcc/frontends/cpp/include/__pcc_string.h",
+            "path": "pcc/include/cpp/__pcc_string.h",
             "sha256": "6589efb22a1c4ba003b73beee70955be4bdaac0d04d7655800b12ae4969a7d94"
           },
           {
-            "path": "pcc/frontends/cpp/include/version",
+            "path": "pcc/include/cpp/__pcc_string_view.h",
+            "sha256": "81c64c30de8e3c7d7ca1a70fb12021e83b3ccd55976a06362547e3ab6865d8ab"
+          },
+          {
+            "path": "pcc/include/cpp/version",
             "sha256": "13c35751f947a958bb89e05dbcf1fa60867c5889bd10f858761f9b80c48309ae"
           }
         ]
@@ -1250,10 +1250,10 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:391e86068670e201b6269ffe9905ed124b4f3a7044f0afb9b560615e74c5fadc",
+        "source_revision": "sha256:0b0cc99fae9daac951d562b94d846a30f7ed2716d7511f1767f70a2f15de1fc7",
         "sources": [
           {
-            "path": "pcc/frontends/cpp/include/variant",
+            "path": "pcc/include/cpp/variant",
             "sha256": "959d855876daeb224100e2d0a1b202717fde139473cd82ca036a74a90d6fc919"
           }
         ]
@@ -1276,10 +1276,10 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:31fb619513ff4ce2eb5ae14a306ef6de2f15c283a90bb2167dbf75f924f3a2d1",
+        "source_revision": "sha256:1f9f9a8116ba9208cdee9fc356bd6dbf12adfaa25f89b8dc5276aba9138f7dca",
         "sources": [
           {
-            "path": "pcc/frontends/cpp/include/optional",
+            "path": "pcc/include/cpp/optional",
             "sha256": "757158267f7d30f033dda34bc6b1551aad85f3c8bd98a65b73c9b47d6dab8438"
           }
         ]
@@ -1301,12 +1301,8 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:0a12cde00c62d9cd25acf0fc7615c4d7d60e978c583922f50c0d388dcecea975",
+        "source_revision": "sha256:08692e870e4381d9b81299b8378f6349e92e7207ceda84cdeeedc1935f898842",
         "sources": [
-          {
-            "path": "pcc/frontends/cpp/include/compare",
-            "sha256": "fe726fc3c90c07bdfd5d1cf022755809c650a028c9f35359006bab0749e51cff"
-          },
           {
             "path": "pcc/frontends/cpp/rewritten_comparisons.py",
             "sha256": "21d23ca4e01c4bcc4da4e21b74ada31cf06510cde343e487c5d3a1acca3379d1"
@@ -1314,6 +1310,10 @@
           {
             "path": "pcc/frontends/cpp/three_way_comparisons.py",
             "sha256": "32fbcf582b3e2241f416a37543b69b8241b3732252dfe1d3f1ec6c307d29bc99"
+          },
+          {
+            "path": "pcc/include/cpp/compare",
+            "sha256": "fe726fc3c90c07bdfd5d1cf022755809c650a028c9f35359006bab0749e51cff"
           }
         ]
       }
@@ -1430,7 +1430,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:6ecec053a18c4075194d466f6279073bfb8b512accb6ee6e84c1554e4a901aea",
+        "source_revision": "sha256:8ef26fd0f099a845de92ee9b762af47512427a792b1640da9dec0672d16d8460",
         "sources": [
           {
             "path": "pcc/frontends/cpp/builtins.py",
@@ -1441,15 +1441,15 @@
             "sha256": "c5e72b3873817d71b05b590f62dc917b89b48e2e1bf71eb312fc4eb2baf52e73"
           },
           {
-            "path": "pcc/frontends/cpp/include/cfloat",
+            "path": "pcc/include/cpp/cfloat",
             "sha256": "b11c5a05e149a4a77109387d09a3a47534ae8524fe390c39e267d7ab0e2c1424"
           },
           {
-            "path": "pcc/frontends/cpp/include/float.h",
+            "path": "pcc/include/cpp/float.h",
             "sha256": "27d14116f39245ce2e00d43227940e261e926cd38929368b8ce9a477126a7971"
           },
           {
-            "path": "pcc/frontends/cpp/include/limits",
+            "path": "pcc/include/cpp/limits",
             "sha256": "0da27f6955b7e5066d6093a7186627a69824e9b5412d3512ffc656a9bf0ab585"
           }
         ]
@@ -1560,23 +1560,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:81ebc55d69b034f066d5e3a9c68bcc6c2e45adb0a809f908ec704b5468c290c1",
+        "source_revision": "sha256:3676ff9af4501986083930bca51bfa57080ac5739d6cb70448b263ef86bbd608",
         "sources": [
           {
             "path": "pcc/frontends/cpp/builtins.py",
             "sha256": "896a83338f66988252944423eaeb77a17abbadc5dca0a65f93adb78b9a8f7f04"
-          },
-          {
-            "path": "pcc/frontends/cpp/include/__pcc_addressof.h",
-            "sha256": "2184d7e6d3e762c86ae27ca5fb8d87a0f0449befa7d86c0958232f2bae0e828c"
-          },
-          {
-            "path": "pcc/frontends/cpp/include/iterator",
-            "sha256": "304cca8a1766085e4fe9a0c721830009509b9b5e729f7c8e080bbe3f4c24b8a2"
-          },
-          {
-            "path": "pcc/frontends/cpp/include/vector",
-            "sha256": "84af6668834556530f1b151484b069a8a3254bee052e0a578bdc560a72827843"
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
@@ -1585,6 +1573,18 @@
           {
             "path": "pcc/frontends/cpp/template_defaults.py",
             "sha256": "79e92c69a640f80dacaa74df25066ef507522e7375ebcb8b12b594fc8516b426"
+          },
+          {
+            "path": "pcc/include/cpp/__pcc_addressof.h",
+            "sha256": "2184d7e6d3e762c86ae27ca5fb8d87a0f0449befa7d86c0958232f2bae0e828c"
+          },
+          {
+            "path": "pcc/include/cpp/iterator",
+            "sha256": "304cca8a1766085e4fe9a0c721830009509b9b5e729f7c8e080bbe3f4c24b8a2"
+          },
+          {
+            "path": "pcc/include/cpp/vector",
+            "sha256": "84af6668834556530f1b151484b069a8a3254bee052e0a578bdc560a72827843"
           }
         ]
       }
@@ -1605,7 +1605,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:83c0d08fafef54e2815bf4769b052fa6cd7b99844806f1724cbe90b192564dbb",
+        "source_revision": "sha256:a256e7d6202e1fe86a91a7bab124accbebf84d08af37805d2561d0b1b6e9094a",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_result_prvalues.py",
@@ -1614,10 +1614,6 @@
           {
             "path": "pcc/frontends/cpp/class_values.py",
             "sha256": "313bbddde988a6efc32b9c3a34b20090ef738bff0a94fb48b50808c655e3af2a"
-          },
-          {
-            "path": "pcc/frontends/cpp/include/type_traits",
-            "sha256": "0a8ce232dacac1df8c624f9abb76d8bbceac04b539ee72cdb9d4bdcc53e006b3"
           },
           {
             "path": "pcc/frontends/cpp/inheritance.py",
@@ -1638,6 +1634,10 @@
           {
             "path": "pcc/frontends/cpp/type_traits_queries.py",
             "sha256": "f880449fd351bc3bd1fbddf73e7969a51af5732a98358b425c17c207e201ab49"
+          },
+          {
+            "path": "pcc/include/cpp/type_traits",
+            "sha256": "0a8ce232dacac1df8c624f9abb76d8bbceac04b539ee72cdb9d4bdcc53e006b3"
           }
         ]
       }
@@ -1786,15 +1786,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e26fc4cfdf5099d3c222fa57114ed5590f39ae240d68e214a44b257c9b3e3ea7",
+        "source_revision": "sha256:0843d627f23ec8d098a135546b065d0691050a7449261f7f6460aa029e992e16",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_template_partials.py",
             "sha256": "a1e45a76a448fec91c0fb59ca4e5997c0e2487751da62a584d3fa1f17f1a2813"
-          },
-          {
-            "path": "pcc/frontends/cpp/include/utility",
-            "sha256": "eef75ebcac95a75745f44567040be4f5083ae90d7d3881217a01543aa9425345"
           },
           {
             "path": "pcc/frontends/cpp/pack_expansion.py",
@@ -1807,6 +1803,10 @@
           {
             "path": "pcc/frontends/cpp/variadic_templates.py",
             "sha256": "368c24735c04ce97ace75c8b903a12bb1b79bdb41fcc9471b8ade7ca98f36f40"
+          },
+          {
+            "path": "pcc/include/cpp/utility",
+            "sha256": "eef75ebcac95a75745f44567040be4f5083ae90d7d3881217a01543aa9425345"
           }
         ]
       }
@@ -1827,19 +1827,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:b556b7105108aeef75d7ad1803765d395bff06fa7d22a60e14338bad364cc497",
+        "source_revision": "sha256:56ed3072d85083a41dfd13d2024e2d5d5b19109e0da35240982ba57e36e668d5",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_values.py",
             "sha256": "356ef8d6cfaf8b13f688a1a05382ed3d84181e078a2447fd87a7d5fb9507ac32"
-          },
-          {
-            "path": "pcc/frontends/cpp/include/tuple",
-            "sha256": "dd8b66caa5fbe95641869f273d6a7d37cd6eb1edc38864250657a3694e592077"
-          },
-          {
-            "path": "pcc/frontends/cpp/include/utility",
-            "sha256": "eef75ebcac95a75745f44567040be4f5083ae90d7d3881217a01543aa9425345"
           },
           {
             "path": "pcc/frontends/cpp/pack_expansion.py",
@@ -1860,6 +1852,14 @@
           {
             "path": "pcc/frontends/cpp/templates.py",
             "sha256": "51e4257b8f3c36ba06f9d46266ef33b620d611cfccecec7fec8f50d2f6725fb9"
+          },
+          {
+            "path": "pcc/include/cpp/tuple",
+            "sha256": "dd8b66caa5fbe95641869f273d6a7d37cd6eb1edc38864250657a3694e592077"
+          },
+          {
+            "path": "pcc/include/cpp/utility",
+            "sha256": "eef75ebcac95a75745f44567040be4f5083ae90d7d3881217a01543aa9425345"
           }
         ]
       }
@@ -2514,18 +2514,18 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:bad623950f4c172d688a7e70044300798b7c5e7585cae176bed7536524ceb084",
+        "source_revision": "sha256:de2a09b94739c064cc55e168231a577f2498ea2e1425d4f782fc3a47e062281e",
         "sources": [
           {
-            "path": "pcc/frontends/cpp/include/complex",
+            "path": "pcc/include/cpp/complex",
             "sha256": "9844e41a95697dedfc9a3db043afef476652076f41a7816d51fd16fd5e82c5cc"
           },
           {
-            "path": "pcc/frontends/cpp/include/memory",
+            "path": "pcc/include/cpp/memory",
             "sha256": "d0e173f2ee26ac5bff47bcbccdb7788ce25c25879479ce200f2b399a9745759f"
           },
           {
-            "path": "pcc/frontends/cpp/include/vector",
+            "path": "pcc/include/cpp/vector",
             "sha256": "9aa4f7b9d11e31acd038c1bb6e58860e80ff04ba5b2df11353635524db947008"
           }
         ]
@@ -2615,16 +2615,8 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:1fa69c68716d7c11dc9bca1a4294960f88bad3ab44faa0edb9a9d7f3b0c0740d",
+        "source_revision": "sha256:eeb9dbb1dea2b71f2663b146e7c6fe69ffc18801cf8a8d88d4b2370a49fd88f5",
         "sources": [
-          {
-            "path": "pcc/frontends/cpp/include/type_traits",
-            "sha256": "0a8ce232dacac1df8c624f9abb76d8bbceac04b539ee72cdb9d4bdcc53e006b3"
-          },
-          {
-            "path": "pcc/frontends/cpp/include/utility",
-            "sha256": "eef75ebcac95a75745f44567040be4f5083ae90d7d3881217a01543aa9425345"
-          },
           {
             "path": "pcc/frontends/cpp/initialization_queries.py",
             "sha256": "2856f008daed42b6b32b245a3e9dd1c1b68e49b14a43b7a0fd65f7d92c7981af"
@@ -2632,6 +2624,14 @@
           {
             "path": "pcc/frontends/cpp/type_traits_queries.py",
             "sha256": "f880449fd351bc3bd1fbddf73e7969a51af5732a98358b425c17c207e201ab49"
+          },
+          {
+            "path": "pcc/include/cpp/type_traits",
+            "sha256": "0a8ce232dacac1df8c624f9abb76d8bbceac04b539ee72cdb9d4bdcc53e006b3"
+          },
+          {
+            "path": "pcc/include/cpp/utility",
+            "sha256": "eef75ebcac95a75745f44567040be4f5083ae90d7d3881217a01543aa9425345"
           }
         ]
       }
@@ -2650,18 +2650,18 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e60d55cf1b975bd14cccee75eddd3d71a694ff79289a863aaa2c983c4043450d",
+        "source_revision": "sha256:f6fe161874ec8e1e46aace03ba8670d55b38955bbdb3c1dc70c44c508d667b40",
         "sources": [
-          {
-            "path": "pcc/frontends/cpp/include/__pcc_function.h",
-            "sha256": "293f50bbbb3285e9c94468e63085264219c994e699c3a3fe38ad7e6377b76eb4"
-          },
           {
             "path": "pcc/frontends/cpp/include/__pcc_function_arity.h",
             "sha256": "960f31e26d8d94c5edc32c2252b6d5dfb2e4e983d96a0e4f40d31800411aa410"
           },
           {
-            "path": "pcc/frontends/cpp/include/functional",
+            "path": "pcc/include/cpp/__pcc_function.h",
+            "sha256": "293f50bbbb3285e9c94468e63085264219c994e699c3a3fe38ad7e6377b76eb4"
+          },
+          {
+            "path": "pcc/include/cpp/functional",
             "sha256": "bb28f6a35f40b19159ddd0bceb20f9642c1de0628319c5ced28fea12f620759d"
           }
         ]
@@ -2681,18 +2681,18 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:d7427fe8487e83f72e77614fd8a084b212f0f254d6e606765853a22733ebd640",
+        "source_revision": "sha256:6c1d129155878b62f94dc10171b95fe33c3e46306fac55ab2769375cc7da6ddb",
         "sources": [
           {
-            "path": "pcc/frontends/cpp/include/__pcc_hash_table.h",
+            "path": "pcc/include/cpp/__pcc_hash_table.h",
             "sha256": "a4966a67f3a07d044bf1874963d5876ee0efc03436d76a128fc8e28d940e4a4a"
           },
           {
-            "path": "pcc/frontends/cpp/include/unordered_map",
+            "path": "pcc/include/cpp/unordered_map",
             "sha256": "e8f434951dcd93f8f11a34a355ab95b3d531e71f0b31d62685af23c37bf687ff"
           },
           {
-            "path": "pcc/frontends/cpp/include/unordered_set",
+            "path": "pcc/include/cpp/unordered_set",
             "sha256": "efd512ca657708bd5b0d8dcca68f2b077bdd10f571bd2ea97b91e8f89d0eb6ba"
           }
         ]
@@ -2712,14 +2712,14 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:ee1367735f9d186a63a25cbe1785cb9570a005a8bebb2708294f92257bb5f402",
+        "source_revision": "sha256:79b6ef14d8b5b0dba900c3c303fb799e95106ee4ee207991e1eb854923d87f65",
         "sources": [
           {
-            "path": "pcc/frontends/cpp/include/__pcc_abs.h",
+            "path": "pcc/include/cpp/__pcc_abs.h",
             "sha256": "7d53f517928c6512f17928f0c0a6f90318f2350000f8805fa6d80e51c5e72945"
           },
           {
-            "path": "pcc/frontends/cpp/include/cstdlib",
+            "path": "pcc/include/cpp/cstdlib",
             "sha256": "97ed072d665f269cfabdf7629638b11bca664dffe15c4bd15ca82883bf3a1938"
           }
         ]
@@ -4727,14 +4727,14 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:2ca15a87b40e9e2b57d265d529dfd1270c10b38631d8e0fcdf43d86eeb2d6503",
+        "source_revision": "sha256:cf95551d5a2d10b082d1d79029ad065974da431b99450efa8a89857d8fdfd412",
         "sources": [
           {
-            "path": "pcc/frontends/cpp/include/cerrno",
+            "path": "pcc/include/cpp/cerrno",
             "sha256": "f9c56be98e23019a9b9d28c4d8cdba85b8bf1e3d20fd8cd2b389d00869e23867"
           },
           {
-            "path": "pcc/frontends/cpp/include/ctime",
+            "path": "pcc/include/cpp/ctime",
             "sha256": "6faac8d2012bd7afbca55b1ef620e9bac1355628576a46c8563e8249400d91d1"
           }
         ]
@@ -6025,14 +6025,14 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:d40d3d06e271c1756132671c8a87323b5e70d026150365708ea7f85ba0ac0986",
+        "source_revision": "sha256:9f681403644190a24fbe24c3c2170d69b2608725df81d93a35985d6097808da6",
         "sources": [
           {
-            "path": "pcc/frontends/cpp/include/cfenv",
+            "path": "pcc/include/cpp/cfenv",
             "sha256": "376a7724b11c857035c5803ab1ff37da5bc1fdde98cad0e5e80cf197b4df2e80"
           },
           {
-            "path": "pcc/frontends/cpp/include/fenv.h",
+            "path": "pcc/include/cpp/fenv.h",
             "sha256": "178a95f3c911339e3a576f562af6203ca1586c1842e45402416c64aa4da77a40"
           }
         ]
@@ -6089,12 +6089,8 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:b40190313a23884dac95cb60446bb2d560e5ae28433a48066d9699b1696a8bdb",
+        "source_revision": "sha256:2557ce9d8689820446f969a58bcdf6f63b898b264759303afb68618b6b074b1c",
         "sources": [
-          {
-            "path": "pcc/frontends/cpp/include/new",
-            "sha256": "196672df4f51b015cfb6319e37393a4643124312c998109df38d39da1ddfd791"
-          },
           {
             "path": "pcc/frontends/cpp/parser.py",
             "sha256": "dc5338a975d40913f8166f54143d066b731c0bee8875afc84be83d8294778856"
@@ -6102,6 +6098,10 @@
           {
             "path": "pcc/frontends/cpp/sema.py",
             "sha256": "084b4fb5ae48076c6a0ed738b3fc2828774b85978a2d961b08cc4bc8d042fb21"
+          },
+          {
+            "path": "pcc/include/cpp/new",
+            "sha256": "196672df4f51b015cfb6319e37393a4643124312c998109df38d39da1ddfd791"
           }
         ]
       }
@@ -6545,19 +6545,11 @@
       "scope": "Member and non-member shift lookup, protected put-area access through the derived receiver, narrow characters, strings and decimal integer insertion. Short writes and a null buffer set the failure state. Excludes user-defined overflow dispatch, other locales, formatting flags and exception masks.",
       "implementation": {
         "status": "supported",
-        "source_revision": "f3cd463a466af0bb4cf957d2407ae1faef4765e4",
+        "source_revision": "sha256:c6292467bc4d2be312925e609258442e49af75ed208773d2467ea6c20d172aaa",
         "sources": [
           {
             "path": "pcc/frontends/cpp/classes.py",
             "sha256": "22e3c3795da386b7d5be8b983eb2cacd9eb45484f3efdf95c2839542b1add3a1"
-          },
-          {
-            "path": "pcc/frontends/cpp/include/ostream",
-            "sha256": "efa44ac87dfeb4c5184b83030ec6707e5ba9fdf54de671f1197d94d3a1bccc5a"
-          },
-          {
-            "path": "pcc/frontends/cpp/include/streambuf",
-            "sha256": "3ef8b37940dc7e7d34183ae100ee77c457e4309da8211ddf7596685c096a6411"
           },
           {
             "path": "pcc/frontends/cpp/members.py",
@@ -6578,6 +6570,14 @@
           {
             "path": "pcc/frontends/cpp/types.py",
             "sha256": "bfcd978f2f64f8edbc777032aeff14fcd5d67284b476dd022bd075934d96c5e4"
+          },
+          {
+            "path": "pcc/include/cpp/ostream",
+            "sha256": "efa44ac87dfeb4c5184b83030ec6707e5ba9fdf54de671f1197d94d3a1bccc5a"
+          },
+          {
+            "path": "pcc/include/cpp/streambuf",
+            "sha256": "3ef8b37940dc7e7d34183ae100ee77c457e4309da8211ddf7596685c096a6411"
           }
         ]
       },
@@ -6639,7 +6639,7 @@
       "scope": "Normal construction from a C string, shared ownership, virtual what() and cleanup. A single ordinary same-class copy assignment returning a reference borrows its right operand first. Excludes string constructors.",
       "implementation": {
         "status": "supported",
-        "source_revision": "192a633678170a81310d81384a455b5ff4242957",
+        "source_revision": "sha256:d147e0781b8808892d42065ecd485175ce5f52e22ac4cea32ef957666340deac",
         "sources": [
           {
             "path": "pcc/frontends/cpp/builtins.py",
@@ -6654,20 +6654,20 @@
             "sha256": "46614f5fae89a683906eda8de780441cff34bcee1a478830acff6e941f72dfbb"
           },
           {
-            "path": "pcc/frontends/cpp/include/cstdlib",
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "4d0e8318d38c0cffd915adfd91b53b6f7459320c9f682cd5b886352b14bb9126"
+          },
+          {
+            "path": "pcc/include/cpp/cstdlib",
             "sha256": "b7601b526fa79af45213dc79c0f1914c2461da178e19ca9a2d64376abe12a39b"
           },
           {
-            "path": "pcc/frontends/cpp/include/exception",
+            "path": "pcc/include/cpp/exception",
             "sha256": "4bee62cd5e13500bc14e14b81eef8520505785ebd2647b0c95008bb634b3cd9a"
           },
           {
-            "path": "pcc/frontends/cpp/include/stdexcept",
+            "path": "pcc/include/cpp/stdexcept",
             "sha256": "7717550ef63856c06baaee61c353936c5b6de0cad578971bee78e5cd765a6e6f"
-          },
-          {
-            "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "4d0e8318d38c0cffd915adfd91b53b6f7459320c9f682cd5b886352b14bb9126"
           }
         ]
       },
@@ -6764,10 +6764,10 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:77ffb31c72e0c070f0854d0d6c05ee0b3bf87cdbab028cefb36746a0b1f22792",
+        "source_revision": "sha256:f77ba103562ba0f938cb2413e2e354651191ad5cf70033881f97e8de12daeaf2",
         "sources": [
           {
-            "path": "pcc/frontends/cpp/include/forward_list",
+            "path": "pcc/include/cpp/forward_list",
             "sha256": "1b06617ff9746ed3b84376d8c2ff95dc5c7018133ed9ed9970eec686f5cca893"
           }
         ]
@@ -6788,86 +6788,86 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:2288fb184f69a6beebb53ced24e0d24c87c95d34d73f7c8d60524aafeb1a8def",
+        "source_revision": "sha256:9e7267478e7aa71217daed383289dc88aa2664a09875d0849eb01ebb605cfe85",
         "sources": [
           {
-            "path": "pcc/frontends/cpp/include-darwin/Availability.h",
+            "path": "pcc/include/darwin/Availability.h",
             "sha256": "4b75c3c8e4a86a4fce6369e5dbd6a3b6e98ea07648510dccd79b2b29cee95850"
           },
           {
-            "path": "pcc/frontends/cpp/include-darwin/AvailabilityMacros.h",
+            "path": "pcc/include/darwin/AvailabilityMacros.h",
             "sha256": "bf4538761b87ac6ecf5d8fd430554bbf894324e23ffb156e73f49f8e062f1a2a"
           },
           {
-            "path": "pcc/frontends/cpp/include-darwin/sys/sysctl.h",
+            "path": "pcc/include/darwin/sys/sysctl.h",
             "sha256": "7f3f91499fee80af0c329d314cdd88692437494a027235ba9f4796917f60f6c3"
           },
           {
-            "path": "pcc/frontends/cpp/include/arpa/inet.h",
+            "path": "pcc/include/cpp/arpa/inet.h",
             "sha256": "39a49750dd331e7efb80cd13f219861b39c3fd0cd5c751dfd7dae43260bccebd"
           },
           {
-            "path": "pcc/frontends/cpp/include/ciso646",
+            "path": "pcc/include/cpp/ciso646",
             "sha256": "51d05bfb8293df516c03ceaa4db0285f862eef992eed0ab6a5fb3c483b3ca519"
           },
           {
-            "path": "pcc/frontends/cpp/include/ifaddrs.h",
+            "path": "pcc/include/cpp/ifaddrs.h",
             "sha256": "c12bd87582c92eadffefc8df859944db9af59fe705a0699dd91023f066aa244c"
           },
           {
-            "path": "pcc/frontends/cpp/include/net/if.h",
+            "path": "pcc/include/cpp/net/if.h",
             "sha256": "d974212d570552aed4853f75d13d896a54403ddd0ee3b45f7e9d7a7b7846effd"
           },
           {
-            "path": "pcc/frontends/cpp/include/netdb.h",
+            "path": "pcc/include/cpp/netdb.h",
             "sha256": "f5bff65110ba7e0843b1c1a3bd3c40a7b98dfc3654fc33ed6739e03cfa4da7bf"
           },
           {
-            "path": "pcc/frontends/cpp/include/netinet/in.h",
+            "path": "pcc/include/cpp/netinet/in.h",
             "sha256": "cd7f84cb9ef76fc0bc9313edf1ea00506c22cc5e95f1db82e512b9638a866900"
           },
           {
-            "path": "pcc/frontends/cpp/include/netinet/tcp.h",
+            "path": "pcc/include/cpp/netinet/tcp.h",
             "sha256": "b1907b91d01c04e132f462a0499d1ac854de1c2904a77afe9f6fe5ac808cb39c"
           },
           {
-            "path": "pcc/frontends/cpp/include/poll.h",
+            "path": "pcc/include/cpp/poll.h",
             "sha256": "bebdd880f85a8e4709ad0f00b45df869233f74b2f2e2d04eb7eba75a81b9dc32"
           },
           {
-            "path": "pcc/frontends/cpp/include/semaphore.h",
+            "path": "pcc/include/cpp/semaphore.h",
             "sha256": "b6c995449ecd55a19e67fae0f0cdd76e414ce8d3786dea470e035cf584fa2fb6"
           },
           {
-            "path": "pcc/frontends/cpp/include/strings.h",
+            "path": "pcc/include/cpp/strings.h",
             "sha256": "d1dd0a3db09ce010de0d126ef81e4918d966ac3f6e54cca63a7e951170a1134c"
           },
           {
-            "path": "pcc/frontends/cpp/include/sys/ioctl.h",
+            "path": "pcc/include/cpp/sys/ioctl.h",
             "sha256": "a67be8e4e42a6f36f182aebfd77817e18efa231a7143e133b5ce245c955e850f"
           },
           {
-            "path": "pcc/frontends/cpp/include/sys/random.h",
+            "path": "pcc/include/cpp/sys/random.h",
             "sha256": "9ed7ee84b57c1e4e1be13dd9f9c67aee2445183c43c89efd858f38868621c949"
           },
           {
-            "path": "pcc/frontends/cpp/include/sys/resource.h",
+            "path": "pcc/include/cpp/sys/resource.h",
             "sha256": "17e620d26597549ec73bebb2976cd3a077b9f5942dd9fcb780e6354b538876a8"
           },
           {
-            "path": "pcc/frontends/cpp/include/sys/socket.h",
+            "path": "pcc/include/cpp/sys/socket.h",
             "sha256": "275ac81e6f33c60fdfe58e761b0ae3345eef432162ad4894c6d1f1d8484d1786"
           },
           {
-            "path": "pcc/frontends/cpp/include/sys/uio.h",
+            "path": "pcc/include/cpp/sys/uio.h",
             "sha256": "b02a5683e68fd1083c3e594f3dc073b42c0df6abbbc60fd7270e517fcce35f49"
           },
           {
-            "path": "pcc/frontends/cpp/include/sys/un.h",
+            "path": "pcc/include/cpp/sys/un.h",
             "sha256": "07bc1c75e0b882addf5fe356758105eff464cbd75e77cade0b9695a216c4dd67"
           },
           {
-            "path": "pcc/frontends/cpp/include/sys/utsname.h",
+            "path": "pcc/include/cpp/sys/utsname.h",
             "sha256": "04515271bc32939951dd4527a1eeebf18aa2b98074ee25196316b8db81524b12"
           }
         ]

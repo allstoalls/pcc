@@ -317,7 +317,7 @@ def test_collect_during_list_op_keeps_list_and_collector_live(
         """.replace("__GC_KIND__", gc_kind)
         .replace("__ARM_REMOVE__", "1" if phase == "remove" else "0")
         .replace("__ARM_CONTAINS__", "1" if phase == "contains" else "0"),
-        extra_include_dirs=(REPO_ROOT / "utils" / "fake_libc_include",),
+        extra_include_dirs=(REPO_ROOT / "pcc/include/python",),
     )
     run = subprocess.run(
         [str(executable)], capture_output=True, text=True, timeout=60
@@ -634,7 +634,7 @@ def test_collect_during_set_add_update_discard_keeps_set_consistent(
                 return 0;
             }
         """.replace("__GC_KIND__", gc_kind),
-        extra_include_dirs=(REPO_ROOT / "utils" / "fake_libc_include",),
+        extra_include_dirs=(REPO_ROOT / "pcc/include/python",),
     )
     run = subprocess.run(
         [str(executable)], capture_output=True, text=True, timeout=60
@@ -1019,7 +1019,7 @@ def test_collect_during_update_and_delete_keeps_container_consistent(
                 return 0;
             }
         """.replace("__GC_KIND__", gc_kind),
-        extra_include_dirs=(REPO_ROOT / "utils" / "fake_libc_include",),
+        extra_include_dirs=(REPO_ROOT / "pcc/include/python",),
     )
     run = subprocess.run(
         [str(executable)], capture_output=True, text=True, timeout=60
@@ -1313,7 +1313,7 @@ def test_collect_during_insert_keeps_fresh_entry_alive_on_every_backend(
                 return 0;
             }
         """.replace("__GC_KIND__", gc_kind),
-        extra_include_dirs=(REPO_ROOT / "utils" / "fake_libc_include",),
+        extra_include_dirs=(REPO_ROOT / "pcc/include/python",),
     )
     run = subprocess.run(
         [str(executable)], capture_output=True, text=True, timeout=60

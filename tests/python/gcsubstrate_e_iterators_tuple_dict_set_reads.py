@@ -246,7 +246,7 @@ def test_set_add_commits_key_hash_and_counters_under_graph_lock():
 
 
 def test_strict_cext_managed_dealloc_flag_matches_public_bit62_abi():
-    header = (REPO_ROOT / "utils" / "fake_libc_include" / "Python.h").read_text(encoding="utf-8")
+    header = (REPO_ROOT / "pcc/include/python/Python.h").read_text(encoding="utf-8")
     flags = {name: 1 << int(shift) for name, shift in
              _re.findall(r"#define (P\w+_TPFLAGS_\w+) \(1UL << (\d+)\)", header)}
     managed = flags["PCC_TPFLAGS_MANAGED_DEALLOC"]

@@ -193,7 +193,7 @@ def test_io_ready_fixture_uses_target_descriptor_abi(tmp_path, fixture, target):
         [TranslationUnit(path.name, str(path), CACHED_POOL_ROOT_PROBE + path.read_text())],
         use_compile_cache=False, use_system_cpp=False,
         include_dirs=[str(root / "pcc/runtime/include"), str(root / "pcc/runtime/src"),
-                      str(NATIVE_FIXTURES), str(root / "utils/fake_libc_include")],
+                      str(NATIVE_FIXTURES), str(root / "pcc/include/c")],
     )
     obj = tmp_path / "witness.o"
     obj.write_bytes(emit_owned_object(units[0][1], target))

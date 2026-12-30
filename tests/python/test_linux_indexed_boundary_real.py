@@ -93,7 +93,7 @@ long boundary_answer(void) {
         units = evaluator.compile_translation_units(
             [TranslationUnit("boundary.c", "boundary.c", source)],
             use_system_cpp=False, use_compile_cache=False,
-            include_dirs=[str(ROOT / "utils/fake_libc_include")],
+            include_dirs=[str(ROOT / "pcc/include/c")],
         )
         assert len(units) == 1
         return units[0][1]

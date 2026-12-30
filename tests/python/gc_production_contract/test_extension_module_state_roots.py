@@ -112,7 +112,7 @@ def _extension_module_state_exe(tmp_path_factory):
         "-shared",
         "-fPIC",
         "-I",
-        str(REPO_ROOT / "utils" / "fake_libc_include"),
+        str(REPO_ROOT / "pcc/include/python"),
         "-I",
         str(REPO_ROOT / "pcc" / "runtime" / "include"),
         str(src),
@@ -218,7 +218,7 @@ def test_extension_module_state_roots(tmp_path, request):
         tmp_path, _EXTENSION_SOURCE + _STATIC_MODULE_DRIVER,
         request.getfixturevalue("pcc_runtime_archive"), compile_python,
         readback=_STATIC_READBACK,
-        include_dirs=(REPO_ROOT / "utils" / "fake_libc_include",),
+        include_dirs=(REPO_ROOT / "pcc/include/python",),
     )
     assert run.returncode == 0, run.stderr
     assert run.stdout.splitlines() == ["0", "2", "3", "4"], run.stdout

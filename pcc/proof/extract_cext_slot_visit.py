@@ -8,7 +8,7 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized,validate_bindings
 
 ROOT=Path(extract.RUNTIME)
-HEADER=ROOT.parents[2]/"utils/fake_libc_include/Python.h"
+HEADER=ROOT.parents[2]/"pcc/include/python/Python.h"
 PINS={'py_capi_visit_runtime.py': {'_visit_cext': 'e73f8fc9fccc0c78098334c1963e1d306be4f831ccac631ce5fb16a7c2261c2e',
                               'pcc_capi_visit_cext_object_slot_ref': '427e9850cce1ef1e1c52d7d41b21900285a841a079e69d800c5d2f71572bb0a6',
                               'pcc_capi_visit_slot': '6bf1e20a1a745d5a7dd9122fc4ef61ded4d2592d2d824ffa1b8648f0e44d6960',

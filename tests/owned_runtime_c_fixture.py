@@ -133,7 +133,7 @@ def link_c_harness(
              for source in (*extra_sources, harness)],
             use_system_cpp=False, use_compile_cache=False,
             include_dirs=[str(ROOT / "pcc/runtime/include"),
-                          *extra_include_dirs, str(ROOT / "utils/fake_libc_include")],
+                          *extra_include_dirs, str(ROOT / "pcc/include/c")],
             cpp_args=["-D" + value for value in defines],
         )
         # Darwin also needs the explicit runtime archive. Linux's implicit

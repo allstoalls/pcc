@@ -25,7 +25,7 @@ Owned surface (stable C ABI names):
          pcc_capi_type_object_issubclass, pcc_capi_class_to_type,
          pcc_capi_type_to_class, pcc_capi_type_has_class
 
-The token struct mirrors fake_libc_include/Python.h ``_typeobject`` through
+The token struct mirrors pcc/include/python/Python.h ``_typeobject`` through
 tp_vectorcall (52 x 8-byte words = 416 bytes).  Only ob_base {refcount=1,
 type_tag=0, flags=0}, tp_name, tp_flags and tp_base are set; everything else
 is zero.

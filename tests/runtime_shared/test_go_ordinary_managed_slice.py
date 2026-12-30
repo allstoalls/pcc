@@ -54,7 +54,7 @@ def test_go_ordinary_managed_slice_native(tmp_path, monkeypatch):
             use_system_cpp=False,use_compile_cache=False,
             cpp_args=["-DOBSERVE="+generic_symbol,"-DCACHE="+cache_symbol,
                       "-DCPUID="+function_symbol("cpuid","internal/cpu")],
-            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"utils/fake_libc_include")])
+            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"pcc/include/c")])
         # The owned C executable route provides actual ordinary runtime startup;
         # never link the managed slice through Go's bare syscall-only _start.
         executable=tmp_path/"observe-ordinary-go-slice"
@@ -126,7 +126,7 @@ def test_locked_bytealg_make_no_zero_ordinary_consumer_native(tmp_path, monkeypa
             [TranslationUnit(fixture.name,str(fixture),fixture.read_text())],
             use_system_cpp=False,use_compile_cache=False,
             cpp_args=["-DOBSERVE="+symbol,"-DMAKE="+binding.symbol],
-            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"utils/fake_libc_include")])
+            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"pcc/include/c")])
         executable=tmp_path/"observe-make-no-zero"
         evaluator.emit_executable(units,str(executable),
             link_args=[str(consumer_obj),str(producer_obj),str(local),str(archive)])
@@ -195,7 +195,7 @@ def test_locked_full_byte_compare_ordinary_native(tmp_path, monkeypatch):
         evaluator=CEvaluator(backend="self",target_triple=TARGET)
         units=evaluator.compile_translation_units([TranslationUnit(fixture.name,str(fixture),fixture.read_text())],
             use_system_cpp=False,use_compile_cache=False,cpp_args=macros,
-            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"utils/fake_libc_include")])
+            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"pcc/include/c")])
         executable=tmp_path/"observe-full-byte-compare"
         evaluator.emit_executable(units,str(executable),link_args=[*(str(path) for path in objects),str(local),str(archive)])
     argv=((),("a",),("b",),("s",),("t",))
@@ -257,7 +257,7 @@ def test_locked_full_byte_count_ordinary_native(tmp_path, monkeypatch):
         evaluator=CEvaluator(backend="self",target_triple=TARGET)
         units=evaluator.compile_translation_units([TranslationUnit(fixture.name,str(fixture),fixture.read_text())],
             use_system_cpp=False,use_compile_cache=False,cpp_args=macros,
-            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"utils/fake_libc_include")])
+            include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"pcc/include/c")])
         executable=tmp_path/"observe-full-byte-count"
         evaluator.emit_executable(units,str(executable),link_args=[*(str(path) for path in objects),str(local),str(archive)])
     argv=((),("a",),("b",),("c",))
@@ -320,7 +320,7 @@ def test_exact_full_byte_equal_ordinary_native(tmp_path, monkeypatch):
             units=evaluator.compile_translation_units([TranslationUnit(fixture.name,str(fixture),fixture.read_text())],
                 use_system_cpp=False,use_compile_cache=False,cpp_args=["-DPCC_EQUAL_MODE="+str(mode),"-DOBSERVE="+symbol,
                     "-DMAKE="+make.symbol,"-DEQUAL="+equal],
-                include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"utils/fake_libc_include")])
+                include_dirs=[str(ROOT/"pcc/runtime/include"),str(ROOT/"pcc/include/c")])
             executable=tmp_path/name
             evaluator.emit_executable(units,str(executable),link_args=[str(path),str(tmp_path/"MAKE.o"),
                 str(tmp_path/"COMPARE.o"),str(local),str(archive)])

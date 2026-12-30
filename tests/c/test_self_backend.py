@@ -10747,7 +10747,7 @@ bb0:
 
 @pytest.mark.xdist_group(name="self-backend-host-native")
 def test_self_backend_runs_c_float_nan_builtin_as_math_h_nan(tmp_path):
-    # `NAN` in utils/fake_libc_include/math.h expands to `__builtin_nanf("")`
+    # `NAN` in pcc/include/c/math.h expands to `__builtin_nanf("")`
     # and `isnan` to `__builtin_isnan`; the own preprocessor drops system
     # headers, so spell the expansions out. The constant reaches the backend
     # as `bitcast (i32 2143289344 to float)`, both stored directly into a

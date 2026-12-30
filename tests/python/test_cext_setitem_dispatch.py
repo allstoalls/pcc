@@ -162,7 +162,7 @@ def _compile_extension(tmp_path: Path) -> Path:
         "-shared",
         "-fPIC",
         "-I",
-        str(REPO / "utils" / "fake_libc_include"),
+        str(REPO / "pcc/include/python"),
         "-I",
         str(REPO / "pcc" / "runtime" / "include"),
         str(source),
