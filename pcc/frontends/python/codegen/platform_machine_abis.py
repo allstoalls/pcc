@@ -459,4 +459,5 @@ C_LIBRARY_ABIS = {
     "__cxa_thread_atexit_impl": ("(c_ptr,c_ptr,c_ptr)", "c_int32"),
     "pcc_stdio_fdopen": ("(c_int64,c_ptr,c_int64,c_int64)", "c_ptr"),
     "mkstemp": ("(c_ptr,)", "c_int32"),
+    "if_nametoindex": ("(c_ptr,)", "c_int32"),
 }

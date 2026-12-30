@@ -24,7 +24,8 @@ fgetpos fgets fileno floor floorf floorl fma fmaf fmax fmaxf fmin fminf fmod
 fmodf fmodl fopen fprintf fputs fputwc fputws fread frexp frexpf fseek fseeko
 fsetpos ftell ftello fwrite getc getchar getdelim getentropy getenv getline
 getpeername getsockname getsockopt gettimeofday gmtime gmtime_r htonl htons
-hypot hypotf ilogb ilogbf imaxabs index isalnum isalpha isblank iscntrl isdigit
+hypot hypotf if_indextoname if_nametoindex ilogb ilogbf imaxabs index inet_addr inet_aton inet_ntoa
+inet_ntop inet_pton isalnum isalpha isblank iscntrl isdigit
 isgraph islower isprint ispunct isspace isupper iswalnum iswalpha iswcntrl
 iswblank iswctype iswpunct iswxdigit wctype
 iswdigit iswgraph iswlower iswprint iswspace iswupper isxdigit labs ldexp

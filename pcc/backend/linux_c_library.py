@@ -27,30 +27,32 @@ _NAMES = """
     fprintf fputc fputs fputwc fputws fread free freopen frexp frexpf fscanf fseek fseeko fsetpos
     fstat fsync ftell ftello ftruncate fwrite getauxval getc getchar getcwd getdelim getentropy
     getenv geteuid getgid getline getpagesize getpeername getpid getpwuid getrlimit getrusage
-    getsockname getsockopt gettimeofday getuid gmtime gmtime_r htonl htons hypot hypotf ilogb ilogbf
-    imaxabs index ioctl isalnum isalpha isatty isblank iscntrl isdigit isgraph islower isprint
-    ispunct isspace isupper iswalnum iswalpha iswblank iswcntrl iswctype iswdigit iswgraph iswlower
-    iswprint iswpunct iswspace iswupper iswxdigit isxdigit kill labs ldexp ldexpf listen llabs
-    llrint llrintf llround llroundf localeconv localtime localtime_r log log10 log10f log1p log1pf
-    log2 log2f logb logbf logf lrint lrintf lround lroundf lseek lstat madvise malloc
-    malloc_usable_size mblen mbrlen mbrtowc mbsinit mbsrtowcs mbstowcs mbtowc memalign memchr memcmp
-    memcpy memmem memmove mempcpy memrchr memset mkdir mkdtemp mkstemp mktime mmap modf modff
-    mprotect munmap nan nanf nanosleep nearbyint nearbyintf nextafter nextafterf ntohl ntohs open
-    opendir pclose perror pipe poll popen posix_memalign pow powf pread printf
-    pthread_cond_broadcast pthread_cond_destroy pthread_cond_init pthread_cond_signal
-    pthread_cond_timedwait pthread_cond_wait pthread_create pthread_detach pthread_equal
-    pthread_getspecific pthread_join pthread_key_create pthread_key_delete pthread_mutex_destroy
-    pthread_mutex_init pthread_mutex_lock pthread_mutex_trylock pthread_mutex_unlock pthread_once
-    pthread_rwlock_destroy pthread_rwlock_init pthread_rwlock_rdlock pthread_rwlock_tryrdlock
-    pthread_rwlock_trywrlock pthread_rwlock_unlock pthread_rwlock_wrlock pthread_self
-    pthread_setspecific pthread_sigmask putc putchar puts putwc putwchar pwrite qsort quick_exit
-    raise rand read readdir readlink realloc recv remainder remainderf remove remquo remquof rename
-    rewind rewinddir rindex rint rintf rmdir round roundf scalbln scalblnf scalbn scalbnf scanf
-    sched_yield select sem_close sem_destroy sem_getvalue sem_init sem_open sem_post sem_timedwait
-    sem_trywait sem_unlink sem_wait send setbuf setenv setitimer setlocale setpgid setrlimit
-    setsockopt setvbuf shm_open shm_unlink shutdown sigaction sigaddset sigdelset sigemptyset sigfillset sigismember
-    signal sigpending sigprocmask sigsuspend sin sinf sinh sinhf sleep snprintf socket sprintf sqrt
-    sqrtf srand sscanf stat stderr stdin stdout stpcpy stpncpy strcasecmp strcasestr strcat strchr
+    getsockname getsockopt gettimeofday getuid gmtime gmtime_r htonl htons hypot hypotf if_indextoname
+    if_nametoindex ilogb ilogbf
+    imaxabs in6addr_any in6addr_loopback index inet_addr inet_aton inet_ntoa inet_ntop inet_pton
+    ioctl isalnum isalpha isatty isblank iscntrl isdigit isgraph islower isprint ispunct isspace
+    isupper iswalnum iswalpha iswblank iswcntrl iswctype iswdigit iswgraph iswlower iswprint
+    iswpunct iswspace iswupper iswxdigit isxdigit kill labs ldexp ldexpf listen llabs llrint llrintf
+    llround llroundf localeconv localtime localtime_r log log10 log10f log1p log1pf log2 log2f logb
+    logbf logf lrint lrintf lround lroundf lseek lstat madvise malloc malloc_usable_size mblen
+    mbrlen mbrtowc mbsinit mbsrtowcs mbstowcs mbtowc memalign memchr memcmp memcpy memmem memmove
+    mempcpy memrchr memset mkdir mkdtemp mkstemp mktime mmap modf modff mprotect munmap nan nanf
+    nanosleep nearbyint nearbyintf nextafter nextafterf ntohl ntohs open opendir pclose perror pipe
+    poll popen posix_memalign pow powf pread printf pthread_cond_broadcast pthread_cond_destroy
+    pthread_cond_init pthread_cond_signal pthread_cond_timedwait pthread_cond_wait pthread_create
+    pthread_detach pthread_equal pthread_getspecific pthread_join pthread_key_create
+    pthread_key_delete pthread_mutex_destroy pthread_mutex_init pthread_mutex_lock
+    pthread_mutex_trylock pthread_mutex_unlock pthread_once pthread_rwlock_destroy
+    pthread_rwlock_init pthread_rwlock_rdlock pthread_rwlock_tryrdlock pthread_rwlock_trywrlock
+    pthread_rwlock_unlock pthread_rwlock_wrlock pthread_self pthread_setspecific pthread_sigmask
+    putc putchar puts putwc putwchar pwrite qsort quick_exit raise rand read readdir readlink
+    realloc recv remainder remainderf remove remquo remquof rename rewind rewinddir rindex rint
+    rintf rmdir round roundf scalbln scalblnf scalbn scalbnf scanf sched_yield select sem_close
+    sem_destroy sem_getvalue sem_init sem_open sem_post sem_timedwait sem_trywait sem_unlink
+    sem_wait send setbuf setenv setitimer setlocale setpgid setrlimit setsockopt setvbuf shm_open
+    shm_unlink shutdown sigaction sigaddset sigdelset sigemptyset sigfillset sigismember signal
+    sigpending sigprocmask sigsuspend sin sinf sinh sinhf sleep snprintf socket sprintf sqrt sqrtf
+    srand sscanf stat stderr stdin stdout stpcpy stpncpy strcasecmp strcasestr strcat strchr
     strchrnul strcmp strcoll strcpy strcspn strdup strerror strerror_r strftime strlcat strlcpy
     strlen strncasecmp strncat strncmp strncpy strndup strnlen strpbrk strrchr strsep strspn strstr
     strtod strtof strtoimax strtok strtok_r strtol strtoll strtoul strtoull strtoumax strxfrm

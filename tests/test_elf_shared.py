@@ -233,7 +233,7 @@ def test_published_names_are_the_runtime_modules_c_functions():
             for node in ast.walk(tree):
                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id in (
                         "c_abi_export", "c_abi_typed_export", "c_abi_variadic_export", "define_global_i64",
-                        "define_global_ptr_null", "define_global_ptr_to_global"):
+                        "define_global_i64_array", "define_global_ptr_null", "define_global_ptr_to_global"):
                     defined.add(ast.literal_eval(node.args[0]))
         internal = {"_start"}
         if machine is None:

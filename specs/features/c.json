@@ -56,6 +56,11 @@
       "id": "posix.errno",
       "title": "errno.h: system error numbers",
       "url": "https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/errno.h.html"
+    },
+    {
+      "id": "posix.arpa-inet",
+      "title": "arpa/inet.h: definitions for internet operations",
+      "url": "https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/arpa_inet.h.html"
     }
   ],
   "features": [
@@ -313,6 +318,39 @@
           {
             "path": "utils/fake_libc_include/errno.h",
             "sha256": "1b73a4b22695e469808d55009a60f0290b57d43b15212eb77083ee166f850381"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.posix.internet-text",
+      "title": "Internet addresses as text",
+      "chapter_ids": [
+        "posix.arpa-inet"
+      ],
+      "scope": "inet_pton, inet_ntop, inet_ntoa, inet_aton and inet_addr of pcc's own C library on macOS and Linux. 633 texts and 216 addresses give the results of the macOS library, with its leading zeros and its interface names in link-local addresses. On Linux the texts that glibc refuses are refused, and if_nametoindex and if_indextoname ask the kernel.",
+      "tests": [
+        "tests/c/test_internet_text_functions.py",
+        "tests/python/test_freestanding_linux_interfaces.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:63c6ab201a2729b8875809f1c1ea6a154f3bf38ba2c0944b36cbdc8ee15ea0c1",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/freestanding_internet_text.py",
+            "sha256": "7aab755bd6a935cd21510ad1a74bf3ca62c8d23d068d3d8099efc802a34244af"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_linux_interfaces.py",
+            "sha256": "d965dedfb0bed313dd8e447850a6131e8947f37e66aa937591732821940403a9"
+          },
+          {
+            "path": "utils/fake_libc_include/arpa/inet.h",
+            "sha256": "9abb27d4a05af2c8dcfd1a189270a334a4300def4460c08bdc7a4316ab3d8dab"
           }
         ]
       },

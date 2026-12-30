@@ -25,6 +25,7 @@ _host_statistics64 _mach_host_self _mach_port_deallocate _mach_task_self_
 _mach_absolute_time _mach_timebase_info _task_info _proc_pidinfo
 _semaphore_create _semaphore_destroy _semaphore_signal _semaphore_signal_all
 _semaphore_wait _semaphore_wait_signal _semaphore_timedwait _semaphore_timedwait_signal
+_sem_close _sem_destroy _sem_getvalue _sem_init _sem_open _sem_post _sem_trywait _sem_unlink _sem_wait
 __FE_DFL_ENV _feclearexcept _fegetenv _fegetexceptflag _fegetround
 _feholdexcept _feraiseexcept _fesetenv _fesetexceptflag _fesetround
 _fetestexcept _feupdateenv
@@ -46,6 +47,7 @@ _accept _bind _connect _getaddrinfo _freeaddrinfo _gai_strerror
 _gethostbyaddr _gethostbyname _gethostname _getnameinfo _getpeername
 _getprotobyname _getservbyname _getservbyport _hstrerror
 _if_freenameindex _if_indextoname _if_nameindex _if_nametoindex
+_getifaddrs _freeifaddrs _h_errno
 _getsockname _getsockopt _kevent _kqueue _listen _poll _recv _recvfrom
 _recvmsg _select _send _sendfile _sendmsg _sendto _sethostname _setsockopt
 _shutdown _socket _socketpair
@@ -59,7 +61,7 @@ _seteuid _setgid _setgroups _setpgid _setpriority _setregid _setreuid
 _setrlimit _setsid _setuid _sigaction _sigaddset _sigaltstack _sigdelset
 _sigemptyset _sigfillset _sigismember
 _siginterrupt _signal _sigpending _sigprocmask _sigsuspend _sigwait _sysconf
-_sysctlbyname _system _uname _wait4 _waitid _waitpid
+_sysctl _sysctlbyname _system _uname _wait4 _waitid _waitpid
 _posix_spawn _posix_spawn_file_actions_addchdir_np
 _posix_spawn_file_actions_addclose _posix_spawn_file_actions_adddup2
 _posix_spawn_file_actions_addopen _posix_spawn_file_actions_destroy

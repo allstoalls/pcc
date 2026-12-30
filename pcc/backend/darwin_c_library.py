@@ -15,28 +15,29 @@ _exp2 _exp2f _expf _explicit_bzero _expm1 _expm1f _fabs _fabsf _fclose _fdim _fd
 _ferror _fflush _fgetc _fgetpos _fgets _fileno _floor _floorf _fma _fmaf _fmax _fmaxf _fmin _fminf
 _fmod _fmodf _fnmatch _fopen _fprintf _fputc _fputs _fputwc _fputws _fread _free _freopen _frexp
 _frexpf _fscanf _fseek _fseeko _fsetpos _ftell _ftello _fwrite _getc _getchar _getdelim _getenv
-_getline _gmtime _gmtime_r _htonl _htons _hypot _hypotf _ilogb _ilogbf _imaxabs _index _isalnum
-_isalpha _isblank _iscntrl _isdigit _isgraph _islower _isprint _ispunct _isspace _isupper _iswalnum
-_iswalpha _iswblank _iswcntrl _iswctype _iswdigit _iswgraph _iswlower _iswprint _iswpunct _iswspace
-_iswupper _iswxdigit _isxdigit _labs _ldexp _ldexpf _llabs _llrint _llrintf _llround _llroundf
-_localeconv _localtime _localtime_r _log _log10 _log10f _log1p _log1pf _log2 _log2f _logb _logbf
-_logf _lrint _lrintf _lround _lroundf _malloc _malloc_usable_size _mblen _mbrlen _mbrtowc _mbsinit
-_mbsrtowcs _mbstowcs _mbtowc _memalign _memchr _memcmp _memcpy _memmem _memmove _mempcpy _memrchr
-_memset _mkdtemp _mkstemp _mktime _modf _modff _nan _nanf _nearbyint _nearbyintf _nextafter
-_nextafterf _nl_langinfo _ntohl _ntohs _pclose _perror _popen _posix_memalign _pow _powf _printf
-_putc _putchar _puts _putwc _putwchar _qsort _quick_exit _rand _realloc _remainder _remainderf
-_remove _remquo _remquof _rewind _rindex _rint _rintf _round _roundf _scalbln _scalblnf _scalbn
-_scalbnf _scanf _setbuf _setenv _setlocale _setvbuf _sin _sinf _sinh _sinhf _sleep _snprintf
-_sprintf _sqrt _sqrtf _srand _sscanf _stderr _stdin _stdout _stpcpy _stpncpy _strcasecmp _strcasestr
-_strcat _strchr _strchrnul _strcmp _strcoll _strcpy _strcspn _strdup _strerror _strerror_r _strftime
-_strlcat _strlcpy _strlen _strncasecmp _strncat _strncmp _strncpy _strndup _strnlen _strpbrk
-_strrchr _strsep _strspn _strstr _strtod _strtof _strtoimax _strtok _strtok_r _strtol _strtoll
-_strtoul _strtoull _strtoumax _strxfrm _tan _tanf _tanh _tanhf _time _timegm _tmpfile _tmpnam
-_tolower _toupper _towlower _towupper _trunc _truncf _ungetc _unsetenv _usleep _vfprintf _vfscanf
-_vprintf _vscanf _vsnprintf _vsprintf _vsscanf _wcrtomb _wcscat _wcschr _wcscmp _wcscoll _wcscpy
-_wcscspn _wcslen _wcsncat _wcsncmp _wcsncpy _wcspbrk _wcsrchr _wcsrtombs _wcsspn _wcsstr _wcstod
-_wcstof _wcstok _wcstol _wcstoll _wcstombs _wcstoul _wcstoull _wcsxfrm _wctob _wctomb _wctype
-_wcwidth _wmemchr _wmemcmp _wmemcpy _wmemmove _wmemset
+_getline _gmtime _gmtime_r _htonl _htons _hypot _hypotf _ilogb _ilogbf _imaxabs _in6addr_any
+_in6addr_loopback _index _inet_addr _inet_aton _inet_ntoa _inet_ntop _inet_pton _isalnum _isalpha
+_isblank _iscntrl _isdigit _isgraph _islower _isprint _ispunct _isspace _isupper _iswalnum _iswalpha
+_iswblank _iswcntrl _iswctype _iswdigit _iswgraph _iswlower _iswprint _iswpunct _iswspace _iswupper
+_iswxdigit _isxdigit _labs _ldexp _ldexpf _llabs _llrint _llrintf _llround _llroundf _localeconv
+_localtime _localtime_r _log _log10 _log10f _log1p _log1pf _log2 _log2f _logb _logbf _logf _lrint
+_lrintf _lround _lroundf _malloc _malloc_usable_size _mblen _mbrlen _mbrtowc _mbsinit _mbsrtowcs
+_mbstowcs _mbtowc _memalign _memchr _memcmp _memcpy _memmem _memmove _mempcpy _memrchr _memset
+_mkdtemp _mkstemp _mktime _modf _modff _nan _nanf _nearbyint _nearbyintf _nextafter _nextafterf
+_nl_langinfo _ntohl _ntohs _pclose _perror _popen _posix_memalign _pow _powf _printf _putc _putchar
+_puts _putwc _putwchar _qsort _quick_exit _rand _realloc _remainder _remainderf _remove _remquo
+_remquof _rewind _rindex _rint _rintf _round _roundf _scalbln _scalblnf _scalbn _scalbnf _scanf
+_setbuf _setenv _setlocale _setvbuf _sin _sinf _sinh _sinhf _sleep _snprintf _sprintf _sqrt _sqrtf
+_srand _sscanf _stderr _stdin _stdout _stpcpy _stpncpy _strcasecmp _strcasestr _strcat _strchr
+_strchrnul _strcmp _strcoll _strcpy _strcspn _strdup _strerror _strerror_r _strftime _strlcat
+_strlcpy _strlen _strncasecmp _strncat _strncmp _strncpy _strndup _strnlen _strpbrk _strrchr _strsep
+_strspn _strstr _strtod _strtof _strtoimax _strtok _strtok_r _strtol _strtoll _strtoul _strtoull
+_strtoumax _strxfrm _tan _tanf _tanh _tanhf _time _timegm _tmpfile _tmpnam _tolower _toupper
+_towlower _towupper _trunc _truncf _ungetc _unsetenv _usleep _vfprintf _vfscanf _vprintf _vscanf
+_vsnprintf _vsprintf _vsscanf _wcrtomb _wcscat _wcschr _wcscmp _wcscoll _wcscpy _wcscspn _wcslen
+_wcsncat _wcsncmp _wcsncpy _wcspbrk _wcsrchr _wcsrtombs _wcsspn _wcsstr _wcstod _wcstof _wcstok
+_wcstol _wcstoll _wcstombs _wcstoul _wcstoull _wcsxfrm _wctob _wctomb _wctype _wcwidth _wmemchr
+_wmemcmp _wmemcpy _wmemmove _wmemset
 """.split())
 
 
