@@ -1,0 +1,46 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "issue": 334,
+ "paths": [
+  "pcc/stdlib/_pcc_type_alias.py",
+  "pcc/runtime/py/py_obj_ops_dispatch.py"
+ ],
+ "hypothesis": "Keep the four fields of each PEP 585 alias in slots with weak reference support. Send the original two inputs of the registered type constructors through the existing borrowed vector call. Preserve the argument tuple visible on an alias, hook selection, subclass dispatch and repeated argument identity. In 7458 samples of python.classes.subscripted-bases on 3a7ae0a7e, 876 were setting fields during alias initialization, 900 were reading attributes in equality and a further 686 were in type subscription outside __init__ and the special-method call. Removing these would leave 2.98 times CPython at best, from 4.45. Removing 75% of field dispatch and 40% of setup would reduce total elapsed time by 21.54%. Per iteration, two list[int] constructions should avoid two private call tuples and two per-instance dictionaries. The eight stores and six reads in equality should use field positions instead of dictionary keys.",
+ "mechanism": {
+  "metric": "managed allocations per subscripted_bases iteration",
+  "direction": "decrease",
+  "probe": "Use the registered classes program at 64, 256 and 1024. Require distinct aliases, original argument identities, live __orig_bases__, weak references, substitution and the union protocol. Compare the original and candidate counts on the same source."
+ },
+ "commits": [
+  "22c5a6dba3254e694179e19f7c1f4c669e0354a4"
+ ],
+ "status": "rejected",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "22c5a6dba3254e694179e19f7c1f4c669e0354a4",
+   "workload": "python.classes.subscripted-bases, n=1024, pcc0 self, macOS arm64",
+   "metric": "managed allocations per iteration",
+   "before": 42,
+   "after": 38,
+   "verdict": "inconclusive",
+   "evidence": "benchmarks/python/features/classes.py",
+   "note": "Mechanism only. Reading the allocation counter at entry and return of subscripted_bases on both measured images gave 42 and 38 at each size. All checksums matched. The frozen change passed four native alias programs including weak references and original base identity."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "22c5a6dba3254e694179e19f7c1f4c669e0354a4",
+   "workload": "python.classes.subscripted-bases, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 11527.809987386068,
+   "after": 10095.679809570312,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/classes.py",
+   "note": "96 batches, 5/5 wins, -12.42% elapsed, 1.17% control noise. Independent control 11546.10 ns, CPython 3141.96 ns. Maximum admitted background CPU 9.36%. The observed gain misses the 20% campaign target. At 256 iterations the change was -12.77%. At 64 the 13.20% control floor covered the change. Report SHA-256 cab1e3a0b44735eb56fed5b2c9b0986f547a11b31f777f529cd5e26bda455056."
+  }
+ ],
+ "reason": "Constructing a class with a subscripted base took 12.42% less time. This is a resolved gain but below the 20% campaign target. The product change remains unmerged.",
+ "reopen_when": "A profile of the remaining class construction, alias equality and instance operations identifies enough additional work to remove at least 20% of the original elapsed time."
+}

@@ -138,9 +138,17 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    Report cold and repeat costs, peak memory and slower cases. Track [whole programs](../benchmarks/bench_pcc_user.py) separately from feature trials.
    At [03c316f61](https://github.com/allstoalls/pcc/issues/334#issuecomment-8205253916), `objects` took 1.90× CPython's wall time and 3.38× its peak RSS on macOS arm64.
    The other seven matched answers but missed the load check. Repeat with [one frozen self build](../benchmarks/python/README.md#use-the-compiler-from-a-measured-self-build).
-   Qualify [the guarded list and set operators](https://github.com/allstoalls/pcc/issues/400)
-   separately. Across the thirteen features above 10× in the earlier diagnostic run,
-   [rank shared costs](https://github.com/allstoalls/pcc/issues/334#issuecomment-8222555866) and estimate how much time each could remove.
+   The [guarded list and set operators](../benchmarks/candidates/guarded-container-binary.json)
+   cut elapsed time by 29.03% at 1,024 iterations on macOS arm64 with pcc0/self.
+   A separate comparison with the same runtime and search disabled measured 28.36%.
+   Both won nine of nine pairs. Of the [sixteen feature trials](../benchmarks/candidates)
+   against `f2bc6bb32`, fifteen cleared 20% at that size. The
+   [subscripted base change](../benchmarks/candidates/alias-construction-slots.json)
+   saved 12.42% and remains unmerged. At `b6daef501`, pcc0/self compiled ten
+   groups. All 51 answers across 17 operations at 64, 256 and 1,024 iterations
+   matched CPython 3.15.3. The executables linked only libSystem.
+   Measure the combined revision separately with a matching pcc1 before
+   updating the full ranking or whole-program costs.
 8. **Self-host and public CLI parity.** Deliver owned [Stage2 and Stage3](https://github.com/allstoalls/pcc/issues/200) and [matching behavior](https://github.com/allstoalls/pcc/issues/199) across pcc, python -m pcc and pcc1.
    Compare Stage2 time and peak RSS against Stage1 with identical sources, workers, cache state and host.
    Keep the shared 3,600-second integration budget and 500 s per stage on M2 Max including execution checks.
