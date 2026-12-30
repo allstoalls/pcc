@@ -9,6 +9,19 @@
   "cf4bf353ed5bbe3e474e354abb2a8a1a6a7dcb7a"
  ],
  "status": "open",
- "attempts": [],
- "next": "Check native recovery and primitive parity, then pair it with a control on the objects program. A third of the sampled work in this owner is about 5.2% of that program."
+ "attempts": [
+  {
+   "date": "2026-12-30",
+   "base": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1",
+   "trial": "cf4bf353ed5bbe3e474e354abb2a8a1a6a7dcb7a",
+   "workload": "objects, pcc0 on macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 35763838578,
+   "after": 34516269012,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8209490862",
+   "note": "The instruction check left the 3.49% difference unresolved at a 9.66% floor. All eight programs matched CPython. Both checkers exported the same proof."
+  }
+ ],
+ "next": "Compare the unchanged objects program against the independently rebuilt control with the same native compiler. Check one and four workers."
 }

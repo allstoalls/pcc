@@ -3,12 +3,26 @@
  "hypothesis": "Loading the stable slab bounds and the side storage before the cell check shortens every side slot lookup of the allocator.",
  "issue": 334,
  "paths": [
-  "pcc/runtime/py/freestanding_allocator.py"
+  "pcc/runtime/py/freestanding_allocator.py",
+  "pcc/runtime/py/freestanding_gc_object_slots.py"
  ],
  "commits": [
   "99f4a9f8ecf25abdef13552f238e0f6d2a4a0190"
  ],
  "status": "open",
- "attempts": [],
- "next": "Check the updated proof projections, then pair it with a control on the objects program."
+ "attempts": [
+  {
+   "date": "2026-12-30",
+   "base": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1",
+   "trial": "99f4a9f8ecf25abdef13552f238e0f6d2a4a0190",
+   "workload": "objects with both bounded slot visits and early side storage acquisition, pcc0 on macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 35763838578,
+   "after": 34479922565,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8209490862",
+   "note": "The instruction check left the 3.59% difference unresolved at an 18.49% floor. This cumulative candidate includes cf4bf353e. Native slot, weakref and proof checks passed."
+  }
+ ],
+ "next": "Measure both runtime changes together against the independent control. If they win, isolate the additional effect over bounded slot visits."
 }
