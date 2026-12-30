@@ -531,7 +531,21 @@ the replacement mapping and all ordered task assignments. The measurements
 exclude code generation and linking. Qualify emitted programs separately.
 
 To test code generation on actual deferred workers, choose Stage2 singleton
-manifests before measuring the candidate. Use the original compile guard
+manifests before measuring the candidate. A worker number can differ from
+the module index. Recompute the cohorts from the logs and join the plan,
+assignment, result and retained artifacts in the original pair directory.
+
+```sh
+uv run --frozen python -m scripts.research.index_bootstrap_workers \
+    "$PAIR/pair-1" --output "$OUT/workers.json"
+jq -r '. as $run | .groups.export_views.train[:4][] |
+    $run.root + "/manifests/" + $run.by_name[.][1]' "$OUT/workers.json"
+```
+
+Each `by_name` row records the module index, manifest file name, PIDX bytes
+and PCO bytes. Add `--replay "$OUT/workers.json"` and a new output path
+to check this mapping again. The live trials separately seal file content.
+Pass the selected manifests in the printed order. Use the original compile guard
 as `RECEIPT`. Run the following command inside the same outer watchdog with
 `--no-performance-lock`. The driver takes the checkout lock for each
 rotating triple. Use distinct, byte-identical base builds for the first
