@@ -1558,6 +1558,56 @@ def _sys_members_need_module(source, alias) -> bool:
     return False
 
 
+_ORDINARY_BASES = (
+    "object", "type", "int", "float", "complex", "str", "bytes", "bytearray", "list", "tuple",
+    "dict", "set", "frozenset", "BaseException", "Exception", "abc.ABC", "ABC",
+    "metaclass=ABCMeta", "metaclass=abc.ABCMeta",
+)
+
+
+def _body_may_have_own_namespace(header):
+    """Whether a ``class`` line leaves its metaclass open: ``type`` and
+    ``ABCMeta`` give the body a plain dictionary without foreign names."""
+    if "(" not in header:
+        return False
+    if ")" not in header:
+        return True
+    for base in header[header.index("(") + 1:header.rindex(")")].split(","):
+        base = base.strip()
+        if base and base not in _ORDINARY_BASES and not base.startswith("_collections_abc."):
+            return True
+    return False
+
+
+def _class_body_reads(source, alias):
+    """Whether a class body that may have its own namespace reads ``alias``.
+
+    The name is looked up in that namespace first, and then as an attribute of
+    the module that is running, so the module object has to exist.
+    """
+    scopes = []
+    in_header = False
+    for line in _source_import_discovery_text(source).splitlines():
+        code = line.strip()
+        if not code:
+            continue
+        indent = len(line) - len(line.lstrip())
+        if not in_header:
+            while scopes and indent <= scopes[-1][0]:
+                scopes.pop()
+        if scopes and scopes[-1][1] and alias + "." in code:
+            return True
+        if in_header:
+            in_header = not code.endswith(":")
+        elif code.startswith("class "):
+            scopes.append((indent, _body_may_have_own_namespace(code)))
+            in_header = "(" in code and ")" not in code
+        elif code.startswith(("def ", "async def ")):
+            scopes.append((indent, False))
+            in_header = "(" in code and not code.endswith(":") and ")" not in code
+    return False
+
+
 def sys_import_needs_module(source):
     """Keep direct builtin projections cheap in a shallow or deferred import.
 
@@ -1580,7 +1630,8 @@ def sys_import_needs_module(source):
         # Consult unmasked text for uses: an f-string can carry the module
         # itself. Extra matches in comments can only add a dependency.
         return (source.count(alias) != 1 + source.count(alias + ".")
-                or _sys_members_need_module(source, alias))
+                or _sys_members_need_module(source, alias)
+                or _class_body_reads(source, alias))
     return True
 
 

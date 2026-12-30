@@ -8,6 +8,8 @@ import types
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 from pcc.frontends.python import pipeline_import_scan as scan
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -186,3 +188,22 @@ def run():
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
+
+
+@pytest.mark.parametrize(("body", "needed"), [
+    ("class A(Base):\n    if sys.maxsize > 5:\n        x = 1\n", True),
+    ("class A(\n    Base,\n):\n    x = sys.maxsize\n", True),
+    ("class A(Base):\n    def f(self, n=sys.maxsize):\n        return n\n", True),
+    ("class A(metaclass=Meta):\n    x = sys.maxsize\n", True),
+    ("class A(Base):\n    def f(self):\n        return sys.maxsize\n", False),
+    ("class A(Base):\n    def f(\n        self,\n    ):\n        return sys.maxsize\n", False),
+    ("class A(Base):\n    y = 1\nprint(sys.maxsize)\n", False),
+    ("class A:\n    x = sys.maxsize\n", False),
+    ("class A(dict, metaclass=ABCMeta):\n    x = sys.maxsize\n", False),
+])
+def test_a_class_body_with_its_own_namespace_needs_the_sys_object(body, needed):
+    """Such a body looks ``sys`` up by name, so a program that only projects
+    its attributes elsewhere still has to link the module."""
+    from pcc.frontends.python.pipeline_import_scan import sys_import_needs_module
+
+    assert sys_import_needs_module("import sys\n" + body) is needed
