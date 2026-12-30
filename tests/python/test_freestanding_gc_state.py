@@ -30,6 +30,7 @@ INDEX_TABLE_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_index_table.py"
 DEFERRED_FREE_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_deferred_free.py"
 GRAY_WORKLIST_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_gray_worklist.py"
 ALLOC_STAGE_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_alloc_stage.py"
+COLLECTOR_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_backend0_collector.py"
 SUBSTRATE_SOURCE = RUNTIME_DIR / "py" / "py_substrate.py"
 
 
@@ -274,6 +275,7 @@ def test_gc_state_storage_types_are_registered_in_runtime_abi():
         DEFERRED_FREE_SOURCE,
         GRAY_WORKLIST_SOURCE,
         ALLOC_STAGE_SOURCE,
+        COLLECTOR_SOURCE,
     ):
         owner_definitions = _state_definitions(owner_source)
         assert set(definitions).isdisjoint(owner_definitions)

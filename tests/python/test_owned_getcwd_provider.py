@@ -132,6 +132,14 @@ def test_linux_leaf_preserves_real_kernel_status(machine, number, status):
     assert errors == ([-status] if status < 0 else [])
 
 
+def _windows_functions(names, namespace):
+    """Load functions of the Windows C library with its map of error codes."""
+    _functions(RUNTIME / "freestanding_errno.py", {"pcc_errno_from_windows"}, namespace)
+    namespace["errno_from_windows"] = namespace["pcc_errno_from_windows"]
+    _functions(RUNTIME / "freestanding_windows.py", {"error", "error_code"} | names, namespace)
+    namespace["note_error"] = lambda code, number: None
+
+
 @pytest.mark.parametrize("scenario,counts,winerror,encoded,expected", (
     ("first-query", (0,), 5, 0, errno.EACCES),
     ("second-query", (5, 0), 3, 0, errno.ENOENT),
@@ -162,7 +170,7 @@ def test_windows_status_is_captured_before_free(scenario, counts, winerror, enco
         "ptr_is_null": lambda value: value is None,
         "null": lambda: None,
     }
-    _functions(RUNTIME / "freestanding_windows.py", {"error", "error_code", "getcwd", "getcwd_c"}, namespace)
+    _windows_functions({"getcwd", "getcwd_c"}, namespace)
     result = namespace["getcwd_c"](buffer, 8192)
     assert result is (buffer if expected is None else None)
     assert errors == ([] if expected is None else [expected])
@@ -192,7 +200,7 @@ def test_windows_directory_change_reports_its_own_error(accepted, winerror, expe
     wide, namespace = _failing_windows_call(winerror)
     changed = []
     namespace["SetCurrentDirectoryW"] = lambda path: changed.append(path) or accepted
-    _functions(RUNTIME / "freestanding_windows.py", {"error", "error_code", "change_directory"}, namespace)
+    _windows_functions({"change_directory"}, namespace)
     assert namespace["change_directory"](b"where\0") == expected
     assert changed == [wide]
     assert namespace["change_directory"](None) == -errno.EINVAL
@@ -224,7 +232,7 @@ def test_windows_truncation_sets_the_end_of_the_open_file(sizes, winerror, write
         "ReOpenFile": lambda file, access, share, flags: ("writable", file, access, share, flags),
         "ptr_to_int": lambda file: 1, "CloseHandle": closed.append,
     }
-    _functions(RUNTIME / "freestanding_windows.py", {"error", "error_code", "truncate_file"}, namespace)
+    _windows_functions({"truncate_file"}, namespace)
     assert namespace["truncate_file"](7, 1 << 40) == expected
     # FileEndOfFileInfo with one 64-bit length.
     second = ("writable", ("handle", 7), 2, 7, 0)

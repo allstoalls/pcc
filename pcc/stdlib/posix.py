@@ -43,7 +43,6 @@ _putenv = extern("py_os_putenv", (c_obj, c_obj), c_obj)
 _unsetenv = extern("py_os_unsetenv", (c_obj,), c_obj)
 _environ_snapshot = extern("py_os_environ_snapshot", (), c_obj)
 _process_exit = extern("pcc_platform_exit", (c_int64,), c_void)
-_process_abort = extern("pcc_platform_abort", (), c_void)
 _open_function = extern("py_os_open_function", (), c_obj)
 _close_function = extern("py_os_close_function", (), c_obj)
 _mkdir_function = extern("py_os_mkdir_function", (), c_obj)
@@ -959,14 +958,6 @@ def urandom(size, /):
 def strerror(code, /):
     """Translate an error code to a message string."""
     return _k.message(_k.int_argument(code))
-
-
-def abort():
-    """Abort the interpreter immediately.
-
-    This function 'dumps core' or otherwise fails in the hardest way possible
-    on the hosting operating system.  This function never returns."""
-    _process_abort()
 
 
 def _exit(status):

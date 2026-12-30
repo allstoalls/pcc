@@ -1767,7 +1767,6 @@ RUNTIME_GLOBALS: dict[str, ir.Type] = {
 # extra live LLVM type objects while importing this module.
 FREESTANDING_GC_I32_GLOBALS: frozenset[str] = frozenset(
     {
-        "pcc_gc_deferred_drop_scope",
         "pcc_gc_deferred_free_active",
         "pcc_gc_pressure_active",
         'pcc_builtin_function_cache_registered',
@@ -1984,6 +1983,7 @@ FREESTANDING_GC_I64_GLOBALS: frozenset[str] = frozenset(
 
 FREESTANDING_GC_PTR_GLOBALS: frozenset[str] = frozenset(
     {
+        "pcc_gc_deferred_drop_scope",
         "pcc_gc_full_state",
         "pcc_gc_full_worker_handle",
         "pcc_gc_young_handover_blocks",
