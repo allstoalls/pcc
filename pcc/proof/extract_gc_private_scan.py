@@ -136,7 +136,7 @@ DESCRIPTOR_PINS = {'py_class.py': {'py_classmethod_new': '749e89c949dfb40de36fec
                  '_instance_field_load': '498108c520475de6f00e1d405d362451348cc801d34a67b5abf2f1872f795034',
                  '_fields_lock_themselves': '42db361536e024c5c380b71f149ffd9da808e36ca7c42c483a1846d55f84f3d6'},
  'py_descriptor_members.py': {'_replace': 'fba00a311b5b716fcd6b734862ab433cf134c3e3555aaf14d767814406ef7d81',
-                              '_init': 'd8a373527796a4bafc2b71ec3461082b355e4e57659628b0fe028a1cacb4556c',
+                              '_init': '0a4bccb3a18b1bbd3d18d0465414f4157dc866a7d188433b30cdfcc5be0473b2',
                               '_new': 'ff82e9f51ed44f1d687778159839317a8bbdd3e01e26d7c8d8910f534780bd14'},
  'py_obj.py': {'_fields_lock_themselves': '94ebe0060e0fcf3b3fad1938ea3420b165fc1d7ddaefb15de57935bb010da020',
                'pcc_gc_counts_alone': '687c1a2456ebe8dbd93ab4f07a46b6d9cb975cd432d846a22db4d7d34f5b85f2',
