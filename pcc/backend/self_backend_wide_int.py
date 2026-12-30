@@ -27,8 +27,9 @@ parser runs, so every self-backend target inherits it:
   ``i128`` argument that would straddle the last argument register, or the
   AAPCS64 even-pair rule outside Darwin, is not modelled: callers and callees
   compiled by pcc agree, foreign objects with such signatures do not;
-* division and remainder use an owned two-word integer algorithm;
-  int/FP conversions still call compiler-rt helpers such as ``__floattidf``;
+* division and remainder use an owned two-word integer algorithm, and
+  int/FP conversions and the overflow of a product use the functions of
+  self_backend_wide_helpers.py. No operation needs compiler-rt;
 * any other construct that would define or consume an ``i128`` SSA value
   raises ``BackendUnavailable`` instead of emitting truncated code.
 
@@ -38,6 +39,7 @@ locals: pcc's own build types ``int`` as an i64 lane, and these values are
 """
 
 from . import BackendUnavailable
+from .self_backend_wide_helpers import from_float_ir, multiply_overflow_ir, to_float_ir
 
 
 _IDENT_CHARS = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.$-"
@@ -53,18 +55,8 @@ _CALL_WORDS = (
 _SHIFT_OPCODES = ("shl", "lshr", "ashr")
 _BITWISE_OPCODES = ("and", "or", "xor")
 _DIVISION_OPCODES = ("sdiv", "udiv", "srem", "urem")
-_TO_FLOAT_HELPERS = {
-    "sitofp:double": "__floattidf",
-    "sitofp:float": "__floattisf",
-    "uitofp:double": "__floatuntidf",
-    "uitofp:float": "__floatuntisf",
-}
-_FROM_FLOAT_HELPERS = {
-    "fptosi:double": "__fixdfti",
-    "fptosi:float": "__fixsfti",
-    "fptoui:double": "__fixunsdfti",
-    "fptoui:float": "__fixunssfti",
-}
+_FLOAT_TYPES = ("float", "double", "x86_fp80")
+_OVERFLOW_MARK = ".with.overflow.i128"
 _UNSIGNED_PREDICATES = {
     "ugt": "ugt", "uge": "uge", "ult": "ult", "ule": "ule",
     "sgt": "ugt", "sge": "uge", "slt": "ult", "sle": "ule",
@@ -521,7 +513,7 @@ class _WideModule:
         self.helper_lines: dict[str, str] = {}
         self.helper_order: list[str] = []
         self.has_wide_named_types = False
-        self.division_helper = ""
+        self.owned_names: dict[str, str] = {}
 
     def rewrite(self) -> str:
         for line in self.lines:
@@ -548,14 +540,20 @@ class _WideModule:
                 out.extend(self._rewrite_function(self.lines[index:end + 1]))
                 index = end + 1
                 continue
-            if stripped.startswith("declare ") and _mentions_i128(stripped):
+            if stripped.startswith("declare ") and _OVERFLOW_MARK in stripped:
+                pass  # overflow() replaces each call.
+            elif stripped.startswith("declare ") and _mentions_i128(stripped):
                 out.append(_rewrite_signature(line, ".w128"))
             else:
                 out.append(line)
             index += 1
-        for name in self.helper_order:
+        index = 0  # A helper can need another one.
+        while index < len(self.helper_order):
+            name = self.helper_order[index]
+            index += 1
             if name not in self.symbols:
-                out.append(self.helper_lines[name])
+                helper = self.helper_lines[name].split("\n")
+                out.extend(self._rewrite_function(helper) if len(helper) > 1 else helper)
         return "\n".join(out)
 
     def require_helper(self, name: str, declaration: str) -> None:
@@ -563,16 +561,34 @@ class _WideModule:
             self.helper_lines[name] = declaration
             self.helper_order.append(name)
 
-    def require_division_helper(self) -> str:
-        if not self.division_helper:
-            name = "__pcc_owned_wide_divmod"
+    def owned_name(self, base: str) -> str:
+        """The name of an added function, which no text of the module has yet."""
+        name = self.owned_names.get(base, "")
+        if not name:
+            name = base
             suffix = 0
             while any(name in line for line in self.lines):
                 suffix += 1
-                name = "__pcc_owned_wide_divmod_" + str(suffix)
-            self.division_helper = name
-            self.require_helper(name, _owned_division_ir(name))
-        return self.division_helper
+                name = base + "_" + str(suffix)
+            self.owned_names[base] = name
+        return name
+
+    def require_division_helper(self) -> str:
+        name = self.owned_name("__pcc_owned_wide_divmod")
+        self.require_helper(name, _owned_division_ir(name))
+        return name
+
+    def require_float_helper(self, dtype: str, to_float: bool) -> str:
+        name = self.owned_name("__pcc_owned_wide_" + ("to_" if to_float else "from_") + dtype)
+        if to_float and dtype != "x86_fp80":
+            self.require_helper("llvm.ctlz.i64", "declare i64 @llvm.ctlz.i64(i64, i1)")
+        self.require_helper(name, to_float_ir(name, dtype) if to_float else from_float_ir(name, dtype))
+        return name
+
+    def require_multiply_helper(self) -> str:
+        name = self.owned_name("__pcc_owned_wide_multiply_overflow")
+        self.require_helper(name, multiply_overflow_ir(name))
+        return name
 
     def aggregate_mentions_i128(self, type_text: str, depth: int) -> bool:
         if _mentions_i128(type_text):
@@ -656,6 +672,8 @@ class _WideFunction:
         self.out: list[str] = []
         # The value of each half that is only a copy: another half, a word or a literal.
         self.copied: dict[str, str] = {}
+        # The value and the flag of each checked operation.
+        self.checked: dict[str, tuple[str, str]] = {}
 
     # -- operands ---------------------------------------------------------
 
@@ -746,6 +764,8 @@ class _WideFunction:
             self.switch(args, stripped)
         elif opcode == "getelementptr":
             self.gep(result, args, stripped)
+        elif opcode == "extractvalue":
+            self.extract(result, args, stripped)
         elif opcode == "alloca":
             return [line]
         else:
@@ -982,14 +1002,10 @@ class _WideFunction:
                 self.emit(result + " = trunc i64 " + low + " to " + target_type)
             elif opcode == "inttoptr":
                 self.emit(result + " = inttoptr i64 " + low + " to " + target_type)
-            elif (opcode == "sitofp" or opcode == "uitofp") and \
-                    (opcode + ":" + target_type) in _TO_FLOAT_HELPERS:
-                helper = _TO_FLOAT_HELPERS[opcode + ":" + target_type]
-                self.module.require_helper(
-                    helper, "declare " + target_type + " @" + helper + "(i64, i64)"
-                )
-                self.emit(result + " = call " + target_type + " @" + helper
-                          + "(i64 " + low + ", i64 " + high + ")")
+            elif (opcode == "sitofp" or opcode == "uitofp") and target_type in _FLOAT_TYPES:
+                helper = self.module.require_float_helper(target_type, True)
+                self.emit(result + " = call " + target_type + " @" + helper + "(i64 " + low + ", i64 " + high
+                          + ", i64 " + ("1" if opcode == "sitofp" else "0") + ")")
             else:
                 raise _unavailable("conversion", line)
             return
@@ -1019,13 +1035,10 @@ class _WideFunction:
             self.emit(self.low(result) + " = ptrtoint " + source_type + " " + value + " to i64")
             self.copy(self.high(result), "0")
             return
-        if (opcode == "fptosi" or opcode == "fptoui") and \
-                (opcode + ":" + source_type) in _FROM_FLOAT_HELPERS:
-            helper = _FROM_FLOAT_HELPERS[opcode + ":" + source_type]
-            self.module.require_helper(
-                helper, "declare " + _PAIR_TYPE + " @" + helper + "(" + source_type + ")"
-            )
-            self.call_pair_helper(result, helper, source_type + " " + value)
+        if (opcode == "fptosi" or opcode == "fptoui") and source_type in _FLOAT_TYPES:
+            helper = self.module.require_float_helper(source_type, False)
+            self.call_pair_helper(result, helper, source_type + " " + value
+                                  + ", i64 " + ("1" if opcode == "fptosi" else "0"))
             return
         raise _unavailable("conversion", line)
 
@@ -1152,6 +1165,9 @@ class _WideFunction:
                 if param == "i128":
                     raise _unavailable("call", line)
             return False
+        if _OVERFLOW_MARK in callee and result and len(args) == 2:
+            self.overflow(result, callee[len("@llvm."):len("@llvm.") + 4], args)
+            return True
         if callee.startswith("@llvm.") or _mentions_i128(trailing):
             raise _unavailable("call", line)
         new_args: list[str] = []
@@ -1195,6 +1211,44 @@ class _WideFunction:
         else:
             self.emit(call_text)
         return True
+
+    def overflow(self, result: str, operation: str, args: list[str]) -> None:
+        """An operation that also reports whether the exact value needs more than 128 bits."""
+        a = _strip_value_attrs(_split_leading_type(args[0])[1])
+        b = _strip_value_attrs(_split_leading_type(args[1])[1])
+        value = _derived_local(result, self.marker + "v")
+        flag = _derived_local(result, self.marker + "f")
+        self.checked[result] = (value, flag)
+        a_low, a_high = self.pair(a)
+        b_low, b_high = self.pair(b)
+        self.binop(value, operation[1:], "i128 " + a + ", " + b, args[0])
+        if operation[1:] == "mul":
+            helper = self.module.require_multiply_helper()
+            self.emit(flag + " = call i64 @" + helper + "(i64 " + a_low + ", i64 " + a_high + ", i64 " + b_low
+                      + ", i64 " + b_high + ", i64 " + ("1" if operation[0] == "s" else "0") + ")")
+        elif operation[0] == "u":
+            # The sum is below an operand, or the subtrahend is above the minuend.
+            compared = self.temp()
+            self.icmp(compared, "ult i128 " + (value + ", " + a if operation == "uadd" else a + ", " + b), args[0])
+            self.emit(flag + " = zext i1 " + compared + " to i64")
+        else:
+            # The signs of the operands are equal, or differ for a difference, and the sign of the result is another.
+            high = self.high(value)
+            changed = self.emit_temp("xor i64 " + a_high + ", " + high)
+            other = self.emit_temp("xor i64 " + (a_high if operation == "ssub" else high) + ", " + b_high)
+            both = self.emit_temp("and i64 " + changed + ", " + other)
+            self.emit(flag + " = lshr i64 " + both + ", 63")
+
+    def extract(self, result: str, args: str, line: str) -> None:
+        items = _split_top_level(args)
+        value, flag = self.checked.get(_split_leading_type(items[0])[1], ("", ""))
+        if not value or len(items) != 2 or items[1] not in ("0", "1"):
+            raise _unavailable("aggregate member access", line)
+        if items[1] == "0":
+            low, high = self.pair(value)
+            self.define_pair(result, low, high)
+        else:
+            self.emit(result + " = icmp ne i64 " + flag + ", 0")
 
     def ret(self, args: str, line: str) -> None:
         type_text, value = _split_leading_type(args)

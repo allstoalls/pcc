@@ -71,6 +71,16 @@
       "id": "c.stdlib.div",
       "title": "C17 7.22.6 Integer arithmetic functions",
       "url": "https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2310.pdf"
+    },
+    {
+      "id": "gnu.int128",
+      "title": "128-bit Integers",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/_005f_005fint128.html"
+    },
+    {
+      "id": "gnu.overflow-builtins",
+      "title": "Integer Overflow Builtins",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Integer-Overflow-Builtins.html"
     }
   ],
   "features": [
@@ -562,6 +572,36 @@
           {
             "path": "pcc/backend/macho_exec.py",
             "sha256": "4755732acdf35b90ab76047a8402e7887cbc83b066a09956c2ea1f6fc4e5d062"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.gnu.int128-conversions",
+      "title": "128-bit integers to and from floating point, and checked operations",
+      "chapter_ids": [
+        "gnu.int128",
+        "gnu.overflow-builtins"
+      ],
+      "scope": "Conversions of signed and unsigned 128-bit integers to float, double and the x87 long double, rounded to nearest with ties to even, and back with truncation; __builtin_add_overflow, __builtin_sub_overflow and __builtin_mul_overflow on 128-bit operands. Each needed function is a private one of the module, so no compiler-rt symbol is left. The long double of AArch64 Linux is not covered. Programs run natively on macOS arm64 with owned compile, assemble and link. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/c/test_owned_wide_conversions.py::test_results_match_an_exact_integer_oracle",
+        "tests/c/test_owned_wide_conversions.py::test_each_operation_is_a_function_of_the_module"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:30cac45729a690c541e25cd8ca41e0ece952d72fb5e35f34b801ed139cc74e36",
+        "sources": [
+          {
+            "path": "pcc/backend/self_backend_wide_helpers.py",
+            "sha256": "bd550c9d121fec2b09ecaafd858c0adb51267beacf15fdd24d1693175a6ce863"
+          },
+          {
+            "path": "pcc/backend/self_backend_wide_int.py",
+            "sha256": "7af0683024612f1021dd63caada9b5d689496f69f4b5dd9f70ea575469154507"
           }
         ]
       },
