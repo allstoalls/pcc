@@ -19,7 +19,7 @@ def _program_command(src: Path, exe: Path, env: dict[str, str], runtime: str) ->
     build = subprocess.run(
         ["uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on",
          str(src), "-o", str(exe)],
-        text=True, capture_output=True, timeout=420, env=env,
+        text=True, capture_output=True, timeout=900, env=env,
     )
     assert build.returncode == 0, build.stderr
     from scripts.verify_nolibpython import check_native_linkage

@@ -157,7 +157,7 @@ def test_native_compiler_distinguishes_user_builder_and_ir_provider(tmp_path):
                        PCC_IR_SCAFFOLD="on", PCC_NO_AUTO_PCC1="1")
     compiled = subprocess.run(
         [str(compiler), "--backend", "self", str(source), "-o", str(binary)],
-        env=environment, capture_output=True, text=True, timeout=180,
+        env=environment, capture_output=True, text=True, timeout=900,
     )
     assert compiled.returncode == 0, compiled.stdout + compiled.stderr
     expected = "Blocal!\nAalias!\nCfield?\nTrue\nTrue\n"

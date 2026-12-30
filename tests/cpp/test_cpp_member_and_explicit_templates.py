@@ -2,9 +2,8 @@
 
 N4659 [temp.mem], [temp.expl.spec], [class.mfct.non-static]/3. Member templates of a class
 template, and those with enumeration parameters, are bound per instance, so
-the body of one that no call instantiates is not checked ([temp.res]/8). GAPS
-are valid C++17 that stays diagnosed; INVALID must be rejected by both
-compilers.
+the body of one that no call instantiates is not checked ([temp.res]/8).
+INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -211,9 +210,6 @@ INVALID = (
     ('template <typename T> struct Box { T v; explicit Box(T a) { v = a; } template <typename U> int get(U x) { return v; } }; int f() { return Box<int>::get<int>(2); }', 'cpp.nonstatic-member-without-object'),
     ('template <typename T> class Box { T v; static int get() { return 1; } public: explicit Box(T a) { v = a; } }; int f() { return Box<int>::get(); }', 'cpp.member-access'),
 )
-GAPS = (
-)
-
 
 def units(source, target='arm64-apple-darwin'):
     return (('unit.cpp', preprocess_cpp(source, target_triple=target, source_name='unit.cpp')),)
@@ -254,26 +250,13 @@ def test_invalid_programs_are_rejected(source, code):
         assert error.value.code == code, source
 
 
-def test_linux_arm64_admits_the_same_external_member_call():
-    target = 'aarch64-unknown-linux-gnu'
+@pytest.mark.parametrize('target', ('aarch64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'))
+def test_other_targets_admit_the_same_external_member_call(target):
     CppParser(target_triple=target).parse(units(MEMBER_USE, target)[0][1])
 
 
-# COFF still needs its own external-ODR representation.
-@pytest.mark.parametrize('target,source,code', [
-    ('arm64-apple-darwin', source, code) for source, code in GAPS
-] + [
-    (target, MEMBER_USE, 'cpp.unsupported.external-odr')
-    for target in ('x86_64-pc-windows-msvc',)
-])
-def test_unimplemented_forms_stay_diagnosed(target, source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple=target).parse(units(source, target)[0][1])
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

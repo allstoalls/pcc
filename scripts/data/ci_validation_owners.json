@@ -7516,6 +7516,27 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_list_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[forward-lifetime]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_list_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[forward-links]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_list_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[forward-modifiers]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_list_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[lists]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}

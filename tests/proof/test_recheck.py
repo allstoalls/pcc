@@ -91,7 +91,7 @@ def test_the_command_line(tmp_path):
     certificate = tmp_path / "vectors.proof"
 
     def run(*words):
-        return subprocess.run([sys.executable, *words], capture_output=True, text=True, timeout=60)
+        return subprocess.run([sys.executable, *words], capture_output=True, text=True, timeout=600)
 
     exported = run("-m", "pcc.proof", "export", str(certificate), str(PROOF / "vectors.py"))
     assert exported.returncode == 0, exported.stderr

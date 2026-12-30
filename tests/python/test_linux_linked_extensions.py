@@ -101,4 +101,4 @@ def test_linux_linked_pyinit_uses_regular_by_name_import(tmp_path, pcc_runtime_a
     ran = subprocess.run([str(launcher)], cwd=tmp_path, env=run_env,
                          text=True, capture_output=True, timeout=30)
     assert ran.returncode == 0, ran.stderr
-    assert ran.stdout == "tachyon 1 0\nnumpy dummy\nunregistered name rejected\n"
+    assert ran.stdout == "tachyon 1 0\nnumpy _dummy\nunregistered name rejected\n"

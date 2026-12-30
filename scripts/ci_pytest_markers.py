@@ -680,6 +680,11 @@ def run(args):
                        **object_cache_settings(Path.home()))
             receipt["library_objects"] = admit_library(
                 getattr(args, "library_objects", None), manifest["target"], compiler)
+            # A Go or Java program links this object, which stands beside the
+            # archive. The bundle has none, and the tests may not build one.
+            from pcc.runtime.shared_managed_build import managed_runtime_objects
+            managed_runtime_objects(str(ROOT / "pcc" / "runtime"), str(runtime.parent),
+                                    manifest["target"], enabled=True)
         if args.research_source is not None:
             env.update(PCC_RESEARCH_SOURCE=str(args.research_source.resolve()), PCC_RESEARCH_BASELINE_SOURCE=str(ROOT))
         os.environ.update(env)

@@ -54,10 +54,16 @@ def test_owned_printf_preserves_mixed_varargs_and_return_count():
         int main(int argc, char **argv) {
             const char *format = select_format(argc);
             int count = printf(format, "owned", -7, 3.5);
+            /* The C standard lets a program assign to stdout only where the
+               library says so, and the one of Windows does not. */
+        #ifdef _WIN32
+            int redirected = fprintf(stderr, format, "redirected", 8, 2.25);
+        #else
             FILE *saved_stdout = stdout;
             stdout = stderr;
             int redirected = printf(format, "redirected", 8, 2.25);
             stdout = saved_stdout;
+        #endif
             return count == 14 && redirected == 18 ? 0 : 1;
         }
     """

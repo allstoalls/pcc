@@ -38,7 +38,7 @@ CPP_DARWIN_FEATURES = {
     "function_template_ordering": 4, "function_template_specializations": 1, "function_try_blocks": 4, "functional_header": 5, "gnu_attributes": 7, "goto": 2, "half_storage": 8, "hidden_class_names": 17, "hint_attributes": 1,
     "implicit_members": 21, "indirect_class_calls": 2, "inherited_constructor_templates": 1, "inherited_constructors": 2, "inline_functions_across_units": 2, "inline_members_after_class": 1,
     "inline_objects": 7, "inline_variables": 4, "integer_formats": 1, "iterator_concept_constants": 4, "iterator_header": 8, "lambda_expressions": 49,
-    "later_member_classes": 1, "lazy_member_instantiation": 14, "library_header_forms": 5, "library_values": 8, "limits_headers": 2, "list_header": 2, "local_static_objects": 5, "logical_operator_functions": 1, "max_alignment": 2,
+    "later_member_classes": 1, "lazy_member_instantiation": 14, "library_header_forms": 5, "library_values": 8, "limits_headers": 2, "list_header": 5, "local_static_objects": 5, "logical_operator_functions": 1, "max_alignment": 2,
     "mem_initializers": 3, "member_and_explicit_templates": 4, "member_class_template_packs": 8, "member_class_templates": 4, "member_function_template_instances": 21, "member_offsets": 2, "member_pointers": 2,
     "member_template_definitions": 19, "member_using_declarations": 1, "memory_builtins": 1, "minmax": 6, "multiple_inheritance": 6, "mutex_and_vector_headers": 5, "named_class_specializations": 6, "namespace_class_objects": 7,
     "namespace_references": 1, "nested_casts_and_array_parameters": 1, "new_initializers": 6, "noexcept_operator": 3,
@@ -412,7 +412,7 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 1357 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(grouped_native) == 1360 and len(vararg_native) == 15 and len(sdk_native) == 1
     assert len(native) == 1410 and all(entry["lane"] == "ordinary" for entry in native)
     assert sum(entry["lane"] == "ordinary" for entry in reference) == 450
     assert sum(entry["lane"] == "reference" for entry in reference) == 20

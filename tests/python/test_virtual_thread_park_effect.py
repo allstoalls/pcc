@@ -1408,6 +1408,7 @@ def test_cross_module_may_park_import_keeps_call_semantics(tmp_path: Path) -> No
 
 
 def test_parallel_cross_shard_two_init_reexports_preserve_function_and_method_abi(
+    host_compiler,
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

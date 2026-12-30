@@ -123,7 +123,8 @@ def _artifact_snapshot(root: Path) -> dict[str, tuple[int, int, int, int, str]]:
 
     snapshot: dict[str, tuple[int, int, int, int, str]] = {}
     for path in sorted(root.glob(ARCHIVE_NAME + "*")):
-        if not path.is_file():
+        # Any test that reads the archive may write down that it is verified.
+        if not path.is_file() or path.name == ARCHIVE_NAME + ".verified":
             continue
         stat = path.stat()
         snapshot[path.name] = (

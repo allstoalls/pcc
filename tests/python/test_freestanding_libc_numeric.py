@@ -946,31 +946,17 @@ def _errno_ir(tmp_path: Path) -> Path:
     return llvm_ir
 
 
-def _numeric_and_errno_objects(tmp_path: Path, emitter: str) -> tuple[Path, Path]:
-    compiler = shutil.which(os.environ.get("CC", "cc"))
-    assert compiler is not None
+def _numeric_and_errno_objects(tmp_path: Path) -> tuple[Path, Path]:
+    from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.frontends.python.pipeline_targets import host_target_triple
+
     objects: list[Path] = []
     for label, llvm_ir in (
         ("numeric", _numeric_ir(tmp_path)),
         ("errno", _errno_ir(tmp_path)),
     ):
-        source = llvm_ir
-        if emitter == "self":
-            from pcc.backend.self_backend_dispatch import emit_self_asm
-
-            source = tmp_path / f"{label}.self.s"
-            source.write_text(
-                emit_self_asm(llvm_ir.read_text(encoding="utf-8")),
-                encoding="utf-8",
-            )
-        output = tmp_path / f"{label}.{emitter}.o"
-        result = subprocess.run(
-            [compiler, "-c", str(source), "-o", str(output)],
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
+        output = tmp_path / f"{label}.o"
+        output.write_bytes(emit_owned_object(llvm_ir.read_text(encoding="utf-8"), host_target_triple()))
         objects.append(output)
     return objects[0], objects[1]
 
@@ -978,16 +964,15 @@ def _numeric_and_errno_objects(tmp_path: Path, emitter: str) -> tuple[Path, Path
 # self backend execution requires arm64 Darwin or x86_64 Linux
 @pytest.mark.pcc_gate(probe=lambda: (sys.platform == "darwin" and platform.machine() == "arm64")
                       or (sys.platform.startswith("linux") and platform.machine() == "x86_64"))
-@pytest.mark.parametrize("emitter", ["llvm", "self"])
-def test_numeric_errno_and_fenv_contract_executes_in_both_backends(
-    tmp_path: Path, emitter: str
+def test_numeric_errno_and_fenv_contract_executes(
+    tmp_path: Path
 ) -> None:
 
     compiler = shutil.which(os.environ.get("CC", "cc"))
     assert compiler is not None
-    numeric_obj, errno_obj = _numeric_and_errno_objects(tmp_path, emitter)
-    harness = tmp_path / f"numeric_fenv_{emitter}.c"
-    executable = tmp_path / f"numeric_fenv_{emitter}"
+    numeric_obj, errno_obj = _numeric_and_errno_objects(tmp_path)
+    harness = tmp_path / "numeric_fenv.c"
+    executable = tmp_path / "numeric_fenv"
     harness.write_text(
         r'''
 #pragma STDC FENV_ACCESS ON

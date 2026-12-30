@@ -311,7 +311,7 @@ def test_raw_callback_optional_target_is_a_literal_compile_time_guard(tmp_path, 
     'fn, value, output, capacity, "darwin", "linux"',
     'fn, value, output, capacity, target_platform="darwin"',
 ])
-def test_raw_callback_rejects_invalid_target_literal(tmp_path, argument):
+def test_raw_callback_rejects_invalid_target_literal(tmp_path, host_compiler, argument):
     with pytest.raises(NotImplementedError, match="target platform must be a supported string literal|and one optional target-platform literal"):
         _guarded_callback_ir(tmp_path, "x86_64-unknown-linux-gnu", argument)
 

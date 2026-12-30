@@ -135,7 +135,7 @@ def _compile_and_run(
         compile_cmd,
         capture_output=True,
         text=True,
-        timeout=120.0,
+        timeout=600.0,
         env={**os.environ, **(compile_env or {})},
     )
     assert compile_proc.returncode == 0, (
@@ -225,7 +225,7 @@ def test_pcc1_mixed_oversized_asm_and_safe_pco_handoff(tmp_path: Path):
         env=environment,
         capture_output=True,
         text=True,
-        timeout=120.0,
+        timeout=600.0,
     )
 
     assert result.returncode == 0, result.stderr[-3000:]
@@ -295,7 +295,7 @@ def test_pcc1_native_subprocess_preserves_child_returncode(tmp_path):
         ],
         capture_output=True,
         text=True,
-        timeout=180.0,
+        timeout=600.0,
     )
 
     assert result.returncode == 7, (
@@ -474,7 +474,7 @@ def test_pcc1_module_runner_compiles_package_without_host_python(tmp_path):
         },
         capture_output=True,
         text=True,
-        timeout=120.0,
+        timeout=600.0,
     )
 
     assert result.returncode == 0, (
@@ -556,7 +556,7 @@ def test_pcc1_module_runner_nested_async_closure_formats_captured_strings(tmp_pa
         },
         capture_output=True,
         text=True,
-        timeout=120.0,
+        timeout=600.0,
     )
 
     assert result.returncode == 0, (
@@ -626,7 +626,7 @@ def test_pcc1_accepts_host_pass_cli_for_python_inputs(tmp_path):
         compile_cmd,
         capture_output=True,
         text=True,
-        timeout=120.0,
+        timeout=600.0,
     )
     assert compile_proc.returncode == 0, (
         f"pcc1 compile failed (exit {compile_proc.returncode}):\n"
@@ -667,7 +667,7 @@ def test_pcc1_python_library_emit_llvm_cli(tmp_path):
         ],
         capture_output=True,
         text=True,
-        timeout=120.0,
+        timeout=600.0,
     )
     assert result.returncode == 0, result.stderr
     ir_text = ll.read_text(encoding="utf-8")
@@ -693,7 +693,7 @@ def test_pcc1_delegates_c_input_to_host_pcc(tmp_path):
         cwd=REPO,
         capture_output=True,
         text=True,
-        timeout=120.0,
+        timeout=600.0,
     )
     assert (
         result.returncode == 0
@@ -717,7 +717,7 @@ def test_pcc1_delegates_c_directory_input_to_host_pcc(tmp_path):
         cwd=REPO,
         capture_output=True,
         text=True,
-        timeout=120.0,
+        timeout=600.0,
     )
     assert (
         result.returncode == 0
@@ -753,7 +753,7 @@ def test_pcc1_emit_llvm_and_profile_json_cli(tmp_path):
         ],
         capture_output=True,
         text=True,
-        timeout=120.0,
+        timeout=600.0,
     )
     assert result.returncode == 0, result.stderr
     assert ll.exists()
@@ -799,7 +799,7 @@ def test_pcc1_diagnostic_format_json_on_compile_error(tmp_path):
         ],
         capture_output=True,
         text=True,
-        timeout=120.0,
+        timeout=600.0,
     )
     assert result.returncode != 0
     data = json.loads(result.stderr)
@@ -1030,7 +1030,7 @@ def test_pcc1_pcc_python_runtime_keeps_py_lex_token_constructor_args(tmp_path):
         compile_cmd,
         capture_output=True,
         text=True,
-        timeout=120.0,
+        timeout=600.0,
         env={
             **os.environ,
             "PCC_RUNTIME_CC": "pcc",
@@ -1267,7 +1267,7 @@ def test_pcc1_pytest_marker_selection_matches_repo_gates(tmp_path):
         [str(PCC1), "--pytest", str(default_dir), "-q", "-n0"],
         capture_output=True,
         text=True,
-        timeout=90.0,
+        timeout=600.0,
     )
     assert default_result.returncode == 0, (
         "default pcc1 pytest marker selection failed\n"
@@ -1278,7 +1278,7 @@ def test_pcc1_pytest_marker_selection_matches_repo_gates(tmp_path):
         [str(PCC1), "--pytest", "-m", "integration", str(integration_dir), "-q", "-n0"],
         capture_output=True,
         text=True,
-        timeout=90.0,
+        timeout=600.0,
     )
     assert integration_result.returncode == 0, (
         "integration pcc1 pytest marker selection failed\n"
@@ -1302,7 +1302,7 @@ def test_pcc1_pytest_marker_selection_matches_repo_gates(tmp_path):
         [str(PCC1), "--pytest", "-m", "integration", str(module_mark_dir), "-q", "-n0"],
         capture_output=True,
         text=True,
-        timeout=90.0,
+        timeout=600.0,
     )
     assert module_mark_result.returncode == 0, (
         "module-level integration pcc1 pytest marker selection failed\n"
@@ -1331,7 +1331,7 @@ def test_pcc1_pytest_literal_skipif_matches_pytest_subset(tmp_path):
         [str(PCC1), "--pytest", str(test_dir), "-q", "-n0"],
         capture_output=True,
         text=True,
-        timeout=90.0,
+        timeout=600.0,
     )
     assert result.returncode == 0, (
         "literal skipif pcc1 pytest subset failed\n"

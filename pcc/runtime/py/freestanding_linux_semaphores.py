@@ -139,12 +139,17 @@ def _path(name: c_ptr, path: c_ptr, semaphore: i64) -> i64:
     start: i64 = 1 if load_i8(name, 0) == 47 else 0
     index: i64 = 0
     while load_i8(name, start + index) != 0:
-        if index >= limit or load_i8(name, start + index) == 47:
+        if load_i8(name, start + index) == 47:
             return 22
-        store_i8(path, length + index, load_i8(name, start + index))
+        if index < limit:
+            store_i8(path, length + index, load_i8(name, start + index))
         index = index + 1
+    if index == 0:
+        return 22
+    if index > limit:
+        return 36  # ENAMETOOLONG
     store_i8(path, length + index, 0)
-    return 22 if index == 0 else 0
+    return 0
 
 
 @c_abi_export("pcc_linux_semaphore_map")

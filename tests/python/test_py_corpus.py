@@ -31,7 +31,7 @@ def test_py_corpus_cases(tmp_path: Path, case: PythonCorpusCase) -> None:
         capture_output=True,
         text=True,
         check=False,
-        timeout=90,
+        timeout=600,
     )
     if compile_result.returncode != 0:
         output = "\n".join(

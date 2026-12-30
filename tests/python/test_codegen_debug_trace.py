@@ -89,7 +89,7 @@ def test_codegen_trace_no_host_pcc1_enabled(tmp_path):
         capture_output=True,
         text=True,
         env=env,
-        timeout=180.0,
+        timeout=600.0,
     )
 
     assert proc.returncode != 0

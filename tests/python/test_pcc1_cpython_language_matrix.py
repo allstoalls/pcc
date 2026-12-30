@@ -53,7 +53,8 @@ def _corpus_case(name: str) -> LanguageCase:
     return LanguageCase(
         name=name,
         source=case.source,
-        expected_stdout=case.expected_stdout,
+        # A checkout on Windows can end the lines of the file with \r\n.
+        expected_stdout=case.expected_stdout and case.expected_stdout.replace(b"\r\n", b"\n"),
         expected_status=case.expected_status,
     )
 

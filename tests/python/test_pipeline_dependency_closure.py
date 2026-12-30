@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import sys
+
 import pytest
 
 
@@ -499,7 +501,7 @@ def test_program_importing_time_does_not_compile_the_extern_declarations(tmp_pat
     ("import typing\nexec('x = 1')\n", 85, ("_typing_tuples", "_typing_hints", "_typing_protocols"), ("argparse",)),
     ("import zipfile\n", 97, ("zipfile",), ("_pcc_eval", "py_compile")),
     ("import compileall\ncompileall.compile_dir('a')\n", 120, ("_pcc_eval",), ("argparse", "concurrent.futures")),
-    ("import pyclbr\nprint(pyclbr.readmodule('a'))\n", 84, ("tokenize",), ("argparse", "_pcc_tree")),
+    ("import pyclbr\nprint(pyclbr.readmodule('a'))\n", 84 + (sys.platform == "win32"), ("tokenize",), ("argparse", "_pcc_tree")),
     ("from xml.sax.saxutils import escape\nprint(escape('<'))\n", 53, ("xml.sax.saxutils",),
      ("urllib.parse", "pyexpat", "socket", "_pcc_eval")),
     ("import xml.sax\nprint(xml.sax.parseString(b'<a/>', None))\n", 178, ("pyexpat", "urllib.request"), ()),

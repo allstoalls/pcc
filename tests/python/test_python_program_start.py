@@ -44,7 +44,7 @@ def test_a_signal_for_the_command_reaches_the_program(how):
         os.kill(program, 0)
 
 
-@pytest.mark.parametrize("how, status", [("become", -signal.SIGKILL), ("run", 128 + signal.SIGKILL)])
+@pytest.mark.parametrize("how, status", [("become", -9), ("run", 128 + 9)])
 def test_the_command_ends_as_the_program_does(how, status):
     command = _start(how, sys.executable, "-c", "import os\nos.kill(os.getpid(), 9)")
     assert command.wait(timeout=20) == status

@@ -370,7 +370,7 @@ def _assert_actual_status_edges(capture, *, mapped_frames):
 @pytest.mark.parametrize("python_program_compiler", ("pcc0",), indirect=True)
 @pytest.mark.parametrize("mapped_frames", [False, True], ids=["registered", "mapped"])
 def test_production_callsite_temporaries_exception_and_gc(
-    tmp_path, explicit_owned_runtime, python_program_compiler, monkeypatch, capfd,
+    tmp_path, host_compiler, explicit_owned_runtime, python_program_compiler, monkeypatch, capfd,
     mapped_frames,
 ):
     # Linux defaults to registered frames; Mach-O defaults to mapped frames.

@@ -18,6 +18,7 @@ last resort, and never to libpython-fallback under ``mode="off"``.
 """
 from __future__ import annotations
 
+import os
 import subprocess
 import textwrap
 from pathlib import Path
@@ -220,7 +221,7 @@ def test_import_os_path(tmp_path, monkeypatch):
             main()
         """).lstrip(), encoding="utf-8")
     _compile(monkeypatch, src, exe)
-    assert _run(exe).strip().splitlines() == ["a/b", "foo.txt"]
+    assert _run(exe).strip().splitlines() == [os.path.join("a", "b"), "foo.txt"]
 
 
 def test_import_json_loads_dumps(tmp_path, monkeypatch):

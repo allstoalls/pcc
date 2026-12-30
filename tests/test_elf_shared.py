@@ -5,6 +5,7 @@ back with a small reader of the gABI tables.
 """
 
 import ast
+import os
 import struct
 from pathlib import Path
 
@@ -296,7 +297,8 @@ def test_the_command_line_writes_a_shared_library(target, tmp_path):
     assert sorted(name for name, row in image.symbols.items() if name and row[3] == 0) == [
         "__cxa_atexit", "__cxa_finalize", "malloc", "strlen"]
     assert image.find("atexit") == 0 and image.dynamic[elf_shared.DT_FINI_ARRAYSZ] == 8
-    assert output.stat().st_mode & 0o777 == 0o755
+    if os.name == "posix":  # Windows has no permission to execute a file
+        assert output.stat().st_mode & 0o777 == 0o755
     assert sorted(path.name for path in tmp_path.iterdir()) == ["plugin.c", "plugin.so"]
 
 

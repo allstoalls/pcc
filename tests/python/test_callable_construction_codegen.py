@@ -102,7 +102,7 @@ def test_input_retirement_assertion_rejects_missing_constructors(text):
         _assert_inputs_retire_before_metadata(text)
 
 
-def test_actual_runtime_helper_publishes_new_before_any_callback(tmp_path, monkeypatch):
+def test_actual_runtime_helper_publishes_new_before_any_callback(tmp_path, monkeypatch, host_compiler):
     import ast
     from pathlib import Path
     from pcc.frontends.python import pipeline

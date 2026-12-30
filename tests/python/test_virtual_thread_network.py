@@ -21,6 +21,7 @@ REPO = Path(__file__).resolve().parents[2]
 
 
 def _tcp_source(port: int, exchange_carriers: int = 1) -> str:
+    windows = os.name == "nt"
     return textwrap.dedent(
         f'''
         import pcc.virtual_thread as vt
@@ -155,7 +156,8 @@ def _tcp_source(port: int, exchange_carriers: int = 1) -> str:
                 return 15
             if vt.result(close_waiter_task) != 1:
                 return 16
-            if vt.result(close_owner_task) != 1:
+            # Windows gives a new socket any handle, not the lowest free one.
+            if vt.result(close_owner_task) != 1 and not {windows}:
                 return 17
             timeout_listener = vt.tcp_listen("127.0.0.1", 0, 4)
             timeout_task = vt.spawn(timeout_waiter, timeout_listener)

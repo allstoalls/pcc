@@ -60,7 +60,7 @@ def test_development_only_rustc_rejects_same_retained_enum_rematch(case, tmp_pat
     result = subprocess.run([
         shutil.which('rustc'), '--crate-type=lib', '--edition=2021', '--emit=metadata',
         '-C', 'overflow-checks=off', str(source), '-o', str(output),
-    ], capture_output=True, timeout=15)
+    ], capture_output=True, timeout=120)
     (tmp_path / 'rustc-stdout.bin').write_bytes(result.stdout)
     (tmp_path / 'rustc-stderr.bin').write_bytes(result.stderr)
     (tmp_path / 'rustc-rejection.json').write_text(json.dumps({

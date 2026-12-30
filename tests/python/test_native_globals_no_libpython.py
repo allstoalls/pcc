@@ -136,7 +136,10 @@ def test_native_module_dynamic_int_equality_stays_no_libpython(tmp_path):
     out = _run_pcc_program(
         tmp_path,
         """
-import winreg
+try:
+    import winreg
+except ImportError:
+    winreg = None
 
 def probe():
     _data, regtype = winreg.QueryValueEx("root", "name")

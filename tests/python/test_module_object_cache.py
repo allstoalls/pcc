@@ -33,6 +33,7 @@ def program(tmp_path, monkeypatch):
         if name.startswith("PCC_"):
             monkeypatch.delenv(name)
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
+    monkeypatch.setenv("PCC_LIBRARY_OBJECTS", "0")  # the checkout may have a compiled library
     monkeypatch.setenv(cache.DIRECTORY_ENV, str(tmp_path / "objects"))
     monkeypatch.setenv("PCC_PACKAGE_SITE", str(tmp_path / "site"))
     monkeypatch.setattr(cache, "_compiler_identity", lambda _path, _directory: Program.compiler)
@@ -77,7 +78,7 @@ class Program:
         work = self.root / "work"
         (work / "object.pco").write_bytes(contents)
         lines = [cache._SCHEMA, *("module\t\t" + name for name in selected), *inputs]
-        Path(cache.inputs_path(str(work), index)).write_text("\n".join(lines))
+        Path(cache.inputs_path(str(work), index)).write_text("\n".join(lines), newline="\n")
         self.open().store(index, str(work), str(work / "object.pco"), False, True, 123)
 
     def kept(self, index=1):
