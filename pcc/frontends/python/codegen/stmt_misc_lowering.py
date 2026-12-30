@@ -11,6 +11,7 @@ from pcc.frontends.python.codegen.method_call_lowering import _method_pointer_pr
 from pcc.frontends.python.codegen.lambda_helpers_lowering import lambda_local_slot
 from pcc.frontends.python.codegen.local_bound_lowering import is_preplanned_owned_local, mark_local_bound
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
+from pcc.frontends.python.codegen.ownership_lowering import note_owned_cell
 
 _I64 = ir.IntType(64)
 
@@ -511,7 +512,7 @@ class StmtMiscLoweringMixin:
                 value_is_owned=False,
             )
             if flag is not None:
-                self.builder.store(kept, flag)
+                note_owned_cell(self, flag, kept)
             return
         if isinstance(target, Attr):
             self._emit_attr_store_value(target, value, value_ty)

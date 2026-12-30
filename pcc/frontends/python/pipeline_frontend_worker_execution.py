@@ -106,6 +106,7 @@ def _release_direct_frontend_state(codegen, collect: bool = True) -> None:
     codegen._native_adapter_bodies.clear()
     codegen._declared_method_adapters.clear()
     codegen._fn_err_exit_blocks.clear()
+    codegen._fn_release_blocks.clear()
     codegen._direct_indexed_module = None
     # Function <-> Block and codegen <-> ClassLowering are intentional host
     # object cycles.  The direct backend owns only compact seed/kernel data;

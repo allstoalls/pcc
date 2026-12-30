@@ -58,6 +58,7 @@ from pcc.frontends.python.codegen.static_object_operands import (
 from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound, is_unpublished_def
+from pcc.frontends.python.codegen.ownership_lowering import operand_just_emptied
 from pcc.frontends.python.codegen.cpy_import_state import (
     live_import_name_slot,
 )
@@ -791,6 +792,7 @@ class CallObjectLoweringMixin:
             value = self.builder.load(source, name=self._fresh("root.move.word"))
             self.builder.store(value, destination)
             self.builder.store(ir.Constant(value.type, None), source)
+            self._emptied_operand = (source, self.builder._block, len(self.builder._block._instrs))
             return ir.Constant(_I64, 0)
         # This peek never dereferences an object. A heap pointer may become
         # stale while the fallback parks: only the authoritative slot addresses
@@ -849,14 +851,16 @@ class CallObjectLoweringMixin:
             if self._value_is_never_gc_object(slot) or self._slot_call_only_reads(slot):
                 continue
             _slot, flag, lifo = self._slot_call_root_record(slot)
+            emptied = operand_just_emptied(self, slot)
             if flag is not None:
                 self.builder.store(ir.Constant(_I1, 0), flag)
             # Slot clearing precedes terminal decref/finalizers. No raw
             # managed pointer survives this release or another root's release.
-            self.builder.call(
-                self.runtime["pcc_gc_store_root"],
-                [self._as_gc_ptr(slot), ir.Constant(_CSTR, None)],
-            )
+            if not emptied:
+                self.builder.call(
+                    self.runtime["pcc_gc_store_root"],
+                    [self._as_gc_ptr(slot), ir.Constant(_CSTR, None)],
+                )
             if lifo:
                 self._emit_gc_frame_leave_lifo_for_slot(slot)
 

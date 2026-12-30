@@ -21,6 +21,8 @@ without a release: ``read_where_it_stands``.
 An assignment expression can bind a name to a value that the slot only
 borrows. ``slot_owns_what_its_flag_says``: the slot has given up the reference
 to its old object unless both are the same object, and the flag says which.
+A slot that always owns its value has no flag: it takes a reference to the new
+object before it gives up the old one (pcc/proof/owned_cells.py).
 
 That the counts are those of the runtime, that no other thread rebinds the
 name meanwhile, and that raw addresses have no count are premises.

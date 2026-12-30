@@ -7,6 +7,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
+from pcc.frontends.python.codegen.errors import CPythonValueRequired, L1CodegenError
 from pcc.frontends.python.py_ast import (
     RawPointerType,
     Attr,
@@ -97,7 +98,7 @@ def prepare_rebound_object_parameters(host, fd, boxed_param_names) -> None:
                 continue
         elif name not in stored_names:
             continue
-        _for_prepare_owned_object_target(host, name, bind_ty)
+        _for_prepare_owned_object_target(host, name, bind_ty, always=True)
         # This binding now follows ordinary local assignment/return rules.
         # Lexical parameter shadowing was recorded separately before here.
         host._current_param_names.discard(name)
@@ -183,6 +184,56 @@ _UNSAFE_RAW_POINTER_RETURNS = frozenset(
         "windows_real_path",
     }
 )
+
+
+# In place of a flag: the cell of a name is empty or owns what it holds.
+ALWAYS_OWNED = ir.Constant(_I1, 1)
+
+
+def reject_unowned_store(foreign: bool, name: str) -> None:
+    """The value for the cell ``name`` has no owner, and the cell owns what it
+    holds. A CPython value (``foreign``) is not counted here at all: the body
+    that holds one becomes the stub."""
+    if foreign:
+        raise CPythonValueRequired("a CPython value goes to a cell that owns its value: " + name)
+    raise L1CodegenError("a value that nothing owns goes to a cell that owns its value: " + name)
+
+
+def note_owned_cell(host, flag, owned=None) -> None:
+    """Note in ``flag`` that the cell of a name owns its value now, or what
+    the bit ``owned`` says."""
+    if flag is not ALWAYS_OWNED:
+        host.builder.store(ir.Constant(_I1, 1) if owned is None else owned, flag)
+
+
+def move_owner_to_name(host, name: str, cell, source, label: str):
+    """Give the owner in the operand cell ``source`` to the cell of a name,
+    which lets go of what it has before; a status."""
+    host._emit_release_owned_local_if_flagged(name, cell)
+    owns = host._owned_local_flag_for(name, cell) is ALWAYS_OWNED
+    if not owns:
+        # A borrowed value is not the cell's to let go of.
+        host.builder.store(ir.Constant(_CSTR, None), cell)
+    return host._emit_root_slot_move(cell, source, label=label, private_destination=owns)
+
+
+def operand_just_emptied(host, slot) -> bool:
+    """Whether the last instruction moved the owner out of the operand cell
+    ``slot``, so nothing is left to let go of."""
+    last = host._emptied_operand
+    return (last is not None and last[0] is slot and last[1] is host.builder._block
+            and last[2] == len(last[1]._instrs))
+
+
+def cell_is_empty(host, name: str, cell) -> bool:
+    """Whether no store has reached the cell of a local before the one that
+    comes now: the function stores the name once and in no loop."""
+    return host._owned_local_flag_allocas.get(".stored.once." + name) is cell
+
+
+def cell_is_owned(host, flag, name: str):
+    """The bit that says whether the cell of a name owns its value."""
+    return flag if flag is ALWAYS_OWNED else host.builder.load(flag, name=host._fresh(name))
 
 
 class OwnershipLoweringMixin:
@@ -1388,7 +1439,6 @@ class OwnershipLoweringMixin:
             expected_map = (self._gc_one_slot_borrowed_frame_map()
                             if group.get("borrowed", False) else self._gc_one_slot_frame_map())
             if frame_map is not expected_map:
-                from pcc.frontends.python.codegen.errors import L1CodegenError
                 role = "borrowed" if group.get("borrowed", False) else "owning"
                 raise L1CodegenError("root group requires an " + role + " frame map")
             registration_slot = group["base"]
@@ -1472,13 +1522,15 @@ class OwnershipLoweringMixin:
         fn = self.current_function
         if fn is None:
             return
-        err_bb = self._fn_err_exit_blocks.get(fn.name)
+        err_bb = self._fn_release_blocks.get(fn.name)
         if err_bb is None:
             return
         # An owned local can be discovered after err.exit already exists.
         # Patch its release into the entry block, whose branch precedes the
         # finish block containing every root leave. Where the flag is false, a
-        # borrowed or unbound value is untouched.
+        # borrowed or unbound value is untouched. The one exit of a function
+        # lets go of the last name first, as CPython does with a frame.
+        at = 0 if self._has_one_exit() else -1
         owned = self._fn_err_exit_owned_slots.get(fn.name, [])
         index = 0
         while index < len(owned):
@@ -1486,7 +1538,13 @@ class OwnershipLoweringMixin:
             if entry[1] is alloca and not entry[3]:
                 flag = entry[2]
                 saved_block = self.builder._block
-                self.builder.position_before(err_bb._instrs[-1])
+                self.builder.position_before(err_bb._instrs[at])
+                if flag is ALWAYS_OWNED:
+                    self._emit_release_owned_slot_if_flagged(name, alloca, flag)
+                    owned[index] = (entry[0], entry[1], flag, True)
+                    self.builder.position_at_end(saved_block)
+                    index += 1
+                    continue
                 is_owned = self.builder.load(flag, name=self._fresh(name + ".err.owned"))
                 slot_ptr = self._as_gc_ptr(alloca, name=self._fresh(name + ".err.slot"))
                 # The call consumes exactly the slot's owned reference. It
@@ -1544,13 +1602,22 @@ class OwnershipLoweringMixin:
         alloca: Optional[ir.Value] = None,
         *,
         allow_module: bool = False,
+        always: bool = False,
     ) -> ir.Value:
+        """The flag that says whether the cell of a name owns its value.
+
+        ``always``: this cell is empty or owns its value wherever the function
+        stands, so there is nothing to note (ALWAYS_OWNED). The text form has
+        a flag for each name all the same."""
         flag = self._owned_local_flag_slots.get(name)
         flag_alloca = self._owned_local_flag_allocas.get(name)
         if flag is not None and (alloca is None or flag_alloca is alloca):
             return flag
-        flag = self._alloca_in_entry(_I1, name=f"{name}.owned")
-        self._store_entry_initializer(flag, ir.Constant(_I1, 0))
+        if always and self.builder._direct_indexed_no_text:
+            flag = ALWAYS_OWNED
+        else:
+            flag = self._alloca_in_entry(_I1, name=f"{name}.owned")
+            self._store_entry_initializer(flag, ir.Constant(_I1, 0))
         self._owned_local_flag_slots[name] = flag
         if alloca is not None:
             self._owned_local_flag_allocas[name] = alloca
@@ -1592,9 +1659,19 @@ class OwnershipLoweringMixin:
         slot still owns its (identical) value.
         """
         flag = self._ensure_owned_local_flag(name, alloca)
+        if cell_is_empty(self, name, alloca):
+            if incoming is not None:
+                self._gc_retain(incoming, name=self._fresh(name + ".incoming"))
+                return flag
+            return None
         if incoming is None:
             self._emit_release_owned_slot_if_flagged(name, alloca, flag)
             return None
+        if flag is ALWAYS_OWNED:
+            # The cell gets a reference of its own to the borrowed value.
+            self._gc_retain(incoming, name=self._fresh(name + ".incoming"))
+            self._emit_release_owned_slot_if_flagged(name, alloca, flag)
+            return flag
         is_owned = self.builder.load(
             flag,
             name=self._fresh(f"{name}.owned.load"),
@@ -1642,6 +1719,12 @@ class OwnershipLoweringMixin:
         flag: ir.Value,
     ) -> None:
         """Release ``alloca``'s owned value when ``flag`` says it holds one."""
+        if flag is ALWAYS_OWNED:
+            self.builder.call(
+                self.runtime["pcc_gc_store_root"],
+                [self._as_gc_ptr(alloca, name=self._fresh(name + ".release.gc.slot")), ir.Constant(_CSTR, None)],
+            )
+            return
         is_owned = self.builder.load(
             flag,
             name=self._fresh(f"{name}.owned.load"),
@@ -1793,7 +1876,9 @@ class OwnershipLoweringMixin:
         # conservative for C-ABI-exporting/runtime modules, but user
         # scripts can still accumulate tracked locals from object-producing
         # assignments.
-        for name in sorted(getattr(self, "_owned_local_names", set())):
+        # The last name first, as CPython lets go of a frame.
+        owned_names = getattr(self, "_owned_local_names", set())
+        for name in reversed([name for name in self.env if name in owned_names]):
             if name in getattr(self, "_current_global_names", set()):
                 continue
             if (

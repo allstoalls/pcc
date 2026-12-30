@@ -23,7 +23,7 @@ def test_floating_error_epilogue_returns_exact_abi_type(return_type):
     fn = ir.Function(module, ir.FunctionType(return_type, []), name='may_fail')
     builder = ir.IRBuilder(fn.append_basic_block('entry'))
     state = SimpleNamespace(current_function=fn, builder=builder,
-                            _fn_err_exit_blocks={}, _fn_err_exit_finish_blocks={},
+                            _fn_err_exit_blocks={}, _fn_err_exit_finish_blocks={}, _fn_release_blocks={}, _has_one_exit=lambda: False,
                             _fn_err_exit_owned_slots={}, _generator_ctx_stack=[])
     target = ExceptionLoweringMixin._ensure_fn_err_exit(state)
     builder.branch(target)

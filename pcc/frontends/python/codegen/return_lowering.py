@@ -38,6 +38,7 @@ from pcc.frontends.python.codegen.raw_pointer_provenance import reject_raw_value
 from pcc.frontends.python.codegen.str_default_cells import funcdef_defined_here
 from pcc.frontends.python.codegen.subscript_lowering import native_owned_getitem_runtime
 from pcc.frontends.python.codegen.errors import L1CodegenError
+from pcc.frontends.python.codegen.ownership_lowering import ALWAYS_OWNED, note_owned_cell
 
 
 _CSTR = ir.IntType(8).as_pointer()
@@ -359,6 +360,64 @@ class ReturnLoweringMixin:
         # would join those states. Ordinary functions exit with the entry's.
         return not (self._python_library or self._runtime_port_module)
 
+    def _has_one_exit(self) -> bool:
+        """Whether every way out of the function being lowered, by an error as
+        by a return, empties the cells of its names in one place.
+
+        A cell is null, or owns its value, or has a flag that says so, on each
+        of those ways, so one program for all cells serves them all. The text
+        form keeps a collector frame for each cell and exits of its own."""
+        return (self.builder._direct_indexed_no_text and self._shared_return_exit_allowed()
+                and self.current_function.name != "main")
+
+    def _one_exit(self):
+        """The block that empties the cells of the names and leaves, and the
+        cell that holds the result by then."""
+        fn = self.current_function
+        state = self._shared_return_exits.get(fn.name)
+        if state is not None and state[0] is fn:
+            return state[1]
+        ret_ty = fn.function_type.return_type
+        slot = None
+        if not isinstance(ret_ty, ir.VoidType):
+            slot = self._alloca_in_entry(ret_ty, name=self._fresh("exit.result"))
+        release = fn.append_basic_block(name=self._fresh("exit"))
+        tail = fn.append_basic_block(name=self._fresh("exit.tail"))
+        saved_block = self.builder._block
+        saved_pos = self.builder._pos
+        self.builder.position_at_end(release)
+        self.builder.branch(tail)
+        self.builder.position_at_end(tail)
+        if slot is None:
+            self.builder.ret_void()
+        else:
+            self.builder.ret(self.builder.load(slot, name=self._fresh("exit.value")))
+        self._shared_return_exits[fn.name] = [fn, (release, slot), None, {}]
+        self._fn_release_blocks[fn.name] = release
+        self._fn_err_exit_finish_blocks[fn.name] = tail
+        self._fn_gc_root_exit_sites.setdefault(fn.name, []).append(release)
+        # Cells noted from now on are added as they come.
+        for owned_entry in self._fn_err_exit_owned_slots.get(fn.name, ()):
+            self._patch_fn_err_exit_gc_root_leave(owned_entry[0], owned_entry[1])
+        self.builder.position_at_end(saved_block)
+        if saved_pos != self.builder._END:
+            self.builder._pos = saved_pos
+        return release, slot
+
+    def _return_by_one_exit(self, value, skip_name) -> None:
+        """Leave the function with ``value``. A name whose reference goes with
+        it (``skip_name``) gives up its cell."""
+        release, slot = self._one_exit()
+        if slot is not None:
+            self.builder.store(value, slot)
+        entry = self.env.get(skip_name) if skip_name is not None else None
+        if (entry is not None and skip_name in self._owned_local_names
+                and self._owned_local_flag_for(skip_name, entry[0]) is not None):
+            self.builder.store(ir.Constant(entry[1], None), entry[0])
+        self._emit_owned_valueclass_cleanup()
+        pinned = [root[1] for root in self._owned_local_cleanup_plan(skip_name, True)[1]]
+        self.builder.branch(self._shared_return_pinned_cleanup(pinned, release))
+
     def _shared_return_exit(self, rooted: bool):
         """This function's shared return exit: ``(leave block, value slot)``.
 
@@ -499,6 +558,9 @@ class ReturnLoweringMixin:
             return False
         if value is not None and value in self._cpy_values:
             return False
+        if self._has_one_exit():
+            self._return_by_one_exit(value, skip_name)
+            return True
         if rooted and not self._shared_return_slot_is_rooted(self.current_function.function_type.return_type):
             return False
         leave, slot = self._shared_return_exit(rooted)
@@ -704,6 +766,9 @@ class ReturnLoweringMixin:
                 # A local may initially borrow a parameter and acquire an
                 # owner only on a conditional/loop path. Static membership
                 # in _owned_local_names does not prove this path owns it.
+                if flag is ALWAYS_OWNED:
+                    self._note_owned_object_value(value)
+                    return value
                 is_owned = self.builder.load(flag, name=self._fresh("ret.local.owned"))
                 owned_end = self.builder.block
                 retain_bb = self.current_function.append_basic_block(name=self._fresh("ret.local.borrowed"))
@@ -815,7 +880,7 @@ class ReturnLoweringMixin:
             # An earlier lexical branch may never have executed. Every site
             # acquiring this owner must publish its own cleanup flag.
             flag = self._ensure_owned_local_flag(hidden, slot)
-            self.builder.store(ir.Constant(ir.IntType(1), 1), flag)
+            note_owned_cell(self, flag)
         if source_slot is None:
             if cached is None:
                 slot = self._exception_selection_owner_slot(value, "return.cleanup", hidden)
@@ -865,6 +930,10 @@ class ReturnLoweringMixin:
         finally:
             self._return_cleanup_roots = saved_roots
             self._restore_try_err_block(saved_error)
+        if not self._builder_block_is_terminated() and self._has_one_exit():
+            result = self.builder.load(slot, name=self._fresh("return.cleanup.take"))
+            self.builder.store(ir.Constant(result.type, None), slot)
+            self._return_by_one_exit(result, None)
         if not self._builder_block_is_terminated():
             # Keeps its own exit: the handoff below must follow every frame
             # leave (pcc_gc_take_slot's no-park contract), which a shared

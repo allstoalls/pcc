@@ -65,7 +65,7 @@ def test_a_wrong_store_has_no_proof(tmp_path, old, new):
 @pytest.mark.parametrize('folder,name,old,new', [
     (RUNTIME, 'py_obj_stubs.py', COUNT, COUNT.replace('acquire', 'relaxed')),
     (RUNTIME, 'py_obj_stubs.py', '    if py_float_store_local(slot, owned, first) != 0:\n', '    if py_float_store_local(slot, 1, first) != 0:\n'),
-    (extract.CODEGEN, 'float_tree_lowering.py', '    held = host.builder.load(flag, name=host._fresh(name + ".owned.load"))\n',
+    (extract.CODEGEN, 'float_tree_lowering.py', '    held = cell_is_owned(host, flag, name + ".owned.load")\n',
      '    held = ir.Constant(ir.IntType(1), 1)\n'),
     (extract.CODEGEN, 'assignment_statement_lowering.py',
      '    if name in host._borrowed_gc_rooted_local_names and host._owned_local_flag_for(name, slot) is None:\n        # The assignment gives a borrowed parameter another slot.\n        return None\n    return slot\n',

@@ -43,6 +43,7 @@ from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, 
 
 # Synthetic calls whose operands belong to another scope or bind conditionally.
 _SCOPED_CALLS = ("_list_comp", "_dict_comp", "_set_comp", "_gen_comp", "_walrus", "__walrus__")
+_WALRUS_CALLS = ("_walrus", "__walrus__")
 _STAR_CALLS = ("*", "__starred__")
 _SKIPPED_FIELDS = ("span", "ty", "annotation", "return_ty")
 
@@ -80,6 +81,93 @@ def bound_load_facts(fd) -> tuple:
             state.add(arg.name)
     _block(fd.body, state, ctx)
     return ctx.safe, ctx.unproven
+
+
+def names_stored_once(fd) -> set:
+    """Locals that the whole function stores one time at most.
+
+    The cell of such a name is empty when its store comes. A second binding of
+    any kind, ``del`` and the end of ``except ... as`` included, a loop around
+    the store, an assignment expression and a nested function that may store
+    the name leave it out, and a statement that this walk does not know leaves
+    out every name."""
+    counts: dict = {}
+    left_out = _nested_nonlocal_names(fd.body)
+    for arg in fd.args:
+        left_out.add(arg.name)
+    pending: list = [(stmt, 1) for stmt in fd.body]
+    while pending:
+        node, weight = pending.pop()
+        bound: set = set()
+        if isinstance(node, Assign):
+            if node.has_value:
+                # Each store counts, also where two bind one name.
+                targets = list(node.targets)
+                while targets:
+                    target = targets.pop()
+                    if isinstance(target, Name):
+                        counts[target.ident] = counts.get(target.ident, 0) + weight
+                    elif isinstance(target, (TupleExpr, ListExpr)):
+                        targets.extend(target.elems)
+                    else:
+                        _bind_target(target, bound)
+        elif isinstance(node, AugAssign):
+            _bind_target(node.target, bound)
+        elif isinstance(node, For):
+            _bind_target(node.target, left_out)
+        elif isinstance(node, Try):
+            for handler in node.handlers:
+                left_out.add(handler.name)
+                pending.extend((stmt, weight) for stmt in handler.body)
+            pending.extend((stmt, weight) for stmt in node.finally_body)
+        elif isinstance(node, With):
+            for _context_expr, as_var in node.items:
+                if as_var is not None:
+                    _bind_target(as_var, bound)
+        elif isinstance(node, Import):
+            for module_name, alias in node.names:
+                bound.add(alias or module_name.split(".", 1)[0])
+        elif isinstance(node, ImportFrom):
+            for attr_name, alias in node.names:
+                bound.add(alias or attr_name)
+        elif isinstance(node, (FuncDef, ClassDef)):
+            bound.add(node.name)
+        elif isinstance(node, (Global, Nonlocal)):
+            left_out.update(node.names)
+        elif isinstance(node, Delete):
+            left_out |= _deleted_names((node,))
+        elif not isinstance(node, (ExprStmt, If, While, Return, Raise, Pass, Break, Continue)):
+            return set()
+        for name in bound:
+            counts[name] = counts.get(name, 0) + weight
+        if isinstance(node, (If, While, For, Try, With)):
+            inner = 2 if isinstance(node, (While, For)) else weight
+            pending.extend((stmt, inner) for stmt in node.body)
+            if not isinstance(node, With):
+                pending.extend((stmt, weight) for stmt in node.else_body)
+    _assignment_expression_names(fd.body, left_out)
+    return {name for name, count in counts.items() if count == 1 and name not in left_out}
+
+
+def _assignment_expression_names(stmts, names: set) -> None:
+    """Add every name in an assignment expression, at any depth."""
+    pending: list = [(stmts, False)]
+    while pending:
+        node, inside = pending.pop()
+        if node is None or isinstance(node, (str, int, float, bool, bytes)):
+            continue
+        if isinstance(node, (tuple, list)):
+            pending.extend((item, inside) for item in node)
+            continue
+        if isinstance(node, Name):
+            if inside:
+                names.add(node.ident)
+            continue
+        if isinstance(node, Call) and isinstance(node.func, Name) and node.func.ident in _WALRUS_CALLS:
+            inside = True
+        for field in _dataclass_field_names(node):
+            if field not in _SKIPPED_FIELDS:
+                pending.append((_dataclass_field_value(node, field, None), inside))
 
 
 def _meet(left, right):

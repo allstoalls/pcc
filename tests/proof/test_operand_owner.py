@@ -79,7 +79,7 @@ def test_the_projection_reads_the_decisions(file, old, new, term, value):
     (RECEIVER, '            if self._value_is_never_gc_object(slot) or self._slot_call_only_reads(slot):\n                continue\n            _slot,',
      '            if self._value_is_never_gc_object(slot):\n                continue\n            _slot,'),
     (ARGUMENT, "        self._last_call_arg_owned_temp = True\n        return self._gc_retain(", "        return self._gc_retain("),
-    (WALRUS, '                self.builder.store(kept, flag)\n            return\n', '                pass\n            return\n'),
+    (WALRUS, '                note_owned_cell(self, flag, kept)\n            return\n', '                pass\n            return\n'),
     (WALRUS, 'self.env[target.ident][0], incoming=value,', 'self.env[target.ident][0],'),
     (SPECIAL, '    py_incref(arg0)\n', ''),
     (SPECIAL, '    py_decref(arg1)\n    py_decref(arg0)\n    py_decref(receiver)\n    return result\n', '    py_decref(arg1)\n    py_decref(arg0)\n    return result\n'),

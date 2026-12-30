@@ -26,12 +26,15 @@ from pcc.frontends.python.py_ast import (
     FuncDef,
     Import,
     ImportFrom,
+    IntType,
     Lambda,
     Name,
     TupleExpr,
     ListExpr,
 )
-from pcc.frontends.python.codegen.definite_assignment import bound_load_facts, definitely_bound_loads, load_key
+from pcc.frontends.python.codegen.definite_assignment import (
+    bound_load_facts, definitely_bound_loads, load_key, names_stored_once,
+)
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.exact_int_lowering import collect_function_bindings
 from pcc.frontends.python.codegen.hoist_analysis import _dataclass_field_names, _dataclass_field_value
@@ -49,6 +52,21 @@ def function_named(host, name):
     A local variable of that name hides the function.
     """
     return None if name in host.env else host.functions.get(name)
+
+
+# In place of a flag: a name is bound while its cell is not null.
+BOUND_WHILE_SET = ir.Constant(_I1, 1)
+
+
+def _bound_while_set(host, name) -> bool:
+    """Whether the cell of a local says all that a flag would: it holds an
+    object, or null before the first store and after ``del``."""
+    entry = host.env.get(name)
+    return (entry is not None and host.builder._direct_indexed_no_text and not host._generator_ctx_stack
+            and isinstance(entry[1], ir.PointerType) and host._ir_type_matches(entry[1], ir.IntType(8).as_pointer())
+            and not isinstance(entry[2], RawPointerType)
+            and (host._is_object(entry[2]) or isinstance(entry[2], IntType))
+            and not host._cpy_env_flags.get(name, False))
 
 
 def local_bound_flag(host, name):
@@ -110,6 +128,11 @@ def _bound_marker(host, bound):
 def load_local_bound(host, name):
     """The i1 that tells whether ``name`` is bound now."""
     flag = local_bound_flag(host, name)
+    if flag is BOUND_WHILE_SET:
+        held = host.builder.load(host.env[name][0], name=host._fresh(name + ".bound.value"))
+        return host.builder.icmp_unsigned(
+            "!=", held, ir.Constant(held.type, None), name=host._fresh(name + ".bound"),
+        )
     if not _is_frame_flag(host, name, flag):
         return host.builder.load(flag, name=host._fresh(name + ".bound"))
     return host.builder.icmp_unsigned(
@@ -245,7 +268,7 @@ def is_unpublished_def(host, name: str) -> bool:
 
 def mark_local_bound(host, name, bound=True) -> None:
     flag = local_bound_flag(host, name)
-    if flag is not None and not host._builder_block_is_terminated():
+    if flag is not None and flag is not BOUND_WHILE_SET and not host._builder_block_is_terminated():
         if _is_frame_flag(host, name, flag):
             # Both markers are immortal, so the slot's owner needs no update.
             host.builder.store(_bound_marker(host, bound), flag)
@@ -371,15 +394,11 @@ def prepare_local_boundness(host, fd, binding_plan=None) -> None:
     params = tuple(arg.name for arg in fd.args if arg.name)
     # Keys are source positions, so one module-wide set serves every function.
     host._definitely_bound_loads |= definitely_bound_loads(fd)
-    for name in names:
-        flag = host._ensure_owned_local_flag(".bound." + name)
-        if name in params:
-            host._store_entry_initializer(flag, ir.Constant(_I1, 1))
-
     # Reuse the existing representation inventory and entry-slot policy.
     # Compile-time imports/aliases own metadata, so a placeholder env entry
     # must never displace those bindings.
     metadata_names = _collect_local_metadata_names(host, fd)
+    once = names_stored_once(fd) if host.builder._direct_indexed_no_text else ()
     for index in range(first_write, len(bindings)):
         name, ty = bindings[index]
         if name not in names or name in host.env or name in metadata_names:
@@ -395,10 +414,19 @@ def prepare_local_boundness(host, fd, binding_plan=None) -> None:
                 and not isinstance(ty, RawPointerType)
                 and host._ir_type_matches(ir_ty, ir.IntType(8).as_pointer())):
             host._ensure_owned_local_gc_root(name, slot, ir_ty)
-            host._ensure_owned_local_flag(name, slot)
+            host._ensure_owned_local_flag(name, slot, always=True)
             # This per-scope ledger is already saved/restored with the flags.
             # A flag alone does not prove that the physical map is owning.
             host._owned_local_flag_allocas[".planned.owner." + name] = slot
+            if name in once:
+                host._owned_local_flag_allocas[".stored.once." + name] = slot
+    for name in names:
+        if _bound_while_set(host, name):
+            host._owned_local_flag_slots[".bound." + name] = BOUND_WHILE_SET
+            continue
+        flag = host._ensure_owned_local_flag(".bound." + name)
+        if name in params:
+            host._store_entry_initializer(flag, ir.Constant(_I1, 1))
 
 
 def check_local_bound(host, expr) -> None:

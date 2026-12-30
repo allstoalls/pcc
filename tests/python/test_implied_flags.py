@@ -299,8 +299,8 @@ def test_observable_release_keeps_its_condition(monkeypatch, target, change):
     assert kernel.terminator_successor_count(join) == 2
 
 
-def test_grouped_python_roots_can_still_be_unpacked(monkeypatch):
-    """A private address vector used only for unpacking does not escape."""
+def test_unpacked_names_have_no_flags(monkeypatch):
+    """The cell of a name owns its value: no flag says so, and none is left for the pass."""
     from pcc.frontends.python import type_infer
     from pcc.frontends.python.codegen.layer1 import L1CodeGen
     from pcc.frontends.python.py_lift import parse_and_lift
@@ -320,18 +320,19 @@ def iterate(pairs, condition):
         print(x, y)
 """
     typed = type_infer.infer_module(parse_and_lift(source, "paired.py", "paired"))
-    implied = indexed_flags._implied
-    folded = {}
+    settle = indexed_flags.settle_flags
+    flags = {}
 
-    def checked(function, builder, live, ends, edges, ways, facts, answers):
-        bits = implied(function, builder, live, ends, edges, ways, facts, answers)
-        folded[function.name] = {
-            builder.seed.value_names[slot].split(".")[0]
-            for slot, bit in facts.bits.items() if bits & bit
+    def seen(function, builder, *rest):
+        seed = builder.seed
+        flags[function.name] = {
+            part for value, kind in enumerate(seed.alloca_type_ids)
+            if kind >= 0 and seed.types[kind].kind == "int" and seed.types[kind].width == 1
+            for part in seed.value_names[value].split(".")
         }
-        return bits
+        return settle(function, builder, *rest)
 
-    monkeypatch.setattr(indexed_flags, "_implied", checked)
+    monkeypatch.setattr(indexed_flags, "settle_flags", seen)
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "1")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "1")
     codegen = L1CodeGen(typed, ir_scaffold_mode="on")
@@ -340,7 +341,7 @@ def iterate(pairs, condition):
     codegen._generate_initial_module()
     _finish(codegen.module)
     for function in ("user_paired_assign", "user_paired_iterate"):
-        assert {"x", "y"} <= folded[function]
+        assert not {"x", "y"} & flags[function]
 
 
 def test_a_returned_ownership_word_is_observable(monkeypatch):

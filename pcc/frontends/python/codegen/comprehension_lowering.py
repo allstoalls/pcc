@@ -26,6 +26,7 @@ from pcc.frontends.python.codegen.generator_expressions import is_generator_expr
 from pcc.frontends.python.codegen.hoist_boxing import COMPREHENSION_CELL_PREFIX
 from pcc.frontends.python.codegen.layer1_support import _dataclass_field_names, _dataclass_field_value
 from pcc.frontends.python.codegen.local_bound_lowering import mark_bound_target
+from pcc.frontends.python.codegen.ownership_lowering import note_owned_cell
 
 
 _I1 = ir.IntType(1)
@@ -1138,8 +1139,7 @@ class ComprehensionLoweringMixin:
         self.builder.call(self.runtime["pcc_gc_store_root_take"], [iter_slot, iterator])
         self._owned_local_names.add(owned_iter_name)
         self._owned_local_has_value.add(owned_iter_name)
-        iter_flag = self._ensure_owned_local_flag(owned_iter_name, iter_slot)
-        self.builder.store(ir.Constant(_I1, 1), iter_flag)
+        note_owned_cell(self, self._ensure_owned_local_flag(owned_iter_name, iter_slot, always=True))
         if source_root is not None:
             self._leave_container_temp_root(source_root)
             self._gc_release(iter_val, self._release_context_label("comp.iter.source"))

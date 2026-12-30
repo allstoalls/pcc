@@ -295,7 +295,7 @@ def _part_22(out):
     _append_method(out, '_ensure_native_module_alias_class_export', (('self', 'pos', False), ('alias_name', 'pos', False), ('attr_name', 'pos', False)))
     _append_method(out, '_ensure_borrowed_local_gc_root', (('self', 'pos', False), ('name', 'pos', False), ('alloca', 'pos', False), ('ir_ty', 'pos', False)))
     _append_method(out, '_ensure_local_gc_frame_root', (('self', 'pos', False), ('name', 'pos', False), ('alloca', 'pos', False), ('ir_ty', 'pos', False), ('frame_map', 'pos', True), ('', 'kw_only', False), ('allow_module', 'kw_only', True)))
-    _append_method(out, '_ensure_owned_local_flag', (('self', 'pos', False), ('name', 'pos', False), ('alloca', 'pos', True), ('', 'kw_only', False), ('allow_module', 'kw_only', True)))
+    _append_method(out, '_ensure_owned_local_flag', (('self', 'pos', False), ('name', 'pos', False), ('alloca', 'pos', True), ('', 'kw_only', False), ('allow_module', 'kw_only', True), ('always', 'kw_only', True)))
 
 
 def _part_23(out):
@@ -569,7 +569,7 @@ def _part_47(out):
     _append_method(out, '_open_python_activation', (('self', 'pos', False), ('fn', 'pos', False), ('module_frame', 'pos', True)))
     _append_method(out, '_pooled_cstr_ptr', (('self', 'pos', False), ('payload', 'pos', False), ('prefix', 'pos', True)))
     _append_method(out, '_zero_of', (('self', 'pos', False), ('ir_ty', 'pos', False)))
-    _append_method(out, '_begin_handled_exception_scope', (('self', 'pos', False), ('exception_slot', 'pos', False), ('preserve', 'pos', True)))
+    _append_method(out, '_begin_handled_exception_scope', (('self', 'pos', False), ('exception_slot', 'pos', False), ('preserve', 'pos', True), ('suspends', 'pos', True)))
     _append_method(out, '_emit_handled_exception_scope_exit', (('self', 'pos', False), ('entry', 'pos', False), ('clear_root', 'pos', True), ('binding_slot', 'pos', True), ('binding_name', 'pos', True)))
 
 
@@ -807,20 +807,26 @@ def _part_68(out):
 def _part_69(out):
     _append_method(out, '_slot_call_power_provenance_expr', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_shared_return_pinned_cleanup', (('self', 'pos', False), ('slots', 'pos', False), ('target', 'pos', False)))
+    _append_method(out, '_has_one_exit', (('self', 'pos', False),))
+    _append_method(out, '_one_exit', (('self', 'pos', False),))
+    _append_method(out, '_return_by_one_exit', (('self', 'pos', False), ('value', 'pos', False), ('skip_name', 'pos', False)))
     _append_method(out, '_emit_frame_rooted_object_compare', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_frame_root_slot_for_operand', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_emit_frame_rooted_membership', (('self', 'pos', False), ('expr', 'pos', False), ('runtime_name', 'pos', False)))
-    _append_method(out, '_try_inline_error_edge', (('self', 'pos', False), ('condition', 'pos', False), ('target', 'pos', False), ('span', 'pos', False), ('payload', 'pos', False)))
-    _append_method(out, '_failure_report_helper', (('self', 'pos', False), ('attribute', 'pos', False)))
-    _append_method(out, '_emit_failure_report', (('self', 'pos', False), ('text', 'pos', False), ('span', 'pos', False), ('attribute', 'pos', False)))
 
 
 def _part_70(out):
+    _append_method(out, '_try_inline_error_edge', (('self', 'pos', False), ('condition', 'pos', False), ('target', 'pos', False), ('span', 'pos', False), ('payload', 'pos', False)))
+    _append_method(out, '_failure_report_helper', (('self', 'pos', False), ('attribute', 'pos', False)))
+    _append_method(out, '_emit_failure_report', (('self', 'pos', False), ('text', 'pos', False), ('span', 'pos', False), ('attribute', 'pos', False)))
     _append_method(out, '_emit_attribute_failure', (('self', 'pos', False), ('failed', 'pos', False), ('attr_name', 'pos', False), ('span', 'pos', False), ('setting', 'pos', False), ('release_on_error', 'pos', True), ('module_name', 'pos', True)))
     _append_method(out, '_emit_error_releases', (('self', 'pos', False), ('values', 'pos', False)))
     _append_method(out, '_branch_with_exception', (('self', 'pos', False), ('span', 'pos', False)))
     _append_method(out, '_fn_err_exit_empties_operands', (('self', 'pos', False), ('target', 'pos', False)))
     _append_method(out, '_fn_err_exit_empty_operand', (('self', 'pos', False), ('slot', 'pos', False)))
+
+
+def _part_71(out):
     _append_method(out, '_call_is_int_builtin', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_stands_for_c_code', (('self', 'pos', False),))
 
@@ -898,6 +904,7 @@ def _build_static_methods():
     _part_68(out)
     _part_69(out)
     _part_70(out)
+    _part_71(out)
     return tuple(out)
 
 L1_CODEGEN_STATIC_METHODS = _build_static_methods()

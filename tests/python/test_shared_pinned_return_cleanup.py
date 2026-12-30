@@ -217,7 +217,7 @@ def body_model():
                "_emit_owned_valueclass_cleanup",
                "_valueclass_payload_owned_roots", "_instruction_is_terminator",
                "_mark_walked_frames"),
-        constant_factories=("ir.IntType",),
+        constant_factories=("ir.IntType", "ir.Constant"),
     )
     model.load_methods(METHOD_NAMES)
     return model

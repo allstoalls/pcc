@@ -59,6 +59,15 @@ from pcc.frontends.python.codegen.hoist_boxing import _names_read_in_lambdas
 from pcc.frontends.python.codegen.local_bound_lowering import is_preplanned_owned_local, mark_local_bound
 from pcc.frontends.python.codegen.str_append_lowering import emit_local_str_append
 from pcc.frontends.python.py_ast import assignment_storage_annotation, augmented_scalar_changes_type
+from pcc.frontends.python.codegen.ownership_lowering import (
+    ALWAYS_OWNED,
+    cell_is_empty,
+    cell_is_owned,
+    move_owner_to_name,
+    note_owned_cell,
+    operand_just_emptied,
+    reject_unowned_store,
+)
 
 _I1 = ir.IntType(1)
 _I32 = ir.IntType(32)
@@ -547,7 +556,7 @@ def unpack_root_arguments(host, names):
         host._ensure_local_gc_frame_root(name.ident, slot, _CSTR, allow_module=True)
         flag = host._ensure_owned_local_flag(name.ident, slot)
         flags.append(flag)
-        bit = host.builder.zext(host.builder.load(flag, name=host._fresh("unpack.local.owned")), _I64)
+        bit = host.builder.zext(cell_is_owned(host, flag, "unpack.local.owned"), _I64)
         if index:
             bit = host.builder.shl(bit, ir.Constant(_I64, index))
         owned = host.builder.or_(owned, bit) if index else bit
@@ -561,7 +570,7 @@ def unpack_root_arguments(host, names):
 def mark_unpacked(host, names, flags) -> None:
     """The roots of ``names`` own the values that the runtime stored."""
     for name, flag in zip(names, flags):
-        host.builder.store(ir.Constant(_I1, 1), flag)
+        note_owned_cell(host, flag)
         mark_local_bound(host, name.ident)
 
 
@@ -671,8 +680,11 @@ def _emit_general_unpack(host, stmt, target, source_root):
                     lhs = lhs.args[0]
                     element_type = ListType(name="list", elem=element_type)
             host._store_unpack_root_target(lhs, items[index], element_type)
-            host.builder.call(host.runtime["pcc_gc_store_root"], [host._as_gc_ptr(items[index]), ir.Constant(_CSTR, None)])
-        host._release_slot_call_roots(tuple(items))
+            if not operand_just_emptied(host, items[index]):
+                host.builder.call(host.runtime["pcc_gc_store_root"], [host._as_gc_ptr(items[index]), ir.Constant(_CSTR, None)])
+        if not host._gc_frames_unregistered():
+            # Every item's cell is empty: this leaves their frames.
+            host._release_slot_call_roots(tuple(items))
     finally:
         host._try_err_block = previous
         host._cpy_operand_cleanup_block = saved_cpy
@@ -1644,19 +1656,13 @@ class AssignmentStatementLoweringMixin:
                     )
                     self.builder.position_at_end(ready_bb)
                     self._ensure_owned_local_gc_root(target.ident, alloca, ir_ty)
-                    self._emit_release_owned_local_if_flagged(target.ident, alloca)
-                    # A prior borrowed binding owns no reference to release.
-                    # Clear that alias before the owning root move.
-                    self.builder.store(ir.Constant(_CSTR, None), alloca)
-                    status = self._emit_root_slot_move(
-                        alloca,
-                        output,
-                        label=target.ident + ".scalar.move",
+                    status = move_owner_to_name(
+                        self, target.ident, alloca, output, target.ident + ".scalar.move",
                     )
                     self._owned_local_names.add(target.ident)
                     self._owned_local_has_value.add(target.ident)
                     flag = self._ensure_owned_local_flag(target.ident, alloca)
-                    self.builder.store(ir.Constant(_I1, 1), flag)
+                    note_owned_cell(self, flag)
                     self._slot_call_check_status(status, "local scalar owner move", stmt.span)
                     self._release_slot_call_roots((output,))
                 finally:
@@ -1859,7 +1865,9 @@ class AssignmentStatementLoweringMixin:
                     value = self.builder.sext(value, ir_ty, name=self._fresh("sext"))
             else:
                 value = self.builder.trunc(value, ir_ty, name=self._fresh("trunc"))
-        if exact_root_store:
+        if exact_root_store and cell_is_empty(self, target.ident, alloca):
+            self.builder.store(value, alloca)
+        elif exact_root_store:
             self.builder.call(
                 self.runtime["pcc_gc_store_root_take"],
                 [self._as_gc_ptr(alloca), value],
@@ -1895,13 +1903,12 @@ class AssignmentStatementLoweringMixin:
             self._mark_owned_local_if_object(target.ident, ir_ty, stmt.value)
         if target.ident in self._owned_local_names:
             flag = self._ensure_owned_local_flag(target.ident, alloca)
-            self.builder.store(
-                owned_alias_kept if owned_alias_kept is not None else ir.Constant(_I1, 1),
-                flag,
-            )
+            note_owned_cell(self, flag, owned_alias_kept)
             self._owned_local_has_value.add(target.ident)
         else:
             flag = self._owned_local_flag_for(target.ident, alloca)
+            if flag is ALWAYS_OWNED:
+                reject_unowned_store(value in self._cpy_values, target.ident)
             if flag is not None:
                 self.builder.store(ir.Constant(_I1, 0), flag)
             self._owned_local_has_value.discard(target.ident)

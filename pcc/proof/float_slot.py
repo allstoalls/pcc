@@ -19,7 +19,8 @@ its count is then that of the others.
 
 That a count is the number of the references, that no other thread can take one
 from a slot of this activation, that the codegen's flag says whether the slot
-has one, and that a load that sees the count of another thread's release sees
+has one, where an empty slot may count as one that has, since py_decref(NULL)
+does nothing (owned_cells.py), and that a load that sees the count of another thread's release sees
 what that did before are premises.
 """
 from __future__ import annotations

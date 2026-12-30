@@ -38,6 +38,12 @@ from pcc.frontends.python.codegen.attr_store_lowering import (
     rooted_attribute_store,
 )
 from pcc.frontends.python.function_annotations import CACHE_PREFIX as ANNOTATIONS_CACHE_PREFIX
+from pcc.frontends.python.codegen.ownership_lowering import (
+    ALWAYS_OWNED,
+    move_owner_to_name,
+    note_owned_cell,
+    reject_unowned_store,
+)
 
 _I8 = ir.IntType(8)
 _I1 = ir.IntType(1)
@@ -198,15 +204,7 @@ class AssignmentStoreLoweringMixin:
                 self._ensure_local_gc_frame_root(
                     lhs.ident, alloca, _CSTR, allow_module=True,
                 )
-                self._emit_release_owned_local_if_flagged(lhs.ident, alloca)
-                # An unowned prior binding is borrowed: empty the destination
-                # without consuming its source owner's reference.
-                self.builder.store(ir.Constant(_CSTR, None), alloca)
-                moved = self._emit_root_slot_move(
-                    alloca,
-                    root,
-                    label="unpack.literal.move",
-                )
+                moved = move_owner_to_name(self, lhs.ident, alloca, root, "unpack.literal.move")
                 self._slot_call_check_status(moved, "literal assignment move", lhs.span)
                 self._cpy_env_flags.pop(lhs.ident, None)
                 self.env_class_hint.pop(lhs.ident, None)
@@ -215,7 +213,7 @@ class AssignmentStoreLoweringMixin:
                 if lhs.ident in getattr(self, "_current_param_names", set()):
                     self._for_target_owned_names.add(lhs.ident)
                 flag = self._ensure_owned_local_flag(lhs.ident, alloca)
-                self.builder.store(ir.Constant(_I1, 1), flag)
+                note_owned_cell(self, flag)
                 if lhs.ident in getattr(self, "_planned_exact_int_local_names", set()):
                     self._exact_int_env_flags[lhs.ident] = True
                 mark_local_bound(self, lhs.ident)
@@ -394,10 +392,12 @@ class AssignmentStoreLoweringMixin:
                 flag_alloca = slot_after_store[0]
             if lhs.ident in self._owned_local_names:
                 flag = self._ensure_owned_local_flag(lhs.ident, flag_alloca)
-                self.builder.store(ir.Constant(_I1, 1), flag)
+                note_owned_cell(self, flag)
                 self._owned_local_has_value.add(lhs.ident)
             else:
                 flag = self._owned_local_flag_for(lhs.ident, flag_alloca)
+                if flag is ALWAYS_OWNED:
+                    reject_unowned_store(value in self._cpy_values, lhs.ident)
                 if flag is not None:
                     self.builder.store(ir.Constant(_I1, 0), flag)
                 self._owned_local_has_value.discard(lhs.ident)
@@ -596,7 +596,7 @@ class AssignmentStoreLoweringMixin:
             self._owned_local_has_value.add(target.ident)
             self._ensure_owned_local_gc_root(target.ident, alloca, _CSTR)
             flag = self._ensure_owned_local_flag(target.ident, alloca)
-            self.builder.store(ir.Constant(_I1, 1), flag)
+            note_owned_cell(self, flag)
             mark_local_bound(self, target.ident)
             return
         incoming_was_pointer = isinstance(value.type, ir.PointerType)
@@ -640,7 +640,7 @@ class AssignmentStoreLoweringMixin:
             self._owned_local_names.add(target.ident)
             self._owned_local_has_value.add(target.ident)
             flag = self._ensure_owned_local_flag(target.ident, alloca)
-            self.builder.store(ir.Constant(_I1, 1), flag)
+            note_owned_cell(self, flag)
             mark_local_bound(self, target.ident)
             return
         if self._is_valueclass_payload_type(declared_ty) and isinstance(_ir_ty, ir.LiteralStructType):

@@ -39,6 +39,7 @@ class Recorder(CallObjectLoweringMixin):
             "py_cleanup_one_lease_preserving_exception",
         )}
         self._slot_call_root_records = []
+        self._emptied_operand = None
         self._slot_call_borrowed_operands = {}
         self._slot_call_read_operands = {}
 

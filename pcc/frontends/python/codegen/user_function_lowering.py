@@ -1810,6 +1810,14 @@ class UserFunctionLoweringMixin:
             # spurious failure. Non-pointer typed ABIs retain their historical
             # zero-value fallback to keep otherwise-invalid IR well-formed.
             _func_codegen_log(self, debug_codegen, fd.name, "default return begin")
+            if not self._builder_block_is_terminated() and self._has_one_exit():
+                result_type = fn.function_type.return_type
+                result = None
+                if isinstance(result_type, ir.PointerType):
+                    result = self._emit_none_literal()
+                elif not isinstance(result_type, ir.VoidType):
+                    result = self._zero_of(result_type)
+                self._return_by_one_exit(result, None)
             if not self._builder_block_is_terminated():
                 if isinstance(fn.function_type.return_type, ir.VoidType):
                     self._emit_owned_local_cleanup()

@@ -61,7 +61,7 @@ def test_direct_frontend_release_clears_top_level_owners_and_collects_cycles(
         _native_symbol_funcdefs={"f": object()},
         _native_adapter_bodies={"f": function},
         _declared_method_adapters={"f": function},
-        _fn_err_exit_blocks={"f": block},
+        _fn_err_exit_blocks={"f": block}, _fn_release_blocks={"f": block},
         _native_module_exports={"other": object()},
         _native_function_object_exports={"f": True},
         _str_obj_pool={"x": object()},
@@ -87,6 +87,7 @@ def test_direct_frontend_release_clears_top_level_owners_and_collects_cycles(
     assert codegen._funcdef_functions == {}
     assert codegen._native_symbol_funcdefs == {}
     assert codegen._fn_err_exit_blocks == {}
+    assert codegen._fn_release_blocks == {}
 
 
 def test_indexed_sidecar_worker_rejects_a_non_singleton_manifest(

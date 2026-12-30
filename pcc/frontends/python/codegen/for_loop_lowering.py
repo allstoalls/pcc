@@ -29,6 +29,7 @@ from pcc.frontends.python.codegen.local_bound_lowering import (
     is_preplanned_owned_local,
     mark_bound_target,
 )
+from pcc.frontends.python.codegen.ownership_lowering import ALWAYS_OWNED, note_owned_cell
 
 # AST-bearing fields walked by the cpy-for cross-yield read scan
 # (audited against the full py_ast dataclass field inventory).
@@ -320,14 +321,15 @@ def _for_target_error_cleanup(host, target_ident: str, alloca: ir.Value) -> None
     host._patch_fn_err_exit_gc_root_leave(target_ident, alloca)
 
 
-def _for_prepare_owned_object_target(host, target_ident: str, target_ty: Type):
+def _for_prepare_owned_object_target(host, target_ident: str, target_ty: Type, always: bool = False):
     """Return one owned, updateable object slot for all loop-entry edges.
 
     If the name already denotes a scalar, box that value before the loop so a
     zero-iteration edge preserves it.  Borrowed object bindings are promoted
     into a fresh owned slot.  An already-owned object slot is reused.  The
     resulting runtime flag distinguishes an actually bound value from an
-    unexecuted loop whose target had no pre-loop binding.
+    unexecuted loop whose target had no pre-loop binding. ``always``: every
+    later value of the name is stored as an owner (a parameter).
     """
     global_entry = host._module_globals.get(target_ident)
     if (host.current_func_def is None and global_entry is not None
@@ -450,7 +452,7 @@ def _for_prepare_owned_object_target(host, target_ident: str, target_ty: Type):
         host._ensure_local_gc_frame_root(
             target_ident, alloca, _CSTR, host._gc_one_slot_frame_map(), allow_module=True,
         )
-    owned_flag = host._ensure_owned_local_flag(target_ident, alloca)
+    owned_flag = host._ensure_owned_local_flag(target_ident, alloca, always=always)
     if initial_obj is not None:
         # The retained pre-loop object (or the boxed scalar) is an owned
         # temporary: its reference moves into the loop slot, which releases
@@ -462,7 +464,7 @@ def _for_prepare_owned_object_target(host, target_ident: str, target_ty: Type):
             host.runtime["pcc_gc_store_root_take"],
             [host._as_gc_ptr(alloca), initial_obj],
         )
-        host.builder.store(ir.Constant(_I1, 1), owned_flag)
+        note_owned_cell(host, owned_flag)
     _for_target_error_cleanup(host, target_ident, alloca)
     if isinstance(target_ty, IntType):
         host._exact_int_env_flags[target_ident] = True
@@ -542,7 +544,7 @@ def _for_store_owned_target(host, target_ident: str, slot, value: ir.Value) -> N
         retire_live_import_staging(host, target_ident)
         return
     owned_flag = host._ensure_owned_local_flag(target_ident, alloca)
-    host.builder.store(ir.Constant(_I1, 1), owned_flag)
+    note_owned_cell(host, owned_flag)
 
 
 def _emit_range_goes_on(host, current: ir.Value, stop: ir.Value, step: ir.Value) -> ir.Value:
@@ -1215,10 +1217,11 @@ class ForLoopLoweringMixin:
             status = self._emit_root_slot_move(
                 target_slot,
                 element,
+                private_destination=self._owned_local_flag_for(target.ident, target_slot) is ALWAYS_OWNED,
             )
             self._slot_call_check_status(status, "valueclass object loop target move", iterable.span)
             flag = self._ensure_owned_local_flag(target.ident, target_slot)
-            self.builder.store(ir.Constant(_I1, 1), flag)
+            note_owned_cell(self, flag)
         else:
             payload = self._emit_valueclass_payload_from_root(element, element_type)
             self._copy_valueclass_payload(target_slot, payload, element_type)
@@ -2142,8 +2145,9 @@ class ForLoopLoweringMixin:
             owned_flag = self._ensure_owned_local_flag(
                 owned_iter_name,
                 iter_slot,
+                always=True,
             )
-            self.builder.store(ir.Constant(_I1, 1), owned_flag)
+            note_owned_cell(self, owned_flag)
 
         # The iterator now owns its source and has a rooted lifetime. Consume
         # the iterable expression's separate owner on success and failure;

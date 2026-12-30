@@ -28,6 +28,8 @@ VOID = ir.VoidType()
 
 class Host(CallObjectLoweringMixin, OwnershipLoweringMixin, CoreHelperMixin):
     """Production root emitters in an independent, bounded function shell."""
+    _has_one_exit = lambda self: False
+
     def __init__(self, function_name="resume", with_error=False, deferred_restores=False):
         self.module = ir.Module(name="group_model")
         self.module.triple = "x86_64-unknown-linux-gnu"
@@ -67,6 +69,7 @@ class Host(CallObjectLoweringMixin, OwnershipLoweringMixin, CoreHelperMixin):
         self._fn_err_exit_gc_root_slots = {}
         self._fn_err_exit_owned_slots = {}
         self._fn_err_exit_blocks = {}
+        self._fn_release_blocks = {}
         self._fn_err_exit_finish_blocks = {}
         self._return_handoff_sites = []
         self._function_root_groups = {}
@@ -140,6 +143,7 @@ class Host(CallObjectLoweringMixin, OwnershipLoweringMixin, CoreHelperMixin):
         self.builder.ret(ir.Constant(PTR, None))
         name = self.current_function.name
         self._fn_err_exit_blocks[name] = error
+        self._fn_release_blocks[name] = error
         self._fn_err_exit_finish_blocks[name] = finish
         for record in self._fn_gc_root_slot_registry.get(name, ()):
             self._patch_fn_err_exit_gc_root_leave(record[0], record[1])
@@ -187,7 +191,8 @@ def test_chunk_boundaries_keep_exact_members_and_fixed_empty_padding(count):
     assert call_count(entry, "pcc_gc_frame_enter_local") == len(groups)
     host.finish()
     assert call_count(str(host.module), "pcc_gc_frame_leave_local") == len(groups)
-    assert [name for name, _ in host.releases] == sorted(host._owned_local_names)
+    # The last name first, as CPython lets go of a frame.
+    assert [name for name, _ in host.releases] == [name for name in reversed(host.env) if name in host._owned_local_names]
     assert len(host.releases) == count
 
 

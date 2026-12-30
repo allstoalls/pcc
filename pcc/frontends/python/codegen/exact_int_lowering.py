@@ -19,6 +19,7 @@ from pcc.frontends.python.codegen.operand_owner import own_operand
 from pcc.frontends.python.py_ast import (
     ClassDef, Lambda, NoneLit, assignment_storage_annotation, augmented_scalar_changes_type,
 )
+from pcc.frontends.python.codegen.ownership_lowering import note_owned_cell
 
 
 _I1 = ir.IntType(1)
@@ -595,8 +596,8 @@ def bind_forced_exact_int_parameter(
         _CSTR,
         host._gc_one_slot_frame_map(),
     )
-    owned_flag = host._ensure_owned_local_flag(ast_arg.name, slot)
-    host.builder.store(ir.Constant(_I1, 1), owned_flag)
+    owned_flag = host._ensure_owned_local_flag(ast_arg.name, slot, always=True)
+    note_owned_cell(host, owned_flag)
     return True
 
 
@@ -613,7 +614,7 @@ def allocate_forced_exact_int_locals(host, names, global_names) -> None:
         host.env[name] = (slot, _CSTR, IntType(name="int"))
         host._owned_local_names.add(name)
         host._ensure_owned_local_gc_root(name, slot, _CSTR)
-        host._ensure_owned_local_flag(name, slot)
+        host._ensure_owned_local_flag(name, slot, always=True)
 
 
 class ExactIntLoweringMixin:

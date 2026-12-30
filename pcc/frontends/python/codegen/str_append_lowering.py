@@ -6,6 +6,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import Assign, BinOp, DynType, Name, StrType
 from pcc.frontends.python.builtin_function_values import walrus_target_names
 from pcc.frontends.python.codegen.static_object_operands import emit_nonmoving_literal_operand
+from pcc.frontends.python.codegen.ownership_lowering import cell_is_owned, note_owned_cell
 
 _I1 = ir.IntType(1)
 _I64 = ir.IntType(64)
@@ -73,13 +74,13 @@ def emit_local_str_append(host, stmt: Assign) -> bool:
             roots = (more,)
             host._try_err_block = host._slot_call_cleanup_block(roots, error)
             host._cpy_operand_cleanup_block = host._try_err_block
-        mode = host.builder.zext(host.builder.load(flag, name=host._fresh("str.append.owned")), _I64)
+        mode = host.builder.zext(cell_is_owned(host, flag, "str.append.owned"), _I64)
         if augmented:
             mode = host.builder.add(mode, ir.Constant(_I64, augmented))
         host._slot_call_runtime_call(
             "py_str_append_local", (more,), suffix_args=(host._as_gc_ptr(slot), mode), span=stmt.span,
         )
-        host.builder.store(ir.Constant(_I1, 1), flag)
+        note_owned_cell(host, flag)
         host._owned_local_has_value.add(name)
         if name in host._current_param_names:
             host._for_target_owned_names.add(name)

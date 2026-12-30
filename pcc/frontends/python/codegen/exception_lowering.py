@@ -38,6 +38,7 @@ from pcc.frontends.python.codegen.generator_lowering import (
 from pcc.frontends.python.module_inputs import note_source_file
 from pcc.frontends.python.private_names import source_name as _source_name
 from pcc.frontends.python.codegen.local_bound_lowering import mark_local_bound
+from pcc.frontends.python.codegen.ownership_lowering import note_owned_cell
 from pcc.frontends.python.codegen.stmt_dispatch_lowering import statement_bound_names
 
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_exc_tag_or_missing as _builtin_exc_tag_or_missing, builtin_name_uses_module_lookup
@@ -1558,8 +1559,8 @@ class ExceptionLoweringMixin:
                 slot = cached[1]
                 self._owned_local_names.add(hidden)
                 self._owned_local_has_value.add(hidden)
-                owned_flag = self._ensure_owned_local_flag(hidden, slot)
-                self.builder.store(ir.Constant(_I1, 1), owned_flag)
+                owned_flag = self._ensure_owned_local_flag(hidden, slot, always=True)
+                note_owned_cell(self, owned_flag)
                 self.builder.call(
                     self.runtime["pcc_gc_store_root"],
                     [self._as_gc_ptr(slot), value],
@@ -1574,8 +1575,8 @@ class ExceptionLoweringMixin:
         self._ensure_local_gc_frame_root(hidden, slot, _CSTR, self._gc_one_slot_frame_map())
         self._owned_local_names.add(hidden)
         self._owned_local_has_value.add(hidden)
-        owned_flag = self._ensure_owned_local_flag(hidden, slot)
-        self.builder.store(ir.Constant(_I1, 1), owned_flag)
+        owned_flag = self._ensure_owned_local_flag(hidden, slot, always=True)
+        note_owned_cell(self, owned_flag)
         self.builder.call(
             self.runtime["pcc_gc_store_root"],
             [self._as_gc_ptr(slot), value],
@@ -2260,6 +2261,17 @@ class ExceptionLoweringMixin:
         existing = self._fn_err_exit_blocks.get(fn_name)
         if existing is not None:
             return existing
+        if self._has_one_exit():
+            release, result = self._one_exit()
+            err_bb = fn.append_basic_block(name="err.exit")
+            saved_block = self.builder._block
+            self.builder.position_at_end(err_bb)
+            if result is not None:
+                self.builder.store(self._zero_of(fn.function_type.return_type), result)
+            self.builder.branch(release)
+            self.builder.position_at_end(saved_block)
+            self._fn_err_exit_blocks[fn_name] = err_bb
+            return err_bb
         err_bb = fn.append_basic_block(name="err.exit")
         # Position a small builder at err_bb to emit the sentinel return.
         save_block = self.builder._block
@@ -2335,6 +2347,7 @@ class ExceptionLoweringMixin:
             # current emitted types).
             self.builder.unreachable()
         self._fn_err_exit_blocks[fn_name] = err_bb
+        self._fn_release_blocks[fn_name] = err_bb
         self._fn_err_exit_finish_blocks[fn_name] = finish_bb
         # Owned flags are registered by physical (slot, flag) identity, so
         # lexical name restoration cannot lose a previously created owner.

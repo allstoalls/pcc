@@ -100,7 +100,7 @@ from pcc.frontends.python.codegen.class_override_index import (
     class_attribute_names,
     value_binding_names,
 )
-from pcc.frontends.python.codegen.ownership_lowering import bind_captured_parameter, prepare_rebound_object_parameters
+from pcc.frontends.python.codegen.ownership_lowering import note_owned_cell, bind_captured_parameter, prepare_rebound_object_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import prepare_local_boundness
 from pcc.frontends.python.codegen.str_default_cells import str_default_cell_expr
 from pcc.frontends.python.py_ast import (
@@ -5928,6 +5928,14 @@ class ClassLowering:
                     gc_stamps[4] = pipeline_memory.worker_gc_detail_stamp()
 
             # Default-return for missing terminator.
+            if not parent._builder_block_is_terminated() and parent._has_one_exit():
+                result_type = fn.function_type.return_type
+                result = None
+                if isinstance(result_type, ir.PointerType):
+                    result = parent._emit_none_literal()
+                elif not isinstance(result_type, ir.VoidType):
+                    result = parent._zero_of(result_type)
+                parent._return_by_one_exit(result, None)
             if not parent._builder_block_is_terminated():
                 if isinstance(fn.function_type.return_type, ir.VoidType):
                     parent._emit_owned_local_cleanup()
@@ -6612,7 +6620,7 @@ class ClassLowering:
         )
         parent._owned_local_names.add(cd.name)
         parent._owned_local_has_value.add(cd.name)
-        parent.builder.store(ir.Constant(_I1, 1), owned_flag)
+        note_owned_cell(parent, owned_flag)
         from pcc.frontends.python.codegen.local_bound_lowering import mark_local_bound
         mark_local_bound(parent, cd.name)
         parent.env_class_object_hint[cd.name] = info.name

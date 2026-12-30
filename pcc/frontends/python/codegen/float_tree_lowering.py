@@ -20,6 +20,7 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import BinOp, DynType, FloatLit, FloatType, IntLit, IntType, Name, UnaryOp
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_FLOAT
+from pcc.frontends.python.codegen.ownership_lowering import cell_is_owned, note_owned_cell
 
 _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
@@ -245,7 +246,7 @@ def emit_boxed_float_tree(host, expr, names, slow, output) -> None:
 def _emit_owned_word(host, name, slot):
     """The owned flag of the local ``name`` in ``slot``, and its value now."""
     flag = host._ensure_owned_local_flag(name, slot)
-    held = host.builder.load(flag, name=host._fresh(name + ".owned.load"))
+    held = cell_is_owned(host, flag, name + ".owned.load")
     return flag, host.builder.zext(held, _I64, name=host._fresh(name + ".owned.word"))
 
 
@@ -260,7 +261,7 @@ def emit_float_tree_store(host, expr, names, slow, name, slot, span) -> None:
         name=host._fresh("float.store"),
     )
     host._emit_post_call_err_check(span, error_status=status)
-    host.builder.store(ir.Constant(ir.IntType(1), 1), flag)
+    note_owned_cell(host, flag)
 
 
 def emit_float_update(host, name, slot, right, code, slow, span) -> None:
@@ -279,7 +280,7 @@ def emit_float_update(host, name, slot, right, code, slow, span) -> None:
     )
     host.builder.position_at_end(updated)
     host._emit_post_call_err_check(span, error_status=status)
-    host.builder.store(ir.Constant(ir.IntType(1), 1), flag)
+    note_owned_cell(host, flag)
 
 
 def emit_float_comparison(host, expr, names, general):
