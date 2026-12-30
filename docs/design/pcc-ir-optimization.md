@@ -129,12 +129,13 @@ checks the general theorem separately from each compile.
 concrete theorem. [Consumer tests](../../tests/python/test_eqsat.py) inject an
 incorrect extraction, check the ordinary worker on acceptance and rejection,
 and compare structured, text, indexed, decoded and native results. Export
-the arithmetic, call, tagged-value, handler and map theorems for a separate check
+the arithmetic, call, allocator, tagged-value, handler and map theorems for a separate check
 with the following commands.
 
 ```sh
 uv run --frozen python -m pcc.proof export "$CERT" pcc/proof/eqsat.py \
-    pcc/proof/eqsat_call.py pcc/proof/eqsat_tagged.py pcc/proof/eqsat_star.py \
+    pcc/proof/eqsat_call.py pcc/proof/eqsat_allocator.py \
+    pcc/proof/eqsat_tagged.py pcc/proof/eqsat_star.py \
     pcc/proof/eqsat_map.py
 uv run --frozen python -m pcc.proof.recheck "$CERT"
 ```
@@ -144,9 +145,9 @@ compare the host and compiled checkers' certificates and execute the
 predicates on accepted and rejected inputs in a separate native program.
 The [executable regression](../../tests/python/test_eqsat_native.py) inspects
 the module captured during the same compilation that produced the tested
-binary. It checks scalar cancellation, a tagged mask and both a literal and
-an opaque keyword mapping with pcc0 and pcc1, then compares the program's
-output with CPython.
+binary. For both pcc0 and pcc1 it checks scalar cancellation, a tagged mask,
+literal and opaque keyword mappings, and the outer numeric constructors and
+their inner super calls. It then compares the program's output with CPython.
 
 The same bounded graph has three other Python consumers. Each has a separate
 checker and keeps the ordinary route on rejection.
@@ -164,8 +165,13 @@ checker and keeps the ordinary route on rejection.
   requires the selected native entry, a real numeric subclass and an exact
   input of the matching type. It retains an integer or copies a float.
   Conversions keep their ordinary hooks. The proof assumes correct lookup,
-  rooting and allocation. The [executable cases](../../tests/python/test_number_subclasses.py)
-  include a change of allocator during argument evaluation.
+  rooting and allocation. The same graph proposes a single argument root
+  for a direct int or float subclass with its own allocator. The runtime
+  checks the live class and allocator after argument evaluation. On entry
+  the allocator runs once. Its actual result determines whether to look up
+  an initializer and which class to query. The [executable cases](../../tests/python/test_number_subclasses.py)
+  exercise both drivers on allocator replacement, foreign results, returned
+  subclasses, initializer changes and errors.
   The same graph can pass a single positional input to a mutable container
   subclass. The [guard](../../pcc/runtime/py/py_class_members.py) checks the live
   class, its direct builtin base, both constructor methods and an exact list

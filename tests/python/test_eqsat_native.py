@@ -1,6 +1,6 @@
 """Check the exact compiler input retained during executable emission.
 
-The three consumers in docs/design/pcc-ir-optimization.md must reach both
+The checked rewrites in docs/design/pcc-ir-optimization.md must reach both
 Python drivers. Output parity alone would also pass if search were disabled.
 """
 
@@ -37,9 +37,23 @@ def packed(fn, value):
 def unpack(fn, options):
     return fn(14, **options)
 
+class Count(int):
+    def __new__(cls, value):
+        return super().__new__(cls, value + 1)
+
+class Weight(float):
+    def __new__(cls, value):
+        return super().__new__(cls, value + 0.5)
+
+def construct(value):
+    count = Count(value)
+    weight = Weight(value)
+    return count + int(2 * weight)
+
 print("CHECKED_CALLS", factor(-3, 9223372036854775807, 7))
 print(masked(8), masked(4), masked(-3), masked(1 << 67), masked((1 << 67) + 1))
 print(packed(scale, 14), unpack(scale, {"by": 4}))
+print(construct(4))
 """
 
 
@@ -65,6 +79,16 @@ def _check_lowering(modules):
         assert packed.count("py_obj_call_keywords_borrowed_roots") == 1
         assert "py_call_merge_kwargs_for_call" not in packed
         assert "py_call_merge_kwargs_for_call" in callees("unpack")
+        # Both outer calls and both inner allocations consume the checked
+        # roots. Class lookup must still precede each allocator invocation.
+        for name in ("construct", "Count___new__", "Weight___new__"):
+            calls = callees(name)
+            vector = "py_obj_call_vector_borrowed_roots"
+            assert calls.count(vector) == (2 if name == "construct" else 1)
+            assert "py_tuple_from_owned_roots" not in calls
+            assert "py_obj_call_slots" not in calls
+            if name != "construct":
+                assert calls.index("py_super_new_lookup_slots") < calls.index(vector)
     return selected
 
 
@@ -76,7 +100,7 @@ def test_checked_rewrites_reach_the_executable(
     monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[2]))
     mode = request.node.callspec.params["python_program_compiler"]
     assert_owned_program(
-        PROGRAM, "CHECKED_CALLS -21\n3 11 11 3 11\n42 56\n", tmp_path,
+        PROGRAM, "CHECKED_CALLS -21\n3 11 11 3 11\n42 56\n14\n", tmp_path,
         python_program_compiler, mode, explicit_owned_runtime, capfd,
         emitted_ir_check=_check_lowering, retain_dump_evidence=True,
     )

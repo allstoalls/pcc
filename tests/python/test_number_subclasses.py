@@ -28,6 +28,7 @@ exactly what CPython prints.
 from __future__ import annotations
 
 import re
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -472,7 +473,7 @@ def test_codegen_number_member_tables_match_the_runtime_namespaces():
 
 
 @pytest.mark.pcc_gate(probe="self_backend")
-def test_int_and_float_subclasses_match_cpython(tmp_path: Path):
+def test_int_and_float_subclasses_match_cpython(tmp_path: Path, python_program_compiler, pcc_runtime_archive):
     source = tmp_path / "number_subclasses.py"
     source.write_text(PROGRAM, encoding="utf-8")
     expected = _run_cpython(source)
@@ -489,7 +490,10 @@ def test_int_and_float_subclasses_match_cpython(tmp_path: Path):
     assert "('allocate', 2), ('replacement', 'Reading', 2)" in expected
     assert "changed by argument 7 ['operand', 'later', ('replacement', 'Reading', 5)]" in expected
     assert "initializer result TypeError __init__() should return None, not 'int'" in expected
-    assert _run_pcc(source, tmp_path) == expected
+    binary = tmp_path / "number_subclasses.exe"
+    python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    actual = subprocess.run([str(binary)], cwd=tmp_path, timeout=120, text=True, capture_output=True)
+    assert (actual.returncode, actual.stdout, actual.stderr) == (0, expected, "")
 
 
 # int.__format__, float.__format__ and str.__format__ of an empty spec are
