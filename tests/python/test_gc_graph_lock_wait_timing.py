@@ -55,14 +55,15 @@ SOURCE = RUNTIME / "freestanding_runtime_high_substrate.py"
 KERNEL = RUNTIME / "freestanding_thread_kernel_pthread.py"
 RECORD = "pcc_gc_record_graph_lock_wait"
 ACQUIRE = "pcc_thread_graph_lock_acquire_for"
-SITES = ("other", "barrier", "allocation", "store")
+# Site 1 was the store barrier of a removed collector.
+SITES = {0: "other", 2: "allocation", 3: "store"}
 FIELDS = ("count", "sum_us", "max_us")
 METRICS = {
     f"pcc_gc_metric_graph_wait_{site}_{field}": (
         146 + site_id * 3 + field_id,
         f"{site.upper()}_{field.upper()}",
     )
-    for site_id, site in enumerate(SITES)
+    for site_id, site in SITES.items()
     for field_id, field in enumerate(FIELDS)
 }
 WORD = 9000
@@ -102,7 +103,7 @@ def _values(namespace, site):
 def test_graph_wait_storage_enum_and_cross_object_signature_agree():
     definitions = _definitions()
     header = (ROOT / "pcc/runtime/include/py_runtime.h").read_text()
-    assert len(METRICS) == 12
+    assert len(METRICS) == 9
     for name, (metric, suffix) in METRICS.items():
         assert definitions[name] == ("define_global_i64", 0)
         assert name in FREESTANDING_GC_I64_GLOBALS
@@ -133,13 +134,13 @@ def test_graph_wait_signature_literals_preserve_the_bootstrap_entry_limit():
     # Existing aliases (for example py_decref) predate this mechanism. Each
     # new graph-wait export must be present exactly once in a bounded chunk.
     for name in (RECORD, ACQUIRE):
-        assert entries[name] == ["_cross_object_signatures_part_12"]
+        assert entries[name] == ["_cross_object_signatures_part_11"]
     assert entries["pcc_py_gc_minor_graph_lock_for"] == [
-        "_runtime_signatures_part_3", "_cross_object_signatures_part_12",
+        "_runtime_signatures_part_3", "_cross_object_signatures_part_11",
     ]
 
 
-@pytest.mark.parametrize("site", range(4), ids=SITES)
+@pytest.mark.parametrize("site", SITES, ids=SITES.values())
 def test_graph_wait_high_bits_zero_duration_and_class_isolation(site):
     memory, namespace = _counter_functions()
     names = [f"pcc_gc_metric_graph_wait_{SITES[site]}_{field}" for field in FIELDS]
@@ -163,11 +164,11 @@ def test_graph_wait_high_bits_zero_duration_and_class_isolation(site):
         ("add", names[1], 0, 0, "relaxed"),
     ]
     assert _values(namespace, site) == [initial[0] + 2, initial[1] + elapsed, elapsed]
-    for other in set(range(4)) - {site}:
+    for other in SITES.keys() - {site}:
         assert _values(namespace, other) == [0, 0, 0]
 
 
-@pytest.mark.parametrize("site", range(4), ids=SITES)
+@pytest.mark.parametrize("site", SITES, ids=SITES.values())
 def test_graph_wait_invalid_clock_still_counts_contention_without_time(site):
     _, namespace = _counter_functions()
     for start, end in ((0, 100), (-1, 100), (20, 19), (1, -1)):
@@ -179,10 +180,10 @@ def test_graph_wait_invalid_clock_still_counts_contention_without_time(site):
 
 def test_graph_wait_unknown_classes_are_other_and_high_words_remain_readable():
     memory, namespace = _counter_functions()
-    for site in (-1, 4, 1 << 32):
+    for site in (-1, 1, 4, 1 << 32):
         namespace[RECORD](site, 10, 17)
-    assert _values(namespace, 0) == [3, 21, 7]
-    assert all(_values(namespace, site) == [0, 0, 0] for site in range(1, 4))
+    assert _values(namespace, 0) == [4, 28, 7]
+    assert all(_values(namespace, site) == [0, 0, 0] for site in (2, 3))
     for name, (metric, _) in METRICS.items():
         memory.set(name, (1 << 44) + metric)
     for name, (metric, _) in METRICS.items():
@@ -190,7 +191,7 @@ def test_graph_wait_unknown_classes_are_other_and_high_words_remain_readable():
 
 
 
-@pytest.mark.parametrize("site", range(4), ids=SITES)
+@pytest.mark.parametrize("site", SITES, ids=SITES.values())
 @pytest.mark.parametrize("competitor", [50, 150])
 def test_graph_wait_maximum_retries_without_overwriting_a_larger_value(site, competitor):
     memory, namespace = _counter_functions()
@@ -328,7 +329,7 @@ class _TimedKernel:
         return self.ns["pcc_thread_graph_lock_release"](WORD)
 
 
-@pytest.mark.parametrize("site", range(4), ids=SITES)
+@pytest.mark.parametrize("site", SITES, ids=SITES.values())
 def test_fast_and_recursive_acquisitions_do_not_read_clock_or_record(site):
     model = _TimedKernel()
 
@@ -346,10 +347,10 @@ def test_fast_and_recursive_acquisitions_do_not_read_clock_or_record(site):
     assert model.release() == 0 and model.memory[WORD, 0] == 1
     assert model.release() == 0 and model.memory[WORD, 0] == 0
     assert model.memory[TLS, 0] == REGISTERED
-    assert all(_values(model.counters, index) == [0, 0, 0] for index in range(4))
+    assert all(_values(model.counters, index) == [0, 0, 0] for index in SITES)
 
 
-@pytest.mark.parametrize("site", range(4), ids=SITES)
+@pytest.mark.parametrize("site", SITES, ids=SITES.values())
 @pytest.mark.parametrize("outer_depth,tripwire", [(0, False), (1, False), (0, True)])
 def test_queue_wait_includes_pending_stop_and_records_once_after_ownership(site, outer_depth, tripwire):
     model = _TimedKernel((10001, 20001), outer_depth=outer_depth)
@@ -382,7 +383,7 @@ def test_queue_wait_includes_pending_stop_and_records_once_after_ownership(site,
 
 
 @pytest.mark.parametrize("allocations,allocation_time", [((), 11), ((10001,), 22)])
-@pytest.mark.parametrize("site", range(4), ids=SITES)
+@pytest.mark.parametrize("site", SITES, ids=SITES.values())
 def test_node_or_context_oom_fallback_retries_are_one_contended_wait(allocations, allocation_time, site):
     model = _TimedKernel(allocations, release_on_poll=3)
     model.memory[WORD, 0] = model.memory["pcc_thread_stop_requested", 0] = 1
@@ -460,7 +461,7 @@ def _native_probe_source():
                   f"    record({site}, 0, 100)", f"    record({site}, -1, 100)",
                   f"    record({site}, 20, 19)"]
     lines += ["    record(-1, 10, 17)", "    record(4, 10, 17)", "    record(4294967296, 10, 17)"]
-    for site in range(4):
+    for site in SITES:
         expected = [(1 << 31) + 4 + (3 if site == 0 else 0),
                     (1 << 40) + 3 + (1 << 33) + 9 + (21 if site == 0 else 0),
                     (1 << 33) + 9]
@@ -571,15 +572,15 @@ def _native_threaded_source():
     pcc_py_gc_minor_graph_lock();"""
     classified_acquire = """static void *queued_once(void *argument) {
     struct Worker *worker = (struct Worker *)argument;
-    pcc_py_gc_minor_graph_lock_for(worker->id + 1);"""
+    pcc_py_gc_minor_graph_lock_for(worker->id == 0 ? 0 : worker->id + 1);"""
     assert QUEUED_SOURCE.count(original_acquire) == 1
     source = QUEUED_SOURCE.replace(original_acquire, classified_acquire, 1)
     original_print = '    printf("QUEUED_GRAPH_OK gc=%d fifo=012 reuse=%lld\\n", backend, (long long)counter);'
     checks = """    /* All workers are joined: read individually atomic slots quiescently.
        Internal calls may also be classified, so require lower bounds rather
        than an exact count or a zero OTHER bucket. A valid zero wait is legal. */
-    for (int site = 1; site <= 3; site++) {
-        int metric = PCC_GC_COUNTER_GRAPH_WAIT_BARRIER_COUNT + (site - 1) * 3;
+    for (int site = 2; site <= 3; site++) {
+        int metric = PCC_GC_COUNTER_GRAPH_WAIT_OTHER_COUNT + site * 3;
         int64_t count = pcc_gc_telemetry(metric);
         int64_t sum_us = pcc_gc_telemetry(metric + 1);
         int64_t max_us = pcc_gc_telemetry(metric + 2);

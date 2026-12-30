@@ -38,21 +38,20 @@ def test_process_counters_follow_existing_nested_phase_boundaries(monkeypatch, c
     monkeypatch.setattr(timing.time, "perf_counter_ns", lambda: next(ticks))
     timer = timing.CoarsePhaseTiming()
     outer = timer.begin("elf_link_image")
-    for metric in timing._GC_COUNTER_IDS[:8]:
+    for metric in timing._GC_COUNTER_IDS[:5]:
         counters[metric] += 3
     inner = timer.begin("elf_image_resolve_relocate")
-    for metric in timing._GC_COUNTER_IDS[:8]:
+    for metric in timing._GC_COUNTER_IDS[:5]:
         counters[metric] += 5
     counters[7] = 1 << 34
-    counters[42] = 2  # A current-size gauge may legitimately decrease.
     timer.complete("elf_image_resolve_relocate", inner)
-    for metric in timing._GC_COUNTER_IDS[:8]:
+    for metric in timing._GC_COUNTER_IDS[:5]:
         counters[metric] += 7
     timer.complete("elf_link_image", outer)
     events = rows(sink)
     assert len(events) == 4 and timer.gc_starts == {}
     assert all(row["gc_available"] == "1" for row in events)
-    assert all("gc_work_steps_delta" not in row for row in events[:2])
+    assert all("gc_recorded_pause_us_delta" not in row for row in events[:2])
     for row, delta, duration in ((events[2], 5, 100), (events[3], 15, 300)):
         assert row["gc_scope"] == "process"
         assert row["gc_snapshot"] == "non_atomic"
@@ -64,7 +63,6 @@ def test_process_counters_follow_existing_nested_phase_boundaries(monkeypatch, c
         for name in timing._GC_DELTA_NAMES:
             assert row["gc_" + name + "_delta"] == str(delta)
         assert row["gc_max_recorded_pause_us_since_reset_end"] == str(1 << 34)
-        assert row["gc_store_buffer_entries_end"] == "2"
         assert not any("max" in name and name.endswith("_delta") for name in row)
 
 
@@ -103,20 +101,18 @@ def test_unavailable_counter_disables_only_gc_diagnostics(monkeypatch, counters,
     assert all("duration_ns" in row for row in rows(sink)[1::2])
 
 
-@pytest.mark.parametrize("metric,end", ((0, -1), (15, 3), (1, -2147483648)))
+@pytest.mark.parametrize("metric,end", ((0, -1), (3, 1), (1, -2147483648)))
 def test_wrapped_event_counters_do_not_hide_wide_accounting(counters, metric, end):
     timer = timing.CoarsePhaseTiming()
     timer._gc_begin("artifact_link", 10)
     counters[metric] = end
-    counters[5] += 1 << 33
     counters[32] += 1 << 32
     counters[33] += 1 << 34
     row = dict(part.split("=", 1) for part in timer._gc_complete("artifact_link", 10))
     assert row["gc_wide_delta_ok"] == "1" and row["gc_event_delta_ok"] == "0"
-    assert row["gc_work_steps_delta"] == str(1 << 33)
     assert row["gc_recorded_pause_count_delta"] == str(1 << 32)
     assert row["gc_recorded_pause_us_delta"] == str(1 << 34)
-    assert "gc_allocations_delta" not in row and "gc_relocation_forwards_delta" not in row
+    assert "gc_allocations_delta" not in row and "gc_safepoints_delta" not in row
 
 
 # A collector switch between snapshots was a case here; pcc has one collector
@@ -127,17 +123,17 @@ def test_unmatched_or_reset_snapshots_never_fabricate_deltas(counters, change):
     if change != "missing":
         timer._gc_begin("artifact_link", 10)
     if change == "reset":
-        counters[5] = counters[32] = counters[33] = 0
+        counters[32] = counters[33] = 0
     row = dict(part.split("=", 1) for part in timer._gc_complete(
         "artifact_link", 11 if change == "token" else 10,
     ))
     assert row["gc_wide_delta_ok"] == "0"
-    assert "gc_work_steps_delta" not in row and "gc_recorded_pause_us_delta" not in row
+    assert "gc_recorded_pause_us_delta" not in row
     assert timer.gc_starts == {}
 
 
 def test_snapshot_reads_fixed_scalar_metrics_without_reset_or_inventory(counters):
-    assert timing._GC_COUNTER_IDS == (5, 32, 33, 0, 1, 2, 3, 15, 7, 42, 57, 59, 60, 66, 68, 70)
+    assert timing._GC_COUNTER_IDS == (32, 33, 0, 1, 3, 7)
     tree = ast.parse(Path(timing.__file__).read_text())
     native_calls = {node.func.id for node in ast.walk(tree)
                     if isinstance(node, ast.Call) and isinstance(node.func, ast.Name)

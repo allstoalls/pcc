@@ -136,7 +136,6 @@ class FileRuntime(Runtime):
             'untag_int':lambda value:value,
             'pcc_capi_is_cext_type_tag':lambda tag:0,
             'py_number_payload':lambda obj:None,  # no instance here holds a number
-            'pcc_gc_note_slot_write_barrier':lambda *args:None,
             'py_runtime_error_if_unset':self.error_if_unset,
             # The index protocol's TypeErrors name the operand types
             # (py_obj_ops_dispatch).

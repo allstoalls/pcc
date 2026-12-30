@@ -98,8 +98,6 @@ def test_incremental_backend_collects_container_churn_under_pcc_python_runtime(
             print("sum", churn(20000))
             print("collect", gc.collect() >= 0)
             print("allocs", pcc_gc_telemetry(0))
-            print("steps", pcc_gc_telemetry(5))
-            print("debt", pcc_gc_telemetry(6))
 
         if __name__ == "__main__":
             main()
@@ -116,14 +114,10 @@ def test_incremental_backend_collects_container_churn_under_pcc_python_runtime(
     lines = result.stdout.strip().splitlines()
     assert lines[:3] == ["backend 0", "sum 199990000", "collect True"]
     allocs = int(lines[3].split()[1])
-    steps = int(lines[4].split()[1])
-    debt = int(lines[5].split()[1])
     # Two managed containers per iteration is the floor; boxed elements may or
     # may not be counted here depending on the int lane, so this is a lower
     # bound and not an equality.
     assert allocs >= 2 * 20000, allocs
-    assert steps == 0  # The retired tracing step metric has no producer.
-    assert debt == 0  # No tracing debt is charged by counted allocations.
 
 
 def test_incremental_backend_keeps_open_file_rooted_across_container_churn(tmp_path):
@@ -272,7 +266,6 @@ def test_incremental_backend_pcc_python_reports_pause_budget_under_churn(tmp_pat
         def main() -> None:
             print("backend", pcc_gc_backend())
             print("sum", churn(20000))
-            print("steps", pcc_gc_telemetry(5))
             print("pause", pcc_gc_telemetry(7))
             print("allocs", pcc_gc_telemetry(0))
 
@@ -290,11 +283,9 @@ def test_incremental_backend_pcc_python_reports_pause_budget_under_churn(tmp_pat
     ), f"rc={result.returncode}\nstdout:\n{result.stdout}\nstderr:\n{result.stderr}"
     lines = result.stdout.strip().splitlines()
     assert lines[:2] == ["backend 0", "sum 400040000"]
-    steps = int(lines[2].split()[1])
-    pause_us = int(lines[3].split()[1])
-    allocs = int(lines[4].split()[1])
+    pause_us = int(lines[2].split()[1])
+    allocs = int(lines[3].split()[1])
     assert allocs >= 2 * 20000, allocs
-    assert steps == 0  # The retired tracing step metric has no producer.
     assert 0 <= pause_us < 50000
 
 

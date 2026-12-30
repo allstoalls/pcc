@@ -69,12 +69,6 @@ def test_frame_short_path_loads_one_published_flag():
         # cbz) and the branch over the cold call.
         fast = lines[:lines.index(next(line for line in lines if line.endswith(".slow:")))]
         assert len(fast) == 9, (callee, fast)
-    barrier = "\n".join(gc_short_call_lines(
-        SimpleNamespace(name="probe"), "pcc_gc_note_write_barrier", 0,
-        TYPE_KIND_VOID, (TYPE_KIND_PTR, TYPE_KIND_PTR), symbols))
-    assert "pcc_gc_frame_registry_inactive" not in barrier
-    assert "pcc_gc_config_initialized" in barrier
-    assert "pcc_gc_backend_selected" in barrier
 
 
 _PROGRAM = '''import gc
@@ -233,72 +227,6 @@ def test_the_stack_walk_cannot_be_turned_off(table_program):
 # every compiled object load then called pcc_gc_load_ptr through a veneer.
 # The Stage2 PCO worker for module_175 retired 58.3 G instructions with the
 # word at 1 and 55.6 G at 0, writing the same object.
-_READ_BARRIER_PROGRAM = '''import gc
-from pcc.unsafe import global_addr, load_i32
-
-
-class Pair:
-    def __init__(self, left, right):
-        self.left = left
-        self.right = right
-
-
-def work(n):
-    table = {}
-    pairs = []
-    i = 0
-    while i < n:
-        key = "k" + str(i)
-        table[key] = (i, key)
-        pairs.append(Pair(key, (i, i + 1)))
-        i += 1
-    seen = {}
-    total = 0
-    for pair in pairs:
-        entry = table[pair.left]
-        seen[pair.right] = entry[0]
-        total += entry[0] + pair.right[1]
-    for pair in pairs:
-        total += seen[pair.right]
-    return total
-
-
-def main():
-    before = load_i32(global_addr("pcc_gc_read_barrier_enabled"), 0)
-    first = work(400)
-    gc.collect()
-    second = work(400)
-    after = load_i32(global_addr("pcc_gc_read_barrier_enabled"), 0)
-    print(first, second)
-    print(before, after)
-
-
-main()
-'''
-# The first loop adds i + (i + 1) per pair, n * n in all; the second adds
-# each i once more, n * (n - 1) / 2.
-_READ_BARRIER_TOTAL = 400 * 400 + 400 * 399 // 2
-
-
-def test_no_collector_enables_the_read_barrier(tmp_path):
-    source = tmp_path / "read_barrier_off.py"
-    source.write_text(_READ_BARRIER_PROGRAM, encoding="utf-8")
-    executable = tmp_path / "read_barrier_off.out"
-    with pytest.MonkeyPatch.context() as patch:
-        patch.delenv(PRECISE_STACKMAP_TABLES_ENV, raising=False)
-        patch.setenv("PCC_SELF_LINK", "pcc")
-        compile_python(str(source), str(executable), backend="self",
-                       ir_scaffold_mode="on")
-    run = subprocess.run(
-        [str(executable)], capture_output=True, text=True, timeout=120,
-        env=dict(os.environ, PATH="/nonexistent"),
-    )
-    assert (run.returncode, run.stderr) == (0, "")
-    assert run.stdout.splitlines() == [
-        f"{_READ_BARRIER_TOTAL} {_READ_BARRIER_TOTAL}", "0 0",
-    ]
-
-
 def _mode_control_source():
     triple = host_target_triple()
     arch = ARCH_AARCH64 if triple.startswith(("arm64", "aarch64")) else ARCH_X86_64

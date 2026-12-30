@@ -65,7 +65,6 @@ class ProtocolModel:
             pcc_gc_foreign_lease_release=self.release,
             pcc_py_gc_minor_graph_lock=lambda: self.events.append(("lock",)),
             pcc_py_gc_minor_graph_unlock=lambda: self.events.append(("unlock",)),
-            pcc_gc_note_slot_write_barrier=self.barrier,
             pcc_gc_store_root=self.clear_root,
             pcc_platform_abort=lambda: pytest.fail("unexpected abort"),
             py_runtime_error_if_unset=self.fail,

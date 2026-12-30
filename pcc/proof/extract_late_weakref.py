@@ -13,9 +13,8 @@ FINGERPRINTS = {
     "_clear_gc0_late_targets": "b86f7bbec1ad2dce91508e4a523adbc1e72f528ae1602e105c9a2bef472a50aa",
     "py_weakref_clear_gc0_candidates_open": "7a43338d4aa5a7fb8b888657667c76f28a92a1951525e6e8701987beca57fc1a",
     "py_weakref_clear_gc0_candidates": "9528e30a66799e3734005d90f8289349212e1b21d4b95f9f06b75ceca7f338d6",
-    "_restore_late_refs": "03a244bee8f4603886eaa92a5064103ed91be8f9b380049bdce96caa92650a14",
+    "_restore_late_refs": "1b018b6ce029f96e2a14e4231f7fa9b93deae303fab6405b63241464628e0ff4",
     "_close_late_window": "813628897ba5ad492ff475f23727f399bad4098ed60fbd6a5213af29836940f7",
-    "_invalidate_layer_snapshot": "4c5300a13a529c38d9aff3d3d53d8fd286988521ea0083f78d426fb6d6796d2b",
     "_target_directory_link_locked": "4569ee6c8a55135433815da52ef3cf503d197db4fbad04d28050ade20211e22d",
 }
 CANDIDATE = "28b412a727b2172dc4f296fb8b58ebfc883b73b085871b161e8b0874458a4504"

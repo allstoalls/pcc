@@ -6,14 +6,16 @@ extern long pcc_gc_pointer_is_managed(void *);
 extern void *pcc_gc_object_index_find(void *);
 extern void pcc_py_gc_minor_graph_lock(void);
 extern void pcc_py_gc_minor_graph_unlock(void);
-extern long pcc_gc_debt_bytes;
+extern long pcc_gc_live_bytes;
+extern void pcc_gc_live_bytes_flush(void);
 
 /* Observation-only addresses are deliberately not owning roots. No header
    is read through them after collection; only the allocator registry is queried. */
 static void *observed[2];
 
 long bigint_publication_probe(void) {
-    long before = pcc_gc_debt_bytes;
+    pcc_gc_live_bytes_flush();
+    long before = pcc_gc_live_bytes;
     void *heap = py_int_new_heap(9223372036854775807L);
     if (!heap) return -1;
     void *scratch = py_bigint_alloc(16);
@@ -26,7 +28,8 @@ long bigint_publication_probe(void) {
     *(int *)((char *)scratch + @DIGITS@ + 8) = 1;
     void *normalized = py_bigint_to_pyobject(scratch);
     if (!normalized) return -3;
-    long charged = pcc_gc_debt_bytes > before;
+    pcc_gc_live_bytes_flush();
+    long charged = pcc_gc_live_bytes > before;
     long result = 0;
     if (pcc_gc_pointer_is_managed(heap)) result |= 1;
     if (pcc_gc_pointer_is_managed(normalized)) result |= 4;

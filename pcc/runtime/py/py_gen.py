@@ -127,8 +127,6 @@ _GEN_FRAME_FACTORY_ERROR = 1
 _GEN_FRAME_FACTORY_SLOT_COUNT = 2
 define_global_i32("pcc_gen_frame_factory_map", _GEN_FRAME_FACTORY_SLOT_COUNT)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
-define_global_i32("pcc_gen_inline_borrowed_map", -2)
-define_global_i32("pcc_gen_inline_result_map", 1)
 _GEN_INLINE_OWNER = 0
 _GEN_INLINE_VALUE = 8
 _GEN_INLINE_BORROWED_BYTES = 16

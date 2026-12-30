@@ -308,7 +308,6 @@ class ConsumerModel:
                    pcc_gc_root_copy_borrowed=self.root_copy,
                    pcc_gc_root_copy=self.root_copy,
                    pcc_gc_store_root=self.drop, pcc_gc_store_ptr=self.heap_store,
-                   pcc_gc_note_slot_write_barrier=lambda *args: None,
                    pcc_py_gc_minor_graph_lock=lambda: self.park('graph-lock'),
                    pcc_py_gc_minor_graph_unlock=lambda: None,
                    pcc_gc_load_ptr=lambda owner,slot: self.load(slot),

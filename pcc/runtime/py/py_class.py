@@ -460,9 +460,6 @@ define_global_ptr_null("pcc_class_list")
 define_global_i64("pcc_class_list_count", 0)
 define_global_i64("pcc_class_list_capacity", 0)
 
-# pcc_gc_free_watch_begin's record (layout owned by py_gc_backend.py).
-GC_FREE_WATCH_BYTES = 24
-
 
 # Helpers below take only ptrs / cstrs (no int args). They can be
 # called from i32-param functions because pcc-Python doesn't need to
@@ -6235,67 +6232,37 @@ def py_instance_get_field(inst, idx: int):
 
 
 def _field_read(inst, idx: int):
-    # Every static `self.field` read lands here.  With the read barrier off,
-    # pcc_gc_load_ptr is a plain load and pcc_gc_note_relocation_read the
-    # identity, so this path makes the same checks -- provenance probe
-    # included -- without calling them.
-    if load_i32(global_addr("pcc_gc_read_barrier_enabled"), 0) == 0:
-        if ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0:
-            return null()
-        if pcc_gc_granule_is_object_start(inst) != 1 and pcc_gc_pointer_is_managed(inst) == 0:
-            return null()
-        tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-        if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
-            return _sync_object_field(inst, idx)
-        cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
-        if ptr_is_null(cls) != 0:
-            return null()
-        if load_i32(cls, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_CLASS:
-            return null()
-        if idx < 0 or idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
-            return null()
-        # _FIELD_MAY_BE_DESCRIPTOR of some class, early or late
-        if (load_i32(global_addr("pcc_class_store_hooks"), 0) & 0x404) != 0:
-            if (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:
-                return _instance_missing_field_lookup(inst, idx)
-        word: int = atomic_load_i64(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE, "relaxed")
-        if (word & 1) != 0 or (word != 0 and pcc_gc_retain_alone(int_to_ptr(word)) != 0):
-            return int_to_ptr(word)
-        field_out = stack_alloc(C_POINTER_SIZE)
-        if _instance_field_load(
-            inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE, field_out,
-        ) != 0:
-            return null()
-        field = load_ptr(field_out, 0)
-        if ptr_is_null(field) != 0:
-            return _instance_unbound_field_read(inst, cls, idx)
-        return field
-    if not _ptr_is_instance(inst):
-        if ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or pcc_gc_pointer_is_managed(inst) == 0:
-            return null()
-        return _sync_object_field(inst, idx)
-    if idx < 0:
+    # Every static `self.field` read lands here.
+    if ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0:
         return null()
-    # Validation heals its own local copy. Derive every subsequent slot from
-    # the current receiver, rather than the caller's old relocation address.
-    inst = inst
-    cls = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET))
-    n_fields: int = load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)
-    if idx >= n_fields:
+    if pcc_gc_granule_is_object_start(inst) != 1 and pcc_gc_pointer_is_managed(inst) == 0:
+        return null()
+    tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
+        return _sync_object_field(inst, idx)
+    cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
+    if ptr_is_null(cls) != 0:
+        return null()
+    if load_i32(cls, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_CLASS:
+        return null()
+    if idx < 0 or idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
         return null()
     # _FIELD_MAY_BE_DESCRIPTOR of some class, early or late
     if (load_i32(global_addr("pcc_class_store_hooks"), 0) & 0x404) != 0:
         if (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:
             return _instance_missing_field_lookup(inst, idx)
-    v_out = stack_alloc(C_POINTER_SIZE)
+    word: int = atomic_load_i64(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE, "relaxed")
+    if (word & 1) != 0 or (word != 0 and pcc_gc_retain_alone(int_to_ptr(word)) != 0):
+        return int_to_ptr(word)
+    field_out = stack_alloc(C_POINTER_SIZE)
     if _instance_field_load(
-        inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE, v_out,
+        inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE, field_out,
     ) != 0:
         return null()
-    v = load_ptr(v_out, 0)
-    if ptr_is_null(v) != 0:
+    field = load_ptr(field_out, 0)
+    if ptr_is_null(field) != 0:
         return _instance_unbound_field_read(inst, cls, idx)
-    return v
+    return field
 
 
 # Field sites: which slot holds `name` in instances of one class. Compiled code

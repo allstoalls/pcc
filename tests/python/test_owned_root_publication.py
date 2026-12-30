@@ -35,7 +35,6 @@ def publication(backend, *, initialized=1, logging=0, acquire=2, release=0):
         null=lambda: 0,
         load_ptr=lambda slot, offset: slots[slot],
         pcc_gc_foreign_lease_acquire=lease,
-        pcc_gc_note_slot_write_barrier=lambda *args: events.append(("barrier", *args)),
         pcc_gc_foreign_lease_release=lambda *args: events.append(("release", *args)) or release,
     )
     _functions(ROOT / "pcc/runtime/py/py_obj.py", {"pcc_gc_publish_owned_root"}, namespace)

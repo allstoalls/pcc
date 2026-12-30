@@ -24,7 +24,6 @@ __pcc_freestanding__ = True
 
 
 # Kept in this module so all accesses retain the TLS storage identity.
-define_thread_local_i32("pcc_gc_cms_worker_current", 0)
 
 
 pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)

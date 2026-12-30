@@ -141,12 +141,9 @@ class Gc0TerminalRuntime(TerminalRuntime):
 
     def __init__(self, state=0):
         super().__init__(0, state)
-        self.define_tls("pcc_gc_free_watch")
         self.retire_live_result = None
         self.ns.update({
             "_gc0_terminal_free_has_no_metadata": lambda obj: 1,
-            "_FREE_WATCH_OBJECT": 8,
-            "_FREE_WATCH_NOTED": 16,
             "pcc_allocator_object_retire_live": self.retire_live,
         })
 
@@ -159,15 +156,6 @@ class Gc0TerminalRuntime(TerminalRuntime):
         self.granules[obj] = "free"
         return 1
 
-    def watch(self, obj):
-        record = self.next_address
-        self.next_address += 64
-        self.memory[record] = {0: 0, 8: obj, 16: 0}
-        # As pcc_gc_free_watch_begin: a watch marks free watches as used.
-        self.write(self.global_address("pcc_gc_free_watch_used"), 0, 1)
-        self.ns["global_store_ptr"]("pcc_gc_free_watch", record)
-        return record
-
 
 def test_gc0_terminal_free_retires_its_cell_without_another_probe():
     """The predicate's proof stands in for the note and unregister probes:
@@ -178,41 +166,8 @@ def test_gc0_terminal_free_retires_its_cell_without_another_probe():
     assert rt.kinds() == ["retire_live", "free"]
     assert ("retire_live", obj, 0) in rt.events
     assert rt.granules[obj] == "free" and obj in rt.freed
-    # No free watch was ever armed (pcc_gc_free_watch_used is 0): the free
-    # reads and records no watch evidence, two thread-local accesses.
+    # A free without a note leaves none to skip.
     assert rt.scalar("pcc_gc_last_noted_free") == 0
-
-
-def test_gc0_terminal_free_keeps_evidence_once_a_watch_was_used():
-    rt = Gc0TerminalRuntime()
-    earlier = rt.object(noted=False)
-    record = rt.watch(earlier)
-    rt.ns["global_store_ptr"]("pcc_gc_free_watch", 0)  # that watch ended
-    obj = rt.object(noted=False)
-    rt.terminal(obj)
-    assert rt.read(record, 16) == 0
-    assert rt.scalar("pcc_gc_last_noted_free") == obj and obj in rt.freed
-
-
-def test_gc0_terminal_free_reports_its_death_to_a_watch():
-    rt = Gc0TerminalRuntime()
-    obj = rt.object(noted=False)
-    record = rt.watch(obj)
-    other = rt.object(noted=False)
-    rt.terminal(other)
-    assert rt.read(record, 16) == 0  # Another object's death is not this one.
-    rt.terminal(obj)
-    assert rt.read(record, 16) == 1 and obj in rt.freed
-
-
-def test_gc0_terminal_free_after_its_note_keeps_the_watch_untouched():
-    rt = Gc0TerminalRuntime()
-    obj = rt.object(noted=True)
-    record = rt.watch(obj)
-    rt.terminal(obj)
-    # The note that set last_noted_free already answered the watch.
-    assert rt.read(record, 16) == 0
-    assert rt.kinds() == ["retire_live", "free"] and obj in rt.freed
 
 
 def test_gc0_terminal_free_falls_back_when_the_cell_is_no_longer_live():

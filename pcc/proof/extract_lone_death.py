@@ -35,11 +35,9 @@ TAGS = {
 }
 #: ``pcc_gc_frees_unnoted``, and what ``_gc0_terminal_free_has_no_metadata`` asks.
 NOTHING_NOTED = {
-    "load_i32(global_addr('pcc_gc_free_watch_used'), 0)": "watched",
     "atomic_load_i64(global_addr('pcc_gc_foreign_lease_active'), 0, 'acquire') < 0": "switching",
 }
-NAMELESS_ALONE = {"pcc_gc_counts_alone()": True, "load_i64(global_addr('pcc_gc_identity_head'), 0)": "(not nameless)"}
-NAMELESS = {"ptr_is_null(_identity_head_acquire())": "nameless"}
+ALONE = {"pcc_gc_counts_alone()": True}
 NO_METADATA = {
     "load_i32(global_addr('pcc_gc_refcount_atomic'), 0)": True,
     "atomic_load_i64(o, 0, 'acquire')": False,
@@ -54,7 +52,7 @@ def death(functions):
     """``pcc_dealloc_alone``, and what ``_finish_dead`` does when it declines."""
     flags = {
         "flags & PY_FLAG_WEAK_REFERENCED": "weak",
-        "flags & (PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS | 65536)": "(tracked or special)",
+        "flags & (PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS)": "(tracked or special)",
         "flags & PY_FLAG_GC_TRACKED": "tracked",
     }
     ends = {
@@ -64,23 +62,22 @@ def death(functions):
     short = Ways(functions, {
         **{key: value for key, value in TAGS.items() if key.startswith("tag ==") and key[15:] != "DICT"},
         **{key.replace("==", "!="): f"(not {value})" for key, value in TAGS.items() if key[:6] == "tag ==" and key[15:] in ("TUPLE", "LIST", "DICT")},
-        **flags, **NOTHING_NOTED, **NAMELESS_ALONE, **CELL, **LEAF, "depth > 48": "deep", "depth_after == 1": "outermost",
+        **flags, **NOTHING_NOTED, **ALONE, **CELL, **LEAF, "depth > 48": "deep", "depth_after == 1": "outermost",
     }, ends, quiet=(
         "flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)", "depth_slot = global_addr('pcc_dealloc_depth')",
         "depth: int = load_i32(depth_slot, 0)", "depth_after: int = load_i32(depth_slot, 0)",
     ), into=("pcc_gc_frees_unnoted",))
     whole = Ways(functions, {
-        **{key: value for key, value in TAGS.items() if key.startswith("tag_dbg")}, **NOTHING_NOTED, **NAMELESS, **NO_METADATA, **CELL, **LEAF,
+        **{key: value for key, value in TAGS.items() if key.startswith("tag_dbg")}, **NOTHING_NOTED, **NO_METADATA, **CELL, **LEAF,
         "tag_dbg == PY_TYPE_GEN": False,
-        "backend == 4": False,
         "tag_dbg == PY_TYPE_INSTANCE": False, "tag_dbg == PY_TYPE_VALUEBOX": False, "tag_dbg >= PY_TYPE_USER_CLASS_START": False,
-        "delay_instance_metadata": False, "delay_zpage_freeing_note": False, "watched": False,
+        "delay_instance_metadata": False,
         LOG: False,
         "ptr_is_null(global_load_ptr('py_weakref_head'))": "(not references)",
         "ptr_is_null(global_load_ptr('py_weakref_late_head'))": "(not references)",
         "is_tagged_int(o)": False,
         "load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_WEAK_REFERENCED": "weak",
-        "load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & (PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS | 65536)": "(tracked or special)",
+        "load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & (PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS)": "(tracked or special)",
         "load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_TRACKED": "tracked",
         "load_i32(global_addr('pcc_gc_config_initialized'), 0)": True,
         "ptr_is_null(o)": False,
@@ -91,14 +88,13 @@ def death(functions):
         **ends, "py_dealloc_int(o)": "Other()", "py_dealloc_float(o)": "Other()", "py_dealloc_str(o)": "Other()",
         "_weakref_invalidate_gc0_target(o)": "Clear()",
     }, quiet=(
-        "delay_zpage_freeing_note: int = 0", "delay_instance_metadata: int = 0", "pcc_refcount_forget(o)", "backend: int = 0", "lease_node = null()",
-        "watch = stack_alloc(GC_FREE_WATCH_BYTES)", "watched: int = 0",
+        "delay_instance_metadata: int = 0", "pcc_refcount_forget(o)",
         "depth_slot = global_addr('pcc_dealloc_depth')", "depth: int = load_i32(depth_slot, 0)", "defer_depth: int = 48",
         "depth_after: int = load_i32(depth_slot, 0)",
     ), into=(
         "py_weakref_invalidate", "pcc_gc_note_object_freeing", "_gc0_terminal_free_has_no_metadata", "pcc_dealloc_with_trash", "_dealloc_dispatch",
     ), stops={
-        "pcc_gc_note_object_freeing: watch = global_load_ptr('pcc_gc_free_watch')": "Note()",
+        "pcc_gc_note_object_freeing: _object_graph_lock()": "Note()",
         # A holder does not come this far. ``check_leaves`` has what follows for bytes and a complex.
         "if tag_dbg == PY_TYPE_SET:": "Other()",
     })
@@ -129,7 +125,7 @@ if pcc_gc_counts_alone() != 0 and load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) ==
         store_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET, 0)
         store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, last_flags | 524288)
         if pcc_dealloc_alone(o, last_tag) == 0:
-            _finish_dead(o, last_tag, last_flags, 0)
+            _finish_dead(o, last_tag)
         return
 """
 
@@ -141,7 +137,7 @@ def at_once(functions):
         **{f"tag == PY_TYPE_{name}": f"is_{name.lower()}(tag)" for name in map(str.upper, LEAVES)},
         "load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) == 1": True,
         ast.unparse(ast.parse(f"load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & ({kept})")): "(immortal or weak or tracked or special)",
-        **NOTHING_NOTED, **NAMELESS_ALONE, **IN_THE_CELL,
+        **NOTHING_NOTED, **ALONE, **IN_THE_CELL,
     }, {**GIVES_BACK, "_py_decref_checked_tail(o)": "Whole()"}, quiet=(
         "tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)", *CELL_QUIET,
     ), into=("pcc_gc_frees_unnoted", "pcc_allocator_free_live_alone"))
@@ -192,7 +188,7 @@ def last_reference(functions):
         "_defer_collector_last_owner(o)": False,
     }, {
         "store_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET, 0)": "Zero()", "store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, last_flags | 524288)": "Dead()",
-        "_finish_dead(o, last_tag, last_flags, 0)": "Finish()",
+        "_finish_dead(o, last_tag)": "Finish()",
     }, quiet=(
         "last_tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "last_flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)",
     ), stops={
@@ -207,7 +203,7 @@ def last_reference(functions):
         "flags & PY_FLAG_IMMORTAL": "immortal", "new_rc < 0": False, "new_rc > 0": False, "new_rc": False,
         "pcc_gc_counts_alone()": True, "pcc_dealloc_alone(o, tag)": ("taken", "Died()"),
     }, {
-        "atomic_rmw_i32('or', o, PYOBJECTHEADER_FLAGS_OFFSET, 524288, 'release')": "Dead()", "_finish_dead(o, tag, flags, 0)": "Finish()",
+        "atomic_rmw_i32('or', o, PYOBJECTHEADER_FLAGS_OFFSET, 524288, 'release')": "Dead()", "_finish_dead(o, tag)": "Finish()",
         "new_rc: int = pcc_refcount_decref(o)": "Zero()",
     }, quiet=("tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)", "flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)",
            "pre_rc: int = load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET)"),
@@ -298,19 +294,19 @@ CELL_QUIET = (
 def memory(functions):
     """``_free_alone``, and the same frees when it declines."""
     quick = Ways(functions, {
-        **NOTHING_NOTED, **NAMELESS_ALONE, **NO_METADATA_ALONE, **IN_THE_CELL,
+        **NOTHING_NOTED, **ALONE, **NO_METADATA_ALONE, **IN_THE_CELL,
     }, {**GIVES_BACK, "py_gc_untrack(o)": "Untrack()"}, quiet=CELL_QUIET, into=("pcc_gc_frees_unnoted", "_free_alone", "pcc_allocator_free_live_alone"), stops={
         # Not the only thread, or something to note: as before.
-        "pcc_gc_free_dead_instance: if load_i32(global_addr('pcc_gc_free_watch_used'), 0) != 0:": "Other()",
+        "pcc_gc_free_dead_instance: if _gc0_terminal_free_has_no_metadata(o) == 0:": "Other()",
     })
     steps = Ways({**functions, "free": functions["pcc_free"]}, {
-        **NOTHING_NOTED, **NAMELESS, **NO_METADATA, **OLD_CELL, **FREEING,
-        "load_i32(global_addr('pcc_gc_config_initialized'), 0)": True, "_free_alone(o)": False, "pcc_gc_pointer_unregister(o) < 0": (True, "Other()"), "ptr_eq(o, global_load_ptr('pcc_gc_last_noted_free'))": False,
-    }, FREES, quiet=(*FREE_QUIET, "backend: int = 0", "lease_node = null()"), into=(
+        **NOTHING_NOTED, **NO_METADATA, **OLD_CELL, **FREEING,
+        "load_i32(global_addr('pcc_gc_config_initialized'), 0)": True, "_free_alone(o)": False, "pcc_gc_pointer_unregister(o) < 0": (True, "Other()"),
+    }, FREES, quiet=FREE_QUIET, into=(
         "_gc0_terminal_free_has_no_metadata", "pcc_allocator_object_retire_live", "free",
     ), stops={
         "pcc_gc_free_object_memory: if pcc_gc_pointer_is_managed(o) == 0:": "Other()",
-        "watch = global_load_ptr('pcc_gc_free_watch')": "Note()",
+        "pcc_gc_note_object_freeing: _object_graph_lock()": "Note()",
         "pcc_free: pcc_allocator_lock_acquire()": "Other()", "pcc_free: pcc_allocator_account_free(requested, usable)": "Other()",
     })
     return quick, steps
@@ -319,7 +315,7 @@ def memory(functions):
 #: The questions of the two theorems, in the order that the functions take them.
 QUESTIONS = (
     "empty", "small", "immortal", "plain", "taken", "dead", "shared",
-    "weak", "tracked", "special", "watched", "switching", "nameless", "exact", "near", "legacy", "bound", "live", "frees", "deep", "outermost",
+    "weak", "tracked", "special", "switching", "exact", "near", "legacy", "bound", "live", "frees", "deep", "outermost",
     "references", "defers", "compact", "magazine", "traced", "poisoned",
 )
 
@@ -376,8 +372,7 @@ place: ``empty``: nothing; ``small``: an int in the word itself; ``dead``: the
 flag of a dead object; ``shared``: a count above 1.
 ``weak``, ``tracked``: the flags of the object; ``special``: a str or an int
 that the runtime keeps in a table or that has more memory of its own.
-``watched``: a watch of a free was ever set; ``switching``: a switch of the
-collector is under way; ``nameless``: no object has an identity.
+``switching``: a switch of the collector is under way.
 ``exact``: the address is that of a cell for objects, as one of the two caches
 (``near``, ``legacy``) or the descriptor (``bound``) says; ``live``: the word
 of the cell says so; ``compact``: which of the two layouts it has.
@@ -412,7 +407,7 @@ def is_{name.lower()}(tag: Tag) -> Bool:
         case _:
             return False
 ''' for name in (*LEAVES, *HOLDERS)) + events((
-    ("Clear", "The weak references to the object are cleared."), ("Note", "The death is noted where a list or a watch asks for it."),
+    ("Clear", "The weak references to the object are cleared."), ("Note", "The death is noted where a list asks for it."),
     ("Untrack", "The collector forgets the object."), ("Deeper", "One more death is open."), ("Back", "One less."),
     ("Items", "The object lets go of what it holds, and its memory is freed."), ("Drain", "The deaths that waited follow."),
     ("Leaf", "The memory of an object without items is freed in one step."), ("Other", "Anything else."),

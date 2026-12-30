@@ -85,7 +85,6 @@ from pcc.unsafe import (
     memset,
     null,
     ptr_add,
-    ptr_diff,
     ptr_eq,
     ptr_is_null,
     ptr_to_int,
@@ -95,31 +94,7 @@ from pcc.unsafe import (
     store_i64,
 )
 
-py_dealloc_int = extern("py_dealloc_int", (c_ptr,), c_void)
-py_dealloc_float = extern("py_dealloc_float", (c_ptr,), c_void)
-py_dealloc_str = extern("py_dealloc_str", (c_ptr,), c_void)
-py_dealloc_list = extern("py_dealloc_list", (c_ptr,), c_void)
-py_dealloc_tuple = extern("py_dealloc_tuple", (c_ptr,), c_void)
-py_dealloc_dict = extern("py_dealloc_dict", (c_ptr,), c_void)
-py_dealloc_set = extern("py_dealloc_set", (c_ptr,), c_void)
-py_dealloc_func = extern("py_dealloc_func", (c_ptr,), c_void)
-py_dealloc_iter = extern("py_dealloc_iter", (c_ptr,), c_void)
-py_dealloc_gen = extern("py_dealloc_gen", (c_ptr,), c_void)
 py_gen_finalize_from_dealloc = extern("py_gen_finalize_from_dealloc", (c_ptr,), c_int64)
-py_dealloc_coroutine = extern("py_dealloc_coroutine", (c_ptr,), c_void)
-py_dealloc_continuation = extern("py_dealloc_continuation", (c_ptr,), c_void)
-py_dealloc_task = extern("py_dealloc_task", (c_ptr,), c_void)
-py_dealloc_memoryview = extern("py_dealloc_memoryview", (c_ptr,), c_void)
-py_dealloc_weakref = extern("py_dealloc_weakref", (c_ptr,), c_void)
-py_dealloc_generic = extern("py_dealloc_generic", (c_ptr,), c_void)
-py_dealloc_thread_lock = extern("py_dealloc_thread_lock", (c_ptr,), c_void)
-py_dealloc_thread_rlock = extern("py_dealloc_thread_rlock", (c_ptr,), c_void)
-py_dealloc_thread_event = extern("py_dealloc_thread_event", (c_ptr,), c_void)
-py_dealloc_thread_condition = extern("py_dealloc_thread_condition", (c_ptr,), c_void)
-py_dealloc_thread_semaphore = extern("py_dealloc_thread_semaphore", (c_ptr,), c_void)
-py_dealloc_thread_thread = extern("py_dealloc_thread_thread", (c_ptr,), c_void)
-py_dealloc_virtual_thread = extern("py_dealloc_virtual_thread", (c_ptr,), c_void)
-py_class_dealloc = extern("py_class_dealloc", (c_ptr,), c_void)
 py_instance_dealloc = extern("py_instance_dealloc", (c_ptr,), c_void)
 # Dynamic C-extension type tags live above the builtin range; strict
 # incref/decref must accept registry-proven ones so their refcount
@@ -128,7 +103,6 @@ py_instance_dealloc = extern("py_instance_dealloc", (c_ptr,), c_void)
 pcc_capi_is_cext_type_tag = extern(
     "pcc_capi_is_cext_type_tag", (c_int64,), c_int64
 )
-py_dealloc_exc = extern("py_dealloc_exc", (c_ptr,), c_void)
 pcc_dealloc_with_trash = extern(
     "pcc_dealloc_with_trash",
     (c_ptr, c_int64),
@@ -160,7 +134,6 @@ py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
-py_clear_exception = extern("py_clear_exception", (), c_void)
 py_weakref_invalidate = extern("py_weakref_invalidate", (c_ptr,), c_void)
 pcc_gc_note_alloc = extern("pcc_gc_note_alloc", (c_int64,), c_void)
 pcc_thread_no_park_depth = extern("pcc_thread_no_park_depth", (), c_int64)
@@ -197,21 +170,7 @@ pcc_gc_note_object_freeing = extern(
     (c_ptr,),
     c_void,
 )
-pcc_gc_free_watch_begin = extern(
-    "pcc_gc_free_watch_begin", (c_ptr, c_ptr), c_void
-)
-pcc_gc_free_watch_end = extern("pcc_gc_free_watch_end", (c_ptr,), c_int64)
-# pcc_gc_free_watch_begin's record (layout owned by py_gc_backend.py).
-GC_FREE_WATCH_BYTES = 24
-pcc_gc_note_store = extern("pcc_gc_note_store", (), c_void)
 pcc_gc_note_safepoint = extern("pcc_gc_note_safepoint", (), c_void)
-pcc_gc_tracing_record_pause = extern(
-    "pcc_gc_tracing_record_pause", (c_int64, c_int64), c_void
-)
-pcc_thread_live_count = extern("pcc_thread_live_count", (), c_int64)
-pcc_thread_all_stopped_at_gates = extern(
-    "pcc_thread_all_stopped_at_gates", (), c_int64
-)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
 pcc_gc_note_frame_enter = extern(
     "pcc_gc_note_frame_enter",
@@ -261,7 +220,6 @@ pcc_gc_external_resource_poll = extern(
     c_int64,
 )
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
-pcc_threads_enabled = extern("pcc_threads_enabled", (), c_int64)
 pcc_gc_reclaim_retired_index_tables_if_alone = extern(
     "pcc_gc_reclaim_retired_index_tables_if_alone", (), c_void
 )
@@ -2057,17 +2015,6 @@ def pcc_gc_collect(reason: int) -> int:
     but 0 and 1 counts for generation 2.
     """
     backend: int = _gc_backend_fast()
-    # Reentrancy guard (CPython gc.collecting semantics): a gc.collect() invoked
-    # from a finalizer (__del__) that runs DURING an in-progress tracing collect
-    # must be a no-op. Otherwise the reentrant mark re-whitens objects the outer
-    # sweep is mid-iteration on (clobbering its GC_SWEEP_CANDIDATE/1024 flags) and
-    # the reentrant sweep frees nodes the outer _sweep_unreachable still holds ->
-    # use-after-free segfault on #1/#2/#3/#4. The outer collect keeps
-    # pcc_gc_explicit_collect_active set across its whole begin..end (mark+sweep)
-    # window, so a non-zero value here means we are reentrant; return 0 before any
-    # STW/callbacks (re-entering STW on an already-stopped world would also hang).
-    # #0 (refcount+cycle) never sets the flag and is reentrancy-safe already.
-    # See gc-5backend-reentrant-collect-during-finalizer-no-libpython.md.
     if load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) != 0:
         pcc_diagnostics_runtime_log_event_code(2, 1, reason, backend, null())
     _pcc_gc_fire_callbacks(cstr("start"), 5, reason, 0, 0, 0)
@@ -2615,13 +2562,11 @@ def _py_decref_finish(prepared) -> None:
         return
     o = load_ptr(prepared, 0)
     tag_dbg: int = load_i64(prepared, 8)
-    flags: int = load_i64(prepared, 16)
-    backend: int = load_i64(prepared, 24)
     new_rc: int = load_i64(prepared, 32)
-    _py_decref_finish_values(o, tag_dbg, flags, backend, new_rc)
+    _py_decref_finish_values(o, tag_dbg, new_rc)
 
 
-def _py_decref_finish_values(o, tag_dbg: int, flags: int, backend: int, new_rc: int) -> None:
+def _py_decref_finish_values(o, tag_dbg: int, new_rc: int) -> None:
     """The finish of one prepared decref whose record is valid and carries
     no underflow token: the record's fields, passed by value."""
     if new_rc < 0:
@@ -2633,16 +2578,13 @@ def _py_decref_finish_values(o, tag_dbg: int, flags: int, backend: int, new_rc: 
         return
     if pcc_gc_counts_alone() != 0 and pcc_dealloc_alone(o, tag_dbg) != 0:
         return
-    _finish_dead(o, tag_dbg, flags, backend)
+    _finish_dead(o, tag_dbg)
 
 
-def _finish_dead(o, tag_dbg: int, flags: int, backend: int) -> None:
+def _finish_dead(o, tag_dbg: int) -> None:
     """The end of an object whose count has reached zero."""
     if tag_dbg == PY_TYPE_GEN and py_gen_finalize_from_dealloc(o) != 0:
         return
-    delay_zpage_freeing_note: int = 0
-    if backend == 4 and (flags & 65536) != 0:
-        delay_zpage_freeing_note = 1
     delay_instance_metadata: int = 0
     if (
         tag_dbg == PY_TYPE_INSTANCE
@@ -2673,35 +2615,22 @@ def _finish_dead(o, tag_dbg: int, flags: int, backend: int) -> None:
     if (tag_dbg == PY_TYPE_STR or tag_dbg == PY_TYPE_FLOAT or tag_dbg == PY_TYPE_INT
             or tag_dbg == PY_TYPE_BYTES or tag_dbg == PY_TYPE_COMPLEX) and (
         load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
-        & (PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS | 65536)
+        & (PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS)
     ) == 0:
         # Most deaths of a text program. Interned strings leave their table
         # and others free their offsets first, on the path below.
         if pcc_gc_free_terminal_leaf(o) != 0:
             return
-    if delay_zpage_freeing_note == 0 and delay_instance_metadata == 0:
+    if delay_instance_metadata == 0:
         pcc_gc_note_object_freeing(o)
     # untrack takes the tracked-shard lock before it reads TRACKED. The count
     # that reached zero was acquire-release and nothing tracks an object no
     # one else references, so a death that was never tracked skips it. Read
-    # the flag now: another owner may have tracked the object after
-    # ``flags`` was sampled (a dict that gained a container value).
+    # the flag now: another owner may have tracked the object before its
+    # last reference went (a dict that gained a container value).
     if delay_instance_metadata == 0 and (load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_GC_TRACKED) != 0:
         py_gc_untrack(o)
-    watch = stack_alloc(GC_FREE_WATCH_BYTES)
-    watched: int = 0
-    if delay_zpage_freeing_note != 0 and delay_instance_metadata == 0:
-        pcc_gc_free_watch_begin(watch, o)
-        watched = 1
     pcc_dealloc_with_trash(o, tag_dbg)
-    # The delayed note for a death that did not note ``o`` (queued in the
-    # trash, or its free skipped the note). A death that did note it may have
-    # handed its bytes to another thread's allocation, so the address is not
-    # probed then.
-    if watched != 0:
-        if pcc_gc_free_watch_end(watch) == 0:
-            if pcc_gc_pointer_is_managed(o) != 0:
-                pcc_gc_note_object_freeing(o)
 
 
 @c_abi_export("py_decref")
@@ -2752,7 +2681,7 @@ def _py_decref_checked_tail(o) -> None:
             store_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET, 0)
             store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, last_flags | 524288)
             if pcc_dealloc_alone(o, last_tag) == 0:
-                _finish_dead(o, last_tag, last_flags, 0)
+                _finish_dead(o, last_tag)
             return
     # Terminal counts and diagnostic modes retain their complete
     # prepare/finish and finalization paths.
@@ -2803,7 +2732,7 @@ def _py_decref_checked_tail(o) -> None:
         atomic_rmw_i32("or", o, PYOBJECTHEADER_FLAGS_OFFSET, 524288, "release")
     # A valid record without an underflow token, passed by value: the
     # 56-byte record was fifteen stores here and seven loads in finish.
-    _py_decref_finish_values(o, tag, flags, 0, new_rc)
+    _py_decref_finish_values(o, tag, new_rc)
 
 
 # Verification is a diagnostic control, set before exercising a workload.

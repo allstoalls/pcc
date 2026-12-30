@@ -84,8 +84,7 @@ def test_take_uses_take_slot_without_a_pin_or_graph_lock(monkeypatch):
 class Words:
     def __init__(self, backend, initialized=1, count_free=False, stack_slot=False):
         self.memory = {("pcc_gc_backend_selected", 0): backend,
-                       ("pcc_gc_config_initialized", 0): initialized,
-                       ("pcc_gc_nonmoving_count_free", 0): 0}
+                       ("pcc_gc_config_initialized", 0): initialized}
         self.stack_slot = count_free and stack_slot
         self.events = []
 

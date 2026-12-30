@@ -125,8 +125,8 @@ def test_the_theorem_gives_the_steps_of_the_long_way():
     # Deaths that waited would wait for the next one.
     (DEALLOC, "pcc_dealloc_alone", "    if depth_after == 1:\n        _trash_drain()\n", ""),
     # Something was to be noted.
-    (BACKEND, "pcc_gc_frees_unnoted", "return 1 if load_i64(global_addr(\"pcc_gc_identity_head\"), 0) == 0 else 0", "return 1"),
-    (BACKEND, "pcc_gc_frees_unnoted", "pcc_gc_counts_alone() == 0 or load_i32(global_addr(\"pcc_gc_free_watch_used\"), 0) != 0", "pcc_gc_counts_alone() == 0"),
+    (BACKEND, "pcc_gc_frees_unnoted", "return 0 if atomic_load_i64(global_addr(\"pcc_gc_foreign_lease_active\"), 0, \"acquire\") < 0 else 1", "return 1"),
+    (BACKEND, "pcc_gc_frees_unnoted", "    if pcc_gc_counts_alone() == 0:\n        return 0\n", ""),
     # An instance would be freed while the collector has it.
     (BACKEND, "pcc_gc_free_dead_instance", "        py_gc_untrack(o)\n        return _free_alone(o)", "        return _free_alone(o)"),
     # A task, whose death has more to it, would die at once.

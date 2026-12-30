@@ -5,40 +5,27 @@ __pcc_runtime_port__ = True
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.runtime.py.py_abi_constants import PY_TYPE_ELLIPSIS, PY_TYPE_NOTIMPLEMENTED
 from pcc.runtime.py.py_abi_constants import PY_TYPE_BOOL, PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_COMPLEX, PY_TYPE_CPY_HANDLE, PY_TYPE_FLOAT, PY_TYPE_INT, PY_TYPE_NONE, PY_TYPE_STR
-from pcc.unsafe import (
-    define_global_ptr_null,
-    define_thread_local_ptr_null,
-    atomic_cas_i64,
+from pcc.unsafe import (    define_thread_local_ptr_null,
     atomic_load_i32,
     atomic_load_i64,
-    atomic_rmw_i32,
     atomic_rmw_i64,
     atomic_store_i32,
-    atomic_store_i64,
-    cstr,
     global_addr,
     global_load_ptr,
     global_store_ptr,
     is_tagged_int,
     load_i32,
     load_i64,
-    load_i8,
     load_ptr,
     memset,
-    memmove,
     free,
     malloc,
     null,
-    ptr_add,
-    ptr_diff,
-    ptr_to_int,
-    int_to_ptr,
     ptr_eq,
     ptr_is_null,
     stack_alloc,
     store_ptr,
     store_i64,
-    store_i8,
     store_i32,
 )
 
@@ -101,24 +88,11 @@ pcc_capi_is_type_object_value = extern(
 )
 
 
-pcc_gc_identity_index_find = extern("pcc_gc_identity_index_find", (c_ptr,), c_ptr)
-pcc_gc_identity_index_insert = extern(
-    "pcc_gc_identity_index_insert",
-    (c_ptr, c_ptr),
-    c_int64,
-)
-pcc_gc_identity_index_remove = extern("pcc_gc_identity_index_remove", (c_ptr,), c_ptr)
-pcc_gc_identity_index_clear = extern("pcc_gc_identity_index_clear", (), c_void)
-_trace_cursor = extern("pcc_gc_trace_cursor_load", (), c_ptr)
 _object_node_size = extern("pcc_gc_object_node_size", (c_ptr,), c_int64)
-_set_object_node_next = extern(
-    "pcc_gc_object_node_set_next", (c_ptr, c_ptr), c_void
-)
 _object_node_freeing = extern("pcc_gc_object_node_freeing", (c_ptr,), c_int64)
 _set_object_node_freeing = extern(
     "pcc_gc_object_node_set_freeing", (c_ptr, c_int64), c_void
 )
-_object_node_prev = extern("pcc_gc_object_node_prev", (c_ptr,), c_ptr)
 # pcc_allocator_object_cell_locate's answer (freestanding_allocator).
 _CELL_LOCATE_SPAN = 0
 _CELL_LOCATE_CELL = 8
@@ -127,18 +101,6 @@ _object_node_release = extern("pcc_gc_object_node_release", (c_ptr,), c_void)
 _unlink_object_node = extern("pcc_gc_object_node_unlink", (c_ptr,), c_void)
 _live_bytes_subtract = extern("pcc_gc_live_bytes_subtract", (c_int64,), c_void)
 _live_bytes_flush = extern("pcc_gc_live_bytes_flush", (), c_void)
-pcc_gc_frame_index_insert = extern(
-    "pcc_gc_frame_index_insert",
-    (c_ptr, c_ptr),
-    c_int64,
-)
-pcc_gc_frame_index_find = extern("pcc_gc_frame_index_find", (c_ptr,), c_ptr)
-pcc_gc_frame_index_replace = extern(
-    "pcc_gc_frame_index_replace",
-    (c_ptr, c_ptr),
-    c_ptr,
-)
-pcc_gc_frame_index_remove = extern("pcc_gc_frame_index_remove", (c_ptr,), c_ptr)
 pcc_gc_frame_node_tls_pool_drain = extern(
     "pcc_gc_frame_node_tls_pool_drain",
     (),
@@ -165,15 +127,8 @@ pcc_gc_store_root_plan_commit_locked = extern(
 pcc_gc_store_root_plan_finish = extern(
     "pcc_gc_store_root_plan_finish", (c_ptr,), c_void
 )
-py_tls_exc_get = extern("py_tls_exc_get", (), c_ptr)
-py_tls_exc_set = extern("py_tls_exc_set", (c_ptr,), c_void)
 pcc_mutex_lock = extern("pcc_mutex_lock", (c_ptr,), c_int64)
 pcc_mutex_unlock = extern("pcc_mutex_unlock", (c_ptr,), c_int64)
-pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
-pcc_thread_enable_conservative_roots = extern("pcc_thread_enable_conservative_roots", (), c_void)
-pcc_thread_live_count = extern("pcc_thread_live_count", (), c_int64)
-pcc_threads_enabled = extern("pcc_threads_enabled", (), c_int64)
-pcc_thread_no_park_depth = extern("pcc_thread_no_park_depth", (), c_int64)
 pcc_thread_owns_stopped_world = extern(
     "pcc_thread_owns_stopped_world", (), c_int64
 )
@@ -181,12 +136,6 @@ pcc_thread_world_lock_if_sole = extern(
     "pcc_thread_world_lock_if_sole", (), c_int64
 )
 pcc_thread_world_unlock = extern("pcc_thread_world_unlock", (), c_void)
-pcc_py_gc_minor_graph_lock_depth = extern(
-    "pcc_py_gc_minor_graph_lock_depth", (), c_int64
-)
-pcc_stop_the_world = extern("pcc_stop_the_world", (), c_int64)
-pcc_resume_world = extern("pcc_resume_world", (), c_int64)
-pcc_runtime_now_us = extern("pcc_platform_monotonic_us", (), c_int64)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_lock_for = extern(
     "pcc_py_gc_minor_graph_lock_for", (c_int64,), c_void
@@ -205,49 +154,10 @@ _static_literal_record = extern("pcc_gc_static_literal_record", (c_ptr,), c_void
 _gc_object_is_known_no_lock = extern(
     "pcc_gc_object_is_known_no_lock", (c_ptr,), c_int64
 )
-_resolve_root_slot_unlocked = extern(
-    "pcc_gc_resolve_root_slot_unlocked", (c_ptr, c_int64), c_ptr
-)
 _init_config = extern("pcc_gc_config_ensure", (), c_int64)
 # The object this thread noted freeing last: a skip of the repeated note
 # is only valid for this thread's own immediately preceding free.
 define_thread_local_ptr_null("pcc_gc_last_noted_free")
-# This thread's innermost free watch (see pcc_gc_free_watch_begin).
-define_thread_local_ptr_null("pcc_gc_free_watch")
-# Free watch record, in the caller's frame (GC_FREE_WATCH_BYTES there).
-_FREE_WATCH_PREVIOUS = 0
-_FREE_WATCH_OBJECT = 8
-_FREE_WATCH_NOTED = 16
-_record_pause = extern(
-    "pcc_gc_tracing_record_pause", (c_int64, c_int64), c_void
-)
-
-
-def _counter_global(metric: int):
-    # The allocation count (0) and pin balance (4) are sharded; see
-    # pcc_gc_metric_shards.
-    if metric == 1:
-        return global_addr("pcc_gc_metric_store")
-    if metric == 2:
-        return global_addr("pcc_gc_metric_load")
-    if metric == 3:
-        return global_addr("pcc_gc_metric_safepoint")
-    if metric == 5:
-        return global_addr("pcc_gc_metric_step")
-    return global_addr("pcc_gc_metric_step")
-
-
-def _counter_inc(metric: int, delta: int) -> None:
-    if metric == 1:
-        atomic_rmw_i64("add", global_addr("pcc_gc_metric_shards"),
-                       pcc_gc_metric_shard() + 16, delta, "relaxed")
-        return
-    slot = _counter_global(metric)
-    if metric < 0 or metric >= 5:
-        store_i64(slot, 0, load_i64(slot, 0) + delta)
-        return
-    v: int = load_i32(slot, 0)
-    store_i32(slot, 0, v + delta)
 
 
 def _object_graph_lock() -> None:
@@ -527,24 +437,14 @@ def pcc_gc_backend() -> int:
     return _init_config()
 
 
-    # Nothing names the old array: there is nothing to move to the new one.
-
-
-def _identity_head_acquire():
-    return int_to_ptr(atomic_load_i64(global_addr("pcc_gc_identity_head"), 0, "acquire"))
-
-
 def _gc0_terminal_free_has_no_metadata(o) -> int:
     # Only already-terminal, structurally proven object-family allocations.
-    # GC0 discards the moving/tracing object index before publishing its
-    # atomic-refcount mode; the reserved transition sentinel excludes entry
-    # during that teardown. Other collectors/origins and diagnostic modes
-    # retain the full graph transaction.
+    # The reserved transition sentinel excludes entry while the counting mode
+    # is published. Other origins and diagnostic modes retain the full graph
+    # transaction.
     if load_i32(global_addr("pcc_gc_refcount_atomic"), 0) == 0:
         return 0
     if atomic_load_i64(global_addr("pcc_gc_foreign_lease_active"), 0, "acquire") < 0:
-        return 0
-    if ptr_is_null(_identity_head_acquire()) == 0:
         return 0
     if pcc_gc_granule_is_object_start(o) != 1:
         return 0
@@ -553,22 +453,14 @@ def _gc0_terminal_free_has_no_metadata(o) -> int:
     return 1 if (atomic_load_i32(o, 12, "acquire") & 524288) != 0 else 0
 
 
-    # Target-death preflight established this stop and rejected every pinned
-    # reverse source. Keep the inactive node until the existing free owner
-    # consumes its MinorBlock/live or OBJECT/malloc allocation origin.
-
-
 @c_abi_export("pcc_gc_frees_unnoted")
 def pcc_gc_frees_unnoted() -> int:
     """Whether the death of an object leaves nothing to note, for the only
-    thread: no watch was ever armed, no switch is under way and no object has
-    an identity. pcc_gc_note_object_freeing asks this and whether the object
-    is dead."""
-    if pcc_gc_counts_alone() == 0 or load_i32(global_addr("pcc_gc_free_watch_used"), 0) != 0:
+    thread: no switch is under way.
+    pcc_gc_note_object_freeing asks this and whether the object is dead."""
+    if pcc_gc_counts_alone() == 0:
         return 0
-    if atomic_load_i64(global_addr("pcc_gc_foreign_lease_active"), 0, "acquire") < 0:
-        return 0
-    return 1 if load_i64(global_addr("pcc_gc_identity_head"), 0) == 0 else 0
+    return 0 if atomic_load_i64(global_addr("pcc_gc_foreign_lease_active"), 0, "acquire") < 0 else 1
 
 
 def _free_alone(o) -> int:
@@ -590,8 +482,6 @@ def pcc_gc_free_terminal_leaf(o) -> int:
     """
     if _free_alone(o) != 0:
         return 1
-    if load_i32(global_addr("pcc_gc_free_watch_used"), 0) != 0:
-        return 0
     if _gc0_terminal_free_has_no_metadata(o) == 0:
         return 0
     if pcc_allocator_object_retire_live(o) == 0:
@@ -612,15 +502,11 @@ def pcc_gc_free_dead_instance(o) -> int:
     if pcc_gc_frees_unnoted() != 0:
         py_gc_untrack(o)
         return _free_alone(o)
-    if load_i32(global_addr("pcc_gc_free_watch_used"), 0) != 0:
-        return 0
     if _gc0_terminal_free_has_no_metadata(o) == 0:
         return 0
     py_gc_untrack(o)
     # Untracking can wait for a lock or a stop, and the answers may be others
     # by then. pcc_gc_free_object_memory asks at this place as well.
-    if load_i32(global_addr("pcc_gc_free_watch_used"), 0) != 0:
-        return 0
     if _gc0_terminal_free_has_no_metadata(o) == 0:
         return 0
     if pcc_allocator_object_retire_live(o) == 0:
@@ -640,19 +526,9 @@ def pcc_gc_free_object_memory(o) -> None:
     if _gc0_terminal_free_has_no_metadata(o) != 0:
         # The predicate just proved what pcc_gc_note_object_freeing and
         # pcc_gc_pointer_unregister would establish again for this object:
-        # GC0's atomic counts, no lease, no identity list (nothing can add
-        # a dying object to one) and a LIVE exact object cell. Their
-        # answers for it are the free-watch note and one lifecycle CAS, so
-        # take those directly instead of repeating the provenance probe
+        # no lease and a LIVE exact object cell. What is left of them is one
+        # lifecycle CAS, so take it directly instead of repeating the provenance probe
         # and the cell's radix validation.
-        # Without an armed free watch ever (pcc_gc_free_watch_used), the
-        # note's evidence below records nothing for this lifetime.
-        if (load_i32(global_addr("pcc_gc_free_watch_used"), 0) != 0
-                and ptr_eq(o, global_load_ptr("pcc_gc_last_noted_free")) == 0):
-            watch = global_load_ptr("pcc_gc_free_watch")
-            if ptr_is_null(watch) == 0 and ptr_eq(load_ptr(watch, _FREE_WATCH_OBJECT), o) != 0:
-                store_i64(watch, _FREE_WATCH_NOTED, 1)
-            global_store_ptr("pcc_gc_last_noted_free", o)
         if pcc_allocator_object_retire_live(o) == 0:
             # Not LIVE any more: the ordinary retirement decides.
             if pcc_gc_pointer_unregister(o) < 0:
@@ -661,18 +537,14 @@ def pcc_gc_free_object_memory(o) -> None:
         return
     if pcc_gc_pointer_is_managed(o) == 0:
         return
-    backend: int = 0
     if load_i32(global_addr("pcc_gc_config_initialized"), 0) == 0:
-        backend = _init_config()
+        _init_config()
     _object_graph_lock()
-    # As in pcc_gc_note_object_freeing: only a target (8192) can be kept.
     lease_node = pcc_gc_object_index_find(o)
     if ptr_is_null(lease_node) == 0 and load_i64(lease_node, 80) != 0:
         _object_graph_unlock()
         return
-    flags: int = 0
     _object_graph_unlock()
-    flags = load_i32(o, 12)
     # Direct constructor cleanup and nested frees still need their note.
     # Do not carry the earlier ownership result across this unlock or
     # the note: public unregister retains its independent ownership guard.
@@ -681,70 +553,17 @@ def pcc_gc_free_object_memory(o) -> None:
     # Failed object-family retirement quarantines instead of freeing.
     if pcc_gc_pointer_unregister(o) < 0:
         return
-    if (flags & 65536) != 0:
-        return
     free(o)
-
-
-@c_abi_export("pcc_gc_free_watch_begin")
-def pcc_gc_free_watch_begin(record, o) -> None:
-    """Watch for a freeing note of ``o`` until pcc_gc_free_watch_end.
-
-    A backend-4 zpage object's freeing note runs after its deallocator, and
-    the note releases its zpage bytes: from then on another thread may
-    allocate at that address. The callers used to ask afterwards whether the
-    address was still managed, which in a threaded program could be another
-    thread's new object and noted it freeing. The watch tells them instead
-    whether this death noted ``o``; while it has not, the bytes are still
-    ``o``'s. Records nest (deaths inside a deallocator) through PREVIOUS.
-    """
-    # Set once and never cleared: from now on GC0's terminal frees keep
-    # their free-watch evidence (pcc_gc_note_object_freeing).
-    if load_i32(global_addr("pcc_gc_free_watch_used"), 0) == 0:
-        atomic_store_i32(global_addr("pcc_gc_free_watch_used"), 0, 1, "release")
-    store_ptr(record, _FREE_WATCH_PREVIOUS, global_load_ptr("pcc_gc_free_watch"))
-    store_ptr(record, _FREE_WATCH_OBJECT, o)
-    store_i64(record, _FREE_WATCH_NOTED, 0)
-    global_store_ptr("pcc_gc_free_watch", record)
-
-
-@c_abi_export("pcc_gc_free_watch_end")
-def pcc_gc_free_watch_end(record) -> int:
-    """Close ``record``; nonzero when a freeing note of its object ran."""
-    previous = load_ptr(record, _FREE_WATCH_PREVIOUS)
-    global_store_ptr("pcc_gc_free_watch", previous)
-    noted: int = load_i64(record, _FREE_WATCH_NOTED)
-    # A note marks only the innermost record. A watch directly inside a
-    # watch of the same object (the collector's finalize around
-    # py_instance_dealloc's own) hands its outcome out.
-    if noted != 0 and ptr_is_null(previous) == 0:
-        if ptr_eq(load_ptr(previous, _FREE_WATCH_OBJECT), load_ptr(record, _FREE_WATCH_OBJECT)) != 0:
-            store_i64(previous, _FREE_WATCH_NOTED, 1)
-    return noted
 
 
 @c_abi_export("pcc_gc_note_object_freeing")
 def pcc_gc_note_object_freeing(o) -> None:
-    backend: int = 0
     if load_i32(global_addr("pcc_gc_config_initialized"), 0) == 0:
-        backend = _init_config()
+        _init_config()
     if ptr_is_null(o) != 0:
         return
-    # Keep this node under the graph hold, and reject a negative owner before
-    # publishing free-watch success.
-    lease_node = null()
-    if (load_i32(global_addr('pcc_gc_free_watch_used'), 0) == 0 and _gc0_terminal_free_has_no_metadata(o) != 0):
-        # No free watch was ever armed, and this lifetime has no metadata to
-        # retire: its note records nothing, and its free reads no last-note
-        # evidence either (pcc_gc_free_object_memory).
-        return
-    watch = global_load_ptr("pcc_gc_free_watch")
-    if ptr_is_null(watch) == 0 and ptr_eq(load_ptr(watch, _FREE_WATCH_OBJECT), o) != 0:
-        store_i64(watch, _FREE_WATCH_NOTED, 1)
     if _gc0_terminal_free_has_no_metadata(o) != 0:
-        # Keep free-watch/last-note evidence even though this lifetime has no
-        # identity or traced-object metadata to remove under the graph lock.
-        global_store_ptr("pcc_gc_last_noted_free", o)
+        # Nothing is recorded for this lifetime, so there is nothing to retire.
         return
     _object_graph_lock()
     lease_node = pcc_gc_object_index_find(o)
@@ -759,15 +578,10 @@ def pcc_gc_note_object_freeing(o) -> None:
         _object_graph_unlock()
         global_store_ptr("pcc_gc_last_noted_free", o)
         return
-    node = lease_node
     node = pcc_gc_object_index_find(o)
     if ptr_is_null(node) == 0:
         if _object_node_freeing(node) == 0:
-            # Retire this mark-cycle work before publishing freeing, including
-            # the minor-block branch that leaves the node linked. Clearing the
-            # bit and the first-transition guard make repeated notifications
-            # idempotent. Only this still-active node owns the gray work;
-            # already retired forwarding-source nodes do not retire it twice.
+            # A repeated notification does not subtract the size again.
             _live_bytes_subtract(_object_node_size(node))
         _set_object_node_freeing(node, 1)
         pcc_gc_object_index_remove(o)
@@ -793,7 +607,8 @@ def pcc_gc_note_store() -> None:
 
 @c_abi_export("pcc_gc_note_safepoint")
 def pcc_gc_note_safepoint() -> None:
-    _counter_inc(3, 1)
+    slot = global_addr("pcc_gc_metric_safepoint")
+    store_i32(slot, 0, load_i32(slot, 0) + 1)
 
 
 def _scheduler_root_node_alloc(slot):

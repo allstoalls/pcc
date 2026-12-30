@@ -479,7 +479,7 @@ class SharedHelperNamespaceWriterModel(NamespaceWriterModel):
             'pcc_gc_root_copy_borrowed_lease': lambda *args: pytest.fail('unexpected borrowed input'),
             'pcc_gc_foreign_lease_acquire': acquire,
             'pcc_gc_foreign_lease_release': release,
-            'pcc_gc_store_root': store_root, 'pcc_gc_note_slot_write_barrier': barrier,
+            'pcc_gc_store_root': store_root, 
             'py_clear_exception': clear, 'py_runtime_error_if_unset': runtime_error,
             'pcc_platform_abort': abort,
             # Runtime switches read 0 (configuration not yet initialized), so

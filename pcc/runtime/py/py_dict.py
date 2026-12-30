@@ -288,22 +288,12 @@ def _perturb_shift5(perturb: int) -> int:
 
 def _entry_key(d, entries, entry_off: int):
     slot = ptr_add(entries, entry_off + DICTENTRY_KEY_OFFSET)
-    k = load_ptr(slot, 0)
-    if ptr_is_null(k) != 0:
-        return k
-    if load_i32(global_addr("pcc_gc_read_barrier_enabled"), 0) == 0:
-        return k
-    return pcc_gc_load_ptr(d, slot)
+    return load_ptr(slot, 0)
 
 
 def _entry_value(d, entries, entry_off: int):
     slot = ptr_add(entries, entry_off + DICTENTRY_VALUE_OFFSET)
-    v = load_ptr(slot, 0)
-    if ptr_is_null(v) != 0:
-        return v
-    if load_i32(global_addr("pcc_gc_read_barrier_enabled"), 0) == 0:
-        return v
-    return pcc_gc_load_ptr(d, slot)
+    return load_ptr(slot, 0)
 
 
 # The kind of a key that is neither, once its hash is known: only the hash of

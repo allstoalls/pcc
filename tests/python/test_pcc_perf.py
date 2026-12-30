@@ -32,7 +32,7 @@ WAIT = PERF.LOCK_WAIT
 
 
 def _run(qps, stw=0.0, waits=0, wait_ms=0.0, cpu=0.0):
-    return {"qps": qps, "requests": 10000, "stw_ms": stw, "sweep_ms": 0.0,
+    return {"qps": qps, "requests": 10000, "stw_ms": stw,
             "lock_waits": waits, "lock_wait_ms": wait_ms, "allocations": 0,
             "cpu_us": cpu}
 
@@ -88,11 +88,6 @@ def test_counters_named_by_the_tool_are_the_runtime_header_indexes():
                 names[int(value)] = name
     assert names[PERF.ALLOCATIONS] == "PCC_GC_COUNTER_ALLOCATIONS"
     assert names[PERF.STW_SUM_US] == "PCC_GC_COUNTER_COLLECTION_STW_SUM_US"
-    assert [names[index] for index in PERF.SWEEP_PHASE_US] == [
-        "PCC_GC_COUNTER_SWEEP_PASS0_SUM_US",
-        "PCC_GC_COUNTER_SWEEP_PASS1_SUM_US",
-        "PCC_GC_COUNTER_SWEEP_PASS2_SUM_US",
-    ]
     assert all(names[index].startswith("PCC_GC_COUNTER_GRAPH_WAIT_")
                and names[index].endswith("_COUNT") for index in PERF.LOCK_WAIT_COUNT)
     assert all(names[index].startswith("PCC_GC_COUNTER_GRAPH_WAIT_")
@@ -102,7 +97,7 @@ def test_counters_named_by_the_tool_are_the_runtime_header_indexes():
 def test_the_handler_program_reports_every_counter_the_tool_reads():
     source = (ROOT / "benchmarks/handler/native_stats.py").read_text()
     assert "tuple(range(119, 158))" in source
-    needed = (PERF.STW_SUM_US, *PERF.SWEEP_PHASE_US, *PERF.LOCK_WAIT_COUNT, *PERF.LOCK_WAIT_US)
+    needed = (PERF.STW_SUM_US, *PERF.LOCK_WAIT_COUNT, *PERF.LOCK_WAIT_US)
     assert all(119 <= index < 158 for index in needed)
 
 

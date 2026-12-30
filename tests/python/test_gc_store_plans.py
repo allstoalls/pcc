@@ -43,7 +43,6 @@ class Store:
             store_i32=self.store, store_i64=self.store, store_ptr=self.store,
             memset=self.zero,
             pcc_gc_note_store=lambda: self.events.append('note'),
-            pcc_gc_note_slot_write_barrier=self.barrier,
             _py_incref_prepare=lambda value, plan: self.prepare('retain', value, plan),
             _py_decref_prepare=lambda value, plan: self.prepare('release', value, plan),
             _py_refcount_prepared_reset=lambda plan, value: self.prepare('sentinel', value, plan),

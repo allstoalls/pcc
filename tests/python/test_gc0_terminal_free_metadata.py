@@ -8,13 +8,12 @@ import subprocess
 import pytest
 
 from tests.owned_c_execution import compile_owned_c_with_runtime
-from tests.python.test_gc_free_watch import WatchRuntime
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("case,expected", [
-    ("terminal", 1), ("other-mode", 0), ("transition", 0), ("identity", 0),
+    ("terminal", 1), ("other-mode", 0), ("transition", 0),
     ("foreign-origin", 0), ("live", 0), ("poisoned", 0), ("not-deallocating", 0),
 ])
 def test_empty_metadata_admission_requires_terminal_provenance(case, expected):
@@ -35,7 +34,6 @@ def test_empty_metadata_admission_requires_terminal_provenance(case, expected):
         return 0 if case == "not-deallocating" else 524288
     ns = {"global_addr": lambda key: key, "load_i32": load_i32,
           "atomic_load_i64": load_i64, "atomic_load_i32": load_i32,
-          "_identity_head_acquire": lambda: 0 if case != "identity" else 1,
           "ptr_is_null": lambda pointer: pointer == 0,
           "pcc_gc_granule_is_object_start": lambda obj: int(case != "foreign-origin")}
     path = ROOT / "pcc/runtime/py/py_gc_backend.py"
@@ -43,19 +41,8 @@ def test_empty_metadata_admission_requires_terminal_provenance(case, expected):
                 if isinstance(n, ast.FunctionDef) and n.name == "_gc0_terminal_free_has_no_metadata")
     exec(compile(ast.Module(body=[node], type_ignores=[]), str(path), "exec"), ns)
     assert ns[node.name](1000) == expected
-    if case in ("other-mode", "transition", "identity", "foreign-origin"):
+    if case in ("other-mode", "transition", "foreign-origin"):
         assert not seen
-
-
-def test_fast_note_keeps_free_watch_and_last_note_evidence():
-    model = WatchRuntime()
-    obj = model.allocate()
-    record = model.begin(obj)
-    model.ns["_gc0_terminal_free_has_no_metadata"] = lambda pointer: 1
-    model.note(obj)
-    assert model.end(record) == 1
-    assert model.tls["pcc_gc_last_noted_free"] == obj
-    assert model.notes == [obj] and model.locks == 0
 
 
 SOURCE = r'''

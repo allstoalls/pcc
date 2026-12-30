@@ -165,11 +165,7 @@ def pcc_gc_record_graph_lock_wait(site: i64, start_us: i64, end_us: i64) -> None
     # Only an outer acquisition whose first CAS failed reaches this recorder.
     # The kernel records after establishing graph/no-park ownership. This
     # helper calls no runtime owners and cannot introduce a safepoint or lock.
-    if site == 1:
-        count_slot = global_addr("pcc_gc_metric_graph_wait_barrier_count")
-        sum_slot = global_addr("pcc_gc_metric_graph_wait_barrier_sum_us")
-        max_slot = global_addr("pcc_gc_metric_graph_wait_barrier_max_us")
-    elif site == 2:
+    if site == 2:
         count_slot = global_addr("pcc_gc_metric_graph_wait_allocation_count")
         sum_slot = global_addr("pcc_gc_metric_graph_wait_allocation_sum_us")
         max_slot = global_addr("pcc_gc_metric_graph_wait_allocation_max_us")

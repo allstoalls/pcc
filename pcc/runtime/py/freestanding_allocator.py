@@ -1276,7 +1276,6 @@ define_global_ptr_null("pcc_allocator_side_arena")
 define_global_i64("pcc_allocator_side_arena_used", 0)
 # Newest object span with an object-node record array; see
 # pcc_allocator_record_span_first.
-define_global_ptr_null("pcc_allocator_record_span_head")
 
 # A span descriptor: kind@0, stride@8, slab base@16, cell count@24, free-cell
 # count@32 (raw slabs), side-word array@40 and object-node record array@48

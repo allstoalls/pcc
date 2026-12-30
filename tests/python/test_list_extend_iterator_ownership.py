@@ -44,7 +44,6 @@ class _ExtensionModel:
             'store_ptr': self.store, 'store_i64': self.store,
             'global_addr': lambda name: name,
             'load_i32': lambda name, offset: {
-                'pcc_gc_nonmoving_count_free': 0,
                 'pcc_list_extend_borrowed_map': -2, 'pcc_list_extend_owned_map': 5,
             }[name],
             'cstr': lambda value: value,
@@ -52,7 +51,6 @@ class _ExtensionModel:
             'pcc_gc_native_root_bind_range': self.bind_range,
             'pcc_gc_native_root_unbind': self.unbind_range,
             'pcc_gc_root_copy_borrowed': self.copy,
-            'pcc_gc_note_slot_write_barrier': self.barrier,
             'pcc_gc_store_root': self.clear,
             'py_obj_iter': self.iterator, 'py_obj_iter_next': self.next,
             'py_iterable_ask_length': self.ask_length,

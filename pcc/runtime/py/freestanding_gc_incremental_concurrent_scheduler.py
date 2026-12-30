@@ -130,8 +130,6 @@ def pcc_gc_record_collection_stw_pause(start_us: i64, end_us: i64) -> None:
 # lines every allocating thread writes. Pacing reads lag by at most a batch
 # per thread.
 ALLOC_DEBT_BATCH_BYTES = 32768
-define_thread_local_i32("pcc_gc_tls_alloc_debt", 0)
-define_thread_local_i32("pcc_gc_tls_alloc_pushes", 0)
 
 
 @c_abi_export("pcc_gc_note_alloc")

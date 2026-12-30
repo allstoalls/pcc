@@ -1025,18 +1025,11 @@ def _tuple_hash(o, stopped) -> int:
     # hash * XXPRIME_2 added, rotated left 31 bits, times XXPRIME_1.
     n: int = load_i64(o, PYTUPLEOBJECT_LEN_OFFSET)
     h: int = 2870177450012600261
-    read_barrier_enabled: int = load_i32(
-        global_addr("pcc_gc_read_barrier_enabled"), 0
-    )
-    # A member hash may run user code and start relocation. Moving
-    # backends must recheck each slot; GC0 keeps its fixed plain-load loop.
     item_hash = stack_alloc(8)
     i: int = 0
     while i < n:
         slot = ptr_add(o, PYTUPLEOBJECT_ITEMS_OFFSET + i * 8)
         el = load_ptr(slot, 0)
-        if read_barrier_enabled != 0:
-            el = pcc_gc_load_ptr(o, slot)
         el_hash: int = 0
         handled: int = 0
         if ptr_is_null(el) != 0:

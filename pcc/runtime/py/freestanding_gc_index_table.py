@@ -157,69 +157,14 @@ define_global_i64("pcc_py_gc_managed_pointer_count", 0)
 # {next, block}, freed by pcc_gc_index_reclaim_retired.
 define_global_ptr_null("pcc_py_gc_object_published")
 define_global_ptr_null("pcc_py_gc_managed_pointer_published")
-define_global_ptr_null("pcc_py_gc_forwarding_published")
-define_global_ptr_null("pcc_py_gc_forwarding_target_published")
 define_global_ptr_null("pcc_py_gc_index_retired_tables")
 
-define_global_ptr_null("pcc_py_gc_forwarding_slots")
-define_global_i64("pcc_py_gc_forwarding_cap", 0)
-define_global_i64("pcc_py_gc_forwarding_count", 0)
-define_global_i64("pcc_py_gc_forwarding_used", 0)
 
-define_global_ptr_null("pcc_py_gc_forwarding_target_slots")
-define_global_i64("pcc_py_gc_forwarding_target_cap", 0)
-define_global_i64("pcc_py_gc_forwarding_target_count", 0)
-define_global_i64("pcc_py_gc_forwarding_target_used", 0)
-
-define_global_ptr_null("pcc_py_gc_identity_slots")
-define_global_i64("pcc_py_gc_identity_cap", 0)
-define_global_i64("pcc_py_gc_identity_count", 0)
-define_global_i64("pcc_py_gc_identity_used", 0)
 
 define_global_ptr_null("pcc_py_gc_frame_slots")
 define_global_i64("pcc_py_gc_frame_cap", 0)
 define_global_i64("pcc_py_gc_frame_count", 0)
 define_global_i64("pcc_py_gc_frame_used", 0)
-
-define_global_ptr_null("pcc_py_gc_zpage_owner_slots")
-define_global_i64("pcc_py_gc_zpage_owner_cap", 0)
-define_global_i64("pcc_py_gc_zpage_owner_count", 0)
-define_global_i64("pcc_py_gc_zpage_owner_used", 0)
-
-define_global_ptr_null("pcc_py_gc_zpage_page_slots")
-define_global_i64("pcc_py_gc_zpage_page_cap", 0)
-define_global_i64("pcc_py_gc_zpage_page_count", 0)
-define_global_i64("pcc_py_gc_zpage_page_used", 0)
-
-define_global_ptr_null("pcc_py_gc_relocation_member_slots")
-define_global_i64("pcc_py_gc_relocation_member_cap", 0)
-define_global_i64("pcc_py_gc_relocation_member_count", 0)
-define_global_i64("pcc_py_gc_relocation_member_used", 0)
-define_global_i64("pcc_py_gc_relocation_member_incomplete", 0)
-
-
-define_global_ptr_null("pcc_py_gc_remembered_member_slots")
-define_global_i64("pcc_py_gc_remembered_member_cap", 0)
-define_global_i64("pcc_py_gc_remembered_member_count", 0)
-define_global_i64("pcc_py_gc_remembered_member_used", 0)
-define_global_i64("pcc_py_gc_remembered_member_incomplete", 0)
-define_global_i64("pcc_py_gc_remembered_member_busy", 0)
-
-define_global_ptr_null("pcc_py_gc_store_buffer_member_slots")
-define_global_i64("pcc_py_gc_store_buffer_member_cap", 0)
-define_global_i64("pcc_py_gc_store_buffer_member_count", 0)
-define_global_i64("pcc_py_gc_store_buffer_member_used", 0)
-define_global_i64("pcc_py_gc_store_buffer_member_incomplete", 0)
-define_global_ptr_null("pcc_py_gc_store_buffer_owner_slots")
-define_global_i64("pcc_py_gc_store_buffer_owner_cap", 0)
-define_global_i64("pcc_py_gc_store_buffer_owner_count", 0)
-define_global_i64("pcc_py_gc_store_buffer_owner_used", 0)
-define_global_ptr_null("pcc_py_gc_store_buffer_slot_slots")
-define_global_i64("pcc_py_gc_store_buffer_slot_cap", 0)
-define_global_i64("pcc_py_gc_store_buffer_slot_count", 0)
-define_global_i64("pcc_py_gc_store_buffer_slot_used", 0)
-define_global_i64("pcc_py_gc_store_buffer_index_incomplete", 0)
-
 
 
 @c_abi_export("pcc_gc_index_py_hash_ptr")
@@ -282,9 +227,7 @@ def _index_table_publish(slots_cell: c_ptr, cap_cell: c_ptr, slots, cap: i64) ->
     table's capacity (which would probe the wrong slots or past the end).
     The record it replaces is retired with the replaced table. Without a
     record (no memory) positive-only probes report unknown. The object-node
-    lookup validates the authoritative table through its write generation;
-    forwarding growth uses _forwarding_table_publish_prepared instead, since
-    its node readers cannot treat an absent record as an exact miss.
+    lookup validates the authoritative table through its write generation.
     """
     write_generation: i64 = 0
     if ptr_eq(slots_cell, global_addr("pcc_py_gc_object_slots")) != 0:
@@ -309,41 +252,6 @@ def _index_table_publish(slots_cell: c_ptr, cap_cell: c_ptr, slots, cap: i64) ->
     _index_retire(old_record)
     if write_generation > 0:
         _object_index_write_end(write_generation)
-
-
-@c_abi_export("pcc_gc_forwarding_table_publish_prepared")
-def _forwarding_table_publish_prepared(
-    slots_cell: c_ptr, cap_cell: c_ptr, slots, cap: i64, record
-) -> None:
-    """Ordinary rehash owns a reader record; retirement may allocate or leak.
-
-    Strict preallocated commits call the same publication core, but supply
-    their retirement nodes rather than entering this allocating wrapper.
-    """
-    old_record = _forwarding_table_publish_record(
-        slots_cell, cap_cell, slots, cap, record
-    )
-    _index_retire(old_record)
-
-
-@c_abi_export("pcc_gc_forwarding_table_publish_record")
-def _forwarding_table_publish_record(
-    slots_cell: c_ptr, cap_cell: c_ptr, slots: c_ptr, cap: i64, record: c_ptr
-) -> c_ptr:
-    """Publish an owned reader record and return the still-live old record.
-
-    The graph owner prepared a non-NULL record before copying any slots.
-    Its immutable {slots, cap} pair becomes visible in one release store.
-    The caller must retire, never immediately free, the returned record.
-    """
-    store_ptr(record, 0, slots)
-    store_i64(record, 8, cap)
-    store_ptr(slots_cell, 0, slots)
-    store_i64(cap_cell, 0, cap)
-    published_cell = _index_published_cell(slots_cell)
-    old_record = load_ptr(published_cell, 0)
-    atomic_store_i64(published_cell, 0, ptr_diff(record, null()), "release")
-    return old_record
 
 
 @c_abi_export("pcc_gc_index_table_release")
@@ -585,16 +493,6 @@ def pcc_gc_index_py_rehash_slots(
             _object_index_write_end(write_generation)
         return -1
 
-    record = null()
-    if (
-        ptr_eq(slots_cell, global_addr("pcc_py_gc_forwarding_slots")) != 0
-        or ptr_eq(slots_cell, global_addr("pcc_py_gc_forwarding_target_slots")) != 0
-    ):
-        record = calloc(1, 16)
-        if ptr_is_null(record) != 0:
-            free(new_slots)
-            return -1
-
     old_slots = load_ptr(slots_cell, 0)
     old_cap: i64 = load_i64(cap_cell, 0)
     new_used: i64 = 0
@@ -618,12 +516,7 @@ def pcc_gc_index_py_rehash_slots(
                 new_used = new_used + 1
             index = index + 1
 
-    if ptr_is_null(record) == 0:
-        _forwarding_table_publish_prepared(
-            slots_cell, cap_cell, new_slots, new_cap, record
-        )
-    else:
-        _index_table_publish(slots_cell, cap_cell, new_slots, new_cap)
+    _index_table_publish(slots_cell, cap_cell, new_slots, new_cap)
     store_i64(used_cell, 0, new_used)
     _index_table_release(slots_cell, old_slots)
     if write_generation > 0:
@@ -1208,60 +1101,6 @@ def pcc_gc_object_index_remove(obj: c_ptr) -> c_ptr:
         global_addr("pcc_py_gc_object_used"),
         obj,
         1,
-    )
-
-
-# Three pointer cells shared with forwarding_install_plan's source/target
-# metadata: a reader record, an old-record retire node, an old-slots retire node.
-_FORWARDING_META_RECORD: i64 = 0
-_FORWARDING_META_RETIRE_RECORD: i64 = 8
-_FORWARDING_META_RETIRE_SLOTS: i64 = 16
-
-
-@c_abi_export("pcc_gc_identity_index_find")
-def pcc_gc_identity_index_find(obj: c_ptr) -> c_ptr:
-    return pcc_gc_index_py_find(
-        global_addr("pcc_py_gc_identity_slots"),
-        global_addr("pcc_py_gc_identity_cap"),
-        obj,
-        1,
-    )
-
-
-@c_abi_export("pcc_gc_identity_index_insert")
-def pcc_gc_identity_index_insert(obj: c_ptr, node: c_ptr) -> i64:
-    return pcc_gc_index_py_insert(
-        global_addr("pcc_py_gc_identity_slots"),
-        global_addr("pcc_py_gc_identity_cap"),
-        global_addr("pcc_py_gc_identity_count"),
-        global_addr("pcc_py_gc_identity_used"),
-        obj,
-        node,
-        1,
-        0,
-        256,
-    )
-
-
-@c_abi_export("pcc_gc_identity_index_remove")
-def pcc_gc_identity_index_remove(obj: c_ptr) -> c_ptr:
-    return pcc_gc_index_py_remove(
-        global_addr("pcc_py_gc_identity_slots"),
-        global_addr("pcc_py_gc_identity_cap"),
-        global_addr("pcc_py_gc_identity_count"),
-        global_addr("pcc_py_gc_identity_used"),
-        obj,
-        1,
-    )
-
-
-@c_abi_export("pcc_gc_identity_index_clear")
-def pcc_gc_identity_index_clear() -> None:
-    pcc_gc_index_py_clear(
-        global_addr("pcc_py_gc_identity_slots"),
-        global_addr("pcc_py_gc_identity_cap"),
-        global_addr("pcc_py_gc_identity_count"),
-        global_addr("pcc_py_gc_identity_used"),
     )
 
 

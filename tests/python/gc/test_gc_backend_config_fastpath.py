@@ -32,7 +32,6 @@ def test_note_alloc_reuses_ready_config_and_initializes_once(initialized):
         "pcc_gc_config_initialized": int(initialized),
         # The allocation count belongs to the allocator now: no shard write.
         ("pcc_gc_metric_shards", 3 * 128 + 8): 7,
-        "pcc_gc_debt_bytes": 100,
         "pcc_gc_auto_step_pending": 0,
     }
     events = []

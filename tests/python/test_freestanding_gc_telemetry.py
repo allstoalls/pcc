@@ -123,8 +123,7 @@ def _differential_source() -> str:
     globals_ = sorted(py_globals | oracle_globals)
     function_values = {name: 10000 + index for index, name in enumerate(functions)}
     global_values = {name: 1000 + index for index, name in enumerate(globals_)}
-    global_values["pcc_gc_debt_bytes"] = 8589934765
-    for name in ("pcc_gc_metric_step", "pcc_gc_metric_max_pause_us",
+    for name in ("pcc_gc_metric_max_pause_us",
                  "pcc_gc_metric_pause_count", "pcc_gc_metric_pause_sum_us"):
         global_values[name] = 8589934765
 
@@ -164,18 +163,15 @@ def _differential_source() -> str:
             "static int64_t pcc_gc_metric_load_oracle(int64_t metric) {",
             "  if (metric == 0) return pcc_gc_metric_allocation_count();",
             "  if (metric == 1) return pcc_gc_metric_store_count();",
-            "  if (metric == 2) return pcc_gc_metric_load;",
             "  if (metric == 3) return pcc_gc_metric_safepoint;",
             "  if (metric == 4) return pcc_gc_metric_pin_balance();",
-            "  if (metric == 5) return pcc_gc_metric_step;",
             "  return -1;",
             "}",
             oracle,
             "extern int64_t pcc_gc_telemetry(int64_t metric);",
             "int main(void) {",
             "  for (int64_t metric = -1; metric <= 117; metric++) {",
-            "    int retired = (metric >= 24 && metric <= 27) || (metric >= 41 && metric <= 115);",
-            "    int64_t expected = retired ? -1 : pcc_gc_telemetry_oracle(metric);",
+            "    int64_t expected = pcc_gc_telemetry_oracle(metric);",
             "    int64_t actual = pcc_gc_telemetry(metric);",
             "    if (actual != expected) {",
             '      fprintf(stderr, "metric %lld: expected %lld, got %lld\\n",',

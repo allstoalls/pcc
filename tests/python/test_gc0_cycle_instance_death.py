@@ -19,7 +19,6 @@ def observe(model):
     model.global_store("pcc_gc_refcount_atomic", 1)
     model.ns.update(
         pcc_gc_granule_is_object_start=lambda obj: 1,
-        _identity_head_acquire=lambda: 0,
     )
     load_functions(COLLECTOR.with_name("py_gc_backend.py"), {"_gc0_terminal_free_has_no_metadata"}, model.ns)
     notes = {}
@@ -96,15 +95,13 @@ def test_pinning_keeps_the_object_out_of_disposal(scope):
     assert model.load(target, 12) == flags
 
 
-@pytest.mark.parametrize("case", ("del", "identity", "foreign", "transition"))
+@pytest.mark.parametrize("case", ("del", "foreign", "transition"))
 def test_deallocation_and_metadata_admission_have_separate_guards(case):
     model = LateWeakrefCollection()
     notes = observe(model)
     target = model.target(finalizable=True)
     if case == "del":
         model.global_store("pcc_class_del_defined_count", 1)
-    if case == "identity":
-        model.ns["_identity_head_acquire"] = lambda: 1
     if case == "foreign":
         model.ns["pcc_gc_granule_is_object_start"] = lambda obj: 0
     if case == "transition":

@@ -68,22 +68,6 @@ def answer[S: Type](out: And[Bool, S]) -> Answer[S, out]:
 
 # -- the one step, by what it was told ---------------------------------------
 
-def no_note[S: Type](watched: Bool, plain: Bool, s: S, other: S, quiet: Eq[watched, False], yes: Eq[plain, True]) -> Eq[
-    s if (not watched) and plain else other, s
-]:
-    match quiet, yes:
-        case (Refl(), Refl()):
-            return Refl()
-
-
-def no_record[S: Type](watched: Bool, noted: Bool, s: S, other: S, quiet: Eq[watched, False]) -> Eq[
-    other if watched and (not noted) else s, s
-]:
-    match quiet:
-        case Refl():
-            return Refl()
-
-
 def retired[S: Type](r: Steps[S], a: S, s: S, e: Eq[r.retire(a), Both(True, s)]) -> Eq[
     tried(
         r.retire(a), lambda s: r.release(s),
@@ -96,25 +80,22 @@ def retired[S: Type](r: Steps[S], a: S, s: S, e: Eq[r.retire(a), Both(True, s)])
 
 
 def frees_at_once[S: Type](
-    r: Steps[S], a: S, s: S, quiet: Eq[r.watched(a), False], plain: Eq[r.plain(a), True], e: Eq[r.retire(a), Both(True, s)],
+    r: Steps[S], a: S, s: S, plain: Eq[r.plain(a), True], e: Eq[r.retire(a), Both(True, s)],
 ) -> Eq[free_object_memory(r, a), r.release(s)]:
-    return branch(plain, trans(
-        cong(
-            lambda b: tried(r.retire(b), lambda s: r.release(s), lambda s: tried(r.unregister(s), lambda s: r.release(s), lambda s: s)),
-            no_record(r.watched(a), r.noted(a), a, r.record(a), quiet),
-        ),
-        retired(r, a, s, e),
-    ))
+    return branch(plain, retired(r, a, s, e))
+
+
+def no_note[S: Type](r: Steps[S], s: S, plain: Eq[r.plain(s), True]) -> Eq[note_object_freeing(r, s), s]:
+    return branch(plain, Refl())
 
 
 def three_steps_then[S: Type](
-    r: Steps[S], s: S, last: S, quiet: Eq[r.watched(s), False], plain: Eq[r.plain(s), True],
-    quiet2: Eq[r.watched(r.untrack(s)), False], plain2: Eq[r.plain(r.untrack(s)), True],
+    r: Steps[S], s: S, last: S, plain: Eq[r.plain(s), True], plain2: Eq[r.plain(r.untrack(s)), True],
     e: Eq[r.retire(r.untrack(s)), Both(True, last)],
 ) -> Eq[three_steps(r, s), r.release(last)]:
     return trans(
-        cong(lambda b: free_object_memory(r, r.untrack(b)), no_note(r.watched(s), r.plain(s), s, r.note_by_index(s), quiet, plain)),
-        frees_at_once(r, r.untrack(s), last, quiet2, plain2, e),
+        cong(lambda b: free_object_memory(r, r.untrack(b)), no_note(r, s, plain)),
+        frees_at_once(r, r.untrack(s), last, plain2, e),
     )
 
 
@@ -163,54 +144,38 @@ def answered[S: Type](r: Steps[S], out: And[Bool, S], known: And[Bool, S], e: Eq
     return cong(lambda out: tried(out, lambda s: Both(True, r.release(s)), lambda s: Both(False, s)), e)
 
 
-def after_retiring[S: Type](r: Steps[S], s: S, quiet: Eq[r.watched(s), False], plain: Eq[r.plain(s), True], quiet2: Eq[
-    r.watched(r.untrack(s)), False
-], plain2: Eq[r.plain(r.untrack(s)), True]) -> Eq[
+def after_retiring[S: Type](r: Steps[S], s: S, plain: Eq[r.plain(s), True], plain2: Eq[r.plain(r.untrack(s)), True]) -> Eq[
     free_dead_instance(r, s),
     tried(r.retire(r.untrack(s)), lambda s: Both(True, r.release(s)), lambda s: Both(False, s)),
 ]:
-    return otherwise(quiet, otherwise(negated(r.plain(s), plain), otherwise(
-        quiet2, otherwise(negated(r.plain(r.untrack(s)), plain2), Refl())
-    )))
+    return otherwise(negated(r.plain(s), plain), otherwise(negated(r.plain(r.untrack(s)), plain2), Refl()))
 
 
-def retiring[S: Type](r: Steps[S], s: S, quiet: Eq[r.watched(s), False], plain: Eq[r.plain(s), True], quiet2: Eq[
-    r.watched(r.untrack(s)), False
-], plain2: Eq[r.plain(r.untrack(s)), True]) -> Outcome[S, r, s]:
+def retiring[S: Type](r: Steps[S], s: S, plain: Eq[r.plain(s), True], plain2: Eq[r.plain(r.untrack(s)), True]) -> Outcome[S, r, s]:
     match answer(r.retire(r.untrack(s))):
         case Yes(last, e):
             return Freed(
                 r.release(last),
-                trans(after_retiring(r, s, quiet, plain, quiet2, plain2), answered(r, r.retire(r.untrack(s)), Both(True, last), e)),
-                three_steps_then(r, s, last, quiet, plain, quiet2, plain2, e),
+                trans(after_retiring(r, s, plain, plain2), answered(r, r.retire(r.untrack(s)), Both(True, last), e)),
+                three_steps_then(r, s, last, plain, plain2, e),
             )
         case No(left, e):
             return NotRetired(
                 left, e,
-                trans(after_retiring(r, s, quiet, plain, quiet2, plain2), answered(r, r.retire(r.untrack(s)), Both(False, left), e)),
+                trans(after_retiring(r, s, plain, plain2), answered(r, r.retire(r.untrack(s)), Both(False, left), e)),
             )
 
 
 def outcome[S: Type](r: Steps[S], s: S) -> Outcome[S, r, s]:
-    match look(r.watched(s)):
-        case Inl(armed):
-            return Untouched(branch(armed, Refl()))
-        case Inr(quiet):
-            match look(r.plain(s)):
+    match look(r.plain(s)):
+        case Inr(recorded):
+            return Untouched(branch(refuted(r.plain(s), recorded), Refl()))
+        case Inl(plain):
+            match look(r.plain(r.untrack(s))):
                 case Inr(recorded):
-                    return Untouched(otherwise(quiet, branch(refuted(r.plain(s), recorded), Refl())))
-                case Inl(plain):
-                    match look(r.watched(r.untrack(s))):
-                        case Inl(armed):
-                            return Untracked(otherwise(quiet, otherwise(negated(r.plain(s), plain), branch(armed, Refl()))))
-                        case Inr(quiet2):
-                            match look(r.plain(r.untrack(s))):
-                                case Inr(recorded):
-                                    return Untracked(otherwise(quiet, otherwise(negated(r.plain(s), plain), otherwise(
-                                        quiet2, branch(refuted(r.plain(r.untrack(s)), recorded), Refl())
-                                    ))))
-                                case Inl(plain2):
-                                    return retiring(r, s, quiet, plain, quiet2, plain2)
+                    return Untracked(otherwise(negated(r.plain(s), plain), branch(refuted(r.plain(r.untrack(s)), recorded), Refl())))
+                case Inl(plain2):
+                    return retiring(r, s, plain, plain2)
 
 
 def dealloc_ends_as_before_when_freed[S: Type](r: Steps[S], s: S, last: S, ends: Eq[free_dead_instance(r, s), Both(True, last)], same: Eq[

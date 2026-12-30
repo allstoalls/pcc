@@ -747,10 +747,10 @@ def test_freestanding_allows_only_registered_literal_gc_global_imports(tmp_path)
         "__pcc_freestanding__ = True\n"
         "@c_abi_export('read_gc_debt')\n"
         "def read_gc_debt() -> i64:\n"
-        "    return load_i64(global_addr('pcc_gc_debt_bytes'), 0)\n",
+        "    return load_i64(global_addr('pcc_gc_live_bytes'), 0)\n",
     )
     body = _function_body(ir_text, 'read_gc_debt')
-    assert "@pcc_gc_debt_bytes" in body
+    assert "@pcc_gc_live_bytes" in body
 
     with pytest.raises(pipeline.PyPipelineError, match="managed-runtime reference"):
         _compile_freestanding(
@@ -775,8 +775,8 @@ def test_freestanding_runtime_global_registry_is_a_static_pcc1_import():
         exports["pcc.frontends.python.codegen.runtime_abi"]
     )
     assert freestanding_gc_runtime_global_imports(
-        "global_addr('pcc_gc_debt_bytes')"
-    ) == {"pcc_gc_debt_bytes"}
+        "global_addr('pcc_gc_live_bytes')"
+    ) == {"pcc_gc_live_bytes"}
 
 
 def test_freestanding_readonly_gc_registry_is_a_static_pcc1_import():

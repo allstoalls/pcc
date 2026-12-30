@@ -188,17 +188,17 @@ def coordinator_memory_phase(phase: str) -> None:
 # Cold isolated-worker telemetry. These are the stable scalar runtime getters;
 # no audit, logging, collector configuration, heap walk or reset is enabled.
 _worker_gc_metric = extern("pcc_gc_telemetry", (c_int64,), c_int64)
-_WORKER_GC_COUNTER_IDS = (5, 32, 33, 119, 120, 0, 1, 2, 3, 6, 7, 121)
+_WORKER_GC_COUNTER_IDS = (32, 33, 119, 120, 0, 1, 3, 7, 121)
 # Allocations and stores (IDs 0/1) are sums of i64 metric shards;
-# only load barriers/safepoints (IDs 2/3) use signed i32 storage.
-_WORKER_GC_WIDE_COUNT = 7
+# only safepoints (ID 3) use signed i32 storage.
+_WORKER_GC_WIDE_COUNT = 6
 _WORKER_GC_DELTA_NAMES = (
-    "work_steps", "recorded_pause_count", "recorded_pause_us",
+    "recorded_pause_count", "recorded_pause_us",
     "stw_count", "stw_sum_us", "allocations", "write_barriers",
-    "read_barriers", "safepoints",
+    "safepoints",
 )
 _WORKER_GC_GAUGE_NAMES = (
-    "debt_bytes_end", "max_recorded_pause_us_since_reset_end",
+    "max_recorded_pause_us_since_reset_end",
     "max_stw_us_since_reset_end",
 )
 _WORKER_GC_PHASES = ("ast", "infer", "frontend_generate", "backend_call")

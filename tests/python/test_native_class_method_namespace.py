@@ -90,7 +90,6 @@ class DirMemory(Memory):
         self.ns.update({name: getattr(abi, name) for name in dir(abi) if name.isupper()})
         self.ns.update({
             "pcc_gc_root_copy_borrowed_lease": self.copy,
-            "pcc_gc_note_slot_write_barrier": lambda *_: None,
             "py_tls_exc_swap_slot": self.swap_error,
             "py_runtime_error_if_unset": self.runtime_error,
             "_special_native_instance": lambda obj: isinstance(obj, Object) and obj.tag == abi.PY_TYPE_INSTANCE,

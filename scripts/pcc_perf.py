@@ -136,9 +136,8 @@ WORKERS = (1, 4)
 # PCC_GC_COUNTER indexes the handler program reports.
 STW_SUM_US = 120
 STW_MAX_US = 121
-SWEEP_PHASE_US = (133, 137, 141)
-LOCK_WAIT_COUNT = (146, 149, 152, 155)
-LOCK_WAIT_US = (147, 150, 153, 156)
+LOCK_WAIT_COUNT = (146, 152, 155)
+LOCK_WAIT_US = (147, 153, 156)
 ALLOCATIONS = 0
 # (primitive, operations per batch): a batch is about a millisecond of
 # compiled code, so the clock read between batches is not what is measured.
@@ -168,7 +167,7 @@ CATEGORIES = (
                  "pcc_gc_cycle_full_worker_main", "pcc_gc_cycle_full_step")),
     ("register", ("pcc_gc_note_object_allocated_sized",)),
     ("unregister", ("pcc_gc_note_object_freeing",)),
-    ("barrier", ("pcc_gc_note_slot_write_barrier", "pcc_gc_note_store",
+    ("barrier", ("pcc_gc_note_store",
                  "pcc_gc_store_ptr",
                  "pcc_gc_store_root_plan_init")),
     ("roots", ("pcc_gc_store_root", "pcc_gc_native_frame_enter",
@@ -1255,7 +1254,6 @@ def run_once(binary: Path, collector: int, workers: int, rounds: int,
         "max_stw_us": max_stw_us,
         "peak_rss_bytes": peak_rss_bytes,
         "latency_p99_ms": _handler_p99_ms(data) if latency_receipts else None,
-        "sweep_ms": sum(counters.get(index, 0) for index in SWEEP_PHASE_US) / 1000.0,
         "lock_waits": sum(counters.get(index, 0) for index in LOCK_WAIT_COUNT),
         "lock_wait_ms": sum(counters.get(index, 0) for index in LOCK_WAIT_US) / 1000.0,
         "allocations": counters.get(ALLOCATIONS, 0),

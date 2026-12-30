@@ -53,7 +53,6 @@ def test_runtime_has_one_exact_managed_pointer_provenance_decision():
         "py_list.py",
         "py_tuple_slice.py",
         "py_protocol_runtime.py",
-        "freestanding_gc_barrier_dispatcher.py",
         "py_gc_backend.py",
         "freestanding_runtime_debug.py",
     )

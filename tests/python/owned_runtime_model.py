@@ -85,7 +85,6 @@ class Runtime:
             'pcc_gc_store_root': lambda s,v:self.write(s,0,v),
             'pcc_gc_take_pinned_slot': self.take,
             'pcc_gc_take_slot': self.take_slot,
-            'pcc_gc_note_write_barrier': lambda *args:None,
             'pcc_gc_load_ptr': lambda owner,p:self.read(p,0),
             'pcc_py_gc_minor_graph_lock':lambda:None,
             'pcc_py_gc_minor_graph_unlock':lambda:None,

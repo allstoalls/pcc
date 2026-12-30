@@ -10,21 +10,6 @@ from pcc.frontends.python.pipeline import compile_python
 
 ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "pcc" / "runtime" / "py"
-LOCKED_BARRIER = re.compile(
-    r"pcc_py_gc_minor_graph_lock\(\)\n\s+pcc_gc_note_slot_write_barrier\(null\(\), [^\n]+\)\n"
-    r"\s+pcc_py_gc_minor_graph_unlock\(\)"
-)
-
-
-def test_no_runtime_module_barriers_a_root_slot_under_the_graph_lock_itself():
-    found = []
-    for path in sorted(RUNTIME.glob("*.py")):
-        text = path.read_text(encoding="utf-8")
-        for match in LOCKED_BARRIER.finditer(text):
-            found.append((path.name, text[:match.start()].count("\n") + 1))
-    assert found == []
-
-
 SOURCE = '''
 def join(left, right):
     return left + right

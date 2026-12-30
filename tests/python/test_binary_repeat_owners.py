@@ -317,7 +317,6 @@ class RepeatMemory(PercentMemory):
             global_load_ptr=lambda name: self.current(self.not_implemented.identity),
             pcc_gc_root_copy=self.copy, pcc_gc_root_move=move,
             pcc_gc_store_root=self.drop,
-            pcc_gc_note_slot_write_barrier=barrier,
             py_tuple_new=tuple_new, py_tuple_set_item=tuple_set,
             py_list_repeat=repeat, py_tuple_repeat=repeat,
             py_str_new=lambda pointer, count: bytes_new(pointer, count, ABI['PY_TYPE_STR']),

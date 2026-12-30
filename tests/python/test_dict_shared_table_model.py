@@ -53,7 +53,6 @@ class Heap:
             "pcc_gc_refcount_atomic": 1,
             "pcc_diagnostics_runtime_log_fast_state": 0,
             "pcc_debug_runtime_enabled_cache": 0,
-            "pcc_gc_read_barrier_enabled": 0,
             "pcc_gc_foreign_lease_active": 0,
             "pcc_gc_list_container_mode": container_mode,
         }

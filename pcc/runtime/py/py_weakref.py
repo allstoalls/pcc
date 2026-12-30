@@ -55,10 +55,8 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.unsafe import (
     atomic_cas_i64,
-    atomic_load_i32,
     atomic_load_i64,
     atomic_rmw_i32,
-    atomic_store_i32,
     define_global_i64,
     define_global_ptr_null,
     cstr,
@@ -161,19 +159,6 @@ _WEAKREF_BYTES = 64
 # Open weak windows: early passes not yet matched by their late clear. A
 # finalizer's nested collection opens its own window inside its caller's.
 define_global_i32("pcc_weakref_late_windows", 0)
-
-
-# A sweep-local weakref index borrows linked records only while all mutators
-# are stopped. A mutation invalidates it for the rest of the entire sweep;
-# no raw record can then be consumed, including on an address reuse.
-define_global_i32("pcc_weakref_layer_snapshot_active", 0)
-define_global_i32("pcc_weakref_layer_snapshot_dirty", 0)
-define_global_i64("pcc_gc_metric_layer_weak_registry_scans", 0)
-
-
-def _invalidate_layer_snapshot() -> None:
-    if atomic_load_i32(global_addr("pcc_weakref_layer_snapshot_active"), 0, "acquire") != 0:
-        atomic_store_i32(global_addr("pcc_weakref_layer_snapshot_dirty"), 0, 1, "release")
 
 
 # The target directory indexes every ref on the ordinary list by its target,
@@ -403,11 +388,9 @@ def _retarget_weak(ref, resolved) -> None:
     if _target_directory_supported() != 0:
         pcc_py_gc_minor_graph_lock()
         _target_directory_disable_locked()
-        _invalidate_layer_snapshot()
         store_ptr(ref, _WEAKREF_TARGET, resolved)
         pcc_py_gc_minor_graph_unlock()
     else:
-        _invalidate_layer_snapshot()
         store_ptr(ref, _WEAKREF_TARGET, resolved)
 
 
@@ -426,7 +409,6 @@ def _unlink(wr) -> None:
 
 
 def _unlink_raw(wr) -> None:
-    _invalidate_layer_snapshot()
     prev = load_ptr(wr, 32)
     nxt = load_ptr(wr, 40)
     if ptr_eq(prev, wr) != 0:
@@ -464,7 +446,6 @@ def _link_main(wr) -> None:
 
 
 def _link_main_raw(wr) -> None:
-    _invalidate_layer_snapshot()
     head = global_load_ptr("py_weakref_head")
     store_ptr(wr, _WEAKREF_PREV, null())
     store_ptr(wr, _WEAKREF_NEXT, head)
@@ -483,7 +464,6 @@ def _link_late(wr) -> None:
 
 
 def _link_late_raw(wr) -> None:
-    _invalidate_layer_snapshot()
     head = global_load_ptr("py_weakref_late_head")
     store_ptr(wr, _WEAKREF_PREV, null())
     store_ptr(wr, _WEAKREF_NEXT, head)
@@ -1229,7 +1209,6 @@ def _restore_late_refs(head, tail) -> None:
     If the directory retires, the list already has the same callback order.
     """
     pcc_py_gc_minor_graph_lock()
-    _invalidate_layer_snapshot()
     old = global_load_ptr("py_weakref_head")
     store_ptr(tail, _WEAKREF_NEXT, old)
     if ptr_is_null(old) == 0:

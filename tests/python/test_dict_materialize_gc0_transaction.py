@@ -53,7 +53,6 @@ class Heap:
             "pcc_gc_refcount_atomic": 1,
             "pcc_diagnostics_runtime_log_fast_state": 0,
             "pcc_gc_backend_selected": 0,
-            "pcc_gc_nonmoving_count_free": 0,
             "pcc_gc_list_container_mode": 1,
             # The collector is not yet fixed: a switch can still start.
             "pcc_gc_backend_frozen": 0,

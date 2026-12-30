@@ -74,7 +74,6 @@ class ImportMemory(_Memory):
             pcc_gc_root_copy=self.copy_borrowed_status,
             pcc_gc_foreign_lease_acquire=self.acquire,
             pcc_gc_foreign_lease_release=self.release,
-            pcc_gc_note_slot_write_barrier=self.barrier,
             pcc_gc_store_root=self.store_root,
             pcc_gc_load_ptr=lambda _owner, slot: self.read(slot, 0),
             pcc_gc_pin=self.pin, pcc_gc_take_pinned_slot=self.take_pinned_slot,

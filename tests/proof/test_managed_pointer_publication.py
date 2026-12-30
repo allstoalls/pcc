@@ -55,8 +55,7 @@ def test_mixed_pair_claim_rejected():
 def test_actual_managed_publication_and_retirement(record_ok,retire_ok):
     symbols={"pcc_py_gc_managed_pointer_slots":8,"pcc_py_gc_managed_pointer_cap":16,
              "pcc_py_gc_managed_pointer_published":24,"pcc_py_gc_index_retired_tables":32,
-             "pcc_py_gc_object_slots":40,"pcc_py_gc_forwarding_slots":48,
-             "pcc_py_gc_forwarding_target_slots":56}
+             "pcc_py_gc_object_slots":40}
     memory={(8,0):1000,(16,0):4,(24,0):2000,(32,0):0,(2000,0):1000,(2000,8):4}
     events=[]; allocations=[3000 if record_ok else 0,4000 if retire_ok else 0,5000 if retire_ok else 0]
     def alloc(count,size):

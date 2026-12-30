@@ -146,7 +146,7 @@ def test_other_missing_publication_does_not_enter_object_fallback():
     model = Index(publication_oom=True)
     model.reads.clear()
     assert model.call('pcc_gc_index_py_find_published',
-                      'pcc_py_gc_forwarding_published', model.kept) == 0
+                      'pcc_py_gc_managed_pointer_published', model.kept) == 0
     assert not any(base == 'pcc_gc_object_index_generation' for base, _, _ in model.reads)
 
 

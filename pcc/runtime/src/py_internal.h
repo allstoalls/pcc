@@ -103,7 +103,6 @@ int64_t pcc_platform_socket_peer_text(
  * without it skips weakref invalidation (formerly the unused
  * PY_FLAG_GC_LARGE_DEFERRED of a removed collector). */
 #define PY_FLAG_WEAK_REFERENCED 0x8000
-#define PY_FLAG_GC_ZPAGE_ALLOC 0x10000
 /* Remap-phase epoch marker on relocated OLD shells: set at the remap
  * that healed the heap, consumed (entry retired) at the NEXT remap, so
  * stale SSA pointers from the in-between window still resolve. */
@@ -331,12 +330,6 @@ PyObject *pcc_capi_type_object_getattr(PyObject *type_object, const char *name);
 PyObject *pcc_capi_builtin_object_getattr(PyObject *o, const char *name);
 void pcc_gc_note_store(void);
 void pcc_gc_note_safepoint(void);
-void pcc_gc_note_write_barrier(PyObject *owner, PyObject *value);
-void pcc_gc_note_slot_write_barrier(
-    PyObject *owner,
-    PyObject **slot,
-    PyObject *value
-);
 /* Internal split-phase root publication.  The plan owns every scalar and
  * refcount token needed after the caller releases its outermost graph lock;
  * it is deliberately absent from the public py_runtime.h ABI. */
@@ -560,10 +553,6 @@ int pcc_capi_visit_cext_object_slots_i64(
     PccPyObjSlotVisitorI64 visit,
     void *ctx
 );
-void *pcc_gc_identity_index_find(PyObject *obj);
-int64_t pcc_gc_identity_index_insert(PyObject *obj, void *node);
-void *pcc_gc_identity_index_remove(PyObject *obj);
-void pcc_gc_identity_index_clear(void);
 /* Graph-locked, allocation/free-free commit. For forwarding kinds 0/1,
  * metadata owns three independent allocations: reader record, old-record
  * retire node, old-slots retire node. Consumed cells become NULL; finish
@@ -581,7 +570,6 @@ void *pcc_gc_frame_index_replace(void *slots, void *node);
 void *pcc_gc_frame_index_replace_preallocated(void *slots, void *node);
 void *pcc_gc_frame_index_remove(void *slots);
 void pcc_gc_frame_index_clear(void);
-extern int32_t pcc_gc_read_barrier_enabled;
 /* Internal: selected page/offset remain valid under uninterrupted graph lock. */
 int64_t pcc_gc_object_is_known(PyObject *obj);
 int64_t pcc_gc_object_is_known_no_lock(PyObject *obj);

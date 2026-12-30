@@ -55,7 +55,7 @@ def field(functions):
     if [ast.unparse(line) for line in statements(without_first(functions[name]))] != [READ_ASKED]:
         raise Unsupported(f"{name} does more than to ask the two ways")
     long = Ways(functions, {
-        "load_i32(global_addr('pcc_gc_read_barrier_enabled'), 0)": False, "ptr_is_null(inst)": "(not address)", "is_tagged_int(inst)": "(not address)",
+        "ptr_is_null(inst)": "(not address)", "is_tagged_int(inst)": "(not address)",
         "pcc_gc_granule_is_object_start(inst) != 1": False, **SORT, "ptr_is_null(cls)": False,
         "load_i32(cls, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_CLASS": False, **PLACE,
         "word & 1": "small", "word": "some", "pcc_gc_retain_alone(int_to_ptr(word))": ("counted", "Up()"),

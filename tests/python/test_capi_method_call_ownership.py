@@ -98,7 +98,6 @@ class MethodModel:
             pcc_gc_foreign_lease_acquire=self.acquire,
             pcc_gc_foreign_lease_release=self.release,
             pcc_gc_store_root=self.store_root,
-            pcc_gc_note_slot_write_barrier=self.barrier,
             pcc_py_gc_minor_graph_lock=self.lock, pcc_py_gc_minor_graph_unlock=self.unlock,
             pcc_gc_pin_slot_for_take=self.pin, pcc_gc_take_pinned_slot=self.take,
             pcc_gc_take_slot=self.take_slot,

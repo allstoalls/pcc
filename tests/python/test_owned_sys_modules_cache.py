@@ -40,8 +40,6 @@ class CacheMemory(_Memory):
             py_dict_set=lambda d, k, v: self.setdict(d, k.text, v), py_dict_del=self.dict_del,
             pcc_gc_frame_enter=self.frame_enter,
             pcc_gc_frame_leave=self.frame_leave, pcc_gc_store_root=self.store_root,
-            pcc_gc_note_write_barrier=lambda *_args: None,
-            pcc_gc_note_slot_write_barrier=lambda *_args: None,
             pcc_gc_take_pinned_slot=self.take_pinned_slot, pcc_gc_take_slot=self.take_slot,
             py_tls_exc_swap_slot=self.swap_error,
             pcc_gc_load_ptr=lambda _owner, slot: self.read(slot, 0),

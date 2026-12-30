@@ -37,7 +37,7 @@ def translate(weak=ROOT / "py_weakref.py", collector=ROOT / "freestanding_gc_cyc
               slots=ROOT / "freestanding_gc_object_slots.py", marker=ROOT / "freestanding_gc_cycle_slots.py"):
     early(weak, collector)
     body = ast.parse(Path(weak).read_text())
-    checked(body, {"_unlink_raw": "8b362057a713259ee2724c9a838b894ad30e830560c264c67bbf5421580ad1e7"})
+    checked(body, {"_unlink_raw": "4112e0313b221af9e343724269123ce7987bcc772e08a776e511526795a7001b"})
     slot_tree = ast.parse(Path(slots).read_text())
     mark_tree = ast.parse(Path(marker).read_text())
     checked(slot_tree, SLOT_HASHES)

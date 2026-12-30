@@ -495,7 +495,7 @@ def pcc_dealloc_alone(o, tag: int) -> int:
         return 0
     if (tag == PY_TYPE_STR or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
             or tag == PY_TYPE_BYTES or tag == PY_TYPE_COMPLEX):
-        if (flags & (PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS | 65536)) != 0:
+        if (flags & (PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS)) != 0:
             return 0
         return 1 if pcc_gc_free_terminal_leaf(o) != 0 else 0
     if tag != PY_TYPE_TUPLE and tag != PY_TYPE_LIST and tag != PY_TYPE_DICT:

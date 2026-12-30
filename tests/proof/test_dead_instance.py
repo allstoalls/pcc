@@ -48,14 +48,11 @@ def test_the_claims_hold():
     Session()._check_source("<claims>", "claims", CLAIMS)
 
 
-QUIET = '    if load_i32(global_addr("pcc_gc_free_watch_used"), 0) != 0:\n        return 0\n'
 PLAIN = "    if _gc0_terminal_free_has_no_metadata(o) == 0:\n        return 0\n"
 RETIRE = "    if pcc_allocator_object_retire_live(o) == 0:\n        return 0\n    free(o)\n    return 1\n"
 MUTANTS = {
-    "a used free watch is not asked for": (QUIET + PLAIN + "    py_gc_untrack(o)\n", PLAIN + "    py_gc_untrack(o)\n"),
-    "metadata is not asked for": (QUIET + PLAIN + "    py_gc_untrack(o)\n", QUIET + "    py_gc_untrack(o)\n"),
-    "nothing is asked after the wait": ("asks at this place as well.\n" + QUIET + PLAIN, "asks at this place as well.\n"),
-    "metadata is not asked for after the wait": ("asks at this place as well.\n" + QUIET + PLAIN, "asks at this place as well.\n" + QUIET),
+    "metadata is not asked for": (PLAIN + "    py_gc_untrack(o)\n", "    py_gc_untrack(o)\n"),
+    "nothing is asked after the wait": ("asks at this place as well.\n" + PLAIN, "asks at this place as well.\n"),
     "the object stays tracked": (PLAIN + "    py_gc_untrack(o)\n", PLAIN),
     "the object is freed twice": (RETIRE, RETIRE.replace("return 1", "return 0")),
     "the storage stays live": (RETIRE, "    free(o)\n    return 1\n"),

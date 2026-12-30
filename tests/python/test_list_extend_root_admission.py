@@ -61,20 +61,18 @@ def test_extend_bind_preserves_the_existing_map_admissions():
         exec(compile(ast.Module(body=[fn], type_ignores=[]), filename, "exec"), ns)
     for initialized in (0, 1):
         for tracking in (0, 1):
-            for nonmoving in (0, 1):
-                for count in (-2, 0, 5):
-                    values.update(pcc_gc_backend_selected=0,
-                                  pcc_gc_config_initialized=initialized,
-                                  pcc_gc_cycle_frame_roots_enabled=tracking,
-                                  pcc_gc_nonmoving_count_free=nonmoving)
-                    values[signed_map] = count
-                    writes.clear()
-                    ns["pcc_gc_native_frame_bind_map"](signed_map, slots)
-                    expected = list(writes)
-                    writes.clear()
-                    result = ns["_list_extend_bind_range"](signed_map, slots)
-                    assert writes == expected
-                    assert result is (ticket if expected else None)
+            for count in (-2, 0, 5):
+                values.update(pcc_gc_backend_selected=0,
+                              pcc_gc_config_initialized=initialized,
+                              pcc_gc_cycle_frame_roots_enabled=tracking)
+                values[signed_map] = count
+                writes.clear()
+                ns["pcc_gc_native_frame_bind_map"](signed_map, slots)
+                expected = list(writes)
+                writes.clear()
+                result = ns["_list_extend_bind_range"](signed_map, slots)
+                assert writes == expected
+                assert result is (ticket if expected else None)
 
 
 PROGRAM = '''import gc

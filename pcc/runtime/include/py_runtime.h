@@ -246,12 +246,6 @@ int64_t   pcc_gc_publish_owned_root(PyObject **slot);
  * no mutation or ownership change; the caller must use its ordinary store. */
 int64_t pcc_gc_try_store_ptr_take(PyObject *owner, PyObject **slot, PyObject *value);
 PyObject *pcc_gc_try_take_ptr(PyObject *owner, PyObject **slot); /* GC0: move slot owner out, replace with None */
-void      pcc_gc_note_write_barrier(PyObject *owner, PyObject *value);
-void      pcc_gc_note_slot_write_barrier(
-    PyObject *owner,
-    PyObject **slot,
-    PyObject *value
-);
 void     *pcc_gc_scheduler_root_register_handle(PyObject **slot);
 void      pcc_gc_scheduler_root_unregister_handle(void *handle);
 void      pcc_gc_scheduler_root_register(PyObject **slot);
@@ -470,48 +464,15 @@ void      pcc_gc_immortalize(PyObject *o);
 int64_t   py_obj_id(PyObject *o);
 
 enum {
-    PCC_GC_KIND_REFCOUNT_CYCLE = 0,
-    PCC_GC_KIND_INCREMENTAL_TRICOLOR = 1,
-    PCC_GC_KIND_CONCURRENT_MARK_SWEEP = 2,
-    PCC_GC_KIND_GENERATIONAL_MINOR_MAJOR = 3,
-    PCC_GC_KIND_COLORED_RELOCATING = 4
+    PCC_GC_KIND_REFCOUNT_CYCLE = 0
 };
 
 enum {
     PCC_GC_COUNTER_ALLOCATIONS = 0,
     PCC_GC_COUNTER_WRITE_BARRIERS = 1,
-    /* Read-barrier slow-path entries; fast-path returns are excluded. */
-    PCC_GC_COUNTER_READ_BARRIERS = 2,
     PCC_GC_COUNTER_SAFEPOINTS = 3,
     PCC_GC_COUNTER_PIN_BALANCE = 4,
-    /* Accumulated step-call count, with 64-bit raw storage. */
-    PCC_GC_COUNTER_WORK_STEPS = 5,
-    PCC_GC_COUNTER_DEBT_BYTES = 6,
     PCC_GC_COUNTER_MAX_PAUSE_US = 7,
-    PCC_GC_COUNTER_MINOR_ALLOCATIONS = 8,
-    PCC_GC_COUNTER_MINOR_COLLECTIONS = 9,
-    PCC_GC_COUNTER_MINOR_BYTES = 10,
-    PCC_GC_COUNTER_CMS_WORKER_STARTS = 11,
-    PCC_GC_COUNTER_CMS_QUEUE_PUSHES = 12,
-    PCC_GC_COUNTER_CMS_WORKER_DRAINS = 13,
-    PCC_GC_COUNTER_CMS_MUTATOR_ASSISTS = 14,
-    PCC_GC_COUNTER_RELOCATION_FORWARDS = 15,
-    PCC_GC_COUNTER_RELOCATION_BARRIER_FORWARDS = 16,
-    PCC_GC_COUNTER_RELOCATION_PIN_REJECTS = 17,
-    PCC_GC_COUNTER_CMS_WORKER_TRACES = 18,
-    PCC_GC_COUNTER_MINOR_ARENA_REFILLS = 19,
-    PCC_GC_COUNTER_MINOR_ARENA_BUMPS = 20,
-    PCC_GC_COUNTER_MINOR_ARENA_FALLBACKS = 21,
-    PCC_GC_COUNTER_CMS_WORKER_STOPS = 22,
-    PCC_GC_COUNTER_CMS_WB_FLUSHES = 23,
-    PCC_GC_COUNTER_RELOCATION_SET_SIZE = 24,
-    PCC_GC_COUNTER_FORWARDING_ENTRIES = 25,
-    PCC_GC_COUNTER_STABLE_IDS = 26,
-    PCC_GC_COUNTER_RELOCATION_FRAGMENTATION_SCORE = 27,
-    PCC_GC_COUNTER_CMS_PRODUCTION_SCORE = 28,
-    PCC_GC_COUNTER_CMS_WORKBUFFER_SCORE = 29,
-    PCC_GC_COUNTER_GEN_MINOR_PRODUCTIVITY_SCORE = 30,
-    PCC_GC_COUNTER_GEN_REMEMBERED_UPDATE_SCORE = 31,
     /* Recorded collect/step windows, inclusive of nested work. These are not
      * total GC CPU time or exclusive stop-the-world time. MAX_PAUSE_US,
      * PAUSE_COUNT and PAUSE_SUM_US have 64-bit raw storage; histogram bins
@@ -526,81 +487,6 @@ enum {
     PCC_GC_COUNTER_SCHEDULER_ROOTS = 38,
     PCC_GC_COUNTER_FRAME_ROOT_SLOTS = 39,
     PCC_GC_COUNTER_COROUTINE_ROOT_SCORE = 40,
-    PCC_GC_COUNTER_GENZGC_STORE_BARRIERS = 41,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_ENTRIES = 42,
-    PCC_GC_COUNTER_GENZGC_YOUNG_PROMOTIONS = 43,
-    PCC_GC_COUNTER_GENZGC_EVACUATION_CANDIDATES = 44,
-    PCC_GC_COUNTER_GENZGC_EVACUATED_BYTES = 45,
-    PCC_GC_COUNTER_GENZGC_PAGE_POLICY_SCORE = 46,
-    PCC_GC_COUNTER_GENZGC_LARGE_OBJECT_DEFERS = 47,
-    PCC_GC_COUNTER_GENZGC_LARGE_OBJECT_DEFERRED_BYTES = 48,
-    PCC_GC_COUNTER_GENZGC_SMALL_PAGE_CANDIDATES = 49,
-    PCC_GC_COUNTER_GENZGC_MEDIUM_PAGE_CANDIDATES = 50,
-    PCC_GC_COUNTER_GENZGC_EVACUATION_CANDIDATE_BYTES = 51,
-    PCC_GC_COUNTER_GENZGC_SMALL_PAGE_CANDIDATE_BYTES = 52,
-    PCC_GC_COUNTER_GENZGC_MEDIUM_PAGE_CANDIDATE_BYTES = 53,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_DRAIN_BATCHES = 54,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_DRAINED_ENTRIES = 55,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_DUPLICATE_SKIPS = 56,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_HIGH_WATER = 57,
-    PCC_GC_COUNTER_GENZGC_PAGE_PRESSURE_SCORE = 58,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_OWNER_FANOUT_HIGH_WATER = 59,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_OWNER_COUNT_HIGH_WATER = 60,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_INCOMPLETE_DRAINS = 61,
-    PCC_GC_COUNTER_GENZGC_EVACUATION_INCOMPLETE_BATCHES = 62,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_BATCH_CAPACITY = 63,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_MAX_BATCH_SIZE = 64,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_FULL_BATCHES = 65,
-    PCC_GC_COUNTER_GENZGC_REMEMBERED_SET_ENTRIES = 66,
-    PCC_GC_COUNTER_GENZGC_REMEMBERED_SET_DUPLICATE_SKIPS = 67,
-    PCC_GC_COUNTER_GENZGC_REMEMBERED_SET_HIGH_WATER = 68,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_MEDIUM_CAPACITY = 69,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_MEDIUM_PENDING = 70,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_MEDIUM_FLUSHES = 71,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_MEDIUM_FLUSHED_ENTRIES = 72,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_MEDIUM_FULL_FLUSHES = 73,
-    PCC_GC_COUNTER_GENZGC_EVACUATION_EFFICIENCY_PER_MILLE = 74,
-    PCC_GC_COUNTER_GENZGC_FRAGMENTATION_BACKLOG_BYTES = 75,
-    PCC_GC_COUNTER_GENZGC_FRAGMENTATION_POLICY_SCORE = 76,
-    PCC_GC_COUNTER_GENZGC_SMALL_PAGE_LIMIT_BYTES = 77,
-    PCC_GC_COUNTER_GENZGC_MEDIUM_PAGE_LIMIT_BYTES = 78,
-    PCC_GC_COUNTER_GENZGC_LARGE_DEFER_LIMIT_BYTES = 79,
-    PCC_GC_COUNTER_GENZGC_LARGE_OBJECT_RECONSIDERATIONS = 80,
-    PCC_GC_COUNTER_GENZGC_YOUNG_OBJECTS = 81,
-    PCC_GC_COUNTER_GENZGC_OLD_OBJECTS = 82,
-    PCC_GC_COUNTER_GENZGC_YOUNG_BYTES = 83,
-    PCC_GC_COUNTER_GENZGC_OLD_BYTES = 84,
-    PCC_GC_COUNTER_GENZGC_SMALL_PAGE_OBJECTS = 85,
-    PCC_GC_COUNTER_GENZGC_MEDIUM_PAGE_OBJECTS = 86,
-    PCC_GC_COUNTER_GENZGC_LARGE_PAGE_OBJECTS = 87,
-    PCC_GC_COUNTER_GENZGC_SMALL_PAGE_BYTES = 88,
-    PCC_GC_COUNTER_GENZGC_MEDIUM_PAGE_BYTES = 89,
-    PCC_GC_COUNTER_GENZGC_LARGE_PAGE_BYTES = 90,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_CROSS_THREAD_MEDIUM_FLUSHES = 91,
-    PCC_GC_COUNTER_GENZGC_STORE_BUFFER_CROSS_THREAD_MEDIUM_FLUSHED_ENTRIES = 92,
-    PCC_GC_COUNTER_GENZGC_REMEMBERED_PAGE_ENTRIES = 93,
-    PCC_GC_COUNTER_GENZGC_REMEMBERED_PAGE_SLOT_ENTRIES = 94,
-    PCC_GC_COUNTER_GENZGC_REMEMBERED_PAGE_HIGH_WATER = 95,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_COUNT = 96,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_CAPACITY_BYTES = 97,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_FRAGMENTATION_BYTES = 98,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_LARGE_PAGES = 99,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_USED_BYTES = 100,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_FRAGMENTATION_PER_MILLE = 101,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_POLICY_SCORE = 102,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_REMEMBERED_SLOTS = 103,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_DIRTY_PAGES = 104,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_FRAGMENTED_PAGES = 105,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_YOUNG_PAGES = 106,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_OLD_PAGES = 107,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_REMEMBERED_CARDS = 108,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_REMEMBERED_CARD_RATIO_PER_MILLE = 109,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_FREE_PAGES = 110,
-    PCC_GC_COUNTER_GENZGC_ZPAGE_FREE_CAPACITY_BYTES = 111,
-    PCC_GC_COUNTER_GENZGC_EVACUATION_CANDIDATE_ZPAGE_BYTES = 112,
-    PCC_GC_COUNTER_GENZGC_SMALL_PAGE_CANDIDATE_ZPAGE_BYTES = 113,
-    PCC_GC_COUNTER_GENZGC_MEDIUM_PAGE_CANDIDATE_ZPAGE_BYTES = 114,
-    PCC_GC_COUNTER_GENZGC_EVACUATION_PAGE_CANDIDATES = 115,
     /* A refcount operation reached a pointer that is not a managed object.
      *
      * py_incref/py_decref probe provenance before touching a header, and that
@@ -644,42 +530,9 @@ enum {
     PCC_GC_COUNTER_COLLECTION_STW_HIST_LT_1MS = 123,
     PCC_GC_COUNTER_COLLECTION_STW_HIST_LT_10MS = 124,
     PCC_GC_COUNTER_COLLECTION_STW_HIST_GE_10MS = 125,
-    /* Sweep phases of removed collectors, always 0: independently accumulated, not
-     * additional STW windows. NODES counts ObjectNode list visits, including
-     * inactive nodes and repeat passes; it excludes nested root/mark walks.
-     * CANDIDATE counts uncached discovery walks only and excludes lock wait;
-     * FOUND counts walks returning true, not the whole candidate population.
-     * PASS0 counts actual user-finalizer runs, PASS1 completed clear calls,
-     * PASS2 completed typed-deallocation calls (not physical allocator frees
-     * or released pages). RECHECK counts removed candidate verdicts, including
-     * forwarding shells; it is not a resurrection count. SUM_US includes
-     * callback/root work and their internal waits, with a 1-us minimum per valid
-     * clock pair; invalid clocks still count work but add no time. Slots are
-     * atomic; quiescent read/reset is required for an interval snapshot. */
-    PCC_GC_COUNTER_SWEEP_CANDIDATE_CALLS = 126,
-    PCC_GC_COUNTER_SWEEP_CANDIDATE_NODES = 127,
-    PCC_GC_COUNTER_SWEEP_CANDIDATE_FOUND = 128,
-    PCC_GC_COUNTER_SWEEP_CANDIDATE_SUM_US = 129,
-    PCC_GC_COUNTER_SWEEP_PASS0_CALLS = 130,
-    PCC_GC_COUNTER_SWEEP_PASS0_NODES = 131,
-    PCC_GC_COUNTER_SWEEP_PASS0_FINALIZER_RUNS = 132,
-    PCC_GC_COUNTER_SWEEP_PASS0_SUM_US = 133,
-    PCC_GC_COUNTER_SWEEP_PASS1_CALLS = 134,
-    PCC_GC_COUNTER_SWEEP_PASS1_NODES = 135,
-    PCC_GC_COUNTER_SWEEP_PASS1_CLEARED = 136,
-    PCC_GC_COUNTER_SWEEP_PASS1_SUM_US = 137,
-    PCC_GC_COUNTER_SWEEP_PASS2_CALLS = 138,
-    PCC_GC_COUNTER_SWEEP_PASS2_NODES = 139,
-    PCC_GC_COUNTER_SWEEP_PASS2_RECLAIMED = 140,
-    PCC_GC_COUNTER_SWEEP_PASS2_SUM_US = 141,
-    PCC_GC_COUNTER_SWEEP_RECHECK_CALLS = 142,
-    PCC_GC_COUNTER_SWEEP_RECHECK_NODES = 143,
-    PCC_GC_COUNTER_SWEEP_RECHECK_CANDIDATES_CLEARED = 144,
-    PCC_GC_COUNTER_SWEEP_RECHECK_SUM_US = 145,
     /* Completed contended outer graph-lock acquisition calls, by the site
-     * that actually waits: OTHER includes unclassified calls; BARRIER is
-     * note_slot_write_barrier; ALLOCATION is pointer_register,
-     * note_object_allocated_sized, try_zpage_alloc and publish_initialized;
+     * that actually waits: OTHER includes unclassified calls;
+     * ALLOCATION is pointer_register and note_object_allocated_sized;
      * STORE is store_ptr, store_field_ptr and store_field_ptr_if_empty.
      * Nested acquisitions do not wait and are not counted again. Fast CAS
      * success and recursive entries read no clock. SUM/MAX_US cover first
@@ -693,9 +546,6 @@ enum {
     PCC_GC_COUNTER_GRAPH_WAIT_OTHER_COUNT = 146,
     PCC_GC_COUNTER_GRAPH_WAIT_OTHER_SUM_US = 147,
     PCC_GC_COUNTER_GRAPH_WAIT_OTHER_MAX_US = 148,
-    PCC_GC_COUNTER_GRAPH_WAIT_BARRIER_COUNT = 149,
-    PCC_GC_COUNTER_GRAPH_WAIT_BARRIER_SUM_US = 150,
-    PCC_GC_COUNTER_GRAPH_WAIT_BARRIER_MAX_US = 151,
     PCC_GC_COUNTER_GRAPH_WAIT_ALLOCATION_COUNT = 152,
     PCC_GC_COUNTER_GRAPH_WAIT_ALLOCATION_SUM_US = 153,
     PCC_GC_COUNTER_GRAPH_WAIT_ALLOCATION_MAX_US = 154,
@@ -826,7 +676,6 @@ void    pcc_py_gc_minor_graph_lock(void);
 /* Classification applies to this outer contended acquisition only. */
 enum {
     PCC_GC_GRAPH_LOCK_SITE_OTHER = 0,
-    PCC_GC_GRAPH_LOCK_SITE_BARRIER = 1,
     PCC_GC_GRAPH_LOCK_SITE_ALLOCATION = 2,
     PCC_GC_GRAPH_LOCK_SITE_STORE = 3
 };
@@ -1821,11 +1670,8 @@ int64_t   py_continuation_set_slot(PyObject *cont, int64_t index, PyObject *valu
 PyObject *py_virtual_thread_new(PyObject *continuation);
 PyObject *py_virtual_thread_current(void);
 int64_t   py_virtual_thread_current_identity(void);
-/* Dealloc cascades: any thread inside one / deaths queued by any thread. */
+/* Deaths queued by any thread. */
 int64_t   pcc_dealloc_trash_pending(void);
-/* Whether a freeing note of `o` ran between begin and end (24-byte record). */
-void      pcc_gc_free_watch_begin(void *record, PyObject *o);
-int64_t   pcc_gc_free_watch_end(void *record);
 int64_t   py_virtual_thread_resume_generator(PyObject *vthread, PyObject *continuation);
 int64_t   py_virtual_thread_start(PyObject *vthread);
 int64_t   py_virtual_thread_park(PyObject *vthread);

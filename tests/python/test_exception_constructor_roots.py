@@ -192,7 +192,6 @@ class _Memory:
             "pcc_gc_alloc": self.alloc, "py_str_new": self.string,
             "pcc_gc_store_ptr": self.store_ref, "py_exc_builtin_class": lookup,
             "pcc_gc_publish_initialized": self.publish, "py_gc_track": self.track,
-            "pcc_gc_note_write_barrier": lambda _owner, _value: self.gc("barrier"),
             "pcc_py_gc_minor_graph_lock": lock, "pcc_py_gc_minor_graph_unlock": unlock,
             "pcc_gc_take_slot": self.take_slot,
             # Legacy pin/take for users of this model whose runtime module has

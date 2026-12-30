@@ -45,7 +45,6 @@ class OwnedListFactoryModel(ListFactoryModel):
             'pcc_container_unlock': lambda owner: self.unlock(),
             'pcc_gc_backend': lambda: self.backend,
             'pcc_gc_note_store': lambda: None,
-            'pcc_gc_note_slot_write_barrier': self.barrier,
             'py_gc_track': self.publish,
             'pcc_gc_publish_initialized': self.publish,
             'py_runtime_error_if_unset': self.error_if_unset,

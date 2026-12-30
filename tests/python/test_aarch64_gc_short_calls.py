@@ -50,11 +50,10 @@ HELPERS = (
     "pcc_gc_frame_enter_lifo", "pcc_gc_frame_leave_lifo",
     "pcc_gc_frame_enter_mapped", "pcc_gc_frame_leave_mapped",
     "pcc_gc_frame_enter_lifo_mapped", "pcc_gc_frame_leave_lifo_mapped",
-    "pcc_gc_note_slot_write_barrier", "pcc_gc_note_write_barrier",
 )
 FLAGS = (
-    "pcc_thread_stop_requested", "pcc_gc_read_barrier_enabled",
-    "pcc_gc_config_initialized", "pcc_gc_backend_selected",
+    "pcc_thread_stop_requested",
+    "pcc_gc_config_initialized",
     "pcc_gc_cycle_frame_roots_enabled", "pcc_gc_frame_registry_inactive",
 )
 
@@ -99,7 +98,7 @@ def _out_of_order_gc_module(monkeypatch, *, direct):
     marker.global_constant = True
     marker.initializer = ir.Constant(byte, 1)
     barrier = ir.Function(
-        module, ir.FunctionType(void, [pointer, pointer]), "pcc_gc_note_write_barrier",
+        module, ir.FunctionType(void, [pointer, pointer]), "pcc_gc_frame_enter_lifo",
     )
     for name in ("first", "second"):
         function = ir.Function(module, ir.FunctionType(void, [bit, pointer]), name)
@@ -148,10 +147,9 @@ def test_gc_labels_follow_emission_not_call_construction(monkeypatch, optimize):
         assert _live_gc_call_ids(expected) == list(range(6))
 
     assembly = emit_aarch64_darwin_asm(text, optimize=optimize)
-    # With optimization, the last void call in each return block remains a
-    # sibling transfer and never admits a GC expansion or reserves a serial.
-    expected_expansions = 4 if optimize else 6
-    assert assembly.count("  b _pcc_gc_note_write_barrier") == (4 if optimize else 0)
+    # A frame call is never a sibling transfer: each one reserves a serial.
+    expected_expansions = 6
+    assert "  b _pcc_gc_frame_enter_lifo" not in assembly
     # Public emitters consume their kernel tables. The existing retained-table
     # entry lets us check repeated preparation of the same module, without
     # disabling cleanup or resetting the serial in the test.
@@ -169,7 +167,7 @@ def test_gc_labels_follow_emission_not_call_construction(monkeypatch, optimize):
                 prepared, optimize=optimize, close_native_tables=False,
             )
             assert [function.platform_intrinsic_labels for function in direct.functions] == [expected_expansions] * 2
-            assert [function.aarch64_tail_call_ids for function in direct.functions] == [[4, 2] if optimize else []] * 2
+            assert [function.aarch64_tail_call_ids for function in direct.functions] == [[]] * 2
             assert [_live_gc_call_ids(function) for function in direct.functions] == [[5, 6, 3, 4, 1, 2]] * 2
         assert assembly == emit_aarch64_darwin_indexed_module(direct, optimize=optimize)
     finally:
@@ -230,9 +228,9 @@ def test_declined_gc_calls_do_not_reserve_label_serials(rejection):
         declaration = "declare void @pcc_gc_frame_leave_mapped(ptr)\n"
         invocation = "call void @pcc_gc_frame_leave_mapped(ptr null)"
     text = ('target triple = "' + TARGET + '"\n' + marker + declaration
-            + "declare void @pcc_gc_note_write_barrier(ptr, ptr)\n"
+            + "declare void @pcc_gc_frame_enter_lifo(ptr, ptr)\n"
             + "define void @probe(ptr %object) {\nentry:\n  " + invocation
-            + "\n  call void @pcc_gc_note_write_barrier(ptr %object, ptr %object)\n  ret void\n}\n")
+            + "\n  call void @pcc_gc_frame_enter_lifo(ptr %object, ptr %object)\n  ret void\n}\n")
     module = parse_self_backend_module(text)
     assembly = emit_aarch64_darwin_indexed_module(module, optimize=False)
     probe = next(function for function in module.functions if function.name == "probe")
@@ -245,14 +243,14 @@ def test_declined_gc_calls_do_not_reserve_label_serials(rejection):
 def test_linux_declined_gc_calls_preserve_aggregate_vararg_serials():
     text = '''target triple = "aarch64-unknown-linux-gnu"
 @__pcc_owned_gc_short_paths_v1 = internal constant i8 1
-declare void @pcc_gc_note_write_barrier(ptr, ptr)
+declare void @pcc_gc_frame_enter_lifo(ptr, ptr)
 define void @probe(ptr %ap, ptr %object, ...) {
 entry:
-  call void @pcc_gc_note_write_barrier(ptr %object, ptr %object)
+  call void @pcc_gc_frame_enter_lifo(ptr %object, ptr %object)
   %first = va_arg ptr %ap, {i64, i64}
-  call void @pcc_gc_note_write_barrier(ptr %object, ptr %object)
+  call void @pcc_gc_frame_enter_lifo(ptr %object, ptr %object)
   %second = va_arg ptr %ap, {double, double}
-  call void @pcc_gc_note_write_barrier(ptr %object, ptr %object)
+  call void @pcc_gc_frame_enter_lifo(ptr %object, ptr %object)
   ret void
 }
 '''
@@ -262,7 +260,7 @@ entry:
     assert "L_vaagg_probe_first_1_stack:" in assembly
     assert "L_vaagg_probe_second_2_stack:" in assembly
     assert ".gc.short." not in assembly
-    assert assembly.count("  bl pcc_gc_note_write_barrier") == 3
+    assert assembly.count("  bl pcc_gc_frame_enter_lifo") == 3
     assert assembly == emit_aarch64_darwin_indexed_module(parse_self_backend_module(text), optimize=False)
     assert assembly == emit_aarch64_darwin_asm(text, optimize=False)
 
@@ -274,7 +272,7 @@ def _fixture(name, marked):
     helpers = list(dict.fromkeys([name] + ([peer] if frame else []) +
                                 ["pcc_gc_frame_enter_lifo", "pcc_gc_frame_leave_lifo"]))
     def signature(helper):
-        count = 1 if "frame_leave" in helper else 3 if "slot_write_barrier" in helper else 2
+        count = 1 if "frame_leave" in helper else 2
         return ("ptr" if helper in HELPERS[:2] else "void"), count
     result, count = signature(name)
     marker = "@__pcc_owned_gc_short_paths_v1 = internal constant i8 1" if marked else ""
@@ -290,16 +288,13 @@ def _fixture(name, marked):
                    "define i32 @main() {", "entry:", "  %slot = alloca ptr", "  %keep = alloca ptr",
                    "  store ptr null, ptr %keep", "  store ptr inttoptr (i64 17 to ptr), ptr %slot",
                    "  call void @pcc_gc_frame_enter_lifo(ptr @frame_map, ptr %keep)"])
-    states = [(0, 0, 1, 0, 0), (0, 1, 1, 1, 1), (1, 0, 1, 0, 0),
-              (0, 0, 0, 0, 0), (0, 1, 1, 4, 1), (0, 1, 1, 4, 1),
-              (0, 1, 1, 4, 1), (0, 0, 1, 0, 1), (1, 1, 1, 4, 1)]
-    # The runtime publishes the frame-registry word with its three inputs.
-    states = [state + (int(state[2] == 1 and state[3] == 0 and state[4] == 0),)
-              for state in states]
+    # A stop request, the parsed configuration and the frame roots, and the
+    # word that the runtime publishes for the last two.
+    states = [(0, 1, 0), (0, 1, 1), (1, 1, 0), (0, 0, 0), (0, 1, 1), (0, 1, 0), (1, 1, 1)]
+    states = [state + (int(state[1] == 1 and state[2] == 0),) for state in states]
     for i, state in enumerate(states):
-        stop, read, initialized, backend, roots, _inactive = state
-        null_case = i in (5, 8)
-        tagged_case = i == 6
+        stop, initialized, roots, _inactive = state
+        null_case = i in (5, 6)
         if not marked:
             called = 1
         elif marked == "walked" and frame and name.endswith("_mapped"):
@@ -307,11 +302,9 @@ def _fixture(name, marked):
             # program code emits no code for their entries and leaves.
             called = 0
         elif load:
-            called = int(bool(stop or (read and not null_case)))
-        elif frame:
-            called = int(bool(stop or not initialized or backend or roots))
+            called = int(bool(stop))
         else:
-            called = int(not null_case and not tagged_case and (not initialized or backend != 0))
+            called = int(bool(stop or not initialized or roots))
         client.append("  call void @configure(i32 " + str(i) + ")")
         if frame:
             enter = name if "frame_enter" in name else peer
@@ -321,14 +314,7 @@ def _fixture(name, marked):
                            "  call void @" + leave + "(ptr %slot)"])
             called *= 2
         else:
-            args = ["ptr %slot"] * count
-            if load:
-                args[0] = "ptr null"
-                if null_case:
-                    args[1] = "ptr null"
-            else:
-                args[-1] = ("ptr null" if null_case else "ptr inttoptr (i64 17 to ptr)"
-                            if tagged_case else "ptr inttoptr (i64 18 to ptr)")
+            args = ["ptr null", "ptr null" if null_case else "ptr %slot"]
             client.append(("  %value" + str(i) + " = " if load else "  ") +
                           "call " + result + " @" + name + "(" + ", ".join(args) + ")")
         client.extend(["  %count" + str(i) + " = call i64 @call_count()",
@@ -408,7 +394,6 @@ def _check_return_pcs(data):
         if relocation["r_extern"] and relocation["r_type"] == 2:
             target = symbols[relocation["r_symbolnum"]]["name"]
             if target in ("_pcc_gc_load_ptr", "_pcc_gc_load_borrowed_ptr",
-                          "_pcc_gc_note_slot_write_barrier", "_pcc_gc_note_write_barrier",
                           "_pcc_gc_store_root"):
                 address = relocation["r_address"]
                 word = struct.unpack_from("<I", data, text["offset"] + address)[0]

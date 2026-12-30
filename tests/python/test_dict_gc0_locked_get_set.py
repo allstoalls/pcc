@@ -51,7 +51,6 @@ class Heap:
             "pcc_gc_backend_selected": 0,
             "pcc_gc_foreign_lease_active": 0,
             "pcc_gc_list_container_mode": 1,
-            "pcc_gc_nonmoving_count_free": 0,
         }
         self.rejected = set()
         self.keys = {}

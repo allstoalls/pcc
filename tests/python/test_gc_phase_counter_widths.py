@@ -38,16 +38,11 @@ SCHEDULER = RUNTIME / "freestanding_gc_incremental_concurrent_scheduler.py"
 TELEMETRY = RUNTIME / "py_gc_telemetry.py"
 ROOT_OPERATIONS = RUNTIME / "freestanding_gc_root_operations.py"
 WIDE_METRICS = {
-    "pcc_gc_metric_step": (5, "WORK_STEPS"),
     "pcc_gc_metric_max_pause_us": (7, "MAX_PAUSE_US"),
     "pcc_gc_metric_pause_count": (32, "PAUSE_COUNT"),
     "pcc_gc_metric_pause_sum_us": (33, "PAUSE_SUM_US"),
 }
-NARROW_COUNTERS = (
-    "pcc_gc_metric_load",
-    "pcc_gc_metric_safepoint",
-)
-NARROW_METRIC_IDS = (2, 3)
+NARROW_COUNTERS = ("pcc_gc_metric_safepoint",)
 HISTOGRAM = tuple(f"pcc_gc_metric_pause_hist{i}" for i in range(4))
 
 
@@ -108,9 +103,6 @@ def test_phase_counter_definitions_registry_and_metric_ids_agree():
 
 def test_phase_counter_direct_accesses_use_declared_width():
     accesses = {name: set() for name in WIDE_METRICS}
-    # The step increment resolves a slot through _counter_global rather than
-    # directly naming it in a load/store. Its full-width write is exercised
-    # by both execution tests below.
     for path in (BACKEND, SCHEDULER, TELEMETRY):
         for node in ast.walk(_tree(path)):
             if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
@@ -124,7 +116,6 @@ def test_phase_counter_direct_accesses_use_declared_width():
                 path.name, node.lineno, name, node.func.id,
             )
             accesses[name].add(node.func.id)
-    assert accesses.pop("pcc_gc_metric_step") == {"load_i64"}
     assert all(kinds == {"load_i64", "store_i64"} for kinds in accesses.values())
 
 
@@ -195,7 +186,7 @@ def _host_functions():
         ),
     }
     groups = (
-        (BACKEND, ("_counter_global", "_counter_inc")),
+        (BACKEND, ("pcc_gc_note_store", "pcc_gc_note_safepoint")),
         (SCHEDULER, ("pcc_gc_record_explicit_pause",)),
         (TELEMETRY, ("pcc_gc_telemetry",)),
     )
@@ -229,42 +220,15 @@ def test_host_source_explicit_pause_accumulation_and_max_keep_high_bits():
     assert {name: memory.get(name) for name in WIDE_METRICS} == before
 
 
-def test_host_source_generic_counter_writers_keep_high_bits():
+def test_host_source_store_and_safepoint_writers_count_once():
     memory, functions = _host_functions()
-    increment = functions["_counter_inc"]
     telemetry = functions["pcc_gc_telemetry"]
-    for metric, name in zip(NARROW_METRIC_IDS, NARROW_COUNTERS):
-        memory.set(name, 10 + metric)
-        increment(metric, 7)
-        assert memory.get(name) == telemetry(metric) == 17 + metric
-    increment(1, (1 << 32) + 7)
-    assert telemetry(1) == (1 << 32) + 7
-    assert memory.get("pcc_gc_metric_store") == 0
-    memory.set("pcc_gc_metric_step", (1 << 31) - 1)
-    increment(5, 1)
-    assert telemetry(5) == 1 << 31
-    # _counter_global historically routes every unknown ID, including
-    # negatives, to the step slot. The width branch must match that rule.
-    for metric in (-1, 6, 999):
-        previous = memory.get("pcc_gc_metric_step")
-        increment(metric, (1 << 32) + 3)
-        assert telemetry(5) == previous + (1 << 32) + 3
-    increment(5, -2)
-    assert telemetry(5) == (1 << 31) + 3 * (1 << 32) + 7
-    assert [memory.get(name) for name in NARROW_COUNTERS] == [19, 20]
-
-
-def _raw_annotations(function):
-    """Adapt only legacy machine-boundary annotations for the isolated probe."""
-    annotations = [argument.annotation for argument in function.args.args]
-    annotations.append(function.returns)
-    annotations.extend(
-        node.annotation for node in ast.walk(function) if isinstance(node, ast.AnnAssign)
-    )
-    for annotation in annotations:
-        if isinstance(annotation, ast.Name) and annotation.id == "int":
-            annotation.id = "i64"
-    return function
+    memory.set("pcc_gc_metric_safepoint", 13)
+    functions["pcc_gc_note_safepoint"]()
+    assert memory.get("pcc_gc_metric_safepoint") == telemetry(3) == 14
+    memory.store("pcc_gc_metric_shards", 5 * 128 + 16, 1 << 32, 8)
+    functions["pcc_gc_note_store"]()
+    assert telemetry(1) == (1 << 32) + 1
 
 
 def _native_slice_source():
@@ -290,19 +254,13 @@ def _native_slice_source():
         )
     ]
     functions = [
-        _raw_annotations(_function(BACKEND, "_counter_global")),
-        _raw_annotations(_function(BACKEND, "_counter_inc")),
+        _function(BACKEND, "pcc_gc_note_store"),
+        _function(BACKEND, "pcc_gc_note_safepoint"),
         _function(SCHEDULER, "pcc_gc_tracing_record_pause"),
         _function(SCHEDULER, "pcc_gc_record_explicit_pause"),
     ]
-    for helper in functions[:2]:
-        assert not helper.decorator_list
-        helper.decorator_list = [ast.Call(
-            func=ast.Name(id="c_abi_export", ctx=ast.Load()),
-            args=[ast.Constant(value="gc_phase_test" + helper.name)], keywords=[],
-        )]
     telemetry = _function(TELEMETRY, "pcc_gc_telemetry")
-    wanted = set(range(6)) | {7, 32, 33, 34, 35, 36, 37}
+    wanted = {0, 1, 3, 4, 7, 32, 33, 34, 35, 36, 37}
     branches = []
     for statement in telemetry.body:
         if not isinstance(statement, ast.If):
@@ -347,34 +305,20 @@ def pcc_gc_metric_allocation_count() -> i64:
 
 @c_abi_export("gc_phase_width_probe")
 def gc_phase_width_probe() -> i64:
-    if pcc_gc_telemetry(5) != 0 or pcc_gc_telemetry(7) != 0:
+    if pcc_gc_telemetry(7) != 0:
         return 1
     if pcc_gc_telemetry(32) != 0 or pcc_gc_telemetry(33) != 0:
         return 2
-    store_i64(global_addr("pcc_gc_metric_step"), 0, 2147483647)
-    _counter_inc(5, 1)
-    if pcc_gc_telemetry(5) != 2147483648:
-        return 3
-    _counter_inc(-1, 2147483648)
-    _counter_inc(6, 19)
-    if pcc_gc_telemetry(5) != 4294967315:
-        return 4
-    _counter_inc(999, -3)
-    if pcc_gc_telemetry(5) != 4294967312:
-        return 5
-    # Seed distinct real shard fields: these metrics no longer use
-    # _counter_inc. Check multi-shard reads, without relying on a reset API.
+    # Seed distinct real shard fields and check multi-shard reads.
     store_i64(global_addr("pcc_gc_metric_shards"), 63 * 128 + 8, 31)
-    _counter_inc(1, 32)
-    _counter_inc(2, 33)
-    _counter_inc(3, 34)
+    pcc_gc_note_store()
+    store_i32(global_addr("pcc_gc_metric_safepoint"), 0, 33)
+    pcc_gc_note_safepoint()
     store_i64(global_addr("pcc_gc_metric_shards"), 17 * 128, 35)
-    if pcc_gc_telemetry(0) != 31 or pcc_gc_telemetry(1) != 32:
+    if pcc_gc_telemetry(0) != 31 or pcc_gc_telemetry(1) != 1:
         return 6
-    if pcc_gc_telemetry(2) != 33 or pcc_gc_telemetry(3) != 34:
+    if pcc_gc_telemetry(3) != 34 or pcc_gc_telemetry(4) != 35:
         return 7
-    if pcc_gc_telemetry(4) != 35 or pcc_gc_telemetry(5) != 4294967312:
-        return 8
     store_i64(global_addr("pcc_gc_metric_pause_count"), 0, 2147483647)
     store_i64(global_addr("pcc_gc_metric_pause_sum_us"), 0, 4294967307)
     pcc_gc_record_explicit_pause(10, 2147483667)
@@ -399,8 +343,8 @@ def gc_phase_width_probe() -> i64:
         return 15
     store_i64(global_addr("pcc_gc_metric_shards"), 5 * 128 + 8, 1099511627779)
     store_i64(global_addr("pcc_gc_metric_shards"), 5 * 128, 1099511627779)
-    _counter_inc(1, 1099511627779)
-    if pcc_gc_telemetry(0) != 1099511627810 or pcc_gc_telemetry(1) != 1099511627811:
+    store_i64(global_addr("pcc_gc_metric_shards"), 5 * 128 + 16, 1099511627779)
+    if pcc_gc_telemetry(0) != 1099511627810 or pcc_gc_telemetry(1) != 1099511627780:
         return 16
     if pcc_gc_telemetry(4) != 1099511627814:
         return 17

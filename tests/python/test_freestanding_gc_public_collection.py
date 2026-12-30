@@ -3,7 +3,6 @@ from __future__ import annotations
 import ast
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -23,7 +22,6 @@ OWNED_SYMBOLS = {
     "pcc_gc_config_ensure",
     "pcc_gc_config_parse_env_i32",
 }
-OWNED_TLS_GLOBALS = {"pcc_gc_cms_worker_current"}
 RAW_FUNCTION_IMPORTS = {
     "pcc_platform_getenv",
     "pcc_py_gc_minor_graph_lock",
@@ -67,7 +65,7 @@ def _literal_global_imports() -> set[str]:
         value = node.args[0]
         if isinstance(value, ast.Constant) and isinstance(value.value, str):
             globals_.add(value.value)
-    return globals_ - OWNED_TLS_GLOBALS
+    return globals_
 
 
 def _compile_object(tmp_path: Path, emitter: str) -> Path:
@@ -161,9 +159,6 @@ def test_public_collection_object_has_exact_raw_closure(
         if line.strip()
     }
     expected_undefined = RAW_FUNCTION_IMPORTS | RAW_GLOBAL_IMPORTS
-    # The collector thread's TLS marker (bcdd222c2) is a thread local.
-    if sys.platform == "darwin":
-        expected_undefined = expected_undefined | {"tlv_bootstrap"}
     assert undefined - COMPILER_SUPPORT == expected_undefined
 
     symbols_result = subprocess.run(
@@ -175,7 +170,7 @@ def test_public_collection_object_has_exact_raw_closure(
         for line in symbols_result.stdout.splitlines()
         if line.strip() and " U " not in line
     }
-    assert defined == OWNED_SYMBOLS | OWNED_TLS_GLOBALS
+    assert defined == OWNED_SYMBOLS
 
 
 def test_production_archive_has_one_public_collection_owner(

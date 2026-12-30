@@ -113,7 +113,6 @@ class Memory:
             "atomic_store_i64": lambda p, o, v, order: self.write(p, o, v),
             "atomic_rmw_i32": self.atomic_or,
             "py_set_len": lambda obj: self.read(obj, 16),
-            "pcc_gc_note_slot_write_barrier": self.exchange_barrier,
             "global_addr": lambda name: (
                 self.mode if name == "pcc_gc_list_container_mode"
                 else 1 if name == "pcc_set_bulk_pending_map" else None),

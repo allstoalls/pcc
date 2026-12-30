@@ -640,7 +640,7 @@ class WorldTraceModel:
                           pcc_stop_owner_thread_id_py=owner,
                           pcc_stop_epoch_py=1, pcc_stop_depth_py=int(stopped),
                           pcc_tls_parked_epoch_py=0,
-                          pcc_parked_thread_count_py=0, pcc_live_thread_count_py=3, pcc_gc_mark_active=0,
+                          pcc_parked_thread_count_py=0, pcc_live_thread_count_py=3,
                           # A stop counts exited threads (blocked in kernel
                           # waits) as stopped, with the parked ones.
                           pcc_exited_thread_count_py=0,

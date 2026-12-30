@@ -22,9 +22,8 @@ def test_publication_takes_no_address_lease():
     for expression in ("None", "'static'", "b'static'", "1267650600228229401496703205376"):
         body = _probe_function(emit_operand("def probe():\n    return slot_operand_probe(" + expression + ")\n"))
         assert "call.slot.publish.lease" not in body
-        # One collector: publication is the slot store; no store barrier.
+        # Publication is the slot store.
         assert re.search(r"store ptr [^\n]*, ptr %probe\.operand", body)
-        assert not re.search(r"\bcall\b[^\n]*@pcc_gc_note_slot_write_barrier\(", body)
     heap = _probe_function(emit_operand("def probe():\n    return slot_operand_probe(1.5)\n"))
     assert "call.slot.publish.lease" not in heap
     dynamic = _probe_function(emit_operand("def probe(value: str):\n    return slot_operand_probe(value)\n"))
@@ -72,9 +71,8 @@ def test_permanent_runtime_inputs_do_not_materialize_roots(expression, absent, h
     assert re.search("@" + re.escape(helper) + r"\b", body)
     assert all(label not in body for label in absent)
     # The owned result still crosses the ordinary publication boundary, the
-    # slot store; the one collector owes it no store barrier (item 2 (d)).
+    # slot store.
     assert re.search(r"store ptr [^\n]*, ptr %probe\.operand", body)
-    assert not re.search(r"\bcall\b[^\n]*@pcc_gc_note_slot_write_barrier\(", body)
 
 
 @pytest.mark.parametrize("expression,label", (

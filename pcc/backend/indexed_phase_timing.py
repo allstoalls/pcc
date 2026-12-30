@@ -15,18 +15,12 @@ from pcc.extern import c_int64, extern
 _pcc_gc_telemetry: "extern" = extern("pcc_gc_telemetry", (c_int64,), c_int64)
 
 # These are existing O(1) scalar getters, never heap/root inventories. The
-# first eight counters are cumulative; the remaining values are end gauges.
-# Only work steps and the recorded pause count/sum/max have 64-bit storage.
-_GC_COUNTER_IDS = (5, 32, 33, 0, 1, 2, 3, 15, 7, 42, 57, 59, 60, 66, 68, 70)
+# first five counters are cumulative; the last value is an end gauge. Only
+# the recorded pause count/sum/max have 64-bit storage.
+_GC_COUNTER_IDS = (32, 33, 0, 1, 3, 7)
 _GC_DELTA_NAMES = (
-    "work_steps", "recorded_pause_count", "recorded_pause_us", "allocations",
-    "write_barriers", "read_barriers", "safepoints", "relocation_forwards",
-)
-_GC_GAUGE_NAMES = (
-    "max_recorded_pause_us_since_reset_end", "store_buffer_entries_end",
-    "store_buffer_high_water_end", "store_buffer_owner_fanout_high_water_end",
-    "store_buffer_owner_count_high_water_end", "remembered_entries_end",
-    "remembered_high_water_end", "store_buffer_medium_pending_end",
+    "recorded_pause_count", "recorded_pause_us", "allocations",
+    "write_barriers", "safepoints",
 )
 
 
@@ -586,12 +580,12 @@ class CoarsePhaseTiming:
             wide_valid = valid
             event_valid = valid
             index = 0
-            while index < 8:
+            while index < 5:
                 counter_valid = valid and (
                     start[1][index + 1] >= 0
                     and snapshot[index + 1] >= start[1][index + 1]
                 )
-                if index < 3:
+                if index < 2:
                     wide_valid = wide_valid and counter_valid
                 else:
                     event_valid = event_valid and counter_valid
@@ -599,17 +593,14 @@ class CoarsePhaseTiming:
             parts.append("gc_wide_delta_ok=" + str(int(wide_valid)))
             parts.append("gc_event_delta_ok=" + str(int(event_valid)))
             index = 0
-            while index < 8:
-                if (index < 3 and wide_valid) or (index >= 3 and event_valid):
+            while index < 5:
+                if (index < 2 and wide_valid) or (index >= 2 and event_valid):
                     parts.append("gc_" + _GC_DELTA_NAMES[index] + "_delta="
                                  + str(snapshot[index + 1] - start[1][index + 1]))
                 index += 1
-            index = 0
-            while index < 8:
-                if snapshot[index + 9] >= 0:
-                    parts.append("gc_" + _GC_GAUGE_NAMES[index] + "="
-                                 + str(snapshot[index + 9]))
-                index += 1
+            if snapshot[6] >= 0:
+                parts.append("gc_max_recorded_pause_us_since_reset_end="
+                             + str(snapshot[6]))
             return parts
         except BaseException:
             return ["gc_available=0"]

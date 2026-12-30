@@ -19,7 +19,7 @@ def test_hot_atomic_storage_keeps_hot_words_on_separate_lines(
     # linker that discards padding must still fail this actual layout check.
     source += r'''
 extern int32_t pcc_gc_metric_safepoint;
-extern int64_t pcc_gc_metric_step;
+extern int64_t pcc_gc_metric_pause_count;
 extern int64_t pcc_gc_metric_shards[];
 extern int32_t g_pcc_py_gc_minor_graph_lock;
 extern void *pcc_allocator_side_arena;
@@ -39,7 +39,7 @@ static int outside_shards(void *a) {
 }
 int main(void) {
     if (!outside_shards(&pcc_gc_metric_safepoint)) return 60;
-    if (!outside_shards(&pcc_gc_metric_step)) return 61;
+    if (!outside_shards(&pcc_gc_metric_pause_count)) return 61;
     if (!separate(&g_pcc_py_gc_minor_graph_lock, &pcc_allocator_side_arena)) return 62;
     for (int64_t index = 0; index < TRACKING_SHARDS; index++) {
         uintptr_t shard = (uintptr_t)pcc_gc_tracked_shard_address(index);

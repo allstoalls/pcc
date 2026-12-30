@@ -301,9 +301,7 @@ def test_frame_registry_has_one_strict_source_owner():
     # Keep the complete current inventory, not the earlier pre-deferred-sweep set.
     assert FREESTANDING_GC_THREAD_LOCAL_GLOBALS == TLS_STORAGE_SYMBOLS | set(OTHER_GC_TLS_STORAGE) | {
         "pcc_gc_deferred_drop_scope",
-        "pcc_gc_cms_worker_current", "pcc_gc_pressure_image_depth", "pcc_gc_pressure_owner",
-        # Per-thread accounting storage from the runtime ABI.
-        "pcc_gc_tls_alloc_debt", "pcc_gc_tls_alloc_pushes",
+        "pcc_gc_pressure_image_depth", "pcc_gc_pressure_owner",
     }
     _assert_other_gc_tls_storage(
         (path.stem, path.read_text(encoding="utf-8"))

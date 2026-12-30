@@ -128,7 +128,6 @@ class CleanupModel(CallObjectLoweringMixin):
             # so the swap keeps the graph lock and releases an emptied root.
             load_i32=lambda name, offset: 0,
             pcc_thread_exit_unregisters=lambda: 0,
-            pcc_gc_note_slot_write_barrier=lambda *_: None,
             store_ptr=lambda slot, offset, value: self.roots.__setitem__(slot, value),
             atomic_rmw_i64=self.count_pending,
         )

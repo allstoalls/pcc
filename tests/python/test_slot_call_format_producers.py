@@ -171,7 +171,6 @@ class _CallbackModel:
                     pcc_gc_store_root=self.drop,
                     pcc_py_gc_minor_graph_lock=lambda: None,
                     pcc_py_gc_minor_graph_unlock=lambda: None,
-                    pcc_gc_note_slot_write_barrier=lambda *args: None,
                     py_runtime_error_if_unset=lambda helper, message: require(None, helper, message),
                     py_tls_exc_swap_slot=self.swap,
                     py_clear_exception=lambda: setattr(self, 'pending', None),

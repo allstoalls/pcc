@@ -395,7 +395,6 @@ class _FieldMemory(_GetterMemory):
         self.record.fields[abi.PYINSTANCEOBJECT_CLS_OFFSET] = self.klass
         self.record.fields[abi.PYINSTANCEOBJECT_FIELDS_OFFSET] = self.item
         self.original = self.record
-        self.global_cell("pcc_gc_read_barrier_enabled").fields[0] = 0
         self.global_cell("pcc_gc_backend_selected").fields[0] = backend
         self.global_cell("pcc_gc_config_initialized").fields[0] = 1
         self.load("pcc/runtime/py/py_class.py")

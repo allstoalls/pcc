@@ -179,9 +179,7 @@ def test_freestanding_gc_state_has_complete_raw_abi_and_initial_values(
     expected = _state_definitions(STATE_SOURCE)
     # dc32b7e77 removed pcc_gc_stackmap_index and pcc_gc_stackmap_location_base;
     # pcc_gc_cycle_young_request is thread-local in freestanding_gc_tracking.
-    assert len(expected) == 162
-    # No collector forwards an object: no read needs a barrier.
-    assert expected["pcc_gc_read_barrier_enabled"] == ("define_global_i32", 0)
+    assert len(expected) == 112
     assert expected["pcc_gc_full_concurrent"] == ("define_global_i32", 2)
     assert expected["pcc_gc_full_slice_us"] == ("define_global_i64", 200)
     assert expected["pcc_gc_young_handover_blocks"] == ("define_global_ptr_null", None)

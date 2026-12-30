@@ -56,14 +56,8 @@ class DestinationLeaseModel(HandoffModel):
 
     def fix(self):
         """The collector as pcc_gc_fix_backend and the configuration leave
-        it once an object exists: threaded GC0 counts atomically, the four
-        tracing collectors are count-free and move nothing under a mutator."""
-        backend = self.load("pcc_gc_backend_selected")
-        if backend == 0:
-            self.store("pcc_gc_refcount_atomic", 0, 1)
-        else:
-            self.store("pcc_gc_backend4_no_refcounts", 0, 1)
-            self.store("pcc_gc_nonmoving_count_free", 0, 1)
+        it once an object exists: counts are atomic."""
+        self.store("pcc_gc_refcount_atomic", 0, 1)
         return self
 
     def no_park_enter(self):

@@ -8,7 +8,6 @@ collectors, return at once under it:
 * pcc_gc_pin / pcc_gc_unpin: nothing reads the pin (pcc_gc_pins_inert);
 * pcc_gc_foreign_lease_acquire / pcc_gc_borrowed_lease_acquire answer 0
   and pcc_gc_foreign_lease_release answers 0 for a 0 token;
-* pcc_gc_note_slot_write_barrier / pcc_gc_note_write_barrier return;
 * pcc_gc_load_ptr / pcc_gc_load_borrowed_ptr read their slot, or answer
   NULL for a NULL slot: the read barrier and the entry poll served the
   collectors that moved objects. Each becomes a load of the slot, through
@@ -32,8 +31,7 @@ and ``\\s`` also accepted non-ASCII characters, which emitted IR names do
 not contain unquoted. Such a line keeps its (inert) call::
 
     DROP: \\s* call void (ptr|ptr, ptr|ptr, ptr, ptr) @F(ptr VALUE[, ptr VALUE]{0,2}) \\s*
-          F = pcc_gc_pin | pcc_gc_unpin | pcc_gc_note_slot_write_barrier
-              | pcc_gc_note_write_barrier
+          F = pcc_gc_pin | pcc_gc_unpin
     ZERO: (\\s*)(%NAME) = call i64 (ptr|ptr, i64) @F(ptr VALUE[, i64 (-?DIGITS|%NAME)]) \\s*
           F = pcc_gc_foreign_lease_acquire | pcc_gc_borrowed_lease_acquire
               | pcc_gc_foreign_lease_release
@@ -59,8 +57,6 @@ _DROP_TYPES = ("ptr", "ptr, ptr", "ptr, ptr, ptr")
 _DROP_FUNCTIONS = (
     "pcc_gc_pin",
     "pcc_gc_unpin",
-    "pcc_gc_note_slot_write_barrier",
-    "pcc_gc_note_write_barrier",
 )
 _ZERO_TYPES = ("ptr", "ptr, i64")
 _ZERO_FUNCTIONS = (

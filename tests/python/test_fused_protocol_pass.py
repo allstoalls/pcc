@@ -22,8 +22,6 @@ MODULE = textwrap.dedent("""
       call void (ptr) @pcc_gc_pin(ptr %value)
       %token = call i64 (ptr) @pcc_gc_foreign_lease_acquire(ptr %slot)
       %borrowed = call i64 (ptr) @pcc_gc_borrowed_lease_acquire(ptr %slot)
-      call void (ptr, ptr, ptr) @pcc_gc_note_slot_write_barrier(ptr null, ptr %slot, ptr %value)
-      call void (ptr, ptr) @pcc_gc_note_write_barrier(ptr %slot, ptr %value)
       %loaded = call ptr (ptr, ptr) @pcc_gc_load_ptr(ptr null, ptr %slot)
       %global = call ptr (ptr, ptr) @pcc_gc_load_borrowed_ptr(ptr %value, ptr @module.slot)
       %none = call ptr (ptr, ptr) @pcc_gc_load_ptr(ptr null, ptr null)
@@ -112,7 +110,7 @@ def test_a_program_compiled_with_the_fused_protocol_matches_cpython(tmp_path, mo
 # Native pcc1 runs the pass and its owned regex engine rejects them.
 _VALUE = r"(?:null|%[\w.$-]+|@[\w.$-]+)"
 _REFERENCE_DROP = r"^\s*call void \((?:ptr|ptr, ptr|ptr, ptr, ptr)\) " + (
-    r"@(?:pcc_gc_pin|pcc_gc_unpin|pcc_gc_note_slot_write_barrier|pcc_gc_note_write_barrier)\("
+    r"@(?:pcc_gc_pin|pcc_gc_unpin)\("
     rf"ptr {_VALUE}(?:, ptr {_VALUE}){{0,2}}\)\s*$"
 )
 _REFERENCE_ZERO = r"^(\s*)(%[\w.$-]+) = call i64 \((?:ptr|ptr, i64)\) " + (
@@ -194,8 +192,6 @@ EDGE_LINES = [
     "  call void (ptr) @pcc_gc_pin(ptr %a, ptr %b)",
     "  call void (ptr) @pcc_gc_pin(ptr %a, ptr %b, ptr %c)",
     "  call void (ptr) @pcc_gc_pin(ptr %a, ptr %b, ptr %c, ptr %d)",
-    "  call void (ptr, ptr, ptr) @pcc_gc_note_slot_write_barrier(ptr null, ptr %s, ptr %v)",
-    "  call void (ptr, ptr) @pcc_gc_note_write_barrier(ptr %s, ptr %v)",
     "  call void (ptr) @pcc_gc_pinned(ptr %x)",
     "  call void (ptr) @pcc_gc_pin(ptr %)",
     "  call void (ptr) @pcc_gc_pin(ptr nullx)",

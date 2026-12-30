@@ -29,7 +29,6 @@ class TupleMemory(Memory):
             'global_addr':self.global_addr, 'global_load_ptr':self.global_value,
             'pcc_gc_frame_enter':self.frame_enter, 'pcc_gc_frame_leave':self.frame_leave,
             'pcc_gc_root_copy_borrowed_lease':self.copy,
-            'pcc_gc_note_slot_write_barrier':lambda *args:None,
             'py_runtime_error_if_unset':self.runtime_error, 'py_raise':self.raise_error,
             'pcc_platform_abort':lambda:pytest.fail('lease abort'),
             'py_tls_exc_swap_slot':self.swap,

@@ -246,12 +246,10 @@ class CollectionWindow:
 
     def begin(self):
         assert self.world
-        self.memory.set("pcc_gc_explicit_collect_active", 1)
         self.advance("begin", 5)
 
     def end(self):
         assert self.world
-        self.memory.set("pcc_gc_explicit_collect_active", 0)
         self.advance("end", 17)
 
     def deferred_begin(self, prior_world_held):
@@ -264,7 +262,6 @@ class CollectionWindow:
 
     def scalar_seal(self):
         assert self.world
-        assert self.memory.get("pcc_gc_explicit_collect_active") == 0
         self.advance("scalar_seal", 3)
 
     def deferred_close(self):
@@ -335,16 +332,10 @@ def test_gc0_early_exits_count_the_acquired_stop_once(exit_kind):
     assert state.memory.get("py_gc_collecting") == 0
 
 
-@pytest.mark.parametrize("backend", (0,))
-def test_reentrant_collection_does_not_add_a_nested_window(backend):
-    state = CollectionWindow(backend)
-    if backend == 0:
-        state.memory.set("py_gc_collecting", 1)
-        assert state.ns["py_gc_collect"]() == 0
-    else:
-        state.memory.set("pcc_gc_explicit_collect_active", 1)
-        assert state.ns["pcc_gc_collect"](0) == 0
-        assert state.ns["_gc_tracing_automatic_collect"](1) == 0
+def test_reentrant_collection_does_not_add_a_nested_window():
+    state = CollectionWindow(0)
+    state.memory.set("py_gc_collecting", 1)
+    assert state.ns["py_gc_collect"]() == 0
     assert state.events == [] and state.recorded == []
     assert state.ns["pcc_gc_telemetry"](119) == 0
 
@@ -411,12 +402,9 @@ def test_owned_strict_collection_timing_objects_have_exact_symbol_closure(tmp_pa
     target = "x86_64-unknown-linux-gnu"
     # Keep the full-source compiles in one test so default xdist does not run
     # them concurrently. The existing LLVM/clang tests remain reference lanes.
-    # The scheduler source still defines its two allocation-debt thread
-    # locals, so they are part of its exact definition closure.
     owners = ((collector.STRICT_SOURCE, collector.OWNED_SYMBOLS | collector.OWNED_TLS, collector.RAW_IMPORTS),
               (SCHEDULER, {"pcc_gc_tracing_record_pause", "pcc_gc_record_explicit_pause",
-                           "pcc_gc_record_collection_stw_pause", "pcc_gc_note_alloc",
-                           "pcc_gc_tls_alloc_debt", "pcc_gc_tls_alloc_pushes"},
+                           "pcc_gc_record_collection_stw_pause", "pcc_gc_note_alloc"},
                {"pcc_gc_metric_pause_sum_us","pcc_gc_metric_pause_hist0","pcc_gc_metric_pause_hist1","pcc_gc_metric_pause_hist2","pcc_gc_metric_pause_hist3","pcc_gc_metric_max_pause_us",
                 "pcc_gc_metric_pause_count", "pcc_gc_config_initialized",
                 "pcc_gc_config_ensure", *METRICS}))

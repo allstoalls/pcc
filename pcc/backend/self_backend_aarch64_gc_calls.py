@@ -11,7 +11,6 @@ from __future__ import annotations
 from .self_backend_aarch64_darwin_mem import (
     emitted_memory_instruction_line,
     emitted_branch_line,
-    emitted_move_register_line,
     emitted_scalar_register_line,
     emitted_scalar_immediate_line,
     emitted_addsub_immediate_line,
@@ -44,10 +43,9 @@ _FRAME_LEAVES = (
     "pcc_gc_frame_leave_local", "pcc_gc_frame_leave_lifo_local",
     "pcc_gc_frame_leave_local_mapped", "pcc_gc_frame_leave_lifo_local_mapped",
 )
-_BARRIERS = ("pcc_gc_note_slot_write_barrier", "pcc_gc_note_write_barrier")
 # A root store whose old and new values need no count is a plain slot write.
 _STORES = ("pcc_gc_store_root",)
-GC_SHORT_CALL_HELPERS = _LOADS + _FRAME_ENTERS + _FRAME_LEAVES + _BARRIERS + _STORES
+GC_SHORT_CALL_HELPERS = _LOADS + _FRAME_ENTERS + _FRAME_LEAVES + _STORES
 # Frames of code that carries stack-map records. The precise stack walk roots
 # them on every collector, so their entries register nothing.
 _WALKED_FRAME_CALLS = (
@@ -101,15 +99,12 @@ def gc_short_call_lines(func, callee, label_serial, ret_kind, arg_kinds, module_
         return None
     load = callee in _LOADS
     frame = callee in _FRAME_ENTERS or callee in _FRAME_LEAVES
-    barrier = callee in _BARRIERS
     store = callee in _STORES
-    if not load and not frame and not barrier and not store:
+    if not load and not frame and not store:
         return None
     count = 2
     if callee in _FRAME_LEAVES:
         count = 1
-    elif callee == "pcc_gc_note_slot_write_barrier":
-        count = 3
     if (ret_kind != (TYPE_KIND_PTR if load else TYPE_KIND_VOID)
             or len(arg_kinds) != count
             or any(kind != TYPE_KIND_PTR for kind in arg_kinds)):
@@ -148,7 +143,6 @@ def emit_shared_gc_guards(guards, module_symbols):
 def _guard_body(callee, prefix, module_symbols, count, shared):
     load = callee in _LOADS
     frame = callee in _FRAME_ENTERS or callee in _FRAME_LEAVES
-    barrier = callee in _BARRIERS
     slow, done, empty = prefix + ".slow", prefix + ".done", prefix + ".empty"
     lines = []
     if callee in _STORES:
@@ -184,28 +178,12 @@ def _guard_body(callee, prefix, module_symbols, count, shared):
         lines.append(emitted_branch_line('cbnz', slow, 'w17'))
     if load:
         lines.append(emitted_branch_line('cbz', empty, 'x1'))
-        # Preserve the runtime's slot-before-barrier-state read order. x15 is
-        # ABI scratch and no call occurs while this raw value is needed.
-        lines.append(emitted_memory_instruction_line('ldr', 'x15', 'x1'))
-        _flag(lines, "pcc_gc_read_barrier_enabled", module_symbols)
-        lines.append(emitted_branch_line('cbnz', slow, 'w17'))
-        lines.extend([emitted_move_register_line('x0', 'x15'), emitted_branch_line('b', done), empty + ":", emitted_scalar_immediate_line('mov', 'x0', '', 0), emitted_branch_line('b', done)])
-    elif barrier or frame:
-        if barrier:
-            value = "x2" if count == 3 else "x1"
-            lines.extend([emitted_branch_line('cbz', done, value),
-                          emitted_scalar_immediate_line('and', 'x17', value, 1),
-                          emitted_branch_line('cbnz', done, 'x17')])
-        if frame:
-            # Configuration parsed, backend 0 and no backend-0 frame roots,
-            # published by the runtime as one word.
-            _flag(lines, "pcc_gc_frame_registry_inactive", module_symbols)
-            lines.append(emitted_branch_line('cbz', slow, 'w17'))
-        else:
-            _flag(lines, "pcc_gc_config_initialized", module_symbols)
-            lines.append(emitted_branch_line('cbz', slow, 'w17'))
-            _flag(lines, "pcc_gc_backend_selected", module_symbols)
-            lines.append(emitted_branch_line('cbnz', slow, 'w17'))
+        lines.extend([emitted_memory_instruction_line('ldr', 'x0', 'x1'), emitted_branch_line('b', done), empty + ":", emitted_scalar_immediate_line('mov', 'x0', '', 0), emitted_branch_line('b', done)])
+    elif frame:
+        # Configuration parsed and no frame roots, published by the runtime
+        # as one word.
+        _flag(lines, "pcc_gc_frame_registry_inactive", module_symbols)
+        lines.append(emitted_branch_line('cbz', slow, 'w17'))
         lines.append(emitted_branch_line('b', done))
     lines.append(slow + ":")
     target = asm_symbol_prevalidated(callee, module_symbols)

@@ -34,7 +34,6 @@ HARNESS = r'''
     extern void *pcc_allocator_object_node_record_find(void *ptr);
     extern int64_t pcc_allocator_exact_object_cache[8192];
     extern int64_t pcc_gc_granule_is_object_start(void *ptr);
-    extern int64_t pcc_gc_free_watch_end(void *record);
 
     static int cached(void *obj) {
         uint64_t bits = (uint64_t)(uintptr_t)obj;
@@ -76,29 +75,18 @@ HARNESS = r'''
         if (pcc_allocator_object_retire_live(cell) != 0) return 17;
 
         {
-            /* GC0's terminal free: the watch hears the death, the cell is
-               FREE afterwards and the next allocation of its class reuses
+            /* The terminal free: the cell is FREE afterwards and the next allocation of its class reuses
                it (the thread's magazine is LIFO). */
             PyObject *tuple = py_tuple_new(2);
             if (tuple == NULL) return 40;
             if (pcc_gc_granule_is_object_start(tuple) != 1) return 41;
-            int64_t watch[3];
-            pcc_gc_free_watch_begin(watch, tuple);
             py_decref(tuple);
-            if (pcc_gc_free_watch_end(watch) != 1) return 42;
             if (pcc_gc_granule_is_object_start(tuple) == 1) return 43;
             if (pcc_gc_pointer_is_managed(tuple) != 0) return 44;
             PyObject *again = py_tuple_new(2);
             if (again != tuple) return 45;
             if (pcc_gc_granule_is_object_start(again) != 1) return 46;
             py_decref(again);
-            /* A death the watch does not name leaves it unnoted. */
-            PyObject *other = py_tuple_new(2);
-            PyObject *watched = py_tuple_new(2);
-            pcc_gc_free_watch_begin(watch, watched);
-            py_decref(other);
-            if (pcc_gc_free_watch_end(watch) != 0) return 47;
-            py_decref(watched);
         }
         printf("fast-paths-ok\n");
         return 0;

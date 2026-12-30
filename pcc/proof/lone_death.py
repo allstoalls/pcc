@@ -57,11 +57,11 @@ def last_as_before(immortal: Bool, plain: Bool, taken: Bool) -> right(last_alone
 
 
 def dies_as_before(
-    weak: Bool, tracked: Bool, special: Bool, watched: Bool, switching: Bool, nameless: Bool, exact: Bool, live: Bool, frees: Bool, deep: Bool,
+    weak: Bool, tracked: Bool, special: Bool, switching: Bool, exact: Bool, live: Bool, frees: Bool, deep: Bool,
     outermost: Bool, references: Bool, defers: Bool, tag: Tag,
 ) -> right(
-    dies_alone(weak, tracked, special, watched, switching, nameless, exact, live, frees, deep, outermost, tag),
-    dies(weak, tracked, special, watched, switching, nameless, exact, live, frees, deep, outermost, references, defers, tag),
+    dies_alone(weak, tracked, special, switching, exact, live, frees, deep, outermost, tag),
+    dies(weak, tracked, special, switching, exact, live, frees, deep, outermost, references, defers, tag),
 ):
     if weak:
         return Refl()
@@ -119,15 +119,11 @@ def dies_as_before(
         case Tuple():
             if deep:
                 return Refl()
-            if watched:
-                return Refl()
             if switching:
                 return Refl()
-            if nameless:
-                if exact:
-                    if live:
-                        if references:
-                            return Refl()
+            if exact:
+                if live:
+                    if references:
                         return Refl()
                     return Refl()
                 return Refl()
@@ -135,15 +131,11 @@ def dies_as_before(
         case List():
             if deep:
                 return Refl()
-            if watched:
-                return Refl()
             if switching:
                 return Refl()
-            if nameless:
-                if exact:
-                    if live:
-                        if references:
-                            return Refl()
+            if exact:
+                if live:
+                    if references:
                         return Refl()
                     return Refl()
                 return Refl()
@@ -151,15 +143,11 @@ def dies_as_before(
         case Dict():
             if deep:
                 return Refl()
-            if watched:
-                return Refl()
             if switching:
                 return Refl()
-            if nameless:
-                if exact:
-                    if live:
-                        if references:
-                            return Refl()
+            if exact:
+                if live:
+                    if references:
                         return Refl()
                     return Refl()
                 return Refl()
@@ -167,33 +155,29 @@ def dies_as_before(
 
 
 def leaf_as_before(
-    watched: Bool, switching: Bool, nameless: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool,
+    switching: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool,
 ) -> right(
-    frees_alone(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned),
-    frees_leaf(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned),
+    frees_alone(switching, near, legacy, bound, live, magazine, traced, poisoned),
+    frees_leaf(switching, near, legacy, bound, live, magazine, traced, poisoned),
 ):
-    if watched:
-        return Refl()
     if switching:
         return Refl()
-    if nameless:
-        if magazine:
-            if near:
-                if live:
-                    if poisoned:
-                        return Refl()
+    if magazine:
+        if near:
+            if live:
+                if poisoned:
                     return Refl()
                 return Refl()
-            if legacy:
-                if live:
-                    if poisoned:
-                        return Refl()
+            return Refl()
+        if legacy:
+            if live:
+                if poisoned:
                     return Refl()
                 return Refl()
-            if bound:
-                if live:
-                    if poisoned:
-                        return Refl()
+            return Refl()
+        if bound:
+            if live:
+                if poisoned:
                     return Refl()
                 return Refl()
             return Refl()
@@ -202,33 +186,29 @@ def leaf_as_before(
 
 
 def memory_as_before(
-    watched: Bool, switching: Bool, nameless: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool,
+    switching: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool,
 ) -> right(
-    frees_alone(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned),
-    frees_memory(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned),
+    frees_alone(switching, near, legacy, bound, live, magazine, traced, poisoned),
+    frees_memory(switching, near, legacy, bound, live, magazine, traced, poisoned),
 ):
-    if watched:
-        return Refl()
     if switching:
         return Refl()
-    if nameless:
-        if magazine:
-            if near:
-                if live:
-                    if poisoned:
-                        return Refl()
+    if magazine:
+        if near:
+            if live:
+                if poisoned:
                     return Refl()
                 return Refl()
-            if legacy:
-                if live:
-                    if poisoned:
-                        return Refl()
+            return Refl()
+        if legacy:
+            if live:
+                if poisoned:
                     return Refl()
                 return Refl()
-            if bound:
-                if live:
-                    if poisoned:
-                        return Refl()
+            return Refl()
+        if bound:
+            if live:
+                if poisoned:
                     return Refl()
                 return Refl()
             return Refl()
@@ -244,33 +224,29 @@ def noted_and_freed(noted: And[Bool, list[Event]], freed: And[Bool, list[Event]]
 
 
 def leaf_as_note_and_free(
-    watched: Bool, switching: Bool, nameless: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool,
+    switching: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool,
 ) -> right(
-    frees_alone(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned),
-    noted_and_freed(notes(watched, switching, nameless, near, legacy, bound, live), frees_memory(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)),
+    frees_alone(switching, near, legacy, bound, live, magazine, traced, poisoned),
+    noted_and_freed(notes(switching, near, legacy, bound, live), frees_memory(switching, near, legacy, bound, live, magazine, traced, poisoned)),
 ):
-    if watched:
-        return Refl()
     if switching:
         return Refl()
-    if nameless:
-        if magazine:
-            if near:
-                if live:
-                    if poisoned:
-                        return Refl()
+    if magazine:
+        if near:
+            if live:
+                if poisoned:
                     return Refl()
                 return Refl()
-            if legacy:
-                if live:
-                    if poisoned:
-                        return Refl()
+            return Refl()
+        if legacy:
+            if live:
+                if poisoned:
                     return Refl()
                 return Refl()
-            if bound:
-                if live:
-                    if poisoned:
-                        return Refl()
+            return Refl()
+        if bound:
+            if live:
+                if poisoned:
                     return Refl()
                 return Refl()
             return Refl()
@@ -295,38 +271,34 @@ def three_or_less(said: And[Bool, list[Event]], whole: And[Bool, list[Event]]) -
 
 
 def instance_as_before(
-    watched: Bool, switching: Bool, nameless: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool,
+    switching: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool,
 ) -> three_or_less(
-    drops_alone(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned),
-    both_ways(notes(watched, switching, nameless, near, legacy, bound, live), frees_memory(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)),
+    drops_alone(switching, near, legacy, bound, live, magazine, traced, poisoned),
+    both_ways(notes(switching, near, legacy, bound, live), frees_memory(switching, near, legacy, bound, live, magazine, traced, poisoned)),
 ):
-    if watched:
-        return Inr(Inr(Refl()))
     if switching:
         return Inr(Inr(Refl()))
-    if nameless:
-        if magazine:
-            if near:
-                if live:
-                    if poisoned:
-                        return Inr(Inl(Refl()))
-                    return Refl()
-                return Inr(Inl(Refl()))
-            if legacy:
-                if live:
-                    if poisoned:
-                        return Inr(Inl(Refl()))
-                    return Refl()
-                return Inr(Inl(Refl()))
-            if bound:
-                if live:
-                    if poisoned:
-                        return Inr(Inl(Refl()))
-                    return Refl()
-                return Inr(Inl(Refl()))
+    if magazine:
+        if near:
+            if live:
+                if poisoned:
+                    return Inr(Inl(Refl()))
+                return Refl()
+            return Inr(Inl(Refl()))
+        if legacy:
+            if live:
+                if poisoned:
+                    return Inr(Inl(Refl()))
+                return Refl()
+            return Inr(Inl(Refl()))
+        if bound:
+            if live:
+                if poisoned:
+                    return Inr(Inl(Refl()))
+                return Refl()
             return Inr(Inl(Refl()))
         return Inr(Inl(Refl()))
-    return Inr(Inr(Refl()))
+    return Inr(Inl(Refl()))
 
 
 def item_as_before(empty: Bool, small: Bool, immortal: Bool, plain: Bool, dead: Bool, shared: Bool) -> Eq[
@@ -392,19 +364,19 @@ def holds_items(tag: Tag) -> Bool:
     return is_tuple(tag) or is_list(tag) or is_dict(tag)
 
 
-def the_steps_between(watched: Bool, switching: Bool, nameless: Bool, exact: Bool, live: Bool, deep: Bool, outermost: Bool) -> And[
+def the_steps_between(switching: Bool, exact: Bool, live: Bool, deep: Bool, outermost: Bool) -> And[
     Eq[last_alone(False, True, True), Both(True, [Zero(), Dead(), Died()])], And[
-        Eq[dies_alone(False, False, False, watched, switching, nameless, exact, live, True, deep, outermost, Str()), Both(True, [Leaf()])], And[
-            Eq[dies_alone(False, False, False, watched, switching, nameless, exact, live, True, deep, outermost, Int()), Both(True, [Leaf()])],
-            Eq[dies_alone(False, False, False, watched, switching, nameless, exact, live, True, deep, outermost, Float()), Both(True, [Leaf()])],
+        Eq[dies_alone(False, False, False, switching, exact, live, True, deep, outermost, Str()), Both(True, [Leaf()])], And[
+            Eq[dies_alone(False, False, False, switching, exact, live, True, deep, outermost, Int()), Both(True, [Leaf()])],
+            Eq[dies_alone(False, False, False, switching, exact, live, True, deep, outermost, Float()), Both(True, [Leaf()])],
         ]]]:
     """A leaf without a weak reference, of which nobody keeps a note, dies by ``Zero``, ``Dead`` and what ``Leaf`` is: ``leaf_as_before``."""
     return Both(Refl(), Both(Refl(), Both(Refl(), Refl())))
 
 
-def the_steps_of_bytes(watched: Bool, switching: Bool, nameless: Bool, exact: Bool, live: Bool, deep: Bool, outermost: Bool) -> And[
-    Eq[dies_alone(False, False, False, watched, switching, nameless, exact, live, True, deep, outermost, Bytes()), Both(True, [Leaf()])],
-    Eq[dies_alone(False, False, False, watched, switching, nameless, exact, live, True, deep, outermost, Complex()), Both(True, [Leaf()])],
+def the_steps_of_bytes(switching: Bool, exact: Bool, live: Bool, deep: Bool, outermost: Bool) -> And[
+    Eq[dies_alone(False, False, False, switching, exact, live, True, deep, outermost, Bytes()), Both(True, [Leaf()])],
+    Eq[dies_alone(False, False, False, switching, exact, live, True, deep, outermost, Complex()), Both(True, [Leaf()])],
 ]:
     return Both(Refl(), Refl())
 
@@ -423,8 +395,8 @@ def over() -> Eq[written_over(), True]:
 
 
 def a_cell(live: Bool, traced: Bool, poisoned: Bool) -> Eq[
-    ends_alone(False, False, False, False, False, False, True, True, False, False, live, True, traced, poisoned, Str()),
-    in_full(False, frees_alone(False, False, True, True, False, False, live, True, traced, poisoned)),
+    ends_alone(False, False, False, False, False, True, False, False, live, True, traced, poisoned, Str()),
+    in_full(False, frees_alone(False, True, False, False, live, True, traced, poisoned)),
 ]:
     if live:
         if poisoned:
@@ -436,11 +408,11 @@ def a_cell(live: Bool, traced: Bool, poisoned: Bool) -> Eq[
 
 
 def a_leaf(
-    immortal: Bool, weak: Bool, tracked: Bool, special: Bool, watched: Bool, switching: Bool, nameless: Bool, near: Bool, legacy: Bool, bound: Bool,
+    immortal: Bool, weak: Bool, tracked: Bool, special: Bool, switching: Bool, near: Bool, legacy: Bool, bound: Bool,
     live: Bool, magazine: Bool, traced: Bool, poisoned: Bool,
 ) -> Eq[
-    ends_alone(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned, Str()),
-    in_full(immortal or weak or tracked or special, frees_alone(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)),
+    ends_alone(immortal, weak, tracked, special, switching, near, legacy, bound, live, magazine, traced, poisoned, Str()),
+    in_full(immortal or weak or tracked or special, frees_alone(switching, near, legacy, bound, live, magazine, traced, poisoned)),
 ]:
     if immortal:
         return Refl()
@@ -450,41 +422,37 @@ def a_leaf(
         return Refl()
     if special:
         return Refl()
-    if watched:
-        return Refl()
     if switching:
         return Refl()
-    if nameless:
-        if magazine:
-            if near:
-                return a_cell(live, traced, poisoned)
-            if legacy:
-                return a_cell(live, traced, poisoned)
-            if bound:
-                return a_cell(live, traced, poisoned)
-            return Refl()
+    if magazine:
+        if near:
+            return a_cell(live, traced, poisoned)
+        if legacy:
+            return a_cell(live, traced, poisoned)
+        if bound:
+            return a_cell(live, traced, poisoned)
         return Refl()
     return Refl()
 
 
 def ends_as_before(
-    immortal: Bool, weak: Bool, tracked: Bool, special: Bool, watched: Bool, switching: Bool, nameless: Bool, near: Bool, legacy: Bool, bound: Bool,
+    immortal: Bool, weak: Bool, tracked: Bool, special: Bool, switching: Bool, near: Bool, legacy: Bool, bound: Bool,
     live: Bool, magazine: Bool, traced: Bool, poisoned: Bool, tag: Tag,
 ) -> Eq[
-    ends_alone(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned, tag),
+    ends_alone(immortal, weak, tracked, special, switching, near, legacy, bound, live, magazine, traced, poisoned, tag),
     in_full(holds_items(tag) or immortal or weak or tracked or special,
-            frees_alone(watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)),
+            frees_alone(switching, near, legacy, bound, live, magazine, traced, poisoned)),
 ]:
     match tag:
         case Str():
-            return a_leaf(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)
+            return a_leaf(immortal, weak, tracked, special, switching, near, legacy, bound, live, magazine, traced, poisoned)
         case Int():
-            return a_leaf(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)
+            return a_leaf(immortal, weak, tracked, special, switching, near, legacy, bound, live, magazine, traced, poisoned)
         case Float():
-            return a_leaf(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)
+            return a_leaf(immortal, weak, tracked, special, switching, near, legacy, bound, live, magazine, traced, poisoned)
         case Bytes():
-            return a_leaf(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)
+            return a_leaf(immortal, weak, tracked, special, switching, near, legacy, bound, live, magazine, traced, poisoned)
         case Complex():
-            return a_leaf(immortal, weak, tracked, special, watched, switching, nameless, near, legacy, bound, live, magazine, traced, poisoned)
+            return a_leaf(immortal, weak, tracked, special, switching, near, legacy, bound, live, magazine, traced, poisoned)
         case _:
             return Refl()

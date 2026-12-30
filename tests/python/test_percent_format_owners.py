@@ -396,7 +396,6 @@ class PercentMemory:
             pcc_gc_store_root=self.drop, py_tls_exc_swap_slot=swap,
             pcc_py_gc_minor_graph_lock=lambda: self.park(),
             pcc_py_gc_minor_graph_unlock=lambda: None,
-            pcc_gc_note_slot_write_barrier=lambda *args: None,
             pcc_gc_take_slot=take_slot, pcc_gc_take_pinned_slot=take_pinned,
             pcc_platform_abort=lambda: pytest.fail('owner protocol abort'),
             py_clear_exception=lambda: setattr(self, 'pending', None),

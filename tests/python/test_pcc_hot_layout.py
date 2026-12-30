@@ -65,10 +65,10 @@ def test_words_of_one_group_may_share_a_line():
 
 
 def test_two_written_groups_on_one_line_conflict():
-    symbols = _table((0, "pcc_gc_debt_bytes"), (8, "pcc_gc_live_bytes"))
+    symbols = _table((0, "py_gc_tracked_count"), (8, "pcc_gc_scheduler_root_head"))
     found = TOOL.conflicts(TOOL.line_neighbours(symbols))
-    assert ("pcc_gc_debt_bytes", "pcc_gc_live_bytes", "another written group") in found
-    assert ("pcc_gc_live_bytes", "pcc_gc_debt_bytes", "another written group") in found
+    assert ("py_gc_tracked_count", "pcc_gc_scheduler_root_head", "another written group") in found
+    assert ("pcc_gc_scheduler_root_head", "py_gc_tracked_count", "another written group") in found
 
 
 def test_padding_and_folded_module_variables_are_not_neighbours():
@@ -102,7 +102,7 @@ def test_comparison_reports_only_a_changed_line_phase(shift, changed):
         # The data before these words grew by ``offset`` bytes: all three
         # move together, and the pool count sits just past a line boundary.
         return TOOL.line_neighbours(_table(
-            (offset + 100, "pcc_gc_mark_active"),
+            (offset + 100, "pcc_gc_live_bytes"),
             (offset + 120, "pcc_gc_object_node_free_head"),
             (offset + 136, "pcc_gc_object_node_free_count"),
         ))
@@ -111,7 +111,7 @@ def test_comparison_reports_only_a_changed_line_phase(shift, changed):
     assert bool(changes) is changed
     if changed:
         names = [name for name, _, _ in changes]
-        assert "pcc_gc_mark_active" in names
+        assert "pcc_gc_live_bytes" in names
 
 
 def test_every_hot_word_has_a_role_and_a_group():

@@ -144,7 +144,7 @@ class ErrorMemory(DecodeMemory):
                  pcc_gc_note_frame_leave_local=lambda slot: n['pcc_gc_frame_leave'](slot),
                  pcc_platform_abort=lambda: pytest.fail('exception root registration failed'),
                  py_handled_exception_slot=lambda: self.handled,
-                 pcc_gc_unpin=self.unpin, pcc_gc_note_write_barrier=lambda *_: None,
+                 pcc_gc_unpin=self.unpin, 
                  errno_message=self.errno_message,
                  # The model is a Unix runtime: its numbers are the public ones.
                  pcc_errno_public=lambda number: number)

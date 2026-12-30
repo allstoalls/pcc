@@ -36,7 +36,6 @@ class ActualLists:
             'pcc_threads_enabled': lambda: self.threads,
             'pcc_gc_alloc': self.allocate,
             'pcc_gc_pointer_is_managed': lambda p: int(isinstance(p, (Ptr, Obj))),
-            'pcc_gc_note_slot_write_barrier': lambda *args: None,
             'pcc_gc_publish_initialized': lambda *args: None,
             'py_gc_track': lambda *args: None,
             'pcc_gc_store_ptr': self.store,

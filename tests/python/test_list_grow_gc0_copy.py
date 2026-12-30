@@ -86,7 +86,6 @@ def _grow(backend):
         "_list_lock": lambda _list: memory.calls.append(("lock",)),
         "_list_unlock": lambda _list: memory.calls.append(("unlock",)),
         "pcc_gc_load_ptr": barrier_load,
-        "pcc_gc_note_slot_write_barrier": write_barrier,
         "load_ptr": memory.load, "load_i64": memory.load, "load_i32": memory.load,
         "store_ptr": memory.store, "store_i64": memory.store,
         "ptr_add": lambda pointer, offset: pointer + offset,

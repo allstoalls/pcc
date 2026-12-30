@@ -58,7 +58,6 @@ class Thread:
             ),
             "null": lambda: 0,
             "ptr_is_null": lambda value: int(value == 0),
-            "pcc_gc_note_slot_write_barrier": lambda *_: None,
             "pcc_gc_scheduler_root_register_handle": self.register,
             "pcc_gc_scheduler_root_unregister_handle": self.unregister,
             "pcc_py_gc_minor_graph_lock": lambda: self.events.append("graph_lock"),

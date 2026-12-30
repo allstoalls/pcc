@@ -56,7 +56,6 @@ OWNED_SYMBOLS = {
     "pcc_gc_mode_lease_release_shard",
     "pcc_gc_mode_lease_reserve_shard",
     "pcc_gc_mode_lease_shard_index",
-    "pcc_gc_notice_callback_pin",
     "pcc_gc_object_is_address_pinned",
     "pcc_gc_object_is_known_no_lock",
     "pcc_gc_object_is_known_stable",
@@ -96,9 +95,7 @@ RAW_FUNCTION_IMPORTS = {
 RAW_GLOBAL_IMPORTS = {
     "pcc_diagnostics_runtime_log_fast_state",
     "pcc_gc_backend_frozen",
-    "pcc_gc_callback_candidate_pin_dirty",
     "pcc_gc_config_initialized",
-    "pcc_gc_mark_active",
     "pcc_gc_pins_inert",
     "pcc_gc_refcount_atomic",
     "pcc_gc_refcount_provenance_probe",

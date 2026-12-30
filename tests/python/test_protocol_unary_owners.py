@@ -224,7 +224,6 @@ class UnaryOwnerModel:
                    pcc_gc_root_copy_borrowed_lease=self.copy, pcc_gc_store_root=self.drop,
                    pcc_py_gc_minor_graph_lock=lambda: self.park('graph-lock'),
                    pcc_py_gc_minor_graph_unlock=lambda: None,
-                   pcc_gc_note_slot_write_barrier=lambda owner, slot, value: None,
                    pcc_gc_load_ptr=load_gc,
                    pcc_gc_take_slot=take_slot, py_tls_exc_swap_slot=swap,
                    py_clear_exception=lambda: setattr(self, 'pending', None),

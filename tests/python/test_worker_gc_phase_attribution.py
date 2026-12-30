@@ -40,7 +40,6 @@ def test_worker_gc_phase_monotonic_width_and_gauges(monkeypatch):
     timer.begin(9, 'frontend_generate')
     for metric in values:
         values[metric] = 107
-    values[6] = 20  # debt is an end gauge, can decrease
     timer.complete(9, 'frontend_generate')
     assert reads == list(memory._WORKER_GC_COUNTER_IDS) * 2
     assert 'gc_scope=process gc_snapshot=non_atomic' in seen[-1]
@@ -48,22 +47,21 @@ def test_worker_gc_phase_monotonic_width_and_gauges(monkeypatch):
     assert 'gc_wide_delta_ok=1 gc_event_delta_ok=1' in seen[-1]
     assert 'gc_allocations_delta=7' in seen[-1]
     assert 'gc_stw_sum_us_delta=7' in seen[-1]
-    assert 'gc_debt_bytes_end=20' in seen[-1] and 'gc_debt_bytes_delta=' not in seen[-1]
     assert 'gc_max_stw_us_since_reset_end=107' in seen[-1]
     timer.begin(10, 'infer')
-    values[2] = 1  # event32 decrease invalidates event group
+    values[3] = 1  # event32 decrease invalidates event group
     values[120] = 108
     timer.complete(10, 'infer')
     assert 'gc_wide_delta_ok=1 gc_event_delta_ok=0' in seen[-1]
-    assert 'gc_read_barriers_delta=' not in seen[-1]
+    assert 'gc_safepoints_delta=' not in seen[-1]
     assert 'gc_allocations_delta=0' in seen[-1]
     assert 'gc_stw_sum_us_delta=1' in seen[-1]
     timer.begin(11, 'ast')
-    values[5] = -1  # invalid wide value, events still valid
+    values[32] = -1  # invalid wide value, events still valid
     timer.complete(11, 'ast')
     assert 'gc_wide_delta_ok=0 gc_event_delta_ok=1' in seen[-1]
     assert 'gc_stw_sum_us_delta=' not in seen[-1]
-    values[5] = 100
+    values[32] = 100
     values[0] = 2147483646
     timer.begin(12, 'ast')
     values[0] = 2147483651  # actual allocation sharded i64, not event32

@@ -25,14 +25,11 @@ from pcc.runtime.py.py_abi_constants import (
 )
 from pcc.unsafe import (
     define_global_i64_array,
-    atomic_cas_i32,
     atomic_cas_i64,
     atomic_load_i32,
     atomic_load_i64,
     atomic_rmw_i32,
     atomic_rmw_i64,
-    atomic_store_i32,
-    atomic_store_i64,
     define_thread_local_ptr_null,
     define_global_i64,
     define_global_null_ptr_array,
@@ -51,7 +48,6 @@ from pcc.unsafe import (
     ptr_eq,
     ptr_is_null,
     ptr_to_int,
-    store_i32,
     store_i64,
     store_ptr,
 )
@@ -64,9 +60,6 @@ pcc_gc_object_index_find = extern("pcc_gc_object_index_find", (c_ptr,), c_ptr)
 pcc_gc_object_index_find_stable = extern(
     "pcc_gc_object_index_find_stable", (c_ptr,), c_ptr
 )
-pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
-py_decref = extern("py_decref", (c_ptr,), c_void)
-py_incref = extern("py_incref", (c_ptr,), c_void)
 pcc_gc_config_ensure = extern("pcc_gc_config_ensure", (), c_int64)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
@@ -485,7 +478,6 @@ def _foreign_lease_acquire(slot, borrowed: i64) -> i64:
             if observed == active:
                 if status == 1:
                     store_i64(node, 80, load_i64(node, 80) + 1)
-                    _notice_callback_pin(flags)
                 break
             active = observed
     pcc_py_gc_minor_graph_unlock()
@@ -792,20 +784,6 @@ def pcc_gc_metric_store_count() -> i64:
     return pcc_gc_metric_shard_sum(16)
 
 
-# Candidate and callback-phase flags are stable until a cooperative stop.
-# Only an owning transition on a pending candidate needs to notify the
-# stopped callback remark. There is no per-write journal.
-_CALLBACK_PIN_CANDIDATE = 1024
-_CALLBACK_PIN_MARK_WINDOW = 2
-
-
-@c_abi_export("pcc_gc_notice_callback_pin")
-def _notice_callback_pin(flags: i64) -> None:
-    if ((flags & _CALLBACK_PIN_CANDIDATE) != 0
-            and atomic_load_i32(global_addr("pcc_gc_mark_active"), 0, "acquire") == _CALLBACK_PIN_MARK_WINDOW):
-        atomic_store_i32(global_addr("pcc_gc_callback_candidate_pin_dirty"), 0, 1, "release")
-
-
 @c_abi_export("pcc_gc_reassert_pin")
 def pcc_gc_reassert_pin(obj) -> None:
     """Set the Boolean header pin without changing the balance metric.
@@ -814,8 +792,7 @@ def pcc_gc_reassert_pin(obj) -> None:
     flag (or transfer the raw pin on a result), not the normal pin API.
     The caller has already validated the header.
     """
-    previous: i64 = atomic_rmw_i32("or", obj, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_GC_PINNED, "relaxed")
-    _notice_callback_pin(previous)
+    atomic_rmw_i32("or", obj, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_GC_PINNED, "relaxed")
 
 
 # Pin acquisition/release must not park before touching their raw object arg.

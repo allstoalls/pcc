@@ -16,8 +16,6 @@ class DeallocationModel(FinalizerModel):
         self.weakref_live = True
         self.freed = False
         self.tracked = []
-        # pcc_gc_free_watch_begin/end records: [object, noted].
-        self.watches = []
         super().__init__(resurrect=resurrect, pending=pending, provenance_probe=provenance_probe)
         self.tag = tag
         self.store(1000, 8, tag)
@@ -36,9 +34,6 @@ class DeallocationModel(FinalizerModel):
             pcc_capi_is_cext_type_tag=lambda value: int(value >= 65536),
             py_weakref_invalidate=self.invalidate,
             pcc_gc_note_object_freeing=self.note_freeing,
-            GC_FREE_WATCH_BYTES=24,
-            pcc_gc_free_watch_begin=self.watch_begin,
-            pcc_gc_free_watch_end=self.watch_end,
             py_gc_untrack=lambda value: self.lifecycle.append('untrack'),
             PY_FLAG_GC_TRACKED=2,
             py_gc_track=self.tracked.append,
@@ -66,18 +61,6 @@ class DeallocationModel(FinalizerModel):
 
     def note_freeing(self, value):
         self.lifecycle.append('metadata')
-        if self.watches and self.watches[-1][0] == value:
-            self.watches[-1][1] = True
-
-    def watch_begin(self, record, value):
-        self.watches.append([value, False])
-
-    def watch_end(self, record):
-        value, noted = self.watches.pop()
-        # A watch directly inside one of the same object hands its outcome out.
-        if noted and self.watches and self.watches[-1][0] == value:
-            self.watches[-1][1] = True
-        return int(noted)
 
     def invalidate(self, value):
         assert value == 1000

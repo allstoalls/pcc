@@ -64,7 +64,6 @@ class Retirement:
             memset=self.zero, pcc_py_gc_minor_graph_lock=self.lock,
             pcc_py_gc_minor_graph_unlock=self.unlock,
             pcc_gc_note_store=self.note_store,
-            pcc_gc_note_slot_write_barrier=self.barrier,
             # This model observes retirement ordering, not barrier policy.
             # Both barrier entries must execute while its graph lock is held.
             pcc_gc_backend4_note_heap_store_locked=self.barrier,

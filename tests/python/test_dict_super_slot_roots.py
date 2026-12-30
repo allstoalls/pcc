@@ -57,7 +57,6 @@ class DictMemory(Memory):
             "i64": int,
             "global_addr": self.global_addr,
             "pcc_gc_root_copy_borrowed_lease": self.copy,
-            "pcc_gc_note_slot_write_barrier": lambda *_: None,
             "pcc_gc_pointer_is_managed": lambda obj: int(isinstance(obj, Object)),
             "pcc_capi_is_cext_type_tag": lambda _: 0,
             "pcc_gc_store_ptr_plan_init": self.plan_init,

@@ -21,7 +21,6 @@ extern int64_t pcc_gc_visit_object_slots_slice(
 
 static PyObject *roots[5]; /* pair, sender, receiver, task, ordinary list */
 static PyObject *payload_identity; /* non-owning address, observed while live */
-static int64_t watch[3];
 static int capacity, sent, received, sender_finished, closed_branch;
 
 static PyObject *pointer_word(PyObject *o, int offset) {
@@ -77,7 +76,6 @@ static int64_t sender_resume(PyObject *thread,PyObject *continuation) {
     if(!payload)return -1;
     py_list_append(payload,payload);
     payload_identity=payload;
-    pcc_gc_free_watch_begin(watch,payload);
     int64_t result=py_virtual_thread_channel_send_begin(thread,roots[1],payload);
     py_decref(payload);
     ++sent;
@@ -187,9 +185,9 @@ int main(int argc,char **argv) {
        full verdict must then reclaim exactly that remaining object. */
     int64_t managed=pcc_gc_pointer_is_managed(payload_identity);
     int64_t exact=py_gc_collect(),exact_again=py_gc_collect();
-    int64_t noted=pcc_gc_free_watch_end(watch);
-    if(freed+exact!=1||again!=0||exact_again!=0||noted!=1||(freed==0&&!managed)) {
-        printf("reclaim diagnostic young=%lld again=%lld managed=%lld exact=%lld exact_again=%lld noted=%lld\n",(long long)freed,(long long)again,(long long)managed,(long long)exact,(long long)exact_again,(long long)noted);
+    int64_t left=pcc_gc_pointer_is_managed(payload_identity);
+    if(freed+exact!=1||again!=0||exact_again!=0||left!=0||(freed==0&&!managed)) {
+        printf("reclaim diagnostic young=%lld again=%lld managed=%lld exact=%lld exact_again=%lld left=%lld\n",(long long)freed,(long long)again,(long long)managed,(long long)exact,(long long)exact_again,(long long)left);
         return 28;
     }
     printf("capacity=%d closed=%d reclaimed once young=%lld exact=%lld\n",capacity,closed_branch,(long long)freed,(long long)exact);

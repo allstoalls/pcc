@@ -33,7 +33,6 @@ class HandoffModel(Model):
             pcc_gc_store_root_plan_init=self.plan_init,
             pcc_gc_store_root_plan_commit_locked=self.plan_commit,
             pcc_gc_store_root_plan_finish=self.plan_finish,
-            pcc_gc_note_slot_write_barrier=self.barrier,
             pcc_gc_load_borrowed_ptr=lambda owner, slot: self.borrowed_load(slot),
             ptr_add=lambda pointer, offset: pointer + offset,
             # The one collector's counted copy increments the header count.

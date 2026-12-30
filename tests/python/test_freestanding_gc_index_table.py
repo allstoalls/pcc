@@ -16,8 +16,6 @@ INDEX_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_index_table.py"
 INDEX_DEPENDENCIES = Path(__file__).with_name("fixtures") / "gc_index_native_dependencies.c"
 
 PUBLIC_SYMBOLS = {
-    "pcc_gc_forwarding_table_publish_prepared",
-    "pcc_gc_forwarding_table_publish_record",
     "pcc_gc_frame_index_clear",
     "pcc_gc_frame_index_find",
     "pcc_gc_frame_index_insert",
@@ -26,10 +24,6 @@ PUBLIC_SYMBOLS = {
     "pcc_gc_frame_index_remove",
     "pcc_gc_frame_index_replace",
     "pcc_gc_frame_index_replace_preallocated",
-    "pcc_gc_identity_index_clear",
-    "pcc_gc_identity_index_find",
-    "pcc_gc_identity_index_insert",
-    "pcc_gc_identity_index_remove",
     "pcc_gc_index_published_cell",
     "pcc_gc_index_py_clear",
     "pcc_gc_index_py_find",
@@ -147,7 +141,6 @@ extern int64_t pcc_py_gc_managed_pointer_count;
     void *prefix##_remove(void *key); \
     void prefix##_clear(void)
 
-DECL_INDEX(pcc_gc_identity_index);
 DECL_INDEX(pcc_gc_frame_index);
 void *pcc_gc_frame_index_replace(void *key, void *node);
 int64_t pcc_gc_frame_index_plan_capacity(int64_t extra);
@@ -299,9 +292,6 @@ int main(void) {
 
     {
         void *key = (void *)(uintptr_t)0x8000;
-        if (pcc_gc_identity_index_insert(key, &nodes[2]) != 1) return 74;
-        if (pcc_gc_identity_index_find(key) != &nodes[2]) return 75;
-        pcc_gc_identity_index_clear();
 
     }
 

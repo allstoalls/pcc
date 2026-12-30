@@ -159,7 +159,6 @@ class WeakBatch:
             "pcc_weakref_layer_snapshot_active": 0xE008,
             "pcc_weakref_layer_snapshot_dirty": 0xE010,
             "pcc_gc_backend_selected": 0xE018,
-            "pcc_gc_nonmoving_count_free": 0xE020,
             "pcc_weak_target_dir_disabled": 0xE028,
             "pcc_weak_reverse_cap": 0xE030,
             "pcc_weak_target_slots": 0xE038,

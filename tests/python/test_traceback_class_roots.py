@@ -54,7 +54,6 @@ class Model:
             py_runtime_error_if_unset_abi=self.set_error,
             py_class_new_builtin=self.construct,
             atomic_rmw_i32=self.atomic,
-            pcc_gc_note_slot_write_barrier=lambda owner, slot, value: self.check(value),
             py_cleanup_one_root_preserving_exception=self.clear,
             pcc_gc_foreign_lease_acquire=self.acquire,
             py_cleanup_one_lease_preserving_exception=self.release,

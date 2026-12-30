@@ -52,7 +52,6 @@ class BufferModel:
             pcc_gc_resolve_borrowed_root_slot_unlocked=self.load,
             pcc_gc_root_copy=self.root_copy, pcc_gc_root_copy_borrowed=self.root_copy,
             pcc_gc_root_move=self.move, pcc_gc_store_root=self.clear_root,
-            pcc_gc_note_slot_write_barrier=self.barrier,
             pcc_py_gc_minor_graph_lock=self.boundary, pcc_py_gc_minor_graph_unlock=self.boundary,
             pcc_gc_pin=self.pin, pcc_gc_take_pinned_slot=self.take,
             pcc_gc_take_slot=self.take_slot,

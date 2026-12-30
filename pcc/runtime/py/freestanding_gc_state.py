@@ -18,7 +18,6 @@ __pcc_freestanding__ = True
 
 # A layered callback stop may skip the pin walk only if the current window
 # installed no candidate pin through the shared root-owner protocol.
-define_global_i32("pcc_gc_callback_candidate_pin_dirty", 0)
 
 
 # Backend-0 cycle collector and public gc-module policy.
@@ -34,13 +33,8 @@ define_global_i32("pcc_gc_backend_frozen", 0)
 # without the refcount provenance probe. Set with pcc_gc_backend_frozen,
 # before the first object exists, and never changed afterwards.
 define_global_i32("pcc_gc_list_container_mode", 0)
-# 1 once any thread has armed a free watch (pcc_gc_free_watch_begin); never
-# cleared. While it is 0 a terminal free skips the watch's thread-local
-# evidence.
-define_global_i32("pcc_gc_free_watch_used", 0)
 # Never set by the one collector: list entries need native activation frames
 # (py_list_native_entry).
-define_global_i32("pcc_gc_nonmoving_count_free", 0)
 # 1 for header-only tracking. Cold stopped-world views build nodes from the
 # live objects carrying the flag. Fixed when the runtime is configured.
 define_global_i32("pcc_gc_tracking_flag_mode", 0)
@@ -233,7 +227,6 @@ define_global_i32("pcc_gc_config_initialized", 0)
 # take their plain loads on 0. Nothing stores it since the moving collectors
 # and their refresh were removed; an initial 1 sent every compiled object
 # load through a pcc_gc_load_ptr call.
-define_global_i32("pcc_gc_read_barrier_enabled", 0)
 define_global_i32("pcc_gc_cycle_frame_roots_enabled", 0)
 # 1 while compiled frames register nothing: the configuration is parsed,
 # backend 0 is selected and its frame roots are off. Republished wherever
@@ -249,12 +242,9 @@ define_global_i64_array(
 # service is not bounded by anything an i32 covers.
 define_global_i64("pcc_gc_unmanaged_refcount_ops", 0)
 define_global_i32("pcc_gc_refcount_provenance_probe_reported", 0)
-define_global_i32("pcc_gc_metric_store", 0)
-define_global_i32("pcc_gc_metric_load", 0)
 define_global_i32("pcc_gc_metric_safepoint", 0)
 # Recorded collector-call totals can exceed 2**31 during one compiler link.
 # These are independent scalar symbols, not offsets within a packed layout.
-define_global_i64("pcc_gc_metric_step", 0)
 define_global_i64("pcc_gc_metric_max_pause_us", 0)
 define_global_i64("pcc_gc_metric_pause_count", 0)
 define_global_i64("pcc_gc_metric_pause_sum_us", 0)
@@ -272,33 +262,10 @@ define_global_i64("pcc_gc_metric_collection_stw_hist1", 0)
 define_global_i64("pcc_gc_metric_collection_stw_hist2", 0)
 define_global_i64("pcc_gc_metric_collection_stw_hist3", 0)
 # Completed local sweep phases; only candidate timing excludes its entry lock wait.
-define_global_i64("pcc_gc_metric_sweep_candidate_calls", 0)
-define_global_i64("pcc_gc_metric_sweep_candidate_nodes", 0)
-define_global_i64("pcc_gc_metric_sweep_candidate_work", 0)
-define_global_i64("pcc_gc_metric_sweep_candidate_sum_us", 0)
-define_global_i64("pcc_gc_metric_sweep_pass0_calls", 0)
-define_global_i64("pcc_gc_metric_sweep_pass0_nodes", 0)
-define_global_i64("pcc_gc_metric_sweep_pass0_work", 0)
-define_global_i64("pcc_gc_metric_sweep_pass0_sum_us", 0)
-define_global_i64("pcc_gc_metric_sweep_pass1_calls", 0)
-define_global_i64("pcc_gc_metric_sweep_pass1_nodes", 0)
-define_global_i64("pcc_gc_metric_sweep_pass1_work", 0)
-define_global_i64("pcc_gc_metric_sweep_pass1_sum_us", 0)
-define_global_i64("pcc_gc_metric_sweep_pass2_calls", 0)
-define_global_i64("pcc_gc_metric_sweep_pass2_nodes", 0)
-define_global_i64("pcc_gc_metric_sweep_pass2_work", 0)
-define_global_i64("pcc_gc_metric_sweep_pass2_sum_us", 0)
-define_global_i64("pcc_gc_metric_sweep_recheck_calls", 0)
-define_global_i64("pcc_gc_metric_sweep_recheck_nodes", 0)
-define_global_i64("pcc_gc_metric_sweep_recheck_work", 0)
-define_global_i64("pcc_gc_metric_sweep_recheck_sum_us", 0)
 # Completed contended outer graph-lock acquisitions, classified by call site.
 define_global_i64("pcc_gc_metric_graph_wait_other_count", 0)
 define_global_i64("pcc_gc_metric_graph_wait_other_sum_us", 0)
 define_global_i64("pcc_gc_metric_graph_wait_other_max_us", 0)
-define_global_i64("pcc_gc_metric_graph_wait_barrier_count", 0)
-define_global_i64("pcc_gc_metric_graph_wait_barrier_sum_us", 0)
-define_global_i64("pcc_gc_metric_graph_wait_barrier_max_us", 0)
 define_global_i64("pcc_gc_metric_graph_wait_allocation_count", 0)
 define_global_i64("pcc_gc_metric_graph_wait_allocation_sum_us", 0)
 define_global_i64("pcc_gc_metric_graph_wait_allocation_max_us", 0)
@@ -307,7 +274,6 @@ define_global_i64("pcc_gc_metric_graph_wait_store_sum_us", 0)
 define_global_i64("pcc_gc_metric_graph_wait_store_max_us", 0)
 # Byte accounting must cover a heap and allocation debt beyond 2 GiB.
 # The public byte-count APIs are i64; retain that width in raw state too.
-define_global_i64("pcc_gc_debt_bytes", 0)
 define_global_i32("pcc_gc_auto_step_pending", 0)
 define_global_i64("pcc_gc_live_bytes", 0)
 # Bytes the last completed tracing mark found reachable (Go's heap marked):
@@ -315,35 +281,16 @@ define_global_i64("pcc_gc_live_bytes", 0)
 define_global_i32("pcc_gc_pause", 1000)
 define_global_i32("pcc_gc_stepmul", 10000)
 define_global_i64("pcc_gc_debt_threshold_override", 0)
-define_global_i32("pcc_gc_explicit_collect_active", 0)
 
 # Counters of removed collectors: telemetry still answers 0 for them.
 define_global_i32("pcc_gc_minor_heap_size", 1048576)
 define_global_i32("pcc_gc_minor_alloc_max", 256)
-define_global_i32("pcc_gc_minor_allocations", 0)
-define_global_i32("pcc_gc_minor_collections", 0)
-define_global_i32("pcc_gc_minor_bytes", 0)
-define_global_i32("pcc_gc_cms_worker_starts", 0)
-define_global_i32("pcc_gc_cms_queue_pushes", 0)
-define_global_i32("pcc_gc_cms_worker_drains", 0)
-define_global_i32("pcc_gc_cms_mutator_assists", 0)
-define_global_i32("pcc_gc_cms_worker_traces", 0)
-define_global_i32("pcc_gc_minor_arena_refills", 0)
-define_global_i32("pcc_gc_minor_arena_bumps", 0)
-define_global_i32("pcc_gc_minor_arena_fallbacks", 0)
-define_global_i32("pcc_gc_cms_worker_stops", 0)
-define_global_i32("pcc_gc_cms_wb_flushes", 0)
 
-define_global_i32("pcc_gc_relocation_forwards", 0)
-define_global_i32("pcc_gc_relocation_barrier_forwards", 0)
-define_global_i32("pcc_gc_relocation_pin_rejects", 0)
 
 # Raw linked structures and root registries.
 define_global_ptr_null("pcc_gc_last_alloc")
-define_global_ptr_null("pcc_gc_identity_head")
 define_global_ptr_null("pcc_gc_object_node_free_head")
 define_global_i32("pcc_gc_object_node_free_count", 0)
-define_global_i32("pcc_gc_mark_active", 0)
 define_global_i32("pcc_gc_cycle_requested", 0)
 # The finish commit at which a walk found no sweep candidate; -1: none yet.
 # The finish commit at which GC4 last selected relocation pages; -1: none.
