@@ -4125,6 +4125,41 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.classes.metaclass-preparation",
+      "title": "Preparing a class namespace through a runtime metaclass",
+      "chapter_ids": [
+        "compound.class-definitions",
+        "datamodel.customizing-class-creation",
+        "datamodel.descriptor-invocation"
+      ],
+      "scope": "A class statement that invokes the selected metaclass looks up __prepare__ once, including inherited class methods in runtime class namespaces and hooks on callable instances. An absent hook supplies a fresh dictionary. Other lookup errors and exceptions from the hook propagate before the class body runs. A non-mapping result from a callable instance reports the generic metaclass name.",
+      "tests": [
+        "tests/python/test_metaclass_prepare.py::test_prepare_lookup_distinguishes_absence_from_lookup_errors",
+        "tests/python/test_metaclass_prepare.py::test_class_statements_match_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:da7037dc1c7a70261ba16190b655622b4695c0ab0aeb9de63e15c128363bd2da",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/namespace_class_lowering.py",
+            "sha256": "69ceaa4b45f68da82e91f997f987bd74a32d6aec25a982cdd83b040558eaf317"
+          },
+          {
+            "path": "pcc/runtime/py/py_class.py",
+            "sha256": "a0c6dd11bd59902ec6b72f2cd1105ab5343a97ec3d9cfc6398d446a91577bfaf"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
+            "sha256": "bbab0499363f199124436c8c78ee4b685fa8801731dcbc4bc5cb3252deb03e6b"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

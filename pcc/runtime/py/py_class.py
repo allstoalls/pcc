@@ -5674,7 +5674,10 @@ def _check_prepared_namespace(metaclass, namespace) -> int:
     if ptr_is_null(shown) != 0:
         return -1
     parts = stack_alloc(3 * C_POINTER_SIZE)
-    store_ptr(parts, 0, load_ptr(metaclass, PYCLASSOBJECT_NAME_OFFSET))
+    owner_name = cstr("<metaclass>")
+    if _ptr_is_class(metaclass):
+        owner_name = load_ptr(metaclass, PYCLASSOBJECT_NAME_OFFSET)
+    store_ptr(parts, 0, owner_name)
     store_ptr(parts, C_POINTER_SIZE, cstr(".__prepare__() must return a mapping, not "))
     store_ptr(parts, 2 * C_POINTER_SIZE, py_str_utf8(shown))
     _super_raise_message(3, parts, 3)
@@ -5974,11 +5977,16 @@ def py_metaclass_prepare(metaclass, name, bases, keywords):
     ``keywords`` is a dict or None. A new reference, or NULL with an
     exception set.
     """
-    if not _ptr_is_class(metaclass) or ptr_is_null(_class_lookup_in_mro(metaclass, cstr("__prepare__"))) != 0:
-        return py_dict_new()
-    hook = py_obj_getattr(metaclass, cstr("__prepare__"))
+    # A metaclass can be a callable object. A class built by type() can
+    # also hold the descriptor only in its namespace. Look up the hook
+    # once and distinguish an absent attribute from a failing call.
+    hook = py_obj_getattr_maybe(metaclass, cstr("__prepare__"))
     if ptr_is_null(hook) != 0:
-        return null()
+        if py_err_occurred() != 0:
+            if py_exc_matches(py_current_exception(), py_exc_builtin_class(6)) == 0:
+                return null()
+            py_clear_exception()
+        return py_dict_new()
     namespace = null()
     args = py_tuple_new(2)
     if ptr_is_null(args) == 0:

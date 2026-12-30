@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from tests.python.runtime_body_model import RUNTIME, load_functions
 from tests.python.test_unproven_receiver_field_access import _run_both
 
 _METHOD = '''
@@ -192,6 +193,112 @@ print(Bare.__module__, Own.__module__, Own.where, sorted(Conditional.__dict__))
 '''
 
 
+@pytest.mark.parametrize("failure", [None, AttributeError, LookupError])
+def test_prepare_lookup_distinguishes_absence_from_lookup_errors(failure):
+    """Look up the hook once even when the static method table has no entry."""
+    missing, meta, hook = object(), object(), object()
+    lookups, releases, pending = [], [], []
+    prepared = {"marker": 1}
+
+    def lookup(receiver, key):
+        lookups.append((receiver, key))
+        if failure is not None:
+            pending.append(failure())
+            return missing
+        return hook
+
+    env = {
+        "null": lambda: missing, "ptr_is_null": lambda value: value is missing,
+        "cstr": lambda name: name, "_ptr_is_class": lambda obj: False,
+        "py_obj_getattr_maybe": lookup, "py_err_occurred": lambda: bool(pending),
+        "py_current_exception": lambda: pending[0], "py_clear_exception": pending.clear,
+        "py_exc_builtin_class": lambda kind: {6: AttributeError}[kind], "py_exc_matches": isinstance,
+        "py_tuple_new": lambda count: [None] * count, "py_tuple_set_item": list.__setitem__,
+        "py_obj_call": lambda fn, args, kw: prepared if (fn, args, kw) == (hook, ["C", ()], {}) else missing,
+        "py_decref": releases.append, "py_dict_new": dict, "_check_prepared_namespace": lambda cls, ns: 0,
+    }
+    load_functions(RUNTIME / "py_class.py", {"py_metaclass_prepare"}, env)
+    result = env["py_metaclass_prepare"](meta, "C", (), {})
+    assert lookups == [(meta, "__prepare__")]
+    if failure is LookupError:
+        assert result is missing and len(pending) == 1 and type(pending[0]) is LookupError
+    elif failure is AttributeError:
+        assert result == {} and not pending
+    else:
+        assert result is prepared and not pending
+    assert releases == ([] if failure else [["C", ()], hook])
+
+
+_DYNAMIC_HOOKS = '''
+def create_namespace(mcls, name, bases):
+    print("visited", mcls.__name__, name, len(bases))
+    return {"seed": 6}
+
+Parent = type("Parent", (type,), {"__prepare__": classmethod(create_namespace)})
+Child = type("Child", (Parent,), {})
+
+class One(metaclass=Child):
+    first = seed + 1
+
+print(One.first)
+
+
+class Factory:
+    def __prepare__(self, name, bases):
+        return {"ready": name}
+
+    def __call__(self, name, bases, ns):
+        return type(name, bases, ns)
+
+
+class Two(metaclass=Factory()):
+    second = ready
+
+print(Two.second)
+
+
+class Invalid(Factory):
+    def __prepare__(self, name, bases):
+        return 1
+
+
+try:
+    class Bad(metaclass=Invalid()):
+        pass
+except TypeError as error:
+    print(error)
+
+
+class Lookup:
+    def __get__(self, instance, owner):
+        print("lookup")
+        raise RuntimeError("lookup error")
+
+
+class Raises(type):
+    __prepare__ = Lookup()
+
+
+try:
+    class Missing(metaclass=Raises):
+        print("unreachable")
+except RuntimeError as error:
+    print(error)
+
+
+class Broken(Factory):
+    def __prepare__(self, name, bases):
+        raise AttributeError("inside hook")
+
+
+try:
+    class NoBody(metaclass=Broken()):
+        print("unreachable")
+except AttributeError as error:
+    print(error)
+'''
+
+
 @pytest.mark.parametrize("program, library", (
     (_METHOD + _HOOK_RUNS, None),
     ("from lib import prepared_method\n" + _HOOK_RUNS, _METHOD),
@@ -199,8 +306,9 @@ print(Bare.__module__, Own.__module__, Own.where, sorted(Conditional.__dict__))
     (_NOT_A_MAPPING, None),
     (_DATA_DESCRIPTOR, None),
     (_SEEN_BY_THE_MAPPING, None),
+    (_DYNAMIC_HOOKS, None),
 ), ids=("own-method", "imported-method", "inherited-new", "not-a-mapping", "data-descriptor",
-        "seen-by-the-mapping"))
+        "seen-by-the-mapping", "dynamic-hooks"))
 def test_class_statements_match_cpython(tmp_path, threaded_pcc_runtime_archive, program, library):
     names = ["main"]
     (tmp_path / "main.py").write_text(program, encoding="utf-8")
