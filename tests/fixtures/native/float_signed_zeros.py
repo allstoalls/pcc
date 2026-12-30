@@ -8,7 +8,8 @@ print(pw(-1e-200, 3), pw(-1e-200, 3.0), math.pow(-1e-200, 3), pw(-2.0, -1075), p
 print(fm(-4.0, 2.0), fm(-6.5, 0.5), fm(4.0, -2.0), mo(-4.0, 2.0), mo(4.0, -2.0), fm(-0.0, 1.0))
 print(float("-1e-400"), float("-0"), float("-0x1p-1076".replace("0x1p-1076", "0.0")), float.fromhex("-0x1p-1076"), float.fromhex("-0x1p-1074"))
 for f in (math.sin, math.tan, math.asin, math.atan, math.sinh, math.tanh, math.asinh, math.atanh, math.expm1, math.log1p, math.cbrt, math.erf, math.sqrt, math.fabs, math.ceil, math.floor, math.trunc):
-    print(f.__name__, *(f(x) for x in (-0.0, -5e-324, -1e-310, -1e-20) if not (f is math.sqrt and x < 0)))
+    # The last digit of a cube root depends on the C library.
+    print(f.__name__, *(f(x) if f is not math.cbrt else "%.14g" % f(x) for x in (-0.0, -5e-324, -1e-310, -1e-20) if not (f is math.sqrt and x < 0)))
 print(math.ldexp(-1.0, -1080), math.ldexp(-1.0, -1075), math.ldexp(-1.0, -1074), math.remainder(-4.0, 2.0), math.remainder(-3.0, 2.0), math.copysign(0.0, -1.0), math.modf(-3.0), math.modf(-0.0), math.frexp(-0.0), math.nextafter(-5e-324, 0.0))
 print(round(-0.4), round(-0.4, 0), round(-0.004, 2), -0.0 + 0.0, -0.0 - 0.0, -1e-200 * 1e-200, math.fsum([-0.0]), math.prod([-0.0, 1.0]), sum([-0.0]), math.hypot(-0.0), math.exp2(-1080), math.lgamma(1.0))
 print(pw(-1e-200, 3), pw(-1e-200, 3.0), math.pow(-1e-200, 3.0), pw(1e-200, 3), pw(-1e-200, 5))

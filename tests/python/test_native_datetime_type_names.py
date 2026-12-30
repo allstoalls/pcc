@@ -2,6 +2,7 @@
 
 ``timedelta(numpy.int8(1))`` said "int8" where CPython says "numpy.int8".
 """
+import importlib.util
 import subprocess
 import sys
 
@@ -24,6 +25,9 @@ for value in ("x", Text("x"), collections.deque(), decimal.Decimal(1), re.compil
         except TypeError as error:
             print(error)
 '''
+if importlib.util.find_spec("_decimal") is None:
+    # This CPython falls back to the Python class, which has a bare name.
+    PROGRAM = PROGRAM.replace("decimal.Decimal(1), ", "")
 
 
 @pytest.mark.integration

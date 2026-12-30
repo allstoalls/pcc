@@ -28,7 +28,9 @@ for name in ("acos acosh asin asinh atan atanh cos cosh exp log log10 sin sinh s
     function = getattr(cmath, name)
     print(name, function.__name__, function.__doc__.splitlines()[0])
     for real in VALUES:
-        print(" ", *(result(function, complex(real, imag)) for imag in VALUES))
+        # glibc reports the underflow of an angle, and CPython then raises OverflowError.
+        print(" ", *(result(function, complex(real, imag)) for imag in VALUES
+                     if name not in ("phase", "polar") or not (imag and real and math.isfinite(real) and imag / real == 0)))
 for z in (complex(2, 3), complex(-1, 0.5), 0j, complex(1, 0)):
     for w in (complex(10, 0), complex(0.5, 2), 0j, complex(1, 0), 2):
         print(result(cmath.log, z, w), result(cmath.isclose, z, w), result(cmath.rect, z.real, abs(w)))

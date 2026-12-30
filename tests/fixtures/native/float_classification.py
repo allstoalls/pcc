@@ -14,8 +14,8 @@ def result(function, *arguments):
 
 
 for x in VALUES:
-    print(x, math.isnormal(x), math.issubnormal(x), math.signbit(x), [math.fmax(x, y) for y in VALUES],
-          [math.fmin(x, y) for y in VALUES])
+    print(x, math.isnormal(x), math.issubnormal(x), math.signbit(x), [math.fmax(x, y) for y in VALUES if x or y],
+          [math.fmin(x, y) for y in VALUES if x or y])  # C leaves the sign of two zeros open
 for x in VALUES:
     for y in VALUES:
         print(*(result(math.fma, x, y, z) for z in VALUES))

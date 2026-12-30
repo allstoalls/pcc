@@ -40,6 +40,8 @@ _PROVIDER_PLATFORMS = {
     "_sys_windows": ("win32",),
     "_termios_darwin": ("darwin",),
     "_termios_linux": ("linux",),
+    "_syslog_darwin": ("darwin",),
+    "_syslog_linux": ("linux",),
     "_time_darwin": ("darwin",),
     "_time_linux": ("linux",),
     "_time_posix": _POSIX,

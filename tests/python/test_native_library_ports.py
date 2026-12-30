@@ -236,10 +236,13 @@ for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_mo
               "builtin_functions", "builtin_type_dir"):
     _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform != "win32":
-    for _name in ("ctypes_module", "curses_module", "faulthandler_module", "file_control", "mmap_module", "multiprocessing_c_modules", "multiprocessing_module", "readline_module", "signal_module", "sqlite3_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener", "threading_fork", "fork_beside_threads", "fork_with_processes", "blocked_files"):
+    for _name in ("faulthandler_module", "file_control", "mmap_module", "multiprocessing_c_modules", "multiprocessing_module", "signal_module", "system_log", "terminal_control", "posix_subprocess", "logging_config_listener", "threading_fork", "fork_beside_threads", "fork_with_processes", "blocked_files"):
         _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 if sys.platform == "darwin":
-    _PROGRAMS["native_dbm"] = (_FIXTURES / "native_dbm.py").read_text(encoding="utf-8")
+    # A Linux program is static: it has no shared C library for ctypes, and it
+    # does not open a library that needs other libraries.
+    for _name in ("ctypes_module", "curses_module", "native_dbm", "readline_module", "sqlite3_module"):
+        _PROGRAMS[_name] = (_FIXTURES / f"{_name}.py").read_text(encoding="utf-8")
 # One program for each module that is CPython's own file.
 for _path in sorted(_FIXTURES.glob("library_*.py")):
     _PROGRAMS[_path.stem] = _path.read_text(encoding="utf-8")
@@ -257,7 +260,10 @@ def test_generated_tables_are_current(name):
 @pytest.mark.parametrize("name", sorted(_PROGRAMS))
 def test_library_program_matches_cpython(name, tmp_path, pcc_runtime_archive, python_program_compiler):
     source = tmp_path / (name + "_program.py")
-    source.write_text(_PROGRAMS[name], encoding="utf-8")
+    program = _PROGRAMS[name]
+    if name == "library_pydecimal" and importlib.util.find_spec("_decimal") is None:
+        program = program.replace("for module in (p, d):", "for module in (p,):")  # d is p in this CPython
+    source.write_text(program, encoding="utf-8")
     expected = subprocess.run(
         [sys.executable, str(source)], capture_output=True, text=True, timeout=60, cwd=tmp_path)
     assert expected.returncode == 0, expected.stderr

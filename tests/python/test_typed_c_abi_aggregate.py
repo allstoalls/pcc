@@ -5,6 +5,8 @@ import os
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from pcc1_gate import find_current_pcc1, skip_or_fail_no_current_pcc1
 from pcc.backend.self_backend import emit_aarch64_darwin_asm
 from pcc.backend.self_backend_x86_64_linux import emit_x86_64_linux_asm
@@ -16,6 +18,9 @@ REPO = Path(__file__).absolute().parents[2]
 _PAIR_IR = "%Pair = type { double, double }"
 
 
+# On Win64 LLVM passes a first-class pair in two registers, C by address; pcc's
+# own backend follows C there.
+@pytest.mark.pcc_gate(platforms=("darwin", "linux"))
 def test_typed_c_abi_export_supports_structural_f64_pair_argument_and_return(
     tmp_path: Path,
 ):

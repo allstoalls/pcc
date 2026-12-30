@@ -379,6 +379,8 @@ def test_production_callsite_temporaries_exception_and_gc(
     source, _ = assert_reference_program(_PROGRAM, "slot-status-owned-callsite-ok\n", tmp_path)
     for key in ("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "PCC_DIRECT_INDEXED_KERNEL_EMIT"):
         monkeypatch.setenv(key, "0")
+    # Lowering in worker processes would not be observed.
+    monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", "1")
     target = host_target_triple()
     generated = _capture_actual_status_edges(source, monkeypatch)
     executable = tmp_path / "ordinary-callsite"

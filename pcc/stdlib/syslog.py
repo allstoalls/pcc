@@ -1,9 +1,11 @@
 """An interface to the Unix syslog library routines."""
-# CPython 3.15.3's Modules/syslogmodule.c in Python, over libc's syslog.
+# CPython 3.15.3's Modules/syslogmodule.c in Python.
 import sys as _sys
 
-from pcc.extern import c_int, c_obj, c_rawptr, c_void, extern
-from pcc.unsafe import int_to_ptr, ptr_to_int
+if _sys.platform == "darwin":
+    import _syslog_darwin as _system
+else:
+    import _syslog_linux as _system
 
 # CPython has these functions in C.
 __pcc_builtin_functions__ = True
@@ -49,16 +51,7 @@ if _sys.platform == "darwin":
     LOG_RAS = 120
     LOG_LAUNCHD = 192
 
-_c_openlog = extern("openlog", (c_rawptr, c_int, c_int), c_void)
-_c_syslog = extern("syslog", (c_int, c_rawptr), c_void)
-_c_closelog = extern("closelog", (), c_void)
-_c_setlogmask = extern("setlogmask", (c_int,), c_int)
-_c_strdup = extern("strdup", (c_rawptr,), c_rawptr)
-_c_free = extern("free", (c_rawptr,), c_void)
-_bytes_address = extern("py_bytes_data_ptr", (c_obj,), c_rawptr)
-
 _opened = False
-_ident_address = 0  # openlog keeps the pointer
 
 
 def _text(value, name):
@@ -87,16 +80,9 @@ def _program_name():
 _NOT_GIVEN = object()
 
 
-def _forget_ident():
-    global _ident_address
-    if _ident_address:
-        _c_free(int_to_ptr(_ident_address))
-        _ident_address = 0
-
-
 def openlog(ident=_NOT_GIVEN, logoption=0, facility=LOG_USER):
     """Set logging options of subsequent syslog() calls."""
-    global _opened, _ident_address
+    global _opened
     if ident is _NOT_GIVEN:
         ident = _program_name()
         data = None if ident is None else _text(ident, "openlog() argument 'ident'")
@@ -105,14 +91,8 @@ def openlog(ident=_NOT_GIVEN, logoption=0, facility=LOG_USER):
     logoption = _number(logoption)
     facility = _number(facility)
     _sys.audit("syslog.openlog", ident, logoption, facility)
-    address = 0
-    if data is not None:
-        data = data + b"\0"
-        address = ptr_to_int(_c_strdup(_bytes_address(data)))
-    _c_openlog(int_to_ptr(address), logoption, facility)
+    _system.open_log(data, logoption, facility)
     _opened = True
-    _forget_ident()
-    _ident_address = address
 
 
 def syslog(*args):
@@ -134,9 +114,7 @@ Send the string message to the system logger."""
     _sys.audit("syslog.syslog", priority, message)
     if not _opened:
         openlog()
-    # The text is the format, so that no argument follows it.
-    data = data.replace(b"%", b"%%") + b"\0"
-    _c_syslog(priority, _bytes_address(data))
+    _system.write_log(priority, data)
 
 
 def closelog():
@@ -145,15 +123,14 @@ def closelog():
     _sys.audit("syslog.closelog")
     if _opened:
         _opened = False
-        _c_closelog()
-        _forget_ident()
+        _system.close_log()
 
 
 def setlogmask(maskpri, /):
     """Set the priority mask to maskpri and return the previous mask value."""
     maskpri = _number(maskpri)
     _sys.audit("syslog.setlogmask", maskpri)
-    return int(_c_setlogmask(maskpri))
+    return _system.set_mask(maskpri)
 
 
 def LOG_MASK(pri, /):

@@ -16,4 +16,4 @@ for value in ({1: 2}, {"a": None}, [object], plistlib.UID, 1 << 64, "a\x00b"):
 print(plistlib.dumps({1: 2, "a": 3}, skipkeys=True))
 if sys.platform == "darwin":
     with open("/System/Library/CoreServices/SystemVersion.plist", "rb") as f: print(plistlib.load(f)["ProductName"])
-print(platform.mac_ver(), platform.platform())
+print(platform.mac_ver(), platform.platform().partition("-with-")[0])  # a static program names no glibc
