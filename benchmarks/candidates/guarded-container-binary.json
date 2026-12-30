@@ -1,9 +1,9 @@
 {
  "schema": "pcc.improvement_candidate.v1",
  "mechanism": {
-  "metric": "guarded container operator calls",
-  "direction": "increase",
-  "probe": "the list addition and two set unions in container_bases"
+  "metric": "managed allocations per container_bases iteration",
+  "direction": "decrease",
+  "probe": "read the runtime counter on the original classes executable after warming it up, with identical checks on both controls and two zero-round builds"
  },
  "hypothesis": "After both operands of a list addition or set union are evaluated, an exact right operand and an inherited builtin method let the operator use the subclass payload directly. This avoids general argument binding on the selected call.",
  "issue": 400,
@@ -15,9 +15,9 @@
   "pcc/runtime/py/py_class_members.py"
  ],
  "commits": [
-  "d1c480e021a1bd927bcbffdbc5526969173123d4"
+  "8c81358569c2ffa8a63ff3067d4b5145f10c9373"
  ],
- "status": "open",
+ "status": "adopted",
  "attempts": [
   {
    "date": "2026-12-30",
@@ -42,7 +42,78 @@
    "verdict": "inconclusive",
    "evidence": "https://github.com/allstoalls/pcc/issues/400#issuecomment-8211941125",
    "note": "The 2.12% difference was inside the 12.42% floor. The other six programs were unchanged within resolved floors."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "3e7c0e26238523f469d4a647448c377f463e0f45",
+   "workload": "classes list and set subclasses on macOS arm64, pcc0",
+   "metric": "managed allocations per iteration",
+   "before": 40,
+   "after": 28,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/400#issuecomment-8224382638",
+   "note": "Mechanism only. The two original arms and the two zero-round arms each allocate 40 at 64, 256 and 1024. The same counter on the combined workload drops from 42 to 30. The injected extern probe invalidated the one-thread premise and was discarded."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "3e7c0e26238523f469d4a647448c377f463e0f45",
+   "workload": "closure_heavy, pcc0 on macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 15022610143,
+   "after": 15010921521,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/400#issuecomment-8224382638",
+   "note": "All eight answers matched CPython. Keep the historical warning and its best value. The original exceeded that best by 1.59% and this version by 1.51%. The matched difference was below the 1% resolution. No evidence of an additional regression from this change."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "3e7c0e26238523f469d4a647448c377f463e0f45",
+   "workload": "python.classes.list-set-bases, 1024, pcc0 macOS arm64, first warmup",
+   "metric": "ns per iteration",
+   "before": 8401.333491007486,
+   "after": 5944.3929494222,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/400#issuecomment-8226824065",
+   "note": "The warmup had 41.22% background CPU. The 480 s quiet budget expired with zero admitted pairs. Exclude this attempt entirely."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "3e7c0e26238523f469d4a647448c377f463e0f45",
+   "workload": "python.classes.list-set-bases, 1024, pcc0 macOS arm64, first warmup",
+   "metric": "ns per iteration",
+   "before": 8674.873352050781,
+   "after": 5952.351465861003,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/400#issuecomment-8226824065",
+   "note": "Reused the frozen programs. The first retry had no eligible pair in 105 seconds. The minimum background CPU during preflight was 32.66%. The warmup remained outside scoring."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "3e7c0e26238523f469d4a647448c377f463e0f45",
+   "workload": "python.classes.list-set-bases, n=1024, pcc0 self, macOS arm64, full change",
+   "metric": "ns per iteration",
+   "before": 8396.6787109375,
+   "after": 5958.764394124349,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/classes.py",
+   "note": "192 batches, 9/9 wins, -29.03% elapsed, 5.93% control noise. Independent control 8403.65 ns, CPython 769.88 ns. Maximum admitted background CPU 17.31%. 9/9 at all three sizes. The numeric sibling stayed inside the noise floor at 1024. Report SHA-256 d9645e8265543168bab92a9c8ee31d694e60efa23174b76bfefce1bc8094377a. On the same patch at f2c9d6fe5 before the independent descriptor change, closure_heavy, floats, function_calls and typed_loop exceeded older instruction records. The unmodified parent d03ea1dba had all four alerts. The largest additional change was +0.14%, below 1% resolution. Keep all four earlier records."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "14068a0616e5c99e1e604be2afcfad99eb27241a",
+   "trial": "3e7c0e26238523f469d4a647448c377f463e0f45",
+   "workload": "python.classes.list-set-bases, n=1024, pcc0 self, macOS arm64, same runtime with search off versus on",
+   "metric": "ns per iteration",
+   "before": 8310.447265625,
+   "after": 5953.478708902995,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/classes.py",
+   "note": "192 batches, 9/9 wins, -28.36% elapsed, 2.72% control noise. Independent control 8297.04 ns, CPython 769.92 ns. Maximum admitted background CPU 18.67%. The zero-round arm differs only in the local search budget. 9/9 at all three sizes. Report SHA-256 746d023d9d23d8456447c436bdcdce8abea5c332a79263f543ee7fcaaaf90064."
   }
- ],
- "next": "Run nine quiet pairs on list-set-bases and int-float-subclasses at 64, 256 and 1024 against two 66c13cf64 builds. Isolate the three calls against two zero-round builds of 28cbbe670 with identical runtime archives. Qualify the matching pcc1."
+ ]
 }

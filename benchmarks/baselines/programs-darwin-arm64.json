@@ -79,16 +79,16 @@
    "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
   },
   "strings": {
-   "cpython_instructions": 8236677407,
+   "cpython_instructions": 8204183936,
    "instructions": [
-    9229596554,
-    9220962731,
-    9257522712,
-    9232309573,
-    9223454594
+    8912896491,
+    8931770224,
+    8923129667,
+    8914010690,
+    8918044864
    ],
    "program": "ed7988ed98a7939271c602f88f2286e43608778fae729eecd97f283b4141a08a",
-   "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
+   "revision": "d03ea1dba4b12ea560e240e27c6ed0fdd2f7c335"
   },
   "typed_loop": {
    "cpython_instructions": 27661425566,
@@ -103,6 +103,6 @@
    "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
   }
  },
- "revision": "40d498f91cd6493d984d828a364adec38f06849a",
+ "revision": "d03ea1dba4b12ea560e240e27c6ed0fdd2f7c335",
  "schema": "pcc.instruction_baseline.v1"
 }
