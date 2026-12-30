@@ -1,6 +1,8 @@
 import os
+import platform
 import socket
 import subprocess
+import sys
 from contextlib import contextmanager
 from scripts.file_lock import exclusive_file_lock
 import hashlib
@@ -186,6 +188,10 @@ def _postgres_link_args(include_native_zlib=True):
 def _make_env():
     env = os.environ.copy()
     env.pop("LC_ALL", None)
+    if sys.platform == "darwin":
+        # configure finds strchrnul by linking, so it sees what this machine
+        # has. An older deployment target makes its use an error.
+        env["MACOSX_DEPLOYMENT_TARGET"] = platform.mac_ver()[0]
     return env
 
 
