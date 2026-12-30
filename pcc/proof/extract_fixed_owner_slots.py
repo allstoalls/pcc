@@ -284,7 +284,7 @@ LOCKS = {'_has_no_pointer_slots': '3d3f8b4f7190daf3e0aa656de04aabe21a4f7a18bcaed
  'runtime/py/py_file.py:_FILE_OPENED': '963929385eb93ff182ee52adef9f958aded2d876f4aa8809de105d65f21c2a76',
  'runtime/py/py_file.py:_FILE_SIZE': '027653fde22d41752dd1c198a7744300d03e0d42001e46d55167033eddac352f',
  'runtime/py/py_file.py:_file_open_body': '6d4c46ea0c182f21701598f89c858d1d6f0264f333957b0da5ae72faf8776651',
- 'runtime/py/py_file.py:_file_close': 'df073f47c5afe70bc6a171e78e6084314b80dd4c19fa2d2a17517d4cd5b10b9f',
+ 'runtime/py/py_file.py:_file_close': 'e919de93721aa3f32a4d0f0c3bb184e8b3c80b9bee84a5935358470599dbec59',
  'runtime/py/py_file.py:py_file_finalize': '230ef629e59ef3a645f6192ee16992352e3ccfc95a9161979defe1ea94bb1b64',
  'runtime/py/py_file.py:py_file_finalize_pending': '2e1047155456d504e9702e82729bb1be8eb3b97b46afe09576e724482e74b430',
  'runtime/py/py_file_layers.py:_DICT': '5e18fb2d4da9e9c6410db0fb427bcdaa899254835d0e2c39ffdbf692692797a9',

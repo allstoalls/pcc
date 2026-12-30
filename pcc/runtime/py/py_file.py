@@ -2791,7 +2791,7 @@ def py_file_fileno(file):
 def _file_close(file, report: int) -> None:
     if ptr_is_null(file):
         return
-    if _file_foreign(file) != 0:
+    if _type_of(file) != PY_TYPE_FILE:
         if report != 0:
             py_decref(_file_foreign_call(file, cstr("close"), 0, null(), null()))
         return
@@ -2810,12 +2810,21 @@ def _file_close(file, report: int) -> None:
     fp = load_ptr(file, 16)
     lower = _file_lower(file)
     py_incref(lower)
+    foreign: int = _file_foreign(file)
     standard: int = _file_std_fd_plus1(file)
     store_i32(file, 24, 1)
     if ptr_is_null(lower) == 0 or (standard == 0 and ptr_is_null(fp) == 0):
         store_ptr(file, 16, null())
     pcc_py_gc_minor_graph_unlock()
     _file_clear_decoder(file)
+    if foreign != 0:
+        # The foreign dispatch choice and retained edge were captured in
+        # the same claim as the native close. Call through the retained
+        # object, never re-read the parent's now-reconfigurable edge.
+        if ptr_is_null(lower) == 0:
+            py_decref(_file_foreign_call(lower, cstr("close"), 0, null(), null()))
+            py_decref(lower)
+        return
     if ptr_is_null(lower) == 0:
         # What was written goes out when the lowest file closes the stream.
         _file_close(lower, report)

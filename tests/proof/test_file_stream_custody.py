@@ -15,7 +15,7 @@ def test_source_current():
     ('py_file_layers.py','store_ptr(made, _STREAM, load_ptr(file, _STREAM))','pass'),
     ('py_file_layers.py','and _native_layer_open_locked(lower) != 0','and True'),
     ('py_file_layers.py','pcc_gc_store_ptr(file, _lower_slot(file), null())\n        accepted = 1','accepted = 1'),
-    ('py_file.py','    py_incref(lower)\n    standard: int =','    standard: int ='),
+    ('py_file.py','    py_incref(lower)\n    foreign: int =','    foreign: int ='),
     ('py_file.py','        store_ptr(file, 16, null())\n    pcc_py_gc_minor_graph_unlock()','        pass\n    pcc_py_gc_minor_graph_unlock()'),
 ])
 def test_changed_source_rejected(tmp_path,file,old,new):

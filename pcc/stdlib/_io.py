@@ -1486,6 +1486,11 @@ write contains a newline character."""
 
     _buffer = None
     _ready = False
+    _native_close_owner = False
+
+    def __del__(self):
+        if not self._native_close_owner:
+            _IOBase.__del__(self)
 
     def __init__(self, buffer, encoding=None, errors=None, newline=None,
                  line_buffering=False, write_through=False):
@@ -2662,7 +2667,12 @@ def _open_text(binary, mode, line_buffering, encoding, errors, newline):
 
 def _recode_text(binary, mode, line_buffering, write_through, encoding, errors, newline):
     """The text layer for a file whose reconfigure() names such a codec."""
-    text = TextIOWrapper(binary, encoding, errors, newline, line_buffering, write_through)
+    # The native parent owns close custody, including after publication.
+    # Allocate and mark the prospective wrapper before any codec callback:
+    # a failed or losing construction must not close the native lower.
+    text = object.__new__(TextIOWrapper)
+    text._native_close_owner = True
+    TextIOWrapper.__init__(text, binary, encoding, errors, newline, line_buffering, write_through)
     text.mode = mode
     return text
 

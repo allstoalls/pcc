@@ -706,7 +706,8 @@ def _reconfigure(file, encoding, errors, newline, line_buffering, write_through)
         pcc_file_unsupported(cstr(
             "It is not possible to set the encoding or newline of stream after the first read"))
         return -1
-    metadata: int = load_i64(file, _METADATA)
+    expected_metadata: int = load_i64(file, _METADATA)
+    metadata: int = expected_metadata
     if changes_newline != 0:
         mode: int = pcc_file_newline_argument(newline, cstr("reconfigure() argument 'newline' must be str or None, not "))
         if mode < 0:
@@ -727,7 +728,7 @@ def _reconfigure(file, encoding, errors, newline, line_buffering, write_through)
         return -1
     py_decref(flushed)
     if _is_none(encoding) == 0 and _native_codec(encoding) == 0:
-        return _use_library_text(file, metadata, encoding, errors)
+        return _use_library_text(file, expected_metadata, metadata, encoding, errors)
     if changes_codec != 0:
         metadata = _change_codec(file, metadata, encoding, errors)
         if metadata < 0:
@@ -782,9 +783,8 @@ def _give(arguments, index: int, item) -> None:
         py_decref(item)
 
 
-def _use_library_text(file, metadata: int, encoding, errors) -> int:
-    """Leave the file to a text layer of the linked library, which has more
-    codecs; -1 with the error set."""
+def _use_library_text(file, expected_metadata: int, metadata: int, encoding, errors) -> int:
+    """Construct a non-closing provisional wrapper, then transfer custody."""
     maker = pcc_file_linked_function(cstr("_recode_text"))
     if ptr_is_null(maker) != 0:
         if py_err_occurred() == 0:
@@ -794,12 +794,28 @@ def _use_library_text(file, metadata: int, encoding, errors) -> int:
     if ptr_is_null(lower) != 0:
         py_decref(maker)
         return -1
+    # Keep a real owner of the old lower throughout arbitrary codec callbacks.
+    pcc_py_gc_minor_graph_lock()
+    stream = load_ptr(file, _STREAM)
+    admitted: int = 0
+    if (load_i64(file, _METADATA) == expected_metadata
+            and (expected_metadata & (_DETACHED | _LIBRARY_TEXT)) == 0
+            and load_i32(file, _CLOSED) == 0 and ptr_is_null(stream) == 0
+            and ptr_eq(pcc_gc_load_ptr(file, _lower_slot(file)), lower) != 0
+            and _native_layer_open_locked(lower) != 0):
+        admitted = 1
+    pcc_py_gc_minor_graph_unlock()
+    if admitted == 0:
+        py_decref(lower)
+        py_decref(maker)
+        _fail(_VALUE_ERROR, cstr("file changed during reconfigure"))
+        return -1
     arguments = py_tuple_new(7)
     if ptr_is_null(arguments) != 0:
         py_decref(lower)
         py_decref(maker)
         return -1
-    _give(arguments, 0, lower)
+    py_tuple_set_item(arguments, 0, lower)
     _give(arguments, 1, py_file_getattr(file, cstr("mode")))
     _give(arguments, 2, py_bool_from_bit(1 if (metadata & _LINE_BUFFERED) != 0 else 0))
     _give(arguments, 3, py_bool_from_bit(1 if (metadata & _WRITE_THROUGH) != 0 else 0))
@@ -812,13 +828,32 @@ def _use_library_text(file, metadata: int, encoding, errors) -> int:
     py_decref(arguments)
     py_decref(maker)
     if ptr_is_null(text) != 0:
+        py_decref(lower)
         return -1
-    pcc_file_forget(file)
-    # The layer owns the file below, which has the stream.
-    pcc_gc_store_ptr(file, _lower_slot(file), text)
+    # The maker may have reentered the FILE API, or another mutator may
+    # have won close/detach/recode. Never publish over a changed owner.
+    accepted: int = 0
+    pcc_py_gc_minor_graph_lock()
+    if (load_i64(file, _METADATA) == expected_metadata
+            and load_i32(file, _CLOSED) == 0
+            and ptr_eq(load_ptr(file, _STREAM), stream) != 0
+            and ptr_eq(pcc_gc_load_ptr(file, _lower_slot(file)), lower) != 0
+            and _native_layer_open_locked(lower) != 0):
+        # Old lower still has the counted local owner: replacing the slot
+        # cannot invoke its terminal callback in the graph transaction.
+        pcc_file_forget(file)
+        pcc_gc_store_ptr(file, _lower_slot(file), text)
+        store_ptr(file, _STREAM, null())
+        store_i64(file, _METADATA, metadata | _LIBRARY_TEXT)
+        accepted = 1
+    pcc_py_gc_minor_graph_unlock()
+    # A provisional library wrapper never closes the borrowed stream from
+    # its destructor. Native FILE is the exclusive close dispatcher on win.
     py_decref(text)
-    store_ptr(file, _STREAM, null())
-    store_i64(file, _METADATA, metadata | _LIBRARY_TEXT)
+    py_decref(lower)
+    if accepted == 0:
+        _fail(_VALUE_ERROR, cstr("file changed during reconfigure"))
+        return -1
     standard: int = metadata & _STANDARD
     if standard > 1:
         pcc_sys_stream_follow(standard - 1, 0)

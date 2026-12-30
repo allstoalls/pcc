@@ -71,11 +71,12 @@ def parts(functions):
 
     close = Ways(functions, {
         "ptr_is_null(file)": False, "report": True, "_type_of(file) != PY_TYPE_FILE": "other",
-        "load_i64(file, 32) & _FILE_LIBRARY_TEXT": "library", "load_i64(file, 32) & _FILE_DETACHED": "detached",
+        "foreign": "library", "load_i64(file, 32) & _FILE_DETACHED": "detached",
         "load_i32(file, 24)": "closed", "ptr_is_null(lower)": "(not lower)", "ptr_is_null(fp)": "(not stream)",
         "standard == 0": True, "standard != 0": False,
     }, {
         "py_decref(_file_foreign_call(file, cstr('close'), 0, null(), null()))": "CloseOther()",
+        "py_decref(_file_foreign_call(lower, cstr('close'), 0, null(), null()))": "CloseOther()",
         "_file_detached_error(file)": "SayDetached()", "store_i32(file, 24, 1)": "Shut()",
         "store_ptr(file, 16, null())": "DropStream()", "_file_close(lower, report)": "CloseLower()",
         "_stream_flush(fp)": "Flush()", "if fclose(fp) != 0 and report != 0:\n    _file_write_failed()": "CloseStream()",
@@ -83,7 +84,8 @@ def parts(functions):
         "_file_clear_decoder(file)", "fp = load_ptr(file, 16)", "lower = _file_lower(file)", "pcc_errno_set(0)",
         "pcc_py_gc_minor_graph_lock()", "pcc_py_gc_minor_graph_unlock()",
         "py_incref(lower)", "py_decref(lower)", "standard: int = _file_std_fd_plus1(file)",
-    ), into=("_file_foreign",))
+        "foreign: int = _file_foreign(file)",
+    ))
     yield "close_file", "``_file_close``, which the finalizer asks to report.", "_file_close", {"None": "True"}, close, None
 
     dealloc = Ways(functions, pending("o"), {

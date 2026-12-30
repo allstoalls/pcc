@@ -128,7 +128,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
 PINS['py_file_layers.py'] = {'pcc_file_layer': '2656038493dcf22827fa57ee277344ee84fa4989d940733f6559cf8d21680b97',
                         'pcc_file_dict': '2ea9c36df5d89f53fc51cebfd47e358edc9c613f706b47f55b1fe3d498e1e12c',
                         '_detach': '011aef31d5ee7a44ef34f60996a05daeeb392570dbedeb81500052bdc0147311',
-                        '_use_library_text': 'd73137c0412cf41074ac375164d455d36dc907696e3ad4185d69f7a405c2f348'}
+                        '_use_library_text': '0ed0d62c440f05483e324edfe7a507701b29f2511e09c08ef942f92a54b41734'}
 
 # Actual descriptor publication, replace and common stripe paths.
 DESCRIPTOR_PINS = {'py_class.py': {'py_classmethod_new': '749e89c949dfb40de36fecfdf08f2f3c363eeeaa2eeacf5ded055b8bc34c7444',

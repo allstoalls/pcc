@@ -497,10 +497,16 @@ def the_collector_closes_it() -> And[Eq[done(finalize_round()), [Dispatch()]], A
     return Both(Refl(), Both(Refl(), Refl()))
 
 
-def another_object(detached: Bool, closed: Bool, lower: Bool, stream: Bool, library: Bool) -> And[
-        Eq[done(close_file(False, True, detached, closed, lower, stream)), [CloseOther()]],
-        Eq[done(close_file(True, library, detached, closed, lower, stream)), [CloseOther()]]]:
-    """A file over a text layer of the library closes that one, and nothing of its own."""
+def another_object(library: Bool, detached: Bool, closed: Bool, lower: Bool, stream: Bool) -> Eq[
+        done(close_file(True, library, detached, closed, lower, stream)), [CloseOther()]]:
+    """A direct foreign object dispatches its own close."""
+    return Refl()
+
+
+def native_library_claims_close_once() -> And[
+        Eq[done(close_file(False, True, False, False, True, False)), [Shut(), DropStream(), CloseOther()]],
+        Eq[done(close_file(False, True, False, True, True, False)), []]]:
+    """The published native parent claims closure before calling the retained library layer."""
     return Both(Refl(), Refl())
 
 

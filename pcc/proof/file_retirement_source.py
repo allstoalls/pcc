@@ -153,11 +153,11 @@ def close_file(other: Bool, library: Bool, detached: Bool, closed: Bool, lower: 
     return (
         Both(True, [CloseOther()]) if other
         else (
-            Both(True, [CloseOther()]) if library
+            Both(True, [SayDetached()]) if detached
             else (
-                Both(True, [SayDetached()]) if detached
+                Both(True, []) if closed
                 else (
-                    Both(True, []) if closed
+                    Both(True, append([Shut()], append([DropStream()] if lower else [DropStream()] if stream else [], [CloseOther()] if lower else []))) if library
                     else (
                         Both(True, append([Shut()], append([DropStream()] if lower else [DropStream()] if stream else [], [CloseLower()]))) if lower
                         else (
