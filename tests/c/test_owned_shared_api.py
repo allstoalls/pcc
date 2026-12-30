@@ -146,15 +146,26 @@ def test_cpp_shared_allocation_defaults_are_private(tmp_path):
             getattr(loaded, name)
 
 
+def _exporting_library(artifact, path, export):
+    """A shared library of one C++ object that exports one function."""
+    from pcc.backend.darwin_c_runtime import standalone_library_inputs
+    from pcc.backend.macho_shared import link_shared_library
+    from pcc.frontends.cpp.shared import darwin_shared_inputs
+
+    target = "arm64-apple-darwin"
+    inputs, exports = darwin_shared_inputs(
+        [Path(artifact.output_path).read_bytes()], target, export_symbols=(export,))
+    inputs, exports = standalone_library_inputs(inputs, target, exports)
+    path.write_bytes(link_shared_library(inputs, target=target, identity=str(path), export_symbols=exports))
+    return path
+
+
 @_NATIVE
 def test_cpp_shared_library_handles_its_own_exceptions_in_every_thread(tmp_path):
     from concurrent.futures import ThreadPoolExecutor
 
     from pcc import build
-    from pcc.backend.macho_shared import link_shared_library
-    from pcc.frontends.cpp.shared import darwin_shared_inputs
 
-    target = "arm64-apple-darwin"
     text = """
         #include <stdexcept>
         struct Counter { int *n; Counter(int *p) : n(p) { ++*n; } ~Counter() { --*n; } };
@@ -182,10 +193,7 @@ def test_cpp_shared_library_handles_its_own_exceptions_in_every_thread(tmp_path)
     for scale in (10, 1000):
         source = _source(tmp_path, text.replace("SCALE", str(scale)), f"unit{scale}.cpp")
         artifact = build(source, kind="object", out_dir=tmp_path / str(scale), use_compile_cache=False)
-        inputs, exports = darwin_shared_inputs(
-            [Path(artifact.output_path).read_bytes()], target, export_symbols=("_run",))
-        path = tmp_path / f"library{scale}.dylib"
-        path.write_bytes(link_shared_library(inputs, target=target, identity=str(path), export_symbols=exports))
+        path = _exporting_library(artifact, tmp_path / f"library{scale}.dylib", "_run")
         loaded.append((scale, ctypes.CDLL(str(path))))
 
     def expected(count, scale):
@@ -209,8 +217,6 @@ def test_cpp_shared_library_handles_its_own_exceptions_in_every_thread(tmp_path)
 @_NATIVE
 def test_cpp_shared_extension_preserves_its_explicit_exports(tmp_path):
     from pcc import build
-    from pcc.backend.macho_shared import link_shared_library
-    from pcc.frontends.cpp.shared import darwin_shared_inputs
 
     source = _source(tmp_path, """
         extern "C" int helper(int n) {
@@ -222,12 +228,7 @@ def test_cpp_shared_extension_preserves_its_explicit_exports(tmp_path):
         extern "C" int entry() { return helper(42); }
     """, "extension.cpp")
     artifact = build(source, kind="object", out_dir=tmp_path / "obj", use_compile_cache=False)
-    target = "arm64-apple-darwin"
-    inputs, exports = darwin_shared_inputs(
-        [Path(artifact.output_path).read_bytes()], target, export_symbols=("_entry",))
-    path = tmp_path / "extension.dylib"
-    path.write_bytes(link_shared_library(inputs, target=target, identity=str(path), export_symbols=exports))
-    loaded = ctypes.CDLL(str(path))
+    loaded = ctypes.CDLL(str(_exporting_library(artifact, tmp_path / "extension.dylib", "_entry")))
     assert loaded.entry() == 42
     with pytest.raises(AttributeError):
         loaded.helper

@@ -7,6 +7,8 @@ program or a separate execution with valid arguments.
 from __future__ import annotations
 
 from pcc.backend import macho_spec as macho
+from pcc.backend.c_library_names import library_aliases
+from pcc.backend.darwin_c_library import DARWIN_C_LIBRARY
 from pcc.backend.macho_exec import validate_executable_imports
 from scripts import numpy_public_abi as abi
 from scripts.verify_nolibpython import linked_libraries
@@ -37,6 +39,15 @@ def _imported(image, name):
     if (len(rows) != 1 or rows[0]["n_type"] != (macho.N_EXT | macho.N_UNDF)
             or rows[0]["n_sect"] or rows[0]["n_value"] or rows[0]["n_desc"] & macho.N_WEAK_REF):
         raise ValueError(f"expected one strong NumPy probe import: {name}")
+
+
+def _provided(image, name):
+    """The platform exports the function, or the image has pcc's own."""
+    owned = name in DARWIN_C_LIBRARY or name[1:] in library_aliases()
+    if owned and any(s["name"] == name and s["n_sect"] for s in image.symbols()):
+        abi._definition(image, name, "__TEXT", "__text")
+    else:
+        _imported(image, name)
 
 
 def _check_address(image, name):
@@ -95,4 +106,4 @@ def check_link(probe, payload):
         raise ValueError("wrong NumPy probe library provider")
     validate_executable_imports(payload)
     if probe["kind"] == "function":
-        _imported(image, "_" + probe["name"])
+        _provided(image, "_" + probe["name"])
