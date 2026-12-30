@@ -396,9 +396,14 @@ class SubscriptLoweringMixin:
         value_ty: Type,
         release_expr: Optional[Expr] = None,
     ) -> None:
-        obj = self._emit_expr(target.obj)
-        obj_ty = target.obj.ty
         idx_expr = target.idx
+        keys = (idx_expr,)
+        if isinstance(idx_expr, Slice):
+            keys = tuple([bound for bound in (idx_expr.lo, idx_expr.hi, idx_expr.step) if bound is not None])
+        if release_expr is not None:
+            rhs = own_operand(self, release_expr, rhs, (target.obj, *keys))
+        obj = own_operand(self, target.obj, self._emit_expr(target.obj), keys)
+        obj_ty = target.obj.ty
         rhs_obj = marshal.marshal_to_object(
             self.builder, self.module, self.runtime, rhs, value_ty
         )

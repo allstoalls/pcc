@@ -8,8 +8,10 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import BoolLit, BoolType, BytesLit, BytesType, Call, DictExpr, DictType, DynType, Expr, FloatLit, FloatType, FuncType, IntLit, IntType, ListExpr, ListType, Name, NoneLit, NoneType, StrLit, StrType, TupleExpr, TupleType, Type, UnaryOp
 from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.codegen.call_object_lowering import name_keeps_operand
 from pcc.frontends.python.codegen.cpy_call_lowering import _expr_cannot_raise
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_DICT, PY_TYPE_LIST, PY_TYPE_TUPLE
+from pcc.frontends.python.codegen.operand_owner import PLAIN_OPERANDS
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.static_object_operands import dict_display_evaluates_operands_first
 
@@ -930,12 +932,8 @@ class LiteralLoweringMixin:
                 and self._pcc_pointer_source_needs_pin(el)
             ):
                 pinned = True
-                live_pinned_pcc.append(
-                    (
-                        v,
-                        self._owned_release_needed(v, el) or self._pcc_pointer_source_is_owned(el),
-                    )
-                )
+                v, owned = self._hold_display_item(v, el, expr.elems[el_index + 1:])
+                live_pinned_pcc.append((v, owned))
             ops.append(("append", v, el.ty, is_cpy, el, pinned))
         # Build a real CPython list when the literal SPREADS a cpy iterable
         # (``cpy_extend``) OR when EVERY element is a cpy value (e.g. ``[a, a]``
@@ -2218,6 +2216,23 @@ class LiteralLoweringMixin:
         self.builder.position_at_end(continuation)
         return result
 
+    def _hold_display_item(self, value, expr, later):
+        """The value of the item ``expr`` until the display is made, and
+        whether the display owns it.
+
+        A borrowed value gets a reference where one of the ``later`` items can
+        run code: that may bind the global or the captured name that the value
+        was read from. A private local that no later item binds keeps it.
+        """
+        if self._owned_release_needed(value, expr) or self._pcc_pointer_source_is_owned(expr):
+            return value, True
+        if (all(isinstance(item, PLAIN_OPERANDS) for item in later)
+                or name_keeps_operand(self, expr, later)):
+            return value, False
+        held = self._gc_retain(value, name=self._fresh("display.held"))
+        self._note_owned_object_value(held)
+        return held, True
+
     def _makes_display_in_one_call(self, elems) -> bool:
         """Whether one call makes a tuple or list of ``elems`` when their
         values are there. A long one gets them one by one, so few of them
@@ -2395,7 +2410,7 @@ class LiteralLoweringMixin:
             ops: list[tuple[str, ir.Value, Type, bool, bool, Expr]] = []
             live_cpy_owned: list[ir.Value] = []
             live_pinned_pcc: list[tuple[ir.Value, bool]] = []
-            for el in expr.elems:
+            for el_index, el in enumerate(expr.elems):
                 valueclass_payload = self._maybe_emit_valueclass_constructor_payload(
                     el.ty,
                     el,
@@ -2427,12 +2442,8 @@ class LiteralLoweringMixin:
                     and self._pcc_pointer_source_needs_pin(el)
                 ):
                     pinned = True
-                    live_pinned_pcc.append(
-                        (
-                            v,
-                            self._owned_release_needed(v, el) or self._pcc_pointer_source_is_owned(el),
-                        )
-                    )
+                    v, owned = self._hold_display_item(v, el, expr.elems[el_index + 1:])
+                    live_pinned_pcc.append((v, owned))
                 ops.append(("append", v, el.ty, is_cpy, pinned, el))
             if in_one_call and not any(op[3] for op in ops):
                 return self._emit_display_of_values(
@@ -2601,12 +2612,8 @@ class LiteralLoweringMixin:
                 and self._pcc_pointer_source_needs_pin(el)
             ):
                 pinned = True
-                live_pinned_pcc.append(
-                    (
-                        v,
-                        self._owned_release_needed(v, el) or self._pcc_pointer_source_is_owned(el),
-                    )
-                )
+                v, owned = self._hold_display_item(v, el, expr.elems[el_index + 1:])
+                live_pinned_pcc.append((v, owned))
             ops.append(("append", v, el.ty, is_cpy, pinned, el))
         if cpy_extend:
             result = self._emit_cpython_tuple_ops(

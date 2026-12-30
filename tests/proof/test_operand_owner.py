@@ -1,10 +1,12 @@
 """An operand outlives its call, and a rebound slot owns what its flag says."""
+import ast
 from pathlib import Path
 
 import pytest
 
 from pcc.proof import extract_operand_owner as extract
 from pcc.proof.session import CheckError, Session
+from pcc.proof.ways import statements
 from tests.proof.support import confirm_natively
 
 PROOF = Path(extract.__file__).parent
@@ -89,3 +91,17 @@ def test_the_projection_reads_the_decisions(file, old, new, term, value):
 def test_other_changes_are_refused(file, old, new):
     with pytest.raises(extract.Unsupported, match='unsupported operand owner source'):
         extract.translate(altered(file, old, new))
+
+
+def test_a_display_holds_its_items_by_the_rule():
+    tree = ast.parse((extract.CODEGEN / 'literal_lowering.py').read_text(encoding='utf-8'))
+    rule, = [node for node in ast.walk(tree) if isinstance(node, ast.FunctionDef) and node.name == '_hold_display_item']
+    body = [ast.unparse(node) for node in statements(rule)]
+    assert body == [
+        'if self._owned_release_needed(value, expr) or self._pcc_pointer_source_is_owned(expr):\n    return (value, True)',
+        'if all((isinstance(item, PLAIN_OPERANDS) for item in later)) or name_keeps_operand(self, expr, later):\n'
+        '    return (value, False)',
+        "held = self._gc_retain(value, name=self._fresh('display.held'))",
+        'self._note_owned_object_value(held)',
+        'return (held, True)',
+    ]

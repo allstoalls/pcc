@@ -18,6 +18,11 @@ An operation that only reads its operands takes those of a private local from
 the local's own slot when ``stays`` says so, without a reference of its own and
 without a release: ``read_where_it_stands``.
 
+A list or tuple display holds an item that it only borrows when ``holds_item``
+says so: a later item can run code, and the item is not that of a private
+local that no later item binds. ``item_lives``: it is there when the display
+is made.
+
 An assignment expression can bind a name to a value that the slot only
 borrows. ``slot_owns_what_its_flag_says``: the slot has given up the reference
 to its old object unless both are the same object, and the flag says which.
@@ -129,6 +134,21 @@ def read_where_it_stands(
             return impossible(reads)
         case False:
             return operand_lives(False, callee, active, False, others, steps, runs, allowed)
+
+
+def holds_item(active: Bool, stands: Bool) -> Bool:
+    return band(active, not stands)
+
+
+def item_lives(
+    active: Bool, stands: Bool, others: Nat, steps: list[Bool],
+    allowed: Eq[bor(holds_item(active, stands), quiet(steps)), True],
+) -> Eq[1 <= references(others, after(steps, True), holds_item(active, stands)), True]:
+    """``allowed``: what an item was read from changes only where a later one runs code."""
+    return decided(holds_item(active, stands),
+        lambda yes: rewrite(yes, held_operand(others, after(steps, True))),
+        lambda no: rewrite(no, rewrite(still(steps, trans(
+            cong(lambda can: bor(can, quiet(steps)), sym(no)), allowed)), linear())))
 
 
 def call_leaves_the_count(others: Nat, bound: Bool, held: Bool) -> Eq[
