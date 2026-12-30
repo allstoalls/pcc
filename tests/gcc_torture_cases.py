@@ -284,10 +284,8 @@ def _case_timeout(program: tuple[Path, ...], timeout: int) -> int:
 
 
 def _read_case_source(case_path: Path) -> str:
-    try:
-        return case_path.read_text(encoding="utf-8")
-    except UnicodeDecodeError:
-        return case_path.read_text(encoding="latin-1")
+    # A byte that is no UTF-8 stays the byte it is, as in the driver.
+    return case_path.read_text(encoding="utf-8", errors="surrogateescape")
 
 
 @lru_cache(maxsize=None)

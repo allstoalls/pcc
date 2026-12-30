@@ -66,7 +66,7 @@ def collect_project(path, sources_from_make=None, cpp_args=None):
         if sources_from_make:
             raise ValueError("--sources-from-make requires a directory input")
         base_dir = os.path.dirname(path)
-        with open(path, 'r') as f:
+        with open(path, "r", encoding="utf-8", errors="surrogateescape") as f:
             return f.read(), base_dir
 
     if os.path.isdir(path):
@@ -314,7 +314,7 @@ def _collect_directory(dirpath, sources_from_make=None, cpp_args=None):
 
     for fname in c_files:
         fpath = _resolve_source_path(dirpath, fname)
-        with open(fpath, 'r') as f:
+        with open(fpath, "r", encoding="utf-8", errors="surrogateescape") as f:
             content = f.read()
         if _has_main(content, fpath, include_dirs=[dirpath], cpp_args=cpp_args):
             main_file = (fname, content)

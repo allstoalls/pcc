@@ -30,6 +30,7 @@
     "pr9812.c",
     "pragma-fenv_access.c",
     "single_file.c",
+    "ucn-cstring.c",
     "variadic-incomplete-arg-type.c",
     "warn-deprecated-non-prototype.c",
     "warn-thread-safety-analysis.c"
@@ -50,12 +51,10 @@
     "putenv-stack-array.c",
     "sarif-diagnostics-taint-test.c",
     "sarif-multi-diagnostic-test.c",
-    "ucn-cstring.c",
     "warn-extern-main.c"
   ],
   "compile_only_native_pass_pcc_fail": [
     "2007-09-27-ComplexIntCompare.c",
-    "2010-02-18-Dbg-VectorType.c",
     "attr-x86-interrupt.c",
     "block-3.c",
     "block-pointer-decl.c",
@@ -75,6 +74,7 @@
     "2002-08-02-UnionTest.c",
     "2004-03-15-SimpleIndirectGoto.c",
     "2008-07-22-packed-bitfield-access.c",
+    "2010-02-18-Dbg-VectorType.c",
     "aix-builtin-cpu-unsupports.c",
     "alloca.c",
     "argc.c",

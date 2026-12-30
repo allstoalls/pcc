@@ -123,3 +123,16 @@ def test_original_invalid_source_encoding_is_rejected():
     ast = make_c_parser().parse(preprocess(source))
     with pytest.raises(ValueError, match="illegal character encoding"):
         CCodeGenerator().generate_code(ast)
+
+
+@pytest.mark.parametrize("directory", (False, True), ids=("file", "directory"))
+def test_a_source_file_keeps_a_byte_that_is_no_utf8(tmp_path, directory):
+    from pcc.driver.project import collect_project
+    from pcc.frontends.c.c_character_literals import c_string_units
+
+    program = tmp_path / "raw.c"
+    program.write_bytes(b'const char text[] = "\xff\xc3\xa9"; int main(void) { return 0; }\n')
+    source, base = collect_project(str(tmp_path if directory else program))
+    assert base == str(tmp_path)
+    body = source[source.index('"') + 1:source.rindex('"')]
+    assert bytes(c_string_units(body)) == b"\xff\xc3\xa9"
