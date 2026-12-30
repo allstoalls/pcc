@@ -1013,7 +1013,7 @@ def _strict_catch_fixture_body(payload):
     # Git text checkouts may use CRLF. Normalize only that exact byte pair for
     # the fixture oracle; source_identity continues to hash raw checkout bytes.
     canonical = payload.replace(b'\r\n', b'\n')
-    assert hashlib.sha256(canonical).hexdigest() == '1cddc4156315ca7a7411bac5ec27bd8d26dc42657812cc7a8a391bc697acd3a7'
+    assert hashlib.sha256(canonical).hexdigest() == '031fd1715be21502ed490bc9304e96e10269f970ead9945f2a5d40cf81ba0cf5'
     return canonical.decode()
 
 
