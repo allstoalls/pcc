@@ -43,6 +43,7 @@ class TupleMemory(Memory):
             'py_call_validate_kwargs':lambda obj:0,
             'py_instance_new':self.instance,
             'pcc_gc_store_ptr':self.store_ptr_owner,
+            'pcc_gc_store_field_ptr':self.store_field_owner,
             'py_incref':self.retain, 'py_decref':self.release_value,
         })
         self.global_addr('py_None').fields[0] = self.none
@@ -187,6 +188,16 @@ class TupleMemory(Memory):
         assert owner.alive and owner.leases>0
         self.collect('callback')
         self.retain(value);self.release_value(self.read(slot,0));self.write(slot,0,value)
+
+    def store_field_owner(self,owner,slot,value):
+        # This is a bounded ownership model, not the physical stripe lock.
+        # The displaced owner is released only after publishing the new one.
+        assert owner.alive and owner.leases>0
+        self.collect('callback')
+        self.retain(value)
+        old=self.read(slot,0)
+        self.write(slot,0,value)
+        self.release_value(old)
 
     def runtime_error(self,callee,message):
         if self.error is None:self.error=(7,message)

@@ -128,6 +128,7 @@ pcc_diagnostics_runtime_log_event_code = extern("pcc_diagnostics_runtime_log_eve
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
@@ -636,7 +637,7 @@ def py_weakref_new_held(target, callback, cls, proxy: int):
     if ptr_is_null(wr) != 0:
         py_decref(instance)
         return null()
-    pcc_gc_store_ptr(instance, pcc_class_instance_builtin_payload_slot(instance, cls), wr)
+    pcc_gc_store_field_ptr(instance, pcc_class_instance_builtin_payload_slot(instance, cls), wr)
     py_decref(wr)
     return instance
 

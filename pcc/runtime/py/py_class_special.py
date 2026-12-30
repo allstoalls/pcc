@@ -161,7 +161,7 @@ py_builtin_type_for_tag = extern("py_builtin_type_for_tag", (c_int64,), c_ptr)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
-pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
@@ -2698,7 +2698,7 @@ def _str_new_body(slots, tokens) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("str subtype allocation failed"))
-    pcc_gc_store_ptr(result, _instance_builtin_payload_slot(result, cls),
+    pcc_gc_store_field_ptr(result, _instance_builtin_payload_slot(result, cls),
                      load_ptr(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE))
     return -1 if py_err_occurred() != 0 else 0
 
@@ -3374,7 +3374,7 @@ def _tuple_new_body(slots, tokens) -> int:
         load_ptr(slots, _TUPLE_NEW_CLASS * C_POINTER_SIZE))
     if ptr_is_null(slot) != 0:
         return _special_error(cstr("tuple subtype has no payload owner slot"))
-    pcc_gc_store_ptr(result, slot, load_ptr(slots, _TUPLE_NEW_PAYLOAD * C_POINTER_SIZE))
+    pcc_gc_store_field_ptr(result, slot, load_ptr(slots, _TUPLE_NEW_PAYLOAD * C_POINTER_SIZE))
     return -1 if py_err_occurred() != 0 else 0
 
 

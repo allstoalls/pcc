@@ -2950,7 +2950,7 @@ def py_instance_copy_builtin_payload(source, destination) -> None:
         fresh = py_bytearray_from_obj(storage)
         if ptr_is_null(fresh) == 0:
             cls = load_ptr(destination, PYINSTANCEOBJECT_CLS_OFFSET)
-            pcc_gc_store_ptr(destination, _instance_builtin_payload_slot(destination, cls), fresh)
+            pcc_gc_store_field_ptr(destination, _instance_builtin_payload_slot(destination, cls), fresh)
             py_decref(fresh)
         return
     if _class_has_exception_base(load_ptr(source, PYINSTANCEOBJECT_CLS_OFFSET)) != 0:
@@ -4471,7 +4471,7 @@ def _frozenset_new(cls, positional, keywords) -> c_ptr:
         return value
     instance = py_instance_new(cls)
     if ptr_is_null(instance) == 0:
-        pcc_gc_store_ptr(instance, _instance_builtin_payload_slot(instance, cls), value)
+        pcc_gc_store_field_ptr(instance, _instance_builtin_payload_slot(instance, cls), value)
     py_decref(value)
     return instance
 

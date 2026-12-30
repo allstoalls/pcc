@@ -44,9 +44,9 @@ def _production_code():
         "_instance_fields_dict", "_instance_storage_slot_count",
         "_instance_builtin_payload_slot", "py_instance_copy_builtin_payload",
         "py_bytearray_payload",
-        "py_instance_new", "py_instance_dealloc",
+        "py_instance_new", "py_instance_dealloc", "_class_seal_layout",
     }
-    flags = {"_ABSTRACT_CLASS_FLAG", "_DICT_INSTANCE_FIELDS_FLAG"}
+    flags = {"_ABSTRACT_CLASS_FLAG", "_DICT_INSTANCE_FIELDS_FLAG", "_CLASS_LAYOUT_SEALED"}
     body, constants = [], []
     for node in ast.parse(path.read_text(), filename=str(path)).body:
         if isinstance(node, ast.FunctionDef) and node.name in names:
@@ -78,6 +78,7 @@ class _Memory:
         self.one_step = False
         self.container_mode, self.container_depth = 0, 0
         self.graph_locks, self.pair_locks = 0, []
+        self.single_locks = []
         ns = dict(self.abi)
         ns.update({
             # No class of the model derives from an exception.
@@ -85,6 +86,8 @@ class _Memory:
             "null": lambda: None, "ptr_is_null": lambda p: int(p is None),
             "ptr_add": self.add, "load_ptr": self.read_ptr,
             "load_i32": lambda p, o: self.read(p, o, 4, 0),
+            "atomic_load_i32": lambda p, o, order: self.read(p, o, 4, 0),
+            "atomic_rmw_i32": self.atomic_or,
             "load_i64": lambda p, o: self.read(p, o, 8, 0),
             "store_ptr": self.write, "store_i64": self.write,
             "store_i32": lambda p, o, v: self.write(p, o, v, 4),
@@ -97,6 +100,7 @@ class _Memory:
             "pcc_gc_load_ptr": lambda _owner, slot: self.read_ptr(slot, 0),
             "pcc_gc_resolve_root_slot_unlocked": self.resolve_slot,
             "pcc_gc_store_ptr": self.store_owner,
+            "pcc_gc_store_field_ptr": self.store_field,
             "pcc_py_gc_minor_graph_lock": self.lock,
             "pcc_py_gc_minor_graph_unlock": self.unlock,
             "py_incref": self.retain, "py_decref": self.release,
@@ -267,6 +271,32 @@ class _Memory:
         self.resolved_slots.append(location)
         return value
 
+    def atomic_or(self, operation, obj, offset, value, order):
+        assert operation == "or" and order == "release"
+        before = self.read(obj, offset, 4, 0)
+        self.write(obj, offset, before | value, 4)
+        return before
+
+    def store_field(self, owner, slot, value):
+        # Model one completed field transaction. Real stripe exclusion is
+        # checked by the native payload-publication witness.
+        self.store_calls.append((self.location(owner)[0], self.location(slot), value))
+        if self.container_mode:
+            assert self.container_depth == 0
+            self.container_depth += 1
+            self.single_locks.append(self.location(owner)[0])
+        else:
+            self.lock()
+        old = self.read_ptr(slot)
+        self.retain(value)
+        self.write(slot, 0, value)
+        if self.container_mode:
+            self.container_depth -= 1
+        else:
+            self.unlock()
+        assert self.container_depth == 0 and self.depth == 0
+        self.release(old)
+
     def store_owner(self, owner, slot, value):
         self.store_calls.append((self.location(owner)[0], self.location(slot), value))
         old = self.read_ptr(slot)
@@ -404,8 +434,10 @@ def test_container_mode_copies_builtin_payload_under_both_instances_locks():
     assert not model.releases
 
 
-def test_mutable_builtin_payload_is_copied_not_shared_by_actual_dispatch():
+@pytest.mark.parametrize("container_mode",(0,1))
+def test_mutable_builtin_payload_is_copied_not_shared_by_actual_dispatch(container_mode):
     model = _Memory(0)
+    model.container_mode = container_mode
     cls = model.class_object(0, 0)
     pointer = model.abi["C_POINTER_SIZE"]
     base = model.abi["PYINSTANCEOBJECT_FIELDS_OFFSET"]
@@ -426,7 +458,11 @@ def test_mutable_builtin_payload_is_copied_not_shared_by_actual_dispatch():
 
     model.ns["py_bytearray_from_obj"] = duplicate
     model.retains.clear()
+    model.graph_locks = 0
     model.ns["py_instance_copy_builtin_payload"](source, destination)
+    assert model.container_depth == 0 and model.depth == 0
+    assert model.single_locks == ([model.location(destination)[0]] if container_mode else [])
+    assert model.graph_locks == (0 if container_mode else 1)
     assert calls == [storage]
     assert model.read_ptr(source, base + pointer) is storage
     assert model.read_ptr(destination, base + pointer) is copied

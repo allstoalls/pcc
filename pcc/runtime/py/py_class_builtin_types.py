@@ -114,7 +114,7 @@ py_runtime_error_if_unset = extern(
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_class_mark_pattern_kind = extern("py_class_mark_pattern_kind", (c_ptr, c_int64), c_void)
-pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
+pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
@@ -1142,7 +1142,7 @@ def _instance_with_payload(cls, value):
             _special_error(cstr("builtin subtype has no payload owner slot"))
             py_decref(instance)
             return null()
-        pcc_gc_store_ptr(instance, slot, value)
+        pcc_gc_store_field_ptr(instance, slot, value)
     return instance
 
 
@@ -2162,10 +2162,11 @@ def _structseq_body(slots, tokens, create: int) -> int:
         if ptr_is_null(payload_slot) != 0:
             return _special_error(cstr("struct sequence tuple payload owner is missing"))
         # All three source owners and the fresh instance have counted leases.
-        # Publication cannot expose an incomplete object: it has not escaped.
-        pcc_gc_store_ptr(instance, payload_slot,
+        # The tracked instance is already visible to the incremental scanner.
+        # Publish both owners with its field transaction, not raw stores.
+        pcc_gc_store_field_ptr(instance, payload_slot,
             load_ptr(slots, _STRUCTSEQ_VISIBLE * C_POINTER_SIZE))
-        pcc_gc_store_ptr(instance, hidden_slot,
+        pcc_gc_store_field_ptr(instance, hidden_slot,
             load_ptr(slots, _STRUCTSEQ_HIDDEN * C_POINTER_SIZE))
         return -1 if py_err_occurred() else 0
     if not _special_native_instance(value):
