@@ -106,6 +106,22 @@ assert shadow == "global"
 assert type(literal) is EllipsisType
 assert Ellipsis == "global"
 assert literal is ...
+
+class Meta(type):
+    @classmethod
+    def __prepare__(meta, name, bases):
+        return {"...": "decoy", "Ellipsis": "class"}
+
+class Options(metaclass=Meta):
+    named = Ellipsis
+    if True:
+        def read(self, *, value=...):
+            return value
+
+assert Options.named == "class"
+assert Options().read() is literal
+assert Options().read(value=None) is None
+assert Ellipsis == "global"
 print("ELLIPSIS_SHADOW_OK")
 '''
 
@@ -116,6 +132,15 @@ def test_literal_syntax_is_distinct_from_shadowable_name(parser):
     literal, named = module.body[1].value, module.body[2].value
     assert isinstance(literal, Name) and literal.ident == "..."
     assert isinstance(named, Name) and named.ident == "Ellipsis"
+
+
+def test_literal_never_captures_a_name():
+    from pcc.frontends.python.codegen.hoist_free_names import compute_free_names
+
+    source = "def inner():\n    return Ellipsis, ...\n"
+    inner = parse_and_lift(source, "binding.py", "binding").body[0]
+    free = compute_free_names(inner, (), None, ("Ellipsis",), (), (), {}, False, {})
+    assert tuple(free) == ("Ellipsis",)
 
 
 def test_native_variadic_tuple_annotation_keeps_literal_marker():

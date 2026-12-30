@@ -21,10 +21,10 @@ from pcc.frontends.python.codegen.hoist_boxing import (
     scope_declared_names,
 )
 
-# Parser sentinel names the codegen special-cases at Call
-# position (comprehensions, walrus, yield). They never
-# refer to a user binding, so never count as a capture.
+# Parser markers never read a closure cell or a prepared class namespace.
+# The literal uses "..." in both parsers. The name "Ellipsis" can be bound.
 SENTINEL_NAMES = (
+    "...",
     RUN_FUNCTION,
     CELL_CAPTURE,
     CELL_READ,

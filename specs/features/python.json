@@ -4233,17 +4233,25 @@
         "datamodel.customizing-class-creation",
         "datamodel.descriptor-invocation"
       ],
-      "scope": "A class statement that invokes the selected metaclass looks up __prepare__ once, including inherited class methods in runtime class namespaces and hooks on callable instances. An absent hook supplies a fresh dictionary. Other lookup errors and exceptions from the hook propagate before the class body runs. A non-mapping result from a callable instance reports the generic metaclass name.",
+      "scope": "A class statement that invokes the selected metaclass looks up __prepare__ once, including inherited class methods in runtime class namespaces and hooks on callable instances. An absent hook supplies a fresh dictionary. Other lookup errors and exceptions from the hook propagate before the class body runs. A non-mapping result from a callable instance reports the generic metaclass name. A literal ellipsis in a method default always denotes the singleton, even inside a conditional class statement. The name Ellipsis still consults the prepared namespace.",
       "tests": [
         "tests/python/test_metaclass_prepare.py::test_prepare_lookup_distinguishes_absence_from_lookup_errors",
-        "tests/python/test_metaclass_prepare.py::test_class_statements_match_cpython"
+        "tests/python/test_metaclass_prepare.py::test_class_statements_match_cpython",
+        "tests/python/test_native_ellipsis_singleton.py::test_literal_never_captures_a_name",
+        "tests/python/test_native_ellipsis_singleton.py::test_semantic_program_lowers_without_ownership_exemptions",
+        "tests/python/test_native_ellipsis_singleton.py::test_reference_semantics",
+        "tests/python/test_native_ellipsis_singleton.py::test_native_ellipsis"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:da7037dc1c7a70261ba16190b655622b4695c0ab0aeb9de63e15c128363bd2da",
+        "source_revision": "sha256:a0ceb4d968d8d2e924d405e88937a33b47893e124ed474e9d98e5d1cbed93498",
         "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/hoist_free_names.py",
+            "sha256": "91a0d2d2f8f848acfa0136a24b1227821be7c164c563ba9e73eb40afbf2d7213"
+          },
           {
             "path": "pcc/frontends/python/codegen/namespace_class_lowering.py",
             "sha256": "69ceaa4b45f68da82e91f997f987bd74a32d6aec25a982cdd83b040558eaf317"
