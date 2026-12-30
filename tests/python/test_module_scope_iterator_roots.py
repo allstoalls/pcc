@@ -49,7 +49,7 @@ def _check_iterator_owner(source, scope, triple, indirect, prefix):
     parsed = verify_ir_text('target triple = "' + triple + '"\n' + text)
     body = next(fn for fn in parsed.functions if fn.name == function)
     roots = parsed_root_contract(parsed, body)
-    assert_iterator_owner(roots, str(slot).lstrip("%"), private=prefix == "for.obj.iter")
+    assert_iterator_owner(roots, str(slot).lstrip("%"), private=True)
     if scope in ("function", "native-lambda"):
         # Ordinary function/lambda activations have no process-lifetime
         # globals to retain, so all regular and lexical frames must retire.
@@ -145,7 +145,7 @@ class L1CodeGen(Left, UserFunctionLoweringMixin):
     roots = parsed_root_contract(parsed, adapters[0])
     assert any("pair.cap" in name for name in roots.allocas), "legacy valueclass capture required"
     owner = next(name for name in roots.allocas if name.startswith("comp.iter.root."))
-    assert_iterator_owner(roots, owner, private=False)
+    assert_iterator_owner(roots, owner, private=True)
     assert not any(ins.kind == "call" and ins.data[2].startswith("py_cpy_")
                    for _, _, ins in roots.rows)
     roots.assert_frame_exits(exact_abi=True)

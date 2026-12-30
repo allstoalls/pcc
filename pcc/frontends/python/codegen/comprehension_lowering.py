@@ -1122,11 +1122,22 @@ class ComprehensionLoweringMixin:
             self._enter_container_temp_root(iter_val, self._fresh("comp.iter.source"))
             if source_owned else None
         )
-        iterator = self.builder.call(
-            self.runtime["py_obj_iter"],
-            [iter_val],
-            name=self._fresh("comp.iter.obj"),
-        )
+        # As a for loop, this one needs no iterator for a list, a tuple or
+        # bytes, unless a generator's step can stop in it.
+        cursor = None
+        if not self._generator_ctx_stack:
+            cursor = self._alloca_in_entry(_I64, name=self._fresh("comp.iter.cursor"))
+            iterator = self.builder.call(
+                self.runtime["py_obj_private_for_begin"],
+                [iter_val, self._as_gc_ptr(cursor)],
+                name=self._fresh("comp.iter.obj"),
+            )
+        else:
+            iterator = self.builder.call(
+                self.runtime["py_obj_iter"],
+                [iter_val],
+                name=self._fresh("comp.iter.obj"),
+            )
         owned_iter_name = self._fresh("comp.iter.owner")
         iter_slot = self._alloca_in_entry(_CSTR, name=self._fresh("comp.iter.root"))
         self._store_entry_initializer(iter_slot, ir.Constant(_CSTR, None))
@@ -1163,13 +1174,20 @@ class ComprehensionLoweringMixin:
 
         self.builder.branch(header_bb)
         self.builder.position_at_end(header_bb)
-        iterator_current = self.builder.call(self.runtime["pcc_gc_load_ptr"],
-            [ir.Constant(_CSTR, None), iter_slot], name=self._fresh("comp.iter.current"))
-        item = self.builder.call(
-            self.runtime["py_obj_iter_next"],
-            [iterator_current],
-            name=self._fresh("comp.iter.item"),
-        )
+        if cursor is not None:
+            item = self.builder.call(
+                self.runtime["py_obj_private_for_next"],
+                [self._as_gc_ptr(iter_slot), self._as_gc_ptr(cursor)],
+                name=self._fresh("comp.iter.item"),
+            )
+        else:
+            iterator_current = self.builder.call(self.runtime["pcc_gc_load_ptr"],
+                [ir.Constant(_CSTR, None), iter_slot], name=self._fresh("comp.iter.current"))
+            item = self.builder.call(
+                self.runtime["py_obj_iter_next"],
+                [iterator_current],
+                name=self._fresh("comp.iter.item"),
+            )
         is_null = self.builder.icmp_unsigned(
             "==",
             item,

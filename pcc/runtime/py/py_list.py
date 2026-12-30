@@ -950,6 +950,20 @@ def pcc_list_append_alone(lst, item) -> int:
     return 1
 
 
+@c_abi_export("pcc_list_append_take")
+def pcc_list_append_take(lst, item) -> None:
+    """``lst.append(item)`` of a value that the caller owns: the list takes
+    that reference over, or it is let go of when the append raises."""
+    if ptr_is_null(item) == 0 and _is_list_alone(lst) != 0:
+        length: int = load_i64(lst, PYLISTOBJECT_LENGTH_OFFSET)
+        if length < load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET):
+            store_ptr(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), length * C_POINTER_SIZE, item)
+            store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length + 1)
+            return
+    py_list_append(lst, item)
+    py_decref(item)
+
+
 @c_abi_export("pcc_list_store_alone")
 def pcc_list_store_alone(lst, i: int, item) -> int:
     """``lst[i] = item`` while the process has one thread; 0 when the ordinary

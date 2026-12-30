@@ -106,6 +106,16 @@ def append_item(functions):
     return short, long
 
 
+def append_taken(functions):
+    """``pcc_list_append_take``, which goes on with the append and lets go of the item."""
+    return Ways(functions, {
+        "ptr_is_null(item)": "(not some)", **SHORT_LIST, "length < load_i64(lst, PYLISTOBJECT_CAPACITY_OFFSET)": "(not full)",
+    }, {
+        "store_ptr(load_ptr(lst, PYLISTOBJECT_ITEMS_OFFSET), length * C_POINTER_SIZE, item)": "Put()",
+        "store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length + 1)": "Longer()", "py_list_append(lst, item)": "Appended()", "py_decref(item)": "Down()",
+    }, quiet=(f"length: int = {LENGTH}",), into=("_is_list_alone",))
+
+
 def entry(functions, name, body, holds):
     """An entry of ``py_list_native_entry.py`` without its short way, and what it goes into."""
     inner = f"pcc_list_body_{name}"
@@ -229,7 +239,8 @@ def loop_step(functions):
         *reads, "listed = pcc_list_item_alone(load_ptr(owner_slot, 0), index)",
     ), stops={"current = pcc_gc_load_ptr(null(), owner_slot)": ("declined", None)})
     long = Ways({name: without_first(functions[name])}, {
-        "index < 0": False, "ptr_is_null(current)": False, "_type_of(current) == PY_TYPE_BYTES": False, "_type_of(current) != PY_TYPE_LIST": "(not listed)",
+        "index < 0": False, "ptr_is_null(current)": False, "_type_of(current) == PY_TYPE_BYTES": False, "_type_of(current) == PY_TYPE_TUPLE": False,
+        "_type_of(current) != PY_TYPE_LIST": "(not listed)",
         "load_i32(global_addr('pcc_gc_list_container_mode'), 0)": True, "index >= length": "after",
         # py_list_get has the same item as the short way.
         "ptr_is_null(item)": False,
@@ -310,6 +321,9 @@ def translate(root=RUNTIME):
         text += written(title, f"{about}: ``{function}``.", long.write(function, {**no, "-1": "False", answer: "True"}), questions)
         short.nothing_left()
         long.nothing_left()
+    taken = append_taken(here)
+    text += written("append_take", "``pcc_list_append_take``.", taken.write("pcc_list_append_take", {"None": "True"}), ITEM_QUESTIONS)
+    taken.nothing_left()
     return text
 
 
@@ -344,6 +358,7 @@ from pcc.proof.runtime import Bool, Data
     ("Grow", "The items get another place."), ("Raise", "IndexError is raised."), ("Next", "The loop goes on with the next place."),
     ("End", "The loop is over."), ("Other", "Something else decides."), ("Set", "The place has the new item, and the old one is let go."),
     ("Close", "The items after the place come one place down."), ("Shorter", "The list has one item less."),
+    ("Appended", "``py_list_append`` has appended the item, which the list then holds too."), ("Down", "The count of the item is one less."),
 ))
 
 

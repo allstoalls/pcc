@@ -73,6 +73,13 @@ def test_the_proof_checks_with_the_translation():
     (LISTS, "pcc_list_append_alone", " and pcc_gc_hold_alone(item) == 0", " and ptr_is_null(item) != 0"),
     # Half an append before the ordinary one.
     (LISTS, "pcc_list_append_alone", "    if length >= load_i64", "    store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length + 1)\n    if length >= load_i64"),
+    # A list that takes a reference and holds the item once more, or holds it no more; one that is full, or goes away.
+    (LISTS, "pcc_list_append_take", "            return\n    py_list_append(lst, item)", "    py_list_append(lst, item)"),
+    (LISTS, "pcc_list_append_take", "    py_list_append(lst, item)\n    py_decref(item)", "    py_list_append(lst, item)"),
+    (LISTS, "pcc_list_append_take", "    py_list_append(lst, item)\n    py_decref(item)", "    py_decref(item)"),
+    (LISTS, "pcc_list_append_take", "            store_i64(lst, PYLISTOBJECT_LENGTH_OFFSET, length + 1)\n", ""),
+    (LISTS, "pcc_list_append_take", "length < load_i64", "length <= load_i64"),
+    (LISTS, "pcc_list_append_take", " and _is_list_alone(lst) != 0", ""),
     # A store or a pop at a place that the list does not have, or of a list that goes away.
     (LISTS, "pcc_list_store_alone", "if i < 0 or i >= length:", "if i >= length:"),
     (LISTS, "pcc_list_store_alone", "if i < 0 or i >= length:", "if i < 0 or i > length:"),

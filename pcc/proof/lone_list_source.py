@@ -85,6 +85,16 @@ class Shorter(Event):
     """The list has one item less."""
 
 
+@dataclass(frozen=True)
+class Appended(Event):
+    """``py_list_append`` has appended the item, which the list then holds too."""
+
+
+@dataclass(frozen=True)
+class Down(Event):
+    """The count of the item is one less."""
+
+
 def item_alone(address: Bool, listed: Bool, leaving: Bool, negative: Bool, before: Bool, after: Bool, some: Bool, small: Bool, ordinary: Bool, dying: Bool, lasting: Bool, dead: Bool) -> And[Bool, list[Event]]:
     """``pcc_list_item_alone``."""
     return (
@@ -303,3 +313,17 @@ def assign_alone(taken: Bool) -> And[Bool, list[Event]]:
 def assign(listed: Bool) -> And[Bool, list[Event]]:
     """The assignment to a subscript from there: ``py_obj_assign_subscript``."""
     return Both(True, []) if listed else Both(False, [Other()])
+
+
+def append_take(address: Bool, listed: Bool, leaving: Bool, full: Bool, some: Bool) -> And[Bool, list[Event]]:
+    """``pcc_list_append_take``."""
+    return (
+        (
+            (
+                (Both(True, [Appended(), Down()]) if leaving else Both(True, [Appended(), Down()]) if full else Both(True, [Put(), Longer()])) if listed
+                else Both(True, [Appended(), Down()])
+            ) if address
+            else Both(True, [Appended(), Down()])
+        ) if some
+        else Both(True, [Appended(), Down()])
+    )

@@ -90,6 +90,19 @@ class ExprHelperLoweringMixin:
         if kind in ("any", "all"):
             emit_decision(self, kind, elt_expr)
             return
+        if kind == "list":
+            # The append is all that follows the value, and it is the list's
+            # own when nothing else has it.
+            value = self._emit_expr_with_cpy_operand_cleanup(elt_expr, (), as_pcc_object=True)
+            owned = self._owned_release_needed(value, elt_expr) or (
+                self._container_store_temp_needs_release(elt_expr, elt_expr.ty, False)
+            )
+            self.builder.call(self.runtime["pcc_list_append_take" if owned else "py_list_append"], [container, value])
+            self._emit_post_call_err_check(getattr(elt_expr, "span", None))
+            if self._comprehension_stop is not None:
+                # next() takes the first item only.
+                self.builder.store(ir.Constant(_I1, 1), self._comprehension_stop)
+            return
         expressions = (key_expr, val_expr) if kind == "dict" else (elt_expr,)
         roots = []
         operands = [container]
@@ -113,17 +126,11 @@ class ExprHelperLoweringMixin:
             (), (), target, "comp.element.error", rooted_pcc_lifetimes=tuple(roots),
         )
         try:
-            fn_name = "py_dict_set" if kind == "dict" else (
-                "py_list_append" if kind == "list" else "py_set_add"
-            )
-            self.builder.call(self.runtime[fn_name], operands)
+            self.builder.call(self.runtime["py_dict_set" if kind == "dict" else "py_set_add"], operands)
             self._emit_post_call_err_check(getattr(expressions[0], "span", None))
         finally:
             self._try_err_block = old_err
         self._release_rooted_pcc_lifetimes(tuple(roots))
-        if kind == "list" and self._comprehension_stop is not None:
-            # next() takes the first item only.
-            self.builder.store(ir.Constant(_I1, 1), self._comprehension_stop)
 
     def _emit_comprehension_level(
         self,

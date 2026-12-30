@@ -6,7 +6,9 @@
 ``popped_as_before``: when they answer, they have done what the ordinary way
 does, step by step, and when they do not, they have done nothing, so that goes
 on. ``in_the_list`` and ``stored_in_the_list``: an item comes from, and goes to,
-only a place that a list has. ``step_as_before``, ``subscript_as_before`` and
+only a place that a list has. ``taken_over``: ``pcc_list_append_take`` leaves the
+count of the item as it was, since the list has the reference that the caller
+had, and the list one longer, on both of its ways. ``step_as_before``, ``subscript_as_before`` and
 ``assigned_as_before`` follow from it for a loop, for ``o[k]`` and for ``o[k] = v``.
 
 ``lone_list_source.py`` has all the ways as the runtime has them. That the
@@ -15,12 +17,12 @@ process has one thread while it runs one is ``sole_thread.py``.
 from __future__ import annotations
 
 from pcc.proof.lone_list_source import (
-    Event, append_alone, append_item, assign, assign_alone, item, item_alone, pop_alone, pop_item, step, step_alone, store_alone, store_item,
-    subscript, subscript_alone,
+    Appended, Down, Event, Longer, Up, append_alone, append_item, append_take, assign, assign_alone, item, item_alone, pop_alone, pop_item, step,
+    step_alone, store_alone, store_item, subscript, subscript_alone,
 )
 from pcc.proof.orders import not_both
-from pcc.proof.prelude import And, Both, Eq, Refl
-from pcc.proof.runtime import Bool, Pi, Type
+from pcc.proof.prelude import And, Both, Eq, Refl, monus
+from pcc.proof.runtime import Bool, Nat, Pi, Type
 
 
 def right(said: And[Bool, list[Event]], whole: And[Bool, list[Event]]) -> Type:
@@ -119,6 +121,58 @@ def appended_as_before(
             return Refl()
         case (False, _, _, _, _):
             return Refl()
+
+
+def done_by(way: And[Bool, list[Event]]) -> list[Event]:
+    match way:
+        case Both(_, done):
+            return done
+
+
+def references(done: list[Event], count: Nat) -> Nat:
+    """The count of the item after ``done``. An append holds what it appends."""
+    match done:
+        case []:
+            return count
+        case [Up(), *rest]:
+            return references(rest, count + 1)
+        case [Appended(), *rest]:
+            return references(rest, count + 1)
+        case [Down(), *rest]:
+            return references(rest, monus(count, 1))
+        case [_, *rest]:
+            return references(rest, count)
+
+
+def longer_by(done: list[Event]) -> Nat:
+    match done:
+        case []:
+            return 0
+        case [Longer(), *rest]:
+            return longer_by(rest) + 1
+        case [Appended(), *rest]:
+            return longer_by(rest) + 1
+        case [_, *rest]:
+            return longer_by(rest)
+
+
+def taken_over(address: Bool, listed: Bool, leaving: Bool, full: Bool, some: Bool, count: Nat) -> And[
+    Eq[references(done_by(append_take(address, listed, leaving, full, some)), count), count],
+    Eq[longer_by(done_by(append_take(address, listed, leaving, full, some))), 1],
+]:
+    match some, address, listed, leaving, full:
+        case (True, True, True, False, False):
+            return Both(Refl(), Refl())
+        case (True, True, True, False, True):
+            return Both(Refl(), Refl())
+        case (True, True, True, True, _):
+            return Both(Refl(), Refl())
+        case (True, True, False, _, _):
+            return Both(Refl(), Refl())
+        case (True, False, _, _, _):
+            return Both(Refl(), Refl())
+        case (False, _, _, _, _):
+            return Both(Refl(), Refl())
 
 
 def answers(way: And[Bool, list[Event]]) -> Bool:

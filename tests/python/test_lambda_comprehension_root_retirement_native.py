@@ -70,7 +70,7 @@ def test_native_lambda_expression_frames_retire_on_success_and_error(tmp_path, p
     for adapter in adapters:
         roots = parsed_root_contract(module, adapter)
         owner = next(name for name in roots.allocas if name.startswith("comp.iter.root."))
-        assert_iterator_owner(roots, owner, private=False)
+        assert_iterator_owner(roots, owner, private=True)
         assert not any(ins.kind == "call" and ins.data[2].startswith("py_cpy_")
                        for _, _, ins in roots.rows)
         roots.assert_frame_exits(exact_abi=True)

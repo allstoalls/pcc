@@ -514,11 +514,11 @@ def py_obj_iter(o):
 
 @c_abi_export("py_obj_private_for_begin")
 def py_obj_private_for_begin(o, cursor):
-    """A compiler-private, nonsuspending for loop owns one list, bytes or iterator.
+    """A compiler-private, nonsuspending for loop owns one list, tuple, bytes or iterator.
 
     Cursor is a raw activation-local i64, never a Python-visible object.
-    Nonnegative values are exact list or bytes indices; -1 means a regular
-    iterator.
+    Nonnegative values are exact list, tuple or bytes indices; -1 means a
+    regular iterator.
     Public iter(o) and generator frames never enter this ABI.
     """
     store_i64(cursor, 0, -1)
@@ -528,7 +528,7 @@ def py_obj_private_for_begin(o, cursor):
         py_incref(o)
         store_i64(cursor, 0, 0)
         return o
-    if ptr_is_null(o) == 0 and _type_of(o) == PY_TYPE_BYTES:
+    if ptr_is_null(o) == 0 and (_type_of(o) == PY_TYPE_BYTES or _type_of(o) == PY_TYPE_TUPLE):
         py_incref(o)
         store_i64(cursor, 0, 0)
         return o
@@ -557,6 +557,12 @@ def py_obj_private_for_next(owner_slot, cursor):
             return null()
         store_i64(cursor, 0, index + 1)
         return tag_int(load_i8(current, PYBYTESOBJECT_DATA_OFFSET + index) & 255)
+    if _type_of(current) == PY_TYPE_TUPLE:
+        if index >= py_tuple_len(current):
+            _iter_exhausted(1)
+            return null()
+        store_i64(cursor, 0, index + 1)
+        return _require_result(py_tuple_get(current, index), cstr("py_tuple_get"), cstr("tuple item missing in a loop"))
     if (_type_of(current) != PY_TYPE_LIST
             or load_i32(global_addr("pcc_gc_list_container_mode"), 0) == 0):
         # A C extension may retype a value, or a runtime configuration may

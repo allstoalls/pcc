@@ -58,7 +58,7 @@ _PYTHON_FREE_CALLEES = frozenset((
     "py_str_char_at_byte", "py_str_codepoint_at", "py_str_startswith", "py_str_endswith",
     "py_tuple_new", "py_tuple_set_item", "py_tuple_get", "py_tuple_get_known", "py_tuple_len",
     "py_tuple_from_owned_roots", "py_tuple_from_static_items", "py_tuple_of_values", "py_unpack_into_roots",
-    "py_list_new", "py_list_append", "py_list_append_from_slots",
+    "py_list_new", "py_list_append", "pcc_list_append_take", "py_list_append_from_slots",
     "py_list_append_fresh_native_instance", "py_list_get", "py_list_get_i64",
     "py_list_get_i64_nonnegative", "py_list_get_for_frame", "py_list_loop_i64",
     "py_list_loop_item", "py_list_len", "py_list_set", "py_list_set_from_owned_root",
