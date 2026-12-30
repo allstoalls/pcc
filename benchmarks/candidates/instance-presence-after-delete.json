@@ -1,0 +1,56 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "full instance lookups after deleting a known field",
+  "direction": "decrease",
+  "probe": "original call_delattr after warmup, plus the same site with a class assignment, descriptor, None or a __getattr__ hook"
+ },
+ "hypothesis": "Give hasattr on native instances the same proven miss record as getattr with a default, using a single privately owned managed default. Each warm absent field can skip one full instance lookup and at least two MRO searches without changing steady-state allocations. The lookup covers 185 of 300 delattr samples. Retiring 70% of that work projects 43.17% less time. The ideal limit leaves 4.60 times CPython. Re-read the slot, the instance dictionary and the class version on each probe, and never store a presence bit for an instance.",
+ "issue": 334,
+ "paths": [
+  "pcc/runtime/py/py_obj_ops_dispatch.py",
+  "pcc/proof/attr_load.py"
+ ],
+ "commits": [
+  "87ad7d05a42a52d11977e88cf1864315d871eed3"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "f496a8b6a681bb997eab8022e02ce490511cdb4c",
+   "workload": "builtin_objects group verification, pcc0 macOS arm64",
+   "metric": "instructions retired per launch",
+   "before": 2393324627,
+   "after": 2405571465,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8228421632",
+   "note": "The managed marker fixed pointer provenance. The original and this arm still took 64 full instance lookups in 64 probes. No timing of this arm."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "f365a17cb0a39734e04aff07d6b4bbcd7eebf873",
+   "workload": "builtin_objects group verification, pcc0 macOS arm64",
+   "metric": "instructions retired per launch",
+   "before": 2393324627,
+   "after": 2268861304,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8228421632",
+   "note": "The two names with identical bytes originally selected different cache slots. Resolving the class field spelling took full instance lookups from 64 to zero on a 64-iteration call. All three native checks, including managed pointer provenance, passed. The allocation count stayed constant. This is a mechanism screen only."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "f365a17cb0a39734e04aff07d6b4bbcd7eebf873",
+   "workload": "core.builtin.delattr, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 606.5398356119791,
+   "after": 209.64876810709634,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_objects.py",
+   "note": "192 batches, 5/5 wins, -65.44% elapsed, 2.27% control noise. Independent control 611.87 ns, CPython 52.12 ns. Maximum admitted background CPU 8.56%. The 64-iteration comparison did not clear the control floor. At 256 and 1024 the decrease exceeded the floor. Retain historical instruction alerts. The integrated build has no resolved regression against the preceding measured build. Report SHA-256 54db9fb35d113a728f1c71ee9aaf2938350e7c3750869999fba270b660a9f1e3."
+  }
+ ]
+}
