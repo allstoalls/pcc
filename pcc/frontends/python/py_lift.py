@@ -1964,6 +1964,7 @@ _TYPING_PACKAGE = "typing package"
 _TYPING_EXTENSIONS = "typing extensions package"
 _COLLECTIONS_PACKAGE = "collections"
 _COLLECTIONS_ABC = "collections.abc"
+_BARE_ABC_HINTS = ("Callable", "Sequence")
 _PARAMETER_FACTORY = "typing parameter factory"
 _PARAMETER_NAMES = ("TypeVar", "TypeVarTuple", "ParamSpec")
 _TYPE_CHECKING = "typing.TYPE_CHECKING"
@@ -2165,8 +2166,8 @@ def scope_bindings(statements, bindings: dict, declared: list, results=None) -> 
                 elif (not s.level and s.module in ("typing", "typing_extensions")
                       and "typing." + name in _TYPING_CONTAINERS):
                     value = "typing." + name
-                elif not s.level and s.module in ("typing", _COLLECTIONS_ABC) and name == "Callable":
-                    value = "typing.Callable"
+                elif not s.level and s.module in ("typing", _COLLECTIONS_ABC) and name in _BARE_ABC_HINTS:
+                    value = "typing." + name
                 elif not s.level and s.module == _COLLECTIONS_PACKAGE and name == "abc":
                     value = _COLLECTIONS_ABC
                 elif not s.level and s.module in _TYPING_MODULES:
@@ -2388,7 +2389,7 @@ def _is_own_form_name(name: str, lifter) -> bool:
 
 
 def _bare_typing_alias(name: str, lifter):
-    """Resolve an unparameterized container or Callable by its import.
+    """Resolve an unparameterized container or abstract type by its import.
 
     A module or local class called Dict must keep its own identity. Use the
     lexical binding before the typing providers are split across modules.
@@ -2396,16 +2397,21 @@ def _bare_typing_alias(name: str, lifter):
     owner, dot, member = name.partition(".")
     binding = _marker_binding_of(owner, lifter)
     if dot:
-        if ((binding == _COLLECTIONS_ABC and member == "Callable")
-                or (binding == _COLLECTIONS_PACKAGE and member == "abc.Callable")):
-            binding = "typing.Callable"
-        elif binding in (_TYPING_PACKAGE, _TYPING_EXTENSIONS):
+        if binding == _COLLECTIONS_PACKAGE and member.startswith("abc."):
+            binding = _COLLECTIONS_ABC
+            member = member[4:]
+        if (binding in (_TYPING_PACKAGE, _TYPING_EXTENSIONS)
+                or binding == _COLLECTIONS_ABC and member in _BARE_ABC_HINTS):
             binding = "typing." + member
         else:
             return None
     if binding == "typing.Callable":
         # The same open signature as Callable[..., Any].
         return pa.FuncType("callable", (), _DYN)
+    if binding == "typing.Sequence":
+        # As for Sequence[T], the hint cannot choose a tuple, list or
+        # user-defined receiver. Let the value select its representation.
+        return _DYN
     builtin = _TYPING_CONTAINERS.get(binding)
     if builtin is None:
         return None

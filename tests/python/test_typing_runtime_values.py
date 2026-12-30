@@ -320,3 +320,31 @@ print(type(default()) is Options)
         program, "5 ok\nTrue True external\nTrue\n", tmp_path, python_program_compiler,
         mode, explicit_owned_runtime, capfd, provenance_probe="2",
     )
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_bare_sequence_preserves_the_concrete_object_and_its_annotation(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    (tmp_path / "batch.py").write_text("""from collections.abc import Sequence as Batch
+
+def first(values: Batch) -> Batch:
+    default: Batch = ("empty",)
+    return values if values else default
+""")
+    program = """from batch import first, Batch
+from collections.abc import Sequence
+class Sequence: pass
+def build(values: Sequence) -> Sequence:
+    return values
+items = [1, 2]
+print(first(items) is items, first("text"), first([]))
+print(first.__annotations__["return"] is Batch)
+print(build.__annotations__["return"] is Sequence, Sequence is Batch)
+"""
+    mode = request.node.callspec.params["python_program_compiler"]
+    owned_regression_support.assert_owned_program(
+        program, "True text ('empty',)\nTrue\nTrue False\n", tmp_path, python_program_compiler,
+        mode, explicit_owned_runtime, capfd, provenance_probe="2",
+    )

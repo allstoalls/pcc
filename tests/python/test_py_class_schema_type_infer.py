@@ -749,3 +749,49 @@ def test_set_of_protocols_does_not_fix_an_element_layout():
             return items
     """)
     assert isinstance(_func(module, "collect").return_ty.elem, DynType)
+
+
+@pytest.mark.parametrize("imports, hint", [
+    ("from collections.abc import Sequence", "Sequence"),
+    ("from collections import abc", "abc.Sequence"),
+    ("import collections.abc", "'collections.abc.Sequence'"),
+    ("from typing import Sequence as Items", "Items"),
+    ("import typing as t", "t.Sequence"),
+    ("from typing import Sequence", "Sequence[int]"),
+])
+def test_sequence_hints_do_not_pin_a_concrete_receiver(imports, hint):
+    """https://docs.python.org/3.15/library/collections.abc.html#collections.abc.Sequence"""
+    source = f"""{imports}
+def passes(values: {hint}) -> {hint}:
+    items: {hint} = (1, 2)
+    return values if values else items
+"""
+    typed = _infer(source, external_exports={"typing": {}, "collections.abc": {}})
+    fn = _func(typed, "passes")
+    assert isinstance(fn.return_ty, DynType)
+    stored = next(s for s in fn.body if isinstance(s, Assign) and s.targets[0].ident == "items")
+    assert isinstance(stored.targets[0].ty, TupleType)
+
+
+@pytest.mark.parametrize("prefix", ["", "from typing import Sequence\n"])
+def test_an_application_sequence_stays_nominal(prefix):
+    source = prefix + """class Sequence: pass
+def build():
+    items: Sequence = (1, 2)
+    return items
+"""
+    with pytest.raises(type_infer.PyFrontendError, match="cannot assign"):
+        _infer(source, external_exports={"typing": {}})
+
+
+def test_rebinding_an_imported_sequence_does_not_rewrite_the_local_hint():
+    # The import and the later class bind one module variable at run time.
+    # The lifter must keep the spelling for that lookup.
+    source = """from collections.abc import Sequence
+class Sequence: pass
+def build(values: Sequence) -> Sequence:
+    return values
+"""
+    function = _func(parse_and_lift(source, "schema.py", "schema"), "build")
+    assert isinstance(function.return_ty, ClassType)
+    assert function.return_ty.name == "Sequence"

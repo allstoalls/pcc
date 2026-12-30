@@ -461,6 +461,11 @@
       "id": "compound.function-decorators",
       "title": "Function definitions and decorators",
       "url": "https://docs.python.org/3.15/reference/compound_stmts.html#function-definitions"
+    },
+    {
+      "id": "library.abc-sequence",
+      "title": "Abstract base classes for sequences",
+      "url": "https://docs.python.org/3.15/library/collections.abc.html#collections.abc.Sequence"
     }
   ],
   "features": [
@@ -1027,7 +1032,7 @@
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "0c8f1eebd48d6fc054333d670cc29188a34328227e851dd8b9f1b5b7dbfca345"
+            "sha256": "4df87e07964c8743cc3a4511ff0e74eec2e6e5eda90633cb589fd76452faa6d0"
           },
           {
             "path": "pcc/frontends/python/py_parse.py",
@@ -1038,7 +1043,7 @@
             "sha256": "f355a39d141bf6c7e74dd463c7c73bd2274005efcc004d88e6254159e0f032f9"
           }
         ],
-        "source_revision": "sha256:cad3e4e9eef8d385f76f6e607fd1e3f106155a9ebeac9d612c6167eed250797d"
+        "source_revision": "sha256:2f749e8d3d3047eb8898a51a976fa668346deee54557e728ebd8c4f5bb531527"
       },
       "acceptance": [],
       "tests": [
@@ -4021,11 +4026,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:cb8a15780d409e5eca5c69d6e83d0d5c549500de63b5728ecb53fd0863a0ff00",
+        "source_revision": "sha256:993cfec1aa95e57c6f7753397f1b2b9fa8e5e73331431f641d10e74082c67773",
         "sources": [
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "0c8f1eebd48d6fc054333d670cc29188a34328227e851dd8b9f1b5b7dbfca345"
+            "sha256": "4df87e07964c8743cc3a4511ff0e74eec2e6e5eda90633cb589fd76452faa6d0"
           }
         ]
       },
@@ -4037,9 +4042,10 @@
       "chapter_ids": [
         "library.typing-callables",
         "library.typing-typed-dict",
-        "datamodel.module-getattr"
+        "datamodel.module-getattr",
+        "library.abc-sequence"
       ],
-      "scope": "An unparameterized Callable from typing or collections.abc has an open callable signature. A typed dictionary declared with an external typing provider describes dictionary keys. Its annotation does not select a nominal receiver layout or replace its constructor. A name supplied only by an imported module's __getattr__ has no fixed class layout. Concrete exports and unrelated same-named classes keep their own types.",
+      "scope": "An unparameterized Callable from typing or collections.abc has an open callable signature. Bare Sequence from those modules leaves the concrete receiver to the value, as Sequence[T] does. A typed dictionary declared with an external typing provider describes dictionary keys. Its annotation does not select a nominal receiver layout or replace its constructor. A name supplied only by an imported module's __getattr__ has no fixed class layout. Concrete exports and unrelated same-named classes keep their own types.",
       "tests": [
         "tests/python/test_py_class_schema_type_infer.py::test_unsubscripted_callable_takes_a_function_with_any_signature",
         "tests/python/test_py_class_schema_type_infer.py::test_unrelated_callable_names_keep_their_class_type",
@@ -4048,13 +4054,17 @@
         "tests/python/test_typing_runtime_values.py::test_subclass_of_an_imported_record_keeps_structural_annotations",
         "tests/python/test_typing_runtime_values.py::test_external_record_constructor_and_callable_match_cpython",
         "tests/python/test_library_class_annotation_relation.py::test_imported_hint_supplied_by_module_getattr_has_no_fixed_layout",
-        "tests/python/test_library_class_annotation_relation.py::test_explicit_or_unprovided_names_do_not_get_dynamic_hints"
+        "tests/python/test_library_class_annotation_relation.py::test_explicit_or_unprovided_names_do_not_get_dynamic_hints",
+        "tests/python/test_py_class_schema_type_infer.py::test_sequence_hints_do_not_pin_a_concrete_receiver",
+        "tests/python/test_py_class_schema_type_infer.py::test_an_application_sequence_stays_nominal",
+        "tests/python/test_py_class_schema_type_infer.py::test_rebinding_an_imported_sequence_does_not_rewrite_the_local_hint",
+        "tests/python/test_typing_runtime_values.py::test_bare_sequence_preserves_the_concrete_object_and_its_annotation"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:3f142c5b0d9a5b58e2c3f9dd2973d41999d967ed70b956c2da95d8d1cd06e4a6",
+        "source_revision": "sha256:e6d469f05da20223f55eb9b7132cfaecfbb627beeeec0b4e19c6ccee97a609b9",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
@@ -4070,7 +4080,7 @@
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "0c8f1eebd48d6fc054333d670cc29188a34328227e851dd8b9f1b5b7dbfca345"
+            "sha256": "4df87e07964c8743cc3a4511ff0e74eec2e6e5eda90633cb589fd76452faa6d0"
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
