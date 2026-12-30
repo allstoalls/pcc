@@ -57,12 +57,13 @@ def test_stock_thread_local_storage_rejects_an_ordinary_global(inventory, spelli
 
 @pytest.mark.pcc_gate(probe=lambda: sys.platform == "darwin")
 def test_provider_must_export_the_function_in_the_probe(inventory):
-    probe = inventory["sin"]
+    # pcc has its own sin. The complex functions still come from the platform.
+    probe = inventory["csin"]
     payload = _object(probe["source"])
     image = macho_exec.link_executable([payload])
     probes.check_link(probe, image)
     with pytest.raises(ValueError, match="strong"):
-        probes.check_link(inventory["cos"], image)
+        probes.check_link(inventory["ccos"], image)
     with pytest.raises(ValueError, match="kind"):
         probes.check_link(probe, payload)
     with pytest.raises(ValueError, match="provider"):
@@ -73,8 +74,9 @@ def test_provider_must_export_the_function_in_the_probe(inventory):
 def test_a_function_of_the_c_library_may_be_in_the_image(inventory):
     # A real link takes sin from the runtime archive. A name that pcc does not own must come from the platform.
     for name, owned in (("sin", True), ("sinl", True), ("backtrace", False)):
-        probe = inventory.get(name) or dict(inventory["sin"], name=name, source=inventory["sin"]["source"].replace("sin", name))
-        image = macho_exec.link_executable([_object(probe["source"]), _object(f"void {name}(void) {{}}")])
+        probe = dict(inventory["sin"], name=name)
+        payload = _object(f"extern int {name}(void);\nint main(void) {{ return (int)(long)&{name}; }}")
+        image = macho_exec.link_executable([payload, _object(f"void {name}(void) {{}}")])
         if owned:
             probes.check_link(probe, image)
         else:
