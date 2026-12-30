@@ -115,6 +115,42 @@ def test_modes_bytes_and_newlines(parse_source):
             parse_source(source, "s", mode)
 
 
+def test_plain_expression_covers_whole_tokens_and_locations(parse_source):
+    parser = host_evaluator.parser
+    for operator in ("+", "-", "*", "**", "/", "//", "%", "@", "|", "^", "&", "<<", ">>"):
+        for left, right in (("x2", "10"), ("0", "_"), ("1234", "1234"), ("alpha", "beta")):
+            for space in ("", "\t ", "   "):
+                source = left + space + operator + space + right + space
+                expected = ast.dump(ast.parse(source, mode="eval"), include_attributes=True)
+                direct = parser._plain_expression(source, 15)
+                assert direct is not None, source
+                assert ast.dump(direct, include_attributes=True) == expected
+                assert ast.dump(parse_source(source, "s", "eval"), include_attributes=True) == expected
+    for source in ("x", "_20 ", "9\t", "12345678901234567890"):
+        a = parse_source(source, "s", "eval")
+        b = parse_source(source, "s", "eval")
+        assert a is not b and a.body is not b.body
+        assert ast.dump(a, include_attributes=True) == ast.dump(
+            ast.parse(source, mode="eval"), include_attributes=True)
+    assert parser._plain_expression("a@b", 4) is None
+
+
+def test_plain_expression_leaves_diagnostics_and_precedence_to_parser(parse_source):
+    for source in ("", " ", " x", "a+", "a * b + c", "1+2**3", "1+-2", "01", "04+0",
+                   "x.thing", "True", "yield", "x in y", "λ<<x", "0xF", "1_2", "2e-3",
+                   "42j", "not x", "0 and f()", "x >> = 4", "x\n", "y # comment", "(x)",
+                   "x" * 129, "1\f+2", "x\x00y", "True + 1", "0b101 + 1", "None + y"):
+        assert host_evaluator.parser._plain_expression(source, 15) is None, source
+        try:
+            expected = ast.parse(source, mode="eval")
+        except SyntaxError:
+            with pytest.raises(SyntaxError):
+                parse_source(source, "s", "eval")
+        else:
+            actual = parse_source(source, "s", "eval")
+            assert ast.dump(actual, include_attributes=True) == ast.dump(expected, include_attributes=True)
+
+
 def test_real_files(parse_source):
     for path in _files():
         with open(path, "rb") as handle:

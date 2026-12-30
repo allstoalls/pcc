@@ -2112,9 +2112,78 @@ def placed_error(message, filename, node):
     return error
 
 
+def _plain_operand(word):
+    """An ASCII decimal or identifier. Reserve all other tokens for SourceTokens."""
+    if not word:
+        return False
+    if word.isdecimal():
+        return len(word) == 1 or word[0] != "0"
+    return word.isidentifier() and word not in _KEYWORDS
+
+
+def _line_operand(word, start, end):
+    if "0" <= word[0] <= "9":
+        node = ast.Constant(int(word), None)
+    else:
+        node = ast.Name(word, _LOAD)
+    node.lineno = node.end_lineno = 1
+    node.col_offset = start
+    node.end_col_offset = end
+    return node
+
+
+def _plain_expression(text, version):
+    """One atom or one binary operation, fully consumed before making nodes.
+
+    Bound speculative scanning on longer input and stay below the minimum
+    decimal digit limit. With ASCII only, offsets are already UTF-8 bytes.
+    No leading indentation, line breaks, escapes, comments or nested tokens
+    qualify. The parser retains all diagnostics and precedence decisions.
+    """
+    end = len(text)
+    if end == 0 or end > 128 or not text.isascii():
+        return None
+    while end and text[end - 1] in " \t":
+        end -= 1
+    pos = 0
+    while pos < end and text[pos] not in " \t+-*/%@|&^<>":
+        pos += 1
+    left_end = pos
+    left = text[:left_end]
+    if not _plain_operand(left):
+        return None
+    if pos == end:
+        return ast.Expression(_line_operand(left, 0, end))
+    while pos < end and text[pos] in " \t":
+        pos += 1
+    op_start = pos
+    while pos < end and text[pos] in "+-*/%@|&^<>":
+        pos += 1
+    symbol = text[op_start:pos]
+    if symbol not in _BINARY_NODES or (symbol == "@" and version < 5):
+        return None
+    while pos < end and text[pos] in " \t":
+        pos += 1
+    right = text[pos:end]
+    if not _plain_operand(right):
+        return None
+    first = _line_operand(left, 0, left_end)
+    second = _line_operand(right, pos, end)
+    body = ast.BinOp(first, _BINARY_NODES[symbol], second)
+    body.lineno = body.end_lineno = 1
+    body.col_offset = 0
+    body.end_col_offset = end
+    return ast.Expression(body)
+
+
 def parse_source(source, filename, mode, flags=0, module=None, version=15):
     """The tree of a source. ``module`` is the module name for its warnings."""
-    parser = Parser(source_text(source, filename), filename, mode, flags, module, version)
+    text = source_text(source, filename)
+    if mode == "eval" and type(text) is str:
+        simple = _plain_expression(text, version)
+        if simple is not None:
+            return simple
+    parser = Parser(text, filename, mode, flags, module, version)
     try:
         tree = parser.tree()
     except (SyntaxError, _Rejected):

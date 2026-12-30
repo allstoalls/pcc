@@ -319,6 +319,27 @@ def test_native_program_gives_cpython_results(tmp_path):
         assert _without_implementation(ours.split(" ", 3)[3]) == _without_implementation(real), source
 
 
+def test_native_short_expression_inputs(tmp_path):
+    expected, native = _compile_and_run(tmp_path, "short_expression", r"""
+import ast
+
+for op in ("+", "-", "*", "**", "/", "//", "%", "@", "|", "^", "&", "<<", ">>"):
+    source = "left0\t" + op + "  12 "
+    tree = compile(source, "expr.py", "eval", ast.PyCF_ONLY_AST)
+    print(ast.dump(tree, include_attributes=True))
+    tree.body.left.id = "changed"
+    print(compile(source, "e", "eval", ast.PyCF_ONLY_AST).body.left.id)
+for source in ("7301 + 4", "x_1 - 1", "8 >> 1", "1 + 2 * 3", "01", "1+-2", "x +", "  2",
+               "123456789012345678901", "3\r\n", "2e-3", "False", "1_00", b"3 ** 4"):
+    try:
+        code = compile(source, "expr.py", "eval")
+        print(code.co_filename, eval(code, {"x_1": 5}))
+    except SyntaxError as error:
+        print(error.msg, error.filename, error.lineno, error.offset)
+""")
+    assert native == expected
+
+
 def test_native_code_replacement_and_scope_resolution(tmp_path):
     expected, native = _compile_and_run(
         tmp_path, "compiled_code", """
