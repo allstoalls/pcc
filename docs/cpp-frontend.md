@@ -1237,7 +1237,11 @@ that cannot start. `condition_variable_any`, `jthread` and `<future>` are not pr
 `<semaphore>` has both semaphores. `<csignal>`, `<signal.h>`, `<dirent.h>`, `<dlfcn.h>` and `<sys/time.h>` declare functions of
 the C library on macOS arm64 and 64-bit Linux, and so do `<fcntl.h>`, `<unistd.h>`, `<pthread.h>`, `<sched.h>`,
 `<sys/mman.h>`, `<sys/stat.h>`, `<sys/wait.h>`, `<sys/syscall.h>` and `<execinfo.h>`
-([tests](../tests/cpp/test_cpp_posix_headers.py)). Each has a selection: there is
+([tests](../tests/cpp/test_cpp_posix_headers.py)). For sockets there are `<sys/socket.h>`, `<sys/un.h>`, `<sys/uio.h>`,
+`<netinet/in.h>`, `<netinet/tcp.h>`, `<arpa/inet.h>`, `<netdb.h>`, `<net/if.h>`, `<ifaddrs.h>` and `<poll.h>`, and
+for the system `<sys/ioctl.h>`, `<sys/resource.h>`, `<sys/random.h>`, `<sys/utsname.h>`, `<semaphore.h>` and, on macOS,
+`<sys/sysctl.h>` and `<Availability.h>` ([tests](../tests/cpp/test_cpp_network_headers.py)). pcc's own Linux C library
+does not have `getaddrinfo` or `getifaddrs` yet. Each has a selection: there is
 no `struct flock` or attribute of a thread. `<cxxabi.h>` has `abi::__cxa_demangle` alone, which it defines
 itself ([tests](../tests/cpp/test_cpp_demangled_names.py)). A name with a floating literal or with a closure that
 has its own template parameters gets the status -2.

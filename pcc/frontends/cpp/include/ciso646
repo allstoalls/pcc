@@ -1,0 +1,4 @@
+// C++17 <ciso646>: nothing, since the alternative tokens are part of the language.
+#ifndef _PCC_CXX_CISO646
+#define _PCC_CXX_CISO646
+#endif

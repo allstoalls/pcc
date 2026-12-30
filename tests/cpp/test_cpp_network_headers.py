@@ -1,0 +1,421 @@
+"""Network and system headers for macOS and Linux: sockets, addresses, names, polling, limits, <Availability.h>.
+
+The numbers and layouts are those of the macOS SDK and of glibc 2.36. The functions are those of the C library.
+"""
+import inspect
+import re
+import sys
+
+import pytest
+
+from pcc.backend import macho_exec
+from pcc.backend.darwin_c_library import DARWIN_C_LIBRARY
+from pcc.backend.darwin_platform_abi import DARWIN_SYSTEM_ABI
+from pcc.frontends.cpp import CppDiagnostic, CppParser
+from pcc.frontends.cpp.driver import preprocess_cpp
+from tests.cpp.darwin_execution import (
+    RECORDER, REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
+)
+from tests.cpp.owned_execution import TRAPPING_LIBRARY, compile_host_cpp
+from tests.cpp.test_cpp_owned_execution import owned_only
+
+DARWIN = 'arm64-apple-darwin'
+LINUX = ('x86_64-unknown-linux-gnu', 'aarch64-unknown-linux-gnu')
+# expression = value on macOS arm64, value on 64-bit Linux; "-" where the platform has no such name.
+FACTS = """
+UIO_MAXIOV = - 1024; AF_UNSPEC = 0 0; AF_UNIX = 1 1; AF_LOCAL = 1 1; AF_INET = 2 2; PF_UNSPEC = 0 0; PF_UNIX = 1 1;
+PF_LOCAL = 1 1; PF_INET = 2 2; PF_INET6 = 30 10; SOCK_STREAM = 1 1; SOCK_DGRAM = 2 2; SOCK_RAW = 3 3;
+SOCK_SEQPACKET = 5 5; MSG_OOB = 1 1; MSG_PEEK = 2 2; MSG_DONTROUTE = 4 4; SCM_RIGHTS = 1 1; SHUT_RD = 0 0;
+SHUT_WR = 1 1; SHUT_RDWR = 2 2; AF_INET6 = 30 10; SOL_SOCKET = 65535 1; SO_DEBUG = 1 1; SO_ACCEPTCONN = 2 30;
+SO_REUSEADDR = 4 2; SO_KEEPALIVE = 8 9; SO_DONTROUTE = 16 5; SO_BROADCAST = 32 6; SO_LINGER = 128 13;
+SO_OOBINLINE = 256 10; SO_REUSEPORT = 512 15; SO_TIMESTAMP = 1024 29; SO_SNDBUF = 4097 7; SO_RCVBUF = 4098 8;
+SO_SNDLOWAT = 4099 19; SO_RCVLOWAT = 4100 18; SO_SNDTIMEO = 4101 21; SO_RCVTIMEO = 4102 20; SO_ERROR = 4103 4;
+SO_TYPE = 4104 3; SO_NREAD = 4128 -; SO_NOSIGPIPE = 4130 -; SO_NWRITE = 4132 -; SO_LINGER_SEC = 4224 -;
+SOMAXCONN = 128 4096; MSG_EOR = 8 128; MSG_TRUNC = 16 32; MSG_CTRUNC = 32 8; MSG_WAITALL = 64 256;
+MSG_DONTWAIT = 128 64; MSG_NOSIGNAL = 524288 16384; SOCK_NONBLOCK = - 2048; SOCK_CLOEXEC = - 524288;
+SO_PEERCRED = - 17; SO_TIMESTAMPING = - 37; SO_PROTOCOL = - 38; SO_DOMAIN = - 39; SO_ZEROCOPY = - 60;
+SCM_TIMESTAMPING = - 37; MSG_ERRQUEUE = - 8192; MSG_MORE = - 32768; MSG_ZEROCOPY = - 67108864;
+MSG_CMSG_CLOEXEC = - 1073741824; IPPROTO_IP = 0 0; IPPROTO_ICMP = 1 1; IPPROTO_TCP = 6 6; IPPROTO_UDP = 17 17;
+IPPROTO_IPV6 = 41 41; IPPROTO_ICMPV6 = 58 58; IPPROTO_RAW = 255 255; IPPORT_RESERVED = 1024 1024;
+INET_ADDRSTRLEN = 16 16; INET6_ADDRSTRLEN = 46 46; INADDR_ANY = 0 0; INADDR_LOOPBACK = 2130706433 2130706433;
+INADDR_BROADCAST = 4294967295 4294967295; INADDR_NONE = 4294967295 4294967295; IP_TOS = 3 1; IP_TTL = 4 2;
+IP_MULTICAST_IF = 9 32; IP_MULTICAST_TTL = 10 33; IP_MULTICAST_LOOP = 11 34; IP_ADD_MEMBERSHIP = 12 35;
+IP_DROP_MEMBERSHIP = 13 36; IP_PKTINFO = 26 8; IPV6_UNICAST_HOPS = 4 16; IPV6_MULTICAST_IF = 9 17;
+IPV6_MULTICAST_HOPS = 10 18; IPV6_MULTICAST_LOOP = 11 19; IPV6_JOIN_GROUP = 12 20; IPV6_LEAVE_GROUP = 13 21;
+IPV6_V6ONLY = 27 26; IPV6_TCLASS = 36 67; IP_RECVERR = - 11; IPV6_RECVERR = - 25; IPV6_RECVPKTINFO = - 49;
+IPV6_PKTINFO = - 50; TCP_NODELAY = 1 1; TCP_MAXSEG = 2 2; TCP_NOPUSH = 4 -; TCP_KEEPALIVE = 16 -;
+TCP_CONNECTIONTIMEOUT = 32 -; TCP_KEEPINTVL = 257 5; TCP_KEEPCNT = 258 6; TCP_FASTOPEN = 261 23;
+TCP_NOTSENT_LOWAT = 513 25; TCP_CORK = - 3; TCP_KEEPIDLE = - 4; TCP_DEFER_ACCEPT = - 9; TCP_INFO = - 11;
+TCP_QUICKACK = - 12; TCP_CONGESTION = - 13; TCP_USER_TIMEOUT = - 18; AI_PASSIVE = 1 1; AI_CANONNAME = 2 2;
+AI_NUMERICHOST = 4 4; NI_MAXHOST = 1025 1025; NI_MAXSERV = 32 32; HOST_NOT_FOUND = 1 1; TRY_AGAIN = 2 2;
+NO_RECOVERY = 3 3; NO_DATA = 4 4; NO_ADDRESS = 4 4; AI_NUMERICSERV = 4096 1024; AI_ALL = 256 16;
+AI_V4MAPPED = 2048 8; AI_ADDRCONFIG = 1024 32; NI_NOFQDN = 1 4; NI_NUMERICHOST = 2 1; NI_NAMEREQD = 4 8;
+NI_NUMERICSERV = 8 2; NI_DGRAM = 16 16; EAI_AGAIN = 2 -3; EAI_BADFLAGS = 3 -1; EAI_FAIL = 4 -4; EAI_FAMILY = 5 -6;
+EAI_MEMORY = 6 -10; EAI_NODATA = 7 -5; EAI_NONAME = 8 -2; EAI_SERVICE = 9 -8; EAI_SOCKTYPE = 10 -7;
+EAI_SYSTEM = 11 -11; EAI_OVERFLOW = 14 -12; POLLIN = 1 1; POLLPRI = 2 2; POLLOUT = 4 4; POLLERR = 8 8;
+POLLHUP = 16 16; POLLNVAL = 32 32; POLLRDNORM = 64 64; POLLRDBAND = 128 128; POLLWRNORM = 4 256;
+POLLWRBAND = 256 512; POLLRDHUP = - 8192; IF_NAMESIZE = 16 16; IFNAMSIZ = 16 16; IFF_UP = 1 1; IFF_BROADCAST = 2 2;
+IFF_LOOPBACK = 8 8; IFF_POINTOPOINT = 16 16; IFF_RUNNING = 64 64; IFF_MULTICAST = 32768 4096;
+FIOCLEX = 536897025 21585; FIONCLEX = 536897026 21584; FIONREAD = 1074030207 21531; FIONBIO = 2147772030 21537;
+FIOASYNC = 2147772029 21586; TIOCGWINSZ = 1074295912 21523; TIOCSWINSZ = 2148037735 21524; RLIMIT_CPU = 0 0;
+RLIMIT_FSIZE = 1 1; RLIMIT_DATA = 2 2; RLIMIT_STACK = 3 3; RLIMIT_CORE = 4 4; RUSAGE_SELF = 0 0;
+RUSAGE_CHILDREN = -1 -1; PRIO_PROCESS = 0 0; PRIO_PGRP = 1 1; PRIO_USER = 2 2; RLIMIT_AS = 5 9; RLIMIT_RSS = 5 5;
+RLIMIT_MEMLOCK = 6 8; RLIMIT_NPROC = 7 6; RLIMIT_NOFILE = 8 7; RLIM_INFINITY = 9223372036854775807 -1;
+RUSAGE_THREAD = - 1; GRND_NONBLOCK = - 1; GRND_RANDOM = - 2; sizeof(struct sockaddr) = 16 16;
+sizeof(struct sockaddr_storage) = 128 128; sizeof(struct sockaddr_un) = 106 110;
+sizeof(struct sockaddr_in) = 16 16; sizeof(struct sockaddr_in6) = 28 28; sizeof(struct in_addr) = 4 4;
+sizeof(struct in6_addr) = 16 16; sizeof(struct ip_mreq) = 8 8; sizeof(struct ipv6_mreq) = 20 20;
+sizeof(struct in_pktinfo) = 12 12; sizeof(struct iovec) = 16 16; sizeof(struct msghdr) = 48 56;
+sizeof(struct cmsghdr) = 12 16; sizeof(struct linger) = 8 8; sizeof(struct addrinfo) = 48 48;
+sizeof(struct hostent) = 32 32; sizeof(struct servent) = 32 32; sizeof(struct pollfd) = 8 8;
+sizeof(struct if_nameindex) = 16 16; sizeof(struct ifaddrs) = 56 56; sizeof(struct winsize) = 8 8;
+sizeof(struct rlimit) = 16 16; sizeof(struct rusage) = 144 144; sizeof(struct utsname) = 1280 390;
+sizeof(nfds_t) = 4 8; sizeof(rlim_t) = 8 8; sizeof(sem_t) = 4 32; sizeof(sa_family_t) = 1 2;
+sizeof(socklen_t) = 4 4; alignof(sem_t) = 4 8; offsetof(struct sockaddr, sa_family) = 1 0;
+offsetof(struct sockaddr, sa_data) = 2 2; offsetof(struct sockaddr_storage, ss_family) = 1 0;
+offsetof(struct sockaddr_un, sun_family) = 1 0; offsetof(struct sockaddr_un, sun_path) = 2 2;
+offsetof(struct sockaddr_in, sin_family) = 1 0; offsetof(struct sockaddr_in, sin_port) = 2 2;
+offsetof(struct sockaddr_in, sin_addr) = 4 4; offsetof(struct sockaddr_in, sin_zero) = 8 8;
+offsetof(struct sockaddr_in6, sin6_family) = 1 0; offsetof(struct sockaddr_in6, sin6_port) = 2 2;
+offsetof(struct sockaddr_in6, sin6_flowinfo) = 4 4; offsetof(struct sockaddr_in6, sin6_addr) = 8 8;
+offsetof(struct sockaddr_in6, sin6_scope_id) = 24 24; offsetof(struct ipv6_mreq, ipv6mr_interface) = 16 16;
+offsetof(struct in_pktinfo, ipi_spec_dst) = 4 4; offsetof(struct in_pktinfo, ipi_addr) = 8 8;
+offsetof(struct iovec, iov_len) = 8 8; offsetof(struct msghdr, msg_name) = 0 0;
+offsetof(struct msghdr, msg_namelen) = 8 8; offsetof(struct msghdr, msg_iov) = 16 16;
+offsetof(struct msghdr, msg_iovlen) = 24 24; offsetof(struct msghdr, msg_control) = 32 32;
+offsetof(struct msghdr, msg_controllen) = 40 40; offsetof(struct msghdr, msg_flags) = 44 48;
+offsetof(struct cmsghdr, cmsg_len) = 0 0; offsetof(struct cmsghdr, cmsg_level) = 4 8;
+offsetof(struct cmsghdr, cmsg_type) = 8 12; offsetof(struct linger, l_linger) = 4 4;
+offsetof(struct addrinfo, ai_socktype) = 8 8; offsetof(struct addrinfo, ai_protocol) = 12 12;
+offsetof(struct addrinfo, ai_addrlen) = 16 16; offsetof(struct addrinfo, ai_canonname) = 24 32;
+offsetof(struct addrinfo, ai_addr) = 32 24; offsetof(struct addrinfo, ai_next) = 40 40;
+offsetof(struct hostent, h_aliases) = 8 8; offsetof(struct hostent, h_addrtype) = 16 16;
+offsetof(struct hostent, h_length) = 20 20; offsetof(struct hostent, h_addr_list) = 24 24;
+offsetof(struct servent, s_aliases) = 8 8; offsetof(struct servent, s_port) = 16 16;
+offsetof(struct servent, s_proto) = 24 24; offsetof(struct pollfd, events) = 4 4;
+offsetof(struct pollfd, revents) = 6 6; offsetof(struct if_nameindex, if_name) = 8 8;
+offsetof(struct ifaddrs, ifa_name) = 8 8; offsetof(struct ifaddrs, ifa_flags) = 16 16;
+offsetof(struct ifaddrs, ifa_addr) = 24 24; offsetof(struct ifaddrs, ifa_netmask) = 32 32;
+offsetof(struct ifaddrs, ifa_dstaddr) = 40 40; offsetof(struct ifaddrs, ifa_data) = 48 48;
+offsetof(struct winsize, ws_col) = 2 2; offsetof(struct winsize, ws_ypixel) = 6 6;
+offsetof(struct rlimit, rlim_max) = 8 8; offsetof(struct rusage, ru_stime) = 16 16;
+offsetof(struct rusage, ru_maxrss) = 32 32; offsetof(struct rusage, ru_nivcsw) = 136 136;
+offsetof(struct utsname, nodename) = 256 65; offsetof(struct utsname, machine) = 1024 260;
+sizeof(msghdr::msg_iovlen) = 4 8; sizeof(msghdr::msg_controllen) = 4 8; sizeof(cmsghdr::cmsg_len) = 4 8;
+CMSG_LEN(4) = 16 20; CMSG_SPACE(4) = 16 24; CMSG_SPACE(9) = 24 32;
+"""
+FACT_HEADERS = ''.join(f'#include <{name}>\n' for name in (
+    'stddef.h', 'sys/uio.h', 'sys/socket.h', 'sys/un.h', 'netinet/in.h', 'netinet/tcp.h', 'netdb.h', 'poll.h',
+    'net/if.h', 'ifaddrs.h', 'sys/ioctl.h', 'sys/resource.h', 'sys/random.h', 'sys/utsname.h', 'semaphore.h'))
+PROGRAMS = (
+    ('loopback', 1428899955, r'''
+#include <arpa/inet.h>
+#include <netinet/tcp.h>
+#include <poll.h>
+#include <unistd.h>
+''' + RECORDER + r'''
+int cpp_test_entry() {
+  int server = socket(AF_INET, SOCK_STREAM, 0), on = 1, value = 0, error = -1;
+  sockaddr_in here = {};
+  here.sin_family = AF_INET;
+  here.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+  socklen_t size = sizeof here;
+  printf("%d ", setsockopt(server, SOL_SOCKET, SO_REUSEADDR, &on, sizeof on));
+  printf("%d %d\n", bind(server, (sockaddr *)&here, size), listen(server, 1));
+  getsockname(server, (sockaddr *)&here, &size);
+  char text[INET_ADDRSTRLEN];
+  printf("%s %d %u\n", inet_ntop(AF_INET, &here.sin_addr, text, sizeof text), ntohs(here.sin_port) != 0, size);
+  pollfd item = {server, POLLIN, 0};
+  printf("%d\n", poll(&item, 1, 0));
+  int client = socket(AF_INET, SOCK_STREAM, 0);
+  printf("%d ", connect(client, (const sockaddr *)&here, sizeof here));
+  printf("%d %d\n", poll(&item, 1, 5000), item.revents == POLLIN);
+  sockaddr_storage from;
+  size = sizeof from;
+  int peer = accept(server, (sockaddr *)&from, &size);
+  printf("%d %u %s\n", from.ss_family == AF_INET, size, inet_ntoa(((sockaddr_in *)&from)->sin_addr));
+  setsockopt(client, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
+  size = sizeof value;
+  getsockopt(client, IPPROTO_TCP, TCP_NODELAY, &value, &size);
+  getsockopt(client, SOL_SOCKET, SO_ERROR, &error, &size);
+  printf("%d %d\n", value != 0, error);
+  char in[8] = {};
+  printf("%ld ", (long)send(client, "hello", 5, 0));
+  printf("%ld ", (long)recv(peer, in, 2, MSG_PEEK));
+  printf("%ld %s ", (long)recv(peer, in, 5, MSG_WAITALL), in);
+  printf("%d ", shutdown(client, SHUT_WR));
+  printf("%ld\n", (long)recv(peer, in, sizeof in, 0));
+  close(peer);
+  close(client);
+  close(server);
+  return recorded();
+}
+'''),
+    ('messages', 940568324, r'''
+#include <stdlib.h>
+#include <string.h>
+#include <sys/ioctl.h>
+#include <sys/uio.h>
+#include <sys/un.h>
+#include <unistd.h>
+''' + RECORDER + r'''
+int cpp_test_entry() {
+  int pair[2], ends[2], waiting = 0;
+  printf("%d %d\n", socketpair(AF_UNIX, SOCK_STREAM, 0, pair), pipe(ends));
+  char first[] = "ab", second[] = "cde", got[4] = {}, rest[4] = {};
+  iovec out[2] = {{first, 2}, {second, 3}}, in[2] = {{got, 3}, {rest, 3}};
+  printf("%ld ", (long)writev(pair[0], out, 2));
+  printf("%d %d ", ioctl(pair[1], FIONREAD, &waiting), waiting);
+  printf("%ld %s %s\n", (long)readv(pair[1], in, 2), got, rest);
+  // The write end of the pipe travels to the other socket.
+  alignas(cmsghdr) char control[CMSG_SPACE(sizeof(int))] = {};
+  msghdr message = {};
+  message.msg_iov = out;
+  message.msg_iovlen = 1;
+  message.msg_control = control;
+  message.msg_controllen = sizeof control;
+  cmsghdr *item = CMSG_FIRSTHDR(&message);
+  item->cmsg_level = SOL_SOCKET;
+  item->cmsg_type = SCM_RIGHTS;
+  item->cmsg_len = CMSG_LEN(sizeof(int));
+  memcpy(CMSG_DATA(item), &ends[1], sizeof(int));
+  printf("%ld ", (long)sendmsg(pair[0], &message, 0));
+  memset(control, 0, sizeof control);
+  message.msg_iov = in;
+  message.msg_controllen = sizeof control;
+  printf("%ld ", (long)recvmsg(pair[1], &message, 0));
+  int received = -1, items = 0;
+  for (item = CMSG_FIRSTHDR(&message); item; item = CMSG_NXTHDR(&message, item), items++)
+    if (item->cmsg_level == SOL_SOCKET && item->cmsg_type == SCM_RIGHTS)
+      memcpy(&received, CMSG_DATA(item), sizeof received);
+  close(ends[1]);
+  char byte = 0;
+  printf("%d %d %ld ", items, received >= 0 && received != ends[1], (long)write(received, "x", 1));
+  printf("%ld %c\n", (long)read(ends[0], &byte, 1), byte);
+  char folder[] = "/tmp/pcc_net_XXXXXX";
+  mkdtemp(folder);
+  sockaddr_un name = {};
+  name.sun_family = AF_UNIX;
+  strcpy(name.sun_path, folder);
+  strcat(name.sun_path, "/s");
+  int server = socket(AF_LOCAL, SOCK_STREAM, 0), client = socket(AF_LOCAL, SOCK_STREAM, 0);
+  printf("%d ", bind(server, (sockaddr *)&name, sizeof name));
+  printf("%d ", listen(server, 1));
+  printf("%d ", connect(client, (sockaddr *)&name, sizeof name));
+  sockaddr_un peer = {};
+  socklen_t size = sizeof peer;
+  getpeername(client, (sockaddr *)&peer, &size);
+  printf("%d\n", strcmp(peer.sun_path, name.sun_path));
+  unlink(name.sun_path);
+  rmdir(folder);
+  close(server);
+  close(client);
+  return recorded();
+}
+'''),
+    ('names', 1914829645, r'''
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netdb.h>
+#include <string.h>
+#include <strings.h>
+''' + RECORDER + r'''
+int cpp_test_entry() {
+  addrinfo hints = {}, *found = nullptr;
+  hints.ai_family = AF_UNSPEC;
+  hints.ai_socktype = SOCK_STREAM;
+  hints.ai_flags = AI_NUMERICHOST | AI_NUMERICSERV | AI_PASSIVE;
+  printf("%d ", getaddrinfo("192.0.2.7", "8080", &hints, &found));
+  sockaddr_in *four = (sockaddr_in *)found->ai_addr;
+  printf("%d %u %d %x\n", found->ai_family == AF_INET, found->ai_addrlen, ntohs(four->sin_port), ntohl(four->sin_addr.s_addr));
+  char host[NI_MAXHOST], service[NI_MAXSERV];
+  int failed = getnameinfo(found->ai_addr, found->ai_addrlen, host, sizeof host, service, sizeof service, NI_NUMERICHOST | NI_NUMERICSERV);
+  printf("%d %s %s\n", failed, host, service);
+  freeaddrinfo(found);
+  failed = getaddrinfo("not a number", nullptr, &hints, &found);
+  printf("%d %d\n", failed == EAI_NONAME, strlen(gai_strerror(failed)) > 0);
+  in6_addr six, mapped, local;
+  char text[INET6_ADDRSTRLEN];
+  printf("%d %d %d ", inet_pton(AF_INET6, "::1", &six), inet_pton(AF_INET6, "::ffff:10.1.2.3", &mapped), inet_pton(AF_INET6, "fe80::2", &local));
+  printf("%d\n", inet_pton(AF_INET6, "zz", &local));
+  inet_pton(AF_INET6, "fe80::2", &local);
+  printf("%d %d %d %d\n", IN6_IS_ADDR_LOOPBACK(&six), IN6_IS_ADDR_V4MAPPED(&mapped), IN6_IS_ADDR_LINKLOCAL(&local), IN6_IS_ADDR_V4MAPPED(&six));
+  printf("%d %d %d\n", memcmp(&six, &in6addr_loopback, sizeof six), IN6_IS_ADDR_UNSPECIFIED(&in6addr_any), IN6_IS_ADDR_MULTICAST(&six));
+  printf("%s %d\n", inet_ntop(AF_INET6, &mapped, text, sizeof text), mapped.s6_addr[15]);
+  ifaddrs *all = nullptr;
+  int loopback = 0;
+  printf("%d ", getifaddrs(&all));
+  for (ifaddrs *a = all; a; a = a->ifa_next)
+    if (a->ifa_addr && a->ifa_addr->sa_family == AF_INET && (a->ifa_flags & IFF_LOOPBACK)
+        && ((sockaddr_in *)a->ifa_addr)->sin_addr.s_addr == htonl(INADDR_LOOPBACK)) {
+      char name[IF_NAMESIZE] = {};
+      unsigned int index = if_nametoindex(a->ifa_name);
+      loopback = index > 0 && if_indextoname(index, name) && strcmp(name, a->ifa_name) == 0;
+    }
+  freeifaddrs(all);
+  printf("%d %d %d\n", loopback, strcasecmp("Host", "hOST"), strncasecmp("abX", "ABy", 2));
+  return recorded();
+}
+'''),
+    ('system', 309874109, r'''
+#include <fcntl.h>
+#include <semaphore.h>
+#include <string.h>
+#include <sys/random.h>
+#include <sys/resource.h>
+#include <sys/utsname.h>
+#include <unistd.h>
+#if defined(__APPLE__)
+#include <sys/sysctl.h>
+#endif
+''' + RECORDER + r'''
+int cpp_test_entry() {
+  utsname system;
+  rlimit files, again;
+  rusage used;
+  printf("%d %d ", uname(&system), strlen(system.sysname) > 0 && strlen(system.release) > 0);
+#if defined(__APPLE__)
+  printf("%d\n", strcmp(system.sysname, "Darwin") + strcmp(system.machine, "arm64"));
+#else
+  printf("%d\n", strcmp(system.sysname, "Linux"));
+#endif
+  printf("%d ", getrlimit(RLIMIT_NOFILE, &files));
+  rlimit lower = files;
+  lower.rlim_cur = 64;
+  printf("%d ", setrlimit(RLIMIT_NOFILE, &lower));
+  getrlimit(RLIMIT_NOFILE, &again);
+  printf("%d %d ", (int)again.rlim_cur, again.rlim_max == files.rlim_max);
+  printf("%d\n", setrlimit(RLIMIT_NOFILE, &files));
+  printf("%d %d %d\n", getrusage(RUSAGE_SELF, &used), used.ru_maxrss > 0, used.ru_utime.tv_usec < 1000000);
+  char one[16] = {}, two[16] = {}, name[32];
+  printf("%d %d ", getentropy(one, sizeof one), getentropy(two, sizeof two));
+  printf("%d\n", memcmp(one, two, sizeof one) != 0);
+  snprintf(name, sizeof name, "/pcc%d", (int)getpid());
+  sem_t *gate = sem_open(name, O_CREAT | O_EXCL, 0600, 1);
+  printf("%d ", gate != SEM_FAILED);
+  printf("%d %d %d ", sem_wait(gate), sem_trywait(gate), sem_post(gate));
+  printf("%d %d %d\n", sem_trywait(gate), sem_close(gate), sem_unlink(name));
+#if defined(__APPLE__)
+  int count = 0, names[2] = {CTL_HW, HW_NCPU}, byname = 0;
+  size_t size = sizeof count;
+  printf("%d ", sysctl(names, 2, &count, &size, nullptr, 0));
+  printf("%d %d\n", sysctlbyname("hw.ncpu", &byname, &size, nullptr, 0), count > 0 && count == byname);
+#endif
+  return recorded();
+}
+'''),
+)
+CALLED = """accept bind close connect freeaddrinfo freeifaddrs gai_strerror getaddrinfo getentropy getifaddrs getnameinfo getpeername
+getpid getrlimit getrusage getsockname getsockopt if_indextoname if_nametoindex in6addr_any in6addr_loopback inet_ntoa inet_ntop
+inet_pton ioctl listen memcmp mkdtemp pipe poll read readv recv recvmsg rmdir sem_close sem_open sem_post sem_trywait sem_unlink sem_wait send
+sendmsg setrlimit setsockopt shutdown socket socketpair strcasecmp strcat strcmp strcpy strlen strncasecmp uname unlink
+write writev""".split()
+LIBRARY = TRAPPING_LIBRARY + ''.join(f'.globl {name}\n{name}:\n  ud2\n' for name in CALLED)
+INVALID = (
+    '#include <sys/socket.h>\nint f(){return bind(0,1,2);}',
+    '#include <poll.h>\nint f(pollfd p){return poll(p,1,0);}',
+    '#include <netinet/in.h>\nint f(sockaddr_in a){return a.sin_address;}',
+)
+GAPS = (
+    ('#include <netinet/tcp.h>\nstruct tcp_info i;', 'cpp.incomplete-class'),
+)
+
+
+def units(source, target=DARWIN, standard='c++20'):
+    return (('unit.cpp', preprocess_cpp(source, target_triple=target, source_name='unit.cpp',
+                                        cpp_args=['-std=' + standard])),)
+
+
+def facts(column, names_are_exact):
+    """The table as static assertions; names_are_exact also asserts the absent names."""
+    lines = [FACT_HEADERS]
+    for row in FACTS.replace('\n', ' ').split(';')[:-1]:
+        expression, values = row.rsplit(' = ', 1)
+        value = values.split()[column]
+        if value != '-':
+            lines.append(f'static_assert((long long)({expression}) == {value}LL);\n')
+        elif names_are_exact:
+            lines.append(f'#ifdef {expression}\n#error {expression.strip()} is not a name of this platform\n#endif\n')
+    return ''.join(lines)
+
+
+@pytest.mark.parametrize('target', (DARWIN, *LINUX))
+def test_numbers_and_layouts(target):
+    CppParser(target).parse(units(facts(int(target != DARWIN), True), target, 'c++17')[0][1])
+
+
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_the_platform_has_the_same_numbers_and_layouts(tmp_path):
+    rejected, message = reference_rejects((('unit.cpp', facts(int(sys.platform == 'linux'), False)),), tmp_path)
+    assert not rejected, message
+
+
+def declared(headers):
+    text = preprocess_cpp(headers, target_triple=DARWIN, source_name='unit.cpp', cpp_args=['-std=c++17'], line_markers=False)
+    return set(re.findall(r'^(?!inline|using|static)[a-z][\w ]*[ *](\w+)\([^;{]*\)\s*;', text, re.M))
+
+
+def test_every_declared_function_has_a_provider_on_macos():
+    extra = '#include <arpa/inet.h>\n#include <strings.h>\n#include <sys/sysctl.h>\n'
+    names = declared(FACT_HEADERS + extra) - declared('#include <time.h>\n')
+    assert {'socket', 'inet_ntop', 'sem_open', 'getifaddrs', 'strcasecmp', 'sysctl'} <= names
+    assert sorted(name for name in names if '_' + name not in DARWIN_SYSTEM_ABI | set(DARWIN_C_LIBRARY)) == []
+
+
+def test_the_deployment_target_is_that_of_the_linker():
+    major, minor = inspect.signature(macho_exec.link_executable).parameters['minos'].default
+    version = major * 10000 + minor * 100
+    CppParser(DARWIN).parse(units(f'''
+#include <AvailabilityMacros.h>
+#include <TargetConditionals.h>
+static_assert(__MAC_OS_X_VERSION_MIN_REQUIRED == {version} && __MAC_OS_X_VERSION_MAX_ALLOWED == {version});
+static_assert(MAC_OS_X_VERSION_MIN_REQUIRED >= MAC_OS_X_VERSION_10_15 && TARGET_OS_OSX);
+void f() __API_AVAILABLE(macos(11.0));
+''')[0][1])
+    with pytest.raises(Exception, match='Availability.h'):
+        units('#include <Availability.h>', LINUX[0])
+
+
+@pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+def test_programs_compile_to_stable_linux_artifacts(owned_only, name, expected, source):
+    linux = units(source, LINUX[0])
+    artifact = compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
+    assert artifact == compile_host_cpp(linux, owned_support_assembly=(LIBRARY,))
+
+
+@pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expected, source, tmp_path, monkeypatch):
+    assert run_owned_cpp(units(source), tmp_path, monkeypatch) == expected
+
+
+@pytest.mark.parametrize('name,expected,source', PROGRAMS, ids=[row[0] for row in PROGRAMS])
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
+    assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++20') == expected
+
+
+@pytest.mark.parametrize('source', INVALID)
+def test_invalid_programs_are_rejected(source):
+    with pytest.raises(CppDiagnostic):
+        CppParser(DARWIN).parse(units(source)[0][1])
+
+
+@pytest.mark.parametrize('source', INVALID)
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
+    rejected, message = reference_rejects((('unit.cpp', source),), tmp_path, 'c++20')
+    assert rejected, message
+
+
+@pytest.mark.parametrize('source,code', GAPS)
+def test_unimplemented_parts_stay_diagnosed(source, code):
+    with pytest.raises(CppDiagnostic) as caught:
+        CppParser(DARWIN).parse(units(source)[0][1])
+    assert caught.value.code == code

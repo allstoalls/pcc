@@ -545,6 +545,11 @@
       "id": "forwardlist",
       "title": "Class template forward_list",
       "url": "https://timsong-cpp.github.io/cppwp/n4659/forwardlist"
+    },
+    {
+      "id": "posix.headers",
+      "title": "POSIX.1-2017 headers",
+      "url": "https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/contents.html"
     }
   ],
   "features": [
@@ -6759,6 +6764,106 @@
           {
             "path": "pcc/frontends/cpp/include/forward_list",
             "sha256": "1b06617ff9746ed3b84376d8c2ff95dc5c7018133ed9ed9970eec686f5cca893"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.network-and-system-headers",
+      "title": "Socket, address and system headers of POSIX",
+      "chapter_ids": [
+        "posix.headers"
+      ],
+      "scope": "The socket, address, poll, interface, resource, random, utsname, semaphore and ioctl headers in C++ mode on macOS arm64 and 64-bit Linux, and the availability and sysctl headers of macOS. Constants and layouts are those of the SDK and of glibc. A program with sockets of both address families, messages with control data, names and system queries runs on macOS. Each header has a selection of names; struct tcp_info is incomplete.",
+      "tests": [
+        "tests/cpp/test_cpp_network_headers.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:2288fb184f69a6beebb53ced24e0d24c87c95d34d73f7c8d60524aafeb1a8def",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include-darwin/Availability.h",
+            "sha256": "4b75c3c8e4a86a4fce6369e5dbd6a3b6e98ea07648510dccd79b2b29cee95850"
+          },
+          {
+            "path": "pcc/frontends/cpp/include-darwin/AvailabilityMacros.h",
+            "sha256": "bf4538761b87ac6ecf5d8fd430554bbf894324e23ffb156e73f49f8e062f1a2a"
+          },
+          {
+            "path": "pcc/frontends/cpp/include-darwin/sys/sysctl.h",
+            "sha256": "7f3f91499fee80af0c329d314cdd88692437494a027235ba9f4796917f60f6c3"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/arpa/inet.h",
+            "sha256": "39a49750dd331e7efb80cd13f219861b39c3fd0cd5c751dfd7dae43260bccebd"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/ciso646",
+            "sha256": "51d05bfb8293df516c03ceaa4db0285f862eef992eed0ab6a5fb3c483b3ca519"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/ifaddrs.h",
+            "sha256": "c12bd87582c92eadffefc8df859944db9af59fe705a0699dd91023f066aa244c"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/net/if.h",
+            "sha256": "d974212d570552aed4853f75d13d896a54403ddd0ee3b45f7e9d7a7b7846effd"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/netdb.h",
+            "sha256": "f5bff65110ba7e0843b1c1a3bd3c40a7b98dfc3654fc33ed6739e03cfa4da7bf"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/netinet/in.h",
+            "sha256": "cd7f84cb9ef76fc0bc9313edf1ea00506c22cc5e95f1db82e512b9638a866900"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/netinet/tcp.h",
+            "sha256": "b1907b91d01c04e132f462a0499d1ac854de1c2904a77afe9f6fe5ac808cb39c"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/poll.h",
+            "sha256": "bebdd880f85a8e4709ad0f00b45df869233f74b2f2e2d04eb7eba75a81b9dc32"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/semaphore.h",
+            "sha256": "b6c995449ecd55a19e67fae0f0cdd76e414ce8d3786dea470e035cf584fa2fb6"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/strings.h",
+            "sha256": "d1dd0a3db09ce010de0d126ef81e4918d966ac3f6e54cca63a7e951170a1134c"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/sys/ioctl.h",
+            "sha256": "a67be8e4e42a6f36f182aebfd77817e18efa231a7143e133b5ce245c955e850f"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/sys/random.h",
+            "sha256": "9ed7ee84b57c1e4e1be13dd9f9c67aee2445183c43c89efd858f38868621c949"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/sys/resource.h",
+            "sha256": "17e620d26597549ec73bebb2976cd3a077b9f5942dd9fcb780e6354b538876a8"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/sys/socket.h",
+            "sha256": "275ac81e6f33c60fdfe58e761b0ae3345eef432162ad4894c6d1f1d8484d1786"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/sys/uio.h",
+            "sha256": "b02a5683e68fd1083c3e594f3dc073b42c0df6abbbc60fd7270e517fcce35f49"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/sys/un.h",
+            "sha256": "07bc1c75e0b882addf5fe356758105eff464cbd75e77cade0b9695a216c4dd67"
+          },
+          {
+            "path": "pcc/frontends/cpp/include/sys/utsname.h",
+            "sha256": "04515271bc32939951dd4527a1eeebf18aa2b98074ee25196316b8db81524b12"
           }
         ]
       },
