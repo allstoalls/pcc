@@ -9,10 +9,9 @@ from _compression_library import (
     Codec as _Codec, Decompressor as _Decompressor, Output as _Output, State as _State,
     refuse_subclass as _refuse_subclass,
 )
-from pcc.extern import c_rawptr as _c_rawptr, c_void as _c_void, extern as _extern
 from pcc.unsafe import (
     call_c_abi as _call_c_abi, call_i32_ptr1 as _call_i32_ptr1, call_i32_ptr_i32 as _call_i32_ptr_i32,
-    int_to_ptr as _int_to_ptr, load_i32 as _load_i32,
+    call_void_ptr1 as _call_void_ptr1, free as _own_free, int_to_ptr as _int_to_ptr, load_i32 as _load_i32,
     load_i64 as _load_i64, load_ptr as _load_ptr, ptr_is_null as _ptr_is_null, ptr_to_int as _ptr_to_int,
     stack_alloc as _stack_alloc, store_i32 as _store_i32, store_i64 as _store_i64,
     store_ptr as _store_ptr,
@@ -98,9 +97,10 @@ _lzma_preset = _library_function(_library, b"lzma_lzma_preset\0")
 _properties_size = _library_function(_library, b"lzma_properties_size\0")
 _properties_encode = _library_function(_library, b"lzma_properties_encode\0")
 _properties_decode = _library_function(_library, b"lzma_properties_decode\0")
-# What lzma_properties_decode() allocates is the C library's to free. A search
-# for "free" from liblzma reaches the C library only on macOS.
-_free = _extern("free", (_c_rawptr,), _c_void)
+# What lzma_properties_decode() allocates is for the free of liblzma's C library:
+# the system's on macOS. In a static Linux program that is the program's own,
+# which a search from liblzma does not find.
+_free = _library_function(_library, b"free\0")
 
 _ERRORS = {
     3: "Unsupported integrity check",
@@ -571,5 +571,8 @@ def _decode_filter_properties(filter_id, encoded_props, /):
             spec["dist"] = _load_i32(members, _DELTA_DISTANCE) & 0xFFFFFFFF
         elif FILTER_X86 <= number <= FILTER_SPARC:
             spec["start_offset"] = _load_i32(members, 0) & 0xFFFFFFFF
-        _free(members)
+        if _free:
+            _call_void_ptr1(_int_to_ptr(_free), members)
+        else:
+            _own_free(members)
     return spec
