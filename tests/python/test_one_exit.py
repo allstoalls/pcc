@@ -71,9 +71,9 @@ def test_a_function_has_one_exit(assembly):
     assert called.count("py_recursion_leave") == 2
     assert "pcc_gc_clear_owned_root" not in called
     leaves = [index for index, name in enumerate(called) if name == "py_recursion_leave"]
-    before = next(leave for leave in leaves if called[leave - 1] == "pcc_gc_clear_root")
-    # Three names, each assigned once: no assignment lets go of anything.
-    assert called[before - 3:before] == ["pcc_gc_clear_root"] * 3
+    # Three names, each assigned once: one call lets go of them, and no assignment does.
+    assert [called[leave - 1] for leave in leaves].count("pcc_gc_clear_roots") == 1
+    assert called[:leaves[0]].count("pcc_gc_clear_root") == 0
 
 
 def test_a_cell_has_no_flag(assembly):

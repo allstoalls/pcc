@@ -8,6 +8,9 @@ store of a vector register, in under a third of the bytes. The functions
 selected here hold nothing in a vector register from one instruction to the
 next, and no stop reads one, so ``xmm0`` is free in all of them but those that
 pass a number to a call or are given one: these name another.
+
+The roots that a function lets go of one after another, as at its end, go to
+one call of ``pcc_gc_clear_roots`` instead of one each.
 """
 
 from .self_backend_value_arena import CompilerInt2
@@ -32,6 +35,54 @@ def _clears_register(line: str) -> bool:
         register, _separator, other = line[len("  xor "):].partition(", ")
         return register == other
     return line.startswith("  mov ") and line.endswith(", 0") and "[" not in line
+
+
+_CLEAR_ROOT = "  call pcc_gc_clear_root"
+
+
+def _root_place(line: str, before: str) -> int:
+    """How far below the frame pointer the root lies whose address ``line`` gives to a call, or 0."""
+    if line.startswith(before) and line.endswith("]"):
+        digits = line[len(before):-1]
+        if digits.isdecimal():
+            return int(digits)
+    return 0
+
+
+def roots_cleared_at_once(lines: list[str], first: str = "rdi", second: str = "esi") -> list[str]:
+    """``lines`` with one call for each run of roots that lie one above the other.
+
+    ``pcc_gc_clear_roots`` clears the words that the bits of its second argument
+    name, from the first word on, so the order stays. ``first`` and ``second``
+    are the registers of the arguments. pcc/proof/cleared_roots.py.
+    """
+    before = "  lea " + first + ", [rbp - "
+    out: list[str] = []
+    index = 0
+    count = len(lines)
+    while index < count:
+        line = lines[index]
+        lowest = _root_place(line, before)
+        mask = 1
+        end = index + 2
+        if lowest and end <= count and lines[index + 1] == _CLEAR_ROOT:
+            place = lowest
+            while end + 1 < count and lines[end + 1] == _CLEAR_ROOT:
+                above = _root_place(lines[end], before)
+                if above == 0 or above >= place or (lowest - above) & 7 or lowest - above > 240:
+                    break
+                mask |= 1 << ((lowest - above) >> 3)
+                place = above
+                end += 2
+        if mask == 1:
+            out.append(line)
+            index += 1
+            continue
+        out.append(line)
+        out.append(f"  mov {second}, {mask}")
+        out.append("  call pcc_gc_clear_roots")
+        index = end
+    return out
 
 
 def cleared_at_once(lines: list[str], register: str = "xmm0") -> list[str]:

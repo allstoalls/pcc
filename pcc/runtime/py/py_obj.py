@@ -893,6 +893,23 @@ def pcc_gc_clear_root(slot) -> None:
     _pcc_gc_store_root_counted(slot, null())
 
 
+@c_abi_export("pcc_gc_clear_roots")
+def pcc_gc_clear_roots(first, which: int) -> None:
+    """``pcc_gc_clear_root`` for each word from ``first`` on that a bit of
+    ``which`` names, the lowest first. The compiler puts this for the calls that
+    follow each other. pcc/proof/cleared_roots.py."""
+    while which != 0:
+        if (which & 1) != 0:
+            old = load_ptr(first, 0)
+            if ptr_is_null(old) == 0:
+                if is_tagged_int(old) != 0:
+                    store_ptr(first, 0, null())
+                else:
+                    pcc_gc_clear_root(first)
+        first = ptr_add(first, C_POINTER_SIZE)
+        which = which >> 1
+
+
 @c_abi_export("pcc_gc_clear_owned_root")
 def pcc_gc_clear_owned_root(slot, owned: int) -> None:
     """``pcc_gc_clear_root(slot)`` if ``owned`` is not 0: what the way out of a

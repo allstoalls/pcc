@@ -24,7 +24,7 @@ from .self_backend_aarch64_darwin_tail_calls import (
 )
 from .self_backend_call_flags import IS_THREAD_WORD_SET, ZERO_WHILE_CLEAR
 from .self_backend_x86_frame import fixed_frame_padding, emit_fixed_frame_padding
-from .self_backend_x86_mir_clears import cleared_at_once
+from .self_backend_x86_mir_clears import cleared_at_once, roots_cleared_at_once
 from .self_backend_x86_mir_layout import ending_blocks, ordered_blocks
 
 
@@ -1709,6 +1709,7 @@ def _emit_lowered(func,plan,mir,allocation,compact_padding=None,diagnostic_out=N
                 _indexed_x86_routes=True,
             ))
         clears=cleared_at_once(_without_unused_frame(lowerer,lines),"xmm15" if lowerer.vector_arguments else "xmm0")
+        clears=roots_cleared_at_once(clears,*(("rcx","edx") if mir.abi.windows else ("rdi","esi")))
         lines=x64._thread_x86_jumps(x64._thread_x86_jumps(clears))
         lines.append(plan.end_label+":")
         lines.append(f".size {x64._asm_symbol(func.name)}, .-{x64._asm_symbol(func.name)}")
