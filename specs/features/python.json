@@ -451,6 +451,16 @@
       "id": "datamodel.class-creation",
       "title": "Creating the class object",
       "url": "https://docs.python.org/3.15/reference/datamodel.html#creating-the-class-object"
+    },
+    {
+      "id": "datamodel.descriptor-invocation",
+      "title": "Invoking descriptors",
+      "url": "https://docs.python.org/3.15/reference/datamodel.html#invoking-descriptors"
+    },
+    {
+      "id": "compound.function-decorators",
+      "title": "Function definitions and decorators",
+      "url": "https://docs.python.org/3.15/reference/compound_stmts.html#function-definitions"
     }
   ],
   "features": [
@@ -936,18 +946,18 @@
           },
           {
             "path": "pcc/frontends/python/pipeline_context.py",
-            "sha256": "4f13f71cbc071a9e9c129f0d2374c7b1749ecdcba0b487beb6116ca35ef0d93b"
+            "sha256": "aa7dead4494f0ef9b72fdffa16125d3a097b7f43eda74e4126f037ea61efa293"
           },
           {
             "path": "pcc/frontends/python/pipeline_exports.py",
-            "sha256": "e5df6622d0955663bb92838ea474d4586aba14f3f926b763f74b231af378d572"
+            "sha256": "14b8e94dea45f475830ea0793f0ef335d8fd8a408a16b95adbfdfa8cd92ce4e8"
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "39dec0089802115f5576e5e17132d8356ab1ba66c53cfc1490af39ba046c4ab3"
+            "sha256": "f355a39d141bf6c7e74dd463c7c73bd2274005efcc004d88e6254159e0f032f9"
           }
         ],
-        "source_revision": "sha256:80bcf653b175e9256d3811a58f7c2907914d346804b4a4810f64b73bc66cdb58"
+        "source_revision": "sha256:e09071e906f41c990a525075a046d3378d33c760a164ddd22a4aee97260c254f"
       },
       "acceptance": [],
       "tests": [
@@ -1025,10 +1035,10 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "39dec0089802115f5576e5e17132d8356ab1ba66c53cfc1490af39ba046c4ab3"
+            "sha256": "f355a39d141bf6c7e74dd463c7c73bd2274005efcc004d88e6254159e0f032f9"
           }
         ],
-        "source_revision": "sha256:47eb4b7a2ccf19837f793fa707b68043ee817a8f9723701974664d59e8081b6c"
+        "source_revision": "sha256:cad3e4e9eef8d385f76f6e607fd1e3f106155a9ebeac9d612c6167eed250797d"
       },
       "acceptance": [],
       "tests": [
@@ -1093,7 +1103,7 @@
       "scope": "A class that lists typing.Protocol (by name, module alias or Protocol[T]) among its bases is a protocol (PEP 544). A parameter, return, variable or container element annotated with it accepts any object with the members, also across modules through the class export's protocol flag, and its receivers dispatch on the object instead of calling the protocol's own body. A class deriving from a protocol without listing Protocol stays nominal and inherits the protocol's default methods. typing.Protocol and typing.Generic, bare or qualified, are the owned _typing module's classes and join the class's bases (python.typing.generic-runtime), and abc.ABC and abc.ABCMeta are runtime classes (python.classes.abstract-base-classes, python.abc.abcmeta-values); an unlowered compile-time-only provider value as a base is PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED. isinstance against a runtime_checkable protocol is still nominal. Host-pcc0 IR obligations and native programs (one module and two modules) matched with CPython are present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:153354c6230a86befad218e253d81f8c69781e54a1384e4cdac743029cb2a8c9",
+        "source_revision": "sha256:117fef74c790d992f448681632b187fb67731740a5ccc9f867d7a385cfdcac9c",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -1101,15 +1111,15 @@
           },
           {
             "path": "pcc/frontends/python/pipeline_context.py",
-            "sha256": "4f13f71cbc071a9e9c129f0d2374c7b1749ecdcba0b487beb6116ca35ef0d93b"
+            "sha256": "aa7dead4494f0ef9b72fdffa16125d3a097b7f43eda74e4126f037ea61efa293"
           },
           {
             "path": "pcc/frontends/python/pipeline_exports.py",
-            "sha256": "e5df6622d0955663bb92838ea474d4586aba14f3f926b763f74b231af378d572"
+            "sha256": "14b8e94dea45f475830ea0793f0ef335d8fd8a408a16b95adbfdfa8cd92ce4e8"
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "39dec0089802115f5576e5e17132d8356ab1ba66c53cfc1490af39ba046c4ab3"
+            "sha256": "f355a39d141bf6c7e74dd463c7c73bd2274005efcc004d88e6254159e0f032f9"
           }
         ]
       },
@@ -4044,7 +4054,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:afb6e7d1f83c0bbd05e53da2020f30d14c47ce4de5c9f4bd6e5f05f9839771d8",
+        "source_revision": "sha256:3f142c5b0d9a5b58e2c3f9dd2973d41999d967ed70b956c2da95d8d1cd06e4a6",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
@@ -4052,11 +4062,11 @@
           },
           {
             "path": "pcc/frontends/python/pipeline_context.py",
-            "sha256": "4f13f71cbc071a9e9c129f0d2374c7b1749ecdcba0b487beb6116ca35ef0d93b"
+            "sha256": "aa7dead4494f0ef9b72fdffa16125d3a097b7f43eda74e4126f037ea61efa293"
           },
           {
             "path": "pcc/frontends/python/pipeline_exports.py",
-            "sha256": "e5df6622d0955663bb92838ea474d4586aba14f3f926b763f74b231af378d572"
+            "sha256": "14b8e94dea45f475830ea0793f0ef335d8fd8a408a16b95adbfdfa8cd92ce4e8"
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
@@ -4064,7 +4074,7 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "39dec0089802115f5576e5e17132d8356ab1ba66c53cfc1490af39ba046c4ab3"
+            "sha256": "f355a39d141bf6c7e74dd463c7c73bd2274005efcc004d88e6254159e0f032f9"
           }
         ]
       },
@@ -4094,7 +4104,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:612a55825d6a2c55ce0587cc950b39a7e2cdbef68c9b6e788b80bf5a38de8dd6",
+        "source_revision": "sha256:379f0a756a63987b64cc71e481bdcab97e028d07657b0c030a4e315822f007e4",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
@@ -4102,7 +4112,7 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "39dec0089802115f5576e5e17132d8356ab1ba66c53cfc1490af39ba046c4ab3"
+            "sha256": "f355a39d141bf6c7e74dd463c7c73bd2274005efcc004d88e6254159e0f032f9"
           }
         ]
       },
@@ -4125,11 +4135,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:c2ad7a9cc7d9929625ab4cf5d1422096e1850b501eaf59b72d12fd7652688f03",
+        "source_revision": "sha256:4503b85b42d987f09c3b244a1df8ed343ca46060966e1b41a8214bbc2a683ef4",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_context.py",
-            "sha256": "4f13f71cbc071a9e9c129f0d2374c7b1749ecdcba0b487beb6116ca35ef0d93b"
+            "sha256": "aa7dead4494f0ef9b72fdffa16125d3a097b7f43eda74e4126f037ea61efa293"
           },
           {
             "path": "pcc/frontends/python/py_ast.py",
@@ -4137,7 +4147,49 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "39dec0089802115f5576e5e17132d8356ab1ba66c53cfc1490af39ba046c4ab3"
+            "sha256": "f355a39d141bf6c7e74dd463c7c73bd2274005efcc004d88e6254159e0f032f9"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.functions.callable-property-and-decorator-results",
+      "title": "Calling a property result and returning a decorated local",
+      "chapter_ids": [
+        "datamodel.descriptor-invocation",
+        "compound.function-decorators",
+        "library.typing-callables"
+      ],
+      "scope": "An imported property returning a callable supplies the receiver of a second call. Use the callable's result for that invocation while ordinary methods still return their declared value. A nested function's body has its own signature, but a runtime decorator can bind a different object to its name. That local shadows a same-named module function.",
+      "tests": [
+        "tests/python/test_py_callable_attribute.py::test_calling_an_imported_property_calls_the_result_of_its_getter",
+        "tests/python/test_py_callable_attribute.py::test_decorated_local_uses_the_decorator_result",
+        "tests/python/test_py_callable_attribute.py::test_local_decorator_result_shadows_a_same_named_function",
+        "tests/python/test_py_callable_attribute.py::test_without_a_decorator_a_local_function_stays_a_function",
+        "tests/python/test_py_callable_attribute.py::test_property_and_nested_decorator_results_match_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0a85096a740d6838d64814bec1c088d53d3438703361f3c29ff3c9b6b424af9c",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/decorator_lowering.py",
+            "sha256": "805e7ac9cf3ddd85b92f568bb4f8eb72657426cf5e8f5a8fd2a96d19cf55d1db"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_context.py",
+            "sha256": "aa7dead4494f0ef9b72fdffa16125d3a097b7f43eda74e4126f037ea61efa293"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_exports.py",
+            "sha256": "14b8e94dea45f475830ea0793f0ef335d8fd8a408a16b95adbfdfa8cd92ce4e8"
+          },
+          {
+            "path": "pcc/frontends/python/type_infer.py",
+            "sha256": "f355a39d141bf6c7e74dd463c7c73bd2274005efcc004d88e6254159e0f032f9"
           }
         ]
       },

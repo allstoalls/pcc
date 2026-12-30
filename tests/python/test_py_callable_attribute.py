@@ -1,10 +1,120 @@
 from __future__ import annotations
 
-import textwrap
 import subprocess
 import sys
+import textwrap
+
+import pytest
 
 from pcc.frontends.python.pipeline import compile_python
+from tests.python import owned_regression_support
+
+explicit_owned_runtime = owned_regression_support.explicit_owned_runtime
+
+
+PROVIDER = """from typing import Callable
+
+class Product:
+    def __init__(self, text):
+        self.text = text
+
+class Factory:
+    @property
+    def constructor(self) -> Callable[..., Product]:
+        return Product
+
+    def choose(self) -> Callable[..., Product]:
+        return Product
+"""
+
+CONSUMER = """from provider import Product, Factory
+from typing import Callable
+
+def make(factory: Factory) -> Product:
+    return factory.constructor("property")
+
+def select(factory: Factory) -> Callable[..., Product]:
+    return factory.choose()
+"""
+
+DECORATED = """class Handler:
+    def __init__(self, fn):
+        self.fn = fn
+
+def make_handler(prefix) -> Handler:
+    @Handler
+    def local(value) -> str:
+        return prefix + value
+    return local
+"""
+
+
+@pytest.mark.parametrize("mode", ["memory", "indexed"])
+def test_calling_an_imported_property_calls_the_result_of_its_getter(tmp_path, mode):
+    from pcc.frontends.python.py_ast import FuncType
+    from tests.python.test_qualified_annotation_identity import _infer_consumer
+
+    module = _infer_consumer(tmp_path, CONSUMER, mode=mode, provider=PROVIDER)
+    made = module.body[-2].body[-1].value.ty
+    assert (made.module, made.name) == ("provider", "Product")
+    assert isinstance(module.body[-1].body[-1].value.ty, FuncType)
+
+
+def test_decorated_local_uses_the_decorator_result():
+    from pcc.frontends.python.py_ast import DynType
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+
+    module = infer_module(parse_and_lift(DECORATED, "callbacks.py", "callbacks"))
+    result = module.body[-1].body[-1].value
+    assert isinstance(result.ty, DynType)
+
+
+def test_local_decorator_result_shadows_a_same_named_function():
+    from pcc.frontends.python.py_ast import DynType
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+
+    source = """def task() -> bool:
+    return True
+
+def outer(wrap) -> str:
+    @wrap
+    def task() -> bool:
+        return False
+    return task()
+"""
+    module = infer_module(parse_and_lift(source, "jobs.py", "jobs"))
+    assert isinstance(module.body[-1].body[-1].value.ty, DynType)
+
+
+def test_without_a_decorator_a_local_function_stays_a_function():
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+    from pcc.frontends.python.types import PyFrontendError
+
+    source = DECORATED.replace("    @Handler\n", "")
+    with pytest.raises(PyFrontendError, match="return type mismatch"):
+        infer_module(parse_and_lift(source, "callbacks.py", "callbacks"))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_property_and_nested_decorator_results_match_cpython(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    (tmp_path / "provider.py").write_text(PROVIDER)
+    program = CONSUMER + DECORATED + """
+factory = Factory()
+print(make(factory).text, select(factory)("method").text)
+handler = make_handler("handled ")
+print(type(handler) is Handler, handler.fn("request"))
+"""
+    mode = request.node.callspec.params["python_program_compiler"]
+    owned_regression_support.assert_owned_program(
+        program, "property method\nTrue handled request\n", tmp_path,
+        python_program_compiler, mode, explicit_owned_runtime, capfd, provenance_probe="2",
+    )
 
 
 def test_instance_field_callable_call_compiles_to_dynamic_attribute_call(tmp_path):

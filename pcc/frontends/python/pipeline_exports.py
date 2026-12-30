@@ -1055,6 +1055,17 @@ def _decorator_name(dec):
     return None
 
 
+def has_semantic_native_decorator(statement, body) -> bool:
+    """Whether a def binds the object returned by a runtime decorator."""
+    from pcc.frontends.python.codegen.decorator_lowering import lowered_at_declaration
+
+    for decorator in _py_ast_field_value(statement, "decorators", ()):
+        name = _decorator_name(decorator)
+        if not name or not lowered_at_declaration(name, body):
+            return True
+    return False
+
+
 def _split_top_level_type_args(text: str) -> tuple[str, ...]:
     out = []
     start = 0

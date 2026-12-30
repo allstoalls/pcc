@@ -2906,6 +2906,11 @@ def _call_result_type(ctx: _InferCtx, scope: _Scope, callee: Expr) -> Type:
             return TYPE_DYN
         ft = ctx.func_types.get(callee_ident)
         if ft is not None:
+            # A local can shadow the function with a runtime decorator
+            # result whose own call signature is unknown.
+            if (not ctx.pointer_lane and isinstance(callee.ty, DynType)
+                    and isinstance(scope.lookup(callee_ident), DynType)):
+                return TYPE_DYN
             return ft.ret
         # Fall through to the callee's own type (may be a FuncType from
         # builtins or a user definition captured via a local binding).
@@ -3003,13 +3008,20 @@ def _external_method_return_type(
         ):
             return TYPE_DYN
         memo: dict[tuple[str, str], ClassType] = {}
-        return _resolve_export_type_refs(
+        result = _resolve_export_type_refs(
             ctx,
             module_name,
             module_exports,
             memo,
             _annotation_to_type(decode_type(method.get("return_ty"))),
         )
+        if method.get("kind") == "property_getter":
+            # obj.member(...) first reads the property, then calls what it
+            # returned. The getter signature describes only the first step.
+            if isinstance(result, FuncType) and not receiver_is_class_object:
+                return result.ret
+            return TYPE_DYN
+        return result
     return None
 
 
@@ -7915,13 +7927,28 @@ def _infer_funcdef(
         ),
         ret=func_ret_ty,
     )
-    ctx.func_types[fn.name] = ft
+    binding: Type = ft
+    if fn.decorators and scope is not ctx.globals and not ctx.pointer_lane:
+        enclosing = scope
+        while not enclosing.kind and enclosing.parent is not None:
+            enclosing = enclosing.parent
+        if enclosing.kind == "function":
+            from pcc.frontends.python.pipeline_exports import (
+                has_semantic_native_decorator,
+            )
+
+            if has_semantic_native_decorator(fn, ctx.module.body):
+                # Keep the function's own signature for compiling the body.
+                # Its enclosing local holds the decorator result instead.
+                binding = TYPE_DYN
+    if binding is ft:
+        ctx.func_types[fn.name] = ft
     # Also expose the function by name so lookups inside the body find
     # the binding, unless a parameter has the same name.  Outer scope (module
     # or enclosing def) keeps a copy through ``scope.update`` below.
     if all(a.name != fn.name for a in new_args):
-        param_scope.define(fn.name, ft)
-    scope.update(fn.name, ft)
+        param_scope.define(fn.name, binding)
+    scope.update(fn.name, binding)
 
     saved_widen_names = ctx.mixed_item_names
     ctx.mixed_item_names = _collect_setdefault_none_receivers(fn.body)

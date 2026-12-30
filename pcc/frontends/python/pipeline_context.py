@@ -18,7 +18,6 @@ from pcc.frontends.python.codegen.class_override_index import (
     class_attribute_names,
     own_class_descendant_facts,
 )
-from pcc.frontends.python.codegen.decorator_lowering import lowered_at_declaration
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS
 from pcc.frontends.python.codegen.namespace_class_lowering import body_observes_namespace
 from pcc.frontends.python.codegen.typed_int_bounded_proof import compute_bounded_int_abi_function_names
@@ -42,6 +41,7 @@ from pcc.frontends.python.pipeline_exports import (
     abc_class_role,
     builtin_annotation_base,
     class_declares_interface,
+    has_semantic_native_decorator,
     export_dataclass_factory_default, dataclass_field_flags, dataclass_kw_only, dataclass_marker, dataclass_spec_text,
     module_import_origins,
     module_value_binding_names,
@@ -331,31 +331,6 @@ def build_closed_world_context(
         rebound_bases = rebound_names | top_level_func_names
         run_time_joins = not raw_pointer_source and joins_classes_at_run_time(source)
 
-        def decorator_name(expr):
-            """The dotted name of a decorator or of the factory it calls, else ''."""
-            if _closed_world_is_node(expr, _Call):
-                expr = _py_ast_field_value(expr, "func", None)
-            parts = []
-            while _closed_world_is_node(expr, _Attr):
-                parts.insert(0, _py_ast_field_value(expr, "name", ""))
-                expr = _py_ast_field_value(expr, "obj", None)
-            if not _closed_world_is_node(expr, _Name):
-                return ""
-            return ".".join([_py_ast_field_value(expr, "ident", "")] + parts)
-
-        def has_semantic_native_decorator(stmt):
-            """Whether the definition binds what a decorator returns.
-
-            Only the declaration can exempt a decorator. In particular,
-            importing a context manager factory binds its wrapper, even
-            when a local with statement can lower a generator directly.
-            """
-            for decorator in _py_ast_field_value(stmt, "decorators", ()):
-                name = decorator_name(decorator)
-                if not name or not lowered_at_declaration(name, ast_body):
-                    return True
-            return False
-
         module_uses_raw_int_scaffold = (
             mod_name == "pcc"
             or mod_name.startswith("pcc.")
@@ -456,7 +431,7 @@ def build_closed_world_context(
                     # ``user_<module>_<name>_native_adapter``.
                     "single_definition": module_def_counts.get(stmt_name, 0) == 1,
                 }
-                if has_semantic_native_decorator(stmt):
+                if has_semantic_native_decorator(stmt, ast_body):
                     # The public module binding is the decorator result, not
                     # the undecorated ``user_<module>_<name>`` entry point.
                     # Cross-module callers must load that stable object.
