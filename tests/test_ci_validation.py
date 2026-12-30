@@ -7,6 +7,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -1303,6 +1304,19 @@ def test_ten_and_five_successful_unittest_subcases_remain_two_parent_nodes(tmp_p
     batch = dict(summary, returncode=0, guard_error=None)
     assert run.batch_continuation(batch)[0]
     assert run.campaign_status({"batches": [batch], "unrun": [], "lane_count": 2}) == "PASS"
+
+
+def test_the_script_file_can_end_a_campaign():
+    """The jobs start the file, so no package named scripts is importable."""
+    root = Path(run.__file__).resolve().parents[1]
+    program = ("import sys; sys.path[:] = [p for p in sys.path if p not in ('', sys.argv[2])]\n"
+               "sys.path.insert(0, sys.argv[1])\n"
+               "import ci_validation_run as run\n"
+               "print(run.campaign_status({'batches': [], 'unrun': [], 'lane_count': 1}))\n")
+    result = subprocess.run([sys.executable, "-c", program, str(root / "scripts"), str(root)],
+                            cwd=root / "scripts", capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "PASS\n"
 
 
 @pytest.mark.parametrize("outcome,xfail,expected_status", [

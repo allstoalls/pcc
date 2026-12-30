@@ -131,6 +131,26 @@ def test_visible_windows_style_snapshot_does_not_dirty_source_identity(tmp_path,
     assert bootstrap.source_identity() == before
 
 
+def test_a_project_built_in_place_does_not_dirty_the_compiler_source(tmp_path, monkeypatch):
+    repo = tmp_path / 'checkout'
+    (repo / 'pcc').mkdir(parents=True)
+    (repo / 'projects').mkdir()
+    (repo / 'pcc' / 'module.py').write_text('value = 1\n')
+    def git(*args):
+        subprocess.run(['git', '-C', str(repo), *args], check=True, capture_output=True)
+    git('init')
+    git('add', '.')
+    git('-c', 'user.name=Receipt test', '-c', 'user.email=receipt@example.invalid',
+        'commit', '-m', 'isolated test input')
+    monkeypatch.setattr(bootstrap, 'ROOT', repo)
+    before = bootstrap.source_identity()
+    (repo / 'projects' / 'config.status').write_text('built\n')
+    assert bootstrap.source_identity() == before
+    (repo / 'pcc' / 'extra.py').write_text('value = 2\n')
+    with pytest.raises(RuntimeError, match='clean source commit.*pcc/extra.py'):
+        bootstrap.source_identity()
+
+
 def test_snapshot_write_failure_closes_and_does_not_validate(tmp_path, monkeypatch):
     path = tmp_path / 'image'
     path.write_bytes(_elf())

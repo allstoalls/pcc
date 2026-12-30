@@ -102,6 +102,10 @@ class HostLeaf:
             "GetFileInformationByHandleEx": self.source_information,
             "NtSetInformationFile": self.rename,
         }
+        _load_functions(ROOT / "pcc/runtime/py/freestanding_errno.py", {"pcc_errno_from_windows"}, self.namespace)
+        self.namespace["errno_from_windows"] = self.namespace["pcc_errno_from_windows"]
+        # The runtime also keeps the last error for WinError. This leaf returns it.
+        self.namespace["note_error"] = lambda code, number: None
         _load_functions(ROOT / "pcc/runtime/py/freestanding_windows.py",
                         {"utf16", "error_code"}, self.namespace)
         _load_functions(ROOT / "pcc/runtime/py/freestanding_windows_directory.py",

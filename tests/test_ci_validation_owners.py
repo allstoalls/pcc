@@ -120,6 +120,10 @@ def cpp_darwin_feature_rows():
                     assert [ast.literal_eval(keyword.value) for keyword in declared[:2]] == [
                         ("linux",), ("x86_64", "amd64")]
                 else:
+                    if declared[0].arg == "platforms":
+                        # A reference library that only macOS has.
+                        assert ast.literal_eval(declared[0].value) == ("darwin",)
+                        declared = declared[1:]
                     gate = ast.unparse(declared[0].value)
             assert gate in {"", "UNAVAILABLE", "REFERENCE_UNAVAILABLE", "UNAVAILABLE or REFERENCE_UNAVAILABLE"}
             owned = gate.startswith("UNAVAILABLE")

@@ -1237,7 +1237,10 @@ def obligations_left(unrun):
     A project that its frontend cannot compile yet stays in the receipt. Its
     gate is the same in every job, so it says nothing about this one.
     """
-    from scripts.ci_pytest_coverage import NOT_RUN_IN_CI, UNFINISHED
+    try:
+        from .ci_pytest_coverage import NOT_RUN_IN_CI, UNFINISHED
+    except ImportError:
+        from ci_pytest_coverage import NOT_RUN_IN_CI, UNFINISHED
     return [row for row in unrun if NOT_RUN_IN_CI.get(row["nodeid"]) != UNFINISHED]
 
 

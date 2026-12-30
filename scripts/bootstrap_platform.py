@@ -320,6 +320,11 @@ def performance_lock():
     return exclusive_file_lock(performance_lock_path(ROOT), blocking=False)
 
 
+# What _source_snapshot hashes, and so what a clean source commit is about.
+_SOURCE_PATHS = ("pcc", "scripts", "src", "include", "utils", "hatch_build.py",
+                 "pyproject.toml", "uv.lock", ".python-version")
+
+
 def _source_snapshot():
     """Hash the complete compiler/runtime/harness inputs, not a cache namespace.
 
@@ -330,8 +335,7 @@ def _source_snapshot():
     """
     paths = subprocess.check_output(
         ["git", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--",
-         "pcc", "scripts", "src", "include", "utils", "hatch_build.py",
-         "pyproject.toml", "uv.lock", ".python-version"], cwd=ROOT,
+         *_SOURCE_PATHS], cwd=ROOT,
     )
     names = sorted({os.fsdecode(name) for name in paths.split(b"\0") if name})
     digest = hashlib.sha256()
@@ -352,9 +356,12 @@ def _source_snapshot():
 
 def source_identity(allow_dirty=False):
     head = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=normal"], cwd=ROOT, text=True)
+    # Tests build upstream projects in place. Those files are no compiler input.
+    dirty = subprocess.check_output(["git", "status", "--porcelain", "--untracked-files=normal", "--",
+                                     *_SOURCE_PATHS], cwd=ROOT, text=True)
     if dirty and not allow_dirty:
-        raise RuntimeError("qualification requires a clean source commit; --allow-dirty is diagnostic only")
+        raise RuntimeError("qualification requires a clean source commit; --allow-dirty is diagnostic only: "
+                           + ", ".join(line[3:] for line in dirty.splitlines()[:8]))
     return {"commit": head, **_source_snapshot(), "clean_commit": not bool(dirty)}
 
 
