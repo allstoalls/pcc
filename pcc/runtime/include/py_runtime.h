@@ -58,6 +58,8 @@ enum {
     PY_TYPE_NOTIMPLEMENTED = 34,
     /* Compiler-described backing; allocate only through its private geometry owner. */
     PY_TYPE_DESCRIBED_LAYOUT = 35,
+    /* Private owner of one acquired C buffer and its returned exporter. */
+    PY_TYPE_MANAGED_BUFFER = 36,
     PY_TYPE_USER = 100,
     PY_TYPE_PROPERTY = 101,
     PY_TYPE_CLASSMETHOD = 102,

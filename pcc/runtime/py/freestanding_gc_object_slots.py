@@ -324,7 +324,7 @@ def _visit_fixed_owner_slots(o, visitor, context) -> i64:
             context,
         )
         return 1
-    if tag == abi_constant("object.type.memoryview"):
+    if tag == abi_constant("object.type.memoryview") or tag == abi_constant("object.type.managed_buffer"):
         _visit_slot(o, 16, 1, visitor, context)
         return 1
     if tag == abi_constant("object.type.thread"):
@@ -639,7 +639,7 @@ def pcc_gc_visit_object_slots_slice(
     elif tag == abi_constant("object.type.staticmethod"):
         total = 1
         family = 16
-    elif tag == abi_constant("object.type.memoryview"):
+    elif tag == abi_constant("object.type.memoryview") or tag == abi_constant("object.type.managed_buffer"):
         total = 1
         family = 17
     elif tag == abi_constant("object.type.thread"):

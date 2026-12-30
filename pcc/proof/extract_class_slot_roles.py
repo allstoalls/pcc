@@ -9,7 +9,7 @@ from pcc.proof.extract_root_transfer import normalized,validate_bindings
 from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
 
 ROOT=Path(extract.RUNTIME)
-PINS={'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': '35c78f6176c56301a2b662ea12d01184d478e322befd988a7bea96ef820d6296',
+PINS={'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': '3e44b6721a0d0343f9cb55d59aa913ef76207f81fa34f7d965a410507fd1267f',
                                      'pcc_gc_visit_object_slots': '876dcf9671289a38d5cdc38468a68b570254e8e1115e01f4846008d0ff4d8af7',
                                      '_visit_class_slots': '057ff04e378fe2af7eb575f9d3ea51ccfeadb10f13952071403b3a45496820ae',
                                      '_visit_instance_slots': 'c9167759c5ba5a551444ce698921bc2257593c6bd7180f181e9be85caad11c3a'},

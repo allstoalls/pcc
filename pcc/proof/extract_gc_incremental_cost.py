@@ -42,15 +42,16 @@ FILES={
         'pcc_gc_cycle_full_step': '71540ca6709ef4a36b2ef1ab56e67e3ebf639ac567e778e6958e35474171da79',
     },
     'freestanding_gc_cycle_collector.py': {
-        '_collect': '252e5a6a3a9e3dc7429c7f93b710c6ac468c86a2d1b41d1dce595d1f1247b622',
+        '_collect': '8e804b69b2c7d7ee9c52a3138eb42d2fea6df9b16d591fc69f3f74cdf7634bf8',
         "_settle_value_only_clear": "277f448f9c22c9a936891ae7696a349c0075af234418aeaa6ea4c0b95c15da8e",
+        "_settle_managed_buffers": "473d4a1fb06705b484fc4c9dae23bef2cad3ef8dea2f8c1a36db8c81040793b2",
         '_settle_late_finalizers': 'cdac96c5c9c1fd45c5670782e2461dc7e6a6834473570033c1484b079b37cd71',
         'pcc_gc_defer_last_drop': '7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07',
         '_drain_deferred_drops': 'cfdb20fad9b7ba93583720c037c60d3bfa98e8b08434b01d29ca9419cf1be8f2',
         '_recheck_batch': '4e021fd845acea30a02caa8cf9d54a8ebda7f60b4417578f67f7cdd1855cc129',
     },
     'freestanding_gc_object_slots.py': {
-        'pcc_gc_visit_object_slots_slice': '35c78f6176c56301a2b662ea12d01184d478e322befd988a7bea96ef820d6296',
+        'pcc_gc_visit_object_slots_slice': '3e44b6721a0d0343f9cb55d59aa913ef76207f81fa34f7d965a410507fd1267f',
     },
     'freestanding_gc_described_layout.py': {
         '_visit_counted_slots': '72347b62f9db5ed82c10095369f8d3e89117264fcaa823bb4bacf9672ecb96a1',
@@ -137,7 +138,10 @@ Units are not machine instructions or microseconds. The full work counter
 charges found+8 in build; subtract, mark, group, sweep and pack charge
 completed batches and remainder of 32 loop units. It does not charge
 all physical positions, every hash probe, demote, allocator waits, full
-root visitors, kept-block free or terminal callbacks.
+root visitors, kept-block free or terminal callbacks. The managed-buffer
+resource cut additionally searches the candidate set, scans its views,
+returns the record and rechecks after each chosen resource callback. These
+scans and callbacks are outside regular slice units.
 
 The regular/resumable slot loops advance cursor and examined together;
 a nonfinal positive slice fills its {c["_SLOT_BATCH"]} position limit.

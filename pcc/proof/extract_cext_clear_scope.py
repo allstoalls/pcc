@@ -8,7 +8,7 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized,validate_bindings
 
 ROOT=Path(extract.RUNTIME)
-PINS={'freestanding_gc_cycle_collector.py': {'_collect': '252e5a6a3a9e3dc7429c7f93b710c6ac468c86a2d1b41d1dce595d1f1247b622',
+PINS={'freestanding_gc_cycle_collector.py': {'_collect': '8e804b69b2c7d7ee9c52a3138eb42d2fea6df9b16d591fc69f3f74cdf7634bf8',
                                            '_rearm_raw_weak_candidates': 'c536e2cdd95e6300fb61d9a0b7710e7322a7f2af4197d517f3fb12c4a5f1c21f',
                                            '_recheck_batch_mode': '2f81ae79655399d52c79fe5af9807166fcb27600495cad06edcf1abcdc2acddb',
                                            '_pending_finalizer_index': '3c81071f15f8e8afa41c6fd234b3247bc4f8b20d583ff33edae42a1daec84341',

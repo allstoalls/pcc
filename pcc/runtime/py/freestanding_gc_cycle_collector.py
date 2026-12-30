@@ -67,6 +67,10 @@ py_dealloc_vthread_channel = extern(
     "py_dealloc_vthread_channel", (c_ptr,), c_void
 )
 py_dealloc_memoryview = extern("py_dealloc_memoryview", (c_ptr,), c_void)
+py_dealloc_managed_buffer = extern("py_dealloc_managed_buffer", (c_ptr,), c_void)
+pcc_capi_managed_buffer_take = extern("pcc_capi_managed_buffer_take", (c_ptr,), c_ptr)
+pcc_capi_managed_buffer_drop_record = extern("pcc_capi_managed_buffer_drop_record", (c_ptr,), c_void)
+pcc_py_gc_minor_graph_lock_depth = extern("pcc_py_gc_minor_graph_lock_depth", (), c_int64)
 py_dealloc_file = extern("py_dealloc_file", (c_ptr,), c_void)
 pcc_memoryview_gc_has_exports = extern("pcc_memoryview_gc_has_exports", (c_ptr,), c_int64)
 pcc_memoryview_gc_prepare_clear = extern("pcc_memoryview_gc_prepare_clear", (c_ptr,), c_void)
@@ -680,6 +684,114 @@ def _settle_value_only_clear(records, unreachable, count: i64, deferred_drops, c
     return collection_stw_start
 
 
+@c_abi_export("pcc_gc_cycle_pending_managed_buffer")
+def _pending_managed_buffer(unreachable, count: i64, start: i64) -> i64:
+    i: i64 = start
+    while i < count:
+        node = load_ptr(unreachable, i * 8)
+        if (ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0
+                and (load_i32(node, 16) & _SUBSET_REACHABLE) == 0
+                and (load_i32(node, 16) & _COLLECTOR_HELD) != 0):
+            obj = load_ptr(node, 0)
+            if (load_i32(obj, 8) == abi_constant("object.type.managed_buffer")
+                    and ptr_is_null(load_ptr(obj, 24)) == 0):
+                return i
+        i = i + 1
+    return count
+
+
+@c_abi_export("pcc_gc_cycle_managed_buffer_views_admitted")
+def _managed_buffer_views_admitted(unreachable, count: i64, base) -> i64:
+    # A reachable or leased view must retain its base. Check first, without
+    # touching ANY view; a failure keeps the entire resource graph intact.
+    i: i64 = 0
+    while i < count:
+        node = load_ptr(unreachable, i * 8)
+        if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:
+            view = load_ptr(node, 0)
+            if (load_i32(view, 8) == abi_constant("object.type.memoryview")
+                    and ptr_eq(load_ptr(view, 16), base) != 0):
+                if ((load_i32(node, 16) & _SUBSET_REACHABLE) != 0
+                        or pcc_memoryview_gc_has_exports(view) != 0):
+                    pcc_gc_cycle_mark_reachable(view)
+                    pcc_gc_cycle_mark_reachable(base)
+                    return 0
+        i = i + 1
+    return 1
+
+
+@c_abi_export("pcc_gc_cycle_close_managed_buffer_views")
+def _close_managed_buffer_views(unreachable, count: i64, base) -> None:
+    # Every other live view contributes an outside count to the resource
+    # and prevents its selection. The selected views may later resurrect:
+    # close admission AND give back their counted base before user code.
+    # The base itself has the actual collector hold, so these drops cannot
+    # run its destructor while the world/table are owned.
+    i: i64 = 0
+    while i < count:
+        node = load_ptr(unreachable, i * 8)
+        if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:
+            view = load_ptr(node, 0)
+            if (load_i32(view, 8) == abi_constant("object.type.memoryview")
+                    and ptr_eq(load_ptr(view, 16), base) != 0):
+                store_ptr(view, 32, null())
+                store_ptr(view, 16, null())
+                py_decref(base)
+        i = i + 1
+
+
+@c_abi_export("pcc_gc_cycle_settle_managed_buffers")
+def _settle_managed_buffers(records, unreachable, count: i64, deferred_drops, collection_stw_start: i64) -> i64:
+    # Resource clear, NOT a user finalizer. It runs after the full finalizer
+    # and C-extension clear rechecks. Close selected views before detaching
+    # the intact raw record (its original returned obj still owns a count).
+    # Each released record is unique; after any callback a fresh verdict
+    # protects resurrected owners and newly visible leases.
+    _retain_exported_views(unreachable, count)
+    index: i64 = _pending_managed_buffer(unreachable, count, 0)
+    attempts: i64 = 0
+    while index < count and attempts < count:
+        node = load_ptr(unreachable, index * 8)
+        base = load_ptr(node, 0)
+        record = ptr_add(records, index * _CALLBACK_RECORD_BYTES)
+        if ptr_eq(base, load_ptr(record, _CALLBACK_OBJECT)) == 0:
+            pcc_platform_abort()
+        if pcc_py_gc_minor_graph_lock_depth() != 0:
+            pcc_gc_cycle_mark_reachable(base)
+        elif _managed_buffer_views_admitted(unreachable, count, base) != 0:
+            _rearm_raw_weak_candidates(unreachable, count)
+            py_weakref_clear_gc0_candidates_open()
+            _close_managed_buffer_views(unreachable, count, base)
+            buffer = pcc_capi_managed_buffer_take(base)
+            if ptr_is_null(buffer) != 0:
+                pcc_platform_abort()
+            _close_deferred_drops(deferred_drops)
+            table_depth: i64 = pcc_gc_default_table_release_held()
+            pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
+            depth: i64 = pcc_thread_world_release_held()
+            pcc_capi_managed_buffer_drop_record(buffer)
+            pcc_thread_world_reacquire_held(depth)
+            collection_stw_start = pcc_platform_monotonic_us()
+            pcc_gc_default_table_reacquire_held(table_depth)
+            _open_deferred_drops(deferred_drops)
+            _revalidate_callback_holds(records, unreachable, count)
+            _recheck_batch_mode(unreachable, count, 0)
+            collection_stw_start = _settle_late_finalizers(records, unreachable, count, deferred_drops, collection_stw_start, 0)
+            _retain_exported_views(unreachable, count)
+        attempts = attempts + 1
+        index = _pending_managed_buffer(unreachable, count, 0)
+    # Never let a still-active buffer reach ordinary destructive clearing.
+    # A changed tracking identity or hostile callback can defer a resource.
+    while index < count:
+        node = load_ptr(unreachable, index * 8)
+        pcc_gc_cycle_mark_reachable(load_ptr(node, 0))
+        if (load_i32(node, 16) & _SUBSET_REACHABLE) == 0:
+            pcc_platform_abort()
+        index = _pending_managed_buffer(unreachable, count, index + 1)
+    _rearm_raw_weak_candidates(unreachable, count)
+    return collection_stw_start
+
+
 @c_abi_export("pcc_gc_cycle_append_dropped_holds")
 def _append_dropped_holds(records, count: i64, survivors, survivor_count: i64) -> i64:
     # The disposal loop emitted surviving nodes in the validated batch.
@@ -745,6 +857,10 @@ def _dealloc_unreachable(obj) -> None:
         py_dealloc_vthread_channel(obj)
     elif tag == abi_constant("object.type.memoryview"):
         py_dealloc_memoryview(obj)
+    elif tag == abi_constant("object.type.managed_buffer"):
+        if ptr_is_null(load_ptr(obj, 24)) == 0:
+            pcc_platform_abort()
+        py_dealloc_managed_buffer(obj)
     elif tag == abi_constant("object.type.file"):
         py_dealloc_file(obj)
     elif tag == abi_constant("object.type.weakref"):
@@ -1039,6 +1155,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
     # through a late weak ref and drops it again must not free it under the
     # collection. Reachability discounts the hold (_COLLECTOR_HELD).
     user_code: i64 = 0
+    managed_buffers: i64 = 0
     i = 0
     while i < count:
         node = load_ptr(unreachable, i * 8)
@@ -1046,6 +1163,8 @@ def _collect(pairs, candidate_count: i64) -> i64:
             obj = load_ptr(node, 0)
             py_incref(obj)
             store_i32(node, 16, load_i32(node, 16) | _COLLECTOR_HELD)
+            if load_i32(obj, 8) == abi_constant("object.type.managed_buffer"):
+                managed_buffers = 1
             if user_code == 0 and (
                 py_user_del_pending(obj) != 0
                 or pcc_capi_cext_finalize_pending(obj) != 0
@@ -1120,6 +1239,11 @@ def _collect(pairs, candidate_count: i64) -> i64:
             ):
                 store_i32(node, 16, load_i32(node, 16) | _COLLECTOR_WEAK_CANDIDATE)
             i = i + 1
+    if managed_buffers != 0:
+        if ptr_is_null(callback_holds) != 0:
+            callback_holds = _capture_callback_holds(unreachable, count)
+        collection_stw_start = _settle_managed_buffers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)
+        finalized = 1
     # As in CPython 3.15, refs without callbacks kept their targets through
     # finalizers, and finalizers or callbacks may have created refs: clear
     # those to still-dead targets silently before any tp_clear-equivalent

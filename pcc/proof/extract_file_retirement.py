@@ -123,10 +123,22 @@ def parts(functions):
 def before(function):
     """What a file answers to the questions of a chain of types, up to its own."""
     wanted = "tag == abi_constant('object.type.file')"
-    types = [ast.unparse(node) for node in ast.walk(function) if isinstance(node, ast.Compare)]
-    if types.count(wanted) != 1 or any(not text.startswith("tag == abi_constant('object.type.") for text in types[:types.index(wanted)]):
+    # Only follow the outer type dispatch, not comparisons inside the
+    # rejected resource-specific branches. A file never runs those bodies.
+    choices = [node for node in function.body if isinstance(node, ast.If)]
+    if len(choices) != 1:
         raise Unsupported(f"{function.name}: the types before a file")
-    return dict.fromkeys(types[:types.index(wanted)], False) | {wanted: True}
+    case = choices[0]
+    types = []
+    while isinstance(case, ast.If):
+        test = ast.unparse(case.test)
+        if test == wanted:
+            return dict.fromkeys(types, False) | {wanted: True}
+        if not test.startswith("tag == abi_constant('object.type.") or len(case.orelse) != 1:
+            break
+        types.append(test)
+        case = case.orelse[0]
+    raise Unsupported(f"{function.name}: the types before a file")
 
 
 def check(root):

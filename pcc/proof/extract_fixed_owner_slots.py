@@ -261,7 +261,7 @@ def project(root=ROOT, overrides=None):
 
 
 LOCKS = {'_has_no_pointer_slots': '3d3f8b4f7190daf3e0aa656de04aabe21a4f7a18bcaed649e7f1898776cea7ca',
- '_visit_fixed_owner_slots': '18b16d86dd86400c28a5fcf46293c6a170e57319be21f9c6da32dd4782104588',
+ '_visit_fixed_owner_slots': 'fbc77840d337aebc15030287df087844c499e323abddc3d2535d4b13d5b1dd68',
  '_visit_slot': 'ecd6ae9f3e1ca9c43538230dbed142514662fb84a9a01e11cc1467e45aee87bc',
  'frontends/python/codegen/code_descriptors.py:_CSTR': '1960f31af9475fc97d60ac8a0994d34bf66f8c416a877b50cd0ad34524cde9f3',
  'frontends/python/codegen/code_descriptors.py:_PREFIX': 'b15ec96ab8665ae42f3788d7b206018801c9246df11e7b8a97f1f51b62b0d4ec',
@@ -271,7 +271,7 @@ LOCKS = {'_has_no_pointer_slots': '3d3f8b4f7190daf3e0aa656de04aabe21a4f7a18bcaed
  'frontends/python/codegen/user_function_lowering.py:_emit_rooted_native_callable': '08891b920911d576356d97262bd988367bed836aedaac037ded92ca184bce8fa',
  'frontends/python/codegen/user_function_lowering.py:_finish_native_callable_metadata': '3c18defccad4915cd32a4ef379e5a9f17348a81e35fb466eef19d556c6db71c0',
  'pcc_gc_visit_object_slots': '345ba2ac7a9a1778723d4c80cc7190d6e74f294a62897df4b997beecad3f0add',
- 'pcc_gc_visit_object_slots_slice': '2af579e761bddef327307c13f850160b73a9e687c2d1d8acc0d304a66e657eb2',
+ 'pcc_gc_visit_object_slots_slice': 'db9329acecddfb43c1236e55e12ac0b90d382637423e7cb9e48687682189ab1e',
  'runtime/py/py_capi_type_runtime.py:pcc_capi_is_cext_type_tag': '72729bbc8a38a38e34081b8b45a5c1f59b09228ed257a13e81d157fd2d7dfe7b',
  'runtime/py/py_code_object.py:CODE_OBJECT': '270f20035ff2a2dc283136cd7794773410ad9544df2dde097b7fba7a75d06497',
  'runtime/py/py_code_object.py:_FUNC_DEFINITION': 'f158980b0a24503f8d96a301057a43b8ea9023f8cd2c4cb923f741f1388c17eb',
@@ -306,7 +306,7 @@ LOCKS = {'_has_no_pointer_slots': '3d3f8b4f7190daf3e0aa656de04aabe21a4f7a18bcaed
  'runtime/py/py_obj_ops_dispatch.py:_func_member_dict': '2eaa557589142b43f25be3d6aa99f2d169febfa22a6940c0b3f1d6edf790feb6',
  # With the extern of the read-only edge walk, which goes through the same slice.
  'slots declarations': '25f269a175d292667a3ec8166f5f4cda168abd763373e240981f20f17cd5b582',
- 'tag table': '3a008a1b2e7ef313f5189ed947b4606b6bfeeccb8fc5493b1d328e942a99589d'}
+ 'tag table': '764482aeb6cf5bb2419d96f12c547644b1608ef7bb814f1f3418c3339efeba79'}
 
 
 def translate(root=ROOT, overrides=None):

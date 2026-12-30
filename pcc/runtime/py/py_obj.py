@@ -38,6 +38,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_CPY_HANDLE,
     PY_TYPE_DICT,
     PY_TYPE_DESCRIBED_LAYOUT,
+    PY_TYPE_MANAGED_BUFFER,
     PY_TYPE_ELLIPSIS,
     PY_TYPE_NOTIMPLEMENTED,
     PY_TYPE_EXC,
@@ -2149,7 +2150,7 @@ def _py_incref_prepare(o, prepared) -> None:
     tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if (
         tag < PY_TYPE_NONE
-        or (tag > PY_TYPE_DESCRIBED_LAYOUT and tag < PY_TYPE_USER)
+        or (tag > PY_TYPE_MANAGED_BUFFER and tag < PY_TYPE_USER)
         or (tag >= (PY_TYPE_CEXT_TAG_BASE) and pcc_capi_is_cext_type_tag(tag) == 0)
     ):
         if _pcc_debug_runtime_enabled() != 0:
@@ -2470,7 +2471,7 @@ def _py_incref_checked_tail(o) -> None:
         _note_unmanaged_refcount_op(2)
         return
     tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    if tag < PY_TYPE_NONE or (tag > PY_TYPE_DESCRIBED_LAYOUT and tag < PY_TYPE_USER) or (tag >= (PY_TYPE_CEXT_TAG_BASE) and pcc_capi_is_cext_type_tag(tag) == 0):
+    if tag < PY_TYPE_NONE or (tag > PY_TYPE_MANAGED_BUFFER and tag < PY_TYPE_USER) or (tag >= (PY_TYPE_CEXT_TAG_BASE) and pcc_capi_is_cext_type_tag(tag) == 0):
         return
     flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
     if (tag == PY_TYPE_CONTINUATION or tag == PY_TYPE_VIRTUAL_THREAD or tag == PY_TYPE_VTHREAD_CHANNEL) and (flags & PY_FLAG_GC_TRACKED) == 0 and _untracked_task_object_is_known(o) == 0:
@@ -2509,7 +2510,7 @@ def _py_decref_prepare(o, prepared) -> None:
     tag_dbg: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if (
         tag_dbg < PY_TYPE_NONE
-        or (tag_dbg > PY_TYPE_DESCRIBED_LAYOUT and tag_dbg < PY_TYPE_USER)
+        or (tag_dbg > PY_TYPE_MANAGED_BUFFER and tag_dbg < PY_TYPE_USER)
         or (tag_dbg >= (PY_TYPE_CEXT_TAG_BASE) and pcc_capi_is_cext_type_tag(tag_dbg) == 0)
     ):
         if _pcc_debug_runtime_enabled() != 0:
@@ -2706,7 +2707,7 @@ def _py_decref_checked_tail(o) -> None:
         _note_unmanaged_refcount_op(4)
         return
     tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    if tag < PY_TYPE_NONE or (tag > PY_TYPE_DESCRIBED_LAYOUT and tag < PY_TYPE_USER) or (tag >= (PY_TYPE_CEXT_TAG_BASE) and pcc_capi_is_cext_type_tag(tag) == 0):
+    if tag < PY_TYPE_NONE or (tag > PY_TYPE_MANAGED_BUFFER and tag < PY_TYPE_USER) or (tag >= (PY_TYPE_CEXT_TAG_BASE) and pcc_capi_is_cext_type_tag(tag) == 0):
         return
     flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)
     if (tag == PY_TYPE_CONTINUATION or tag == PY_TYPE_VIRTUAL_THREAD or tag == PY_TYPE_VTHREAD_CHANNEL) and (flags & PY_FLAG_GC_TRACKED) == 0 and _untracked_task_object_is_known(o) == 0:

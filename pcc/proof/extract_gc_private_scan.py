@@ -122,7 +122,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                              '_stop': 'c4f79411f619abf9a4bb981ec7948c9d967d1faa238df7de3a764ced104cb991',
                                              '_concurrent_batch': 'b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2',
                                              '_demote': '10ec559c5b6d411df06f241d0a2144f8ec537dab2e0fc5ddfcbb228996c5d794'},
- 'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': '35c78f6176c56301a2b662ea12d01184d478e322befd988a7bea96ef820d6296'}}
+ 'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': '3e44b6721a0d0343f9cb55d59aa913ef76207f81fa34f7d965a410507fd1267f'}}
 
 # What writes the owning slots of a file that is registered.
 PINS['py_file_layers.py'] = {'pcc_file_layer': 'db71ef49bc02cd191ad4b3a6edbed8699472411cb7fc556a4dc3b2a2bd321ac2',

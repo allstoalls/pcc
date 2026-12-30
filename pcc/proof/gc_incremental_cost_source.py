@@ -4,7 +4,10 @@ Units are not machine instructions or microseconds. The full work counter
 charges found+8 in build; subtract, mark, group, sweep and pack charge
 completed batches and remainder of 32 loop units. It does not charge
 all physical positions, every hash probe, demote, allocator waits, full
-root visitors, kept-block free or terminal callbacks.
+root visitors, kept-block free or terminal callbacks. The managed-buffer
+resource cut additionally searches the candidate set, scans its views,
+returns the record and rechecks after each chosen resource callback. These
+scans and callbacks are outside regular slice units.
 
 The regular/resumable slot loops advance cursor and examined together;
 a nonfinal positive slice fills its 128 position limit.

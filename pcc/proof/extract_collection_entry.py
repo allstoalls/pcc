@@ -37,6 +37,7 @@ PAUSE_RESTART = "collection_stw_start = pcc_platform_monotonic_us()"
 LATE_CALL = "_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 0)"
 LATE_RAW_CALL = "_settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 1)"
 RAW_CALL = "_settle_value_only_clear(callback_holds, unreachable, count, deferred_drops, collection_stw_start)"
+MANAGED_CALL = "_settle_managed_buffers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)"
 
 
 def plain(statement):
@@ -228,6 +229,44 @@ def raw_handoff_valid(tree, collect):
                 "collection_stw_start = " + expected, "finalized = 1"])
 
 
+def managed_handoff_valid(tree, collect):
+    """The late managed resource clear is a separate, bounded callback window."""
+    helper = next((n for n in tree.body if isinstance(n, ast.FunctionDef)
+                   and n.name == "_settle_managed_buffers"), None)
+    if helper is None:
+        return False
+    windows = [n for n in ast.walk(helper) if isinstance(n, ast.If) and
+               any(plain(s) == OPENS for s in n.body)]
+    if len(windows) != 1:
+        return False
+    seq = [plain(s) for s in windows[0].body]
+    wanted = [
+        "_close_deferred_drops(deferred_drops)",
+        "table_depth: i64 = pcc_gc_default_table_release_held()", PAUSE_END, OPENS,
+        "pcc_capi_managed_buffer_drop_record(buffer)",
+        CLOSES, PAUSE_RESTART, "pcc_gc_default_table_reacquire_held(table_depth)",
+        "_open_deferred_drops(deferred_drops)",
+        "_revalidate_callback_holds(records, unreachable, count)",
+        "_recheck_batch_mode(unreachable, count, 0)",
+        "collection_stw_start = _settle_late_finalizers(records, unreachable, count, deferred_drops, collection_stw_start, 0)",
+        "_retain_exported_views(unreachable, count)",
+    ]
+    if seq[-len(wanted):] != wanted:
+        return False
+    if sum(isinstance(n, ast.Name) and n.id in PROTOCOL_NAMES for n in ast.walk(helper)) != 4:
+        return False
+    outer = [s for s in collect.body if isinstance(s, ast.If) and plain(s.test) == "managed_buffers != 0"]
+    calls = [n for n in ast.walk(collect) if isinstance(n, ast.Call)
+             and isinstance(n.func, ast.Name) and n.func.id == "_settle_managed_buffers"]
+    return (len(outer) == len(calls) == 1 and plain(calls[0]) == MANAGED_CALL and
+            [plain(s) for s in outer[0].body] == [
+                "if ptr_is_null(callback_holds) != 0:\n    callback_holds = _capture_callback_holds(unreachable, count)",
+                "collection_stw_start = " + MANAGED_CALL, "finalized = 1"] and
+            collect.body.index(outer[0]) + 1 < len(collect.body) and
+            plain(collect.body[collect.body.index(outer[0]) + 1]) ==
+            "_prepare_memoryview_exports(unreachable, count)")
+
+
 def translate(root=RUNTIME):
     trees = {}
     for name in sorted(os.listdir(root)):
@@ -246,7 +285,9 @@ def translate(root=RUNTIME):
     after = texts[stopped + 1 + gives_way:begin] if begin > stopped >= 0 else ["?"]
     begins_stopped = stops_first and after == [TIME, "pcc_gc_reclaim_retired_index_tables()", "pcc_gc_default_table_lock()"]
     ends, quiet_window = collection_paths(body[begin + 1:]) if begin >= 0 else (False, False)
-    quiet_window = quiet_window and late_handoff_valid(trees[SOURCE], collect) and raw_handoff_valid(trees[SOURCE], collect)
+    quiet_window = (quiet_window and late_handoff_valid(trees[SOURCE], collect)
+                    and raw_handoff_valid(trees[SOURCE], collect)
+                    and managed_handoff_valid(trees[SOURCE], collect))
     others = only_known_addresses(trees, body[0] if body else None)
     parts = [HEADER, ENTERS.format(answer="not collecting" if gives_way else "True")]
     for title, text, value in (

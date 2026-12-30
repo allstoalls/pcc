@@ -11,7 +11,7 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 ROOT = Path(extract.RUNTIME)
 SLOT_HASHES = {
-    "pcc_gc_visit_object_slots_slice": "35c78f6176c56301a2b662ea12d01184d478e322befd988a7bea96ef820d6296",
+    "pcc_gc_visit_object_slots_slice": "3e44b6721a0d0343f9cb55d59aa913ef76207f81fa34f7d965a410507fd1267f",
     "pcc_gc_visit_object_slots": "876dcf9671289a38d5cdc38468a68b570254e8e1115e01f4846008d0ff4d8af7",
     "_visit_slot": "ecd6ae9f3e1ca9c43538230dbed142514662fb84a9a01e11cc1467e45aee87bc",
     "_visit_weakref_slots": "2b0090d113f9c1440d7122cb523aaa5acbae2edf843c07d31378d0130982f2a6",

@@ -106,6 +106,11 @@ rest of it:
             _recheck_batch(unreachable, count)
             collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 0)
             collect_rearm(count, unreachable)
+        if managed_buffers != 0:
+            if ptr_is_null(callback_holds) != 0:
+                callback_holds = _capture_callback_holds(unreachable, count)
+            collection_stw_start = _settle_managed_buffers(callback_holds, unreachable, count, deferred_drops, collection_stw_start)
+            finalized = 1
         _prepare_memoryview_exports(unreachable, count)
         py_weakref_clear_gc0_candidates()
         collect_clear(count, unreachable)
@@ -158,6 +163,9 @@ The loops are translated without these statements:
         extension_tag: i64 = load_i32(extension_obj, 8)
         if extension_tag == abi_constant('object.type.thread') or (extension_tag >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(extension_tag) != 0):
             _mark_cext_survivor(cext_pending, count + 1, survivor_count)
+    managed_buffers: i64 = 0
+    if load_i32(obj, 8) == abi_constant('object.type.managed_buffer'):
+        managed_buffers = 1
     if i & _RETIRED_NODE_POLL_INTERVAL - 1 == 0:
         pcc_thread_safepoint()
 """

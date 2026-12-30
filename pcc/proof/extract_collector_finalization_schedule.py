@@ -17,7 +17,7 @@ from pathlib import Path
 import sys
 
 from pcc.proof import extract
-from pcc.proof.extract_collection_entry import TAIL_OPEN, TAIL_CLOSE, raw_handoff_valid, PAUSE_END, PAUSE_RESTART, LATE_CALL
+from pcc.proof.extract_collection_entry import TAIL_OPEN, TAIL_CLOSE, raw_handoff_valid, managed_handoff_valid, PAUSE_END, PAUSE_RESTART, LATE_CALL
 from pcc.proof.extract_root_transfer import validate_bindings
 
 SOURCE = Path(extract.RUNTIME) / "freestanding_gc_cycle_collector.py"
@@ -100,6 +100,7 @@ def bindings(tree):
         fn = functions[name]
         require([norm(d) for d in fn.decorator_list] == [norm(expr(f"c_abi_export({symbol!r})"))], "helper export " + name)
     whole = functions["_collect"]
+    require(managed_handoff_valid(tree, whole), "managed resource callback scope")
     for n in ast.walk(whole):
         if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store):
             require(n.id not in reserved, "shadowed phase operation " + n.id)
@@ -143,6 +144,13 @@ def segment(source):
     raw_branches = [s for s in relevant if isinstance(s, ast.If) and ast.unparse(s.test) == "raw_seen != 0"]
     require(len(raw_branches) == 1, "value-only branch scope")
     relevant = [s for s in relevant if s is not raw_branches[0]]
+    # This pre-existing theorem covers a batch without managed C resources.
+    # The specialized branch is independently bound and checked by
+    # managed_buffer_retirement and the collection-entry scope theorem.
+    managed = [s for s in relevant if isinstance(s, ast.If) and ast.unparse(s.test) == "managed_buffers != 0"]
+    require(len(managed) == 1, "managed resource branch")
+    relevant = [s for s in relevant if s is not managed[0]]
+
     # Counted last-drop transfer has a separate TLS/queue proof. The
     # phase-order model keeps the exact open/close boundaries but need not
     # represent the private record's raw cells.

@@ -53,6 +53,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_INT,
     PY_TYPE_LIST,
     PY_TYPE_MEMORYVIEW,
+    PY_TYPE_MANAGED_BUFFER,
     PY_TYPE_NONE,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
@@ -623,6 +624,12 @@ def py_memoryview_exporter(view):
     if _live(view) != 0:
         return null()
     base = pcc_gc_load_ptr(view, ptr_add(view, PYMEMORYVIEWOBJECT_BASE_OFFSET))
+    if _tag(base) == PY_TYPE_MANAGED_BUFFER:
+        exporter = pcc_capi_managed_buffer_exporter(base)
+        if ptr_is_null(exporter) != 0:
+            exporter = global_load_ptr("py_None")
+        py_incref(exporter)
+        return exporter
     if (_tag(base) != PY_TYPE_BYTES and _tag(base) != PY_TYPE_BYTEARRAY
             and ptr_is_null(py_bytearray_payload(base)) != 0):
         exporter = pcc_capi_managed_buffer_exporter(base)

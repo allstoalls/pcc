@@ -67,7 +67,7 @@ DISPOSAL = (
 LOOPS_OF = ("freestanding_gc_cycle_collector.py", "_collect", (
     ("collect_select(tracked: i64, unreachable) -> i64", "count: i64 = 0", 2, "count"),
     ("collect_flag(count: i64, unreachable) -> None", "i: i64 = 0", 2, None),
-    ("collect_hold(count: i64, unreachable) -> i64", "user_code: i64 = 0", 3, "user_code"),
+    ("collect_hold(count: i64, unreachable) -> i64", "user_code: i64 = 0", 4, "user_code"),
     ("collect_rearm(count: i64, unreachable) -> None", "i = 0", 2, None),
     ("collect_clear(count: i64, unreachable) -> None", "i: i64 = 0", 2, None),
     ("collect_free(i: i64, count: i64, unreachable, collected: i64, survivors) -> pair", "survivor_count: i64 = 0", 2,
@@ -102,6 +102,9 @@ CEXT_MARKER = (
 )
 LEFT_OUT = (
     *TERMINAL_HEADER, CEXT_MARKER,
+    # Pure scalar roster hint, separately bound by managed_buffer_retirement.
+    "managed_buffers: i64 = 0",
+    "if load_i32(obj, 8) == abi_constant('object.type.managed_buffer'):\n    managed_buffers = 1",
     "if i & _RETIRED_NODE_POLL_INTERVAL - 1 == 0:\n    pcc_thread_safepoint()",
 )
 #: Calls that change no word of the model: weak references, the lengths and hash
@@ -362,7 +365,7 @@ def cut(function, loops):
         parameters = [argument.arg for argument in one.args.args]
         if one.name == "collect_free":
             check_header(taken[-1])
-        kept = [omit.visit(statement) for statement in taken]
+        kept = [part for statement in taken if (part := omit.visit(statement)) is not None]
         if live(kept) & names != set(parameters):
             raise Unsupported(item, f"{one.name} reads {sorted(live(kept) & names)}")
         one.body = kept + ([ast.parse(f"return {result}").body[0]] if result else [])

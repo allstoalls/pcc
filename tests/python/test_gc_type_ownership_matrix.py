@@ -123,6 +123,9 @@ BODIES = {
                     "_instance_builtin_payload_slot", "_instance_storage_slot_count"],
     "py_memoryview_runtime.py": ["pcc_memoryview_gc_has_exports", "pcc_memoryview_gc_prepare_clear", "_tag",
                                  "_export_storage", "_count_export"],
+    "py_capi_buffer_runtime.py": ["_managed_buffer", "pcc_capi_managed_buffer_take",
+                                  "pcc_capi_managed_buffer_drop_record"],
+    "py_capi_misc_runtime.py": ["PyBuffer_Release"],
     "py_obj_stubs.py": ["py_bytearray_view_export"],
     "py_virtual_thread_runtime.py": ["_channel_ring_slot"],
     "py_dunder.py": ["py_user_del_pending", "py_user_del_dispatch"],
@@ -217,6 +220,9 @@ class Machine:
         answers = {
             "pcc_gc_release_nonterminal_tail": lambda items, count: count,
             "pcc_gc_cycle_is_unreachable": lambda child: 1,
+            "pcc_capi_cext_type_for_object": lambda obj: (
+                obj if self.load(obj, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET) >= abi.PY_TYPE_CEXT_TAG_BASE else 0
+            ),
         }
 
         def call(*arguments):
@@ -303,6 +309,15 @@ def _view_of_bytearray(machine):
     machine.store(base, abi.PYBYTEARRAYOBJECT_EXPORTS_OFFSET, 1)
 
 
+def _managed_buffer_record(machine):
+    # Py_buffer.obj is the actual returned owner. The record stores an alias
+    # to the one counted field until the release cut transfers it back.
+    owner = machine.load(SELF, 16)
+    record = machine.load(SELF, 24)
+    machine.store(owner, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET, abi.PY_TYPE_CEXT_TAG_BASE)
+    machine.store(record, 8, owner)
+
+
 def _continuation_frame(machine):
     chunk = machine.load(SELF, 24)
     slots = machine.region("slots")
@@ -362,6 +377,7 @@ LAYOUTS = [
     Layout("CLASSMETHOD"),
     Layout("STATICMETHOD"),
     Layout("MEMORYVIEW", numbers={abi.PYMEMORYVIEWOBJECT_EXPORTS_OFFSET: 0}, prepare=_view_of_bytearray),
+    Layout("MANAGED_BUFFER", prepare=_managed_buffer_record),
     Layout("THREAD", numbers={56: 0}),
     Layout("WEAKREF"),
     # These own no managed object, apart from UNREPORTED_LEAF.
@@ -404,6 +420,11 @@ def collected_end(layout, sources):
         assert machine["_maybe_finalize_unreachable"](hold, 1) == 1
         # Otherwise the collector keeps the object and what it reaches.
         assert machine["py_user_del_pending"](SELF) == 0
+    if layout.type == "MANAGED_BUFFER":
+        # The actual resource helpers run before ordinary slot clear/free.
+        # The callback-window schedule has its own source proof and native test.
+        record = machine["pcc_capi_managed_buffer_take"](SELF)
+        machine["pcc_capi_managed_buffer_drop_record"](record)
     machine["_prepare_memoryview_exports"](batch, 1)
     machine["pcc_gc_cycle_clear_referents"](SELF)
     machine.store(SELF, abi.PYOBJECTHEADER_REFCOUNT_OFFSET, 0)

@@ -13,8 +13,9 @@ ROOT = Path(extract.RUNTIME)
 FILES = {
     "freestanding_gc_cycle_collector.py": {
         "_settle_late_finalizers": "cdac96c5c9c1fd45c5670782e2461dc7e6a6834473570033c1484b079b37cd71",
-        "_collect": "252e5a6a3a9e3dc7429c7f93b710c6ac468c86a2d1b41d1dce595d1f1247b622",
+        "_collect": "8e804b69b2c7d7ee9c52a3138eb42d2fea6df9b16d591fc69f3f74cdf7634bf8",
         "_settle_value_only_clear": "277f448f9c22c9a936891ae7696a349c0075af234418aeaa6ea4c0b95c15da8e",
+        "_settle_managed_buffers": "473d4a1fb06705b484fc4c9dae23bef2cad3ef8dea2f8c1a36db8c81040793b2",
         "_open_deferred_drops": "170f86621b593c3aa05841b2cf5c13a6ef7ea92be9dd5e788a8fb24d41d95a46",
         "_close_deferred_drops": "0cfd79b9eec66c33b5a0b671c194dd90c6a2eccb959dc19f720cb4658700e6d1",
         "pcc_gc_defer_last_drop": "7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07",
@@ -22,8 +23,8 @@ FILES = {
     },
     "py_obj.py": {
         "_defer_collector_last_owner": "3a99d813b4f29d09e2704507513c276173dd284e6ee78f0a730b343aac3175e0",
-        "_py_decref_prepare": "27141a053480153bea7093603747ef5ed1f09ad121b7fc8df4513ecd5b47910e",
-        "_py_decref_checked_tail": "dcebe698716600c24a0693cf38ae25faa5eaeeaa82c99b90c100688ada3557a3",
+        "_py_decref_prepare": "f0459709428cbd9969cfbcbdb2b0dcccda310b39c8262aa359542233756cbc69",
+        "_py_decref_checked_tail": "6afe39b6c654ad9c1891595678130e5b2456ad0836165293a45e7ba0980ec700",
         "_release_known_counted": "549c1e1ec6ea1992bf60e74fa375911f6105bb2aab524531c925326cd922edc4",
         "_end_alone": "de01bd11baedb83fc72621792889713b23414ececdf7d75998116fde444cc625",
         "_gc_maybe_auto_collect": "0a233ebea4f054e447ceb858feeb8dcd13e7df63d2cac86666450e9c0b477a96",
