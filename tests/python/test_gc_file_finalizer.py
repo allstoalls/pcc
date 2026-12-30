@@ -38,7 +38,7 @@ class Collected(FileRuntime):
         self.load_selected(RUNTIME / "freestanding_gc_cycle_collector.py", {"_maybe_finalize_unreachable"}, ("_CALLBACK",))
         # The two file modules use some names for different things.
         files, self.ns = self.ns, dict(self.ns)
-        self.load_selected(RUNTIME / "py_file_layers.py", {"_fail", "_lower_slot", "_new_lower", "pcc_file_layer", "_detach"}, ("_",))
+        self.load_selected(RUNTIME / "py_file_layers.py", {"_fail", "_lower_slot", "_new_lower", "pcc_file_layer", "_detach", "_native_layer_open_locked", "_tag"}, ("_",))
         self.layers, self.ns = self.ns, files
         self.ns["pcc_file_layer"] = self.layers["pcc_file_layer"]
 
@@ -184,3 +184,74 @@ def test_a_borrowed_descriptor_stays_open(tmp_path):
         assert runtime.pending(files) == [0, 0, 0]
     finally:
         os.close(fd)
+
+
+def test_provisional_layer_does_not_inherit_retired_stream(tmp_path):
+    runtime, path = Collected(), tmp_path / 'publication'
+    fd = os.open(path, os.O_CREAT | os.O_RDWR, 0o600)
+    text = runtime.fdopen(fd)
+    assert runtime.ns['py_file_write'](text,runtime.string('kept')) == 4
+    original=runtime.layers['_new_lower']
+    def close_before_publish(file):
+        made=original(file)
+        # Unpublished allocations are closed and name no underlying stream.
+        assert runtime.read(made,24)==1 and runtime.read(made,16) is None
+        runtime.ns['py_file_close_checked'](file)
+        return made
+    runtime.layers['_new_lower']=close_before_publish
+    lower=runtime.layers['pcc_file_layer'](text)
+    assert lower is not None and runtime.read(lower,24)==1 and runtime.read(lower,16) is None
+    assert runtime.closed_descriptors==[fd] and path.read_bytes()==b'kept'
+    runtime.decref(lower);runtime.decref(text)
+    assert runtime.closed_descriptors==[fd]
+
+
+def test_close_winner_cannot_transfer_a_retired_layer(tmp_path):
+    runtime, path = Collected(), tmp_path / 'detach-close'
+    fd,(text,buffer,raw)=runtime.text_over_buffer_over_raw(path)
+    original=runtime.layers['pcc_file_layer']
+    def close_before_detach(file):
+        lower=original(file)
+        runtime.ns['py_file_close_checked'](file)
+        return lower
+    runtime.layers['pcc_file_layer']=close_before_detach
+    assert runtime.layers['_detach'](text) is None and runtime.error is not None
+    assert runtime.read(text,LOWER) is buffer
+    assert runtime.pending([text, buffer, raw])==[0,0,0]
+    assert runtime.closed_descriptors==[fd] and path.read_bytes()==b'kept'
+
+
+def test_losing_provisional_layer_owns_no_close_right(tmp_path):
+    runtime,path=Collected(),tmp_path/'publication-loss'
+    fd=os.open(path,os.O_CREAT|os.O_RDWR,0o600)
+    text=runtime.fdopen(fd)
+    original=runtime.layers['_new_lower']
+    winners=[]
+    def rival_publication(file):
+        loser=original(file)
+        assert runtime.read(loser,24)==1 and runtime.read(loser,16) is None
+        runtime.layers['_new_lower']=original
+        winners.append(runtime.layers['pcc_file_layer'](file))
+        return loser
+    runtime.layers['_new_lower']=rival_publication
+    lower=runtime.layers['pcc_file_layer'](text)
+    assert lower is winners[0] and runtime.closed_descriptors==[]
+    assert runtime.ns['py_file_write'](text,runtime.string('kept'))==4
+    runtime.ns['py_file_close_checked'](text)
+    assert runtime.closed_descriptors==[fd] and path.read_bytes()==b'kept'
+    runtime.decref(lower);runtime.decref(winners[0]);runtime.decref(text)
+    assert runtime.closed_descriptors==[fd]
+
+
+def test_raw_close_winner_cannot_detach_the_buffer(tmp_path):
+    runtime,path=Collected(),tmp_path/'raw-close'
+    fd,(text,buffer,raw)=runtime.text_over_buffer_over_raw(path)
+    original=runtime.layers['pcc_file_layer']
+    def close_raw_before_detach(file):
+        lower=original(file)
+        runtime.ns['py_file_close_checked'](raw)
+        return lower
+    runtime.layers['pcc_file_layer']=close_raw_before_detach
+    assert runtime.layers['_detach'](text) is None and runtime.error is not None
+    assert runtime.read(text,LOWER) is buffer
+    assert runtime.closed_descriptors==[fd] and path.read_bytes()==b'kept'

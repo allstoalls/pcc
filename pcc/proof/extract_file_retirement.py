@@ -29,10 +29,10 @@ if descriptor_mode != 0:
     return 0
 return _file_adopt(slots, _FILE_RESULT)
 """),
-    # new_lower below is about the two words before that.
+    # The provisional allocation is closed and names no stream.
     LAYERS: ("_new_lower", "py_gc_track(out)", """
-store_ptr(out, _STREAM, load_ptr(file, _STREAM))
-store_i32(out, _CLOSED, load_i32(file, _CLOSED))
+store_ptr(out, _STREAM, null())
+store_i32(out, _CLOSED, 1)
 if standard == 0:
     py_gc_track(out)
 return out
@@ -73,7 +73,7 @@ def parts(functions):
         "ptr_is_null(file)": False, "report": True, "_type_of(file) != PY_TYPE_FILE": "other",
         "load_i64(file, 32) & _FILE_LIBRARY_TEXT": "library", "load_i64(file, 32) & _FILE_DETACHED": "detached",
         "load_i32(file, 24)": "closed", "ptr_is_null(lower)": "(not lower)", "ptr_is_null(fp)": "(not stream)",
-        "_file_std_fd_plus1(file)": False,
+        "standard == 0": True, "standard != 0": False,
     }, {
         "py_decref(_file_foreign_call(file, cstr('close'), 0, null(), null()))": "CloseOther()",
         "_file_detached_error(file)": "SayDetached()", "store_i32(file, 24, 1)": "Shut()",
@@ -81,6 +81,8 @@ def parts(functions):
         "_stream_flush(fp)": "Flush()", "if fclose(fp) != 0 and report != 0:\n    _file_write_failed()": "CloseStream()",
     }, quiet=(
         "_file_clear_decoder(file)", "fp = load_ptr(file, 16)", "lower = _file_lower(file)", "pcc_errno_set(0)",
+        "pcc_py_gc_minor_graph_lock()", "pcc_py_gc_minor_graph_unlock()",
+        "py_incref(lower)", "py_decref(lower)", "standard: int = _file_std_fd_plus1(file)",
     ), into=("_file_foreign",))
     yield "close_file", "``_file_close``, which the finalizer asks to report.", "_file_close", {"None": "True"}, close, None
 
@@ -156,6 +158,18 @@ def check(root):
         if ([ast.unparse(node) for node in statements(function)[-len(last):]] != last
                 or [ast.unparse(node) for node in ast.walk(function) if isinstance(node, ast.Call)].count(call) != 1):
             raise Unsupported(f"{name}: registers a file that is not complete")
+    # Successful publication (not provisional allocation) reads the current
+    # parent state while the graph lease is held. This is the sequential
+    # layer event used by the existing retirement theorem.
+    publish = functions_of(root, LAYERS)["pcc_file_layer"]
+    guards = [n for n in ast.walk(publish) if isinstance(n, ast.If)
+              and ast.unparse(n.test) == "ptr_is_null(lower) != 0"]
+    prefix = [ast.unparse(n) for n in ast.parse("""
+store_ptr(made, _STREAM, load_ptr(file, _STREAM))
+store_i32(made, _CLOSED, load_i32(file, _CLOSED))
+""").body]
+    if len(guards) != 1 or [ast.unparse(n) for n in guards[0].body[:2]] != prefix:
+        raise Unsupported("successful lower publication does not take current parent state")
 
 
 def translate(root=RUNTIME):
@@ -207,7 +221,7 @@ from pcc.proof.runtime import Bool, Data
 NEW_LOWER = '''
 
 def new_lower(closed: Bool, stream: Bool) -> And[Bool, Bool]:
-    """Whether the file that ``_new_lower`` makes is closed and names the stream, from the same of the file above it."""
+    """Whether the successfully promoted lower layer is closed and names the stream, from the current parent state."""
     return Both(closed, stream)
 '''
 

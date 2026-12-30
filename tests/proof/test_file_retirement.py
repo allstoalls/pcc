@@ -88,12 +88,12 @@ def test_the_theorems_say_that_a_stream_is_closed_once():
 
 # What the translation would be of a runtime that makes a mistake.
 @pytest.mark.parametrize(("old", "new"), [
-    pytest.param("Both(True, [Shut(), DropStream(), CloseLower()]) if lower", "Both(True, [Shut(), DropStream(), CloseStream()]) if lower",
+    pytest.param("[CloseLower()]))) if lower", "[CloseStream()]))) if lower",
                  id="every-layer-closes-the-stream"),
-    pytest.param("Both(True, [Shut(), DropStream(), CloseLower()]) if lower", "Both(True, [Shut(), DropStream()]) if lower",
+    pytest.param("[CloseLower()]))) if lower", "[]))) if lower",
                  id="the-file-below-stays-open"),
-    pytest.param("[Shut(), DropStream(), Flush(), CloseStream()]", "[DropStream(), Flush(), CloseStream()]", id="not-marked-closed"),
-    pytest.param("[Shut(), DropStream(), Flush(), CloseStream()]", "[Shut(), DropStream(), Flush()]", id="the-stream-stays-open"),
+    pytest.param("Both(True, append([Shut()], append([DropStream()] if lower else [DropStream()] if stream else [], [Flush(), CloseStream()]))) if stream", "Both(True, append([], append([DropStream()] if lower else [DropStream()] if stream else [], [Flush(), CloseStream()]))) if stream", id="not-marked-closed"),
+    pytest.param("[Flush(), CloseStream()]", "[Flush()]", id="the-stream-stays-open"),
     pytest.param("[Mark(), Swap(), Close(), Report(), Swap()]", "[Mark(), Close(), Report()]", id="the-exception-is-lost"),
     pytest.param("[Mark(), Swap(), Close(), Report(), Swap()]", "[Mark(), Swap(), Close(), Swap()]", id="the-error-is-not-reported"),
     pytest.param("return Both(True, append([] if finalized else ", "return Both(True, append([Finalize()] if finalized else ",
@@ -112,12 +112,12 @@ def test_another_runtime_is_not_proved(old, new):
 
 @pytest.mark.parametrize(("name", "old", "new"), [
     (FILE, "    _file_close(file, 1)\n    py_err_report", "    _file_close(file, 0)\n    py_err_report"),
-    (FILE, "        store_ptr(file, 16, null())\n        _file_close(lower, report)\n", "        _file_close(lower, report)\n"),
+    (FILE, "        store_ptr(file, 16, null())\n    pcc_py_gc_minor_graph_unlock()\n", "        pass\n    pcc_py_gc_minor_graph_unlock()\n"),
     (FILE, "PY_FLAG_FINALIZED, \"acq_rel\")\n", "PY_FLAG_IMMORTAL, \"acq_rel\")\n"),
     (FILE, "    py_gc_track(out)\n    if descriptor_mode != 0:\n", "    if descriptor_mode != 0:\n"),
     (FILE, "    store_ptr(out, 16, fp)\n    store_i32(out, 28, binary)\n", "    py_gc_track(out)\n    store_ptr(out, 16, fp)\n    store_i32(out, 28, binary)\n"),
     (LAYERS, "    if standard == 0:\n        py_gc_track(out)\n", "    py_gc_track(out)\n"),
-    (LAYERS, "    store_i32(out, _CLOSED, load_i32(file, _CLOSED))\n", ""),
+    (LAYERS, "    store_i32(out, _CLOSED, 1)\n", ""),
     (LAYERS, "_DETACHED = 1048576\n", "_DETACHED = 2097152\n"),
     (FINALIZER, "        py_file_finalize(o)\n        return\n", "        return\n"),
     (FINALIZER, "        return py_file_finalize_pending(o)\n", "        return 0\n"),

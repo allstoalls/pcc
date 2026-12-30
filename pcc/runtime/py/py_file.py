@@ -2795,30 +2795,40 @@ def _file_close(file, report: int) -> None:
         if report != 0:
             py_decref(_file_foreign_call(file, cstr("close"), 0, null(), null()))
         return
+    # Claim retirement against the publication/detach graph lease. Keep a
+    # counted owner of the lower layer before the graph edge can be removed.
+    # Decoder cleanup, stream I/O and recursive/foreign close run afterwards.
+    pcc_py_gc_minor_graph_lock()
     if (load_i64(file, 32) & _FILE_DETACHED) != 0:
+        pcc_py_gc_minor_graph_unlock()
         if report != 0:
             _file_detached_error(file)
         return
     if load_i32(file, 24) != 0:
+        pcc_py_gc_minor_graph_unlock()
         return
-    _file_clear_decoder(file)
     fp = load_ptr(file, 16)
     lower = _file_lower(file)
+    py_incref(lower)
+    standard: int = _file_std_fd_plus1(file)
     store_i32(file, 24, 1)
+    if ptr_is_null(lower) == 0 or (standard == 0 and ptr_is_null(fp) == 0):
+        store_ptr(file, 16, null())
+    pcc_py_gc_minor_graph_unlock()
+    _file_clear_decoder(file)
     if ptr_is_null(lower) == 0:
         # What was written goes out when the lowest file closes the stream.
-        store_ptr(file, 16, null())
         _file_close(lower, report)
+        py_decref(lower)
         return
     if ptr_is_null(fp):
         return
     pcc_errno_set(0)
-    if _file_std_fd_plus1(file) != 0:
+    if standard != 0:
         # sys.stdin/stdout/stderr: closefd=False, like CPython.
         if _stream_flush(fp) != 0 and report != 0:
             _file_write_failed()
         return
-    store_ptr(file, 16, null())
     _stream_flush(fp)  # fclose() reports what stays
     if fclose(fp) != 0 and report != 0:
         _file_write_failed()

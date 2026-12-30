@@ -159,8 +159,11 @@ def close_file(other: Bool, library: Bool, detached: Bool, closed: Bool, lower: 
                 else (
                     Both(True, []) if closed
                     else (
-                        Both(True, [Shut(), DropStream(), CloseLower()]) if lower
-                        else Both(True, [Shut(), DropStream(), Flush(), CloseStream()]) if stream else Both(True, [Shut()])
+                        Both(True, append([Shut()], append([DropStream()] if lower else [DropStream()] if stream else [], [CloseLower()]))) if lower
+                        else (
+                            Both(True, append([Shut()], append([DropStream()] if lower else [DropStream()] if stream else [], [Flush(), CloseStream()]))) if stream
+                            else Both(True, append([Shut()], [DropStream()] if lower else [DropStream()] if stream else []))
+                        )
                     )
                 )
             )
@@ -194,5 +197,5 @@ def dispose() -> And[Bool, list[Event]]:
 
 
 def new_lower(closed: Bool, stream: Bool) -> And[Bool, Bool]:
-    """Whether the file that ``_new_lower`` makes is closed and names the stream, from the same of the file above it."""
+    """Whether the successfully promoted lower layer is closed and names the stream, from the current parent state."""
     return Both(closed, stream)

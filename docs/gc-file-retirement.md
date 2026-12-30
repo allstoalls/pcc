@@ -56,3 +56,7 @@ this model, as they were before.
 - `tests/python/test_gc_file_cycle_native.py`: a compiled program next to
   CPython, with the same descriptors and reports, and with every buffer written.
   It needs a runtime archive.
+
+Follow-up: [native stream custody at publication, detach and close](gc-file-stream-custody.md)
+extends the sequential result to the synchronized local close-right model.
+Concurrent I/O borrowers and linked-library recode remain outside that cut.

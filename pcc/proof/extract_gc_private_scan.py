@@ -125,9 +125,9 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
  'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': '3e44b6721a0d0343f9cb55d59aa913ef76207f81fa34f7d965a410507fd1267f'}}
 
 # What writes the owning slots of a file that is registered.
-PINS['py_file_layers.py'] = {'pcc_file_layer': 'db71ef49bc02cd191ad4b3a6edbed8699472411cb7fc556a4dc3b2a2bd321ac2',
+PINS['py_file_layers.py'] = {'pcc_file_layer': '2656038493dcf22827fa57ee277344ee84fa4989d940733f6559cf8d21680b97',
                         'pcc_file_dict': '2ea9c36df5d89f53fc51cebfd47e358edc9c613f706b47f55b1fe3d498e1e12c',
-                        '_detach': '40dae0a009a1ca521fb9eb18172e122ad221f9de45adcbf11b347b5cb6f9a0e6',
+                        '_detach': '011aef31d5ee7a44ef34f60996a05daeeb392570dbedeb81500052bdc0147311',
                         '_use_library_text': 'd73137c0412cf41074ac375164d455d36dc907696e3ad4185d69f7a405c2f348'}
 
 # Actual descriptor publication, replace and common stripe paths.

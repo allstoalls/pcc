@@ -17,7 +17,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_FILE, PY_TYPE_INT, PY_TYPE_MEMORYVIEW, PY_TYPE_STR,
 )
 from pcc.unsafe import (
-    cstr, define_global_ptr_null, free, global_load_ptr, global_store_ptr, is_tagged_int,
+    atomic_rmw_i32, cstr, define_global_ptr_null, free, global_load_ptr, global_store_ptr, is_tagged_int,
     load_i32, load_i64, load_i8, load_ptr, malloc, memcpy, memset, null, ptr_add, ptr_eq, ptr_is_null,
     stack_alloc, store_i32, store_i64, store_ptr, strlen, target_sys_platform,
 )
@@ -210,14 +210,15 @@ def _new_lower(file):
     standard: int = metadata & _STANDARD
     out = null()
     if standard != 0:
-        # A standard stream's files last for the whole run, as it does.
+        # The winning standard-stream layer is immortal. This allocation
+        # is provisional until it obtains the parent's actual stream.
         out = malloc(_FILE_SIZE)
         if ptr_is_null(out) != 0:
             return _fail(_MEMORY_ERROR, cstr("cannot allocate file object"))
         memset(out, 0, _FILE_SIZE)
         store_i64(out, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)
         store_i32(out, PYOBJECTHEADER_TYPE_TAG_OFFSET, PY_TYPE_FILE)
-        store_i32(out, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL | PY_FLAG_GC_MALLOC_ALLOC)
+        store_i32(out, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_GC_MALLOC_ALLOC)
         if pcc_gc_pointer_register(out) < 0:
             free(out)
             return _fail(_MEMORY_ERROR, cstr("cannot allocate file object"))
@@ -234,8 +235,10 @@ def _new_lower(file):
     store_i32(out, _BINARY, 1)
     store_i64(out, _METADATA, kept)
     store_ptr(out, _OPENED, pcc_file_copy_opened(file))
-    store_ptr(out, _STREAM, load_ptr(file, _STREAM))
-    store_i32(out, _CLOSED, load_i32(file, _CLOSED))
+    # No provisional wrapper owns a close obligation. Publication is the
+    # only place that can attach the parent's current stream.
+    store_ptr(out, _STREAM, null())
+    store_i32(out, _CLOSED, 1)
     if standard == 0:
         py_gc_track(out)
     return out
@@ -248,8 +251,12 @@ def pcc_file_layer(file):
     slot = _lower_slot(file)
     pcc_py_gc_minor_graph_lock()
     lower = pcc_gc_load_ptr(file, slot)
+    detached: int = 1 if (load_i64(file, _METADATA) & _DETACHED) != 0 else 0
     py_incref(lower)
     pcc_py_gc_minor_graph_unlock()
+    if detached != 0:
+        py_decref(lower)
+        return _fail(_VALUE_ERROR, cstr("underlying buffer has been detached"))
     if ptr_is_null(lower) == 0:
         return lower
     made = _new_lower(file)
@@ -257,7 +264,16 @@ def pcc_file_layer(file):
         return null()
     pcc_py_gc_minor_graph_lock()
     lower = pcc_gc_load_ptr(file, slot)
-    if ptr_is_null(lower) != 0:
+    detached = 1 if (load_i64(file, _METADATA) & _DETACHED) != 0 else 0
+    if detached != 0:
+        lower = null()
+    elif ptr_is_null(lower) != 0:
+        # Close and detach use the same graph lease to surrender custody.
+        # Read the stream now, never reuse a pre-allocation sample.
+        store_ptr(made, _STREAM, load_ptr(file, _STREAM))
+        store_i32(made, _CLOSED, load_i32(file, _CLOSED))
+        if (load_i64(made, _METADATA) & _STANDARD) != 0:
+            atomic_rmw_i32("or", made, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL, "relaxed")
         pcc_gc_store_ptr(file, slot, made)
         lower = made
         made = null()
@@ -265,10 +281,10 @@ def pcc_file_layer(file):
         py_incref(lower)
     pcc_py_gc_minor_graph_unlock()
     if ptr_is_null(made) == 0:
-        # Another thread was first. This one never owned the stream.
-        store_ptr(made, _STREAM, null())
-        store_i32(made, _CLOSED, 1)
+        # Losing allocations stayed closed and own no stream to retire.
         py_decref(made)
+    if detached != 0:
+        return _fail(_VALUE_ERROR, cstr("underlying buffer has been detached"))
     return lower
 
 
@@ -405,6 +421,20 @@ def pcc_file_lower_operation(file, code: int, operand, size: int):
     return _readinto(file, operand, 1 if code != _READINTO else 0)
 
 
+def _native_layer_open_locked(lower) -> int:
+    # A raw layer may have won its own close while the top-level flush ran.
+    # Follow native owning edges only, with custody publication/retirement
+    # excluded by the graph lease. No I/O or user lookup here.
+    current = lower
+    while ptr_is_null(current) == 0:
+        if _tag(current) != PY_TYPE_FILE or load_i32(current, _CLOSED) != 0:
+            return 0
+        if (load_i64(current, _METADATA) & (_DETACHED | _LIBRARY_TEXT)) != 0:
+            return 0
+        current = pcc_gc_load_ptr(current, _lower_slot(current))
+    return 1
+
+
 def _detach(file):
     """Give the file below away; this one is of no use from then on."""
     flushed = py_file_flush(file)
@@ -414,10 +444,24 @@ def _detach(file):
     lower = pcc_file_layer(file)
     if ptr_is_null(lower) != 0:
         return null()
+    # Flushing can call out. Revalidate the current lower owner and commit
+    # the detach as one custody transfer, serialized with close/publication.
+    pcc_py_gc_minor_graph_lock()
+    metadata: int = load_i64(file, _METADATA)
+    accepted: int = 0
+    if ((metadata & (_DETACHED | _LIBRARY_TEXT)) == 0 and load_i32(file, _CLOSED) == 0
+            and ptr_eq(pcc_gc_load_ptr(file, _lower_slot(file)), lower) != 0
+            and _native_layer_open_locked(lower) != 0):
+        store_i64(file, _METADATA, metadata | _DETACHED)
+        store_ptr(file, _STREAM, null())
+        # The returned reference owns lower independently of this edge.
+        pcc_gc_store_ptr(file, _lower_slot(file), null())
+        accepted = 1
+    pcc_py_gc_minor_graph_unlock()
+    if accepted == 0:
+        py_decref(lower)
+        return _fail(_VALUE_ERROR, cstr("file is closed or has been detached"))
     pcc_file_forget(file)
-    store_i64(file, _METADATA, load_i64(file, _METADATA) | _DETACHED)
-    store_ptr(file, _STREAM, null())
-    pcc_gc_store_ptr(file, _lower_slot(file), null())
     return lower
 
 
