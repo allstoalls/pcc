@@ -4467,7 +4467,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:239809250d5ff3f76d944c300a59a96c5676c949fc14b10ae761a3a1bdec0bc0",
+        "source_revision": "sha256:63c32930bae3db56507f196a8e69fb14efdbaf09f81511cdc521c78c8dfffed8",
         "sources": [
           {
             "path": "pcc/runtime/py/py_capi_datetime_runtime.py",
@@ -4475,7 +4475,7 @@
           },
           {
             "path": "pcc/include/python/datetime.h",
-            "sha256": "fc557b6523677a49e64548bfbce08800d677f0cf48e907098292909a83ab7d08"
+            "sha256": "7aebab902a75b4bf6ac9927030bd41cdf379684fbf82d3f3cecaef16e6008543"
           }
         ]
       },
@@ -4559,7 +4559,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:f0ad080fa09a8d286107ec3808d2e853718fde2bbb7f0e9cec9bfc723c50fd4b",
+        "source_revision": "sha256:536006e4f924aab266b2ebd6796edce75ae4f04a155a31ab0f28d7f3f390ab43",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -4567,11 +4567,11 @@
           },
           {
             "path": "pcc/runtime/py/py_class.py",
-            "sha256": "5533afe69b0693a91b4f544a53358ee975099cf9355dec5310be13f64a48f741"
+            "sha256": "9f30b6b6c01ab65d5ff543986e16187efa70e5cae1e30cdd393ae8dac17398d5"
           },
           {
             "path": "pcc/runtime/py/py_class_special.py",
-            "sha256": "f1e0204bc8f22a37bf0478069d422a9538ba8867bf625ea3dc96d2448ed433ae"
+            "sha256": "22a3431714fae8cdead17219f298c4e5e4732b39da0305a8fd9286a06b64a228"
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",

@@ -30,6 +30,7 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
         is_wasm64_triple,
         is_x86_64_linux_triple,
         is_x86_64_windows_triple,
+        target_os_name,
     )
     from pcc.frontends.c.c_abi_layout import c_target_triple
     from pcc.driver.paths import owned_header_directories
@@ -41,14 +42,9 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
     # declare runtime operations whose definitions are not yet available: an
     # include is not a promise of a complete C++ library or successful linking.
     # A caller's later -nostdinc still disables this default search directory.
-    names = ["cpp"]
     target = c_target_triple(target_triple)
-    if is_aarch64_darwin_triple(target):
-        # Keep __has_include and include lookup on the same target surface.
-        names.append("darwin")
-    elif is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target) or is_wasm64_triple(target):
-        names.append("linux")
-    defaults = owned_header_directories(__file__, names)
+    # Keep __has_include and include lookup on the same target surface.
+    defaults = owned_header_directories(__file__, "c++", target_os_name(target))
     values = list(cpp_args or ())
     standards = [argument for argument in values if argument.startswith("-std=") or argument == "-ansi"]
     for argument in standards:

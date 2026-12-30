@@ -528,7 +528,8 @@ def compile_project_host(fixture: ProjectFixture, root: Path) -> Path:
     compiler = Path(sys.executable).absolute()
     def compiler_source_identity():
         headers = tuple(path.relative_to(ROOT).as_posix()
-                        for path in (ROOT / "pcc/include/cpp").rglob("*")
+                        for directory in ("cpp", "common")
+                        for path in (ROOT / "pcc/include" / directory).rglob("*")
                         if path.is_file())
         return source_identity(ROOT, headers + (
             "scripts/ci_source_frontier_support.py", "scripts/platform_process_watchdog.py",

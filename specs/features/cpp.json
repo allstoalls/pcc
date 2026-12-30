@@ -1430,7 +1430,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:8ef26fd0f099a845de92ee9b762af47512427a792b1640da9dec0672d16d8460",
+        "source_revision": "sha256:e0cad33c83618c415faab58a658130c2ce1548d4c85289366abffe3a6d793569",
         "sources": [
           {
             "path": "pcc/frontends/cpp/builtins.py",
@@ -1441,12 +1441,12 @@
             "sha256": "c5e72b3873817d71b05b590f62dc917b89b48e2e1bf71eb312fc4eb2baf52e73"
           },
           {
-            "path": "pcc/include/cpp/cfloat",
-            "sha256": "b11c5a05e149a4a77109387d09a3a47534ae8524fe390c39e267d7ab0e2c1424"
+            "path": "pcc/include/common/float.h",
+            "sha256": "27d14116f39245ce2e00d43227940e261e926cd38929368b8ce9a477126a7971"
           },
           {
-            "path": "pcc/include/cpp/float.h",
-            "sha256": "27d14116f39245ce2e00d43227940e261e926cd38929368b8ce9a477126a7971"
+            "path": "pcc/include/cpp/cfloat",
+            "sha256": "b11c5a05e149a4a77109387d09a3a47534ae8524fe390c39e267d7ab0e2c1424"
           },
           {
             "path": "pcc/include/cpp/limits",
@@ -6788,8 +6788,76 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:9e7267478e7aa71217daed383289dc88aa2664a09875d0849eb01ebb605cfe85",
+        "source_revision": "sha256:aab8decd49a02f84f62e2de951273a01e4e37994350e783386dd21e7cefd7d88",
         "sources": [
+          {
+            "path": "pcc/include/common/arpa/inet.h",
+            "sha256": "1365cd852cd2b70f1b3585ecc2223454ad866adc291367029806dad95534dcb6"
+          },
+          {
+            "path": "pcc/include/common/ifaddrs.h",
+            "sha256": "ae8f4cf51ee36e49b7091066d00066f1162362b2deffbe6b007ce51de745e296"
+          },
+          {
+            "path": "pcc/include/common/net/if.h",
+            "sha256": "6952cb5631ee445fda2e2834742d65dcf6b79d4525681408da9d0835c89a5d13"
+          },
+          {
+            "path": "pcc/include/common/netdb.h",
+            "sha256": "c9921502d9fc521882f3c1009724ae4718bf2ce3457ee1f50160ecb687b8d81a"
+          },
+          {
+            "path": "pcc/include/common/netinet/in.h",
+            "sha256": "7c77e63c5a19a10481f5ba11cdf0e3a1c3be57d89d9bca34098cecc5ef5309a8"
+          },
+          {
+            "path": "pcc/include/common/netinet/tcp.h",
+            "sha256": "3163d8934b84d784f7c1f806d8dc9ca5d6dda064afd0eb44b3ed3a685fd833b7"
+          },
+          {
+            "path": "pcc/include/common/poll.h",
+            "sha256": "000cef3c3a2e4284a53d3f6ce2ace3fa9b806b53575ca6cd93c52b5cba164753"
+          },
+          {
+            "path": "pcc/include/common/semaphore.h",
+            "sha256": "220cad3930a8fbb8bc548b93ee697c92b97579ebad0f085e76f91442c6276d4b"
+          },
+          {
+            "path": "pcc/include/common/strings.h",
+            "sha256": "5299346916d514f1b8c2e8a330aeda9eefb8a6e303c94b56f0dfe646a236b829"
+          },
+          {
+            "path": "pcc/include/common/sys/ioctl.h",
+            "sha256": "2a5afdb3c452d37db77d2163cc7465c72927f46372c18a3e7f8ab41022e3c31b"
+          },
+          {
+            "path": "pcc/include/common/sys/random.h",
+            "sha256": "77a8d4cc9066115c51aa7640294a3e289605b091905e1d00378c6e94e3356343"
+          },
+          {
+            "path": "pcc/include/common/sys/resource.h",
+            "sha256": "a98c06f666ed051a85c11f2dc4d79394f79b0176dfee6c13aef6f219241e8463"
+          },
+          {
+            "path": "pcc/include/common/sys/socket.h",
+            "sha256": "4d3fedbfa2d638588ade13f0bc414c3383998e01e71a06ddde53eaa7d85c4373"
+          },
+          {
+            "path": "pcc/include/common/sys/uio.h",
+            "sha256": "18eaa6b18a1ac16015e6f60d747b67b5fb1ab22dbd3daa30a74444d9c06c7740"
+          },
+          {
+            "path": "pcc/include/common/sys/un.h",
+            "sha256": "70814c12af747fb2134c7436dc25feea584324ea872ee8055ea8f0dc43863c17"
+          },
+          {
+            "path": "pcc/include/common/sys/utsname.h",
+            "sha256": "02cf49036305c549ef73c25b537f77a63eeb5734dc35da323876c36bc19a8edb"
+          },
+          {
+            "path": "pcc/include/cpp/ciso646",
+            "sha256": "51d05bfb8293df516c03ceaa4db0285f862eef992eed0ab6a5fb3c483b3ca519"
+          },
           {
             "path": "pcc/include/darwin/Availability.h",
             "sha256": "4b75c3c8e4a86a4fce6369e5dbd6a3b6e98ea07648510dccd79b2b29cee95850"
@@ -6800,75 +6868,7 @@
           },
           {
             "path": "pcc/include/darwin/sys/sysctl.h",
-            "sha256": "7f3f91499fee80af0c329d314cdd88692437494a027235ba9f4796917f60f6c3"
-          },
-          {
-            "path": "pcc/include/cpp/arpa/inet.h",
-            "sha256": "39a49750dd331e7efb80cd13f219861b39c3fd0cd5c751dfd7dae43260bccebd"
-          },
-          {
-            "path": "pcc/include/cpp/ciso646",
-            "sha256": "51d05bfb8293df516c03ceaa4db0285f862eef992eed0ab6a5fb3c483b3ca519"
-          },
-          {
-            "path": "pcc/include/cpp/ifaddrs.h",
-            "sha256": "c12bd87582c92eadffefc8df859944db9af59fe705a0699dd91023f066aa244c"
-          },
-          {
-            "path": "pcc/include/cpp/net/if.h",
-            "sha256": "d974212d570552aed4853f75d13d896a54403ddd0ee3b45f7e9d7a7b7846effd"
-          },
-          {
-            "path": "pcc/include/cpp/netdb.h",
-            "sha256": "f5bff65110ba7e0843b1c1a3bd3c40a7b98dfc3654fc33ed6739e03cfa4da7bf"
-          },
-          {
-            "path": "pcc/include/cpp/netinet/in.h",
-            "sha256": "cd7f84cb9ef76fc0bc9313edf1ea00506c22cc5e95f1db82e512b9638a866900"
-          },
-          {
-            "path": "pcc/include/cpp/netinet/tcp.h",
-            "sha256": "b1907b91d01c04e132f462a0499d1ac854de1c2904a77afe9f6fe5ac808cb39c"
-          },
-          {
-            "path": "pcc/include/cpp/poll.h",
-            "sha256": "bebdd880f85a8e4709ad0f00b45df869233f74b2f2e2d04eb7eba75a81b9dc32"
-          },
-          {
-            "path": "pcc/include/cpp/semaphore.h",
-            "sha256": "b6c995449ecd55a19e67fae0f0cdd76e414ce8d3786dea470e035cf584fa2fb6"
-          },
-          {
-            "path": "pcc/include/cpp/strings.h",
-            "sha256": "d1dd0a3db09ce010de0d126ef81e4918d966ac3f6e54cca63a7e951170a1134c"
-          },
-          {
-            "path": "pcc/include/cpp/sys/ioctl.h",
-            "sha256": "a67be8e4e42a6f36f182aebfd77817e18efa231a7143e133b5ce245c955e850f"
-          },
-          {
-            "path": "pcc/include/cpp/sys/random.h",
-            "sha256": "9ed7ee84b57c1e4e1be13dd9f9c67aee2445183c43c89efd858f38868621c949"
-          },
-          {
-            "path": "pcc/include/cpp/sys/resource.h",
-            "sha256": "17e620d26597549ec73bebb2976cd3a077b9f5942dd9fcb780e6354b538876a8"
-          },
-          {
-            "path": "pcc/include/cpp/sys/socket.h",
-            "sha256": "275ac81e6f33c60fdfe58e761b0ae3345eef432162ad4894c6d1f1d8484d1786"
-          },
-          {
-            "path": "pcc/include/cpp/sys/uio.h",
-            "sha256": "b02a5683e68fd1083c3e594f3dc073b42c0df6abbbc60fd7270e517fcce35f49"
-          },
-          {
-            "path": "pcc/include/cpp/sys/un.h",
-            "sha256": "07bc1c75e0b882addf5fe356758105eff464cbd75e77cade0b9695a216c4dd67"
-          },
-          {
-            "path": "pcc/include/cpp/sys/utsname.h",
-            "sha256": "04515271bc32939951dd4527a1eeebf18aa2b98074ee25196316b8db81524b12"
+            "sha256": "0709aee778131d02c7d1c5d79f752153e7c4014726d073ea0a53442a8f42d0b1"
           }
         ]
       },

@@ -412,7 +412,7 @@ def run_worker(directory):
             base_dir=str(include), include_dirs=[str(include)],
             defines=dict(DEFINES), target_triple=TARGET, language="c",
         )
-        expected = [(ROOT / "pcc/include" / name).resolve() for name in ("c", "python")]
+        expected = [(ROOT / "pcc/include" / name).resolve() for name in ("c", "common", "python", "linux")]
         if [Path(path).resolve() for path in preprocessor.system_include_dirs] != expected:
             raise ValueError("C preprocessor selected headers outside the frozen owned source tree")
         return preprocessor.preprocess(files[C_UNIT].decode("utf-8"))

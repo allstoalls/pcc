@@ -31,6 +31,8 @@ def test_integer_format_macros_follow_the_target_typedefs(target, header):
             prefixes.update({"8": "hh", "16": "h"})
         groups = {kind + bits: prefix for kind in ("", "LEAST", "FAST")
                   for bits, prefix in prefixes.items()}
+        if target in (LINUX, ARM_LINUX):
+            groups.update({"FAST16": "l", "FAST32": "l"})  # glibc's types are the machine word
         groups.update({"PTR": widest, "MAX": widest})
         for conversion in conversions:
             for group, prefix in groups.items():

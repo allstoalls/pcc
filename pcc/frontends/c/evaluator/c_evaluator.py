@@ -2319,7 +2319,7 @@ class CEvaluator(object):
         cc = CEvaluator._system_cc()
         cpp_args = list(cpp_args or [])
 
-        owned_headers = owned_header_directories(__file__, ["c", "python"])
+        owned_headers = owned_header_directories(__file__, "c", sys.platform)
         base_dir = os.path.abspath(base_dir) if base_dir else os.getcwd()
         user_include_dirs = []
         seen = set()

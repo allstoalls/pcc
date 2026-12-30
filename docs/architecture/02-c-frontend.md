@@ -29,7 +29,7 @@ Stage-by-stage with anchors:
 |---|---|---|
 | 1 | Dispatch to C mode | `cli_core.py:905` (`.py` check), `:856` |
 | 2 | Collect TranslationUnits | `project.py:89` `collect_translation_units()`, struct at `project.py:23` |
-| 3 | Preprocess (host `cc -E` + fake libc) | `c_evaluator.py:1135` `_preprocess_translation_unit_source()` → `:2340` `_system_cpp()` (fake libc at `pcc/include/c/`) |
+| 3 | Preprocess (host `cc -E` + fake libc) | `c_evaluator.py:1135` `_preprocess_translation_unit_source()` → `:2340` `_system_cpp()` (fake libc at `pcc/include/c/` and `pcc/include/common/`) |
 | 4 | Compile-cache check | `c_evaluator.py:535` `_compile_cache_key()` (version `_COMPILE_CACHE_VERSION="v4"` at `:100`), `:660` load / `:678` store |
 | 5 | Parse (PLY) | `c_parser.py:72` `CParser`, `:191` `parse()`; AST `pcc/frontends/c/ast/c_ast.py` |
 | 6 | High-tier passes | `c_evaluator.py:1186` |
@@ -104,4 +104,4 @@ In-memory JIT cache: `c_evaluator.py:1443`. On-disk artifact cache: `:660`/`:678
 | `pcc/frontends/c/codegen/c_codegen.py` | `CCodeGenerator` — semantic lowering, signedness, const-eval |
 | `pcc/frontends/c/parse/c_parser.py` | PLY parser (`CParser`); bump cache version on grammar changes |
 | `pcc/frontends/c/lex/`, `pcc/frontends/c/ast/`, `pcc/frontends/c/ply/` | lexer, AST nodes, vendored PLY |
-| `pcc/include/c/` | fake libc headers that keep the host preprocessor pycparser-friendly |
+| `pcc/include/c/`, `pcc/include/common/` | fake libc headers that keep the host preprocessor pycparser-friendly |

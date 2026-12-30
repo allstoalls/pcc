@@ -52,16 +52,16 @@ _getsockname _getsockopt _kevent _kqueue _listen _poll _recv _recvfrom
 _recvmsg _select _send _sendfile _sendmsg _sendto _sethostname _setsockopt
 _shutdown _socket _socketpair
 _closelog _openlog _setlogmask _syslog _uuid_generate_time
-_utimes _getpwuid _getgrent _getgrgid_r _getgrnam_r _getpwent _getpwnam_r _getpwuid_r
+_utimes _futimes _settimeofday _creat _mkfifo _mlock _munlock _syscall _getpwuid _getgrent _getgrgid_r _getgrnam_r _getpwent _getpwnam_r _getpwuid_r
 _endgrent _endpwent _setgrent _setpwent
-_confstr _execve _fork _getegid _geteuid _getgid _getgrouplist _getgroups
+_confstr _execv _execve _execvp _fork _getegid _geteuid _getgid _getgrouplist _getgroups
 _getloadavg _getlogin_r _getpgid _getpgrp _getpid _getppid _getpriority
 _getrlimit _getrusage _raise _getsid _getuid _initgroups _kill _nice _setegid
 _seteuid _setgid _setgroups _setpgid _setpriority _setregid _setreuid
 _setrlimit _setsid _setuid _sigaction _sigaddset _sigaltstack _sigdelset
 _sigemptyset _sigfillset _sigismember
 _siginterrupt _signal _sigpending _sigprocmask _sigsuspend _sigwait _sysconf
-_sysctl _sysctlbyname _system _uname _wait4 _waitid _waitpid
+_sysctl _sysctlbyname _system _uname _wait _wait4 _waitid _waitpid
 _posix_spawn _posix_spawn_file_actions_addchdir_np
 _posix_spawn_file_actions_addclose _posix_spawn_file_actions_adddup2
 _posix_spawn_file_actions_addopen _posix_spawn_file_actions_destroy

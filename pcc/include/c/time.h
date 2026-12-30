@@ -4,13 +4,7 @@
 #include "_fake_defines.h"
 #include "_fake_typedefs.h"
 
-#ifndef _FAKE_STRUCT_TIMESPEC
-#define _FAKE_STRUCT_TIMESPEC
-struct timespec {
-    time_t tv_sec;
-    long tv_nsec;
-};
-#endif
+#include <__pcc_timespec.h>
 
 struct tm {
     int tm_sec;

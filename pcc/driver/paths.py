@@ -427,10 +427,16 @@ def resolve_pcc_dir_from_environment(pipeline_file: str) -> str:
     return raw_pcc_dir
 
 
-def owned_header_directories(pipeline_file: str, names: list[str]) -> list[str]:
-    """The named directories below ``pcc/include``, which holds the C and C++
-    headers of pcc: ``c``, ``cpp``, ``python`` for the Python C API, and one
-    for each system."""
+def owned_header_directories(pipeline_file: str, language: str, target_os: str) -> list[str]:
+    """The directories of pcc's own C and C++ headers, in search order.
+
+    ``pcc/include/common`` has the headers of the system that both languages
+    share. ``c`` and ``cpp`` have those of one language, ``python`` the Python
+    C API, and ``darwin`` and ``linux`` those that only one system has.
+    """
+    names = ["cpp", "common"] if language == "c++" else ["c", "common", "python"]
+    if target_os in ("darwin", "linux"):
+        names.append(target_os)
     root = os.path.join(resolve_pcc_dir_from_environment(pipeline_file), "include")
     return [os.path.join(root, name) for name in names]
 

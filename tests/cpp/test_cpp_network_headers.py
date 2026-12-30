@@ -103,10 +103,22 @@ offsetof(struct rusage, ru_maxrss) = 32 32; offsetof(struct rusage, ru_nivcsw) =
 offsetof(struct utsname, nodename) = 256 65; offsetof(struct utsname, machine) = 1024 260;
 sizeof(msghdr::msg_iovlen) = 4 8; sizeof(msghdr::msg_controllen) = 4 8; sizeof(cmsghdr::cmsg_len) = 4 8;
 CMSG_LEN(4) = 16 20; CMSG_SPACE(4) = 16 24; CMSG_SPACE(9) = 24 32;
+O_CREAT = 512 64; O_EXCL = 2048 128; O_TRUNC = 1024 512; O_APPEND = 8 1024; O_NONBLOCK = 4 2048;
+O_CLOEXEC = 16777216 524288; F_GETOWN = 5 9; F_GETLK = 7 5; F_RDLCK = 1 0; F_WRLCK = 3 1; F_UNLCK = 2 2;
+AT_FDCWD = -2 -100; AT_SYMLINK_NOFOLLOW = 32 256; AT_REMOVEDIR = 128 512; LOCK_EX = 2 2; PATH_MAX = 1024 4096;
+NAME_MAX = 255 255; PIPE_BUF = 512 4096; IOV_MAX = 1024 1024; MAP_ANON = 4096 32; MAP_NORESERVE = 64 16384;
+MADV_FREE = 5 8; MS_SYNC = 16 4; WUNTRACED = 2 2; WCONTINUED = 16 8; _SC_PAGESIZE = 29 30;
+_SC_NPROCESSORS_ONLN = 58 84; ITIMER_PROF = 2 2; DT_REG = 8 8; RTLD_GLOBAL = 8 256; ENOTEMPTY = 66 39;
+ECONNRESET = 54 104; ETIMEDOUT = 60 110; EPROCLIM = 67 -; EUCLEAN = - 117; sizeof(struct stat) = 144 -;
+sizeof(struct flock) = 24 32; sizeof(struct timeval) = 16 16; sizeof(struct itimerval) = 32 32;
+sizeof(struct dirent) = 1048 280; sizeof(Dl_info) = 32 32; offsetof(struct flock, l_type) = 20 0;
+offsetof(struct dirent, d_type) = 20 18; offsetof(struct dirent, d_name) = 21 19;
 """
 FACT_HEADERS = ''.join(f'#include <{name}>\n' for name in (
     'stddef.h', 'sys/uio.h', 'sys/socket.h', 'sys/un.h', 'netinet/in.h', 'netinet/tcp.h', 'netdb.h', 'poll.h',
-    'net/if.h', 'ifaddrs.h', 'sys/ioctl.h', 'sys/resource.h', 'sys/random.h', 'sys/utsname.h', 'semaphore.h'))
+    'net/if.h', 'ifaddrs.h', 'sys/ioctl.h', 'sys/resource.h', 'sys/random.h', 'sys/utsname.h', 'semaphore.h',
+    'arpa/inet.h', 'dirent.h', 'dlfcn.h', 'errno.h', 'fcntl.h', 'limits.h', 'strings.h', 'sys/file.h', 'sys/mman.h',
+    'sys/stat.h', 'sys/time.h', 'sys/wait.h', 'unistd.h'))
 PROGRAMS = (
     ('loopback', 1428899955, r'''
 #include <arpa/inet.h>

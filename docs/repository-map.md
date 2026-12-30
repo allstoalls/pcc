@@ -31,9 +31,11 @@ missing from this page, or when an entry here no longer exists.
   Chinese (`cn/`).
 - `specs/`: conformance and feature specifications (`conformance/`,
   `features/`) and TLA+ models (`tla/`).
-- `pcc/include/`: every C and C++ header of pcc. `c/` is for C mode, `cpp/` for
-  C++ mode, `python/` holds the Python C API, and `darwin/` and `linux/` hold
-  the C++ headers of one system.
+- `pcc/include/`: every C and C++ header of pcc. `common/` holds the system
+  headers that C and C++ share: numbers, layouts and declarations have one copy
+  there. `c/` is for C mode only, `cpp/` for C++ mode only, `python/` holds the
+  Python C API, and `darwin/` and `linux/` hold the headers that one system has.
+  `owned_header_directories()` in `pcc/driver/paths.py` has the search order.
 - `utils/`: `internal/` helpers and the NumPy
   C-API provider `pcc_numpy_capi_provider/`.
 - `docker/`: the Linux x86-64 self-backend image.

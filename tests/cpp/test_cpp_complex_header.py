@@ -194,8 +194,8 @@ def test_scalar_complex_originals_match_separate_system_cxx17(tmp_path):
     # independent external oracle; compiling our bounded header in a second
     # invocation checks its source-level (not just PCC-parser) semantics.
     from pathlib import Path
-    owned_include = Path(__file__).resolve().parents[2] / 'pcc/include/cpp'
-    for label, settings in (('system', ()), ('owned', ('-nostdinc++', '-I' + str(owned_include)))):
+    owned = [f"-I{Path(__file__).resolve().parents[2] / 'pcc/include' / name}" for name in ('cpp', 'common')]
+    for label, settings in (('system', ()), ('owned', ('-nostdinc++', *owned))):
         def check_syntax(source, accepts, case):
             action = subprocess.run([compiler, '-std=c++17', *settings, '-x', 'c++',
                                      '-fsyntax-only', '-'], input=source.encode(),
@@ -378,7 +378,7 @@ def test_external_type_traits_destructibility(standard, record_property):
     from pathlib import Path
     compiler = shutil.which(os.environ.get('PCC_CPP_ORACLE', 'clang++'))
     assert compiler, 'explicit C++ reference is required'
-    owned_include = Path(__file__).resolve().parents[2] / 'pcc/include/cpp'
+    owned = [f"-I{Path(__file__).resolve().parents[2] / 'pcc/include' / name}" for name in ('cpp', 'common')]
 
     def syntax(source, settings=()):
         return subprocess.run([compiler, '-std=' + standard, '-pedantic-errors',
@@ -403,7 +403,7 @@ def test_external_type_traits_destructibility(standard, record_property):
         _assert_external_syntax(probe, True, f'system/{standard}/incomplete-array')
         _assert_external_syntax(syntax(DESTRUCTOR_TRAITS), True, f'system/{standard}/destructibility')
         record_property("system_incomplete_unknown_bound", "accepted")
-    owned_settings = ('-nostdinc++', '-I' + str(owned_include))
+    owned_settings = ('-nostdinc++', *owned)
     _assert_external_syntax(syntax(DESTRUCTOR_TRAITS, owned_settings), True, f'owned/{standard}/destructibility')
     _assert_external_syntax(syntax(INCOMPLETE_ARRAY_TRAITS, owned_settings), True, f'owned/{standard}/incomplete-array')
 
@@ -429,7 +429,7 @@ modern_or_other
         for trait in ('is_destructible', 'is_trivially_destructible', 'is_nothrow_destructible'):
             for dtype in ('Later', 'Later[2]'):
                 source = '#include <type_traits>\nstruct Later;\nconstexpr bool answer = std::' + trait + '_v<' + dtype + '>;'
-                _assert_external_syntax(syntax(source, ('-nostdinc++', '-I' + str(owned_include))),
+                _assert_external_syntax(syntax(source, ('-nostdinc++', *owned)),
                                         False, f'owned/{standard}/{trait}<{dtype}>')
 
 

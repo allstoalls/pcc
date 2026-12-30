@@ -1506,7 +1506,7 @@ linked `libpython`.
 | `pcc/backend/`, `pcc/ir/` | Owned native backend and shared IR infrastructure. |
 | `pcc/kernel_ir/`, `pcc/gpu_gc/`, `pcc/dist/` | GPU kernel IR, GPU-GC seam, local-only distributed oracles. |
 | `pcc/extern/`, `pcc/unsafe/` | Python→C extern decls and low-level intrinsics. |
-| `pcc/include/c/` | Fake libc headers used by the C frontend. |
+| `pcc/include/c/`, `pcc/include/common/` | Fake libc headers used by the C frontend; the C++ frontend shares `common/`. |
 | `mac_diff_app`, `harness` | GUI examples, now under `examples/` in https://github.com/allstoalls/pcc-gui. |
 | `tests/`, `projects/`, `benchmarks/` | Regression/corpus/integration tests, stress targets, perf tooling. |
 

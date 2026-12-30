@@ -599,8 +599,6 @@ class Preprocessor:
         self.language = language
         self.base_dir = base_dir or "."
         self.include_dirs = list(include_dirs or [])
-        self.system_include_dirs = (list(default_system_dirs) if default_system_dirs is not None
-                                    else owned_header_directories(__file__, ["c", "python"]))
         self.forced_includes = []
         self.macros = {}
         self._expand_cache = {}
@@ -751,6 +749,8 @@ class Preprocessor:
         self.target_triple = target_triple
         from pcc.backend.self_backend_target_match import target_os_name
         target_os = target_os_name(target_triple)
+        self.system_include_dirs = (list(default_system_dirs) if default_system_dirs is not None
+                                    else owned_header_directories(__file__, "c", target_os))
         machine = target_triple.split("-", 1)[0].lower()
         if machine in ("aarch64", "arm64"):
             predefines["__aarch64__"] = "1"

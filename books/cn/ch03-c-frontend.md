@@ -90,7 +90,7 @@ def make_c_parser():
 主路径在 `CEvaluator._system_cpp()`([pcc/frontends/c/evaluator/c_evaluator.py](../../pcc/frontends/c/evaluator/c_evaluator.py)):有系统编译器时(`_has_system_cpp()` 探测 `cc`/`gcc`),预处理交给真家伙,但用三个手段保证输出仍落在 pcc 可消化的子集内:
 
 ```text
-cc -E -P -nostdinc -isystem pcc/include/c -isystem pcc/include/python  -I <用户目录>...  <大量 -D>  file.c
+cc -E -P -nostdinc -isystem pcc/include/c -isystem pcc/include/common -isystem pcc/include/python  -I <用户目录>...  <大量 -D>  file.c
 ```
 
 1. **`-nostdinc` + `-isystem fake_libc`**:掐断宿主系统头,换上伪 libc(3.4 节)。
@@ -103,7 +103,7 @@ cc -E -P -nostdinc -isystem pcc/include/c -isystem pcc/include/python  -I <用�
 
 ## 3.4 伪 libc:声明即接口
 
-[pcc/include/c/](../../pcc/include/c) 沿用 pycparser 的 fake-libc 思路并大幅扩展,现有 88 个条目(含 `sys/`、`arpa/`、`netinet/`、`linux/`、`openssl/` 子目录)。Python C-API 头和 NumPy 桩头在旁边的 `pcc/include/python/`,C++ 模式的头在 `pcc/include/cpp/`。其设计原则可以概括为:**编译期只需要声明和布局,实现属于链接期。**
+[pcc/include/c/](../../pcc/include/c) 沿用 pycparser 的 fake-libc 思路并大幅扩展,只存放 C 模式自己的头(含 `linux/`、`openssl/` 子目录)。C 和 C++ 共用的系统头,如 `errno.h`、`unistd.h`、`sys/socket.h`,在 `pcc/include/common/` 里只有一份。Python C-API 头和 NumPy 桩头在旁边的 `pcc/include/python/`,C++ 模式的头在 `pcc/include/cpp/`。其设计原则可以概括为:**编译期只需要声明和布局,实现属于链接期。**
 
 结构上一切收敛到两个根文件。多数头只有两行:
 

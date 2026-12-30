@@ -98,7 +98,6 @@ INVALID = (
 )
 GAPS = (
     ('#include <unistd.h>\nint f(){return vfork();}', 'cpp.undeclared'),
-    ('#include <fcntl.h>\nstruct flock l;', 'cpp.incomplete-class'),
 )
 
 

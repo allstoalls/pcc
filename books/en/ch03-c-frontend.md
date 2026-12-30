@@ -90,7 +90,7 @@ Macro expansion is a per-line fixed-point iteration: `_expand_line()` calls `_ex
 The main path is `CEvaluator._system_cpp()` in [pcc/frontends/c/evaluator/c_evaluator.py](../../pcc/frontends/c/evaluator/c_evaluator.py): when a system compiler exists (`_has_system_cpp()` probes for `cc`/`gcc`), preprocessing is delegated to the real thing, with three mechanisms keeping the output inside pcc's digestible subset:
 
 ```text
-cc -E -P -nostdinc -isystem pcc/include/c -isystem pcc/include/python  -I <user dirs>...  <many -D>  file.c
+cc -E -P -nostdinc -isystem pcc/include/c -isystem pcc/include/common -isystem pcc/include/python  -I <user dirs>...  <many -D>  file.c
 ```
 
 1. **`-nostdinc` + `-isystem fake_libc`**: cut off the host system headers and substitute the fake libc (Section 3.4).
@@ -103,7 +103,7 @@ The preprocessed output still passes through one normalization stage before the 
 
 ## 3.4 fake-libc: Declarations as the Interface
 
-[pcc/include/c/](../../pcc/include/c) follows pycparser's fake-libc idea and extends it substantially; it currently holds 88 entries (including the `sys/`, `arpa/`, `netinet/`, `linux/`, and `openssl/` subdirectories). The Python C API and the NumPy stubs are next to it in `pcc/include/python/`, and the headers of C++ mode in `pcc/include/cpp/`. The design fits in one sentence: **compilation needs declarations and layouts; implementations belong to link time.**
+[pcc/include/c/](../../pcc/include/c) follows pycparser's fake-libc idea and extends it substantially; it holds the headers of C mode only (including the `linux/` and `openssl/` subdirectories). The system headers that C and C++ share, such as `errno.h`, `unistd.h` and `sys/socket.h`, have one copy in `pcc/include/common/`. The Python C API and the NumPy stubs are next to it in `pcc/include/python/`, and the headers of C++ mode in `pcc/include/cpp/`. The design fits in one sentence: **compilation needs declarations and layouts; implementations belong to link time.**
 
 Structurally, everything converges on two root files. Most headers are two lines:
 

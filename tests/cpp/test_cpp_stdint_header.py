@@ -139,8 +139,7 @@ def test_cpp_and_owned_c_headers_have_identical_integer_macro_contract(target, e
                                          'INT64', 'UINT64', 'INTMAX', 'UINTMAX')]
     tail = '\n'.join('PCC_INTEGER_' + str(index) + ' ' + name for index, name in enumerate(names))
     source = '#include <stdint.h>\n' + tail + '\n'
-    include = Path(__file__).resolve().parents[2] / 'pcc/include/c'
-    c_text = preprocess(source, include_dirs=[str(include)], cpp_args=['-nostdinc'], target_triple=target)
+    c_text = preprocess(source, target_triple=target)
     cpp_text = preprocess_cpp(source, target_triple=target)
     def expansions(text):
         return [' '.join(line.split()) for line in text.splitlines() if line.startswith('PCC_INTEGER_')]
