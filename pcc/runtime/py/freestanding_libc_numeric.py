@@ -909,11 +909,6 @@ def _decimal_value(text, original, end_pointer, negative: i64, single: i64) -> f
     return pcc_scalbn(assembled, binary_exponent)
 
 
-@c_abi_export("pcc_numeric_hexadecimal")
-def _hexadecimal(text, end_pointer, negative: i64) -> float:
-    return _hexadecimal_value(text, end_pointer, negative, 0)
-
-
 @c_abi_export("pcc_numeric_hexadecimal_value")
 def _hexadecimal_value(text, end_pointer, negative: i64, single: i64) -> float:
     cursor = text

@@ -36,7 +36,6 @@ from .wide_float import decode_float_bits, encode_float_bits, encode_ratio, infi
 from .self_backend_target_match import is_aarch64_darwin_triple, is_aarch64_linux_triple
 from .self_backend_wide_int import (
     _derived_local,
-    _is_int_literal,
     _matching_close,
     _mentions_type_word,
     _split_keyword,

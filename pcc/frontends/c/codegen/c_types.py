@@ -22,18 +22,9 @@ float_t = ir.FloatType()
 half_t = ir.HalfType()
 double_t = ir.DoubleType()
 voidptr_t = int8_t.as_pointer()
-int64ptr_t = int64_t.as_pointer()
 true_bit = bool_t(1)
 false_bit = bool_t(0)
-true_byte = int8_t(1)
-false_byte = int8_t(0)
 cstring = voidptr_t
-
-
-def names_to_key(names):
-    """Convert C type-name tokens to the canonical environment key."""
-
-    return names[0] if len(names) == 1 else " ".join(sorted(names))
 
 
 def long_double_type(target_triple):

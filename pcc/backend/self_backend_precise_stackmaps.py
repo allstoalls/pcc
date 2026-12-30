@@ -44,18 +44,15 @@ from .precise_stackmap import (
     SAFEPOINT_CONTINUATION,
     SAFEPOINT_ENTRY,
     SAFEPOINT_EXCEPTION,
-    SAFEPOINT_KINDS,
     SAFEPOINT_LOOP,
     SafepointRecord,
     StackMapLocation,
     VERSION,
     function_id,
-    render_stack_map_assembly,
     safepoint_id_from_prefix_limbs,
     stable_id_prefix_limb,
     scoped_stable_id,
     validate_stack_map,
-    _check_uint,
     _FUNCTION as _STACK_MAP_FUNCTION_CODEC,
     _HEADER as _STACK_MAP_HEADER_CODEC,
     _LOCATION as _STACK_MAP_LOCATION_CODEC,
@@ -72,9 +69,7 @@ from .self_backend_aarch64_darwin_regs import append_add_offset_parts, emit_add_
 from .self_backend_aarch64_darwin_slots import (
     append_load_slot_to_reg_parts,
     append_store_reg_to_slot_parts,
-    load_slot_to_reg,
     load_slot_to_reg_parts,
-    store_reg_to_slot,
     store_reg_to_slot_parts,
 )
 from .self_backend_call_flags import (
@@ -99,19 +94,13 @@ from .self_backend_ir import (
     PARSED_INSTRUCTION_KIND_LOAD_ATOMIC,
     PARSED_INSTRUCTION_KIND_SELECT,
     PARSED_INSTRUCTION_KIND_SWITCH,
-    ParsedBlock,
     ParsedFunction,
     ParsedInstr,
     SlotInfo,
     TypeDesc,
     _align_to,
-    parsed_function_alloca_slot,
     parsed_function_alloca_slot_offset,
-    parsed_function_alloca_slot_type,
-    parsed_function_value_slot,
     parsed_function_value_slot_offset,
-    parsed_function_value_slot_type,
-    text_key_mapping_get,
     text_key_names_equal,
 )
 from .self_backend_kernel import get_indexed_function_kernel
@@ -131,25 +120,8 @@ from .self_backend_value_arena import (
 from .self_backend_parse import const_int_from_value
 from .self_backend_analysis import (
     _stable_text_bucket_key,
-    instruction_defined_value,
-    instruction_used_values,
-    terminator_used_values,
 )
 
-
-_FRAME_ENTER = frozenset((
-    "pcc_gc_frame_enter", "pcc_gc_frame_enter_lifo",
-    "pcc_gc_frame_enter_mapped", "pcc_gc_frame_enter_lifo_mapped",
-    "pcc_gc_frame_enter_local", "pcc_gc_frame_enter_lifo_local",
-    "pcc_gc_frame_enter_local_mapped", "pcc_gc_frame_enter_lifo_local_mapped",
-))
-_FRAME_LEAVE = frozenset((
-    "pcc_gc_frame_leave", "pcc_gc_frame_leave_lifo",
-    "pcc_gc_frame_leave_mapped", "pcc_gc_frame_leave_lifo_mapped",
-    "pcc_gc_frame_leave_local", "pcc_gc_frame_leave_lifo_local",
-    "pcc_gc_frame_leave_local_mapped", "pcc_gc_frame_leave_lifo_local_mapped",
-))
-_FRAME_PROTOCOL = _FRAME_ENTER | _FRAME_LEAVE
 
 # Shared empty answer for instruction slots with no managed live-out.  It is
 # immutable and read-only, so one instance serves every slot.
@@ -572,14 +544,8 @@ class PackedPlannedSafepoints:
             1 if needs_separator else 0,
         )
 
-    def entry_route(self, route_index: int) -> CompilerInt2:
-        return self.entry_routes.get2_unchecked(route_index)
-
     def suffix_route(self, route_index: int) -> CompilerInt3:
         return self.suffix_routes.get3_unchecked(route_index)
-
-    def terminator_route(self, route_index: int) -> CompilerInt3:
-        return self.terminator_routes.get3_unchecked(route_index)
 
     def finish_build(self) -> None:
         self._build_route_spans(self.entry_routes, 2, self.entry_route_spans)
@@ -615,15 +581,6 @@ class PackedPlannedSafepoints:
                 spans.get_unchecked(span_offset + 1) + 1,
             )
             route_index += 1
-
-    def entry_route_span(self, block_id: int) -> CompilerInt2:
-        return self.entry_route_spans.get2_unchecked(block_id)
-
-    def suffix_route_span(self, block_id: int) -> CompilerInt2:
-        return self.suffix_route_spans.get2_unchecked(block_id)
-
-    def terminator_route_span(self, block_id: int) -> CompilerInt2:
-        return self.terminator_route_spans.get2_unchecked(block_id)
 
     def materialize(self, record_index: int) -> PlannedSafepoint:
         self.diagnostic_projections += 1
@@ -1924,29 +1881,6 @@ class FunctionStackMapPlan:
             return self.packed_records.diagnostic_records()
         return self.records
 
-    def block_entry_lines(self, block: ParsedBlock) -> list[str]:
-        if self.packed_records is not None:
-            records = self.packed_records
-            lines: list[str] = []
-            route_index = 0
-            while route_index < len(records.entry_routes) // 2:
-                route_offset = route_index * 2
-                route_block_id = records.entry_routes.get_unchecked(
-                    route_offset
-                )
-                route_record_index = records.entry_routes.get_unchecked(
-                    route_offset + 1
-                )
-                if records.block_names[route_block_id] == block.name:
-                    lines.append(records.label(route_record_index) + ":")
-                route_index += 1
-            return lines
-        return [
-            label + ":"
-            for block_name, label in self.block_entry_labels
-            if block_name == block.name
-        ]
-
     def _reload_asm_lines_from(
         self, reloads: tuple[PlannedManagedReload, ...]
     ) -> list[str]:
@@ -2018,9 +1952,6 @@ class FunctionStackMapPlan:
             reload_index += 1
         return lines
 
-    def _reload_asm_lines(self, record: PlannedSafepoint) -> list[str]:
-        return self._reload_asm_lines_from(record.reloads)
-
     def _append_reload_span_packed(
         self,
         owner: AArch64EmissionFragments,
@@ -2047,57 +1978,6 @@ class FunctionStackMapPlan:
                 owner, fragment, "x16", -destination_offset, False, 64,
             )
             reload_index += 1
-
-    def instruction_suffix_lines(
-        self, block: ParsedBlock, instruction_index: int
-    ) -> list[str]:
-        if self.packed_records is not None:
-            records = self.packed_records
-            lines: list[str] = []
-            route_index = 0
-            while route_index < len(records.suffix_routes) // 3:
-                route_offset = route_index * 3
-                route_block_id = records.suffix_routes.get_unchecked(
-                    route_offset
-                )
-                route_instruction_index = records.suffix_routes.get_unchecked(
-                    route_offset + 1
-                )
-                route_record_index = records.suffix_routes.get_unchecked(
-                    route_offset + 2
-                )
-                if (
-                    records.block_names[route_block_id] == block.name
-                    and route_instruction_index == instruction_index
-                ):
-                    lines.append(records.label(route_record_index) + ":")
-                    lines.extend(
-                        self._reload_asm_lines_packed(
-                            records,
-                            route_record_index,
-                        )
-                    )
-                route_index += 1
-            return lines
-        lines: list[str] = []
-        for block_name, index, label in self.instruction_suffix_labels:
-            if block_name != block.name or index != instruction_index:
-                continue
-            lines.append(label + ":")
-            if self.packed_records is not None:
-                record_index = 0
-                while self.packed_records.label(record_index) != label:
-                    record_index += 1
-                lines.extend(self._reload_asm_lines_packed(
-                    self.packed_records,
-                    record_index,
-                ))
-            else:
-                record = next(
-                    item for item in self.records if item.label == label
-                )
-                lines.extend(self._reload_asm_lines(record))
-        return lines
 
     def append_packed_entry_lines(
         self,
@@ -2386,37 +2266,6 @@ class FunctionStackMapPlan:
                 _block_line_index_append(term, block_name, line)
         return entry, suffix, term
 
-    def terminator_prefix_lines(self, block: ParsedBlock) -> list[str]:
-        if self.packed_records is not None:
-            records = self.packed_records
-            lines: list[str] = []
-            route_index = 0
-            while route_index < len(records.terminator_routes) // 3:
-                route_offset = route_index * 3
-                route_block_id = records.terminator_routes.get_unchecked(
-                    route_offset
-                )
-                route_record_index = records.terminator_routes.get_unchecked(
-                    route_offset + 1
-                )
-                route_needs_separator = records.terminator_routes.get_unchecked(
-                    route_offset + 2
-                )
-                if records.block_names[route_block_id] == block.name:
-                    if route_needs_separator:
-                        lines.append("  nop")
-                    lines.append(records.label(route_record_index) + ":")
-                route_index += 1
-            return lines
-        lines: list[str] = []
-        for block_name, label, needs_separator in self.terminator_prefix_labels:
-            if block_name != block.name:
-                continue
-            if needs_separator:
-                lines.append("  nop")
-            lines.append(label + ":")
-        return lines
-
 
 @dataclass(frozen=True)
 class _PointerOrigin:
@@ -2489,57 +2338,6 @@ def _successors(term: ParsedInstr) -> tuple[str, ...]:
             *(target for _case_value, target in term.data[3]),
         )
     return ()
-
-
-def _block_index_buckets(
-    blocks: list[ParsedBlock],
-) -> dict[int, list[int]]:
-    buckets: dict[int, list[int]] = {}
-    for index, block in enumerate(blocks):
-        key = _stable_text_bucket_key(block.name)
-        bucket = buckets.get(key)
-        if bucket is None:
-            bucket = []
-            buckets[key] = bucket
-        bucket.append(index)
-    return buckets
-
-
-def _block_index_from_buckets(
-    blocks: list[ParsedBlock],
-    buckets: dict[int, list[int]],
-    name: str,
-) -> int:
-    for index in buckets.get(_stable_text_bucket_key(name), []):
-        if text_key_names_equal(blocks[index].name, name):
-            return index
-    return -1
-
-
-def _constant_gep_offset(base_type, indices) -> int | None:
-    if not indices:
-        return None
-    first = const_int_from_value(indices[0][1])
-    if first is None:
-        return None
-    offset = first * base_type.slot_size
-    current = base_type
-    for _index_type, index_value in indices[1:]:
-        index = const_int_from_value(index_value)
-        if index is None:
-            return None
-        if current.is_array:
-            if current.elem is None:
-                return None
-            stride = _align_to(current.elem.slot_size, current.elem.align)
-            offset += index * stride
-            current = current.elem
-        elif current.is_struct:
-            offset += current.field_offset(index)
-            current = current.field_type(index)
-        else:
-            return None
-    return offset
 
 
 def _constant_gep_offset_indexed(
@@ -2894,78 +2692,6 @@ def _frame_protocol_enter_group(
     if _origin_is_registry_owned(func, origin):
         return None
     return group
-
-
-def _direct_call_parts(kind: str, data: tuple) -> tuple[str, tuple] | None:
-    if kind != "call":
-        return None
-    (
-        _dest,
-        _ret_type,
-        callee,
-        is_indirect,
-        args,
-        _fixed_arg_count,
-        _is_vararg,
-        _arg_alignments,
-    ) = data
-    if is_indirect:
-        return "", args
-    return callee, args
-
-
-def _direct_call(instr: ParsedInstr) -> tuple[str, tuple] | None:
-    return _direct_call_parts(instr.kind, instr.data)
-
-
-def _apply_frame_protocol_parts(
-    func: ParsedFunction,
-    globals_by_name: dict[str, GlobalDef],
-    aliases: dict[int, list[tuple[str, _PointerOrigin]]],
-    active: dict[str, _RootGroup],
-    kind: str,
-    data: tuple,
-) -> bool:
-    call = _direct_call_parts(kind, data)
-    if call is None:
-        return False
-    callee, args = call
-    if callee in _FRAME_ENTER:
-        if len(args) != 2:
-            _fail(func, f"{callee} has the wrong argument count")
-        group = _frame_protocol_enter_group(
-            func, globals_by_name, aliases, args[0][1], args[1][1],
-        )
-        if group is None:
-            return True
-        if group.key in active:
-            _fail(func, f"managed slot {group.key!r} is registered twice")
-        active[group.key] = group
-        return True
-    if callee in _FRAME_LEAVE:
-        if len(args) != 1:
-            _fail(func, f"{callee} has the wrong argument count")
-        origin = _resolve_pointer(func, aliases, args[0][1])
-        if _origin_is_registry_owned(func, origin):
-            return True
-        key = f"{origin.base}@{origin.offset}"
-        if key not in active:
-            _fail(func, f"managed slot {key!r} leaves without an active enter")
-        del active[key]
-        return True
-    return False
-
-
-def _apply_frame_protocol(
-    func: ParsedFunction,
-    globals_by_name: dict[str, GlobalDef],
-    aliases: dict[int, list[tuple[str, _PointerOrigin]]],
-    active: dict[str, _RootGroup],
-    instr: ParsedInstr,
-) -> bool:
-    return _apply_frame_protocol_parts(
-        func, globals_by_name, aliases, active, instr.kind, instr.data
-    )
 
 
 def _apply_frame_protocol_indexed(
@@ -3813,33 +3539,6 @@ def _planned_managed_reloads(
     return tuple(reloads)
 
 
-def _exception_successor(
-    block: ParsedBlock, instruction_index: int, call_dest: str | None
-) -> str:
-    if call_dest is None or block.terminator is None or block.terminator.kind != "br_cond":
-        return ""
-    branch_value, true_target, false_target = block.terminator.data
-    for instr in block.instructions[instruction_index + 1 :]:
-        if instr.kind != "icmp":
-            continue
-        condition, dest, _value_type, lhs, rhs = instr.data
-        if dest != branch_value:
-            continue
-        if lhs == call_dest and const_int_from_value(rhs) == 0:
-            error_when_true = condition in ("ne", "ugt", "sgt")
-            no_error_when_true = condition in ("eq", "ule", "sle")
-        elif rhs == call_dest and const_int_from_value(lhs) == 0:
-            error_when_true = condition in ("ne", "ult", "slt")
-            no_error_when_true = condition in ("eq", "uge", "sge")
-        else:
-            continue
-        if error_when_true:
-            return true_target
-        if no_error_when_true:
-            return false_target
-    return ""
-
-
 def _exception_successor_indexed(
     func: ParsedFunction,
     block_id: int,
@@ -3943,39 +3642,6 @@ def _exception_successor_indexed(
             return false_target
         index += 1
     return ""
-
-
-def _record_kind(
-    block: ParsedBlock, instruction_index: int, instr: ParsedInstr
-) -> tuple[int, str, int, int] | None:
-    call = _direct_call(instr)
-    if call is None:
-        return None
-    callee, _args = call
-    if callee in _FRAME_PROTOCOL or callee.startswith("llvm."):
-        return None
-    dest = instr.data[0]
-    if callee == "py_err_occurred":
-        exceptional = _exception_successor(block, instruction_index, dest)
-        return (
-            SAFEPOINT_EXCEPTION,
-            exceptional,
-            RECORD_HAS_EXCEPTION_EDGE if exceptional else 0,
-            0,
-        )
-    if "continuation" in callee or "__gen_resume" in callee or "__vthread_resume" in callee:
-        continuation = scoped_stable_id(
-            "continuation", callee or "indirect"
-        ) & 0xFFFFFFFF
-        return (
-            SAFEPOINT_CONTINUATION,
-            "",
-            RECORD_SUSPENDED,
-            continuation or 1,
-        )
-    if callee in ("pcc_thread_safepoint", "pcc_gc_safepoint"):
-        return SAFEPOINT_LOOP, "", 0, 0
-    return SAFEPOINT_CALL, "", 0, 0
 
 
 def _record_kind_indexed(
@@ -5642,7 +5308,7 @@ def build_function_stack_map_plan(
     # every safepoint, and consecutive safepoints overwhelmingly share one set
     # (the encoded stack maps measured 34x location redundancy).  `active` is
     # only ever replaced at a block boundary or mutated by
-    # `_apply_frame_protocol`, and the protocol branch never emits a record,
+    # `_apply_frame_protocol_indexed`, and the protocol branch never emits a record,
     # so a version counter bumped at exactly those two points is enough to
     # reuse the previous tuple.  This removes both the sort and one allocation
     # per safepoint, and with them the GC index insert/probe traffic that made
@@ -6125,15 +5791,6 @@ def _stack_locations(
     return tuple(materialized)
 
 
-def _validate_planned_location(
-    location: PlannedRootLocation, *, frame_size: int
-) -> None:
-    _validate_planned_location_offset(
-        location.offset,
-        frame_size=frame_size,
-    )
-
-
 def _validate_planned_location_offset(
     offset: int, *, frame_size: int
 ) -> None:
@@ -6241,27 +5898,6 @@ def _append_packed_aarch64_location_arenas(
     for start in range(0, len(words), per_line):
         chunk = words[start:start + per_line]
         lines.append("  .long " + ", ".join(str(word) for word in chunk))
-
-
-def _append_planned_location(
-    lines: list[str], location: PlannedRootLocation, *, arch: int
-) -> None:
-    """Emit one planned stack-map location as a packed single .long line."""
-    register = 29 if arch == ARCH_AARCH64 else 6
-    flags = LOCATION_MANAGED | (LOCATION_OWNED if location.owned else 0)
-    lines.append(
-        "  .long " + ", ".join(
-            str(word) for word in _packed_location_words_from_fields(
-                LOCATION_STACK_INDIRECT,
-                flags,
-                POINTER_SIZE,
-                register,
-                NO_BASE,
-                location.offset,
-                POINTER_SIZE,
-            )
-        )
-    )
 
 
 def _packed_record_is_rootless(

@@ -793,7 +793,6 @@ def run_codegen_worker(
                 if validate_direct or emit_direct or emit_text_control:
                     from pcc.backend.self_backend_aarch64_darwin import (
                         emit_aarch64_darwin_asm,
-                        emit_aarch64_darwin_indexed_module,
                         emit_aarch64_darwin_indexed_transport,
                     )
 

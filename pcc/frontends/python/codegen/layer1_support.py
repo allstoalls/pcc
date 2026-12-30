@@ -423,7 +423,6 @@ def _populate_static_native_exports_0(out):
     # closed-world pcc1 build.
     out["pcc.driver.cli_contract"] = {
         "BACKEND_CHOICES": _string_tuple_global_export(),
-        "PYTHON_LIBPYTHON_CHOICES": _string_tuple_global_export(),
         "IR_SCAFFOLD_CHOICES": _string_tuple_global_export(),
         "DIAGNOSTIC_FORMAT_CHOICES": _string_tuple_global_export(),
         "DEFAULT_EMIT_LL": _str_constant_export("__PCC_DEFAULT_LL__"),
@@ -1068,9 +1067,8 @@ def _populate_static_native_exports_2(out):
         # ``pipeline.py``'s ``_closed_world_shallow_lift_module`` and
         # related closed-world helpers reach into ``py_lift`` for the
         # lifter and its top-level entry points.  Static exports here
-        # let the standalone per-module compile bind ``_Lifter`` /
-        # ``lift_stmt`` / ``lift_expr`` natively instead of falling
-        # through to ``py_cpy_import`` + ``py_cpy_getattr`` (counted
+        # let the standalone per-module compile bind ``_Lifter`` and
+        # ``lift_module`` natively instead of falling through to ``py_cpy_import`` + ``py_cpy_getattr`` (counted
         # by the no-libpython fallback ratchet).
         "LiftError": _class_export("LiftError"),
         "_Lifter": _class_export("_Lifter"),
@@ -1082,16 +1080,6 @@ def _populate_static_native_exports_2(out):
                 _export_arg("filename", ("str",)),
                 _export_arg("module_name", ("str",)),
             ),
-        ),
-        "lift_stmt": _function_export(
-            ("dyn",),
-            (("dyn",),),
-            (_export_arg("stmt", ("dyn",)),),
-        ),
-        "lift_expr": _function_export(
-            ("dyn",),
-            (("dyn",),),
-            (_export_arg("expr", ("dyn",)),),
         ),
         "_lift_type": _function_export(
             ("dyn",),

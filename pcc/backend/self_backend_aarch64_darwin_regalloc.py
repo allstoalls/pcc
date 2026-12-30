@@ -45,7 +45,6 @@ from .self_backend_aarch64_darwin_abi import (
     reg_name_indexed,
 )
 from .self_backend_aarch64_darwin_mem import (
-    emitted_scalar_register_line,
     emitted_scalar_immediate_line,
     emitted_frame_pair_line,
     emitted_memory_instruction_line,
@@ -88,11 +87,9 @@ from .self_backend_ir import (
     PARSED_INSTRUCTION_KIND_SYSCALL6,
     PARSED_INSTRUCTION_KIND_UNREACHABLE,
     PARSED_INSTRUCTION_KINDS,
-    ParsedBlock,
     ParsedFunction,
     TypeDesc,
     parsed_function_value_slot_offset,
-    parsed_function_value_slot_type,
     text_key_mapping_get,
     text_key_names_equal,
 )
@@ -416,13 +413,6 @@ def _register_type_ids_match(
     else:
         right: CompilerInt4 = kernel.type_header(right_id)
     return (left_scalar if left_is_scalar else left.first) == TYPE_KIND_PTR and (right_scalar if right_is_scalar else right.first) == TYPE_KIND_PTR
-
-
-def _text_list_contains(values: list[str], value: str) -> bool:
-    for existing in values:
-        if text_key_names_equal(existing, value):
-            return True
-    return False
 
 
 def _interval_touches_call(

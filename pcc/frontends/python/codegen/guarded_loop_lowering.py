@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import BytesType, Call, Expr, Name, StrLit, Subscript
+from pcc.frontends.python.py_ast import BytesType, Call, Expr, StrLit, Subscript
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_BYTES
 

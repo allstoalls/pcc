@@ -384,20 +384,6 @@ def _sys_modules_publish_parent(slots, name) -> None:
         py_raise_owned(py_exc_new(7, cstr("module parent publication failed")))
 
 
-@c_abi_export("py_sys_modules_abort_import")
-def py_sys_modules_abort_import(module_name, original) -> None:
-    """Rollback the failed name and retire its creator with the error preserved."""
-    slots = stack_alloc(_SM_COUNT * C_POINTER_SIZE)
-    memset(slots, 0, _SM_COUNT * C_POINTER_SIZE)
-    pcc_gc_frame_enter(global_addr("pcc_sys_modules_frame_map"), slots)
-    saved = ptr_add(slots, _SM_ERROR * C_POINTER_SIZE)
-    py_tls_exc_swap_slot(saved)
-    store_ptr(slots, _SM_ERROR * C_POINTER_SIZE, load_ptr(saved, 0))
-    store_ptr(slots, _SM_VALUE * C_POINTER_SIZE, original)
-    py_sys_modules_rollback(module_name)
-    _sys_modules_finish(slots)
-
-
 def _module_name_key(module_name):
     if ptr_is_null(module_name):
         module_name = cstr("")

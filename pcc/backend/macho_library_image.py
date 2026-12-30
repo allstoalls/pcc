@@ -43,7 +43,7 @@ from .macho_exec import (
 )
 from .macho_prelink import (
     _PLAIN_SECTION_TYPES, _POINTER_SHAPE, _STACKMAP_KEY, _TABLE_SYMBOL, _TEXT_KEY,
-    DamagedPrelink, PrelinkUnavailable, _address_bytes, _apply_text, _intact, _mark_uses,
+    PrelinkUnavailable, _address_bytes, _apply_text, _intact, _mark_uses,
     _name_rows, _NameIndex, _pack_blobs, _pack_words, _Pointers, _read_u32, _require,
     _section_key, _unpack_blobs,
 )

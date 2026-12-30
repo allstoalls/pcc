@@ -6,7 +6,7 @@ from pcc.ir.compat import ir
 from pcc.frontends.python.py_ast import (
     Arg, Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, Break, BytesLit,
     Call, ClassDef, Compare, ComplexLit, Continue, Delete, DictExpr, DictType,
-    DynType, ExceptHandler, Expr, ExprStmt, FloatLit, For, FuncDef, FuncType, Global,
+    DynType, ExceptHandler, Expr, ExprStmt, FloatLit, For, FuncDef, Global,
     If, IfExpr, Import, ImportFrom, IntLit, Lambda, ListExpr, Module, Name,
     NoneLit, Nonlocal, Pass, Raise, Return, Slice, Stmt, StrLit, StrType,
     Subscript, Try, TupleExpr, UnaryOp, While, With,

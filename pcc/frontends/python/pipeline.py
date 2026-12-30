@@ -23,7 +23,6 @@ import gc
 import os
 import importlib
 import json
-import shlex
 import shutil
 import subprocess
 import sys
@@ -34,15 +33,13 @@ from typing import Optional
 from pcc.frontends.python.pipeline_indexed_worker import run_self_backend_indexed_emit_worker
 from pcc.backend.self_backend_parse import parse_self_backend_target_triple as _parse_self_backend_target_triple_native
 from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple as _is_aarch64_darwin_triple_native
-from pcc.frontends.python.export_meta import encode_type
 from pcc.frontends.python.inner_subclasses import needs_class_graph
 from pcc.frontends.python.program_annotations import (
     a_module_reads_another, program_reads_annotations, set_program_reads_annotations,
 )
 from pcc.frontends.python.symbol_names import set_program_modules
-from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS, L1_CODEGEN_HOST_CLASS, L1_CODEGEN_HOST_METHODS, PROBE_POLICY_CLOSED_WORLD, PROBE_POLICY_CONTEXTUAL_MIXIN, PROBE_POLICY_STANDALONE, contextual_host_for_module, contextual_per_module_modules, l1_codegen_lowering_host_contract, per_module_probe_policy
+from pcc.frontends.python.codegen.host_contract import PROBE_POLICY_CONTEXTUAL_MIXIN, contextual_host_for_module, contextual_per_module_modules, l1_codegen_lowering_host_contract, per_module_probe_policy
 from pcc.frontends.python.codegen.class_override_index import own_class_descendant_facts
-from pcc.frontends.python.codegen.layer1_support import _default_native_module_exports
 from pcc.frontends.python.codegen.port_abi_exports import PORT_ABI_NATIVE_EXPORTS
 from pcc.driver import paths as _pipeline_paths
 from pcc.frontends.python.library_imports import bind_program_modules, is_settled, library_imports
@@ -88,13 +85,6 @@ from pcc.frontends.python import module_action_dag as _module_action_dag
 _bootstrap_append_install_prefix_candidates = (
     _pipeline_paths.bootstrap_append_install_prefix_candidates
 )
-_bootstrap_append_pcc_dir_ancestors = (
-    _pipeline_paths.bootstrap_append_pcc_dir_ancestors
-)
-_bootstrap_append_pcc_dir_candidate = (
-    _pipeline_paths.bootstrap_append_pcc_dir_candidate
-)
-_bootstrap_append_unique_path = _pipeline_paths.bootstrap_append_unique_path
 _pcc_dir_has_source_files = _pipeline_paths.pcc_dir_has_source_files
 _resolve_pcc_dir_from_environment_impl = (
     _pipeline_paths.resolve_pcc_dir_from_environment
@@ -109,10 +99,6 @@ _entry_module_name_from_src = _pipeline_paths.entry_module_name_from_src
 _module_root_from_src = _pipeline_paths.module_root_from_src
 _package_parts_for_module = _pipeline_paths.package_parts_for_module
 _resolve_module_src = _pipeline_paths.resolve_module_src
-_profile_now_ms = _pipeline_profile.profile_now_ms
-_profile_events = _pipeline_profile.profile_events
-_profile_totals = _pipeline_profile.profile_totals
-_profile_counters = _pipeline_profile.profile_counters
 _profile_begin = _pipeline_profile.profile_begin
 _profile_end = _pipeline_profile.profile_end
 _profile_counter = _pipeline_profile.profile_counter
@@ -124,7 +110,6 @@ _select_direct_indexed_route = _pipeline_modes.select_direct_indexed_route
 _restore_direct_indexed_route = _pipeline_modes.restore_direct_indexed_route
 _native_backend_kind = _pipeline_modes.native_backend_kind
 _resolve_ir_scaffold_mode = _pipeline_modes.resolve_ir_scaffold_mode
-_normalize_gpu_backend_name = _pipeline_modes.normalize_gpu_backend_name
 _resolve_gpu_backend_kind = _pipeline_modes.resolve_gpu_backend_kind
 _self_backend_publish_sync_enabled = (
     _pipeline_modes.self_backend_publish_sync_enabled
@@ -132,49 +117,21 @@ _self_backend_publish_sync_enabled = (
 _defined_function_name_from_line = (
     _pipeline_ir_text.defined_function_name_from_line
 )
-_function_declaration_from_define_line = (
-    _pipeline_ir_text.function_declaration_from_define_line
-)
-_python_ir_pass_export_split_function_text = (
-    _pipeline_ir_text.export_split_function_text
-)
-_python_ir_pass_export_split_function_declaration = (
-    _pipeline_ir_text.export_split_function_declaration
-)
-_llvm_split_export_prefix = _pipeline_ir_text.split_export_prefix
 _llvm_split_line_has_internal_linkage = (
     _pipeline_ir_text.line_has_internal_linkage
 )
-_llvm_split_private_symbol_rename_map = (
-    _pipeline_ir_text.private_symbol_rename_map
-)
-_llvm_split_rename_symbol_name = _pipeline_ir_text.rename_symbol_name
 _global_name_from_definition_line = (
     _pipeline_ir_text.global_name_from_definition_line
 )
 _rename_llvm_global_refs = _pipeline_ir_text.rename_llvm_global_refs
-_llvm_global_name_char = _pipeline_ir_text.llvm_global_name_char
-_global_declaration_from_definition_line = (
-    _pipeline_ir_text.global_declaration_from_definition_line
-)
-_find_global_kind_pos = _pipeline_ir_text.find_global_kind_pos
-_global_initializer_type_text = _pipeline_ir_text.global_initializer_type_text
 _find_substring = _pipeline_ir_text.find_substring
-_substring_at = _pipeline_ir_text.substring_at
-_find_last_char = _pipeline_ir_text.find_last_char
 _package_site_roots = _pipeline_packages.package_site_roots
-_native_extension_name_uses_cpython_abi = (
-    _pipeline_packages.native_extension_name_uses_cpython_abi
-)
 _resolve_pcc_native_extension_path = (
     _pipeline_packages.resolve_pcc_native_extension_path
 )
 _resolve_module_src_for_import = _pipeline_packages.resolve_module_src_for_import
 _package_site_package_root_for_src = (
     _pipeline_packages.package_site_package_root_for_src
-)
-_package_site_package_root_for_module_name = (
-    _pipeline_packages.package_site_package_root_for_module_name
 )
 _package_root_no_libpython_diagnostic = (
     _pipeline_packages.package_root_no_libpython_diagnostic
@@ -184,46 +141,13 @@ _resolve_python_ir_pass_names = (
 )
 _parallel_cpu_budget = _pipeline_pass_config.parallel_cpu_budget
 _python_ir_pass_jobs = _pipeline_pass_config.python_ir_pass_jobs
-_parse_seconds_text = _pipeline_pass_config.parse_seconds_text
-_seconds_debug_text = _pipeline_pass_config.seconds_debug_text
 _python_ir_pass_timeout_seconds = (
     _pipeline_pass_config.python_ir_pass_timeout_seconds
 )
-_python_ir_pass_batch_size_summary = (
-    _pipeline_pass_config.python_ir_pass_batch_size_summary
-)
 _small_int_decimal = _pipeline_pass_config.small_int_decimal
-_python_ir_pass_transport_is_memory = (
-    _pipeline_pass_config.python_ir_pass_transport_is_memory
-)
-_default_python_ir_pass_transport = (
-    _pipeline_pass_config.default_python_ir_pass_transport
-)
-_effective_python_ir_pass_transport_is_memory = (
-    _pipeline_pass_config.effective_python_ir_pass_transport_is_memory
-)
-_python_ir_pass_split_large_modules_enabled = (
-    _pipeline_pass_config.python_ir_pass_split_large_modules_enabled
-)
-_python_ir_pass_split_threshold_bytes = (
-    _pipeline_pass_config.python_ir_pass_split_threshold_bytes
-)
-_python_ir_pass_split_shard_bytes = (
-    _pipeline_pass_config.python_ir_pass_split_shard_bytes
-)
-_python_ir_pass_names_allow_module_sharding = (
-    _pipeline_pass_config.python_ir_pass_names_allow_module_sharding
-)
-_python_ir_pass_skip_prefixes = (
-    _pipeline_pass_config.python_ir_pass_skip_prefixes
-)
 _python_ir_pass_should_skip_module = (
     _pipeline_pass_config.python_ir_pass_should_skip_module
 )
-_python_ir_pass_skip_modules_for_batch = (
-    _pipeline_pass_config.python_ir_pass_skip_modules_for_batch
-)
-_self_backend_split_int_env = _pipeline_pass_config.positive_int_env
 _split_python_ir_module_for_pass_shards = (
     _pipeline_ir_split.split_python_ir_module_for_pass_shards
 )
@@ -233,28 +157,11 @@ _split_self_backend_ir_module_for_object_shards = (
 _self_backend_ir_global_definition_line = (
     _pipeline_ir_split.ir_global_definition_line
 )
-_self_backend_export_split_global_line = (
-    _pipeline_ir_split.export_split_global_line
-)
 _PY_AST_WIRE_SCHEMA = _pipeline_ast_wire._PY_AST_WIRE_SCHEMA
-_PY_AST_WIRE_NODE_KEY = _pipeline_ast_wire._PY_AST_WIRE_NODE_KEY
-_PY_AST_WIRE_BYTES_KEY = _pipeline_ast_wire._PY_AST_WIRE_BYTES_KEY
 _PY_AST_FIELD_NAME_OVERRIDES = (
     _pipeline_ast_wire._PY_AST_FIELD_NAME_OVERRIDES
 )
-_PY_AST_BASE_NAME_OVERRIDES = (
-    _pipeline_ast_wire._PY_AST_BASE_NAME_OVERRIDES
-)
-_PY_AST_FIELD_TYPE_OVERRIDES = (
-    _pipeline_ast_wire._PY_AST_FIELD_TYPE_OVERRIDES
-)
-_py_ast_field_type_override = _pipeline_ast_wire._py_ast_field_type_override
-_py_ast_bytes_to_wire = _pipeline_ast_wire._py_ast_bytes_to_wire
 _py_ast_to_wire = _pipeline_ast_wire._py_ast_to_wire
-_py_ast_wire_bytes = _pipeline_ast_wire._py_ast_wire_bytes
-_py_ast_wire_field = _pipeline_ast_wire._py_ast_wire_field
-_py_ast_wire_tuple_field = _pipeline_ast_wire._py_ast_wire_tuple_field
-_py_ast_wire_bool_field = _pipeline_ast_wire._py_ast_wire_bool_field
 _py_ast_from_wire = _pipeline_ast_wire._py_ast_from_wire
 _py_ast_node_from_wire = _pipeline_ast_wire._py_ast_node_from_wire
 _write_py_ast_wire = _pipeline_ast_wire._write_py_ast_wire
@@ -330,67 +237,17 @@ _PY_RUNTIME_ARCHIVE_PCC_PY = str(
         "libpy_runtime_pcc_py.a",
     )
 )
-_IR_SCAFFOLD_MODE_ENV = _pipeline_modes.IR_SCAFFOLD_MODE_ENV
-_PYTHON_IR_PASSES_ENV = _pipeline_pass_config.PYTHON_IR_PASSES_ENV
-_PYTHON_IR_PASS_TRANSPORT_ENV = (
-    _pipeline_pass_config.PYTHON_IR_PASS_TRANSPORT_ENV
-)
-_PYTHON_IR_PASS_JOBS_ENV = _pipeline_pass_config.PYTHON_IR_PASS_JOBS_ENV
-_PYTHON_IR_PASS_TIMEOUT_ENV = _pipeline_pass_config.PYTHON_IR_PASS_TIMEOUT_ENV
-_PYTHON_IR_PASS_SPLIT_LARGE_MODULES_ENV = (
-    _pipeline_pass_config.PYTHON_IR_PASS_SPLIT_LARGE_MODULES_ENV
-)
-_PYTHON_IR_PASS_SPLIT_THRESHOLD_BYTES_ENV = (
-    _pipeline_pass_config.PYTHON_IR_PASS_SPLIT_THRESHOLD_BYTES_ENV
-)
-_PYTHON_IR_PASS_SPLIT_SHARD_BYTES_ENV = (
-    _pipeline_pass_config.PYTHON_IR_PASS_SPLIT_SHARD_BYTES_ENV
-)
-_PYTHON_IR_PASS_SKIP_MODULE_PREFIXES_ENV = (
-    _pipeline_pass_config.PYTHON_IR_PASS_SKIP_MODULE_PREFIXES_ENV
-)
 _PY_FRONTEND_JOBS_ENV = "PCC_PY_FRONTEND_JOBS"
-_OUTER_PARALLELISM_ENV = _pipeline_pass_config.OUTER_PARALLELISM_ENV
 _PY_FRONTEND_WORKER_TIMING_ENV = "PCC_PY_FRONTEND_WORKER_TIMING"
 _PY_FRONTEND_WORKER_ARG = "--pcc-python-multi-codegen-worker"
-_SELF_BACKEND_EMIT_WORKER_ARG = "--pcc-self-backend-emit-worker"
 _SELF_BACKEND_EMIT_BATCH_WORKER_ARG = "--pcc-self-backend-emit-batch-worker"
 _SELF_BACKEND_SPLIT_WORKER_ARG = "--pcc-self-backend-split-worker"
 _SELF_BACKEND_EMIT_BATCH_MANIFEST_V1 = "pcc.self_backend.emit_batch.v1"
-_SELF_BACKEND_DEFAULT_JOBS = _pipeline_self_backend_config.SELF_BACKEND_DEFAULT_JOBS
 _SELF_BACKEND_EMIT_BATCH_MAX_ITEMS = 4
-_PY_FRONTEND_WORKER_MANIFEST_V1 = "pcc.frontends.python.codegen_worker.v1"
-_PY_FRONTEND_WORKER_MANIFEST_V2 = "pcc.frontends.python.codegen_worker.v2"
-_PY_FRONTEND_WORKER_MANIFEST_V3 = "pcc.frontends.python.codegen_worker.v3"
-_PY_FRONTEND_WORKER_MANIFEST_V4 = "pcc.frontends.python.codegen_worker.v4"
 _PY_FRONTEND_AST_WIRE_ENV = "PCC_PY_FRONTEND_AST_WIRE"
 _PY_RUNTIME_ARCHIVE_ENV = "PCC_RUNTIME_ARCHIVE"
 _PY_RUNTIME_DIR_ENV = "PCC_RUNTIME_DIR"
-_GPU_BACKEND_ENV = _pipeline_modes.GPU_BACKEND_ENV
-_DEFAULT_GPU_BACKEND = _pipeline_modes.DEFAULT_GPU_BACKEND
-_KNOWN_GPU_BACKENDS = _pipeline_modes.KNOWN_GPU_BACKENDS
 _SELF_BACKEND_JOBS_ENV = _pipeline_self_backend_config.SELF_BACKEND_JOBS_ENV
-_SELF_BACKEND_SKIP_LL_TEMP_ENV = (
-    _pipeline_self_backend_config.SELF_BACKEND_SKIP_LL_TEMP_ENV
-)
-_SELF_BACKEND_SPLIT_LARGE_MODULES_ENV = (
-    _pipeline_self_backend_config.SELF_BACKEND_SPLIT_LARGE_MODULES_ENV
-)
-_SELF_BACKEND_SPLIT_THRESHOLD_BYTES_ENV = (
-    _pipeline_self_backend_config.SELF_BACKEND_SPLIT_THRESHOLD_BYTES_ENV
-)
-_SELF_BACKEND_SPLIT_SHARD_BYTES_ENV = (
-    _pipeline_self_backend_config.SELF_BACKEND_SPLIT_SHARD_BYTES_ENV
-)
-_SELF_BACKEND_PUBLISH_SYNC_ENV = (
-    _pipeline_modes.SELF_BACKEND_PUBLISH_SYNC_ENV
-)
-_SELF_BACKEND_OBJECT_CACHE_ENV = _pipeline_self_backend_cache.OBJECT_CACHE_ENV
-_SELF_BACKEND_OBJECT_CACHE_DIR_ENV = _pipeline_self_backend_cache.OBJECT_CACHE_DIR_ENV
-_SELF_BACKEND_OBJECT_CACHE_IDENTITY_ENV = (
-    _pipeline_self_backend_cache.OBJECT_CACHE_IDENTITY_ENV
-)
-_SELF_BACKEND_OBJECT_CACHE_VERSION = _pipeline_self_backend_cache.OBJECT_CACHE_VERSION
 _COMPILE_TIME_ONLY_IMPORT_FROMS = (
     _pipeline_import_policy.COMPILE_TIME_ONLY_IMPORT_FROMS
 )
@@ -402,19 +259,11 @@ _ANNOTATION_ONLY_IMPORT_MODULES = (
     _pipeline_import_policy.ANNOTATION_ONLY_IMPORT_MODULES
 )
 _NATIVE_BUILTIN_IMPORTS = _pipeline_import_policy.NATIVE_BUILTIN_IMPORTS
-_NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER = (
-    _pipeline_import_policy.NATIVE_BUILTIN_IMPORTS_WITH_COMPILED_PROVIDER
-)
 _NATIVE_IMPORT_FROMS = _pipeline_import_policy.NATIVE_IMPORT_FROMS
 _SCAFFOLD_IMPORT_MODULES = _pipeline_import_policy.SCAFFOLD_IMPORT_MODULES
-_PYTHON_IR_PASS_FAST_PRESET = _pipeline_pass_config.PYTHON_IR_PASS_FAST_PRESET
 _PYTHON_IR_PASS_DEFAULT_TIER = (
     _pipeline_pass_config.PYTHON_IR_PASS_DEFAULT_TIER
 )
-_PYTHON_IR_PASS_DEFAULT_TIER_SCHEMA = (
-    _pipeline_pass_config.PYTHON_IR_PASS_DEFAULT_TIER_SCHEMA
-)
-_PYTHON_IR_PASS_PRESETS = _pipeline_pass_config.PYTHON_IR_PASS_PRESETS
 
 
 _SELF_BACKEND_HOST_CODE = _pipeline_self_backend_host._SELF_BACKEND_HOST_CODE
@@ -437,7 +286,6 @@ def _log(verbose: bool, msg: str) -> None:
         sys.stderr.write("[pcc.py] " + msg + "\n")
 
 
-_NATIVE_EXTENSION_SUFFIXES = _pipeline_packages.NATIVE_EXTENSION_SUFFIXES
 _validate_package_site_native_abi = _pipeline_dependency_closure._validate_package_site_native_abi
 _top_level_import_targets = _pipeline_dependency_closure._top_level_import_targets
 
@@ -449,20 +297,11 @@ _iter_source_importlib_literal_specs = (
 _iter_source_importlib_resource_literal_specs = (
     _pipeline_import_scan._iter_source_importlib_resource_literal_specs
 )
-_append_source_import_from_spec = (
-    _pipeline_import_scan._append_source_import_from_spec
-)
 _iter_source_import_from_specs = (
     _pipeline_import_scan._iter_source_import_from_specs
 )
 _without_attribute_error_handler_imports = (
     _pipeline_import_scan._without_attribute_error_handler_imports
-)
-_source_after_unescaped_delimiter = (
-    _pipeline_import_scan._source_after_unescaped_delimiter
-)
-_source_import_discovery_line = (
-    _pipeline_import_scan._source_import_discovery_line
 )
 _source_import_discovery_text = (
     _pipeline_import_scan._source_import_discovery_text
@@ -485,15 +324,6 @@ _source_call_arguments = _pipeline_freestanding.source_call_arguments
 _freestanding_module_scope_extern_bindings = (
     _pipeline_freestanding.freestanding_module_scope_extern_bindings
 )
-_freestanding_readonly_gc_runtime_imports = (
-    _pipeline_freestanding.freestanding_readonly_gc_runtime_imports
-)
-_freestanding_gc_cross_object_runtime_imports = (
-    _pipeline_freestanding.freestanding_gc_cross_object_runtime_imports
-)
-_freestanding_gc_runtime_global_imports = (
-    _pipeline_freestanding.freestanding_gc_runtime_global_imports
-)
 _validate_freestanding_ir = _pipeline_freestanding.validate_freestanding_ir
 
 
@@ -509,29 +339,18 @@ _prepare_multi_source_compile_closure = (
 
 
 _append_unique_path = _pipeline_dependency_closure._append_unique_path
-_path_is_under = _pipeline_dependency_closure._path_is_under
-_path_is_under_any = _pipeline_dependency_closure._path_is_under_any
 _append_pcc_package_dir_candidate = _pipeline_dependency_closure._append_pcc_package_dir_candidate
 _append_pcc_package_dir_ancestors = _pipeline_dependency_closure._append_pcc_package_dir_ancestors
 _pcc_package_dir_has_native_stdlib = _pipeline_dependency_closure._pcc_package_dir_has_native_stdlib
 _pcc_package_dir_candidates = _pipeline_dependency_closure._pcc_package_dir_candidates
 _locate_native_stdlib_module_source = _pipeline_dependency_closure._locate_native_stdlib_module_source
-_native_stdlib_parent_package_sources = _pipeline_dependency_closure._native_stdlib_parent_package_sources
 _locate_stdlib_module_source = _pipeline_dependency_closure._locate_native_stdlib_module_source
 _native_stdlib_root_for_path = _pipeline_dependency_closure._native_stdlib_root_for_path
-_pcc_log_channel_enabled = _pipeline_dependency_closure._pcc_log_channel_enabled
-_pcc_json_escape = _pipeline_dependency_closure._pcc_json_escape
-_pcc_import_log_line = _pipeline_dependency_closure._pcc_import_log_line
-_pcc_emit_import_log = _pipeline_dependency_closure._pcc_emit_import_log
-_record_import_classification = _pipeline_dependency_closure._record_import_classification
 _classify_python_import = _pipeline_dependency_closure._classify_python_import
 _source_uses_native_stdlib = _pipeline_dependency_closure._source_uses_native_stdlib
 _sources_use_native_stdlib = _pipeline_dependency_closure._sources_use_native_stdlib
 _source_absolute_imports_for_discovery = _pipeline_dependency_closure._source_absolute_imports_for_discovery
 _source_pcc_native_extension_paths = _pipeline_dependency_closure._source_pcc_native_extension_paths
-_source_imports_pcc_native_extension = _pipeline_dependency_closure._source_imports_pcc_native_extension
-_is_ascii_module_candidate = _pipeline_dependency_closure._is_ascii_module_candidate
-_native_extension_literal_module_candidates = _pipeline_dependency_closure._native_extension_literal_module_candidates
 _expand_native_extension_module_object_ports = _pipeline_dependency_closure._expand_native_extension_module_object_ports
 _stdlib_absolute_imports_in = _pipeline_dependency_closure._stdlib_absolute_imports_in
 _expand_recursive_stdlib = _pipeline_dependency_closure._expand_recursive_stdlib
@@ -542,37 +361,14 @@ _order_module_inits = _pipeline_dependency_closure._order_module_inits
 
 _EXPORT_DEFAULT_WIRE_KEY = _pipeline_exports._EXPORT_DEFAULT_WIRE_KEY
 _export_param_types = _pipeline_exports._export_param_types
-_export_return_type = _pipeline_exports._export_return_type
 _export_returns_none = _pipeline_exports._export_returns_none
-_export_typed_int_unboxed_abi_mode = _pipeline_exports._export_typed_int_unboxed_abi_mode
-_export_typed_int_unboxed_abi_enabled = _pipeline_exports._export_typed_int_unboxed_abi_enabled
-_export_int_literal_fits_i64 = _pipeline_exports._export_int_literal_fits_i64
-_export_literal_value_or_none = _pipeline_exports._export_literal_value_or_none
-_closed_world_node_kind = _pipeline_exports._closed_world_node_kind
-_closed_world_expected_kind = _pipeline_exports._closed_world_expected_kind
 _closed_world_is_node = _pipeline_exports._closed_world_is_node
-_export_default_is_native_typed_int_shape = _pipeline_exports._export_default_is_native_typed_int_shape
-_export_func_uses_unboxed_typed_int_abi = _pipeline_exports._export_func_uses_unboxed_typed_int_abi
-_export_static_literal_type = _pipeline_exports._export_static_literal_type
-_export_signed_int_literal_or_none = (
-    _pipeline_exports._export_signed_int_literal_or_none
-)
-_export_static_all_names = _pipeline_exports._export_static_all_names
-_export_common_static_type = _pipeline_exports._export_common_static_type
-_decorator_name = _pipeline_exports._decorator_name
-_split_top_level_type_args = _pipeline_exports._split_top_level_type_args
 _normalise_export_annotation_text = _pipeline_exports._normalise_export_annotation_text
 _normalise_export_annotation = _pipeline_exports._normalise_export_annotation
-_export_annotation_or_none = _pipeline_exports._export_annotation_or_none
-_export_return_ty_or_none = _pipeline_exports._export_return_ty_or_none
-_class_is_dataclass = _pipeline_exports._class_is_dataclass
-_export_default_native_func_ref = _pipeline_exports._export_default_native_func_ref
-_export_default_native_global_ref = _pipeline_exports._export_default_native_global_ref
 _export_call_sig = _pipeline_exports._export_call_sig
 _export_default_to_wire = _pipeline_exports._export_default_to_wire
 _export_default_wire_is_safe = _pipeline_exports._export_default_wire_is_safe
 _export_default_from_wire = _pipeline_exports._export_default_from_wire
-_native_export_arg_to_wire = _pipeline_exports._native_export_arg_to_wire
 _native_export_to_wire = _pipeline_exports._native_export_to_wire
 _native_export_from_wire = _pipeline_exports._native_export_from_wire
 _write_native_exports_wire = _pipeline_exports._write_native_exports_wire
@@ -588,8 +384,6 @@ _export_method_symbol = _pipeline_exports._export_method_symbol
 
 _resolve_ast_import_from_module = _pipeline_closed_world._resolve_ast_import_from_module
 _closed_world_star_export_items = _pipeline_closed_world._closed_world_star_export_items
-_closed_world_module_block_assign_targets = _pipeline_closed_world._closed_world_module_block_assign_targets
-_closed_world_dyn_module_global_export = _pipeline_closed_world._closed_world_dyn_module_global_export
 _merge_closed_world_reexports = _pipeline_closed_world._merge_closed_world_reexports
 _closed_world_reexport_edges = _pipeline_closed_world._closed_world_reexport_edges
 _closed_world_module_dependencies = (
@@ -605,10 +399,7 @@ _closed_world_boxed_int_functions = _pipeline_closed_world._closed_world_boxed_i
 _closed_world_object_globals = _pipeline_closed_world._closed_world_object_globals
 _write_reexport_edges_wire = _pipeline_closed_world._write_reexport_edges_wire
 _read_reexport_edges_wire = _pipeline_closed_world._read_reexport_edges_wire
-_closed_world_shallow_func_body = _pipeline_closed_world._closed_world_shallow_func_body
-_closed_world_shallow_func = _pipeline_closed_world._closed_world_shallow_func
 _closed_world_shallow_lift_module = _pipeline_closed_world._closed_world_shallow_lift_module
-_closed_world_is_identity_decorator = _pipeline_closed_world._closed_world_is_identity_decorator
 
 
 _build_context_owner = _pipeline_context
@@ -646,9 +437,6 @@ def _summary_worker_export_surface(native_exports):
 
 _write_closed_world_vthread_effect_summary = (
     _build_context_owner.write_closed_world_vthread_effect_summary
-)
-_read_closed_world_vthread_effect_summary = (
-    _build_context_owner.read_closed_world_vthread_effect_summary
 )
 _closed_world_derived_class_map = (
     _build_context_owner._closed_world_derived_class_map
@@ -720,10 +508,6 @@ def _runtime_archive_capi_inventory(archive: str) -> str:
 
 def _runtime_archive_requires_provenance(archive: str) -> bool:
     return _pipeline_runtime_archive.requires_provenance(archive)
-
-
-def _runtime_archive_provenance_root(archive: str) -> str:
-    return _pipeline_runtime_archive.provenance_root(archive, _PY_RUNTIME_DIR)
 
 
 def _runtime_archive_provenance_valid(
@@ -1046,24 +830,6 @@ def _write_utf8_text_file(path: str, text: str) -> None:
     _pipeline_targets.write_utf8_text_file(path, text)
 
 
-def _normalize_clang_target_triple(triple: str) -> str:
-    return _pipeline_targets.normalize_clang_target_triple(triple)
-
-
-def _link_input_target_triple(ll_paths: list[str]) -> Optional[str]:
-    return _pipeline_targets.link_input_target_triple(ll_paths)
-
-
-def _clang_target_triple_for_link(ll_paths: list[str]) -> Optional[str]:
-    triple = _pipeline_targets.link_input_target_triple(ll_paths)
-    if triple not in (None, "unknown-unknown-unknown"):
-        return _pipeline_targets.normalize_clang_target_triple(triple)
-    return _pipeline_targets.clang_target_triple(
-        [],
-        host_target_triple=_host_target_triple_for_self_backend(),
-    )
-
-
 _host_target_triple_for_self_backend = _pipeline_targets.host_target_triple
 
 
@@ -1158,7 +924,6 @@ def _maintain_self_backend_object_cache(
         pcc_source_root=_pcc_source_root_for_host_subprocess,
         retention_host_code=_COMPILER_CACHE_RETENTION_HOST_CODE,
     )
-_self_backend_object_cache_path_allowed = _pipeline_self_backend_cache.path_allowed
 def _plan_self_backend_object_cache(
     worker_items: list[tuple[str, str, str]],
     target_id: str,
@@ -2216,11 +1981,6 @@ _py_ast_field_names = _pipeline_ast_wire._py_ast_field_names
 _py_ast_field_value = _pipeline_libpython.ast_field_value
 
 
-def _py_ast_name_used_at_runtime(stmts, ident: str) -> bool:
-    return _pipeline_libpython.ast_name_used_at_runtime(stmts, ident)
-
-
-_module_import_is_scaffold = _pipeline_libpython.module_import_is_scaffold
 _resolve_relative_import = _pipeline_libpython.resolve_relative_import
 
 

@@ -19,7 +19,6 @@ from .self_backend_aarch64_darwin_calls import (
     emit_va_arg,
 )
 from .self_backend_aarch64_darwin_materialize import (
-    copy_large_aggregate_value_to_slot,
     copy_large_aggregate_value_to_value_slot,
     materialize_aggregate_storage_address,
     materialize_pointer,
@@ -68,20 +67,15 @@ from .self_backend_aarch64_darwin_regalloc import (
 )
 from .self_backend_aarch64_darwin_slots import (
     copy_address_to_address,
-    copy_address_to_slot,
     copy_address_to_value_slot,
-    emit_slot_base_address,
     emit_slot_base_address_parts,
     emit_value_slot_base_address,
     load_value_from_address,
-    store_reg_to_slot,
     store_reg_to_slot_parts,
     store_reg_to_value_slot,
     store_value_to_address,
-    store_value_regs_to_slot,
     store_value_regs_to_value_slot,
     zero_address,
-    zero_slot,
     zero_value_slot,
 )
 from .self_backend_ir import (
@@ -99,8 +93,6 @@ from .self_backend_ir import (
     PARSED_INSTRUCTION_KIND_ICMP,
     PARSED_INSTRUCTION_KIND_INSERTELEMENT,
     PARSED_INSTRUCTION_KIND_INSERTVALUE,
-    PARSED_INSTRUCTION_KIND_LOAD,
-    PARSED_INSTRUCTION_KIND_LOAD_ATOMIC,
     PARSED_INSTRUCTION_KIND_SELECT,
     PARSED_INSTRUCTION_KIND_SHUFFLEVECTOR,
     PARSED_INSTRUCTION_KIND_VA_ARG,

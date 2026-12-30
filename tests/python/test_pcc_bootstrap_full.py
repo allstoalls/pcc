@@ -815,12 +815,6 @@ def _bootstrap_done_gc_count() -> int:
         )
 
 
-def _bootstrap_active_parallel_slots(parallel_slots: int) -> int:
-    slots = _clamp_int(int(parallel_slots), minimum=1, maximum=len(_GC_BACKENDS))
-    done_count = _clamp_int(_bootstrap_done_gc_count(), minimum=0, maximum=slots - 1)
-    return max(1, slots - done_count)
-
-
 def _bootstrap_gc_active_limit(parallel_slots: int) -> int:
     slots = _clamp_int(int(parallel_slots), minimum=1, maximum=len(_GC_BACKENDS))
     override = _env_int("PCC_BOOTSTRAP_FULL_MAX_ACTIVE_GC")

@@ -28,15 +28,12 @@ from pcc.frontends.python.py_ast import (
     Call,
     ClassType,
     DictExpr,
-    DictType,
     DynType,
     Expr,
     FloatLit,
     FloatType,
     IntLit,
     IntType,
-    ListExpr,
-    ListType,
     Name,
     NoneLit,
     NoneType,
@@ -46,7 +43,6 @@ from pcc.frontends.python.py_ast import (
     StrType,
     Subscript,
     TupleExpr,
-    TupleType,
     UnaryOp,
     ValueArrayType,
 )
@@ -1133,10 +1129,6 @@ class CallExpressionLoweringMixin:
             expr, "py_iter_adapter_type",
             (ir.Constant(_I64, BUILTIN_CLASS_KINDS["range"]),), "range",
         )
-
-    def _call_needs_runtime_keyword_binding(self, expr: Call, ast_func_def) -> bool:
-        """Compatibility entry for the shared, side-effect-free classifier."""
-        return self._ordinary_call_needs_runtime_binding(expr, ast_func_def)
 
     def _emit_runtime_bound_user_call(self, expr: Call, name: str, fn, return_type=None, *, loaded_positional_method=False, method_receiver=None) -> ir.Value:
         """Bind once from the original Call, retaining the direct return ABI.
@@ -3167,7 +3159,6 @@ class CallExpressionLoweringMixin:
             if extra_kw:
                 call_kwargs = call_kwargs + extra_kw
         if has_click_decorator:
-            from pcc.frontends.python.py_ast import NoneLit as _NL, Arg as _Arg
 
             patched_list = []
             i = 0

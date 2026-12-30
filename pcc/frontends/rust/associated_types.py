@@ -46,9 +46,6 @@ class AssociatedTypes:
     def owners(self, trait):
         return (trait, *sorted(self.traits.hierarchy.ancestors[trait]))
 
-    def has_types(self, trait):
-        return any(self.declarations[owner] for owner in self.owners(trait))
-
     def scope(self, trait, owner=None):
         """Resolve only unambiguous Self::X in the trait's declared hierarchy."""
         from .trait_solver import trait_name

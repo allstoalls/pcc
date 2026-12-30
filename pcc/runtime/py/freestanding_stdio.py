@@ -1286,25 +1286,6 @@ def _format_emit_unsigned(
     return index
 
 
-@c_abi_export("pcc_stdio_format_emit_signed")
-def _format_emit_signed(
-    output,
-    capacity: i64,
-    stream,
-    index: i64,
-    value: i64,
-) -> i64:
-    magnitude = value
-    if value < 0:
-        index = _format_emit_char(output, capacity, stream, index, 45)
-        if index < 0:
-            return -1
-        magnitude = wrapping_mul_i64(value, -1)
-    return _format_emit_unsigned(
-        output, capacity, stream, index, magnitude, 10, 0
-    )
-
-
 @c_abi_export("pcc_stdio_format_emit_integer")
 def _format_emit_integer(
     output,

@@ -9,7 +9,6 @@ import os
 import sys
 
 
-HOST_SPLIT_ENV = "PCC_HOST_INDEXED_PROCESS_SPLIT"
 # Opt in only for matched Darwin CPython A/B. Default remains the qualified
 # prior until a real guarded campaign validates the changed scheduling.
 HOST_PRIOR_V4_ENV = "PCC_HOST_INDEXED_PRIOR_V4"

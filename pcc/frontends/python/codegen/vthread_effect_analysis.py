@@ -2376,37 +2376,6 @@ def _threading_module_name_hints(
     return hints
 
 
-def _threading_class_field_hints(
-    module: Module,
-    class_name: Optional[str],
-    module_aliases: set[str],
-    value_aliases: dict[str, str],
-) -> dict[str, str]:
-    if class_name is None:
-        return {}
-    hints: dict[str, str] = {}
-    for stmt in module.body:
-        if not isinstance(stmt, ClassDef) or stmt.name != class_name:
-            continue
-        for child in stmt.body:
-            if not isinstance(child, FuncDef):
-                continue
-            _locals, fields = _threading_assignment_hints(
-                child,
-                module_aliases,
-                value_aliases,
-            )
-            for name, kind in fields.items():
-                prior = hints.get(name)
-                if prior is None or prior == kind:
-                    hints[name] = kind
-                else:
-                    # Conflicting constructor assignments make the field
-                    # dynamic; do not guess a parking ABI.
-                    hints.pop(name, None)
-    return hints
-
-
 def _threading_analysis_context(
     module: Module,
     functions: Optional[list[FuncDef]] = None,
@@ -2591,14 +2560,6 @@ def _function_has_threading_suspension(
         ):
             return True
     return False
-
-
-def _function_attr_call_names(fd: FuncDef) -> list[str]:
-    names: list[str] = []
-    for call in _function_attr_calls(fd):
-        if call.func.name not in names:
-            names.append(call.func.name)
-    return names
 
 
 def _method_effect_requires_implicit_dispatch(fd: FuncDef) -> bool:

@@ -376,17 +376,6 @@ def banner(title: str) -> None:
     print("=" * 62)
 
 
-def _children_cpu_seconds() -> float | None:
-    """CPU time of reaped children, or None where ``resource`` is absent."""
-
-    try:
-        import resource
-    except ImportError:  # pragma: no cover - Windows
-        return None
-    usage = resource.getrusage(resource.RUSAGE_CHILDREN)
-    return float(usage.ru_utime) + float(usage.ru_stime)
-
-
 def _children_cpu_split() -> tuple[float, float] | None:
     try:
         import resource

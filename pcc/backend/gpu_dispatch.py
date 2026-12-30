@@ -28,9 +28,6 @@ class GpuBackendConfig:
             "support" if self.supported else "unsupported"
         )
 
-    def capabilities_csv(self) -> str:
-        return ",".join(self.capabilities) if self.capabilities else ""
-
 
 _GPU_BACKEND_TABLE = {
     "none": {
@@ -88,27 +85,5 @@ def resolve_gpu_backend(requested: str | None = None) -> GpuBackendConfig:
     )
 
 
-def gpu_backend_signature(config: GpuBackendConfig | str | None) -> str:
-    if isinstance(config, str):
-        return resolve_gpu_backend(config).cache_signature()
-    if config is None:
-        return resolve_gpu_backend(None).cache_signature()
-    return config.cache_signature()
-
-
-def gpu_backend_env_name() -> str:
-    return _ENV_GPU_BACKEND
-
-
 def all_gpu_backend_names() -> tuple[str, ...]:
     return tuple(sorted(_GPU_BACKEND_TABLE))
-
-
-def gpu_backend_capabilities(
-    config: GpuBackendConfig | str | None,
-) -> tuple[str, ...]:
-    if isinstance(config, str):
-        return resolve_gpu_backend(config).capabilities
-    if config is None:
-        return resolve_gpu_backend(None).capabilities
-    return config.capabilities

@@ -28,7 +28,6 @@ class ObjectEmissionContractError(ValueError):
 
 
 _UNKNOWN_TARGET_TRIPLES = {"", "unknown-unknown-unknown"}
-_MODULE_ASM_RE = re.compile(r'^\s*module\s+asm\s+"', flags=re.MULTILINE)
 
 
 

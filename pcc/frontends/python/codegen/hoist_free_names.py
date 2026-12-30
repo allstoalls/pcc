@@ -6,9 +6,9 @@ analysis independent of the Layer1 codegen inheritance graph.
 
 from __future__ import annotations
 
-from pcc.frontends.python.py_ast import Assign as _Assign, AugAssign as _AugAssign, Call as _Call, ClassDef as _ClassDef, For as _For, FuncDef as _FuncDef, Global as _GL, If as _If, Lambda as _Lambda, Name as _Name, Nonlocal as _NL, Try as _Try, TupleExpr as _TupleExpr, While as _While, With as _With
+from pcc.frontends.python.py_ast import Call as _Call, ClassDef as _ClassDef, FuncDef as _FuncDef, Lambda as _Lambda, Name as _Name, TupleExpr as _TupleExpr
 from pcc.frontends.python.class_body_statements import RUN_FUNCTION, nested_scope_reads
-from pcc.frontends.python.codegen.hoist_analysis import _PY_BUILTINS_NS, _dataclass_field_names, _dataclass_field_value, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt, append_name_once, copy_names, extend_names_once, filter_capture_names, hoist_stat_inc, name_in
+from pcc.frontends.python.codegen.hoist_analysis import _PY_BUILTINS_NS, _dataclass_field_names, _dataclass_field_value, append_name_once, copy_names, extend_names_once, filter_capture_names, hoist_stat_inc, name_in
 from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_CAPTURE,
     CELL_READ,

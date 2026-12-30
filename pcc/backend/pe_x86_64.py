@@ -8,7 +8,7 @@ import struct
 
 from .coff_x86_64_layout import (
     CoffError, CoffObject, CoffSection, CoffSymbol, ADDR64, ADDR32, ADDR32NB,
-    REL32, SECREL, SECTION, parse_object,
+    SECREL, SECTION, parse_object,
 )
 from .c_library_names import DIVISIONS, library_aliases, library_copies, replaced_c_functions
 from .elf_x86_64 import read_archive_payloads

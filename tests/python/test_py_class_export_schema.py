@@ -9,44 +9,6 @@ from pathlib import Path
 REPO_ROOT = Path(__file__).absolute().parents[2]
 
 
-def _direct_self_init_field_index(
-    rel_path: str,
-    class_name: str,
-    field_name: str,
-    init_method_name: str = "__init__",
-) -> int:
-    source = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
-    module = py_ast.parse(source)
-    for node in module.body:
-        if not isinstance(node, py_ast.ClassDef) or node.name != class_name:
-            continue
-        for item in node.body:
-            if (
-                not isinstance(item, py_ast.FunctionDef)
-                or item.name != init_method_name
-            ):
-                continue
-            fields: list[str] = []
-            for stmt in item.body:
-                targets = []
-                if isinstance(stmt, py_ast.Assign):
-                    targets = list(stmt.targets)
-                elif isinstance(stmt, py_ast.AnnAssign):
-                    targets = [stmt.target]
-                for target in targets:
-                    if (
-                        isinstance(target, py_ast.Attribute)
-                        and isinstance(target.value, py_ast.Name)
-                        and target.value.id == "self"
-                        and target.attr not in fields
-                    ):
-                        fields.append(target.attr)
-            return fields.index(field_name)
-    raise AssertionError(
-        f"{class_name}.{init_method_name}.self.{field_name} not found"
-    )
-
-
 def test_class_method_registration_uses_stable_function_ref(tmp_path, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python
 

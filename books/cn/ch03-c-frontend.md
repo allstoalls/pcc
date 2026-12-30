@@ -79,7 +79,7 @@ def make_c_parser():
 
 ### 3.3.1 内置预处理器
 
-[pcc/frontends/c/preprocessor.py](../../pcc/frontends/c/preprocessor.py) 的 `Preprocessor` 是纯 Python 实现,模块 docstring 列出支持面:`#include "..."`(读入内联)、`#include <...>`(**静默忽略**)、对象宏/函数宏/标志宏、`#undef`、完整的 `#ifdef`/`#ifndef`/`#if`/`#elif`/`#else`/`#endif` 与 `defined()` 求值、`##` 粘接、`__VA_ARGS__`。系统头被忽略后,常用类型由 `TYPE_PREAMBLE`(`size_t`、`va_list`、`FILE` 等 typedef 文本)注入,常用宏由 `BUILTIN_DEFINES`(`NULL`、`INT_MAX`、`__STDC_VERSION__` 等)预载。
+[pcc/frontends/c/preprocessor.py](../../pcc/frontends/c/preprocessor.py) 的 `Preprocessor` 是纯 Python 实现,模块 docstring 列出支持面:`#include "..."`(读入内联)、`#include <...>`(在 `utils/fake_libc_include/` 等系统目录中查找)、对象宏/函数宏/标志宏、`#undef`、完整的 `#ifdef`/`#ifndef`/`#if`/`#elif`/`#else`/`#endif` 与 `defined()` 求值、`##` 粘接、`__VA_ARGS__`。常用类型和宏(`size_t`、`va_list`、`FILE`、`NULL`、`INT_MAX` 等)来自这些头文件,预处理器自己只预载目标平台与语言标准的宏(`__STDC_VERSION__`、`__LP64__` 等)。
 
 最值得一读的是 `#if` 表达式求值器。直觉写法是把展开后的表达式丢给 Python 的 `eval()`——但 `eval` 在自举审计([scripts/audit_selfhost.py](../../scripts/audit_selfhost.py))的禁用内建列表上,源码注释明说了这一点。于是 `_eval_cpp_expr()` 配了一个完整的递归下降解析器 `_CppExprParser`,产出带标签元组树,由 `_eval_tree()` 按 **C 语义**求值:`&&`/`||` 与 `?:` 未取分支短路(死分支里的 `1/0` 不会炸,与 C 一致)、整数除法向零截断(`int(l / r) if (l < 0) ^ (r < 0) else l // r`)、`!0 == 1`。求值失败抛 `_CppExprError`,上层 `_eval_condition()` 发 warning 并按假处理。这是一个缩影:**自举约束会一路渗透到看似无关的工具代码里**。
 
@@ -120,7 +120,7 @@ cc -E -P -nostdinc -isystem utils/fake_libc_include  -I <用户目录>...  <大�
 
 这是前端与代码生成器之间的一个**契约**:文法里 `BUILTIN_VA_ARG` 的产生式恰好识别这两种形态,IR 层那唯一的文本级低层化豁免(见第 12 章)也建立在这个形状上。伪头在这里不只是声明的替身,而是把"可变参数"这种 ABI 深水区规整成编译器约定形态的转换器。
 
-`_fake_typedefs.h` 则是一份**对宿主 ABI 的显式断言清单**:`size_t` = `unsigned long`、`va_list` = `char *`、`int64_t` = `long`(LP64)、`time_t`/`clock_t` 按 `__LP64__` 条件分支、`FILE` = `char`(只需可指向)、全部 `pthread_*` 类型 = `int`(只过类型检查,真实布局由链接进来的实现持有,前提是这些类型只以指针或不透明值方式穿过 pcc 编译的代码)。[AGENTS.md](../../AGENTS.md) 仓库地图对这个目录的注释是"host ABI / decl mismatches surface here"——当 pcc 编译的代码与真实 libc 在结构体布局或整型宽度上失配,第一个该怀疑的就是这里的某行 typedef。一个已经存在的失配例子:`mode_t` 在 `_fake_typedefs.h` 里是 `unsigned short`,而内置预处理器的 `TYPE_PREAMBLE` 里是 `unsigned int`——两条预处理路径对同一类型的断言并不一致,只是尚未有真实项目踩中。
+`_fake_typedefs.h` 则是一份**对宿主 ABI 的显式断言清单**:`size_t` = `unsigned long`、`va_list` = `char *`、`int64_t` = `long`(LP64)、`time_t`/`clock_t` 按 `__LP64__` 条件分支、`FILE` = `char`(只需可指向)、全部 `pthread_*` 类型 = `int`(只过类型检查,真实布局由链接进来的实现持有,前提是这些类型只以指针或不透明值方式穿过 pcc 编译的代码)。[AGENTS.md](../../AGENTS.md) 仓库地图对这个目录的注释是"host ABI / decl mismatches surface here"——当 pcc 编译的代码与真实 libc 在结构体布局或整型宽度上失配,第一个该怀疑的就是这里的某行 typedef。`mode_t` 就是一个随平台变化的例子:Linux 分支里它是 `unsigned int`,Darwin 的分支里是 `unsigned short`。
 
 少数头带真实内容。`stdio.h` 在 `__APPLE__` 下声明 `__stdinp`/`__stdoutp`/`__stderrp` 并宏映射 `stdin` 等(与 3.3.2 的 `-Dstdin=__stdinp` 互为补充),再补 `fileno`、`popen` 这类 POSIX 函数;`stdlib.h` 补 `getenv`/`mkdtemp`/`system`。这些都是真实项目逐个逼出来的增量——zlib 的 `gz*.c` 曾要求补 `read`/`write`/`open` 与 `O_CREAT` 族旗标([docs/investigations/zlib-integration-static-local-arrays-and-layout.md](../../docs/investigations/zlib-integration-static-local-arrays-and-layout.md))。最大的一个伪头是 1256 行的 `Python.h`:pcc 给 C 扩展编译用的伪 CPython 头,定义 `struct PyObject` 与 pcc 16 字节对象头的对应、伪造 `PY_VERSION_HEX` 让 numpy 的兼容垫片跳过反向填充。它属于第 17 章的故事,这里只指出:伪 libc 的思想被复用成了 C-API shim 的载体。
 
@@ -223,6 +223,6 @@ C 前端的每一层都是同一个判断的不同投影:**复用成熟件起步
 
 1. **读源码验证。** 在 [pcc/frontends/c/parse/c_parser.py](../../pcc/frontends/c/parse/c_parser.py) 中找到 `p_declaration` 与 `p_decl_body` 的拆分注释,解释:如果合并为单条规则,`typedef int T; T x;` 两行连写为什么会解析失败?yacc 的向前看 token 在其中扮演什么角色?
 2. **缓存考古。** 对照 `_DEFAULT_PLY_YACCTAB` 的手工版本号与 [pcc/frontends/c/parse/c_parsetab.py](../../pcc/frontends/c/parse/c_parsetab.py) 的 `GRAMMAR_SHA256` 机制,各写出一种它们能/不能捕获的陈旧场景;再看 `_compiler_cache_fingerprint()`,说明编译产物缓存为什么不需要任何手工版本号(提示:`_COMPILE_CACHE_VERSION` 仍然存在,它防的是哪类变化?)。
-3. **伪 libc 失配实验(纸面)。** `_fake_typedefs.h` 断言 `mode_t` 为 `unsigned short`,内置预处理器 `TYPE_PREAMBLE` 断言 `unsigned int`。构造一个最小 C 程序,使它在两条预处理路径下产生不同的 `sizeof` 行为;再论证:什么样的真实 libc 调用会把这个失配变成运行时错误?
+3. **伪 libc 失配实验(纸面)。** `_fake_typedefs.h` 在 Linux 分支断言 `mode_t` 为 `unsigned int`,在 Darwin 分支断言 `unsigned short`。假设 Linux 目标误用了 Darwin 的分支,构造一个最小 C 程序,使两者的 `sizeof` 行为不同;再论证:什么样的真实 libc 调用会把这个失配变成运行时错误?
 4. **设计权衡。** 内置预处理器为实现 `#if` 求值专门写了 `_CppExprParser`,而不是调用 `eval()`。除了自举审计的禁令,再给出至少两个独立于自举的理由(提示:C 语义 vs Python 语义;攻击面)。反方向论证一次:如果 pcc 永远不自举,`eval()` 方案是否就是正确的工程选择?
 5. **案例研究重演。** 仅凭 3.7.2 的信息,写出你在拿到"PCRE 在 `pcre_compile` 挂起"这个报告后的前四个动作,并为每个动作标注它要证伪的假设。然后对照报告原文 [docs/investigations/pcre-op-lengths-incomplete-array-binding.md](../../docs/investigations/pcre-op-lengths-incomplete-array-binding.md) 的实际顺序,找出你的方案中最昂贵的多余步骤。

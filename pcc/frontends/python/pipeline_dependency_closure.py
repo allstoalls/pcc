@@ -2026,11 +2026,6 @@ def _find_every_imported_name(source: str, package: list[str]) -> list[str]:
     return list(seen)
 
 
-def _source_imports_pcc_native_extension(src_path: str) -> bool:
-    """Whether source names an installed pcc-native extension module."""
-    return bool(_source_pcc_native_extension_paths(src_path))
-
-
 def _is_ascii_module_candidate(text: str) -> bool:
     if not text or len(text) > 512:
         return False

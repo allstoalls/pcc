@@ -16,8 +16,6 @@ from .self_backend_aarch64_darwin_mem import (
     emitted_sha256_vector_line,
 )
 
-SHA256_BLOCK_INTRINSIC = "llvm.pcc.sha256.block"
-
 
 def emit_sha256_block_call(func, args, module_symbols) -> list[str]:
     """Compress the block; the caller commits the result left in x9.

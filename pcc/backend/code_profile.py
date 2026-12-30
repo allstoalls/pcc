@@ -42,11 +42,6 @@ def code_profile_identity(ir_text: str) -> str:
     return "sha256:" + digest
 
 
-def source_profile_identity(source_bytes: bytes) -> str:
-    digest = hashlib.sha256(bytes(source_bytes)).hexdigest()
-    return "sha256:" + digest
-
-
 def _nonempty_text(value) -> str | None:
     if not isinstance(value, str):
         return None
@@ -212,5 +207,4 @@ __all__ = [
     "FunctionOrderDecision",
     "apply_function_order_profile",
     "code_profile_identity",
-    "source_profile_identity",
 ]

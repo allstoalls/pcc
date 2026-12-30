@@ -18,7 +18,6 @@ from pcc.frontends.python.py_ast import (
     TupleType,
 )
 from pcc.frontends.python.builtin_function_values import walrus_target_names
-from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound, builtin_name_is_rebound
 
 _I64 = ir.IntType(64)

@@ -17,7 +17,6 @@ from typing import Any
 from pcc.kernel_ir.metal_buffer import (
     MetalNativeBufferAllocation,
     MetalNativeBufferAllocationSet,
-    MetalNativeBufferRuntimeError,
     read_metal_native_buffer,
     write_metal_native_buffer,
 )

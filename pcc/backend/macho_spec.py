@@ -370,21 +370,6 @@ DATA_IN_CODE_ENTRY = MachOStruct(
     ),
 )
 
-ALL_STRUCTS = (
-    MACH_HEADER_64,
-    LOAD_COMMAND,
-    SEGMENT_COMMAND_64,
-    SECTION_64,
-    SYMTAB_COMMAND,
-    DYSYMTAB_COMMAND,
-    NLIST_64,
-    RELOCATION_INFO,
-    BUILD_VERSION_COMMAND,
-    BUILD_TOOL_VERSION,
-    LINKEDIT_DATA_COMMAND,
-    DATA_IN_CODE_ENTRY,
-)
-
 
 # --- relocation bitfield ---------------------------------------------------
 

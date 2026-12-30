@@ -18,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 from scripts.ci_stage1_bundle import (
-    CONFIG, PLATFORMS, PROFILE, RUNTIME, SCHEMA, SHARED, STAGE, MAX_FILE, MAX_TOTAL,
+    CONFIG, PLATFORMS, RUNTIME, SCHEMA, SHARED, STAGE, MAX_FILE, MAX_TOTAL,
     SAFE_MODES, digest, host_platform, layout, regular_file, require as _require,
     valid_digest as _digest, validate_receipts, verify_native_header, workflow_lease,
 )

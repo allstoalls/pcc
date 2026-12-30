@@ -19,7 +19,6 @@ from .source_types import (
 
 OBJECT = ClassType("java/lang/Object")
 STRING = ClassType("java/lang/String")
-THROWABLE = "java/lang/Throwable"
 BOX_NAMES = {
     "boolean": "java/lang/Boolean", "byte": "java/lang/Byte", "short": "java/lang/Short",
     "char": "java/lang/Character", "int": "java/lang/Integer", "long": "java/lang/Long",

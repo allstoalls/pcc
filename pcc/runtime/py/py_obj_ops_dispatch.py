@@ -965,22 +965,6 @@ def _cstr_is_pop(s) -> int:
     return 1
 
 
-def _cstr_is_count(s) -> int:
-    if strlen(s) != 5:
-        return 0
-    if load_i8(s, 0) != 99:  # 'c'
-        return 0
-    if load_i8(s, 1) != 111:  # 'o'
-        return 0
-    if load_i8(s, 2) != 117:  # 'u'
-        return 0
-    if load_i8(s, 3) != 110:  # 'n'
-        return 0
-    if load_i8(s, 4) != 116:  # 't'
-        return 0
-    return 1
-
-
 def _type_of(o) -> int:
     if is_tagged_int(o) != 0:
         return PY_TYPE_INT  # PY_TYPE_INT

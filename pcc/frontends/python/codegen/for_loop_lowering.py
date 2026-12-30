@@ -8,7 +8,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, BoolType, Break, Call, DictType, DynType, Expr, For, FuncDef, If, IntType, Lambda, ListExpr, ListType, Name, SetType, StrType, Try, TupleExpr, TupleType, Type, While
+from pcc.frontends.python.py_ast import Assign, Attr, BoolLit, BoolType, Call, DictType, DynType, Expr, For, FuncDef, IntType, Lambda, ListExpr, ListType, Name, SetType, StrType, TupleExpr, TupleType, Type, While
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.assignment_statement_lowering import (
     loop_unpack_names,

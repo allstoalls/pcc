@@ -651,81 +651,6 @@ def _register_limit(arch: int) -> int:
     return 31 if arch == ARCH_AARCH64 else 16
 
 
-def _validate_location(
-    location: StackMapLocation,
-    *,
-    arch: int,
-    frame_size: int,
-    index: int,
-    prior: tuple[StackMapLocation, ...],
-) -> None:
-    if location.kind not in LOCATION_KINDS:
-        raise PreciseStackMapError(f"unknown location kind {location.kind}")
-    if location.flags & ~LOCATION_FLAGS:
-        raise PreciseStackMapError("unknown stack-map location flags")
-    if not location.flags & LOCATION_MANAGED:
-        raise PreciseStackMapError(
-            "unclassified raw pointer is not a managed stack-map location"
-        )
-    if location.size != POINTER_SIZE or location.extent != POINTER_SIZE:
-        raise PreciseStackMapError("managed locations must be one pointer wide")
-    _check_uint(location.register, 16, "location register")
-    if (
-        not isinstance(location.base_index, int)
-        or isinstance(location.base_index, bool)
-        or not -(1 << 15) <= location.base_index < (1 << 15)
-    ):
-        raise PreciseStackMapError("location base index is outside int16")
-    if (
-        not isinstance(location.offset, int)
-        or isinstance(location.offset, bool)
-        or not -(1 << 31) <= location.offset < (1 << 31)
-    ):
-        raise PreciseStackMapError("location offset is outside int32")
-    if location.register > _register_limit(arch):
-        raise PreciseStackMapError(
-            f"register {location.register} is outside {ARCH_NAMES[arch]} ABI"
-        )
-    if location.kind in (LOCATION_STACK_INDIRECT, LOCATION_STACK_DIRECT):
-        stack_registers = (29, 31) if arch == ARCH_AARCH64 else (6, 7)
-        if location.register not in stack_registers:
-            raise PreciseStackMapError(
-                "stack location must be relative to the target frame/stack register"
-            )
-        if location.offset >= 0 or -location.offset > frame_size:
-            raise PreciseStackMapError(
-                f"stack location {location.offset} exceeds frame size {frame_size}"
-            )
-        if (-location.offset) % POINTER_SIZE:
-            raise PreciseStackMapError("managed stack location is not aligned")
-    elif location.offset != 0:
-        raise PreciseStackMapError("register location cannot carry frame offset")
-
-    is_derived = bool(location.flags & LOCATION_DERIVED)
-    if is_derived:
-        if not 0 <= location.base_index < index:
-            raise PreciseStackMapError(
-                "derived location must name an earlier base location"
-            )
-        base = prior[location.base_index]
-        if not base.flags & LOCATION_MANAGED or base.flags & LOCATION_DERIVED:
-            raise PreciseStackMapError("derived location base is not a base root")
-        if not location.flags & LOCATION_RELOAD_REQUIRED:
-            raise PreciseStackMapError(
-                "derived location must be reloaded after a relocating safepoint"
-            )
-    elif location.base_index != NO_BASE:
-        raise PreciseStackMapError("non-derived location carries a base index")
-
-    if (
-        location.kind == LOCATION_REGISTER
-        and not location.flags & LOCATION_RELOAD_REQUIRED
-    ):
-        raise PreciseStackMapError(
-            "managed register location must reject stale post-safepoint SSA use"
-        )
-
-
 def validate_stack_map(
     value: PreciseStackMap, *, final_image: bool = False,
     shared_locations: bool = False,
@@ -823,12 +748,11 @@ def validate_stack_map(
                         "too much stack-map location validation work"
                     )
                 raise PreciseStackMapError("too many stack-map locations")
-            # Inlined _validate_location: giant functions can carry millions
+            # Location checks stay inline: giant functions can carry millions
             # of managed locations, and decode_stack_map runs once per input
             # object in the link; the per-location function call + repeated
             # dataclass attribute reads dominated stack-map processing
-            # (measured >10 s per 217 MB payload).  The checks are identical
-            # to _validate_location and raise the same errors.
+            # (measured >10 s per 217 MB payload).
             frame_size = function.frame_size
             stack_registers = (29, 31) if value.arch == ARCH_AARCH64 else (6, 7)
             register_limit = _register_limit(value.arch)
@@ -2009,23 +1933,6 @@ def merge_stack_map_payloads(
     return b"".join(chunks), tuple(address_offsets)
 
 
-def merge_stack_maps(values: tuple[PreciseStackMap, ...]) -> PreciseStackMap:
-    """Deterministically merge per-object maps without concatenating headers."""
-    if not values:
-        raise PreciseStackMapError("cannot merge an empty stack-map collection")
-    arch = values[0].arch
-    functions: list[FunctionStackMap] = []
-    for value in values:
-        validate_stack_map(value, final_image=False)
-        if value.arch != arch:
-            raise PreciseStackMapError("cannot merge stack maps for different targets")
-        functions.extend(value.functions)
-    functions.sort(key=lambda function: function.function_id)
-    result = PreciseStackMap(arch=arch, functions=tuple(functions))
-    validate_stack_map(result, final_image=False)
-    return result
-
-
 # Runtime table (version 3), stack-map step 1. Objects and links keep version
 # 2; a final executable can carry this compact form instead. A record is a pc
 # and a live-set index, live sets are deduplicated location lists, and a
@@ -2814,7 +2721,6 @@ __all__ = [
     "encode_stack_map",
     "function_address_offsets",
     "function_id",
-    "merge_stack_maps",
     "render_stack_map_assembly",
     "safepoint_id",
     "safepoint_id_from_prefix_limbs",

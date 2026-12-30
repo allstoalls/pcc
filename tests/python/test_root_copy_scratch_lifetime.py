@@ -122,22 +122,6 @@ class ScratchLifetimeModel(HandoffModel):
             destination, source, int(entry == "local-borrowed"),
         )
 
-    def assert_plan_lifetime(self, entry):
-        expected = [128, 128] if entry == "borrowed" else [128]
-        assert [size for _, size, _ in self.allocations] == expected
-        wait = self.events.index(("graph_wait",))
-        lock = self.events.index(("lock", 1))
-        unlock = self.events.index(("unlock", 0))
-        entries = [index for index, event in enumerate(self.events)
-                   if event[0] == "helper_entry"]
-        assert len(entries) == 1 and wait < lock < entries[0] < unlock
-        for index, event in enumerate(self.events):
-            if event[0] in ("allocate", "plan_init"):
-                assert entries[0] < index < unlock
-            elif event[0] == "finish":
-                assert index > unlock
-        assert self.depth == 0
-
 
 @pytest.mark.parametrize("source_borrowed", (-1, 2))
 def test_invalid_local_borrowed_flag_never_enters_a_plan_frame(source_borrowed):

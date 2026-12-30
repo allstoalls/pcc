@@ -36,21 +36,6 @@ from pcc.frontends.c.parse.ast_normalize import normalize, diff  # noqa: E402
 from pcc.frontends.c.preprocessor import preprocess  # noqa: E402
 
 
-_CSMITH_INCLUDE_CANDIDATES = (
-    "/opt/homebrew/Cellar/csmith/2.3.0/include/csmith-2.3.0/runtime",
-    "/opt/homebrew/include/csmith",
-    "/usr/local/include/csmith-2.3.0/runtime",
-    "/usr/local/include/csmith",
-)
-
-
-def _find_csmith_include() -> str | None:
-    for p in _CSMITH_INCLUDE_CANDIDATES:
-        if (Path(p) / "csmith.h").is_file():
-            return p
-    return None
-
-
 def gen_csmith(seed: int) -> str | None:
     """Run csmith with a seed, skip the usual ``#include "csmith.h"``
     dance by prepending a minimal typedef preamble (int8_t, uint32_t,

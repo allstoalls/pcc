@@ -17,7 +17,6 @@ from pcc.frontends.python.py_ast import (
     Call,
     ClassType,
     ComplexType,
-    DynType,
     Expr,
     FloatType,
     IntLit,

@@ -130,22 +130,3 @@ def classify_diff_text(diff_text: str, *, left_path: str = "", right_path: str =
             if needle in haystack:
                 return DiffClassification(category, "heuristic", f"matched {needle!r}")
     return DiffClassification("semantic", "fallback", "no narrower bootstrap-diff marker matched")
-
-
-def classify_files(left: str | Path, right: str | Path) -> DiffClassification:
-    """Classify two artifact files by path and a bounded byte/text sample."""
-    left_path = Path(left)
-    right_path = Path(right)
-    sample_parts = []
-    for path in (left_path, right_path):
-        try:
-            data = path.read_bytes()[:65536]
-        except OSError as exc:
-            sample_parts.append(f"diagnostic: could not read {path}: {exc}")
-            continue
-        sample_parts.append(data.decode("utf-8", errors="replace"))
-    return classify_diff_text(
-        "\n".join(sample_parts),
-        left_path=str(left_path),
-        right_path=str(right_path),
-    )

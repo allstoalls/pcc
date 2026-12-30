@@ -615,52 +615,6 @@ class BuiltinTypeAttrLoweringMixin:
             return "py_str_latin1_encode"
         return None
 
-    def _emit_str_encode_to_bytes(
-        self,
-        str_expr: Expr,
-        helper: str,
-        label: str,
-        as_bytearray: bool = False,
-    ) -> ir.Value:
-        """Retain roots and counted address leases across both codec calls."""
-        src = self._emit_expr_as_pcc_object(str_expr)
-        source_root = self._extern_enter_root(
-            src, self._owned_release_needed(src, str_expr), label + ".source"
-        )
-        roots = [source_root]
-        previous = self._current_try_err_block()
-        previous_cpy = getattr(self, "_cpy_operand_cleanup_block", None)
-        target = previous if previous is not None else self._ensure_fn_err_exit()
-        leases = []
-        try:
-            leases = self._encode_acquire_root_leases(roots, target, str_expr.span)
-            result = self.builder.call(
-                self.runtime[helper], [self._extern_load_root(source_root)],
-                name=self._fresh(label),
-            )
-            self._emit_post_call_err_check(str_expr.span)
-            if as_bytearray:
-                encoded_root = self._encode_capture_result_root(result, label + ".encoded")
-                roots.append(encoded_root)
-                leases = self._encode_acquire_root_leases(
-                    roots, target, str_expr.span, tuple(leases), 1,
-                )
-                result = self.builder.call(
-                    self.runtime["py_bytearray_from_obj"], [self._extern_load_root(encoded_root)],
-                    name=self._fresh(label + ".bytearray"),
-                )
-                self._emit_post_call_err_check(str_expr.span)
-            result_root = self._encode_capture_result_root(result, label + ".result")
-        finally:
-            self._try_err_block = previous
-            self._cpy_operand_cleanup_block = previous_cpy
-        release_failed = self._extern_release_foreign_leases(tuple(leases))
-        self._extern_check_lease_cleanup(release_failed, tuple(roots) + (result_root,))
-        self._extern_release_roots(tuple(roots))
-        result = self._extern_take_root(result_root)
-        self._note_owned_object_value(result)
-        return result
-
     def _emit_bytes_family_builtin(
         self,
         expr: Call,

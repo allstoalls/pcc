@@ -162,7 +162,7 @@ class CSSALoweringMixin:
         Replaces _codegen_compound_items for eligible functions.
         Returns True if lowering succeeded, False to fall back to AST codegen.
         """
-        from pcc.frontends.c.ssa.ir import SSABinaryOp, SSABlock, SSABranch, SSACast, SSACall, SSAConstant, SSAFieldAddr, SSAJump, SSALoad, SSAParam, SSAPhi, SSAReturn, SSASwitch, SSAUndef, SSAStore, SSAUnaryOp
+        from pcc.frontends.c.ssa.ir import SSABinaryOp, SSABranch, SSACast, SSACall, SSAConstant, SSAFieldAddr, SSAJump, SSALoad, SSAPhi, SSAReturn, SSASwitch, SSAUndef, SSAStore, SSAUnaryOp
 
         ssa_func = self._pass_ctx.ssa_functions[func_name]
         self._ssa_function_types = ssa_func.function_types

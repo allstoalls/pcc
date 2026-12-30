@@ -74,11 +74,9 @@ from .native_object import (
     _relocation_fields_at,
 )
 from .precise_stackmap import (
-    ARCH_AARCH64,
     RUNTIME_TABLE_VERSION,
     PreciseStackMapError,
     _scan_stack_map_payload,
-    function_address_offsets,
     function_id as stack_map_function_id,
     merge_stack_map_payloads,
     precise_stackmap_runtime_format,

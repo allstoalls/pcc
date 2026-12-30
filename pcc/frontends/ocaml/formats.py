@@ -5,7 +5,6 @@ and gives the continuation the finished text.
 """
 import re
 
-from pcc.frontends.inference import Constructed
 from pcc.ir.functional import Call, Global, Int, Lambda, Text, Var
 
 from .types import BOOL, CHAR, INT, STRING, arrow, unsupported
@@ -68,7 +67,3 @@ def format_term(node, result, fresh):
     if parameters:
         body = Lambda(tuple(name for name, _ in parameters), body, "format")
     return type_, Lambda((continuation,), body, "format")
-
-
-def format_of(type_, result):
-    return Constructed("format", (type_, result))

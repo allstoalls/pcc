@@ -77,18 +77,6 @@ def _text_bytes(object_bytes: bytes) -> bytes:
     return obj.data[section["offset"]:section["offset"] + section["size"]]
 
 
-def _disassembled_instructions(path: Path) -> list[str]:
-    result = _run([_OTOOL, "-tvV", str(path)])
-    assert result.returncode == 0, result.stderr
-    instructions = []
-    for raw_line in result.stdout.splitlines():
-        match = re.match(r"^\s*[0-9a-fA-F]+\s+(.+?)\s*$", raw_line)
-        if match is not None:
-            instructions.append(" ".join(match.group(1).split()))
-    assert instructions, "otool emitted no __text instructions for " + str(path)
-    return instructions
-
-
 # Every operand shape measured from real self-backend output
 # (docs/goal/evidence/2026-08-01-obj-switch-encoder-sized.md), plus local
 # branch flavors in both directions.

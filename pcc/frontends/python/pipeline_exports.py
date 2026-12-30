@@ -153,10 +153,6 @@ def _export_typed_int_unboxed_abi_mode() -> str:
     return "auto"
 
 
-def _export_typed_int_unboxed_abi_enabled() -> bool:
-    return _export_typed_int_unboxed_abi_mode() != "off"
-
-
 def _export_int_literal_fits_i64(expr) -> bool:
     value = int(_py_ast_field_value(expr, "value", 0))
     return -(1 << 63) <= value <= (1 << 63) - 1

@@ -46,7 +46,6 @@ def repo_root() -> Path:
 
 
 _PATCH_CHUNK_SIZE = 64 * 1024
-_INTERNAL_INPUT_MANIFEST_SCHEMA = "pcc.macho-internal-inputs.v1"
 
 
 def _link_profile_payload(

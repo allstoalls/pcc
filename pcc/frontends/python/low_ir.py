@@ -10,7 +10,6 @@ from __future__ import annotations
 
 LOW_I1 = 1
 LOW_I64 = 2
-LOW_PTR = 3
 LOW_VOID = 4
 LOW_F64 = 5
 

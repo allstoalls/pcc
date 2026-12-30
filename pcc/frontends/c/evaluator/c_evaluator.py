@@ -1,7 +1,6 @@
 import re
 import json
 import hashlib
-import inspect
 import time
 import os
 import subprocess
@@ -27,14 +26,12 @@ from pcc.driver.project import TranslationUnit
 from pcc.driver.paths import resolve_pcc_dir_from_environment
 
 lazy from ctypes import (
-    CFUNCTYPE,
     c_float,
     c_double,
     c_int64,
     c_int32,
     c_int16,
     c_int8,
-    c_char_p,
     c_void_p,
     POINTER,
 )
@@ -145,14 +142,6 @@ FREESTANDING_C_LIBC_PY_MODULES = (
     "freestanding_process_threads",
     "freestanding_linux_static_loader",
 )
-def _optional_find_library(name):
-    """``ctypes.util.find_library``, or ``None`` where ctypes cannot be
-    imported: the owned directory search above covers the same ground."""
-    try:
-        from ctypes.util import find_library
-    except ImportError:
-        return None
-    return find_library(name)
 
 
 def _select_self_object_emitter(requested, target_identity):
@@ -411,23 +400,8 @@ def _compile_cache_key(
     return hasher.hexdigest()
 
 
-def _native_cache_key(entry, opt_signature, pass_signature, backend_sig, source_text):
-    return hashlib.sha256(
-        (
-            f"{_COMPILE_CACHE_VERSION}\0{_COMPILER_CACHE_FINGERPRINT}\0"
-            f"{entry}\0{opt_signature}\0{pass_signature}\0"
-            f"{backend_sig or backend_signature(None)}\0{source_text}"
-        ).encode("utf-8", "surrogateescape")
-    ).hexdigest()
-
-
 def _compile_cache_path(cache_dir: str, cache_key: str) -> str:
     return os.path.join(cache_dir, cache_key[:2], cache_key[2:] + ".json")
-
-
-def _native_cache_path(cache_dir: str, cache_key: str) -> str:
-    ext = ".dylib" if sys.platform == "darwin" else ".so"
-    return os.path.join(cache_dir, cache_key[:2], cache_key[2:] + ext)
 
 
 
@@ -1076,18 +1050,6 @@ def _artifact_to_compiled_unit(artifact):
         artifact.get("return_type"),
         [tuple(item) for item in artifact.get("external_defs", [])],
     )
-
-
-def _pass_context_from_artifact(artifact):
-    from pcc.frontends.c.passes import PassContext
-
-    return PassContext.from_pass_report(artifact.get("pass_report"))
-
-
-def _entry_return_type_from_artifact(artifact, entry):
-    func_return_types = artifact.get("func_return_types", {})
-    serialized = func_return_types.get(entry, artifact.get("return_type"))
-    return get_c_type_from_serialized_ir(serialized) or c_int32
 
 
 def _host_translation_unit_pool(max_workers):
@@ -2144,25 +2106,6 @@ class CEvaluator(object):
         )
 
     @staticmethod
-    def _self_link_mode():
-        """Which linker completes a self-backend C run.
-
-        Defaults to pcc's own Mach-O linker.  `system-cc` keeps the host
-        toolchain reachable as a differential oracle, the way `PCC_SELF_OBJ`
-        already does for object emission.  An unknown value is refused rather
-        than silently becoming a host-tool fallback.
-        """
-        raw = str(os.environ.get("PCC_SELF_LINK", "") or "").strip().lower()
-        if not raw:
-            return "pcc"
-        if raw not in ("pcc", "system-cc"):
-            raise BackendUnavailable(
-                "unknown PCC_SELF_LINK value " + repr(raw)
-                + "; expected 'pcc' or 'system-cc'"
-            )
-        return raw
-
-    @staticmethod
     def _self_link_target_identity(prepared_units):
         for _unit_name, ir_text, _return_type, _external_defs in prepared_units:
             try:
@@ -2172,34 +2115,6 @@ class CEvaluator(object):
             except Exception:
                 return None
         return None
-
-    @staticmethod
-    def _link_executable_owned(asm_text, bin_path):
-        """Assemble and link a self-backend C program with pcc's own tools.
-
-        Running a C program used to shell out to `cc` for assemble+link, so
-        *running* C required a host C compiler even though `--emit-obj`
-        already wrote the object with pcc's own assembler and object writer.
-        Resolve C functions from the same PCC archive used for emitted programs.
-        """
-        from pcc.backend.arm64_asm_driver import assemble_file
-        from pcc.backend.macho_exec import link_executable
-        from pcc.backend.native_object import NativeObject
-
-        sections, undefined = assemble_file(asm_text)
-        native_object = NativeObject.from_sections(
-            sections, undefined=undefined,
-        )
-        from pcc.backend.darwin_c_runtime import c_runtime_path
-        path = c_runtime_path([native_object], "arm64-apple-darwin")
-        archives = []
-        if path is not None:
-            with open(path, "rb") as stream:
-                archives.append(stream.read())
-        image = link_executable([native_object], archives=archives, entry="_main")
-        with open(bin_path, "wb") as stream:
-            stream.write(image)
-        os.chmod(bin_path, 0o755)
 
     def _run_compiled_translation_units_self_backend(
         self,

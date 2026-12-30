@@ -21,17 +21,6 @@ LITTLE_ENDIAN_HOST = pytest.mark.pcc_gate(
     else "packed host words require little-endian order")
 
 
-class _Budget:
-    def check_peak(self, *args, **kwargs):
-        return None
-
-    def unretained_payload_bytes(self, payload):
-        return 0
-
-    def _rounded(self, value):
-        return value
-
-
 def _leaves(words, host, remaining=None):
     payload = b"\0" * 12 + struct.pack("<%di" % len(words), *words)
     summaries = object.__new__(validation._Summaries)

@@ -487,21 +487,6 @@ entry:
 }
 """
 
-_RUNTIME_CALL_IR = """
-; ModuleID = "probe"
-target triple = "unknown-unknown-unknown"
-
-declare ptr @py_int_from_i64(i64)
-declare void @py_print(ptr)
-
-define i32 @main() {
-entry:
-  %v = call ptr @py_int_from_i64(i64 1)
-  call void @py_print(ptr %v)
-  ret i32 0
-}
-"""
-
 _GLOBAL_STRING_BRANCH_IR = """
 ; ModuleID = "probe"
 target triple = "unknown-unknown-unknown"
@@ -521,60 +506,6 @@ then:
   ret i32 0
 else:
   ret i32 1
-}
-"""
-
-_SIBLING_CALL_BRANCH_IR = """
-; ModuleID = "probe"
-target triple = "unknown-unknown-unknown"
-
-define ptr @helper(ptr %x) {
-entry:
-  ret ptr %x
-}
-
-define i32 @main(ptr %arg) {
-entry:
-  br i1 true, label %then, label %else
-then:
-  %v = call ptr @helper(ptr %arg)
-  ret i32 0
-else:
-  ret i32 1
-}
-"""
-
-_INTERNAL_SIBLING_CALL_BRANCH_IR = """
-; ModuleID = "probe"
-target triple = "unknown-unknown-unknown"
-
-define internal ptr @helper(ptr %x) {
-entry:
-  ret ptr %x
-}
-
-define i32 @main(ptr %arg) {
-entry:
-  br i1 true, label %then, label %else
-then:
-  %v = call ptr @helper(ptr %arg)
-  ret i32 0
-else:
-  ret i32 1
-}
-"""
-
-_OPT_DEFAULT_PIPELINE_IR = """
-; ModuleID = "probe"
-target triple = "unknown-unknown-unknown"
-
-define i32 @main() {
-entry:
-  %p = alloca i32
-  store i32 1, ptr %p
-  %v = load i32, ptr %p
-  %dead = add i32 %v, 0
-  ret i32 %dead
 }
 """
 

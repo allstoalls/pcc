@@ -144,20 +144,16 @@ The entry chain is [pcc/__main__.py](../../pcc/__main__.py) → `bootstrap_cli_s
                                         and runs that
                                         (_run_compiled_python_module_from_pcc1,
                                          backend=self, libpython=off)
-   under --python-libpython=auto/on →   _run_python_module_from_pcc1_with_mode
-                                        explicitly delegates to a CPython compat
-                                        subprocess (prints PCC1_COMPAT_RUNNER_
-                                        MANIFEST; never claims no-libpython)
 C inputs (.c / --sources-from-make /
-  -I/-D/-U / directories)           → _run_host_pcc_from_pcc1 (delegates to
-                                      the host pcc CLI)
+  -I/-D/-U / directories)           → _run_c_cli (the complete pcc CLI in
+                                      the same process)
 otherwise                           → parse_bootstrap_cli_args → compile the
                                       Python input
 ```
 
 The core compile path is short: `parse_bootstrap_cli_args()` parses `--backend` / `--python-libpython` / `--ir-scaffold` / `-o` / `--emit-llvm` and the rest with a hand-written while loop (no argparse — argparse is not in the native closure), and then `_observed_compile_python()` calls `compile_python` from `py_frontend.pipeline` directly. That "directly" has a docstring worth quoting in full: **"This intentionally calls `_compile_python` directly instead of passing it as a first-class callable through `observed_compile`. The self-host path does not yet have a native `callable(*args, **kwargs)` ABI."** The bootstrap subset has no first-class function boxing (a limitation covered in Chapter 5), so the observability wrapper can only be written as a fixed-shape direct call, never as a higher-order function. Traces of the same kind run through the whole file: `_normalized_sys_argv()` copies and normalizes each string with `(sys.argv[i] or "") + ""`; `_copy_seq()` uses an explicit index loop instead of the slicing idiom. **The compiler's CLI is written in the Python the compiler itself can digest — at once a constraint and a test.**
 
-Both delegation boundaries are defended. `_run_host_pcc_from_pcc1()` refuses recursive delegation when `PCC_HOST_PCC` points back at itself; the default `-m` path no longer routes through host Python at all — a generic module is compiled by pcc1 into a native binary and then run (`_run_compiled_python_module_from_pcc1`, `backend=self`, `libpython=off`), and host delegation degrades to an explicit opt-in under `--python-libpython=auto/on`: only then does `_run_python_module_from_pcc1_with_mode` start a CPython compat subprocess, refusing recursion when `PCC_COMPAT_PYTHON` points back at itself. That opt-in path prints `PCC1_COMPAT_RUNNER_MANIFEST` to keep the mode explicit, and the pcc1 process itself stays no-libpython. [AGENTS.md](../../AGENTS.md) elevates the boundary to a rule: `_link_with_self_backend` must not import or call `pcc.backend.*` from inside a compiled stage, because that drags `py_cpy_*` back into the stage1 closure. The subprocess is a deliberately chosen isolation layer: host capability may be **invoked**, but never **linked**.
+Neither path delegates to the host any more. `_run_c_cli()` hands C and project inputs to the complete pcc CLI in the same process: it imports `cli_core` statically, which puts the C frontend into pcc1's source closure, so a missing piece is a link error and not a surprise at run time. `-m` does not route through host Python either: pcc1 compiles a generic module into a native binary and runs that (`_run_compiled_python_module_from_pcc1`, `backend=self`, `libpython=off`), and a tooling module it does not support yet fails with a message that pcc1 did not invoke CPython. [AGENTS.md](../../AGENTS.md) elevates the boundary to a rule: `_link_with_self_backend` must not import or call `pcc.backend.*` from inside a compiled stage, because that drags `py_cpy_*` back into the stage1 closure. `--pytest` is the exception: it starts the host's test suite in a subprocess. Test tooling may be **invoked**, but never **linked** into pcc1.
 
 ## 15.5 Three Independent Proofs: Zero py_cpy_*, No libpython, Byte Identity
 
@@ -247,7 +243,7 @@ The bootstrap fixed point is pcc's device for turning "the system is coherent" i
 
 2. **Read the source to verify**: `_byte_identical_after_normalize()` in [tests/python/test_bootstrap_gate_baseline.py](../../tests/python/test_bootstrap_gate_baseline.py) runs `codesign --remove-signature` on **copies** in a temporary directory before comparing. Drawing on the publish barrier of 15.3, explain why signature stripping must never be applied to the original `build/bootstrap-*/pcc{2,3}` files.
 
-3. **Trace the closure**: the default `-m MODULE` path `_run_compiled_python_module_from_pcc1()` in [pcc/driver/cli_bootstrap.py](../../pcc/driver/cli_bootstrap.py) compiles a generic module into a native binary with `backend=self`, `libpython=off` and runs that, rather than delegating to host Python. Combining this with the fallback routing of Chapter 14, explain why the default path is closure-safe by construction; then explain which claim boundary the opt-in compat subprocess `_run_python_module_from_pcc1_with_mode()` protects with `PCC1_COMPAT_RUNNER_MANIFEST` — why it must announce the mode explicitly instead of quietly routing through CPython.
+3. **Trace the closure**: the default `-m MODULE` path `_run_compiled_python_module_from_pcc1()` in [pcc/driver/cli_bootstrap.py](../../pcc/driver/cli_bootstrap.py) compiles a generic module into a native binary with `backend=self`, `libpython=off` and runs that, rather than delegating to host Python. Combining this with the fallback routing of Chapter 14, explain why the default path is closure-safe by construction; then explain why `_unsupported_tooling_module()` reports a module that is not supported yet as an error instead of quietly routing it through CPython.
 
 4. **Argue a design tradeoff**: 15.1 argued that pcc1 ≠ pcc2 is permitted. Suppose the gate were strengthened to "pcc1 == pcc2 (after signature normalization)." List at least three classes of pcc0/pcc1 execution-environment differences that would have to be eliminated first, and argue why the marginal coherence-evidence return on that investment is lower (or higher) than spending the same effort on the five-GC matrix.
 

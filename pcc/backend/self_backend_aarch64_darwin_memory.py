@@ -22,7 +22,6 @@ from .self_backend_aarch64_darwin_mem import (
     mem_store_op,
 )
 from .self_backend_aarch64_darwin_materialize import (
-    copy_large_aggregate_value_to_slot,
     materialize_pointer,
     materialize_value,
     materialize_scalar_value_indexed,
@@ -37,24 +36,17 @@ from .self_backend_aarch64_darwin_regalloc import (
     frame_slot_sp_offset,
 )
 from .self_backend_aarch64_darwin_slots import (
-    copy_address_to_slot,
     copy_address_to_value_slot,
-    copy_slot_to_address,
     copy_slot_to_address_parts,
     copy_slot_to_slot_parts,
-    copy_slot_to_slot,
-    emit_slot_base_address,
     emit_slot_base_address_parts,
     emit_value_slot_base_address,
     load_slot_to_value_regs_parts,
-    load_slot_to_value_regs,
     load_value_from_address,
-    store_value_regs_to_slot,
     store_value_regs_to_slot_parts,
     store_value_regs_to_value_slot,
     store_value_to_address,
     zero_address,
-    zero_slot,
     zero_slot_parts,
 )
 from .self_backend_aarch64_darwin_symbols import asm_symbol, sanitize_label

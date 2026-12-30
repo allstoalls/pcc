@@ -152,9 +152,6 @@ class Page:
     def pinned(self) -> bool:
         return not self.movable
 
-    def is_reusable_immutable(self) -> bool:
-        return self.layout is LayoutClass.IMMUTABLE and self.content_hash is not None
-
 
 # ---------------------------------------------------------------------------
 # Region

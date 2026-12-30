@@ -6,16 +6,14 @@ from typing import Optional
 from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import (
-    Attr, Call, DictExpr, DictType, DynType, Expr, ListType, Name, NoneLit,
+    Attr, Call, DictType, DynType, Expr, ListType, Name, NoneLit,
     NoneType, StrLit, StrType,
 )
 from pcc.frontends.python.dict_views import DICT_VIEW_KINDS, is_dict_view_iterator
-from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_DICT,
     PY_TYPE_LIST,
     PY_TYPE_SET,
-    PY_TYPE_TUPLE,
 )
 
 

@@ -32,7 +32,7 @@ from .macho_exec import (
     link_executable,
     prepare_executable_object,
 )
-from .macho_exports import _uleb, build_exports_trie as _exports_trie
+from .macho_exports import build_exports_trie as _exports_trie
 from .macho_obj import Section, TextSymbol, TEXT_SECTION_FLAGS
 from .native_object import NativeObject
 from .self_backend_target_match import is_aarch64_darwin_triple

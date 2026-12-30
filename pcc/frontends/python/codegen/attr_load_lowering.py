@@ -15,7 +15,7 @@ from pcc.driver.python_target import (
 from pcc.frontends.python.builtin_function_values import SYS_EXIT_VALUE
 from pcc.frontends.python.py_ast import BoolLit, BytesLit, FloatLit, IntLit, NoneLit, StrLit, TupleExpr, UnaryOp
 
-from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, BytesType, Call, ClassType, DictType, DynType, Expr, FloatType, IntType, ListType, MemoryViewType, Name, NoneType, StrType, Subscript, TupleType, Type
+from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, Call, DynType, Expr, FloatType, IntType, Name, NoneType, StrType, Subscript, Type
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.class_model_lowering import _class_type_like
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -24,7 +24,6 @@ from pcc.frontends.python.codegen.name_lowering import builtin_type_value_tag
 from pcc.frontends.python.codegen.native_os import native_os_descriptor_constant
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound
 from pcc.frontends.python.py_ast import RawPointerType, ValueArrayType
-from pcc.frontends.python.codegen.generator_lowering import emit_function_auto_park_role
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 

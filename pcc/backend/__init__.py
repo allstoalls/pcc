@@ -27,9 +27,6 @@ class BackendConfig:
         return f"{self.kind}:{self.semver}:" + \
                ("support" if self.supported else "unsupported")
 
-    def capabilities_csv(self) -> str:
-        return ",".join(self.capabilities) if self.capabilities else ""
-
 
 _BACKEND_TABLE = {
     "self": {
@@ -102,11 +99,6 @@ def resolve_backend(
     return config
 
 
-def resolve_backend_or_raise(requested: str | None = None) -> BackendConfig:
-    """Resolve backend and raise an explicit error for unsupported kinds."""
-    return resolve_backend(requested, allow_unimplemented=False)
-
-
 def backend_signature(config: BackendConfig | str | None) -> str:
     """Return a cache-safe backend string identity."""
     if isinstance(config, str):
@@ -125,20 +117,5 @@ def backend_signature(config: BackendConfig | str | None) -> str:
     return config.cache_signature()
 
 
-def backend_env_name() -> str:
-    return _ENV_BACKEND
-
-
 def all_backend_names() -> tuple[str, ...]:
     return tuple(sorted(_BACKEND_TABLE))
-
-
-def backend_capabilities(config: BackendConfig | str | None) -> tuple[str, ...]:
-    if isinstance(config, str):
-        kind = _normalize_backend_name(config)
-        if kind in _BACKEND_TABLE:
-            return tuple(_BACKEND_TABLE[kind]["capabilities"])
-        return ()
-    if config is None:
-        return _BACKEND_TABLE[_DEFAULT_BACKEND]["capabilities"]
-    return config.capabilities

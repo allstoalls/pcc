@@ -81,7 +81,6 @@ _RET_RE = re.compile(
 _LITERAL_RE = re.compile(r"^-?\d+$")
 _TYPE_DEFINITION_RE = re.compile(r"^\s*%([\w.$-]+)\s*=\s*type\b")
 _LOCAL_NAME_RE = re.compile(r"%([\w.$-]+)")
-_LABEL_RE = re.compile(r"^\s*([\w.$-]+):")
 
 # Exact rewrites of flagless integer operators. Each entry lists the helper
 # instructions as (opcode, left, right) over the operands "a" and "b" and the

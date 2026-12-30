@@ -1,6 +1,5 @@
-"""Passes 56-62: IR Metadata Annotation.
+"""Passes 57-62: IR Metadata Annotation.
 
-  56. TBAA Injection               — (in tbaa.py, separate)
   57. noalias for restrict          — C99 restrict → LLVM noalias
   58. Alignment Annotation          — add align to load/store
   59. NSW/NUW Flag Annotation       — add overflow flags to arithmetic

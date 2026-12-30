@@ -20,7 +20,6 @@ import hashlib
 import io
 import json
 from pathlib import Path, PurePosixPath
-import shutil
 import sys
 import tarfile
 

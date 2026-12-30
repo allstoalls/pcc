@@ -7,7 +7,7 @@ CCodeGenerator can adopt it incrementally without a flag day.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Iterable, Tuple
+from typing import Dict
 
 
 @dataclass(frozen=True)

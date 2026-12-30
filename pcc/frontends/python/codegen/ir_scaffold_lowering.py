@@ -46,11 +46,6 @@ from pcc.frontends.python.codegen.method_call_lowering import (
 )
 
 
-def _literal_fits_i64(value) -> bool:
-    # ``value`` is unannotated so a literal beyond i64 stays an exact int.
-    return value >= -(1 << 63) and value <= (1 << 63) - 1
-
-
 _I1 = ir.IntType(1)
 _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
@@ -534,29 +529,6 @@ _IR_SCAFFOLD_METHOD_OPTIONAL_PARAMS: dict = {
     "invoke": ("name",),
 }
 
-# Methods with variable arity that can be called on any receiver
-# (not just ``self.builder.X``). ``append_basic_block`` accepts
-# 0 or 1 positional ``name`` arg plus an optional ``name`` kwarg —
-# bespoke handler picks an extern variant.
-_IR_SCAFFOLD_VARIABLE_ARITY_METHODS = frozenset(
-    {
-        "append_basic_block",
-    }
-)
-
-
-# Variadic / bespoke methods handled outside the simple table.
-_IR_SCAFFOLD_BESPOKE_METHODS = frozenset(
-    {
-        "call",  # builder.call(fn, [args])
-        "call4_i32",  # builder.call4_i32(fn, a0, a1, a2, raw_i32)
-        "gep",  # builder.gep(ptr, [indices])
-        "phi",  # builder.phi(ty)
-        "add_case",  # SwitchInstr.add_case(value, block)
-        "landingpad",  # builder.landingpad(ty)
-        "append_basic_block",  # 0-1 positional + name kwarg
-    }
-)
 
 # ir.X module-level constructors: same shape as IRBuilder methods but
 # without a ``builder`` receiver. Maps name → (positional_arity,
@@ -584,20 +556,6 @@ _IR_SCAFFOLD_SIMPLE_SYMBOLS: dict = {
     "IdentifiedStructType": (2, False),  # ir.IdentifiedStructType(ctx, name)
     "Context": (0, False),
 }
-
-# Variadic / bespoke ``ir.X`` constructors. ``Function`` already
-# bespoke-handled below for the name= kwarg variant; ``FunctionType``
-# is variadic in its param-types tuple.
-_IR_SYMBOL_VARIADIC = frozenset({"FunctionType", "LiteralStructType"})
-
-_IR_SCAFFOLD_BESPOKE_SYMBOLS = frozenset(
-    {
-        "Function",  # ir.Function(module, fn_ty, name=...)
-        "Value",  # ir.Value(ty, ref)
-        "LiteralStructType",  # ir.LiteralStructType([ty1, ty2, ...])
-        "FunctionType",  # ir.FunctionType(return_ty, [param_tys...])
-    }
-)
 
 _IR_SCAFFOLD_METHOD_IMPL: frozenset = frozenset(
     (
@@ -1194,13 +1152,6 @@ class IrScaffoldLoweringMixin:
         return self.builder.load(
             gv,
             name=self._fresh("ir.symbol." + symbol),
-        )
-
-    def _expr_is_ir_builder_ctor(self, expr: Expr) -> bool:
-        return (
-            _is_scaffold_call(expr)
-            and _is_scaffold_attr(expr.func)
-            and self._ir_module_symbol_target(expr.func) == "IRBuilder"
         )
 
     def _maybe_emit_ir_scaffold_call(

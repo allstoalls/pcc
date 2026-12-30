@@ -7,7 +7,6 @@ import subprocess
 import sys
 from typing import Optional
 
-from pcc.frontends.python.pipeline_modes import failed_process_detail
 from pcc.driver.paths import join_strings
 
 

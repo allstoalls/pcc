@@ -26,7 +26,7 @@ except ImportError:
 if _sys.platform == "darwin":
     from _posix_darwin import *
     from _posix_darwin import (
-        _COPYFILE_ACL, _COPYFILE_DATA, _COPYFILE_STAT, _COPYFILE_XATTR, _close_range,
+        _COPYFILE_DATA, _close_range,
         _directory_entries, _fcopyfile, _have_functions,
     )
 else:

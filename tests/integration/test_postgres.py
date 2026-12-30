@@ -35,7 +35,6 @@ POSTGRES_SNOWBALL_DIR = os.path.join(POSTGRES_BACKEND_DIR, "snowball")
 POSTGRES_TIMEZONE_DIR = os.path.join(POSTGRES_SRC_DIR, "timezone")
 POSTGRES_TEST_MAIN = os.path.join(PROJECTS_DIR, "test_postgres_main.c")
 POSTGRES_QUERY_MAIN = os.path.join(PROJECTS_DIR, "test_postgres_query_main.c")
-POSTGRES_MAKEFILE = os.path.join(POSTGRES_LIBPQ_DIR, "Makefile")
 POSTGRES_MAKEFILE_GLOBAL = os.path.join(POSTGRES_SRC_DIR, "Makefile.global")
 POSTGRES_MAKEFILE_PORT = os.path.join(POSTGRES_SRC_DIR, "Makefile.port")
 POSTGRES_CONFIG_STATUS = os.path.join(POSTGRES_DIR, "config.status")
@@ -410,10 +409,6 @@ def _ensure_postgres_path_config_header():
         assert (
             build.returncode == 0
         ), f"postgres path config header build failed:\n{build.stdout}\n{build.stderr}"
-
-
-def _postgres_runtime_env():
-    return _postgres_runtime_env_for()
 
 
 def _postgres_runtime_env_for(*extra_lib_dirs):

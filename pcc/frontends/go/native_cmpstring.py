@@ -13,7 +13,7 @@ from pcc.frontends.go.native_byte_compare import (COMPARE_SOURCE, COMPARE_ASSEMB
 from pcc.frontends.go.native_bytealg import BYTEALG_PACKAGE
 from pcc.frontends.go.records import NativeFunctionBinding
 from pcc.frontends.go.source_plan import GoSourcePlanError, TRIPLE
-from pcc.frontends.go.syntax import GoParser, Program
+from pcc.frontends.go.syntax import Program
 from pcc.ir.compat import ir
 
 CMPSTRING_DECLARATION = "abigen_runtime_cmpstring"

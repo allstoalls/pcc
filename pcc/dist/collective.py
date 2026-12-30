@@ -41,10 +41,6 @@ _REDUCERS: dict[str, Callable[[Number, Number], Number]] = {
 }
 
 
-def reduce_ops() -> tuple[str, ...]:
-    return tuple(_REDUCERS)
-
-
 @dataclass(frozen=True)
 class CollectiveOp:
     """Descriptive metadata for a collective invocation.

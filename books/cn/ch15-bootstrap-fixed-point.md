@@ -132,16 +132,14 @@ size + md5 结构比较                → 尺寸不等 = FAIL exit 1
    其中 pip / pcc.package.*         →   原生包外壳(_run_native_pip_shim_from_pcc1 等,见第 17 章)
    其余模块                          →   pcc1 自编译成原生二进制再运行
                                         (_run_compiled_python_module_from_pcc1,backend=self、libpython=off)
-   --python-libpython=auto/on 时    →   _run_python_module_from_pcc1_with_mode 显式委托 CPython 兼容子进程
-                                        (打印 PCC1_COMPAT_RUNNER_MANIFEST,不谎称 no-libpython)
 C 输入(.c / --sources-from-make /
-  -I/-D/-U / 目录)                  → _run_host_pcc_from_pcc1(委托宿主 pcc CLI)
+  -I/-D/-U / 目录)                  → _run_c_cli(同一进程内的完整 pcc CLI)
 否则                                → parse_bootstrap_cli_args → 编译 Python 输入
 ```
 
 核心编译路径很短:`parse_bootstrap_cli_args()` 手写 while 循环解析 `--backend` / `--python-libpython` / `--ir-scaffold` / `-o` / `--emit-llvm` 等旗标(没有 argparse——它不在原生闭包里),然后 `_observed_compile_python()` 直接调用 `py_frontend.pipeline` 的 `compile_python`。这个"直接调用"有一条值得全文引用的 docstring:**"This intentionally calls `_compile_python` directly instead of passing it as a first-class callable through `observed_compile`. The self-host path does not yet have a native `callable(*args, **kwargs)` ABI."** 自举子集没有一等函数装箱(第 5 章讲过这个限制),所以可观测性包装只能写成固定形状的直调而非高阶函数。同类痕迹遍布全文件:`_normalized_sys_argv()` 用 `(sys.argv[i] or "") + ""` 逐个拷贝规范化字符串;`_copy_seq()` 用显式索引循环代替切片惯用法。**编译器的 CLI 是用编译器自己能消化的 Python 写成的——这既是约束,也是测试。**
 
-两条委托边界都有防御。`_run_host_pcc_from_pcc1()` 在 `PCC_HOST_PCC` 指向自身时拒绝递归委托;`-m` 的默认路径已不再借道宿主 Python——通用模块由 pcc1 自己编译成原生二进制再跑(`_run_compiled_python_module_from_pcc1`,`backend=self`、`libpython=off`),宿主委托退化为 `--python-libpython=auto/on` 下的显式选入:只有那时 `_run_python_module_from_pcc1_with_mode` 才起一个 CPython 兼容子进程,并在 `PCC_COMPAT_PYTHON` 指向自身时拒绝递归。这条 opt-in 路径打印 `PCC1_COMPAT_RUNNER_MANIFEST` 把模式写在明面上,pcc1 进程本身仍是 no-libpython。[AGENTS.md](../../AGENTS.md) 把边界上升为规则:`_link_with_self_backend` 不得在编译后的阶段里 import/调用 `pcc.backend.*`,那会把 `py_cpy_*` 拉回 stage1 闭包。subprocess 是刻意选择的隔离层:宿主能力可以被**调用**,但不能被**链接**。
+这两条路径都不再委托宿主。C 与项目输入由 `_run_c_cli()` 在同一进程里交给完整的 pcc CLI:它静态导入 `cli_core`,把 C 前端放进 pcc1 的源码闭包,缺了它就是链接错误,而不是运行期的意外。`-m` 也不借道宿主 Python:通用模块由 pcc1 自己编译成原生二进制再跑(`_run_compiled_python_module_from_pcc1`,`backend=self`、`libpython=off`),尚不支持的工具模块直接报错并说明 pcc1 没有调用 CPython。[AGENTS.md](../../AGENTS.md) 把边界上升为规则:`_link_with_self_backend` 不得在编译后的阶段里 import/调用 `pcc.backend.*`,那会把 `py_cpy_*` 拉回 stage1 闭包。`--pytest` 是例外,它用子进程启动宿主上的测试套件:测试工具可以被**调用**,但不能被**链接**进 pcc1。
 
 ## 15.5 三项独立证明:0 py_cpy_*、无 libpython、字节同一
 
@@ -227,7 +225,7 @@ pcc 的结构里有两个**缓解信任问题但不解决它**的事实,措辞�
 
 2. **读源码验证**:[tests/python/test_bootstrap_gate_baseline.py](../../tests/python/test_bootstrap_gate_baseline.py) 的 `_byte_identical_after_normalize()` 在临时目录里对**副本**做 `codesign --remove-signature` 再比较。结合 15.3 的发布屏障,解释为什么绝不能对 `build/bootstrap-*/pcc{2,3}` 原件做签名剥离。
 
-3. **追踪闭包**:[pcc/driver/cli_bootstrap.py](../../pcc/driver/cli_bootstrap.py) 的 `-m MODULE` 默认路径 `_run_compiled_python_module_from_pcc1()` 把通用模块用 `backend=self`、`libpython=off` 编译成原生二进制再运行,而不委托宿主 Python。结合第 14 章的回退路由,说明这条默认路径为什么天然闭包安全;再说明 `--python-libpython=auto/on` 下的兼容子进程 `_run_python_module_from_pcc1_with_mode()` 靠 `PCC1_COMPAT_RUNNER_MANIFEST` 守住了哪条声明边界——为什么它必须显式声明模式,而不能默默借道 CPython。
+3. **追踪闭包**:[pcc/driver/cli_bootstrap.py](../../pcc/driver/cli_bootstrap.py) 的 `-m MODULE` 默认路径 `_run_compiled_python_module_from_pcc1()` 把通用模块用 `backend=self`、`libpython=off` 编译成原生二进制再运行,而不委托宿主 Python。结合第 14 章的回退路由,说明这条默认路径为什么天然闭包安全;再说明 `_unsupported_tooling_module()` 为什么对尚不支持的模块直接报错,而不能默默借道 CPython。
 
 4. **设计权衡论证**:15.1 论证了 pcc1 ≠ pcc2 是被允许的。假设要把闸门加强为"pcc1 == pcc2(签名归一化后)",列出至少三类必须先消除的 pcc0/pcc1 执行环境差异,并论证这笔投入对相干性证据的边际收益为什么低于(或高于)把同样投入花在五 GC 矩阵上。
 

@@ -2,7 +2,7 @@ import math
 import re
 import struct
 from collections import ChainMap
-from contextlib import contextmanager, nullcontext
+from contextlib import nullcontext
 from dataclasses import dataclass
 # Route C frontend codegen through compat.ir_c. pcc.ir is the default;
 # Both frontends use the owned IR builder.
@@ -18,10 +18,8 @@ from pcc.frontends.c.c_abi_layout import (
     builtin_scalar_layout,
     c_target_predefines,
     c_target_triple,
-    floating_scalar_layout,
     integer_literal_type_name,
     integer_literal_value,
-    integer_scalar_layout,
     pointer_scalar_layout,
 )
 from pcc.frontends.c.c_character_literals import c_string_units, decode_c_character_constant
@@ -55,7 +53,6 @@ from pcc.frontends.c.codegen.c_types import (
     cstring,
     double_t as _double,
     false_bit,
-    false_byte,
     float_t as _float,
     get_ir_type,
     get_ir_type_from_names,
@@ -64,13 +61,8 @@ from pcc.frontends.c.codegen.c_types import (
     int16_t,
     int32_t,
     int64_t,
-    int64ptr_t,
-    int128_t,
-    names_to_key as _names_to_key,
     resolve_node_type as _resolve_node_type,
     true_bit,
-    true_byte,
-    void_t as _VOID,
     voidptr_t,
 )
 from pcc.frontends.c.codegen.c_libc_declarations import (
@@ -78,12 +70,7 @@ from pcc.frontends.c.codegen.c_libc_declarations import (
     CHECKED_BUILTIN_SIZE_ARGUMENTS,
     LIBC_FUNCTIONS,
     libc_signature,
-    _FILE_ptr,
     _LEGACY_LIBC_FUNCTIONS,
-    _libc_registry_ir_type,
-    _libc_registry_signature_to_codegen,
-    _size_t,
-    _time_t,
     libc_registry_shadow_names,
     refresh_libc_registry_from_declarative,
 )
@@ -113,7 +100,6 @@ from pcc.frontends.c.codegen.c_varargs import (
 from pcc.frontends.c.ast import c_ast as c_ast
 
 
-struct_types = {}
 _LARGE_AGGREGATE_COPY_BYTES = 128
 # The bit-count builtins: the intrinsic and the C type of the operand.
 _BIT_COUNTS = {
@@ -195,10 +181,6 @@ class ConstIntValue:
         self.width = width
         self.is_unsigned = is_unsigned
 
-def _is_unsigned_names(names):
-    """Check if a type name list represents an unsigned type."""
-    return "unsigned" in names
-
 
 # Known unsigned type names (after typedef resolution)
 _UNSIGNED_TYPE_NAMES = frozenset(
@@ -218,32 +200,6 @@ _UNSIGNED_TYPE_NAMES = frozenset(
         "uint64_t",
     }
 )
-
-
-_PCC_VAARG_DECL_RE = re.compile(
-    r'^declare .+@(?:"__pcc_va_arg_\d+"|__pcc_va_arg_\d+)\(.+\)\n?', re.M
-)
-_PCC_VAARG_CALL_RE = re.compile(
-    r"^(?P<lhs>\s*%\S+)\s*=\s*call\s+"
-    r"(?P<rettype>[^()\s]+)\s+(?:\([^)]*\)\s+)?"
-    r'@(?:"(?P<qname>__pcc_va_arg_\d+)"|(?P<name>__pcc_va_arg_\d+))\('
-    r'(?P<argtype>.+?)\s+(?P<argval>%".+?"|%\S+)\)$',
-    re.M,
-)
-
-
-@dataclass(frozen=True)
-class IRTextRewrite:
-    name: str
-    count: int
-    reason: str
-
-    def as_dict(self):
-        return {
-            "name": self.name,
-            "count": self.count,
-            "reason": self.reason,
-        }
 
 
 def postprocess_ir_text_with_report(text):
@@ -1350,10 +1306,6 @@ class CCodeGenerator(
             return default
         return self._expr_ir_types.get(id(node), getattr(node, "ir_type", default))
 
-    def _either_unsigned(self, lhs, rhs):
-        """Check if either operand is unsigned (C promotion rules)."""
-        return self._is_unsigned_val(lhs) or self._is_unsigned_val(rhs)
-
     def _int_to_float(self, val, target_type):
         folded = convert_number(val, target_type, self._is_unsigned_val(val))
         if folded is not None:
@@ -2449,9 +2401,6 @@ class CCodeGenerator(
     def _wide_string_element_type(self):
         """The target's ``wchar_t``: 16 bits on Windows, 32 elsewhere."""
         return ir.IntType(builtin_scalar_layout(["wchar_t"], str(self.module.triple)).size * 8)
-
-    def _char_constant_value(self, raw):
-        return decode_c_character_constant(raw, str(self.module.triple))[0]
 
     def _char_constant_type_name(self, raw):
         return decode_c_character_constant(raw, str(self.module.triple))[1]

@@ -32,7 +32,6 @@ from .self_backend_aarch64_darwin_slots import (
     store_scalar_reg_to_value_slot_indexed,
     store_value_regs_to_value_slot,
 )
-from .self_backend_aarch64_darwin_regs import emit_add_offset
 from .self_backend_aarch64_darwin_symbols import asm_symbol
 from .self_backend_dynamic_alloca import (
     DYNAMIC_ALLOCA_INTRINSIC, STACK_RESTORE_INTRINSIC, STACK_SAVE_INTRINSIC,

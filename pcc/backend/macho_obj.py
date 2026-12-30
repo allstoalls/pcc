@@ -34,10 +34,8 @@ from typing import cast
 from . import macho_spec as spec
 from .self_backend_value_arena import CompilerIntArena
 from .precise_stackmap import (
-    ARCH_AARCH64,
     PreciseStackMapError,
     decode_stack_map,
-    function_address_offsets,
 )
 
 

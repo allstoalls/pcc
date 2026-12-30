@@ -188,16 +188,6 @@ def _type_of(obj) -> int:
     return load_i32(obj, 8)
 
 
-def _is_exception(obj) -> int:
-    if ptr_is_null(obj) != 0:
-        return 0
-    if is_tagged_int(obj):
-        return 0
-    if _type_of(obj) != PY_TYPE_EXC:        # PY_TYPE_EXC
-        return 0
-    return 1
-
-
 def _instance_like(obj) -> int:
     if ptr_is_null(obj) != 0:
         return 0

@@ -333,15 +333,6 @@ class PassPipeline:
         pipeline.add_high(NSWInferencePass())
         return pipeline
 
-    @classmethod
-    def with_tbaa(cls) -> PassPipeline:
-        """Full pipeline with TBAA metadata injection (experimental)."""
-        from pcc.frontends.c.passes.tbaa import TBAAPass
-
-        pipeline = cls.default()
-        pipeline.add_low(TBAAPass())
-        return pipeline
-
     def describe(self) -> str:
         lines = ["PassPipeline:"]
         lines.append("  HighTier (AST → PassContext):")

@@ -114,10 +114,6 @@ def from_f32_bits(bits: int) -> float:
     return struct.unpack("<f", struct.pack("<I", bits))[0]
 
 
-def pack_args(n: int, x_stride: int, y_stride: int, eps: float) -> bytes:
-    return struct.pack("<IIIf", n, x_stride, y_stride, eps)
-
-
 def rsqrt_f32(value: float) -> float:
     """The binary32 value nearest to ``1 / sqrt(value)`` for positive input."""
     with localcontext() as context:

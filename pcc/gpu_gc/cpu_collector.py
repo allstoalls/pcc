@@ -45,7 +45,6 @@ from dataclasses import dataclass, field
 from typing import Dict, List, Optional, Set
 
 from .substrate import (
-    LayoutClass,
     Page,
     PageState,
     Region,
@@ -130,9 +129,6 @@ class CpuCollector:
 
     def add_root(self, page: Page) -> None:
         self._roots.add(page.block_id.key())
-
-    def remove_root(self, page: Page) -> None:
-        self._roots.discard(page.block_id.key())
 
     def roots(self) -> Set[tuple]:
         return set(self._roots)

@@ -6,8 +6,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, Call, ClassDef, DictType, Expr, For, FuncDef, If, Name, StrLit, StrType, Try, While, With
-from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, Call, ClassDef, Expr, For, FuncDef, If, Name, StrLit, Try, While, With
 
 _I64 = ir.IntType(64)
 
@@ -302,17 +301,6 @@ class FormatLoweringMixin:
         )
         self._emit_post_call_err_check(span)
         return converted
-
-    def _emit_obj_format_call(self, value_expr: Expr, spec_expr: Expr) -> ir.Value:
-        value_obj = self._emit_as_object(value_expr)
-        spec_obj = self._emit_as_object(spec_expr)
-        result = self.builder.call(
-            self.runtime["py_obj_format"],
-            [value_obj, spec_obj],
-            name=self._fresh("format.obj"),
-        )
-        self._emit_post_call_err_check(getattr(value_expr, "span", None))
-        return result
 
     def _emit_obj_format_literal_spec(self, value_expr: Expr, spec: str) -> ir.Value:
         value_obj = self._emit_as_object(value_expr)

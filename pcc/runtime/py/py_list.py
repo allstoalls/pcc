@@ -1701,36 +1701,6 @@ def _native_body_py_list_contains(_native_inputs) -> int:
     return _list_equality_scan(lst, item, 0, -1, 0, load_i64(_native_inputs, 2 * 8))
 
 
-def _seq_len(seq) -> int:
-    if ptr_is_null(seq):
-        return -1
-    tag: int = _type_of(seq)
-    if tag == PY_TYPE_LIST:  # PY_TYPE_LIST
-        if not _list_is_sane(seq, -114):
-            return -1
-        return load_i64(seq, PYLISTOBJECT_LENGTH_OFFSET)
-    if tag == PY_TYPE_TUPLE:  # PY_TYPE_TUPLE
-        n: int = load_i64(seq, PYTUPLEOBJECT_LEN_OFFSET)
-        if n < 0 or n > 134217728:
-            _debug_bad_container(seq, -115)
-            return -1
-        return n
-    return -1
-
-
-def _seq_get_borrowed(seq, i: int):
-    tag: int = _type_of(seq)
-    if tag == PY_TYPE_LIST:  # PY_TYPE_LIST
-        if not _list_is_sane(seq, -116):
-            return null()
-        items = load_ptr(seq, PYLISTOBJECT_ITEMS_OFFSET)
-        return pcc_gc_load_ptr(seq, ptr_add(items, i * 8))
-    if tag == PY_TYPE_TUPLE:  # PY_TYPE_TUPLE
-        items = ptr_add(seq, PYTUPLEOBJECT_ITEMS_OFFSET)
-        return pcc_gc_load_ptr(seq, ptr_add(items, i * 8))
-    return null()
-
-
 @c_abi_export("py_raise_zero_slice_step")
 def py_raise_zero_slice_step() -> None:
     """ValueError for a zero slice step, as CPython's PySlice_Unpack raises."""

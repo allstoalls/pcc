@@ -292,54 +292,6 @@ def _sweep_victims(root, victims, *, dry_run, now, protected_paths=()):
     return removed, reclaimed
 
 
-def sweep_tree(
-    root: Path,
-    policy: RetentionPolicy,
-    depth: int,
-    *,
-    dry_run: bool = False,
-    now: float | None = None,
-) -> dict:
-    """Evict least-recently-used entries until ``root`` fits the low mark.
-
-    Deliberately shape-agnostic: these trees are pure caches keyed by a
-    content hash, so "oldest unused first" is the whole policy.  Entries
-    unused for longer than ``max_unused_days`` go regardless of size.
-    """
-    now = time.time() if now is None else now
-    rows = _entries_at_depth(root, depth)
-    total = sum(size for _used, size, _path in rows)
-    report = {
-        "root": str(root),
-        "entries": len(rows),
-        "bytes_before": total,
-        "removed": 0,
-        "reclaimed_bytes": 0,
-        "dry_run": bool(dry_run),
-    }
-    if not rows:
-        report["bytes_after"] = 0
-        return report
-
-    stale_cutoff = now - policy.max_unused_days * 86400.0
-    victims = [row for row in rows if row[0] < stale_cutoff]
-    keep = [row for row in rows if row[0] >= stale_cutoff]
-
-    remaining = sum(size for _u, size, _p in keep)
-    if remaining > policy.high_bytes:
-        for row in keep:                      # already oldest-first
-            if remaining <= policy.low_bytes:
-                break
-            victims.append(row)
-            remaining -= row[1]
-
-    report["removed"], report["reclaimed_bytes"] = _sweep_victims(
-        root, victims, dry_run=dry_run, now=now,
-    )
-    report["bytes_after"] = total - report["reclaimed_bytes"]
-    return report
-
-
 def user_cache_budget_bytes() -> tuple[int, int]:
     """Total byte budget for every pcc cache tree combined.
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from pcc.frontends.c.ssa.ir import SSABinaryOp, SSABinding, SSABranch, SSACast, SSACall, SSAFieldAddr, SSAFunction, SSAStore, SSAPhi, SSAReturn, SSALoad, SSAUnaryOp, SSAValue
+from pcc.frontends.c.ssa.ir import SSABinaryOp, SSABranch, SSACast, SSACall, SSAFieldAddr, SSAFunction, SSAStore, SSAPhi, SSAReturn, SSALoad, SSAUnaryOp, SSAValue
 
 
 @dataclass(slots=True)

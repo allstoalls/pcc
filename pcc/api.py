@@ -17,7 +17,7 @@ from typing import Any, Sequence
 
 from pcc.driver.cli_contract import DEFAULT_PUBLIC_BACKEND
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
-from pcc.driver.project import TranslationUnit, collect_translation_units, translation_unit_include_dirs
+from pcc.driver.project import TranslationUnit, collect_translation_units
 
 
 # ---------------------------------------------------------------------------

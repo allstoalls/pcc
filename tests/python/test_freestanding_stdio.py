@@ -19,9 +19,6 @@ POSIX_HOST = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 STDIO_SOURCE = REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_stdio.py"
-ALLOCATOR_SOURCE = (
-    REPO_ROOT / "pcc" / "runtime" / "py" / "freestanding_allocator.py"
-)
 
 
 @pytest.fixture(autouse=True)
@@ -31,10 +28,6 @@ def _admitted_runtime_archive(monkeypatch, pcc_runtime_archive):
     runtime, which admitted_runtime checks the same way."""
     if not os.environ.get("PCC_RUNTIME_ARCHIVE"):
         monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
-
-
-def _compile_stdio_ir(tmp_path: Path) -> Path:
-    return runtime_ir(STDIO_SOURCE, tmp_path / "freestanding_stdio.ll")
 
 
 def _build_stdio_object(tmp_path: Path) -> Path:

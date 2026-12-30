@@ -8,7 +8,7 @@ code makes status drift testable instead of leaving it as prose.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Dict, Iterable, Tuple
+from typing import Dict
 
 MODE_NATIVE_STATIC = "native_static"
 MODE_NATIVE_DYNAMIC = "native_dynamic"

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.passes.base import FunctionAnalysisPass
-from pcc.frontends.c.passes.context import OverflowFlag, PassContext
+from pcc.frontends.c.passes.context import PassContext
 
 
 class NSWInferencePass(FunctionAnalysisPass):

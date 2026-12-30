@@ -17,14 +17,10 @@ _Call = Call
 _ClassDef = ClassDef
 _Compare = Compare
 _Continue = Continue
-_Delete = Delete
 _DictExpr = DictExpr
-_DynType = DynType
 _ExprStmt = ExprStmt
-_ExprStmt2 = ExprStmt
 _For = For
 _FuncDef = FuncDef
-_GL = Global
 _Global = Global
 _If = If
 _IfExpr = IfExpr
@@ -42,8 +38,6 @@ _Raise = Raise
 _Return = Return
 _Slice = Slice
 _Subscript = Subscript
-_TopImport = Import
-_TopImportFrom = ImportFrom
 _Try = Try
 _TupleExpr = TupleExpr
 _UnaryOp = UnaryOp
@@ -726,29 +720,6 @@ def filter_self_capture_names(names, original_name, hoisted_name):
     return tuple(out)
 
 
-def body_reads_self_walk(x):
-    if isinstance(x, _Name) and x.ident == "self":
-        return True
-    for slot in _dataclass_field_names(x):
-        v = _dataclass_field_value(x, slot, None)
-        if isinstance(v, tuple):
-            for it in v:
-                if body_reads_self_walk(it):
-                    return True
-        else:
-            if body_reads_self_walk(v):
-                return True
-    return False
-
-
-def body_reads_self(stmts):
-    """Return True if any Name(ident='self') appears read in ``stmts``."""
-    for s in stmts:
-        if body_reads_self_walk(s):
-            return True
-    return False
-
-
 def body_uses_name_walk(
     x,
     target,
@@ -1044,91 +1015,6 @@ def body_uses_name_as_value(stmts, target_name):
         if isinstance(s, _FuncDef) and s.name == target_name:
             continue
         if body_uses_name_walk(s, target_name):
-            return True
-    return False
-
-
-def body_returns_name_walk_block(block, target):
-    for s in block:
-        if isinstance(s, _FuncDef):
-            continue
-        if (
-            isinstance(s, _Return)
-            and isinstance(s.value, _Name)
-            and s.value.ident == target
-        ):
-            return True
-        if isinstance(s, (_If, _While, _For)):
-            if body_returns_name_walk_block(
-                s.body, target
-            ) or body_returns_name_walk_block(
-                s.else_body,
-                target,
-            ):
-                return True
-            continue
-        if isinstance(s, _Try):
-            if body_returns_name_walk_block(s.body, target):
-                return True
-            for h in s.handlers:
-                if body_returns_name_walk_block(
-                    _dataclass_field_value(h, "body", ()),
-                    target,
-                ):
-                    return True
-            if body_returns_name_walk_block(
-                s.else_body,
-                target,
-            ) or body_returns_name_walk_block(
-                s.finally_body,
-                target,
-            ):
-                return True
-            continue
-        if isinstance(s, _With):
-            if body_returns_name_walk_block(s.body, target):
-                return True
-    return False
-
-
-def body_returns_name(stmts, target_name):
-    return body_returns_name_walk_block(stmts, target_name)
-
-
-def body_augassigns_free_name_walk(x, local_names):
-    if isinstance(x, _AugAssign) and isinstance(x.target, _Name):
-        if not name_in(local_names, x.target.ident):
-            return True
-    for slot in _dataclass_field_names(x):
-        v = _dataclass_field_value(x, slot, None)
-        if isinstance(v, tuple):
-            for it in v:
-                if body_augassigns_free_name_walk(it, local_names):
-                    return True
-        else:
-            if body_augassigns_free_name_walk(v, local_names):
-                return True
-    return False
-
-
-def body_augassigns_free_name(fd, excluded):
-    """Return True if the nested def mutates a free variable."""
-    param_names = []
-    for a in fd.args:
-        if a.name != "":
-            append_name_once(param_names, a.name)
-    assigned_names = []
-    for s in fd.body:
-        if isinstance(s, _Assign):
-            for t in s.targets:
-                if isinstance(t, _Name):
-                    append_name_once(assigned_names, t.ident)
-    local = []
-    extend_names_once(local, param_names)
-    extend_names_once(local, assigned_names)
-
-    for s in fd.body:
-        if body_augassigns_free_name_walk(s, local):
             return True
     return False
 

@@ -7,7 +7,7 @@ from pcc.ir.compat import ir_c as ir
 from pcc.frontends.c.codegen.c_declaration_state import CodegenError, is_thread_local_storage
 from pcc.frontends.c.codegen.c_layout import is_complex_ir_type
 from pcc.frontends.c.codegen.c_layout import is_struct_ir_type as _is_struct_ir_type
-from pcc.frontends.c.codegen.c_types import get_ir_type, int8_t, int32_t, int64_t
+from pcc.frontends.c.codegen.c_types import int8_t, int32_t, int64_t
 from pcc.frontends.c.ast import c_ast as c_ast
 
 

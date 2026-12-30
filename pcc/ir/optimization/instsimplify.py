@@ -250,20 +250,6 @@ def _try_int(token: str) -> object:
         return None
 
 
-def _normalize_unsigned(value: object, ty: str) -> object:
-    width = _bit_width(ty)
-    if width <= 0:
-        return value
-    return unsigned_value(value, width)
-
-
-def _normalize_signed(value: object, ty: str) -> object:
-    width = _bit_width(ty)
-    if width <= 0:
-        return value
-    return signed_value(value, width)
-
-
 def _is_neg_one(token: str, ty: str) -> bool:
     t = token.strip()
     if t == "-1":

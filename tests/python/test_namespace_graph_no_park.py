@@ -12,7 +12,6 @@ ROOT=Path(__file__).parents[2]/'pcc/runtime/py'
 # pcc_tls_thread_state_py: no-park depth (bits 0-23), graph-lock depth
 # (bits 24-47), scheduler lock held (48), registered (49).
 NO_PARK_MASK=(1<<24)-1
-GRAPH_UNIT=1<<24
 SCHEDULER_HELD=1<<48
 REGISTERED=1<<49
 

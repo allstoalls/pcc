@@ -30,7 +30,7 @@
 
 [pcc/backend/](../../pcc/backend) 的切层原则写在 `self_backend_parse.py` 的模块文档里:文本 LLVM IR 的处理逻辑归目标无关层所有,"解析结果应当被今天的 AArch64 Darwin 与以后的 x86_64 Linux 复用,而不是每个目标重新实现一遍 IR 文本处理"。`self_backend.py` 本身只剩一个十几行的兼容门面(老的单文件后端曾住在这里)。
 
-**解析层**(`self_backend_parse.py`)是一组按行匹配的正则:`_ALLOCA_RE`、`_STORE_RE`、`_BINOP_RE`、`_ICMP_RE`、`_CALL_RE`、`_GEP_RE`、`_PHI_RE`……`parse_self_backend_module()` 产出 `ParsedModule`(triple、全局、函数),函数体由 `_parse_blocks()` 切成带标签的基本块,每行经 `_parse_instruction()` 归一化为 `ParsedInstr(kind, data)` 元组,终结子单独走 `_parse_terminator()`。两个细节值得点名,因为 13.7 的案例研究会回到它们:其一,`split_top_level()` 是唯一合法的逗号切分器——它跟踪花括号/方括号/尖括号/圆括号/引号深度,保证 `{ i64, i64 }` 这样的聚合类型不会被字段逗号撕开;其二,常量表达式(`getelementptr` 常量、`inttoptr` 常量、嵌套 cast)被 `decode_value_token()` 归一化成 `gepconst:base:offset`、`gep0:base`、`inttoptrconst:N` 这样的前缀小语言,发射层据此免于再碰原始文本。无法归一的形状照例抛 `BackendUnavailable`;`check_simple_symbol_name()` 把符号面限制在简单 C 标识符。
+**解析层**(`self_backend_parse.py`)按行解析:一部分指令用正则匹配(`_ALLOCA_RE`、`_STORE_RE`、`_CALL_RE`、`_PHI_RE`……),整数运算和比较等高频指令由 `_parse_binop_instruction()`、`_parse_icmp_instruction()` 这样的手写函数切分。`parse_self_backend_module()` 产出 `ParsedModule`(triple、全局、函数),函数体由 `_parse_blocks()` 切成带标签的基本块,每行经 `_parse_instruction()` 归一化为 `ParsedInstr(kind, data)` 元组,终结子单独走 `_parse_terminator()`。两个细节值得点名,因为 13.7 的案例研究会回到它们:其一,`split_top_level()` 是唯一合法的逗号切分器——它跟踪花括号/方括号/尖括号/圆括号/引号深度,保证 `{ i64, i64 }` 这样的聚合类型不会被字段逗号撕开;其二,常量表达式(`getelementptr` 常量、`inttoptr` 常量、嵌套 cast)被 `decode_value_token()` 归一化成 `gepconst:base:offset`、`gep0:base`、`inttoptrconst:N` 这样的前缀小语言,发射层据此免于再碰原始文本。无法归一的形状照例抛 `BackendUnavailable`;`check_simple_symbol_name()` 把符号面限制在简单 C 标识符。
 
 **数据模型**(`self_backend_ir.py`)围绕 `TypeDesc` 展开:一个 frozen dataclass 同时承担类型描述与布局代数——`slot_size`(内存中的存储尺寸,含结构体字段对齐折叠)、`value_slot_size` / `value_align`(SSA 值槽位用的最小 4 字节版本)、`field_offset()`、`aggregate_member_info()`(沿索引链算出成员类型与字节偏移,供 `extractvalue`/`insertvalue`/GEP 共用)。`ParsedFunction` 携带发射所需的全部账本:`value_types`、`value_slots`、`alloca_slots`、`block_map`、`hidden_sret_slot`、`frame_size`。
 
@@ -79,13 +79,13 @@ Darwin 的变参偏离标准 AAPCS64,这里如实跟随平台:**变参一律入�
 
 ### 序言、返回与终结子(`_prologue.py`、`_returns.py`、`_terminators.py`)
 
-序言是教科书形状:`stp x29, x30, [sp, #-16]!`、`mov x29, sp`、按 `frame_size` 调栈,然后把寄存器参数逐个存入各自槽位、栈参数经 `emit_fixed_stack_arg_load()` 搬入槽位、间接聚合参数按指针拷贝整块(`copy_address_to_slot()`)。`emit_return_terminator()` 分两路:间接聚合返回从 `hidden_sret_slot` 取回 x8 传来的缓冲地址,把返回值整块拷过去(零初始化与字面量各有快路);标量返回 `materialize_value()` 到 0 号寄存器(x0/w0/s0/d0)。两路共用 `emit_epilogue()`:还栈、`ldp x29, x30, [sp], #16`、`ret`。`unreachable` 发 `brk #0`。
+序言是教科书形状:`stp x29, x30, [sp, #-16]!`、`mov x29, sp`、按 `frame_size` 调栈,然后把寄存器参数逐个存入各自槽位、栈参数经 `emit_fixed_stack_arg_load()` 搬入槽位、间接聚合参数按指针拷贝整块(`copy_address_to_value_slot()`)。`emit_return_terminator()` 分两路:间接聚合返回从 `hidden_sret_slot` 取回 x8 传来的缓冲地址,把返回值整块拷过去(零初始化与字面量各有快路);标量返回 `materialize_value()` 到 0 号寄存器(x0/w0/s0/d0)。两路共用 `emit_epilogue()`:还栈、`ldp x29, x30, [sp], #16`、`ret`。`unreachable` 发 `brk #0`。
 
 phi 的处理值得单独一段,因为它是这个"无寄存器分配"模型里唯一的并行语义点。phi 在解析层就与普通指令分离(`ParsedBlock.phis`),发射时由**边**负责:`emit_branch_terminator()` 在跳转前调 `emit_phi_assignments()`;条件分支两条边目标不同,`emit_cond_branch_terminator()` 为假边造一个 `block_edge_label()` 标签块,各自完成各自的 phi 拷贝再跳真正的目标;`switch` 以"逐 case 比较 + 每边一个 phi 准备块"的链式形状发射——没有跳转表,这是当下子集的诚实形状。`emit_phi_assignments()` 内部处理经典的并行拷贝问题:若所有 phi 都是标量且来源不引用任何目的值,逐个直接存入;否则在 sp 下开一块临时区,先把全部来源值写进临时区、再统一搬入目的槽——两阶段隔离读与写,环形依赖(`a, b = b, a` 的 IR 形态)不会被串行覆盖破坏。
 
 ### 单指令发射(`_memory.py`、`_compute.py`、`_ops.py`、`_slots.py`、`_mem.py`、`_addr.py`)
 
-`emit_memory_instruction()` 负责 `alloca`(编译期已折入帧布局,运行期零指令)与 `load`/`store`。每条都有一个快路:指针就是本函数 `alloca` 且类型吻合时,直接对帧槽位做 `stur`/`ldur`,免去地址物化;否则 `materialize_pointer()` 进 x9 再经 `store_value_to_address()`/`load_value_from_address()`。大聚合的存取退化为块拷贝(`copy_slot_to_slot()`、`copy_address_to_slot()`),`_mem.py` 按尺寸选 opcode(`ldurb`/`ldurh`/`ldur`,8/4/2/1 字节块逐级递减拼出任意尺寸的 `aggregate_copy_chunks()`)。
+`emit_memory_instruction()` 负责 `alloca`(编译期已折入帧布局,运行期零指令)与 `load`/`store`。每条都有一个快路:指针就是本函数 `alloca` 且类型吻合时,直接对帧槽位做 `stur`/`ldur`,免去地址物化;否则 `materialize_pointer()` 进 x9 再经 `store_value_to_address()`/`load_value_from_address()`。大聚合的存取退化为块拷贝(`copy_slot_to_slot_parts()`、`copy_address_to_value_slot()`),`_mem.py` 按尺寸选 opcode(`ldurb`/`ldurh`/`ldur`,8/4/2/1 字节块逐级递减拼出任意尺寸的 `aggregate_copy_chunks()`)。
 
 `emit_compute_instruction()` 是大分派:binop、icmp/fcmp、cast、select、freeze、extractvalue/insertvalue、向量子集(insertelement/extractelement/shufflevector 与逐 lane 的向量算术)、va_arg、GEP、call。标量路径全部遵守同一节奏——操作数 materialize 进 x9/x10,结果算进 x11,`store_reg_to_slot()` 写回。其中藏着一个与第 4 章符号性主题同源的细节:窄整数(i8/i16/i1)在槽位里**不保持规范的符号扩展形态**,而是在符号敏感的使用点重新规范化——`emit_compute_instruction()` 对 `sdiv`/`srem`/`ashr` 与有符号比较(`slt`/`sle`/`sgt`/`sge`)先对两个操作数调 `sign_extend_int_reg()`(`sxtb`/`sxth`,i1 用 `and`+`neg`)再发计算。C 代码生成层的教训(符号性元数据丢失)在这里被结构性规避:符号语义由 IR 指令种类携带,后端在用点付出重扩展的代价,换取槽位表示的单一性。
 

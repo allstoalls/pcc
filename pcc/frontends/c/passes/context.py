@@ -25,13 +25,6 @@ class AllocStrategy(Enum):
     REGISTER_HINT = auto()  # alloca, but hint LLVM to promote
 
 
-class OverflowFlag(Enum):
-    NONE = auto()
-    NSW = auto()    # no signed wrap
-    NUW = auto()    # no unsigned wrap
-    NSW_NUW = auto()  # both
-
-
 @dataclass
 class VarInfo:
     """Per-variable analysis results, keyed by (func_name, var_name)."""
@@ -318,9 +311,6 @@ class PassContext:
                     f"failures={metric.failures} time_ms={metric.total_time_ms}"
                 )
         return "\n".join(lines)
-
-    def dump_log(self) -> str:
-        return "\n".join(str(e) for e in self.log)
 
 
 @dataclass

@@ -36,9 +36,6 @@ def _repo_root() -> Path:
 REPO = _repo_root()
 GENERATOR = REPO / "scripts" / "gen_port_abi_constants.py"
 GENERATED = REPO / "pcc" / "runtime" / "py" / "py_abi_constants.py"
-GENERATED_EXPORTS = (
-    REPO / "pcc" / "frontends" / "python" / "codegen" / "port_abi_exports.py"
-)
 
 PUBLIC_TYPE_TAGS: dict[str, int] = {
     "PY_TYPE_NONE": 0,

@@ -12,25 +12,6 @@ FOLD_CONSTANT = "constant"
 FOLD_POISON = "poison"
 FOLD_UNSUPPORTED = "unsupported"
 
-C_INTEGER_BINARY_OPS = (
-    "+",
-    "-",
-    "*",
-    "/",
-    "%",
-    "<<",
-    ">>",
-    "&",
-    "|",
-    "^",
-    "==",
-    "!=",
-    "<",
-    "<=",
-    ">",
-    ">=",
-)
-
 
 def _unsigned(value: int, width: int) -> int:
     return int(value) & ((1 << width) - 1)

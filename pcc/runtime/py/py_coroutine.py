@@ -1215,13 +1215,6 @@ def _continuation_slot_count_from_map(frame_map) -> int:
     return 0
 
 
-def _continuation_chunk_slots(cont):
-    chunk = load_ptr(cont, 24)
-    if ptr_is_null(chunk):
-        return null()
-    return load_ptr(chunk, 16)
-
-
 def _continuation_frame_map(cont):
     chunk = load_ptr(cont, 24)
     if ptr_is_null(chunk):

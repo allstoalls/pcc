@@ -193,15 +193,6 @@ def _codegen_worker_environment(
     return environment
 
 
-def _run_codegen_worker(worker: Path, manifest: Path, *, assembly_only: bool) -> int:
-    completed = subprocess.run(
-        [str(worker), "--pcc-python-multi-codegen-worker", str(manifest)],
-        check=False,
-        env=_codegen_worker_environment(assembly_only=assembly_only),
-    )
-    return int(completed.returncode)
-
-
 def _result_path_from_worker_manifest(path: Path) -> Path:
     lines = path.read_text(encoding="utf-8").splitlines()
     if len(lines) < 2 or lines[0] != "pcc.frontends.python.codegen_worker.v4":

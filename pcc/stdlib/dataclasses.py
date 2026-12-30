@@ -37,7 +37,6 @@ except NotImplementedError:
     _HAS_RUNTIME = False
 
 # dataclass() and field() have parameters with these names.
-_text_of = repr
 _type_of = type
 
 
@@ -344,16 +343,6 @@ def _set_new_attribute(cls, name, function):
         return True
     setattr(cls, name, _set_qualname(cls, function, name))
     return False
-
-
-def _init_fields(cls):
-    """The Fields that the ``__init__`` of a compiled dataclass takes, in the
-    order of its parameters; None for another class."""
-    if not (_HAS_RUNTIME and _own_member(cls, "__pcc_dataclass_fields__")):
-        return None
-    accepted = [item for item in _declared_of(cls).values()
-                if item.init and item._field_type is not _FIELD_CLASSVAR]
-    return [item for item in accepted if not item.kw_only] + [item for item in accepted if item.kw_only]
 
 
 def _init_function(cls, declared, frozen, has_post_init):

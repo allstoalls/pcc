@@ -5,8 +5,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Attr, Call, ClassType, DictType, DynType, Expr, ListExpr, ListType, Name, SetType, StrType, TupleExpr, TupleType
-from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.py_ast import Attr, Call, Expr, ListExpr, Name, TupleExpr
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_SET
 from pcc.frontends.python.codegen.errors import L1CodegenError
 
@@ -659,21 +658,6 @@ class SetLoweringMixin:
             return new_set
         return None
 
-    def _emit_set_union_values(
-        self,
-        lhs: ir.Value,
-        rhs: ir.Value,
-    ) -> ir.Value:
-        new_set = self.builder.call(
-            self.runtime["py_set_new"],
-            [],
-            name=self._fresh("set.union"),
-        )
-        self.builder.call(self.runtime["py_set_update"], [new_set, lhs])
-        self._emit_post_call_err_check()
-        self.builder.call(self.runtime["py_set_update"], [new_set, rhs])
-        self._emit_post_call_err_check()
-        return new_set
     def _spread_into_set(self, dst_set: ir.Value, src_expr: "Expr") -> None:
         """Update from the actual iterator protocol, independent of type hints."""
         dst_root = self._enter_container_temp_root(dst_set, self._fresh("set.spread.dst"))

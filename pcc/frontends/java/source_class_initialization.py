@@ -160,12 +160,6 @@ def blank_static_final_plan(program):
     return plan
 
 
-def is_class_variable_initialization(field):
-    """Whether a checked static field is initialized by step 9."""
-    return ("static" in field.modifiers and field.initializer is not None
-            and field.constant is None and field.string_constant is None)
-
-
 class ClassInitializationAnalyzer:
     """Mixin used only by ClassAnalyzer, never the native static analyzer."""
 

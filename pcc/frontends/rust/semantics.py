@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
-from .syntax import ConstItem, Enumeration, Expr, Function, Record, RustError, StaticItem, Token
+from .syntax import Enumeration, Expr, Function, Record, RustError, StaticItem, Token
 from .standard_enums import RESULT, STANDARD_ENUM_IDS, STANDARD_ENUM_TYPES
 from .types import (
     CORE_PHANTOM_DATA, INTEGER_TYPES, RUST_CHAR, RUST_U8, STATIC_STR, STR_POINTEE, ClosureType, DynTrait, FixedArrayType, ProjectedParameter, SharedReference, TupleType, TypeApplication, TypeParameter, integer_bits,

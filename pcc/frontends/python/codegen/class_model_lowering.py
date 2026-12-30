@@ -6,7 +6,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Attr, Call, ClassDef, ClassType, DynType, Expr, FuncDef, ImportFrom, ListExpr, Name, Return, StrLit, TupleExpr, TupleType
+from pcc.frontends.python.py_ast import Attr, Call, ClassDef, ClassType, Expr, FuncDef, ImportFrom, ListExpr, Name, Return, StrLit, TupleExpr, TupleType
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.class_override_index import CLASS_ATTRIBUTE_NAMES
 from pcc.frontends.python.pipeline_closed_world import resolve_class_base_export

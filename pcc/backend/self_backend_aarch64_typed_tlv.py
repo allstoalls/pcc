@@ -26,13 +26,6 @@ _SAVE_ORDER = ((0, _X0), (16, _X16), (17, _X17), (30, _X30))
 _EMITTED_FRAME = 48
 _EMITTED_NZCV_SLOT = 32
 
-# Directives that may appear between a function's instructions and change no
-# register. Any other directive (a section switch, data) ends its code.
-_CODE_DIRECTIVES = (
-    ".p2align", ".align", ".globl", ".private_extern", ".alt_entry",
-    ".cfi_", ".loc ", ".pcc_memory_pair_barrier_",
-)
-
 _NO_REGISTERS = frozenset({"nop", "bti", "dmb", "dsb", "isb", "hint", "yield", "b"})
 _LR_SIGNING = frozenset({
     "paciasp", "pacibsp", "autiasp", "autibsp", "xpaclri",

@@ -52,9 +52,6 @@ _FLOAT_OPS = {
     "/": lambda a, b: a / b if b != 0.0 else None,
 }
 
-# Powers of 2 for strength reduction
-_POW2 = {1 << i: i for i in range(64)}
-
 
 class _Canonicalizer(ASTTransformer):
     """Single-pass bottom-up canonicalization."""

@@ -17,7 +17,7 @@ from pcc.ir.compat import ir_c as ir
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.codegen.c_declaration_state import CodegenError
-from pcc.frontends.c.codegen.c_types import int8_t, int32_t, int64_t
+from pcc.frontends.c.codegen.c_types import int32_t, int64_t
 
 ELEMENTS = c_ast.VectorType.ELEMENTS
 COMPARISONS = ("==", "!=", "<", "<=", ">", ">=")

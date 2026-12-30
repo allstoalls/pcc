@@ -8,7 +8,6 @@ from pcc.ir.compat import ir
 
 from pcc.frontends.python.py_ast import (
     Attr,
-    BinOp,
     BoolLit,
     BoolType,
     Call,

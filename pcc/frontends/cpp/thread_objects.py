@@ -114,7 +114,6 @@ def destroy_at_exit(parser, statements, coord):
 
 def functions(parser):
     """The definitions behind the uses of this unit's variables."""
-    from pcc.frontends.cpp.heap_allocation import _call
     if not parser.thread_functions:
         return []
     result, enter = [], None

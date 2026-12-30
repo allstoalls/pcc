@@ -142,49 +142,6 @@ def _tmp(builder: ir.IRBuilder, hint: str) -> str:
     return f"{hint}.{id(builder._block):x}"
 
 
-def is_object_type(ty: Type) -> bool:
-    """True if ``ty`` must be represented as ``PyObject*`` at runtime."""
-    if _type_name_in(
-        ty,
-        (
-            "str",
-            "bytes",
-            "bytearray",
-            "memoryview",
-            "list",
-            "dict",
-            "tuple",
-            "set",
-            "frozenset",
-            "None",
-            "complex",
-        ),
-    ):
-        return True
-    return isinstance(
-        ty,
-        (
-            StrType,
-            BytesType,
-            ByteArrayType,
-            MemoryViewType,
-            ListType,
-            DictType,
-            TupleType,
-            SetType,
-            NoneType,
-            ComplexType,
-        ),
-    )
-
-
-def is_native_type(ty: Type) -> bool:
-    """True if ``ty`` has a native LLVM-IR scalar representation."""
-    if _type_name_in(ty, ("int", "float", "bool")):
-        return True
-    return isinstance(ty, (IntType, FloatType, BoolType))
-
-
 # Static float headers share the generated runtime ABI.
 _PY_FLAG_IMMORTAL = 1
 
@@ -765,8 +722,6 @@ def _stash_overflow_slot(builder: ir.IRBuilder) -> ir.Value:
 
 
 __all__ = [
-    "is_object_type",
-    "is_native_type",
     "marshal_to_object",
     "marshal_from_object",
 ]

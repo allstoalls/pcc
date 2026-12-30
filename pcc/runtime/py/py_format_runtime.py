@@ -172,7 +172,6 @@ pcc_numeric_shortest_f64 = extern(
 )
 strtod_c = extern("strtod", (c_ptr, c_ptr), c_double)
 pow_c = extern("pow", (c_double, c_double), c_double)
-rint_c = extern("rint", (c_double,), c_double)
 hypot_c = extern("hypot", (c_double, c_double), c_double)
 
 
@@ -1104,29 +1103,6 @@ def py_complex_from_parts(real, imag):
     if real_kind == _COMPLEX_PART_COMPLEX:
         result_imag = result_imag + load_f64(parts, _COMPLEX_REAL_IM)
     return py_complex_new(result_real, result_imag)
-
-
-def _find_byte(text, value: int) -> int:
-    i: int = 0
-    while load_i8(text, i) != 0:
-        if (load_i8(text, i) & 255) == value:
-            return i
-        i = i + 1
-    return -1
-
-
-def _parse_decimal_exponent(text, start: int) -> int:
-    sign: int = 1
-    if load_i8(text, start) == 45:
-        sign = -1
-        start = start + 1
-    elif load_i8(text, start) == 43:
-        start = start + 1
-    value: int = 0
-    while load_i8(text, start) >= 48 and load_i8(text, start) <= 57:
-        value = value * 10 + load_i8(text, start) - 48
-        start = start + 1
-    return value * sign
 
 
 def _pow10_i64(exponent: int) -> int:

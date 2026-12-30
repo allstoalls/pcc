@@ -20,7 +20,7 @@ from .generics import PRIMITIVES
 from .source_dependencies import CompiledSourceLibrary
 from .syntax import (
     ConstItem, CrateSelfAlias, Enumeration, ExternalCrateAlias,
-    Function, Module, ModuleBody, Record, RustError, StaticItem, Trait,
+    Function, Module, ModuleBody, Record, StaticItem, Trait,
 )
 from .types import CORE_PHANTOM_DATA, TypeApplication
 from .standard_enums import (STANDARD_ENUM_MODULES, STANDARD_ENUM_TYPES, STANDARD_ENUM_VARIANTS,

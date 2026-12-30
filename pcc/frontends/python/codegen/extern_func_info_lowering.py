@@ -9,7 +9,6 @@ from pcc.frontends.python.py_ast import Arg, Attr, Call, DynType, FuncDef, Name,
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.str_default_cells import str_default_cell_expr
 
-_DYN = DynType(name="dyn")
 _NATIVE_DEFAULT_FUNC_SENTINEL = "__pcc_native_default_func_ref__"
 _NATIVE_DEFAULT_GLOBAL_SENTINEL = "__pcc_native_default_global_ref__"
 

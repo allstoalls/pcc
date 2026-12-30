@@ -448,7 +448,6 @@ PyMem_Malloc = extern("PyMem_Malloc", (c_int64,), c_ptr)
 PyMem_Free = extern("PyMem_Free", (c_ptr,), c_void)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 PyErr_NoMemory = extern("PyErr_NoMemory", (), c_ptr)
-strcmp_c = extern("strcmp", (c_ptr, c_ptr), c_int32)
 
 
 def _utf8_codepoint_len(ch: int) -> int:
@@ -548,16 +547,6 @@ def _ucs4_len(text) -> int:
         i = load_i64(pos_slot, 0)
         count += 1
     return count
-
-
-def _clamp_index(index: int, length: int) -> int:
-    if index < 0:
-        index = index + length
-        if index < 0:
-            return 0
-    if index > length:
-        return length
-    return index
 
 
 @c_abi_typed_export("PyUnicode_DecodeASCII", "ptr", ("ptr", "i64", "ptr"))

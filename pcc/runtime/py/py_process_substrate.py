@@ -83,10 +83,6 @@ def _none():
     return global_load_ptr("py_None")
 
 
-def _empty_str():
-    return py_str_new(cstr(""), 0)
-
-
 def _empty_bytes():
     return py_bytes_new(cstr(""), 0)
 

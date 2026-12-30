@@ -3,7 +3,6 @@
 from .self_backend_aarch64_darwin_mem import (
     emitted_memory_instruction_line,
     emitted_branch_line,
-    emitted_move_register_line,
     emitted_scalar_register_line,
     emitted_scalar_immediate_line,
     emitted_addsub_immediate_line,

@@ -13,7 +13,7 @@ from pcc.frontends.go.callables import CallableType
 from pcc.frontends.go.managed_objects import static_string_plan
 from pcc.frontends.go.records import StructType, underlying
 from pcc.frontends.go.types import (
-    ArrayType, PointerType, SliceType, Results, result_types, integer_bits, integer_signed, is_string,
+    ArrayType, PointerType, SliceType, Results, integer_bits, integer_signed, is_string,
     is_error_interface, is_float, is_pointer, is_unsafe_pointer, float_bits,
 )
 from pcc.frontends.go.unsafe_ops import (

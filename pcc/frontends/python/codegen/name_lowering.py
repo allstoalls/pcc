@@ -16,11 +16,10 @@ from pcc.frontends.python.builtin_function_values import (
     builtin_function_value_name_exists,
     builtin_function_value_names,
 )
-from pcc.frontends.python.py_ast import BoolType, ByteArrayType, BytesType, Call, ClassType, ComplexType, DictType, DynType, FloatType, IntType, ListType, MemoryViewType, Name, NoneType, StrLit, StrType, TupleType, Type
+from pcc.frontends.python.py_ast import Call, DynType, IntType, Name, StrLit, StrType
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_name_uses_module_lookup, is_builtin_name
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_CLASS_KINDS
-from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.replaced_builtins import live_name
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BOOL,
@@ -708,38 +707,6 @@ class NameLoweringMixin:
         )
         self._note_owned_object_value(fn_obj)
         return fn_obj
-
-    def _static_runtime_type_name(self, ty: Type) -> Optional[str]:
-        if isinstance(ty, StrType):
-            return "str"
-        if isinstance(ty, BytesType):
-            return "bytes"
-        if isinstance(ty, ByteArrayType):
-            return "bytearray"
-        if isinstance(ty, MemoryViewType):
-            return "memoryview"
-        if isinstance(ty, BoolType):
-            return "bool"
-        if isinstance(ty, IntType):
-            return "int"
-        if isinstance(ty, FloatType):
-            return "float"
-        if isinstance(ty, ComplexType):
-            return "complex"
-        if isinstance(ty, ListType):
-            return "list"
-        if isinstance(ty, DictType):
-            return "dict"
-        if isinstance(ty, TupleType):
-            return "tuple"
-        if isinstance(ty, NoneType):
-            return "NoneType"
-        if isinstance(ty, ClassType):
-            # Class types (including exceptions) are subclassable; their dynamic type at
-            # runtime can differ from the static type. We return None so that
-            # type(obj).__name__ resolves dynamically at run time.
-            return None
-        return None
 
     def _emit_owned_module_name_lookup(self, expr, builtin_fallback_tag=-1, builtin_fallback=False):
         """Read a live module binding into a NEW owner, preserving NameError.

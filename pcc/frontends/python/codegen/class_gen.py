@@ -49,7 +49,6 @@ from __future__ import annotations
 from pcc.frontends.python.codegen.class_body_scope import (
     class_body_frame_name, delegate_class_frame, enter_class_body_frame, leave_class_body_frame,
 )
-from pcc.frontends.python.codegen.generator_lowering import emit_function_auto_park_role
 from pcc.frontends.python.codegen.hoist_boxing import closure_boxed_parameters
 from pcc.frontends.python.private_names import mangle_private_name as _mangle_private_name
 from pcc.frontends.python.codegen.code_descriptors import (
@@ -109,7 +108,6 @@ from pcc.frontends.python.py_ast import (
     Assign,
     Attr,
     AugAssign,
-    BinOp,
     BoolExpr,
     BoolLit,
     BoolType,
@@ -137,7 +135,6 @@ from pcc.frontends.python.py_ast import (
     ListExpr,
     ListType,
     MemoryViewType,
-    Module as AstModule,
     module_assigned_attribute_names,
     Name,
     NoneLit,
@@ -1183,34 +1180,6 @@ def _classgen_emit_container_literal_fallback(parent, expr):
     return None
 
 
-def _classgen_i32_index_constant(idx: int) -> ir.Constant:
-    if idx == 0:
-        return ir.Constant(_I32, 0)
-    if idx == 1:
-        return ir.Constant(_I32, 1)
-    if idx == 2:
-        return ir.Constant(_I32, 2)
-    if idx == 3:
-        return ir.Constant(_I32, 3)
-    if idx == 4:
-        return ir.Constant(_I32, 4)
-    if idx == 5:
-        return ir.Constant(_I32, 5)
-    if idx == 6:
-        return ir.Constant(_I32, 6)
-    if idx == 7:
-        return ir.Constant(_I32, 7)
-    return ir.Constant(_I32, idx)
-
-
-def _classgen_expr_has_func(expr) -> bool:
-    try:
-        func = expr.func
-    except AttributeError:
-        return _classgen_str_eq(_node_kind_name(expr), "Call")
-    return func is not None
-
-
 def _classgen_emit_dynamic_attr_value(
     parent,
     expr,
@@ -1436,20 +1405,6 @@ def _classgen_builder_call(builder, fn, args):
             (args[0], args[1], args[2], args[3], args[4], args[5], args[6]),
         )
     return builder.call(fn, args)
-
-
-def _classgen_fn_type_or_none(fn):
-    fty = getattr(fn, "ftype", None)
-    if fty is not None:
-        return fty
-    fty = getattr(fn, "function_type", None)
-    if fty is not None:
-        return fty
-    ty = getattr(fn, "type", None)
-    pointee = getattr(ty, "pointee", None)
-    if pointee is not None and getattr(pointee, "return_type", None) is not None:
-        return pointee
-    return None
 
 
 def _classgen_fn_ref(fn) -> str:
@@ -2007,43 +1962,6 @@ def _classgen_recent_value_ref_text(builder, start_index: int) -> str:
             return line[:eq]
         i -= 1
     return ""
-
-
-def _classgen_recent_attr_call_matches(builder, start_index: int, ref: str) -> bool:
-    if not ref:
-        return False
-    count = IRBuilder_current_instruction_count(builder)
-    i = start_index
-    prefix = ref + " = "
-    while i < count:
-        line = IRBuilder_instruction_text_at(builder, i)
-        if line.startswith(prefix):
-            if ("py_instance_get_field" in line or "py_obj_getattr" in line
-                    or "py_obj_get_declared_field" in line):
-                return True
-        i += 1
-    return False
-
-
-def _classgen_cname_const_ref(classgen, name: str) -> str:
-    data = _classgen_utf8_byte_values(name) + [0]
-    n = len(data)
-    arr_ty = ir.ArrayType(_I8, n)
-    gv_name = classgen._fresh(".classgen.attr.name")
-    gv = ir.GlobalVariable(classgen.parent.module, arr_ty, name=gv_name)
-    gv.linkage = "internal"
-    gv.global_constant = True
-    gv.initializer = ir.Constant(arr_ty, data)
-    gv_name = getattr(gv, "name", "")
-    if not gv_name:
-        return "null"
-    return (
-        "getelementptr inbounds (["
-        + str(n)
-        + " x i8], ptr @"
-        + gv_name
-        + ", i32 0, i32 0)"
-    )
 
 
 def _classgen_emit_discarded_call(
@@ -8445,29 +8363,6 @@ class ClassLowering:
             name=self._fresh(".fnames"),
         )
 
-    def _global_cstring(self, s: str) -> ir.GlobalVariable:
-        """Intern a ``const char[N]`` global (not just a pointer).
-
-        Distinct from :meth:`_cname_ptr` in that it returns the *GV*
-        rather than an i8* — suitable for building constant initializer
-        arrays of pointers.
-        """
-        # Reuse the _cname_pool storage (they hold the same shape).
-        existing = self._cname_pool.get(s)
-        if existing is None:
-            data = self.parent._utf8_byte_values(s) + [0]
-            arr_ty = ir.ArrayType(_I8, len(data))
-            base = self._fresh(f".cstr.{s}")
-            if base in self.parent.module.globals:
-                base = self._fresh(".cstr")
-            gv = ir.GlobalVariable(self.parent.module, arr_ty, name=base)
-            gv.linkage = "internal"
-            gv.global_constant = True
-            gv.initializer = ir.Constant(arr_ty, data)
-            self._cname_pool[s] = gv
-            existing = gv
-        return existing
-
     def _load_bases_array(
         self, class_name: str, base_values: list[ir.Value]
     ) -> ir.Value:
@@ -8975,12 +8870,6 @@ class ClassLowering:
         if live_namespace and not _classgen_ir_type_is_pointer(value.type):
             self.parent._gc_release(obj, "class.attribute.box")
         return True
-
-    def class_global(self, class_name: str) -> Optional[ir.GlobalVariable]:
-        info = self.classes.get(class_name)
-        if info is None:
-            return None
-        return info.global_var
 
     # ------------------------------------------------------ self.attr emit
 

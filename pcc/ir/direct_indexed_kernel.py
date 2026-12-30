@@ -18,7 +18,6 @@ from pcc.backend.self_backend_call_flags import classify_call_flags
 from pcc.backend.self_backend_ir import (
     ArgInfo,
     I1,
-    IndexedCallPlane,
     ParsedFunction,
     ParsedModule,
     PARSED_INSTRUCTION_KIND_ALLOCA,
@@ -31,8 +30,6 @@ from pcc.backend.self_backend_ir import (
     PARSED_INSTRUCTION_KIND_ICMP,
     PARSED_INSTRUCTION_KIND_LOAD,
     PARSED_INSTRUCTION_KIND_LOAD_ATOMIC,
-    PARSED_INSTRUCTION_KIND_RET,
-    PARSED_INSTRUCTION_KIND_RET_VOID,
     PARSED_INSTRUCTION_KIND_SELECT,
     PARSED_INSTRUCTION_KIND_STORE,
     PARSED_INSTRUCTION_KIND_STORE_ATOMIC,

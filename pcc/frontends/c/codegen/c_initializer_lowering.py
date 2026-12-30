@@ -14,7 +14,7 @@ from pcc.frontends.c.codegen.c_declaration_state import CodegenError
 from pcc.frontends.c.codegen.c_layout import BitFieldRef
 from pcc.frontends.c.codegen.c_layout import is_complex_ir_type
 from pcc.frontends.c.codegen.c_layout import is_struct_ir_type as _is_struct_ir_type
-from pcc.frontends.c.codegen.c_types import int8_t, int32_t, int64_t, voidptr_t
+from pcc.frontends.c.codegen.c_types import int8_t, int64_t, voidptr_t
 from pcc.frontends.c.ast import c_ast as c_ast
 
 
@@ -35,36 +35,6 @@ class _UnionMember(c_ast.Constant):
 
 
 class CInitializerLoweringMixin:
-    def _build_const_array_init(self, init_list, array_type, elem_ir_type):
-        """Build a constant initializer for a global array."""
-        actual_elem = (
-            array_type.element if isinstance(array_type, ir.ArrayType) else elem_ir_type
-        )
-        values = []
-        for expr in init_list.exprs:
-            if isinstance(expr, c_ast.InitList):
-                sub_type = actual_elem
-                values.append(
-                    self._build_const_array_init(expr, sub_type, elem_ir_type)
-                )
-            else:
-                try:
-                    val = self._eval_const_numeric(expr)
-                    c = self._ir_constant_from_value(actual_elem, val)
-                    str(c)  # verify serializable
-                    values.append(c)
-                except Exception as exc:
-                    raise ValueError(
-                        "constant array initializer element could not be lowered"
-                    ) from exc
-        try:
-            result = ir.Constant(array_type, values)
-            str(result)  # verify
-            return result
-        except Exception as exc:
-            raise ValueError(
-                "constant array initializer could not be constructed"
-            ) from exc
 
     def _zero_initializer(self, ir_type):
         if isinstance(ir_type, ir.PointerType):

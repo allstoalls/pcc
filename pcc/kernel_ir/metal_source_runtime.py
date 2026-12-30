@@ -10,7 +10,6 @@ produced metallib artifact.
 from __future__ import annotations
 
 lazy import ctypes
-import hashlib
 import json
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass

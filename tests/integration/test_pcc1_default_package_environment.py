@@ -13,9 +13,6 @@ from scripts.verify_nolibpython import linked_libraries
 
 REPO = Path(__file__).resolve().parents[2]
 
-_PCC1_GATE_PATH = Path(
-    os.environ.get("PCC1_BINARY", str(REPO / "build" / "bootstrap" / "pcc1"))
-).expanduser()
 pytestmark = [
     pytest.mark.integration,
     pytest.mark.pcc_gate(probe="pcc1"),

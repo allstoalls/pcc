@@ -16,7 +16,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from enum import Enum
 
-from pcc.frontends.c.ssa.ir import SSABinaryOp, SSABlock, SSABranch, SSACall, SSACast, SSAConstant, SSAFunction, SSAJump, SSALoad, SSAPhi, SSAReturn, SSAStore, SSASwitch, SSAUnaryOp, SSAValue
+from pcc.frontends.c.ssa.ir import SSABinaryOp, SSABlock, SSABranch, SSACall, SSACast, SSAConstant, SSAFunction, SSALoad, SSAPhi, SSAReturn, SSAStore, SSASwitch, SSAUnaryOp, SSAValue
 
 
 class LoopPhiKind(str, Enum):

@@ -926,16 +926,6 @@ def _native_array_tile_reps(shape, values, dtype: str, reps, diagnostics):
     return [[], [], dtype]
 
 
-def _native_array_tile(shape, values, dtype: str, tile_text: str, diagnostics):
-    return _native_array_tile_reps(
-        shape,
-        values,
-        dtype,
-        _native_array_parse_shape(tile_text),
-        diagnostics,
-    )
-
-
 def _native_array_roll(
     shape, values, dtype: str, shift_text: str, axis_text: str, diagnostics
 ):

@@ -5,7 +5,6 @@ from . import BackendUnavailable
 from .self_backend_aarch64_darwin_mem import (
     emitted_system_register_line,
     emitted_scalar_register_line,
-    emitted_scalar_immediate_line,
     emitted_addsub_register_line,
     emitted_addsub_immediate_line,
     emitted_fixed_instruction_line,

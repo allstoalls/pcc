@@ -15,7 +15,7 @@ Two questions have two answers here:
   sources that can change what the compiler makes of a Python module: the
   modules it can load for that (``source_closure``). A C++ or Rust frontend
   edit is outside, a module that a code generator imports inside a function
-  is inside. ``program_compiler_sha256`` is that question for a program's
+  is inside. ``current_program_compiler_sha256`` is that question for a program's
   modules, whose own sources the cache keys bind.
 """
 
@@ -272,12 +272,6 @@ def program_compiler_files(tree: SourceTree) -> list[str]:
     return sorted(files)
 
 
-def program_compiler_sha256(root: str | Path | None = None) -> str:
-    """Identity of the host compiler behind a program's kept objects."""
-    tree = SourceTree(repo_root() if root is None else Path(root).resolve())
-    return tree.framed_sha256(program_compiler_files(tree))
-
-
 _IDENTITY_RECORD_SCHEMA = "pcc.runtime-compiler-identity.v1"
 _IDENTITY_RECORD_DIRECTORY = "pcc/runtime/build_owned"
 # A file written while its timestamp still equals an earlier write's would keep
@@ -358,7 +352,7 @@ def current_runtime_compiler_sha256(root: str | Path | None = None, record_direc
 
 
 def current_program_compiler_sha256(root: str | Path | None = None, record_directory: str = "") -> str:
-    """``program_compiler_sha256``, recorded like the runtime's identity."""
+    """Hash of ``program_compiler_files``, recorded like the runtime's identity."""
     return _current_identity(root, record_directory, "program-compiler-identity-", program_compiler_files)
 
 

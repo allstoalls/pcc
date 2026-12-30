@@ -26,12 +26,9 @@ from .self_backend_aarch64_darwin_regalloc import (
 from .self_backend_aarch64_darwin_regs import emit_add_offset, emit_stack_adjust
 from .self_backend_aarch64_darwin_slots import (
     copy_address_to_address,
-    copy_address_to_slot,
     copy_address_to_value_slot,
     load_value_from_address,
-    store_reg_to_slot,
     store_reg_to_value_slot,
-    store_value_regs_to_slot,
     store_value_regs_to_value_slot,
     store_value_to_address,
     zero_address,
@@ -55,7 +52,6 @@ from .self_backend_kernel import (
     TYPE_KIND_ARRAY,
     TYPE_KIND_FP,
     TYPE_KIND_INT,
-    TYPE_KIND_PTR,
     TYPE_KIND_STRUCT,
     get_indexed_function_kernel,
 )

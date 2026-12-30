@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 import re
-from typing import Iterable
 
 
 _DEFINE_RE = re.compile(r"^\s*define\b.*@([A-Za-z0-9_.$-]+)\s*\(")

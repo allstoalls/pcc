@@ -7,7 +7,7 @@ usable from host Python, pcc-compiled Python, and later typed fast paths.
 """
 from __future__ import annotations
 
-from typing import Callable, Generic, Iterator, TypeVar, Union, overload
+from typing import Callable, Generic, Iterator, TypeVar, Union
 
 T = TypeVar("T")
 U = TypeVar("U")

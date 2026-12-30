@@ -2078,12 +2078,6 @@ class OwnedMergedSourceView:
             self.compact_relocation_rows(section), ordered, False,
         )
 
-    def iter_compact_relocations(self, section, *, ordered=True):
-        """Final executable's four consumed fields, without dict projection."""
-        return self._iter_section_relocations(
-            self.compact_relocation_rows(section), ordered, True,
-        )
-
     def compact_relocation_rows(self, section) -> bytes:
         """Validated private 12-byte rows for the final executable consumer."""
         index = section.get("_pcc_source_index")

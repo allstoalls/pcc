@@ -7,7 +7,6 @@ from .aarch64_fp_immediates import direct_fp_immediate_literal
 from .self_backend_aarch64_darwin_mem import (
     emitted_fp_immediate_line,
     emitted_scalar_register_line,
-    emitted_scalar_immediate_line,
     emitted_addsub_immediate_line,
     emitted_addsub_register_line,
     emitted_move_register_line,

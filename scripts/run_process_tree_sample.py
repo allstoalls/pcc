@@ -398,27 +398,6 @@ def _process_command(pid: int, *, timeout_s: float = 0.25) -> str:
     return run.stdout.strip()
 
 
-def _tree_rows(
-    root_pid: int,
-    table: dict[int, tuple[int, int, str]],
-) -> dict[int, tuple[int, int, str]]:
-    children: dict[int, list[int]] = {}
-    for pid, (ppid, _rss, _command) in table.items():
-        children.setdefault(ppid, []).append(pid)
-    selected: dict[int, tuple[int, int, str]] = {}
-    pending = [root_pid]
-    while pending:
-        pid = pending.pop()
-        if pid in selected:
-            continue
-        row = table.get(pid)
-        if row is None:
-            continue
-        selected[pid] = row
-        pending.extend(children.get(pid, ()))
-    return selected
-
-
 def _termination_process_states(timeout_s: float) -> dict[int, str] | None:
     """Read liveness within the remaining grace, excluding exited zombies."""
     try:

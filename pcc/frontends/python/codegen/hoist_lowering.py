@@ -6,7 +6,7 @@ import os
 import sys
 from dataclasses import replace as _replace
 
-from pcc.frontends.python.py_ast import Arg, Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, Break, Call, ClassDef, ClassType, Compare, Continue, Delete, DictExpr, DictType, DynType, ExceptHandler, Expr, ExprStmt, FloatLit, FloatType, For, FuncDef, FuncType, Global, If, IfExpr, Import, ImportFrom, IntLit, IntType, Lambda, ListExpr, ListType, Module, Name, Nonlocal, NoneLit, NoneType, Pass, Raise, Return, Slice, SourceSpan, Stmt, StrLit, StrType, Subscript, Try, TupleExpr, TupleType, Type, UnaryOp, While, With
+from pcc.frontends.python.py_ast import Arg, Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, Break, Call, ClassDef, Compare, Continue, Delete, DictExpr, DynType, ExprStmt, For, FuncDef, Global, If, IfExpr, Import, ImportFrom, IntLit, IntType, Lambda, ListExpr, ListType, Name, Nonlocal, Pass, Raise, Return, Slice, StrLit, StrType, Subscript, Try, TupleExpr, UnaryOp, While, With
 
 _Assign = Assign
 _Attr = Attr
@@ -20,18 +20,14 @@ _Compare = Compare
 _Continue = Continue
 _Delete = Delete
 _DictExpr = DictExpr
-_DynType = DynType
 _ExprStmt = ExprStmt
-_ExprStmt2 = ExprStmt
 _For = For
 _FuncDef = FuncDef
-_GL = Global
 _Global = Global
 _If = If
 _IfExpr = IfExpr
 _Import = Import
 _ImportFrom = ImportFrom
-_ImportFromStmt = ImportFrom
 _ImportStmt = Import
 _Lambda = Lambda
 _ListExpr = ListExpr
@@ -44,7 +40,6 @@ _Return = Return
 _Slice = Slice
 _Subscript = Subscript
 _TopImport = Import
-_TopImportFrom = ImportFrom
 _Try = Try
 _TupleExpr = TupleExpr
 _UnaryOp = UnaryOp
@@ -52,7 +47,7 @@ _While = While
 _With = With
 _DYN = DynType(name="dyn")
 
-from pcc.frontends.python.codegen.hoist_analysis import _PY_BUILTINS_NS, _dataclass_field_names, _dataclass_field_value, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt, append_name_once, body_augassigns_free_name, body_reads_self, body_returns_name, body_uses_name_as_value, clone_funcdef, copy_name_map, copy_names, extend_names_once, filter_capture_names, filter_self_capture_names, hoist_stat_inc, is_discard_capture_name, module_may_need_hoist_fast, name_in, update_name_map, write_hoist_profile
+from pcc.frontends.python.codegen.hoist_analysis import _PY_BUILTINS_NS, _dataclass_field_names, _dataclass_field_value, _import_names_from_stmt, _is_import_from_stmt, _is_import_stmt, append_name_once, body_uses_name_as_value, clone_funcdef, copy_name_map, extend_names_once, filter_capture_names, filter_self_capture_names, hoist_stat_inc, is_discard_capture_name, module_may_need_hoist_fast, name_in, update_name_map, write_hoist_profile
 from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_READ,
     CELL_UNBOUND,
@@ -1406,12 +1401,6 @@ class _HoistLoweringPass:
                     append_name_once(excluded_prescan, v[0])
                 else:
                     append_name_once(excluded_prescan, v)
-
-            def sibling_funcdef(name):
-                for sibling_stmt in stmts:
-                    if isinstance(sibling_stmt, _FuncDef) and sibling_stmt.name == name:
-                        return sibling_stmt
-                return None
 
             def sibling_effective_free_names(fd, seen_names):
                 cache_key = _hoist_cache_key("effective", fd)

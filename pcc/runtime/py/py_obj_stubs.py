@@ -4817,27 +4817,6 @@ def _str_lit1(b0: int):
     return out
 
 
-def _str_lit2(b0: int, b1: int):
-    buf = py_mem_alloc(3)
-    store_i8(buf, 0, b0)
-    store_i8(buf, 1, b1)
-    store_i8(buf, 2, 0)
-    out = py_str_new(buf, 2)
-    py_mem_free(buf)
-    return out
-
-
-def _str_lit3(b0: int, b1: int, b2: int):
-    buf = py_mem_alloc(4)
-    store_i8(buf, 0, b0)
-    store_i8(buf, 1, b1)
-    store_i8(buf, 2, b2)
-    store_i8(buf, 3, 0)
-    out = py_str_new(buf, 3)
-    py_mem_free(buf)
-    return out
-
-
 def _bool_text(value):
     # Both spellings are immortal Python literals. A NEW reference to one
     # of them needs neither an allocation nor a refcount update.

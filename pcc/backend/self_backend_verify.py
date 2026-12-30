@@ -17,7 +17,6 @@ import sys
 from . import BackendUnavailable
 from .self_backend_analysis import (
     is_local_value_ref,
-    terminator_used_values,
 )
 from .self_backend_ir import (
     I1,
@@ -52,9 +51,7 @@ from .self_backend_ir import (
     PARSED_INSTRUCTION_KIND_UNREACHABLE,
     PARSED_INSTRUCTION_KIND_VA_ARG,
     PARSED_INSTRUCTION_KINDS,
-    ParsedBlock,
     ParsedFunction,
-    ParsedInstr,
     ParsedModule,
     TypeDesc,
     text_key_names_equal,
@@ -132,35 +129,6 @@ def _fail(check: str, func: ParsedFunction, detail: str) -> None:
     raise BackendUnavailable(
         f"self IR verifier [{check}] in {func.name!r}: {detail}"
     )
-
-
-def _types_match(left: TypeDesc, right: TypeDesc) -> bool:
-    # Opaque and typed LLVM pointers share one machine representation in the
-    # current subset.  The parser intentionally retains a pointee when one was
-    # written, but that spelling is not an operand mismatch under opaque ptr.
-    if left.is_ptr and right.is_ptr:
-        return True
-    if left.kind != right.kind:
-        return False
-    if left.is_void:
-        return True
-    if left.is_int or left.is_fp:
-        return left.width == right.width
-    if left.is_array:
-        return (
-            left.count == right.count
-            and left.elem is not None
-            and right.elem is not None
-            and _types_match(left.elem, right.elem)
-        )
-    if left.is_struct:
-        if left.name or right.name:
-            return left.name == right.name
-        return len(left.fields) == len(right.fields) and all(
-            _types_match(left_field, right_field)
-            for left_field, right_field in zip(left.fields, right.fields)
-        )
-    return False
 
 
 def _storage_only_float_type_id(kernel: IndexedFunctionKernel, type_id: int) -> bool:
@@ -336,14 +304,6 @@ def _type_id_is_i1(kernel: IndexedFunctionKernel, type_id: int) -> bool:
     return header.first == TYPE_KIND_INT and header.second == 1
 
 
-def _is_i1(value_type: TypeDesc) -> bool:
-    return value_type.is_int and value_type.width == 1
-
-
-def _is_int(value_type: TypeDesc) -> bool:
-    return value_type.is_int
-
-
 def _is_int_lane(value_type: TypeDesc) -> bool:
     return value_type.is_int or (
         value_type.is_array
@@ -358,17 +318,6 @@ def _is_fp_lane(value_type: TypeDesc) -> bool:
         and value_type.elem is not None
         and value_type.elem.is_fp
     )
-
-
-def _block_index(
-    blocks: list[ParsedBlock],
-    buckets: dict[int, list[int]],
-    name: str,
-) -> int:
-    for index in buckets.get(_stable_text_key(name), []):
-        if text_key_names_equal(blocks[index].name, name):
-            return index
-    return -1
 
 
 def _definition_get(
@@ -503,19 +452,6 @@ def _instruction_result_type_parts(kind_id: int, data: tuple) -> TypeDesc | None
     if kind_id == PARSED_INSTRUCTION_KIND_CALL:
         return data[1]
     return None
-
-
-def _successor_names(term: ParsedInstr) -> tuple[str, ...]:
-    if term.kind == "br":
-        return (term.data[0],)
-    if term.kind == "br_cond":
-        return (term.data[1], term.data[2])
-    if term.kind == "switch":
-        return (
-            term.data[2],
-            *(target for _case_value, target in term.data[3]),
-        )
-    return ()
 
 
 def _build_cfg(

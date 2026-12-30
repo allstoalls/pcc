@@ -17,7 +17,6 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_COMPLEX,
     PY_TYPE_DICT,
     PY_TYPE_FLOAT,
-    PY_TYPE_FUNC,
     PY_TYPE_INSTANCE,
     PY_TYPE_INT,
     PY_TYPE_LIST,

@@ -32,7 +32,6 @@ sys.path.insert(0, str(REPO))
 def _grammar_hash() -> str:
     """Hash the p_* method bodies so CI can detect "grammar edited
     without freeze regeneration" situations."""
-    import ast
     import inspect
     from pcc.frontends.c.parse.c_parser import CParser  # noqa: E402
 

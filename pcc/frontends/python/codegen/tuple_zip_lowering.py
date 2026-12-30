@@ -6,38 +6,9 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Attr, Call, ClassType, DynType, ListExpr, ListType, TupleExpr, TupleType
-from pcc.frontends.python.codegen.bootstrap_trace import bootstrap_trace_enabled
-from pcc.frontends.python.codegen import marshal
+from pcc.frontends.python.py_ast import Attr, Call
 
 _I64 = ir.IntType(64)
-
-
-def _expr_kind(expr: object) -> str:
-    return type(expr).__name__
-
-
-def _expr_elems(expr: object):
-    try:
-        return expr.elems
-    except AttributeError:
-        return None
-
-
-def _is_literal_tuple_or_list(expr: object) -> bool:
-    if isinstance(expr, (ListExpr, TupleExpr)):
-        return True
-    kind = _expr_kind(expr)
-    if kind not in ("ListExpr", "TupleExpr"):
-        return False
-    return _expr_elems(expr) is not None
-
-
-def _dict_key_type(ty: object):
-    try:
-        return ty.key
-    except AttributeError:
-        return DynType(name="dyn")
 
 
 class TupleZipLoweringMixin:

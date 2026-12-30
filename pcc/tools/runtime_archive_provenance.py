@@ -539,10 +539,6 @@ def _require_regular_archive(archive_path: Path) -> None:
         )
 
 
-def _archive_members(archive_path: Path, *, ar: str) -> list[str]:
-    return list(_extract_archive_members(archive_path, ar=ar))
-
-
 def _extract_archive_members(
     archive_path: Path, *, ar: str, expected_archive_sha256: str | None = None,
 ) -> dict[str, str]:

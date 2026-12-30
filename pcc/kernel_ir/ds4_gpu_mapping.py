@@ -225,9 +225,6 @@ class Ds4ToPccLifetimeAdapter:
         self._live_owner(tensor)
         self._recorded_owner_ids.add(tensor._owner_id)
 
-    def flush_commands(self) -> PccFenceToken:
-        return self._submit_recorded(continue_recording=True)
-
     def signal_selected_readback_ready(self) -> int:
         fence = self._submit_recorded(continue_recording=True)
         self._events[fence.fence_id] = fence
@@ -264,20 +261,6 @@ class Ds4ToPccLifetimeAdapter:
             byte_offset=tensor.byte_offset + offset,
             nbytes=nbytes,
             event_value=event_value,
-        )
-
-    def tensor_read(
-        self, tensor: PccTensorSlice, *, offset: int, nbytes: int
-    ) -> PccTensorReadbackWindow:
-        owner = self._live_owner(tensor)
-        if owner.last_fence is not None and not owner.last_fence.completed:
-            raise Ds4GpuMappingError("tensor readback requires a completed fence")
-        self._validate_window(tensor, offset, nbytes)
-        return PccTensorReadbackWindow(
-            handle_id=tensor.buffer.handle_id,
-            byte_offset=tensor.byte_offset + offset,
-            nbytes=nbytes,
-            event_value=None,
         )
 
     def tensor_contents(self, tensor: PccTensorSlice) -> dict[str, object]:

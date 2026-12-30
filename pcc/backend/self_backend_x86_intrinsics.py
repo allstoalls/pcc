@@ -43,8 +43,7 @@ def unwind_mark_lines(func):
 
 def emit(func, dest, ret_type, callee, args, windows=False):
     from .self_backend_x86_64_linux import (
-        _materialize_value, _reg_alias, _store_reg_to_slot, _slot_addr,
-        _value_label, _reg_name,
+        _materialize_value, _reg_alias, _store_reg_to_slot, _value_label, _reg_name,
     )
     from .self_backend_x86_float_intrinsics import emit as emit_float
     result = emit_float(func, dest, ret_type, callee, args, windows=windows)

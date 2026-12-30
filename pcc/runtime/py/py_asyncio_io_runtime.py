@@ -302,12 +302,6 @@ def _bytes_length(value) -> int:
     return -1
 
 
-def _is_retryable(error: int) -> int:
-    if error == -4 or error == -11 or error == -35:
-        return 1
-    return 0
-
-
 def _send_all_raw(fd: int, data, length: int) -> int:
     sent: int = 0
     while sent < length:

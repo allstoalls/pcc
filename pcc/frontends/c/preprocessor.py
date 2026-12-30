@@ -223,36 +223,6 @@ def _destringize(spelling):
     return spelling.replace('\\"', '"').replace("\\\\", "\\")
 
 
-# System headers silently ignored (libc functions auto-declared from LIBC_FUNCTIONS)
-SYSTEM_HEADERS = {
-    "stdio.h",
-    "stdlib.h",
-    "string.h",
-    "strings.h",
-    "ctype.h",
-    "math.h",
-    "time.h",
-    "unistd.h",
-    "fcntl.h",
-    "errno.h",
-    "assert.h",
-    "stdarg.h",
-    "stddef.h",
-    "stdint.h",
-    "stdbool.h",
-    "limits.h",
-    "float.h",
-    "signal.h",
-    "setjmp.h",
-    "locale.h",
-    "inttypes.h",
-    "iso646.h",
-    "wchar.h",
-    "wctype.h",
-    "sys/types.h",
-    "sys/stat.h",
-}
-
 # Clang-compatible feature-test operators. Conditional token rescan recognizes
 # them even when a macro supplies the operator. Each operator owns its operand's
 # expansion rules. Answers come from pcc's capabilities: keyword-backed C11
@@ -281,64 +251,6 @@ _C_QUERIED_BUILTINS = frozenset((
     "__builtin_pcc_slot_value",
     "__builtin_isfinite", "__builtin_isinf", "__builtin_isnan", "__builtin_signbit",
 ))
-
-BUILTIN_DEFINES = {
-    "NULL": "0",
-    "EOF": "(-1)",
-    "EXIT_SUCCESS": "0",
-    "EXIT_FAILURE": "1",
-    "RAND_MAX": "2147483647",
-    "INT_MAX": "2147483647",
-    "INT_MIN": "(-2147483647-1)",
-    "CHAR_BIT": "8",
-    "CHAR_MAX": "127",
-    "UCHAR_MAX": "255",
-    "SHRT_MAX": "32767",
-    "USHRT_MAX": "65535",
-    "UINT_MAX": "4294967295",
-    "LONG_MAX": "9223372036854775807",
-    "ULONG_MAX": "18446744073709551615",
-    "LLONG_MAX": "9223372036854775807",
-    "LLONG_MIN": "(-9223372036854775807-1)",
-    "ULLONG_MAX": "18446744073709551615",
-    "SIZE_MAX": "18446744073709551615",
-    "INTPTR_MAX": "9223372036854775807",
-    "FLT_MAX": "3.402823466e+38",
-    "DBL_MAX": "1.7976931348623158e+308",
-    "FLT_MIN": "1.175494351e-38",
-    "DBL_MIN": "2.2250738585072014e-308",
-    "FLT_MANT_DIG": "24",
-    "DBL_MANT_DIG": "53",
-    "FLT_MAX_EXP": "128",
-    "DBL_MAX_EXP": "1024",
-    "HUGE_VAL": "1e309",
-    "HUGE_VALF": "1e39f",
-    "true": "1",
-    "false": "0",
-    "__STDC__": "1",
-    "__STDC_VERSION__": "201112",
-}
-
-# Type definitions injected before user code (like stddef.h / stdint.h)
-TYPE_PREAMBLE = """
-typedef long size_t;
-typedef long ssize_t;
-typedef long ptrdiff_t;
-typedef long intptr_t;
-typedef unsigned long uintptr_t;
-typedef void *va_list;
-typedef long long intmax_t;
-typedef unsigned long long uintmax_t;
-typedef int sig_atomic_t;
-typedef int wchar_t;
-typedef int wint_t;
-typedef long off_t;
-typedef long clock_t;
-typedef long time_t;
-typedef int pid_t;
-typedef unsigned int mode_t;
-typedef char FILE;
-"""
 
 
 class _CppExprError(Exception):

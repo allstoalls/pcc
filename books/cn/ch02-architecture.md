@@ -62,7 +62,7 @@ if __name__ == "__main__":
     bootstrap_cli_sys_argv_exit()
 ```
 
-这是自举链的入口——[scripts/bootstrap.sh](../../scripts/bootstrap.sh) 的三个阶段编译的就是 [pcc/__main__.py](../../pcc/__main__.py)。[pcc/driver/cli_bootstrap.py](../../pcc/driver/cli_bootstrap.py)(约七千行)是 pcc1/pcc2/pcc3 实际运行的 CLI:Python 输入由这个二进制自己编译;C 与项目输入按其帮助文本所述"delegated to the full host pcc CLI"(可用 `PCC_HOST_PCC` 覆盖宿主入口);`--pytest` 子命令让 pcc1 启动仓库测试套件(委托 `env -u LC_ALL uv run pytest` 并设置 `PCC1_BINARY`,使 pcc1 专属用例拿到当前二进制)。
+这是自举链的入口——[scripts/bootstrap.sh](../../scripts/bootstrap.sh) 的三个阶段编译的就是 [pcc/__main__.py](../../pcc/__main__.py)。[pcc/driver/cli_bootstrap.py](../../pcc/driver/cli_bootstrap.py)(约七千行)是 pcc1/pcc2/pcc3 实际运行的 CLI:Python 输入由这个二进制自己编译;C 与项目输入由 `_run_c_cli()` 在同一进程内交给完整的 pcc CLI,pcc1 自带 C 前端,不借助宿主 pcc;`--pytest` 子命令让 pcc1 启动仓库测试套件(委托 `env -u LC_ALL uv run pytest` 并设置 `PCC1_BINARY`,使 pcc1 专属用例拿到当前二进制)。
 
 为什么不让 `cli_core` 直接当自举入口?因为两者的依赖闭包不同。`cli_core` 要 import `CEvaluator`、`project.py` 等 C 路径模块,那是一个今天还编译不了自己的闭包;`cli_bootstrap` 的闭包被刻意收窄到 Python 流水线加委托逻辑。多文件自举编译则由 [scripts/pcc_multi.py](../../scripts/pcc_multi.py) 入口承担——它包装 `pipeline.compile_python_multi`,而且自身用 `pcc.extern` 写退出逻辑,同样是按"将被 pcc 编译"的标准书写的。
 

@@ -329,10 +329,6 @@ def copy_address_to_slot_parts(
     return lines
 
 
-def copy_address_to_slot(src_addr_reg: str, slot: SlotInfo) -> list[str]:
-    return copy_address_to_slot_parts(src_addr_reg, slot.offset, slot.type)
-
-
 def copy_address_to_value_slot(
     src_addr_reg: str, func: ParsedFunction, value_name: str
 ) -> list[str]:
@@ -361,30 +357,6 @@ def copy_slot_to_address_parts(
     return lines
 
 
-def copy_slot_to_address(slot: SlotInfo, dst_addr_reg: str) -> list[str]:
-    return copy_slot_to_address_parts(slot.offset, slot.type, dst_addr_reg)
-
-
-def copy_value_slot_to_address(
-    func: ParsedFunction, value_name: str, dst_addr_reg: str
-) -> list[str]:
-    if func.indexed_slot_projection:
-        slot_id = parsed_function_value_slot_id(func, value_name)
-        kernel = func.indexed_kernel
-        return copy_slot_to_address_parts(
-            kernel.slot_offset(slot_id),
-            kernel.type_desc(kernel.slot_type_id(slot_id)),
-            dst_addr_reg,
-            func,
-        )
-    return copy_slot_to_address_parts(
-        parsed_function_value_slot_offset(func, value_name),
-        parsed_function_value_slot_type(func, value_name),
-        dst_addr_reg,
-        func,
-    )
-
-
 def copy_slot_to_slot_parts(
     src_offset: int,
     src_type: TypeDesc,
@@ -396,35 +368,6 @@ def copy_slot_to_slot_parts(
     lines.extend(emit_slot_base_address_parts(dst_offset, "x13"))
     lines.extend(copy_address_to_address("x12", "x13", src_type.slot_size, func))
     return lines
-
-
-def copy_slot_to_slot(src_slot: SlotInfo, dst_slot: SlotInfo) -> list[str]:
-    return copy_slot_to_slot_parts(
-        src_slot.offset, src_slot.type, dst_slot.offset, dst_slot.type
-    )
-
-
-def copy_value_slot_to_value_slot(
-    func: ParsedFunction, src_name: str, dst_name: str
-) -> list[str]:
-    if func.indexed_slot_projection:
-        src_slot_id = parsed_function_value_slot_id(func, src_name)
-        dst_slot_id = parsed_function_value_slot_id(func, dst_name)
-        kernel = func.indexed_kernel
-        return copy_slot_to_slot_parts(
-            kernel.slot_offset(src_slot_id),
-            kernel.type_desc(kernel.slot_type_id(src_slot_id)),
-            kernel.slot_offset(dst_slot_id),
-            kernel.type_desc(kernel.slot_type_id(dst_slot_id)),
-            func,
-        )
-    return copy_slot_to_slot_parts(
-        parsed_function_value_slot_offset(func, src_name),
-        parsed_function_value_slot_type(func, src_name),
-        parsed_function_value_slot_offset(func, dst_name),
-        parsed_function_value_slot_type(func, dst_name),
-        func,
-    )
 
 
 def zero_address(addr_reg: str, size: int, func: ParsedFunction | None = None) -> list[str]:

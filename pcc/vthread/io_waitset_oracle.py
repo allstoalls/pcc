@@ -79,7 +79,7 @@ sequence.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional
 
 # POSIX poll event bits, matching pcc_vthread_fd_ready's use of poll(2).
 POLLIN = 0x0001
@@ -147,9 +147,6 @@ class WaitResult:
 
     ready: List[ReadyEvent] = field(default_factory=list)
     timed_out: List[int] = field(default_factory=list)  # fds
-
-    def woken_fds(self) -> List[int]:
-        return [e.fd for e in self.ready] + list(self.timed_out)
 
 
 class IOWaitSet:

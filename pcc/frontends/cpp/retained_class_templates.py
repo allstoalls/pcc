@@ -25,7 +25,7 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.deduced_results import bind_member
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
-from pcc.frontends.cpp.types import is_enum_type, unqualified
+from pcc.frontends.cpp.types import unqualified
 
 
 def unsupported(coord, message):

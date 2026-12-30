@@ -16,7 +16,6 @@ from pcc.frontends.python.codegen.class_body_scope import (
     leave_class_nested_scope,
 )
 from pcc.frontends.python.codegen.comprehension_stop import emit_loop_step, new_stop_flag
-from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.for_loop_lowering import (
     _for_begin_dict_watch,
     _for_check_dict_watch,

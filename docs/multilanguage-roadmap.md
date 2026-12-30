@@ -147,8 +147,7 @@ language's program entry and prints, and OUT runs. The README gets a
 the named platform.
 
 Where things stand (local Mac, host pcc0, 2026-11-30, `ad2c61db7`):
-- C++: the CLI already dispatches `.cc/.cpp/.cxx/.c++` (`_native_source_language`
-  in `pcc/driver/cli_bootstrap.py`); a `main` that calls a declared
+- C++: the CLI already dispatches `.cc/.cpp/.cxx/.c++`; a `main` that calls a declared
   `extern "C" int puts(const char *)` compiles, links and prints. `<cstdio>`
   works on Linux and arm64 Darwin. On Windows it stops at the owned
   preprocessor's `#error owned C++ va_list currently requires a Linux or

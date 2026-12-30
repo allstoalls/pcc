@@ -39,8 +39,7 @@ from pcc.frontends.go.records import (
     underlying, is_named, same_underlying,
 )
 from pcc.frontends.go.types import (
-    ArrayType, PointerType, Results, SliceType, TYPE_NAMES, TYPES,
-    result_types, integer_bits, integer_bounds, integer_signed, is_integer, is_pointer, is_string,
+    ArrayType, PointerType, Results, SliceType, TYPE_NAMES, result_types, integer_bits, integer_bounds, integer_signed, is_integer, is_pointer, is_string,
     is_error_interface, is_float, is_numeric, is_untyped_integer, round_float,
     is_unsafe_pointer, same_underlying_ignoring_tags,
 )

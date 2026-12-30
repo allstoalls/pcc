@@ -30,7 +30,6 @@ from language_feature_ledger import (
 )
 
 EXPECTATIONS = {"accept", "reject", "run"}
-PHASE_OUTCOMES = {"accepted", "rejected", "completed", "blocked", "not_run"}
 ADAPTER_CHECKS = {"go-test-directive-v1"}
 
 

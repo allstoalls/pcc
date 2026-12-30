@@ -22,7 +22,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass
-from typing import Iterable, Iterator, Sequence
+from typing import Iterator, Sequence
 
 from .results import CapabilityResult, DistUnavailableError, skipped
 
@@ -328,10 +328,6 @@ class PCCDistSession:
     @property
     def mesh(self) -> DeviceMesh | None:
         return self._mesh
-
-    def with_mesh(self, shape: Sequence[int], **kw: object) -> "PCCDistSession":
-        mesh = DeviceMesh(shape, world=self._world, **kw)  # type: ignore[arg-type]
-        return PCCDistSession(self._world, mesh)
 
     def new_ref(self, owner: Rank | int, label: str) -> DRef:
         """Mint a fresh DRef owned by ``owner`` with a monotonically-unique id."""

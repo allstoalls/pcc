@@ -2280,12 +2280,6 @@ def _declared_build_roots(receipt_path: Path, arm: str) -> tuple[Path, ...]:
     return tuple(roots)
 
 
-def _declared_build_source_root(receipt_path: Path, arm: str) -> Path:
-    receipt = _load_json_object(receipt_path, arm + " build receipt")
-    _declared_build_roots(receipt_path, arm)
-    return Path(receipt["origin_source_root"])
-
-
 def _snapshot_file(
     source: Path,
     target: Path,

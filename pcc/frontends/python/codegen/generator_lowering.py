@@ -86,9 +86,7 @@ _I1 = ir.IntType(1)
 _I8 = ir.IntType(8)
 _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
-_VOID = ir.VoidType()
 _CSTR = _I8.as_pointer()
-_STOP_ITERATION_TAG = 8
 
 
 _GENERATOR_OPERAND_ROOT_GROUP_SIZE = 16
@@ -4053,27 +4051,6 @@ class GeneratorLoweringMixin:
             if tail:
                 self._emit_generator_frame_save_plan(ctx, tail)
         return True
-
-    def _emit_generator_stop_iteration(
-        self,
-        value: Optional[ir.Value] = None,
-    ) -> None:
-        msg = ir.Constant(_CSTR, None)
-        tag = ir.Constant(_I64, _STOP_ITERATION_TAG)
-        if value is None:
-            exc = self.builder.call(
-                self.runtime["py_exc_new"],
-                [tag, msg],
-                name=self._fresh("gen.stop.exc"),
-            )
-        else:
-            exc = self.builder.call(
-                self.runtime["py_exc_new_with_value"],
-                [tag, value],
-                name=self._fresh("gen.stop.exc"),
-            )
-        self.builder.call(self.runtime["py_raise"], [exc])
-        self.builder.ret(ir.Constant(_CSTR, None))
 
     def _emit_generator_finish(
         self,

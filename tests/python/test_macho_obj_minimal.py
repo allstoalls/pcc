@@ -94,7 +94,6 @@ def test_nm_and_otool_agree_on_the_emitted_object(tmp_path):
 #   - as stamps the running OS's minos and no sdk; pcc pins minos itself.
 #   - file offsets follow from the symbol-count difference.
 _ALLOWED_SECTION_DIVERGENCES = {"offset"}
-_ALLOWED_BUILD_VERSION_DIVERGENCES = {"minos", "sdk"}
 
 
 def _as_object(tmp_path: Path) -> Path:

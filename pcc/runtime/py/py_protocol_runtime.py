@@ -586,49 +586,9 @@ def _call_binary(method, self_obj, arg):
     )
 
 
-def _call_ternary(method, self_obj, a, b):
-    if ptr_is_null(method) != 0:
-        return null()
-    if _ptr_can_have_header(method) != 0 and _type_of(method) == PY_TYPE_FUNC:
-        args = py_tuple_new(3)
-        if ptr_is_null(args) != 0:
-            return _protocol_require_result(
-                null(),
-                cstr("py_tuple_new"),
-                cstr("user protocol argument tuple allocation failed"),
-            )
-        py_tuple_set_item(args, 0, self_obj)
-        py_tuple_set_item(args, 1, a)
-        py_tuple_set_item(args, 2, b)
-        result = py_func_call(method, args)
-        _protocol_require_result(
-            result,
-            cstr("user protocol call"),
-            cstr("user protocol callback returned NULL without an exception"),
-        )
-        py_decref(args)
-        return result
-    return _protocol_require_result(
-        call_ptr3(method, self_obj, a, b),
-        cstr("user protocol call"),
-        cstr("user protocol callback returned NULL without an exception"),
-    )
-
-
 def _write_handled(handled, value: int) -> None:
     if ptr_is_null(handled) == 0:
         store_i64(handled, 0, value)
-
-
-def _int_result_value(result, valid_nonnegative: int) -> int:
-    overflow = stack_alloc(4)
-    store_i32(overflow, 0, 0)
-    value: int = py_int_to_i64(result, overflow)
-    if load_i32(overflow, 0) != 0:
-        return 0
-    if valid_nonnegative != 0 and value < 0:
-        return 0
-    return value
 
 
 def _class_is_dict_subclass(obj) -> int:
@@ -1113,22 +1073,6 @@ def py_user_eq_dispatch(a, b) -> int:
     if chosen != 1:
         return -1 if chosen == 0 else 0 - chosen
     return load_i64(scalar, 0)
-
-
-def _order_call(method, self_obj, other) -> int:
-    if ptr_is_null(method) != 0:
-        return -1
-    result = _call_binary(method, self_obj, other)
-    if ptr_is_null(result) != 0:
-        return 0
-    if ptr_eq(result, global_load_ptr("py_NotImplemented")) != 0:
-        py_decref(result)
-        return -1
-    truth: int = py_obj_truthy(result)
-    py_decref(result)
-    if truth != 0:
-        return 1
-    return 0
 
 
 @c_abi_export("py_user_order_dispatch")

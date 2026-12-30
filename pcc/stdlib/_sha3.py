@@ -16,10 +16,6 @@ class _Sponge(_Hash):
         return 1600 - 8 * self._algorithm.block_size
 
     @property
-    def _rate_bits(self):
-        return 8 * self._algorithm.block_size
-
-    @property
     def _suffix(self):
         return bytes([self._algorithm.suffix])
 

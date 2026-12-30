@@ -93,19 +93,6 @@ def _walk_fail(kind: int, message) -> int:
     return -1
 
 
-def _walk_open(slots, handles) -> int:
-    memset(slots, 0, _WALK_SLOT_COUNT * C_POINTER_SIZE)
-    memset(handles, 0, _WALK_SLOT_COUNT * C_POINTER_SIZE)
-    count: int = 0
-    while count < _WALK_SLOT_COUNT:
-        handle = pcc_gc_scheduler_root_register_handle(ptr_add(slots, count * C_POINTER_SIZE))
-        if ptr_is_null(handle):
-            return count
-        store_ptr(handles, count * C_POINTER_SIZE, handle)
-        count = count + 1
-    return count
-
-
 def _walk_copy(slots, index: int, source) -> int:
     if pcc_gc_root_copy(ptr_add(slots, index * C_POINTER_SIZE), source) < 0:
         return _walk_fail(7, cstr("walk could not copy an authoritative owner"))
@@ -147,13 +134,6 @@ def _walk_unregister(handles, count: int) -> None:
     while index < count:
         pcc_gc_scheduler_root_unregister_handle(load_ptr(handles, index * C_POINTER_SIZE))
         index = index + 1
-
-
-def _walk_publish(slots, output) -> int:
-    result = ptr_add(slots, _WALK_RESULT * C_POINTER_SIZE)
-    if pcc_gc_root_move(output, result) != 0:
-        return _walk_fail(7, cstr("walk could not publish its result owner"))
-    return 0
 
 
 def _walk_bytes_path(slots) -> int:
@@ -354,55 +334,6 @@ def _walk_scan(slots) -> int:
             return -1
         index = index + 1
     return 0
-
-
-def _walk_transaction(path_slot, topdown_slot, followlinks_slot, output_slot, scan: int) -> int:
-    if ptr_is_null(path_slot) or ptr_is_null(output_slot):
-        return _walk_fail(7, cstr("walk requires authoritative input and output slots"))
-    slots = stack_alloc(_WALK_SLOT_COUNT * C_POINTER_SIZE)
-    handles = stack_alloc(_WALK_SLOT_COUNT * C_POINTER_SIZE)
-    count: int = _walk_open(slots, handles)
-    status: int = -1
-    suspended: int = 0
-    if count == _WALK_SLOT_COUNT:
-        py_tls_exc_swap_slot(ptr_add(slots, _WALK_ENTRY_EXCEPTION * C_POINTER_SIZE))
-        suspended = 1
-        if not ptr_is_null(load_ptr(output_slot, 0)):
-            status = _walk_fail(7, cstr("walk output slot must be empty"))
-        else:
-            status = _walk_copy(slots, _WALK_PATH, path_slot)
-            if status == 0 and scan:
-                if ptr_is_null(topdown_slot) or ptr_is_null(followlinks_slot):
-                    status = _walk_fail(7, cstr("walk scan options require owning slots"))
-                else:
-                    status = _walk_copy(slots, _WALK_TOPDOWN, topdown_slot)
-                    if status == 0:
-                        status = _walk_copy(slots, _WALK_FOLLOWLINKS, followlinks_slot)
-            if status == 0:
-                if scan:
-                    status = _walk_scan(slots)
-                else:
-                    status = _walk_prepare_path(slots)
-                    if status == 0:
-                        prefix_index: int = _WALK_PREFIX_BYTES if _walk_bytes_path(slots) else _WALK_PREFIX_TEXT
-                        status = _walk_copy(slots, _WALK_RESULT,
-                                            ptr_add(slots, prefix_index * C_POINTER_SIZE))
-            if status == 0:
-                status = _walk_publish(slots, output_slot)
-    _walk_close(slots, handles, count, suspended)
-    if count != _WALK_SLOT_COUNT:
-        return _walk_fail(19, cstr("walk root registration failed"))
-    return status
-
-
-@c_abi_export("py_os_walk_scan_slots")
-def py_os_walk_scan_slots(path_slot, topdown_slot, followlinks_slot, output_slot) -> int:
-    return _walk_transaction(path_slot, topdown_slot, followlinks_slot, output_slot, 1)
-
-
-@c_abi_export("py_os_walk_prefix_slots")
-def py_os_walk_prefix_slots(path_slot, output_slot) -> int:
-    return _walk_transaction(path_slot, null(), null(), output_slot, 0)
 
 
 def _walk_c_object(path, topdown, followlinks, scan: int):

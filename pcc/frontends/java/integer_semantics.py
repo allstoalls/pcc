@@ -11,10 +11,6 @@ def wrap_integer(value, width):
     return bits if bits < (1 << (width - 1)) else bits - (1 << width)
 
 
-def wrap_i32(value):
-    return wrap_integer(value, 32)
-
-
 def evaluate_division(operation, left, right, width):
     """JLS 15.17 integer arithmetic, with a separately proven nonzero divisor."""
     assert operation in ("/", "%") and right != 0

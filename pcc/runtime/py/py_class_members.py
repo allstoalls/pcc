@@ -869,11 +869,6 @@ def _object_type_name(receiver):
     return cstr("object")
 
 
-def _object_member_arity(receiver, name, kind: int, expected: int, given: int,
-                         keywords: int) -> int:
-    return _member_arity(cstr("object"), receiver, name, kind, expected, given, keywords)
-
-
 @c_abi_export("pcc_class_object_call_args")
 def _object_call_args(args, slots) -> None:
     """slots[0..2] = self, the extra positional tuple, the keyword dict (owned)."""

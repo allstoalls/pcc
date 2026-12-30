@@ -40,14 +40,6 @@ KEYWORDS = (
     "while", "with", "yield",
 )
 
-# Multi-character operators matched longest-first.
-_OPS_MULTI = (
-    "**=", "//=", ">>=", "<<=", "...", "->", "**", "//", "<<", ">>",
-    "<=", ">=", "==", "!=", "+=", "-=", "*=", "/=", "%=", "&=",
-    "|=", "^=", "@=", ":=",
-)
-_OPS_SINGLE = "+-*/%@&|^~<>=()[]{},:.;"
-
 
 def _is_digit_code(c: int) -> bool:
     return c >= 48 and c <= 57

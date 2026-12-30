@@ -225,13 +225,6 @@ def py_exc_alloc(cls, msg):
     return _exc_construct_finish(borrowed, owned, complete, 0, 0)
 
 
-def _default_exc_alloc(msg):
-    # Direct PY_EXC_EXCEPTION default-class lookup. (Previously we
-    # avoided calling py_exc_new here because of an int32/int64
-    # signature mismatch; now resolved.)
-    return py_exc_alloc(null(), msg)
-
-
 @c_abi_export("py_exc_new")
 def py_exc_new(type_tag: int, msg):
     borrowed = stack_alloc(16)

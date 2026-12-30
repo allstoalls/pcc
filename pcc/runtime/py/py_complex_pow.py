@@ -50,26 +50,3 @@ def _c_powi(x, n):
     if n > 0:
         return _c_powu(x, n)
     return _c_quot((1.0, 0.0), _c_powu(x, -n))
-
-
-def complex_pow(base, ex):
-    """``base ** ex`` for ``(real, imag)`` pairs.
-
-    Raises ``ZeroDivisionError`` for ``0 ** (negative or complex power)``.
-    """
-    if ex[0] == 0.0 and ex[1] == 0.0:
-        return (1.0, 0.0)
-    if base[0] == 0.0 and base[1] == 0.0:
-        if ex[1] != 0.0 or ex[0] < 0.0:
-            raise ZeroDivisionError("zero to a negative or complex power")
-        return (0.0, 0.0)
-    if ex[1] == 0.0 and ex[0] == math.floor(ex[0]) and abs(ex[0]) <= 100.0:
-        return _c_powi(base, int(ex[0]))
-    vabs = math.hypot(base[0], base[1])
-    length = math.pow(vabs, ex[0])
-    at = math.atan2(base[1], base[0])
-    phase = at * ex[0]
-    if ex[1] != 0.0:
-        length /= math.exp(at * ex[1])
-        phase += ex[1] * math.log(vabs)
-    return (length * math.cos(phase), length * math.sin(phase))

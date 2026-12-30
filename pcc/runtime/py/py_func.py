@@ -581,11 +581,6 @@ define_global_i64("pcc_builtin_function_cache_mutex_bits", 0)
 define_global_i32("pcc_builtin_function_cache_registered", 0)
 
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
-py_func_new_bound_raw = extern(
-    "py_func_new_bound",
-    (c_ptr, c_ptr, c_ptr, c_ptr),
-    c_ptr,
-)
 
 
 def _checked_func(obj):

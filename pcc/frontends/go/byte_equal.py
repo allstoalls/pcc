@@ -8,10 +8,9 @@ No runtime.memequal, general slice conversion, aliases or raw pointer ABI.
 from dataclasses import dataclass
 from hashlib import sha256
 
-from .native_bytealg import BYTEALG_PACKAGE
 from .native_byte_compare import (COMPARE_SOURCE, source_compare_binding, locked_compare_declaration)
 from .source_plan import GoSourcePlanError, TRIPLE
-from .syntax import GoParser, SliceSyntax
+from .syntax import SliceSyntax
 from .types import SliceType
 
 EQUAL_SOURCE = "src/internal/bytealg/equal_generic.go"

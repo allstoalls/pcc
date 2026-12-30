@@ -7,7 +7,6 @@ belong to the MIR graph; the late frame-slot allocator is not run here.
 """
 
 from . import self_backend_x86_64_linux as x64
-from . import BackendUnavailable
 from .self_backend_ir import TypeDesc, PARSED_INSTRUCTION_KINDS, _interned_operands, one_bit_operation, one_bit_predicate
 from .self_backend_parse import const_int_from_value
 from .self_backend_kernel import get_indexed_function_kernel

@@ -196,18 +196,6 @@ def test_class_retirement_keeps_relation_owned_across_cache_safepoint():
     assert memory.events[-1] == ('free_class', memory.owner)
 
 
-def assert_metaclass_retirement_slot_ir(text):
-    import re
-
-    match = re.search(r'^define[^\n]*@py_class_dealloc\([^\n]*\).*?^}', text, re.M | re.S)
-    assert match
-    body = match.group(0)
-    assert re.search(r'@pcc_class_retire_metaclass\(ptr %o\)', body)
-    # The semantic deallocator never detaches the relation into a raw SSA.
-    assert not re.search(r'getelementptr i8, ptr %o, i64 112\b', body)
-    return {'retirement_owner': 'pcc_class_retire_metaclass'}
-
-
 def test_metaclass_self_alias_retains_and_replaces_one_owner():
     memory = RelationMemory()
     memory.assign(memory.owner)

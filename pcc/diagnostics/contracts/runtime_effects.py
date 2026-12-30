@@ -88,9 +88,6 @@ class RuntimeArrow:
     effects: frozenset[RuntimeEffect]
     summary: str
 
-    def has_effect(self, effect: RuntimeEffect) -> bool:
-        return effect in self.effects
-
     def touches_resource(self, resource: RuntimeResource) -> bool:
         return resource in self.inputs or resource in self.outputs
 
@@ -252,10 +249,6 @@ class RuntimeEffectRecorder:
 
     def clear(self) -> None:
         self._events.clear()
-
-
-def _resources(*values: RuntimeResource) -> frozenset[RuntimeResource]:
-    return frozenset(values)
 
 
 def _effects(*values: RuntimeEffect) -> frozenset[RuntimeEffect]:

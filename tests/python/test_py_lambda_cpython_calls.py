@@ -10,15 +10,6 @@ import textwrap
 import unittest
 
 
-# The IR printer spells out the callee type (``call ptr (ptr, ptr) @f``);
-# drop it so the assertions below read the call shape only.
-_EXPLICIT_CALL_TYPE = re.compile(r"\bcall (\S+) \((?:[^()]|\([^()]*\))*\) @")
-
-
-def _normalize_call_types(ir_text: str) -> str:
-    return _EXPLICIT_CALL_TYPE.sub(r"call \1 @", ir_text)
-
-
 class PyLambdaCpythonCallTests(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.mkdtemp(prefix="pcc_py_lambda_cpy_")

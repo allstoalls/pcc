@@ -6,8 +6,6 @@ from typing import Callable
 
 from . import BackendUnavailable
 from .self_backend_kernel import (
-    TYPE_KIND_ARRAY,
-    TYPE_KIND_STRUCT,
     get_indexed_function_kernel,
 )
 from .self_backend_ir import (

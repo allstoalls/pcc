@@ -13,7 +13,7 @@ the listed items exist, and a crate that names none of them gets none.
 from dataclasses import replace
 
 from .generics import children
-from .standard_enums import OPTION, STANDARD_ENUM_TYPES, STANDARD_ENUM_VARIANTS
+from .standard_enums import STANDARD_ENUM_TYPES, STANDARD_ENUM_VARIANTS
 from .syntax import Expr, Parser
 from .types import SharedReference, TupleType, TypeApplication
 

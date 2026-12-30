@@ -12,7 +12,6 @@ from pcc.frontends.python.py_ast import (
     boolean_operands,
     BoolLit,
     BoolType,
-    ByteArrayType,
     BytesType,
     Call,
     ClassType,
@@ -28,7 +27,6 @@ from pcc.frontends.python.py_ast import (
     IntType,
     ListExpr,
     ListType,
-    MemoryViewType,
     Name,
     NoneLit,
     NoneType,
@@ -37,7 +35,6 @@ from pcc.frontends.python.py_ast import (
     StrType,
     Subscript,
     TupleExpr,
-    TupleType,
     Type,
     IfExpr,
 )

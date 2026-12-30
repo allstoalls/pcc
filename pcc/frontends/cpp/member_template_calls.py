@@ -22,11 +22,6 @@ def active_definition(parser):
                         'ordinary_member_template', False))
 
 
-def active_instance(parser):
-    origin = getattr(getattr(parser, 'member_function', None), 'template_origin', None)
-    return getattr(origin, 'class_owner', None) is not None
-
-
 def select(parser, group, receiver, arguments, coord, explicit=None):
     survey, binding_errors = candidates(parser, group, arguments, coord, explicit, rvalue=receiver.rvalue_object)
     if not survey.overloads and binding_errors and all(

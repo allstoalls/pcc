@@ -84,13 +84,6 @@ class TimerOpCounts:
     comparisons: int = 0
 
 
-@dataclass
-class _Entry:
-    deadline: int
-    seq: int
-    timer_id: int
-
-
 class MinHeapTimerQueue:
     """Scalable timer queue: binary min-heap + lazy cancellation.
 

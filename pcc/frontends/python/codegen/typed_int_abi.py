@@ -6,7 +6,7 @@ import os
 import sys
 from typing import Optional
 
-from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, Break, BytesLit, BytesType, ClassDef, ClassType, Call, Compare, Continue, Delete, DictExpr, DictType, DynType, Expr, ExprStmt, FloatLit, FloatType, For, FuncDef, Global, If, IfExpr, Import, ImportFrom, IntLit, IntType, Lambda, ListExpr, ListType, Name, Nonlocal, NoneLit, Pass, Raise, Return, Slice, Stmt, StrLit, StrType, Subscript, TupleExpr, TupleType, Try, Type, UnaryOp, While, With
+from pcc.frontends.python.py_ast import Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, ClassDef, Call, Compare, DictExpr, Expr, ExprStmt, FloatLit, FloatType, For, FuncDef, If, IfExpr, IntLit, IntType, Lambda, ListExpr, ListType, Name, Return, Slice, Stmt, Subscript, TupleExpr, Try, Type, UnaryOp, While, With
 
 _ClassDef = ClassDef
 
@@ -32,10 +32,6 @@ def _typed_int_unboxed_abi_mode() -> str:
     if mode == "i64":
         return "unsafe-i64"
     return "auto"
-
-
-def _typed_int_unboxed_abi_enabled() -> bool:
-    return _typed_int_unboxed_abi_mode() != "off"
 
 
 def _typed_int_abi_debug(func_name: str, reason: str) -> None:
@@ -154,75 +150,6 @@ def _typed_int_expr_pairs(expr) -> tuple:
     if pairs is None:
         return ()
     return pairs
-
-
-def _stmt_block_is_native_typed_int_shape(stmts: tuple[Stmt, ...]) -> bool:
-    for stmt in stmts:
-        if (
-            isinstance(stmt, Pass)
-            or isinstance(stmt, Break)
-            or isinstance(stmt, Continue)
-        ):
-            continue
-        if isinstance(stmt, Assign):
-            if len(stmt.targets) != 1 or not isinstance(stmt.targets[0], Name):
-                return False
-            target = stmt.targets[0]
-            target_ty = stmt.annotation if stmt.annotation is not None else target.ty
-            if not _type_is_typed_int_abi_scalar(target_ty):
-                return False
-            if not _expr_is_native_typed_int_shape(stmt.value):
-                return False
-            continue
-        if isinstance(stmt, AugAssign):
-            if not isinstance(stmt.target, Name):
-                return False
-            if isinstance(stmt.target.ty, FloatType):
-                if stmt.op not in ("+", "-", "*", "/"):
-                    return False
-            elif (
-                stmt.op != "+"
-                and stmt.op != "-"
-                and stmt.op != "*"
-                and stmt.op != "//"
-                and stmt.op != "%"
-            ):
-                return False
-            if not _type_is_typed_int_abi_scalar(stmt.target.ty):
-                return False
-            if not _expr_is_native_typed_int_shape(stmt.value):
-                return False
-            continue
-        if isinstance(stmt, Return):
-            if stmt.value is None:
-                return False
-            if not (
-                isinstance(stmt.value.ty, IntType)
-                or isinstance(stmt.value.ty, BoolType)
-                or isinstance(stmt.value.ty, FloatType)
-            ):
-                return False
-            if not _expr_is_native_typed_int_shape(stmt.value):
-                return False
-            continue
-        if isinstance(stmt, If):
-            if not _expr_is_native_typed_int_shape(stmt.cond):
-                return False
-            if not _stmt_block_is_native_typed_int_shape(stmt.body):
-                return False
-            if not _stmt_block_is_native_typed_int_shape(stmt.else_body):
-                return False
-            continue
-        if isinstance(stmt, While):
-            if not _expr_is_native_typed_int_shape(stmt.cond):
-                return False
-            if not _stmt_block_is_native_typed_int_shape(stmt.body):
-                return False
-            if not _stmt_block_is_native_typed_int_shape(stmt.else_body):
-                return False
-            continue
-        return False
-    return True
 
 
 class TypedIntAbiMixin:

@@ -76,16 +76,6 @@ def export_split_function_declaration(text: str) -> str:
     return text.replace("declare private ", "declare ", 1)
 
 
-def split_export_prefix(module_name: str) -> str:
-    out = "__pccsplit_"
-    for char in str(module_name):
-        if char.isalnum() or char == "_" or char == ".":
-            out += char
-        else:
-            out += "_"
-    return out + "_"
-
-
 def line_has_internal_linkage(line: str) -> bool:
     padded = " " + line + " "
     return " internal " in padded or " private " in padded

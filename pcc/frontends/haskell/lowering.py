@@ -13,8 +13,8 @@ from pcc.ir.functional.matching import Any, Bind, Check, Clause, Constant, Const
 
 from ..source_tree import SourceError
 from .core import (
-    Abstraction, Apply, Bang, Binder, Bindings, Build, Bytes, Choice, Deconstruct, Equals, Failure, Fall, Match, Named, Number,
-    Operation, SUSPENDED, Selection, Sequence, String, Test, Variable, Wildcard,
+    Abstraction, Apply, Bang, Binder, Build, Bytes, Deconstruct, Equals, Failure, Named, Number,
+    Operation, SUSPENDED, Selection, String, Variable, Wildcard,
 )
 from .simplifier import DICTIONARY, LIMIT, Real, Simplifier, children, falls, head_and_arguments
 from .strictness import Strictness, evaluated_name, refutable

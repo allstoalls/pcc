@@ -610,12 +610,6 @@ def _plan_has_float(plan) -> bool:
     return False
 
 
-def _unpack_fields(byteorder: str, fields, buffer, offset: int):
-    return _unpack_plan(
-        byteorder, _build_plan(fields), _format_size(fields), buffer, offset
-    )
-
-
 def _single_int_shape(plan, byteorder: str):
     """``(width, byteorder, sign_bit, modulus)`` for a one-integer format.
 

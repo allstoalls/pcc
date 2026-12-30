@@ -75,9 +75,6 @@ class ShardPlan:
     collective_schedule: tuple[str, ...]
     detail: dict = field(default_factory=dict)
 
-    def shards_for_rank(self, rank: int) -> tuple[ParamShard, ...]:
-        return tuple(s for s in self.shards if s.rank == rank)
-
     def shards_for_param(self, name: str) -> tuple[ParamShard, ...]:
         return tuple(s for s in self.shards if s.param == name)
 

@@ -52,7 +52,6 @@ import re
 from pcc.analysis.ownership.effects import function_effects
 
 from .dce import dce_module_text
-from .instsimplify import simplify_module_text
 from .integer_fold_contract import (
     FOLD_CONSTANT,
     FOLD_POISON,
@@ -63,7 +62,6 @@ from .integer_fold_contract import (
 )
 from .simplifycfg import (
     _function_chunk_module,
-    _module_context_for_function,
     _split_functions,
 )
 from .text_tokens import replace_local_names

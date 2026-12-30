@@ -203,17 +203,6 @@ class SSABuilder:
         self._enum_values = self._collect_enum_values(ast)
         self._file_scope_decl_types = self._collect_file_scope_decl_types(ast)
 
-    def build_file(self, ast: c_ast.FileAST) -> dict[str, SSAFunction]:
-        if not isinstance(ast, c_ast.FileAST):
-            raise SSAConstructionError("expected FileAST")
-
-        self.index_file_scope(ast)
-        functions: dict[str, SSAFunction] = {}
-        for ext in ast.ext or []:
-            if isinstance(ext, c_ast.FuncDef):
-                functions[ext.decl.name] = self.build_function(ext)
-        return functions
-
     def build_function(self, funcdef: c_ast.FuncDef) -> SSAFunction:
         if not isinstance(funcdef, c_ast.FuncDef):
             raise SSAConstructionError("expected FuncDef")
@@ -2083,18 +2072,6 @@ class SSABuilder:
         except SSAConstructionError:
             return left_type
         return self._binary_result_type("+", left, right)
-
-    def _type_name_is_unsigned(self, type_name: str) -> bool:
-        if not type_name or type_name.endswith("*"):
-            return False
-        resolved = self._resolve_type_name(type_name)
-        if isinstance(resolved, c_ast.TypeDecl):
-            inner = resolved.type
-            if isinstance(inner, c_ast.IdentifierType):
-                return builtin_integer_is_unsigned(inner.names, self.target_triple)
-        if isinstance(resolved, c_ast.IdentifierType):
-            return builtin_integer_is_unsigned(resolved.names, self.target_triple)
-        return builtin_integer_is_unsigned(type_name.split(), self.target_triple)
 
     def _is_void_parameter_list(self, raw_params) -> bool:
         if not raw_params or len(raw_params) != 1:

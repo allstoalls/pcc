@@ -177,7 +177,7 @@ cpython_fallback         无原生提供者;除非显式允许,否则触发硬�
 
 这就解释了 `DynType` 的传染性为什么是前端最重要的性能与正确性变量:一个表达式一旦是 `DynType`,它的每个消费点都失去原生低层化资格,在 no-libpython 下还可能直接把编译推进 5.4.1 的硬失败。类型信息是一条供应链——5.7.2 的案例研究会展示链条断在哪一环时,运行时与 codegen 的既有支持如何整体作废。
 
-类类型是这条供应链的大宗货物。`_prepopulate_module_scope()` 先把模块顶层的类与函数注册进全局作用域;类定义经 `_class_fields_from_def()`(字段 schema)、`_class_bases_from_def()`(基类)、`_class_properties_from_def()`(`@property` 声明,见 5.7.2)装配成 `ClassType`;属性访问 `obj.attr` 沿 `_class_mro_list()` 的 MRO 走 `_lookup_class_field()` → `_lookup_class_property()`。多文件场景下,`external_exports` 让跨模块的 `from .sibling import C` 在推断期拿到完整 schema;`derived_class_map` 处理 mixin 形态——当基类在闭包里有唯一派生类时,以派生类为 `self` 类型推断基类方法,这个机制的来历与代价由第 6 章的拆分史详述。`contextual_host_params` 与 `l1_codegen_host_type()` 是同一问题的另一面:为接收 `L1CodeGen` 宿主对象的辅助函数提供一个合成类型,让 `host.builder` 不至于立刻塌缩成 `DynType`——这是类型推断为"编译自己"做的定向加强。
+类类型是这条供应链的大宗货物。`_prepopulate_module_scope()` 先把模块顶层的类与函数注册进全局作用域;类定义经 `_class_fields_from_def()`(字段 schema)、`_class_bases_from_def()`(基类)、`_class_properties_from_def()`(`@property` 声明,见 5.7.2)装配成 `ClassType`;属性访问 `obj.attr` 沿 `_class_mro_list()` 的 MRO 查找:`_lookup_class_attr_type()` 先看各类的 `properties`,再看字段。多文件场景下,`external_exports` 让跨模块的 `from .sibling import C` 在推断期拿到完整 schema;`derived_class_map` 处理 mixin 形态——当基类在闭包里有唯一派生类时,以派生类为 `self` 类型推断基类方法,这个机制的来历与代价由第 6 章的拆分史详述。`contextual_host_params` 与 `l1_codegen_host_type()` 是同一问题的另一面:为接收 `L1CodeGen` 宿主对象的辅助函数提供一个合成类型,让 `host.builder` 不至于立刻塌缩成 `DynType`——这是类型推断为"编译自己"做的定向加强。
 
 ## 5.6 错误分级:硬错误、回退路线与解释器
 
@@ -222,7 +222,7 @@ def suffix(self) -> str:
 
 **反直觉之处。** 运行时早有 `py_str_rfind`,codegen 早有对应低层化,甚至单文件直读属性 `c.name` 的类型**就是** `str`(基线测试通过)。缺口只在一跳之外:属性结果存进局部变量再调方法时,类型已经丢了。供应链上每个下游环节都就绪,断的是上游一环——推断期 `ClassType` 没有任何 `@property` 视图,属性访问落进通用 `DynType` 路径。
 
-**修复里的设计判断。** 调查文档的修复计划点出一个容易做错的细节:不能把 property getter 当普通方法注册——那会让 `c.prop()` 错误地通过类型检查。正确做法是给 `ClassType` 开一个独立的 `properties` 通道。今天的代码就是这个形状:`py_ast.py` 的 `ClassType.properties` 字段注释解释了为什么与 `fields`、方法表分离;`type_infer.py` 的 `_class_properties_from_def()` 收集 `@property` 声明(getter 的返回注解,缺注解回退 `DynType`),`_lookup_class_property()` 沿 MRO 查找。setter/descriptor 内省被显式划出范围。
+**修复里的设计判断。** 调查文档的修复计划点出一个容易做错的细节:不能把 property getter 当普通方法注册——那会让 `c.prop()` 错误地通过类型检查。正确做法是给 `ClassType` 开一个独立的 `properties` 通道。今天的代码就是这个形状:`py_ast.py` 的 `ClassType.properties` 字段注释解释了为什么与 `fields`、方法表分离;`type_infer.py` 的 `_class_properties_from_def()` 收集 `@property` 声明(getter 的返回注解,缺注解回退 `DynType`),`_lookup_class_attr_type()` 沿 MRO 查找。setter/descriptor 内省被显式划出范围。
 
 **教训。** 类型信息是供应链:运行时函数、低层化规则、推断标注三者缺一,整条原生路径作废,且失败表现(libpython 闸门跳闸)与根因(推断少了一个查找通道)隔着两个子系统。锁定规格的回归测试写的是端到端断言——多文件 IR 里不得出现任何 `py_cpy_*` 调用——而不是推断的单元断言,因为供应链问题只有端到端才看得住。
 

@@ -11,7 +11,7 @@
 from __future__ import annotations
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.c.passes.ast_utils import ASTTransformer, get_int_value, has_unstructured_control_flow, is_constant_int, nodes_equal, is_side_effect_free
+from pcc.frontends.c.passes.ast_utils import ASTTransformer, has_unstructured_control_flow, nodes_equal, is_side_effect_free
 from pcc.frontends.c.passes.base import ASTPass
 from pcc.frontends.c.passes.context import PassContext
 

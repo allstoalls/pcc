@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from pcc.frontends.python.py_ast import (
-    Assign, AugAssign, Call, DynType, Expr, For, IntLit, IntType,
+    Assign, AugAssign, Call, DynType, For, IntLit, IntType,
     ListExpr, ListType, Name, TupleExpr, TupleType, Type,
 )
 from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound

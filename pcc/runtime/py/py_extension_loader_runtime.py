@@ -54,7 +54,6 @@ py_compiled_module_ensure_parent_packages = extern(
 py_sys_modules_import_cached = extern("py_sys_modules_import_cached", (c_ptr,), c_ptr)
 py_sys_modules_publish = extern("py_sys_modules_publish", (c_ptr, c_ptr), c_int64)
 py_sys_modules_finish_import = extern("py_sys_modules_finish_import", (c_ptr, c_ptr), c_ptr)
-py_sys_modules_abort_import = extern("py_sys_modules_abort_import", (c_ptr, c_ptr), c_void)
 py_sys_modules_rollback = extern("py_sys_modules_rollback", (c_ptr,), c_void)
 py_sys_modules_owner_finish = extern("py_sys_modules_owner_finish", (c_ptr,), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
@@ -156,15 +155,6 @@ def _debug_event(event, module_name, path) -> None:
         _write_stderr(cstr(" path="))
         _write_stderr(path)
     _write_stderr(cstr("\n"))
-
-
-def _find_module(module_name):
-    node = global_load_ptr("pcc_extension_modules")
-    while ptr_is_null(node) == 0:
-        if _cstr_equal(load_ptr(node, 0), module_name) != 0:
-            return node
-        node = load_ptr(node, 32)
-    return null()
 
 
 def _find_linked_extension_from(node, module_name):

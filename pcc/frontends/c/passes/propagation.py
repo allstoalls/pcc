@@ -399,8 +399,6 @@ class _ExpressionReassociator(ASTTransformer):
 
         return self._rebuild_tree(node.op, rebuilt_operands, node.coord)
 
-        return node
-
 
 class _LocalValueNumbering(ASTTransformer):
     """Pass 34: Local Value Numbering (within a compound block).

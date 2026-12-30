@@ -34,7 +34,6 @@ from .self_backend_literals import (
 )
 from .self_backend_ir import (
     ArgInfo,
-    CompactParsedInstrArena,
     GlobalDef,
     I1,
     IndexedCallPlane,
@@ -132,8 +131,6 @@ _GLOBAL_HEADER_RE = _TextPattern(
 _SSA_NAME_RE = _TextPattern(r'^%(?:"([^"]+)"|((?:[A-Za-z_.$][\w.$-]*|\d+)))$')
 _GLOBAL_NAME_RE = _TextPattern(r'^@(?:"([^"]+)"|([A-Za-z_.$][\w.$-]*))$')
 _FUNCTION_NAME_RE = _TextPattern(r'(@(?:"[^"]+"|[A-Za-z_.$][\w.$-]*))\(')
-_FUNCTION_DEF_RE = _TextPattern(r"^define\s+", re.MULTILINE)
-_FUNCTION_CLOSE_RE = _TextPattern(r"^\}", re.MULTILINE)
 _LABEL_REF_RE = _TextPattern(
     r'^(?:label\s+)?%(?:"([^"]+)"|((?:[A-Za-z_.$][\w.$-]*|\d+)))$'
 )
@@ -157,10 +154,6 @@ _PLAIN_LABEL_RE = _TextPattern(
 
 
 _U64_MASK = (1 << 64) - 1  # computed, NOT a literal: see M5-SELFHOST-BIG-INT-LITERAL
-_ARG_RE = _TextPattern(
-    rf"^(?P<type>{_TYPE_TOKEN})(?:\s+[A-Za-z_][A-Za-z0-9_.$-]*)*\s+"
-    r'(?P<name>%(?:"[^"]+"|[A-Za-z_.$][\w.$-]*))$'
-)
 _ALLOCA_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*alloca\s+(?P<type>{_TYPE_TOKEN})(?P<tail>\s*,.*)?$"
 )
@@ -213,11 +206,6 @@ _AARCH64_SYSCALL6_ASM_RE = _TextPattern(
     r'~\{memory\},~\{cc\}"\s*'
     r"\((?P<args>[^)]*)\)(?:\s+#\d+)?(?:,\s*!.*)?$"
 )
-_BINOP_RE = _TextPattern(
-    r"^(?P<dest>%.*)\s*=\s*"
-    r"(?P<op>add|sub|mul|sdiv|udiv|srem|urem|and|or|xor|shl|lshr|ashr)(?:\s+[A-Za-z_][A-Za-z0-9_()]*)*\s+"
-    rf"(?P<type>{_TYPE_TOKEN})\s+(?P<lhs>.+?),\s+(?P<rhs>.+)$"
-)
 _FBINOP_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*"
     r"(?P<op>fadd|fsub|fmul|fdiv)(?:\s+[A-Za-z_][A-Za-z0-9_]*)*\s+"
@@ -226,16 +214,6 @@ _FBINOP_RE = _TextPattern(
 _FNEG_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*fneg(?:\s+[A-Za-z_][A-Za-z0-9_]*)*\s+"
     r"(?P<type>float|double|x86_fp80)\s+(?P<value>.+)$"
-)
-_ICMP_RE = _TextPattern(
-    rf"^(?P<dest>%.*)\s*=\s*icmp(?:\s+samesign)?\s+"
-    r"(?P<cond>eq|ne|slt|sle|sgt|sge|ult|ule|ugt|uge)\s+"
-    rf"(?P<type>{_TYPE_TOKEN})\s+(?P<lhs>.+?),\s+(?P<rhs>.+)$"
-)
-_FCMP_RE = _TextPattern(
-    rf"^(?P<dest>%.*)\s*=\s*fcmp\s+"
-    r"(?P<cond>oeq|one|ogt|oge|olt|ole|ord|ueq|une|ugt|uge|ult|ule|uno)\s+"
-    r"(?P<type>float|double)\s+(?P<lhs>.+?),\s+(?P<rhs>.+)$"
 )
 _SWITCH_RE = _TextPattern(
     rf"^switch\s+(?P<type>{_TYPE_TOKEN})\s+(?P<value>.+?),\s+label\s+"
@@ -255,15 +233,6 @@ _SELECT_RE = _TextPattern(
     rf"(?P<cond>.+?),\s+(?P<true_type>{_TYPE_TOKEN})\s+(?P<true_value>.+?),\s+"
     rf"(?P<false_type>{_TYPE_TOKEN})\s+(?P<false_value>.+)$"
 )
-_EXTRACTVALUE_RE = _TextPattern(
-    rf"^(?P<dest>%.*)\s*=\s*extractvalue\s+(?P<agg_type>{_TYPE_TOKEN})\s+"
-    r"(?P<value>.+?)(?P<indices>(?:,\s+\d+)+)$"
-)
-_INSERTVALUE_RE = _TextPattern(
-    rf"^(?P<dest>%.*)\s*=\s*insertvalue\s+(?P<agg_type>{_TYPE_TOKEN})\s+"
-    rf"(?P<agg_value>.+?),\s+(?P<elem_type>{_TYPE_TOKEN})\s+"
-    r"(?P<elem_value>.+?)(?P<indices>(?:,\s+\d+)+)$"
-)
 _EXTRACTELEMENT_RE = _TextPattern(r"^(?P<dest>%.*)\s*=\s*extractelement\s+(?P<body>.+)$")
 _FREEZE_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*freeze\s+(?P<type>{_TYPE_TOKEN})\s+(?P<value>.+)$"
@@ -278,20 +247,14 @@ _CALL_RE = _TextPattern(
 _VAARG_RE = _TextPattern(
     rf"^(?P<dest>%.*)\s*=\s*va_arg\s+(?P<ap_type>{_TYPE_TOKEN})\s+(?P<ap>.+?),\s+(?P<value_type>{_TYPE_TOKEN})$"
 )
-_GEP_RE = _TextPattern(
-    rf"^(?P<dest>%.*)\s*=\s*getelementptr(?:\s+inbounds)?(?:\s+[A-Za-z_][A-Za-z0-9_]*)*\s+(?P<base_type>.+?),\s+"
-    rf"(?P<ptr_type>{_TYPE_TOKEN})\s+(?P<ptr>{_VALUE_REF_TOKEN})(?P<indices>(?:,\s+i\d+\s+.+)+)$"
-)
 _PHI_RE = _TextPattern(r"^(?P<dest>%.*)\s*=\s*phi\s+(?P<body>.+)$")
 _BR_COND_RE = _TextPattern(
     r"^br\s+i1\s+(?P<cond>(?:%.*?|[01]|true|false|undef|poison)),\s+label\s+(?P<true>.*?),\s+label\s+(?P<false>.+)$"
 )
 _BR_RE = _TextPattern(r"^br\s+label\s+(?P<target>.+)$")
 _RET_VOID_RE = _TextPattern(r"^ret\s+void$")
-_RET_RE = _TextPattern(rf"^ret\s+(?P<type>{_TYPE_TOKEN})\s+(?P<value>.+)$")
 _UNREACHABLE_RE = _TextPattern(r"^unreachable$")
 _INDEX_RE = _TextPattern(r"^(?P<type>i\d+)\s+(?P<value>.+)$")
-_FUNCTION_DECL_RE = _TextPattern(r"^declare\s+", re.MULTILINE)
 _DECLARATION_ONLY_SCALAR_TYPES = (
     "half", "bfloat", "x86_fp80", "fp128", "ppc_fp128", "x86_amx",
 )
@@ -1976,8 +1939,7 @@ _DECLARE_WHITESPACE = " \t\n\r\f\v"
 def _next_declaration_end(ir_text: str, position: int) -> int:
     """End of the next line-initial ``declare`` plus its whitespace, or -1.
 
-    Same match as ``_FUNCTION_DECL_RE.search(ir_text, position).end()``
-    (MULTILINE ``^declare\\s+``), found with str.find: the native compiler's
+    Same match as a MULTILINE search for ``^declare\\s+``, found with str.find: the native compiler's
     regex engine tried every offset of a multi-megabyte module here and was
     91% of a pcc1 emit worker's samples.
     """
@@ -2241,70 +2203,6 @@ def _iter_function_defs(ir_text: str) -> list[tuple[str, str]]:
     return defs
 
 
-def _find_function_close_brace(text: str, open_index: int) -> int:
-    index = open_index + 1
-    while index < len(text):
-        if text[index] == "}" and index > 0 and text[index - 1] == "\n":
-            return index
-        index += 1
-    return -1
-
-
-def _find_function_open_brace(text: str, start: int) -> int:
-    name_match = _FUNCTION_NAME_RE.search(text, start)
-    if name_match is None:
-        raise BackendUnavailable(
-            "self backend could not find function name while splitting function body"
-        )
-    args_close = _find_matching_paren(text, name_match.end() - 1)
-    in_quote = False
-    escape = False
-    for index in range(args_close + 1, len(text)):
-        ch = text[index]
-        if in_quote:
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == '"':
-                in_quote = False
-            continue
-        if ch == '"':
-            in_quote = True
-            continue
-        if ch == "{":
-            return index
-    raise BackendUnavailable("self backend could not find function header/body split")
-
-
-def _find_function_args_open(text: str, start: int) -> int:
-    saw_global_name = False
-    in_quote = False
-    escape = False
-    index = start
-    while index < len(text):
-        ch = text[index]
-        if in_quote:
-            if escape:
-                escape = False
-            elif ch == "\\":
-                escape = True
-            elif ch == '"':
-                in_quote = False
-            index += 1
-            continue
-        if ch == '"':
-            in_quote = True
-        elif ch == "@":
-            saw_global_name = True
-        elif ch == "(" and saw_global_name:
-            return index
-        elif ch == "\n":
-            return -1
-        index += 1
-    return -1
-
-
 def _find_matching_paren(text: str, open_index: int) -> int:
     depth = 0
     in_quote = False
@@ -2524,11 +2422,6 @@ def _parse_globals(ir_text: str, *, type_context=None) -> list[GlobalDef]:
 _GLOBAL_TRAILING_ATTR_RE = _TextPattern(
     r",\s*(?:align\s+\d+|section\s+\"[^\"]*\"|comdat(?:\s*\([^)]*\))?)\s*$"
 )
-
-
-def _strip_global_trailing_attrs(initializer: str) -> str:
-    current, _attributes = _split_global_trailing_attrs(initializer)
-    return current
 
 
 def _split_global_trailing_attrs(initializer: str) -> tuple[str, tuple[str, ...]]:
@@ -3577,18 +3470,6 @@ def _indexed_phi_edge_survives(
     return _block_branches_to(blocks[predecessor_index], target_name)
 
 
-def _packed_phi_edge_survives(
-    terminators: _FunctionBlockPlane,
-    reachable_indices: set[int],
-    predecessor_name: str,
-    target_id: int,
-) -> bool:
-    predecessor_id = terminators.block_id(predecessor_name)
-    if predecessor_id not in reachable_indices:
-        return False
-    return terminators.branches_to(predecessor_id, target_id)
-
-
 def _filter_reachable_blocks_indexed(
     terminators: _FunctionBlockPlane,
 ) -> list[int]:
@@ -3772,9 +3653,6 @@ def _filtered_blocks_drop_referenced_target(
             if _blocks_contain_name_linear(blocks, successor):
                 return True
     return False
-
-
-_EMPTY_BLOCK_LINES: tuple = ()
 
 
 def _instruction_destination_from_line(line: str) -> str | None:

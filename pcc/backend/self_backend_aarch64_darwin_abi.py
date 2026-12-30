@@ -105,17 +105,6 @@ def reg_name(value_type: TypeDesc, index: int) -> str:
     return f"{prefix}{index}"
 
 
-def aggregate_is_gpr_only(value_type: TypeDesc) -> bool:
-    if value_type.is_int or value_type.is_ptr:
-        return True
-    if value_type.is_array:
-        assert value_type.elem is not None
-        return aggregate_is_gpr_only(value_type.elem)
-    if value_type.is_struct:
-        return all(aggregate_is_gpr_only(field) for field in value_type.fields)
-    return False
-
-
 def aggregate_reg_chunks(value_type: TypeDesc) -> tuple[int, ...]:
     if not (value_type.is_array or value_type.is_struct):
         raise BackendUnavailable(
@@ -212,32 +201,6 @@ def _indexed_hfa_code(kernel: IndexedFunctionKernel, type_id: int) -> int:
             return 0
         index += 1
     return 0 if count == 0 else width * 8 + count
-
-
-def _indexed_aggregate_is_gpr_only(
-    kernel: IndexedFunctionKernel, type_id: int
-) -> bool:
-    kind_id = kernel.type_kind_id(type_id)
-    if kind_id == TYPE_KIND_INT or kind_id == TYPE_KIND_PTR:
-        return True
-    if kind_id == TYPE_KIND_ARRAY:
-        child_id = kernel.type_child_id(type_id)
-        return child_id >= 0 and _indexed_aggregate_is_gpr_only(
-            kernel, child_id
-        )
-    if kind_id != TYPE_KIND_STRUCT:
-        return False
-    field_start = kernel.type_field_start(type_id)
-    field_count = kernel.type_field_count(type_id)
-    index = 0
-    while index < field_count:
-        if not _indexed_aggregate_is_gpr_only(
-            kernel,
-            kernel.type_field_ids.get_unchecked(field_start + index),
-        ):
-            return False
-        index += 1
-    return True
 
 
 def aggregate_fits_reg_abi_indexed(

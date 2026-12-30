@@ -2754,12 +2754,6 @@ class Parser:
         self._expect(TK_DEDENT)
         return stmts
 
-    def _parse_expr_stmt(self) -> _Expr:
-        e = self._parse_expr()
-        line = self._peek().line
-        self._expect(TK_NEWLINE)
-        return _Expr(expr=e, line=line)
-
     # --------------------------------------------------- expressions
     #
     # Precedence ladder (narrow but covers pcc source):

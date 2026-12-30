@@ -14,7 +14,6 @@ This is the Graal PEA idea simplified for static C:
 
 from __future__ import annotations
 
-from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.passes.base import ASTPass
 from pcc.frontends.c.passes.context import AllocStrategy, PassContext
 

@@ -20,7 +20,7 @@ Usage:
 
 from pcc.frontends.c.passes.context import PassContext, VarInfo, FuncInfo
 from pcc.frontends.c.passes.base import Pass, ASTPass, IRPass, PassPipeline
-from pcc.frontends.c.passes.groups import default_pass_groups, pass_group_names, passes_for_group, disable_pass_group, llvm_default_pass_names, registered_llvm_alias_names, unique_default_pass_names, unique_managed_pass_names, validate_default_pass_groups
+from pcc.frontends.c.passes.groups import default_pass_groups, passes_for_group, disable_pass_group, llvm_default_pass_names, registered_llvm_alias_names, unique_default_pass_names, unique_managed_pass_names, validate_default_pass_groups
 from pcc.frontends.c.passes.registry import LLVMPythonTranslation, expand_registered_pass_name, expand_registered_pass_names, llvm_python_translation, llvm_python_translations
 
 __all__ = [
@@ -32,7 +32,6 @@ __all__ = [
     "IRPass",
     "PassPipeline",
     "default_pass_groups",
-    "pass_group_names",
     "passes_for_group",
     "disable_pass_group",
     "llvm_default_pass_names",

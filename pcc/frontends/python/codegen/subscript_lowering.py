@@ -8,7 +8,7 @@ from typing import Optional
 
 from pcc.ir.compat import ir
 
-from pcc.frontends.python.py_ast import Attr, BinOp, BoolType, ByteArrayType, BytesType, Call, DictType, DynType, Expr, FloatType, IntType, ListExpr, ListType, Name, Slice, StrLit, StrType, Subscript, TupleExpr, UnaryOp, TupleType, Type, ValueArrayType
+from pcc.frontends.python.py_ast import BinOp, BoolType, ByteArrayType, BytesType, Call, DictType, DynType, Expr, FloatType, IntType, ListExpr, ListType, Name, Slice, StrType, Subscript, TupleExpr, UnaryOp, TupleType, Type, ValueArrayType
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.cpy_import_state import live_import_expr_binding
 from pcc.frontends.python.codegen.operand_owner import PLAIN_OPERANDS, own_operand
@@ -761,24 +761,6 @@ class SubscriptLoweringMixin:
         for value, _owned in reversed(pinned):
             self._gc_release(value)
         return result
-
-    def _maybe_emit_runtime_dict_lookup(
-        self,
-        expr: Subscript,
-    ) -> Optional[ir.Function]:
-        if not isinstance(expr.obj, Attr):
-            return None
-        if expr.obj.name != "runtime":
-            return None
-        if not isinstance(expr.obj.obj, Name) or expr.obj.obj.ident != "self":
-            return None
-        if not isinstance(expr.idx, StrLit):
-            return None
-        name = expr.idx.value
-        fn = self.runtime.get(name)
-        if isinstance(fn, ir.Function):
-            return fn
-        return None
 
     def _maybe_emit_cpython_subscript_key_literal(
         self,

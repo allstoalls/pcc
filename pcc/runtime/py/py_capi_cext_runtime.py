@@ -213,10 +213,6 @@ def _cext_offset(o) -> int:
     return tag - (PY_TYPE_CEXT_TAG_BASE)
 
 
-def _cext_type_for_tag(tag: int) -> c_ptr:
-    return pcc_capi_cext_type_at(tag - (PY_TYPE_CEXT_TAG_BASE))
-
-
 def _cext_require_result(result, helper, message) -> c_ptr:
     """Preserve a slot exception or synthesize one for an invalid NULL."""
     if ptr_is_null(result):

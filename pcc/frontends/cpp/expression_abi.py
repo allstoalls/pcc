@@ -601,7 +601,7 @@ class _Reader:
 
     def _unqualified(self, symbol, level, coord):
         """A name that is not the name of a function, or None."""
-        from pcc.frontends.cpp.templates import FunctionArgument, IntegralArgument, dependent
+        from pcc.frontends.cpp.templates import dependent
         if symbol is None or symbol.kind in ("function", "variable-template"):
             return None
         position = getattr(symbol, "signature_operand", None)

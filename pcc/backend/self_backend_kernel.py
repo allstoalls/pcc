@@ -20,9 +20,7 @@ from .self_backend_call_flags import (
 )
 from .self_backend_analysis import (
     _instruction_defined_value_from_id_parts,
-    _instruction_defined_value_from_parts,
     _instruction_used_values_from_id_parts,
-    _instruction_used_values_from_parts,
     _stable_text_bucket_key,
     is_local_value_ref,
     terminator_used_values,
@@ -2319,16 +2317,6 @@ class IndexedFunctionKernel:
             return case.second
         raise IndexError(successor_index)
 
-    def terminator_successor_name(
-        self,
-        block_id: int,
-        successor_index: int,
-    ) -> str:
-        target_ref = self.terminator_successor_id(block_id, successor_index)
-        if target_ref >= 0:
-            return self.block_names[target_ref]
-        return self.call_texts[-target_ref - 1]
-
     def diagnostic_terminator(self, block_id: int):
         self.terminator_diagnostic_projections += 1
         header: CompilerInt4 = self.terminator_header(block_id)
@@ -3440,9 +3428,6 @@ class IndexedFunctionKernel:
     def type_slot_size(self, type_id: int) -> int:
         return self.type_scalars.get_unchecked(type_id * 12 + 6)
 
-    def type_align(self, type_id: int) -> int:
-        return self.type_scalars.get_unchecked(type_id * 12 + 7)
-
     def type_layout(self, type_id: int) -> CompilerInt4:
         return self.type_scalars.get4_unchecked(type_id * 3 + 2)
 
@@ -3469,10 +3454,6 @@ class IndexedFunctionKernel:
         self.type_object_projections += 1
         return self.types[type_id]
 
-    def intern_slot(self, offset: int, value_type: TypeDesc) -> int:
-        type_id = self.intern_type(value_type)
-        return self.intern_slot_type_id(offset, type_id)
-
     def intern_slot_type_id(self, offset: int, type_id: int) -> int:
         if offset in self.slot_ids_by_offset:
             by_type = self.slot_ids_by_offset[offset]
@@ -3484,13 +3465,6 @@ class IndexedFunctionKernel:
         slot_id = len(self.slot_scalars) // 2
         self.slot_scalars.append2(offset, type_id)
         by_type[type_id] = slot_id
-        return slot_id
-
-    def publish_value_slot(
-        self, value_id: int, offset: int, value_type: TypeDesc
-    ) -> int:
-        slot_id = self.intern_slot(offset, value_type)
-        self.publish_value_slot_id(value_id, slot_id)
         return slot_id
 
     def publish_value_slot_id(self, value_id: int, slot_id: int) -> None:

@@ -16,7 +16,6 @@ import math
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import sys
 
@@ -29,11 +28,6 @@ class Stage2ReceiptError(RuntimeError):
 
 
 _GIB = 1024 * 1024 * 1024
-_HOST_MEMORY_RESERVE_BYTES = memory_guard.DEFAULT_HOST_MEMORY_RESERVE_BYTES
-_MIN_PRESSURED_SWAP_FREE_BYTES = 4 * _GIB
-# See process-tree-guard-swap-false-positive-highram.md: waive the tiny-swap
-# refusal when reclaimable physical memory clears this multiple of the budget.
-_SWAP_PRESSURE_RECLAIMABLE_MARGIN = 2
 
 # Measured on the 224-module compiler closure: ~180s coordinator checkpoint
 # plus ~50s pcc-owned link (docs/goal/evidence/
@@ -217,10 +211,6 @@ def _memory_call(function, *args, **kwargs):
         return function(*args, **kwargs)
     except memory_guard.ProcessTreeSampleError as exc:
         raise Stage2ReceiptError(str(exc)) from exc
-
-
-def _parse_scaled_bytes(raw):
-    return _memory_call(memory_guard._parse_scaled_bytes, raw)
 
 
 def _parse_vm_stat_reclaimable(raw):

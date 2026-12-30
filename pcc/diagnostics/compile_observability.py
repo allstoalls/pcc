@@ -97,14 +97,6 @@ def parse_observability_cli_option(
     return None
 
 
-def format_observability_help() -> str:
-    return (
-        "  --diagnostic-format FMT   text (default), json, or sarif for hard errors.\n"
-        "  --profile-json PATH       Write compiler phase/profile JSON.\n"
-        "  --explain-fallback        Include native/fallback routing details when known.\n"
-    )
-
-
 def observed_compile(
     compile_fn: Callable[..., Any],
     *args: Any,

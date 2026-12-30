@@ -45,7 +45,6 @@ from __future__ import annotations
 import re
 
 from .simplifycfg import (
-    _BLOCK_LABEL_RE,
     _BR_RE,
     _COND_BR_RE,
     _Block,
@@ -79,11 +78,6 @@ _MAX_HOISTED_INSTRUCTIONS = 8
 
 def _is_pointer_type(ty: str) -> bool:
     return ty.strip().rstrip("*").strip() == "ptr" or ty.strip().endswith("*")
-
-
-def _defined_name(code: str) -> str | None:
-    match = _ASSIGN_RE.match(code)
-    return match.group("name") if match is not None else None
 
 
 _CAST_TO_RE = re.compile(r"\bto\s+(?P<ty>\S+)\s*$")

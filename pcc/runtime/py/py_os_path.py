@@ -1175,32 +1175,6 @@ def py_os_path_lexists(path) -> int:
     return result
 
 
-@c_abi_export("py_os_path_lexists_result")
-def py_os_path_lexists_result(path):
-    """Return an owned bool or exception for an ordinary c_obj wrapper."""
-    borrowed = stack_alloc(C_POINTER_SIZE)
-    store_ptr(borrowed, 0, path)
-    pcc_gc_frame_enter(global_addr("pcc_os_fsencode_borrowed_map"), borrowed)
-    slots = stack_alloc(_FS_SLOT_COUNT * C_POINTER_SIZE)
-    _fs_open(slots)
-    result: int = 0
-    if _fs_copy(slots, _FS_PATH, borrowed, 1) == 0:
-        result = _fs_link_query(slots, 1)
-    output = ptr_add(slots, _FS_RESULT * C_POINTER_SIZE)
-    if py_err_occurred():
-        py_tls_exc_swap_slot(output)
-    else:
-        pcc_gc_store_root(output, py_bool_from_bit(result))
-    _fs_close(slots, 1)
-    pcc_py_gc_minor_graph_lock()
-    value = load_ptr(output, 0)
-    pcc_py_gc_minor_graph_unlock()
-    pcc_gc_frame_leave(slots)
-    store_ptr(borrowed, 0, null())
-    pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_slot(output)
-
-
 @c_abi_export("py_os_path_isabs")
 def py_os_path_isabs(path) -> int:
     item, owned = _coerce_path_str(path)

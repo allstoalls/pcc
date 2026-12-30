@@ -186,7 +186,6 @@ class ModuleGlobalLoweringMixin:
         still runs inside the original stmt's body at main_body
         execution time; the scan only registers compile-time globals.
         """
-        from pcc.frontends.python.py_ast import Import as _Import, ImportFrom as _ImportFrom
 
         pending = [(stmt, None)]
         while pending:

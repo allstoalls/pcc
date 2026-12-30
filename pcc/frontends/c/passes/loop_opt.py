@@ -16,7 +16,7 @@ Complex loop transforms (unrolling, rotation) are better done by LLVM.
 from __future__ import annotations
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.c.passes.ast_utils import ASTTransformer, collect_ids, get_int_value, is_constant_int, is_side_effect_free, make_int_constant
+from pcc.frontends.c.passes.ast_utils import ASTTransformer, collect_ids, get_int_value, is_constant_int, is_side_effect_free
 from pcc.frontends.c.passes.base import ASTPass
 from pcc.frontends.c.passes.context import PassContext
 

@@ -8,8 +8,6 @@ from pcc.ir.compat import ir
 from pcc.driver.python_target import PYTHON_TARGET_MAJOR, PYTHON_TARGET_MINOR, PYTHON_TARGET_MICRO, PYTHON_TARGET_VERSION_INFO
 
 from pcc.frontends.python.py_ast import Attr, BoolLit, Call, DynType, Expr, IntType, Name, Raise, StrLit, StrType
-from pcc.frontends.python.codegen import marshal
-from pcc.frontends.python.codegen.errors import L1CodegenError
 
 _I8 = ir.IntType(8)
 _I32 = ir.IntType(32)

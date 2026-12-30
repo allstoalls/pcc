@@ -176,10 +176,6 @@ class MultibyteCodec:
         return "".join(out), size
 
 
-def _create_codec(rules):
-    return MultibyteCodec(rules)
-
-
 class _Context:
     def _prepare(self, errors):
         codec = self.codec

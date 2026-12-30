@@ -13,9 +13,6 @@ from .self_backend_aarch64_darwin_mem import (
     emitted_branch_line,
     emitted_scalar_register_line,
     emitted_scalar_immediate_line,
-    emitted_addsub_immediate_line,
-    emitted_compare_immediate_line,
-
     emitted_direct_call_line,
     emitted_fixed_instruction_line,
     emitted_global_address_lines,

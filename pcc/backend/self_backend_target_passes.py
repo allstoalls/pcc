@@ -21,12 +21,9 @@ from typing import Protocol
 
 from . import BackendUnavailable
 from .arm64_encode import lse_atomic_kind
-from .self_backend_analysis import instruction_used_values, terminator_used_values
 from .self_backend_ir import (
     PARSED_INSTRUCTION_KINDS,
     ParsedFunction,
-    ParsedInstr,
-    _dot_numeric_text_key_id,
     parsed_function_value_slot_offset,
     text_key_names_equal,
 )
@@ -78,10 +75,6 @@ class AArch64MaddFusion:
     accumulator: str
 
 
-def _aarch64_madd_instruction_is_barrier(instr: ParsedInstr) -> bool:
-    return instr.is_volatile or instr.kind in _AARCH64_MADD_BARRIER_KINDS
-
-
 def _aarch64_madd_instruction_parts_are_barrier(
     kind: str, is_volatile: bool
 ) -> bool:
@@ -95,58 +88,6 @@ def _aarch64_madd_operand_is_simple(value: str) -> bool:
     return not value.startswith("cexpr:")
 
 
-def _aarch64_use_count_key(value_name: str):
-    """Canonical key whose dict equality IS `text_key_names_equal`.
-
-    That predicate holds exactly when the spellings are identical or both are
-    dot-numeric with the same id, so keying dot-numeric names on the id itself
-    makes an ordinary dict lookup exact and removes the recovery scan.  The
-    scan it replaces was the dominant cost of a large emit: on one 10.4 MB
-    module `_aarch64_increment_value_use_count` was called 124268 times and
-    walked the whole growing dict on every first-seen name -- 65825805
-    `text_key_names_equal` calls and 100972224 `_dot_numeric_text_key_id`
-    calls, 69.8 s of a 120 s profile, i.e. O(distinct values squared).
-
-    Int and str keys cannot collide in one dict, and this also collapses
-    zero-padded spellings ("%.05" and "%.5"), which the ordered scan resolved
-    only by whichever entry it happened to reach first.
-    """
-    numeric_id = _dot_numeric_text_key_id(value_name)
-    if numeric_id >= 0:
-        return numeric_id
-    return value_name
-
-
-def _aarch64_increment_value_use_count(
-    counts: dict,
-    value_name: str,
-) -> None:
-    key = _aarch64_use_count_key(value_name)
-    # `in` + subscript, never `.get`: this module is compiled into the
-    # self-host closure, where `dict.get` mis-lowers.
-    if key in counts:
-        counts[key] = counts[key] + 1
-    else:
-        counts[key] = 1
-
-
-def _aarch64_collect_value_use_counts(func: ParsedFunction) -> dict[str, int]:
-    """Collect one function's uses with equality recovery for false hash misses."""
-
-    counts: dict = {}
-    for block in func.blocks:
-        for phi in block.phis:
-            for incoming in phi.incoming:
-                _aarch64_increment_value_use_count(counts, incoming.value)
-        for instr in block.instructions:
-            for used_value in instruction_used_values(instr):
-                _aarch64_increment_value_use_count(counts, used_value)
-        if block.terminator is not None:
-            for used_value in terminator_used_values(block.terminator):
-                _aarch64_increment_value_use_count(counts, used_value)
-    return counts
-
-
 def _aarch64_collect_indexed_value_use_counts(
     func: ParsedFunction,
 ) -> list[int]:
@@ -158,58 +99,6 @@ def _aarch64_collect_indexed_value_use_counts(
         counts[value_id] += 1
         use_index += 1
     return counts
-
-
-def _aarch64_value_use_count(
-    counts: dict,
-    value_name: str,
-) -> int:
-    key = _aarch64_use_count_key(value_name)
-    if key in counts:
-        return counts[key]
-    return 0
-
-
-def _aarch64_madd_consumer_shape(
-    instr: ParsedInstr,
-    product: str,
-) -> tuple[str, str, str] | None:
-    if instr.kind != "binop" or instr.arithmetic_flags:
-        return None
-    op, result, value_type, lhs, rhs = instr.data
-    if not (value_type.is_int and value_type.width == 64):
-        return None
-    lhs_is_product = text_key_names_equal(lhs, product)
-    rhs_is_product = text_key_names_equal(rhs, product)
-    if op == "add" and lhs_is_product != rhs_is_product:
-        accumulator = rhs if lhs_is_product else lhs
-        return "madd", result, accumulator
-    # AArch64 MSUB computes accumulator - lhs*rhs.  The opposite source form
-    # (product - accumulator) is not this instruction and stays unfused.
-    if op == "sub" and rhs_is_product and not lhs_is_product:
-        return "msub", result, lhs
-    return None
-
-
-def _aarch64_madd_consumer_shape_parts(
-    kind: str,
-    data: tuple,
-    has_arithmetic_flags: bool,
-    product: str,
-) -> tuple[str, str, str] | None:
-    if kind != "binop" or has_arithmetic_flags:
-        return None
-    op, result, value_type, lhs, rhs = data
-    if not (value_type.is_int and value_type.width == 64):
-        return None
-    lhs_is_product = text_key_names_equal(lhs, product)
-    rhs_is_product = text_key_names_equal(rhs, product)
-    if op == "add" and lhs_is_product != rhs_is_product:
-        accumulator = rhs if lhs_is_product else lhs
-        return "madd", result, accumulator
-    if op == "sub" and rhs_is_product and not lhs_is_product:
-        return "msub", result, lhs
-    return None
 
 
 def _aarch64_madd_consumer_is_planned(

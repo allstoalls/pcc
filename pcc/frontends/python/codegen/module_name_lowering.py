@@ -4,7 +4,7 @@ from __future__ import annotations
 from typing import Optional
 
 from pcc.ir.compat import ir
-from pcc.frontends.python.symbol_names import identifier_symbol, module_symbol_suffix
+from pcc.frontends.python.symbol_names import module_symbol_suffix
 
 
 _VOID = ir.VoidType()

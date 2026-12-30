@@ -43,18 +43,6 @@ def text_key_names_equal(left: str, right: str) -> bool:
     return left_id == _dot_numeric_text_key_id(right)
 
 
-def text_collection_contains(values, key: str) -> bool:
-    if key in values:
-        return True
-    key_id = _dot_numeric_text_key_id(key)
-    if key_id < 0:
-        return False
-    for existing in values:
-        if key_id == _dot_numeric_text_key_id(existing):
-            return True
-    return False
-
-
 _NATIVE_TEXT_BUCKET = sys.implementation.name == "pcc"
 _native_ascii_text_bucket = extern(
     "pcc_compiler_ascii_text_bucket", (c_obj,), c_int64
@@ -1229,25 +1217,6 @@ class CompactParsedInstrArena:
             return self._call_projector.diagnostic_gep_data(raw)
         return raw
 
-    def attach_indexed_call_plane(self, plane: IndexedCallPlane) -> None:
-        if self._kind_ids:
-            raise BackendUnavailable(
-                "indexed call plane must attach before instructions"
-            )
-        self._indexed_call_plane = plane
-        self._call_projector = plane
-
-    def attach_indexed_function_seed(self, seed, payload_start: int) -> None:
-        """Attach parser-owned final metadata before publishing instructions."""
-        if self._kind_ids:
-            raise BackendUnavailable(
-                "indexed function seed must attach before instructions"
-            )
-        self._indexed_call_plane = seed
-        self._call_projector = seed
-        self._payload_start = payload_start
-        self._data = _EMPTY_SEQUENCE
-
     def append_indexed_call(self, call_id: int) -> None:
         if self._payload_start >= 0:
             raise BackendUnavailable(
@@ -1607,7 +1576,6 @@ __all__ = [
     "parsed_function_value_slot_type",
     "parsed_function_value_slot",
     "parsed_module_instruction_arena_profile",
-    "text_collection_contains",
     "dot_numeric_text_key_id",
     "text_key_mapping_get",
     "text_key_names_equal",

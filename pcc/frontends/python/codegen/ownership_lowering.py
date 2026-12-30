@@ -25,7 +25,6 @@ from pcc.frontends.python.py_ast import (
     FuncDef,
     IfExpr,
     IntType,
-    Lambda,
     ListExpr,
     ListType,
     Name,

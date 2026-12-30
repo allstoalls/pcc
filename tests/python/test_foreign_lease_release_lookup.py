@@ -14,8 +14,6 @@ from tests.python.test_foreign_address_leases import Model, RUNTIME, _functions
 
 CENTRAL = "pcc_gc_foreign_lease_active"
 PUBLISHED = "pcc_py_gc_object_published"
-FORWARDED = 2048
-DYING = 524288
 MASK64 = (1 << 64) - 1
 
 # Exact release preimage at 376331386213e548e63a2d2298cd31d27cfea3fb.
@@ -135,10 +133,6 @@ class ReleaseModel(Model):
     def find(self, value):
         self.audit.append(("find", value, self.depth))
         return self.raw_find(value)
-
-    def find_forwarding(self, value):
-        self.audit.append(("forward", value, self.depth))
-        return self.forwarding.get(value, 0)
 
     def resolve_real(self, slot, offset):
         assert self.depth > 0

@@ -1101,16 +1101,6 @@ def _utf8_codepoint_byte_len(s, byte_off: int) -> int:
     return 1
 
 
-def _clamp_slice_index(i: int, cp_len: int) -> int:
-    if i < 0:
-        i = i + cp_len
-        if i < 0:
-            i = 0
-    elif i > cp_len:
-        i = cp_len
-    return i
-
-
 def _normalise_index(i: int, cp_len: int) -> int:
     if i < 0:
         i = i + cp_len

@@ -700,7 +700,6 @@ _POLL_BRANCH_RE = re.compile(
 _POLL_CALL_RE = re.compile(r"^\s*call void \(\) @pcc_thread_safepoint(?:_gate)?\(\)\s*$")
 _LABEL_REF_RE = re.compile(r"\blabel %([\w.$-]+)")
 _PHI_PRED_RE = re.compile(r",\s*%([\w.$-]+)\s*\]")
-_LOCAL_REF_RE = re.compile(r"%([\w.$-]+)")
 
 
 def _poll_tail(block: BasicBlock):

@@ -79,19 +79,6 @@ def main() -> None:
 main()
 '''
 
-_EXPECTED = [
-    "[0, 1, 2, 3]",
-    "[1, 2, 3]",
-    "[1, 2, 3, 4]",
-    "(0, 1, 2, 3)",
-    "(1, 2, 3)",
-    "['head', 'x.py', 'tail']",
-    "['one', 'b', 'two', 'b']",
-    "['one', 'two']",
-    "[0, 3]",
-    "[]",
-]
-
 
 @pytest.mark.parametrize(
     "shape",

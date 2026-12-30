@@ -33,53 +33,33 @@ from pcc.unsafe import int_to_ptr, load_i64, store_i64
 # Preserve the assembler and producer API, including the shared error type.
 from .arm64_instruction import (
     EncodeError,
-    _COND,
     _EMITTED_REG_D,
     _EMITTED_REG_Q,
     _EMITTED_REG_S,
     _EMITTED_REG_W,
     _EMITTED_REG_X,
-    _LOGICAL_IMM_CACHE,
-    _LSE_ORDERING_SUFFIXES,
-    _LSE_RMW_OPCODES,
     _MOVEWIDE_OPC,
-    _REGISTER_OFFSET_MNEMONICS,
-    _REGISTER_SHIFT_KINDS,
-    _XREG_ALIASES,
     _cond,
     _emitted_register_code,
     _enc_addsub_ext,
     _enc_addsub_imm,
     _enc_addsub_reg,
-    _enc_ldst_register,
     _enc_ldst_unscaled,
     _enc_ldst_unsigned,
     _enc_ldstp,
     _enc_logical_reg,
     _enc_mov_immediate,
     _enc_movewide,
-    _encode_lse_atomic,
     _encode_one,
-    _fp_imm8,
-    _freg,
     _imm,
-    _imm_exact,
-    _is_sp_token,
     _logical_imm,
-    _logical_imm_uncached,
-    _mem,
     _reg,
-    _reg_kind,
-    _register_offset_operand,
     _sf,
-    _shifted_register_operand,
     _split_operands,
-    _vreg8b,
     encode_emitted_load_store_parts,
     encode_emitted_load_store_register_parts,
     encode_emitted_nop_parts,
     lse_atomic_kind,
-    lse_atomic_mnemonic_parts,
     undefined_or_local,
 )
 
@@ -744,32 +724,6 @@ def intern_emitted_symbol(
     symbol_names: list[str],
 ) -> int:
     return _emitted_symbol_id(symbol, symbol_ids, symbol_names)
-
-
-def append_emitted_local_branch_record(
-    base_word: int,
-    width_bits: int,
-    target: str,
-    line_index: int,
-    text_offset: int,
-    label_offsets: dict[str, int],
-    records: CompilerIntArena,
-) -> None:
-    bits = _emitted_branch_bits(
-        target,
-        width_bits,
-        text_offset,
-        label_offsets,
-    )
-    if bits < 0:
-        raise EncodeError("direct emitted branch target is out of range")
-    word = base_word | (bits if width_bits == 26 else bits << 5)
-    records.append4(
-        line_index,
-        word,
-        STRUCTURED_RELOCATION_NONE,
-        -1,
-    )
 
 
 def append_emitted_direct_call_record(

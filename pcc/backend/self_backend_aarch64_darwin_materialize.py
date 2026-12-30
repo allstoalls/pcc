@@ -4,7 +4,6 @@ from . import BackendUnavailable
 from .self_backend_aarch64_darwin_addr import materialize_global_address
 from .self_backend_aarch64_darwin_mem import (
     emitted_scalar_register_line,
-    emitted_scalar_immediate_line,
     emitted_addsub_register_line,
     emitted_memory_instruction_line,
     emitted_move_register_line,
@@ -20,7 +19,6 @@ from .self_backend_aarch64_darwin_regs import (
 from .self_backend_aarch64_darwin_regalloc import allocated_register_name
 from .self_backend_float_bits import bits_to_float64, float32_to_bits, u64_as_i64
 from .self_backend_aarch64_darwin_slots import (
-    copy_slot_to_slot,
     copy_slot_to_slot_parts,
     emit_slot_base_address,
     emit_slot_base_address_parts,

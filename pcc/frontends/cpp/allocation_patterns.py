@@ -12,7 +12,7 @@ from pcc.frontends.c.c_abi_layout import c_size_type_name
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.constants import KNOWN, not_constant
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.templates import Pattern, dependent, value_dependent
+from pcc.frontends.cpp.templates import Pattern, dependent
 from pcc.frontends.cpp.types import (
     PointerType, ReferenceType, array_type, const_qualified, function_type,
     is_enum_type, unqualified,

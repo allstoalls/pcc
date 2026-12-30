@@ -13,35 +13,8 @@ from pcc.frontends.python.pipeline_packages import resolve_pcc_native_extension_
 from pcc.driver.paths import join_dotted_parts
 
 
-def ast_field_names(obj):
-    return tuple(_dataclass_field_names(obj))
-
-
 def ast_field_value(obj, field_name, default=None):
     return getattr(obj, field_name, default)
-
-
-def ast_name_used_at_runtime(stmts, ident: str) -> bool:
-    from pcc.frontends.python.py_ast import Import, ImportFrom, Name, Type
-
-    annotation_slots = {"annotation", "return_ty"}
-    pending = [stmts]
-    while pending:
-        item = pending.pop()
-        if item is None or isinstance(item, Type) or isinstance(item, (Import, ImportFrom)):
-            continue
-        if isinstance(item, tuple):
-            for child in item:
-                pending.append(child)
-            continue
-        if isinstance(item, Name):
-            if ast_field_value(item, "ident", "") == ident:
-                return True
-            continue
-        for slot in ast_field_names(item):
-            if slot not in annotation_slots:
-                pending.append(ast_field_value(item, slot, None))
-    return False
 
 
 def module_import_is_scaffold(

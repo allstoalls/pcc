@@ -84,9 +84,7 @@ _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _DOUBLE = ir.DoubleType()
 _CSTR = _I8.as_pointer()
-_VOID = ir.VoidType()
 _ClassDef = ClassDef
-_PY_EXC_TYPEERROR = 3
 
 
 class TypeAbiLoweringMixin:

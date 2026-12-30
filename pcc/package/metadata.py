@@ -44,7 +44,6 @@ _NON_BUILD_SOURCE_DIRS = {
 }
 _FORTRAN_SUFFIXES = {".f", ".for", ".f77", ".f90", ".f95", ".f03", ".f08"}
 _CXX_SUFFIXES = {".cc", ".cpp", ".cxx", ".c++"}
-_HEADER_SUFFIXES = {".h", ".hpp", ".hh", ".hxx"}
 _SHARED_SUFFIXES = {".so", ".pyd", ".dylib"}
 
 

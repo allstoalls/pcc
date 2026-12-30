@@ -109,11 +109,6 @@ def default_pass_groups() -> dict[str, tuple[str, ...]]:
     return dict(_DEFAULT_PASS_GROUPS)
 
 
-def pass_group_names() -> tuple[str, ...]:
-    """Return the ordered default pass-group names."""
-    return tuple(_DEFAULT_PASS_GROUPS)
-
-
 def passes_for_group(group_name: str) -> tuple[str, ...]:
     """Return the pass names belonging to a group."""
     try:

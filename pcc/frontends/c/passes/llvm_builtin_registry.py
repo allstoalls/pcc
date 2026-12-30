@@ -6,8 +6,6 @@ only discovering them at runtime from `opt --print-pipeline-passes`.
 
 from __future__ import annotations
 
-LLVM_DEFAULT_PROFILE_VERSION = (20, 1, 8)
-
 LLVM_DEFAULT_PROFILE_PASSES: dict[int, tuple[str, ...]] = {
     1: (
         "annotation2metadata",

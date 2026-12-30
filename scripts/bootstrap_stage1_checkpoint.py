@@ -204,10 +204,6 @@ def recorded_guard_environment(environment: dict[str, str]) -> dict[str, str]:
             if name.startswith("PCC_") or name in PYTHON_SETTINGS}
 
 
-def strip_checkpoint_environment(environment: dict[str, str]) -> dict[str, str]:
-    return {name: value for name, value in environment.items() if not name.startswith(PREFIX)}
-
-
 def resolve_hash_seed(environment: dict[str, str]) -> str:
     value = environment.get("PYTHONHASHSEED") or "0"
     if (not value.isascii() or not value.isdigit() or len(value) > 10

@@ -5,7 +5,6 @@ now because tests and libraries can declare intent without changing syntax.
 """
 from __future__ import annotations
 
-from functools import wraps
 from typing import Callable, TypeVar
 
 F = TypeVar("F", bound=Callable)

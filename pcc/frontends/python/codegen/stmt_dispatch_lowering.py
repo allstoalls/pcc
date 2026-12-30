@@ -9,7 +9,7 @@ import sys
 
 from pcc.frontends.python.builtin_function_values import BUILTIN_HELPER_PREFIX
 from pcc.frontends.python.module_inputs import note_function_object
-from pcc.frontends.python.py_ast import Assign, AugAssign, Break, ClassDef, Continue, Delete, DynType, ExprStmt, For, FuncDef, Global, If, Import, ImportFrom, Name, Nonlocal, Pass, Raise, Return, Stmt, Try, While, With
+from pcc.frontends.python.py_ast import AugAssign, Break, ClassDef, Continue, Delete, DynType, For, FuncDef, Global, If, Import, ImportFrom, Name, Nonlocal, Pass, Raise, Return, Stmt, Try, While, With
 from pcc.frontends.python.codegen.class_alias_lowering import forget_local_class_facts, forget_local_slot_classes
 from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.local_bound_lowering import is_unpublished_def

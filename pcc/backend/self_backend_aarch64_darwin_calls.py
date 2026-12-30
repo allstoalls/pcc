@@ -6,8 +6,6 @@ from . import BackendUnavailable
 from .self_backend_analysis import is_local_value_ref
 from .self_backend_aarch64_darwin_abi import (
     abi_register_code_indexed,
-    abi_value_reg_names,
-    aggregate_hfa_members,
     aggregate_returned_indirect,
     aggregate_returned_indirect_indexed,
     aggregate_passed_indirect,
@@ -65,13 +63,10 @@ from .self_backend_aarch64_darwin_regs import emit_add_offset, emit_const_to_reg
 from .self_backend_aarch64_darwin_ops import sign_extend_int_reg
 from .self_backend_aarch64_darwin_slots import (
     copy_address_to_address,
-    emit_slot_base_address,
-    copy_address_to_slot,
     copy_address_to_value_slot,
     emit_slot_base_address_parts,
     emit_value_slot_base_address,
     load_value_from_address,
-    store_value_regs_to_slot,
     store_value_regs_to_slot_parts,
     store_value_regs_to_value_slot,
     store_value_to_address,

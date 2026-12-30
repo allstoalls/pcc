@@ -26,14 +26,6 @@ def exact_match_cases(limit: int | None = None) -> tuple[str, ...]:
     return cases[:limit]
 
 
-def cases_with_expected_output(filenames: tuple[str, ...]) -> tuple[str, ...]:
-    return tuple(
-        filename
-        for filename in filenames
-        if read_expected_output(c_testsuite_case_path(filename)).strip()
-    )
-
-
 def result_triplet_mismatch_message(
     filename: str,
     lhs_name: str,

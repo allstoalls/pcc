@@ -249,29 +249,6 @@ def test_armed_cpy_violation_aborts_immediately_without_lock(
     assert "invalid native-handle move" in result.stderr
 
 
-LOCKED_DEFER_SITE_MESSAGES = (
-    "forwarded-source payload retirement failed before target teardown",
-    "source side-table commit failed after payload detachment",
-    "forwarded-source granule retirement invariant violated",
-    "forwarded-source payload retirement failed before normal teardown",
-    "pcc_gc_backend4_note_forwarding_removed_on_page_unlocked: forwarding count underflow / duplicate removal",
-)
-# Sites inside a symbol exported by py_runtime.h cannot assume the caller
-# holds the graph lock, so they route by lock ownership instead: deferred for
-# an owner, still immediately fatal for an unlocked caller.
-LOCKED_MIXED_SITE_MESSAGES = (
-    "source side-table commit detached count mismatch",
-)
-
-
-def _site_window(source: str, message: str) -> str:
-    """Return the call expression surrounding one invariant message."""
-    assert source.count(message) == 1, message
-    end = source.index(message) + len(message)
-    start = max(0, source.rindex("(", 0, source.index(message)) - 200)
-    return source[start:end]
-
-
 def test_cpy_handle_move_checks_defer_under_graph_lock():
     # All three checks use the bailing owner macro: a violation must not
     # fall through to the move and drop an owned foreign reference.
@@ -343,5 +320,3 @@ def test_strict_port_routes_locked_fatal_logs_through_deferred_slot():
         encoding="utf-8"
     )
     assert 'extern(\n    "pcc_runtime_tripwire_fail"' in dealloc
-
-

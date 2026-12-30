@@ -35,8 +35,6 @@ from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.class_body_scope import (
     class_body_qualname,
     class_nested_scope_env,
-    enter_class_nested_scope,
-    leave_class_nested_scope,
 )
 from pcc.frontends.python.codegen.user_function_lowering import (
     NATIVE_VECTOR_ARGS_SLOT,

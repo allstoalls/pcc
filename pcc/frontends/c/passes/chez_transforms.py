@@ -16,7 +16,7 @@ Adapted from Chez Scheme's cpnanopass.ss to C semantics.
 from __future__ import annotations
 
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.c.passes.ast_utils import ASTTransformer, collect_ids, get_int_value, is_side_effect_free
+from pcc.frontends.c.passes.ast_utils import ASTTransformer, collect_ids
 from pcc.frontends.c.passes.base import ASTPass
 from pcc.frontends.c.passes.context import PassContext
 

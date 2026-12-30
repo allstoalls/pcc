@@ -106,10 +106,6 @@ def _record(route: str, kind: str, detail: str, **identity) -> None:
         handle.write(json.dumps(record) + "\n")
 
 
-def log_routed(kind: str, **identity) -> None:
-    _record("native", kind, "", **identity)
-
-
 def log_unrouted(kind: str, detail: str) -> None:
     _record("host", kind, detail)
 

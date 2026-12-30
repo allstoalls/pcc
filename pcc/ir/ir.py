@@ -80,16 +80,6 @@ def _debug_ir_call_trace_enabled() -> bool:
     return _DEBUG_IR_CALL_TRACE_ENABLED
 
 
-def _debug_ir_render_enabled_uncached() -> bool:
-    value = str(os.environ.get("PCC_DEBUG_IR_RENDER", "") or "").strip().lower()
-    return value in ("1", "true", "yes", "on")
-
-
-def _debug_ir_call_enabled_uncached() -> bool:
-    value = str(os.environ.get("PCC_DEBUG_IR_CALL", "") or "").strip().lower()
-    return value in ("1", "true", "yes", "on")
-
-
 def _join_text(parts, sep: str) -> str:
     all_text = True
     i = 0
@@ -1935,19 +1925,10 @@ class Module:
     def functions(self) -> list[Function]:
         return list(self._functions)
 
-    @property
-    def global_values(self) -> list[GlobalVariable]:
-        return list(self._globals)
-
     def get_global(self, name: str):
         """Retrieve a global by name (Function or GlobalVariable).
         Returns None if absent — matches llvmlite's ``.globals.get``."""
         return self.globals.get(name)
-
-    def add_global(self, gv: GlobalVariable) -> None:
-        if gv not in self._globals:
-            self._globals.append(gv)
-        self.globals[gv.name] = gv
 
     def add_metadata(self, operands):
         if not isinstance(operands, (list, tuple)):

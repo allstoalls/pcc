@@ -16,7 +16,7 @@ from pcc.frontends.python.module_inputs import note_function_object
 from pcc.frontends.python.pipeline_import_policy import (
     THREADING_DISPATCH_OWNED, compile_time_export, native_builtin_dispatch_owns, native_import_binds_value,
 )
-from pcc.frontends.python.py_ast import Attr, BoolType, Call, DynType, Expr, FloatType, For, FuncDef, If, Import, ImportFrom, IntType, Name, NoneType, SourceSpan, StrLit
+from pcc.frontends.python.py_ast import Attr, BoolType, Call, DynType, Expr, FloatType, FuncDef, ImportFrom, IntType, Name, NoneType, SourceSpan, StrLit
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.builtin_exceptions import is_builtin_name
 from pcc.frontends.python.codegen.errors import L1CodegenError

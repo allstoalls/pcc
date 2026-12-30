@@ -141,8 +141,6 @@ INVALID = (
      'int f(){const S a(1);S b(a);return 0;}', 'cpp.no-viable-overload'),
 )
 
-COPY_CLASS = 'struct S{S(int){}S(const S&){} };'
-
 
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
 def test_constructor_class_reference_original_artifacts_are_stable(owned_only, name, units):

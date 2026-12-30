@@ -144,7 +144,6 @@ def argument_here(parser):
 
 def _member_of_specialization(parser):
     """The argument `C<...>::[template] X` at the cursor if X is a member template of that class, or None."""
-    from pcc.frontends.cpp.class_templates import specialize
     from pcc.frontends.cpp.declarators import _scope_separator
     from pcc.frontends.cpp.parser import _KEYWORDS
     from pcc.frontends.cpp.template_id_members import _select_member, template_member_type

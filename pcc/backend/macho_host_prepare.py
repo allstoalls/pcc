@@ -21,7 +21,7 @@ from .macho_host_payload import _StagedSectionPayloads
 from .macho_host_phase import emit_phase, emit_section_phase
 from .macho_host_stackmap import merge_staged_stack_map_payloads, runtime_spool_supported
 from .macho_host_stackmap_inputs import _StagedStackMapInputs
-from .macho_obj import DataInCodeRegion, Relocation, Section, TextSymbol, TEXT_SECTION_FLAGS
+from .macho_obj import DataInCodeRegion, Relocation, Section, TEXT_SECTION_FLAGS
 from .macho_parallel import OrderedSymbolDefinitions, ParallelLinkError, ShardedSymbolDefinitions, SymbolDefinition
 from .precise_stackmap import (
     RUNTIME_TABLE_VERSION,

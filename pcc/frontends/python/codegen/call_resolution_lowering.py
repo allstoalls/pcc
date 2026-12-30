@@ -11,7 +11,6 @@ from pcc.frontends.python.py_ast import (
     DictType,
     DynType,
     Expr,
-    FuncDef,
     IntLit,
     IntType,
     ListType,

@@ -102,7 +102,7 @@ AGENTS.md 的 IR Fix Policy 一节是这条规则的现行宪法:语义 bug 属�
 
 这是一个棘轮收紧的终点,而非一开始就有的洁癖。git 历史里 2026-03-23 的 AGENTS.md(提交 `bc1f1018`)记录了当时 `postprocess_ir_text` 的全部在册修复:`bitcast` 整数到指针改写为 `inttoptr`;Python `<ir.Constant>` repr 泄漏进 IR 改写为 `zeroinitializer`;删除 void 的 `alloca/load/store`;switch 重复 case 去重;终结子后死代码删除;连续空标签补 `br`/`unreachable`。六类修复,每一类都是 codegen 源头 bug 的文本绷带——repr 泄漏意味着常量低层化在某条路径上把 Python 对象直接 `str()` 进了 IR;空标签意味着 CFG 构造在某处漏发终结子。当时的政策只能要求"文本修复集中在一处、别散进测试助手"(那份文档已经点破:只存在于测试代码里的修复救不了 `uv run pcc`)。后来的工作把六类绷带逐一变成源头修复,棘轮收紧到今天的形态。
 
-今天的 `postprocess_ir_text()`([pcc/frontends/c/codegen/c_codegen.py](../../pcc/frontends/c/codegen/c_codegen.py))是一行委托,真正的实现搬进了 [pcc/frontends/c/codegen/c_varargs.py](../../pcc/frontends/c/codegen/c_varargs.py) 的 `postprocess_varargs_ir()`。豁免的理由是构建器表达力,不是语义:llvmlite 的 IR 层在 pcc 使用的子集里不能直接发射 LLVM 的 `va_arg` 指令,于是 C codegen 先发射对 `__pcc_va_arg_N` 助手的普通调用占位,文本期用两个正则(`_PCC_VAARG_DECL_RE` 删助手声明、`_PCC_VAARG_CALL_RE` 把调用改写为真 `va_arg` 指令)完成低层化。这正是政策定义的"builder 无法直接表达的窄缺口"——改写不改变任何已表达语义,只是补一条构建器发不出的指令。
+今天的 `postprocess_ir_text()`([pcc/frontends/c/codegen/c_codegen.py](../../pcc/frontends/c/codegen/c_codegen.py))是一行委托,真正的实现搬进了 [pcc/frontends/c/codegen/c_varargs.py](../../pcc/frontends/c/codegen/c_varargs.py) 的 `postprocess_varargs_ir()`。豁免的理由是构建器表达力,不是语义:llvmlite 的 IR 层在 pcc 使用的子集里不能直接发射 LLVM 的 `va_arg` 指令,于是 C codegen 先发射对 `__pcc_va_arg_N` 助手的普通调用占位,文本期由 `_rewrite_vaarg_call_line()` 逐行完成低层化:删掉助手声明,把调用改写为真 `va_arg` 指令。这正是政策定义的"builder 无法直接表达的窄缺口"——改写不改变任何已表达语义,只是补一条构建器发不出的指令。
 
 且这条豁免不是默许,是被审计的:`postprocess_ir_text_with_report()` 返回结构化的 `VarargsRewriteReport`(schema 字符串 `pcc.c.varargs_rewrite.v1`,逐条记录助手名、左值、参数类型与值、结果类型)。一个被迫保留的文本重写,至少要可计数、可序列化、可被工具看见。
 
@@ -166,7 +166,7 @@ AGENTS.md 的 IR Fix Policy 一节是这条规则的现行宪法:语义 bug 属�
 ## 练习
 
 1. **读源码验证。** 在 [pcc/ir/ir.py](../../pcc/ir/ir.py) 中找到 `PointerType.__eq__` 与 `_same_tracked_type()`,再找到 `IRBuilder` 中至少一处依赖 pointee 推导结果类型的指令发射(提示:GEP 或 load)。解释:若把 `__eq__` 改成只比较 `str(self) == str(other)`,哪一类 IR 会先出错,错误会在 parse、verify 还是运行期暴露?
-2. **读源码验证。** 跟踪 `postprocess_ir_text_with_report()` 从 [pcc/frontends/c/codegen/c_codegen.py](../../pcc/frontends/c/codegen/c_codegen.py) 到 [pcc/frontends/c/codegen/c_varargs.py](../../pcc/frontends/c/codegen/c_varargs.py) 的完整调用链,写出 `_PCC_VAARG_CALL_RE` 改写前后的指令文本各一行(可对照正则各分组构造),并说明为什么删除助手**声明**与改写助手**调用**必须配对发生。
+2. **读源码验证。** 跟踪 `postprocess_ir_text_with_report()` 从 [pcc/frontends/c/codegen/c_codegen.py](../../pcc/frontends/c/codegen/c_codegen.py) 到 [pcc/frontends/c/codegen/c_varargs.py](../../pcc/frontends/c/codegen/c_varargs.py) 的完整调用链,写出 `_rewrite_vaarg_call_line()` 改写前后的指令文本各一行(可对照函数里的解析步骤构造),并说明为什么删除助手**声明**与改写助手**调用**必须配对发生。
 3. **实验设计。** 给定一个"默认构建器下 Lua 编译失败"的报告,写出你按 12.8.2 流程要执行的前四条命令(含环境变量),并为三种分诊结果各写一句下一步行动。不要实际运行。
 4. **设计权衡论证。** β4.1 选择了"文本优先、无对象图"的构建器。列出这个选择放弃的至少两种能力(提示:构建后变换、跨引用一致性维护),再论证为什么在 pcc 的架构里这两种能力的缺失是可接受的——你的论证应当引用 pass 层与 self 后端各自消费 IR 的方式。
 5. **设计权衡论证。** AGENTS.md 允许在重新引入文本 IR 交接时把属性剥离集中到 `postprocess_ir_text()`。假设某个部署场景确实只有系统 clang 可用作后端(没有 llvmlite、没有同版本 `opt`),请对比"剥离属性后交文本"与"降级为 O0 交文本"两个方案在正确性风险、性能损失、维护成本三个维度上的差异,并给出选择结论、以及要求附带什么闸门。

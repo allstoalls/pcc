@@ -106,15 +106,6 @@ def _path_list_sep() -> str:
     return ";" if sys.platform.startswith("win") else ":"
 
 
-def _split_path_list(raw):
-    out = []
-    for item in str(raw or "").split(_path_list_sep()):
-        item = item.strip()
-        if item:
-            out.append(os.path.abspath(item))
-    return out
-
-
 def _append_unique_path(paths, path):
     path = os.path.abspath(str(path or ""))
     if not path or path in paths:
@@ -935,10 +926,6 @@ def _argv_requests_help(argv=None):
     return arg0 == "-h" or arg0 == "--help"
 
 
-def _normalize_cli_text(value):
-    return (value or "") + ""
-
-
 def _normalize_cli_optional_text(value):
     if value is None:
         return None
@@ -1699,10 +1686,6 @@ def cli_main(argv=None) -> int:
         # assignment is also supported by the no-libpython environment shim.
         os.environ["PCC_PY_FRONTEND_JOBS"] = frontend_jobs
         os.environ["PCC_SELF_BACKEND_JOBS"] = self_backend_jobs
-
-
-def cli_main_sys_argv() -> int:
-    return cli_main()
 
 
 def cli_main_sys_argv_exit() -> None:

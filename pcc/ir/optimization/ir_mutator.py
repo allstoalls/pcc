@@ -41,15 +41,8 @@ Design:
 
 - Mutation primitives:
 
-  - :meth:`MutableModule.clone_block`: copy a basic block with a
-    rename prefix applied to every defined SSA value.
   - :meth:`MutableModule.clone_blocks`: copy a set of blocks together
     with internal def-use remapped.
-  - :meth:`MutableModule.rewrite_terminator`: replace a block's
-    terminator.
-  - :meth:`MutableModule.insert_instruction`: inject at a position.
-  - :meth:`MutableModule.rename_value`: rename one SSA value
-    everywhere.
   - :meth:`MutableModule.serialize`: emit back a valid IR text.
 
 The representation is intentionally text-oriented — we do not build
@@ -84,8 +77,6 @@ _DEFINE_HEADER_RE = re.compile(
 
 _DECLARE_RE = re.compile(r"^\s*declare\s+")
 _BLOCK_LABEL_RE = re.compile(r"^\s*([\w.$-]+):\s*(?:;.*)?$")
-_ASSIGN_RE = re.compile(r"^\s*%([\w.$-]+)\s*=")
-_OPCODE_RE = re.compile(r"^\s*(?:%[\w.$-]+\s*=\s*)?(\w+)")
 
 _TERMINATORS = {
     "ret", "br", "switch", "indirectbr", "invoke",
@@ -296,60 +287,6 @@ class MutableModule:
     # -------------------------------------------------------------
 
 
-    def rename_value_in_function(
-        self, fn: Function, old: str, new: str
-    ) -> None:
-        """Rename a single SSA value within one function, everywhere."""
-        replacements = {old: "%" + new}
-        for block in fn.blocks:
-            for inst in block.instructions:
-                new_text = replace_local_names(inst.text, replacements)
-                if new_text != inst.text:
-                    inst.text = new_text
-                    if inst.result_name == old:
-                        inst.result_name = new
-
-    def clone_block(
-        self,
-        fn: Function,
-        block: BasicBlock,
-        new_block_name: str,
-        value_prefix: str,
-    ) -> BasicBlock:
-        """Return a deep copy of ``block`` with a new name and SSA prefix.
-
-        Every SSA value defined in the clone gets ``value_prefix + "."``
-        prepended to its name. Uses of in-block definitions are
-        remapped to the prefixed names; uses of values defined outside
-        the cloned block are left alone.
-        """
-        # Local renames: in-block def names → prefixed names.
-        local_renames: dict[str, str] = {}
-        for inst in block.instructions:
-            if inst.result_name:
-                local_renames[inst.result_name] = f"{value_prefix}.{inst.result_name}"
-
-        replacements = {old: "%" + new for old, new in local_renames.items()}
-        new_insts: list[Instruction] = []
-        for inst in block.instructions:
-            new_text = replace_local_names(inst.text, replacements)
-            new_inst = Instruction(
-                text=new_text,
-                result_name=(
-                    local_renames.get(inst.result_name)
-                    if inst.result_name else None
-                ),
-                opcode=inst.opcode,
-            )
-            new_insts.append(new_inst)
-
-        new_label_line = f"{new_block_name}:\n"
-        return BasicBlock(
-            name=new_block_name,
-            label_line=new_label_line,
-            instructions=new_insts,
-        )
-
     def clone_blocks(
         self,
         fn: Function,
@@ -394,98 +331,6 @@ class MutableModule:
                 instructions=new_insts,
             ))
         return cloned
-
-    def insert_blocks_before(
-        self,
-        fn: Function,
-        anchor: str,
-        blocks: list[BasicBlock],
-    ) -> None:
-        """Insert ``blocks`` into ``fn`` right before block named ``anchor``."""
-        for i, b in enumerate(fn.blocks):
-            if b.name == anchor:
-                fn.blocks = fn.blocks[:i] + blocks + fn.blocks[i:]
-                return
-        fn.blocks.extend(blocks)
-
-    def insert_blocks_after(
-        self,
-        fn: Function,
-        anchor: str,
-        blocks: list[BasicBlock],
-    ) -> None:
-        """Insert ``blocks`` into ``fn`` right after block named ``anchor``."""
-        for i, b in enumerate(fn.blocks):
-            if b.name == anchor:
-                fn.blocks = fn.blocks[:i + 1] + blocks + fn.blocks[i + 1:]
-                return
-        fn.blocks.extend(blocks)
-
-    def rewrite_terminator(
-        self,
-        block: BasicBlock,
-        new_terminator_text: str,
-    ) -> None:
-        """Replace the last instruction of the block with new text."""
-        if not block.instructions:
-            return
-        last = block.instructions[-1]
-        inst = Instruction.from_text(new_terminator_text)
-        last.text = inst.text
-        last.opcode = inst.opcode
-        last.result_name = inst.result_name
-
-    def insert_instruction(
-        self,
-        block: BasicBlock,
-        inst_text: str,
-        *,
-        before_terminator: bool = True,
-    ) -> Instruction:
-        """Insert an instruction. Default is right before the terminator."""
-        inst = Instruction.from_text(inst_text)
-        if before_terminator and block.instructions:
-            block.instructions.insert(-1, inst)
-        else:
-            block.instructions.append(inst)
-        return inst
-
-    def replace_branch_target(
-        self,
-        block: BasicBlock,
-        old_target: str,
-        new_target: str,
-    ) -> bool:
-        """Rewrite any ``label %old_target`` in the block's terminator."""
-        term = block.terminator
-        if term is None:
-            return False
-        new_text = re.sub(
-            r"label\s+%" + re.escape(old_target) + r"\b",
-            f"label %{new_target}",
-            term.text,
-        )
-        if new_text != term.text:
-            term.text = new_text
-            return True
-        return False
-
-    def strip_phi_incoming(
-        self,
-        block: BasicBlock,
-        pred_name: str,
-    ) -> None:
-        """Remove any ``[val, %pred_name]`` from every phi in block."""
-        pattern = re.compile(
-            r"\[\s*[^,\]]+,\s*%" + re.escape(pred_name)
-            + r"[ \t]*\][ \t]*,?[ \t]*"
-        )
-        for inst in block.instructions:
-            if " = phi " not in inst.text:
-                continue
-            new_text = pattern.sub("", inst.text)
-            new_text = re.sub(r",[ \t]*\n", "\n", new_text)
-            inst.text = new_text
 
 
 # ---------------------------------------------------------------------------

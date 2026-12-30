@@ -23,7 +23,6 @@ from pcc.frontends.python.py_ast import (
     RawPointerType,
     Arg,
     Assign,
-    Attr,
     BinOp,
     BoolLit,
     BoolType,
@@ -85,7 +84,6 @@ from pcc.frontends.python.codegen.expr_helper_lowering import emit_python_floord
 from pcc.frontends.python.codegen.ownership_lowering import bind_captured_parameter, prepare_rebound_object_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import prepare_local_boundness
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
-from pcc.frontends.python.codegen.builtin_exceptions import builtin_call_is_rebound
 
 _I1 = ir.IntType(1)
 _I8 = ir.IntType(8)
@@ -95,10 +93,6 @@ _DOUBLE = ir.DoubleType()
 _VOID = ir.VoidType()
 _CSTR = _I8.as_pointer()
 _LOW_F64 = 5
-
-_METH_DIRECT = "direct"
-_METH_CLASS = "class"
-_METH_STATIC = "static"
 
 _PCC_FUNC_SIGNATURE_MAGIC = "__pcc_func_signature_v1__"
 _PCC_FUNC_KIND = {
@@ -197,35 +191,6 @@ def _func_codegen_log(parent, enabled: bool, func_name: str, label: str) -> None
         return
     mod_name = parent.ast_module.name or "<module>"
     sys.stderr.write("[pcc.frontends.c.codegen] " + mod_name + ":" + func_name + ":" + label + "\n")
-
-
-def _export_arg(
-    name: str,
-    annotation=None,
-    *,
-    kind: str = "pos",
-    has_default: bool = False,
-):
-    return {
-        "name": name,
-        "kind": kind,
-        "has_default": has_default,
-        "annotation": annotation,
-    }
-
-
-def _type_kind_key(ty: Type) -> str:
-    if isinstance(ty, IntType):
-        return "IntType"
-    if isinstance(ty, BoolType):
-        return "BoolType"
-    if isinstance(ty, StrType):
-        return "StrType"
-    if isinstance(ty, NoneType):
-        return "NoneType"
-    if isinstance(ty, DynType):
-        return "DynType"
-    return ty.__class__.__name__
 
 
 def _low_ir_enabled() -> bool:
@@ -3297,72 +3262,6 @@ class UserFunctionLoweringMixin:
             words.extend((word(4), count))
             words.extend(part)
         return words
-
-    def _native_func_signature_has_defaults(self, original_args: tuple) -> bool:
-        for ast_arg in original_args:
-            if (
-                getattr(ast_arg, "has_default", False)
-                and getattr(ast_arg, "default", None) is not None
-            ):
-                return True
-        return False
-
-    def _native_func_signature_cache_name(self, key: str) -> str:
-        safe = []
-        for ch in key:
-            if ("a" <= ch <= "z") or ("A" <= ch <= "Z") or ("0" <= ch <= "9"):
-                safe.append(ch)
-            else:
-                safe.append("_")
-        return "__pcc_native_func_sig_cache_" + "".join(safe)
-
-    def _emit_cached_native_func_signature(
-        self,
-        original_args: tuple,
-        cache_key: str,
-    ) -> ir.Value:
-        if self._native_func_signature_has_defaults(original_args):
-            return self._emit_native_func_signature(original_args)
-
-        cache_name = self._native_func_signature_cache_name(cache_key)
-        existing = self.module.globals.get(cache_name)
-        if isinstance(existing, ir.GlobalVariable):
-            cache_gv = existing
-        else:
-            cache_gv = ir.GlobalVariable(self.module, _CSTR, name=cache_name)
-            cache_gv.linkage = "internal"
-            cache_gv.initializer = ir.Constant(_CSTR, None)
-
-        cached = self.builder.load(
-            cache_gv,
-            name=self._fresh("func.sig.cached"),
-        )
-        has_cached = self.builder.icmp_unsigned(
-            "!=",
-            cached,
-            ir.Constant(_CSTR, None),
-            name=self._fresh("func.sig.has_cached"),
-        )
-        check_bb = self.builder.block
-        create_bb = self.current_function.append_basic_block(
-            name=self._fresh("func.sig.create"),
-        )
-        done_bb = self.current_function.append_basic_block(
-            name=self._fresh("func.sig.done"),
-        )
-        self.builder.cbranch(has_cached, done_bb, create_bb)
-
-        self.builder.position_at_end(create_bb)
-        created = self._emit_native_func_signature(original_args)
-        self.builder.store(created, cache_gv)
-        create_exit = self.builder.block
-        self.builder.branch(done_bb)
-
-        self.builder.position_at_end(done_bb)
-        result = self.builder.phi(_CSTR, name=self._fresh("func.sig"))
-        result.add_incoming(cached, check_bb)
-        result.add_incoming(created, create_exit)
-        return result
 
     def _finish_native_callable_metadata(self, output, code, span):
         """Initialize metadata through the callable's authoritative output slot."""

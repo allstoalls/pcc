@@ -242,18 +242,6 @@ def _heap_int_i64_value(o) -> int:
     return 0 - (high * 4294967296 + low)
 
 
-def _int_fits_i64(o) -> bool:
-    if is_tagged_int(o):
-        return True
-    return _heap_int_fits_i64(o)
-
-
-def _int_i64_value(o) -> int:
-    if is_tagged_int(o):
-        return untag_int(o)
-    return _heap_int_i64_value(o)
-
-
 def _int_to_double(o) -> float:
     if is_tagged_int(o):
         return float(untag_int(o))

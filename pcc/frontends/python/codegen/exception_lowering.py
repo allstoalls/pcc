@@ -14,23 +14,15 @@ from pcc.ir.ir import (
 )
 
 from pcc.frontends.python.py_ast import (
-    Assign,
-    Attr,
     Call,
     DynType,
     Expr,
-    For,
-    If,
-    Import,
     Name,
-    NoneLit,
     Raise,
     SourceSpan,
     StrLit,
     StrType,
     Try,
-    While,
-    With,
 )
 from pcc.frontends.python.codegen.class_alias_lowering import forget_local_class_facts
 from pcc.frontends.python.codegen.class_body_scope import class_body_frame_name, class_frame_follows
@@ -45,7 +37,7 @@ from pcc.frontends.python.codegen.generator_lowering import (
 )
 from pcc.frontends.python.module_inputs import note_source_file
 from pcc.frontends.python.private_names import source_name as _source_name
-from pcc.frontends.python.codegen.local_bound_lowering import local_bound_flag, mark_local_bound
+from pcc.frontends.python.codegen.local_bound_lowering import mark_local_bound
 from pcc.frontends.python.codegen.stmt_dispatch_lowering import statement_bound_names
 
 from pcc.frontends.python.codegen.builtin_exceptions import BUILTIN_EXC_TAG as _BUILTIN_EXC_TAG, builtin_exc_tag_or_missing as _builtin_exc_tag_or_missing, builtin_name_uses_module_lookup
@@ -976,46 +968,6 @@ class ExceptionLoweringMixin:
             self.builder.position_at_end(done_bb)
             try_log("dispatch end no handlers")
             return
-
-        def body_has_raise(stmts: tuple, *, bare_only: bool) -> bool:
-            for item in stmts:
-                if isinstance(item, Raise):
-                    if not bare_only or item.exc is None:
-                        return True
-                    continue
-                if isinstance(item, If):
-                    if body_has_raise(item.body, bare_only=bare_only) or body_has_raise(
-                        item.else_body, bare_only=bare_only
-                    ):
-                        return True
-                    continue
-                if isinstance(item, While):
-                    if body_has_raise(item.body, bare_only=bare_only) or body_has_raise(
-                        item.else_body, bare_only=bare_only
-                    ):
-                        return True
-                    continue
-                if isinstance(item, For):
-                    if body_has_raise(item.body, bare_only=bare_only) or body_has_raise(
-                        item.else_body, bare_only=bare_only
-                    ):
-                        return True
-                    continue
-                if isinstance(item, Try):
-                    if (
-                        body_has_raise(item.body, bare_only=bare_only)
-                        or body_has_raise(item.else_body, bare_only=bare_only)
-                        or body_has_raise(item.finally_body, bare_only=bare_only)
-                    ):
-                        return True
-                    for nested_handler in item.handlers:
-                        if body_has_raise(nested_handler.body, bare_only=bare_only):
-                            return True
-                    continue
-                if isinstance(item, With):
-                    if body_has_raise(item.body, bare_only=bare_only):
-                        return True
-            return False
 
         for i, h in enumerate(stmt.handlers):
             try_log("handler begin")

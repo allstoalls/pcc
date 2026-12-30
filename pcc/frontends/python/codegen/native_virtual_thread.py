@@ -52,53 +52,6 @@ _I64 = ir.IntType(64)
 _CSTR = _I8.as_pointer()
 
 
-_VTHREAD_EXPORTS = (
-    "spawn",
-    "scope",
-    "event_loop",
-    "continuation",
-    "completed",
-    "continuation_factory",
-    "transparent_call",
-    "forward_call",
-    "call",
-    "join",
-    "cancel",
-    "mpsc",
-    "oneshot",
-    "sender_clone",
-    "send",
-    "recv",
-    "close_sender",
-    "close_receiver",
-    "select2",
-    "run",
-    "run_until_idle",
-    "carrier_pool_start",
-    "carrier_pool_stop",
-    "io_backend",
-    "current",
-    "yield_now",
-    "sleep_current",
-    "block_current_on_fd",
-    "wait_current_on_fd",
-    "readable",
-    "writable",
-    "tcp_listen",
-    "tcp_accept",
-    "tcp_connect",
-    "tcp_recv",
-    "tcp_send_all",
-    "tcp_close",
-    "result",
-    "exception",
-    "outcome",
-    "state",
-    "sleep",
-    "block_on_fd",
-)
-
-
 def _is_vthread_export(name: str) -> bool:
     return (
         name == "spawn"
@@ -3088,4 +3041,4 @@ class NativeVirtualThreadLoweringMixin:
         return None
 
 
-__all__ = ["NativeVirtualThreadLoweringMixin", "_VTHREAD_EXPORTS"]
+__all__ = ["NativeVirtualThreadLoweringMixin"]

@@ -508,10 +508,6 @@ class _Array(array.array):
         return value
 
 
-def _f32_list(data: bytes) -> list[float]:
-    return list(struct.unpack(f"<{len(data) // 4}f", data))
-
-
 ARITH_KERNEL = """\
 @gpu.kernel
 def arith(a: gpu.ptr_f32, b: gpu.ptr_f32, out: gpu.ptr_f32, k: gpu.i32, big: gpu.i32):

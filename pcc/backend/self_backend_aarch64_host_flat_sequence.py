@@ -527,10 +527,6 @@ if sys.implementation.name == "cpython":
             ):
                 raise EncodeError("stale sealed flat publication")
 
-        def publication_ids(self, s):
-            self.require_publication(s)
-            return iter(s.ids)
-
         def close(self):
             self.cache.invalidate()
             self.closed = True
@@ -877,9 +873,6 @@ if sys.implementation.name == "cpython":
                         removed.add(index)
         out.extend(records[cursor:])
         return out
-
-    def flat_reference(span):
-        return type(span) is FlatReference
 
     def flat_span_length(fragments, span):
         if type(span) is FlatReference:

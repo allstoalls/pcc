@@ -50,7 +50,6 @@ from pcc.backend.self_backend_precise_stackmaps import (
     PlannedManagedReload,
     PlannedRootLocation,
     PlannedSafepoint,
-    _FRAME_PROTOCOL,
     _ManagedValueOrigin,
     _PointerOrigin,
     _RootGroup,
@@ -851,127 +850,6 @@ def _parsed_instruction_payload_inventory(functions) -> dict:
         "list_references": packed["list_references"],
         "packed_payloads": total_packed_payloads,
         "by_kind": rendered_by_kind,
-    }
-
-
-def _legacy_stackmap_construction_sizing(functions, globals_) -> dict:
-    """Size the transient root-state plane before it is packed and released."""
-
-    globals_by_name = {global_.name: global_ for global_ in globals_}
-    blocks = 0
-    reachable_entry_blocks = 0
-    empty_entry_blocks = 0
-    nonempty_entry_blocks = 0
-    state_group_references = 0
-    max_state_groups = 0
-    max_state_locations = 0
-    protocol_calls = 0
-    protocol_entry_group_references = 0
-    protocol_block_keys: set[tuple[int, int]] = set()
-    empty_protocol_block_keys: set[tuple[int, int]] = set()
-    state_identity_objects: dict[int, tuple] = {}
-    state_contents: set[tuple[int, ...]] = set()
-    group_identities: set[int] = set()
-    location_identities: set[int] = set()
-    entry_identity_cache_hits = 0
-    entry_identity_cache_misses = 0
-    entry_identity_cache_scanned_group_references = 0
-    entry_identity_cache_avoided_group_scans = 0
-
-    for function_index, func in enumerate(functions):
-        kernel = get_indexed_function_kernel(func)
-        aliases = _pointer_aliases(func)
-        entries = _block_entry_states(func, globals_by_name, aliases)
-        blocks += len(entries)
-        for block_index, entry in enumerate(entries):
-            if entry is None:
-                continue
-            reachable_entry_blocks += 1
-            entry_identity = id(entry)
-            identity_entry = state_identity_objects.get(entry_identity)
-            if identity_entry is entry:
-                entry_identity_cache_hits += 1
-                entry_identity_cache_avoided_group_scans += len(entry)
-            else:
-                entry_identity_cache_misses += 1
-                entry_identity_cache_scanned_group_references += len(entry)
-                # Keep the exact key alive so id() reuse cannot false-hit.
-                state_identity_objects[entry_identity] = entry
-            state_contents.add(tuple(id(group) for group in entry))
-            state_group_references += len(entry)
-            max_state_groups = max(max_state_groups, len(entry))
-            location_count = 0
-            for group in entry:
-                group_identities.add(id(group))
-                location_count += len(group.locations)
-                for location in group.locations:
-                    location_identities.add(id(location))
-            max_state_locations = max(max_state_locations, location_count)
-            if entry:
-                nonempty_entry_blocks += 1
-            else:
-                empty_entry_blocks += 1
-
-            block_fact = kernel.block_fact(block_index)
-            instruction_index = 0
-            while instruction_index < block_fact.second:
-                instruction_id = block_fact.first + instruction_index
-                metadata = kernel.instruction_metadata_by_id(instruction_id)
-                if PARSED_INSTRUCTION_KINDS[metadata.first] != "call":
-                    instruction_index += 1
-                    continue
-                header = kernel.call_header(metadata.second)
-                if not header.third & 1:
-                    callee = kernel.call_texts[header.second]
-                    if callee in _FRAME_PROTOCOL:
-                        block_key = (function_index, block_index)
-                        protocol_calls += 1
-                        if block_key not in protocol_block_keys:
-                            protocol_entry_group_references += len(entry)
-                        protocol_block_keys.add(block_key)
-                        if not entry:
-                            empty_protocol_block_keys.add(block_key)
-                instruction_index += 1
-
-    protocol_blocks = len(protocol_block_keys)
-    required_active_dict_blocks = protocol_blocks
-    return {
-        "blocks": blocks,
-        "reachable_entry_blocks": reachable_entry_blocks,
-        "empty_entry_blocks": empty_entry_blocks,
-        "nonempty_entry_blocks": nonempty_entry_blocks,
-        "protocol_calls": protocol_calls,
-        "protocol_blocks": protocol_blocks,
-        "empty_entry_protocol_blocks": len(empty_protocol_block_keys),
-        "eager_baseline_main_active_dict_constructions": reachable_entry_blocks,
-        "current_main_active_dict_constructions": required_active_dict_blocks,
-        "lazy_main_active_dict_constructions": required_active_dict_blocks,
-        "avoidable_main_active_dict_constructions": 0,
-        "eager_baseline_main_active_dict_group_insertions": (
-            state_group_references
-        ),
-        "current_main_active_dict_group_insertions": (
-            protocol_entry_group_references
-        ),
-        "lazy_main_active_dict_group_insertions": (
-            protocol_entry_group_references
-        ),
-        "avoidable_main_active_dict_group_insertions": 0,
-        "entry_state_identities": len(state_identity_objects),
-        "entry_state_contents": len(state_contents),
-        "entry_identity_cache_hits": entry_identity_cache_hits,
-        "entry_identity_cache_misses": entry_identity_cache_misses,
-        "entry_identity_cache_scanned_group_references": (
-            entry_identity_cache_scanned_group_references
-        ),
-        "entry_identity_cache_avoided_group_scans": (
-            entry_identity_cache_avoided_group_scans
-        ),
-        "root_group_identities": len(group_identities),
-        "root_location_identities": len(location_identities),
-        "state_group_references": state_group_references,
-        "max_state_groups": max_state_groups,
-        "max_state_locations": max_state_locations,
     }
 
 

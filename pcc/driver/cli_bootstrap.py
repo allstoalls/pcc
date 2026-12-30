@@ -18,7 +18,7 @@ from pcc.driver.python_program import (
     run as _run_program,
     script_command as _python_program_command,
 )
-from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, PCC_CAPI_HEADERS, campaign_profile, capability_profile, execution_mode as package_execution_mode, supported_package_abi_mode, directory_project_name, distribution_filename_fields, is_prerelease_version, literal_project_metadata_fields, source_build_policy, pcc_native_extension_suffix, pcc_native_wheel_tag, wheel_tag_fields
+from pcc.package.schema import PACKAGE_MANIFEST_SCHEMA, PACKAGE_MANIFEST_SCHEMA_VERSION, campaign_profile, capability_profile, execution_mode as package_execution_mode, supported_package_abi_mode, directory_project_name, distribution_filename_fields, is_prerelease_version, literal_project_metadata_fields, source_build_policy, pcc_native_extension_suffix, pcc_native_wheel_tag, wheel_tag_fields
 from pcc.package.environment import (
     DEFAULT_PYTHON_SEMANTIC_TARGET,
     apply_locked_environment_resource_defaults,
@@ -3826,82 +3826,6 @@ def _native_collect_suffix_files(root: str, suffixes, build_relevant: bool = Fal
     return files
 
 
-def _native_split_ws(text: str):
-    parts = []
-    current = ""
-    i = 0
-    while i < len(text):
-        ch = text[i]
-        if ch == " " or ch == "\n" or ch == "\t":
-            if current != "":
-                parts.append(current)
-                current = ""
-        else:
-            current += ch
-        i += 1
-    if current != "":
-        parts.append(current)
-    return parts
-
-
-def _native_compile_command_rows(root: str):
-    rows = []
-    path = os.path.join(root, "compile_commands.json")
-    if not os.path.exists(path):
-        return rows
-    try:
-        with open(path, "r") as fh:
-            text = fh.read()
-    except Exception:
-        return rows
-    pos = 0
-    while True:
-        key = _native_find_from(text, '"command"', pos)
-        if key < 0:
-            break
-        colon = _native_find_from(text, ":", key)
-        first = _native_find_from(text, '"', colon + 1)
-        second = _native_find_from(text, '"', first + 1)
-        if colon < 0 or first < 0 or second < 0:
-            pos = key + 9
-            continue
-        command = text[first + 1 : second]
-        tokens = _native_split_ws(command)
-        output = None
-        i = 0
-        while i < len(tokens):
-            if tokens[i] == "-o" and i + 1 < len(tokens):
-                output = tokens[i + 1]
-            i += 1
-        rows.append([command, tokens, output])
-        pos = second + 1
-    return rows
-
-
-def _native_source_language(path: str) -> str:
-    lower = path.lower()
-    if lower.endswith(".c"):
-        return "c"
-    if (
-        lower.endswith(".cc")
-        or lower.endswith(".cpp")
-        or lower.endswith(".cxx")
-        or lower.endswith(".c++")
-    ):
-        return "cxx"
-    if (
-        lower.endswith(".f")
-        or lower.endswith(".for")
-        or lower.endswith(".f77")
-        or lower.endswith(".f90")
-        or lower.endswith(".f95")
-        or lower.endswith(".f03")
-        or lower.endswith(".f08")
-    ):
-        return "fortran"
-    return "unknown"
-
-
 def _native_shell_quote(text: str) -> str:
     return "'" + text.replace("'", "'\"'\"'") + "'"
 
@@ -3916,230 +3840,6 @@ def _native_path_search_dirs():
         if item != "" and not _native_list_contains(out, item):
             out.append(item)
         i += 1
-    return out
-
-
-def _native_pcc_header_roots():
-    candidates = []
-    explicit = os.environ.get("PCC_REPO_ROOT")
-    if explicit:
-        candidates.append(os.path.abspath(explicit))
-    candidates.append(os.path.abspath(os.getcwd()))
-    try:
-        candidates.append(os.path.dirname(resolve_pcc_dir_from_environment(__file__)))
-    except Exception:
-        pass
-    i = 0
-    while i < len(candidates):
-        root = candidates[i]
-        capi = os.path.join(root, "utils", "fake_libc_include")
-        runtime = os.path.join(root, "pcc", "runtime", "include")
-        if os.path.isfile(os.path.join(capi, "Python.h")) and os.path.isdir(runtime):
-            return [capi, runtime]
-        i += 1
-    return [None, None]
-
-
-def _native_materialize_pcc_capi_include(root: str, execute: bool):
-    roots = _native_pcc_header_roots()
-    source = roots[0]
-    runtime = roots[1]
-    if source is None or runtime is None:
-        return [None, None]
-    dest = os.path.join(root, "build", "pcc-package", "pcc-capi-include")
-    if execute:
-        try:
-            _bootstrap_subprocess_run(["mkdir", "-p", dest], check=True)
-            i = 0
-            while i < len(PCC_CAPI_HEADERS):
-                header = PCC_CAPI_HEADERS[i]
-                header_source = os.path.join(source, header)
-                if not os.path.isfile(header_source):
-                    return [None, None]
-                _bootstrap_subprocess_run(["cp", header_source, dest], check=True)
-                i += 1
-        except Exception:
-            return [None, None]
-    return [dest, runtime]
-
-
-def _native_generated_target_suffix_ok(path: str) -> bool:
-    lower = path.lower()
-    return (
-        lower.endswith(".c")
-        or lower.endswith(".cc")
-        or lower.endswith(".cpp")
-        or lower.endswith(".cxx")
-        or lower.endswith(".c++")
-        or lower.endswith(".h")
-        or lower.endswith(".hh")
-        or lower.endswith(".hpp")
-        or lower.endswith(".inc")
-        or lower.endswith(".py")
-        or lower.endswith(".pxd")
-        or lower.endswith(".pyx")
-        or lower.endswith(".json")
-        or lower.endswith(".txt")
-    )
-
-
-def _native_is_file_custom_target(target: str) -> bool:
-    if target == "" or _native_find_from(target, "meson-internal__", 0) == 0:
-        return False
-    if (
-        target == "all"
-        or target == "test"
-        or target == "install"
-        or target == "benchmark"
-        or target == "clean"
-        or target == "uninstall"
-    ):
-        return False
-    return _native_generated_target_suffix_ok(target)
-
-
-def _native_meson_intro_path(root: str):
-    candidate1 = root + "/meson-info/intro-targets.json"
-    candidate2 = root + "/build/meson-info/intro-targets.json"
-    candidate3 = root + "/build/pcc-package/meson-build/meson-info/intro-targets.json"
-    if os.path.isfile(candidate1):
-        return candidate1
-    if os.path.isfile(candidate2):
-        return candidate2
-    if os.path.isfile(candidate3):
-        return candidate3
-    return None
-
-
-def _native_meson_build_dir(root: str) -> str:
-    path = _native_meson_intro_path(root)
-    if path is None:
-        return root + "/build/pcc-package/meson-build"
-    marker = "/meson-info/intro-targets.json"
-    pos = _native_find_from(path, marker, 0)
-    if pos >= 0:
-        return path[:pos]
-    return root + "/build/pcc-package/meson-build"
-
-
-def _native_ninja_custom_targets(root: str, search_paths):
-    build_dir = _native_meson_build_dir(root)
-    ninja = _native_find_tool_path(["ninja"], search_paths) or "ninja"
-    output_path = _bootstrap_temp_path("pcc_ninja_targets_" + str(os.getpid()))
-    try:
-        _bootstrap_run_logged([ninja, "-C", build_dir, "-t", "targets", "all"], output_path, errors=False)
-    except Exception:
-        return []
-    try:
-        with open(output_path, "r") as fh:
-            text = fh.read()
-    except Exception:
-        text = ""
-    try:
-        _bootstrap_subprocess_run(["rm", "-f", output_path], check=True)
-    except Exception:
-        pass
-    targets = []
-    pos = 0
-    while pos < len(text):
-        end = _native_find_from(text, "\n", pos)
-        if end < 0:
-            end = len(text)
-        line = text[pos:end]
-        colon = _native_find_from(line, ":", 0)
-        if colon > 0:
-            target = line[:colon].strip()
-            kind = line[colon + 1 :].strip()
-            if (
-                _native_find_from(kind, "CUSTOM_COMMAND", 0) == 0
-                and _native_is_file_custom_target(target)
-                and not _native_list_contains(targets, target)
-            ):
-                targets.append(target)
-        pos = end + 1
-    return targets
-
-
-def _native_meson_command_rows(root: str):
-    rows = []
-    path = _native_meson_intro_path(root)
-    if path is None:
-        return rows
-    try:
-        with open(path, "r") as fh:
-            text = fh.read()
-    except Exception:
-        return rows
-    pos = 0
-    seen = []
-    while True:
-        first = _native_find_from(text, '"', pos)
-        if first < 0:
-            break
-        second = _native_find_from(text, '"', first + 1)
-        if second < 0:
-            break
-        value = text[first + 1 : second]
-        language = _native_source_language(value)
-        if language != "unknown":
-            if os.path.isabs(value):
-                source = value
-            else:
-                source = root + "/" + value
-            if not _native_list_contains(seen, source):
-                seen.append(source)
-                base = os.path.basename(source).split(".")[0]
-                output = (
-                    root
-                    + "/build/pcc-package/meson-"
-                    + base
-                    + "-"
-                    + str(len(rows))
-                    + ".o"
-                )
-                rows.append([source, language, output])
-        pos = second + 1
-    return rows
-
-
-def _native_generated_c_provenance_json(
-    root: str, diagnostics, enforce_generated_c: bool
-) -> str:
-    pyx_files = _native_collect_suffix_files(root, [".pyx"], True)
-    out = "["
-    i = 0
-    while i < len(pyx_files):
-        pyx = pyx_files[i]
-        generated = pyx[:-4] + ".c"
-        exists = os.path.exists(generated)
-        status = "missing"
-        if exists:
-            try:
-                if os.path.getmtime(generated) >= os.path.getmtime(pyx):
-                    status = "up_to_date"
-                else:
-                    status = "stale"
-            except Exception:
-                status = "unknown"
-        if i > 0:
-            out += ", "
-        out += "{"
-        out += '"exists": ' + ("true" if exists else "false")
-        out += ', "generated_c": ' + _json_str(generated)
-        out += ', "pyx": ' + _json_str(pyx)
-        out += ', "status": ' + _json_str(status)
-        out += "}"
-        if enforce_generated_c:
-            if status == "missing" and not _native_list_contains(
-                diagnostics, "PCC-PKG-GENERATED-C-MISSING"
-            ):
-                diagnostics.append("PCC-PKG-GENERATED-C-MISSING")
-            if status == "stale" and not _native_list_contains(
-                diagnostics, "PCC-PKG-GENERATED-C-STALE"
-            ):
-                diagnostics.append("PCC-PKG-GENERATED-C-STALE")
-        i += 1
-    out += "]"
     return out
 
 
@@ -4829,66 +4529,6 @@ def _native_library_found(names, library_dirs) -> bool:
     return False
 
 
-def _native_find_library_binding_values(request: str, library_dirs):
-    names = [request]
-    if request == "blas":
-        names = ["openblas", "blas"]
-    suffixes = [".so", ".dylib", ".a", ".dll"]
-    i = 0
-    while i < len(library_dirs):
-        root = library_dirs[i]
-        try:
-            entries = sorted(os.listdir(root))
-        except Exception:
-            entries = []
-        j = 0
-        while j < len(entries):
-            entry = entries[j]
-            lower = entry.lower()
-            k = 0
-            while k < len(names):
-                name = names[k]
-                m = 0
-                while m < len(suffixes):
-                    suffix = suffixes[m]
-                    if (
-                        lower.startswith("lib" + name) or lower.startswith(name)
-                    ) and lower.endswith(suffix):
-                        link_name = entry
-                        if link_name.startswith("lib"):
-                            link_name = link_name[3:]
-                        if link_name.endswith(suffix):
-                            link_name = link_name[: len(link_name) - len(suffix)]
-                        return [True, link_name, root + "/" + entry]
-                    m += 1
-                k += 1
-            j += 1
-        i += 1
-    return [False, request, None]
-
-
-def _native_vendor_bindings_json(libraries, library_dirs, diagnostics) -> str:
-    out = "["
-    i = 0
-    while i < len(libraries):
-        binding = _native_find_library_binding_values(libraries[i], library_dirs)
-        if i > 0:
-            out += ", "
-        out += "{"
-        out += '"found": ' + ("true" if binding[0] else "false")
-        out += ', "link_name": ' + _json_str(binding[1])
-        out += ', "path": ' + _json_str_or_null(binding[2])
-        out += ', "request": ' + _json_str(libraries[i])
-        out += "}"
-        if not binding[0] and not _native_list_contains(
-            diagnostics, "PCC-PKG-MISSING-LIBRARY"
-        ):
-            diagnostics.append("PCC-PKG-MISSING-LIBRARY")
-        i += 1
-    out += "]"
-    return out
-
-
 def _native_toolchain_json(
     search_paths,
     library_dirs,
@@ -5565,17 +5205,6 @@ def _native_repo_artifact_kind(path: str) -> str:
     ):
         return "sdist"
     return "artifact"
-
-
-def _native_strip_repo_suffix(name: str) -> str:
-    suffixes = [".tar.gz", ".tar.bz2", ".tar.xz", ".tgz", ".zip", ".whl"]
-    i = 0
-    while i < len(suffixes):
-        suffix = suffixes[i]
-        if name.endswith(suffix):
-            return name[: len(name) - len(suffix)]
-        i += 1
-    return name
 
 
 def _native_abs_path(path: str) -> str:
@@ -6391,19 +6020,6 @@ def _native_version_numbers(path: str):
     while len(nums) < 4:
         nums.append(0)
     return nums
-
-
-def _native_artifact_better(candidate: str, best: str) -> bool:
-    left = _native_version_numbers(candidate)
-    right = _native_version_numbers(best)
-    i = 0
-    while i < 4:
-        if left[i] > right[i]:
-            return True
-        if left[i] < right[i]:
-            return False
-        i += 1
-    return candidate > best
 
 
 def _native_artifact_rank(reason: str) -> int:
@@ -7364,44 +6980,6 @@ def _native_acquisition_json(
     )
     out += "}"
     return out
-
-
-def _native_find_links_package_names(find_links):
-    packages = []
-    i = 0
-    while i < len(find_links):
-        root = find_links[i]
-        candidates = []
-        if os.path.isfile(root):
-            candidates.append(root)
-        elif os.path.isdir(root):
-            try:
-                names = sorted(os.listdir(root))
-            except Exception:
-                names = []
-            j = 0
-            while j < len(names):
-                candidates.append(root + "/" + names[j])
-                j += 1
-        j = 0
-        while j < len(candidates):
-            candidate = candidates[j]
-            lower = candidate.lower()
-            is_artifact = (
-                lower.endswith(".whl")
-                or lower.endswith(".tar.gz")
-                or lower.endswith(".tar.bz2")
-                or lower.endswith(".tar.xz")
-                or lower.endswith(".tgz")
-                or lower.endswith(".zip")
-            )
-            if is_artifact and os.path.isfile(candidate):
-                project = _native_artifact_project_name(candidate)
-                if project not in packages:
-                    packages.append(project)
-            j += 1
-        i += 1
-    return packages
 
 
 def _native_requires_from_tree(root: str, diagnostics=None):
@@ -9422,35 +9000,6 @@ def _run_python_module_from_pcc1(argv) -> int:
     return _run_compiled_python_module_from_pcc1(module_name, module_args)
 
 
-def _is_host_cli_c_indicator(arg) -> bool:
-    if arg is None:
-        return False
-    if arg.endswith(".c"):
-        return True
-    if arg in (
-        "--sources-from-make",
-        "--separate-tus",
-        "--system-link",
-        "--emit-obj",
-        "--emit-asm",
-        "--emit-shared",
-        "--link-arg",
-        "--cpp-arg",
-        "--include-dir",
-        "--jobs",
-    ):
-        return True
-    return (
-        arg.startswith("--sources-from-make=")
-        or arg.startswith("--link-arg=")
-        or arg.startswith("--cpp-arg=")
-        or arg.startswith("--include-dir=")
-        or arg.startswith("-I")
-        or arg.startswith("-D")
-        or arg.startswith("-U")
-    )
-
-
 def _should_delegate_to_host_cli(argv) -> bool:
     # Historical name retained for internal callers; dispatch is in-process.
     path = cli_input_path(argv)
@@ -9506,11 +9055,6 @@ def _requires_full_compile_cli(argv) -> bool:
     return False
 
 
-def _run_host_pcc_from_pcc1(argv) -> int:
-    """Compatibility name; no host process or external compiler is launched here."""
-    return _run_c_cli(argv)
-
-
 def _option_value(arg):
     idx = arg.find("=")
     if idx >= 0:
@@ -9538,30 +9082,6 @@ class ObservabilityOptions:
         self.explain_fallback = bool(explain_fallback)
         self.phase = phase
         self.entry = entry
-
-
-class ObservedCompileError(RuntimeError):
-    def __init__(self, formatted: str) -> None:
-        super().__init__(formatted)
-        self.formatted = formatted
-
-
-def parse_observability_cli_option(arg: str, argv: list[str], index: int):
-    if arg.startswith("--diagnostic-format="):
-        return ("diagnostic_format", arg.split("=", 1)[1], index + 1)
-    if arg == "--diagnostic-format":
-        if index + 1 >= len(argv):
-            raise ValueError("--diagnostic-format requires a value")
-        return ("diagnostic_format", argv[index + 1], index + 2)
-    if arg.startswith("--profile-json="):
-        return ("profile_json", arg.split("=", 1)[1], index + 1)
-    if arg == "--profile-json":
-        if index + 1 >= len(argv):
-            raise ValueError("--profile-json requires a value")
-        return ("profile_json", argv[index + 1], index + 2)
-    if arg == "--explain-fallback":
-        return ("explain_fallback", "1", index + 1)
-    return None
 
 
 def _observability_json_str(value) -> str:

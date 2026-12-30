@@ -527,7 +527,7 @@ def compile_ordinary_scalar_slice_consumer(producer_units, consumer_units, *,
             native=native, assembly=native_assembly)
     managed_byte_binding = None
     if native:
-        from .native_bytealg import verify_bytealg_source_binding, locked_bytealg_declaration, BYTEALG_SOURCE
+        from .native_bytealg import verify_bytealg_source_binding, locked_bytealg_declaration
         from .syntax import Program
         managed_byte_binding = verify_bytealg_source_binding(producer_units, producer_path, native, target_triple)
         if managed_byte_binding is None or len(producer_units) != 1 or set(native) != {"MakeNoZero"}:
