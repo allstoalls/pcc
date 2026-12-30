@@ -10,6 +10,55 @@
   "80c3114713283ae61b0ddc8aa9527208ba308030"
  ],
  "status": "open",
- "attempts": [],
- "next": "Replay the retained final link byte for byte against an unchanged control, in pcc0 and in pcc1."
+ "attempts": [
+  {
+   "date": "2026-12-30",
+   "base": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1",
+   "trial": "80c3114713283ae61b0ddc8aa9527208ba308030",
+   "workload": "standalone final link of 1,371 retained Stage2 objects, macOS arm64",
+   "metric": "peak tree RSS bytes",
+   "before": 4067295232,
+   "after": 3389997056,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8213212941",
+   "note": "Matching input, tool and answer hashes. The background CPU was 82.07% and 86.21%. The earlier candidate-only replay under the old evaluator recorded 3340533760 bytes at 91.15% background CPU. All three checks reproduced the original compiler."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1",
+   "trial": "80c3114713283ae61b0ddc8aa9527208ba308030",
+   "workload": "standalone final link of 1,371 retained Stage2 objects, macOS arm64",
+   "metric": "wall seconds",
+   "before": 50.57,
+   "after": 48.5,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8213212941",
+   "note": "Correctness checks only, without a quiet preflight or matched pairs. The earlier candidate-only replay took 74.69 seconds."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1",
+   "trial": "80c3114713283ae61b0ddc8aa9527208ba308030",
+   "workload": "objects, pcc0 on macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 35763838578,
+   "after": 32799128839,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8213212941",
+   "note": "Inside the 21.85% floor. All reference answers matched."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1",
+   "trial": "80c3114713283ae61b0ddc8aa9527208ba308030",
+   "workload": "startup, pcc0 on macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 31916622,
+   "after": 31770801,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/392#issuecomment-8213212941",
+   "note": "Inside the 16.41% floor. The other six workloads were unchanged within resolved floors."
+  }
+ ],
+ "next": "Measure five quiet triples of the same standalone linker with the independent byte-identical control under tree-rss-v1. Verify the complete guarded stage before claiming a Stage2 memory improvement."
 }
