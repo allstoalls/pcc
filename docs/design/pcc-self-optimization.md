@@ -104,9 +104,9 @@ the modeled worker window only. Production scheduling needs a live run.
 On a macOS arm64 M2 Max, the self backend built both stages with the Python IR
 tier off, six frontend jobs, six backend jobs, eight link jobs and no module or
 object cache hits. The [two-stage measurement](../development-tools.md#measure-the-ordinary-self-build)
-includes the executable checks. None of the observations below passed
-the quiet preflight. Use these data to locate work. They cannot establish
-that a particular change improved performance.
+includes the executable checks. The first five observations missed the quiet
+preflight. The sixth passed the preflight and the load check. These single
+observations cannot establish the effect of a particular change.
 
 | Local source | Public parent | Modules | Stage1 | Stage2 | Stage2 minus Stage1 |
 | --- | --- | ---: | ---: | ---: | ---: |
@@ -115,6 +115,15 @@ that a particular change improved performance.
 | [8ca012e68](https://github.com/allstoalls/pcc/issues/392#issuecomment-8202550482) | 375718f2e | 1,368 | 886.656 s | 638.886 s | −247.770 s |
 | [9ee30f1fc](https://github.com/allstoalls/pcc/issues/392#issuecomment-8203566654) | 375718f2e | 1,368 | 698.257 s | 658.256 s | −40.001 s |
 | [03c316f61](https://github.com/allstoalls/pcc/issues/392#issuecomment-8204852004) | main at 03c316f61 | 1,371 | 617.552 s | 615.531 s | −2.021 s |
+| [3a7ae0a7e](https://github.com/allstoalls/pcc/issues/392#issuecomment-8206156483) | main at 3a7ae0a7e | 1,371 | 594.807 s | 586.762 s | −8.045 s |
+
+At 3a7ae0a7e the two compiler images matched byte for byte. Neither stage
+recorded a fallback. Background CPU was 11.41% during Stage1 and 17.40%
+during Stage2. The native link saved 52.691 s. Compilation outside the
+link took 45.300 s longer and execution checks took 0.654 s less.
+The compile trees peaked at 3.944 and 4.298 GB respectively. Stage1
+peaked during code generation and Stage2 during the link. Check each
+peak separately. Both stages still exceeded 500 s.
 
 The first run left one native bytecode file in the source tree and failed
 the final input check. The second honored the configured bytecode directory.

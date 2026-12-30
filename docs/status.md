@@ -135,12 +135,17 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
 7. **CPython replacement and standard library.** Retain issues 157–170. Run the [CPython 3.15.3 matrix](../tests/python/test_pcc1_cpython_language_matrix.py) with both compilers.
    Check installed pcc1 in the [python3 role](../tests/integration/test_pcc1_python3_dropin_replacement.py). Compare pcc1 compilation with pcc0 and scripts and executables with CPython.
    Report cold and repeat costs, peak memory and slower cases. Track [whole programs](../benchmarks/bench_pcc_user.py) separately from feature trials.
-   [Objects](https://github.com/allstoalls/pcc/issues/334#issuecomment-8200767571) took 1.81× CPython on macOS arm64. Recheck with [one frozen self build](../benchmarks/python/README.md#use-the-compiler-from-a-measured-self-build).
+   At [03c316f61](https://github.com/allstoalls/pcc/issues/334#issuecomment-8205253916),
+   `objects` took 1.90× CPython's wall time and 3.38× its peak RSS on macOS arm64.
+   The other seven programs matched answers but missed the load check.
+   Repeat with [one frozen self build](../benchmarks/python/README.md#use-the-compiler-from-a-measured-self-build).
 8. **Self-host and public CLI parity.** Deliver owned [Stage2 and Stage3](https://github.com/allstoalls/pcc/issues/200) and [matching behavior](https://github.com/allstoalls/pcc/issues/199) across pcc, python -m pcc and pcc1.
    Compare Stage2 time and peak RSS against Stage1 with identical sources, workers, cache state and host.
    Keep the shared 3,600-second integration budget and 500 s per stage on M2 Max including execution checks.
-   GPU M2 and the proof checker's P3 need current pcc1. At [03c316f61](design/pcc-self-optimization.md#cold-self-build-observations), Stage1 took 617.552 s and Stage2 took 615.531 s on macOS arm64.
-   Both stages failed the load check. Repeat on an idle host and check [worker candidates](https://github.com/allstoalls/pcc/issues/392#issuecomment-8204852004) with independent controls and held-out modules.
+   GPU M2 and the proof checker's P3 need current pcc1. One [cold pair at 3a7ae0a7e](https://github.com/allstoalls/pcc/issues/392#issuecomment-8206156483)
+   passed the load check on macOS arm64. Stage1 took 594.807 s and Stage2 took 586.762 s.
+   The native link accounted for the wall advantage. Stage2 peaked 337.8 MiB higher.
+   Repeat on the same inputs and check [worker and link candidates](design/pcc-self-optimization.md#cold-self-build-observations) independently.
 9. **Review the continuation mechanism.** Once Stage2 and Stage3 pass and Stage2 wall time is at most Stage1,
    a bare “推进” reports that the maintainer review is due and stops. This trigger is still open.
 
