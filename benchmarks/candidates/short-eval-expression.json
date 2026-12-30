@@ -1,0 +1,43 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "issue": 334,
+ "paths": [
+  "pcc/stdlib/_ast_parser.py"
+ ],
+ "hypothesis": "For short single-line expressions, recognize plain decimal and identifier operands with at most one binary operator before constructing a tokenizer. Preserve source conversion and every AST object. In the separate compile workload, parsing covers 10430 of 21659 samples. Reserving 1776 for AST constructors and 213 for numbers leaves 8441, or 38.97% of time. Saving 60% of that projects 23.38% less elapsed time and an ideal lower limit near 8.59 times CPython. Avoid one Parser, tokenizer, warnings object, line reader, line list, four token arrays and one start-rule dictionary. Avoid at least four fetch lookups and three node placement calls.",
+ "mechanism": {
+  "metric": "managed allocations in one compile call",
+  "direction": "decrease",
+  "probe": "Use the untouched builtin_names source, one warmup, and compare allocation counts and instructions for compile. Check AST offsets, each operator, malformed input and declines against CPython."
+ },
+ "commits": [
+  "536964a52272d5d64c4b1234455b6154db29fba6"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "3187113046d07b5bf58d8b230e42fb1777ea951c",
+   "workload": "builtin_names group verification, pcc0 macOS arm64",
+   "metric": "instructions retired per launch",
+   "before": 13013473354,
+   "after": 9829192240,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8228876694",
+   "note": "Three native comparisons and 177 independent declarations passed. On the original compiler input, 1,024 calls made 180,225 managed allocations before and 129,025 after. Keep the result separate from the twelve run-time features, which exclude compilation. This is a mechanism screen only."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "3187113046d07b5bf58d8b230e42fb1777ea951c",
+   "workload": "core.builtin.compile, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 41013.750219726564,
+   "after": 27815.76943359375,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_names.py",
+   "note": "40 batches, 5/5 wins, -32.18% elapsed, 1.85% control noise. Independent control 41308.04 ns, CPython 3024.17 ns. Maximum admitted background CPU 11.51%. This measures Python compile() on an eval expression only. Retain historical instruction alerts. The integrated build has no resolved regression against the preceding measured build. Report SHA-256 b2c61bd4f3af970ca0bd0612d93177e73cafc4ce9f7c8681f178b198f8c7d685."
+  }
+ ]
+}
