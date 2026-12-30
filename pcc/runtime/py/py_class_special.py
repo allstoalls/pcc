@@ -2847,9 +2847,7 @@ def _class_is_module_locked(cls) -> int:
     # name, package, or attribute spelling. Module subclasses share this path.
     # Lock acquisition can park, so the caller loads both classes afterward
     # and through their authoritative roots.
-    module_cls = pcc_gc_load_ptr(
-        null(), global_addr("pcc_runtime_module_class_cache")
-    )
+    module_cls = int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))
     if ptr_is_null(module_cls) != 0:
         return 0
     count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)

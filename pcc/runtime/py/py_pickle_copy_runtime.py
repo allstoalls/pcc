@@ -11,6 +11,9 @@ from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE, PYCLASSOBJECT_N_FIEL
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    int_to_ptr,
+    global_addr,
+    atomic_load_i64,
     call_ptr1,
     call_ptr2,
     call_ptr3,
@@ -1052,7 +1055,7 @@ def _copy_instance(obj, memo, deep: int):
         return _copy_by_reduction(obj, memo, deep)
     if py_err_occurred() != 0:
         return null()
-    if ptr_eq(cls, global_load_ptr("pcc_runtime_module_class_cache")) != 0:
+    if ptr_eq(cls, int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))) != 0:
         return py_raise_type_named_error(cstr("cannot pickle '"), obj, cstr("' object"))
     if _is_exception_instance(obj) != 0:
         out = _copy_exception_new(obj, cls, memo, deep)

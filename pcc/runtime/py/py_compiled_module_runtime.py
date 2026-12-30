@@ -4,12 +4,18 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
+    PYOBJECTHEADER_FLAGS_OFFSET,
+    PY_FLAG_IMMORTAL,
     PYINSTANCEOBJECT_FIELDS_OFFSET,
 )
 
 from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
+    atomic_cas_i64,
     atomic_load_i64,
+    atomic_rmw_i32,
+    int_to_ptr,
+    ptr_to_int,
     atomic_store_i64,
     calloc,
     call_void_ptr0,
@@ -63,6 +69,7 @@ py_sys_modules_finish_import = extern("py_sys_modules_finish_import", (c_ptr, c_
 py_sys_modules_owner_drop = extern("py_sys_modules_owner_drop", (c_ptr, c_int64), c_void)
 py_sys_modules_owner_finish = extern("py_sys_modules_owner_finish", (c_ptr,), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
+pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_class_instance_field_load = extern("pcc_class_instance_field_load", (c_ptr, c_int64, c_ptr), c_int64)
@@ -125,6 +132,7 @@ _MI_CACHE = 5
 _MI_COUNT = 6
 define_global_i32("pcc_compiled_module_frame_map", _MI_COUNT)
 define_global_ptr_null("pcc_runtime_module_class_cache")
+define_global_i32("pcc_module_class_candidate_frame_map", 1)
 define_global_ptr_null("pcc_compiled_module_inits")
 define_global_ptr_null("pcc_compiled_import_mutex")
 define_global_ptr_null("pcc_compiled_import_changed")
@@ -198,15 +206,36 @@ def _raise_no_memory() -> None:
     py_raise_owned(py_exc_new(10, cstr("out of memory")))
 
 
+def _module_class_publish(candidate_slot):
+    # The completed builtin is immortal and untracked. Transfer its sole
+    # owner to the cache only if the strong CAS wins. As with builtin
+    # exception classes, a competing candidate must lose immortality and
+    # drop its registered frame owner; the winner never loses its owner.
+    cls = load_ptr(candidate_slot, 0)
+    cache = global_addr("pcc_runtime_module_class_cache")
+    observed: int = atomic_cas_i64(cache, 0, 0, ptr_to_int(cls), "acq_rel", "acquire")
+    if observed == 0:
+        store_ptr(candidate_slot, 0, null())
+    else:
+        cls = load_ptr(candidate_slot, 0)
+        atomic_rmw_i32("and", cls, PYOBJECTHEADER_FLAGS_OFFSET, ~PY_FLAG_IMMORTAL, "relaxed")
+        pcc_gc_store_root(candidate_slot, null())
+    pcc_gc_frame_leave(candidate_slot)
+    return int_to_ptr(atomic_load_i64(cache, 0, "acquire"))
+
+
 @c_abi_export("pcc_runtime_module_class")
 def pcc_runtime_module_class():
-    cls = global_load_ptr("pcc_runtime_module_class_cache")
+    cls = int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))
     if not ptr_is_null(cls):
         return cls
     cls = py_class_new_builtin(cstr("module"), null(), 0, null(), 0)
-    if not ptr_is_null(cls):
-        global_store_ptr("pcc_runtime_module_class_cache", cls)
-    return cls
+    if ptr_is_null(cls):
+        return cls
+    candidate_slot = stack_alloc(8)
+    store_ptr(candidate_slot, 0, cls)
+    pcc_gc_frame_enter(global_addr("pcc_module_class_candidate_frame_map"), candidate_slot)
+    return _module_class_publish(candidate_slot)
 
 
 def _name_bucket(name, length: int) -> int:

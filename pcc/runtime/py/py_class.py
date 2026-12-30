@@ -6706,9 +6706,7 @@ def _instance_lookup_rooted(inst, idx: int, name, lookup_kind: int):
             # The admitted receiver and class stay rooted while read barriers
             # may park. Canonical runtime module objects own their live dict;
             # class names and matching field layouts do not prove that type.
-            module_cls = pcc_gc_load_ptr(
-                null(), global_addr("pcc_runtime_module_class_cache"),
-            )
+            module_cls = int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))
             if ptr_is_null(module_cls) == 0 and ptr_eq(cls, module_cls) != 0:
                 result = py_obj_getattr(pcc_gc_load_ptr(null(), roots), name)
             else:
@@ -7533,7 +7531,7 @@ def _mutable_instance_class(cls) -> int:
 
 def _is_module_class(cls) -> bool:
     """Whether ``cls`` is the module type or derived from it."""
-    module_class = global_load_ptr("pcc_runtime_module_class_cache")
+    module_class = int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))
     if ptr_is_null(module_class) != 0:
         return False
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
@@ -7686,7 +7684,7 @@ def py_instance_setattr(inst, name, value) -> int:
     dyn = _instance_dynamic_dict(inst, 1)
     if ptr_is_null(dyn) != 0:
         return -1
-    if ptr_eq(cls, global_load_ptr("pcc_runtime_module_class_cache")) != 0 and py_annotations_name(name) != 0:
+    if ptr_eq(cls, int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))) != 0 and py_annotations_name(name) != 0:
         return py_annotations_store(dyn, name, value, 0)
     # The one str that stands for the name, as a site expects (_own_place_note).
     key = pcc_cached_name_key(name)
@@ -7738,7 +7736,7 @@ def py_instance_delattr(inst, name) -> int:
     dyn = _instance_dynamic_dict(inst, 0)
     if ptr_is_null(dyn) != 0:
         return -1
-    if ptr_eq(cls, global_load_ptr("pcc_runtime_module_class_cache")) != 0 and py_annotations_name(name) != 0:
+    if ptr_eq(cls, int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))) != 0 and py_annotations_name(name) != 0:
         return py_annotations_store(dyn, name, null(), 0)
     key = py_str_new(name, strlen(name))
     rc: int = py_dict_del(dyn, key)
@@ -8013,7 +8011,7 @@ def _str_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 
 
 def _class_is_module(cls) -> int:
-    if ptr_is_null(global_load_ptr("pcc_runtime_module_class_cache")) != 0:
+    if ptr_is_null(int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))) != 0:
         return 0
     pcc_py_gc_minor_graph_lock()
     found: int = _class_is_module_locked(cls)

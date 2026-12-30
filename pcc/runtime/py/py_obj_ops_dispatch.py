@@ -4306,7 +4306,7 @@ def _raise_attribute_text(o, name):
     if (ptr_is_null(o) == 0 and is_tagged_int(o) == 0
             and _is_instance_tag(load_i32(o, 8)) != 0
             and ptr_eq(pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)),
-                       global_load_ptr("pcc_runtime_module_class_cache"))):
+                       int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire")))):
         return _raise_module_attribute_error(o, attr)
     type_name = cstr("object")
     if ptr_is_null(o) == 0:
@@ -6639,7 +6639,7 @@ def _native_function_attribute(o, tag: int, name):
             return null()
         bound_type = py_type_builtin(bound_to)
         py_decref(bound_type)
-        if ptr_eq(bound_type, global_load_ptr("pcc_runtime_module_class_cache")) != 0:
+        if ptr_eq(bound_type, int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))) != 0:
             return null()
         none = global_load_ptr("py_None")
         py_incref(none)
@@ -6687,7 +6687,7 @@ def _native_function_attribute(o, tag: int, name):
         else:
             owner = py_type_builtin(receiver)
             py_decref(owner)  # the receiver keeps its class
-            if ptr_eq(owner, global_load_ptr("pcc_runtime_module_class_cache")) != 0:
+            if ptr_eq(owner, int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))) != 0:
                 if part != 0 and ptr_is_null(text) == 0:
                     return _builtin_text(cstr(""), text, part)
                 return null()

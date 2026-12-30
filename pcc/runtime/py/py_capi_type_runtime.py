@@ -713,7 +713,7 @@ def pcc_capi_builtin_type_token(value) -> c_ptr:
     # slice and module are classes the runtime makes when first needed.
     if ptr_eq(value, global_load_ptr("pcc_slice_cls")):
         return global_addr("PySlice_Type")
-    if ptr_eq(value, global_load_ptr("pcc_runtime_module_class_cache")):
+    if ptr_eq(value, int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))):
         return global_addr("PyModule_Type")
     if tag == -2 and py_iter_adapter_class_kind(value) == _RANGE_CLASS_KIND:
         return global_addr("PyRange_Type")
@@ -1011,7 +1011,7 @@ def pcc_capi_type_to_class(t) -> c_ptr:
     elif builtin_tag == -2:
         cls = global_load_ptr("pcc_slice_cls")
     elif builtin_tag == -3:
-        cls = global_load_ptr("pcc_runtime_module_class_cache")
+        cls = int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))
     elif builtin_tag == _RANGE_CLASS_TAG:
         return py_iter_adapter_type(_RANGE_CLASS_KIND)
     else:
@@ -1095,7 +1095,7 @@ def pcc_capi_type_has_class(t) -> int:
             return 0
         return 1
     if builtin_tag == -3:
-        if ptr_is_null(global_load_ptr("pcc_runtime_module_class_cache")):
+        if ptr_is_null(int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))):
             return 0
         return 1
     if builtin_tag != -100:

@@ -68,6 +68,7 @@ from pcc.runtime.py.py_abi_constants import (
 
 from pcc.extern import extern, c_abi_export, c_abi_typed_export, c_ptr, c_double, c_int32, c_int64, c_void
 from pcc.unsafe import (
+    int_to_ptr,
     atomic_load_i64,
     atomic_rmw_i64,
     define_global_i32,
@@ -5412,7 +5413,7 @@ def _is_module(o) -> int:
         return 0
     return 1 if ptr_eq(
         pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET)),
-        global_load_ptr("pcc_runtime_module_class_cache"),
+        int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire")),
     ) else 0
 
 
