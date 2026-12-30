@@ -198,6 +198,21 @@ def _expr_is_binop(expr: Expr, kind: str) -> bool:
         and _expr_has_attr(expr, "op")
     ):
         return False
+    try:
+        return expr.op not in (
+            "==",
+            "!=",
+            "<",
+            "<=",
+            ">",
+            ">=",
+            "is",
+            "is not",
+            "in",
+            "not in",
+        )
+    except AttributeError:
+        return False
 
 
 def _dynamic_binop_needs_exact_int_operand(expr: BinOp, operand: Expr) -> bool:
@@ -223,21 +238,6 @@ def _dynamic_binop_needs_exact_int_operand(expr: BinOp, operand: Expr) -> bool:
     if isinstance(operand_ty, BoolType):
         return True
     return isinstance(operand_ty, IntType) and operand_ty.name == "int"
-    try:
-        return expr.op not in (
-            "==",
-            "!=",
-            "<",
-            "<=",
-            ">",
-            ">=",
-            "is",
-            "is not",
-            "in",
-            "not in",
-        )
-    except AttributeError:
-        return False
 
 
 def _expr_is_compare(expr: Expr, kind: str) -> bool:

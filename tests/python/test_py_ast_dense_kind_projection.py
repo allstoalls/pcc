@@ -143,3 +143,18 @@ def test_unknown_expr_keeps_structural_slow_path() -> None:
 
     expression = DuckList()
     assert Probe()._emit_expr_impl(expression) is expression
+
+
+def test_unknown_arithmetic_expr_reaches_the_binop_route() -> None:
+    class DuckOperation:
+        lhs = _int_lit()
+        rhs = _int_lit(2)
+
+        def __init__(self, op: str) -> None:
+            self.op = op
+
+    classify = expr_dispatch_lowering._expr_is_binop
+    assert classify(DuckOperation("+"), "DuckOperation") is True
+    # A comparison has the same fields and belongs to the compare route.
+    assert classify(DuckOperation("<"), "DuckOperation") is False
+    assert expr_dispatch_lowering._expr_is_compare(DuckOperation("<"), "DuckOperation") is True
