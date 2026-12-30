@@ -1,0 +1,81 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "managed objects per namedtuple_fields iteration",
+  "direction": "decrease",
+  "probe": "read the allocation count at entry and return of the unchanged native function at 64, 256 and 1024 after warmup"
+ },
+ "hypothesis": "Use the record payload as trailing defaults only when _replace selected the factory's own _make and iteration is still tuple iteration. Wrap an exact tuple directly under the same receiver checks. The constructor and replacement cover 2529 of 4919 samples. Of these 1657 samples enter argument dispatch, map or _make outside the retained _make lookup. Avoiding two thirds of those projects a 22.46% saving. Expect at least twelve fewer objects (two sets of four argument carriers plus a map, two iterators and a temporary list) and three fewer member searches (two tuple.__new__ loads and dict.pop).",
+ "issue": 334,
+ "paths": [
+  "pcc/stdlib/collections.py",
+  "pcc/runtime/py/py_class_builtin_types.py",
+  "pcc/runtime/py/py_class_special.py"
+ ],
+ "commits": [
+  "9e6cfbec8b36a70e69714e853189d84642c7e7f4"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-30",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "1c0e979fb18c8933bb0347e4d3ce1c945aa17a4c",
+   "workload": "namedtuple_fields, pcc0 on macOS arm64",
+   "metric": "allocations per iteration",
+   "before": 50,
+   "after": 45,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8226945602",
+   "note": "The iterator guard compared a boxed function with a code address. Only the exact tuple constructor fired."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "84da4f5e5cea75657b3ffd0481317b83dda6a7b4",
+   "workload": "namedtuple_fields, pcc0 on macOS arm64",
+   "metric": "allocations per iteration",
+   "before": 50,
+   "after": 29,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8226945602",
+   "note": "Mechanism only. The code-address guard reached the original maker on all three sizes."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "84da4f5e5cea75657b3ffd0481317b83dda6a7b4",
+   "workload": "closure_heavy, pcc0 on macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 15022610143,
+   "after": 15011424141,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8226945602",
+   "note": "Keep the historical baseline. The original already exceeded it by 1.59% and the candidate by 1.51%. Their difference is below the 1% resolution. All eight answers matched."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "84da4f5e5cea75657b3ffd0481317b83dda6a7b4",
+   "workload": "python.typing.namedtuple-fields, 1024, pcc0 macOS arm64, first warmup",
+   "metric": "ns per iteration",
+   "before": 9694.54141845703,
+   "after": 5959.100848388672,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8227013728",
+   "note": "No eligible pairs in 360 s. This is a warmup with 32.53% background CPU. Exclude it from the decision."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "84da4f5e5cea75657b3ffd0481317b83dda6a7b4",
+   "workload": "python.typing.namedtuple-fields, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 9635.78872680664,
+   "after": 5909.137469482422,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/annotations.py",
+   "note": "160 batches, 5/5 wins, -38.68% elapsed, 2.58% control noise. Independent control 9711.45 ns, CPython 555.08 ns. Maximum admitted background CPU 17.08%. All sizes won 5/5. The integrated build still has the four instruction alerts seen on d03ea1dba. No resolved increase over the unmodified parent of #400. Retain the earlier best counts. Report SHA-256 49cd0ecccd0bf3c97bdf6e53b9348a8ec6497e88d111088609ffb51c0fff8ee9."
+  }
+ ]
+}
