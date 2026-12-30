@@ -1,4 +1,5 @@
 """Unpacking into local roots: each item gets one owner, each old one is released once."""
+import ast
 from pathlib import Path
 
 import pytest
@@ -6,6 +7,7 @@ import pytest
 from pcc.proof import extract_unpack_roots as extract
 from pcc.proof.extract_keyword_words import Unsupported
 from pcc.proof.session import CheckError, Session
+from pcc.proof.ways import RUNTIME, functions_of, statements
 from tests.proof.support import confirm_natively
 
 PROOF = Path(extract.__file__).parent
@@ -140,3 +142,25 @@ def test_a_wrong_position_has_no_proof(old, new):
 def test_other_changes_are_refused(old, new):
     with pytest.raises(Unsupported, match='unsupported keyword word source'):
         extract.translate(altered(old, new))
+
+
+def test_names_are_unpacked_by_the_proven_functions():
+    """py_unpack_names adds to them that the words are empty roots, and that an error drops them from the last."""
+    body = [ast.unparse(node) for node in statements(functions_of(RUNTIME, "py_iter.py")["py_unpack_names"])]
+    assert body == [
+        "if py_unpack_into_roots(source, roots, count, owned) != 0:\n    return 0",
+        "taken = stack_alloc(_UNPACK_WORDS * C_POINTER_SIZE)",
+        "memset(taken, 0, _UNPACK_WORDS * C_POINTER_SIZE)",
+        "words = stack_alloc(_UNPACK_WORDS * C_POINTER_SIZE)",
+        "index: int = 0",
+        "while index < count:\n"
+        "    store_ptr(words, index * C_POINTER_SIZE, ptr_add(taken, index * C_POINTER_SIZE))\n"
+        "    index = index + 1",
+        "if py_unpack_any_into_roots(source, words, count) != 0:\n"
+        "    while index > 0:\n"
+        "        index = index - 1\n"
+        "        py_decref(load_ptr(taken, index * C_POINTER_SIZE))\n"
+        "    return -1",
+        "py_unpack_store_roots(taken, roots, count, owned)",
+        "return 0",
+    ]

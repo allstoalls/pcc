@@ -146,7 +146,8 @@ def _collect(function, builder, live, ends, ways, facts: _Facts) -> None:
 _CLEARS = ("pcc_gc_store_root", "pcc_gc_clear_root")
 # These get, in the bits of a word, whether each of their roots owns the
 # value that they replace. For an empty root that is all one.
-_TAKES_OWNED_WORD = ("py_unpack_into_roots", "py_obj_private_for_unpack")
+_UNPACKS = ("py_unpack_into_roots", "py_unpack_names")
+_TAKES_OWNED_WORD = (*_UNPACKS, "py_obj_private_for_unpack")
 
 
 def _slot_names(seed):
@@ -308,7 +309,7 @@ def _use_in_call(seed, payload: int, uses: _Uses, slots, events: list) -> None:
         if _root_argument(callee, header.third, index, len(values)):
             uses.left[value] -= 1
         elif (not header.third and seed.alloca_type_ids[value] >= 0 and index == len(values) - 3
-                and ((callee == "py_unpack_into_roots" and index == 1)
+                and ((callee in _UNPACKS and index == 1)
                      or (callee == "py_obj_private_for_unpack" and index == 2))):
             ty = seed.types[seed.alloca_type_ids[value]]
             count: CompilerInt4 = seed.args.get4_unchecked(header.fourth + index + 1)

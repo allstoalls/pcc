@@ -549,21 +549,28 @@ def unpack_root_arguments(host, names):
     """The addresses of the roots of ``names``, the mask of the roots that
     own their values now, and the flags that say so."""
     roots = host._alloca_in_entry(ir.ArrayType(_CSTR, len(names)), name=host._fresh("unpack.local.roots"))
-    owned = ir.Constant(_I64, 0)
+    settled = 0
+    asked = None
     flags = []
     for index, name in enumerate(names):
         slot = host.env[name.ident][0]
         host._ensure_local_gc_frame_root(name.ident, slot, _CSTR, allow_module=True)
         flag = host._ensure_owned_local_flag(name.ident, slot)
         flags.append(flag)
-        bit = host.builder.zext(cell_is_owned(host, flag, "unpack.local.owned"), _I64)
-        if index:
-            bit = host.builder.shl(bit, ir.Constant(_I64, index))
-        owned = host.builder.or_(owned, bit) if index else bit
+        if flag is ALWAYS_OWNED:
+            settled |= 1 << index
+        else:
+            bit = host.builder.zext(cell_is_owned(host, flag, "unpack.local.owned"), _I64)
+            if index:
+                bit = host.builder.shl(bit, ir.Constant(_I64, index))
+            asked = bit if asked is None else host.builder.or_(asked, bit)
         host.builder.store(
             host._as_gc_ptr(slot),
             host.builder.gep(roots, [ir.Constant(_I32, 0), ir.Constant(_I32, index)], inbounds=True),
         )
+    owned = ir.Constant(_I64, settled)
+    if asked is not None:
+        owned = host.builder.or_(asked, owned) if settled else asked
     return host._as_gc_ptr(roots), owned, flags
 
 
@@ -575,12 +582,12 @@ def mark_unpacked(host, names, flags) -> None:
 
 
 def _emit_local_names_unpack(host, stmt, target, names, source_root) -> None:
-    """Unpack an exact tuple or list by one call that stores in the locals.
+    """Unpack by one call that stores in the locals.
 
-    The call answers 0 for any other source and for another length, with no
-    local changed; the general unpacking then runs. It gives every item its
-    new owner before it changes a local, so it can read a source that stands
-    in a local from there.
+    The call gives every item its new owner before it changes a local, so it
+    can read a source that stands in a local from there. The text form has
+    its call answer 0 for a source that is no tuple or list, or has another
+    length, with no local changed; the general unpacking then runs.
     """
     previous = host._current_try_err_block()
     saved_cpy = host._cpy_operand_cleanup_block
@@ -596,12 +603,22 @@ def _emit_local_names_unpack(host, stmt, target, names, source_root) -> None:
             host._iterator_install_cleanup(
                 (source,), previous if previous is not None else host._ensure_fn_err_exit())
         roots, owned, flags = unpack_root_arguments(host, names)
+        in_one_call = host.builder._direct_indexed_no_text
         done = host.builder.call(
-            host.runtime["py_unpack_into_roots"],
+            host.runtime["py_unpack_names" if in_one_call else "py_unpack_into_roots"],
             [host.builder.load(source, name=host._fresh("unpack.local.source")),
              roots, ir.Constant(_I64, len(names)), owned],
             name=host._fresh("unpack.local.done"),
         )
+        if in_one_call:
+            host._emit_post_call_err_check(stmt.span, error_status=done)
+            mark_unpacked(host, names, flags)
+            if source_root is not None:
+                host.builder.call(
+                    host.runtime["pcc_gc_store_root"], [host._as_gc_ptr(source), ir.Constant(_CSTR, None)])
+            elif in_place is None:
+                host._release_slot_call_roots((source,))
+            return
         fn = host.current_function
         stored = fn.append_basic_block(host._fresh("unpack.local.stored"))
         general = host._append_unlikely_block("unpack.local.general")

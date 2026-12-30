@@ -22,6 +22,11 @@ The first ``n`` items go to the roots 0 to n-1. It says that the source is
 unpacked only when every root has its item and the iterator has no other one,
 and the item after the last, which nobody gets, keeps no owner.
 
+``py_unpack_names`` puts these together: a source that the first does not take
+gives its items to the words of ``taken`` as empty roots, and
+``py_unpack_store_roots`` moves them. After an error the words are dropped as
+those of a zip are, and no root of a name has changed.
+
 The terms come from the source of the functions. That every owner is made
 before the first release is checked there. It means that an item which is
 also an old value, or which only the source holds, still has an owner when a

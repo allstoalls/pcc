@@ -657,6 +657,32 @@ def py_unpack_any_into_roots(source, roots, count: int) -> int:
     return -1
 
 
+@c_abi_export("py_unpack_names")
+def py_unpack_names(source, roots, count: int, owned: int) -> int:
+    """Unpack any source into the roots of ``count`` names: 0, or -1 with the
+    exception set and no root changed.
+
+    ``roots``, ``owned`` and the most names are those of py_unpack_into_roots.
+    A source that it does not take gives its items to ``taken`` first.
+    """
+    if py_unpack_into_roots(source, roots, count, owned) != 0:
+        return 0
+    taken = stack_alloc(_UNPACK_WORDS * C_POINTER_SIZE)
+    memset(taken, 0, _UNPACK_WORDS * C_POINTER_SIZE)
+    words = stack_alloc(_UNPACK_WORDS * C_POINTER_SIZE)
+    index: int = 0
+    while index < count:
+        store_ptr(words, index * C_POINTER_SIZE, ptr_add(taken, index * C_POINTER_SIZE))
+        index = index + 1
+    if py_unpack_any_into_roots(source, words, count) != 0:
+        while index > 0:
+            index = index - 1
+            py_decref(load_ptr(taken, index * C_POINTER_SIZE))
+        return -1
+    py_unpack_store_roots(taken, roots, count, owned)
+    return 0
+
+
 def _length_of_container(source) -> int:
     tag: int = _type_of(source)
     if tag == PY_TYPE_LIST:

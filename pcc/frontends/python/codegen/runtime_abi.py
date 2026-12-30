@@ -701,6 +701,7 @@ def _runtime_signatures_part_15():
 def _runtime_signatures_part_16():
     return {
     "py_unpack_into_roots": (_I64, [_PYOBJ, _PTR, _I64, _I64], False),
+    "py_unpack_names": (_I64, [_PYOBJ, _PTR, _I64, _I64], False),
     "py_unpack_any_into_roots": (_I64, [_PYOBJ, _PTR, _I64], False),
     "py_set_from_static_items": (_PYOBJ, [_CSTR, _I64], False),
     "py_static_set_contains": (_I64, [_CSTR, _I64, _PYOBJ], False),

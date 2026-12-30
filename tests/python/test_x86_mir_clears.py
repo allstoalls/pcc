@@ -142,11 +142,10 @@ def test_an_arm_that_a_program_seldom_takes_lies_after_the_others(tmp_path, monk
     from pcc.ir.ir import UNLIKELY_BLOCK
 
     module = _direct_module(tmp_path, monkeypatch, "x86_64-unknown-linux-gnu", """
-def sizes(rows):
+def sizes(rows, text: str):
     total = 0
     for row in rows:
-        first, second = row
-        total += len(first) + second
+        total += len(text.strip(row))
     return total
 """)
     orders = []
