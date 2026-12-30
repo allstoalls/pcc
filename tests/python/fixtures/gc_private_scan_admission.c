@@ -5,13 +5,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 extern void *pcc_gc_full_state;
-extern void *pcc_gc_backend0_full_find(PyObject *,int64_t);
-extern int64_t pcc_gc_backend0_full_scan(void *,void *,int64_t,int64_t,int64_t);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
+extern void *pcc_gc_cycle_full_find(PyObject *,int64_t);
+extern int64_t pcc_gc_cycle_full_scan(void *,void *,int64_t,int64_t,int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
 extern void pcc_gc_young_request_set(int64_t);
 extern void pcc_py_gc_minor_graph_lock(void);
 extern void pcc_py_gc_minor_graph_unlock(void);
@@ -43,18 +43,18 @@ int main(int argc,char **argv) {
     py_continuation_set_slot(root[4],256,root[6]);
     py_task_set_waiter(root[3],root[6]);
     if(py_gc_collect()!=0)return 3;
-    pcc_gc_backend0_full_set_concurrent(0);
-    pcc_gc_backend0_full_set_slice_us(0);
+    pcc_gc_cycle_full_set_concurrent(0);
+    pcc_gc_cycle_full_set_slice_us(0);
     py_gc_enable();
-    if(!pcc_gc_backend0_full_begin())return 4;
-    for(int i=0;i<20000&&pcc_gc_backend0_full_counter(3)==1;++i)
-        pcc_gc_backend0_full_step();
-    if(pcc_gc_backend0_full_counter(3)!=2)return 5;
+    if(!pcc_gc_cycle_full_begin())return 4;
+    for(int i=0;i<20000&&pcc_gc_cycle_full_counter(3)==1;++i)
+        pcc_gc_cycle_full_step();
+    if(pcc_gc_cycle_full_counter(3)!=2)return 5;
     for(int i=0;i<6;++i) {
         pcc_py_gc_minor_graph_lock();
-        void *node=pcc_gc_backend0_full_find(root[i],1);
+        void *node=pcc_gc_cycle_full_find(root[i],1);
         if(!node)return 6;
-        int64_t result=pcc_gc_backend0_full_scan(pcc_gc_full_state,node,0,0,1);
+        int64_t result=pcc_gc_cycle_full_scan(pcc_gc_full_state,node,0,0,1);
         pcc_py_gc_minor_graph_unlock();
         if((result==-2)!=(expected&&i<5))return 7+i;
         printf("family=%d stop=%d\n",i,result==-2);
@@ -72,23 +72,23 @@ int main(int argc,char **argv) {
     }
     if(py_gc_collect()!=0)return 14;
     pcc_gc_store_root(&root[7],0);
-    pcc_gc_backend0_full_set_concurrent(1);
-    pcc_gc_backend0_full_set_slice_us(0);
-    int64_t completed=pcc_gc_backend0_full_counter(0);
-    if(!pcc_gc_backend0_full_begin())return 16;
-    for(int i=0;i<1000000 && !pcc_gc_backend0_full_counter(4);++i)
+    pcc_gc_cycle_full_set_concurrent(1);
+    pcc_gc_cycle_full_set_slice_us(0);
+    int64_t completed=pcc_gc_cycle_full_counter(0);
+    if(!pcc_gc_cycle_full_begin())return 16;
+    for(int i=0;i<1000000 && !pcc_gc_cycle_full_counter(4);++i)
         pcc_thread_safepoint();
-    if(!pcc_gc_backend0_full_counter(4))return 18;
-    for(int i=0;i<20000&&pcc_gc_backend0_full_counter(3);++i) {
+    if(!pcc_gc_cycle_full_counter(4))return 18;
+    for(int i=0;i<20000&&pcc_gc_cycle_full_counter(3);++i) {
         /* Mutator operations use the actual frame/continuation APIs. */
         py_gen_frame_set(root[0],0,(i&1)?root[6]:py_None);
         py_gen_frame_set(root[1],0,(i&1)?root[6]:py_None);
         py_continuation_set_slot(root[4],0,(i&1)?root[6]:py_None);
-        pcc_gc_backend0_full_step();
+        pcc_gc_cycle_full_step();
         pcc_thread_safepoint();
     }
-    if(pcc_gc_backend0_full_counter(3)||pcc_gc_backend0_full_counter(0)!=completed+1)return 17;
-    if(!pcc_gc_backend0_full_counter(4))return 18;
+    if(pcc_gc_cycle_full_counter(3)||pcc_gc_cycle_full_counter(0)!=completed+1)return 17;
+    if(!pcc_gc_cycle_full_counter(4))return 18;
     pcc_gc_young_request_set(1);
     int64_t freed=pcc_gc_collect(0), again=pcc_gc_collect(0);
     pcc_gc_young_request_set(0);

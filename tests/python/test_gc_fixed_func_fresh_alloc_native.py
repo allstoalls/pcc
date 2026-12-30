@@ -93,7 +93,7 @@ def test_actual_func_fresh_allocation_and_visitor(tmp_path, pcc_runtime_archive)
     source.write_text(C_SOURCE)
     built = link_c_harness_bounded(source,binary,runtime_archive=pcc_runtime_archive)
     assert built.returncode == 0, (built.stdout,built.stderr)
-    env = dict(os.environ,PCC_GC_BACKEND='0',PCC_LOG='',PCC_GC_REFCOUNT_PROVENANCE_PROBE='0')
+    env = dict(os.environ,PCC_LOG='',PCC_GC_REFCOUNT_PROVENANCE_PROBE='0')
     env.pop('PCC_DEBUG_RUNTIME',None)
     result = subprocess.run([str(binary)],env=env,capture_output=True,timeout=30)
     assert (result.returncode,result.stdout,result.stderr) == (42,b'',b''), (

@@ -121,7 +121,7 @@ collectors. Each one's reference implementation is kept under
 - Atomic reference counts (`pcc_gc_refcount_atomic`, set for backend 0
   without the provenance probe). A count reaching zero runs `__del__` and
   frees at once, on the releasing thread.
-- Cycle collector `_collect` in `freestanding_gc_backend0_collector.py`:
+- Cycle collector `_collect` in `freestanding_gc_cycle_collector.py`:
   stop the world, take the default table lock, compute each tracked node's
   count minus its internal edges, mark from the positive ones and the
   runtime roots; the rest is the unreachable batch. Each batch member is
@@ -390,7 +390,7 @@ is the target (about 87,000-90,000 requests/s on the reference Mac).
 |---|---|
 | `pcc/runtime/py/py_gc_backend.py` | collector selection and configuration |
 | `pcc/runtime/py/py_obj.py` | store barriers, GC0 owner fast paths, `gc.collect()` entry |
-| `pcc/runtime/py/freestanding_gc_backend0_collector.py` | GC0 cycle collector |
+| `pcc/runtime/py/freestanding_gc_cycle_collector.py` | GC0 cycle collector |
 | `pcc/runtime/py/freestanding_gc_incremental_concurrent_scheduler.py` | GC1-GC4 mark steps, pacing, assists, collector thread work |
 | `pcc/runtime/py/freestanding_gc_common_mark_cycle.py` | mark cycle begin/finish, candidate flags and list |
 | `pcc/runtime/py/freestanding_gc_tracing_sweep_collector.py` | GC1-GC4 sweep, finalizer windows |

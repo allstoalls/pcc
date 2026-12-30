@@ -76,13 +76,12 @@ def test_native_two_wave_finalizers_respect_strong_owners_all_gcs(
         str(SOURCE), str(output), backend="self",
         runtime_archive=str(threaded_pcc_runtime_archive),
     )
-    for backend in (0,):
-        label = f"gc{backend}"
-        result = _record_execution(
-            tmp_path, label, [str(output)],
-            dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        try:
-            _assert_lifetimes(result)
-        except AssertionError as exc:
-            raise AssertionError(f"{label}: {exc}") from exc
+    label = "gc0"
+    result = _record_execution(
+        tmp_path, label, [str(output)],
+        dict(os.environ),
+    )
+    try:
+        _assert_lifetimes(result)
+    except AssertionError as exc:
+        raise AssertionError(f"{label}: {exc}") from exc

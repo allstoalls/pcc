@@ -12,9 +12,7 @@ whose close runs no user code (finished or never started) are among them.
 The program builds cycles of those kinds from four threads, keeps a rotating
 set of survivors whose contents it checks, and gives one early object a weak
 callback so that one sweep takes the clearing path in the stopped world. The
-printed results must equal CPython's on every collector. On GC1-GC3 the
-stopped sweep's PASS1 must also have cleared fewer objects than PASS2 took
-(pcc_gc_telemetry 136 and 140): the deferral without clearing ran.
+printed results must equal CPython's.
 """
 from __future__ import annotations
 
@@ -24,12 +22,6 @@ import sys
 
 PROGRAM = '''import threading
 import weakref
-
-try:
-    from pcc.extern import c_int64, extern
-    telemetry = extern("pcc_gc_telemetry", (c_int64,), c_int64)
-except ImportError:
-    telemetry = None
 
 
 class Node:
@@ -112,14 +104,6 @@ for t in threads:
     t.join()
 print(results)
 print(sum(1 for group in survivors for node in group if node is not None))
-if telemetry is not None:
-    import os
-    if os.environ.get("PCC_GC_BACKEND", "0") in ("1", "2", "3"):
-        print("deferred-uncleared", int(telemetry(136) < telemetry(140)))
-    else:
-        print("deferred-uncleared", 1)
-else:
-    print("deferred-uncleared", 1)
 '''
 
 
@@ -143,9 +127,7 @@ def test_settled_sweeps_leave_plain_garbage_uncleared_to_the_collector_thread(tm
         text=True, capture_output=True, timeout=900, env=_env(),
     )
     assert built.returncode == 0, built.stderr
-    for backend in ("0",):
-        env = _env()
-        env["PCC_GC_BACKEND"] = backend
-        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=180, env=env)
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        assert run.stdout == expected.stdout, (backend, run.stdout, expected.stdout)
+    env = _env()
+    run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=180, env=env)
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    assert run.stdout == expected.stdout, (run.stdout, expected.stdout)

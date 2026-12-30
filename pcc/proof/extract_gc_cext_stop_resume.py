@@ -5,19 +5,19 @@ from pcc.proof import extract
 from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized,validate_bindings
 
-SOURCE=Path(extract.RUNTIME)/"freestanding_gc_backend0_incremental.py"
+SOURCE=Path(extract.RUNTIME)/"freestanding_gc_cycle_incremental.py"
 PINS={
-"_scan":"f5f735deea9d5e2865ee6142fa4b92c2f13a194db12a3c8bc966c67347ab401a",
-"_scan_requires_stop":"6c2d8982e313da34ea4bdfe3cc73271c625520dd12c6b2e1de1f7efb41740162",
-"_subtract":"26291cce9adca97f884e50b86e7dacfdab5799ec465b7877c22012552a614579",
-"_group":"365410e2c7d3db7af9ad831e2ce55e8c916b41568cf4752b42c3f0f5fc1c9e1c",
-"_mark":"8b31707228289f2064a05731df15b6ec1b5de3f081efed8c5149a3fea00fd026",
-"_advance":"32fec243db7498d6f38438d435ab5c462c50c386ad7e53c34b3f209a245cbbc0",
-"_concurrent_batch":"977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b",
-"_stop":"8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a",
-"_subtract_value":"f8d5ad2eb13b7dd85d92b7d7540fa18a9ec696959e39867a549e68d3ecc8fdcb",
-"_mark_value":"183efb2fdedf5c83fe4814d694763cebe6c24dd0a26e9b7acca520c12f16c6e4",
-"_group_value":"907d7edef9906bbbc0f3efaecb32285a8ac76305df0cef1c2898e5930b050285",
+"_scan":"5bf92a8d1f36f5df6e9205c9d17794205765650f13859addef21983237311304",
+"_scan_requires_stop":"d9a4516e1caccdafa6a9bf01dabe2bc35cc3f850d9255eca010e8a26868102bf",
+"_subtract":"cc280dde1ddb4f6c656cec693972113e184886c7688ec64e2d814c12273537af",
+"_group":"bb81ec4335dca018509b886c92cf3cb6442ea6cba46c550590b79eba0373dce4",
+"_mark":"0a1320775daf947ccfcea37f1b3f0edc64414f18c5f7b59e584ea82a1caf35a5",
+"_advance":"350d4fc3c6efddf2d9553b2a20ac883fecce40764be27bf98235ec69b025c52f",
+"_concurrent_batch":"b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2",
+"_stop":"c4f79411f619abf9a4bb981ec7948c9d967d1faa238df7de3a764ced104cb991",
+"_subtract_value":"b69491b12869a2e168e96afdb047dbef5e240346038500a3db3c82ba269dd157",
+"_mark_value":"466d0029decca3a56089876c5efb63c282224528a415c82b882a990e34a1e651",
+"_group_value":"f5d3e0c098f6202ea3602b26c8fcbb656e3910bcea7d0d022c1877f62fe2dfee",
 }
 def translate(source=SOURCE):
     tree=ast.parse(Path(source).read_text())
@@ -28,7 +28,7 @@ def translate(source=SOURCE):
     for n,v in (("_SLOT_DONE",-1),("_SLOT_NEEDS_STOP",-2),("_PASS_NEEDS_STOP",2)):
         decl=[x for x in tree.body if isinstance(x,ast.AnnAssign) and ast.unparse(x.target)==n]
         if len(decl)!=1 or ast.literal_eval(decl[0].value)!=v:raise ValueError("unsupported sentinel")
-    worker=function(tree,"pcc_gc_backend0_full_worker_main")
+    worker=function(tree,"pcc_gc_cycle_full_worker_main")
     if not any(isinstance(n,ast.If) and ast.unparse(n.test)=="outcome == 3"
         and [ast.unparse(x) for x in n.body]==["_stop(0)","waited = 0"] for n in ast.walk(worker)):
         raise ValueError("unsupported worker handoff")

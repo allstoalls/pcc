@@ -15,7 +15,7 @@ from tests.proof.support import check, rejects
 PROOF = Path(extract.__file__).parent
 BACKEND, SWEEP, COLLECTOR = (
     Path(extract.RUNTIME) / name
-    for name in ("freestanding_gc_backend0_slots.py", "freestanding_gc_sweep_slots.py", "freestanding_gc_backend0_collector.py")
+    for name in ("freestanding_gc_cycle_slots.py", "freestanding_gc_sweep_slots.py", "freestanding_gc_cycle_collector.py")
 )
 
 # -- the premises can hold ---------------------------------------------------
@@ -293,15 +293,15 @@ def test_the_live_child_does_not_keep_the_count(tmp_path):
 
 CLEARED = "        if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:\n            # Revalidation"
 FREED_CHILD = '''    if (
-        pcc_gc_backend0_is_unreachable(child) != 0
-        and pcc_gc_backend0_direct_dispose_tag(load_i32(child, 8)) != 0
+        pcc_gc_cycle_is_unreachable(child) != 0
+        and pcc_gc_cycle_direct_dispose_tag(load_i32(child, 8)) != 0
     ):
         return
     py_decref(child)'''
 FREE = "            store_ptr(unreachable, collected * 8, node)\n"
 MUTANTS = {
     "a class is freed": (
-        COLLECTOR, '            and pcc_gc_backend0_direct_dispose_tag(load_i32(load_ptr(node, 0), 8)) != 0\n        ):\n            obj = load_ptr(node, 0)\n'
+        COLLECTOR, '            and pcc_gc_cycle_direct_dispose_tag(load_i32(load_ptr(node, 0), 8)) != 0\n        ):\n            obj = load_ptr(node, 0)\n'
         "            pcc_gc_default_unlink", "        ):\n            obj = load_ptr(node, 0)\n            pcc_gc_default_unlink", "collector_free",
     ),
     "an object is freed twice": (
@@ -322,7 +322,7 @@ MUTANTS = {
         SWEEP, FREED_CHILD, "    py_decref(child)", "collector_clear",
     ),
     "a dead class keeps the count of a cleared reference": (
-        SWEEP, FREED_CHILD, "    if pcc_gc_backend0_is_unreachable(child) != 0:\n        return\n    py_decref(child)", "collector_clear",
+        SWEEP, FREED_CHILD, "    if pcc_gc_cycle_is_unreachable(child) != 0:\n        return\n    py_decref(child)", "collector_clear",
     ),
     "a live child is not released": (SWEEP, "        return\n    py_decref(child)", "        return\n    py_incref(child)", "collector_clear"),
     "a marked child counts as dead": (

@@ -56,12 +56,10 @@ main()
 '''
 
 
-def _environment(backend=None):
+def _environment():
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env.pop("PCC_WITH_THREADS", None)
-    if backend is not None:
-        env["PCC_GC_BACKEND"] = backend
     return env
 
 
@@ -88,7 +86,7 @@ def _run(exe: Path, backends) -> None:
     for backend in backends:
         # Several runs: the old shared cascade state failed in most, not all.
         for _ in range(3):
-            run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=300, env=_environment(backend))
+            run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=300, env=_environment())
             assert run.returncode == 0, (backend, run.stderr[-2000:])
             assert run.stdout == expected, (backend, run.stdout, expected)
 

@@ -226,7 +226,6 @@ def test_runtime_policy_does_not_change_environment_identity(tmp_path):
     baseline = resolve_package_environment(env, target_triple="aarch64-apple-darwin")
 
     for name, value in (
-        ("PCC_GC_BACKEND", "4"),
         ("PCC_BACKEND", "self"),
         ("PCC_WITH_VTHREAD", "1"),
         ("PCC_GPU_BACKEND", "metal"),

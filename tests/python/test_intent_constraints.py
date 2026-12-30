@@ -99,11 +99,9 @@ def _iter_source_files(*rel_dirs: str, suffixes=(".py",)):
 # --------------------------------------------------------------------------- #
 # compile/run helpers (used by the `integration` constraints)
 # --------------------------------------------------------------------------- #
-def _pcc_env(gc_backend=None, *, extra=None):
+def _pcc_env(*, extra=None):
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    if gc_backend is not None:
-        env["PCC_GC_BACKEND"] = str(gc_backend)
     if extra:
         env.update({str(k): str(v) for k, v in extra.items()})
     return env
@@ -114,7 +112,6 @@ def _compile(
     source,
     *,
     backend="self",
-    gc_backend=None,
     expect_ok=True,
     env_extra=None,
 ):
@@ -126,7 +123,7 @@ def _compile(
     proc = subprocess.run(
         ["uv", "run", "pcc", "--backend", backend, "--ir-scaffold=on", str(src), "-o", str(exe)],
         text=True, capture_output=True, timeout=480,
-        env=_pcc_env(gc_backend, extra=env_extra),
+        env=_pcc_env(extra=env_extra),
         cwd=str(REPO_ROOT),
     )
     if expect_ok:
@@ -154,18 +151,16 @@ def _compile_and_run(
     source,
     *,
     backend="self",
-    gc_backend=None,
     env_extra=None,
 ) -> str:
     exe = _compile(
         tmp_path,
         source,
         backend=backend,
-        gc_backend=gc_backend,
         env_extra=env_extra,
     )
     run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=60,
-                         env=_pcc_env(gc_backend, extra=env_extra))
+                         env=_pcc_env(extra=env_extra))
     assert run.returncode == 0, f"compiled binary failed:\n{run.stderr}"
     return run.stdout
 
@@ -426,7 +421,7 @@ INT_BIGNUM_CASES = [
     ("sum_reduction_bignum", _m("    print(sum([10**18]*100))")),
 ]
 
-# Obligation 6: same GC-semantics program identical across PCC_GC_BACKEND=0..4.
+# Obligation 6: programs whose output depends on the collector.
 GC_PROGRAMS = [
     ("finalizer", "class C:\n    def __del__(self):\n        print('del')\ndef main():\n    c=C()\n    c=None\n    print('end')\nmain()\n"),
     ("weakref_clears", "import weakref,gc\nclass C:\n    pass\ndef main():\n    c=C()\n    r=weakref.ref(c)\n    c=None\n    gc.collect()\n    print(r() is None)\nmain()\n"),
@@ -443,11 +438,6 @@ GC_PROGRAMS = [
     ("exception_holds_ref", "import gc\nclass C:\n    def __del__(self): print('del')\ndef main():\n    try:\n        c=C()\n        raise ValueError('x')\n    except ValueError:\n        print('caught')\n    gc.collect()\n    print('end')\nmain()\n"),
     ("generator_frame_held_ref", "import gc\nclass C:\n    def __del__(self): print('del')\ndef main():\n    def g():\n        c=C()\n        yield 1\n        yield 2\n    it=g()\n    print(next(it))\n    it=None\n    gc.collect()\n    print('end')\nmain()\n"),
 ]
-
-# GC cross-backend GAPS — observable output diverges across PCC_GC_BACKEND=0..4.
-# This corpus is allowed to be empty when all known GC-equality gaps have been
-# promoted into GC_PROGRAMS.
-GC_GAP_PROGRAMS = []
 
 # INTENT GAPS — verified red on 2026-06-18 (pcc differs from CPython here).
 # Each is xfail and flips to XPASS automatically when the obligation is met.
@@ -578,7 +568,7 @@ def test_every_obligation_has_constraints():
         # corpora that must exist
         "SEMANTICS_CASES", "ERROR_MODEL_CASES", "STDLIB_CASES", "IDENTITY_CASES",
         "INT_BIGNUM_CASES", "VALUECLASS_CASES", "GC_PROGRAMS", "GAP_CASES",
-        "GC_GAP_PROGRAMS", "CROSS_BACKEND_CASES",
+        "CROSS_BACKEND_CASES",
     ]
     g = globals()
     missing = [n for n in required if n not in g]
@@ -737,7 +727,6 @@ class TestObligation6FiveGCComparativeStatic:
         ensure = config.split("def pcc_gc_config_ensure()", 1)[1]
         assert "backend: i64 = 0" in ensure
         assert 'store_i32(global_addr("pcc_gc_backend_selected"), 0, backend)' in ensure
-        assert "PCC_GC_BACKEND" not in ensure
 
     def test_single_slot_barrier_contract(self):
         header = _read("pcc/runtime/include/py_runtime.h")
@@ -954,29 +943,13 @@ class TestObligation7Behavioural:
 
 @pytest.mark.integration
 class TestObligation6GCEquality:
-    """5-GC Production Equality Rule: the same GC-semantics program produces
-    identical observable output under PCC_GC_BACKEND=0..4. Multi-collector
-    torture (Go gccheckmark / HotSpot GC modes)."""
+    """A program whose output depends on the collector prints what it prints
+    under CPython."""
 
     @pytest.mark.parametrize("source", [s for _, s in GC_PROGRAMS],
                              ids=[i for i, _ in GC_PROGRAMS])
-    def test_identical_across_backends(self, tmp_path, source):
-        outs = {n: _compile_and_run(tmp_path / f"gc{n}", source, gc_backend=n)
-                for n in range(5)}
-        diverged = {n: o for n, o in outs.items() if o != outs[0]}
-        assert not diverged, f"GC backends diverge from backend-0: {diverged}"
-
-    if GC_GAP_PROGRAMS:
-
-        @pytest.mark.parametrize("source", GC_GAP_PROGRAMS)
-        def test_identical_across_backends_gap(self, tmp_path, source):
-            """GC-semantics surfaces that do not yet agree across backends."""
-            outs = {
-                n: _compile_and_run(tmp_path / f"gc{n}", source, gc_backend=n)
-                for n in range(5)
-            }
-            diverged = {n: o for n, o in outs.items() if o != outs[0]}
-            assert not diverged, f"GC backends diverge from backend-0: {diverged}"
+    def test_matches_cpython(self, tmp_path, source):
+        assert _compile_and_run(tmp_path, source) == _run_cpython(tmp_path, source)
 
 
 @pytest.mark.intent

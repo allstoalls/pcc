@@ -19,7 +19,6 @@ def test_unresolved_import_raises_native_importerror_no_libpython(tmp_path: Path
     exe = tmp_path / "prog"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     build = subprocess.run(
         [
             "uv",

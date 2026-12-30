@@ -114,26 +114,25 @@ def test_owned_link_driver_large_relocations_execute_natively(
         str(Path(owned_link_driver.__file__)), str(linker), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        output = tmp_path / ("linked-gc" + str(backend))
-        env = dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent",
-                   PCC_HOST_PYTHON="/usr/bin/false", PCC_HOST_PCC="/usr/bin/false",
-                   PCC_RUNTIME_CC="/usr/bin/false")
-        run = subprocess.run(
-            [str(linker), "--native-object", str(source), "--out", str(output)],
-            env=env, capture_output=True, timeout=60,
-        )
-        assert run.returncode == 0, (backend, run.stderr)
-        assert output.read_bytes() == golden
-        emitted = subprocess.run([str(output)], env=env, capture_output=True, timeout=10)
-        assert emitted.returncode == 42, (backend, emitted.stderr)
-        manifest = tmp_path / "large.manifest"
-        manifest.write_text("pcc.macho-internal-inputs.v1\n1\nPCO\t" + str(source) + "\n")
-        timed = tmp_path / "timed"
-        run = subprocess.run(
-            [str(linker), "--internal-input-manifest", str(manifest), "--out", str(timed)],
-            env=dict(env, PCC_STAGE2_LINK_PHASE_TIMING="1"), capture_output=True, timeout=60,
-        )
-        assert run.returncode == 0, run.stderr
-        assert timed.read_bytes() == golden
-        _check_link_phases(run.stderr.decode())
+    output = tmp_path / ("linked-gc" + "0")
+    env = dict(os.environ, PATH="/nonexistent",
+               PCC_HOST_PYTHON="/usr/bin/false", PCC_HOST_PCC="/usr/bin/false",
+               PCC_RUNTIME_CC="/usr/bin/false")
+    run = subprocess.run(
+        [str(linker), "--native-object", str(source), "--out", str(output)],
+        env=env, capture_output=True, timeout=60,
+    )
+    assert run.returncode == 0, run.stderr
+    assert output.read_bytes() == golden
+    emitted = subprocess.run([str(output)], env=env, capture_output=True, timeout=10)
+    assert emitted.returncode == 42, emitted.stderr
+    manifest = tmp_path / "large.manifest"
+    manifest.write_text("pcc.macho-internal-inputs.v1\n1\nPCO\t" + str(source) + "\n")
+    timed = tmp_path / "timed"
+    run = subprocess.run(
+        [str(linker), "--internal-input-manifest", str(manifest), "--out", str(timed)],
+        env=dict(env, PCC_STAGE2_LINK_PHASE_TIMING="1"), capture_output=True, timeout=60,
+    )
+    assert run.returncode == 0, run.stderr
+    assert timed.read_bytes() == golden
+    _check_link_phases(run.stderr.decode())

@@ -188,12 +188,11 @@ def test_native_generator_statement_lifetimes_all_collectors(
     assert (expected.returncode, expected.stdout, expected.stderr) == (0, "STATEMENT_ROOTS_OK\n", "")
     python_program_compiler(str(source), str(binary), backend="self",
                             ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                                env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, expected.stdout, "",
-        ), backend
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, expected.stdout, "",
+    )
 
 
 def test_native_vthread_statement_lifetimes_all_collectors(
@@ -204,9 +203,8 @@ def test_native_vthread_statement_lifetimes_all_collectors(
     source.write_text(VTHREAD_PROGRAM)
     python_program_compiler(str(source), str(binary), backend="self",
                             ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                                env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, "VTHREAD_STATEMENT_ROOTS_OK\n", "",
-        ), backend
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, "VTHREAD_STATEMENT_ROOTS_OK\n", "",
+    )

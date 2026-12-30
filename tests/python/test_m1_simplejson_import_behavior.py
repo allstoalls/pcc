@@ -114,25 +114,23 @@ def test_real_simplejson_extension_behavior_matches_cpython_under_all_gcs(
         "roundtrip True\n"
     )
     gc_stdout = {}
-    for backend in (0,):
-        env = os.environ.copy()
-        env.pop("LC_ALL", None)
-        env["PCC_PACKAGE_SITE"] = str(site)
-        env["PCC_GC_BACKEND"] = str(backend)
-        run = subprocess.run(
-            [str(exe)],
-            cwd=REPO,
-            env=env,
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        assert (
-            run.returncode == 0
-        ), f"GC backend {backend} failed:\n{run.stdout}{run.stderr}"
-        assert run.stderr == "", f"GC backend {backend}: {run.stderr}"
-        assert run.stdout == expected_stdout
-        gc_stdout[str(backend)] = run.stdout
+    env = os.environ.copy()
+    env.pop("LC_ALL", None)
+    env["PCC_PACKAGE_SITE"] = str(site)
+    run = subprocess.run(
+        [str(exe)],
+        cwd=REPO,
+        env=env,
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert (
+        run.returncode == 0
+    ), f"GC failed:\n{run.stdout}{run.stderr}"
+    assert run.stderr == "", f"GC {run.stderr}"
+    assert run.stdout == expected_stdout
+    gc_stdout["0"] = run.stdout
     assert len(set(gc_stdout.values())) == 1
 
     oracle_source = tmp_path / "simplejson_oracle.py"

@@ -100,10 +100,8 @@ def dict_release_binary(tmp_path_factory):
     return exe
 
 
-@pytest.mark.parametrize("backend", ["0", "1", "2", "3", "4"])
-def test_dict_literal_value_temps_die(dict_release_binary, backend):
+def test_dict_literal_value_temps_die(dict_release_binary):
     env = os.environ.copy()
-    env["PCC_GC_BACKEND"] = backend
     result = subprocess.run(
         [str(dict_release_binary)],
         capture_output=True,

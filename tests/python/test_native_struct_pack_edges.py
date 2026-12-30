@@ -116,11 +116,10 @@ def test_native_integer_pack_boundaries_match_cpython_under_every_collector(tmp_
     binary = tmp_path / "struct_edges"
     compile_python(str(source), str(binary), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f"GC{gc}: {result.stderr}"
-        assert result.stdout == expected, f"GC{gc}"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == expected, f""
 
 
 

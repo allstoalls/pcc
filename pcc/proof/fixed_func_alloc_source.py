@@ -20,12 +20,12 @@ PY_TYPE_DESCRIBED_LAYOUT = 35
 PY_FLAG_IMMORTAL = 1
 PY_FLAG_GC_TRACKED = 2
 PY_FLAG_GC_DEALLOCATING = 524288
-Global(0) is pcc_gc_backend0_subset_active.
+Global(0) is pcc_gc_cycle_subset_active.
 Global(1) is pcc_gc_full_marking.
-Global(2) is pcc_gc_backend0_subset_pairs.
+Global(2) is pcc_gc_cycle_subset_pairs.
 Global(3) is pcc_gc_scheduler_root_head.
-Global(4) is pcc_gc_backend3_oldify_suspended.
-Global(5) is pcc_gc_backend0_subset_count.
+Global(4) is unused_word.
+Global(5) is pcc_gc_cycle_subset_count.
 Global(6) is py_gc_head.
 Global(7) is pcc_gc_root_slots.
 Global(8) is pcc_gc_root_count.

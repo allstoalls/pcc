@@ -3,7 +3,7 @@
 A fixed population of nodes continuously rewires its `next`/`buddy`
 pointers (deterministic stride walk), generating write-barrier and
 remembered-set pressure with minimal allocation. Same CSV contract as
-longrun_churn. argv[1] = rounds. Runs under any PCC_GC_BACKEND=0..4.
+longrun_churn. argv[1] = rounds.
 """
 import sys
 

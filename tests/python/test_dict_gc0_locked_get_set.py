@@ -446,26 +446,23 @@ def test_dict_get_set_match_cpython_on_five_collectors(tmp_path, threaded_pcc_ru
     events_line = expected_lines.index("['replace', 'del first', 'after', 'del second']")
     for backend in (0,):
         ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
-                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        if backend == 0:
-            # The counting collector releases a replaced value at once, as
-            # CPython does.
-            assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, ""), backend
-            continue
+                             env=dict(os.environ, PATH="/nonexistent"))
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, "")
+        continue
         # The count-free tracers finalize at a collection, not at the last
         # release; finalization timing is not a language guarantee. Every
         # other line is CPython's, and the events keep their program order
         # with each finalizer at most once.
-        assert (ran.returncode, ran.stderr) == (0, ""), backend
+        assert (ran.returncode, ran.stderr) == (0, "")
         lines = ran.stdout.splitlines()
         assert lines[:events_line] + lines[events_line + 1:] == (
             expected_lines[:events_line] + expected_lines[events_line + 1:]
-        ), backend
+        )
         events = ast.literal_eval(lines[events_line])
         program = [event for event in events if not event.startswith("del ")]
         finalized = [event for event in events if event.startswith("del ")]
-        assert program == ["replace", "after"], backend
-        assert len(set(finalized)) == len(finalized) and set(finalized) <= {"del first", "del second"}, backend
+        assert program == ["replace", "after"]
+        assert len(set(finalized)) == len(finalized) and set(finalized) <= {"del first", "del second"}
 
 
 def test_class_namespace_set_keeps_the_graph_lock():

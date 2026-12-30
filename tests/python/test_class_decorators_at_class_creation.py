@@ -193,8 +193,8 @@ unittest.main()
 '''
 
 
-def _environment(backend):
-    environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
+def _environment():
+    environment = dict(os.environ)
     environment.pop("LC_ALL", None)
     return environment
 
@@ -212,13 +212,12 @@ def test_class_decorators_match_cpython_on_five_collectors(
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=60,
-            env=_environment(backend),
-        )
-        assert ran.returncode == 0, f"GC{backend}: {ran.stdout}{ran.stderr}"
-        assert ran.stdout == expected.stdout, f"GC{backend}"
+    ran = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=60,
+        env=_environment(),
+    )
+    assert ran.returncode == 0, f"{ran.stdout}{ran.stderr}"
+    assert ran.stdout == expected.stdout, f""
 
 
 @pytest.mark.integration
@@ -233,12 +232,11 @@ def test_unittest_main_honours_skips(
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=60,
-            env=_environment(backend),
-        )
-        shown = [re.sub(r"tests in .*s$", "tests", text, flags=re.M) for text in (ran.stderr, expected.stderr)]
-        assert (ran.returncode, ran.stdout) == (1, ""), f"GC{backend}: {ran.stdout}{ran.stderr}"
-        assert shown[0] == shown[1], f"GC{backend}"
-        assert shown[0].endswith("FAILED (failures=1, skipped=3)\n")
+    ran = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=60,
+        env=_environment(),
+    )
+    shown = [re.sub(r"tests in .*s$", "tests", text, flags=re.M) for text in (ran.stderr, expected.stderr)]
+    assert (ran.returncode, ran.stdout) == (1, ""), f"{ran.stdout}{ran.stderr}"
+    assert shown[0] == shown[1], f""
+    assert shown[0].endswith("FAILED (failures=1, skipped=3)\n")

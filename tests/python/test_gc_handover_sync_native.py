@@ -7,11 +7,11 @@ PROGRAM=r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
 extern void pcc_gc_young_request_set(int64_t);
 extern void *pcc_gc_young_handover_blocks;
 extern int64_t pcc_gc_granule_is_object_start(void *);
@@ -47,12 +47,12 @@ int main(void) {
     if(py_gc_collect()!=0)return 2;
     py_decref(stale); // self edge owns the object until the next explicit action
     py_gc_enable();
-    pcc_gc_backend0_full_set_concurrent(0);
-    pcc_gc_backend0_full_set_slice_us(0);
-    if(!pcc_gc_backend0_full_begin())return 3;
-    for(int i=0;pcc_gc_backend0_full_counter(3)&&i<10000;i++)
-        pcc_gc_backend0_full_step();
-    if(pcc_gc_backend0_full_counter(3)||!hint_present(address)||
+    pcc_gc_cycle_full_set_concurrent(0);
+    pcc_gc_cycle_full_set_slice_us(0);
+    if(!pcc_gc_cycle_full_begin())return 3;
+    for(int i=0;pcc_gc_cycle_full_counter(3)&&i<10000;i++)
+        pcc_gc_cycle_full_step();
+    if(pcc_gc_cycle_full_counter(3)||!hint_present(address)||
        pcc_gc_granule_is_object_start(stale)!=1)return 4;
     py_gc_disable(); // no automatic verdict while changing identity
     py_incref(stale);

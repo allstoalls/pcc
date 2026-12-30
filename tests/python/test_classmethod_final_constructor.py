@@ -127,11 +127,10 @@ def test_classmethod_constructors_native(tmp_path, pcc_runtime_archive):
     output = tmp_path / "clsm_main"
     compile_python(str(main), str(output), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/usr/bin/false",
-                           PCC_HOST_PCC="/usr/bin/false", PCC_GC_BACKEND=str(gc))
-        environment.pop("LC_ALL", None)
-        result = subprocess.run([str(output)], env=environment, capture_output=True,
-                                text=True, timeout=20)
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, "CLASSMETHOD_FINAL_OK\n", ""), gc
+    environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/usr/bin/false",
+                       PCC_HOST_PCC="/usr/bin/false")
+    environment.pop("LC_ALL", None)
+    result = subprocess.run([str(output)], env=environment, capture_output=True,
+                            text=True, timeout=20)
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, "CLASSMETHOD_FINAL_OK\n", "")

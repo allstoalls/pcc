@@ -4,17 +4,17 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
 extern void pcc_gc_young_request_set(int64_t);
 extern int32_t pcc_gc_young_log_lost;
 extern int32_t pcc_gc_full_handover_active;
 extern void *pcc_gc_young_handover_blocks;
 extern int32_t pcc_gc_full_slice_pending;
-extern int32_t pcc_gc_backend4_auto_step_pending;
-/* pcc_gc_backend0_full_counter(3) reports the internal phase ordinal. */
+extern int32_t pcc_gc_auto_step_pending;
+/* pcc_gc_cycle_full_counter(3) reports the internal phase ordinal. */
 enum { SWEEP_PHASE = 5, HANDOVER_PHASE = 7 };
 /* _PIECE_ITEMS: a piece takes whole groups until it has this many objects. */
 enum { PIECE_ITEMS = 1024 };
@@ -115,14 +115,14 @@ static int pieces(int n) {
     free(first);
     free(last);
     py_gc_enable();
-    if (!pcc_gc_backend0_full_begin()) return 42;
+    if (!pcc_gc_cycle_full_begin()) return 42;
     int64_t total = 0, largest = 0, handed = 0;
     int judged = 0;
-    while (pcc_gc_backend0_full_counter(3) != 0) {
-        if (pcc_gc_backend0_full_step() != 2) continue;
-        int64_t candidates = pcc_gc_backend0_full_counter(2);
-        if (pcc_gc_backend0_full_counter(3) != 0
-            && (pcc_gc_backend0_full_step() != 1 || pcc_gc_backend0_full_counter(2) != candidates))
+    while (pcc_gc_cycle_full_counter(3) != 0) {
+        if (pcc_gc_cycle_full_step() != 2) continue;
+        int64_t candidates = pcc_gc_cycle_full_counter(2);
+        if (pcc_gc_cycle_full_counter(3) != 0
+            && (pcc_gc_cycle_full_step() != 1 || pcc_gc_cycle_full_counter(2) != candidates))
             return 43;
         pcc_gc_young_request_set(1);
         int64_t reclaimed = pcc_gc_collect(0);
@@ -137,7 +137,7 @@ static int pieces(int n) {
         (long long)pcc_gc_telemetry(PCC_GC_COUNTER_COLLECTION_STW_MAX_US));
     if (total != (int64_t)n * RING || py_gc_get_count(0) != 0) return 45;
     if (largest >= PIECE_ITEMS + RING || judged != (n * RING + PIECE_ITEMS) / (PIECE_ITEMS + RING - 1)) return 46;
-    return pcc_gc_backend0_full_counter(0) != 1;
+    return pcc_gc_cycle_full_counter(0) != 1;
 }
 
 int main(int argc, char **argv) {
@@ -176,30 +176,30 @@ int main(int argc, char **argv) {
     py_gc_collect();
     py_decref(keep);
     py_gc_enable();
-    pcc_gc_backend0_full_set_slice_us(slices ? 0 : 200);
+    pcc_gc_cycle_full_set_slice_us(slices ? 0 : 200);
     printf("tracked %lld before stw max %lld\n", (long long)py_gc_get_count(0),
         (long long)pcc_gc_telemetry(PCC_GC_COUNTER_COLLECTION_STW_MAX_US));
-    if (pcc_gc_backend0_full_begin() == 0) return 4;
+    if (pcc_gc_cycle_full_begin() == 0) return 4;
     int64_t peak[10] = {0};
     int count = 0;
     int64_t handover = 0;
     int demote_steps = 0;
     int sweep_steps = 0;
     int observed_linked = 0;
-    while (pcc_gc_backend0_full_counter(3) != 0 && count < 100000) {
-        int64_t phase = pcc_gc_backend0_full_counter(3);
+    while (pcc_gc_cycle_full_counter(3) != 0 && count < 100000) {
+        int64_t phase = pcc_gc_cycle_full_counter(3);
         int64_t before = pcc_gc_telemetry(PCC_GC_COUNTER_COLLECTION_STW_SUM_US);
-        pcc_gc_backend0_full_step();
+        pcc_gc_cycle_full_step();
         int64_t delta = pcc_gc_telemetry(PCC_GC_COUNTER_COLLECTION_STW_SUM_US) - before;
         if (phase > 0 && phase < 10 && delta > peak[phase]) peak[phase] = delta;
-        if (pcc_gc_backend0_full_counter(3) == 0) handover = delta;
+        if (pcc_gc_cycle_full_counter(3) == 0) handover = delta;
         if (abort_sweep && phase == SWEEP_PHASE && ++sweep_steps == 45) {
             /* Past one complete node block and well into the next one. An
              * explicit full collection must release both representations
              * of the approximate cycle and still see the complete graph. */
-            if (pcc_gc_backend0_full_counter(3) != SWEEP_PHASE) return 18;
+            if (pcc_gc_cycle_full_counter(3) != SWEEP_PHASE) return 18;
             if (py_gc_collect() != n + 1 || py_gc_get_count(0) != 0
-                || pcc_gc_backend0_full_counter(3) != 0) return 19;
+                || pcc_gc_cycle_full_counter(3) != 0) return 19;
             /* A subsequent allocation and exact cycle may reuse storage. */
             PyObject *next = py_list_new(0);
             if (!next) return 20;
@@ -208,7 +208,7 @@ int main(int argc, char **argv) {
             return py_gc_collect() != 1 || py_gc_get_count(0) != 0;
         }
         if (linked && !observed_linked &&
-            pcc_gc_backend0_full_counter(3) == HANDOVER_PHASE &&
+            pcc_gc_cycle_full_counter(3) == HANDOVER_PHASE &&
             __atomic_load_n(&pcc_gc_full_handover_active, __ATOMIC_ACQUIRE) != 0 &&
             pcc_gc_young_handover_blocks != NULL) {
             void *first = pcc_gc_young_handover_blocks;
@@ -223,7 +223,7 @@ int main(int argc, char **argv) {
             puts("linked incomplete piece survived young read/reset");
             if (linked_abort) {
                 if (py_gc_collect() != n + 1 || py_gc_get_count(0) != 0 ||
-                    pcc_gc_backend0_full_counter(3) != 0 ||
+                    pcc_gc_cycle_full_counter(3) != 0 ||
                     pcc_gc_young_handover_blocks != NULL ||
                     __atomic_load_n(&pcc_gc_full_handover_active, __ATOMIC_ACQUIRE) != 0)
                     return 22;
@@ -232,8 +232,8 @@ int main(int argc, char **argv) {
         }
         if (phase == HANDOVER_PHASE) {
             demote_steps++;
-            if (slices && pcc_gc_backend0_full_counter(3) == HANDOVER_PHASE && demote_steps == 1) {
-                if (pcc_gc_backend0_full_counter(2) != 0 || py_gc_get_count(0) != n + 1)
+            if (slices && pcc_gc_cycle_full_counter(3) == HANDOVER_PHASE && demote_steps == 1) {
+                if (pcc_gc_cycle_full_counter(2) != 0 || py_gc_get_count(0) != n + 1)
                     return 13;
                 if (racing) {
                     /* A young request that raced admission must leave the
@@ -243,16 +243,16 @@ int main(int argc, char **argv) {
                     int64_t reclaim = py_gc_collect();
                     pcc_gc_young_request_set(0);
                     if (reclaim != 0 || py_gc_get_count(0) != n + 1
-                        || pcc_gc_backend0_full_counter(3) != HANDOVER_PHASE) return 15;
+                        || pcc_gc_cycle_full_counter(3) != HANDOVER_PHASE) return 15;
                 }
                 if (disabled) {
                     py_gc_disable();
                 } else if (!racing && !linked) {
                     /* Normal admission should advance without collecting a partial batch. */
                     pcc_gc_full_slice_pending = 0;
-                    pcc_gc_backend4_auto_step_pending = 1;
+                    pcc_gc_auto_step_pending = 1;
                     pcc_gc_safepoint();
-                    if (pcc_gc_backend0_full_counter(3) != HANDOVER_PHASE
+                    if (pcc_gc_cycle_full_counter(3) != HANDOVER_PHASE
                         || py_gc_get_count(0) != n + 1) return 17;
                 }
             }
@@ -267,10 +267,10 @@ int main(int argc, char **argv) {
         py_gc_enable();
     }
     printf("n %d steps %d completed %lld phase maxima us", n, count,
-        (long long)pcc_gc_backend0_full_counter(0));
+        (long long)pcc_gc_cycle_full_counter(0));
     for (int p=1; p<10; p++) printf(" %lld", (long long)peak[p]);
     puts("");
-    int64_t demoted = pcc_gc_backend0_full_counter(2);
+    int64_t demoted = pcc_gc_cycle_full_counter(2);
     if (mixed_log) {
         /* This mutator cycle is in the ordinary log, outside the retired
          * full-view blocks. The exact verdict must include both sources. */
@@ -292,7 +292,7 @@ int main(int argc, char **argv) {
     if (linked && (pcc_gc_young_handover_blocks != NULL ||
         __atomic_load_n(&pcc_gc_full_handover_active, __ATOMIC_ACQUIRE) != 0 ||
         py_gc_collect() != 0)) return 23;
-    return pcc_gc_backend0_full_counter(0) != 1 || demoted != expected
+    return pcc_gc_cycle_full_counter(0) != 1 || demoted != expected
         || lost != 0 || before_reclaim != expected + mixed_log
         || reclaimed != expected + mixed_log || py_gc_get_count(0) != 0;
 }

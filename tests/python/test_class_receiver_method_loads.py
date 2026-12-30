@@ -254,6 +254,6 @@ def test_class_receiver_calls_native(tmp_path: Path) -> None:
     )
     assert build.returncode == 0, build.stderr[-4000:]
     run = subprocess.run([str(executable)], text=True, capture_output=True,
-                         timeout=120, env={**env, "PCC_GC_BACKEND": "0"})
+                         timeout=120, env={**env})
     assert run.returncode == 0, run.stderr[-2000:]
     assert run.stdout == reference.stdout

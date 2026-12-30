@@ -55,7 +55,7 @@ HELPERS = (
 FLAGS = (
     "pcc_thread_stop_requested", "pcc_gc_read_barrier_enabled",
     "pcc_gc_config_initialized", "pcc_gc_backend_selected",
-    "pcc_gc_backend0_frame_roots_enabled", "pcc_gc_frame_registry_inactive",
+    "pcc_gc_cycle_frame_roots_enabled", "pcc_gc_frame_registry_inactive",
 )
 
 

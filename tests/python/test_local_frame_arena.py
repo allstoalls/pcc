@@ -31,7 +31,7 @@ class Arena:
             self.write(record, 8, owner)
         self.globals['pcc_thread_records_head_py'] = self.records[1]
         self.globals.update(pcc_gc_config_initialized=1, pcc_gc_backend_selected=0,
-                            pcc_gc_backend0_frame_roots_enabled=0)
+                            pcc_gc_cycle_frame_roots_enabled=0)
         self.ns = dict(i64=int, c_ptr=int, null=lambda: 0,
             ptr_is_null=lambda value: int(value == 0), ptr_eq=lambda a,b: int(a == b),
             ptr_to_int=lambda value: value, ptr_add=lambda value,offset: value+offset,

@@ -185,11 +185,10 @@ class DefinitionAbort(Retirement):
         self.env['py_class_abort_definition_slots'](self.class_slot)
 
 
-@pytest.mark.parametrize('backend', (0,))
 @pytest.mark.parametrize('references', [0, 1, 2], ids=['empty', 'terminal', 'shared'])
 @pytest.mark.parametrize('relocate', [False, True], ids=['stationary', 'move-after-unlock'])
-def test_abort_actual_plans_preserve_error_structure_and_shared_namespace(backend, references, relocate):
-    model = DefinitionAbort(backend, references, relocate)
+def test_abort_actual_plans_preserve_error_structure_and_shared_namespace(references, relocate):
+    model = DefinitionAbort(0, references, relocate)
     model.abort()
     assert not model.locked and not model.frames
     assert model.pending == model.original
@@ -260,9 +259,8 @@ def construct():
     assert '@py_class_abort_definition_slots(' not in body
 
 
-@pytest.mark.parametrize('backend', (0,))
-def test_abort_reloads_class_root_after_entry_safepoint(backend):
-    model = DefinitionAbort(backend, 1, relocate_before=True)
+def test_abort_reloads_class_root_after_entry_safepoint():
+    model = DefinitionAbort(0, 1, relocate_before=True)
     model.abort()
     assert model.cls == 5120 and model.words[model.slot] == 0
     assert model.reference() is None and model.finalized == ['token']
@@ -402,10 +400,9 @@ def test_native_original_failure_program(tmp_path, pcc_runtime_archive, python_p
     binary = tmp_path / 'ordinary_failure'
     python_program_compiler(str(ORIGINAL), str(binary), backend='self',
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
-        environment.pop('LC_ALL', None)
-        result = subprocess.run([str(binary)], capture_output=True, text=True,
-                                timeout=30, env=environment)
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == 'CLASS_NAMESPACE_FAILURE_OK\n', (backend, result.stdout, result.stderr)
+    environment = dict(os.environ)
+    environment.pop('LC_ALL', None)
+    result = subprocess.run([str(binary)], capture_output=True, text=True,
+                            timeout=30, env=environment)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == 'CLASS_NAMESPACE_FAILURE_OK\n', (result.stdout, result.stderr)

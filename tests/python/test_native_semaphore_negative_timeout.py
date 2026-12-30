@@ -75,8 +75,7 @@ def test_native_semaphore_negative_timeout_matches_cpython(tmp_path: Path) -> No
     exe = tmp_path / "semaphore_negative_timeout"
     _compile(tmp_path, exe)
     expected = reference.stdout + b"empty NaN rejected" + os.linesep.encode()
-    for backend in (0,):
-        run = subprocess.run([str(exe), "--check-pcc-empty-nan"], capture_output=True, timeout=10,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert run.returncode == 0, (backend, run.stderr)
-        assert run.stdout == expected, (backend, run.stdout, expected)
+    run = subprocess.run([str(exe), "--check-pcc-empty-nan"], capture_output=True, timeout=10,
+                         env=dict(os.environ))
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == expected, (run.stdout, expected)

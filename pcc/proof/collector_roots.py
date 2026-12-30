@@ -21,7 +21,7 @@ from pcc.proof.collector_refinement import (
 )
 from pcc.proof.collector_source import (
     mapped_root_count, mark_root_slot, mark_root_slots, mark_root_slots_loop1, mark_runtime_roots_loop3,
-    mark_runtime_roots_loop4, pcc_gc_backend0_mark_reachable, visit_mapped_root_slots, visit_scheduler_root_slots_loop1,
+    mark_runtime_roots_loop4, pcc_gc_cycle_mark_reachable, visit_mapped_root_slots, visit_scheduler_root_slots_loop1,
 )
 from pcc.proof.collector_worklist import Setting
 from pcc.proof.memory import (
@@ -78,7 +78,7 @@ class Holds[k: Layout, m: Memory, b: Nat, o: Nat, i: Nat, first: Maybe[Nat], res
 def marks_named(
     fuel: Nat, s: Setting, base: Memory, m: Memory, f: Fn[Nat, Flags], q: Ptr, item: Maybe[Nat], names: Names[q, item],
     known: Known[s], stands: Stands[s, base, f, m], enough: Eq[room(s.k, s.active, f, s.every) < fuel, True],
-) -> Passed[s, base, f, lambda v: is_item(v, item), Unit, pcc_gc_backend0_mark_reachable(fuel, s.w, m, q)]:
+) -> Passed[s, base, f, lambda v: is_item(v, item), Unit, pcc_gc_cycle_mark_reachable(fuel, s.w, m, q)]:
     match item, names:
         case (Just(u), AnObject()):
             return marks_object(fuel, s, base, m, f, u, known, stands, enough)
@@ -102,7 +102,7 @@ def marks_slot(
 ) -> Passed[s, base, f, lambda v: is_item(v, item_), Unit, mark_root_slot(fuel, s.w, m, At(b, o), offset)]:
     return ends_as(
         s, base, f, lambda v: is_item(v, item_), mark_root_slot(fuel, s.w, m, At(b, o), offset),
-        bind(pcc_gc_backend0_mark_reachable(fuel, s.w, m, q), lambda m: lambda _: Done(m, Tt())), step(word, Refl()),
+        bind(pcc_gc_cycle_mark_reachable(fuel, s.w, m, q), lambda m: lambda _: Done(m, Tt())), step(word, Refl()),
         closing(
             s, base, f, lambda v: is_item(v, item_), lambda _: Tt(),
             marks_named(fuel, s, base, m, f, q, item_, names, known, stands, enough),

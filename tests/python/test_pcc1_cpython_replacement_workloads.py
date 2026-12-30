@@ -171,7 +171,6 @@ def test_level_two_gate_is_one_hostless_owned_build_and_one_measured_run():
     assert '"PCC_HOST_PYTHON": str(deny / "python3")' in source
     assert '"--python-libpython' not in source
     assert '"--backend",\n            "self"' in source
-    assert "PCC_GC_BACKEND" not in source
     assert source.count("ran, measurement = _run_measured(") == 1
     assert '"gc": gc_report,' in source
     assert 'assert actual == expected' in source

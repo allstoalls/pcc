@@ -8,14 +8,14 @@ from pcc.proof import extract
 from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
-SOURCE = Path(extract.RUNTIME) / "freestanding_gc_backend0_collector.py"
+SOURCE = Path(extract.RUNTIME) / "freestanding_gc_cycle_collector.py"
 HASHES = {
-    "_capture_callback_holds": "a4835a2e3bf9f2e8d7c27fd0005379835fe960d1a09796d2f8e87899ba0372ee",
-    "_maybe_finalize_unreachable": "ba575563acd486131170658d7f65579d97bf4190762124628eedb46c6a520b81",
-    "_revalidate_callback_holds": "40a3339623dee6947efe14767441d20aa21d5dec2354390b9f4c05003dbfb43b",
-    "_append_dropped_holds": "0a5557aa340ac019b3a1d107299ab0a2c814959e0464296a0ebd41073d530585",
-    "_collect": "6bd99244e4bbbe4090f58fd312cecb1dc3368f45d44fcbde23ea56acd4cb3f64",
-    "_settle_value_only_clear": "d462b5219ab869996fa7b7a766d6a11fabf3811bfd38815f0603c0bc7e95f641",
+    "_capture_callback_holds": "1a66d0f2ca6b9572816ddb83492647f05c69dbfc3d4df2bbd669008b30b15179",
+    "_maybe_finalize_unreachable": "29b7b1ae92437d9d4a42e7d2522b0ffaa7dd7b6fd84aba2c5f03c9dcde7bf6d8",
+    "_revalidate_callback_holds": "ef2072c8fc2b3421a1e999df54c4e4ee2418e1d92116fe51a82f28066ef7d948",
+    "_append_dropped_holds": "91c703b1839cd9f304f9b11d26f790493946442d74f15fb953be10e44dcd7671",
+    "_collect": "252e5a6a3a9e3dc7429c7f93b710c6ac468c86a2d1b41d1dce595d1f1247b622",
+    "_settle_value_only_clear": "277f448f9c22c9a936891ae7696a349c0075af234418aeaa6ea4c0b95c15da8e",
 }
 CONSTANTS = {"_CALLBACK_RECORD_BYTES": 16, "_CALLBACK_OBJECT": 0, "_CALLBACK_STATE": 8,
              "_CALLBACK_ZERO": 1, "_CALLBACK_DROPPED": 2, "_COLLECTOR_HELD": 32}

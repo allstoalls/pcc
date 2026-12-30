@@ -153,8 +153,7 @@ def test_actual_split_body_rejects_empty_and_non_bytes_separators():
     assert allocated == []
 
 
-@pytest.mark.parametrize("backend", (0,), ids=lambda backend: f"gc{backend}")
-def test_split_and_slice_repr_match_cpython(tmp_path, backend):
+def test_split_and_slice_repr_match_cpython(tmp_path):
     source = tmp_path / "split.py"
     source.write_text(_PROGRAM, encoding="utf-8")
     expected = subprocess.run([sys.executable, str(source)], capture_output=True,
@@ -163,6 +162,6 @@ def test_split_and_slice_repr_match_cpython(tmp_path, backend):
     binary = tmp_path / "split"
     compile_python(str(source), str(binary), backend="self")
     ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120,
-                         env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
+                         env=dict(os.environ, PATH="/nonexistent"))
     assert (ran.returncode, ran.stderr) == (0, "")
     assert ran.stdout == expected.stdout

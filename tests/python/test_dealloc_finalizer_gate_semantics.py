@@ -83,11 +83,9 @@ def test_finalizers_still_run_on_every_backend(tmp_path):
     assert proc.returncode == 0, proc.stderr
     expected = _expected(src)
     env = _env()
-    for backend in ("0",):
-        env["PCC_GC_BACKEND"] = backend
-        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=60, env=env)
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        assert run.stdout == expected, (backend, run.stdout, expected)
+    run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=60, env=env)
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    assert run.stdout == expected, (run.stdout, expected)
 
 
 def test_finalizers_still_run_with_the_c_runtime_mirror(tmp_path, monkeypatch):
@@ -99,8 +97,6 @@ def test_finalizers_still_run_with_the_c_runtime_mirror(tmp_path, monkeypatch):
     compile_python(str(src), str(exe), ir_scaffold_mode="on", backend="self")
     expected = _expected(src)
     env = _env()
-    for backend in ("0", "3", "4"):
-        env["PCC_GC_BACKEND"] = backend
-        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=60, env=env)
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        assert run.stdout == expected, (backend, run.stdout, expected)
+    run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=60, env=env)
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    assert run.stdout == expected, (run.stdout, expected)

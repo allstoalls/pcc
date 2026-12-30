@@ -8,7 +8,7 @@ function entry, loop back edge or return from a blocking call.
 
 Those polls cost nothing while no signal is pending. A function entry
 already compares its depth with ``pcc_py_recursion_entry_limit``, and a loop
-already reads ``pcc_gc_backend4_auto_step_pending``. The handler stores the
+already reads ``pcc_gc_auto_step_pending``. The handler stores the
 values that send both to their slow paths.
 
 Linux and Darwin deliver a signal sent to the process to the main thread
@@ -64,7 +64,7 @@ def pcc_signal_request_poll() -> None:
     atomic_store_i32(global_addr("pcc_signal_pending"), 0, 1, "release")
     atomic_store_i32(global_addr("pcc_py_recursion_entry_limit"), 0, 0, "release")
     # Bit 0 asks for a collection step; see _gc_maybe_auto_collect.
-    atomic_rmw_i32("or", global_addr("pcc_gc_backend4_auto_step_pending"), 0, 2, "release")
+    atomic_rmw_i32("or", global_addr("pcc_gc_auto_step_pending"), 0, 2, "release")
 
 
 @c_abi_export("pcc_signal_arrive")

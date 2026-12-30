@@ -18,7 +18,7 @@ extern void pcc_gc_default_table_unlock(void);
 extern int64_t pcc_gc_tracked_table_owned_by_current(void);
 extern int64_t pcc_gc_tracked_materialize(void);
 extern void pcc_gc_tracked_dematerialize(int64_t);
-extern int64_t pcc_gc_backend0_collect_candidates(void *, int64_t);
+extern int64_t pcc_gc_cycle_collect_candidates(void *, int64_t);
 extern void *py_gc_index_find(PyObject *);
 extern int64_t pcc_thread_start(void **, void *(*)(void *), void *);
 extern int64_t pcc_thread_join(void *, void **);
@@ -84,7 +84,7 @@ int main(void) {
         if(!candidates[i].node) return 5;
         py_decref(items[i]);
     }
-    int64_t found=pcc_gc_backend0_collect_candidates(candidates,3);
+    int64_t found=pcc_gc_cycle_collect_candidates(candidates,3);
     if(found!=3-RESURRECT || bad || called[0]!=1 || called[1]!=1 || called[2]!=1 ||
        worker_done!=3 || !pcc_thread_owns_stopped_world() ||
        !pcc_gc_tracked_table_owned_by_current() || pcc_thread_no_park_depth()!=1) return 6;

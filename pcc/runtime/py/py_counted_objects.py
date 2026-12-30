@@ -34,7 +34,7 @@ pcc_gc_note_alloc = extern("pcc_gc_note_alloc", (c_int64,), c_void)
 pcc_gc_fix_backend = extern("pcc_gc_fix_backend", (), c_void)
 pcc_gc_pointer_register = extern("pcc_gc_pointer_register", (c_ptr,), c_int64)
 pcc_gc_free_object_memory = extern("pcc_gc_free_object_memory", (c_ptr,), c_void)
-pcc_gc_backend0_full_end_concurrent = extern("pcc_gc_backend0_full_end_concurrent", (), c_void)
+pcc_gc_cycle_full_end_concurrent = extern("pcc_gc_cycle_full_end_concurrent", (), c_void)
 pcc_allocator_alloc_object = extern("pcc_allocator_alloc_object", (c_int64,), c_ptr)
 pcc_allocator_object_publish_fresh = extern("pcc_allocator_object_publish_fresh", (c_ptr,), c_int64)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
@@ -61,7 +61,7 @@ def _prepare() -> None:
     """Before the first object: fix the collector and end its thread."""
     if atomic_load_i32(global_addr("pcc_gc_backend_frozen"), 0, "acquire") == 0:
         pcc_gc_fix_backend()
-    pcc_gc_backend0_full_end_concurrent()
+    pcc_gc_cycle_full_end_concurrent()
     atomic_store_i32(global_addr("pcc_counted_objects_ready"), 0, 1, "release")
 
 
@@ -76,7 +76,7 @@ def pcc_rt_object_alloc(descriptor, elements: int) -> c_ptr:
         return null()
     if atomic_load_i32(global_addr("pcc_counted_objects_ready"), 0, "acquire") == 0:
         _prepare()
-    if atomic_load_i32(global_addr("pcc_gc_backend4_auto_step_pending"), 0, "acquire") != 0:
+    if atomic_load_i32(global_addr("pcc_gc_auto_step_pending"), 0, "acquire") != 0:
         pcc_gc_safepoint()
     else:
         pcc_thread_safepoint()

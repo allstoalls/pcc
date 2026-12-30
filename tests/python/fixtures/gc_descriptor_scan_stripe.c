@@ -4,13 +4,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 extern void *pcc_gc_full_state;
-extern void *pcc_gc_backend0_full_find(PyObject *,int64_t);
-extern int64_t pcc_gc_backend0_full_scan(void *,void *,int64_t,int64_t,int64_t);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
+extern void *pcc_gc_cycle_full_find(PyObject *,int64_t);
+extern int64_t pcc_gc_cycle_full_scan(void *,void *,int64_t,int64_t,int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
 extern void pcc_py_gc_minor_graph_lock(void);
 extern void pcc_py_gc_minor_graph_unlock(void);
 extern void pcc_container_lock(PyObject *);
@@ -23,9 +23,9 @@ static void *scan(void *context) {
     __atomic_store_n(&ready,1,__ATOMIC_RELEASE);
     while(!__atomic_load_n(&go,__ATOMIC_ACQUIRE))pcc_thread_safepoint();
     pcc_py_gc_minor_graph_lock();
-    void *node=pcc_gc_backend0_full_find(context,1);
+    void *node=pcc_gc_cycle_full_find(context,1);
     __atomic_store_n(&entered,1,__ATOMIC_RELEASE);
-    route=node?pcc_gc_backend0_full_scan(pcc_gc_full_state,node,0,0,1):-99;
+    route=node?pcc_gc_cycle_full_scan(pcc_gc_full_state,node,0,0,1):-99;
     pcc_py_gc_minor_graph_unlock();
     __atomic_store_n(&done,1,__ATOMIC_RELEASE);
     return NULL;
@@ -46,10 +46,10 @@ int main(int argc,char **argv) {
     r[1]=py_property_new(r[0],NULL,NULL);
     r[2]=py_classmethod_new(r[0]);r[3]=py_staticmethod_new(r[0]);
     if(!r[0]||!r[1]||!r[2]||!r[3]||py_gc_collect())return 2;
-    pcc_gc_backend0_full_set_concurrent(0);pcc_gc_backend0_full_set_slice_us(0);py_gc_enable();
-    if(!pcc_gc_backend0_full_begin())return 3;
-    for(int i=0;i<20000&&pcc_gc_backend0_full_counter(3)==1;++i)pcc_gc_backend0_full_step();
-    if(pcc_gc_backend0_full_counter(3)!=2)return 4;
+    pcc_gc_cycle_full_set_concurrent(0);pcc_gc_cycle_full_set_slice_us(0);py_gc_enable();
+    if(!pcc_gc_cycle_full_begin())return 3;
+    for(int i=0;i<20000&&pcc_gc_cycle_full_counter(3)==1;++i)pcc_gc_cycle_full_step();
+    if(pcc_gc_cycle_full_counter(3)!=2)return 4;
     for(int i=1;i<=3;++i) {
         ready=go=entered=done=0;route=-99;
         void *thread=NULL;

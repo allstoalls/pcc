@@ -47,10 +47,8 @@ def test_frontend_ir_cache_key_is_gc_invariant_but_codegen_sensitive(
     tmp_path, monkeypatch, codegen_name, codegen_value
 ):
     monkeypatch.delenv(codegen_name, raising=False)
-    monkeypatch.setenv("PCC_GC_BACKEND", "0")
     first, compiler, entry, helper = _plan(tmp_path, monkeypatch)
 
-    monkeypatch.setenv("PCC_GC_BACKEND", "4")
     second = compile_cache.plan_python_frontend_ir_cache(
         [str(entry), str(helper)],
         ["entry", "helper"],

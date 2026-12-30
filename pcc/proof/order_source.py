@@ -13,9 +13,9 @@ def takes() -> List[Order]:
     """Where a lock is taken."""
     return (
         Cons(Acquire(),  # freestanding_allocator.py: pcc_allocator_lock_acquire
-        Cons(AcqRel(),  # freestanding_gc_backend0_incremental.py: _join_barred_worker
-        Cons(AcqRel(),  # freestanding_gc_backend0_incremental.py: _worker_start
-        Cons(AcqRel(),  # freestanding_gc_backend0_incremental.py: pcc_gc_backend0_worker_shutdown
+        Cons(AcqRel(),  # freestanding_gc_cycle_incremental.py: _join_barred_worker
+        Cons(AcqRel(),  # freestanding_gc_cycle_incremental.py: _worker_start
+        Cons(AcqRel(),  # freestanding_gc_cycle_incremental.py: pcc_gc_cycle_worker_shutdown
         Cons(AcqRel(),  # freestanding_gc_pressure.py: pcc_gc_pressure_poll
         Cons(AcqRel(),  # freestanding_gc_root_registry.py: _continuation_root_spin_acquire
         Cons(AcqRel(),  # freestanding_gc_root_registry.py: _scheduler_root_spin_acquire

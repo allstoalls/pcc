@@ -30,7 +30,7 @@ INDEX_TABLE_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_index_table.py"
 DEFERRED_FREE_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_deferred_free.py"
 GRAY_WORKLIST_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_gray_worklist.py"
 ALLOC_STAGE_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_alloc_stage.py"
-COLLECTOR_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_backend0_collector.py"
+COLLECTOR_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_cycle_collector.py"
 SUBSTRATE_SOURCE = RUNTIME_DIR / "py" / "py_substrate.py"
 
 
@@ -181,18 +181,18 @@ def test_freestanding_gc_state_has_complete_raw_abi_and_initial_values(
 ):
     expected = _state_definitions(STATE_SOURCE)
     # dc32b7e77 removed pcc_gc_stackmap_index and pcc_gc_stackmap_location_base;
-    # pcc_gc_backend0_young_request is thread-local in freestanding_gc_tracking.
-    assert len(expected) == 182
+    # pcc_gc_cycle_young_request is thread-local in freestanding_gc_tracking.
+    assert len(expected) == 166
     # No collector forwards an object: no read needs a barrier.
     assert expected["pcc_gc_read_barrier_enabled"] == ("define_global_i32", 0)
     assert expected["pcc_gc_full_concurrent"] == ("define_global_i32", 2)
     assert expected["pcc_gc_full_slice_us"] == ("define_global_i64", 200)
     assert expected["pcc_gc_young_handover_blocks"] == ("define_global_ptr_null", None)
     assert expected["pcc_gc_middle_blocks"] == ("define_global_ptr_null", None)
-    assert expected["pcc_gc_backend0_middle_collections"] == ("define_global_i32", 0)
-    assert expected["pcc_gc_backend0_subset_active"] == ("define_global_i32", 0)
-    assert expected["pcc_gc_backend0_subset_pairs"] == ("define_global_ptr_null", None)
-    assert expected["pcc_gc_backend0_subset_count"] == ("define_global_i64", 0)
+    assert expected["pcc_gc_cycle_middle_collections"] == ("define_global_i32", 0)
+    assert expected["pcc_gc_cycle_subset_active"] == ("define_global_i32", 0)
+    assert expected["pcc_gc_cycle_subset_pairs"] == ("define_global_ptr_null", None)
+    assert expected["pcc_gc_cycle_subset_count"] == ("define_global_i64", 0)
     assert expected["pcc_gc_refcount_atomic"] == ("define_global_i32", 0)
     for word in ("pcc_gc_tracked_after_collect", "pcc_gc_tracked_after_full", "pcc_gc_tracked_full_base", "pcc_gc_young_log_chunks"):
         assert expected[word] == ("define_global_i64", 0)
@@ -315,9 +315,9 @@ def test_raw_gc_state_uses_string_kinds_not_managed_llvm_type_registry():
     # (OwnershipLoweringMixin._emit_root_pin_lock) reads the frozen
     # container-mode word; no other raw state may leak.
     assert set(expected) & set(RUNTIME_GLOBALS) == {
-        "pcc_gc_backend4_auto_step_pending", "pcc_gc_list_container_mode",
+        "pcc_gc_auto_step_pending", "pcc_gc_list_container_mode",
     }
-    for name in ("pcc_gc_backend4_auto_step_pending", "pcc_gc_list_container_mode"):
+    for name in ("pcc_gc_auto_step_pending", "pcc_gc_list_container_mode"):
         assert expected[name] == "i32"
         assert str(RUNTIME_GLOBALS[name]) == "i32"
     assert all(isinstance(name, str) for name in runtime_abi.FREESTANDING_GC_RUNTIME_GLOBALS)
@@ -391,18 +391,16 @@ def test_current_production_archive_gc_state_drives_all_five_collectors(
     )
 
     expected = "(2000, 10, 10)\n(701, 11, 12)\nFalse\nTrue\n6\n"
-    for backend in (0,):
-        env = dict(os.environ)
-        env.pop("LC_ALL", None)
-        env["PCC_GC_BACKEND"] = str(backend)
-        result = subprocess.run(
-            [str(executable)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=env,
-        )
-        assert result.returncode == 0, (
-            f"GC backend {backend}: " + result.stdout + result.stderr
-        )
-        assert result.stdout == expected
+    env = dict(os.environ)
+    env.pop("LC_ALL", None)
+    result = subprocess.run(
+        [str(executable)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=env,
+    )
+    assert result.returncode == 0, (
+        "GC backend 0: " + result.stdout + result.stderr
+    )
+    assert result.stdout == expected

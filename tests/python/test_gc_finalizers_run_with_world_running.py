@@ -102,29 +102,15 @@ def test_finalizers_taking_a_parked_threads_lock_finish_on_every_backend(tmp_pat
         text=True, capture_output=True, timeout=600, env=_env(),
     )
     assert built.returncode == 0, built.stderr
-    for backend in ("0",):
-        env = _env()
-        env["PCC_GC_BACKEND"] = backend
-        if backend == "4":
-            # GC4 still runs its sweep's user code in the stopped world
-            # (its windows ran __del__ twice or never), so a finalizer
-            # lock can still deadlock it: check exactly-once finalization
-            # without the lock instead.
-            env["FINALIZER_LOCK"] = "0"
-        try:
-            run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=90, env=env)
-        except subprocess.TimeoutExpired:
-            raise AssertionError(f"GC{backend}: a finalizer deadlocked the stopped world")
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        bad, made, freed = map(int, run.stdout.split())
-        assert bad == 0 and made == created, (backend, run.stdout)
-        if backend == "0":
-            # Reference counting and the cycle collector free every item.
-            assert freed == made, (backend, run.stdout)
-        else:
-            # A tracing collector may keep a few behind conservative roots;
-            # no finalizer runs twice.
-            assert made - 64 <= freed <= made, (backend, run.stdout)
+    env = _env()
+    try:
+        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=90, env=env)
+    except subprocess.TimeoutExpired:
+        raise AssertionError("GC0: a finalizer deadlocked the stopped world")
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    bad, made, freed = map(int, run.stdout.split())
+    assert bad == 0 and made == created, run.stdout
+    assert freed == made, run.stdout
 
 
 #: Each thread makes cycles with finalizers as fast as it can, so a thread is

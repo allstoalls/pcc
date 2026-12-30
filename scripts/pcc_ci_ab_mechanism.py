@@ -494,8 +494,6 @@ class Recorder:
             compile_row = next(row for row in self.result["compiles"] if row["owner"] == owner)
             if command != [str(self.root / compile_row["binary"])]:
                 raise MechanismError("native observation did not execute its compiled output")
-            if "PCC_GC_BACKEND" in env:
-                raise MechanismError("native execution requested a retired collector selector")
             environment, gc = env, 0
             binary_hash = _sha(Path(command[0]))
         result = self.ab._run_process(command, timeout=self.remaining(timeout), env=environment, cwd=Path(cwd))

@@ -166,12 +166,11 @@ def test_native_dynamic_dict_and_list_methods_match_cpython(tmp_path, pcc_runtim
     compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", recursive_stdlib=True,
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run(
-            [str(output)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, PCC_GC_BACKEND=str(gc), PATH="",
-                     PCC_HOST_PYTHON="/nonexistent/host-python"),
-        )
-        assert result.returncode == 0, f"GC{gc}: " + result.stdout + result.stderr
-        assert result.stderr == "", f"GC{gc}: " + result.stderr
-        assert result.stdout == EXPECTED, f"GC{gc}: " + result.stdout
+    result = subprocess.run(
+        [str(output)], capture_output=True, text=True, timeout=60,
+        env=dict(os.environ, PATH="",
+                 PCC_HOST_PYTHON="/nonexistent/host-python"),
+    )
+    assert result.returncode == 0, "GC0: " + result.stdout + result.stderr
+    assert result.stderr == "", "GC0: " + result.stderr
+    assert result.stdout == EXPECTED, "GC0: " + result.stdout

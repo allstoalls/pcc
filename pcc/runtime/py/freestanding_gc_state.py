@@ -57,11 +57,11 @@ define_global_i32("pcc_gc_tracking_materialized", 0)
 # the bit, which promotes the survivors.
 define_global_i32("pcc_gc_tracking_young_bit", 0)
 define_global_i32("pcc_gc_tracking_young_view", 0)
-define_global_i32("pcc_gc_backend0_young_collections", 0)
+define_global_i32("pcc_gc_cycle_young_collections", 0)
 # CPython's middle generation: how often the automatic collections took in
 # what the young ones before them had kept, since the last full collection,
 # and the blocks of these objects' addresses (freestanding_gc_tracking.py).
-define_global_i32("pcc_gc_backend0_middle_collections", 0)
+define_global_i32("pcc_gc_cycle_middle_collections", 0)
 define_global_ptr_null("pcc_gc_middle_blocks")
 # gc.get_stats(): three generations of four i64 words each, the collections,
 # the objects collected, the objects examined and the microseconds spent.
@@ -75,7 +75,7 @@ define_global_ptr_null("pcc_gc_young_handover_blocks")
 define_global_i32("pcc_gc_young_log_chunk_count", 0)
 define_global_i32("pcc_gc_young_log_lost", 0)
 # Full collection of the fused collector in bounded stops
-# (freestanding_gc_backend0_incremental.py). pcc_gc_full_phase is the cycle's
+# (freestanding_gc_cycle_incremental.py). pcc_gc_full_phase is the cycle's
 # phase (0: none). pcc_gc_full_view_active is 1 while the cycle's nodes are in
 # the tracked index: untrack then removes the object's node. Those nodes carry
 # node bit 64 and belong to no stopped-world view. pcc_gc_full_marking routes
@@ -122,7 +122,6 @@ define_global_ptr_null("pcc_gc_deferred_node_free_head")
 # keep lists per shard; the full-table owner temporarily merges them here.
 # The atomic pool count is one shared reservation budget capped at 4096;
 # collector-side deferred frees remain outside that reusable pool.
-define_global_ptr_null("pcc_gc_tracked_node_pool")
 define_global_i32("pcc_gc_tracked_node_pool_count", 0)
 define_global_i64("pcc_gc_table_lock_owner_token", 0)
 # Tracking mutators own one address-selected shard. The full-table owner
@@ -185,9 +184,9 @@ define_global_i64_array(
 )
 define_global_i32("py_gc_collecting", 0)
 # Collector-private candidate context; nonzero only under stopped-world GC0.
-define_global_i32("pcc_gc_backend0_subset_active", 0)
-define_global_ptr_null("pcc_gc_backend0_subset_pairs")
-define_global_i64("pcc_gc_backend0_subset_count", 0)
+define_global_i32("pcc_gc_cycle_subset_active", 0)
+define_global_ptr_null("pcc_gc_cycle_subset_pairs")
+define_global_i64("pcc_gc_cycle_subset_count", 0)
 define_global_ptr_null("py_gc_callbacks")
 define_global_i32("py_gc_callbacks_firing", 0)
 
@@ -243,7 +242,7 @@ define_global_i32("pcc_gc_config_initialized", 0)
 # and their refresh were removed; an initial 1 sent every compiled object
 # load through a pcc_gc_load_ptr call.
 define_global_i32("pcc_gc_read_barrier_enabled", 0)
-define_global_i32("pcc_gc_backend0_frame_roots_enabled", 0)
+define_global_i32("pcc_gc_cycle_frame_roots_enabled", 0)
 # 1 while compiled frames register nothing: the configuration is parsed,
 # backend 0 is selected and its frame roots are off. Republished wherever
 # one of those three words is stored, so a frame entry and the AArch64 short
@@ -317,7 +316,7 @@ define_global_i64("pcc_gc_metric_graph_wait_store_max_us", 0)
 # Byte accounting must cover a heap and allocation debt beyond 2 GiB.
 # The public byte-count APIs are i64; retain that width in raw state too.
 define_global_i64("pcc_gc_debt_bytes", 0)
-define_global_i32("pcc_gc_backend4_auto_step_pending", 0)
+define_global_i32("pcc_gc_auto_step_pending", 0)
 # Set by pcc_gc_relocate_copy around its allocation: a GC4 copy target
 # comes from pcc_allocator_alloc_object_outside_evacuation.
 # A finished mark waiting for mutator-owned cleanup, distinct from a moving
@@ -332,7 +331,6 @@ define_global_i32("pcc_gc_pause", 1000)
 define_global_i32("pcc_gc_stepmul", 10000)
 define_global_i64("pcc_gc_debt_threshold_override", 0)
 define_global_i32("pcc_gc_explicit_collect_active", 0)
-define_global_i32("pcc_gc_gray_count", 0)
 
 # Backend-2 concurrent and backend-3 generational state.
 define_global_i32("pcc_gc_minor_heap_size", 1048576)
@@ -359,11 +357,8 @@ define_global_i32("pcc_gc_relocation_pin_rejects", 0)
 # Raw linked structures and root registries shared by all five backends.
 define_global_ptr_null("pcc_gc_last_alloc")
 define_global_ptr_null("pcc_gc_identity_head")
-define_global_ptr_null("pcc_gc_backend4_reset_object_cursor")
-define_global_i64("pcc_gc_object_list_revision", 0)
 # Which mark bitmap of each object-slab GC page the current or next mark
 # sets (freestanding_gc_page_marks): 0 or 1.
-define_global_i64("pcc_gc_page_mark_epoch_word", 0)
 # Count of pages whose recycle was deferred (flag at page+104) while a
 # dealloc trash cascade was active; lets the post-drain sweep no-op in O(1)
 # when nothing deferred instead of walking the live page list per cascade.
@@ -400,9 +395,6 @@ define_global_ptr_null("pcc_gc_frame_head")
 # executable's main through pcc_gc_register_precise_stackmap_table.
 define_global_ptr_null("pcc_gc_precise_stackmap_table")
 # Mapped managed objects collected by the step-3 differential stack walk.
-define_global_ptr_null("pcc_gc_stack_diff_values")
-define_global_i64("pcc_gc_stack_diff_count", 0)
-define_global_i64("pcc_gc_stack_diff_capacity", 0)
 # The published table's admission, by its header: its function count once
 # admitted, -1 when its header is not admitted, 0 before the first look.
 define_global_i64("pcc_gc_stackmap_index_count", 0)
@@ -429,15 +421,10 @@ define_global_i64_array(
     "pcc_gc_root_registry_isolation_after",
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
 )
-define_global_i64("pcc_gc_backend3_frame_root_scan_slot", -1)
-define_global_ptr_null("pcc_gc_backend3_frame_root_scan_cursor")
-define_global_ptr_null("pcc_gc_backend3_continuation_root_scan_cursor")
 # Nonzero while a GC3 step runs with another mutator outside an application
 # gate: oldification then promotes young objects in place instead of copying.
 define_global_i32("pcc_gc_backend3_oldify_suspended", 0)
 # Single-source compiler proof: 0 unproved, 1 admitted, 2 permanently revoked.
-define_global_i64("pcc_gc_backend3_scheduler_root_scan_slot", -1)
-define_global_ptr_null("pcc_gc_backend3_scheduler_root_scan_cursor")
 define_global_ptr_null("pcc_gc_object_head")
 define_global_ptr_null("pcc_gc_trace_cursor")
 # 1 from the moment a forwarding edge is installed until a pass has rewritten
@@ -445,6 +432,3 @@ define_global_ptr_null("pcc_gc_trace_cursor")
 # No world resumes while it is set (pcc_gc_relocation_settle_stopped): a
 # running thread loads a slot without asking whether its value moved.
 define_global_i32("pcc_gc_backend4_remap_owed", 0)
-define_global_ptr_null("pcc_gc_backend3_young_head")
-define_global_ptr_null("pcc_gc_backend3_promotion_head")
-define_global_ptr_null("pcc_gc_backend3_promotion_tail")

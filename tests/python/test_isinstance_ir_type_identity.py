@@ -230,12 +230,11 @@ def test_native_classinfo_identity_executes_all_collectors(tmp_path, monkeypatch
     binary = tmp_path / name
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     python_program_compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"))
-        (tmp_path / (name + "-gc" + str(backend) + ".stdout")).write_text(result.stdout)
-        (tmp_path / (name + "-gc" + str(backend) + ".stderr")).write_text(result.stderr)
-        assert result.returncode == 0 and result.stdout == expected and result.stderr == "", (backend, result.returncode, result.stdout, result.stderr)
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ, PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"))
+    (tmp_path / (name + "-gc" + "0" + ".stdout")).write_text(result.stdout)
+    (tmp_path / (name + "-gc" + "0" + ".stderr")).write_text(result.stderr)
+    assert result.returncode == 0 and result.stdout == expected and result.stderr == "", (result.returncode, result.stdout, result.stderr)
 
 
 def test_dynamic_tuple_preserves_ir_provider_class_identity():

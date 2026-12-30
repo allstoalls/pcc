@@ -4,7 +4,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 from pcc.proof.arithmetic import both, nat_eq_of_eq, nat_eq_refl, nat_eq_true
-from pcc.proof.collector_source import in_collection, pcc_gc_backend0_subtract_slot
+from pcc.proof.collector_source import in_collection, pcc_gc_cycle_subtract_slot
 from pcc.proof.integer import int_sub
 from pcc.proof.memory import (
     At, Bits, Cell, Count, Done, Fault, Field, Flags, Global, Gone, Link, Memory, Null, Out, Ptr, Slot, State,
@@ -175,7 +175,7 @@ def subtract_slot_result(
     scratch: Eq[cell(m, At(n, 0), 8), Count(left)],
     state: Eq[cell(m, At(n, 0), 16), State(f)], subset: Eq[cell(m, Global(0), 0), State(active)],
 ) -> Eq[
-    pcc_gc_backend0_subtract_slot(w, m, slot, role, Null()),
+    pcc_gc_cycle_subtract_slot(w, m, slot, role, Null()),
     Done(lowered(m, n, left, chosen(active, f)), Tt()),
 ]:
     """A strong slot takes one from its child's scratch count, and does nothing else."""
@@ -601,7 +601,7 @@ class Ok[
 
 
 def subtracts(w: World) -> Fn[Memory, Ptr, Int, Out[Unit]]:
-    return lambda m: lambda slot: lambda role: pcc_gc_backend0_subtract_slot(w, m, slot, role, Null())
+    return lambda m: lambda slot: lambda role: pcc_gc_cycle_subtract_slot(w, m, slot, role, Null())
 
 
 def go_on[

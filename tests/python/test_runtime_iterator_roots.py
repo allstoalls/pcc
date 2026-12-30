@@ -96,11 +96,10 @@ class _IteratorMemory(ConfiguredConsumer, _GetterMemory):
         assert self.depth == self.pins == 0
 
 
-@pytest.mark.parametrize("backend", (0,))
 @pytest.mark.parametrize("callable_iterator", (False, True))
 @pytest.mark.parametrize("prior_pin", (False, True))
-def test_iterator_owned_return_restores_existing_pin_and_reference(backend, callable_iterator, prior_pin):
-    memory = _IteratorMemory(backend=backend, gate=5, prior_pin=prior_pin,
+def test_iterator_owned_return_restores_existing_pin_and_reference(callable_iterator, prior_pin):
+    memory = _IteratorMemory(backend=0, gate=5, prior_pin=prior_pin,
                              callable_iterator=callable_iterator)
     result = memory.next()
     assert result is memory.item and result.alive and result.references == 2
@@ -109,9 +108,8 @@ def test_iterator_owned_return_restores_existing_pin_and_reference(backend, call
     memory.assert_balanced()
 
 
-@pytest.mark.parametrize("backend", (0,))
-def test_tagged_iterator_result_needs_no_pin(backend):
-    memory = _IteratorMemory(backend=backend, gate=4)
+def test_tagged_iterator_result_needs_no_pin():
+    memory = _IteratorMemory(backend=0, gate=4)
     memory.items.fields[0] = 85
     assert memory.next() == 85
     assert memory.error is None
@@ -186,13 +184,11 @@ def test_iterator_handoff_executes_all_collectors(tmp_path, monkeypatch,
     python_program_compiler(str(source), str(binary), backend="self",
         ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True,
-            timeout=30, env=dict(os.environ, PCC_GC_BACKEND=str(backend),
-                                 PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"))
-        assert result.returncode == 0, (backend, result.returncode, result.stdout, result.stderr)
-        assert result.stdout == "ITERATOR_ROOT_HANDOFF_OK\n", (backend, result.stdout)
-        assert result.stderr == "", (backend, result.stderr)
+    result = subprocess.run([str(binary)], capture_output=True, text=True,
+        timeout=30, env=dict(os.environ, PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"))
+    assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
+    assert result.stdout == "ITERATOR_ROOT_HANDOFF_OK\n", result.stdout
+    assert result.stderr == "", result.stderr
 
 
 class _EnumerateMemory(_IteratorMemory):
@@ -268,12 +264,11 @@ class _EnumerateMemory(_IteratorMemory):
         self.pins -= 1
 
 
-@pytest.mark.parametrize("backend", (0,))
 @pytest.mark.parametrize("gate", (1, 2, 3))
 @pytest.mark.parametrize("after_unlink", (False, True))
 @pytest.mark.parametrize("fail", ("", "list", "next", "pair", "index", "append"))
-def test_enumerate_owner_teardown_and_errors_keep_live_addresses(backend, gate, after_unlink, fail):
-    memory = _EnumerateMemory(backend, gate, after_unlink, fail)
+def test_enumerate_owner_teardown_and_errors_keep_live_addresses(gate, after_unlink, fail):
+    memory = _EnumerateMemory(0, gate, after_unlink, fail)
     result = memory.namespace["py_enumerate_list"](memory.lst, 17)
     if fail:
         assert result is None and memory.error is not None

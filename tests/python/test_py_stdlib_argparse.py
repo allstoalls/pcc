@@ -16,7 +16,6 @@ def _run_pcc_program(tmp_path: Path, source: str, args: list[str] | None = None)
     exe = tmp_path / "prog"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     build = run_process_tree_timeout(
         [
             "uv",

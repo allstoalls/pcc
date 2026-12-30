@@ -13,7 +13,7 @@ MODULE = "freestanding_gc_pressure"
 KIND = "managed-publication-pressure-v1"
 INSTRUMENTED_MODULES = (
     MODULE, "py_gc_backend", "py_obj", "freestanding_ascii_chars", "freestanding_allocator",
-    "freestanding_thread_kernel_pthread", "freestanding_gc_backend0_collector",
+    "freestanding_thread_kernel_pthread", "freestanding_gc_cycle_collector",
 )
 
 
@@ -93,7 +93,7 @@ pcc_gc_pressure_collection_completed = extern("pcc_gc_pressure_collection_comple
         source = _function(source, "pcc_gc_safepoint",
             "    pcc_thread_safepoint_gate()\n",
             "    pcc_thread_safepoint_gate()\n    pcc_gc_pressure_poll()\n")
-    elif module == "freestanding_gc_backend0_collector":
+    elif module == "freestanding_gc_cycle_collector":
         source = _function(source, "_collect",
             "    if materialized < 0 or tracked <= 0:\n        _finish_subset()",
             "    if materialized < 0 or tracked <= 0:\n        if materialized >= 0 and tracked == 0 and ptr_is_null(pairs) != 0:\n            pcc_gc_pressure_collection_completed()\n        _finish_subset()")

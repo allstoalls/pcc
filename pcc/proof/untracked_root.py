@@ -1,6 +1,6 @@
 """A registered root whose object the collector does not track changes no collection.
 
-``untracked`` is about ``pcc_gc_backend0_mark_reachable`` and ``passed_over``
+``untracked`` is about ``pcc_gc_cycle_mark_reachable`` and ``passed_over``
 about the walk over the list of registered roots, both translated from the
 runtime (collector_source.py). ``w.node_of(o)`` is what ``py_gc_index_find``
 answers: ``Null()`` for an object of a type that is never tracked, as a str is.
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 from pcc.proof.collector_reach import enters
 from pcc.proof.collector_refinement import no_flags, reads_ptr, step
-from pcc.proof.collector_source import mark_root_slot, pcc_gc_backend0_mark_reachable, visit_scheduler_root_slots_loop1
+from pcc.proof.collector_source import mark_root_slot, pcc_gc_cycle_mark_reachable, visit_scheduler_root_slots_loop1
 from pcc.proof.memory import At, Done, Global, Link, Memory, Null, Ptr, State, World, cell
 from pcc.proof.prelude import Eq, Refl, Tt
 from pcc.proof.runtime import Int, Nat, nonneg, suc
@@ -21,7 +21,7 @@ from pcc.proof.runtime import Int, Nat, nonneg, suc
 
 def untracked(
     fuel: Nat, w: World, m: Memory, x: Nat, young: Eq[m.globals(1), State(no_flags())], absent: Eq[w.node_of(At(x, 0)), Null()],
-) -> Eq[pcc_gc_backend0_mark_reachable(fuel, w, m, At(x, 0)), Done(m, Tt())]:
+) -> Eq[pcc_gc_cycle_mark_reachable(fuel, w, m, At(x, 0)), Done(m, Tt())]:
     """To mark an object that has no node does nothing."""
     return enters(fuel, w, m, x, Null(), young, absent)
 

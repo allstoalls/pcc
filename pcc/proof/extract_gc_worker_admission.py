@@ -10,21 +10,21 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 ROOT = Path(extract.RUNTIME)
 PINS = {
-    "freestanding_gc_backend0_incremental.py": {
-        "_worker_start": "9e1d6fe46fbc494e731df5a677e42161354964cbccab768e77a630af3aecded3",
-        "_join_previous_worker": "d2b0d070e0560ab3a3d85a21d4e821f6cc7381f5894f1eef8e438ce67de36f52",
-        "pcc_gc_backend0_worker_shutdown": "b5875226f9dc9c02ce33016c2091bce64c0a689afd8553a868e01f570e3a117f",
-        "_join_barred_worker": "670493db9b2f8b5ea89ca9bf7d4f78abd6b7a558c9fad8abbd2657a049aa6072",
-        "pcc_gc_backend0_full_end_concurrent": "f592f726a24e44a7819ce8528de0f36250358313519e93699aee6bbb1d9f9702",
-        "pcc_gc_backend0_full_set_concurrent": "79681afb271b3ae8b6ad697f26b5f813c6f1d1918185cd4070134275e8af59a3",
-        "pcc_gc_backend0_full_worker_main": "1a0db43908f6e8ccaa4bcfb3e30fa15ff376af657d28ebef98d239b7b497f3dc",
-        "pcc_gc_backend0_full_step": "59ea013b8f89124773e890fba52f7cbb6a9a49bfd948d9e32df8af6ae2ea40f3",
-        "_stop": "8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a",
+    "freestanding_gc_cycle_incremental.py": {
+        "_worker_start": "4471ecac0196676b235f295b76ce1546685a3ad97b0d1454b17909673c1ff6f0",
+        "_join_previous_worker": "a149c781db3aefa8ebd36c9af73b06065d1c8fc8e4d84034f7088fef51053f82",
+        "pcc_gc_cycle_worker_shutdown": "11ff4c5dd0b8aa3815f22fffb80ea549e0c6d26eec057eff10ec6633c1a9dca7",
+        "_join_barred_worker": "05a5b3e800d83494d74bf52c9eb0168cf4cf6a014c417c9c07b92a60f6e9feb3",
+        "pcc_gc_cycle_full_end_concurrent": "6bb6e118b3314fcf42152ec323ff4e23217a0ca11fed06344c1a484abe372292",
+        "pcc_gc_cycle_full_set_concurrent": "e52759d5e3d0d1bd054d3efedb0fce135dd3d91a19925c763e28bad786ee6095",
+        "pcc_gc_cycle_full_worker_main": "82cc9a707accce10c91388219d4c1945acdda56043b0c4f266e8b88aa8cd38db",
+        "pcc_gc_cycle_full_step": "71540ca6709ef4a36b2ef1ab56e67e3ebf639ac567e778e6958e35474171da79",
+        "_stop": "c4f79411f619abf9a4bb981ec7948c9d967d1faa238df7de3a764ced104cb991",
         "pcc_gc_after_fork_child": "e177e45eb59ef295054a2d4b4e202024cd094b6dfe053d8d3d020043138c0823",
     },
     "py_counted_objects.py": {
-        "_prepare": "8622f07886a6c0615a04c6550478e121271daeda3a727bb72ab6bc792aa092ff",
-        "pcc_rt_object_alloc": "c10bbbf4d4f794eced6843fe576f235bb00f1d32dc6caa5425962f2efb59b241",
+        "_prepare": "f02e39f8f7b8af9e002db340590d62a31120ad1493ad744655ba8d7607cab444",
+        "pcc_rt_object_alloc": "7ec4bdb621a858742dbe73ee21efbc5a12727b7d04be584052622aaef69729c0",
     },
     "freestanding_thread_kernel_pthread.py": {
         "pcc_thread_start": "2e0d8a3bd2c53e8c25eeb4eee3ca0b0ad0016dc436448ac9325e334d034def80",
@@ -49,17 +49,17 @@ PINS = {
 # These words cannot gain new owners without reopening this proof cut.
 OWNERS = {
     "pcc_gc_full_worker_lifecycle": {
-        "_worker_start", "pcc_gc_backend0_worker_shutdown",
+        "_worker_start", "pcc_gc_cycle_worker_shutdown",
         "_join_barred_worker", "pcc_gc_after_fork_child",
     },
     "pcc_gc_full_worker_handle": {"_worker_start", "_join_previous_worker"},
-    "pcc_gc_full_concurrent": {"_worker_start", "pcc_gc_backend0_full_worker_main", "pcc_gc_backend0_full_set_concurrent"},
-    "pcc_gc_full_worker_shutdown": {"_worker_start", "pcc_gc_backend0_full_worker_main", "pcc_gc_backend0_worker_shutdown"},
+    "pcc_gc_full_concurrent": {"_worker_start", "pcc_gc_cycle_full_worker_main", "pcc_gc_cycle_full_set_concurrent"},
+    "pcc_gc_full_worker_shutdown": {"_worker_start", "pcc_gc_cycle_full_worker_main", "pcc_gc_cycle_worker_shutdown"},
     "pcc_gc_full_worker_atexit": {"_worker_start"},
     "pcc_gc_full_worker": {
-        "_start", "pcc_gc_backend0_full_worker_main", "_worker_start",
-        "pcc_gc_after_fork_child", "pcc_gc_backend0_full_step",
-        "pcc_gc_backend0_full_end_concurrent", "pcc_gc_backend0_full_counter",
+        "_start", "pcc_gc_cycle_full_worker_main", "_worker_start",
+        "pcc_gc_after_fork_child", "pcc_gc_cycle_full_step",
+        "pcc_gc_cycle_full_end_concurrent", "pcc_gc_cycle_full_counter",
     },
     "pcc_counted_objects_ready": {"_prepare", "pcc_rt_object_alloc"},
 }

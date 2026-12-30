@@ -131,13 +131,12 @@ def test_native_subprocess_run_captures_like_cpython(tmp_path):
         str(exe),
         ir_scaffold_mode="on",
     )
-    for backend in (0,):
-        native = subprocess.run(
-            [str(exe), str(workdir)], capture_output=True, text=True, timeout=120,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert native.returncode == 0, f"GC{backend}: {native.stderr}"
-        assert native.stdout == ref.stdout, f"GC{backend}"
+    native = subprocess.run(
+        [str(exe), str(workdir)], capture_output=True, text=True, timeout=120,
+        env=dict(os.environ),
+    )
+    assert native.returncode == 0, f"{native.stderr}"
+    assert native.stdout == ref.stdout, f""
 
 
 SHELL_PROGRAM = r"""

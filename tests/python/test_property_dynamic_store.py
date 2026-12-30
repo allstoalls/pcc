@@ -110,13 +110,12 @@ def test_dynamic_property_store_and_delete_match_cpython(tmp_path, mode):
         str(src), str(exe),
         ir_scaffold_mode=mode, backend="self",
     )
-    for backend in ("0",):
-        run = subprocess.run(
-            [str(exe)], capture_output=True, text=True, timeout=60,
-            env={"PCC_GC_BACKEND": backend, "PATH": "/usr/bin:/bin"},
-        )
-        assert run.returncode == 0, run.stdout + run.stderr
-        assert run.stdout == expected.stdout, (backend, run.stdout, expected.stdout)
+    run = subprocess.run(
+        [str(exe)], capture_output=True, text=True, timeout=60,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout == expected.stdout, (run.stdout, expected.stdout)
 
 
 SOURCE = r'''
@@ -187,19 +186,18 @@ def test_runtime_property_store_and_delete_in_both_runtimes(
     tmp_path: Path,
     pcc_runtime_archive: Path,
 ) -> None:
-    for backend in (0,):
-        backend_source = SOURCE.replace("STORE_BACKEND", str(backend))
-        for runtime_name, archive in (
-            ("pcc_py", pcc_runtime_archive),
-        ):
-            result = _compile_and_run(
-                tmp_path,
-                f"property_store_backend{backend}_{runtime_name}",
-                backend_source,
-                archive,
-            )
-            assert result.returncode == 0, (
-                f"backend={backend} runtime={runtime_name}: rc={result.returncode} "
-                + result.stdout
-                + result.stderr
-            )
+    backend_source = SOURCE.replace("STORE_BACKEND", "0")
+    for runtime_name, archive in (
+        ("pcc_py", pcc_runtime_archive),
+    ):
+        result = _compile_and_run(
+            tmp_path,
+            f"property_store_backend0_{runtime_name}",
+            backend_source,
+            archive,
+        )
+        assert result.returncode == 0, (
+            f"backend=0 runtime={runtime_name}: rc={result.returncode} "
+            + result.stdout
+            + result.stderr
+        )

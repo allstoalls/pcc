@@ -52,50 +52,45 @@ def held_word(
 
 # -- one array of slots ------------------------------------------------------
 
-def slot_loop(fuel: Nat, w: World, m: Memory, b: Nat, o: Nat, n: Nat, borrowed: Int, result: Int, i: Nat) -> Out[Int]:
-    return pcc_gc_visit_mapped_root_slots_loop1(
-        fuel, w, m, nonneg(n), At(b, o), Null(), borrowed, nonneg(6), nonneg(0), result, nonneg(i)
-    )
+def slot_loop(fuel: Nat, w: World, m: Memory, b: Nat, o: Nat, n: Nat, i: Nat) -> Out[Unit]:
+    return pcc_gc_visit_mapped_root_slots_loop1(fuel, w, m, nonneg(n), At(b, o), nonneg(i))
 
 
 def visits_slots(
     fuel: Nat, s: Setting, old: Memory, base: Memory, held: Held(s, old, base), m: Memory, f: Fn[Nat, Flags], b: Nat, o: Nat,
-    borrowed: Int, result: Int, i: Nat, n: Nat, items: List[Maybe[Nat]], rows: Slots[s.k, old, b, o, i, items],
+    i: Nat, n: Nat, items: List[Maybe[Nat]], rows: Slots[s.k, old, b, o, i, items],
     size: Eq[n, i + many(items)], known: Known[s], stands: Stands[s, base, f, m],
     enough: Eq[room(s.k, s.active, f, s.every) + many(items) < fuel, True],
-) -> Passed[s, base, f, lambda v: named(v, items), Int, slot_loop(fuel, s.w, m, b, o, n, borrowed, result, i)]:
+) -> Passed[s, base, f, lambda v: named(v, items), Unit, slot_loop(fuel, s.w, m, b, o, n, i)]:
     match fuel, items, rows:
         case (0, _, _):
             return absurd(none_left(room(s.k, s.active, f, s.every) + many(items), enough))
         case (_, Nil(), NoMore()):
             return nothing_done(
-                s, base, f, m, result, slot_loop(fuel, s.w, m, b, o, n, borrowed, result, i),
+                s, base, f, m, Tt(), slot_loop(fuel, s.w, m, b, o, n, i),
                 otherwise(past_array(i, n, size), Refl()), stands,
             )
         case (_, Cons(first, rest), Holds(q, apart, word, names, more)):
             return ends_as(
-                s, base, f, lambda v: named(v, items), slot_loop(fuel, s.w, m, b, o, n, borrowed, result, i),
+                s, base, f, lambda v: named(v, items), slot_loop(fuel, s.w, m, b, o, n, i),
                 bind(
-                    bind(mark_root_slot(fuel, s.w, m, At(b, o), nonneg(i) * nonneg(8)), lambda m: lambda _: Done(m, nonneg(0))),
-                    lambda m: lambda _: slot_loop(fuel - 1, s.w, m, b, o, n, borrowed, result, suc(i)),
+                    mark_root_slot(fuel, s.w, m, At(b, o), nonneg(i) * nonneg(8)),
+                    lambda m: lambda _: slot_loop(fuel - 1, s.w, m, b, o, n, suc(i)),
                 ),
                 branch(inside_array(i, n, many(rest), size), Refl()),
                 and_then(
                     s, base, f, lambda v: is_item(v, first), lambda v: named(v, rest),
-                    bind(mark_root_slot(fuel, s.w, m, At(b, o), nonneg(i) * nonneg(8)), lambda m: lambda _: Done(m, nonneg(0))),
-                    lambda m: lambda _: slot_loop(fuel - 1, s.w, m, b, o, n, borrowed, result, suc(i)),
-                    closing(
-                        s, base, f, lambda v: is_item(v, first), lambda _: nonneg(0),
-                        marks_slot(
-                            fuel, s, base, m, f, b, o, nonneg(i) * nonneg(8), q, first,
-                            reads_ptr(m, At(b, o + i * 8), 0, q, held_word(
-                                s, old, base, f, m, held, stands, b, o + i * 8, Link(q), apart, Refl(), word,
-                            )),
-                            names, known, stands, head_fuel(room(s.k, s.active, f, s.every), many(items), fuel, enough),
-                        ),
+                    mark_root_slot(fuel, s.w, m, At(b, o), nonneg(i) * nonneg(8)),
+                    lambda m: lambda _: slot_loop(fuel - 1, s.w, m, b, o, n, suc(i)),
+                    marks_slot(
+                        fuel, s, base, m, f, b, o, nonneg(i) * nonneg(8), q, first,
+                        reads_ptr(m, At(b, o + i * 8), 0, q, held_word(
+                            s, old, base, f, m, held, stands, b, o + i * 8, Link(q), apart, Refl(), word,
+                        )),
+                        names, known, stands, head_fuel(room(s.k, s.active, f, s.every), many(items), fuel, enough),
                     ),
                     lambda m2: lambda _: lambda g: lambda stands2: lambda less: visits_slots(
-                        fuel - 1, s, old, base, held, m2, g, b, o, borrowed, result, suc(i), n, rest, more,
+                        fuel - 1, s, old, base, held, m2, g, b, o, suc(i), n, rest, more,
                         next_size(i, n, many(rest), size), known, stands2,
                         tail_fuel(
                             room(s.k, s.active, g, s.every), room(s.k, s.active, f, s.every), many(rest), fuel - 1, less, enough
@@ -105,22 +100,22 @@ def visits_slots(
             )
 
 
-def visit(fuel: Nat, w: World, m: Memory, n: Nat, slots: Ptr, borrowed: Int) -> Out[Int]:
-    return pcc_gc_visit_mapped_root_slots(fuel, w, m, nonneg(n), slots, Null(), borrowed, nonneg(6), nonneg(0))
+def visit(fuel: Nat, w: World, m: Memory, n: Nat, slots: Ptr) -> Out[Int]:
+    return pcc_gc_visit_mapped_root_slots(fuel, w, m, nonneg(n), slots)
 
 
 def visits_array(
     fuel: Nat, s: Setting, old: Memory, base: Memory, held: Held(s, old, base), m: Memory, f: Fn[Nat, Flags], b: Nat, o: Nat,
-    borrowed: Int, p: Nat, first: Maybe[Nat], rest: List[Maybe[Nat]], rows: Slots[s.k, old, b, o, 0, Cons(first, rest)],
+    p: Nat, first: Maybe[Nat], rest: List[Maybe[Nat]], rows: Slots[s.k, old, b, o, 0, Cons(first, rest)],
     size: Eq[p, many(rest)], known: Known[s], stands: Stands[s, base, f, m],
     enough: Eq[room(s.k, s.active, f, s.every) + suc(many(rest)) < fuel, True],
-) -> Passed[s, base, f, lambda v: named(v, Cons(first, rest)), Int, visit(fuel, s.w, m, suc(p), At(b, o), borrowed)]:
+) -> Passed[s, base, f, lambda v: named(v, Cons(first, rest)), Int, visit(fuel, s.w, m, suc(p), At(b, o))]:
     match size:
         case Refl():
             return closing(
                 s, base, f, lambda v: named(v, Cons(first, rest)), lambda _: nonneg(suc(p)),
                 visits_slots(
-                    fuel, s, old, base, held, m, f, b, o, borrowed, nonneg(0), 0, suc(p), Cons(first, rest), rows,
+                    fuel, s, old, base, held, m, f, b, o, 0, suc(p), Cons(first, rest), rows,
                     sym(zero_add(suc(p))), known, stands, enough,
                 ),
             )
@@ -173,22 +168,20 @@ class ARange[k: Layout, m: Memory, b: Nat, o: Nat, i: Nat, items: List[Maybe[Nat
 
 
 def range_loop(fuel: Nat, w: World, m: Memory, frame: Ptr, table: Ptr, i: Nat, result: Int) -> Out[Int]:
-    return pcc_gc_visit_one_native_root_frame_loop1(
-        fuel, w, m, frame, nonneg(6), nonneg(0), table, nonneg(i), result
-    )
+    return pcc_gc_visit_one_native_root_frame_loop1(fuel, w, m, frame, table, nonneg(i), result)
 
 
-def add_array(fuel: Nat, w: World, m: Memory, q: Ptr, z: Int, borrowed: Int, result: Int) -> Out[Int]:
+def add_array(fuel: Nat, w: World, m: Memory, q: Ptr, z: Int, result: Int) -> Out[Int]:
     return bind(
-        pcc_gc_visit_mapped_root_slots(fuel, w, m, z, q, Null(), borrowed, nonneg(6), nonneg(0)),
+        pcc_gc_visit_mapped_root_slots(fuel, w, m, z, q),
         lambda m: lambda t: Done(m, result + t),
     ) if not is_null(q) and nonneg(0) < z else Done(m, result)
 
 
 def one_range(fuel: Nat, w: World, m: Memory, q: Ptr, z: Int, result: Int) -> Out[Int]:
     return (
-        add_array(fuel, w, m, q, nonneg(0) - z, nonneg(1), result) if z < nonneg(0)
-        else add_array(fuel, w, m, q, z, nonneg(0), result)
+        add_array(fuel, w, m, q, nonneg(0) - z, result) if z < nonneg(0)
+        else add_array(fuel, w, m, q, z, result)
     )
 
 
@@ -227,21 +220,24 @@ def visits_range(
             return closing(
                 s, base, f, lambda v: named(v, items), lambda t: plus(result, t),
                 visits_array(
-                    fuel, s, old, base, held, m, f, b, o, nonneg(0), many(rest), first, rest, rows, Refl(), known, stands, enough
+                    fuel, s, old, base, held, m, f, b, o, many(rest), first, rest, rows, Refl(), known, stands, enough
                 ),
             )
         case (At(b, o), _, Cons(first, rest), Array(Inr(Refl()), rows)):
             return closing(
                 s, base, f, lambda v: named(v, items), lambda t: plus(result, t),
                 visits_array(
-                    fuel, s, old, base, held, m, f, b, o, nonneg(1), 0 + many(rest), first, rest, rows, zero_add(many(rest)),
+                    fuel, s, old, base, held, m, f, b, o, 0 + many(rest), first, rest, rows, zero_add(many(rest)),
                     known, stands, enough,
                 ),
             )
 
 
-def either_way[A: Type, B: Type](b: Bool, x: Out[A], y: Out[A], then: Fn[Memory, A, Out[B]]) -> Eq[
-    bind(x, then) if b else bind(y, then), bind(x if b else y, then)
+def either_count[A: Type](
+    b: Bool, fuel: Nat, w: World, m: Memory, q: Ptr, x: Int, y: Int, result: Int, then: Fn[Memory, Int, Out[A]]
+) -> Eq[
+    bind(Done(m, x) if b else Done(m, y), lambda m: lambda count: bind(add_array(fuel, w, m, q, count, result), then)),
+    bind(add_array(fuel, w, m, q, x, result) if b else add_array(fuel, w, m, q, y, result), then),
 ]:
     match b:
         case True:
@@ -251,14 +247,13 @@ def either_way[A: Type, B: Type](b: Bool, x: Out[A], y: Out[A], then: Fn[Memory,
 
 
 def split_range[A: Type](fuel: Nat, w: World, m: Memory, q: Ptr, z: Int, result: Int, then: Fn[Memory, Int, Out[A]]) -> Eq[
-    bind(add_array(fuel, w, m, q, nonneg(0) - z, nonneg(1), result), then) if z < nonneg(0)
-    else bind(add_array(fuel, w, m, q, z, nonneg(0), result), then),
+    bind(
+        Done(m, nonneg(0) - z) if z < nonneg(0) else Done(m, z),
+        lambda m: lambda count: bind(add_array(fuel, w, m, q, count, result), then),
+    ),
     bind(one_range(fuel, w, m, q, z, result), then),
 ]:
-    return either_way(
-        z < nonneg(0), add_array(fuel, w, m, q, nonneg(0) - z, nonneg(1), result),
-        add_array(fuel, w, m, q, z, nonneg(0), result), then,
-    )
+    return either_count(z < nonneg(0), fuel, w, m, q, nonneg(0) - z, z, result, then)
 
 
 def visits_ranges(

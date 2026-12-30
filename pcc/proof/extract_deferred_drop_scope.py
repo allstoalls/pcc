@@ -11,14 +11,14 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 ROOT = Path(extract.RUNTIME)
 FILES = {
-    "freestanding_gc_backend0_collector.py": {
-        "_settle_late_finalizers": "86c54f385b7e6894c96a48fe0489de22a8cad32ba6bc6e4c4c27a0a1aa6626b3",
-        "_collect": "6bd99244e4bbbe4090f58fd312cecb1dc3368f45d44fcbde23ea56acd4cb3f64",
-        "_settle_value_only_clear": "d462b5219ab869996fa7b7a766d6a11fabf3811bfd38815f0603c0bc7e95f641",
-        "_open_deferred_drops": "134dd7cdeb514a33306ec625683c884f2260aa5bc1020e0aaab389760f27e454",
-        "_close_deferred_drops": "24838e019678169cd2f74ca45fa06dd36f62a19a16b5122fa74e3c599bf802c7",
+    "freestanding_gc_cycle_collector.py": {
+        "_settle_late_finalizers": "cdac96c5c9c1fd45c5670782e2461dc7e6a6834473570033c1484b079b37cd71",
+        "_collect": "252e5a6a3a9e3dc7429c7f93b710c6ac468c86a2d1b41d1dce595d1f1247b622",
+        "_settle_value_only_clear": "277f448f9c22c9a936891ae7696a349c0075af234418aeaa6ea4c0b95c15da8e",
+        "_open_deferred_drops": "170f86621b593c3aa05841b2cf5c13a6ef7ea92be9dd5e788a8fb24d41d95a46",
+        "_close_deferred_drops": "0cfd79b9eec66c33b5a0b671c194dd90c6a2eccb959dc19f720cb4658700e6d1",
         "pcc_gc_defer_last_drop": "7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07",
-        "_drain_deferred_drops": "ab361e26b386da7a47d11e17179d3756bd41c6f3574e97632c5a915a057b9507",
+        "_drain_deferred_drops": "cfdb20fad9b7ba93583720c037c60d3bfa98e8b08434b01d29ca9419cf1be8f2",
     },
     "py_obj.py": {
         "_defer_collector_last_owner": "3a99d813b4f29d09e2704507513c276173dd284e6ee78f0a730b343aac3175e0",
@@ -26,7 +26,7 @@ FILES = {
         "_py_decref_checked_tail": "b1b0c8480d5df4946a04875002414928cd1cf0edc4c0f51d7eb9aaa2d91c0710",
         "_release_known_counted": "549c1e1ec6ea1992bf60e74fa375911f6105bb2aab524531c925326cd922edc4",
         "_end_alone": "de01bd11baedb83fc72621792889713b23414ececdf7d75998116fde444cc625",
-        "_gc_maybe_auto_collect": "584dd8329684db425b9ac794ff5662811ddab1be7fa5688adea4b46570a716b2",
+        "_gc_maybe_auto_collect": "0a233ebea4f054e447ceb858feeb8dcd13e7df63d2cac86666450e9c0b477a96",
     },
 }
 
@@ -46,9 +46,9 @@ def translate(root=ROOT):
             if isinstance(f,ast.FunctionDef) and any(isinstance(n,ast.Constant) and n.value==name for n in ast.walk(f)):
                 scopes.add((path.name,f.name))
     if scopes != {
-        ("freestanding_gc_backend0_collector.py","_open_deferred_drops"),
-        ("freestanding_gc_backend0_collector.py","_close_deferred_drops"),
-        ("freestanding_gc_backend0_collector.py","pcc_gc_defer_last_drop"),
+        ("freestanding_gc_cycle_collector.py","_open_deferred_drops"),
+        ("freestanding_gc_cycle_collector.py","_close_deferred_drops"),
+        ("freestanding_gc_cycle_collector.py","pcc_gc_defer_last_drop"),
     }:
         raise ValueError("unexpected deferred drop scope access")
     managed = ast.parse((root/"py_obj.py").read_text())

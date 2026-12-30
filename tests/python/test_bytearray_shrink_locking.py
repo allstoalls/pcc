@@ -160,7 +160,7 @@ def test_bytearray_shrink_public_native(tmp_path, explicit_owned_runtime):
                    runtime_archive=str(explicit_owned_runtime))
     for mode in range(5):
         result = _record_execution(
-            tmp_path, f"gc{mode}", [str(output)], dict(os.environ, PCC_GC_BACKEND=str(mode)),
+            tmp_path, f"gc{mode}", [str(output)], dict(os.environ),
         )
         assert (result["returncode"], result["stdout"], result["stderr"]) == (
             0, EXPECTED, "",

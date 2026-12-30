@@ -298,14 +298,13 @@ def test_summary_owner_program_matches_same_source_cpython(
         runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on",
     )
     expected_wire = reference_path.read_bytes()
-    for collector in ("0",):
-        actual_path = tmp_path / f"native_gc{collector}.wire"
-        result = subprocess.run(
-            [str(executable), str(actual_path)], cwd=tmp_path,
-            env={**os.environ, "PCC_GC_BACKEND": collector},
-            capture_output=True, text=True, timeout=30,
-        )
-        assert result.returncode == 0, (collector, result.stdout, result.stderr)
-        assert result.stderr == "", collector
-        assert result.stdout == reference.stdout, collector
-        assert actual_path.read_bytes() == expected_wire, collector
+    actual_path = tmp_path / "native_gc0.wire"
+    result = subprocess.run(
+        [str(executable), str(actual_path)], cwd=tmp_path,
+        env={**os.environ},
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout == reference.stdout
+    assert actual_path.read_bytes() == expected_wire

@@ -108,16 +108,14 @@ main()
         str(source), str(output), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        result = subprocess.run(
-            [str(output)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-            capture_output=True, text=True, timeout=20,
-        )
-        assert result.returncode == 0, f"GC{backend}: {result.stderr}"
-        first, second, growth1, growth2 = map(int, result.stdout.split())
-        assert first == second == 43 * 500
-        if backend == 0:
-            assert growth1 < 32768 and growth2 < 32768, (growth1, growth2)
+    result = subprocess.run(
+        [str(output)], env=dict(os.environ),
+        capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 0, f"{result.stderr}"
+    first, second, growth1, growth2 = map(int, result.stdout.split())
+    assert first == second == 43 * 500
+    assert growth1 < 32768 and growth2 < 32768, (growth1, growth2)
 
 
 @pytest.mark.parametrize(
@@ -248,11 +246,10 @@ main()
     output = tmp_path / "mutable_struct"
     compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f"GC{gc}: {result.stderr}"
-        assert result.stdout == "1 b'xy' b'Z'\nTrue True\nb'ay' b'xy'\n"
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == "1 b'xy' b'Z'\nTrue True\nb'ay' b'xy'\n"
 
 
 def test_native_struct_pack_into_matches_cpython(native_struct):

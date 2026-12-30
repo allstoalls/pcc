@@ -135,7 +135,7 @@ regression cases passed after this proof-only extension.
 
 The child reset clears the worker and lifecycle words, not the full
 collector phase or its private state. The source-bound continuation
-projection now pins `pcc_gc_backend0_full_step` and `_stop` as well as
+projection now pins `pcc_gc_cycle_full_step` and `_stop` as well as
 the previously verified fork/reset route. For a nonterminal inherited
 phase, no live worker means the pacing shortcut is unreachable whatever
 the work counters say. If no exact collection owns the materialized

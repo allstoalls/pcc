@@ -290,18 +290,17 @@ def test_raw_pthreads_match_c_oracle_for_exception_tls_isolation(tmp_path: Path)
         archive=implementation_runtime / "libpy_runtime_pcc_py.a",
         expect_registered_tls_roots=True,
     )
-    for backend in (0,):
-        env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
-        oracle_result = subprocess.run(
-            [str(oracle)], env=env, capture_output=True, text=True, timeout=30
-        )
-        result = subprocess.run(
-            [str(implementation)], env=env, capture_output=True, text=True, timeout=30
-        )
-        assert oracle_result.returncode == 0, (
-            f"backend={backend}\n" + oracle_result.stdout + oracle_result.stderr
-        )
-        assert result.returncode == 0, (
-            f"backend={backend}\n" + result.stdout + result.stderr
-        )
-        assert result.stdout == oracle_result.stdout == "threaded-exception-tls-ok\n"
+    env = {**os.environ}
+    oracle_result = subprocess.run(
+        [str(oracle)], env=env, capture_output=True, text=True, timeout=30
+    )
+    result = subprocess.run(
+        [str(implementation)], env=env, capture_output=True, text=True, timeout=30
+    )
+    assert oracle_result.returncode == 0, (
+        "backend=0\n" + oracle_result.stdout + oracle_result.stderr
+    )
+    assert result.returncode == 0, (
+        "backend=0\n" + result.stdout + result.stderr
+    )
+    assert result.stdout == oracle_result.stdout == "threaded-exception-tls-ok\n"

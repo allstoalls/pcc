@@ -110,7 +110,6 @@ def test_enumerate_value_custom_iterator_reenters_gc4(tmp_path):
     )
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     result = subprocess.run(
         [str(exe)], capture_output=True, text=True, timeout=60, env=env
     )

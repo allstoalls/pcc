@@ -100,7 +100,6 @@ pcc_capi_is_type_object_value = extern(
     "pcc_capi_is_type_object_value", (c_ptr,), c_int64
 )
 
-pcc_gc_forwarding_index_find = extern("pcc_gc_forwarding_index_find", (c_ptr,), c_ptr)
 
 pcc_gc_identity_index_find = extern("pcc_gc_identity_index_find", (c_ptr,), c_ptr)
 pcc_gc_identity_index_insert = extern(
@@ -110,15 +109,7 @@ pcc_gc_identity_index_insert = extern(
 )
 pcc_gc_identity_index_remove = extern("pcc_gc_identity_index_remove", (c_ptr,), c_ptr)
 pcc_gc_identity_index_clear = extern("pcc_gc_identity_index_clear", (), c_void)
-_forwarding_find = extern("pcc_gc_forwarding_find", (c_ptr,), c_ptr)
-_forwarding_target_exists = extern(
-    "pcc_gc_forwarding_target_exists", (c_ptr,), c_int64
-)
-_identity_head = extern("pcc_gc_identity_list_head", (), c_ptr)
-_identity_remove = extern("pcc_gc_identity_remove", (c_ptr,), c_void)
-_identity_head_acquire = extern("pcc_gc_identity_list_head", (), c_ptr)
 _trace_cursor = extern("pcc_gc_trace_cursor_load", (), c_ptr)
-_backend3_young_head = extern("pcc_gc_backend3_young_list_head", (), c_ptr)
 _object_node_size = extern("pcc_gc_object_node_size", (c_ptr,), c_int64)
 _set_object_node_next = extern(
     "pcc_gc_object_node_set_next", (c_ptr, c_ptr), c_void
@@ -128,53 +119,14 @@ _set_object_node_freeing = extern(
     "pcc_gc_object_node_set_freeing", (c_ptr, c_int64), c_void
 )
 _object_node_prev = extern("pcc_gc_object_node_prev", (c_ptr,), c_ptr)
-_object_node_young_next = extern(
-    "pcc_gc_object_node_young_next", (c_ptr,), c_ptr
-)
-_object_node_young_prev = extern(
-    "pcc_gc_object_node_young_prev", (c_ptr,), c_ptr
-)
 # pcc_allocator_object_cell_locate's answer (freestanding_allocator).
 _CELL_LOCATE_SPAN = 0
 _CELL_LOCATE_CELL = 8
 _CELL_LOCATE_BYTES = 16
 _object_node_release = extern("pcc_gc_object_node_release", (c_ptr,), c_void)
 _unlink_object_node = extern("pcc_gc_object_node_unlink", (c_ptr,), c_void)
-_backend3_young_unlink = extern(
-    "pcc_gc_backend3_young_unlink", (c_ptr,), c_void
-)
 _live_bytes_subtract = extern("pcc_gc_live_bytes_subtract", (c_int64,), c_void)
 _live_bytes_flush = extern("pcc_gc_live_bytes_flush", (), c_void)
-_generational_oldify_copy = extern(
-    "pcc_gc_generational_oldify_copy", (c_ptr,), c_ptr
-)
-_backend4_zpage_find = extern(
-    "pcc_gc_backend4_zpage_find", (c_ptr,), c_ptr
-)
-_backend4_zpage_remove_payload_span_base = extern(
-    "pcc_gc_backend4_zpage_remove_payload_span_base",
-    (c_ptr, c_ptr),
-    c_int64,
-)
-_promote_young_if_known = extern(
-    "pcc_gc_generational_promote_young_if_known", (c_ptr,), c_void
-)
-_promote_young_slot_mode = extern(
-    "pcc_gc_generational_promote_owned_slot_mode",
-    (c_ptr, c_int64, c_int64),
-    c_void,
-)
-_promote_young_borrowed_slot_mode = extern(
-    "pcc_gc_generational_promote_borrowed_slot_mode",
-    (c_ptr, c_int64, c_int64),
-    c_void,
-)
-_trace_referents_for_promotion_mode = extern(
-    "pcc_gc_trace_referents_for_promotion_mode", (c_ptr, c_int64), c_void
-)
-_trace_referents_for_promotion = extern(
-    "pcc_gc_trace_referents_for_promotion", (c_ptr,), c_void
-)
 pcc_gc_frame_index_insert = extern(
     "pcc_gc_frame_index_insert",
     (c_ptr, c_ptr),
@@ -201,11 +153,6 @@ pcc_gc_continuation_root_tls_cache_drain = extern(
     "pcc_gc_continuation_root_tls_cache_drain",
     (),
     c_void,
-)
-pcc_gc_zpage_owner_index_find = extern(
-    "pcc_gc_zpage_owner_index_find",
-    (c_ptr,),
-    c_ptr,
 )
 pcc_gc_store_root_plan_init = extern(
     "pcc_gc_store_root_plan_init", (c_ptr, c_int64), c_void
@@ -254,15 +201,9 @@ pcc_gc_scheduler_root_unlink_locked = extern(
 pcc_gc_cycle_requested_store_release = extern(
     "pcc_gc_cycle_requested_store_release", (c_int64,), c_void
 )
-_gray_mapped_roots = extern(
-    "pcc_gc_gray_mapped_roots", (c_ptr, c_ptr, c_int64), c_int64
-)
 _static_literal_record = extern("pcc_gc_static_literal_record", (c_ptr,), c_void)
 _gc_object_is_known_no_lock = extern(
     "pcc_gc_object_is_known_no_lock", (c_ptr,), c_int64
-)
-_mark_root_gray_if_known = extern(
-    "pcc_gc_mark_root_gray_if_known", (c_ptr,), c_void
 )
 _resolve_root_slot_unlocked = extern(
     "pcc_gc_resolve_root_slot_unlocked", (c_ptr, c_int64), c_ptr
@@ -391,10 +332,6 @@ def _pointer_is_managed_no_lock(o) -> int:
     if ptr_is_null(pcc_gc_object_index_find(o)) == 0:
         return 1
     if pcc_capi_is_type_object_value(o) != 0:
-        return 1
-    if ptr_is_null(_forwarding_find(o)) == 0:
-        return 1
-    if _forwarding_target_exists(o) != 0:
         return 1
     return 0
 
@@ -602,104 +539,12 @@ def pcc_gc_backend() -> int:
     return _init_config()
 
 
-    # A span indexes the slots of an owner's payload for the store buffer.
-    # Stores under the nonmoving protocol fill no store buffer, and a new
-    # owner has no page node until its registration batch runs: the lock
-    # was taken for every list, dict and frame to record nothing.
-
-
-@c_abi_export("pcc_gc_backend4_zpage_unregister_owner_payload_span")
-def pcc_gc_backend4_zpage_unregister_owner_payload_span(owner, base) -> int:
-    if ptr_is_null(owner) != 0 or is_tagged_int(owner) != 0:
-        return -1
-    if ptr_is_null(base) != 0:
-        return -1
-    _init_config()
-    _object_graph_lock()
-    removed: int = 0
-    node = _backend4_zpage_find(owner)
-    if ptr_is_null(node) == 0:
-        removed = _backend4_zpage_remove_payload_span_base(node, base)
-    _object_graph_unlock()
-    return removed
-
-
-@c_abi_export("pcc_gc_backend4_zpage_retarget_owner_payload_span")
-def pcc_gc_backend4_zpage_retarget_owner_payload_span(
-    owner, old_base, new_base, size_bytes: int
-) -> int:
-    if ptr_is_null(owner) != 0 or is_tagged_int(owner) != 0:
-        return -1
-    if ptr_is_null(old_base) != 0 or ptr_is_null(new_base) != 0:
-        return -1
-    if size_bytes <= 0:
-        return -1
-    _init_config()
-    _object_graph_lock()
-    offset: int = _backend4_zpage_retarget_owner_payload_span_locked(
-        owner, old_base, new_base, size_bytes
-    )
-    _object_graph_unlock()
-    return offset
-
-
-def _backend4_zpage_retarget_owner_payload_span_locked(
-    owner, old_base, new_base, size_bytes: int
-) -> int:
-    node = _backend4_zpage_find(owner)
-    if ptr_is_null(node) != 0:
-        return -1
-    page = load_ptr(node, 8)
-    if ptr_is_null(page) != 0:
-        return -1
-    span = load_ptr(node, 64)
-    while ptr_is_null(span) == 0:
-        if ptr_eq(load_ptr(span, 8), old_base) != 0:
-            if ptr_eq(load_ptr(span, 32), page) == 0:
-                return -1
-            offset: int = load_i64(span, 24)
-            if offset < 0:
-                store_ptr(span, 8, new_base)
-                store_i64(span, 16, size_bytes)
-                return 0
-            capacity: int = load_i64(page, 16)
-            old_size: int = load_i64(span, 16)
-            allocated: int = load_i64(page, 64)
-            if size_bytes > capacity - offset or (
-                size_bytes > old_size and allocated != offset + old_size
-            ):
-                overflow_old_size: int = old_size
-                used: int = load_i64(page, 8)
-                if used >= overflow_old_size:
-                    store_i64(page, 8, used - overflow_old_size)
-                else:
-                    store_i64(page, 8, 0)
-                store_ptr(span, 8, new_base)
-                store_i64(span, 16, size_bytes)
-                store_i64(span, 24, -1)
-                return 0
-            used: int = load_i64(page, 8)
-            if size_bytes >= old_size:
-                store_i64(page, 8, used + size_bytes - old_size)
-            else:
-                delta: int = old_size - size_bytes
-                if used >= delta:
-                    store_i64(page, 8, used - delta)
-                else:
-                    store_i64(page, 8, 0)
-            store_ptr(span, 8, new_base)
-            store_i64(span, 16, size_bytes)
-            end: int = offset + size_bytes
-            allocated: int = load_i64(page, 64)
-            if allocated < end:
-                store_i64(page, 64, end)
-            return offset
-        span = load_ptr(span, 40)
-    return -1
-
-
     # Under the nonmoving protocol no store buffer entry or payload span
     # names the old array: there is nothing to move to the new one.
+
+
+def _identity_head_acquire():
+    return int_to_ptr(atomic_load_i64(global_addr("pcc_gc_identity_head"), 0, "acquire"))
 
 
 def _gc0_terminal_free_has_no_metadata(o) -> int:
@@ -940,7 +785,6 @@ def pcc_gc_note_object_freeing(o) -> None:
         if pcc_gc_managed_pointer_index_insert(o) < 0:
             _object_graph_unlock()
             return
-    _identity_remove(o)
     if _gc_tracks_objects() == 0:
         _object_graph_unlock()
         global_store_ptr("pcc_gc_last_noted_free", o)

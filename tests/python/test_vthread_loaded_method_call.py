@@ -172,11 +172,10 @@ def loaded_binaries(tmp_path_factory):
 
 @pytest.mark.integration
 @pytest.mark.parametrize("program", ("semantic", "parking"))
-@pytest.mark.parametrize("collector", (0,))
-def test_loaded_deferred_methods_preserve_semantics(loaded_binaries, program, collector):
+def test_loaded_deferred_methods_preserve_semantics(loaded_binaries, program):
     binary, expected = loaded_binaries[program]
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                            env=dict(os.environ, PCC_GC_BACKEND=str(collector)))
+                            env=dict(os.environ))
     assert (result.returncode, result.stdout, result.stderr) == (0, expected, "")
 
 
@@ -184,5 +183,5 @@ def test_loaded_deferred_methods_preserve_semantics(loaded_binaries, program, co
 def test_gc0_releases_temporary_descriptor_receiver_before_arguments(loaded_binaries):
     binary, expected = loaded_binaries["immediate"]
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                            env=dict(os.environ, PCC_GC_BACKEND="0"))
+                            env=dict(os.environ))
     assert (result.returncode, result.stdout, result.stderr) == (0, expected, "")

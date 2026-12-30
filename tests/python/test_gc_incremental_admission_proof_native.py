@@ -16,11 +16,11 @@ extern int64_t pcc_allocator_granule_grow(int64_t);
 extern void *pcc_gc_full_state;
 extern int pcc_gc_full_phase;
 extern void *py_gc_index_find(PyObject *);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
 #define ROOTS 130
 
 static PyObject *entry(PyObject *captures, PyObject *args) {
@@ -73,14 +73,14 @@ int main(void) {
     }
     if(py_gc_collect()!=0)return 12; /* Age retained graph under real collection. */
     py_gc_set_threshold(1000000,1000000,1000000);
-    pcc_gc_backend0_full_set_slice_us(0);
-    pcc_gc_backend0_full_set_concurrent(0);
+    pcc_gc_cycle_full_set_slice_us(0);
+    pcc_gc_cycle_full_set_concurrent(0);
     py_gc_enable();
-    int64_t completed=pcc_gc_backend0_full_counter(0);
-    if(!pcc_gc_backend0_full_begin())return 13;
+    int64_t completed=pcc_gc_cycle_full_counter(0);
+    if(!pcc_gc_cycle_full_begin())return 13;
     int target_index=0;
     for(int step=0;step<10000 && pcc_gc_full_phase==1 && !target_index;++step) {
-        pcc_gc_backend0_full_step();
+        pcc_gc_cycle_full_step();
         if(pcc_gc_full_phase!=1)break;
         for(int j=1;j<ROOTS;j++)if(py_gc_index_find(roots[j])){target_index=j;break;}
     }
@@ -107,7 +107,7 @@ int main(void) {
     int restart=0;
     int64_t total_after=0;
     for(int step=0;step<10000&&pcc_gc_full_phase==1;step++) {
-        pcc_gc_backend0_full_step();
+        pcc_gc_cycle_full_step();
         if(pcc_gc_full_phase!=1&&pcc_gc_full_phase!=2)return 19;
         memcpy(&cursor_table,(char*)pcc_gc_full_state+32,8);
         if(cursor_table==fresh)restart=1;
@@ -120,8 +120,8 @@ int main(void) {
         if(observe(roots[j],&one,&counted)!=1||py_gc_index_find(roots[j])!=one||counted!=total_after)return 25;
     }
     /* Complete normal collector cycle before releasing objects. */
-    for(int step=0;step<20000&&pcc_gc_full_phase;step++)pcc_gc_backend0_full_step();
-    if(pcc_gc_full_phase||pcc_gc_backend0_full_counter(0)!=completed+1)return 22;
+    for(int step=0;step<20000&&pcc_gc_full_phase;step++)pcc_gc_cycle_full_step();
+    if(pcc_gc_full_phase||pcc_gc_cycle_full_counter(0)!=completed+1)return 22;
     PyObject *empty=py_tuple_new(0);
     PyObject *answer=py_func_call(target,empty);
     if(!answer||py_err_occurred())return 23;

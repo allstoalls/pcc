@@ -180,7 +180,7 @@ def test_single_collector_marks_gc_nodes_not_object_headers(subset):
     globals_ = {
         "pcc_gc_full_marking": {0: 0},
         "pcc_gc0_cext_edge_mode": {0: 0},
-        "pcc_gc_backend0_subset_active": {0: int(subset)},
+        "pcc_gc_cycle_subset_active": {0: int(subset)},
     }
     visited = []
 
@@ -209,13 +209,13 @@ def test_single_collector_marks_gc_nodes_not_object_headers(subset):
         # The runtime passes its visitors by their exported names.
         "function_addr": lambda name: namespace[name],
     }
-    load_functions(RUNTIME / "freestanding_gc_backend0_slots.py",
-                   ("pcc_gc_backend0_mark_reachable", "pcc_gc_backend0_is_unreachable",
-                    "_in_collection", "_readonly_edges", "pcc_gc_backend0_mark_slot", "_mark_value"),
+    load_functions(RUNTIME / "freestanding_gc_cycle_slots.py",
+                   ("pcc_gc_cycle_mark_reachable", "pcc_gc_cycle_is_unreachable",
+                    "_in_collection", "_readonly_edges", "pcc_gc_cycle_mark_slot", "_mark_value"),
                    namespace)
-    namespace["pcc_gc_backend0_mark_value"] = namespace["_mark_value"]
-    mark = namespace["pcc_gc_backend0_mark_reachable"]
-    is_unreachable = namespace["pcc_gc_backend0_is_unreachable"]
+    namespace["pcc_gc_cycle_mark_value"] = namespace["_mark_value"]
+    mark = namespace["pcc_gc_cycle_mark_reachable"]
+    is_unreachable = namespace["pcc_gc_cycle_is_unreachable"]
     mark(headers["root"])
     initial_visits = set(visited)
     assert initial_visits == ({"root", "child"} if subset else {"root", "child", "outside"})

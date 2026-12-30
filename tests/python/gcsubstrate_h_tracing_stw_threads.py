@@ -36,11 +36,10 @@ def test_no_libpython_all_backends_collect_through_thread_gate(tmp_path):
         str(exe),
         ir_scaffold_mode="on",
     )
-    for backend in (0,):
-        result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20,
-                                env={**os.environ, "PCC_GC_BACKEND": str(backend)})
-        assert result.returncode == 0, (backend, result.stderr)
-        assert result.stdout.strip().splitlines() == ["True", "0", "0"], backend
+    result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20,
+                            env={**os.environ})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines() == ["True", "0", "0"]
 
 
 def test_pthread_substrate_stop_the_world_stress(tmp_path):
@@ -314,11 +313,10 @@ def test_thread_safepoint_composes_with_all_gc_backends(tmp_path):
         str(exe),
         ir_scaffold_mode="on",
     )
-    for backend in (0,):
-        result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20,
-                                env={**os.environ, "PCC_GC_BACKEND": str(backend)})
-        assert result.returncode == 0, (backend, result.stderr)
-        assert result.stdout.strip().splitlines() == ["0", "0", str(backend), "True"], backend
+    result = subprocess.run([str(exe)], capture_output=True, text=True, timeout=20,
+                            env={**os.environ})
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip().splitlines() == ["0", "0", "0", "True"]
 
 
 def test_threading_substrate_runs_in_no_libpython_binary(tmp_path):

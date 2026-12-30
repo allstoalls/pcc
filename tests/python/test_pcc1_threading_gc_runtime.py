@@ -210,7 +210,6 @@ def test_pcc1_c_runtime_threads_lock_backend0(
             "PCC_RUNTIME_CC": "cc",
             "PCC_RUNTIME_HIGH": "c",
             "PCC_WITH_THREADS": "1",
-            "PCC_GC_BACKEND": "0",
             "PCC_RUNTIME_ARCHIVE": str(threaded_pcc_runtime_archive),
         }
     )
@@ -260,10 +259,8 @@ def test_pcc1_c_runtime_threads_lock_backend0(
         _verify_isolated_runtime_archive(threaded_pcc_runtime_archive)
 
 
-@pytest.mark.parametrize("gc_backend", ("0",))
 def test_pcc1_c_runtime_threads_and_explicit_gc_collect_all_backends(
     tmp_path: Path,
-    gc_backend: str,
     threaded_pcc_runtime_archive: Path,
 ) -> None:
     """pcc1-built real-pthread programs must survive explicit collection
@@ -287,7 +284,6 @@ def test_pcc1_c_runtime_threads_and_explicit_gc_collect_all_backends(
             "PCC_RUNTIME_CC": "cc",
             "PCC_RUNTIME_HIGH": "c",
             "PCC_WITH_THREADS": "1",
-            "PCC_GC_BACKEND": gc_backend,
             "PCC_RUNTIME_ARCHIVE": str(threaded_pcc_runtime_archive),
         }
     )
@@ -387,7 +383,6 @@ def test_pcc1_c_runtime_threaded_explicit_gc_repeated_runs_stress(
                 "PCC_RUNTIME_CC": "cc",
                 "PCC_RUNTIME_HIGH": "c",
                 "PCC_WITH_THREADS": "1",
-                "PCC_GC_BACKEND": gc_backend,
                 "PCC_RUNTIME_ARCHIVE": str(threaded_pcc_runtime_archive),
             }
         )
@@ -448,10 +443,8 @@ def test_pcc1_c_runtime_threaded_explicit_gc_repeated_runs_stress(
     assert not failures, "pcc1 threaded explicit-GC stress failures:\n" + "\n".join(failures)
 
 
-@pytest.mark.parametrize("gc_backend", ("0",))
 def test_pcc1_c_runtime_pure_compute_loop_safepoints_under_threaded_gc(
     tmp_path: Path,
-    gc_backend: str,
     threaded_pcc_runtime_archive: Path,
 ) -> None:
     """pcc1-generated pure compute loops must be cooperative safepoints.
@@ -473,7 +466,6 @@ def test_pcc1_c_runtime_pure_compute_loop_safepoints_under_threaded_gc(
             "PCC_RUNTIME_CC": "cc",
             "PCC_RUNTIME_HIGH": "c",
             "PCC_WITH_THREADS": "1",
-            "PCC_GC_BACKEND": gc_backend,
             "PCC_RUNTIME_ARCHIVE": str(threaded_pcc_runtime_archive),
         }
     )
@@ -497,7 +489,7 @@ def test_pcc1_c_runtime_pure_compute_loop_safepoints_under_threaded_gc(
             env=env,
         )
         assert compile_proc.returncode == 0, (
-            f"pcc1 pure-compute safepoint compile failed for backend={gc_backend} "
+            f"pcc1 pure-compute safepoint compile failed for "
             f"(exit {compile_proc.returncode}):\n"
             f"cmd: {' '.join(compile_cmd)}\n"
             f"stdout:\n{compile_proc.stdout}\n"
@@ -513,7 +505,7 @@ def test_pcc1_c_runtime_pure_compute_loop_safepoints_under_threaded_gc(
             env=env,
         )
         assert run_proc.returncode == 0, (
-            f"pcc1-built pure-compute safepoint binary failed for backend={gc_backend} "
+            f"pcc1-built pure-compute safepoint binary failed for "
             f"(exit {run_proc.returncode}):\n"
             f"stdout:\n{run_proc.stdout}\n"
             f"stderr:\n{run_proc.stderr}"

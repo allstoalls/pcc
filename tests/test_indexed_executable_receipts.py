@@ -341,8 +341,7 @@ def test_indexed_capture_keeps_one_compile_and_original_failure(tmp_path, monkey
             raise original
 
     def execute(command, *, env, timeout):
-        backend = env.get("PCC_GC_BACKEND")
-        executions.append(backend)
+        executions.append(command)
         assert timeout == 10
         return subprocess.CompletedProcess(command, 1 if failure == "native" and command[0] == str(tmp_path / "program.out") else 0,
                                            stdout="ok\n", stderr="")
@@ -369,8 +368,7 @@ def test_indexed_capture_keeps_one_compile_and_original_failure(tmp_path, monkey
         support.assert_owned_program(*args, emitted_ir_check=_select, retain_dump_evidence=True)
     assert len(calls) == 1 and os.environ.get("PCC_DEBUG_SELF_IR_INVOCATION") == before
     record = json.loads((tmp_path / "ownership-regression.json").read_text())
-    assert executions == ([None] if failure in ("before", "after", "diagnostic-write")
-                          else [None, None])
+    assert len(executions) == (1 if failure in ("before", "after", "diagnostic-write") else 2)
     if failure in ("before", "after", "diagnostic-write"):
         assert record["error"] == "ValueError: original compiler error"
     else:

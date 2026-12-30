@@ -477,11 +477,9 @@ run()
         ir_scaffold_mode="on", backend="self",
         recursive_stdlib=False,
     )
-    for backend in (0,):
-        result = subprocess.run(
-            [str(output)], capture_output=True, text=True, timeout=10,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend),
-                     PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"),
-        )
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == "30\n4\n0\n16\n16\n616\n3\nradix-ok\n"
+    result = subprocess.run(
+        [str(output)], capture_output=True, text=True, timeout=10,
+        env=dict(os.environ, PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"),
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "30\n4\n0\n16\n16\n616\n3\nradix-ok\n"

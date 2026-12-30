@@ -87,8 +87,7 @@ def test_compiled_owned_parser_reads_full_identifier_names(tmp_path, pcc_runtime
         entry_module="parse_names", recursive_stdlib=True, backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True,
-                                timeout=15, env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f"GC{gc}: {result.stderr}"
-        assert result.stdout == "worker-name$\nchoose-path$\nentry-block$\nTrue\n"
+    result = subprocess.run([str(output)], capture_output=True, text=True,
+                            timeout=15, env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == "worker-name$\nchoose-path$\nentry-block$\nTrue\n"

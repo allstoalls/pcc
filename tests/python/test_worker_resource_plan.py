@@ -319,7 +319,7 @@ def test_uncalibrated_task_retires_then_admits_multiple_real_children(tmp_path):
     # scenario's worker space. Forked children inherit that RSS high-water
     # mark even after exec. Run the unchanged admission contract from a fresh
     # coordinator, not by raising its budget or replacing resource readings.
-    environment = _resource_driver_environment("cpython", 3)
+    environment = _resource_driver_environment("cpython")
     result = run_process_group_timeout(
         [sys.executable, "-B", "-c",
          "from pathlib import Path; import sys; "
@@ -1537,7 +1537,7 @@ def test_resource_execution_inventory_requires_single_collector_exact_cases(vari
             _require_resource_execution_inventory(rows)
 
 
-def _resource_driver_environment(owner, collector):
+def _resource_driver_environment(owner):
     environment = dict(os.environ)
     environment.pop("LC_ALL", None)
     # Match the existing host policy tests' local owner/worker accounting.
@@ -1547,7 +1547,6 @@ def _resource_driver_environment(owner, collector):
         environment.pop(key, None)
     environment.update({
         "PCC_TEST_RESOURCE_OWNER": owner,
-        "PCC_GC_BACKEND": str(collector),
         "PYTHONPATH": str(Path(__file__).resolve().parents[2]),
         "PYTHONDONTWRITEBYTECODE": "1",
         "PCC_TEST_NO_NATIVE_PROVISIONING": "1",
@@ -1564,7 +1563,7 @@ def _resource_driver_environment(owner, collector):
 
 def _execute_resource_driver(prefix, case, directory, owner, collector):
     directory.mkdir()
-    environment = _resource_driver_environment(owner, collector)
+    environment = _resource_driver_environment(owner)
     command = [*prefix, case, str(directory)]
     result = run_process_group_timeout(command, env=environment, timeout=20)
     (directory / "driver.stdout").write_text(result.stdout)

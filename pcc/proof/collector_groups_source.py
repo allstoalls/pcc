@@ -1,7 +1,7 @@
 """How unreached objects become groups, translated from the runtime's source.
 
 Written by ``python -m pcc.proof.extract groups``. Do not edit: change
-``freestanding_gc_backend0_incremental.py`` and write it again.
+``freestanding_gc_cycle_incremental.py`` and write it again.
 """
 from __future__ import annotations
 

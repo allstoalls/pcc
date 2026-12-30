@@ -146,8 +146,7 @@ print(from_global(), from_call([[]]))
         assert "@py_obj_truthy_rooted(" not in _function(text, name), name
 
 
-@pytest.mark.parametrize("backend", (0,), ids=lambda backend: f"gc{backend}")
-def test_rooted_truth_tests_match_cpython(tmp_path, backend):
+def test_rooted_truth_tests_match_cpython(tmp_path):
     source = tmp_path / "truth.py"
     source.write_text(_PROGRAM, encoding="utf-8")
     expected = subprocess.run([sys.executable, str(source)], capture_output=True,
@@ -156,6 +155,6 @@ def test_rooted_truth_tests_match_cpython(tmp_path, backend):
     binary = tmp_path / "truth"
     compile_python(str(source), str(binary), backend="self")
     ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120,
-                         env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
+                         env=dict(os.environ, PATH="/nonexistent"))
     assert (ran.returncode, ran.stderr) == (0, "")
     assert ran.stdout == expected.stdout

@@ -74,16 +74,15 @@ int main(void) {
 '''
 
 
-@pytest.mark.parametrize("backend", (0, 4))
-def test_owner_polls_fast_while_the_world_stays_stopped(tmp_path: Path, backend: int):
+def test_owner_polls_fast_while_the_world_stays_stopped(tmp_path: Path):
     executable = _compile_runtime_probe(
         tmp_path, kind="pcc_python", threaded=True,
         stem="stop_the_world_poll_flag", source_text=PROBE,
     )
-    env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
+    env = {**os.environ}
     run = subprocess.run([str(executable)], env=env, capture_output=True,
                          text=True, timeout=60)
-    assert run.returncode == 0, f"GC{backend}: {run.returncode} {run.stderr[-2000:]}"
+    assert run.returncode == 0, f"{run.returncode} {run.stderr[-2000:]}"
     assert run.stdout == "poll-flag-ok\n"
 
 
@@ -100,15 +99,14 @@ ALLOCATING_PROBE = PROBE.replace(
 ).replace("#include <unistd.h>\n", "#include <stdlib.h>\n#include <unistd.h>\n")
 
 
-@pytest.mark.parametrize("backend", (0,))
-def test_allocating_worker_parks_for_every_stop(tmp_path: Path, backend: int):
+def test_allocating_worker_parks_for_every_stop(tmp_path: Path):
     assert ALLOCATING_PROBE != PROBE and "pcc_thread_safepoint();\n    }" not in ALLOCATING_PROBE
     executable = _compile_runtime_probe(
         tmp_path, kind="pcc_python", threaded=True,
         stem="stop_the_world_allocating_worker", source_text=ALLOCATING_PROBE,
     )
-    env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
+    env = {**os.environ}
     run = subprocess.run([str(executable)], env=env, capture_output=True,
                          text=True, timeout=60)
-    assert run.returncode == 0, f"GC{backend}: {run.returncode} {run.stderr[-2000:]}"
+    assert run.returncode == 0, f"{run.returncode} {run.stderr[-2000:]}"
     assert run.stdout == "poll-flag-ok\n"

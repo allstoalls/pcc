@@ -33,7 +33,6 @@ def _build_and_run(tmp_path: Path, source: str, runtime: str = "pcc") -> subproc
     exe = tmp_path / "prog"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     return subprocess.run(
         _program_command(src, exe, env, runtime),
         text=True, capture_output=True, timeout=30, env=env,
@@ -210,7 +209,6 @@ def test_asyncio_accepted_socket_waits_for_second_client_write_no_libpython(tmp_
     )
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     proc = subprocess.Popen(
         _program_command(src, exe, env, runtime),
         text=True,
@@ -310,7 +308,6 @@ def test_asyncio_two_stream_channels_relay_full_duplex_no_libpython(tmp_path: Pa
     )
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     proc = subprocess.Popen(
         _program_command(src, exe, env, runtime),
         text=True,
@@ -439,7 +436,6 @@ def test_asyncio_idle_relay_does_not_block_concurrent_connection_no_libpython(
     )
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     proc = subprocess.Popen(
         _program_command(src, exe, env, runtime),
         text=True,
@@ -680,7 +676,6 @@ def test_package_import_initializes_native_stdlib_before_importer(tmp_path: Path
     exe = tmp_path / "pkg_main"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     build = subprocess.run(
         [
             "uv",

@@ -291,7 +291,7 @@ def test_annotated_object_float_single_owner_native(
     log = tmp_path / "float-owner.jsonl"
     result = subprocess.run(
         [str(tmp_path / "program.out")], capture_output=True, text=True, timeout=10,
-        env={**os.environ, "PCC_GC_BACKEND": "0", "PCC_LOG": "alloc,refcount",
+        env={**os.environ, "PCC_LOG": "alloc,refcount",
              "PCC_LOG_FORMAT": "json", "PCC_LOG_FILE": str(log)},
     )
     assert (result.returncode, result.stdout, result.stderr) == (
@@ -397,7 +397,7 @@ def test_annotated_object_int_and_bool_ownership_native(
     log = tmp_path / "int-bool-owner.jsonl"
     result = subprocess.run(
         [str(tmp_path / "program.out")], capture_output=True, text=True, timeout=10,
-        env={**os.environ, "PCC_GC_BACKEND": "0", "PCC_LOG": "alloc,refcount",
+        env={**os.environ, "PCC_LOG": "alloc,refcount",
              "PCC_LOG_FORMAT": "json", "PCC_LOG_FILE": str(log)},
     )
     assert (result.returncode, result.stdout, result.stderr) == (0, "INT_BOOL_OWNER_OK\n", "")

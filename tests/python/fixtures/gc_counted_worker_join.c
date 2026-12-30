@@ -5,11 +5,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern void pcc_gc_backend0_full_worker_start(void);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern void pcc_gc_cycle_full_worker_start(void);
 extern void pcc_counted_objects_prepare(void);
 extern void *pcc_rt_object_alloc(void *, int64_t);
 extern void pcc_rt_object_free(void *);
@@ -36,11 +36,11 @@ int main(int argc, char **argv) {
         py_list_append(old, item); py_decref(item);
     }
     if (py_gc_collect() != 0) return 3;
-    pcc_gc_backend0_full_set_concurrent(1);
-    pcc_gc_backend0_full_set_slice_us(0);
+    pcc_gc_cycle_full_set_concurrent(1);
+    pcc_gc_cycle_full_set_slice_us(0);
     py_gc_enable();
-    if (!pcc_gc_backend0_full_begin()) return 4;
-    while (!pcc_gc_backend0_full_counter(4)) pcc_thread_safepoint();
+    if (!pcc_gc_cycle_full_begin()) return 4;
+    while (!pcc_gc_cycle_full_counter(4)) pcc_thread_safepoint();
     if (!pcc_gc_full_worker_handle) return 5;
     void *peer = NULL;
     if (simultaneous) {
@@ -51,14 +51,14 @@ int main(int argc, char **argv) {
     pcc_counted_objects_prepare();
     if (peer && pcc_thread_join(peer, NULL)) return 7;
     int ready = __atomic_load_n(&pcc_counted_objects_ready, __ATOMIC_ACQUIRE);
-    int live = pcc_gc_backend0_full_counter(5) != 0;
+    int live = pcc_gc_cycle_full_counter(5) != 0;
     int handle = pcc_gc_full_worker_handle != NULL;
     printf("ready=%d worker=%d handle=%d\n", ready, live, handle);
     if (!ready || live || handle) return 8;
     /* A later caller cannot undo the permanent bar. */
-    pcc_gc_backend0_full_set_concurrent(1);
-    pcc_gc_backend0_full_worker_start();
-    if (pcc_gc_backend0_full_counter(5) || pcc_gc_full_worker_handle) return 9;
+    pcc_gc_cycle_full_set_concurrent(1);
+    pcc_gc_cycle_full_worker_start();
+    if (pcc_gc_cycle_full_counter(5) || pcc_gc_full_worker_handle) return 9;
     /* A genuine counted allocation, release, then original root check. */
     int64_t descriptor[] = {2, 32, 0, 0, 0, 0};
     void *made = pcc_rt_object_alloc(descriptor, 0);

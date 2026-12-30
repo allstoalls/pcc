@@ -164,7 +164,6 @@ def test_generator_overwrite_releases_suspended_frame_local_backend0(
             main()
         """).lstrip(), encoding="utf-8")
     _compile(monkeypatch, src, exe)
-    monkeypatch.setenv("PCC_GC_BACKEND", "0")
     assert _run(exe).strip().splitlines() == ["1", "del", "end"]
 
 

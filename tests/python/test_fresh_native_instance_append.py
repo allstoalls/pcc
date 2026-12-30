@@ -83,9 +83,8 @@ main(sys.argv[1])
     binary = tmp_path / "append_root_join"
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     python_program_compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary), str(payload)], env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"), capture_output=True, text=True, timeout=20)
-        assert result.returncode == 0 and result.stdout == "APPEND_WITH_ROOT_JOIN_OK\n" and result.stderr == "", (backend, result.returncode, result.stdout, result.stderr)
+    result = subprocess.run([str(binary), str(payload)], env=dict(os.environ, PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"), capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0 and result.stdout == "APPEND_WITH_ROOT_JOIN_OK\n" and result.stderr == "", (result.returncode, result.stdout, result.stderr)
 
 
 def test_direct_fresh_instance_append_uses_trusted_store_after_root_reloads():
@@ -255,7 +254,7 @@ def test_fresh_instance_append_shares_the_ordinary_append_transactions():
     assert "py_incref(value)" in py_generic
 
 
-def test_fresh_instance_append_preserves_identity_finalizer_and_weakref_all_gcs(
+def test_fresh_instance_append_preserves_identity_finalizer_and_weakref(
     tmp_path: Path,
     monkeypatch,
     pcc_runtime_archive: Path,
@@ -325,7 +324,6 @@ def test_fresh_instance_append_preserves_identity_finalizer_and_weakref_all_gcs(
     )
     expected = ["True", "7", "1", "True", "0", "8", "1"]
     runtimes = (("pcc-python", pcc_runtime_archive),)
-    monkeypatch.delenv("PCC_GC_BACKEND", raising=False)
     for runtime_name, runtime_archive in runtimes:
         executable = tmp_path / ("fresh_append_" + runtime_name + ".out")
         monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(runtime_archive))
@@ -335,23 +333,21 @@ def test_fresh_instance_append_preserves_identity_finalizer_and_weakref_all_gcs(
             backend="self",
             ir_scaffold_mode="on",
         )
-        for backend in (0,):
-            run_env = dict(os.environ)
-            run_env.pop("LC_ALL", None)
-            run_env["PCC_GC_BACKEND"] = str(backend)
-            result = subprocess.run(
-                [str(executable)],
-                capture_output=True,
-                text=True,
-                timeout=20,
-                env=run_env,
-            )
-            assert result.returncode == 0, (
-                runtime_name
-                + f" PCC_GC_BACKEND={backend}\n"
-                + result.stdout
-                + result.stderr
-            )
-            assert result.stdout.strip().splitlines() == expected, (
-                runtime_name + f" PCC_GC_BACKEND={backend}"
-            )
+        run_env = dict(os.environ)
+        run_env.pop("LC_ALL", None)
+        result = subprocess.run(
+            [str(executable)],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            env=run_env,
+        )
+        assert result.returncode == 0, (
+            runtime_name
+            + "\n"
+            + result.stdout
+            + result.stderr
+        )
+        assert result.stdout.strip().splitlines() == expected, (
+            runtime_name
+        )

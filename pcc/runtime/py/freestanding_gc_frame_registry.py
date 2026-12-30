@@ -100,7 +100,7 @@ def pcc_gc_frame_roots_disabled_fast() -> i64:
 
 @c_abi_export("pcc_gc_should_track_frame_roots")
 def pcc_gc_should_track_frame_roots() -> i64:
-    return load_i32(global_addr("pcc_gc_backend0_frame_roots_enabled"), 0)
+    return load_i32(global_addr("pcc_gc_cycle_frame_roots_enabled"), 0)
 
 
 @c_abi_export("pcc_gc_frame_node_bucket")
@@ -159,13 +159,6 @@ def pcc_gc_frame_node_unlink(node) -> None:
         return
     prev = load_ptr(node, 24)
     nxt = load_ptr(node, 16)
-    if ptr_eq(
-        global_load_ptr("pcc_gc_backend3_frame_root_scan_cursor"), node
-    ) != 0:
-        global_store_ptr("pcc_gc_backend3_frame_root_scan_cursor", nxt)
-        store_i64(
-            global_addr("pcc_gc_backend3_frame_root_scan_slot"), 0, 0
-        )
     if ptr_is_null(prev) != 0:
         global_store_ptr("pcc_gc_frame_head", nxt)
     else:

@@ -52,12 +52,11 @@ print(events)
                    ir_scaffold_mode="on",
                    runtime_archive=str(pcc_runtime_archive))
     expected = ["[1]", "[8]", "[1, 2]", "[8, 9]", "stop", "[1, 8]"]
-    for backend in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
-        ran = subprocess.run([str(executable)], env=environment, text=True,
-                             capture_output=True, timeout=20)
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr
-        assert ran.stdout.strip().splitlines() == [str(backend), *expected], f"GC{backend}: " + ran.stdout
+    environment = dict(os.environ)
+    ran = subprocess.run([str(executable)], env=environment, text=True,
+                         capture_output=True, timeout=20)
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr
+    assert ran.stdout.strip().splitlines() == ["0", *expected], "GC0: " + ran.stdout
 
 
 def test_first_entry_reads_arguments_without_reading_placeholder_slots(tmp_path, monkeypatch):

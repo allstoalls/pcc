@@ -44,17 +44,12 @@ EXTERN_DEFAULTS = {
     "pcc_allocator_object_node_record_find": lambda ptr: 0,
     "pcc_allocator_granule_object_slot": lambda ptr: 0,
     "pcc_gc_object_node_is_record": lambda node: 0,
-    "pcc_allocator_object_cell_span": lambda ptr: 0,
     "pcc_gc_granule_span": lambda ptr: 0,
     # An object cell's mark is a bit of its slab's GC page
     # (freestanding_gc_page_marks); every other object keeps its colour in
     # its header. Modeled objects are no cells: no page bit (-1), and colour
     # tests read the header.
-    "pcc_gc_page_mark_set": lambda obj: -1,
-    "pcc_gc_page_mark_test": lambda obj: -1,
-    "pcc_gc_object_is_black": lambda obj, flags: 1 if (flags & 32) != 0 else 0,
     # Modeled objects have no logical zpage either.
-    "pcc_gc_backend4_zpage_find": lambda obj: 0,
     # Likewise a thread's live-byte change (pcc_gc_live_bytes_note).
     "pcc_gc_live_bytes_flush": lambda: None,
     "pcc_gc_granule_is_object_start": lambda ptr: 0,

@@ -91,11 +91,10 @@ def test_boxed_parameter_roots_native(tmp_path, monkeypatch, pcc_runtime_archive
     binary = source.with_suffix("")
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout == "BOXED_PARAMETER_ROOTS_OK\n"
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout == "BOXED_PARAMETER_ROOTS_OK\n"
 
 
 def _source(shape):
@@ -152,8 +151,7 @@ def test_boxed_argument_native(tmp_path, monkeypatch, pcc_runtime_archive,
     binary = source.with_suffix("")
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout == "BOXED_ARGUMENT_PROJECTION_OK\n"
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout == "BOXED_ARGUMENT_PROJECTION_OK\n"

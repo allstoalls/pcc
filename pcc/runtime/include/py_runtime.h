@@ -273,7 +273,6 @@ void      pcc_gc_register_continuation_root(const void *frame_map, PyObject **sl
 void     *pcc_gc_register_continuation_root_node(const void *frame_map, PyObject **slots);
 void      pcc_gc_unregister_continuation_root_node(void *node);
 void      pcc_gc_unregister_continuation_root(PyObject **slots);
-int64_t   pcc_gc_trace_continuation_roots(void);
 
 /* Opaque external-device resources live in the C-level kernel, outside the
  * PyObject graph. The same registry is consumed by every GC backend and by
@@ -376,14 +375,6 @@ int64_t   pcc_gc_frame_slots_walked(PyObject **slots);
  * (mode=1) or rewrite (mode=3) the exact PC record.  backend0/1/2 are no-op;
  * negative results are fail-closed ABI/PC errors.  Registered slots remain
  * authoritative until root-identity gates prove equality. */
-int64_t   pcc_gc_consume_precise_stackmap(
-    const void *payload,
-    int64_t payload_size,
-    int64_t program_counter,
-    void *frame_pointer,
-    int64_t expected_arch,
-    int64_t mode
-);
 /* A table-enabled executable's main publishes the linked table's start
  * (pcc_precise_stackmap_table) before any module statement runs. */
 void      pcc_gc_register_precise_stackmap_table(const void *table);
@@ -504,7 +495,6 @@ int64_t   py_obj_id(PyObject *o);
  * and preserves the source forwarding edge/flags through this call.  The
  * transaction also removes any still-live source zpage owner/payload-span
  * accounting before independent raw payload storage is freed. */
-PyObject *pcc_gc_note_relocation_read(PyObject *o);
 
 enum {
     PCC_GC_KIND_REFCOUNT_CYCLE = 0,
@@ -785,8 +775,6 @@ PyObject *py_int_from_bytes_signed(PyObject *bytes_obj, PyObject *byteorder, int
 #ifndef PCC_GC_BACKEND4_ZPAGE_SPAN_CARD_BYTES
 #define PCC_GC_BACKEND4_ZPAGE_SPAN_CARD_BYTES 512
 #endif
-int64_t   pcc_gc_backend4_zpage_unregister_owner_payload_span(PyObject *owner, void *base);
-int64_t   pcc_gc_backend4_zpage_retarget_owner_payload_span(PyObject *owner, void *old_base, void *new_base, int64_t size_bytes);
 int64_t   pcc_gc_scheduler_root_count(void);
 int64_t   pcc_gc_frame_root_slot_count(void);
 int64_t   pcc_gc_continuation_root_slot_count(void);
@@ -1175,11 +1163,8 @@ int64_t   py_str_endswith(PyObject *s, PyObject *suffix);
 int64_t   py_str_tailmatch_range(PyObject *s, PyObject *needle,
                                 int64_t start, int64_t end, int64_t suffix);
 PyObject *py_chr_from_i64(int64_t codepoint);
-PyObject *py_json_loads(PyObject *text);
 /* Private AST sidecar parser: NEW dict / NEW None (unsupported) / NULL + error. */
 PyObject *pcc_json_try_loads_owned_ast(PyObject *text);
-PyObject *py_json_dumps(PyObject *obj);
-PyObject *py_json_dumps_ex(PyObject *obj, int64_t sort_keys);
 PyObject *py_copy_copy(PyObject *o);
 PyObject *py_copy_deepcopy(PyObject *o);
 PyObject *py_os_urandom(PyObject *n);
@@ -2202,9 +2187,6 @@ int64_t py_subprocess_run_timeout(
 );
 PyObject *py_os_listdir(PyObject *path);
 PyObject *py_shlex_split(PyObject *text);
-PyObject *py_shutil_which(PyObject *name);
-PyObject *py_shutil_which_path(PyObject *name, PyObject *path);
-PyObject *py_shutil_rmtree(PyObject *path, int32_t ignore_errors);
 PyObject *py_time_monotonic(void);
 PyObject *py_time_perf_counter(void);
 PyObject *py_time_time(void);

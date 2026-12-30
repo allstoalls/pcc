@@ -1,9 +1,9 @@
 """How a batch is chosen, held, cleared and freed, translated from the runtime's source.
 
 Written by ``python -m pcc.proof.extract disposal``. Do not edit: change
-``freestanding_gc_backend0_slots.py`` or
+``freestanding_gc_cycle_slots.py`` or
 ``freestanding_gc_sweep_slots.py`` or
-``freestanding_gc_backend0_collector.py`` and write it again. The names of globals are in ``collector_source.py``.
+``freestanding_gc_cycle_collector.py`` and write it again. The names of globals are in ``collector_source.py``.
 
 These functions are the counted-reference and direct-disposal projection
 of the loops of ``_collect``. Classes and C-extension tags are deferred
@@ -15,7 +15,7 @@ counted owner into the private deferred-drop FIFO (proved separately in
 This is the
 rest of it:
 
-    @c_abi_export('pcc_gc_backend0_collect_impl')
+    @c_abi_export('pcc_gc_cycle_collect_impl')
     def _collect(pairs, candidate_count: i64) -> i64:
         collecting_slot = global_addr('py_gc_collecting')
         if atomic_load_i32(collecting_slot, 0, 'acquire') != 0:
@@ -62,11 +62,11 @@ rest of it:
             pcc_gc_record_collection_stw_pause(collection_stw_start, pcc_platform_monotonic_us())
             pcc_resume_world()
             return 0
-        pcc_gc_backend0_cext_edge_mode(1)
+        pcc_gc_cycle_cext_edge_mode(1)
         _recompute_reachability()
         count = collect_select(tracked, unreachable)
         count = _filter_exported_views(unreachable, count)
-        raw_seen: i64 = pcc_gc_backend0_cext_edge_mode(0)
+        raw_seen: i64 = pcc_gc_cycle_cext_edge_mode(0)
         collect_flag(count, unreachable)
         user_code = collect_hold(count, unreachable)
         deferred_drops = stack_alloc(16)
@@ -174,16 +174,16 @@ from pcc.proof.prelude import And, Both, Tt, Unit
 from pcc.proof.runtime import Int, Nat, nonneg
 
 
-def pcc_gc_backend0_is_unreachable(w: World, m: Memory, o: Ptr) -> Out[Int]:
+def pcc_gc_cycle_is_unreachable(w: World, m: Memory, o: Ptr) -> Out[Int]:
     return (Done(m, nonneg(0)) if (is_null(o) or is_tagged(o)) else bind(Done(m, w.node_of(o)), lambda m: lambda node: bind(in_collection(w, m, node), lambda m: lambda t1: (Done(m, nonneg(0)) if (t1 == nonneg(0)) else bind(load_i32(m, node, 16), lambda m: lambda t2: (Done(m, nonneg(1)) if flags_zero(flags_and(t2, Bits(True, False, False, False, False, False, False))) else Done(m, nonneg(0))))))))
 
 
-def pcc_gc_backend0_clear_slot(w: World, m: Memory, slot: Ptr, role: Int, context: Ptr) -> Out[Unit]:
-    return (Done(m, Tt()) if (not (role == nonneg(1))) else bind(load_ptr(m, slot, 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda child: bind(store(m, slot, 0, Link(Null())), lambda m: lambda _: (Done(m, Tt()) if (is_null(child) or is_tagged(child)) else bind(pcc_gc_backend0_is_unreachable(w, m, child), lambda m: lambda t2: bind((bind(load_number(m, child, 8), lambda m: lambda t3: Done(m, (not deferred_kind(t3)))) if (not (t2 == nonneg(0))) else Done(m, False)), lambda m: lambda t4: (Done(m, Tt()) if t4 else bind(release(m, child), lambda m: lambda _: Done(m, Tt()))))))))))
+def pcc_gc_cycle_clear_slot(w: World, m: Memory, slot: Ptr, role: Int, context: Ptr) -> Out[Unit]:
+    return (Done(m, Tt()) if (not (role == nonneg(1))) else bind(load_ptr(m, slot, 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda child: bind(store(m, slot, 0, Link(Null())), lambda m: lambda _: (Done(m, Tt()) if (is_null(child) or is_tagged(child)) else bind(pcc_gc_cycle_is_unreachable(w, m, child), lambda m: lambda t2: bind((bind(load_number(m, child, 8), lambda m: lambda t3: Done(m, (not deferred_kind(t3)))) if (not (t2 == nonneg(0))) else Done(m, False)), lambda m: lambda t4: (Done(m, Tt()) if t4 else bind(release(m, child), lambda m: lambda _: Done(m, Tt()))))))))))
 
 
-def pcc_gc_backend0_clear_referents(w: World, m: Memory, obj: Ptr) -> Out[Unit]:
-    return (Done(m, Tt()) if (is_null(obj) or is_tagged(obj)) else bind(load_number(m, obj, 8), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda tag: bind(visit_slots(lambda m: lambda slot: lambda role: pcc_gc_backend0_clear_slot(w, m, slot, role, Null()), m, w.slots_of(obj)), lambda m: lambda _: bind(Done(m, nonneg(1)), lambda m: lambda handled: bind((Done(m, Tt()) if (not (handled == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, Tt())))))))
+def pcc_gc_cycle_clear_referents(w: World, m: Memory, obj: Ptr) -> Out[Unit]:
+    return (Done(m, Tt()) if (is_null(obj) or is_tagged(obj)) else bind(load_number(m, obj, 8), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda tag: bind(visit_slots(lambda m: lambda slot: lambda role: pcc_gc_cycle_clear_slot(w, m, slot, role, Null()), m, w.slots_of(obj)), lambda m: lambda _: bind(Done(m, nonneg(1)), lambda m: lambda handled: bind((Done(m, Tt()) if (not (handled == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, Tt())))))))
 
 
 def collect_select_loop1(fuel: Nat, w: World, m: Memory, tracked: Int, unreachable: Ptr, count: Int, index: Int) -> Out[Int]:
@@ -247,7 +247,7 @@ def collect_clear_loop1(fuel: Nat, w: World, m: Memory, count: Int, unreachable:
         case 0:
             return Unfinished()
         case _:
-            return (bind(load_ptr(m, item(unreachable, (i * nonneg(8))), 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda node: bind((bind(load_ptr(m, node, 0), lambda m: lambda t2: Done(m, (not is_null(t2)))) if (not is_null(node)) else Done(m, False)), lambda m: lambda t3: bind((bind(load_i32(m, node, 16), lambda m: lambda t4: bind(store(m, node, 16, State(flags_and(t4, flags_not(Bits(False, False, False, True, True, True, False))))), lambda m: lambda _: Done(m, Tt()))) if t3 else Done(m, Tt())), lambda m: lambda _: bind((bind(load_ptr(m, node, 0), lambda m: lambda t5: bind((bind(load_i32(m, node, 16), lambda m: lambda t6: Done(m, flags_zero(flags_and(t6, Bits(True, False, False, False, False, False, False))))) if (not is_null(t5)) else Done(m, False)), lambda m: lambda t7: Done(m, t7))) if (not is_null(node)) else Done(m, False)), lambda m: lambda t8: bind((bind(load_ptr(m, node, 0), lambda m: lambda t9: bind(Done(m, t9), lambda m: lambda obj: bind(pcc_gc_backend0_clear_referents(w, m, obj), lambda m: lambda _: Done(m, Tt())))) if t8 else Done(m, Tt())), lambda m: lambda _: bind(Done(m, (i + nonneg(1))), lambda m: lambda i: collect_clear_loop1(fuel - 1, w, m, count, unreachable, i)))))))) if (i < count) else Done(m, Tt()))
+            return (bind(load_ptr(m, item(unreachable, (i * nonneg(8))), 0), lambda m: lambda t1: bind(Done(m, t1), lambda m: lambda node: bind((bind(load_ptr(m, node, 0), lambda m: lambda t2: Done(m, (not is_null(t2)))) if (not is_null(node)) else Done(m, False)), lambda m: lambda t3: bind((bind(load_i32(m, node, 16), lambda m: lambda t4: bind(store(m, node, 16, State(flags_and(t4, flags_not(Bits(False, False, False, True, True, True, False))))), lambda m: lambda _: Done(m, Tt()))) if t3 else Done(m, Tt())), lambda m: lambda _: bind((bind(load_ptr(m, node, 0), lambda m: lambda t5: bind((bind(load_i32(m, node, 16), lambda m: lambda t6: Done(m, flags_zero(flags_and(t6, Bits(True, False, False, False, False, False, False))))) if (not is_null(t5)) else Done(m, False)), lambda m: lambda t7: Done(m, t7))) if (not is_null(node)) else Done(m, False)), lambda m: lambda t8: bind((bind(load_ptr(m, node, 0), lambda m: lambda t9: bind(Done(m, t9), lambda m: lambda obj: bind(pcc_gc_cycle_clear_referents(w, m, obj), lambda m: lambda _: Done(m, Tt())))) if t8 else Done(m, Tt())), lambda m: lambda _: bind(Done(m, (i + nonneg(1))), lambda m: lambda i: collect_clear_loop1(fuel - 1, w, m, count, unreachable, i)))))))) if (i < count) else Done(m, Tt()))
 
 
 def collect_clear(fuel: Nat, w: World, m: Memory, count: Int, unreachable: Ptr) -> Out[Unit]:

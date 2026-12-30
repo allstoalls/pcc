@@ -53,12 +53,10 @@ main()
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        run = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=15,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        growth = list(map(int, run.stdout.split()))
-        if backend == 0:
-            assert all(value < 16384 for value in growth), growth
+    run = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=15,
+        env=dict(os.environ),
+    )
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    growth = list(map(int, run.stdout.split()))
+    assert all(value < 16384 for value in growth), growth

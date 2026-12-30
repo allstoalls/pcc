@@ -121,7 +121,7 @@ def _pcc(tmp_path, compiler, archive, backends):
             capture_output=True,
             text=True,
             timeout=60,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
+            env=dict(os.environ),
         )
         assert ran.returncode == 0, f"GC{backend}: {ran.stderr}"
         outputs.append(ran.stdout)

@@ -203,10 +203,9 @@ def receiver_binaries(tmp_path_factory):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("collector", (0,))
 @pytest.mark.parametrize("shape", ("ownership", "side_effects"))
-def test_chained_method_receivers_match_python(receiver_binaries, shape, collector):
+def test_chained_method_receivers_match_python(receiver_binaries, shape):
     binary, expected = receiver_binaries[shape]
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                            env=dict(os.environ, PCC_GC_BACKEND=str(collector)))
+                            env=dict(os.environ))
     assert (result.returncode, result.stdout, result.stderr) == (0, expected, "")

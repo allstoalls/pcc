@@ -328,22 +328,20 @@ def test_sequential_tcp_gc_matrix(
         str(executable),
         ir_scaffold_mode="on",
     )
-    for backend in (0,):
-        environment = dict(os.environ)
-        environment.pop("LC_ALL", None)
-        environment["PCC_GC_BACKEND"] = str(backend)
-        ran = subprocess.run(
-            [str(executable)],
-            cwd=REPO,
-            env=environment,
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        assert ran.returncode == 0, (
-            "GC" + str(backend) + ": " + ran.stdout + ran.stderr
-        )
-        _assert_echo(ran.stdout)
+    environment = dict(os.environ)
+    environment.pop("LC_ALL", None)
+    ran = subprocess.run(
+        [str(executable)],
+        cwd=REPO,
+        env=environment,
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert ran.returncode == 0, (
+        "GC0: " + ran.stdout + ran.stderr
+    )
+    _assert_echo(ran.stdout)
 
 
 @pytest.mark.integration
@@ -380,18 +378,16 @@ def test_current_pcc1_self_no_libpython_sequential_tcp_echo(
         timeout=600,
     )
     assert built.returncode == 0, built.stdout + built.stderr
-    for backend in (0,):
-        run_environment = dict(environment)
-        run_environment["PCC_GC_BACKEND"] = str(backend)
-        ran = subprocess.run(
-            [str(executable)],
-            cwd=REPO,
-            env=run_environment,
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        assert ran.returncode == 0, (
-            "GC" + str(backend) + ": " + ran.stdout + ran.stderr
-        )
-        _assert_echo(ran.stdout)
+    run_environment = dict(environment)
+    ran = subprocess.run(
+        [str(executable)],
+        cwd=REPO,
+        env=run_environment,
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert ran.returncode == 0, (
+        "GC0: " + ran.stdout + ran.stderr
+    )
+    _assert_echo(ran.stdout)

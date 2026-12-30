@@ -18,7 +18,7 @@ from tests.python.runtime_body_model import (
 from tests.python.test_gc0_weakref_batch import SOURCE, WeakBatch
 
 
-COLLECTOR = SOURCE.with_name("freestanding_gc_backend0_collector.py")
+COLLECTOR = SOURCE.with_name("freestanding_gc_cycle_collector.py")
 REACHABLE = 1
 SUBSET = 4
 FINALIZED_ZERO = 8
@@ -70,24 +70,24 @@ class LateWeakrefCollection(WeakBatch):
             pcc_gc_tracked_materialize=lambda: 0,
             py_user_del_pending=lambda obj: int(obj in self.finalizers and not self.load(obj, 12) & 4),
             pcc_capi_cext_finalize_pending=lambda obj: 0,
-            pcc_gc_backend0_cext_edge_mode=lambda enabled: 0,  # no extension values in this model
+            pcc_gc_cycle_cext_edge_mode=lambda enabled: 0,  # no extension values in this model
             pcc_thread_world_release_held=self.release_for_user_code,
             pcc_thread_world_reacquire_held=self.reacquire_after_user_code,
             pcc_gc_tracked_dematerialize=lambda owned: None,
             py_gc_index_find=lambda obj: self.index.get(obj, 0),
             py_gc_index_remove=lambda obj: self.index.pop(obj),
             pcc_gc_default_unlink_tracked_node=self.unlink_node,
-            pcc_gc_backend0_visit_subtract=self.subtract,
-            pcc_gc_backend0_mark_reachable=self.mark,
-            pcc_gc_backend0_clear_referents=self.clear_referents,
-            pcc_gc_visit_native_root_frames=lambda kind, flags: 0,
+            pcc_gc_cycle_visit_subtract=self.subtract,
+            pcc_gc_cycle_mark_reachable=self.mark,
+            pcc_gc_cycle_clear_referents=self.clear_referents,
+            pcc_gc_visit_native_root_frames=lambda: 0,
             pcc_capi_is_cext_type_tag=lambda tag: 0,
             py_user_del_dispatch=self.finalize,
             pcc_gc_note_object_freeing=lambda obj: None,
             _dealloc_unreachable=self.disposed.append,
         )
         load_functions(COLLECTOR.with_name("freestanding_gc_sweep_slots.py"), {
-            "pcc_gc_backend0_direct_dispose_tag",
+            "pcc_gc_cycle_direct_dispose_tag",
         }, self.ns, local_helpers=False)
         load_functions(COLLECTOR.with_name("freestanding_gc_tracking.py"), {
             "pcc_gc_default_table_release_held", "pcc_gc_default_table_reacquire_held",
@@ -96,7 +96,7 @@ class LateWeakrefCollection(WeakBatch):
         load_functions(
             COLLECTOR,
             {"_collect", "_recompute_reachability", "_recheck_batch",
-             "pcc_gc_backend0_is_weak_candidate"},
+             "pcc_gc_cycle_is_weak_candidate"},
             self.ns,
         )
         actual_recompute = self.ns["_recompute_reachability"]
@@ -117,7 +117,7 @@ class LateWeakrefCollection(WeakBatch):
             assert self.stopped
             candidates = {
                 obj for obj in self.index
-                if self.ns["pcc_gc_backend0_is_weak_candidate"](obj)
+                if self.ns["pcc_gc_cycle_is_weak_candidate"](obj)
             }
             def effects():
                 # Returning a late ref to the ordinary list relinks it; that
@@ -232,7 +232,7 @@ class LateWeakrefCollection(WeakBatch):
             self.add_node(wr, [])
 
     def in_scope(self, node):
-        return not self.global_load("pcc_gc_backend0_subset_active") or (
+        return not self.global_load("pcc_gc_cycle_subset_active") or (
             self.load(node, 16) & SUBSET
         )
 
@@ -314,8 +314,8 @@ class LateWeakrefCollection(WeakBatch):
             result = self.ns["_collect"](pairs, len(candidates))
         assert not self.stopped
         assert self.global_load("py_gc_collecting") == 0
-        assert self.global_load("pcc_gc_backend0_subset_active") == 0
-        assert self.global_load("pcc_gc_backend0_subset_pairs") == 0
+        assert self.global_load("pcc_gc_cycle_subset_active") == 0
+        assert self.global_load("pcc_gc_cycle_subset_pairs") == 0
         for node in self.index.values():
             assert self.load(node, 16) & (SUBSET | FINALIZED_ZERO | WEAK_CANDIDATE) == 0
         return result

@@ -120,7 +120,6 @@ def _compile(tmp_path: Path, name: str, extra_env: dict[str, str]) -> Path:
 def test_destructured_literal_elements_take_their_own_reference(tmp_path, variant):
     exe = _compile(tmp_path, variant, FLAGS_OFF if variant == "flags_off" else {})
     env = dict(os.environ)
-    env["PCC_GC_BACKEND"] = "0"
     env["PCC_GC_REFCOUNT_PROVENANCE_PROBE"] = "1"
     result = subprocess.run(
         [str(exe)], capture_output=True, text=True, timeout=60, env=env

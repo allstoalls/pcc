@@ -383,17 +383,17 @@ def _archive():
     return archive
 
 
-def _environment(archive, backend):
+def _environment(archive):
     env = {key: value for key, value in os.environ.items() if not key.startswith(('PCC_', 'DYLD_'))}
     env.update(PCC_WITH_THREADS='1', PCC_REFCOUNT_KIND='atomic',
                PCC_RUNTIME_ARCHIVE=str(archive), PCC_RUNTIME_CC='/usr/bin/false',
-               PCC_SELF_LINK='pcc', PCC_GC_BACKEND=str(backend))
+               PCC_SELF_LINK='pcc')
     env.pop('LC_ALL', None)
     return env
 
 
 def _run(binary, archive, backend, expected):
-    result = subprocess.run([str(binary)], env=_environment(archive, backend),
+    result = subprocess.run([str(binary)], env=_environment(archive),
                             capture_output=True, text=True, timeout=45)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == expected, result.stdout + result.stderr

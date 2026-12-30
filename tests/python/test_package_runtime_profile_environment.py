@@ -62,7 +62,7 @@ def test_llvm_and_self_backend_owners_share_one_environment(tmp_path):
 
 
 def test_runtime_profile_reports_declared_axes():
-    profile = runtime_profile(dict(COMBINED_PROFILE, PCC_GC_BACKEND="4"))
+    profile = runtime_profile(dict(COMBINED_PROFILE))
     assert profile["schema"] == RUNTIME_PROFILE_SCHEMA
     assert profile["values"] == COMBINED_PROFILE
     assert runtime_profile({})["values"] == {

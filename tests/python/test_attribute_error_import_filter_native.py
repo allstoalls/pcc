@@ -142,11 +142,10 @@ def test_attribute_error_filter_native(
         str(source), str(output), backend="self", ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        result = subprocess.run(
-            [str(output)], cwd=tmp_path, capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, EXPECTED + CONTRACT_EXPECTED + f"GC {backend}\n", "",
-        ), backend
+    result = subprocess.run(
+        [str(output)], cwd=tmp_path, capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, EXPECTED + CONTRACT_EXPECTED + "GC 0\n", "",
+    )

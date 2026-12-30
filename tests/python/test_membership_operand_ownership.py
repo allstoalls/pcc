@@ -35,13 +35,11 @@ main()
     binary = tmp_path / "membership_owner"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        growth1, growth2 = map(int, run.stdout.split())
-        if backend == 0:
-            assert growth1 < 16384 and growth2 < 16384, (growth1, growth2)
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
+                         env=dict(os.environ))
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    growth1, growth2 = map(int, run.stdout.split())
+    assert growth1 < 16384 and growth2 < 16384, (growth1, growth2)
 
 
 def test_membership_tuple_literal_evaluates_once_in_order_and_short_circuits(
@@ -126,8 +124,7 @@ main()
     binary = tmp_path / "membership_errors"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        assert run.stdout == "1\n3\nTrue\n4\n", (backend, run.stdout)
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
+                         env=dict(os.environ))
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    assert run.stdout == "1\n3\nTrue\n4\n", run.stdout

@@ -213,10 +213,9 @@ def test_dict_root_snapshot_native_all_gc(tmp_path, threaded_pcc_runtime_archive
     binary = source.with_suffix("")
     compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=40,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc), PATH="/nonexistent"))
-        (tmp_path / ("gc" + str(gc) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("gc" + str(gc) + ".stderr")).write_text(result.stderr)
-        assert result.returncode == 0, (gc, result.stdout, result.stderr)
-        assert result.stdout == "DICT_ROOT_SNAPSHOT_OK\n"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=40,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    (tmp_path / ("gc0.stdout")).write_text(result.stdout)
+    (tmp_path / ("gc0.stderr")).write_text(result.stderr)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "DICT_ROOT_SNAPSHOT_OK\n"

@@ -112,9 +112,8 @@ def dunder_binary(tmp_path_factory):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("collector", (0,))
-def test_direct_special_calls_retire_owned_receivers(dunder_binary, collector):
+def test_direct_special_calls_retire_owned_receivers(dunder_binary):
     binary, expected = dunder_binary
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                            env=dict(os.environ, PCC_GC_BACKEND=str(collector)))
+                            env=dict(os.environ))
     assert (result.returncode, result.stdout, result.stderr) == (0, expected, "")

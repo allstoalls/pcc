@@ -84,5 +84,5 @@ def test_generational_collection_matches_cpython_on_the_fused_collector(tmp_path
                                text=True, timeout=60)
     assert reference.returncode == 0, reference.stderr
     result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
-                            env=dict(os.environ, PCC_GC_BACKEND="0"))
+                            env=dict(os.environ))
     assert (result.returncode, result.stdout) == (0, reference.stdout), result.stderr

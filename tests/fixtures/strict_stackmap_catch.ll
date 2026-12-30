@@ -22,7 +22,7 @@ entry:
   %err.empty.owner.5657.88 = alloca ptr
   store ptr null, ptr %err.empty.owner.5657.88
   %handled.context.5663.94 = alloca [2 x ptr]
-  %gc.safepoint.pending.5557.1 = load atomic i32, ptr @pcc_gc_backend4_auto_step_pending acquire, align 4
+  %gc.safepoint.pending.5557.1 = load atomic i32, ptr @pcc_gc_auto_step_pending acquire, align 4
   %gc.safepoint.needed.5558.2 = icmp ne i32 %gc.safepoint.pending.5557.1, 0
   store ptr null, ptr %except.match.slot.5573.11
   %gc.frame.map.ptr.5574.12 = bitcast ptr @.pcc.gc.frame.map.1 to ptr

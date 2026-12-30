@@ -798,7 +798,6 @@ def test_native_win64_home_space_and_rooted_callback(tmp_path, explicit_owned_ru
         save()  # Compile completion must survive interruption during the native run.
         command = [str(executable)]
         environment = dict(os.environ)
-        environment.pop("PCC_GC_BACKEND", None)
         result = run_process_group_timeout(command, env=environment, timeout=10)
         record["executions"].append({
             "command": command, "returncode": result.returncode,

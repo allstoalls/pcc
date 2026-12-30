@@ -124,12 +124,10 @@ def main() -> None:
 main()
 """
 
-@pytest.mark.parametrize("backend", ["0", "3", "4"])
-def test_container_retain_paths_match_cpython(tmp_path, backend, monkeypatch):
+def test_container_retain_paths_match_cpython(tmp_path, monkeypatch):
     """dict/list/tuple/instance/compare/set paths under GC0/GC3/GC4."""
     from pcc.frontends.python.pipeline import compile_python
 
-    monkeypatch.setenv("PCC_GC_BACKEND", backend)
     src = tmp_path / "prog.py"
     exe = tmp_path / "prog.out"
     src.write_text(textwrap.dedent(_PROGRAM).lstrip(), encoding="utf-8")
@@ -144,22 +142,22 @@ def test_container_retain_paths_match_cpython(tmp_path, backend, monkeypatch):
         capture_output=True,
         text=True,
         timeout=240,
-        env={"PCC_GC_BACKEND": backend, "PATH": "/usr/bin:/bin"},
+        env={"PATH": "/usr/bin:/bin"},
     )
-    assert native.returncode == 0, (backend, native.stderr)
+    assert native.returncode == 0, native.stderr
     lines = native.stdout.split()
     assert len(lines) == 3, native.stdout
     # The hammer total is a pure function of the program; CPython is the
     # oracle for it.  62-bit-safe arithmetic throughout.
-    assert lines[0] == "16031621", (backend, lines)
+    assert lines[0] == "16031621", lines
     # Exactly one finalizer must fire when the managed retain is dropped:
     # a leaked retain keeps the canary alive (0), an over-release fires it
     # early relative to the fence (also visible as a crash under GC3/4).
     # Three round-trips: append/subscript, pop, dict.get.  A leaked retain
     # keeps a canary alive (<3); an over-release fires one early relative
     # to the fence (also visible as a crash under GC3/4).
-    assert lines[1] == "3", (backend, lines)
-    assert lines[2] == "done", (backend, lines)
+    assert lines[1] == "3", lines
+    assert lines[2] == "done", lines
 
 
 @pytest.mark.integration
@@ -167,7 +165,6 @@ def test_container_retain_paths_c_mirror(tmp_path, monkeypatch):
     """The C runtime mirror must agree with the pcc-Python port."""
     from pcc.frontends.python.pipeline import compile_python
 
-    monkeypatch.setenv("PCC_GC_BACKEND", "0")
     src = tmp_path / "prog.py"
     exe = tmp_path / "prog.out"
     src.write_text(textwrap.dedent(_PROGRAM).lstrip(), encoding="utf-8")

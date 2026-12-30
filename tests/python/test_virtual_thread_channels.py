@@ -163,16 +163,15 @@ def test_bounded_mpsc_oneshot_select2_sequential_contract(
         str(executable),
         ir_scaffold_mode="on",
     )
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(executable)],
-            text=True,
-            capture_output=True,
-            timeout=30,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent"),
-        )
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        _assert_channel_output(ran.stdout)
+    ran = subprocess.run(
+        [str(executable)],
+        text=True,
+        capture_output=True,
+        timeout=30,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    _assert_channel_output(ran.stdout)
 
 
 @pytest.mark.integration
@@ -213,18 +212,16 @@ def test_current_pcc1_self_no_libpython_channels(
     assert built.returncode == 0, built.stdout + built.stderr
     assert executable.is_file()
 
-    for gc_backend in (0,):
-        run_environment = dict(environment)
-        run_environment["PCC_GC_BACKEND"] = str(gc_backend)
-        ran = subprocess.run(
-            [str(executable)],
-            cwd=REPO,
-            env=run_environment,
-            text=True,
-            capture_output=True,
-            timeout=30,
-        )
-        assert ran.returncode == 0, (
-            "GC" + str(gc_backend) + ": " + ran.stdout + ran.stderr
-        )
-        _assert_channel_output(ran.stdout)
+    run_environment = dict(environment)
+    ran = subprocess.run(
+        [str(executable)],
+        cwd=REPO,
+        env=run_environment,
+        text=True,
+        capture_output=True,
+        timeout=30,
+    )
+    assert ran.returncode == 0, (
+        "GC0: " + ran.stdout + ran.stderr
+    )
+    _assert_channel_output(ran.stdout)

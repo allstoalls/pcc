@@ -432,14 +432,13 @@ def test_c_string_arguments_execute_all_collectors(tmp_path, pcc_runtime_archive
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive),
                    object_inputs=(str(callee),))
     expected = "5\n13\n7\n1\nTrue\nforeign\n13\nTrue\nTrue\nTrue\nlater\nTrue\nTrue\nTrue\n" + "type\n" * 5 + "4\n"
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PCC_GC_BACKEND=str(gc), PCC_GC_MINOR_ALLOC_MAX="4096", PATH="", PCC_HOST_PYTHON="/nonexistent/host-python"))
-        (tmp_path / ("gc" + str(gc) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("gc" + str(gc) + ".stderr")).write_text(result.stderr)
-        assert result.returncode == 0, (gc, result.returncode, result.stdout, result.stderr)
-        assert result.stderr == "", (gc, result.stderr)
-        assert result.stdout == expected, (gc, result.stdout)
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PCC_GC_MINOR_ALLOC_MAX="4096", PATH="", PCC_HOST_PYTHON="/nonexistent/host-python"))
+    (tmp_path / ("gc0.stdout")).write_text(result.stdout)
+    (tmp_path / ("gc0.stderr")).write_text(result.stderr)
+    assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
+    assert result.stderr == "", result.stderr
+    assert result.stdout == expected, result.stdout
 
 
 class _PinModel:

@@ -181,8 +181,7 @@ def test_class_graph_is_reclaimed_by_each_collector(class_graph_binary, backend,
     binary, expected = class_graph_binary
     result = subprocess.run(
         [str(binary)], capture_output=True, text=True, timeout=30,
-        env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend),
-                 PCC_GC_TRACING_ONLY=str(tracing)),
+        env=dict(os.environ, PATH="/nonexistent", PCC_GC_TRACING_ONLY=str(tracing)),
     )
     assert (result.returncode, result.stdout, result.stderr) == (0, expected, ""), (backend, tracing)
 
@@ -294,7 +293,6 @@ main()
     for backend, tracing in ((0, 0),):
         result = subprocess.run(
             [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend),
-                     PCC_GC_TRACING_ONLY=str(tracing)),
+            env=dict(os.environ, PATH="/nonexistent", PCC_GC_TRACING_ONLY=str(tracing)),
         )
         assert (result.returncode, result.stdout, result.stderr) == (0, "1 1\n", ""), (backend, tracing)

@@ -132,13 +132,12 @@ def test_literal_tuple_membership_matches_cpython(
     )
     assert reference.returncode == 0, reference.stderr
     assert "True 2\ncaught boom 1\n" in reference.stdout
-    for backend in (0,):
-        run = subprocess.run(
-            [str(exe)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        assert run.stdout == reference.stdout, backend
+    run = subprocess.run(
+        [str(exe)], capture_output=True, text=True, timeout=60,
+        env=dict(os.environ),
+    )
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    assert run.stdout == reference.stdout
 
 
 def test_membership_needles_and_valuebox_fields_do_not_leak(

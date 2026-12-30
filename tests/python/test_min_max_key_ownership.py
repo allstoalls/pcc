@@ -114,13 +114,12 @@ def test_min_max_key_matches_cpython_under_every_collector(
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert ran.returncode == 0, f"GC{backend}: {ran.stdout}; {ran.stderr}"
-        assert ran.stdout == EXPECTED, f"GC{backend}"
+    ran = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ),
+    )
+    assert ran.returncode == 0, f"{ran.stdout}; {ran.stderr}"
+    assert ran.stdout == EXPECTED, ""
 
 
 _OWNER_PROGRAM = '''import gc
@@ -227,13 +226,11 @@ def test_min_max_key_owners_are_released(
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        created, destroyed, retained = map(int, result.stdout.split())
-        assert created == destroyed == 600
-        if backend == 0:
-            assert retained < 16384, retained
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    created, destroyed, retained = map(int, result.stdout.split())
+    assert created == destroyed == 600
+    assert retained < 16384, retained

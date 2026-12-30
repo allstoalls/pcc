@@ -50,13 +50,12 @@ def test_idle_gc4_steps_do_not_repeat_at_every_safepoint(tmp_path):
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on")
     outputs = {}
-    for collector in ("0", "3", "4"):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120,
-                                env=dict(os.environ, PCC_GC_BACKEND=collector))
-        assert result.returncode == 0, (collector, result.stderr)
-        steps_line, value_line = result.stdout.splitlines()
-        assert value_line == "1 7 67108864", (collector, result.stdout)
-        outputs[collector] = int(steps_line.split()[1])
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120,
+                            env=dict(os.environ))
+    assert result.returncode == 0, result.stderr
+    steps_line, value_line = result.stdout.splitlines()
+    assert value_line == "1 7 67108864", result.stdout
+    outputs["0"] = int(steps_line.split()[1])
     # 16,384 loop back-edges touch the pages; an idle collector may step a
     # few times, not once per back-edge.
     assert outputs["4"] < 64, outputs

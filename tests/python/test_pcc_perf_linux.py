@@ -269,7 +269,7 @@ def test_owned_native_four_task_cohort_emits_four_distinct_sample_streams(tmp_pa
     source = Path(__file__).with_name("fixtures") / "pcc_perf_linux_cohort.c"
     binary = tmp_path / "task_clock_cohort"
     compile_owned_c_with_runtime(source, binary, runtime_archive=explicit_owned_runtime)
-    clean_env = {"PATH": "/nonexistent", "PCC_GC_BACKEND": "0"}
+    clean_env = {"PATH": "/nonexistent"}
     receipts = RING.capture_cooperative_cohort([str(binary)], env=clean_env, expected_tasks=4)
     assert len(receipts) == 4
     assert len({task.tid for task in receipts}) == 4

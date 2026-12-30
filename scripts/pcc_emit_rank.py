@@ -225,7 +225,6 @@ def _run_item(
     if not verify_only:
         command = ["/usr/bin/time", "-lp", "-o", str(time_path), *command]
     environment = os.environ.copy()
-    environment.pop("PCC_GC_BACKEND", None)
     environment.update(
         {
             "PCC_PYTHON_IR_PASSES": "off",

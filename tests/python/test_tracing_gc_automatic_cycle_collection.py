@@ -28,12 +28,10 @@ from tests.python.test_gc0_automatic_cycle_collection import PROGRAM as GC0_PROG
 PROGRAM = GC0_PROGRAM.replace("rounds = 200000", "rounds = 50000")
 
 
-def _environment(backend=None):
+def _environment():
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env.pop("PCC_WITH_THREADS", None)
-    if backend is not None:
-        env["PCC_GC_BACKEND"] = backend
     return env
 
 
@@ -51,7 +49,6 @@ def test_tracing_collectors_collect_cycles_automatically_unless_disabled(tmp_pat
     reference = subprocess.run([sys.executable, "-c", PROGRAM], text=True, capture_output=True, timeout=300)
     assert reference.returncode == 0, reference.stderr
     assert reference.stdout == "enabled True True\ndisabled True True\nthreshold0 True True\n"
-    for backend in ("1", "2", "3", "4"):
-        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=120, env=_environment(backend))
-        assert run.returncode == 0, (backend, run.returncode, run.stderr[-2000:])
-        assert run.stdout == reference.stdout, (backend, run.stdout)
+    run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=120, env=_environment())
+    assert run.returncode == 0, (run.returncode, run.stderr[-2000:])
+    assert run.stdout == reference.stdout, run.stdout

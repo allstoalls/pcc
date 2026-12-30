@@ -446,7 +446,6 @@ def test_canonical_shared_helper_runs_one_native_witness_without_selector(tmp_pa
     calls = []
     archive = tmp_path / "runtime.a"
     archive.write_bytes(b"host-only archive")
-    monkeypatch.setenv("PCC_GC_BACKEND", "4")
 
     def execute(command, *, env, timeout):
         calls.append((command, env, timeout))
@@ -467,7 +466,7 @@ def test_canonical_shared_helper_runs_one_native_witness_without_selector(tmp_pa
     assert len(calls) == 2
     command, env, timeout = calls[1]
     assert command == [str(tmp_path / "program.out")]
-    assert "PCC_GC_BACKEND" not in env and env["PATH"] == "" and timeout == 10
+    assert env["PATH"] == "" and timeout == 10
     record = json.loads((tmp_path / "ownership-regression.json").read_text())
     assert record["schema"] == "pcc.ownership-regression.v2"
     assert "gc_backends" not in record
@@ -507,7 +506,7 @@ def test_shared_helper_runs_absolute_native_paths_with_no_host_fallback(tmp_path
     for gc, (command, env, timeout) in enumerate(calls[1:]):
         assert command == [str(tmp_path / "program.out")]
         assert Path(command[0]).is_absolute()
-        assert "PCC_GC_BACKEND" not in env and env["PATH"] == ""
+        assert env["PATH"] == ""
         assert env["PCC_HOST_PYTHON"] == "/nonexistent/host-python"
         assert env["PCC_HOST_PCC"] == "/nonexistent/host-pcc"
         assert env["PCC_TEST_NO_NATIVE_PROVISIONING"] == env["PCC_NO_AUTO_PCC1"] == "1"
@@ -692,8 +691,7 @@ def test_input_ir_uses_one_compile_and_survives_original_failure(tmp_path, monke
         Path(binary).write_bytes(_elf_image_fixture())
 
     def execute(command, *, env, timeout):
-        backend = env.get("PCC_GC_BACKEND")
-        executions.append(backend)
+        executions.append(command)
         assert timeout == 10
         return subprocess.CompletedProcess(command, 1 if failure == "native" and command[0] == str(tmp_path / "program.out") else 0,
                                            stdout="ok\n", stderr="")
@@ -726,7 +724,7 @@ def test_input_ir_uses_one_compile_and_survives_original_failure(tmp_path, monke
     if failure == "diagnostic-write":
         assert record["error"] == "ValueError: original compiler failure"
         assert record["ir_capture_error"] == "OSError: diagnostic write failed"
-        assert record["status"] == "COMPILE_FAILED" and executions == [None]
+        assert record["status"] == "COMPILE_FAILED" and len(executions) == 1
         assert not (tmp_path / "executable-ir-dump.json").exists()
         return
     evidence = json.loads((tmp_path / "executable-ir-dump.json").read_text())
@@ -738,11 +736,11 @@ def test_input_ir_uses_one_compile_and_survives_original_failure(tmp_path, monke
         assert evidence["compile_error"] == record["error"]
         assert evidence["compiler_completed"] is False and "binary_sha256" not in evidence
         assert evidence["status"] == ("MISSING" if failure == "compile-before-dump" else "INCOMPLETE_COMPILE")
-        assert executions == [None]
+        assert len(executions) == 1
     else:
         assert evidence["status"] == "DUMP_FILES_RETAINED"
         assert record["status"] == ("NATIVE_EXECUTION_FAILED" if failure else "PASS")
-        assert executions == [None, None]
+        assert len(executions) == 2
 
 
 @pytest.mark.parametrize("limit", ("module", "total"))
@@ -1265,7 +1263,6 @@ def test_win64_native_probe_records_one_compile_and_fails_closed(
         "x86_64-unknown-linux-gnu" if failure == "wrong-target" else probe.TARGET))
     runtime["target"] = probe.TARGET
     monkeypatch.setenv("PCC_NATIVE_OBJECT_GATE_RUN_ID", "host-control-run")
-    monkeypatch.setenv("PCC_GC_BACKEND", "4")
     calls, executions = [], []
     expected = tmp_path / "expected"
     expected_path = _win64_receipt(expected, runtime, "host-control-run")
@@ -1300,7 +1297,6 @@ def test_win64_native_probe_records_one_compile_and_fails_closed(
         Path(binary).write_bytes(expected_binary)
 
     def execute(command, *, env, timeout):
-        assert "PCC_GC_BACKEND" not in env
         executions.append((command, env, timeout))
         assert command == [str(work / "win64_home_callback.exe")] and timeout == 10
         running = json.loads((work / "win64-home-callback.json").read_text())
@@ -1344,7 +1340,6 @@ def test_win64_native_probe_records_one_compile_and_fails_closed(
     assert "not persisted" not in json.dumps(progress) and events[0]["detail"] == "not persisted"
     assert "assert result == 616" in probe.MANAGED_CALLBACK_SOURCE
     assert 'assert caller_only[0]["answer"] == 73' in probe.MANAGED_CALLBACK_SOURCE
-    assert "PCC_GC_BACKEND" not in probe.MANAGED_CALLBACK_SOURCE
     assert "pcc_gc_backend" not in probe.MANAGED_CALLBACK_SOURCE
 
 

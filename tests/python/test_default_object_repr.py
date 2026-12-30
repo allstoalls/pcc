@@ -59,11 +59,9 @@ print(id(w) == before, address(w) == id(w))
 """
 
 
-@pytest.mark.parametrize("gc_backend", ["0", "4"])
-def test_default_reprs_and_stable_id_match_cpython(tmp_path, monkeypatch, gc_backend):
+def test_default_reprs_and_stable_id_match_cpython(tmp_path, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python
 
-    monkeypatch.setenv("PCC_GC_BACKEND", gc_backend)
     (tmp_path / "libm.py").write_text(textwrap.dedent(LIB).lstrip(), encoding="utf-8")
     src = tmp_path / "main.py"
     exe = tmp_path / "main.out"

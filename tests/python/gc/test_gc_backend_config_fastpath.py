@@ -33,7 +33,7 @@ def test_note_alloc_reuses_ready_config_and_initializes_once(initialized):
         # The allocation count belongs to the allocator now: no shard write.
         ("pcc_gc_metric_shards", 3 * 128 + 8): 7,
         "pcc_gc_debt_bytes": 100,
-        "pcc_gc_backend4_auto_step_pending": 0,
+        "pcc_gc_auto_step_pending": 0,
     }
     events = []
 
@@ -67,7 +67,7 @@ def test_note_alloc_reuses_ready_config_and_initializes_once(initialized):
     expected = [] if initialized else ["initialize"]
     assert events == expected
     assert memory[("pcc_gc_metric_shards", 3 * 128 + 8)] == 7
-    assert memory["pcc_gc_backend4_auto_step_pending"] == 0
+    assert memory["pcc_gc_auto_step_pending"] == 0
 
 
 def test_pcc_gc_release_skips_backend_query_for_null_and_tagged_ints() -> None:

@@ -64,7 +64,7 @@ def test_go_scalar_slice_group_native_retirement_and_original_cache_values(tmp_p
         os.sched_setaffinity(0,{min(cpus)})
         resource.setrlimit(resource.RLIMIT_AS,(64*1024*1024,64*1024*1024))
     result = subprocess.run([str(executable)], capture_output=True, timeout=10, preexec_fn=limit,
-                            env={**os.environ, "PCC_GC_BACKEND": "0"})
+                            env={**os.environ})
     assert object_identity(ROOT, selected.parent) == identity
     assert hashlib.sha256(local.read_bytes()).hexdigest() == identity["sha256"]
     (tmp_path / "observed.stdout.bin").write_bytes(result.stdout)

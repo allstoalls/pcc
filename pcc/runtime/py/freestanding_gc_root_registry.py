@@ -255,16 +255,6 @@ def pcc_gc_scheduler_root_unlink_locked(node) -> i64:
 def _scheduler_root_unlink(node) -> i64:
     previous = load_ptr(node, 16)
     next_node = load_ptr(node, 8)
-    if ptr_eq(
-        global_load_ptr("pcc_gc_backend3_scheduler_root_scan_cursor"),
-        node,
-    ) != 0:
-        global_store_ptr(
-            "pcc_gc_backend3_scheduler_root_scan_cursor", next_node
-        )
-        store_i64(
-            global_addr("pcc_gc_backend3_scheduler_root_scan_slot"), 0, 0
-        )
     if ptr_is_null(previous) == 0:
         store_ptr(previous, 8, next_node)
     elif ptr_eq(global_load_ptr("pcc_gc_scheduler_root_head"), node) != 0:
@@ -517,16 +507,6 @@ def pcc_gc_continuation_root_unlink_locked(node) -> None:
     """
     next_node = load_ptr(node, 16)
     previous = load_ptr(node, 48)
-    if ptr_eq(
-        global_load_ptr("pcc_gc_backend3_continuation_root_scan_cursor"),
-        node,
-    ) != 0:
-        global_store_ptr(
-            "pcc_gc_backend3_continuation_root_scan_cursor", next_node
-        )
-        store_i64(
-            global_addr("pcc_gc_backend3_frame_root_scan_slot"), 0, 0
-        )
     if ptr_is_null(previous) != 0:
         global_store_ptr("pcc_gc_continuation_root_head", next_node)
     else:

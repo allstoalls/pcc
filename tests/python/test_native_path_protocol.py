@@ -133,16 +133,15 @@ def test_path_protocol_executes_natively(tmp_path, pcc_runtime_archive):
     compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", recursive_stdlib=True,
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run(
-            [str(output)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PCC_PATH_PROTOCOL_CONTROL="intrinsic-ok",
-                     PCC_GC_BACKEND=str(gc), PATH="",
-                     PCC_HOST_PYTHON="/nonexistent/host-python"),
-        )
-        assert result.returncode == 0, f"GC{gc}: " + result.stdout + result.stderr
-        assert result.stderr == "", f"GC{gc}: " + result.stderr
-        assert result.stdout == PATH_PROTOCOL_STDOUT, f"GC{gc}: " + result.stdout
+    result = subprocess.run(
+        [str(output)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PCC_PATH_PROTOCOL_CONTROL="intrinsic-ok",
+                 PATH="",
+                 PCC_HOST_PYTHON="/nonexistent/host-python"),
+    )
+    assert result.returncode == 0, "GC0: " + result.stdout + result.stderr
+    assert result.stderr == "", "GC0: " + result.stderr
+    assert result.stdout == PATH_PROTOCOL_STDOUT, "GC0: " + result.stdout
 
 
 DIAGNOSTIC_SOURCE = '''from pcc.diagnostics.compile_observability import _diagnostic_span_from_compile_args
@@ -192,15 +191,14 @@ def test_diagnostic_span_original_shape_is_not_stubbed(tmp_path):
 def test_diagnostic_span_original_shape_executes_natively(tmp_path, pcc_runtime_archive):
     output = _compile_diagnostic_entry(tmp_path, emit_llvm_only=False,
                                        runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run(
-            [str(output)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PCC_GC_BACKEND=str(gc), PATH="",
-                     PCC_HOST_PYTHON="/nonexistent/host-python"),
-        )
-        assert result.returncode == 0, f"GC{gc}: " + result.stdout + result.stderr
-        assert result.stderr == "", f"GC{gc}: " + result.stderr
-        assert result.stdout == "source.py\npath.py\nTrue\nTrue\n", f"GC{gc}: " + result.stdout
+    result = subprocess.run(
+        [str(output)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="",
+                 PCC_HOST_PYTHON="/nonexistent/host-python"),
+    )
+    assert result.returncode == 0, "GC0: " + result.stdout + result.stderr
+    assert result.stderr == "", "GC0: " + result.stderr
+    assert result.stdout == "source.py\npath.py\nTrue\nTrue\n", "GC0: " + result.stdout
 
 
 def test_os_provider_platform_wrappers_execute_natively(tmp_path, pcc_runtime_archive):
@@ -228,12 +226,11 @@ def check():
     compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", recursive_stdlib=True,
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run(
-            [str(output)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PCC_GC_BACKEND=str(gc), PATH="",
-                     PCC_HOST_PYTHON="/nonexistent/host-python"),
-        )
-        assert result.returncode == 0, f"GC{gc}: " + result.stdout + result.stderr
-        assert result.stderr == "", f"GC{gc}: " + result.stderr
-        assert result.stdout == "True\nTrue\nTrue\nTrue\nTrue\nFalse\nFalse\n", f"GC{gc}: " + result.stdout
+    result = subprocess.run(
+        [str(output)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="",
+                 PCC_HOST_PYTHON="/nonexistent/host-python"),
+    )
+    assert result.returncode == 0, "GC0: " + result.stdout + result.stderr
+    assert result.stderr == "", "GC0: " + result.stderr
+    assert result.stdout == "True\nTrue\nTrue\nTrue\nTrue\nFalse\nFalse\n", "GC0: " + result.stdout

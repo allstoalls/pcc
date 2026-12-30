@@ -5,13 +5,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 extern void *pcc_gc_full_state;
-extern void *pcc_gc_backend0_full_find(PyObject *,int64_t);
-extern int64_t pcc_gc_backend0_full_scan(void *,void *,int64_t,int64_t,int64_t);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
+extern void *pcc_gc_cycle_full_find(PyObject *,int64_t);
+extern int64_t pcc_gc_cycle_full_scan(void *,void *,int64_t,int64_t,int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
 extern void pcc_gc_young_request_set(int64_t);
 extern void pcc_py_gc_minor_graph_lock(void);
 extern void pcc_py_gc_minor_graph_unlock(void);
@@ -87,17 +87,17 @@ int main(int argc,char **argv) {
     if(!py_gc_is_tracked(r[1])||!py_gc_is_tracked(r[2])||!py_gc_is_tracked(r[3]))return 8;
     r[6]=py_abc_metaclass();
     if(!r[6]||py_gc_collect()!=0)return 9;
-    pcc_gc_backend0_full_set_concurrent(0);
-    pcc_gc_backend0_full_set_slice_us(0);
+    pcc_gc_cycle_full_set_concurrent(0);
+    pcc_gc_cycle_full_set_slice_us(0);
     py_gc_enable();
-    if(!pcc_gc_backend0_full_begin())return 10;
-    for(int i=0;i<20000&&pcc_gc_backend0_full_counter(3)==1;++i)pcc_gc_backend0_full_step();
-    if(pcc_gc_backend0_full_counter(3)!=2)return 11;
+    if(!pcc_gc_cycle_full_begin())return 10;
+    for(int i=0;i<20000&&pcc_gc_cycle_full_counter(3)==1;++i)pcc_gc_cycle_full_step();
+    if(pcc_gc_cycle_full_counter(3)!=2)return 11;
     for(int i=1;i<=5;++i) {
         pcc_py_gc_minor_graph_lock();
-        void *node=pcc_gc_backend0_full_find(r[i],1);
+        void *node=pcc_gc_cycle_full_find(r[i],1);
         if(!node)return 12;
-        int64_t result=pcc_gc_backend0_full_scan(pcc_gc_full_state,node,0,0,1);
+        int64_t result=pcc_gc_cycle_full_scan(pcc_gc_full_state,node,0,0,1);
         pcc_py_gc_minor_graph_unlock();
         if((result==-2)!=(expected&&i<=3))return 13+i;
         if(!expected&&i==1&&result!=128)return 19;
@@ -114,12 +114,12 @@ int main(int argc,char **argv) {
     if(!r[7])return 22;
     py_list_append(r[7],r[7]);
     if(py_gc_collect()!=0)return 23;
-    pcc_gc_backend0_full_set_concurrent(1);
-    pcc_gc_backend0_full_set_slice_us(0);
-    int64_t cycles=pcc_gc_backend0_full_counter(0);
-    if(!pcc_gc_backend0_full_begin())return 24;
-    for(int i=0;i<1000000&&!pcc_gc_backend0_full_counter(4);++i)pcc_thread_safepoint();
-    if(!pcc_gc_backend0_full_counter(4))return 25;
+    pcc_gc_cycle_full_set_concurrent(1);
+    pcc_gc_cycle_full_set_slice_us(0);
+    int64_t cycles=pcc_gc_cycle_full_counter(0);
+    if(!pcc_gc_cycle_full_begin())return 24;
+    for(int i=0;i<1000000&&!pcc_gc_cycle_full_counter(4);++i)pcc_thread_safepoint();
+    if(!pcc_gc_cycle_full_counter(4))return 25;
     /* A real class metaclass retaining store, first function member-dict
        publication, and remaining tuple slot initialization. */
     py_class_set_metaclass(r[3],r[6]);
@@ -130,12 +130,12 @@ int main(int argc,char **argv) {
         if(i%32==0)pcc_thread_safepoint();
     }
     pcc_gc_store_root(&r[7],NULL);
-    for(int i=0;i<20000&&pcc_gc_backend0_full_counter(3);++i) {
+    for(int i=0;i<20000&&pcc_gc_cycle_full_counter(3);++i) {
         if(py_obj_setattr(r[2],"payload",(i&1)?r[0]:py_None)!=0)return 27;
         if(py_obj_setattr(r[3],"payload",(i&1)?r[0]:py_None)!=0)return 28;
-        pcc_gc_backend0_full_step();pcc_thread_safepoint();
+        pcc_gc_cycle_full_step();pcc_thread_safepoint();
     }
-    if(pcc_gc_backend0_full_counter(3)||pcc_gc_backend0_full_counter(0)!=cycles+1)return 29;
+    if(pcc_gc_cycle_full_counter(3)||pcc_gc_cycle_full_counter(0)!=cycles+1)return 29;
     if(py_obj_setattr(r[2],"payload",r[0])!=0||py_obj_setattr(r[3],"payload",r[0])!=0)return 30;
     PyObject *f=py_obj_getattr(r[2],"payload"),*c=py_obj_getattr(r[3],"payload"),*m=py_class_metaclass(r[3]);
     if(f!=r[0]||c!=r[0]||m!=r[6])return 31;

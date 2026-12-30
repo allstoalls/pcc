@@ -2887,37 +2887,6 @@ CELL_LOCATE_CELL = 8
 CELL_LOCATE_BYTES = 16
 
 
-@c_abi_export("pcc_allocator_record_span_page")
-def pcc_allocator_record_span_page(span: c_ptr) -> c_ptr:
-    """A listed span's GC page header, just after its records; its two mark
-    bitmaps follow it (pcc_allocator_record_span_mark_words words each)."""
-    records_bits: i64 = atomic_load_i64(span, SPAN_NODE_RECORDS_OFFSET, "acquire")
-    if records_bits == 0:
-        return null()
-    return int_to_ptr(records_bits + load_i64(span, 24) * OBJECT_NODE_RECORD_BYTES)
-
-
-@c_abi_export("pcc_allocator_record_span_mark_words")
-def pcc_allocator_record_span_mark_words(span: c_ptr) -> i64:
-    return (load_i64(span, 24) + 63) // 64
-
-
-@c_abi_export("pcc_allocator_object_cell_span")
-def pcc_allocator_object_cell_span(ptr) -> c_ptr:
-    """The span of an exact object-family cell with a record array, else
-    NULL. Reads only, like pcc_allocator_object_node_record_find."""
-    if ptr_is_null(ptr) != 0:
-        return null()
-    span = _granule_radix_span_probe(
-        logical_shift_right_i64(ptr_diff(ptr, null()), 12)
-    )
-    if _object_cell_number(span, ptr) < 0:
-        return null()
-    if atomic_load_i64(span, SPAN_NODE_RECORDS_OFFSET, "acquire") == 0:
-        return null()
-    return span
-
-
 @c_abi_export("pcc_gc_granule_object_publish")
 def pcc_gc_granule_object_publish(ptr) -> i64:
     """Publish a fully initialized object-family slot.

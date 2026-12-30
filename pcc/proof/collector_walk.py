@@ -26,7 +26,7 @@ from pcc.proof.collector_seeds import (
     Seeded, Seeds, act, asks, fuel_left, fuel_room, fuel_same, leaves_twice, no_fuel_left, sees_twice, visit_node, visits_node, wanted,
 )
 from pcc.proof.collector_source import (
-    pcc_gc_backend0_visit_subtract, recompute_reachability_loop1, recompute_reachability_loop2, recompute_reachability_loop3,
+    pcc_gc_cycle_visit_subtract, recompute_reachability_loop1, recompute_reachability_loop2, recompute_reachability_loop3,
     recompute_subset_loop1, recompute_subset_loop2, recompute_subset_loop3, subset_node,
 )
 from pcc.proof.collector_verdict import held_flag_kept, listed

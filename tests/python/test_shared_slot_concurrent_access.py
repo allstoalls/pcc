@@ -151,11 +151,9 @@ def shared_slot_program(tmp_path_factory, threaded_pcc_runtime_archive):
 @pytest.mark.parametrize("shape", ("field", "mixed", "cell"))
 def test_shared_slot_rebound_while_read_on_four_carriers(shared_slot_program, shape):
     expected = f"{shape} [0, 1, 2, 0, 0, 0] 2\n"
-    for backend in (0,):
-        for attempt in range(3):
-            ran = subprocess.run([str(shared_slot_program), shape], capture_output=True,
-                                 text=True, timeout=120,
-                                 env=dict(os.environ, PATH="/nonexistent",
-                                          PCC_GC_BACKEND=str(backend)))
-            assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected, ""), (
-                shape, backend, attempt)
+    for attempt in range(3):
+        ran = subprocess.run([str(shared_slot_program), shape], capture_output=True,
+                             text=True, timeout=120,
+                             env=dict(os.environ, PATH="/nonexistent"))
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected, ""), (
+            shape, attempt)

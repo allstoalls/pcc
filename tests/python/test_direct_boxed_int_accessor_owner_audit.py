@@ -194,7 +194,7 @@ def test_native_accessor_baseline(
     path = tmp_path / "refcount.jsonl"
     observed = run_process_group_timeout(
         [str(tmp_path / "program.out")],
-        env={**os.environ, "PCC_GC_BACKEND": "0", "PCC_LOG": "refcount",
+        env={**os.environ, "PCC_LOG": "refcount",
              "PCC_LOG_FORMAT": "json", "PCC_LOG_FILE": str(path)},
         timeout=10,
     )

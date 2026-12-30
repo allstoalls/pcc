@@ -95,7 +95,7 @@ def test_descriptor_dealloc_is_a_signature_exact_freestanding_boundary():
 def test_every_refcount_and_gc_dispatch_owns_descriptor_deallocation():
     py_dispatchers = (
         "py_obj_dealloc.py",
-        "freestanding_gc_backend0_collector.py",
+        "freestanding_gc_cycle_collector.py",
     )
     for filename in py_dispatchers:
         source = (RUNTIME / "py" / filename).read_text(encoding="utf-8")
@@ -103,7 +103,7 @@ def test_every_refcount_and_gc_dispatch_owns_descriptor_deallocation():
             assert tag in source.lower(), filename + " omits " + tag
         assert "py_descriptor_dealloc" in source
     # The exact cycle verdict and the ordinary typed deallocator both own destruction.
-    collector = (RUNTIME / "py" / "freestanding_gc_backend0_collector.py").read_text(encoding="utf-8")
+    collector = (RUNTIME / "py" / "freestanding_gc_cycle_collector.py").read_text(encoding="utf-8")
     assert "py_descriptor_dealloc(obj)" in collector.split("def _dealloc_unreachable(", 1)[1]
     dealloc = (RUNTIME / "py" / "py_obj_dealloc.py").read_text(encoding="utf-8")
     typed = dealloc.split('@c_abi_export("pcc_gc_dealloc_typed")', 1)[1].split(

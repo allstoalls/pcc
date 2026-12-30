@@ -187,16 +187,14 @@ def test_numpy_default_install_then_array_add_without_package_path(tmp_path):
         compile_process.stdout + compile_process.stderr
     )
 
-    for backend in ("0",):
-        run_env = env.copy()
-        run_env["PCC_GC_BACKEND"] = backend
-        run_env["PCC_HOST_PYTHON"] = "/usr/bin/false"
-        run_env.pop("PCC_PACKAGE_CACHE", None)
-        run_process = subprocess.run(
-            [str(app)], text=True, capture_output=True, timeout=60, env=run_env
-        )
-        assert (
-            run_process.returncode == 0
-        ), f"GC{backend}: {run_process.stdout}\n{run_process.stderr}"
-        assert run_process.stdout.splitlines() == [resolved_version, "[2, 3, 4]"]
+    run_env = env.copy()
+    run_env["PCC_HOST_PYTHON"] = "/usr/bin/false"
+    run_env.pop("PCC_PACKAGE_CACHE", None)
+    run_process = subprocess.run(
+        [str(app)], text=True, capture_output=True, timeout=60, env=run_env
+    )
+    assert (
+        run_process.returncode == 0
+    ), f"{run_process.stdout}\n{run_process.stderr}"
+    assert run_process.stdout.splitlines() == [resolved_version, "[2, 3, 4]"]
     _assert_no_libpython(app)

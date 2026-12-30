@@ -69,12 +69,10 @@ main()
 '''
 
 
-def _environment(backend=None):
+def _environment():
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env.pop("PCC_WITH_THREADS", None)
-    if backend is not None:
-        env["PCC_GC_BACKEND"] = backend
     return env
 
 
@@ -90,6 +88,6 @@ def test_gc0_collect_over_deep_live_structures_matches_cpython(tmp_path: Path) -
     assert build.returncode == 0, build.stderr
     reference = subprocess.run([sys.executable, "-c", PROGRAM], text=True, capture_output=True, timeout=120)
     assert reference.returncode == 0, reference.stderr
-    run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=120, env=_environment("0"))
+    run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=120, env=_environment())
     assert run.returncode == 0, (run.returncode, run.stderr[-2000:])
     assert run.stdout == reference.stdout, (run.stdout, reference.stdout)

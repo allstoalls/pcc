@@ -170,36 +170,35 @@ def test_module_vars_namespace_native_five_gc(
     receipt["binary_format"] = _native_format(binary)
     assert receipt["binary_format"] is not None
     receipt["binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
-    for collector in (0,):
-        log = tmp_path / ("gc" + str(collector) + ".gc.jsonl")
-        environment = dict(
-            os.environ, PCC_GC_BACKEND=str(collector), PCC_LOG="gc",
-            PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log), PATH="",
-            PCC_GC_REFCOUNT_PROVENANCE_PROBE="2",
-            PCC_HOST_PYTHON="/nonexistent/host-python", PCC_HOST_PCC="/nonexistent/host-pcc",
-        )
-        environment.pop("LC_ALL", None)
-        row = {"requested_gc": collector, "observed_gc": [], "status": "FAIL", "errors": []}
-        try:
-            row.update(_record_execution(tmp_path, "gc" + str(collector), [str(binary)], environment))
-            assert (row["returncode"], row["stdout"], row["stderr"]) == (0, EXPECTED, "")
-        except Exception as error:
-            row["errors"].append(type(error).__name__ + ": " + str(error))
-            if "returncode" not in row:
-                row.update(command=[str(binary)], returncode=None)
-                for label in ("stdout", "stderr"):
-                    row[label] = _error_output(getattr(error, label, None))
-                    (tmp_path / ("gc" + str(collector) + "." + label)).write_text(row[label])
-        try:
-            row["observed_gc"] = _observed_collectors(log)
-            row["gc_log_sha256"] = hashlib.sha256(log.read_bytes()).hexdigest()
-            assert row["observed_gc"] == [collector]
-        except Exception as error:
-            row["errors"].append(type(error).__name__ + ": " + str(error))
-        row["status"] = "FAIL" if row["errors"] else "PASS"
-        receipt["executions"].append(row)
-        (tmp_path / ("gc" + str(collector) + ".json")).write_text(json.dumps(row, indent=2) + "\n")
-        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+    log = tmp_path / ("gc0.gc.jsonl")
+    environment = dict(
+        os.environ, PCC_LOG="gc",
+        PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log), PATH="",
+        PCC_GC_REFCOUNT_PROVENANCE_PROBE="2",
+        PCC_HOST_PYTHON="/nonexistent/host-python", PCC_HOST_PCC="/nonexistent/host-pcc",
+    )
+    environment.pop("LC_ALL", None)
+    row = {"requested_gc": 0, "observed_gc": [], "status": "FAIL", "errors": []}
+    try:
+        row.update(_record_execution(tmp_path, "gc" + "0", [str(binary)], environment))
+        assert (row["returncode"], row["stdout"], row["stderr"]) == (0, EXPECTED, "")
+    except Exception as error:
+        row["errors"].append(type(error).__name__ + ": " + str(error))
+        if "returncode" not in row:
+            row.update(command=[str(binary)], returncode=None)
+            for label in ("stdout", "stderr"):
+                row[label] = _error_output(getattr(error, label, None))
+                (tmp_path / ("gc0." + label)).write_text(row[label])
+    try:
+        row["observed_gc"] = _observed_collectors(log)
+        row["gc_log_sha256"] = hashlib.sha256(log.read_bytes()).hexdigest()
+        assert row["observed_gc"] == [0]
+    except Exception as error:
+        row["errors"].append(type(error).__name__ + ": " + str(error))
+    row["status"] = "FAIL" if row["errors"] else "PASS"
+    receipt["executions"].append(row)
+    (tmp_path / ("gc0.json")).write_text(json.dumps(row, indent=2) + "\n")
+    receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
     receipt["status"] = (
         "PASS" if all(row["status"] == "PASS" for row in receipt["executions"])
         else "NATIVE_EXECUTION_FAILED"

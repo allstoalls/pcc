@@ -283,12 +283,11 @@ def test_host_emitted_pointer_module_attributes(tmp_path, monkeypatch, explicit_
                          entry_module="storage_entry", backend="self",
                          ir_scaffold_mode=scaffold, runtime_archive=str(explicit_runtime))
     expected = "module-pointer-lifetime-ok\n" if lifetime else "module-pointer-storage-ok\n"
-    for backend in (0,):
-        result = subprocess.run([str(binary), str(backend)], cwd=tmp_path, capture_output=True, text=True,
-                                timeout=30, env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent"))
-        (tmp_path / ("execute-gc" + str(backend) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("execute-gc" + str(backend) + ".stderr")).write_text(result.stderr)
-        assert result.returncode == 0 and result.stdout == expected, (backend, result.stdout, result.stderr)
+    result = subprocess.run([str(binary), "0"], cwd=tmp_path, capture_output=True, text=True,
+                            timeout=30, env=dict(os.environ, PATH="/nonexistent"))
+    (tmp_path / ("execute-gc0.stdout")).write_text(result.stdout)
+    (tmp_path / ("execute-gc0.stderr")).write_text(result.stderr)
+    assert result.returncode == 0 and result.stdout == expected, (result.stdout, result.stderr)
 
 
 def test_unsafe_provider_pointer_is_not_a_managed_mutation_target(tmp_path, monkeypatch, capfd):

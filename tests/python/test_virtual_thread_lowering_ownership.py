@@ -1011,23 +1011,21 @@ def test_vthread_temporary_callback_lifetime_native(
         str(source), str(executable), backend="self",
         ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        log = tmp_path / ("gc" + str(backend) + ".jsonl")
-        ran = subprocess.run(
-            [str(executable)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend),
-                     PCC_LOG="gc", PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log)),
-        )
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        output = ran.stdout.splitlines()
-        assert len(output) == 3 and output[:2] == [str(backend), "17" if failing_argument else "42"]
-        assert sorted(ast.literal_eval(output[2])) == ["callback-drop", "drop"]
-        assert ran.stderr == ""
-        assert log.is_file()
-        observed = {event.fields["value1"] for event in parse_log_lines(log.read_text().splitlines())
-                    if event.fields.get("category") == "gc"
-                    and event.event in ("collect_start", "collect_stop", "collect_end")}
-        assert observed == {backend}
+    log = tmp_path / ("gc0.jsonl")
+    ran = subprocess.run(
+        [str(executable)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent", PCC_LOG="gc", PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log)),
+    )
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    output = ran.stdout.splitlines()
+    assert len(output) == 3 and output[:2] == ["0", "17" if failing_argument else "42"]
+    assert sorted(ast.literal_eval(output[2])) == ["callback-drop", "drop"]
+    assert ran.stderr == ""
+    assert log.is_file()
+    observed = {event.fields["value1"] for event in parse_log_lines(log.read_text().splitlines())
+                if event.fields.get("category") == "gc"
+                and event.event in ("collect_start", "collect_stop", "collect_end")}
+    assert observed == {0}
 
 
 def test_vthread_callback_args_tuple_is_traced_across_each_later_operand() -> None:

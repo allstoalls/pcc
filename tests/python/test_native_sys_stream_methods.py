@@ -40,14 +40,12 @@ def _expected() -> str:
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("backend", ["0", "4"])
-def test_sys_stream_methods_match_cpython(tmp_path: Path, backend: str) -> None:
+def test_sys_stream_methods_match_cpython(tmp_path: Path) -> None:
     src = tmp_path / "streams.py"
     src.write_text(PROGRAM, encoding="utf-8")
     exe = tmp_path / "streams"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = backend
     build = subprocess.run(
         ["uv", "run", "pcc", "--backend", "self", str(src), "-o", str(exe)],
         cwd=repo_root(), text=True, capture_output=True, timeout=600, env=env,

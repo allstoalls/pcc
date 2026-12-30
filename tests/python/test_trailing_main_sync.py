@@ -119,8 +119,7 @@ def _environment(monkeypatch, tmp_path, *, archive=None):
         "PCC_SELF_BACKEND_OBJECT_CACHE": "0", "PCC_PY_FRONTEND_IR_CACHE": "0",
         "PCC_RUNTIME_CC": str(tmp_path / "forbidden-host-cc"),
         "PCC_HOST_PYTHON": str(tmp_path / "forbidden-host-python"),
-        "PCC_NO_AUTO_PCC1": "1", "PCC_GC_BACKEND": "0",
-        "PCC_SOURCE_ROOT": str(_ROOT), "PCC_REPO_ROOT": str(_ROOT),
+        "PCC_NO_AUTO_PCC1": "1", "PCC_SOURCE_ROOT": str(_ROOT), "PCC_REPO_ROOT": str(_ROOT),
     }
     if archive is not None:
         settings["PCC_RUNTIME_ARCHIVE"] = str(archive)
@@ -179,7 +178,7 @@ def _execute(binary, environment, directory, case, gc_backend):
     })
     try:
         result = subprocess.run([str(binary)], cwd=directory,
-                                env=dict(environment, PCC_GC_BACKEND=str(gc_backend), PATH="/nonexistent"),
+                                env=dict(environment, PATH="/nonexistent"),
                                 capture_output=True, text=True, timeout=15)
     except subprocess.TimeoutExpired as error:
         (directory / "execute.stdout").write_bytes(error.stdout or b"")
@@ -195,15 +194,14 @@ def _execute(binary, environment, directory, case, gc_backend):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("gc_backend", (0,), ids=("gc0",))
 @pytest.mark.parametrize("case", tuple(_CASES))
 def test_host_compiled_trailing_main_executes(tmp_path, monkeypatch, supplied_threaded_runtime,
-                                             case, gc_backend):
+                                             case):
     from pcc.frontends.python.pipeline import compile_python
 
     archive = supplied_threaded_runtime
     environment = _environment(monkeypatch, tmp_path, archive=archive)
-    source = _source(tmp_path, case, runtime_gc=gc_backend)
+    source = _source(tmp_path, case, runtime_gc=0)
     binary = tmp_path / "trailing"
     before = {str(path): _sha(path) for path in (archive, source)}
     _write_json(tmp_path / "compile.json", {
@@ -214,14 +212,13 @@ def test_host_compiled_trailing_main_executes(tmp_path, monkeypatch, supplied_th
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(archive))
     assert {path: _sha(path) for path in before} == before
-    _execute(binary, environment, tmp_path, case, gc_backend)
+    _execute(binary, environment, tmp_path, case, 0)
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("gc_backend", (0,), ids=("gc0",))
 @pytest.mark.parametrize("case", tuple(_CASES))
 def test_native_compiled_trailing_main_executes(tmp_path, monkeypatch, supplied_threaded_runtime,
-                                               case, gc_backend):
+                                               case):
     # Resolve explicit authorization/input before the environment is cleaned.
     requested = os.environ.get("PCC_CURRENT_PCC1", "")
     assert requested, "set PCC_CURRENT_PCC1 to the new native pcc1/pcc2"
@@ -231,7 +228,7 @@ def test_native_compiled_trailing_main_executes(tmp_path, monkeypatch, supplied_
     assert magic in (b"\xcf\xfa\xed\xfe", b"\x7fELF") or magic[:2] == b"MZ", "a Python wrapper is not pcc1"
     archive = supplied_threaded_runtime
     environment = _environment(monkeypatch, tmp_path, archive=archive)
-    source = _source(tmp_path, case, runtime_gc=gc_backend)
+    source = _source(tmp_path, case, runtime_gc=0)
     binary = tmp_path / "trailing"
     before = {str(path): _sha(path) for path in (compiler, archive, source)}
     command = [str(compiler), "--backend", "self", "--ir-scaffold", "on", str(source), "-o", str(binary)]
@@ -243,4 +240,4 @@ def test_native_compiled_trailing_main_executes(tmp_path, monkeypatch, supplied_
     (tmp_path / "compile.stderr").write_text(result.stderr)
     assert result.returncode == 0, (case, result.stdout, result.stderr)
     assert {path: _sha(path) for path in before} == before
-    _execute(binary, environment, tmp_path, case, gc_backend)
+    _execute(binary, environment, tmp_path, case, 0)

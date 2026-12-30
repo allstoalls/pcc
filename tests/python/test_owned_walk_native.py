@@ -102,35 +102,33 @@ def test_owned_walk_matches_reference_on_observed_collectors(
         (tmp_path / "compile.stdout").write_text(output.out, encoding="utf-8")
         (tmp_path / "compile.stderr").write_text(output.err, encoding="utf-8")
     receipt["binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
-    for backend in (0,):
-        log = tmp_path / ("gc" + str(backend) + ".jsonl")
-        result = _execute(
-            [str(binary), str(walk_tree)],
-            dict(
-                os.environ,
-                PCC_GC_BACKEND=str(backend),
-                PCC_GC_REFCOUNT_PROVENANCE_PROBE="2",
-                PCC_LOG="gc",
-                PCC_LOG_FORMAT="json",
-                PCC_LOG_FILE=str(log),
-            ),
-        )
-        observed = []
-        if log.is_file():
-            observed = sorted({
-                event.fields["value1"]
-                for event in parse_log_lines(log.read_text(encoding="utf-8").splitlines())
-                if event.fields.get("category") == "gc"
-                and event.event in ("collect_start", "collect_stop", "collect_end")
-            })
-        receipt["executions"].append({
-            "requested_backend": backend,
-            "observed_backends": observed,
-            **result,
+    log = tmp_path / ("gc0.jsonl")
+    result = _execute(
+        [str(binary), str(walk_tree)],
+        dict(
+            os.environ,
+            PCC_GC_REFCOUNT_PROVENANCE_PROBE="2",
+            PCC_LOG="gc",
+            PCC_LOG_FORMAT="json",
+            PCC_LOG_FILE=str(log),
+        ),
+    )
+    observed = []
+    if log.is_file():
+        observed = sorted({
+            event.fields["value1"]
+            for event in parse_log_lines(log.read_text(encoding="utf-8").splitlines())
+            if event.fields.get("category") == "gc"
+            and event.event in ("collect_start", "collect_stop", "collect_end")
         })
-        receipt["status"] = "RUNNING" if result == oracle and observed == [backend] else "FAILED"
-        save()
-        assert result == oracle, receipt["executions"][-1]
-        assert observed == [backend], receipt["executions"][-1]
+    receipt["executions"].append({
+        "requested_backend": 0,
+        "observed_backends": observed,
+        **result,
+    })
+    receipt["status"] = "RUNNING" if result == oracle and observed == [0] else "FAILED"
+    save()
+    assert result == oracle, receipt["executions"][-1]
+    assert observed == [0], receipt["executions"][-1]
     receipt["status"] = "PASS"
     save()

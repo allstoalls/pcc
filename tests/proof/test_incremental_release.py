@@ -14,12 +14,12 @@ def test_actual_incremental_source():
 
 
 @pytest.mark.parametrize("file,old,new",[
-    ("freestanding_gc_backend0_incremental.py","        pcc_platform_abort()\n        return\n    store_ptr(cell, 8, obj)","        py_decref(obj)\n        return\n    store_ptr(cell, 8, obj)"),
-    ("freestanding_gc_backend0_incremental.py",'atomic_cas_i64(\n            head_slot, 0, head, ptr_diff(cell, null()), "acq_rel", "acquire"','atomic_cas_i64(\n            head_slot, 0, head, ptr_diff(cell, null()), "relaxed", "relaxed"'),
-    ("freestanding_gc_backend0_incremental.py","            or pcc_thread_owns_stopped_world() != 0):","            ):"),
-    ("freestanding_gc_backend0_incremental.py",'atomic_rmw_i64("xchg", global_addr("pcc_gc_full_release_head"), 0, 0, "acq_rel")','atomic_load_i64(global_addr("pcc_gc_full_release_head"), 0, "acquire")'),
-    ("freestanding_gc_backend0_incremental.py","        following = load_ptr(cell, 0)\n        py_decref(load_ptr(cell, 8))","        py_decref(load_ptr(cell, 8))\n        following = load_ptr(cell, 0)"),
-    ("freestanding_gc_backend0_incremental.py",'atomic_rmw_i32("or", global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release")','atomic_store_i32(global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release")'),
+    ("freestanding_gc_cycle_incremental.py","        pcc_platform_abort()\n        return\n    store_ptr(cell, 8, obj)","        py_decref(obj)\n        return\n    store_ptr(cell, 8, obj)"),
+    ("freestanding_gc_cycle_incremental.py",'atomic_cas_i64(\n            head_slot, 0, head, ptr_diff(cell, null()), "acq_rel", "acquire"','atomic_cas_i64(\n            head_slot, 0, head, ptr_diff(cell, null()), "relaxed", "relaxed"'),
+    ("freestanding_gc_cycle_incremental.py","            or pcc_thread_owns_stopped_world() != 0):","            ):"),
+    ("freestanding_gc_cycle_incremental.py",'atomic_rmw_i64("xchg", global_addr("pcc_gc_full_release_head"), 0, 0, "acq_rel")','atomic_load_i64(global_addr("pcc_gc_full_release_head"), 0, "acquire")'),
+    ("freestanding_gc_cycle_incremental.py","        following = load_ptr(cell, 0)\n        py_decref(load_ptr(cell, 8))","        py_decref(load_ptr(cell, 8))\n        following = load_ptr(cell, 0)"),
+    ("freestanding_gc_cycle_incremental.py",'atomic_rmw_i32("or", global_addr("pcc_gc_auto_step_pending"), 0, 1, "release")','atomic_store_i32(global_addr("pcc_gc_auto_step_pending"), 0, 1, "release")'),
 ])
 def test_wrong_incremental_source_rejected(tmp_path,file,old,new):
     for name in (*projection.FILES,"freestanding_gc_state.py"):

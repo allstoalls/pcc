@@ -194,9 +194,8 @@ def class_cleanup_native_program(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("backend", (0,), ids=lambda value: f"gc{value}")
 def test_native_class_lookup_cleanup_restores_error(
-    class_cleanup_native_program, backend
+    class_cleanup_native_program
 ):
     entry, directory, binary = class_cleanup_native_program
     result = subprocess.run(
@@ -206,17 +205,16 @@ def test_native_class_lookup_cleanup_restores_error(
         timeout=30,
         env=dict(
             os.environ,
-            PCC_GC_BACKEND=str(backend),
             PCC_GC_MINOR_ALLOC_MAX="4096",
             PCC_GC_REFCOUNT_PROVENANCE_PROBE="2",
             PCC_HOST_PYTHON="/nonexistent/host-python",
             PATH="",
         ),
     )
-    (directory / f"gc{backend}.stdout").write_text(result.stdout)
-    (directory / f"gc{backend}.stderr").write_text(result.stderr)
+    (directory / "gc0.stdout").write_text(result.stdout)
+    (directory / "gc0.stderr").write_text(result.stderr)
     assert result.returncode == 0, (
-        entry, backend, result.returncode, result.stdout, result.stderr
+        entry, result.returncode, result.stdout, result.stderr
     )
     assert result.stdout == f"CLASS_LOOKUP_CLEANUP_OK {entry}\n"
-    assert result.stderr == "", (entry, backend, result.stderr)
+    assert result.stderr == "", (entry, result.stderr)

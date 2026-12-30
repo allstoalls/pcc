@@ -7,8 +7,7 @@ pytest session and shared, then that GC file runs ``pcc1 -> pcc2 -> pcc3`` via
 and ``pcc2 == pcc3`` in their original bytes.
 
 Speed comes from sharing stage1 and content-addressed completed backend
-results, never from accepting partial evidence. ``pcc1`` does not depend on
-``PCC_GC_BACKEND`` because the collector is selected at stage2+ runtime. A
+results, never from accepting partial evidence. A
 backend success manifest is written only after its real ``pcc1 -> pcc2 ->
 pcc3`` chain, no-libpython checks, publish barriers, and raw-byte fixed-point
 comparison pass. Interrupted runs can validate and resume those complete
@@ -71,12 +70,12 @@ _BOOTSTRAP_RESOURCE_POOL_LOCK = (
 )
 _BOOTSTRAP_OBJECT_CACHE_DIR = _REPO_ROOT / "build" / "bootstrap-pytest-object-cache"
 _BOOTSTRAP_HELPER_IMPORT_TIME = time.time()
-_GC_BACKENDS = ("0", "1", "2", "3", "4")
+_GC_BACKENDS = ("0",)
 _BOOTSTRAP_SUCCESS_SCHEMA = "pcc.bootstrap_full.backend_success.v1"
 _BOOTSTRAP_SUCCESS_MANIFEST = "backend-success.json"
 _BOOTSTRAP_STAGE2_SUCCESS_SCHEMA = "pcc.bootstrap_full.stage2_success.v1"
 _BOOTSTRAP_STAGE2_SUCCESS_MANIFEST = "stage2-success.json"
-_GC_BOOTSTRAP_WEIGHT = {"0": 60, "4": 50, "3": 40, "1": 30, "2": 30}
+_GC_BOOTSTRAP_WEIGHT = {"0": 60}
 # Full bootstrap chains are multi-gigabyte workloads.  A retained Jetsam/panic
 # receipt showed that concurrent pcc1 chains can exhaust compressor segments
 # and swap, so the default and ordinary environment overrides stay sequential.
@@ -258,7 +257,7 @@ def _completed_backend_output_records(
     ), f"backend GC {gc_backend} pcc1 does not match the shared stage1 input"
     assert _byte_identical(pcc2, pcc3), (
         "Self-host determinism failed under "
-        f"PCC_GC_BACKEND={gc_backend}: pcc2 and pcc3 are not "
+        f"pcc2 and pcc3 are not "
         "byte-identical in their original bytes"
     )
     profile_dir = _bootstrap_profile_dir(gc_backend)
@@ -1294,7 +1293,7 @@ def _run_bootstrap_stage(
     cpu_ids: tuple[int, ...],
     profile_dir: Path,
 ) -> BootstrapBackendResult:
-    """Run one bootstrap stage under ``PCC_GC_BACKEND=gc_backend``."""
+    """Run one bootstrap stage."""
     bootstrap_cmd = [
         sys.executable,
         str(_BOOTSTRAP_PY),
@@ -1311,7 +1310,7 @@ def _run_bootstrap_stage(
     cmd = bootstrap_cmd
     cpu_text = _format_cpu_ids(cpu_ids) or "unpartitioned"
     print(
-        f"\n[stage{stage}] PCC_GC_BACKEND={gc_backend} "
+        f"\n[stage{stage}] "
         f"frontend_jobs={frontend_jobs} self_backend_jobs={self_backend_jobs} "
         f"cpu_budget={cpu_text}: "
         f"{' '.join(cmd)}"
@@ -1319,7 +1318,6 @@ def _run_bootstrap_stage(
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env["PCC_RUNTIME_ARCHIVE"] = str(runtime_archive)
-    env["PCC_GC_BACKEND"] = gc_backend
     env["PCC_BOOTSTRAP_PROFILE_DIR"] = str(profile_dir)
     env["PCC_BOOTSTRAP_PY_FRONTEND_JOBS"] = str(frontend_jobs)
     env["PCC_SELF_BACKEND_JOBS"] = str(self_backend_jobs)
@@ -1417,13 +1415,13 @@ def _run_stage2_3(
     )
     if reused_stage2:
         print(
-            f"\nBootstrap stage2 cache HIT under PCC_GC_BACKEND={gc_backend}: "
+            f"\nBootstrap stage2 cache HIT: "
             f"{reuse_reason}."
         )
         profile_dir = _bootstrap_profile_dir(gc_backend)
     else:
         print(
-            f"\nBootstrap stage2 cache MISS under PCC_GC_BACKEND={gc_backend}: "
+            f"\nBootstrap stage2 cache MISS: "
             f"{reuse_reason}."
         )
         with contextlib.suppress(OSError):
@@ -1479,13 +1477,13 @@ def run_full_three_stage_bootstrap_self_gc(
     )
     if reused:
         print(
-            f"\nBootstrap cache HIT under PCC_GC_BACKEND={gc_backend}: "
+            f"\nBootstrap cache HIT: "
             f"{reuse_reason}."
         )
         _mark_bootstrap_gc_done(gc_backend)
         return
     print(
-        f"\nBootstrap cache MISS under PCC_GC_BACKEND={gc_backend}: " f"{reuse_reason}."
+        f"\nBootstrap cache MISS: " f"{reuse_reason}."
     )
     try:
         with _bootstrap_active_gc_lease(gc_backend, parallel_slots) as active_slots:
@@ -1506,7 +1504,7 @@ def run_full_three_stage_bootstrap_self_gc(
         print("STDOUT:", result.stdout)
         print("STDERR:", result.stderr)
     assert result.returncode == 0, (
-        f"Bootstrap stage2->3 failed under PCC_GC_BACKEND={gc_backend} "
+        f"Bootstrap stage2->3 failed "
         f"with exit code {result.returncode}"
     )
 
@@ -1516,7 +1514,7 @@ def run_full_three_stage_bootstrap_self_gc(
         runtime_archive,
     )
     print(
-        f"\nBootstrap OK under PCC_GC_BACKEND={gc_backend}: "
+        f"\nBootstrap OK: "
         "pcc2 and pcc3 are byte-identical."
     )
 
@@ -1524,7 +1522,7 @@ def run_full_three_stage_bootstrap_self_gc(
 def test_bootstrap_matrix_plan_uses_bounded_parallelism_on_12_cpu_host():
     plan = _bootstrap_matrix_plan(_GC_BACKENDS, cpu_count=12)
 
-    assert plan.backends == ("0", "4", "3", "1", "2")
+    assert plan.backends == ("0",)
     assert plan.max_workers == 1
     assert plan.frontend_jobs == 2
     assert plan.self_backend_jobs == 2
@@ -1563,18 +1561,9 @@ def test_bootstrap_ci_owner_uses_existing_integration_envelope(tmp_path):
     assert _bootstrap_native_stage_timeout({"PCC_MARKER_PARTITION": "remainder"}) == 600
 
 
-def test_bootstrap_matrix_plan_single_backend_keeps_safe_local_parallelism():
-    plan = _bootstrap_matrix_plan(["4"], cpu_count=12)
-
-    assert plan.backends == ("4",)
-    assert plan.max_workers == 1
-    assert plan.frontend_jobs == 2
-    assert plan.self_backend_jobs == 2
-
-
 def test_bootstrap_matrix_plan_clamps_overrides_to_backend_and_cpu_limits():
     plan = _bootstrap_matrix_plan(
-        ["0", "1"],
+        ["0"],
         cpu_count=4,
         max_workers=99,
         frontend_jobs=99,
@@ -1630,22 +1619,6 @@ def _use_unique_bootstrap_resource_run(monkeypatch, name: str) -> None:
     )
 
 
-def test_bootstrap_gc_backend_plan_partitions_worker_budget_for_parallel_files(
-    monkeypatch,
-):
-    _use_unique_bootstrap_resource_run(monkeypatch, "partition")
-
-    gc0 = _bootstrap_gc_backend_plan("0", cpu_count=12, parallel_slots=5)
-    gc4 = _bootstrap_gc_backend_plan("4", cpu_count=12, parallel_slots=5)
-
-    assert gc0.cpu_ids == tuple(range(12))
-    assert gc0.frontend_jobs == 2
-    assert gc0.self_backend_jobs == 2
-    assert gc4.cpu_ids == tuple(range(12))
-    assert gc4.frontend_jobs == 2
-    assert gc4.self_backend_jobs == 2
-
-
 def test_bootstrap_active_gc_limit_defaults_to_one_heavy_chain(monkeypatch):
     monkeypatch.delenv("PCC_BOOTSTRAP_FULL_MAX_ACTIVE_GC", raising=False)
 
@@ -1661,32 +1634,11 @@ def test_bootstrap_active_gc_limit_clamps_explicit_operator_override(monkeypatch
     assert _bootstrap_gc_active_limit(5) == 1
 
 
-def test_bootstrap_gc_backend_plan_expands_for_not_yet_started_gc_after_done(
-    monkeypatch,
-):
-    _use_unique_bootstrap_resource_run(monkeypatch, "expand")
-
-    initial = _bootstrap_gc_backend_plan("4", cpu_count=12, parallel_slots=5)
-    _mark_bootstrap_gc_done("0")
-    after_one_done = _bootstrap_gc_backend_plan("4", cpu_count=12, parallel_slots=5)
-    _mark_bootstrap_gc_done("1")
-    _mark_bootstrap_gc_done("2")
-    _mark_bootstrap_gc_done("3")
-    only_gc4_left = _bootstrap_gc_backend_plan("4", cpu_count=12, parallel_slots=5)
-
-    assert initial.frontend_jobs == 2
-    assert initial.self_backend_jobs == 2
-    assert after_one_done.frontend_jobs == 2
-    assert after_one_done.self_backend_jobs == 2
-    assert only_gc4_left.frontend_jobs == 2
-    assert only_gc4_left.self_backend_jobs == 2
-
-
 def test_bootstrap_gc_backend_plan_respects_active_lease_slots(monkeypatch):
     _use_unique_bootstrap_resource_run(monkeypatch, "lease")
 
     plan = _bootstrap_gc_backend_plan(
-        "4",
+        "0",
         cpu_count=12,
         parallel_slots=5,
         active_slots_override=2,
@@ -1702,7 +1654,7 @@ def test_bootstrap_gc_backend_plan_single_file_keeps_memory_safe_frontend_parall
 ):
     _use_unique_bootstrap_resource_run(monkeypatch, "single")
 
-    plan = _bootstrap_gc_backend_plan("4", cpu_count=12, parallel_slots=1)
+    plan = _bootstrap_gc_backend_plan("0", cpu_count=12, parallel_slots=1)
 
     assert plan.cpu_ids == tuple(range(12))
     assert plan.frontend_jobs == 2
@@ -1730,27 +1682,6 @@ def test_bootstrap_gc_backend_plan_keeps_explicit_frontend_job_override(monkeypa
     )
 
     assert plan.frontend_jobs == 2
-
-
-def test_bootstrap_active_gc_lease_grants_full_budget_to_last_chain(monkeypatch):
-    _use_unique_bootstrap_resource_run(monkeypatch, "last-chain")
-    for backend in ("0", "1", "2", "3"):
-        _mark_bootstrap_gc_done(backend)
-
-    with _bootstrap_active_gc_lease("4", 5) as active_slots:
-        assert active_slots == 1
-
-
-def test_bootstrap_gc_object_cache_warmup_serializes_until_gc0_terminal(
-    tmp_path,
-    monkeypatch,
-):
-    monkeypatch.setenv("PCC_SELF_BACKEND_OBJECT_CACHE", "1")
-
-    assert _bootstrap_effective_active_limit_locked(tmp_path, 5, 3, "0") == 1
-    assert _bootstrap_effective_active_limit_locked(tmp_path, 5, 3, "4") == 0
-    (tmp_path / "done-gc0").write_text("done", encoding="utf-8")
-    assert _bootstrap_effective_active_limit_locked(tmp_path, 5, 3, "4") == 3
 
 
 def test_bootstrap_gc_object_cache_warmup_is_disabled_with_cache(monkeypatch, tmp_path):

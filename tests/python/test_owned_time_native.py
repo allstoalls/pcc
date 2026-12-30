@@ -62,21 +62,19 @@ def test_owned_time_structseq_on_observed_collectors(tmp_path, request, explicit
     for zone in ZONES:
         expected = run([sys.executable,'-B',str(SOURCE)], dict(os.environ,TZ=zone))
         assert expected['returncode'] == 0 and expected['stderr'] == '', expected
-        for collector in (0,):
-            log = tmp_path / ('gc-'+str(len(receipt['executions']))+'.jsonl')
-            actual = run([str(binary)], dict(os.environ,TZ=zone,PCC_GC_BACKEND=str(collector),
-                         PCC_LOG='gc',PCC_LOG_FORMAT='json',PCC_LOG_FILE=str(log),
-                         PCC_HOST_PYTHON='/unavailable/host-python',PATH=str(tmp_path/'no-host-tools')))
-            observed = []
-            if log.is_file():
-                observed = sorted({event.fields['value1'] for event in parse_log_lines(log.read_text().splitlines())
-                                   if event.fields.get('category') == 'gc'
-                                   and event.event in ('collect_start','collect_stop','collect_end')})
-            receipt['executions'].append(dict(zone=zone,requested_backend=collector,observed_backends=observed,**actual))
-            receipt['status'] = 'RUNNING' if actual == expected and observed == [collector] else 'FAILED'
-            save()
-            assert actual == expected, receipt['executions'][-1]
-            assert observed == [collector], receipt['executions'][-1]
-            assert hashlib.sha256(binary.read_bytes()).hexdigest() == receipt['binary_sha256']
+        log = tmp_path / ('gc-'+str(len(receipt['executions']))+'.jsonl')
+        actual = run([str(binary)], dict(os.environ,TZ=zone,PCC_LOG='gc',PCC_LOG_FORMAT='json',PCC_LOG_FILE=str(log),
+                     PCC_HOST_PYTHON='/unavailable/host-python',PATH=str(tmp_path/'no-host-tools')))
+        observed = []
+        if log.is_file():
+            observed = sorted({event.fields['value1'] for event in parse_log_lines(log.read_text().splitlines())
+                               if event.fields.get('category') == 'gc'
+                               and event.event in ('collect_start','collect_stop','collect_end')})
+        receipt['executions'].append(dict(zone=zone,requested_backend=0,observed_backends=observed,**actual))
+        receipt['status'] = 'RUNNING' if actual == expected and observed == [0] else 'FAILED'
+        save()
+        assert actual == expected, receipt['executions'][-1]
+        assert observed == [0], receipt['executions'][-1]
+        assert hashlib.sha256(binary.read_bytes()).hexdigest() == receipt['binary_sha256']
     receipt['status'] = 'PASS'
     save()

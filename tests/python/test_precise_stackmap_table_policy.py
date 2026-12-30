@@ -233,13 +233,12 @@ def test_executable_table_follows_the_policy_and_matches_cpython(
             runtime_archive=str(pcc_runtime_archive),
         )
         outputs[setting] = output
-        for gc in (0,):
-            ran = subprocess.run(
-                [str(output)], capture_output=True, text=True, timeout=60,
-                env=dict(os.environ, PCC_GC_BACKEND=str(gc)),
-            )
-            assert ran.returncode == 0, f"{setting!r} GC{gc}: {ran.stdout}{ran.stderr}"
-            assert ran.stdout == expected.stdout, f"{setting!r} GC{gc}: {ran.stdout}"
+        ran = subprocess.run(
+            [str(output)], capture_output=True, text=True, timeout=60,
+            env=dict(os.environ),
+        )
+        assert ran.returncode == 0, f"{setting!r} {ran.stdout}{ran.stderr}"
+        assert ran.stdout == expected.stdout, f"{setting!r} {ran.stdout}"
     assert MAGIC in outputs["1"].read_bytes()
     assert _linked_table_bytes(outputs["0"]) < _linked_table_bytes(outputs["1"])
     assert _linked_table_bytes(outputs[""]) == _linked_table_bytes(outputs["0"])
@@ -319,13 +318,12 @@ def test_table_enabled_main_publishes_the_table_to_the_runtime(
             str(source), str(output), backend="self",
             runtime_archive=str(pcc_runtime_archive),
         )
-        for gc in (0,):
-            ran = subprocess.run(
-                [str(output)], capture_output=True, text=True, timeout=60,
-                env=dict(os.environ, PCC_GC_BACKEND=str(gc)),
-            )
-            assert ran.returncode == 0, f"{setting!r} GC{gc}: {ran.stdout}{ran.stderr}"
-            assert ran.stdout == expected[setting], f"{setting!r} GC{gc}: {ran.stdout}"
+        ran = subprocess.run(
+            [str(output)], capture_output=True, text=True, timeout=60,
+            env=dict(os.environ),
+        )
+        assert ran.returncode == 0, f"{setting!r} {ran.stdout}{ran.stderr}"
+        assert ran.stdout == expected[setting], f"{setting!r} {ran.stdout}"
 
 
 _CALL_LINES = ("bl ", "blr ", "call ")

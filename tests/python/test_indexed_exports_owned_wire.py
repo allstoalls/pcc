@@ -289,13 +289,12 @@ def test_native_indexed_export_lifecycle_all_collectors(
     python_program_compiler(
         str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive),
     )
-    for gc in (0,):
-        output = tmp_path / ("gc" + str(gc) + ".indexed")
-        result = subprocess.run(
-            [str(binary), str(output)], env=dict(os.environ, PCC_GC_BACKEND=str(gc)),
-            capture_output=True, text=True, timeout=30,
-        )
-        assert result.returncode == 0, (gc, result.stdout, result.stderr)
-        assert result.stdout == reference.stdout
-        assert result.stderr == ""
-        assert output.read_bytes() == reference_path.read_bytes()
+    output = tmp_path / ("gc0.indexed")
+    result = subprocess.run(
+        [str(binary), str(output)], env=dict(os.environ),
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == reference.stdout
+    assert result.stderr == ""
+    assert output.read_bytes() == reference_path.read_bytes()

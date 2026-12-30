@@ -8,11 +8,11 @@ typedef struct PyInstanceObject PyInstanceObject;
 extern PyClassObject *py_class_new(const char *, PyClassObject **, int32_t, const char **, int32_t);
 extern PyObject *py_instance_new(PyClassObject *);
 extern void py_instance_set_field(PyInstanceObject *, int32_t, PyObject *);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
 extern void pcc_gc_young_request_set(int64_t);
 
 enum { COMPLETED = 0, DEMOTED = 2, PHASE = 3, WORKER_BATCHES = 4, WORKER = 5 };
@@ -44,18 +44,18 @@ int main(int argc, char **argv) {
         nodes[i] = 0;
     }
     py_gc_enable();
-    pcc_gc_backend0_full_set_concurrent(background);
-    pcc_gc_backend0_full_set_slice_us(0);
-    if (!pcc_gc_backend0_full_begin()) return 6;
+    pcc_gc_cycle_full_set_concurrent(background);
+    pcc_gc_cycle_full_set_slice_us(0);
+    if (!pcc_gc_cycle_full_begin()) return 6;
     if (background) {
         /* Acquire the worker's release before reading its non-atomic results. */
-        while (pcc_gc_backend0_full_counter(WORKER)) pcc_thread_safepoint();
+        while (pcc_gc_cycle_full_counter(WORKER)) pcc_thread_safepoint();
     } else {
-        while (pcc_gc_backend0_full_counter(PHASE)) pcc_gc_backend0_full_step();
+        while (pcc_gc_cycle_full_counter(PHASE)) pcc_gc_cycle_full_step();
     }
-    if (pcc_gc_backend0_full_counter(PHASE) || pcc_gc_backend0_full_counter(COMPLETED) != 1 ||
-        pcc_gc_backend0_full_counter(DEMOTED) != COUNT) return 7;
-    if ((pcc_gc_backend0_full_counter(WORKER_BATCHES) > 0) != background) return 8;
+    if (pcc_gc_cycle_full_counter(PHASE) || pcc_gc_cycle_full_counter(COMPLETED) != 1 ||
+        pcc_gc_cycle_full_counter(DEMOTED) != COUNT) return 7;
+    if ((pcc_gc_cycle_full_counter(WORKER_BATCHES) > 0) != background) return 8;
 
     /* Reacquire from weakrefs after handover. No stale address is dereferenced. */
     for (int i = 0; i < COUNT; ++i) {

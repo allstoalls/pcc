@@ -442,7 +442,6 @@ def environment():
                  PCC_RUNTIME_CC="pcc", PCC_RUNTIME_HIGH="py", PCC_RUNTIME_BUILD="owned",
                  PCC_SELF_LINK="pcc", PCC_SELF_OBJ="pcc", PCC_IR_TO_OBJ_EMITTER="pcc",
                  PCC_PYTHON_IR_PASSES="off")
-    value.pop("PCC_GC_BACKEND", None)
     return value
 
 

@@ -170,17 +170,15 @@ def test_packaged_entry_abi_provider_executes_all_collectors(
         ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive),
     )
     executions = []
-    for collector in (0,):
-        environment = dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(collector),
-                           PCC_HOST_PYTHON="/usr/bin/false", PCC_RUNTIME_CC="/usr/bin/false")
-        result = subprocess.run(
-            [str(output)], env=environment, capture_output=True, text=True, timeout=20,
-        )
-        assert (result.returncode, result.stdout, result.stderr) == (0, "42\n", ""), (
-            collector, result.returncode, result.stdout, result.stderr,
-        )
-        executions.append({"collector": collector, "status": result.returncode,
-                           "stdout": result.stdout, "stderr": result.stderr})
+    environment = dict(os.environ, PATH="/nonexistent", PCC_HOST_PYTHON="/usr/bin/false", PCC_RUNTIME_CC="/usr/bin/false")
+    result = subprocess.run(
+        [str(output)], env=environment, capture_output=True, text=True, timeout=20,
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (0, "42\n", ""), (
+        result.returncode, result.stdout, result.stderr,
+    )
+    executions.append({"collector": 0, "status": result.returncode,
+                       "stdout": result.stdout, "stderr": result.stderr})
     (tmp_path / "native-receipt.json").write_text(json.dumps({
         "schema": "pcc.cross-package-abi-native.v1", "backend": "self",
         "libpython": "off", "artifact": str(output),
@@ -313,17 +311,15 @@ def test_fstring_literal_import_and_resource_calls_execute_all_collectors(
         ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive),
     )
     executions = []
-    for collector in (0,):
-        environment = dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(collector),
-                           PCC_HOST_PYTHON="/usr/bin/false", PCC_RUNTIME_CC="/usr/bin/false")
-        result = subprocess.run(
-            [str(output)], env=environment, capture_output=True, text=True, timeout=20,
-        )
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, "42\nTrue\nimportlib.import_module('phantom') 42\n", "",
-        ), (collector, result.returncode, result.stdout, result.stderr)
-        executions.append({"collector": collector, "status": result.returncode,
-                           "stdout": result.stdout, "stderr": result.stderr})
+    environment = dict(os.environ, PATH="/nonexistent", PCC_HOST_PYTHON="/usr/bin/false", PCC_RUNTIME_CC="/usr/bin/false")
+    result = subprocess.run(
+        [str(output)], env=environment, capture_output=True, text=True, timeout=20,
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, "42\nTrue\nimportlib.import_module('phantom') 42\n", "",
+    ), (result.returncode, result.stdout, result.stderr)
+    executions.append({"collector": 0, "status": result.returncode,
+                       "stdout": result.stdout, "stderr": result.stderr})
     (tmp_path / "native-receipt.json").write_text(json.dumps({
         "schema": "pcc.fstring-import-native.v1", "backend": "self", "libpython": "off",
         "artifact": str(output),

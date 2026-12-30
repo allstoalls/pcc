@@ -123,19 +123,17 @@ def test_pcc1_pip_install_numpy_from_network_then_array_add(tmp_path):
     )
     assert compile_proc.returncode == 0, compile_proc.stdout + compile_proc.stderr
 
-    for backend in ("0",):
-        run_env = os.environ.copy()
-        run_env.pop("LC_ALL", None)
-        run_env["PCC_GC_BACKEND"] = backend
-        run_env["PCC_HOST_PYTHON"] = "/usr/bin/false"
-        run_env["PCC_PACKAGE_SITE"] = ""
-        run_env["PYTHONPATH"] = ""
-        run = subprocess.run(
-            [str(app)], text=True, capture_output=True, timeout=60, env=run_env
-        )
-        assert run.returncode == 0, f"GC{backend}: {run.stdout}\n{run.stderr}"
-        assert run.stdout.splitlines() == [resolved_version, "[2, 3, 4]"], (
-            f"GC{backend}: {run.stdout!r}"
-        )
+    run_env = os.environ.copy()
+    run_env.pop("LC_ALL", None)
+    run_env["PCC_HOST_PYTHON"] = "/usr/bin/false"
+    run_env["PCC_PACKAGE_SITE"] = ""
+    run_env["PYTHONPATH"] = ""
+    run = subprocess.run(
+        [str(app)], text=True, capture_output=True, timeout=60, env=run_env
+    )
+    assert run.returncode == 0, f"{run.stdout}\n{run.stderr}"
+    assert run.stdout.splitlines() == [resolved_version, "[2, 3, 4]"], (
+        f"{run.stdout!r}"
+    )
 
     check_native_linkage(app)

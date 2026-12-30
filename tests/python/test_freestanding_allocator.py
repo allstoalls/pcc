@@ -626,19 +626,18 @@ def test_default_pcc_python_runtime_uses_allocator_under_all_gc_backends(
         line.endswith(" T " + allocator_symbol) for line in symbols.stdout.splitlines()
     ), symbols.stdout
 
-    for backend in (0,):
-        env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
-        run = subprocess.run(
-            [str(executable)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=env,
-        )
-        assert run.returncode == 0, (
-            f"PCC_GC_BACKEND={backend}\n" + run.stdout + run.stderr
-        )
-        assert run.stdout == "257\n256:owned\n"
+    env = {**os.environ}
+    run = subprocess.run(
+        [str(executable)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=env,
+    )
+    assert run.returncode == 0, (
+        run.stdout + run.stderr
+    )
+    assert run.stdout == "257\n256:owned\n"
 
 
 # The C harness and the object checks are written for ELF and Mach-O hosts.

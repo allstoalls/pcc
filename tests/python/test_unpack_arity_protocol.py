@@ -191,13 +191,12 @@ def test_unpack_checks_boundary_before_target_stores(
     python_program_compiler(str(source), str(binary), backend='self',
                             runtime_archive=str(pcc_runtime_archive))
     (tmp_path / 'expected.stdout').write_text(expected)
-    for backend in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH='/nonexistent',
-                     PCC_HOST_PCC='/nonexistent/pcc', PCC_HOST_PYTHON='/nonexistent/python'),
-        )
-        (tmp_path / f'gc{backend}.stdout').write_text(result.stdout)
-        (tmp_path / f'gc{backend}.stderr').write_text(result.stderr)
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == expected + f'backend {backend}\n'
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PATH='/nonexistent',
+                 PCC_HOST_PCC='/nonexistent/pcc', PCC_HOST_PYTHON='/nonexistent/python'),
+    )
+    (tmp_path / 'gc0.stdout').write_text(result.stdout)
+    (tmp_path / 'gc0.stderr').write_text(result.stderr)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == expected + 'backend 0\n'

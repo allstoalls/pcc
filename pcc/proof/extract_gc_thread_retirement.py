@@ -33,7 +33,7 @@ def translate(root=ROOT):
         for n,digest in pins.items():
             if hashlib.sha256(normalized(function(tree,n)).encode()).hexdigest()!=digest:
                 raise ValueError("unsupported Thread source: "+n)
-    collector=ast.parse((root/"freestanding_gc_backend0_collector.py").read_text())
+    collector=ast.parse((root/"freestanding_gc_cycle_collector.py").read_text())
     expected=ast.parse('pcc_thread_gc_release_hold = extern("pcc_thread_gc_release_hold", (c_ptr,), c_int64)').body[0]
     if sum(normalized(n)==normalized(expected) for n in collector.body)!=1:
         raise ValueError("changed Thread counted release ABI")

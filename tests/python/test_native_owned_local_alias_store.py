@@ -52,13 +52,12 @@ def test_raw_scaffold_or_alias_store_keeps_owned_string(tmp_path):
     )
     assert ref.returncode == 0, ref.stderr
     assert ref.stdout == "['mlx', 'vllm', 'tilelang', 'package'] mlx 512\n"
-    for backend in (0,):
-        native = subprocess.run(
-            [str(exe)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert native.returncode == 0, f"GC{backend}: {native.stderr}"
-        assert native.stdout == ref.stdout, f"GC{backend}"
+    native = subprocess.run(
+        [str(exe)], capture_output=True, text=True, timeout=60,
+        env=dict(os.environ),
+    )
+    assert native.returncode == 0, f"{native.stderr}"
+    assert native.stdout == ref.stdout, f""
 
 
 # ``cur = empty or keeper`` stores a borrowed parameter into an owned slot, so
@@ -118,10 +117,9 @@ def test_raw_scaffold_borrowed_alias_store_is_not_released_by_owned_rebind(tmp_p
     )
     assert ref.returncode == 0, ref.stderr
     assert ref.stdout == "second second ['kept-0', 'kept-1', 'kept-2'] 256\n"
-    for backend in (0,):
-        native = subprocess.run(
-            [str(exe)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert native.returncode == 0, f"GC{backend}: {native.stderr}"
-        assert native.stdout == ref.stdout, f"GC{backend}"
+    native = subprocess.run(
+        [str(exe)], capture_output=True, text=True, timeout=60,
+        env=dict(os.environ),
+    )
+    assert native.returncode == 0, f"{native.stderr}"
+    assert native.stdout == ref.stdout, f""

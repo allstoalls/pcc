@@ -102,13 +102,12 @@ def _build(tmp_path, name, text, python_program_compiler, pcc_runtime_archive):
 def test_native_str_iteration_matches_cpython(tmp_path, pcc_runtime_archive, python_program_compiler):
     output, expected = _build(tmp_path, "str_iteration_probe", _PROBE,
                               python_program_compiler, pcc_runtime_archive)
-    for gc in (0,):
-        ran = subprocess.run(
-            [str(output)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, PCC_GC_BACKEND=str(gc)),
-        )
-        assert ran.returncode == 0, f"GC{gc}: {ran.stdout}{ran.stderr}"
-        assert ran.stdout == expected, f"GC{gc}: {ran.stdout}"
+    ran = subprocess.run(
+        [str(output)], capture_output=True, text=True, timeout=60,
+        env=dict(os.environ),
+    )
+    assert ran.returncode == 0, f"{ran.stdout}{ran.stderr}"
+    assert ran.stdout == expected, f"{ran.stdout}"
 
 
 def test_native_list_of_long_non_ascii_str_is_linear(tmp_path, pcc_runtime_archive, python_program_compiler):
@@ -119,7 +118,7 @@ def test_native_list_of_long_non_ascii_str_is_linear(tmp_path, pcc_runtime_archi
                               python_program_compiler, pcc_runtime_archive)
     ran = subprocess.run(
         [str(output)], capture_output=True, text=True, timeout=30,
-        env=dict(os.environ, PCC_GC_BACKEND="0"),
+        env=dict(os.environ),
     )
     assert ran.returncode == 0, ran.stdout + ran.stderr
     assert ran.stdout == expected

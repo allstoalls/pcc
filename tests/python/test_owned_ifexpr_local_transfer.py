@@ -92,13 +92,10 @@ def test_owned_ifexpr_ir_normalizes_branches_and_tracks_target(
     assert "selected.owned.release" in body
 
 
-@pytest.mark.parametrize("gc_backend", ["0", "3", "4"])
 def test_owned_ifexpr_local_survives_source_rebind(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
-    gc_backend: str,
 ) -> None:
-    monkeypatch.setenv("PCC_GC_BACKEND", gc_backend)
     source = tmp_path / "owned_ifexpr.py"
     binary = tmp_path / "owned_ifexpr"
     source.write_text(_SOURCE, encoding="utf-8")
@@ -123,11 +120,9 @@ def test_owned_ifexpr_local_survives_source_rebind(
     assert run.stdout.splitlines() == ["7 2", "7 4"]
 
 
-@pytest.mark.parametrize("gc_backend", ["0", "3", "4"])
 def test_current_pcc1_owned_ifexpr_local_survives_source_rebind(
     tmp_path: Path,
     pcc_runtime_archive: Path,
-    gc_backend: str,
 ) -> None:
     pcc1 = find_current_pcc1(_REPO_ROOT)
     if pcc1 is None:
@@ -141,7 +136,6 @@ def test_current_pcc1_owned_ifexpr_local_survives_source_rebind(
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env["PCC_RUNTIME_ARCHIVE"] = str(pcc_runtime_archive)
-    env["PCC_GC_BACKEND"] = gc_backend
     compile_run = subprocess.run(
         [
             str(pcc1),

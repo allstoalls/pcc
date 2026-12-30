@@ -10,9 +10,9 @@ from pcc.proof.extract_primary_side_index import function
 
 ROOT=Path(extract.RUNTIME)
 FILES={
-    "freestanding_gc_backend0_collector.py":{
-        "_collect":"6bd99244e4bbbe4090f58fd312cecb1dc3368f45d44fcbde23ea56acd4cb3f64",
-        "_settle_value_only_clear": "d462b5219ab869996fa7b7a766d6a11fabf3811bfd38815f0603c0bc7e95f641",
+    "freestanding_gc_cycle_collector.py":{
+        "_collect":"252e5a6a3a9e3dc7429c7f93b710c6ac468c86a2d1b41d1dce595d1f1247b622",
+        "_settle_value_only_clear": "277f448f9c22c9a936891ae7696a349c0075af234418aeaa6ea4c0b95c15da8e",
     },
     "py_obj_gc.py":{
         "_tracked_snapshot_enter":"6d0d739211f22f15806dbac397b9639622533bb9bc9e871da2436de33187d83f",
@@ -29,16 +29,16 @@ FILES={
     "freestanding_gc_permanent.py":{
         "_enter":"981066dc6c31172c991fa40d6fab9e49f3cd087f11290da5ad2fcf202078abe4",
         "_leave":"cf6a004bf931271a5fe9e729c322cc2432edef214627c38ab41fe8da3af3f7fd",
-        "_change":"19232b6a1ea5d2d0b54867dac12300f1631954d31ae6a9f0fb8b05f2926134b3",
+        "_change":"4930505c812037ea3a70524a2043709c96dc047379a52e3e8ea2383942f6faad",
         "_each":"7a15d27bdbe99658cb82cd0240c6b31861523644abd5cfd8120c064a466554eb",
         "py_gc_get_freeze_count":"6393ad968e9e3ca43358fc1544ded00f277b531c4e82d5b5f9e301f1ac548c47",
     },
-    "freestanding_gc_backend0_incremental.py":{
-        "_stop":"8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a",
+    "freestanding_gc_cycle_incremental.py":{
+        "_stop":"c4f79411f619abf9a4bb981ec7948c9d967d1faa238df7de3a764ced104cb991",
     },
 }
 DIRECT={
-    ("freestanding_gc_backend0_collector.py","_collect"):(1,3),
+    ("freestanding_gc_cycle_collector.py","_collect"):(1,3),
     ("py_obj_gc.py","_tracked_snapshot_enter"):(1,1),
     ("py_obj_gc.py","_tracked_snapshot_leave"):(0,1),
     ("freestanding_gc_tracking.py","pcc_gc_default_table_release_held"):(0,1),
@@ -48,7 +48,7 @@ DIRECT={
     ("freestanding_gc_tracking.py","pcc_gc_tracking_enter_flag_mode"):(1,2),
     ("freestanding_gc_permanent.py","_enter"):(1,0),
     ("freestanding_gc_permanent.py","_leave"):(0,1),
-    ("freestanding_gc_backend0_incremental.py","_stop"):(1,1),
+    ("freestanding_gc_cycle_incremental.py","_stop"):(1,1),
 }
 
 

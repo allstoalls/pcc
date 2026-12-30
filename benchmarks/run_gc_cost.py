@@ -47,7 +47,7 @@ def run_matrix(binary: Path,groups: dict[str,list[tuple]],output: Path,repetitio
                 for case in cases if repetition%2==0 else reversed(cases):
                     begin=time.perf_counter_ns()
                     result=subprocess.run([str(binary),*map(str,case)],capture_output=True,text=True,timeout=90,
-                                          env=dict(os.environ,PCC_GC_BACKEND="0"))
+                                          env=dict(os.environ))
                     if result.returncode:
                         raise RuntimeError((group,repetition+1,case,result.returncode,result.stdout,result.stderr))
                     row=json.loads(result.stdout)

@@ -23,7 +23,7 @@ def test_raw_magazines_preserve_remote_free_accounting_and_trim(
     for repeat in range(2):
         run = subprocess.run(
             [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND="0"),
+            env=dict(os.environ, PATH="/nonexistent"),
         )
         assert (run.returncode, run.stdout, run.stderr) == (
             0, "RAW_MAGAZINES_OK\n", "",
@@ -44,9 +44,6 @@ def test_object_magazines_preserve_accounting_remote_free_and_thread_exit(
             env=dict(
                 os.environ,
                 PATH="/nonexistent",
-                PCC_GC_BACKEND="0",
-                # The final phase intentionally frees one cell twice and
-                # checks the diagnostic count and re-credit without aborting.
                 PCC_GC_REFCOUNT_PROVENANCE_PROBE="0",
             ),
         )

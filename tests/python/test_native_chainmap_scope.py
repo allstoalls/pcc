@@ -32,8 +32,7 @@ main()
     binary = tmp_path / 'chainmap_scope'
     compile_python(str(source), str(binary), backend='self',
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f'GC{gc}: {result.stderr}; {result.stdout}'
-        assert result.stdout == expected.stdout, f'GC{gc}: {result.stdout}'
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f'{result.stderr}; {result.stdout}'
+    assert result.stdout == expected.stdout, f'{result.stdout}'

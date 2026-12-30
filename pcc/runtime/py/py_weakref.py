@@ -90,8 +90,8 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
 pcc_thread_owns_stopped_world = extern("pcc_thread_owns_stopped_world", (), c_int64)
-pcc_gc_backend0_is_weak_candidate = extern(
-    "pcc_gc_backend0_is_weak_candidate", (c_ptr,), c_int64
+pcc_gc_cycle_is_weak_candidate = extern(
+    "pcc_gc_cycle_is_weak_candidate", (c_ptr,), c_int64
 )
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
@@ -1142,10 +1142,10 @@ def py_weakref_queue_gc0_candidates(pending_cell) -> int:
         nxt = load_ptr(wr, _WEAKREF_NEXT)
         target = load_ptr(wr, _WEAKREF_TARGET)
         if (ptr_is_null(target) == 0 and is_tagged_int(target) == 0
-                and pcc_gc_backend0_is_weak_candidate(target) != 0):
+                and pcc_gc_cycle_is_weak_candidate(target) != 0):
             if ptr_is_null(load_ptr(wr, _WEAKREF_CALLBACK)) != 0:
                 tail = _defer_weakref(wr, tail)
-            elif (pcc_gc_backend0_is_weak_candidate(_stands_for(wr)) == 0
+            elif (pcc_gc_cycle_is_weak_candidate(_stands_for(wr)) == 0
                     and _callback_can_run(wr) != 0):
                 if _queue_callback_hold(wr, pending_cell) != 0:
                     return -1
@@ -1156,7 +1156,7 @@ def py_weakref_queue_gc0_candidates(pending_cell) -> int:
     while ptr_is_null(wr) == 0:
         target = load_ptr(wr, _WEAKREF_TARGET)
         if (ptr_is_null(target) == 0 and is_tagged_int(target) == 0
-                and pcc_gc_backend0_is_weak_candidate(target) != 0):
+                and pcc_gc_cycle_is_weak_candidate(target) != 0):
             store_ptr(wr, _WEAKREF_TARGET, null())
             pcc_diagnostics_runtime_log_event_code(4, 2, 0, load_i32(target, 8), target)
         wr = load_ptr(wr, _WEAKREF_NEXT)
@@ -1191,7 +1191,7 @@ def py_weakref_queue_gc0_batch(pending_cell, nodes, count: int) -> int:
         target = load_ptr(node, 0)
         if (ptr_is_null(target) != 0 or is_tagged_int(target) != 0
                 or (load_i32(target, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_WEAK_REFERENCED) == 0
-                or pcc_gc_backend0_is_weak_candidate(target) == 0):
+                or pcc_gc_cycle_is_weak_candidate(target) == 0):
             continue
         entry = _target_directory_head(target)
         while ptr_is_null(entry) == 0:
@@ -1200,7 +1200,7 @@ def py_weakref_queue_gc0_batch(pending_cell, nodes, count: int) -> int:
             if ptr_eq(load_ptr(wr, _WEAKREF_TARGET), target) != 0:
                 if ptr_is_null(load_ptr(wr, _WEAKREF_CALLBACK)) != 0:
                     tail = _defer_weakref(wr, tail)
-                elif (pcc_gc_backend0_is_weak_candidate(_stands_for(wr)) == 0
+                elif (pcc_gc_cycle_is_weak_candidate(_stands_for(wr)) == 0
                         and _callback_can_run(wr) != 0):
                     if _queue_callback_hold(wr, pending_cell) != 0:
                         return -1
@@ -1216,7 +1216,7 @@ def py_weakref_queue_gc0_batch(pending_cell, nodes, count: int) -> int:
         target = load_ptr(node, 0)
         if (ptr_is_null(target) != 0 or is_tagged_int(target) != 0
                 or (load_i32(target, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_WEAK_REFERENCED) == 0
-                or pcc_gc_backend0_is_weak_candidate(target) == 0):
+                or pcc_gc_cycle_is_weak_candidate(target) == 0):
             continue
         _gc0_clear_entries(_target_directory_head(target), target)
     return queued
@@ -1252,7 +1252,7 @@ def _clear_gc0_late_targets(head, tail_out) -> int:
     while ptr_is_null(wr) == 0:
         target = load_ptr(wr, _WEAKREF_TARGET)
         if (ptr_is_null(target) == 0 and is_tagged_int(target) == 0
-                and pcc_gc_backend0_is_weak_candidate(target) != 0):
+                and pcc_gc_cycle_is_weak_candidate(target) != 0):
             store_ptr(wr, _WEAKREF_TARGET, null())
             pcc_diagnostics_runtime_log_event_code(4, 2, 0, load_i32(target, 8), target)
             count += 1

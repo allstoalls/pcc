@@ -265,8 +265,6 @@ def pcc_gc_index_py_hash_ptr(key: c_ptr) -> i64:
 def _index_published_cell(slots_cell: c_ptr) -> c_ptr:
     """The publication cell of an index read without the graph lock, else NULL.
 
-    The GC4 load barrier (pcc_gc_load_ptr -> pcc_gc_backend4_slot_needs_resolve)
-    looks up the forwarding and object indexes without the lock, and
     pcc_gc_pointer_is_managed probes the object and managed-pointer indexes
     with pcc_gc_index_py_seen. Their tables are published with their
     capacity in one record and retired, not freed, when replaced.
@@ -275,10 +273,6 @@ def _index_published_cell(slots_cell: c_ptr) -> c_ptr:
         return global_addr("pcc_py_gc_object_published")
     if ptr_eq(slots_cell, global_addr("pcc_py_gc_managed_pointer_slots")) != 0:
         return global_addr("pcc_py_gc_managed_pointer_published")
-    if ptr_eq(slots_cell, global_addr("pcc_py_gc_forwarding_slots")) != 0:
-        return global_addr("pcc_py_gc_forwarding_published")
-    if ptr_eq(slots_cell, global_addr("pcc_py_gc_forwarding_target_slots")) != 0:
-        return global_addr("pcc_py_gc_forwarding_target_published")
     return null()
 
 
@@ -1258,20 +1252,6 @@ _FORWARDING_META_RETIRE_RECORD: i64 = 8
 _FORWARDING_META_RETIRE_SLOTS: i64 = 16
 
 
-@c_abi_export("pcc_gc_forwarding_index_find")
-def pcc_gc_forwarding_index_find(obj: c_ptr) -> c_ptr:
-    return pcc_gc_index_py_find_published(
-        global_addr("pcc_py_gc_forwarding_published"), obj
-    )
-
-
-@c_abi_export("pcc_gc_forwarding_target_index_find")
-def pcc_gc_forwarding_target_index_find(obj: c_ptr) -> c_ptr:
-    return pcc_gc_index_py_find_published(
-        global_addr("pcc_py_gc_forwarding_target_published"), obj
-    )
-
-
 @c_abi_export("pcc_gc_identity_index_find")
 def pcc_gc_identity_index_find(obj: c_ptr) -> c_ptr:
     return pcc_gc_index_py_find(
@@ -1473,16 +1453,6 @@ def pcc_gc_frame_index_clear() -> None:
         global_addr("pcc_py_gc_frame_cap"),
         global_addr("pcc_py_gc_frame_count"),
         global_addr("pcc_py_gc_frame_used"),
-    )
-
-
-@c_abi_export("pcc_gc_zpage_owner_index_find")
-def pcc_gc_zpage_owner_index_find(obj: c_ptr) -> c_ptr:
-    return pcc_gc_index_py_find(
-        global_addr("pcc_py_gc_zpage_owner_slots"),
-        global_addr("pcc_py_gc_zpage_owner_cap"),
-        obj,
-        1,
     )
 
 

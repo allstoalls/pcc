@@ -414,7 +414,7 @@ def test_exported_relocated_tree_passes_the_real_platform_consumer(tmp_path, mon
     # As in the admission tests, the producer's host is modeled as the target.
     from pcc.frontends.python import pipeline_targets
     monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: consumer.TARGET)
-    for name, value in {"PCC_GC_BACKEND": "0", "PCC_WITH_THREADS": "1", "PCC_REFCOUNT_KIND": "atomic"}.items():
+    for name, value in {"PCC_WITH_THREADS": "1", "PCC_REFCOUNT_KIND": "atomic"}.items():
         monkeypatch.setenv(name, value)
 
     def git(command, **kwargs):

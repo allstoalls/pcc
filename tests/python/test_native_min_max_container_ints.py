@@ -95,9 +95,7 @@ def test_min_max_of_int_containers_match_cpython_on_every_backend(tmp_path):
         [sys.executable, str(src)], text=True, capture_output=True, timeout=120, env=_env()
     )
     assert expected.returncode == 0, expected.stderr
-    for backend in ("0",):
-        env = _env()
-        env["PCC_GC_BACKEND"] = backend
-        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=120, env=env)
-        assert run.returncode == 0, (backend, run.stderr)
-        assert run.stdout == expected.stdout, (backend, run.stdout, expected.stdout)
+    env = _env()
+    run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=120, env=env)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == expected.stdout, (run.stdout, expected.stdout)

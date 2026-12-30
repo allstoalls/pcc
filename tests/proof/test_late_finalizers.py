@@ -22,7 +22,7 @@ def test_late_finalizer_source():
     ("_maybe_finalize_unreachable(record, 1)", "_maybe_finalize_unreachable(records, count)"),
     ("        _close_deferred_drops(deferred_drops)\n        table_depth:", "        table_depth:"),
     ("        _recheck_batch_mode(unreachable, count, value_mode)\n        attempts", "        attempts"),
-    ("        pcc_gc_backend0_mark_reachable(load_ptr(node, 0))", "        pass"),
+    ("        pcc_gc_cycle_mark_reachable(load_ptr(node, 0))", "        pass"),
     ("index = _pending_finalizer_index(unreachable, count, index + 1)",
      "index = _pending_finalizer_index(unreachable, count, index)"),
     ("        collection_stw_start = _settle_late_finalizers(callback_holds, unreachable, count, deferred_drops, collection_stw_start, 0)","        pass"),
@@ -30,7 +30,7 @@ def test_late_finalizer_source():
 def test_changed_late_finalizer_source_refused(tmp_path,old,new):
     for file in projection.FILES:
         shutil.copy2(projection.ROOT/file,tmp_path/file)
-    path=tmp_path/"freestanding_gc_backend0_collector.py"
+    path=tmp_path/"freestanding_gc_cycle_collector.py"
     text=path.read_text()
     assert old in text
     path.write_text(text.replace(old,new,1))

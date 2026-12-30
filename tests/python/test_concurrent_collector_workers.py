@@ -12,10 +12,10 @@ PROBE = r'''
 #include <stdio.h>
 #include <stdlib.h>
 
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
 
 int main(int argc, char **argv) {
     if (argc != 2) return 1;
@@ -34,22 +34,22 @@ int main(int argc, char **argv) {
     if (py_gc_collect() != 0) return 3;
     py_decref(cycle);
     py_gc_enable();
-    pcc_gc_backend0_full_set_concurrent(1);
-    pcc_gc_backend0_full_set_slice_us(0);
-    if (!pcc_gc_backend0_full_begin()) return 4;
+    pcc_gc_cycle_full_set_concurrent(1);
+    pcc_gc_cycle_full_set_slice_us(0);
+    if (!pcc_gc_cycle_full_begin()) return 4;
     int writes = 0;
-    while (!pcc_gc_backend0_full_counter(4)) {
+    while (!pcc_gc_cycle_full_counter(4)) {
         py_list_append(old, py_None);
         ++writes;
         pcc_thread_safepoint();
     }
     if (disable) py_gc_disable();
-    while (pcc_gc_backend0_full_counter(3)) pcc_thread_safepoint();
-    if (!pcc_gc_backend0_full_counter(4) || py_list_len(old) != 16000 + writes) return 5;
+    while (pcc_gc_cycle_full_counter(3)) pcc_thread_safepoint();
+    if (!pcc_gc_cycle_full_counter(4) || py_list_len(old) != 16000 + writes) return 5;
     if (disable) {
-        if (pcc_gc_backend0_full_counter(0) || pcc_gc_backend0_full_counter(2)) return 6;
+        if (pcc_gc_cycle_full_counter(0) || pcc_gc_cycle_full_counter(2)) return 6;
         py_gc_enable();
-    } else if (pcc_gc_backend0_full_counter(0) != 1 || pcc_gc_backend0_full_counter(2) != 1) {
+    } else if (pcc_gc_cycle_full_counter(0) != 1 || pcc_gc_cycle_full_counter(2) != 1) {
         return 7;
     }
     if (py_gc_collect() != 1) return 8;

@@ -165,12 +165,11 @@ def test_native_providers_print_the_cpython_output(tmp_path, pcc_runtime_archive
                    runtime_archive=str(pcc_runtime_archive))
     work = tmp_path / "work"
     work.mkdir()
-    for gc in (0,):
-        result = subprocess.run(
-            [str(output), str(work)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, PCC_GC_BACKEND=str(gc), PATH="",
-                     PCC_HOST_PYTHON="/nonexistent/host-python"),
-        )
-        assert result.returncode == 0, f"GC{gc}: " + result.stdout + result.stderr
-        assert result.stderr == "", f"GC{gc}: " + result.stderr
-        assert result.stdout == EXPECTED, f"GC{gc}: " + result.stdout
+    result = subprocess.run(
+        [str(output), str(work)], capture_output=True, text=True, timeout=60,
+        env=dict(os.environ, PATH="",
+                 PCC_HOST_PYTHON="/nonexistent/host-python"),
+    )
+    assert result.returncode == 0, "GC0: " + result.stdout + result.stderr
+    assert result.stderr == "", "GC0: " + result.stderr
+    assert result.stdout == EXPECTED, "GC0: " + result.stdout

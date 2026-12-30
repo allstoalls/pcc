@@ -30,11 +30,11 @@ def test_actual_route_matches_projection():
         "PY_FLAG_LIST_GENERATOR_FRAME": ABI_CONSTANTS["object.list.generator_frame_flag"],
     }
     for file, name in (("py_gen.py", "_frame_list_raw"),
-                        ("freestanding_gc_backend0_incremental.py", "_scan_requires_stop")):
+                        ("freestanding_gc_cycle_incremental.py", "_scan_requires_stop")):
         tree = ast.parse((runtime / file).read_text())
         selected = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == name)
         exec(compile(ast.Module(body=[selected], type_ignores=[]), file, "exec"), namespaces)
-    scanner=ast.parse((runtime/"freestanding_gc_backend0_incremental.py").read_text())
+    scanner=ast.parse((runtime/"freestanding_gc_cycle_incremental.py").read_text())
     scan=next(node for node in scanner.body if isinstance(node,ast.FunctionDef) and node.name=="_scan")
     lock_branch=next(node for node in ast.walk(scan) if isinstance(node,ast.If)
                      and any(isinstance(stmt,ast.Expr) and ast.unparse(stmt.value)=="pcc_container_lock(obj)"
@@ -53,29 +53,29 @@ def test_actual_route_matches_projection():
     ("py_gen.py", "pcc_gc_alloc(PYLISTOBJECT_SIZE, PY_TYPE_LIST, PY_FLAG_LIST_GENERATOR_FRAME)",
      "pcc_gc_alloc(PYLISTOBJECT_SIZE, PY_TYPE_LIST, 0)"),
     ("py_gen.py", "if _frame_list_raw(frame) == 0:", "if False:"),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'or tag == abi_constant("object.type.continuation")', ''),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'or tag == abi_constant("object.type.virtual_thread")', ''),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'or tag == abi_constant("object.type.vthread_channel")', ''),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'or tag == abi_constant("object.type.exc")', ''),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'or tag == abi_constant("object.type.iter")', ''),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'or tag == abi_constant("object.type.thread")', ''),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'or tag == abi_constant("object.type.func")', ''),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'or tag == abi_constant("object.type.class")', ''),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'or tag == abi_constant("object.type.tuple")', ''),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'or tag == abi_constant("object.type.property")', ''),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'or tag == abi_constant("object.type.classmethod")', ''),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'or tag == abi_constant("object.type.staticmethod")', ''),
     ("py_class.py", 'pcc_gc_store_field_ptr(descriptor, doc_slot, found)',
      'pcc_gc_store_ptr(descriptor, doc_slot, found)'),
@@ -99,9 +99,9 @@ def test_actual_route_matches_projection():
      "store_ptr(core, tail, value)"),
     ("py_virtual_thread_runtime.py", "pcc_gc_store_ptr(vthread, ptr_add(vthread, 168), value)",
      "store_ptr(vthread, 168, value)"),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'if _scan_requires_stop(obj, tag) != 0:', 'if pcc_capi_is_cext_type_tag(tag) != 0:'),
-    ("freestanding_gc_backend0_incremental.py", "return _SLOT_NEEDS_STOP", "return _SLOT_DONE"),
+    ("freestanding_gc_cycle_incremental.py", "return _SLOT_NEEDS_STOP", "return _SLOT_DONE"),
 ])
 def test_mutation_rejected(tmp_path, filename, before, after):
     for path in extract.ROOT.glob("*.py"):

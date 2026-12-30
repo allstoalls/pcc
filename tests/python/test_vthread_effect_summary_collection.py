@@ -507,18 +507,17 @@ class Worker:
     )
     expected_wire = reference_path.read_bytes()
     assert Path(str(reference_path) + ".indexed").read_bytes() == expected_wire
-    for collector in ("0",):
-        actual_path = tmp_path / f"native_gc{collector}.wire"
-        result = subprocess.run(
-            [str(executable), str(actual_path)],
-            cwd=tmp_path,
-            env={**os.environ, "PCC_GC_BACKEND": collector},
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        assert result.returncode == 0, (collector, result.stdout, result.stderr)
-        assert result.stderr == "", collector
-        assert result.stdout == reference.stdout, collector
-        assert actual_path.read_bytes() == expected_wire, collector
-        assert Path(str(actual_path) + ".indexed").read_bytes() == expected_wire, collector
+    actual_path = tmp_path / "native_gc0.wire"
+    result = subprocess.run(
+        [str(executable), str(actual_path)],
+        cwd=tmp_path,
+        env={**os.environ},
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout == reference.stdout
+    assert actual_path.read_bytes() == expected_wire
+    assert Path(str(actual_path) + ".indexed").read_bytes() == expected_wire

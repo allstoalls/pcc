@@ -126,10 +126,9 @@ def test_literal_unpack_callback_program_native_five_gc(
     binary = tmp_path / 'literal_unpack_native'
     python_program_compiler(str(source), str(binary), backend='self',
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PATH='/nonexistent', PCC_GC_BACKEND=str(backend)),
-        )
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout == 'literal-unpack-owners-ok\n'
+    ran = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PATH='/nonexistent'),
+    )
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout == 'literal-unpack-owners-ok\n'

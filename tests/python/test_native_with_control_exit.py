@@ -89,13 +89,12 @@ main()
     binary = tmp_path / 'with_bindings'
     python_program_compiler(str(source), str(binary), backend='self',
                             runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f'GC{gc}: {result.stderr}'
-        assert result.stdout.splitlines() == [
-            'enter 7', 'enter 8', '7 8', 'exit 8', 'exit 7',
-        ], f'GC{gc}: {result.stdout}'
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f'{result.stderr}'
+    assert result.stdout.splitlines() == [
+        'enter 7', 'enter 8', '7 8', 'exit 8', 'exit 7',
+    ], f'{result.stdout}'
 
 
 def test_native_with_invalid_target_diagnostic_has_source_location():
@@ -163,8 +162,7 @@ main()
     binary = tmp_path / 'with_control'
     python_program_compiler(str(source), str(binary), backend='self',
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f'GC{gc}: {result.stderr}'
-        assert result.stdout == expected.stdout, f'GC{gc}: {result.stdout}'
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f'{result.stderr}'
+    assert result.stdout == expected.stdout, f'{result.stdout}'

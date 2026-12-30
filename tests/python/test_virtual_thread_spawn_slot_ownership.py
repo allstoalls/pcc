@@ -395,18 +395,16 @@ def test_spawn_slot_ownership_native_all_gc(tmp_path, pcc_runtime_archive, monke
     source.write_text(NATIVE_SOURCE, encoding="utf-8")
     compile_python(str(source), str(executable), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        log = tmp_path / ("gc" + str(backend) + ".jsonl")
-        ran = subprocess.run(
-            [str(executable)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend),
-                     PCC_LOG="gc", PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log)),
-        )
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout.splitlines() == [str(backend), "PCC_SPAWN_SLOT_OWNERSHIP_OK"]
-        assert ran.stderr == ""
-        assert log.is_file()
-        observed = {event.fields["value1"] for event in parse_log_lines(log.read_text().splitlines())
-                    if event.fields.get("category") == "gc"
-                    and event.event in ("collect_start", "collect_stop", "collect_end")}
-        assert observed == {backend}
+    log = tmp_path / ("gc0.jsonl")
+    ran = subprocess.run(
+        [str(executable)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent", PCC_LOG="gc", PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log)),
+    )
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout.splitlines() == ["0", "PCC_SPAWN_SLOT_OWNERSHIP_OK"]
+    assert ran.stderr == ""
+    assert log.is_file()
+    observed = {event.fields["value1"] for event in parse_log_lines(log.read_text().splitlines())
+                if event.fields.get("category") == "gc"
+                and event.event in ("collect_start", "collect_stop", "collect_end")}
+    assert observed == {0}

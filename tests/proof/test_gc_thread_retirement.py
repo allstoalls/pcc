@@ -15,7 +15,7 @@ def test_source_current():
 @pytest.mark.parametrize("file,before,after",[
     ("py_threading.py","    py_gc_track(o)\n    return o","    return o"),
     ("freestanding_gc_sweep_slots.py",'or tag == abi_constant("object.type.thread")',''),
-    ("freestanding_gc_backend0_collector.py","return pcc_thread_gc_release_hold(obj)","return 1"),
+    ("freestanding_gc_cycle_collector.py","return pcc_thread_gc_release_hold(obj)","return 1"),
     ("py_threading.py","store_i64(watch, 8, 1)","store_i64(watch, 8, 0)"),
     ("py_threading.py","py_decref_extern(thread)\n    return result","return result"),
 ])

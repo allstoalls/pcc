@@ -101,7 +101,6 @@ def test_a_high_tag_instance_survives_argument_tuple_round_trips(tmp_path) -> No
     src.write_text(_program(), encoding="utf-8")
     compile_python(str(src), str(exe), ir_scaffold_mode="on")
     env = dict(os.environ)
-    env["PCC_GC_BACKEND"] = "0"
     env["PCC_GC_REFCOUNT_PROVENANCE_PROBE"] = "2"
     result = subprocess.run(
         [str(exe)], capture_output=True, text=True, timeout=180, env=env

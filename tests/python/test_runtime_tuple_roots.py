@@ -217,11 +217,10 @@ def test_namedtuple_declines_do_not_steal_arguments_or_hide_allocation_errors(ca
     memory.assert_balanced()
 
 
-@pytest.mark.parametrize("backend", (0,))
 @pytest.mark.parametrize("prior_pin", (False, True))
 @pytest.mark.parametrize("count", (0, 1, 3))
-def test_tuple_conversion_keeps_ownership_and_existing_pins(backend, prior_pin, count):
-    memory = _TupleMemory(backend=backend, prior_pin=prior_pin, count=count)
+def test_tuple_conversion_keeps_ownership_and_existing_pins(prior_pin, count):
+    memory = _TupleMemory(backend=0, prior_pin=prior_pin, count=count)
     result = memory.convert()
     assert result is memory.resolve(memory.out) and result.references == 1
     assert memory.read(result, abi.PYTUPLEOBJECT_LEN_OFFSET) == count
@@ -232,9 +231,8 @@ def test_tuple_conversion_keeps_ownership_and_existing_pins(backend, prior_pin, 
     memory.assert_balanced()
 
 
-@pytest.mark.parametrize("backend", (0,))
-def test_tuple_conversion_accepts_tagged_elements_and_null_input(backend):
-    memory = _TupleMemory(backend=backend)
+def test_tuple_conversion_accepts_tagged_elements_and_null_input():
+    memory = _TupleMemory(backend=0)
     memory.items.fields.update({0: 85, 8: 87})
     result = memory.convert()
     assert memory.read(result, abi.PYTUPLEOBJECT_ITEMS_OFFSET) == 85
@@ -243,9 +241,8 @@ def test_tuple_conversion_accepts_tagged_elements_and_null_input(backend):
     memory.assert_balanced()
 
 
-@pytest.mark.parametrize("backend", (0,))
-def test_failed_tuple_conversion_keeps_the_items_and_the_error(backend):
-    memory = _TupleMemory(backend=backend, fail="allocation")
+def test_failed_tuple_conversion_keeps_the_items_and_the_error():
+    memory = _TupleMemory(backend=0, fail="allocation")
     assert memory.convert() is None
     assert memory.error is not None and memory.error.alive
     assert memory.error.tag == abi.PY_TYPE_EXC and memory.error.references == 1
@@ -254,9 +251,8 @@ def test_failed_tuple_conversion_keeps_the_items_and_the_error(backend):
     memory.assert_balanced()
 
 
-@pytest.mark.parametrize("backend", (0,))
-def test_tuple_conversion_starts_again_when_the_list_has_changed(backend):
-    memory = _TupleMemory(backend=backend, count=3)
+def test_tuple_conversion_starts_again_when_the_list_has_changed():
+    memory = _TupleMemory(backend=0, count=3)
     made = []
     original_new = memory.namespace["py_tuple_new"]
 
@@ -275,9 +271,8 @@ def test_tuple_conversion_starts_again_when_the_list_has_changed(backend):
     memory.assert_balanced()
 
 
-@pytest.mark.parametrize("backend", (0,))
-def test_tuple_conversion_owned_return_restores_preexisting_output_pin(backend):
-    memory = _TupleMemory(backend=backend)
+def test_tuple_conversion_owned_return_restores_preexisting_output_pin():
+    memory = _TupleMemory(backend=0)
     original_new = memory.namespace["py_tuple_new"]
 
     def pinned_new(size):
@@ -346,10 +341,8 @@ def test_tuple_conversion_executes_all_collectors(tmp_path, monkeypatch,
     python_program_compiler(str(source), str(binary), backend="self",
         ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True,
-            timeout=30, env=dict(os.environ, PCC_GC_BACKEND=str(backend),
-                                 PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"))
-        assert result.returncode == 0, (backend, result.returncode, result.stdout, result.stderr)
-        assert result.stdout == "TUPLE_CONVERSION_ROOTS_OK\n", (backend, result.stdout)
-        assert result.stderr == "", (backend, result.stderr)
+    result = subprocess.run([str(binary)], capture_output=True, text=True,
+        timeout=30, env=dict(os.environ, PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"))
+    assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)
+    assert result.stdout == "TUPLE_CONVERSION_ROOTS_OK\n", result.stdout
+    assert result.stderr == "", result.stderr

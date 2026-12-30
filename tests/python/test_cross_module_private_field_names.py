@@ -145,27 +145,25 @@ def test_inherited_private_fields_native_five_gc(tmp_path, pcc_runtime_archive):
     _compile(paths, names, executable, runtime_archive=str(pcc_runtime_archive))
     binary_hash = hashlib.sha256(executable.read_bytes()).hexdigest()
     receipts = []
-    for collector in (0,):
-        log = tmp_path / ('private-fields-gc' + str(collector) + '.jsonl')
-        result = subprocess.run(
-            [str(executable)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PCC_GC_BACKEND=str(collector),
-                     PCC_LOG='gc', PCC_LOG_FORMAT='json', PCC_LOG_FILE=str(log),
-                     PCC_HOST_PYTHON='/unavailable/host-python',
-                     PATH=str(tmp_path / 'no-host-tools')),
-        )
-        assert result.returncode == 0, (collector, result.stderr)
-        assert result.stdout == EXPECTED, collector
-        assert result.stderr == '', (collector, result.stderr)
-        assert log.is_file(), 'collector selection requires an observed witness'
-        events = parse_log_lines(log.read_text().splitlines())
-        observed = sorted({event.fields['value1'] for event in events
-                           if event.fields.get('category') == 'gc'
-                           and event.event in ('collect_start', 'collect_stop', 'collect_end')})
-        receipts.append({'requested_backend': collector, 'observed_backends': observed,
-                         'binary_sha256': binary_hash})
-        (tmp_path / 'private-fields-native-receipts.json').write_text(
-            json.dumps(receipts, indent=2) + '\n',
-        )
-        assert observed == [collector], receipts[-1]
-        assert hashlib.sha256(executable.read_bytes()).hexdigest() == binary_hash
+    log = tmp_path / ("private-fields-gc0.jsonl")
+    result = subprocess.run(
+        [str(executable)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PCC_LOG='gc', PCC_LOG_FORMAT='json', PCC_LOG_FILE=str(log),
+                 PCC_HOST_PYTHON='/unavailable/host-python',
+                 PATH=str(tmp_path / 'no-host-tools')),
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == EXPECTED
+    assert result.stderr == '', result.stderr
+    assert log.is_file(), 'collector selection requires an observed witness'
+    events = parse_log_lines(log.read_text().splitlines())
+    observed = sorted({event.fields['value1'] for event in events
+                       if event.fields.get('category') == 'gc'
+                       and event.event in ('collect_start', 'collect_stop', 'collect_end')})
+    receipts.append({'requested_backend': 0, 'observed_backends': observed,
+                     'binary_sha256': binary_hash})
+    (tmp_path / 'private-fields-native-receipts.json').write_text(
+        json.dumps(receipts, indent=2) + '\n',
+    )
+    assert observed == [0], receipts[-1]
+    assert hashlib.sha256(executable.read_bytes()).hexdigest() == binary_hash

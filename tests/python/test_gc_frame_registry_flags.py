@@ -39,7 +39,7 @@ FRAME_CALLS = (
 )
 COMPONENT_FLAGS = (
     "pcc_gc_config_initialized", "pcc_gc_backend_selected",
-    "pcc_gc_backend0_frame_roots_enabled",
+    "pcc_gc_cycle_frame_roots_enabled",
 )
 
 
@@ -126,7 +126,7 @@ def main():
     print(sum(results), len(results))
     initialized = load_i32(global_addr("pcc_gc_config_initialized"), 0)
     backend = load_i32(global_addr("pcc_gc_backend_selected"), 0)
-    roots = load_i32(global_addr("pcc_gc_backend0_frame_roots_enabled"), 0)
+    roots = load_i32(global_addr("pcc_gc_cycle_frame_roots_enabled"), 0)
     inactive = load_i32(global_addr("pcc_gc_frame_registry_inactive"), 0)
     walk_before = load_i32(global_addr("pcc_gc_stackmap_walk_state"), 0)
     published = 1 - ptr_is_null(global_load_ptr("pcc_gc_precise_stackmap_table"))
@@ -172,8 +172,8 @@ def table_program(tmp_path_factory):
     return _compile(tmp_path_factory, "frame_registry_tables", "1")
 
 
-def _run(executable, backend, **extra):
-    env = dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend))
+def _run(executable, **extra):
+    env = dict(os.environ, PATH="/nonexistent")
     env.pop("PCC_GC_STACKMAP_ROOTS", None)
     env.update(extra)
     run = subprocess.run(
@@ -185,15 +185,13 @@ def _run(executable, backend, **extra):
     return [int(word) for word in lines[1].split()]
 
 
-@pytest.mark.parametrize("backend", (0,), ids=lambda backend: f"gc{backend}")
 @pytest.mark.parametrize("program", ("frame_flag_program", "table_program"))
-def test_published_frame_flags_match_their_components(request, program, backend):
-    flags = _run(request.getfixturevalue(program), backend)
+def test_published_frame_flags_match_their_components(request, program):
+    flags = _run(request.getfixturevalue(program))
     initialized, selected, roots, inactive = flags[:4]
-    assert (initialized, selected) == (1, backend)
+    assert (initialized, selected) == (1, 0)
     assert inactive == int(initialized == 1 and selected == 0 and roots == 0)
-    if backend == 0:
-        assert (roots, inactive) == (0, 1)
+    assert (roots, inactive) == (0, 1)
     _assert_application_stackmap_policy(flags, program == "table_program")
 
 
@@ -220,8 +218,8 @@ def _assert_application_stackmap_policy(flags, tables):
 
 
 def test_the_stack_walk_cannot_be_turned_off(table_program):
-    default = _run(table_program, 0)
-    requested_off = _run(table_program, 0, PCC_GC_STACKMAP_ROOTS="0")
+    default = _run(table_program)
+    requested_off = _run(table_program, PCC_GC_STACKMAP_ROOTS="0")
     assert default == requested_off
     assert default[:4] == [1, 0, 0, 1]
     _assert_application_stackmap_policy(default, True)

@@ -167,11 +167,9 @@ def test_owned_file_providers_all_collectors(tmp_path,monkeypatch,
     monkeypatch.setenv('PCC_PYTHON_IR_PASSES','off')
     python_program_compiler(str(source),str(binary),backend='self',
         ir_scaffold_mode='on',runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        root=tmp_path/('gc'+str(backend));root.mkdir()
-        result=subprocess.run([str(binary),str(root)],capture_output=True,text=True,
-            timeout=30,env=dict(os.environ,PCC_GC_BACKEND=str(backend),
-                               PCC_GC_REFCOUNT_PROVENANCE_PROBE='2'))
-        assert (result.returncode,result.stdout,result.stderr)==(0,'OWNED_FILE_PROVIDERS_OK\n',''), (
-            backend,result.returncode,result.stdout,result.stderr)
-        assert list(root.iterdir())==[]
+    root=tmp_path/('gc'+"0");root.mkdir()
+    result=subprocess.run([str(binary),str(root)],capture_output=True,text=True,
+        timeout=30,env=dict(os.environ,PCC_GC_REFCOUNT_PROVENANCE_PROBE='2'))
+    assert (result.returncode,result.stdout,result.stderr)==(0,'OWNED_FILE_PROVIDERS_OK\n',''), (
+        result.returncode,result.stdout,result.stderr)
+    assert list(root.iterdir())==[]

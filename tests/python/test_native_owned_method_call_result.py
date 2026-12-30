@@ -40,7 +40,7 @@ def _run(tmp_path, backend, body: str) -> list[str]:
         capture_output=True,
         text=True,
         timeout=240,
-        env={"PCC_GC_BACKEND": backend, "PATH": "/usr/bin:/bin"},
+        env={"PATH": "/usr/bin:/bin"},
     )
     assert native.returncode == 0, (backend, native.stderr)
     return native.stdout.split()
@@ -172,17 +172,16 @@ main()
 """
 
 
-@pytest.mark.parametrize("backend", ["0", "3", "4"])
-def test_owned_method_call_results_are_released(tmp_path, backend):
-    out = _run(tmp_path, backend, _ROUNDTRIP)
-    assert len(out) == 7, (backend, out)
-    assert out[0] == "1", ("list.pop unused", backend, out)
-    assert out[1] == "1", ("list.pop assigned", backend, out)
-    assert out[2] == "1", ("dict.get", backend, out)
-    assert out[3] == "1", ("dict.pop(k)", backend, out)
-    assert out[4] == "1", ("dict.setdefault", backend, out)
-    assert out[5] == "1", ("set.pop", backend, out)
+def test_owned_method_call_results_are_released(tmp_path):
+    out = _run(tmp_path, "0", _ROUNDTRIP)
+    assert len(out) == 7, out
+    assert out[0] == "1", ("list.pop unused", out)
+    assert out[1] == "1", ("list.pop assigned", out)
+    assert out[2] == "1", ("dict.get", out)
+    assert out[3] == "1", ("dict.pop(k)", out)
+    assert out[4] == "1", ("dict.setdefault", out)
+    assert out[5] == "1", ("set.pop", out)
     # dict.pop(missing, default): all 200 returns are the borrowed default,
     # and exactly one __del__ fires when the single owner `keep` is dropped.
     # An over-release of the borrowed default would push the low digits > 1.
-    assert out[6] == "200001", ("dict.pop default miss over-release", backend, out)
+    assert out[6] == "200001", ("dict.pop default miss over-release", out)

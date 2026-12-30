@@ -1282,7 +1282,7 @@ def test_aggregate_ownership_native_five_gc(
 
     reference_environment = dict(os.environ)
     reference_environment.pop("LC_ALL", None)
-    for key in ("PCC_LOG", "PCC_LOG_FORMAT", "PCC_LOG_FILE", "PCC_GC_BACKEND"):
+    for key in ("PCC_LOG", "PCC_LOG_FORMAT", "PCC_LOG_FILE"):
         reference_environment.pop(key, None)
     try:
         reference = _record_execution(
@@ -1359,7 +1359,6 @@ def test_aggregate_ownership_native_five_gc(
             PATH="",
         )
         environment.pop("LC_ALL", None)
-        environment.pop("PCC_GC_BACKEND", None)
         row = {
             "requested_gc": backend,
             "observed_gc": [],

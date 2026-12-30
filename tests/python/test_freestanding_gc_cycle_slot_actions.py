@@ -15,23 +15,23 @@ from tests.owned_c_execution import COMPILER_SUPPORT, run_assembler
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNTIME_DIR = REPO_ROOT / "pcc" / "runtime"
-STRICT_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_backend0_slots.py"
+STRICT_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_cycle_slots.py"
 MANAGED_SOURCE = RUNTIME_DIR / "py" / "py_obj_gc.py"
-COLLECTOR_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_backend0_collector.py"
+COLLECTOR_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_cycle_collector.py"
 CLEAR_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_sweep_slots.py"
 MAKEFILE = RUNTIME_DIR / "Makefile"
 
 OWNED_SYMBOLS = {
-    "pcc_gc_backend0_cext_edge_mode",
-    "pcc_gc_backend0_readonly_edges",
-    "pcc_gc_backend0_subtract_value",
-    "pcc_gc_backend0_mark_value",
-    "pcc_gc_backend0_node_in_collection",
-    "pcc_gc_backend0_is_unreachable",
-    "pcc_gc_backend0_mark_reachable",
-    "pcc_gc_backend0_mark_slot",
-    "pcc_gc_backend0_subtract_slot",
-    "pcc_gc_backend0_visit_subtract",
+    "pcc_gc_cycle_cext_edge_mode",
+    "pcc_gc_cycle_readonly_edges",
+    "pcc_gc_cycle_subtract_value",
+    "pcc_gc_cycle_mark_value",
+    "pcc_gc_cycle_node_in_collection",
+    "pcc_gc_cycle_is_unreachable",
+    "pcc_gc_cycle_mark_reachable",
+    "pcc_gc_cycle_mark_slot",
+    "pcc_gc_cycle_subtract_slot",
+    "pcc_gc_cycle_visit_subtract",
 }
 OWNED_TLS = {"pcc_gc0_cext_edge_mode", "pcc_gc0_cext_edge_seen"}
 RAW_FUNCTION_IMPORTS = {
@@ -42,7 +42,7 @@ RAW_FUNCTION_IMPORTS = {
     "memmove",
     # A full mark that spreads over threads starts from the ordinary one. The
     # one collector moves nothing, so pcc_gc_load_ptr compiles to a load.
-    "pcc_gc_backend0_full_mark",
+    "pcc_gc_cycle_full_mark",
     "pcc_gc_visit_object_slots",
     "py_gc_index_find",
 }
@@ -53,7 +53,7 @@ def _exported_symbols(source: str) -> set[str]:
 
 
 def _compile_object(tmp_path: Path, emitter: str) -> Path:
-    llvm_ir = tmp_path / ("freestanding_gc_backend0_slots_" + emitter + ".ll")
+    llvm_ir = tmp_path / ("freestanding_gc_cycle_slots_" + emitter + ".ll")
     pipeline.compile_python(
         str(STRICT_SOURCE),
         str(llvm_ir),
@@ -64,12 +64,12 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
     if emitter == "self":
         from pcc.backend.self_backend_dispatch import emit_self_asm
 
-        source = tmp_path / "freestanding_gc_backend0_slots.s"
+        source = tmp_path / "freestanding_gc_cycle_slots.s"
         source.write_text(
             emit_self_asm(llvm_ir.read_text(encoding="utf-8")),
             encoding="utf-8",
         )
-    obj = tmp_path / ("freestanding_gc_backend0_slots_" + emitter + ".o")
+    obj = tmp_path / ("freestanding_gc_cycle_slots_" + emitter + ".o")
     result = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
@@ -91,20 +91,20 @@ def test_backend0_slot_actions_have_one_strict_source_owner():
     assert _exported_symbols(strict) == OWNED_SYMBOLS
     assert _exported_symbols(managed).isdisjoint(OWNED_SYMBOLS)
     assert _exported_symbols(clear_source).isdisjoint(OWNED_SYMBOLS)
-    assert "freestanding_gc_backend0_slots" in makefile
+    assert "freestanding_gc_cycle_slots" in makefile
     assert "pcc_gc_visit_object_slots = extern(" in strict
     assert "def _py_obj_gc_visit_subtract_slot(" not in managed
     assert "def _py_obj_gc_visit_mark_slot(" not in managed
     assert "def _py_obj_gc_visit_clear_slot(" not in managed
     assert "def _py_obj_gc_clear_container_metadata(" not in managed
     for symbol in (
-        "pcc_gc_backend0_visit_subtract",
-        "pcc_gc_backend0_mark_reachable",
+        "pcc_gc_cycle_visit_subtract",
+        "pcc_gc_cycle_mark_reachable",
     ):
         assert f"{symbol} = extern(" in collector
         assert f'"{symbol}"' in collector
-    assert "pcc_gc_backend0_clear_referents = extern(" in collector
-    assert '@c_abi_export("pcc_gc_backend0_clear_referents")' in clear_source
+    assert "pcc_gc_cycle_clear_referents = extern(" in collector
+    assert '@c_abi_export("pcc_gc_cycle_clear_referents")' in clear_source
 
 
 @pytest.mark.parametrize("emitter", ["llvm", "self"])
@@ -125,7 +125,7 @@ def test_backend0_slot_actions_have_exact_raw_object_closure(
     }
     assert undefined - COMPILER_SUPPORT == (
         RAW_FUNCTION_IMPORTS
-        | {"pcc_gc_backend0_subset_active", "pcc_gc_full_marking", "pcc_capi_cext_type_count"}
+        | {"pcc_gc_cycle_subset_active", "pcc_gc_full_marking", "pcc_capi_cext_type_count"}
         | ({"tlv_bootstrap"} if sys.platform == "darwin" else set())
     )
 
@@ -193,7 +193,7 @@ def test_production_archive_uniquely_owns_backend0_actions_and_collects_cycle(
             and " U " not in line
         ]
         assert len(owners) == 1, (symbol, owners)
-        assert ":freestanding_gc_backend0_slots.o:" in owners[0]
+        assert ":freestanding_gc_cycle_slots.o:" in owners[0]
         assert ":py_obj_gc.o:" not in owners[0]
 
     implementation = _link_cycle_harness(
@@ -267,7 +267,7 @@ def test_backend0_finalizer_may_track_temporaries_without_table_lock_deadlock(
         capture_output=True,
         text=True,
         timeout=5,
-        env=dict(os.environ, PCC_GC_BACKEND="0"),
+        env=dict(os.environ),
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "True\n['ran']\n"

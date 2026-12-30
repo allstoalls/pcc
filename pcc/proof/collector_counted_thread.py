@@ -22,8 +22,8 @@ from dataclasses import dataclass
 from pcc.proof.arithmetic import nat_eq_refl, nat_eq_true
 from pcc.proof.collector_counted_memory import Host, swap
 from pcc.proof.collector_counted_source import (
-    pcc_gc_backend0_full_end_concurrent_loop1, pcc_gc_backend0_full_set_concurrent, pcc_gc_backend0_full_set_concurrent_loop1,
-    pcc_gc_backend0_full_worker_main, pcc_gc_backend0_full_worker_main_loop1, prepare,
+    pcc_gc_cycle_full_end_concurrent_loop1, pcc_gc_cycle_full_set_concurrent, pcc_gc_cycle_full_set_concurrent_loop1,
+    pcc_gc_cycle_full_worker_main, pcc_gc_cycle_full_worker_main_loop1, prepare,
 )
 from pcc.proof.collector_refinement import and_left_false, branch, look, otherwise, reads_count, step, stores_count
 from pcc.proof.memory import Count, Done, Global, Memory, Null, Out, Ptr, Unfinished, World, bind, load_number, put
@@ -358,7 +358,7 @@ def is_other(p: Int, q: Int, e: Eq[negative(p), True], f: Eq[nonneg(0) <= q, Tru
 
 
 def round_ends(fuel: Nat, w: World, h: Host, m: Memory, value: Int, p: Int, settled: Int, low: Eq[negative(p), True]) -> Eq[
-    pcc_gc_backend0_full_set_concurrent_loop1(suc(fuel), w, h, m, Global(12), value, p, settled), Done(m, p)
+    pcc_gc_cycle_full_set_concurrent_loop1(suc(fuel), w, h, m, Global(12), value, p, settled), Done(m, p)
 ]:
     return otherwise(and_left_false(nonneg(0) <= p, settled == nonneg(0), below(p, low)), Refl())
 
@@ -381,7 +381,7 @@ def barred_round(
     fuel: Nat, w: World, h: Host, m: Memory, value: Int, stale: Int, p: Int, settled: Int, word: Eq[m.globals(12), Count(p)],
     low: Eq[negative(p), True],
 ) -> Eq[
-    pcc_gc_backend0_full_set_concurrent_loop1(suc(suc(fuel)), w, h, m, Global(12), value, stale, settled),
+    pcc_gc_cycle_full_set_concurrent_loop1(suc(suc(fuel)), w, h, m, Global(12), value, stale, settled),
     Done(m, p if nonneg(0) <= stale and settled == nonneg(0) else stale),
 ]:
     """The loop never writes over a barred switch, however old the number is that it compares with."""
@@ -427,14 +427,14 @@ def told(p: Int) -> Int:
 def rest(fuel: Nat, w: World, h: Host) -> Fn[Memory, Int, Out[Int]]:
     """The source of the switch after the argument is read."""
     return lambda m: lambda value: bind(load_number(m, Global(12), 0), lambda m: lambda previous: bind(
-        pcc_gc_backend0_full_set_concurrent_loop1(fuel, w, h, m, Global(12), value, previous, nonneg(0)),
+        pcc_gc_cycle_full_set_concurrent_loop1(fuel, w, h, m, Global(12), value, previous, nonneg(0)),
         lambda m: lambda previous: Done(m, nonneg(1) if nonneg(0) < previous else nonneg(0)),
     ))
 
 
 def barred_stays(
     fuel: Nat, w: World, h: Host, m: Memory, enabled: Int, p: Int, word: Eq[m.globals(12), Count(p)], low: Eq[negative(p), True],
-) -> Eq[pcc_gc_backend0_full_set_concurrent(suc(fuel), w, h, m, enabled), Done(m, nonneg(0))]:
+) -> Eq[pcc_gc_cycle_full_set_concurrent(suc(fuel), w, h, m, enabled), Done(m, nonneg(0))]:
     """Nobody can turn the thread on again."""
     return trans(asks(m, enabled, rest(suc(fuel), w, h)), step(
         reads_count(m, Global(12), 0, p, word), step(round_ends(fuel, w, h, m, asked(enabled), p, nonneg(0), low), cong(
@@ -476,7 +476,7 @@ def swaps(m: Memory, value: Int, p: Int, word: Eq[m.globals(12), Count(p)]) -> E
 def turns(
     fuel: Nat, w: World, h: Host, m: Memory, enabled: Int, p: Int, word: Eq[m.globals(12), Count(p)], free: Eq[negative(p), False],
 ) -> Eq[
-    pcc_gc_backend0_full_set_concurrent(suc(suc(fuel)), w, h, m, enabled), Done(put(m, Global(12), 0, Count(asked(enabled))), told(p))
+    pcc_gc_cycle_full_set_concurrent(suc(suc(fuel)), w, h, m, enabled), Done(put(m, Global(12), 0, Count(asked(enabled))), told(p))
 ]:
     """A switch that is not barred gets the new value, which can be the bar."""
     return trans(asks(m, enabled, rest(suc(suc(fuel)), w, h)), step(
@@ -509,7 +509,7 @@ def may_go(m: Memory, waited: Int, stop: Int, p: Int, word: Eq[m.globals(12), Co
 def no_batch(
     fuel: Nat, w: World, h: Host, m: Memory, waited: Int, stop: Int, p: Int, shutdown: Eq[m.globals(11), Count(stop)],
     word: Eq[m.globals(12), Count(p)], low: Eq[negative(p), True],
-) -> Eq[pcc_gc_backend0_full_worker_main_loop1(suc(fuel), w, h, m, waited), Done(m, Tt())]:
+) -> Eq[pcc_gc_cycle_full_worker_main_loop1(suc(fuel), w, h, m, waited), Done(m, Tt())]:
     """Behind the bar the loop ends, whatever a batch would do and however long the thread has waited."""
     return step(reads_count(m, Global(11), 0, stop, shutdown), step(may_go(m, waited, stop, p, word, low), Refl()))
 
@@ -517,7 +517,7 @@ def no_batch(
 def ends_quietly(
     fuel: Nat, w: World, h: Host, m: Memory, arg: Ptr, stop: Int, p: Int, alive: Int, shutdown: Eq[m.globals(11), Count(stop)],
     word: Eq[m.globals(12), Count(p)], low: Eq[negative(p), True], lives: Eq[m.globals(14), Count(alive)],
-) -> Eq[pcc_gc_backend0_full_worker_main(suc(fuel), w, h, m, arg), Done(put(m, Global(14), 0, Count(nonneg(0))), Null())]:
+) -> Eq[pcc_gc_cycle_full_worker_main(suc(fuel), w, h, m, arg), Done(put(m, Global(14), 0, Count(nonneg(0))), Null())]:
     """A thread that starts late, or comes back from a batch, reads the bar and clears its word. No batch runs."""
     return step(
         no_batch(fuel, w, h, m, nonneg(0), stop, p, shutdown, word, low),
@@ -582,7 +582,7 @@ def more_waiting(out: Out[Unit], other: Out[Unit], same: Eq[out, other], more: W
 
 
 def waits(fuel: Nat, w: World, h: Host, m: Memory, fair: Fair(h), kept: Kept[m]) -> Waited[
-    pcc_gc_backend0_full_end_concurrent_loop1(fuel, w, h, m)
+    pcc_gc_cycle_full_end_concurrent_loop1(fuel, w, h, m)
 ]:
     """The wait ends only when the thread's word is clear, with the switch still barred."""
     match fuel, kept:
@@ -596,8 +596,8 @@ def waits(fuel: Nat, w: World, h: Host, m: Memory, fair: Fair(h), kept: Kept[m])
                     ), Refl())), kept, trans(lives, cong(lambda n: Count(n), is_nothing(alive, yes))))
                 case Inr(no):
                     return more_waiting(
-                        pcc_gc_backend0_full_end_concurrent_loop1(fuel, w, h, m),
-                        pcc_gc_backend0_full_end_concurrent_loop1(fuel - 1, w, h, h.gate(m)),
+                        pcc_gc_cycle_full_end_concurrent_loop1(fuel, w, h, m),
+                        pcc_gc_cycle_full_end_concurrent_loop1(fuel - 1, w, h, h.gate(m)),
                         step(reads_count(m, Global(14), 0, alive, lives), branch(cong(lambda c: not c, no), Refl())),
                         waits(fuel - 1, w, h, h.gate(m), fair, fair(m)(kept)),
                     )
@@ -653,7 +653,7 @@ def fixes(c: Bool, m: Memory) -> Eq[Done(m, Tt()) if c else Done(m, Tt()), Done(
 def bars(
     fuel: Nat, w: World, h: Host, m: Memory, p: Int, alive: Int, ready: Int, word: Eq[m.globals(12), Count(p)],
     lives: Eq[m.globals(14), Count(alive)], flag: Eq[m.globals(16), Count(ready)],
-) -> Barring[pcc_gc_backend0_full_set_concurrent(suc(suc(fuel)), w, h, m, nonneg(0) - nonneg(1))]:
+) -> Barring[pcc_gc_cycle_full_set_concurrent(suc(suc(fuel)), w, h, m, nonneg(0) - nonneg(1))]:
     """However the switch was, it is barred now."""
     match look(negative(p)):
         case Inl(low):

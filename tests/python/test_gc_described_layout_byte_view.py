@@ -25,11 +25,11 @@ extern int64_t pcc_py_gc_managed_pointer_count;
 extern int64_t pcc_gc_pointer_register_raw_into_root(PyObject *,PyObject **);
 extern void pcc_gc_store_field_ptr(PyObject *,PyObject **,PyObject *);
 extern void pcc_gc_young_request_set(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
 extern int pcc_gc_full_phase;
 extern int pcc_gc_config_initialized;
 extern int pcc_diagnostics_runtime_log_fast_state;
@@ -130,13 +130,13 @@ static int collect_cycle(PyObject **cycle) {
     if(py_gc_collect()!=0)return 2;
     pcc_gc_store_root(cycle,0);
     py_gc_enable();
-    pcc_gc_backend0_full_set_slice_us(0);
-    pcc_gc_backend0_full_set_concurrent(0);
-    int64_t completed=pcc_gc_backend0_full_counter(0),stops=pcc_gc_backend0_full_counter(1);
-    if(!pcc_gc_backend0_full_begin())return 3;
-    for(int i=0;i<10000&&pcc_gc_full_phase;i++)pcc_gc_backend0_full_step();
-    if(pcc_gc_full_phase||pcc_gc_backend0_full_counter(0)!=completed+1||
-       pcc_gc_backend0_full_counter(1)<=stops+1)return 4;
+    pcc_gc_cycle_full_set_slice_us(0);
+    pcc_gc_cycle_full_set_concurrent(0);
+    int64_t completed=pcc_gc_cycle_full_counter(0),stops=pcc_gc_cycle_full_counter(1);
+    if(!pcc_gc_cycle_full_begin())return 3;
+    for(int i=0;i<10000&&pcc_gc_full_phase;i++)pcc_gc_cycle_full_step();
+    if(pcc_gc_full_phase||pcc_gc_cycle_full_counter(0)!=completed+1||
+       pcc_gc_cycle_full_counter(1)<=stops+1)return 4;
     pcc_gc_young_request_set(1);
     int64_t reclaimed=py_gc_collect();
     pcc_gc_young_request_set(0);

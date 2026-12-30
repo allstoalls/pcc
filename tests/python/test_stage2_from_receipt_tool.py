@@ -400,7 +400,7 @@ def test_stage2_runner_args_carry_every_resource_envelope_field():
     assert envelope["gc_backend"] == 0
     assert envelope["self_backend_jobs"] == 2
     assert envelope["max_tree_rss_bytes"] == 8 * 1024 * 1024 * 1024
-    assert tool._runner_args(args, {"PCC_GC_BACKEND": "0"}).gc_backend == 0
+    assert tool._runner_args(args, {}).gc_backend == 0
     for old in ("1", "2", "3", "4", "invalid"):
         with pytest.raises(tool.Stage2ReceiptError, match="collector"):
             tool._runner_args(args, {"PCC_GC_BACKEND": old})

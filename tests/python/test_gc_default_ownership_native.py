@@ -91,8 +91,8 @@ main()
 '''
 
 
-def default_environment(backend):
-    env = dict(os.environ, PATH='/nonexistent', PCC_GC_BACKEND=str(backend))
+def default_environment():
+    env = dict(os.environ, PATH='/nonexistent')
     env.pop('PCC_GC_TRACING_ONLY', None)
     env.pop('PCC_GC4_TRACING_ONLY', None)
     return env
@@ -109,12 +109,11 @@ def default_header_binary(tmp_path_factory, pcc_runtime_archive):
 
 @pytest.mark.integration
 @pytest.mark.xdist_group('default_gc_header')
-@pytest.mark.parametrize('backend', (0,))
-def test_default_collector_owns_expected_header_protocol(default_header_binary, backend):
-    run = subprocess.run([str(default_header_binary), str(backend)], capture_output=True,
-                         text=True, timeout=20, env=default_environment(backend))
-    delta = int(backend == 0)
-    expected = f'DEFAULT_OWNERSHIP_OK backend={backend} initial=1 retained={1+delta} incremented={1+2*delta} balanced=1 frozen=1\n'
+def test_default_collector_owns_expected_header_protocol(default_header_binary):
+    run = subprocess.run([str(default_header_binary), "0"], capture_output=True,
+                         text=True, timeout=20, env=default_environment())
+    delta = int(0 == 0)
+    expected = f'DEFAULT_OWNERSHIP_OK backend=0 initial=1 retained={1+delta} incremented={1+2*delta} balanced=1 frozen=1\n'
     assert (run.returncode, run.stdout, run.stderr) == (0, expected, ''), run
 
 
@@ -147,9 +146,8 @@ identity_and_exception()
 
 @pytest.mark.integration
 @pytest.mark.xdist_group('default_gc_lifecycle')
-@pytest.mark.parametrize('backend', (0,))
-def test_default_values_identity_exceptions_and_lifecycle_match_reference(default_lifecycle_program, backend):
+def test_default_values_identity_exceptions_and_lifecycle_match_reference(default_lifecycle_program):
     binary, expected = default_lifecycle_program
     run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                         env=default_environment(backend))
-    assert (run.returncode, run.stdout, run.stderr) == (0, expected, ''), (backend, run)
+                         env=default_environment())
+    assert (run.returncode, run.stdout, run.stderr) == (0, expected, ''), run

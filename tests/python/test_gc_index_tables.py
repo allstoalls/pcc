@@ -77,7 +77,7 @@ def test_gc_frame_index_accepts_raw_slot_pointer_keys(tmp_path):
 
 def test_default_gc_implementations_share_object_node_index_source_of_truth():
     py_collector = (
-        RUNTIME_DIR / "py" / "freestanding_gc_backend0_collector.py"
+        RUNTIME_DIR / "py" / "freestanding_gc_cycle_collector.py"
     ).read_text(encoding="utf-8")
     py_tracking = (
         RUNTIME_DIR / "py" / "freestanding_gc_tracking.py"

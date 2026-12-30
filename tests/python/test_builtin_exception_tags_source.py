@@ -71,13 +71,12 @@ main()
         str(source), str(output), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        result = subprocess.run(
-            [str(output)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-            capture_output=True, text=True, timeout=15,
-        )
-        assert result.returncode == 0, f"GC{backend}: {result.stderr}"
-        assert result.stdout == reference.stdout, f"GC{backend}: {result.stdout}"
+    result = subprocess.run(
+        [str(output)], env=dict(os.environ),
+        capture_output=True, text=True, timeout=15,
+    )
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == reference.stdout, f"{result.stdout}"
 
 
 def _find_repo_root() -> Path:

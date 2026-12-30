@@ -66,14 +66,12 @@ main()
     binary = tmp_path / "rebound_owner"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        destroyed, growth = map(int, ran.stdout.split())
-        assert destroyed == 4
-        if backend == 0:
-            assert growth < 16384, growth
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    destroyed, growth = map(int, ran.stdout.split())
+    assert destroyed == 4
+    assert growth < 16384, growth
 
 
 def test_rebound_parameter_early_return_self_assignment_and_loop(
@@ -138,8 +136,7 @@ main()
     binary = tmp_path / "parameter_edges"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout.strip() == "parameter-edges-ok"
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout.strip() == "parameter-edges-ok"

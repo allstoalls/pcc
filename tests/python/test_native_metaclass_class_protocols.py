@@ -107,13 +107,12 @@ def test_class_protocols_dispatch_to_the_metaclass(tmp_path):
         str(exe),
         ir_scaffold_mode="on",
     )
-    for backend in (0,):
-        native = subprocess.run(
-            [str(exe)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert native.returncode == 0, f"GC{backend}: {native.stderr}"
-        assert native.stdout == EXPECTED, f"GC{backend}"
+    native = subprocess.run(
+        [str(exe)], capture_output=True, text=True, timeout=60,
+        env=dict(os.environ),
+    )
+    assert native.returncode == 0, f"{native.stderr}"
+    assert native.stdout == EXPECTED, f""
 
 
 HOOK_PROGRAM = """

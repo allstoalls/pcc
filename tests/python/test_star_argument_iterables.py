@@ -72,9 +72,8 @@ def test_star_arguments_of_user_iterables_match_cpython(
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
-        environment.pop("LC_ALL", None)
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=environment)
-        assert ran.returncode == 0, f"GC{backend}: {ran.stdout}{ran.stderr}"
-        assert ran.stdout == expected.stdout, f"GC{backend}"
+    environment = dict(os.environ)
+    environment.pop("LC_ALL", None)
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60, env=environment)
+    assert ran.returncode == 0, f"{ran.stdout}{ran.stderr}"
+    assert ran.stdout == expected.stdout, f""

@@ -263,18 +263,16 @@ def test_i64_min_max_releases_boxed_items(python_program_compiler, program,
     captured = capfd.readouterr()
     (tmp_path / 'compiler.stdout').write_text(captured.out)
     (tmp_path / 'compiler.stderr').write_text(captured.err)
-    for backend in (0,):
-        result = run_process_group_timeout(
-            [str(binary)], timeout=10,
-            env=dict(os.environ, PATH='', PCC_GC_BACKEND=str(backend),
-                     PCC_GC_REFCOUNT_PROVENANCE_PROBE='2'),
-        )
-        (tmp_path / ('gc' + str(backend) + '.stdout')).write_text(result.stdout)
-        (tmp_path / ('gc' + str(backend) + '.stderr')).write_text(result.stderr)
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        observed_backend, first, second = map(int, result.stdout.split())
-        assert observed_backend == backend, (backend, result.stdout, result.stderr)
-        if observed_backend == 0:
-            # Count-free collectors need not immediately return allocator
-            # pages. GC0 must retire every NEW item and temporary container.
-            assert first < 16384 and second < 16384, (first, second)
+    result = run_process_group_timeout(
+        [str(binary)], timeout=10,
+        env=dict(os.environ, PATH='', PCC_GC_REFCOUNT_PROVENANCE_PROBE='2'),
+    )
+    (tmp_path / ("gc0.stdout")).write_text(result.stdout)
+    (tmp_path / ("gc0.stderr")).write_text(result.stderr)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    observed_backend, first, second = map(int, result.stdout.split())
+    assert observed_backend == 0, (result.stdout, result.stderr)
+    if observed_backend == 0:
+        # Count-free collectors need not immediately return allocator
+        # pages. GC0 must retire every NEW item and temporary container.
+        assert first < 16384 and second < 16384, (first, second)

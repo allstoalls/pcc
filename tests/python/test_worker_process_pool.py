@@ -173,15 +173,14 @@ main()
         entry_module="pool_parent", recursive_stdlib=True,
         backend="self", runtime_archive=str(pcc_runtime_archive),
     )
-    for gc in (0,):
-        pid_file = tmp_path / f"child-{gc}.pid"
-        marker = tmp_path / f"later-{gc}"
-        result = subprocess.run([str(parent), str(child), str(pid_file), str(marker)],
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)),
-                                capture_output=True, text=True, timeout=5)
-        assert result.returncode == 0, result.stderr
-        assert result.stdout == "7\n7\n", result.stderr
-        assert not marker.exists()
-        assert pid_file.is_file()
-        with pytest.raises(ProcessLookupError):
-            os.kill(int(pid_file.read_text()), 0)
+    pid_file = tmp_path / "child-0.pid"
+    marker = tmp_path / "later-0"
+    result = subprocess.run([str(parent), str(child), str(pid_file), str(marker)],
+                            env=dict(os.environ),
+                            capture_output=True, text=True, timeout=5)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "7\n7\n", result.stderr
+    assert not marker.exists()
+    assert pid_file.is_file()
+    with pytest.raises(ProcessLookupError):
+        os.kill(int(pid_file.read_text()), 0)

@@ -69,12 +69,10 @@ main()
 '''
 
 
-def _environment(backend=None):
+def _environment():
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env.pop("PCC_WITH_THREADS", None)
-    if backend is not None:
-        env["PCC_GC_BACKEND"] = backend
     return env
 
 
@@ -91,6 +89,6 @@ def test_gc0_collects_cycles_automatically_unless_disabled(tmp_path: Path) -> No
     reference = subprocess.run([sys.executable, "-c", PROGRAM], text=True, capture_output=True, timeout=300)
     assert reference.returncode == 0, reference.stderr
     assert reference.stdout == "enabled True True\ndisabled True True\nthreshold0 True True\n"
-    run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=300, env=_environment("0"))
+    run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=300, env=_environment())
     assert run.returncode == 0, run.stderr[-2000:]
     assert run.stdout == reference.stdout

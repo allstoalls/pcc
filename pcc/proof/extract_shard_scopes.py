@@ -12,11 +12,11 @@ LOCK = {"pcc_gc_tracked_shard_lock", "_tracked_shard_lock"}
 UNLOCK = {"pcc_gc_tracked_shard_unlock", "_tracked_shard_unlock"}
 NAMES = LOCK | UNLOCK
 SCOPES = {
-    ("freestanding_gc_backend0_incremental.py", "_find"): ("a36772691f03b72fbc190edcd677077589afb7c2cee53dee99ba7ae75717562b", "shard", None),
-    ("freestanding_gc_backend0_incremental.py", "_hold"): ("f017e092436cc69c2d2e64e9f9f7d428017d5be05ca4970cafd63f3f4826636e", "shard", None),
-    ("freestanding_gc_backend0_incremental.py", "_build"): ("bc84ec8c208f7746446ba50932a852e5f57a83815242b93bbbd6a7b03d7acd6b", "shard", None),
-    ("freestanding_gc_backend0_incremental.py", "_rooted"): ("fb653c220395191c2689449cc998ade317498b01354c54fb82a629ab2ed4ef71", "shard", "concurrent != 0"),
-    ("freestanding_gc_backend0_incremental.py", "_sweep"): ("237072d110d6bc366b9d1f96be6e7230db5dc10c776a9184ce8cd4336a6d5dae", "shard", None),
+    ("freestanding_gc_cycle_incremental.py", "_find"): ("809ec3b4c9966e956bdfc5537a57fb80c70090811567df1ee2f291facf6f0153", "shard", None),
+    ("freestanding_gc_cycle_incremental.py", "_hold"): ("8b10767435d65b07d06988209fd92af542a7edb7d5162e1fa55f86b27809df8f", "shard", None),
+    ("freestanding_gc_cycle_incremental.py", "_build"): ("0c9247cbf1e2fd34a55528b36342f81f109d8c24d72b700acb5d946939219d3d", "shard", None),
+    ("freestanding_gc_cycle_incremental.py", "_rooted"): ("e0f600e9e00db2480e05da0bb940401f6bd5182447857a95d6551f56aabdfb5f", "shard", "concurrent != 0"),
+    ("freestanding_gc_cycle_incremental.py", "_sweep"): ("b593a74b6698fb9793888d509e52fbc24851dbcfd8c0065c3ce9cebef705f1b2", "shard", None),
     ("freestanding_gc_tracking.py", "py_gc_track"): ("af0b383ab220d734447e6593eb4cb8a38476ccd2ebcfb32299c755ea0a9f42a5", "index", "merged == 0"),
     ("freestanding_gc_tracking.py", "py_gc_untrack"): ("7760cdb822d89c92ad1073737410585cfaf172cf43974e522f4b3f185e580fae", "index", "merged == 0"),
 }
@@ -70,7 +70,7 @@ def translate(root=ROOT):
             seen.add(key)
         if file.name == "freestanding_gc_tracking.py":
             validate_bindings(tree, {n: ("function", n) for n in NAMES if n.startswith("_")})
-        if file.name == "freestanding_gc_backend0_incremental.py":
+        if file.name == "freestanding_gc_cycle_incremental.py":
             for n in NAMES:
                 if n.startswith("_"):
                     continue

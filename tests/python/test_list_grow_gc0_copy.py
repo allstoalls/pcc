@@ -174,8 +174,7 @@ def test_concurrent_growth_on_four_carriers_and_five_collectors(tmp_path, thread
     compile_python(str(source), str(executable), backend="self",
                    ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in (0,):
-        for attempt in range(3):
-            ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
-                                 env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-            assert (ran.returncode, ran.stdout, ran.stderr) == (0, EXPECTED, ""), (backend, attempt)
+    for attempt in range(3):
+        ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
+                             env=dict(os.environ, PATH="/nonexistent"))
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, EXPECTED, ""), attempt

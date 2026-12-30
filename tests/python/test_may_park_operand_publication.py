@@ -192,28 +192,26 @@ def test_may_park_completion_native_preserves_prior_argument_and_finalizer(
         ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for requested_backend in (0,):
-        log = tmp_path / ("gc" + str(requested_backend) + ".jsonl")
-        ran = subprocess.run(
-            [str(executable)],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            env=dict(
-                os.environ,
-                PCC_GC_BACKEND=str(requested_backend),
-                PCC_LOG="gc",
-                PCC_LOG_FORMAT="json",
-                PCC_LOG_FILE=str(log),
-            ),
-        )
-        assert ran.returncode == 0, ran.stdout + ran.stderr
-        assert ran.stdout.splitlines() == [str(requested_backend), "42", "['drop']"]
-        assert log.is_file()
-        observed_backends = {
-            event.fields["value1"]
-            for event in parse_log_lines(log.read_text(encoding="utf-8").splitlines())
-            if event.fields.get("category") == "gc"
-            and event.event in ("collect_start", "collect_stop", "collect_end")
-        }
-        assert observed_backends == {requested_backend}
+    log = tmp_path / ("gc0.jsonl")
+    ran = subprocess.run(
+        [str(executable)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env=dict(
+            os.environ,
+            PCC_LOG="gc",
+            PCC_LOG_FORMAT="json",
+            PCC_LOG_FILE=str(log),
+        ),
+    )
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert ran.stdout.splitlines() == ["0", "42", "['drop']"]
+    assert log.is_file()
+    observed_backends = {
+        event.fields["value1"]
+        for event in parse_log_lines(log.read_text(encoding="utf-8").splitlines())
+        if event.fields.get("category") == "gc"
+        and event.event in ("collect_start", "collect_stop", "collect_end")
+    }
+    assert observed_backends == {0}

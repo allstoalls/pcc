@@ -95,11 +95,10 @@ def test_pathlib_provider_methods_match_cpython(tmp_path):
     expected = subprocess.run([sys.executable, str(source), str(work)], text=True,
                               capture_output=True, timeout=60, env=env, cwd=tmp_path)
     assert expected.returncode == 0, expected.stderr
-    for backend in (0,):
-        work = tmp_path / ("gc" + str(backend))
-        work.mkdir()
-        native = subprocess.run([str(exe), str(work)], text=True, capture_output=True,
-                                timeout=60, cwd=tmp_path,
-                                env=dict(env, PCC_GC_BACKEND=str(backend)))
-        assert native.returncode == 0, (backend, native.stderr)
-        assert native.stdout == expected.stdout, backend
+    work = tmp_path / ("gc" + "0")
+    work.mkdir()
+    native = subprocess.run([str(exe), str(work)], text=True, capture_output=True,
+                            timeout=60, cwd=tmp_path,
+                            env=dict(env))
+    assert native.returncode == 0, native.stderr
+    assert native.stdout == expected.stdout

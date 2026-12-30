@@ -117,14 +117,12 @@ def not_a_block(k: Layout, w: World, index: Indexed[w, k], c: Nat, high: Eq[k.li
 # -- the record --------------------------------------------------------------
 
 class Record[m: Memory, c: Nat, r: Int](Data):
-    """Block ``c`` tells the visitor what to do, and holds its sum."""
+    """Block ``c`` holds the visitor's sum."""
 
 
 @dataclass(frozen=True)
 class Holding[m: Memory, c: Nat, r: Int](Record[m, c, r]):
-    mode: Eq[m.heap(c)(0), Count(nonneg(6))]
-    resolve: Eq[m.heap(c)(8), Count(nonneg(0))]
-    total: Eq[m.heap(c)(16), Count(r)]
+    total: Eq[m.heap(c)(0), Count(r)]
     used: Eq[c < m.next, True]
 
 
@@ -180,7 +178,7 @@ def one_frame(fuel: Nat, w: World, m: Memory, p: Ptr, c: Nat) -> Out[Unit]:
 
 
 def walk(fuel: Nat, w: World, m: Memory, p: Ptr, table: Ptr) -> Out[Int]:
-    return pcc_gc_visit_one_native_root_frame_loop1(fuel, w, m, p, nonneg(6), nonneg(0), table, nonneg(0), nonneg(0))
+    return pcc_gc_visit_one_native_root_frame_loop1(fuel, w, m, p, table, nonneg(0), nonneg(0))
 
 
 def itself_plus(n: Nat) -> Eq[n, 0 + n]:
@@ -188,7 +186,7 @@ def itself_plus(n: Nat) -> Eq[n, 0 + n]:
 
 
 def summed(m: Memory, c: Nat, r: Int) -> Memory:
-    return put(m, At(c, 0), 16, Count(r))
+    return put(m, At(c, 0), 0, Count(r))
 
 
 def record_word(
@@ -209,10 +207,10 @@ def still_used(s: Setting, m: Memory, g: Fn[Nat, Flags], after: Memory, c: Nat, 
             return less_later(c, m.next, after.next, used, more)
 
 
-def stores_over(m: Memory, c: Nat, old: Int, new: Int, e: Eq[m.heap(c)(16), Count(old)]) -> Eq[
-    store(m, At(c, 0), 16, Count(new)), Done(summed(m, c, new), Tt())
+def stores_over(m: Memory, c: Nat, old: Int, new: Int, e: Eq[m.heap(c)(0), Count(old)]) -> Eq[
+    store(m, At(c, 0), 0, Count(new)), Done(summed(m, c, new), Tt())
 ]:
-    return stores_count(m, At(c, 0), 16, old, new, e)
+    return stores_count(m, At(c, 0), 0, old, new, e)
 
 
 def holds_now(s: Setting, base: Memory, f: Fn[Nat, Flags], m: Memory, stands: Stands[s, base, f, m]) -> Held(s, base, m):
@@ -228,38 +226,30 @@ def ends_frame(
     stands: Stands[s, base, f, m], p: Passed[s, m, f, aim, Int, walk(fuel, s.w, m, At(a, d), table)],
 ) -> Kept[s, base, f, aim, c, one_frame(fuel, s.w, m, At(a, d), c)]:
     match p, record, known:
-        case (Pass(after, x, g, ended, inner, grown, leaves, sees), Holding(mode, resolve, total, used), Knows(index, _, _, _)):
+        case (Pass(after, x, g, ended, inner, grown, leaves, sees), Holding(total, used), Knows(index, _, _, _)):
             return Keep(
                 summed(after, c, r + x), r + x, g,
-                step(reads_count(m, At(c, 0), 0, nonneg(6), mode), step(
-                    reads_count(m, At(c, 0), 8, nonneg(0), resolve), step(
-                        reads_ptr(m, At(a, d), 8, table, word_now(
-                            s, base, f, m, stands, a, d + 8, Link(table), plain_apart(s.k.is_node(a), scratch_word(d + 8), outside),
-                            Refl(), has_table,
-                        )),
-                        step(ended, step(
-                            reads_count(after, At(c, 0), 16, r, record_word(s, m, g, after, c, 16, r, index, high, inner, total)),
-                            step(
-                                stores_over(
-                                    after, c, r, r + x, record_word(s, m, g, after, c, 16, r, index, high, inner, total)
-                                ),
-                                Refl(),
-                            ),
-                        )),
-                    ),
-                )),
+                step(
+                    reads_ptr(m, At(a, d), 8, table, word_now(
+                        s, base, f, m, stands, a, d + 8, Link(table), plain_apart(s.k.is_node(a), scratch_word(d + 8), outside),
+                        Refl(), has_table,
+                    )),
+                    step(ended, step(
+                        reads_count(after, At(c, 0), 0, r, record_word(s, m, g, after, c, 0, r, index, high, inner, total)),
+                        step(
+                            stores_over(after, c, r, r + x, record_word(s, m, g, after, c, 0, r, index, high, inner, total)),
+                            Refl(),
+                        ),
+                    )),
+                ),
                 aside(
                     s, base, g, after, summed(after, c, r + x), c, known, rejoin(s, base, m, f, g, after, stands, inner),
                     high, above, still_used(s, m, g, after, c, used, inner),
-                    lambda b: lambda o: lambda e: elsewhere(o == 16, b == c, Count(r + x), after.heap(b)(o), e),
+                    lambda b: lambda o: lambda e: elsewhere(o == 0, b == c, Count(r + x), after.heap(b)(o), e),
                     lambda x: Refl(), le_self(after.next),
                 ),
                 grown, leaves, sees,
-                Holding(
-                    record_word(s, m, g, after, c, 0, nonneg(6), index, high, inner, mode),
-                    record_word(s, m, g, after, c, 8, nonneg(0), index, high, inner, resolve),
-                    branch(nat_eq_refl(c), Refl()), still_used(s, m, g, after, c, used, inner),
-                ),
+                Holding(branch(nat_eq_refl(c), Refl()), still_used(s, m, g, after, c, used, inner)),
             )
 
 
@@ -406,19 +396,11 @@ def fills(m: Memory, p: Ptr, o: Nat, new: Cell, e: Eq[cell(m, p, o), Raw()]) -> 
 
 def bare(m: Memory) -> Memory:
     """``m`` with an unwritten record."""
-    return Mem(carved(m.heap, m.next, 24), m.globals, suc(m.next))
-
-
-def with_mode(m: Memory) -> Memory:
-    return put(bare(m), At(m.next, 0), 0, Count(nonneg(6)))
-
-
-def with_resolve(m: Memory) -> Memory:
-    return put(with_mode(m), At(m.next, 0), 8, Count(nonneg(0)))
+    return Mem(carved(m.heap, m.next, 8), m.globals, suc(m.next))
 
 
 def recorded(m: Memory) -> Memory:
-    return put(with_resolve(m), At(m.next, 0), 16, Count(nonneg(0)))
+    return put(bare(m), At(m.next, 0), 0, Count(nonneg(0)))
 
 
 def ended_record(m: Memory, c: Nat) -> Memory:
@@ -448,13 +430,7 @@ def one_up(n: Nat) -> Eq[n <= suc(n), True]:
 
 
 def record_starts(m: Memory, b: Nat, o: Nat, e: Eq[b == m.next, False]) -> Eq[recorded(m).heap(b)(o), m.heap(b)(o)]:
-    return trans(
-        elsewhere(o == 16, b == m.next, Count(nonneg(0)), with_resolve(m).heap(b)(o), e),
-        trans(
-            elsewhere(o == 8, b == m.next, Count(nonneg(0)), with_mode(m).heap(b)(o), e),
-            trans(elsewhere(o == 0, b == m.next, Count(nonneg(6)), bare(m).heap(b)(o), e), otherwise(e, Refl())),
-        ),
-    )
+    return trans(elsewhere(o == 0, b == m.next, Count(nonneg(0)), bare(m).heap(b)(o), e), otherwise(e, Refl()))
 
 
 def bounds(s: Setting, base: Memory, f: Fn[Nat, Flags], m: Memory, stands: Stands[s, base, f, m]) -> And[
@@ -466,20 +442,17 @@ def bounds(s: Setting, base: Memory, f: Fn[Nat, Flags], m: Memory, stands: Stand
 
 
 def visits_native(
-    fuel: Nat, s: Setting, base: Memory, m: Memory, f: Fn[Nat, Flags], stack: List[List[List[Maybe[Nat]]]], number: Int,
-    all_: StackFrames[s.k, base, s.w.frames, stack], stopped: Eq[s.w.stopped, True], oldify: Eq[s.k.words(4), Count(number)],
+    fuel: Nat, s: Setting, base: Memory, m: Memory, f: Fn[Nat, Flags], stack: List[List[List[Maybe[Nat]]]],
+    all_: StackFrames[s.k, base, s.w.frames, stack], stopped: Eq[s.w.stopped, True],
     known: Known[s], stands: Stands[s, base, f, m], enough: Eq[room(s.k, s.active, f, s.every) + labor(stack) < fuel, True],
 ) -> Passed[
-    s, base, f, lambda v: in_frames(v, stack), Int, pcc_gc_visit_native_root_frames(fuel, s.w, m, nonneg(6), nonneg(0))
+    s, base, f, lambda v: in_frames(v, stack), Int, pcc_gc_visit_native_root_frames(fuel, s.w, m)
 ]:
     match bounds(s, base, f, m, stands):
         case Both(high, above):
             match visits_frames(
                 fuel, s, base, recorded(m), f, m.next, nonneg(0), s.w.frames, stack, all_, high, above,
-                Holding(
-                    branch(nat_eq_refl(m.next), Refl()), branch(nat_eq_refl(m.next), Refl()),
-                    branch(nat_eq_refl(m.next), Refl()), below_next(m.next),
-                ),
+                Holding(branch(nat_eq_refl(m.next), Refl()), below_next(m.next)),
                 known,
                 aside(
                     s, base, f, m, recorded(m), m.next, known, stands, high, above, below_next(m.next),
@@ -487,29 +460,15 @@ def visits_native(
                 ),
                 enough,
             ):
-                case Keep(after, r, g, ended, stands2, grown, leaves, sees, Holding(mode, resolve, total, used)):
+                case Keep(after, r, g, ended, stands2, grown, leaves, sees, Holding(total, used)):
                     return Pass(
                         ended_record(after, m.next), r, g,
                         otherwise(stopped_here(s.w.stopped, stopped), step(
-                            reads_count(m, Global(4), 0, number, global_now(s, base, f, m, stands, 4, Count(number), oldify)),
                             step(
-                                step(
-                                    fills(bare(m), At(m.next, 0), 0, Count(nonneg(6)), branch(nat_eq_refl(m.next), Refl())),
-                                    step(
-                                        fills(
-                                            with_mode(m), At(m.next, 0), 8, Count(nonneg(0)), branch(nat_eq_refl(m.next), Refl())
-                                        ),
-                                        step(
-                                            fills(
-                                                with_resolve(m), At(m.next, 0), 16, Count(nonneg(0)),
-                                                branch(nat_eq_refl(m.next), Refl()),
-                                            ),
-                                            step(ended, step(reads_count(after, At(m.next, 0), 16, r, total), Refl())),
-                                        ),
-                                    ),
-                                ),
-                                step(frees(after, m.next, nonneg(6), mode), Refl()),
+                                fills(bare(m), At(m.next, 0), 0, Count(nonneg(0)), branch(nat_eq_refl(m.next), Refl())),
+                                step(ended, step(reads_count(after, At(m.next, 0), 0, r, total), Refl())),
                             ),
+                            step(frees(after, m.next, r, total), Refl()),
                         )),
                         aside(
                             s, base, g, after, ended_record(after, m.next), m.next, known, stands2, high, above, used,

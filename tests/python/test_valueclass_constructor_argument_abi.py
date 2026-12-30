@@ -200,16 +200,15 @@ main()
         recursive_stdlib=False, target_triple=host_target_triple(),
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(executable)], text=True, capture_output=True, timeout=30,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        (tmp_path / f"gc{backend}.stdout").write_text(ran.stdout)
-        (tmp_path / f"gc{backend}.stderr").write_text(ran.stderr)
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout == f"VALUECLASS_ARGUMENT_ABI_OK\n{backend}\n"
-        assert ran.stderr == ""
+    ran = subprocess.run(
+        [str(executable)], text=True, capture_output=True, timeout=30,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    (tmp_path / "gc0.stdout").write_text(ran.stdout)
+    (tmp_path / "gc0.stderr").write_text(ran.stderr)
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout == "VALUECLASS_ARGUMENT_ABI_OK\n0\n"
+    assert ran.stderr == ""
 
 
 

@@ -56,11 +56,10 @@ main()
     output = tmp_path / "tailmatch"
     compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, f"GC{backend}: {result.stderr}"
-        assert result.stdout == expected.stdout, f"GC{backend}: {result.stdout}"
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == expected.stdout, f"{result.stdout}"
 
 
 def test_tailmatch_argument_lifetime(tmp_path, pcc_runtime_archive):
@@ -95,14 +94,12 @@ main()
     output = tmp_path / "tailmatch_ownership"
     compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, f"GC{backend}: {result.stderr}"
-        lines = result.stdout.splitlines()
-        assert lines[0] == "True", f"GC{backend}: {result.stdout}"
-        if backend == 0:
-            assert int(lines[1]) < 65536, result.stdout
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    lines = result.stdout.splitlines()
+    assert lines[0] == "True", f"{result.stdout}"
+    assert int(lines[1]) < 65536, result.stdout
 
 
 def test_native_preprocessor_comment_scanning(tmp_path, pcc_runtime_archive):
@@ -127,8 +124,7 @@ def test_native_preprocessor_comment_scanning(tmp_path, pcc_runtime_archive):
         backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, f"GC{backend}: {result.stderr}"
-        assert result.stdout == f"{_source_lines(text)}\n{_source_lines(unicode_text)}\n"
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == f"{_source_lines(text)}\n{_source_lines(unicode_text)}\n"

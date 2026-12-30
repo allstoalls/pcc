@@ -63,16 +63,14 @@ def buffer_owner_depth_binary(tmp_path_factory, pcc_runtime_archive):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("backend", (0,))
-def test_buffer_owner_depth_owned_native(buffer_owner_depth_binary, backend):
+def test_buffer_owner_depth_owned_native(buffer_owner_depth_binary):
     result = subprocess.run(
         [str(buffer_owner_depth_binary)], capture_output=True, text=True, timeout=30,
-        env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend),
-                 PCC_GC_TRACING_ONLY="0", PCC_GC4_TRACING_ONLY="0"),
+        env=dict(os.environ, PATH="/nonexistent", PCC_GC_TRACING_ONLY="0", PCC_GC4_TRACING_ONLY="0"),
     )
     assert (result.returncode, result.stdout, result.stderr) == (
         0, "BUFFER_OWNER_DEPTH_OK\n", "",
-    ), (backend, result)
+    ), result
 
 
 @pytest.mark.parametrize("depth", (0, 15, 16, 17, 32, 64))
@@ -180,9 +178,8 @@ def test_export_leaf_copy_native(tmp_path, explicit_owned_runtime, python_progra
     python_program_compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on",
                             runtime_archive=str(explicit_owned_runtime), object_inputs=(str(helper),))
     assert inspect_owned_image(binary.read_bytes())["libpython"] == "off"
-    for backend in (0,):
-        result = _record_execution(tmp_path, f"gc{backend}", [str(binary)],
-                                   dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert (result["returncode"], result["stdout"], result["stderr"]) == (
-            oracle["returncode"], oracle["stdout"], oracle["stderr"],
-        ), result
+    result = _record_execution(tmp_path, "gc0", [str(binary)],
+                               dict(os.environ))
+    assert (result["returncode"], result["stdout"], result["stderr"]) == (
+        oracle["returncode"], oracle["stdout"], oracle["stderr"],
+    ), result

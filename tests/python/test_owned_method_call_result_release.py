@@ -88,11 +88,9 @@ main()
 """
 
 
-@pytest.mark.parametrize("backend", ["0", "3"])
-def test_owned_method_results_are_released(tmp_path, backend, monkeypatch):
+def test_owned_method_results_are_released(tmp_path, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python
 
-    monkeypatch.setenv("PCC_GC_BACKEND", backend)
     src = tmp_path / "prog.py"
     exe = tmp_path / "prog.out"
     src.write_text(textwrap.dedent(_PROGRAM).lstrip(), encoding="utf-8")
@@ -107,11 +105,9 @@ def test_owned_method_results_are_released(tmp_path, backend, monkeypatch):
         capture_output=True,
         text=True,
         timeout=120,
-        env={"PCC_GC_BACKEND": backend, "PATH": "/usr/bin:/bin"},
+        env={"PATH": "/usr/bin:/bin"},
     )
-    assert native.returncode == 0, (backend, native.stderr)
+    assert native.returncode == 0, native.stderr
     # Exactly one finalizer per case: a leaked retain reports 0, an
     # over-release fires early (or crashes under the moving collectors).
-    assert native.stdout.split() == ["1", "1", "1", "1"], (
-        backend, native.stdout,
-    )
+    assert native.stdout.split() == ["1", "1", "1", "1"], native.stdout

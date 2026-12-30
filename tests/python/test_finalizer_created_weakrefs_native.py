@@ -314,27 +314,25 @@ def test_finalizer_created_weakrefs_native_five_gc(
     receipt["status"] = "RUNNING"
     save()
     try:
-        for backend in (0,):
-            environment = dict(
-                os.environ,
-                PCC_GC_BACKEND=str(backend),
-                PCC_GC_REFCOUNT_PROVENANCE_PROBE="2",
-                PCC_TEST_NO_NATIVE_PROVISIONING="1",
-                PCC_NO_AUTO_PCC1="1",
-                PCC_HOST_PYTHON="/nonexistent/host-python",
-                PCC_HOST_PCC="/nonexistent/host-pcc",
-                PATH="",
-            )
-            result = _record_execution(
-                tmp_path, f"gc{backend}", [str(binary)], environment,
-            )
-            receipt["executions"].append({
-                "gc_backend": backend,
-                "ownership_mode": "counted" if backend == 0 else "count-free",
-                **result,
-            })
-            save()
-            _assert_result(result)
+        environment = dict(
+            os.environ,
+            PCC_GC_REFCOUNT_PROVENANCE_PROBE="2",
+            PCC_TEST_NO_NATIVE_PROVISIONING="1",
+            PCC_NO_AUTO_PCC1="1",
+            PCC_HOST_PYTHON="/nonexistent/host-python",
+            PCC_HOST_PCC="/nonexistent/host-pcc",
+            PATH="",
+        )
+        result = _record_execution(
+            tmp_path, "gc0", [str(binary)], environment,
+        )
+        receipt["executions"].append({
+            "gc_backend": 0,
+            "ownership_mode": ("counted"),
+            **result,
+        })
+        save()
+        _assert_result(result)
     except Exception as error:
         receipt["status"] = "NATIVE_EXECUTION_FAILED"
         receipt["error"] = type(error).__name__ + ": " + str(error)

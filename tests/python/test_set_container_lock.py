@@ -30,7 +30,7 @@ from pcc.runtime.py import py_abi_constants as abi
 
 ROOT = Path(__file__).resolve().parents[2]
 SET_SOURCE = ROOT / "pcc/runtime/py/py_set.py"
-COLLECTOR_SOURCE = ROOT / "pcc/runtime/py/freestanding_gc_backend0_incremental.py"
+COLLECTOR_SOURCE = ROOT / "pcc/runtime/py/freestanding_gc_cycle_incremental.py"
 
 SIZE, CAPACITY, FILL, ENTRIES = 16, 24, 32, 40
 

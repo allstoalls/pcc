@@ -108,11 +108,9 @@ def test_dispatch_program_matches_cpython_on_every_backend(tmp_path):
     env = _env()
     env["BENCH_N"] = "50000"
     expected = subprocess.run([sys.executable, str(src)], text=True, capture_output=True, timeout=60, env=env).stdout
-    for backend in ("0",):
-        env["PCC_GC_BACKEND"] = backend
-        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=60, env=env)
-        assert run.returncode == 0, (backend, run.stderr)
-        assert run.stdout == expected, (backend, run.stdout, expected)
+    run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=60, env=env)
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == expected, (run.stdout, expected)
 
 
 @pytest.mark.parametrize("target", [
@@ -173,11 +171,10 @@ def test_runtime_regex_literals_have_provenance_on_every_backend(
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        environment = _env()
-        environment.update(PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2")
-        result = subprocess.run([str(binary)], env=environment, capture_output=True,
-                                text=True, timeout=30)
-        assert result.returncode == 0, (backend, result.stderr)
-        assert result.stdout == "INLINE_REGEX_OWNER_OK\n"
-        assert result.stderr == ""
+    environment = _env()
+    environment.update(PCC_GC_REFCOUNT_PROVENANCE_PROBE="2")
+    result = subprocess.run([str(binary)], env=environment, capture_output=True,
+                            text=True, timeout=30)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "INLINE_REGEX_OWNER_OK\n"
+    assert result.stderr == ""

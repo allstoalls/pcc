@@ -18,7 +18,7 @@ import pytest
 
 from tests.python.pcc1_gate import repo_root
 
-BACKENDS = ("0", "1", "2", "3", "4")
+BACKENDS = ("0",)
 
 THREADS_ALLOCATE_AND_COLLECT = '''import gc
 import threading
@@ -168,13 +168,11 @@ PROGRAMS = {
 }
 
 
-def _environment(backend=None):
+def _environment():
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env.pop("PCC_WITH_THREADS", None)
     env.pop("PCC_GC_STACKMAP_ROOTS", None)
-    if backend is not None:
-        env["PCC_GC_BACKEND"] = backend
     return env
 
 
@@ -204,7 +202,7 @@ def test_program_matches_cpython_under_every_collector(tmp_path, name):
     exe = _compile(tmp_path, name, source)
     for backend in BACKENDS:
         run = subprocess.run(
-            [str(exe)], text=True, capture_output=True, timeout=300, env=_environment(backend),
+            [str(exe)], text=True, capture_output=True, timeout=300, env=_environment(),
         )
         assert run.returncode == 0, (backend, run.stderr[-2000:])
         assert run.stdout == expected, (backend, run.stdout, expected)
@@ -305,7 +303,7 @@ def test_cpu_bound_threads_scale_on_four_cores(tmp_path):
     # Other load on the machine only lowers the ratio, so the best of eight counts.
     best = 0.0
     for _ in range(8):
-        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=600, env=_environment("0"))
+        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=600, env=_environment())
         assert run.returncode == 0, run.stderr
         same, speedup = run.stdout.split()
         assert same == "True"

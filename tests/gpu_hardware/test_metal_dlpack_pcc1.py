@@ -398,7 +398,6 @@ def run_pcc1_dlpack_capsule_gate(tmp_path: Path) -> None:
 
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env.setdefault("PCC_GC_BACKEND", "0")
     compiled = subprocess.run(
         [
             str(pcc1),

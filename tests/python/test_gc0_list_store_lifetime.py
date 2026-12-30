@@ -21,8 +21,7 @@ def test_list_store_and_root_copy_keep_live_owners_under_contention(
     for probe in ("0", "2"):
         run = run_process_group_timeout(
             [str(binary)], timeout=90,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND="0",
-                     PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe),
+            env=dict(os.environ, PATH="/nonexistent", PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe),
         )
         assert (run.returncode, run.stdout, run.stderr) == (
             0, "ROOT_COPY_CONCURRENCY_OK\n", "",
@@ -38,13 +37,11 @@ def test_list_replacement_finalizes_after_unlock_on_all_collectors(
         backend="self", ir_scaffold_mode="on",
         runtime_archive=str(threaded_pcc_runtime_archive),
     )
-    for backend in (0,):
-        for probe in ("0", "2"):
-            run = run_process_group_timeout(
-                [str(binary)], timeout=45,
-                env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend),
-                         PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe),
-            )
-            assert (run.returncode, run.stdout, run.stderr) == (
-                0, "GC0_LIST_STORE_FINALIZER_OK\n", "",
-            ), (backend, probe)
+    for probe in ("0", "2"):
+        run = run_process_group_timeout(
+            [str(binary)], timeout=45,
+            env=dict(os.environ, PATH="/nonexistent", PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe),
+        )
+        assert (run.returncode, run.stdout, run.stderr) == (
+            0, "GC0_LIST_STORE_FINALIZER_OK\n", "",
+        ), probe

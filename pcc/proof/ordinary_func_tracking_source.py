@@ -6,12 +6,12 @@ positive one-hot source masks and returns the previous numeric word.
 py_gc_track: af0b383ab220d734447e6593eb4cb8a38476ccd2ebcfb32299c755ea0a9f42a5
 _flag_only_tracking: 6d108f801532840bc793c9228aee02b185e4496a45741795c386cfaa71c1bad5
 atomic_rmw_i32: a4d6a4e3363e17d6d08addb19e0560561ce5eaafee64f55f5dc2c07f9f9ad8ad
-Global(0) is pcc_gc_backend0_subset_active.
+Global(0) is pcc_gc_cycle_subset_active.
 Global(1) is pcc_gc_full_marking.
-Global(2) is pcc_gc_backend0_subset_pairs.
+Global(2) is pcc_gc_cycle_subset_pairs.
 Global(3) is pcc_gc_scheduler_root_head.
-Global(4) is pcc_gc_backend3_oldify_suspended.
-Global(5) is pcc_gc_backend0_subset_count.
+Global(4) is unused_word.
+Global(5) is pcc_gc_cycle_subset_count.
 Global(6) is py_gc_head.
 Global(7) is pcc_gc_root_slots.
 Global(8) is pcc_gc_root_count.

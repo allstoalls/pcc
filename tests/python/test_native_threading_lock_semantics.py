@@ -25,7 +25,7 @@ import pytest
 
 from tests.python.pcc1_gate import repo_root
 
-BACKENDS = ("0", "1", "2", "3", "4")
+BACKENDS = ("0",)
 
 API_PROGRAM = '''import threading
 
@@ -396,12 +396,10 @@ main()
 PROGRAMS = {"lock_api": API_PROGRAM, "lock_contention": CONTENTION_PROGRAM}
 
 
-def _environment(backend=None):
+def _environment():
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env.pop("PCC_WITH_THREADS", None)
-    if backend is not None:
-        env["PCC_GC_BACKEND"] = backend
     return env
 
 
@@ -426,7 +424,7 @@ def _compile_program(tmp_path: Path, name: str) -> Path:
 def _run_matches_cpython(exe: Path, name: str, backends) -> None:
     expected = _cpython(PROGRAMS[name])
     for backend in backends:
-        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=300, env=_environment(backend))
+        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=300, env=_environment())
         assert run.returncode == 0, (backend, run.stderr[-2000:])
         assert run.stdout == expected, (backend, run.stdout, expected)
 

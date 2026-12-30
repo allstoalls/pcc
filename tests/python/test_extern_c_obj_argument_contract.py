@@ -83,16 +83,15 @@ def test_host_compile_executes_c_obj_contract_on_all_gc_backends(
         "runs": [],
     }
     receipt_path = tmp_path / "native-execution.json"
-    for gc_backend in (0,):
-        result = subprocess.run(
-            [str(executable)],
-            env=dict(os.environ, PCC_GC_BACKEND=str(gc_backend), PATH="/nonexistent"),
-            capture_output=True, text=True, timeout=20,
-        )
-        receipts["runs"].append({
-            "gc_backend": gc_backend, "returncode": result.returncode,
-            "stdout": result.stdout, "stderr": result.stderr,
-        })
-        receipt_path.write_text(json.dumps(receipts, indent=2) + "\n", encoding="utf-8")
-        assert result.returncode == 0, (gc_backend, result.stdout, result.stderr)
-        assert result.stdout == "extern-c-obj-ok\n", (gc_backend, result.stdout)
+    result = subprocess.run(
+        [str(executable)],
+        env=dict(os.environ, PATH="/nonexistent"),
+        capture_output=True, text=True, timeout=20,
+    )
+    receipts["runs"].append({
+        "gc_backend": 0, "returncode": result.returncode,
+        "stdout": result.stdout, "stderr": result.stderr,
+    })
+    receipt_path.write_text(json.dumps(receipts, indent=2) + "\n", encoding="utf-8")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "extern-c-obj-ok\n", result.stdout

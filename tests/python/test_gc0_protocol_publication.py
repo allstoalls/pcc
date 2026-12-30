@@ -71,7 +71,6 @@ class ProtocolModel:
             py_runtime_error_if_unset=self.fail,
             _special_error=lambda message: self.fail("slot-based special call", message),
             pcc_gc_object_index_find=self.object_node,
-            pcc_gc_forwarding_index_find=self.forwarding,
             py_incref=lambda value: self.events.append(("incref", value)),
             py_decref=lambda value: self.events.append(("decref", value)),
         )
@@ -134,10 +133,9 @@ class ProtocolModel:
         return _FORWARDING if self.forwarded and value == _OBJECT else 0
 
 
-@pytest.mark.parametrize("backend", (0,))
 @pytest.mark.parametrize("value", [0, 7, _OBJECT])
-def test_nonmoving_owner_resolution_needs_no_pointer_index(backend, value):
-    model = ProtocolModel(backend)
+def test_nonmoving_owner_resolution_needs_no_pointer_index(value):
+    model = ProtocolModel(0)
     model.store(_RESULT_SLOT, 0, value)
     model.store(_OBJECT, 0, 5)
     model.store(_OBJECT, 12, 64)
@@ -250,11 +248,10 @@ def test_protocol_publication_executes_rich_comparison_on_five_collectors(tmp_pa
         str(source), str(binary), backend="self", ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, reference.stdout, "",
-        ), backend
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, reference.stdout, "",
+    )

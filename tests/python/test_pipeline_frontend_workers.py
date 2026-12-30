@@ -500,12 +500,11 @@ def test_summary_batches_split_before_one_batch_exceeds_available_bytes():
 
 
 def test_summary_plan_uses_the_one_collector_and_measured_driver(monkeypatch):
-    # pcc has one collector, 0: a stale PCC_GC_BACKEND selects nothing. The
-    # largest batch's GC0 sample (summary_worker_memory_samples.json) peaked
-    # at 677199872 bytes; collector 1's 1252589568 no longer applies.
+    # pcc has one collector. The
+    # largest batch's sample (summary_worker_memory_samples.json) peaked
+    # at 677199872 bytes.
     workers = pipeline_frontend_workers
     monkeypatch.setattr(workers, "_coordinator_rss_bytes", lambda: 4425498624)
-    monkeypatch.setenv("PCC_GC_BACKEND", "1")
     monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(8 * 1024**3))
     batch = [3253019] * 7 + [3253021]
     chunks, jobs, receipt = workers.compiled_native_summary_plan(10, batch * 10, 2381604)
@@ -538,14 +537,11 @@ def test_summary_command_environment_uses_the_admission_snapshot(monkeypatch):
     from pcc.frontends.python.worker_process_pool import _command_spec
     workers = pipeline_frontend_workers
     monkeypatch.setattr(workers, "_coordinator_rss_bytes", lambda: 128 * 1024**2)
-    monkeypatch.setenv("PCC_GC_BACKEND", "0")
     monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(8 * 1024**3))
     _chunks, _jobs, admission = workers.compiled_native_summary_plan(1, [1024], 1024)
-    monkeypatch.delenv("PCC_GC_BACKEND")
     argv, vector = _command_spec(admission["worker_env"] + " child")
     assert argv == ["child"]
     assert admission["collector"] == 0
-    assert not any(item.startswith("PCC_GC_BACKEND=") for item in vector)
 
 
 @pytest.mark.parametrize("tree_budget", [None, "1073741824"], ids=["unbudgeted", "budgeted"])
@@ -585,7 +581,6 @@ def test_deferred_execution_samples_driver_after_input_preparation(monkeypatch):
     monkeypatch.setenv("PCC_PY_FRONTEND_JOBS", "auto")
     monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(8 * gib))
     monkeypatch.setenv("PCC_FRONTEND_PCO_CHAIN", "1")
-    monkeypatch.setenv("PCC_GC_BACKEND", "1")
     monkeypatch.setattr(scheduler, "parallel_cpu_budget", lambda: 8)
     current = [6 * gib]  # deliberately too large departing/preparation state
     monkeypatch.setattr(workers, "_coordinator_rss_bytes", lambda: current[0])

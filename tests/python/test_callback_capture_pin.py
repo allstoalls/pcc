@@ -66,8 +66,7 @@ def capture_pin_program(tmp_path_factory):
     environment.pop("LC_ALL", None)
     environment.update(PYTHONPATH=str(ROOT), PCC_SOURCE_ROOT=str(ROOT), PCC_REPO_ROOT=str(ROOT),
                        PCC_RUNTIME_ARCHIVE=str(runtime), PCC_RUNTIME_CC="/usr/bin/false",
-                       PCC_SELF_LINK="pcc", PCC_SELF_OBJ="pcc", PCC_GC_BACKEND="0",
-                       PCC_WITH_THREADS="1", PCC_REFCOUNT_KIND="atomic", PCC_NO_AUTO_PCC1="1",
+                       PCC_SELF_LINK="pcc", PCC_SELF_OBJ="pcc", PCC_WITH_THREADS="1", PCC_REFCOUNT_KIND="atomic", PCC_NO_AUTO_PCC1="1",
                        PCC_PY_FRONTEND_IR_CACHE="0", PCC_SELF_BACKEND_OBJECT_CACHE="0")
     identities = {str(path): _sha(path) for path in (source, runtime)}
     built = _run([sys.executable, "-P", "-m", "pcc", "--backend", "self", "--no-cache", "-O0",

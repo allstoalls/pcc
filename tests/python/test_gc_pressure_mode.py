@@ -474,7 +474,7 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
     def prepare_subset(pairs, count):
         assert_owned()
         assert (pairs, count) == (9000, 1)
-        p.cells['pcc_gc_backend0_subset_active'] = 1
+        p.cells['pcc_gc_cycle_subset_active'] = 1
         event('prepare_subset')
         return tracked
 
@@ -486,8 +486,8 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
     def finish():
         assert_owned()
         if subset:
-            assert p.cells['pcc_gc_backend0_subset_active'] == 1
-            p.cells['pcc_gc_backend0_subset_active'] = 0
+            assert p.cells['pcc_gc_cycle_subset_active'] == 1
+            p.cells['pcc_gc_cycle_subset_active'] = 0
         event('finish')
 
     def complete():
@@ -538,7 +538,7 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
         pcc_gc_tracked_count_flush=lambda: None,
         _finish_subset=finish, _recompute_reachability=mark,
         # No extension object and no exported memoryview in an empty verdict.
-        pcc_gc_backend0_cext_edge_mode=lambda mode: 0,
+        pcc_gc_cycle_cext_edge_mode=lambda mode: 0,
         _filter_exported_views=lambda nodes, count: count,
         _prepare_memoryview_exports=lambda nodes, count: assert_owned(),
         py_weakref_queue_gc0_batch=weak_candidates,
@@ -549,8 +549,8 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
         malloc=allocate, free=free, pcc_platform_abort=lambda: pytest.fail('unexpected abort'),
         pcc_gc_pressure_collection_completed=complete,
     )
-    text = transform.instrument_source((RUNTIME / 'freestanding_gc_backend0_collector.py').read_text(),
-                                       'freestanding_gc_backend0_collector', 3)
+    text = transform.instrument_source((RUNTIME / 'freestanding_gc_cycle_collector.py').read_text(),
+                                       'freestanding_gc_cycle_collector', 3)
     bodies(text, {'_collect', '_append_dropped_holds', '_open_deferred_drops', '_close_deferred_drops', '_drain_deferred_drops'}, ns)
     pairs, candidate_count = (9000, 1) if subset else (0, 0)
     assert ns['_collect'](pairs, candidate_count) == 0
@@ -580,13 +580,13 @@ def test_gc0_completion_hook_distinguishes_empty_success_from_failure(
 
 @pytest.mark.parametrize('copies', [0, 2])
 def test_gc0_pressure_transform_rejects_changed_or_duplicate_verdict_tail(copies):
-    original = (RUNTIME / 'freestanding_gc_backend0_collector.py').read_text()
+    original = (RUNTIME / 'freestanding_gc_cycle_collector.py').read_text()
     tail = ('    survivor_count = _append_dropped_holds(callback_holds, count, survivors, survivor_count)\n'
             '\n    _finish_subset()')
     assert original.count(tail) == 1
     changed = original.replace(tail, (tail + '\n') * copies)
     with pytest.raises(ValueError, match='GC pressure source shape changed: _collect'):
-        transform.instrument_source(changed, 'freestanding_gc_backend0_collector', 3)
+        transform.instrument_source(changed, 'freestanding_gc_cycle_collector', 3)
 
 
 @pytest.mark.parametrize('bit', [1, 1 << 24, 1 << 48, 1 << 53])

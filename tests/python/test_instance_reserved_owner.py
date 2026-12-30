@@ -94,7 +94,6 @@ class _Memory:
             "_dealloc_ptr_is_instance": lambda p: self.is_kind(p, "instance"),
             "_ptr_is_class": lambda p: self.is_kind(p, "class"),
             "_ptr_can_have_header": lambda p: p is not None,
-            "pcc_gc_note_relocation_read": lambda p: p,
             "pcc_gc_load_ptr": lambda _owner, slot: self.read_ptr(slot, 0),
             "pcc_gc_resolve_root_slot_unlocked": self.resolve_slot,
             "pcc_gc_store_ptr": self.store_owner,

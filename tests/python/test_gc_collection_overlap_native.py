@@ -12,12 +12,12 @@ extern PyClassObject *py_class_new(const char *, PyClassObject **, int32_t, cons
 extern void py_class_add_method(PyClassObject *, const char *, PyObject *);
 extern PyObject *py_instance_new(PyClassObject *);
 extern void py_instance_set_field(PyInstanceObject *, int32_t, PyObject *);
-extern int64_t pcc_gc_backend0_full_begin(void);
+extern int64_t pcc_gc_cycle_full_begin(void);
 extern void pcc_gc_young_request_set(int64_t);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_concurrent_batch(void);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_concurrent_batch(void);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
 extern int64_t pcc_gc_tracked_table_owned_by_current(void);
 extern int32_t pcc_gc_full_phase;
 extern void *pcc_gc_full_state;
@@ -31,9 +31,9 @@ static PyObject *finalize(PyObject *self) {
     void *state=pcc_gc_full_state;
     int64_t work=pcc_gc_full_work_done;
     if((phase!=0)!=mode) bad=2;
-    int64_t begin=pcc_gc_backend0_full_begin();
-    int64_t step=pcc_gc_backend0_full_step();
-    int64_t worker=pcc_gc_backend0_full_concurrent_batch();
+    int64_t begin=pcc_gc_cycle_full_begin();
+    int64_t step=pcc_gc_cycle_full_step();
+    int64_t worker=pcc_gc_cycle_full_concurrent_batch();
     if(begin || step!=mode || worker || phase!=pcc_gc_full_phase ||
        state!=pcc_gc_full_state || work!=pcc_gc_full_work_done) bad=3;
     if(pcc_thread_owns_stopped_world() || pcc_gc_tracked_table_owned_by_current()) bad=4;
@@ -44,8 +44,8 @@ static PyObject *finalize(PyObject *self) {
 }
 int main(void) {
     py_gc_init(); py_gc_disable();
-    pcc_gc_backend0_full_set_concurrent(0);
-    pcc_gc_backend0_full_set_slice_us(0);
+    pcc_gc_cycle_full_set_concurrent(0);
+    pcc_gc_cycle_full_set_slice_us(0);
     py_gc_set_threshold(1000000,1000000,1000000);
     const char *fields[1]={"self"};
     PyClassObject *cls=py_class_new("CollectionOverlap",0,0,fields,1);
@@ -55,7 +55,7 @@ int main(void) {
         called=bad=0;
         if(mode) {
             py_gc_enable();
-            if(!pcc_gc_backend0_full_begin() || !pcc_gc_full_phase) return 3;
+            if(!pcc_gc_cycle_full_begin() || !pcc_gc_full_phase) return 3;
             py_gc_disable();
         }
         PyObject *obj=py_instance_new(cls);
@@ -73,7 +73,7 @@ int main(void) {
             return 5;
         }
         if(mode) {
-            for(int i=0;i<20000&&pcc_gc_full_phase;++i) pcc_gc_backend0_full_step();
+            for(int i=0;i<20000&&pcc_gc_full_phase;++i) pcc_gc_cycle_full_step();
             if(pcc_gc_full_phase) return 6;
         }
     }

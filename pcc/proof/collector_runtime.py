@@ -100,12 +100,10 @@ class Rooted[s: Setting, base: Memory, own: Fn[Nat, Flags], r: Roots](Data):
 
 @dataclass(frozen=True)
 class Rooting[s: Setting, base: Memory, own: Fn[Nat, Flags], r: Roots](Rooted[s, base, own, r]):
-    number: Int
     frame: Ptr
     wait: Ptr
     handle: Ptr
     stopped: Eq[s.w.stopped, True]
-    oldify: Eq[s.k.words(4), Count(number)]
     has_frame: Eq[s.k.words(9), Link(frame)]
     has_wait: Eq[s.k.words(10), Link(wait)]
     has_handle: Eq[s.k.words(3), Link(handle)]
@@ -151,7 +149,7 @@ def from_frames(fuel: Nat, w: World, m: Memory) -> Out[Unit]:
 
 def from_stack(fuel: Nat, w: World, m: Memory) -> Out[Unit]:
     return bind(
-        pcc_gc_visit_native_root_frames(fuel, w, m, nonneg(6), nonneg(0)), lambda m: lambda _: from_frames(fuel, w, m)
+        pcc_gc_visit_native_root_frames(fuel, w, m), lambda m: lambda _: from_frames(fuel, w, m)
     )
 
 
@@ -311,7 +309,7 @@ def marks_from_waiting(
     enough: Eq[room(s.k, s.active, f, s.every) + (work(r.waiting) + many(r.handles)) < fuel, True],
 ) -> Passed[s, base, f, lambda v: in_groups(v, r.waiting) or named(v, r.handles), Unit, from_waiting(fuel, s.w, m)]:
     match rooted:
-        case Rooting(number, frame, wait, handle, _, _, _, has_wait, has_handle, _, _, _, _, waiting, handles):
+        case Rooting(frame, wait, handle, _, _, has_wait, has_handle, _, _, _, _, waiting, handles):
             return ends_as(
                 s, base, f, lambda v: in_groups(v, r.waiting) or named(v, r.handles), from_waiting(fuel, s.w, m),
                 bind(mark_runtime_roots_loop4(fuel, s.w, m, wait), lambda m: lambda _: from_handles(fuel, s.w, m)),
@@ -343,7 +341,7 @@ def marks_from_frames(
     from_frames(fuel, s.w, m),
 ]:
     match rooted:
-        case Rooting(number, frame, wait, handle, _, _, has_frame, _, _, _, _, _, frames, _, _):
+        case Rooting(frame, wait, handle, _, has_frame, _, _, _, _, _, frames, _, _):
             return ends_as(
                 s, base, f, lambda v: in_groups(v, r.frames) or (in_groups(v, r.waiting) or named(v, r.handles)),
                 from_frames(fuel, s.w, m),
@@ -383,13 +381,13 @@ def marks_from_stack(
     enough: Eq[room(s.k, s.active, f, s.every) + (labor(r.stack) + stack_effort(r)) < fuel, True],
 ) -> Passed[s, base, f, lambda v: in_frames(v, r.stack) or after_stack(r, v), Unit, from_stack(fuel, s.w, m)]:
     match rooted:
-        case Rooting(number, _, _, _, stopped, oldify, _, _, _, _, _, stack, _, _, _):
+        case Rooting(_, _, _, stopped, _, _, _, _, _, stack, _, _, _):
             return and_then(
                 s, base, f, lambda v: in_frames(v, r.stack), lambda v: after_stack(r, v),
-                pcc_gc_visit_native_root_frames(fuel, s.w, m, nonneg(6), nonneg(0)),
+                pcc_gc_visit_native_root_frames(fuel, s.w, m),
                 lambda m: lambda _: from_frames(fuel, s.w, m),
                 visits_native(
-                    fuel, s, base, m, f, r.stack, number, stack, stopped, oldify, known, stands,
+                    fuel, s, base, m, f, r.stack, stack, stopped, known, stands,
                     a_part(room(s.k, s.active, f, s.every), labor(r.stack), stack_effort(r), fuel, enough),
                 ),
                 lambda m2: lambda _: lambda g: lambda stands2: lambda less: marks_from_frames(
@@ -416,7 +414,7 @@ def marks_from_slots(
     enough: Eq[room(s.k, s.active, f, s.every) + (many(r.slots) + slots_effort(r)) < fuel, True],
 ) -> Passed[s, base, f, lambda v: named(v, r.slots) or after_slots(r, v), Unit, from_slots(fuel, s.w, m)]:
     match rooted:
-        case Rooting(_, _, _, _, _, _, _, _, _, _, registry, _, _, _, _):
+        case Rooting(_, _, _, _, _, _, _, _, registry, _, _, _, _):
             return ends_as(
                 s, base, f, lambda v: named(v, r.slots) or after_slots(r, v), from_slots(fuel, s.w, m),
                 bind(
@@ -452,7 +450,7 @@ def marks_runtime_roots(
     enough: Eq[room(s.k, s.active, f, s.every) + effort(r) < fuel, True],
 ) -> Passed[s, base, f, lambda v: is_root(r, own, v), Unit, mark_runtime_roots(fuel, s.w, m)]:
     match rooted:
-        case Rooting(_, _, _, _, _, _, _, _, _, listed, _, _, _, _, _):
+        case Rooting(_, _, _, _, _, _, _, listed, _, _, _, _, _):
             return ends_as(
                 s, base, f, lambda v: is_root(r, own, v), mark_runtime_roots(fuel, s.w, m),
                 bind(pins_part(fuel, s.w, m, s.active), lambda m: lambda _: from_slots(fuel, s.w, m)),

@@ -20,8 +20,7 @@ class CollectorConfiguration:
         self.cells = dict(gc_state_initial_values())
         self.events = []
         self.lock_depth = 0
-        environment = {"PCC_GC_BACKEND": str(backend),
-                       "PCC_GC_REFCOUNT_PROVENANCE_PROBE": str(provenance)}
+        environment = {"PCC_GC_REFCOUNT_PROVENANCE_PROBE": str(provenance)}
         ns = {
             "i64": int, "global_addr": lambda name: name,
             "load_i32": self.load, "store_i32": self.store,
@@ -207,7 +206,7 @@ class ConfiguredConsumer:
             # Finite exact membership and pending gray work, not a GC body.
         })
         load_functions(RUNTIME / "freestanding_gc_root_operations.py",
-                       {"pcc_gc_try_init_ptr_locked", "pcc_gc_shade_gray_atomic"},
+                       {"pcc_gc_try_init_ptr_locked"},
                        self.namespace)
         self.init_ptr_body = self.namespace["pcc_gc_try_init_ptr_locked"]
         self.init_ptr_source = RUNTIME / "freestanding_gc_root_operations.py"

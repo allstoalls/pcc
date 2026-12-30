@@ -129,14 +129,13 @@ main()
     pipeline.compile_python(str(path), str(output), backend="self",
                             ir_scaffold_mode="on",
                             runtime_archive=str(pcc_runtime_archive))
-    for collector in (0,):
-        environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/usr/bin/false",
-                           PCC_HOST_PCC="/usr/bin/false", PCC_GC_BACKEND=str(collector))
-        result = subprocess.run([str(output)], env=environment, capture_output=True,
-                                text=True, timeout=20)
-        assert result.returncode == 0, (collector, result.stdout, result.stderr)
-        assert result.stdout == "DIRECTIVE_LEXICAL_OK\n"
-        assert result.stderr == ""
+    environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/usr/bin/false",
+                       PCC_HOST_PCC="/usr/bin/false")
+    result = subprocess.run([str(output)], env=environment, capture_output=True,
+                            text=True, timeout=20)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "DIRECTIVE_LEXICAL_OK\n"
+    assert result.stderr == ""
 
 
 def test_freestanding_extern_scanner_admits_only_finite_exact_boundaries():

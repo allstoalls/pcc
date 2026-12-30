@@ -54,7 +54,6 @@ def test_runtime_has_one_exact_managed_pointer_provenance_decision():
         "py_tuple_slice.py",
         "py_protocol_runtime.py",
         "freestanding_gc_barrier_dispatcher.py",
-        "freestanding_gc_generational_promotion.py",
         "py_gc_backend.py",
         "freestanding_runtime_debug.py",
     )
@@ -112,8 +111,6 @@ def _harness_source() -> str:
 
         extern int64_t pcc_gc_managed_pointer_index_contains(PyObject *);
         extern void *pcc_gc_object_index_find(PyObject *);
-        extern void *pcc_gc_forwarding_index_find(PyObject *);
-        extern void *pcc_gc_forwarding_target_index_find(PyObject *);
 
         static int raw_callback(void) { return 17; }
 
@@ -128,12 +125,10 @@ def _harness_source() -> str:
             int64_t got = pcc_gc_pointer_is_managed(obj);
             if (got == 0) return 0;
             fprintf(stderr,
-                    "%s:managed=%lld aux=%lld object=%d from=%d target=%d\n",
+                    "%s:managed=%lld aux=%lld object=%d\n",
                     name, (long long)got,
                     (long long)pcc_gc_managed_pointer_index_contains(obj),
-                    pcc_gc_object_index_find(obj) != NULL,
-                    pcc_gc_forwarding_index_find(obj) != NULL,
-                    pcc_gc_forwarding_target_index_find(obj) != NULL);
+                    pcc_gc_object_index_find(obj) != NULL);
             return 1;
         }
 
@@ -229,19 +224,18 @@ def _link_harness(tmp_path: Path, archive: Path, label: str) -> Path:
 
 
 def _assert_all_backends(executable: Path) -> None:
-    for backend in (0,):
-        env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
-        result = subprocess.run(
-            [str(executable)],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        assert result.returncode == 0, (
-            f"GC{backend}:\n{result.stdout}{result.stderr}"
-        )
-        assert result.stdout == "pointer-provenance:ok\n"
+    env = {**os.environ}
+    result = subprocess.run(
+        [str(executable)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=20,
+    )
+    assert result.returncode == 0, (
+        f"\n{result.stdout}{result.stderr}"
+    )
+    assert result.stdout == "pointer-provenance:ok\n"
 
 
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))  # The probe maps guard pages with mmap.

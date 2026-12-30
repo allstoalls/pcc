@@ -32,11 +32,10 @@ def pending_exception_program(tmp_path_factory):
     return executable
 
 
-@pytest.mark.parametrize("backend", (0,), ids=lambda backend: f"gc{backend}")
-def test_threads_see_their_own_pending_exceptions(pending_exception_program, backend):
+def test_threads_see_their_own_pending_exceptions(pending_exception_program):
     run = subprocess.run(
         [str(pending_exception_program)], capture_output=True, text=True, timeout=120,
-        env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
+        env=dict(os.environ, PATH="/nonexistent"),
     )
     assert (run.returncode, run.stderr) == (0, "")
     assert run.stdout == _EXPECTED

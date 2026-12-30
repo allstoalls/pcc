@@ -21,8 +21,8 @@ __pcc_freestanding__ = True
 
 
 
-pcc_gc_backend0_is_unreachable = extern(
-    "pcc_gc_backend0_is_unreachable", (c_ptr,), c_int64
+pcc_gc_cycle_is_unreachable = extern(
+    "pcc_gc_cycle_is_unreachable", (c_ptr,), c_int64
 )
 pcc_gc_visit_object_slots = extern(
     "pcc_gc_visit_object_slots", (c_ptr, c_ptr, c_ptr), c_int64
@@ -30,8 +30,8 @@ pcc_gc_visit_object_slots = extern(
 py_decref = extern("py_decref", (c_ptr,), c_void)
 
 
-@c_abi_export("pcc_gc_backend0_direct_dispose_tag")
-def pcc_gc_backend0_direct_dispose_tag(tag: i64) -> i64:
+@c_abi_export("pcc_gc_cycle_direct_dispose_tag")
+def pcc_gc_cycle_direct_dispose_tag(tag: i64) -> i64:
     # Classes and registry-valid extension objects give up their actual
     # counted hold only after user-code deallocation is safe.
     if tag == abi_constant("object.type.class") or tag == abi_constant("object.type.thread") or tag >= PY_TYPE_CEXT_TAG_BASE:
@@ -39,8 +39,8 @@ def pcc_gc_backend0_direct_dispose_tag(tag: i64) -> i64:
     return 1
 
 
-@c_abi_export("pcc_gc_backend0_clear_slot")
-def pcc_gc_backend0_clear_slot(slot, role: i64, context) -> None:
+@c_abi_export("pcc_gc_cycle_clear_slot")
+def pcc_gc_cycle_clear_slot(slot, role: i64, context) -> None:
     if role != 1:  # only owned references are cleared/decref'd
         return
     child = load_ptr(slot, 0)
@@ -52,8 +52,8 @@ def pcc_gc_backend0_clear_slot(slot, role: i64, context) -> None:
     # resumes, so every cleared reference must give its own back. The
     # actual collection hold keeps each deferred object above zero here.
     if (
-        pcc_gc_backend0_is_unreachable(child) != 0
-        and pcc_gc_backend0_direct_dispose_tag(load_i32(child, 8)) != 0
+        pcc_gc_cycle_is_unreachable(child) != 0
+        and pcc_gc_cycle_direct_dispose_tag(load_i32(child, 8)) != 0
     ):
         return
     py_decref(child)
@@ -104,13 +104,13 @@ def pcc_gc_clear_container_metadata(obj, tag: i64) -> None:
             store_i64(obj, 32, 1)
 
 
-@c_abi_export("pcc_gc_backend0_clear_referents")
-def pcc_gc_backend0_clear_referents(obj) -> None:
+@c_abi_export("pcc_gc_cycle_clear_referents")
+def pcc_gc_cycle_clear_referents(obj) -> None:
     if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
         return
     tag: i64 = load_i32(obj, 8)
     handled: i64 = pcc_gc_visit_object_slots(
-        obj, pcc_gc_backend0_clear_slot, null()
+        obj, pcc_gc_cycle_clear_slot, null()
     )
     if handled != 0:
         pcc_gc_clear_container_metadata(obj, tag)

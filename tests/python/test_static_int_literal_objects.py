@@ -74,11 +74,10 @@ def test_static_int_literals_match_cpython_under_every_collector(tmp_path, pcc_r
     binary = tmp_path / "int_literals"
     compile_python(str(source), str(binary), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f"GC{gc}: {result.stderr}"
-        assert result.stdout == expected, f"GC{gc}: {result.stdout}"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == expected, f"{result.stdout}"
 
 
 _MODULE_PROGRAM = dedent('''
@@ -115,13 +114,11 @@ def test_static_int_literals_are_registered_managed_objects(tmp_path):
     binary = tmp_path / "module_ints"
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on")
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc),
-                                         PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"))
-        assert "unmanaged pointer" not in result.stderr, f"GC{gc}: {result.stderr}"
-        assert result.returncode == 0, f"GC{gc}: {result.stderr}"
-        assert result.stdout == expected, f"GC{gc}: {result.stdout}"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60,
+                            env=dict(os.environ, PCC_GC_REFCOUNT_PROVENANCE_PROBE="2"))
+    assert "unmanaged pointer" not in result.stderr, f"{result.stderr}"
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == expected, f"{result.stdout}"
 
 
 _RAW_MODULE_CALLS = dedent('''

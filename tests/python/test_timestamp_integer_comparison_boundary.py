@@ -225,13 +225,11 @@ def test_timestamp_range_native_all_gc(
                "provider_body_sha256": hashlib.sha256(_provider_body().encode()).hexdigest(),
                "runtime_sha256": hashlib.sha256(explicit_owned_runtime.read_bytes()).hexdigest(),
                "executions": executions}
-    for collector in (0,):
-        result = run_process_group_timeout(
-            [str(binary)], timeout=30,
-            env=dict(os.environ, PCC_GC_BACKEND=str(collector),
-                     PCC_HOST_PYTHON="/unavailable/host-python", PATH=""),
-        )
-        executions.append({"collector": collector, "returncode": result.returncode,
-                           "stdout": result.stdout, "stderr": result.stderr})
-        (tmp_path / "timestamp-native.json").write_text(json.dumps(receipt, indent=2) + "\n")
-        assert (result.returncode, result.stdout, result.stderr) == (0, expected, ""), executions[-1]
+    result = run_process_group_timeout(
+        [str(binary)], timeout=30,
+        env=dict(os.environ, PCC_HOST_PYTHON="/unavailable/host-python", PATH=""),
+    )
+    executions.append({"collector": 0, "returncode": result.returncode,
+                       "stdout": result.stdout, "stderr": result.stderr})
+    (tmp_path / "timestamp-native.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected, ""), executions[-1]

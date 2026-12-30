@@ -150,7 +150,6 @@ class ActualEntryModel(RegistryModel):
         self.failure = failure
         self.globals = {
             "pcc_gc_frame_head": PREVIOUS_HEAD,
-            "pcc_gc_backend3_frame_root_scan_cursor": 0,
         }
         self.node.update({16: 0, 24: 0, 32: 0})
         self.memory = {300: self.node, 400: {}, 500: {}, PREVIOUS_HEAD: {24: 0}}

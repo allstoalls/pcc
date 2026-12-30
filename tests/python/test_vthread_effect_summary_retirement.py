@@ -247,15 +247,14 @@ def test_retirement_native_wire_merger_matches_same_source_cpython(
         str(source), str(executable), backend="self",
         runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on",
     )
-    for collector in ("0",):
-        prefix = tmp_path / f"native_{collector}_"
-        result = subprocess.run(
-            [str(executable), str(prefix)], cwd=tmp_path,
-            env={**os.environ, "PCC_GC_BACKEND": collector},
-            capture_output=True, text=True, timeout=30,
-        )
-        assert result.returncode == 0, (collector, result.stdout, result.stderr)
-        assert result.stderr == "", collector
-        assert result.stdout == reference.stdout, collector
-        for index in range(4):
-            assert Path(str(prefix) + str(index) + ".wire").read_bytes() == expected_wires[index]
+    prefix = tmp_path / "native_0_"
+    result = subprocess.run(
+        [str(executable), str(prefix)], cwd=tmp_path,
+        env={**os.environ},
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout == reference.stdout
+    for index in range(4):
+        assert Path(str(prefix) + str(index) + ".wire").read_bytes() == expected_wires[index]

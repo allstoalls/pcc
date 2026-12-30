@@ -277,7 +277,7 @@ def _target_policies() -> tuple[tuple[str, ...], tuple[TargetPolicy, ...]]:
         shared_runtime = (
             ("runtime.allocator", ("freestanding_allocator",),
              "shared allocator source and module inventory"),
-            ("runtime.collector", ("freestanding_gc_backend0_collector", "freestanding_gc_public_collection"),
+            ("runtime.collector", ("freestanding_gc_cycle_collector", "freestanding_gc_public_collection"),
              "one nonmoving RC plus tracing/cycle collector"),
             ("runtime.atomic-refcount", ("py_obj", "freestanding_thread_kernel_pthread"),
              "atomic threaded owned archive default"),
@@ -514,7 +514,7 @@ def build_runtime_report(evidence_path: Path | None = None) -> RuntimeReport:
             summary="one nonmoving collector with reference counting and tracing/cycle collection; historical GC0–4 names are not selectable modes",
             evidence=(
                 "pcc/runtime/py/freestanding_gc_public_collection.py",
-                "pcc/runtime/py/freestanding_gc_backend0_collector.py",
+                "pcc/runtime/py/freestanding_gc_cycle_collector.py",
                 "pcc/runtime/py/freestanding_gc_root_operations.py",
                 "tests/python/test_gc_cycle_weakref_sync_native.py",
                 "tests/python/test_gc_acyclic_singleton_production_native.py",

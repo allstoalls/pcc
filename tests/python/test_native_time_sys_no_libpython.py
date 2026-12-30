@@ -21,7 +21,6 @@ def test_time_strftime_datetime_encode_and_stdin_no_libpython(tmp_path: Path):
     exe = tmp_path / "prog"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     build = subprocess.run(
         [
             "uv",
@@ -68,7 +67,6 @@ def test_sys_standard_stream_attrs_are_native_values(tmp_path: Path):
     exe = tmp_path / "prog"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     build = subprocess.run(
         [
             "uv",

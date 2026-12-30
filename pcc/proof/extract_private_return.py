@@ -12,18 +12,18 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 ROOT = Path(extract.RUNTIME)
 HASHES = {
-    "_collect": "6bd99244e4bbbe4090f58fd312cecb1dc3368f45d44fcbde23ea56acd4cb3f64",
-    "_settle_value_only_clear": "d462b5219ab869996fa7b7a766d6a11fabf3811bfd38815f0603c0bc7e95f641",
-    "_finish_subset": "6ad753cc89654c7b67af3b70f7ed121a7be9053b6f44a71a53893ea53a39fe2f",
-    "_append_dropped_holds": "0a5557aa340ac019b3a1d107299ab0a2c814959e0464296a0ebd41073d530585",
-    "_prepare_subset": "567b2d55a950b4e9d64f3da477419f82424329c954409a34f804d33417e861f6",
-    "_subset_node": "f10327d053ea4e686cc97c63d8335961c92adb69045180d3e2aa7cc0d61b0ed6",
+    "_collect": "252e5a6a3a9e3dc7429c7f93b710c6ac468c86a2d1b41d1dce595d1f1247b622",
+    "_settle_value_only_clear": "277f448f9c22c9a936891ae7696a349c0075af234418aeaa6ea4c0b95c15da8e",
+    "_finish_subset": "58b974b427d5df9ace2d983ede7138ec0cc1d76a0d4bd6b0dd1041f0d0b20bf9",
+    "_append_dropped_holds": "91c703b1839cd9f304f9b11d26f790493946442d74f15fb953be10e44dcd7671",
+    "_prepare_subset": "42738190849e394802c56808016486ba6ad147659f040ca1bb8a314f2a5ffb90",
+    "_subset_node": "8c5235210902bf35f5de22cb27e41bcb8b5697674828e677e177b7d2f35b3fce",
 }
 
 
 def translate(root=ROOT):
     root = Path(root)
-    tree = ast.parse((root / "freestanding_gc_backend0_collector.py").read_text())
+    tree = ast.parse((root / "freestanding_gc_cycle_collector.py").read_text())
     validate_bindings(tree, {name: ("function", name) for name in HASHES})
     for name, wanted in HASHES.items():
         if hashlib.sha256(normalized(function(tree, name)).encode()).hexdigest() != wanted:

@@ -25,7 +25,7 @@ LOG = "_young_log_note"
 TLS_LOG = "pcc_tls_young_log_chunk"
 YOUNG = "pcc_gc_tracking_young_bit"
 SETTER = "pcc_gc_tracking_enter_flag_mode"
-COUNT_SHA256 = "3c7f0db2780f707ffc90c25e8da7d25dc3377f7f0ea975b91bb0b3c973fc38c9"
+COUNT_SHA256 = "defe304058fe7c04d62ccaa977b280daceb78968fa4e1241e6e227dd423b20ee"
 EXPECTED = {
     LOG: "77ad8507743208703911f73ec99a62440ff6c32acdefc6fd6be9f37ed0b1933f",
     count.CALLER: count.EXPECTED[count.CALLER],

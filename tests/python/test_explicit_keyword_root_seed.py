@@ -211,13 +211,12 @@ def test_explicit_keyword_seed_native_all_gc(tmp_path, monkeypatch, threaded_pcc
     binary = source.with_suffix("")
     compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc), PATH="/nonexistent"))
-        (tmp_path / ("gc" + str(gc) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("gc" + str(gc) + ".stderr")).write_text(result.stderr)
-        assert result.returncode == 0, (gc, result.stdout, result.stderr)
-        assert result.stdout == "KEYWORD_ROOT_SEED_OK\n"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    (tmp_path / ("gc0.stdout")).write_text(result.stdout)
+    (tmp_path / ("gc0.stderr")).write_text(result.stderr)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "KEYWORD_ROOT_SEED_OK\n"
 
 
 PARKING_PROGRAM = """import gc
@@ -257,10 +256,9 @@ def test_explicit_keyword_group_survives_parking_all_gc(tmp_path, threaded_pcc_r
     binary = source.with_suffix("")
     compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc), PATH="/nonexistent"))
-        (tmp_path / ("gc" + str(gc) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("gc" + str(gc) + ".stderr")).write_text(result.stderr)
-        assert result.returncode == 0, (gc, result.stdout, result.stderr)
-        assert result.stdout == "KEYWORD_PARKING_OK\n"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    (tmp_path / ("gc0.stdout")).write_text(result.stdout)
+    (tmp_path / ("gc0.stderr")).write_text(result.stderr)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "KEYWORD_PARKING_OK\n"

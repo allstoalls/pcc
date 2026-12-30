@@ -44,9 +44,9 @@ def test_zero_count_pending_owner_keeps_transitive_fields_alive(reverse):
     namespace = dict(global_load_ptr=lambda name: nodes[ordered[0]], ptr_is_null=lambda value: value == 0,
                      global_addr=lambda name: name, load_ptr=load, load_i32=load, load_i64=load,
                      store_i64=store, store_i32=store,
-                     pcc_gc_backend0_visit_subtract=subtract, pcc_gc_backend0_mark_reachable=mark,
+                     pcc_gc_cycle_visit_subtract=subtract, pcc_gc_cycle_mark_reachable=mark,
                      _mark_runtime_roots=lambda: None)
-    source = Path(pcc.__file__).resolve().parent / "runtime/py/freestanding_gc_backend0_collector.py"
+    source = Path(pcc.__file__).resolve().parent / "runtime/py/freestanding_gc_cycle_collector.py"
     load_functions(source, {"_recompute_reachability"}, namespace, local_helpers=False)
     namespace["_recompute_reachability"]()
     assert load(nodes[200], 16) == 1, "the pending owner still owns both child references"
@@ -117,7 +117,7 @@ def compile_terminal_owner_probe(tmp_path, archive):
 def test_pending_zero_count_owner_native_owned_c(tmp_path, threaded_pcc_runtime_archive):
     binary = compile_terminal_owner_probe(tmp_path, threaded_pcc_runtime_archive)
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=25,
-                            env=dict(os.environ, PCC_GC_BACKEND="0", PATH="/nonexistent"))
+                            env=dict(os.environ, PATH="/nonexistent"))
     (tmp_path / "native.stdout").write_text(result.stdout)
     (tmp_path / "native.stderr").write_text(result.stderr)
     assert result.returncode == 0, (result.returncode, result.stdout, result.stderr)

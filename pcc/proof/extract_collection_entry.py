@@ -1,7 +1,7 @@
 """Read who may start a collection from the runtime's collector.
 
 ``python -m pcc.proof.extract_collection_entry`` reads ``_collect`` of
-``freestanding_gc_backend0_collector.py`` and prints
+``freestanding_gc_cycle_collector.py`` and prints
 ``pcc/proof/collection_entry_source.py``: what a thread that has just stopped
 the world does with the word ``py_gc_collecting``, and whether the word is
 written where the moves of ``collection_entry.py`` say. A test repeats this.
@@ -17,7 +17,7 @@ import os
 import sys
 
 RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "runtime", "py")
-SOURCE = "freestanding_gc_backend0_collector.py"
+SOURCE = "freestanding_gc_cycle_collector.py"
 WORD = "py_gc_collecting"
 SLOT = f"collecting_slot = global_addr('{WORD}')"
 READ = "atomic_load_i32(collecting_slot, 0, 'acquire') != 0"

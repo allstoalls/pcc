@@ -7,11 +7,11 @@
 
 extern int64_t pcc_posix_fork(void);
 extern int64_t pcc_posix_call_blocking(int64_t,int64_t,int64_t,int64_t,int64_t,int64_t,int64_t);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
 extern void pcc_gc_young_request_set(int64_t);
 typedef struct PyInstanceObject PyInstanceObject;
 extern PyClassObject *py_class_new(const char *, PyClassObject **, int32_t, const char **, int32_t);
@@ -20,14 +20,14 @@ extern void py_instance_set_field(PyInstanceObject *, int32_t, PyObject *);
 
 static int finish(int phase, PyObject *root, PyObject *weak_live, PyObject *weak_dead,
                   int64_t completed, int64_t before, const char *who) {
-    if (pcc_gc_backend0_full_counter(3)!=phase ||
-        pcc_gc_backend0_full_counter(6)!=before ||
-        pcc_gc_backend0_full_counter(5)!=0) return 10;
-    for (int i=0;i<20000 && pcc_gc_backend0_full_counter(3);++i)
-        pcc_gc_backend0_full_step();
-    if (pcc_gc_backend0_full_counter(3) ||
-        pcc_gc_backend0_full_counter(0)!=completed+1 ||
-        pcc_gc_backend0_full_counter(2)!=1) return 11;
+    if (pcc_gc_cycle_full_counter(3)!=phase ||
+        pcc_gc_cycle_full_counter(6)!=before ||
+        pcc_gc_cycle_full_counter(5)!=0) return 10;
+    for (int i=0;i<20000 && pcc_gc_cycle_full_counter(3);++i)
+        pcc_gc_cycle_full_step();
+    if (pcc_gc_cycle_full_counter(3) ||
+        pcc_gc_cycle_full_counter(0)!=completed+1 ||
+        pcc_gc_cycle_full_counter(2)!=1) return 11;
     pcc_gc_young_request_set(1);
     int64_t reclaimed=pcc_gc_collect(0);
     int64_t again=pcc_gc_collect(0);
@@ -66,18 +66,18 @@ int main(int argc,char **argv) {
     }
     if(py_gc_collect())return 4;
     py_decref(live); py_decref(dead);
-    pcc_gc_backend0_full_set_concurrent(0);
-    pcc_gc_backend0_full_set_slice_us(0);
+    pcc_gc_cycle_full_set_concurrent(0);
+    pcc_gc_cycle_full_set_slice_us(0);
     py_gc_enable();
-    int64_t completed=pcc_gc_backend0_full_counter(0);
-    if(!pcc_gc_backend0_full_begin())return 5;
-    for(int i=0;i<20000 && pcc_gc_backend0_full_counter(3)<phase;++i)
-        pcc_gc_backend0_full_step();
-    if(pcc_gc_backend0_full_counter(3)!=phase)return 6;
+    int64_t completed=pcc_gc_cycle_full_counter(0);
+    if(!pcc_gc_cycle_full_begin())return 5;
+    for(int i=0;i<20000 && pcc_gc_cycle_full_counter(3)<phase;++i)
+        pcc_gc_cycle_full_step();
+    if(pcc_gc_cycle_full_counter(3)!=phase)return 6;
     /* Take one complete bounded slice in the selected phase. */
-    pcc_gc_backend0_full_step();
-    if(pcc_gc_backend0_full_counter(3)!=phase)return 7;
-    int64_t work=pcc_gc_backend0_full_counter(6);
+    pcc_gc_cycle_full_step();
+    if(pcc_gc_cycle_full_counter(3)!=phase)return 7;
+    int64_t work=pcc_gc_cycle_full_counter(6);
     int64_t child=pcc_posix_fork();
     if(child<0)return 8;
     if(child==0)return finish(phase,root,wl,wd,completed,work,"child");

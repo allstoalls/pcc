@@ -43,7 +43,7 @@ main()
     binary = tmp_path / "comp_elements"
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND="0"),
+    ran = subprocess.run([str(binary)], env=dict(os.environ),
                          capture_output=True, text=True, timeout=15)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     first, second, growth1, growth2 = map(int, ran.stdout.split())
@@ -92,11 +92,10 @@ main()
     binary = tmp_path / "comp_errors"
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-                             capture_output=True, text=True, timeout=15)
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr
-        assert ran.stdout.strip() == "['early-key', 'key', 'list', 'set', 'value']"
+    ran = subprocess.run([str(binary)], env=dict(os.environ),
+                         capture_output=True, text=True, timeout=15)
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr
+    assert ran.stdout.strip() == "['early-key', 'key', 'list', 'set', 'value']"
 
 
 def test_generic_comprehension_releases_iterator_and_current_item(tmp_path, pcc_runtime_archive):
@@ -141,8 +140,7 @@ main()
     binary = tmp_path / "iterator_owners"
     compile_python(str(source), str(binary), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f"GC{gc}: {result.stderr}; {result.stdout}"
-        assert result.stdout == expected.stdout, f"GC{gc}: {result.stdout}"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}; {result.stdout}"
+    assert result.stdout == expected.stdout, f"{result.stdout}"

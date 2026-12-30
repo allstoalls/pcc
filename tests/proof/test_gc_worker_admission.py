@@ -13,12 +13,12 @@ def test_source_current():
 
 
 @pytest.mark.parametrize("file,before,after", [
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'and atomic_load_i32(global_addr("pcc_gc_full_concurrent"), 0, "acquire") > 0\n            and atomic_load_i32(global_addr("pcc_gc_full_worker"), 0, "acquire") == 0',
      'and atomic_load_i32(global_addr("pcc_gc_full_worker"), 0, "acquire") == 0'),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      "    _join_barred_worker()\n    while atomic_load_i32", "    while atomic_load_i32"),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'if pcc_thread_join(handle, null()) != 0:', 'if 0 != 0:'),
     ("py_counted_objects.py",
      'if atomic_load_i32(global_addr("pcc_counted_objects_ready"), 0, "acquire") == 0:',
@@ -29,13 +29,13 @@ def test_source_current():
     ("freestanding_thread_kernel_pthread.py",
      'generation: int = atomic_load_i64(global_addr("pcc_fork_generation_py"), 0, "acquire") + 1',
      'generation: int = atomic_load_i64(global_addr("pcc_fork_generation_py"), 0, "acquire")'),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'atomic_store_i32(global_addr("pcc_gc_full_worker_lifecycle"), 0, 0, "release")',
      'atomic_store_i32(global_addr("pcc_gc_full_worker_lifecycle"), 0, 1, "release")'),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'if atomic_load_i64(global_addr("pcc_gc_full_work_done"), 0, "relaxed") >= due:',
      'if True:'),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'or atomic_load_i32(global_addr("pcc_gc_tracking_materialized"), 0, "acquire") != 0',
      'or False'),
 ])

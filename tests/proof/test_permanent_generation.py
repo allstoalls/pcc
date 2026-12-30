@@ -86,7 +86,7 @@ def test_another_walk_is_not_proved(old, new):
 
 
 @pytest.mark.parametrize(("old", "new"), [
-    ("            pcc_gc_backend0_full_abort()\n", "            pass\n"),
+    ("            pcc_gc_cycle_full_abort()\n", "            pass\n"),
     ("_PERMANENT: i64 = 4096\n", "_PERMANENT: i64 = 2\n"),
     ("                or pcc_capi_is_cext_type_tag(tag) != 0):\n", "                ):\n"),
 ])

@@ -25,7 +25,7 @@ CODEGEN_ABI = alloc.CODEGEN_ABI
 ROSTER_SOURCE = alloc.ROSTER_SOURCE
 PRIOR = Path(extract.__file__).with_name("fixed_func_alloc_source.py")
 HEADER_MAP_SOURCE = Path(extract_counted.__file__)
-PRIOR_SHA256 = "1cca4f10c19b5e112df3e81985461c52d1a5e2cdba57d53ea309a7b7581a1e43"
+PRIOR_SHA256 = "89cfd6d74170358b0654264cf720b51d61b2d306a0989d7db459aaa64ff86b06"
 MASK_MAP = {"PY_FLAG_IMMORTAL":0,"PY_FLAG_GC_TRACKED":1,"PY_FLAG_GC_DEALLOCATING":2}
 MASK_FUNCTIONS = (("PY_FLAG_IMMORTAL","full_immortal_mask"), ("PY_FLAG_GC_TRACKED","full_tracked_mask"),
                   ("PY_FLAG_GC_DEALLOCATING","full_deallocating_mask"))

@@ -10,12 +10,12 @@ _young_log_note: 77ad8507743208703911f73ec99a62440ff6c32acdefc6fd6be9f37ed0b1933
 py_gc_track: af0b383ab220d734447e6593eb4cb8a38476ccd2ebcfb32299c755ea0a9f42a5
 _tracked_count_note: 824f18c11b90fffb9998d088c7836b1f3d0ba659694268af3130ad1199ba797f
 pcc_gc_tracking_enter_flag_mode: a8ba2868fe71d37cc938aaf268c2677f06a5042c855e48c806fb26d5a300b5fa
-Global(0) is pcc_gc_backend0_subset_active.
+Global(0) is pcc_gc_cycle_subset_active.
 Global(1) is pcc_gc_full_marking.
-Global(2) is pcc_gc_backend0_subset_pairs.
+Global(2) is pcc_gc_cycle_subset_pairs.
 Global(3) is pcc_gc_scheduler_root_head.
-Global(4) is pcc_gc_backend3_oldify_suspended.
-Global(5) is pcc_gc_backend0_subset_count.
+Global(4) is unused_word.
+Global(5) is pcc_gc_cycle_subset_count.
 Global(6) is py_gc_head.
 Global(7) is pcc_gc_root_slots.
 Global(8) is pcc_gc_root_count.

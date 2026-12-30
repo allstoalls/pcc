@@ -41,7 +41,6 @@ def _fake_platform(tmp_path, monkeypatch):
         elif "scripts.bootstrap_parity" in command:
             log_path.write_text("modeled parity output\n")
         elif log_path.name.startswith("canary"):
-            assert "PCC_GC_BACKEND" not in env
             log_path.write_text("0\n" + str(2 ** 80 + 42) + "\n")
         return {"seconds": 1, "peak_tree_rss": 10, "command": list(command), "log": str(log_path)}
 
@@ -51,7 +50,6 @@ def _fake_platform(tmp_path, monkeypatch):
 
 def test_build_runtime_and_stage1_once_and_verify_current_collector(tmp_path, monkeypatch):
     events = _fake_platform(tmp_path, monkeypatch)
-    monkeypatch.setenv("PCC_GC_BACKEND", "4")
     with pytest.raises(ValueError, match="single collector"):
         platform.run_matrix(("0", "1"), tmp_path / "matrix")
     assert not events
@@ -320,13 +318,12 @@ def test_pe_fixed_point_does_not_ignore_metadata_bytes():
 
 
 @pytest.mark.parametrize("capture", [None, "0", "1"])
-@pytest.mark.parametrize("gc_backend", (0,))
-def test_stage_environment_enables_capture_for_direct_output(monkeypatch, capture, gc_backend):
+def test_stage_environment_enables_capture_for_direct_output(monkeypatch, capture):
     if capture is None:
         monkeypatch.delenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", raising=False)
     else:
         monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", capture)
-    environment = platform._stage_environment(gc_backend)
+    environment = platform._stage_environment(0)
     assert environment["PCC_DIRECT_INDEXED_KERNEL_EMIT"] == "1"
     assert environment.get("PCC_DIRECT_INDEXED_KERNEL_CAPTURE") == "1"
 

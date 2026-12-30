@@ -109,11 +109,10 @@ main()
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
     expected = str(len(_build_string_table(["_symbol_" + str(i) for i in range(40000)])[1]))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout.strip() == "40000 " + expected
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout.strip() == "40000 " + expected
 
 
 @pytest.mark.parametrize("kind", ["native", "packed", "macho"])
@@ -656,11 +655,10 @@ main()
     binary = tmp_path / "link_lifetime"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout.strip() == "1"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout.strip() == "1"
 
 
 def _use_host_payload_loads(monkeypatch):
@@ -852,13 +850,12 @@ main()
     binary = tmp_path / "fixed_pco_reads"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout.strip() == "fixed-pco-reads-ok"
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout.strip() == "fixed-pco-reads-ok"
 
 
 _PACKED_RELOCATION_TARGET = "arm64-apple-darwin"
@@ -967,29 +964,27 @@ def test_packed_relocation_native_link_executes_under_all_collectors(
             decode_packed_native_object(first.read_bytes()),
             decode_packed_native_object(second.read_bytes()),
         ], _consume_inputs=True)
-        for backend in (0,):
-            output = tmp_path / (case + "-program-" + str(backend))
-            env = dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend),
-                       PCC_HOST_PYTHON="/usr/bin/false", PCC_HOST_PCC="/usr/bin/false")
-            linked = subprocess.run(
-                [str(linker), "--target", _PACKED_RELOCATION_TARGET, "--out", str(output),
-                 "--native-object", str(first), "--native-object", str(second)],
-                env=env, capture_output=True, timeout=30,
-            )
-            assert linked.returncode == 0, (case, backend, linked.stdout, linked.stderr)
-            actual = output.read_bytes()
-            assert actual == expected, (case, backend)
-            header = spec.MACH_HEADER_64.unpack(actual)
-            assert (header["magic"], header["cputype"], header["filetype"]) == (
-                spec.MH_MAGIC_64, spec.CPU_TYPE_ARM64, spec.MH_EXECUTE,
-            )
-            # A foreign executable is not a failed target program. The same
-            # original test node is independently required on Darwin ARM64,
-            # where both target images must execute successfully.
-            if executes_target:
-                executed = subprocess.run([str(output)], env=env, capture_output=True, timeout=10)
-                assert executed.returncode == 42, (case, backend, executed.stdout, executed.stderr)
-                observed_targets.append(case)
+        output = tmp_path / (case + "-program-" + "0")
+        env = dict(os.environ, PATH="/nonexistent", PCC_HOST_PYTHON="/usr/bin/false", PCC_HOST_PCC="/usr/bin/false")
+        linked = subprocess.run(
+            [str(linker), "--target", _PACKED_RELOCATION_TARGET, "--out", str(output),
+             "--native-object", str(first), "--native-object", str(second)],
+            env=env, capture_output=True, timeout=30,
+        )
+        assert linked.returncode == 0, (case, linked.stdout, linked.stderr)
+        actual = output.read_bytes()
+        assert actual == expected, case
+        header = spec.MACH_HEADER_64.unpack(actual)
+        assert (header["magic"], header["cputype"], header["filetype"]) == (
+            spec.MH_MAGIC_64, spec.CPU_TYPE_ARM64, spec.MH_EXECUTE,
+        )
+        # A foreign executable is not a failed target program. The same
+        # original test node is independently required on Darwin ARM64,
+        # where both target images must execute successfully.
+        if executes_target:
+            executed = subprocess.run([str(output)], env=env, capture_output=True, timeout=10)
+            assert executed.returncode == 42, (case, executed.stdout, executed.stderr)
+            observed_targets.append(case)
     assert observed_targets == (["branch", "section-target"] if executes_target else [])
 
 

@@ -67,20 +67,19 @@ def test_raw_field_native_five_gc(python_program_compiler, explicit_owned_runtim
                             ir_scaffold_mode="on", runtime_archive=str(explicit_owned_runtime))
     assert binary.read_bytes()[:4] == b"\x7fELF" or binary.read_bytes()[:4] in (b"\xcf\xfa\xed\xfe", b"\xca\xfe\xba\xbe") or binary.read_bytes()[:2] == b"MZ"
     rows = []
-    for collector in (0,):
-        log = tmp_path / ("gc" + str(collector) + ".gc.jsonl")
-        environment = dict(os.environ, PCC_GC_BACKEND=str(collector), PCC_LOG="gc",
-                           PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log), PATH="",
-                           PCC_HOST_PYTHON="/nonexistent/host-python", PCC_HOST_PCC="/nonexistent/host-pcc")
-        result = _record_execution(tmp_path, "gc" + str(collector), [str(binary)], environment)
-        events = parse_log_lines(log.read_text().splitlines()) if log.exists() else []
-        observed = sorted({event.fields["value1"] for event in events if event.fields.get("category") == "gc"
-                           and event.event in ("collect_start", "collect_stop", "collect_end")})
-        rows.append({"requested_gc": collector, "observed_gc": observed, **result})
-        (tmp_path / "raw-field-receipt.json").write_text(json.dumps({
-            "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
-            "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
-            "executions": rows,
-        }, indent=2) + "\n")
+    log = tmp_path / ("gc0.gc.jsonl")
+    environment = dict(os.environ, PCC_LOG="gc",
+                       PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log), PATH="",
+                       PCC_HOST_PYTHON="/nonexistent/host-python", PCC_HOST_PCC="/nonexistent/host-pcc")
+    result = _record_execution(tmp_path, "gc" + "0", [str(binary)], environment)
+    events = parse_log_lines(log.read_text().splitlines()) if log.exists() else []
+    observed = sorted({event.fields["value1"] for event in events if event.fields.get("category") == "gc"
+                       and event.event in ("collect_start", "collect_stop", "collect_end")})
+    rows.append({"requested_gc": 0, "observed_gc": observed, **result})
+    (tmp_path / "raw-field-receipt.json").write_text(json.dumps({
+        "source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
+        "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
+        "executions": rows,
+    }, indent=2) + "\n")
     assert all(row["returncode"] == 0 and row["stdout"] == "VALUECLASS_RAW_FIELD_OK\n"
                and row["stderr"] == "" and row["observed_gc"] == [row["requested_gc"]] for row in rows), rows

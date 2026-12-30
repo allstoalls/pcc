@@ -338,7 +338,6 @@ def test_c_api_explicit_cause_sets_suppression_preserving_gc_bits():
         "py_exc_state": lambda value: value if value[8] == PY_TYPE_EXC else None,
         "PY_TYPE_EXC": PY_TYPE_EXC,
         "PY_FLAG_EXC_SUPPRESS_CONTEXT": PY_FLAG_EXC_SUPPRESS_CONTEXT,
-        "pcc_gc_note_relocation_read": lambda value: value,
         "atomic_rmw_i32": atomic_or,
         "ptr_add": lambda owner, offset: offset,
         "pcc_gc_store_ptr": lambda owner, offset, value: owner.__setitem__(offset, value),

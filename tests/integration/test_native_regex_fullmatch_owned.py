@@ -31,10 +31,9 @@ else:
     python_program_compiler(str(source), str(executable), backend='self',
                             ir_scaffold_mode='on',
                             runtime_archive=str(explicit_owned_runtime))
-    for backend in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend), PATH='',
-                           PCC_HOST_PYTHON='/nonexistent/host-python')
-        result = run_process_group_timeout([str(executable)], env=environment, timeout=20)
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == 'REGEX_FULLMATCH_OK\n', (backend, result.stdout)
-        assert result.stderr == '', (backend, result.stderr)
+    environment = dict(os.environ, PATH='',
+                       PCC_HOST_PYTHON='/nonexistent/host-python')
+    result = run_process_group_timeout([str(executable)], env=environment, timeout=20)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == 'REGEX_FULLMATCH_OK\n', result.stdout
+    assert result.stderr == '', result.stderr

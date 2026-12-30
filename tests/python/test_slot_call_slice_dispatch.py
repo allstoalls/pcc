@@ -88,39 +88,37 @@ def test_slice_operands_match_cpython_on_all_gc_backends(
         runtime_archive=str(pcc_runtime_archive),
     )
     receipts = []
-    for requested_backend in (0,):
-        log = tmp_path / ("gc" + str(requested_backend) + ".jsonl")
-        environment = dict(
-            os.environ,
-            PCC_GC_BACKEND=str(requested_backend),
-            PCC_LOG="gc",
-            PCC_LOG_FORMAT="json",
-            PCC_LOG_FILE=str(log),
-        )
-        ran = subprocess.run(
-            [str(executable)],
-            capture_output=True,
-            text=True,
-            env=environment,
-            timeout=20,
-        )
-        assert ran.returncode == oracle.returncode, ran.stdout + ran.stderr
-        assert ran.stdout == oracle.stdout, "GC" + str(requested_backend)
-        assert ran.stderr == oracle.stderr
-        assert log.is_file(), "native collection must emit a backend witness"
-        events = parse_log_lines(log.read_text(encoding="utf-8").splitlines())
-        observed_backends = sorted({
-            event.fields["value1"]
-            for event in events
-            if event.fields.get("category") == "gc"
-            and event.event in ("collect_start", "collect_stop", "collect_end")
-        })
-        receipts.append({
-            "requested_backend": requested_backend,
-            "observed_backends": observed_backends,
-        })
-        (tmp_path / "gc_backend_receipt.json").write_text(
-            json.dumps(receipts, indent=2) + "\n",
-            encoding="utf-8",
-        )
-        assert observed_backends == [requested_backend], receipts[-1]
+    log = tmp_path / ("gc0.jsonl")
+    environment = dict(
+        os.environ,
+        PCC_LOG="gc",
+        PCC_LOG_FORMAT="json",
+        PCC_LOG_FILE=str(log),
+    )
+    ran = subprocess.run(
+        [str(executable)],
+        capture_output=True,
+        text=True,
+        env=environment,
+        timeout=20,
+    )
+    assert ran.returncode == oracle.returncode, ran.stdout + ran.stderr
+    assert ran.stdout == oracle.stdout, "GC" + "0"
+    assert ran.stderr == oracle.stderr
+    assert log.is_file(), "native collection must emit a backend witness"
+    events = parse_log_lines(log.read_text(encoding="utf-8").splitlines())
+    observed_backends = sorted({
+        event.fields["value1"]
+        for event in events
+        if event.fields.get("category") == "gc"
+        and event.event in ("collect_start", "collect_stop", "collect_end")
+    })
+    receipts.append({
+        "requested_backend": 0,
+        "observed_backends": observed_backends,
+    })
+    (tmp_path / "gc_backend_receipt.json").write_text(
+        json.dumps(receipts, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    assert observed_backends == [0], receipts[-1]

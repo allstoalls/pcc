@@ -179,16 +179,14 @@ def test_native_immortals_mutable_counts_and_terminal_lifetimes(tmp_path, pcc_ru
     binary = tmp_path / 'immortal_refs'
     runtime = Path(__file__).resolve().parents[2] / 'pcc/runtime'
     link_c_harness(source, binary, extra_include_dirs=(str(runtime / 'src'),))
-    for backend in (0,):
-        for probe in (0, 1, 2):
-            env = dict(os.environ, PCC_GC_BACKEND=str(backend),
-                       PCC_GC_REFCOUNT_PROVENANCE_PROBE=str(probe), PATH='/nonexistent')
-            env.pop('PCC_LOG', None); env.pop('PCC_LOG_FILE', None)
-            run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15, env=env)
-            (tmp_path / f'gc{backend}-probe{probe}.stdout').write_text(run.stdout)
-            (tmp_path / f'gc{backend}-probe{probe}.stderr').write_text(run.stderr)
-            expected = f'IMMORTAL_REFS_OK gc={backend} inline={int(backend == 0 and probe == 0)}\n'
-            assert (run.returncode, run.stdout, run.stderr) == (0, expected, ''), (backend, probe)
+    for probe in (0, 1, 2):
+        env = dict(os.environ, PCC_GC_REFCOUNT_PROVENANCE_PROBE=str(probe), PATH='/nonexistent')
+        env.pop('PCC_LOG', None); env.pop('PCC_LOG_FILE', None)
+        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15, env=env)
+        (tmp_path / f'gc0-probe{probe}.stdout').write_text(run.stdout)
+        (tmp_path / f'gc0-probe{probe}.stderr').write_text(run.stderr)
+        expected = f'IMMORTAL_REFS_OK gc=0 inline={int(0 == 0 and probe == 0)}\n'
+        assert (run.returncode, run.stdout, run.stderr) == (0, expected, ''), probe
 
 
 @pytest.mark.parametrize('observed', [2, 4])

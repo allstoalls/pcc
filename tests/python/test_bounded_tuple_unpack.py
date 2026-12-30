@@ -192,11 +192,10 @@ def test_bounded_tuple_unpack_native_five_gc(tmp_path, python_program_compiler, 
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        run = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent"),
-        )
-        (tmp_path / f"gc{backend}.stdout").write_text(run.stdout)
-        (tmp_path / f"gc{backend}.stderr").write_text(run.stderr)
-        assert (run.returncode, run.stdout, run.stderr) == (0, reference.stdout, ""), backend
+    run = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    (tmp_path / "gc0.stdout").write_text(run.stdout)
+    (tmp_path / "gc0.stderr").write_text(run.stderr)
+    assert (run.returncode, run.stdout, run.stderr) == (0, reference.stdout, "")

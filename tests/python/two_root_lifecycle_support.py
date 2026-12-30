@@ -303,7 +303,6 @@ def assert_two_root_slots_native(compiler, compiler_mode, archive, directory, ca
         PCC_HOST_PCC="/nonexistent/host-pcc", PATH="",
     )
     environment.pop("LC_ALL", None)
-    environment.pop("PCC_GC_BACKEND", None)
     result = _record_execution(directory, "native", [str(binary)], environment)
     receipt["executions"].append(result)
     expected = (0, "TWO_ROOT_SLOTS_OK\n", "")

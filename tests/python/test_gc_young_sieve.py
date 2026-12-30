@@ -1,6 +1,6 @@
 """A young collection gives nodes to possible garbage only, and finds all of it.
 
-The exact verdict (freestanding_gc_backend0_collector.py) costs a node, two
+The exact verdict (freestanding_gc_cycle_collector.py) costs a node, two
 walks and two lookups for each reference. Most young collections have nothing
 to judge, and the sieve finds that out with one word for each object. The first
 tests run its functions from the runtime's source over random object graphs and

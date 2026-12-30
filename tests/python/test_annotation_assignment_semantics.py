@@ -353,12 +353,11 @@ def test_annotation_assignment_native(source, expected, tmp_path, pcc_runtime_ar
     python_program_compiler(str(path), str(output), backend='self',
                             ir_scaffold_mode='on',
                             runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, (gc, result.stdout, result.stderr)
-        assert result.stdout == expected, (gc, result.stdout, result.stderr)
-        assert result.stderr == ''
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == expected, (result.stdout, result.stderr)
+    assert result.stderr == ''
 
 
 def test_annotation_only_qualified_module_access(tmp_path, pcc_runtime_archive):
@@ -388,12 +387,11 @@ main()
                          entry_module='annotation_consumer', backend='self',
                          ir_scaffold_mode='on',
                          runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, (gc, result.stderr)
-        assert result.stdout == expected.stdout, (gc, result.stdout, result.stderr)
-        assert result.stderr == ''
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == expected.stdout, (result.stdout, result.stderr)
+    assert result.stderr == ''
 
 
 @pytest.mark.parametrize('source', [BINDING_SOURCE, TARGET_SOURCE, DATACLASS_SOURCE, FIELD_SOURCE, DEFAULT_PUBLICATION_SOURCE],
@@ -574,9 +572,8 @@ def test_imported_dataclass_defaults_native(tmp_path, pcc_runtime_archive, pytho
     python_program_compiler(str(consumer), str(output), backend='self',
                             ir_scaffold_mode='on',
                             runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, (gc, result.stdout, result.stderr)
-        assert result.stdout == reference.stdout, (gc, result.stdout, result.stderr)
-        assert result.stderr == ''
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == reference.stdout, (result.stdout, result.stderr)
+    assert result.stderr == ''

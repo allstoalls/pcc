@@ -182,7 +182,6 @@ def test_an_ordinary_program_reports_no_double_free(tmp_path) -> None:
     )
     compile_python(str(src), str(exe), ir_scaffold_mode="on")
     env = dict(os.environ)
-    env["PCC_GC_BACKEND"] = "0"
     env["PCC_GC_REFCOUNT_PROVENANCE_PROBE"] = "2"
     result = subprocess.run(
         [str(exe)], capture_output=True, text=True, timeout=60, env=env
@@ -241,7 +240,6 @@ def _compile_and_run(tmp_path, probe_mode: str, metric: int = METRIC):
     src.write_text(_double_free_program(metric), encoding="utf-8")
     compile_python(str(src), str(exe), ir_scaffold_mode="on")
     env = dict(os.environ)
-    env["PCC_GC_BACKEND"] = "0"
     env["PCC_GC_REFCOUNT_PROVENANCE_PROBE"] = probe_mode
     return subprocess.run(
         [str(exe)], capture_output=True, text=True, timeout=120, env=env

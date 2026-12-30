@@ -157,7 +157,6 @@ def test_gc0_late_weakref_owned_native(
     save()
     environment = dict(
         os.environ,
-        PCC_GC_BACKEND="0",
         PCC_GC_REFCOUNT_PROVENANCE_PROBE=provenance_probe,
         PCC_TEST_NO_NATIVE_PROVISIONING="1",
         PCC_NO_AUTO_PCC1="1",

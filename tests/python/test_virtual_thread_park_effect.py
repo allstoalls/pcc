@@ -1396,16 +1396,15 @@ def test_cross_module_may_park_import_keeps_call_semantics(tmp_path: Path) -> No
         "4001",
         "40001",
     ]
-    for backend in ("0",):
-        ran = subprocess.run(
-            [str(executable)],
-            text=True,
-            capture_output=True,
-            timeout=60,
-            env={**os.environ, "PCC_GC_BACKEND": backend},
-        )
-        assert ran.returncode == 0, (backend, ran.stdout + ran.stderr)
-        assert ran.stdout.strip().splitlines() == expected, backend
+    ran = subprocess.run(
+        [str(executable)],
+        text=True,
+        capture_output=True,
+        timeout=60,
+        env={**os.environ},
+    )
+    assert ran.returncode == 0, ran.stdout + ran.stderr
+    assert ran.stdout.strip().splitlines() == expected
 
 
 def test_parallel_cross_shard_two_init_reexports_preserve_function_and_method_abi(
@@ -1560,23 +1559,20 @@ def test_current_pcc1_self_no_libpython_transitive_park_resume(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("gc_backend", ("0", "1", "2", "3", "4"))
 def test_current_pcc1_self_no_libpython_method_park_resume(
     tmp_path: Path,
     pcc_runtime_archive: Path,
-    gc_backend: str,
 ) -> None:
     pcc1 = find_current_pcc1(REPO)
     if pcc1 is None:
         pytest.fail("current pcc1 is required for the method may_park gate")
 
-    source = tmp_path / ("pcc1_method_park_gc" + gc_backend + ".py")
-    executable = tmp_path / ("pcc1_method_park_gc" + gc_backend)
+    source = tmp_path / ("pcc1_method_park_gc0.py")
+    executable = tmp_path / ("pcc1_method_park_gc" + "0")
     source.write_text(METHOD_SOURCE, encoding="utf-8")
     env = dict(os.environ)
     env.pop("LC_ALL", None)
     env["PCC_RUNTIME_ARCHIVE"] = str(pcc_runtime_archive)
-    env["PCC_GC_BACKEND"] = gc_backend
     built = subprocess.run(
         [
             str(pcc1),

@@ -107,7 +107,6 @@ def _compile_and_run(tmp_path: Path) -> str:
     finally:
         os.chdir(cwd)
     env = dict(os.environ)
-    env["PCC_GC_BACKEND"] = "0"
     result = subprocess.run(
         [str(exe)], capture_output=True, text=True, timeout=120, env=env
     )

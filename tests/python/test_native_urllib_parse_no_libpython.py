@@ -66,28 +66,27 @@ def test_urljoin_owned_native_result_handoff(tmp_path, monkeypatch, pcc_runtime_
     )
     binary_hash = hashlib.sha256(executable.read_bytes()).hexdigest()
     receipts = []
-    for collector in (0,):
-        log = tmp_path / ("urljoin-gc" + str(collector) + ".jsonl")
-        env = dict(os.environ, PCC_GC_BACKEND=str(collector), PCC_LOG="gc",
-                   PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log))
-        run = subprocess.run(
-            [str(executable)], text=True, capture_output=True, timeout=30, env=env,
-        )
-        assert run.returncode == 0, run.stderr
-        assert run.stdout == reference.stdout
-        assert run.stderr == reference.stderr
-        assert log.is_file(), "collection must provide an observed backend witness"
-        events = parse_log_lines(log.read_text(encoding="utf-8").splitlines())
-        observed = sorted({event.fields["value1"] for event in events
-                           if event.fields.get("category") == "gc"
-                           and event.event in ("collect_start", "collect_stop", "collect_end")})
-        receipts.append({"requested_backend": collector, "observed_backends": observed,
-                         "binary_sha256": binary_hash})
-        (tmp_path / "urljoin-native-receipts.json").write_text(
-            json.dumps(receipts, indent=2) + "\n", encoding="utf-8",
-        )
-        assert observed == [collector], receipts[-1]
-        assert hashlib.sha256(executable.read_bytes()).hexdigest() == binary_hash
+    log = tmp_path / ("urljoin-gc0.jsonl")
+    env = dict(os.environ, PCC_LOG="gc",
+               PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log))
+    run = subprocess.run(
+        [str(executable)], text=True, capture_output=True, timeout=30, env=env,
+    )
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == reference.stdout
+    assert run.stderr == reference.stderr
+    assert log.is_file(), "collection must provide an observed backend witness"
+    events = parse_log_lines(log.read_text(encoding="utf-8").splitlines())
+    observed = sorted({event.fields["value1"] for event in events
+                       if event.fields.get("category") == "gc"
+                       and event.event in ("collect_start", "collect_stop", "collect_end")})
+    receipts.append({"requested_backend": 0, "observed_backends": observed,
+                     "binary_sha256": binary_hash})
+    (tmp_path / "urljoin-native-receipts.json").write_text(
+        json.dumps(receipts, indent=2) + "\n", encoding="utf-8",
+    )
+    assert observed == [0], receipts[-1]
+    assert hashlib.sha256(executable.read_bytes()).hexdigest() == binary_hash
 
 
 def _owned_urlparse_provider():
@@ -274,7 +273,6 @@ def test_urlparse_parse_result_attrs_no_libpython(tmp_path):
     exe = tmp_path / "prog"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     build = subprocess.run(
         [
             "uv",
@@ -337,7 +335,6 @@ def test_urlquote_keyword_codec_args_no_libpython(tmp_path):
     exe = tmp_path / "prog"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     build = subprocess.run(
         [
             "uv", "run", "pcc",

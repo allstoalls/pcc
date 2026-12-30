@@ -140,7 +140,6 @@ def test_public_collection_publishes_policy_after_configuring_refcounts():
     publish = config.index('atomic_store_i32(global_addr("pcc_gc_config_initialized"), 0, 1, "release")')
     assert lock < backend < counts < publish < config.rindex("pcc_py_gc_minor_graph_unlock()")
     assert "backend: i64 = 0" in config
-    assert "PCC_GC_BACKEND" not in config
 
 
 @pytest.mark.parametrize("emitter", ["llvm", "self"])

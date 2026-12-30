@@ -272,16 +272,6 @@ pcc_container_lock_drain = extern("pcc_container_lock_drain", (), c_void)
 pcc_container_lock_pair = extern("pcc_container_lock_pair", (c_ptr, c_ptr), c_void)
 pcc_container_unlock_pair = extern("pcc_container_unlock_pair", (c_ptr, c_ptr), c_void)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
-pcc_gc_backend4_zpage_unregister_owner_payload_span = extern(
-    "pcc_gc_backend4_zpage_unregister_owner_payload_span",
-    (c_ptr, c_ptr),
-    c_int64,
-)
-pcc_gc_backend4_zpage_retarget_owner_payload_span = extern(
-    "pcc_gc_backend4_zpage_retarget_owner_payload_span",
-    (c_ptr, c_ptr, c_ptr, c_int64),
-    c_int64,
-)
 pcc_gc_pointer_is_managed = extern(
     "pcc_gc_pointer_is_managed", (c_ptr,), c_int64
 )
@@ -5502,19 +5492,6 @@ def py_class_add_method(cls, name, func) -> None:
     store_i32(new_methods, method_off + PYCLASSMETHOD_NAME_LENGTH_OFFSET, name_length)
     store_ptr(cls, PYCLASSOBJECT_METHODS_OFFSET, new_methods)
     store_i32(cls, PYCLASSOBJECT_N_METHODS_OFFSET, new_n)
-    payload_offset: int = -1
-    if ptr_is_null(methods) == 0:
-        if ptr_eq(methods, new_methods) == 0:
-            payload_offset = pcc_gc_backend4_zpage_retarget_owner_payload_span(
-                cls,
-                methods,
-                new_methods,
-                new_n * PYCLASSMETHOD_SIZE,
-            )
-    if payload_offset < 0:
-        if ptr_is_null(methods) == 0:
-            if ptr_eq(methods, new_methods) == 0:
-                pcc_gc_backend4_zpage_unregister_owner_payload_span(cls, methods)
     _class_note_borrowed_metadata_slot_store(
         cls,
         ptr_add(new_methods, method_off + 8),

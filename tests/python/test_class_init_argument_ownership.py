@@ -56,7 +56,7 @@ main()
     binary = tmp_path / "constructor_temps"
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND="0"),
+    ran = subprocess.run([str(binary)], env=dict(os.environ),
                          capture_output=True, text=True, timeout=15)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     first, second, growth1, growth2 = map(int, ran.stdout.split())
@@ -114,11 +114,10 @@ main()
     binary = tmp_path / "constructor_failures"
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-                             capture_output=True, text=True, timeout=15)
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr
-        assert ran.stdout.strip() == "constructor-owners-ok"
+    ran = subprocess.run([str(binary)], env=dict(os.environ),
+                         capture_output=True, text=True, timeout=15)
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr
+    assert ran.stdout.strip() == "constructor-owners-ok"
 
 
 @pytest.mark.parametrize("arguments", [
@@ -177,16 +176,14 @@ main()
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        created, destroyed, growth = map(int, ran.stdout.split())
-        assert created == destroyed == 4000
-        if backend == 0:
-            assert growth < 16384, growth
+    ran = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    created, destroyed, growth = map(int, ran.stdout.split())
+    assert created == destroyed == 4000
+    assert growth < 16384, growth
 
 
 def test_classmethod_constructor_arguments_survive_rebind_and_unwind(
@@ -250,10 +247,9 @@ main()
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout.strip() == "classmethod-owners-ok"
+    ran = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout.strip() == "classmethod-owners-ok"

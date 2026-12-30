@@ -941,7 +941,7 @@ def test_callgrind_uses_one_all_thread_profile_and_exact_completed_work(monkeypa
 
     monkeypatch.setattr(PERF.sys, "platform", "linux")
     monkeypatch.setattr(PERF.shutil, "which", lambda name: "/test/valgrind" if name == "valgrind" else None)
-    monkeypatch.setattr(PERF, "_sealed_runtime_env", lambda binary, collector: {"PCC_GC_BACKEND": "0"})
+    monkeypatch.setattr(PERF, "_sealed_runtime_env", lambda binary, collector: {})
     flags = []
     summary = {"requests": 200, "concurrency": 20, "rounds": 10, "warmup_requests": 40}
     create_second = False

@@ -26,10 +26,9 @@ main()
     output = tmp_path / "remove_dir"
     compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        directory = tmp_path / ("directory-" + str(gc))
-        result = subprocess.run([str(output), str(directory)], capture_output=True, text=True,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)), timeout=10)
-        assert result.returncode == 0, result.stderr
-        assert result.stdout == "nonempty kept\nFalse\n"
-        assert not directory.exists()
+    directory = tmp_path / ("directory-" + "0")
+    result = subprocess.run([str(output), str(directory)], capture_output=True, text=True,
+                            env=dict(os.environ), timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "nonempty kept\nFalse\n"
+    assert not directory.exists()

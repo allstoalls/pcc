@@ -27,7 +27,6 @@ def test_threaded_child_preserves_verified_refcount_despite_conflicting_environm
                for row in toolchain[3].values())
     monkeypatch.setenv("PCC_REFCOUNT_KIND", ambient)
     monkeypatch.setenv("PCC_WITH_THREADS", "0")
-    monkeypatch.setenv("PCC_GC_BACKEND", "4")
     monkeypatch.setenv("PCC_UNRELATED_PLAN", "discard-me")
     monkeypatch.setenv("DYLD_INSERT_LIBRARIES", "discard-me")
     monkeypatch.setenv("PYTHONPATH", "discard-me")
@@ -36,7 +35,7 @@ def test_threaded_child_preserves_verified_refcount_despite_conflicting_environm
     assert environment["PCC_WITH_THREADS"] == "1"
     assert environment["PCC_RUNTIME_ARCHIVE"] == str(archive)
     assert environment["PCC_SELF_LINK"] == environment["PCC_SELF_OBJ"] == "pcc"
-    for key in ("PCC_GC_BACKEND", "PCC_UNRELATED_PLAN", "DYLD_INSERT_LIBRARIES", "PYTHONPATH"):
+    for key in ("PCC_UNRELATED_PLAN", "DYLD_INSERT_LIBRARIES", "PYTHONPATH"):
         assert key not in environment
     with pytest.raises(StopIteration):
         next(fixture)

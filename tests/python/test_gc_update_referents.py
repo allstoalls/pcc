@@ -27,16 +27,13 @@ REPO_ROOT = Path(__file__).absolute().parents[2]
 RUNTIME_DIR = REPO_ROOT / "pcc" / "runtime"
 STRICT_OBJECT_SLOTS = RUNTIME_DIR / "py" / "freestanding_gc_object_slots.py"
 STRICT_BACKEND0_SLOTS = (
-    RUNTIME_DIR / "py" / "freestanding_gc_backend0_slots.py"
+    RUNTIME_DIR / "py" / "freestanding_gc_cycle_slots.py"
 )
 STRICT_BACKEND0_COLLECTOR = (
-    RUNTIME_DIR / "py" / "freestanding_gc_backend0_collector.py"
+    RUNTIME_DIR / "py" / "freestanding_gc_cycle_collector.py"
 )
 STRICT_COMMON_MARK_CYCLE = (
     RUNTIME_DIR / "py" / "freestanding_gc_common_mark_cycle.py"
-)
-STRICT_GENERATIONAL_PROMOTION = (
-    RUNTIME_DIR / "py" / "freestanding_gc_generational_promotion.py"
 )
 STRICT_RELOCATION_REMAP = (
     RUNTIME_DIR / "py" / "freestanding_gc_relocation_remap.py"
@@ -719,11 +716,11 @@ def test_weakref_target_is_update_only_slot_contract_source():
     sweep_slots = STRICT_SWEEP_SLOTS.read_text(encoding="utf-8")
     assert "pcc_gc_visit_object_slots = extern(" in backend0_slots
     for callback in (
-        "pcc_gc_backend0_subtract_slot",
-        "pcc_gc_backend0_mark_slot",
+        "pcc_gc_cycle_subtract_slot",
+        "pcc_gc_cycle_mark_slot",
     ):
         assert callback in backend0_slots
-    assert "pcc_gc_backend0_clear_slot" in sweep_slots
+    assert "pcc_gc_cycle_clear_slot" in sweep_slots
     append_body = py_obj_gc_source.split(
         "def _append_referents_to(o, out) -> None:", 1
     )[1].split("\ndef ", 1)[0]
@@ -739,8 +736,8 @@ def test_object_slot_contract_exposes_precise_full_and_sliced_visitors():
 
 
 def test_owned_edges_are_loaded_by_both_incremental_and_exact_mark_and_subtract():
-    incremental = RUNTIME_DIR / "py/freestanding_gc_backend0_incremental.py"
-    for path,names in [(STRICT_BACKEND0_SLOTS,("pcc_gc_backend0_subtract_slot","pcc_gc_backend0_mark_slot")),
+    incremental = RUNTIME_DIR / "py/freestanding_gc_cycle_incremental.py"
+    for path,names in [(STRICT_BACKEND0_SLOTS,("pcc_gc_cycle_subtract_slot","pcc_gc_cycle_mark_slot")),
                        (incremental,("_subtract_slot","_mark_slot"))]:
         for name in names:
             body = _body(path,name)
@@ -874,12 +871,12 @@ def test_file_disposal_closes_before_storage_release():
 
 def test_exact_incremental_and_introspection_consume_the_same_slot_layout():
     assert "pcc_gc_visit_object_slots(" in _body(RUNTIME_DIR/"py/py_obj_gc.py","_append_referents_to")
-    assert "_readonly_edges(" in _body(STRICT_BACKEND0_SLOTS,"pcc_gc_backend0_visit_subtract")
+    assert "_readonly_edges(" in _body(STRICT_BACKEND0_SLOTS,"pcc_gc_cycle_visit_subtract")
     dispatch = _body(STRICT_BACKEND0_SLOTS,"_readonly_edges")
     assert "pcc_gc_visit_object_slots(" in dispatch
     assert "pcc_gc_visit_object_readonly_edges(" in dispatch
-    assert "pcc_gc_visit_object_slots(" in _body(STRICT_SWEEP_SLOTS,"pcc_gc_backend0_clear_referents")
-    inc = _body(RUNTIME_DIR/"py/freestanding_gc_backend0_incremental.py","_scan")
+    assert "pcc_gc_visit_object_slots(" in _body(STRICT_SWEEP_SLOTS,"pcc_gc_cycle_clear_referents")
+    inc = _body(RUNTIME_DIR/"py/freestanding_gc_cycle_incremental.py","_scan")
     # Objects without resumable slots are those of C extensions.
     assert "pcc_gc_visit_object_slots_slice(" in inc and "pcc_capi_visit_cext_object_edges(" in inc
 
@@ -893,36 +890,36 @@ def test_pcc_python_backend0_cycle_collector_reuses_slot_helpers_source():
     assert "__pcc_freestanding__ = True" in backend0_slots
     assert "pcc_gc_visit_object_slots = extern(" in backend0_slots
     for action in (
-        "pcc_gc_backend0_visit_subtract",
-        "pcc_gc_backend0_mark_reachable",
-        "pcc_gc_backend0_clear_referents",
+        "pcc_gc_cycle_visit_subtract",
+        "pcc_gc_cycle_mark_reachable",
+        "pcc_gc_cycle_clear_referents",
     ):
         assert f"{action} = extern(" in py_source
         assert f'"{action}"' in py_source
     recompute_body = py_source.split(
         "def _recompute_reachability() -> None:", 1
     )[1].split("\ndef ", 1)[0]
-    assert "pcc_gc_backend0_visit_subtract(" in recompute_body
-    assert "pcc_gc_backend0_mark_reachable(" in recompute_body
+    assert "pcc_gc_cycle_visit_subtract(" in recompute_body
+    assert "pcc_gc_cycle_mark_reachable(" in recompute_body
     collect_body = py_source.split(
         '@c_abi_export("py_gc_collect")', 1
     )[1]
-    assert "pcc_gc_backend0_clear_referents(obj)" in collect_body
+    assert "pcc_gc_cycle_clear_referents(obj)" in collect_body
 
     subtract_body = backend0_slots.split(
-        "def pcc_gc_backend0_subtract_slot(", 1
+        "def pcc_gc_cycle_subtract_slot(", 1
     )[1].split("\ndef ", 1)[0]
     mark_body = backend0_slots.split(
-        "def pcc_gc_backend0_mark_slot(", 1
+        "def pcc_gc_cycle_mark_slot(", 1
     )[1].split("\ndef ", 1)[0]
     clear_body = sweep_slots.split(
-        "def pcc_gc_backend0_clear_slot(", 1
+        "def pcc_gc_cycle_clear_slot(", 1
     )[1].split("\ndef ", 1)[0]
     assert "role == 3" in subtract_body
     assert "pcc_gc_load_ptr(" in subtract_body
     assert "role == 3" in mark_body
     assert "_mark_value(pcc_gc_load_ptr(null(), slot), context)" in mark_body
-    assert "pcc_gc_backend0_mark_reachable(" in _body(STRICT_BACKEND0_SLOTS,"_mark_value")
+    assert "pcc_gc_cycle_mark_reachable(" in _body(STRICT_BACKEND0_SLOTS,"_mark_value")
     assert "role != 1" in clear_body
     assert "py_decref(child)" in clear_body
 
@@ -981,7 +978,7 @@ def test_pcc_python_backend0_runtime_roots_reuse_root_slot_helpers_source():
     )[1].split("\n@c_abi_export", 1)[0]
     assert "pcc_gc_load_ptr(" in root_slot_body
     assert "ptr_add(slot_base, slot_offset)" in root_slot_body
-    assert "pcc_gc_backend0_mark_reachable(child)" in root_slot_body
+    assert "pcc_gc_cycle_mark_reachable(child)" in root_slot_body
 
     mapped_body = py_source.split(
         "def _visit_mapped_root_slots(frame_map, root_slots)",
@@ -1101,7 +1098,7 @@ def test_scheduler_root_walk_visits_every_registered_root(tmp_path, pcc_runtime_
         textwrap.dedent(r"""
             #include "py_internal.h"
 
-            int64_t pcc_gc_backend0_visit_scheduler_root_slots(void);
+            int64_t pcc_gc_cycle_visit_scheduler_root_slots(void);
 
             /* More roots than any fixed-size snapshot a walker might use. */
             static PyObject *roots[80];
@@ -1109,7 +1106,7 @@ def test_scheduler_root_walk_visits_every_registered_root(tmp_path, pcc_runtime_
 
             int main(void) {
                 int64_t base = pcc_gc_scheduler_root_count();
-                if (pcc_gc_backend0_visit_scheduler_root_slots() != base) return 3;
+                if (pcc_gc_cycle_visit_scheduler_root_slots() != base) return 3;
                 for (int i = 0; i < 80; i++) {
                     roots[i] = py_list_new(0);
                     if (roots[i] == 0) return 10;
@@ -1119,7 +1116,7 @@ def test_scheduler_root_walk_visits_every_registered_root(tmp_path, pcc_runtime_
                     if (handles[i] == 0) return 11;
                 }
                 if (pcc_gc_scheduler_root_count() != base + 80) return 12;
-                if (pcc_gc_backend0_visit_scheduler_root_slots() != base + 80) {
+                if (pcc_gc_cycle_visit_scheduler_root_slots() != base + 80) {
                     return 13;
                 }
                 /* Fixed exit codes: 200 + i would wrap to 0 at i == 56. */
@@ -1135,7 +1132,7 @@ def test_scheduler_root_walk_visits_every_registered_root(tmp_path, pcc_runtime_
                     py_decref(roots[i]);
                 }
                 if (pcc_gc_scheduler_root_count() != base) return 14;
-                if (pcc_gc_backend0_visit_scheduler_root_slots() != base) return 15;
+                if (pcc_gc_cycle_visit_scheduler_root_slots() != base) return 15;
                 return 0;
             }
             """).lstrip(),

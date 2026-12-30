@@ -27,10 +27,10 @@ extern PyObject *py_instance_new(PyClassObject *);
 extern void py_instance_set_field(PyInstanceObject *, int32_t, PyObject *);
 extern int64_t pcc_gc_tracked_materialize(void);
 extern void pcc_gc_tracked_dematerialize(int64_t);
-extern int64_t pcc_gc_backend0_collect_candidates(void *, int64_t);
+extern int64_t pcc_gc_cycle_collect_candidates(void *, int64_t);
 extern int32_t pcc_gc_tracking_flag_mode;
 extern int32_t pcc_gc_backend_frozen;
-extern int32_t pcc_gc_backend4_auto_step_pending;
+extern int32_t pcc_gc_auto_step_pending;
 /* A process-lifetime empty LIST image, not a managed allocation. */
 static struct {
     PyObjectHeader header;
@@ -121,7 +121,7 @@ int main(void) {
     if (backend == 0) {
         py_gc_enable();
         py_gc_set_threshold(1, 10, 10);
-        pcc_gc_backend4_auto_step_pending = 1;
+        pcc_gc_auto_step_pending = 1;
     }
     for (int round = 0; round < 3; round++) {
         roots[2] = py_gc_get_objects();
@@ -132,7 +132,7 @@ int main(void) {
         if (!pcc_thread_owns_stopped_world() || pcc_gc_table_lock_depth != 1)
             return fail(9);
         pcc_gc_store_root(&roots[2], 0);
-        if (backend == 0 && !pcc_gc_backend4_auto_step_pending) return fail(35);
+        if (backend == 0 && !pcc_gc_auto_step_pending) return fail(35);
     }
     py_gc_disable();
     if (backend != 4) {
@@ -141,7 +141,7 @@ int main(void) {
         if (pcc_gc_deferred_node_free_head != dead) return fail(11);
         if (backend == 0) {
             Candidate rejected = { dead, roots[1] };
-            if (pcc_gc_backend0_collect_candidates(&rejected, 1) != 0)
+            if (pcc_gc_cycle_collect_candidates(&rejected, 1) != 0)
                 return fail(12);
             if (pcc_gc_deferred_node_free_head != dead || dead->object)
                 return fail(13);
@@ -216,16 +216,15 @@ def test_nested_snapshots_keep_outer_nodes_and_finalizer_cursors(
     }
     receipt_path = tmp_path / 'snapshot-owner.json'
     receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
-    for backend in (0,):
-        result = run_process_group_timeout(
-            [str(binary)], timeout=30,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_THREADS='1',
-                     PCC_REFCOUNT_KIND='atomic', PATH='/nonexistent'),
-        )
-        (tmp_path / f'gc{backend}.stdout').write_text(result.stdout)
-        (tmp_path / f'gc{backend}.stderr').write_text(result.stderr)
-        receipt['runs'].append({'backend': backend, 'returncode': result.returncode,
-                                'stdout': result.stdout, 'stderr': result.stderr})
-        receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
-        expected = f'SNAPSHOT_OWNER_OK gc={backend} finalizers={int(backend == 0)}\n'
-        assert (result.returncode, result.stdout, result.stderr) == (0, expected, ''), backend
+    result = run_process_group_timeout(
+        [str(binary)], timeout=30,
+        env=dict(os.environ, PCC_THREADS='1',
+                 PCC_REFCOUNT_KIND='atomic', PATH='/nonexistent'),
+    )
+    (tmp_path / 'gc0.stdout').write_text(result.stdout)
+    (tmp_path / 'gc0.stderr').write_text(result.stderr)
+    receipt['runs'].append({'backend': 0, 'returncode': result.returncode,
+                            'stdout': result.stdout, 'stderr': result.stderr})
+    receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
+    expected = f'SNAPSHOT_OWNER_OK gc=0 finalizers={int(0 == 0)}\n'
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected, '')

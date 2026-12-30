@@ -1281,13 +1281,13 @@ def test_runtime_mirror_probe_and_backend0_latch_source_parity():
     registry = (
         REPO_ROOT / "pcc/runtime/py/freestanding_gc_frame_registry.py"
     ).read_text(encoding="utf-8")
-    assert 'define_global_i32("pcc_gc_backend0_frame_roots_enabled", 0)' in gc_state
-    assert 'return load_i32(global_addr("pcc_gc_backend0_frame_roots_enabled"), 0)' in registry
+    assert 'define_global_i32("pcc_gc_cycle_frame_roots_enabled", 0)' in gc_state
+    assert 'return load_i32(global_addr("pcc_gc_cycle_frame_roots_enabled"), 0)' in registry
     # One collector (2498f19ff): the latch was set only on a switch back to
     # backend 0, and no backend switch remains, so no runtime module sets it.
     for path in sorted((REPO_ROOT / "pcc/runtime/py").glob("*.py")):
         text = path.read_text(encoding="utf-8")
-        assert 'store_i32(global_addr("pcc_gc_backend0_frame_roots_enabled")' not in text, path.name
+        assert 'store_i32(global_addr("pcc_gc_cycle_frame_roots_enabled")' not in text, path.name
 
 
 def test_py_tuple_port_spike_runs_correctly(tmp_path):

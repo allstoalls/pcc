@@ -11,7 +11,6 @@ def _build(tmp_path: Path, source: str) -> tuple[Path, dict[str, str]]:
     exe = tmp_path / "prog"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     build = subprocess.run(
         [
             "uv",

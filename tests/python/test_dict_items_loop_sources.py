@@ -39,13 +39,12 @@ def items_loop_programs(tmp_path_factory):
     return built
 
 
-@pytest.mark.parametrize("backend", (0,), ids=lambda backend: f"gc{backend}")
 @pytest.mark.parametrize("program", sorted(_PROGRAMS))
-def test_matches_cpython_output(items_loop_programs, program, backend):
+def test_matches_cpython_output(items_loop_programs, program):
     executable, expected = items_loop_programs[program]
     run = subprocess.run(
         [str(executable)], capture_output=True, text=True, timeout=60,
-        env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
+        env=dict(os.environ, PATH="/nonexistent"),
     )
     assert (run.returncode, run.stderr) == (0, "")
     assert run.stdout == expected

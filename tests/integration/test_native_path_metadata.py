@@ -95,11 +95,10 @@ def main():
 main()
 '''
     output, env = _compile(tmp_path, source)
-    for gc in (0,):
-        result = subprocess.run([str(output)], env=dict(env, PCC_GC_BACKEND=str(gc)),
-                                capture_output=True, text=True, timeout=10)
-        assert result.returncode == 0, (gc, result.stdout, result.stderr)
-        assert result.stdout == "metadata-ok\n"
+    result = subprocess.run([str(output)], env=dict(env),
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "metadata-ok\n"
 
 
 @pytest.mark.pcc_gate(unavailable="POSIX FIFO metadata" if os.name == "nt" else None)
@@ -152,8 +151,7 @@ def main():
     print("mtime-ok")
 main()
 ''')
-    for gc in (0,):
-        result = subprocess.run([str(output)], env=dict(env, PCC_GC_BACKEND=str(gc)),
-                                capture_output=True, text=True, timeout=10)
-        assert result.returncode == 0, (gc, result.stdout, result.stderr)
-        assert result.stdout == "mtime-ok\n"
+    result = subprocess.run([str(output)], env=dict(env),
+                            capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "mtime-ok\n"

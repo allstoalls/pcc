@@ -81,16 +81,15 @@ def test_sorted_merge_gc_relocating_backends(tmp_path, monkeypatch):
     # live list slot; backends 3 (generational forwarding) and 4
     # (colored relocating) are the slot-visibility-sensitive ones.
     exe = _build(tmp_path)
-    for backend in ("3", "4"):
-        proc = subprocess.run(
-            [str(exe)],
-            text=True,
-            capture_output=True,
-            check=True,
-            timeout=30,
-            env={"PCC_GC_BACKEND": backend, "PATH": "/usr/bin:/bin"},
-        )
-        assert [l for l in proc.stdout.splitlines() if l] == _EXPECTED
+    proc = subprocess.run(
+        [str(exe)],
+        text=True,
+        capture_output=True,
+        check=True,
+        timeout=30,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    assert [l for l in proc.stdout.splitlines() if l] == _EXPECTED
 
 
 _LEAK_SOURCE = """

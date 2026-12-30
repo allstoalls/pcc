@@ -10,8 +10,7 @@ import pytest
 from pcc.frontends.python.pipeline import compile_python
 
 
-@pytest.mark.parametrize("backend", (0,))
-def test_empty_transfer_does_not_consume_a_reentrant_replacement(backend):
+def test_empty_transfer_does_not_consume_a_reentrant_replacement():
     source = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_obj.py"
     node = next(n for n in ast.parse(source.read_text()).body
                 if isinstance(n, ast.FunctionDef) and n.name == "pcc_gc_store_root_take")
@@ -30,7 +29,7 @@ def test_empty_transfer_does_not_consume_a_reentrant_replacement(backend):
 
     namespace = {
         "ptr_is_null": lambda value: value == 0,
-        "_gc_backend_fast": lambda: backend,
+        "_gc_backend_fast": lambda: 0,
         "load_i32": lambda pointer, offset: 0,
         "global_addr": lambda name: name,
         "null": lambda: 0,
@@ -91,7 +90,6 @@ def test_native_cleanup_keeps_exception_identity_and_owned_result(tmp_path, pcc_
     output = tmp_path / "empty_transfer"
     compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(gc)))
-        assert (result.returncode, result.stdout, result.stderr) == (0, reference.stdout, ""), gc
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    assert (result.returncode, result.stdout, result.stderr) == (0, reference.stdout, "")

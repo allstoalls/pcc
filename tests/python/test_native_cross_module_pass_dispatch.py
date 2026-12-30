@@ -52,11 +52,10 @@ main()
                          module_names=['pass_base', 'pass_impl', 'pass_entry'],
                          entry_module='pass_entry', backend='self',
                          runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f'GC{gc}: {result.stderr}'
-        assert result.stdout == 'value-first-second\n', f'GC{gc}: {result.stdout}'
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f'{result.stderr}'
+    assert result.stdout == 'value-first-second\n', f'{result.stdout}'
 
 
 def test_mixin_calls_helper_supplied_by_runtime_subclass(tmp_path, pcc_runtime_archive):
@@ -90,8 +89,7 @@ main()
     compile_python_multi([str(mixin), str(entry)], str(binary),
                          module_names=['helper_mixin', 'helper_entry'], entry_module='helper_entry',
                          backend='self', runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f'GC{gc}: {result.stderr}'
-        assert result.stdout == '5 8\nmissing\n[4, 4]\n', f'GC{gc}: {result.stdout}'
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f'{result.stderr}'
+    assert result.stdout == '5 8\nmissing\n[4, 4]\n', f'{result.stdout}'

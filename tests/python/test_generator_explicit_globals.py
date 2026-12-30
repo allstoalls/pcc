@@ -149,8 +149,7 @@ def test_native_global_bindings_survive_yield_and_park_resume(
     source.write_text(PROGRAM)
     python_program_compiler(str(source), str(output), backend="self",
                             ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == "GENERATOR_GLOBALS_OK\n", (backend, result.stdout)
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "GENERATOR_GLOBALS_OK\n", result.stdout

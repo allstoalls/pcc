@@ -746,12 +746,11 @@ def test_compiled_receipts_match_same_source_reference(
     python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
     native_environment = dict(environment)
     native_environment.pop("PYTHONPATH", None)
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                             env=dict(native_environment, PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, f"GC{backend}: {ran.stdout}; {ran.stderr}"
-        assert ran.stdout == reference.stdout, f"GC{backend}"
-        _check_program_receipts(ran.stderr)
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                         env=dict(native_environment))
+    assert ran.returncode == 0, f"{ran.stdout}; {ran.stderr}"
+    assert ran.stdout == reference.stdout, f""
+    _check_program_receipts(ran.stderr)
 
 
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"), machines=("aarch64", "arm64"))
@@ -804,8 +803,7 @@ def test_native_aarch64_compile_emits_actual_finalization_receipts(
             for event in ("begin", "complete")
         ]
         assert all(row["parent"] == "prepare" and row["clock_ok"] == "1" for row in module_rows)
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, f"GC{backend}: {ran.stdout}; {ran.stderr}"
-        assert ran.stdout == reference.stdout and ran.stderr == "", f"GC{backend}"
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                         env=dict(os.environ))
+    assert ran.returncode == 0, f"{ran.stdout}; {ran.stderr}"
+    assert ran.stdout == reference.stdout and ran.stderr == "", f""

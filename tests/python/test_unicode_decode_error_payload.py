@@ -258,10 +258,9 @@ def test_decode_payload_native_all_collectors(tmp_path,pcc_diagnostic_runtime_ar
     assert oracle.returncode==0,oracle.stderr
     binary=tmp_path/'unicode_decode_payload'
     python_program_compiler(str(path),str(binary),backend='self',runtime_archive=str(pcc_diagnostic_runtime_archive))
-    for backend in (0,):
-        actual=subprocess.run([str(binary)],env=dict(os.environ,PCC_GC_BACKEND=str(backend)),capture_output=True,text=True,timeout=30)
-        assert actual.returncode==0,(backend,actual.stdout,actual.stderr)
-        assert actual.stdout==oracle.stdout,(backend,actual.stdout,oracle.stdout)
+    actual=subprocess.run([str(binary)],env=dict(os.environ),capture_output=True,text=True,timeout=30)
+    assert actual.returncode==0,(actual.stdout,actual.stderr)
+    assert actual.stdout==oracle.stdout,(actual.stdout,oracle.stdout)
 
 
 def test_decode_raw_helper_and_constructor_owned_ir(tmp_path):

@@ -114,15 +114,13 @@ def _build(tmp_path):
 
 
 def _run_all_backends(exe):
-    for backend in ("0",):
-        env = os.environ.copy()
-        env.pop("LC_ALL", None)
-        env["PCC_GC_BACKEND"] = backend
-        run = subprocess.run(
-            [str(exe)], text=True, capture_output=True, timeout=30, env=env
-        )
-        assert run.returncode == 0, (backend, run.stderr)
-        assert run.stdout.splitlines() == EXPECTED, (backend, run.stdout)
+    env = os.environ.copy()
+    env.pop("LC_ALL", None)
+    run = subprocess.run(
+        [str(exe)], text=True, capture_output=True, timeout=30, env=env
+    )
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.splitlines() == EXPECTED, run.stdout
 
 
 def test_dyn_subscript_raises_like_cpython(tmp_path):

@@ -7,7 +7,7 @@ as longrun_churn:
     elapsed_ms,rss_bytes,peak_rss_bytes,pause_n,pause_sum_us,pause_max_us,ops
 
 argv[1] = total sawtooth cycles (smoke passes a small number).
-Deterministic; runs under any PCC_GC_BACKEND=0..4.
+Deterministic.
 """
 import sys
 

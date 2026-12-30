@@ -10,12 +10,12 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 ROOT = Path(extract.RUNTIME)
 FILES = {
-    "freestanding_gc_backend0_incremental.py": {
-        "_stop": "8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a",
-        "_concurrent_batch": "977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b",
-        "pcc_gc_backend0_full_begin": "78e49ab9350f83fb4bbc6d3b6a40e31ab88d23334f0a88a5cb77e059381d1159",
-        "pcc_gc_backend0_full_step": "59ea013b8f89124773e890fba52f7cbb6a9a49bfd948d9e32df8af6ae2ea40f3",
-        "pcc_gc_backend0_full_worker_main": "1a0db43908f6e8ccaa4bcfb3e30fa15ff376af657d28ebef98d239b7b497f3dc",
+    "freestanding_gc_cycle_incremental.py": {
+        "_stop": "c4f79411f619abf9a4bb981ec7948c9d967d1faa238df7de3a764ced104cb991",
+        "_concurrent_batch": "b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2",
+        "pcc_gc_cycle_full_begin": "c68f983d6e42620cc03922dc0a5512fcaec036050fce3e1bda0c1d96ca805be4",
+        "pcc_gc_cycle_full_step": "71540ca6709ef4a36b2ef1ab56e67e3ebf639ac567e778e6958e35474171da79",
+        "pcc_gc_cycle_full_worker_main": "82cc9a707accce10c91388219d4c1945acdda56043b0c4f266e8b88aa8cd38db",
     },
     "freestanding_runtime_high_substrate.py": {
         "pcc_py_gc_minor_graph_lock": "e9ad513627885e7b5f052cf08e4fb24c3c264d3b5281f4d7ae196175dec00fc8",
@@ -36,7 +36,7 @@ def translate(root=ROOT):
         for name, expected in hashes.items():
             if hashlib.sha256(normalized(function(tree, name)).encode()).hexdigest() != expected:
                 raise ValueError("unsupported collection admission source: " + name)
-        if file == "freestanding_gc_backend0_incremental.py":
+        if file == "freestanding_gc_cycle_incremental.py":
             callers = []
             for node in tree.body:
                 if isinstance(node, ast.FunctionDef):

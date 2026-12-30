@@ -149,7 +149,6 @@ def _compile(tmp_path: Path, name: str, source: str, *, enabled: bool) -> Path:
 
 def _run(exe: Path, backend: int = 0) -> str:
     env = dict(os.environ)
-    env["PCC_GC_BACKEND"] = str(backend)
     env["PCC_GC_REFCOUNT_PROVENANCE_PROBE"] = "2"
     result = subprocess.run(
         [str(exe)], capture_output=True, text=True, timeout=120, env=env
@@ -201,8 +200,7 @@ def test_runtime_instance_shadow_falls_back_under_all_collectors(
 ):
     monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(pcc_runtime_archive))
     exe = _compile(tmp_path, "shadowed_on", SHADOWED, enabled=True)
-    for backend in (0,):
-        assert _run(exe, backend) == "99"
+    assert _run(exe, 0) == "99"
 
 
 @pytest.mark.parametrize("enabled", [False, True])

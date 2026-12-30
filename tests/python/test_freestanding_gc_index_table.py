@@ -16,10 +16,8 @@ INDEX_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_index_table.py"
 INDEX_DEPENDENCIES = Path(__file__).with_name("fixtures") / "gc_index_native_dependencies.c"
 
 PUBLIC_SYMBOLS = {
-    "pcc_gc_forwarding_index_find",
     "pcc_gc_forwarding_table_publish_prepared",
     "pcc_gc_forwarding_table_publish_record",
-    "pcc_gc_forwarding_target_index_find",
     "pcc_gc_frame_index_clear",
     "pcc_gc_frame_index_find",
     "pcc_gc_frame_index_insert",
@@ -69,7 +67,6 @@ PUBLIC_SYMBOLS = {
     "pcc_gc_object_index_write_begin",
     "pcc_gc_object_index_write_end",
     "pcc_gc_ptr_index_tls_pool_drain",
-    "pcc_gc_zpage_owner_index_find",
     "py_gc_index_find",
     "py_gc_index_insert",
     "py_gc_index_remove",

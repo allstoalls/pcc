@@ -10,44 +10,44 @@ from pcc.proof.extract_primary_side_index import function
 
 ROOT=Path(extract.RUNTIME)
 FILES={
-    'freestanding_gc_backend0_incremental.py': {
-        '_queue_release': 'c9e22b640c5c4c57a6d76632bde92bcd4233e5937ef20ca2ed5cced60c31d16e',
-        'pcc_gc_backend0_full_drain_releases': '62dc9f743586484e71aa8402afd32a40cec06db2f83c02b55d57a0567032cb59',
-        '_work': 'b88d32c2d04c7414fee5771f6154f1b3c2373109eb9504640795a2a80a8480fd',
-        '_build': 'bc84ec8c208f7746446ba50932a852e5f57a83815242b93bbbd6a7b03d7acd6b',
-        '_subtract_value': 'f8d5ad2eb13b7dd85d92b7d7540fa18a9ec696959e39867a549e68d3ecc8fdcb',
-        '_group_value': '907d7edef9906bbbc0f3efaecb32285a8ac76305df0cef1c2898e5930b050285',
-        '_mark_value': '183efb2fdedf5c83fe4814d694763cebe6c24dd0a26e9b7acca520c12f16c6e4',
-        '_scan': 'f5f735deea9d5e2865ee6142fa4b92c2f13a194db12a3c8bc966c67347ab401a',
-        '_scan_requires_stop': '6c2d8982e313da34ea4bdfe3cc73271c625520dd12c6b2e1de1f7efb41740162',
-        '_subtract': '26291cce9adca97f884e50b86e7dacfdab5799ec465b7877c22012552a614579',
-        '_reach': '0e68d1c79ad1f250e63c666ece2a5b5b37b13ed60b0bd1cf049032444838bb69',
-        '_mark_child': 'd2e3a563a53a7dca4e54a7c3839e855d50020bccb0401a542d22b648b07d137d',
-        '_mark': '8b31707228289f2064a05731df15b6ec1b5de3f081efed8c5149a3fea00fd026',
-        '_group_root': '5b97f09f8ee79ec863940642c6bd52feaab42351ff734855eabca6f814b18a93',
-        '_group_start': '8655424c40cf76b26ae2e0695199b3bfa2fcb7bdfbbd5cc1b140ae9d6432c2ff',
-        '_group_join': 'effa0894cc3916177a150acc7b0b89f2b9d6c571cdff6c7efa521149814962cc',
-        '_group': '365410e2c7d3db7af9ad831e2ce55e8c916b41568cf4752b42c3f0f5fc1c9e1c',
-        '_sweep': '237072d110d6bc366b9d1f96be6e7230db5dc10c776a9184ce8cd4336a6d5dae',
-        '_pack_one': 'abf52329ce3075573eb511c569c362532e2f8953e30239c40e8623bdde31849e',
-        '_pack': 'd530203d1c01d701fb7d9a9924b9620cbe37fa5ab442b816850f7fc0f1b948f1',
-        '_release_kept': '9d8f83967947336fceb5b18e9be01a627e2aa111c063c4aff78bf08ae7099101',
-        '_demote': '2923cf54aa396d3cfc9f3f9bbd90c6b7c9c00680203d44b146e3d61e22ce4cab',
-        '_finish': '5bb97a840d88c1ec6ccfe19aa320dd6269cea088321e51d241a576c54b5da63a',
-        'pcc_gc_backend0_full_abort': 'f6fafbf1e294b6e70e73c4e25be10c5f312552198e75157e95d6be2fe5132145',
-        '_start': '45acf604fbfd85ea9ffab45b613fd761911c1030b19dd03e5f069eb7c7ec7af6',
-        '_advance': '32fec243db7498d6f38438d435ab5c462c50c386ad7e53c34b3f209a245cbbc0',
-        '_stop': '8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a',
-        '_concurrent_batch': '977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b',
-        'pcc_gc_backend0_full_step': '59ea013b8f89124773e890fba52f7cbb6a9a49bfd948d9e32df8af6ae2ea40f3',
+    'freestanding_gc_cycle_incremental.py': {
+        '_queue_release': 'b1d6e424023aadd55ca818340d44960431910c7e2b6c2bfdd6bf1c5c8580613e',
+        'pcc_gc_cycle_full_drain_releases': '784114914cc1748a11f70d12ba80381d5cfb2e8bf4339cb55ca4a0355b3424d0',
+        '_work': '2783ff67e098b631b633de767416cc328d0c02a1e2b71f72a1331d6885c9f95c',
+        '_build': '0c9247cbf1e2fd34a55528b36342f81f109d8c24d72b700acb5d946939219d3d',
+        '_subtract_value': 'b69491b12869a2e168e96afdb047dbef5e240346038500a3db3c82ba269dd157',
+        '_group_value': 'f5d3e0c098f6202ea3602b26c8fcbb656e3910bcea7d0d022c1877f62fe2dfee',
+        '_mark_value': '466d0029decca3a56089876c5efb63c282224528a415c82b882a990e34a1e651',
+        '_scan': '5bf92a8d1f36f5df6e9205c9d17794205765650f13859addef21983237311304',
+        '_scan_requires_stop': 'd9a4516e1caccdafa6a9bf01dabe2bc35cc3f850d9255eca010e8a26868102bf',
+        '_subtract': 'cc280dde1ddb4f6c656cec693972113e184886c7688ec64e2d814c12273537af',
+        '_reach': '835561af9f23522db0b7f4a2731ce96d8d9f58947e7b323b66ce28fe138b7146',
+        '_mark_child': '027e4da862c00f9ffbd154accccd120bfcff3fff025835ca9d9f42ddc5cca28f',
+        '_mark': '0a1320775daf947ccfcea37f1b3f0edc64414f18c5f7b59e584ea82a1caf35a5',
+        '_group_root': '568aeddfedfb31e83d99adb2f773b06a8c67618c36dd5404b49897c5748ac760',
+        '_group_start': '18a3feb0cf27d09657b128fa8cd2009b161d7bb700a23bafe0df41f688d1441c',
+        '_group_join': 'c09b2ddf02113d7d7db92dc115b32e240ea3e92ff3ba07dfd03cddc51df7dec2',
+        '_group': 'bb81ec4335dca018509b886c92cf3cb6442ea6cba46c550590b79eba0373dce4',
+        '_sweep': 'b593a74b6698fb9793888d509e52fbc24851dbcfd8c0065c3ce9cebef705f1b2',
+        '_pack_one': '1eb98ad2ee1f1ec6e9572b66757eaa0bddd79cf37b2a9297a7d899ac422f2a73',
+        '_pack': 'cecca18cba37001314c86ff9c4854ba27302eee4a4f00c01620751abf66090b6',
+        '_release_kept': '8c020c76b77c702efd0fae3a7461b3ee92468a193e54a27d3ffbc9a6b5bda05a',
+        '_demote': '10ec559c5b6d411df06f241d0a2144f8ec537dab2e0fc5ddfcbb228996c5d794',
+        '_finish': '35cdef0a70d9e838ef097d270f8ce777c571bb82cc49bd808a341646cf919f18',
+        'pcc_gc_cycle_full_abort': 'ba929f2c0e1bc6640549bb6bc6d7e1a86f85eb8588b0f89a070d389eed046ec1',
+        '_start': '5d4709590cba679718aa7fec667a3d084596e08e6c23bdd1f33ccd3410b69e1f',
+        '_advance': '350d4fc3c6efddf2d9553b2a20ac883fecce40764be27bf98235ec69b025c52f',
+        '_stop': 'c4f79411f619abf9a4bb981ec7948c9d967d1faa238df7de3a764ced104cb991',
+        '_concurrent_batch': 'b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2',
+        'pcc_gc_cycle_full_step': '71540ca6709ef4a36b2ef1ab56e67e3ebf639ac567e778e6958e35474171da79',
     },
-    'freestanding_gc_backend0_collector.py': {
-        '_collect': '6bd99244e4bbbe4090f58fd312cecb1dc3368f45d44fcbde23ea56acd4cb3f64',
-        "_settle_value_only_clear": "d462b5219ab869996fa7b7a766d6a11fabf3811bfd38815f0603c0bc7e95f641",
-        '_settle_late_finalizers': '86c54f385b7e6894c96a48fe0489de22a8cad32ba6bc6e4c4c27a0a1aa6626b3',
+    'freestanding_gc_cycle_collector.py': {
+        '_collect': '252e5a6a3a9e3dc7429c7f93b710c6ac468c86a2d1b41d1dce595d1f1247b622',
+        "_settle_value_only_clear": "277f448f9c22c9a936891ae7696a349c0075af234418aeaa6ea4c0b95c15da8e",
+        '_settle_late_finalizers': 'cdac96c5c9c1fd45c5670782e2461dc7e6a6834473570033c1484b079b37cd71',
         'pcc_gc_defer_last_drop': '7ca66c5f74ef8192e7d37bcb76a072bdd99659de5f4bccd825e237f254240b07',
-        '_drain_deferred_drops': 'ab361e26b386da7a47d11e17179d3756bd41c6f3574e97632c5a915a057b9507',
-        '_recheck_batch': 'a251f1284cb1f16ee6a25e7e4b48a48871c1a948137e4fae4eb472ea85012b49',
+        '_drain_deferred_drops': 'cfdb20fad9b7ba93583720c037c60d3bfa98e8b08434b01d29ca9419cf1be8f2',
+        '_recheck_batch': '4e021fd845acea30a02caa8cf9d54a8ebda7f60b4417578f67f7cdd1855cc129',
     },
     'freestanding_gc_object_slots.py': {
         'pcc_gc_visit_object_slots_slice': '35c78f6176c56301a2b662ea12d01184d478e322befd988a7bea96ef820d6296',
@@ -71,7 +71,7 @@ FILES={
         '_middle_note': 'bf5e1f9b74abb668e7f1c9ea92ff60cd6cfec8a4a6d813f15f6db2f10a873d60',
         'pcc_gc_middle_drop': '649b28735a4d14f48a435c4e598ff8bc98ed6b4861f8f9fdd437c2ff17ce03df',
         '_middle_rejoin': '2dd214c022de6320a969db8055fa44f3d00a1dca219619394a37ccc0018350c5',
-        'pcc_gc_tracked_materialize': 'ed1d38626c0ddccacf224ad4917405fe9466d7faa6986767beb689ad2d1a49b6',
+        'pcc_gc_tracked_materialize': 'e9db69dc2f7e353e3b450f52dd4f9d9401e1b0755d28ae4e88c5d95b37813d64',
     },
     'freestanding_gc_young_sieve.py': {
         '_gather': '9599a30285adbfead562f3770559c7bf3d8d76d54a8847a317c80c3be253d5de',
@@ -84,8 +84,8 @@ FILES={
         'pcc_gc_young_sieve': '6ac87490610414aca73bb51f50709dec4c415e589a74051e6c7634d7e8d04fc5',
     },
     'py_obj.py': {
-        '_gc_full_turn': 'f41f9af6cba460e0c0ff76411012dc94f447b535985f166fb71d8ab5298872b0',
-        '_gc_maybe_auto_collect': '584dd8329684db425b9ac794ff5662811ddab1be7fa5688adea4b46570a716b2',
+        '_gc_full_turn': '90f08693e5eedbb34facfe074c3338b9926ca6c87f9d6c179e6f4c6cd1c160a8',
+        '_gc_maybe_auto_collect': '0a233ebea4f054e447ceb858feeb8dcd13e7df63d2cac86666450e9c0b477a96',
         '_gc_generation_due': '84c1792803075f486bdd3e7209d99a06e7248f7da64f6a3bed4eeea4188b3fcb',
     },
 }
@@ -112,7 +112,7 @@ def translate(root=ROOT):
         for name,wanted in hashes.items():
             if hashlib.sha256(normalized(function(tree,name)).encode()).hexdigest()!=wanted:
                 raise ValueError("unsupported incremental cost source: "+name)
-    inc=trees["freestanding_gc_backend0_incremental.py"]
+    inc=trees["freestanding_gc_cycle_incremental.py"]
     tracked=trees["freestanding_gc_tracking.py"]
     c=constants(inc,("_BATCH","_SLOT_BATCH","_BLOCK_NODES","_BLOCK_BYTES","_PACK_ITEMS","_PACK_BYTES","_PIECE_ITEMS","_PACE_UNITS"))
     y=constants(tracked,("_YOUNG_CHUNK_CAPACITY","_YOUNG_LOG_MAX_CHUNKS","_YOUNG_CHUNK_BYTES","_MIDDLE_BLOCK_CAPACITY","_MIDDLE_BLOCK_BYTES"))

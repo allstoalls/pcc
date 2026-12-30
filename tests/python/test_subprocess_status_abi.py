@@ -133,9 +133,8 @@ def test_subprocess_status_native_five_gc(tmp_path, monkeypatch, pcc_runtime_arc
     source.write_text(NATIVE_SOURCE)
     python_program_compiler(str(source), str(binary), backend='self',
                             ir_scaffold_mode='on', runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PATH='/nonexistent', PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == 'SUBPROCESS_STATUS_ABI_OK\n'
-        assert result.stderr == ''
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ, PATH='/nonexistent'))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == 'SUBPROCESS_STATUS_ABI_OK\n'
+    assert result.stderr == ''

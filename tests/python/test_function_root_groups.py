@@ -157,10 +157,8 @@ def test_function_root_groups_native_all_gc(tmp_path, pcc_runtime_archive, monke
     grouped_roles = {role: "fn.roots." + role + "." in emitted
                      for role in ("borrowed", "owned")}
     assert all(grouped_roles.values()), grouped_roles
-    for gc in (0,):
-        env = dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(gc),
-                   PCC_GC_MINOR_HEAP_SIZE="4096", PCC_GC_MINOR_ALLOC_MAX="128")
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30, env=env)
-        (tmp_path / (str(gc) + ".stdout")).write_text(result.stdout)
-        (tmp_path / (str(gc) + ".stderr")).write_text(result.stderr)
-        assert (result.returncode, result.stdout, result.stderr) == (0, reference.stdout, ""), gc
+    env = dict(os.environ, PATH="/nonexistent", PCC_GC_MINOR_HEAP_SIZE="4096", PCC_GC_MINOR_ALLOC_MAX="128")
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30, env=env)
+    (tmp_path / ("0" + ".stdout")).write_text(result.stdout)
+    (tmp_path / ("0" + ".stderr")).write_text(result.stderr)
+    assert (result.returncode, result.stdout, result.stderr) == (0, reference.stdout, "")

@@ -67,12 +67,10 @@ EXPECTED = (
 )
 
 
-def _environment(backend=None):
+def _environment():
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env.pop("PCC_WITH_THREADS", None)
-    if backend is not None:
-        env["PCC_GC_BACKEND"] = backend
     return env
 
 
@@ -87,9 +85,8 @@ def test_migrating_virtual_threads_keep_their_writes_and_results(tmp_path: Path)
     )
     assert build.returncode == 0, build.stderr
     # About every other run of the old scheduler lost a count or a result.
-    for backend in ("0",):
-        for attempt in range(4):
-            run = subprocess.run([str(executable)], text=True, capture_output=True,
-                                 timeout=300, env=_environment(backend))
-            assert run.returncode == 0, (backend, attempt, run.stderr[-2000:])
-            assert run.stdout == EXPECTED, (backend, attempt, run.stdout)
+    for attempt in range(4):
+        run = subprocess.run([str(executable)], text=True, capture_output=True,
+                             timeout=300, env=_environment())
+        assert run.returncode == 0, (attempt, run.stderr[-2000:])
+        assert run.stdout == EXPECTED, (attempt, run.stdout)

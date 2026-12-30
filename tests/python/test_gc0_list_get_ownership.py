@@ -22,8 +22,7 @@ def test_owning_getters_survive_concurrent_element_replacement(
         for probe in ("0", "2"):
             run = run_process_group_timeout(
                 [str(binary), getter], timeout=90,
-                env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND="0",
-                         PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe),
+                env=dict(os.environ, PATH="/nonexistent", PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe),
             )
             expected = ("LIST_GET_OWNING_CONCURRENCY_OK\n" if getter == "0"
                         else "LIST_GETITEM_OWNING_CONCURRENCY_OK\n")
@@ -39,13 +38,11 @@ def test_getter_owners_preserve_finalizers_weakrefs_and_index_errors(
         backend="self", ir_scaffold_mode="on",
         runtime_archive=str(threaded_pcc_runtime_archive),
     )
-    for backend in (0,):
-        for probe in ("0", "2"):
-            run = run_process_group_timeout(
-                [str(binary)], timeout=45,
-                env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend),
-                         PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe),
-            )
-            assert (run.returncode, run.stdout, run.stderr) == (
-                0, "LIST_GET_OWNER_LIFETIME_OK\n", "",
-            ), (backend, probe)
+    for probe in ("0", "2"):
+        run = run_process_group_timeout(
+            [str(binary)], timeout=45,
+            env=dict(os.environ, PATH="/nonexistent", PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe),
+        )
+        assert (run.returncode, run.stdout, run.stderr) == (
+            0, "LIST_GET_OWNER_LIFETIME_OK\n", "",
+        ), probe

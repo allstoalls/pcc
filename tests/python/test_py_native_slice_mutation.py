@@ -252,20 +252,19 @@ def test_list_extended_slice_size_mismatch_raises_value_error(tmp_path):
         backend="self",
         ir_scaffold_mode="on",
     )
-    for backend in (0,):
-        run = subprocess.run(
-            [str(exe)],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            env={**os.environ, "PATH": "/nonexistent", "PCC_GC_BACKEND": str(backend)},
-        )
-        assert (run.returncode, run.stdout, run.stderr) == (
-            0,
-            "ValueError attempt to assign sequence of size 1 to extended slice of size 2\n"
-            "[1, 2, 3, 4]\n"
-            "ValueError attempt to assign sequence of size 4 to extended slice of size 3\n"
-            "[0, 1, 2, 3, 4, 5]\n"
-            "[7, 1, 2, 8, 4, 5]\n",
-            "",
-        ), backend
+    run = subprocess.run(
+        [str(exe)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env={**os.environ, "PATH": "/nonexistent"},
+    )
+    assert (run.returncode, run.stdout, run.stderr) == (
+        0,
+        "ValueError attempt to assign sequence of size 1 to extended slice of size 2\n"
+        "[1, 2, 3, 4]\n"
+        "ValueError attempt to assign sequence of size 4 to extended slice of size 3\n"
+        "[0, 1, 2, 3, 4, 5]\n"
+        "[7, 1, 2, 8, 4, 5]\n",
+        "",
+    )

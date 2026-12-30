@@ -232,13 +232,12 @@ def test_hinted_dunders_follow_subclass_overrides(tmp_path):
         str(src), str(exe),
         ir_scaffold_mode="on", backend="self",
     )
-    for backend in ("0", "4"):
-        run = subprocess.run(
-            [str(exe)], capture_output=True, text=True, timeout=60,
-            env={"PCC_GC_BACKEND": backend, "PATH": "/usr/bin:/bin"},
-        )
-        assert run.returncode == 0, run.stdout + run.stderr
-        assert run.stdout == expected.stdout, (backend, run.stdout, expected.stdout)
+    run = subprocess.run(
+        [str(exe)], capture_output=True, text=True, timeout=60,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout == expected.stdout, (run.stdout, expected.stdout)
 
 
 @pytest.mark.parametrize("mode", ["on", "off"])
@@ -257,10 +256,9 @@ def test_dynamic_binary_dunders_follow_the_python_protocol(tmp_path, mode):
         str(src), str(exe),
         ir_scaffold_mode=mode, backend="self",
     )
-    for backend in ("0",):
-        run = subprocess.run(
-            [str(exe)], capture_output=True, text=True, timeout=60,
-            env={"PCC_GC_BACKEND": backend, "PATH": "/usr/bin:/bin"},
-        )
-        assert run.returncode == 0, run.stdout + run.stderr
-        assert run.stdout == expected.stdout, (backend, run.stdout, expected.stdout)
+    run = subprocess.run(
+        [str(exe)], capture_output=True, text=True, timeout=60,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout == expected.stdout, (run.stdout, expected.stdout)

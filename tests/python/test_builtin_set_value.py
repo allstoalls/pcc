@@ -72,11 +72,10 @@ def test_native_set_value_and_factory_all_gcs(tmp_path, pcc_runtime_archive,
     source.write_text(PROGRAM)
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(gc))
-        environment.pop("LC_ALL", None)
-        result = subprocess.run([str(binary)], env=environment, capture_output=True,
-                                text=True, timeout=20)
-        assert result.returncode == 0, (gc, result.stderr)
-        assert result.stdout == "OWNED_SET_VALUE_OK\n"
-        assert result.stderr == ""
+    environment = dict(os.environ)
+    environment.pop("LC_ALL", None)
+    result = subprocess.run([str(binary)], env=environment, capture_output=True,
+                            text=True, timeout=20)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "OWNED_SET_VALUE_OK\n"
+    assert result.stderr == ""

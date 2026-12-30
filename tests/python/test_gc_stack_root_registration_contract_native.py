@@ -41,18 +41,16 @@ def test_stack_root_registration_contract(tmp_path):
                 "hashes": hashes, "binary_sha256": _digest(binary),
                 "runtime_provisioning": False, "gc_policy_changed": False}
     (tmp_path / "build.json").write_text(json.dumps(identity, indent=2) + "\n")
-    for backend in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend),
-                           PCC_TEST_NO_NATIVE_PROVISIONING="1", PCC_NO_AUTO_PCC1="1")
-        environment.pop("LC_ALL", None)
-        result = run_process_group_timeout([str(binary)], env=environment, timeout=15)
-        receipt = dict(identity, backend=backend, returncode=result.returncode,
-                       stdout=result.stdout, stderr=result.stderr)
-        (tmp_path / f"gc{backend}.json").write_text(json.dumps(receipt, indent=2) + "\n")
-        assert result.returncode == 0, receipt
-        assert result.stderr == "", receipt
-        assert result.stdout == (
-            f"stack-root-contract:ok backend={backend} native_stack=0 native_global=0 "
-            "stack_sentinel=0 global_sentinel=0 distinct=1\n"
-        ), receipt
+    environment = dict(os.environ, PCC_TEST_NO_NATIVE_PROVISIONING="1", PCC_NO_AUTO_PCC1="1")
+    environment.pop("LC_ALL", None)
+    result = run_process_group_timeout([str(binary)], env=environment, timeout=15)
+    receipt = dict(identity, backend=0, returncode=result.returncode,
+                   stdout=result.stdout, stderr=result.stderr)
+    (tmp_path / "gc0.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    assert result.returncode == 0, receipt
+    assert result.stderr == "", receipt
+    assert result.stdout == (
+        "stack-root-contract:ok backend=0 native_stack=0 native_global=0 "
+        "stack_sentinel=0 global_sentinel=0 distinct=1\n"
+    ), receipt
     assert all(_digest(Path(path)) == digest for path, digest in hashes.items())

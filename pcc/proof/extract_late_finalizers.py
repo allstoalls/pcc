@@ -10,20 +10,20 @@ from pcc.proof.extract_primary_side_index import function
 
 ROOT = Path(extract.RUNTIME)
 FILES = {
-    "freestanding_gc_backend0_collector.py": {
-        "_recheck_batch_mode": "14155a130eae1b1236f45aa3dcca1f02b483d7cc720e62469f5aea0fe5fcd1a4",
-        "_collect": "6bd99244e4bbbe4090f58fd312cecb1dc3368f45d44fcbde23ea56acd4cb3f64",
-        "_settle_value_only_clear": "d462b5219ab869996fa7b7a766d6a11fabf3811bfd38815f0603c0bc7e95f641",
-        "_pending_finalizer_index": "947276899ceee36d87236a25f4d94170a88566f5b55fe90423bf2e9fd160dae3",
-        "_settle_late_finalizers": "86c54f385b7e6894c96a48fe0489de22a8cad32ba6bc6e4c4c27a0a1aa6626b3",
-        "_maybe_finalize_unreachable": "ba575563acd486131170658d7f65579d97bf4190762124628eedb46c6a520b81",
-        "_revalidate_callback_holds": "40a3339623dee6947efe14767441d20aa21d5dec2354390b9f4c05003dbfb43b",
-        "_recheck_batch": "a251f1284cb1f16ee6a25e7e4b48a48871c1a948137e4fae4eb472ea85012b49",
+    "freestanding_gc_cycle_collector.py": {
+        "_recheck_batch_mode": "2f81ae79655399d52c79fe5af9807166fcb27600495cad06edcf1abcdc2acddb",
+        "_collect": "252e5a6a3a9e3dc7429c7f93b710c6ac468c86a2d1b41d1dce595d1f1247b622",
+        "_settle_value_only_clear": "277f448f9c22c9a936891ae7696a349c0075af234418aeaa6ea4c0b95c15da8e",
+        "_pending_finalizer_index": "3c81071f15f8e8afa41c6fd234b3247bc4f8b20d583ff33edae42a1daec84341",
+        "_settle_late_finalizers": "cdac96c5c9c1fd45c5670782e2461dc7e6a6834473570033c1484b079b37cd71",
+        "_maybe_finalize_unreachable": "29b7b1ae92437d9d4a42e7d2522b0ffaa7dd7b6fd84aba2c5f03c9dcde7bf6d8",
+        "_revalidate_callback_holds": "ef2072c8fc2b3421a1e999df54c4e4ee2418e1d92116fe51a82f28066ef7d948",
+        "_recheck_batch": "4e021fd845acea30a02caa8cf9d54a8ebda7f60b4417578f67f7cdd1855cc129",
     },
-    "freestanding_gc_backend0_slots.py": {
-        "pcc_gc_backend0_mark_reachable": "374c4294184fb0a9437b0f2eb2633de94831c8b74e81a1ee64ffba8ab3e891c9",
-        "_in_collection": "a73a3b15525532321886a8fcf43f30de74c45417702e0cc6935238642d1d7330",
-        "pcc_gc_backend0_mark_slot": "ff5bbbb1958e2d0edf7d0bd2a02cce8b12d4c38f38b3221ece0541711dbbac83",
+    "freestanding_gc_cycle_slots.py": {
+        "pcc_gc_cycle_mark_reachable": "7cbd12df386ed8a00b42d18b63aa68eba9c6c5b5817c8520a43d0d7e96e587af",
+        "_in_collection": "d71c1db39c554f67b1a8c085d0874b36b832035c37e1479e4aa915731e42baae",
+        "pcc_gc_cycle_mark_slot": "77143f487bd11050f1f6b6e1ef380f0b17f4bec6fc55f99895644c4cf95b8fba",
     },
     "py_dunder.py": {
         "py_user_del_pending": "fc69c9e924c52b08f5677104c4ca798f5e643852a813e32fdf72f9f2a44da9a8",
@@ -50,13 +50,13 @@ def translate(root=ROOT):
                 raise ValueError("unsupported late-finalizer source: " + name)
     # Bind the concrete scanner's index/limit arithmetic, the two loops,
     # and exact selected-record and lease operations, not their names alone.
-    tree = ast.parse((root/"freestanding_gc_backend0_collector.py").read_text())
+    tree = ast.parse((root/"freestanding_gc_cycle_collector.py").read_text())
     for name, value in {
         "_SUBSET_REACHABLE": "1",
         "_CALLBACK_RECORD_BYTES": "16",
         "py_user_del_pending": 'extern("py_user_del_pending", (c_ptr,), c_int64)',
         "pcc_capi_cext_finalize_pending": 'extern("pcc_capi_cext_finalize_pending", (c_ptr,), c_int64)',
-        "pcc_gc_backend0_mark_reachable": 'extern("pcc_gc_backend0_mark_reachable", (c_ptr,), c_void)',
+        "pcc_gc_cycle_mark_reachable": 'extern("pcc_gc_cycle_mark_reachable", (c_ptr,), c_void)',
         "pcc_platform_abort": 'extern("pcc_platform_abort", (), c_void)',
     }.items():
         expected = normalized(ast.parse(name + " = " + value).body[0])

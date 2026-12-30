@@ -29,7 +29,6 @@ def _compile_and_run(
         ir_scaffold_mode="on",
     )
     env = os.environ.copy()
-    env["PCC_GC_BACKEND"] = backend
     proc = subprocess.run(
         [str(exe)],
         text=True,

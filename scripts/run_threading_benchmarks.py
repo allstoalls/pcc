@@ -125,7 +125,6 @@ def run_benchmarks(
         raise ValueError("expected the single collector (0)")
     outdir.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
-    env.pop("PCC_GC_BACKEND", None)
     rows: list[dict] = []
 
     def emit(row: dict) -> None:

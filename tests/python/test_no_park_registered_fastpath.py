@@ -153,7 +153,7 @@ def test_native_registered_entry_unregisters_and_readmits(tmp_path):
     )
     run = subprocess.run(
         [str(executable)],
-        env={**os.environ, "PCC_GC_BACKEND": "0"},
+        env={**os.environ},
         capture_output=True,
         text=True,
         timeout=20,

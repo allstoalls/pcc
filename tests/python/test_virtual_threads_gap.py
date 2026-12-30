@@ -62,7 +62,6 @@ def test_gc_has_suspended_continuation_root_hooks():
 
     runtime_header = _read("pcc/runtime/include/py_runtime.h")
 
-    assert "pcc_gc_trace_continuation_roots" in runtime_header
     assert "pcc_gc_register_continuation_root" in runtime_header
     assert "pcc_gc_unregister_continuation_root" in runtime_header
     assert "PY_TYPE_CONTINUATION" in runtime_header

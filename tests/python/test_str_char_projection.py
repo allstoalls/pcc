@@ -166,10 +166,9 @@ def test_character_projection_matches_cpython_under_all_collectors(
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert ran.returncode == 0, f"GC{backend}: {ran.stdout}; {ran.stderr}"
-        assert ran.stdout == reference.stdout, f"GC{backend}: {ran.stdout!r}"
+    ran = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=60,
+        env=dict(os.environ),
+    )
+    assert ran.returncode == 0, f"{ran.stdout}; {ran.stderr}"
+    assert ran.stdout == reference.stdout, f"{ran.stdout!r}"

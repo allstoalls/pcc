@@ -253,25 +253,23 @@ def test_declared_generator_context_protocol_on_every_gc(
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
     receipts = []
-    for backend in (0,):
-        log = tmp_path / ("gc" + str(backend) + ".jsonl")
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend),
-                                         PCC_LOG="gc", PCC_LOG_FORMAT="json",
-                                         PCC_LOG_FILE=str(log)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == expected.stdout, (backend, result.stdout, expected.stdout)
-        assert result.stderr == expected.stderr, (backend, result.stderr, expected.stderr)
-        assert log.is_file(), "native collection must emit a collector witness"
-        observed = sorted({
-            event.fields["value1"]
-            for event in parse_log_lines(log.read_text(encoding="utf-8").splitlines())
-            if event.fields.get("category") == "gc"
-            and event.event in ("collect_start", "collect_stop", "collect_end")
-        })
-        receipts.append({"requested_backend": backend, "observed_backends": observed})
-        (tmp_path / "gc-backends.json").write_text(json.dumps(receipts, indent=2) + "\n")
-        assert observed == [backend], receipts[-1]
+    log = tmp_path / ("gc0.jsonl")
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ, PCC_LOG="gc", PCC_LOG_FORMAT="json",
+                                     PCC_LOG_FILE=str(log)))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == expected.stdout, (result.stdout, expected.stdout)
+    assert result.stderr == expected.stderr, (result.stderr, expected.stderr)
+    assert log.is_file(), "native collection must emit a collector witness"
+    observed = sorted({
+        event.fields["value1"]
+        for event in parse_log_lines(log.read_text(encoding="utf-8").splitlines())
+        if event.fields.get("category") == "gc"
+        and event.event in ("collect_start", "collect_stop", "collect_end")
+    })
+    receipts.append({"requested_backend": 0, "observed_backends": observed})
+    (tmp_path / "gc-backends.json").write_text(json.dumps(receipts, indent=2) + "\n")
+    assert observed == [0], receipts[-1]
 
 
 def test_generator_with_context_lifetime_and_cleanup(
@@ -336,8 +334,7 @@ main()
     binary = tmp_path / 'generator_context'
     python_program_compiler(str(source), str(binary), backend='self',
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f'GC{gc}: {result.stderr}; {result.stdout}'
-        assert result.stdout == expected.stdout, f'GC{gc}: {result.stdout}'
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f'{result.stderr}; {result.stdout}'
+    assert result.stdout == expected.stdout, f'{result.stdout}'

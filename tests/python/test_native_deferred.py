@@ -556,19 +556,17 @@ def test_native_deferred_link_plan_executes_under_all_collectors(
     packed.write_bytes(_exit_42_object())
     inputs = tmp_path / "inputs"
     inputs.write_text("pcc.macho-internal-inputs.v1\n1\nPCO\t" + str(packed) + "\n")
-    for gc in (0,):
-        output = tmp_path / ("out" + str(gc))
-        plan = tmp_path / ("plan" + str(gc))
-        plan.write_text("\n".join([
-            "pcc.deferred-self-link.v1", str(output), "", str(inputs),
-            str(tmp_path / "profile"), "", "0",
-        ]) + "\n")
-        env = dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(gc),
-                   PCC_HOST_PYTHON="/usr/bin/false", PCC_HOST_PCC="/usr/bin/false")
-        linked = subprocess.run([str(helper), str(plan)], env=env, capture_output=True, timeout=30)
-        assert linked.returncode == 0, linked.stderr
-        executed = subprocess.run([str(output)], env=env, capture_output=True, timeout=10)
-        assert executed.returncode == 42, executed.stderr
+    output = tmp_path / ("out" + "0")
+    plan = tmp_path / ("plan" + "0")
+    plan.write_text("\n".join([
+        "pcc.deferred-self-link.v1", str(output), "", str(inputs),
+        str(tmp_path / "profile"), "", "0",
+    ]) + "\n")
+    env = dict(os.environ, PATH="/nonexistent", PCC_HOST_PYTHON="/usr/bin/false", PCC_HOST_PCC="/usr/bin/false")
+    linked = subprocess.run([str(helper), str(plan)], env=env, capture_output=True, timeout=30)
+    assert linked.returncode == 0, linked.stderr
+    executed = subprocess.run([str(output)], env=env, capture_output=True, timeout=10)
+    assert executed.returncode == 42, executed.stderr
 
 
 @pytest.mark.integration
@@ -646,9 +644,8 @@ def test_pcc1_native_deferred_cli_compiles_and_executes_two_modules(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("gc_backend", (0,))
 def test_pcc1_native_deferred_link_entry_executes(
-    tmp_path, native_pcc1_compiler, gc_backend,
+    tmp_path, native_pcc1_compiler,
 ):
     from tests.python.process_timeout import run_process_group_timeout
 
@@ -662,8 +659,7 @@ def test_pcc1_native_deferred_link_entry_executes(
         "pcc.deferred-self-link.v1", str(output), "", str(inputs),
         str(tmp_path / "profile"), "", "0",
     ]) + "\n")
-    env = dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(gc_backend),
-               PCC_HOST_PYTHON="/usr/bin/false", PCC_HOST_PCC="/usr/bin/false")
+    env = dict(os.environ, PATH="/nonexistent", PCC_HOST_PYTHON="/usr/bin/false", PCC_HOST_PCC="/usr/bin/false")
     linked = run_process_group_timeout(
         [str(native_pcc1_compiler), "--pcc-native-deferred-worker", str(plan)],
         env=env, timeout=30,

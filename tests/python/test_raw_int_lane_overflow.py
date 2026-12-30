@@ -68,10 +68,10 @@ def _compile(tmp_path, name, text, compiler, archive):
     return binary
 
 
-def _run(binary, backend):
+def _run(binary):
     return subprocess.run(
         [str(binary)], capture_output=True, text=True, timeout=20,
-        env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
+        env=dict(os.environ),
     )
 
 
@@ -82,10 +82,9 @@ def test_pow_result_keeps_the_exact_int_in_the_raw_lane(
         tmp_path, "raw_pow", _EXACT, python_program_compiler, pcc_runtime_archive,
     )
     expected = "-1 4611686018427387904 -9223372036854775808 -1 3909821048582988049\n"
-    for backend in (0,):
-        ran = _run(binary, backend)
-        assert ran.returncode == 0, f"GC{backend}: {ran.stdout}; {ran.stderr}"
-        assert ran.stdout == expected, f"GC{backend}"
+    ran = _run(binary)
+    assert ran.returncode == 0, f"{ran.stdout}; {ran.stderr}"
+    assert ran.stdout == expected, f""
 
 
 def test_int_beyond_the_raw_lane_raises_instead_of_reading_zero(
@@ -95,18 +94,17 @@ def test_int_beyond_the_raw_lane_raises_instead_of_reading_zero(
         tmp_path, "raw_too_big", _TOO_BIG, python_program_compiler,
         pcc_runtime_archive,
     )
-    for backend in (0,):
-        ran = _run(binary, backend)
-        # The i64 return of ``factorial`` cannot hold 25!.  Either the value
-        # is exact (a future object return) or the program must fail loudly;
-        # it may never print another number.
-        lines = ran.stdout.splitlines()
-        assert lines[:1] == ["2432902008176640000"], f"GC{backend}: {ran.stdout}"
-        if ran.returncode == 0:
-            assert lines[1:] == ["15511210043330985984000000"], f"GC{backend}"
-        else:
-            assert lines[1:] == [], f"GC{backend}: {ran.stdout}"
-            assert "OverflowError" in ran.stderr, f"GC{backend}: {ran.stderr}"
+    ran = _run(binary)
+    # The i64 return of ``factorial`` cannot hold 25!.  Either the value
+    # is exact (a future object return) or the program must fail loudly;
+    # it may never print another number.
+    lines = ran.stdout.splitlines()
+    assert lines[:1] == ["2432902008176640000"], f"{ran.stdout}"
+    if ran.returncode == 0:
+        assert lines[1:] == ["15511210043330985984000000"], f""
+    else:
+        assert lines[1:] == [], f"{ran.stdout}"
+        assert "OverflowError" in ran.stderr, f"{ran.stderr}"
 
 
 def test_cpython_agrees_with_the_expected_values():

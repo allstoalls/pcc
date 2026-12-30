@@ -39,11 +39,10 @@ main()
     output = tmp_path / "dynamic_keys"
     compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=15,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f"GC{gc}: {result.stderr}"
-        assert result.stdout == expected.stdout, f"GC{gc}: {result.stdout}"
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=15,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == expected.stdout, f"{result.stdout}"
 
 
 def test_extern_object_dict_keeps_arbitrary_precision_keys(tmp_path, pcc_runtime_archive):
@@ -63,11 +62,10 @@ main()
     output = tmp_path / "extern_dict_keys"
     compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=15,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f"GC{gc}: {result.stderr}"
-        assert result.stdout == str(1 << 70) + "\n42\n42\n"
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=15,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == str(1 << 70) + "\n42\n42\n"
 
 
 def test_computed_wide_mapping_keys_release_temporary_objects(tmp_path, pcc_runtime_archive):
@@ -111,10 +109,9 @@ main()
     output = tmp_path / "wide_key_lifetime"
     compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f"GC{gc}: {result.stderr}"
-        growth = [int(line) for line in result.stdout.splitlines()]
-        assert len(growth) == 2
-        assert max(growth) < 65536, f"GC{gc}: {result.stdout}"
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    growth = [int(line) for line in result.stdout.splitlines()]
+    assert len(growth) == 2
+    assert max(growth) < 65536, f"{result.stdout}"

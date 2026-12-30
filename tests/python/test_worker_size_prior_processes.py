@@ -373,7 +373,7 @@ def _fixture_resource_diagnostics(directory):
             "measurement_effect": "enabled journal allocations and I/O perturb RSS and timing"}
 
 
-def _environment(owner, collector):
+def _environment(owner):
     environment = dict(os.environ)
     environment.pop("PCC_TEST_WINDOWS_STAGE1_PHASE", None)
     # Keep the outer watchdog's budget. As in the existing resource driver,
@@ -384,7 +384,6 @@ def _environment(owner, collector):
         environment.pop(key, None)
     environment.update({
         "PCC_TEST_RESOURCE_OWNER": owner,
-        "PCC_GC_BACKEND": str(collector),
         "PCC_PY_FRONTEND_WORKER_TIMING": "0",
         "PYTHONPATH": str(ROOT),
         "PYTHONDONTWRITEBYTECODE": "1",
@@ -402,7 +401,7 @@ def _environment(owner, collector):
 
 def _run(prefix, case, directory, owner, collector, compiler_parameter=None):
     directory.mkdir()
-    environment = _environment(owner, collector)
+    environment = _environment(owner)
     windows_phase = (sys.platform == "win32" and compiler_parameter == "pcc0"
                      and owner == "pcc" and collector == 0 and case == "width")
     if windows_phase:
@@ -584,7 +583,7 @@ def main():
 
 main()
 ''', encoding="utf-8")
-    environment = _environment("cpython", 0)
+    environment = _environment("cpython")
     environment["PCC_TEST_ENVIRONMENT_VALUE"] = "unchanged= value"
     result = run_process_group_timeout(
         [sys.executable, "-B", str(script), str(tmp_path), "0"],
@@ -663,23 +662,22 @@ def test_size_prior_native_processes_single_collector(
     receipt["binary_sha256"] = hashlib.sha256(contents).hexdigest()
     receipt["status"] = "RUNNING"
     save()
-    for collector in (0,):
-        for case in CASES:
-            try:
-                result = _run(
-                    [str(binary)], case, tmp_path / ("gc" + str(collector) + "-" + case),
-                    "pcc", collector, request.node.callspec.params["python_program_compiler"],
-                )
-            except BaseException as error:
-                receipt["status"] = "NATIVE_EXECUTION_FAILED"
-                receipt["failed_case"] = case
-                receipt["failed_collector"] = collector
-                receipt["error"] = type(error).__name__ + ": " + str(error)
-                receipt["exception_context"] = _exception_context(error)
-                save()
-                raise
-            receipt["executions"].append(result)
+    for case in CASES:
+        try:
+            result = _run(
+                [str(binary)], case, tmp_path / ("gc0-" + case),
+                "pcc", 0, request.node.callspec.params["python_program_compiler"],
+            )
+        except BaseException as error:
+            receipt["status"] = "NATIVE_EXECUTION_FAILED"
+            receipt["failed_case"] = case
+            receipt["failed_collector"] = 0
+            receipt["error"] = type(error).__name__ + ": " + str(error)
+            receipt["exception_context"] = _exception_context(error)
             save()
+            raise
+        receipt["executions"].append(result)
+        save()
     assert [row["case"] for row in receipt["executions"]] == list(CASES)
     receipt["status"] = "PASS"
     save()

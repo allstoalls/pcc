@@ -1,7 +1,7 @@
 """Backend-0 stop-the-world cycle-collector orchestration.
 
 Object geometry is owned by ``freestanding_gc_object_slots.py`` and the
-subtract/mark/clear actions are owned by ``freestanding_gc_backend0_slots.py``.
+subtract/mark/clear actions are owned by ``freestanding_gc_cycle_slots.py``.
 This module owns only the raw backend-0 collection state machine.
 """
 
@@ -116,7 +116,7 @@ pcc_capi_finalize_cext_object = extern("pcc_capi_finalize_cext_object", (c_ptr,)
 pcc_capi_cext_clear_pending = extern("pcc_capi_cext_clear_pending", (c_ptr,), c_int64)
 pcc_capi_clear_cext_object = extern("pcc_capi_clear_cext_object", (c_ptr,), c_int64)
 pcc_capi_visit_cext_object_edges = extern("pcc_capi_visit_cext_object_edges", (c_ptr, c_ptr, c_ptr), c_int32)
-pcc_gc_backend0_cext_edge_mode = extern("pcc_gc_backend0_cext_edge_mode", (c_int64,), c_int64)
+pcc_gc_cycle_cext_edge_mode = extern("pcc_gc_cycle_cext_edge_mode", (c_int64,), c_int64)
 py_weakref_queue_gc0_batch = extern(
     "py_weakref_queue_gc0_batch", (c_ptr, c_ptr, c_int64), c_int64
 )
@@ -136,20 +136,20 @@ pcc_gc_tracked_dematerialize = extern("pcc_gc_tracked_dematerialize", (c_int64,)
 pcc_gc_default_table_unlock = extern(
     "pcc_gc_default_table_unlock", (), c_void
 )
-pcc_gc_backend0_direct_dispose_tag = extern("pcc_gc_backend0_direct_dispose_tag", (c_int64,), c_int64)
+pcc_gc_cycle_direct_dispose_tag = extern("pcc_gc_cycle_direct_dispose_tag", (c_int64,), c_int64)
 pcc_thread_gc_release_hold = extern("pcc_thread_gc_release_hold", (c_ptr,), c_int64)
 pcc_capi_cext_release_hold = extern("pcc_capi_cext_release_hold", (c_ptr,), c_int64)
-pcc_gc_backend0_visit_subtract = extern(
-    "pcc_gc_backend0_visit_subtract", (c_ptr,), c_void
+pcc_gc_cycle_visit_subtract = extern(
+    "pcc_gc_cycle_visit_subtract", (c_ptr,), c_void
 )
 pcc_gc_visit_native_root_frames = extern(
-    "pcc_gc_visit_native_root_frames", (c_int64, c_int64), c_int64
+    "pcc_gc_visit_native_root_frames", (), c_int64
 )
-pcc_gc_backend0_mark_reachable = extern(
-    "pcc_gc_backend0_mark_reachable", (c_ptr,), c_void
+pcc_gc_cycle_mark_reachable = extern(
+    "pcc_gc_cycle_mark_reachable", (c_ptr,), c_void
 )
-pcc_gc_backend0_clear_referents = extern(
-    "pcc_gc_backend0_clear_referents", (c_ptr,), c_void
+pcc_gc_cycle_clear_referents = extern(
+    "pcc_gc_cycle_clear_referents", (c_ptr,), c_void
 )
 
 
@@ -176,8 +176,8 @@ _COLLECTOR_HELD = 32
 pcc_gc_tracked_count_flush = extern("pcc_gc_tracked_count_flush", (), c_void)
 
 
-@c_abi_export("pcc_gc_backend0_is_weak_candidate")
-def pcc_gc_backend0_is_weak_candidate(obj) -> i64:
+@c_abi_export("pcc_gc_cycle_is_weak_candidate")
+def pcc_gc_cycle_is_weak_candidate(obj) -> i64:
     if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
         return 0
     if atomic_load_i32(global_addr("py_gc_collecting"), 0, "acquire") == 0:
@@ -188,9 +188,9 @@ def pcc_gc_backend0_is_weak_candidate(obj) -> i64:
     return 1 if (load_i32(node, 16) & _COLLECTOR_WEAK_CANDIDATE) != 0 else 0
 
 
-@c_abi_export("pcc_gc_backend0_subset_node")
+@c_abi_export("pcc_gc_cycle_subset_node")
 def _subset_node(index: i64):
-    pairs = global_load_ptr("pcc_gc_backend0_subset_pairs")
+    pairs = global_load_ptr("pcc_gc_cycle_subset_pairs")
     record = ptr_add(pairs, index * _SUBSET_RECORD_BYTES)
     obj = load_ptr(record, _SUBSET_OBJECT)
     node = py_gc_index_find(obj)
@@ -201,7 +201,7 @@ def _subset_node(index: i64):
     return node
 
 
-@c_abi_export("pcc_gc_backend0_subset_prepare")
+@c_abi_export("pcc_gc_cycle_subset_prepare")
 def _prepare_subset(pairs, count: i64) -> i64:
     owned = malloc(count * _SUBSET_RECORD_BYTES)
     if ptr_is_null(owned) != 0:
@@ -222,33 +222,33 @@ def _prepare_subset(pairs, count: i64) -> i64:
                 store_i32(node, 16, _SUBSET_CANDIDATE)
                 valid = valid + 1
         index = index + 1
-    global_store_ptr("pcc_gc_backend0_subset_pairs", owned)
-    store_i64(global_addr("pcc_gc_backend0_subset_count"), 0, valid)
-    store_i32(global_addr("pcc_gc_backend0_subset_active"), 0, 1)
+    global_store_ptr("pcc_gc_cycle_subset_pairs", owned)
+    store_i64(global_addr("pcc_gc_cycle_subset_count"), 0, valid)
+    store_i32(global_addr("pcc_gc_cycle_subset_active"), 0, 1)
     return valid
 
 
-@c_abi_export("pcc_gc_backend0_subset_finish")
+@c_abi_export("pcc_gc_cycle_subset_finish")
 def _finish_subset() -> None:
-    if load_i32(global_addr("pcc_gc_backend0_subset_active"), 0) == 0:
+    if load_i32(global_addr("pcc_gc_cycle_subset_active"), 0) == 0:
         return
-    count: i64 = load_i64(global_addr("pcc_gc_backend0_subset_count"), 0)
+    count: i64 = load_i64(global_addr("pcc_gc_cycle_subset_count"), 0)
     index: i64 = 0
     while index < count:
         node = _subset_node(index)
         if ptr_is_null(node) == 0:
             store_i32(node, 16, load_i32(node, 16) & ~_SUBSET_CANDIDATE)
         index = index + 1
-    pairs = global_load_ptr("pcc_gc_backend0_subset_pairs")
-    global_store_ptr("pcc_gc_backend0_subset_pairs", null())
-    store_i64(global_addr("pcc_gc_backend0_subset_count"), 0, 0)
-    store_i32(global_addr("pcc_gc_backend0_subset_active"), 0, 0)
+    pairs = global_load_ptr("pcc_gc_cycle_subset_pairs")
+    global_store_ptr("pcc_gc_cycle_subset_pairs", null())
+    store_i64(global_addr("pcc_gc_cycle_subset_count"), 0, 0)
+    store_i32(global_addr("pcc_gc_cycle_subset_active"), 0, 0)
     free(pairs)
 
 
-@c_abi_export("pcc_gc_backend0_subset_recompute")
+@c_abi_export("pcc_gc_cycle_subset_recompute")
 def _recompute_subset() -> None:
-    count: i64 = load_i64(global_addr("pcc_gc_backend0_subset_count"), 0)
+    count: i64 = load_i64(global_addr("pcc_gc_cycle_subset_count"), 0)
     index: i64 = 0
     while index < count:
         node = _subset_node(index)
@@ -265,7 +265,7 @@ def _recompute_subset() -> None:
     while index < count:
         node = _subset_node(index)
         if ptr_is_null(node) == 0:
-            pcc_gc_backend0_visit_subtract(load_ptr(node, 0))
+            pcc_gc_cycle_visit_subtract(load_ptr(node, 0))
         index = index + 1
     index = 0
     while index < count:
@@ -276,12 +276,12 @@ def _recompute_subset() -> None:
                 load_i64(obj, 0) == 0
                 and (load_i32(node, 16) & _COLLECTOR_FINALIZED_ZERO) == 0
             ):
-                pcc_gc_backend0_mark_reachable(obj)
+                pcc_gc_cycle_mark_reachable(obj)
         index = index + 1
     _mark_runtime_roots()
 
 
-@c_abi_export("pcc_gc_backend0_mapped_root_count")
+@c_abi_export("pcc_gc_cycle_mapped_root_count")
 def _mapped_root_count(frame_map) -> i64:
     if ptr_is_null(frame_map) != 0:
         return 0
@@ -295,16 +295,16 @@ def _mapped_root_count(frame_map) -> i64:
     return root_count
 
 
-@c_abi_export("pcc_gc_backend0_mark_root_slot")
-@c_abi_export("pcc_gc_backend0_mark_root_slot")
+@c_abi_export("pcc_gc_cycle_mark_root_slot")
+@c_abi_export("pcc_gc_cycle_mark_root_slot")
 def _mark_root_slot(slot_base, slot_offset: i64) -> None:
     if ptr_is_null(slot_base) != 0:
         return
     child = pcc_gc_load_ptr(null(), ptr_add(slot_base, slot_offset))
-    pcc_gc_backend0_mark_reachable(child)
+    pcc_gc_cycle_mark_reachable(child)
 
 
-@c_abi_export("pcc_gc_backend0_mark_root_slots")
+@c_abi_export("pcc_gc_cycle_mark_root_slots")
 def _mark_root_slots(root_slots, root_count: i64) -> i64:
     if ptr_is_null(root_slots) != 0:
         return 0
@@ -317,13 +317,13 @@ def _mark_root_slots(root_slots, root_count: i64) -> i64:
     return root_count
 
 
-@c_abi_export("pcc_gc_backend0_visit_mapped_root_slots")
+@c_abi_export("pcc_gc_cycle_visit_mapped_root_slots")
 def _visit_mapped_root_slots(frame_map, root_slots) -> i64:
     root_count: i64 = _mapped_root_count(frame_map)
     return _mark_root_slots(root_slots, root_count)
 
 
-@c_abi_export("pcc_gc_backend0_visit_scheduler_root_slots")
+@c_abi_export("pcc_gc_cycle_visit_scheduler_root_slots")
 def _visit_scheduler_root_slots() -> i64:
     visited: i64 = 0
     node = global_load_ptr("pcc_gc_scheduler_root_head")
@@ -336,17 +336,17 @@ def _visit_scheduler_root_slots() -> i64:
     return visited
 
 
-@c_abi_export("pcc_gc_backend0_mark_runtime_roots")
+@c_abi_export("pcc_gc_cycle_mark_runtime_roots")
 def _mark_runtime_roots() -> None:
-    if load_i32(global_addr("pcc_gc_backend0_subset_active"), 0) != 0:
-        count: i64 = load_i64(global_addr("pcc_gc_backend0_subset_count"), 0)
+    if load_i32(global_addr("pcc_gc_cycle_subset_active"), 0) != 0:
+        count: i64 = load_i64(global_addr("pcc_gc_cycle_subset_count"), 0)
         index: i64 = 0
         while index < count:
             node = _subset_node(index)
             if ptr_is_null(node) == 0:
                 obj = load_ptr(node, 0)
                 if (load_i32(obj, 12) & 64) != 0:
-                    pcc_gc_backend0_mark_reachable(obj)
+                    pcc_gc_cycle_mark_reachable(obj)
             index = index + 1
     else:
         node = global_load_ptr("py_gc_head")
@@ -354,7 +354,7 @@ def _mark_runtime_roots() -> None:
             obj = load_ptr(node, 0)
             if ptr_is_null(obj) == 0 and is_tagged_int(obj) == 0:
                 if (load_i32(obj, 12) & 64) != 0:
-                    pcc_gc_backend0_mark_reachable(obj)
+                    pcc_gc_cycle_mark_reachable(obj)
             node = load_ptr(node, 32)
     root_slots = global_load_ptr("pcc_gc_root_slots")
     if ptr_is_null(root_slots) == 0:
@@ -370,7 +370,7 @@ def _mark_runtime_roots() -> None:
     # Native handles replace scheduler roots and remain roots even when
     # optional compiled frame roots are disabled. Optional native frame
     # groups are omitted at binding, preserving the GC0 policy.
-    pcc_gc_visit_native_root_frames(6, 0)
+    pcc_gc_visit_native_root_frames()
     frame = global_load_ptr("pcc_gc_frame_head")
     while ptr_is_null(frame) == 0:
         frame_map = load_ptr(frame, 0)
@@ -390,9 +390,9 @@ def _mark_runtime_roots() -> None:
     _visit_scheduler_root_slots()
 
 
-@c_abi_export("pcc_gc_backend0_recompute_reachability")
+@c_abi_export("pcc_gc_cycle_recompute_reachability")
 def _recompute_reachability() -> None:
-    if load_i32(global_addr("pcc_gc_backend0_subset_active"), 0) != 0:
+    if load_i32(global_addr("pcc_gc_cycle_subset_active"), 0) != 0:
         _recompute_subset()
         return
     node = global_load_ptr("py_gc_head")
@@ -408,7 +408,7 @@ def _recompute_reachability() -> None:
 
     node = global_load_ptr("py_gc_head")
     while ptr_is_null(node) == 0:
-        pcc_gc_backend0_visit_subtract(load_ptr(node, 0))
+        pcc_gc_cycle_visit_subtract(load_ptr(node, 0))
         node = load_ptr(node, 32)
 
     node = global_load_ptr("py_gc_head")
@@ -423,12 +423,12 @@ def _recompute_reachability() -> None:
             load_i64(obj, 0) == 0
             and (load_i32(node, 16) & _COLLECTOR_FINALIZED_ZERO) == 0
         ):
-            pcc_gc_backend0_mark_reachable(obj)
+            pcc_gc_cycle_mark_reachable(obj)
         node = load_ptr(node, 32)
     _mark_runtime_roots()
 
 
-@c_abi_export("pcc_gc_backend0_recheck_batch")
+@c_abi_export("pcc_gc_cycle_recheck_batch")
 def _recheck_batch(unreachable, count: i64) -> None:
     """The verdict on the batch again, after callbacks or finalizers ran.
 
@@ -454,7 +454,7 @@ def _recheck_batch(unreachable, count: i64) -> None:
         if ptr_is_null(node) == 0 and ptr_is_null(load_ptr(node, 0)) == 0:
             # A decrement that lands outside the batch changes only a scratch
             # count, which the next collection computes afresh.
-            pcc_gc_backend0_visit_subtract(load_ptr(node, 0))
+            pcc_gc_cycle_visit_subtract(load_ptr(node, 0))
         i = i + 1
     i = 0
     while i < count:
@@ -465,7 +465,7 @@ def _recheck_batch(unreachable, count: i64) -> None:
                 load_i64(obj, 0) == 0
                 and (load_i32(node, 16) & _COLLECTOR_FINALIZED_ZERO) == 0
             ):
-                pcc_gc_backend0_mark_reachable(obj)
+                pcc_gc_cycle_mark_reachable(obj)
         i = i + 1
     _mark_runtime_roots()
 
@@ -479,7 +479,7 @@ _CALLBACK_ZERO = 1
 _CALLBACK_DROPPED = 2
 
 
-@c_abi_export("pcc_gc_backend0_capture_callback_holds")
+@c_abi_export("pcc_gc_cycle_capture_callback_holds")
 def _capture_callback_holds(unreachable, count: i64):
     if count <= 0:
         return null()
@@ -503,7 +503,7 @@ def _capture_callback_holds(unreachable, count: i64):
     return records
 
 
-@c_abi_export("pcc_gc_backend0_maybe_finalize_unreachable")
+@c_abi_export("pcc_gc_cycle_maybe_finalize_unreachable")
 def _maybe_finalize_unreachable(records, count: i64) -> i64:
     finalized: i64 = 0
     i: i64 = 0
@@ -538,7 +538,7 @@ def _maybe_finalize_unreachable(records, count: i64) -> i64:
     return finalized
 
 
-@c_abi_export("pcc_gc_backend0_revalidate_callback_holds")
+@c_abi_export("pcc_gc_cycle_revalidate_callback_holds")
 def _revalidate_callback_holds(records, unreachable, count: i64) -> None:
     # The world and table are held again. Never dereference a saved node:
     # lookup the owned object and require the current node/owner/hold to
@@ -566,7 +566,7 @@ def _revalidate_callback_holds(records, unreachable, count: i64) -> None:
         i = i + 1
 
 
-@c_abi_export("pcc_gc_backend0_pending_finalizer_index")
+@c_abi_export("pcc_gc_cycle_pending_finalizer_index")
 def _pending_finalizer_index(unreachable, count: i64, start: i64) -> i64:
     i: i64 = start
     while i < count:
@@ -580,14 +580,14 @@ def _pending_finalizer_index(unreachable, count: i64, start: i64) -> i64:
     return count
 
 
-@c_abi_export("pcc_gc_backend0_recheck_batch_mode")
+@c_abi_export("pcc_gc_cycle_recheck_batch_mode")
 def _recheck_batch_mode(unreachable, count: i64, value_mode: i64) -> None:
-    pcc_gc_backend0_cext_edge_mode(value_mode)
+    pcc_gc_cycle_cext_edge_mode(value_mode)
     _recheck_batch(unreachable, count)
-    pcc_gc_backend0_cext_edge_mode(0)
+    pcc_gc_cycle_cext_edge_mode(0)
 
 
-@c_abi_export("pcc_gc_backend0_settle_late_finalizers")
+@c_abi_export("pcc_gc_cycle_settle_late_finalizers")
 def _settle_late_finalizers(records, unreachable, count: i64, deferred_drops, collection_stw_start: i64, value_mode: i64) -> i64:
     # Earlier callbacks can install a finalizer on an already examined
     # object. Reconsider the current unreachable set, never a stale node.
@@ -616,23 +616,23 @@ def _settle_late_finalizers(records, unreachable, count: i64, deferred_drops, co
     # from running in its unlocked window. Do not retry forever or clear
     # the graph underneath a still-pending finalizer. Conservatively keep
     # each remaining pending object's graph intact for a later collection.
-    pcc_gc_backend0_cext_edge_mode(value_mode)
+    pcc_gc_cycle_cext_edge_mode(value_mode)
     while index < count:
         node = load_ptr(unreachable, index * 8)
-        pcc_gc_backend0_mark_reachable(load_ptr(node, 0))
+        pcc_gc_cycle_mark_reachable(load_ptr(node, 0))
         if (load_i32(node, 16) & _SUBSET_REACHABLE) == 0:
             pcc_platform_abort()
         index = _pending_finalizer_index(unreachable, count, index + 1)
-    pcc_gc_backend0_cext_edge_mode(0)
+    pcc_gc_cycle_cext_edge_mode(0)
     return collection_stw_start
 
 
-@c_abi_export("pcc_gc_backend0_ignore_value_edge")
+@c_abi_export("pcc_gc_cycle_ignore_value_edge")
 def _ignore_value_edge(child, context) -> None:
     return
 
 
-@c_abi_export("pcc_gc_backend0_rearm_raw_weak_candidates")
+@c_abi_export("pcc_gc_cycle_rearm_raw_weak_candidates")
 def _rearm_raw_weak_candidates(unreachable, count: i64) -> None:
     # A recheck erased the candidate bit. Only the current still-dead
     # identities of this original owned batch may lose weak targets.
@@ -647,7 +647,7 @@ def _rearm_raw_weak_candidates(unreachable, count: i64) -> None:
         i = i + 1
 
 
-@c_abi_export("pcc_gc_backend0_settle_value_only_clear")
+@c_abi_export("pcc_gc_cycle_settle_value_only_clear")
 def _settle_value_only_clear(records, unreachable, count: i64, deferred_drops, collection_stw_start: i64) -> i64:
     # At most one attempt per still-current batch identity. Every callback
     # owns a real collection hold, never a borrowed saved node. Recheck the
@@ -687,7 +687,7 @@ def _settle_value_only_clear(records, unreachable, count: i64, deferred_drops, c
     return collection_stw_start
 
 
-@c_abi_export("pcc_gc_backend0_append_dropped_holds")
+@c_abi_export("pcc_gc_cycle_append_dropped_holds")
 def _append_dropped_holds(records, count: i64, survivors, survivor_count: i64) -> i64:
     # The disposal loop emitted surviving nodes in the validated batch.
     # Every dropped record had a null candidate entry, so append its
@@ -704,7 +704,7 @@ def _append_dropped_holds(records, count: i64, survivors, survivor_count: i64) -
     return survivor_count
 
 
-@c_abi_export("pcc_gc_backend0_dealloc_unreachable")
+@c_abi_export("pcc_gc_cycle_dealloc_unreachable")
 def _dealloc_unreachable(obj) -> None:
     tag: i64 = load_i32(obj, 8)
     if tag == abi_constant("object.type.int"):
@@ -768,7 +768,7 @@ def _dealloc_unreachable(obj) -> None:
         py_dealloc_generic(obj)
 
 
-@c_abi_export("pcc_gc_backend0_mark_cext_survivor")
+@c_abi_export("pcc_gc_cycle_mark_cext_survivor")
 def _mark_cext_survivor(pending, capacity: i64, index: i64) -> None:
     # A private byte per survivor index, allocated only if the batch contains
     # a still-unreachable extension. It is not an additional object owner.
@@ -786,7 +786,7 @@ def _mark_cext_survivor(pending, capacity: i64, index: i64) -> None:
     store_i8(marks, index, 1)
 
 
-@c_abi_export("pcc_gc_backend0_release_survivor")
+@c_abi_export("pcc_gc_cycle_release_survivor")
 def _release_survivor(obj, marks, index: i64) -> i64:
     if ptr_is_null(marks) == 0 and load_i8(marks, index) != 0:
         # A selected extension still owns the actual GC hold. Returning
@@ -806,7 +806,7 @@ def _release_survivor(obj, marks, index: i64) -> i64:
 define_thread_local_ptr_null("pcc_gc_deferred_drop_scope")
 
 
-@c_abi_export("pcc_gc_backend0_open_deferred_drops")
+@c_abi_export("pcc_gc_cycle_open_deferred_drops")
 def _open_deferred_drops(pending) -> None:
     if ptr_is_null(pending) != 0 or pcc_thread_owns_stopped_world() == 0 or (
         ptr_is_null(global_load_ptr("pcc_gc_deferred_drop_scope")) == 0
@@ -816,7 +816,7 @@ def _open_deferred_drops(pending) -> None:
     global_store_ptr("pcc_gc_deferred_drop_scope", pending)
 
 
-@c_abi_export("pcc_gc_backend0_close_deferred_drops")
+@c_abi_export("pcc_gc_cycle_close_deferred_drops")
 def _close_deferred_drops(pending) -> None:
     if ptr_eq(global_load_ptr("pcc_gc_deferred_drop_scope"), pending) == 0:
         pcc_platform_abort()
@@ -855,7 +855,7 @@ def pcc_gc_defer_last_drop(o) -> i64:
     return 1
 
 
-@c_abi_export("pcc_gc_backend0_drain_deferred_drops")
+@c_abi_export("pcc_gc_cycle_drain_deferred_drops")
 def _drain_deferred_drops(pending) -> None:
     cell = load_ptr(pending, 0)
     store_ptr(pending, 0, null())
@@ -872,8 +872,8 @@ def py_gc_collect() -> i64:
     return _collect(null(), 0)
 
 
-@c_abi_export("pcc_gc_backend0_collect_candidates")
-def pcc_gc_backend0_collect_candidates(pairs, count: i64) -> i64:
+@c_abi_export("pcc_gc_cycle_collect_candidates")
+def pcc_gc_cycle_collect_candidates(pairs, count: i64) -> i64:
     """Revalidate a private candidate snapshot without retaining its objects.
 
     This internal entry does not replace explicit gc.collect(). It is a
@@ -885,7 +885,7 @@ def pcc_gc_backend0_collect_candidates(pairs, count: i64) -> i64:
     return _collect(pairs, count)
 
 
-@c_abi_export("pcc_gc_backend0_retain_exported_views")
+@c_abi_export("pcc_gc_cycle_retain_exported_views")
 def _retain_exported_views(unreachable, count: i64) -> i64:
     # Positive: at least one still-dead view. Negative: at least one
     # active C buffer was conservatively marked, so the cut changed.
@@ -898,7 +898,7 @@ def _retain_exported_views(unreachable, count: i64) -> i64:
             obj = load_ptr(node, 0)
             if load_i32(obj, 8) == abi_constant("object.type.memoryview"):
                 if pcc_memoryview_gc_has_exports(obj) != 0:
-                    pcc_gc_backend0_mark_reachable(obj)
+                    pcc_gc_cycle_mark_reachable(obj)
                     result = -1
                 elif result == 0:
                     result = 1
@@ -906,7 +906,7 @@ def _retain_exported_views(unreachable, count: i64) -> i64:
     return result
 
 
-@c_abi_export("pcc_gc_backend0_filter_exported_views")
+@c_abi_export("pcc_gc_cycle_filter_exported_views")
 def _filter_exported_views(unreachable, count: i64) -> i64:
     # Do not clear weak links or acquire callback holds for graph members
     # needed by an active buffer. Compact before capturing any identities.
@@ -923,7 +923,7 @@ def _filter_exported_views(unreachable, count: i64) -> i64:
     return kept
 
 
-@c_abi_export("pcc_gc_backend0_prepare_memoryview_exports")
+@c_abi_export("pcc_gc_cycle_prepare_memoryview_exports")
 def _prepare_memoryview_exports(unreachable, count: i64) -> None:
     # After callbacks, never compact the array (records use its positions).
     admitted: i64 = _retain_exported_views(unreachable, count)
@@ -944,7 +944,7 @@ def _prepare_memoryview_exports(unreachable, count: i64) -> None:
         i = i + 1
 
 
-@c_abi_export("pcc_gc_backend0_collect_impl")
+@c_abi_export("pcc_gc_cycle_collect_impl")
 def _collect(pairs, candidate_count: i64) -> i64:
     collecting_slot = global_addr("py_gc_collecting")
     if atomic_load_i32(collecting_slot, 0, "acquire") != 0:
@@ -1005,11 +1005,11 @@ def _collect(pairs, candidate_count: i64) -> i64:
         pcc_resume_world()
         return 0
 
-    pcc_gc_backend0_cext_edge_mode(1)
+    pcc_gc_cycle_cext_edge_mode(1)
     _recompute_reachability()
 
     count: i64 = 0
-    if load_i32(global_addr("pcc_gc_backend0_subset_active"), 0) != 0:
+    if load_i32(global_addr("pcc_gc_cycle_subset_active"), 0) != 0:
         index: i64 = 0
         while index < tracked:
             node = _subset_node(index)
@@ -1032,7 +1032,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
     # Keep the initial read-only C edge mode for this additional reachability.
     # Restore writable-only mode before acquiring callback holds.
     count = _filter_exported_views(unreachable, count)
-    raw_seen: i64 = pcc_gc_backend0_cext_edge_mode(0)
+    raw_seen: i64 = pcc_gc_cycle_cext_edge_mode(0)
     i: i64 = 0
     while i < count:
         node = load_ptr(unreachable, i * 8)
@@ -1150,7 +1150,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
         ):
             obj = load_ptr(node, 0)
             py_weakref_invalidate(obj)
-            pcc_gc_backend0_clear_referents(obj)
+            pcc_gc_cycle_clear_referents(obj)
         i = i + 1
 
     # Classes and C-extension objects are not forcibly freed here. Classes
@@ -1174,7 +1174,7 @@ def _collect(pairs, candidate_count: i64) -> i64:
             ptr_is_null(node) == 0
             and ptr_is_null(load_ptr(node, 0)) == 0
             and (load_i32(node, 16) & _SUBSET_REACHABLE) == 0
-            and pcc_gc_backend0_direct_dispose_tag(load_i32(load_ptr(node, 0), 8)) != 0
+            and pcc_gc_cycle_direct_dispose_tag(load_i32(load_ptr(node, 0), 8)) != 0
         ):
             obj = load_ptr(node, 0)
             pcc_gc_default_unlink_tracked_node(node)

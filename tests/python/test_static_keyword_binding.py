@@ -269,15 +269,14 @@ def test_keyword_binding_matches_cpython_on_five_gcs(tmp_path, monkeypatch, pcc_
         backend="self", ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent")
-        environment.pop("LC_ALL", None)
-        result = subprocess.run(
-            [str(binary)], cwd=tmp_path, env=environment,
-            capture_output=True, text=True, timeout=30,
-        )
-        (tmp_path / ("gc" + str(backend) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("gc" + str(backend) + ".stderr")).write_text(result.stderr)
-        assert (result.returncode, result.stdout, result.stderr) == (0, EXPECTED, ""), (
-            backend, result.stdout, result.stderr,
-        )
+    environment = dict(os.environ, PATH="/nonexistent")
+    environment.pop("LC_ALL", None)
+    result = subprocess.run(
+        [str(binary)], cwd=tmp_path, env=environment,
+        capture_output=True, text=True, timeout=30,
+    )
+    (tmp_path / ("gc0.stdout")).write_text(result.stdout)
+    (tmp_path / ("gc0.stderr")).write_text(result.stderr)
+    assert (result.returncode, result.stdout, result.stderr) == (0, EXPECTED, ""), (
+        result.stdout, result.stderr,
+    )

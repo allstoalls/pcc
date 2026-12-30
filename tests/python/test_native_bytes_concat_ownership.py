@@ -32,14 +32,12 @@ main()
     output = tmp_path / "concat"
     compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f"GC{gc}: {result.stderr}"
-        size, first, last, growth = map(int, result.stdout.split())
-        assert (size, first, last) == (65536, 120, 120)
-        if gc == 0:
-            assert growth < 262144, (kind, statement, growth)
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    size, first, last, growth = map(int, result.stdout.split())
+    assert (size, first, last) == (65536, 120, 120)
+    assert growth < 262144, (kind, statement, growth)
 
 
 def test_byte_concat_copies_both_payloads_and_preserves_family(tmp_path, pcc_runtime_archive):
@@ -65,8 +63,7 @@ main()
     output = tmp_path / "concat_payload"
     compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=15,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f"GC{gc}: {result.stderr}"
-        assert result.stdout == expected.stdout, f"GC{gc}: payload or family mismatch"
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=15,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == expected.stdout, "payload or family mismatch"

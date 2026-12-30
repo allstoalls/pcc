@@ -56,7 +56,7 @@ class UnicodeMemory(_Memory):
                  py_exc_matches=lambda value, cls: int(isinstance(value, _Object) and value.tag == abi.PY_TYPE_EXC),
                  py_err_occurred=lambda: self.error is not None,
                  py_raise_owned=self.raise_error, py_gc_track=lambda x: None,
-                 pcc_gc_backend=lambda: 0, pcc_gc_note_relocation_read=lambda x: x,
+                 pcc_gc_backend=lambda: 0,
                  pcc_gc_store_ptr_plan_init=self.plan_init,
                  pcc_gc_store_ptr_plan_commit_locked=self.plan_commit,
                  pcc_gc_store_ptr_plan_finish=self.plan_finish)
@@ -713,11 +713,10 @@ def test_unicode_exception_control_native_all_collectors(tmp_path, pcc_diagnosti
     binary = tmp_path / 'unicode_control'
     python_program_compiler(str(path), str(binary), backend='self',
                             runtime_archive=str(pcc_diagnostic_runtime_archive))
-    for backend in (0,):
-        actual = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-                                capture_output=True, text=True, timeout=30)
-        assert actual.returncode == 0, (backend, actual.stdout, actual.stderr)
-        assert actual.stdout == oracle.stdout, (backend, actual.stdout, oracle.stdout)
+    actual = subprocess.run([str(binary)], env=dict(os.environ),
+                            capture_output=True, text=True, timeout=30)
+    assert actual.returncode == 0, (actual.stdout, actual.stderr)
+    assert actual.stdout == oracle.stdout, (actual.stdout, oracle.stdout)
 
 
 @pytest.mark.integration
@@ -731,8 +730,7 @@ def test_unicode_payload_native_all_collectors(tmp_path, pcc_diagnostic_runtime_
     binary = tmp_path / 'unicode_payload'
     python_program_compiler(str(path), str(binary), backend='self',
                             runtime_archive=str(pcc_diagnostic_runtime_archive))
-    for backend in (0,):
-        actual = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-                                capture_output=True, text=True, timeout=30)
-        assert actual.returncode == 0, (backend, actual.stdout, actual.stderr)
-        assert actual.stdout == oracle.stdout, (backend, actual.stdout, oracle.stdout)
+    actual = subprocess.run([str(binary)], env=dict(os.environ),
+                            capture_output=True, text=True, timeout=30)
+    assert actual.returncode == 0, (actual.stdout, actual.stderr)
+    assert actual.stdout == oracle.stdout, (actual.stdout, oracle.stdout)

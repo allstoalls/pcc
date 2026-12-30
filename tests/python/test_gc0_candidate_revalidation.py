@@ -12,10 +12,10 @@ PROBE = r'''
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
-extern int64_t pcc_gc_backend0_collect_candidates(void *, int64_t);
-extern int32_t pcc_gc_backend0_subset_active;
-extern int64_t pcc_gc_backend0_subset_count;
-extern void *pcc_gc_backend0_subset_pairs;
+extern int64_t pcc_gc_cycle_collect_candidates(void *, int64_t);
+extern int32_t pcc_gc_cycle_subset_active;
+extern int64_t pcc_gc_cycle_subset_count;
+extern void *pcc_gc_cycle_subset_pairs;
 typedef struct PyInstanceObject PyInstanceObject;
 extern PyClassObject *py_class_new(const char *, PyClassObject **, int32_t, const char **, int32_t);
 extern void py_class_add_method(PyClassObject *, const char *, PyObject *);
@@ -55,8 +55,8 @@ static void release_view(void) {
     view_active = 0;
 }
 static int clean_context(void) {
-    return pcc_gc_backend0_subset_active == 0 && pcc_gc_backend0_subset_count == 0
-           && pcc_gc_backend0_subset_pairs == 0;
+    return pcc_gc_cycle_subset_active == 0 && pcc_gc_cycle_subset_count == 0
+           && pcc_gc_cycle_subset_pairs == 0;
 }
 static PyObject *saved;
 static int finalized;
@@ -111,7 +111,7 @@ static int graph_case(int mask, int roots, int wide) {
         }
     }
     for (int i = 0; i < size; ++i) py_decref(nodes[i]);
-    int removed = (int)pcc_gc_backend0_collect_candidates(batch, size);
+    int removed = (int)pcc_gc_cycle_collect_candidates(batch, size);
     if (!clean_context() || py_err_occurred()) return fail(43);
     /* Equal totals can hide the loss of one live vertex in exchange for
      * a dead one. Inspect owned snapshot entries under the same stop. Do
@@ -145,7 +145,7 @@ static int graph_case(int mask, int roots, int wide) {
 int main(void) {
     if (pcc_threads_enabled() != 1) return fail(2);
     py_gc_disable();
-    if (pcc_gc_backend0_collect_candidates(0, 0) != 0 || !clean_context()) return fail(3);
+    if (pcc_gc_cycle_collect_candidates(0, 0) != 0 || !clean_context()) return fail(3);
     /* A selection precedes current ownership. Change the number of owners
      * after recording each self-cycle. The stop and view stay owned here. */
     for (int internal = 1; internal <= 4; ++internal) {
@@ -162,7 +162,7 @@ int main(void) {
                     if (!borrow) return fail(30);
                 }
                 py_decref(item);
-                int64_t removed = pcc_gc_backend0_collect_candidates(&candidate, 1);
+                int64_t removed = pcc_gc_cycle_collect_candidates(&candidate, 1);
                 if (!clean_context() || removed != (external == 0 && !rooted)) return fail(31);
                 printf("edges %d %d %d %d\n", internal, external, rooted, (int)removed);
                 if (removed == 0) {
@@ -170,7 +170,7 @@ int main(void) {
                     if (borrow) pcc_gc_scheduler_root_unregister_handle(borrow);
                     for (int i = 0; i < external; ++i) py_decref(item);
                     candidate = record(item);
-                    if (pcc_gc_backend0_collect_candidates(&candidate, 1) != 1) return fail(33);
+                    if (pcc_gc_cycle_collect_candidates(&candidate, 1) != 1) return fail(33);
                     if (!clean_context()) return fail(34);
                 }
             }
@@ -184,13 +184,13 @@ int main(void) {
     py_list_append(parent, child);
     Candidate single = record(child);
     py_decref(child);
-    if (pcc_gc_backend0_collect_candidates(&single, 1) != 0) return fail(5);
+    if (pcc_gc_cycle_collect_candidates(&single, 1) != 0) return fail(5);
     if (py_list_len(child) != 1 || !clean_context()) return fail(6);
     py_decref(parent);
     single = record(child);
-    if (pcc_gc_backend0_collect_candidates(&single, 1) != 1 || !clean_context()) return fail(7);
+    if (pcc_gc_cycle_collect_candidates(&single, 1) != 1 || !clean_context()) return fail(7);
     /* A stale record cannot dereference a freed node or collect another object. */
-    if (pcc_gc_backend0_collect_candidates(&single, 1) != 0 || !clean_context()) return fail(8);
+    if (pcc_gc_cycle_collect_candidates(&single, 1) != 0 || !clean_context()) return fail(8);
 
     PyObject *left = py_list_new(0);
     PyObject *right = py_list_new(0);
@@ -198,10 +198,10 @@ int main(void) {
     py_list_append(right, left);
     Candidate both[3] = { record(left), record(right), record(left) };
     py_decref(left); py_decref(right);
-    if (pcc_gc_backend0_collect_candidates(both, 1) != 0) return fail(9);
+    if (pcc_gc_cycle_collect_candidates(both, 1) != 0) return fail(9);
     if (py_list_len(left) != 1 || py_list_len(right) != 1) return fail(10);
     both[0] = record(left); both[1] = record(right); both[2] = record(left);
-    if (pcc_gc_backend0_collect_candidates(both, 3) != 2 || !clean_context()) return fail(11);
+    if (pcc_gc_cycle_collect_candidates(both, 3) != 2 || !clean_context()) return fail(11);
 
     /* A registered borrowed root protects a cycle without adding a count. */
     PyObject *rooted = py_list_new(0);
@@ -210,10 +210,10 @@ int main(void) {
     void *handle = pcc_gc_scheduler_root_register_handle(&rooted);
     if (handle == 0) return fail(12);
     py_decref(rooted);
-    if (pcc_gc_backend0_collect_candidates(&root_record, 1) != 0) return fail(13);
+    if (pcc_gc_cycle_collect_candidates(&root_record, 1) != 0) return fail(13);
     pcc_gc_scheduler_root_unregister_handle(handle);
     root_record = record(rooted);
-    if (pcc_gc_backend0_collect_candidates(&root_record, 1) != 1) return fail(14);
+    if (pcc_gc_cycle_collect_candidates(&root_record, 1) != 1) return fail(14);
 
     /* A zero-count parent parked before untrack still owns its children. */
     parent = py_list_new(0); child = py_list_new(0);
@@ -222,13 +222,13 @@ int main(void) {
     py_decref(child);
     __atomic_store_n(&((PyObjectHeader *)parent)->refcount, 0, __ATOMIC_RELEASE);
     __atomic_fetch_or(&((PyObjectHeader *)parent)->flags, 524288u, __ATOMIC_RELEASE);
-    if (pcc_gc_backend0_collect_candidates(pending, 2) != 0) return fail(15);
+    if (pcc_gc_cycle_collect_candidates(pending, 2) != 0) return fail(15);
     if (py_list_len(child) != 1) return fail(16);
     __atomic_store_n(&((PyObjectHeader *)parent)->refcount, 1, __ATOMIC_RELEASE);
     __atomic_fetch_and(&((PyObjectHeader *)parent)->flags, ~524288u, __ATOMIC_RELEASE);
     py_decref(parent);
     pending[1] = record(child);
-    if (pcc_gc_backend0_collect_candidates(pending + 1, 1) != 1) return fail(17);
+    if (pcc_gc_cycle_collect_candidates(pending + 1, 1) != 1) return fail(17);
 
     /* As in CPython 3.15, an existing callback-free weakref survives
      * resurrection and clears on a subsequent death. */
@@ -247,7 +247,7 @@ int main(void) {
         Candidate cycle = record(plain);
         uintptr_t address = (uintptr_t)plain;
         py_decref(plain);
-        if (pcc_gc_backend0_collect_candidates(&cycle, 1) != 1) return fail(51);
+        if (pcc_gc_cycle_collect_candidates(&cycle, 1) != 1) return fail(51);
         if (pcc_gc_granule_is_object_start((void *)address) == 1) return fail(52);
         if (((PyObjectHeader *)cls)->refcount != owners || !clean_context()) return fail(53);
     }
@@ -259,14 +259,14 @@ int main(void) {
     if (weak == 0) return fail(20);
     Candidate resurrection = record(instance);
     py_decref(instance);
-    if (pcc_gc_backend0_collect_candidates(&resurrection, 1) != 0) return fail(21);
+    if (pcc_gc_cycle_collect_candidates(&resurrection, 1) != 0) return fail(21);
     if (finalized != 1 || saved != instance || !clean_context()) return fail(22);
     PyObject *seen = py_weakref_call(weak);
     if (seen != instance) return fail(23);
     py_decref(seen);
     py_decref(saved); saved = 0;
     resurrection = record(instance);
-    if (pcc_gc_backend0_collect_candidates(&resurrection, 1) != 1) return fail(24);
+    if (pcc_gc_cycle_collect_candidates(&resurrection, 1) != 1) return fail(24);
     seen = py_weakref_call(weak);
     if (seen != py_None || finalized != 1 || !clean_context()) return fail(25);
     py_decref(seen); py_decref(weak); py_decref((PyObject *)cls);

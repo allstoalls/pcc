@@ -4,13 +4,13 @@
 #include <stdio.h>
 #include <stdlib.h>
 extern void *pcc_gc_full_state;
-extern void *pcc_gc_backend0_full_find(PyObject *,int64_t);
-extern int64_t pcc_gc_backend0_full_scan(void *,void *,int64_t,int64_t,int64_t);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
+extern void *pcc_gc_cycle_full_find(PyObject *,int64_t);
+extern int64_t pcc_gc_cycle_full_scan(void *,void *,int64_t,int64_t,int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
 extern void pcc_py_gc_minor_graph_lock(void);
 extern void pcc_py_gc_minor_graph_unlock(void);
 static int gate,entered,returned;
@@ -55,16 +55,16 @@ int main(int argc,char **argv) {
         int tracked=py_gc_is_tracked(thread);
         if(tracked!=expected||py_gc_collect()!=0)return 5;
         if(expected&&mode==0) {
-            pcc_gc_backend0_full_set_concurrent(0);
-            pcc_gc_backend0_full_set_slice_us(0);
+            pcc_gc_cycle_full_set_concurrent(0);
+            pcc_gc_cycle_full_set_slice_us(0);
             py_gc_enable();
-            if(!pcc_gc_backend0_full_begin())return 13;
-            for(int i=0;i<20000&&pcc_gc_backend0_full_counter(3)==1;++i)pcc_gc_backend0_full_step();
-            if(pcc_gc_backend0_full_counter(3)!=2)return 14;
+            if(!pcc_gc_cycle_full_begin())return 13;
+            for(int i=0;i<20000&&pcc_gc_cycle_full_counter(3)==1;++i)pcc_gc_cycle_full_step();
+            if(pcc_gc_cycle_full_counter(3)!=2)return 14;
             pcc_py_gc_minor_graph_lock();
-            void *node=pcc_gc_backend0_full_find(thread,1);
+            void *node=pcc_gc_cycle_full_find(thread,1);
             if(!node)return 15;
-            int64_t result=pcc_gc_backend0_full_scan(pcc_gc_full_state,node,0,0,1);
+            int64_t result=pcc_gc_cycle_full_scan(pcc_gc_full_state,node,0,0,1);
             pcc_py_gc_minor_graph_unlock();
             if(result!=-2)return 16;
             if(py_gc_collect()!=0)return 17;

@@ -63,7 +63,7 @@ main()
     binary = tmp_path / "typed_field_loop"
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND="0"),
+    ran = subprocess.run([str(binary)], env=dict(os.environ),
                          capture_output=True, text=True, timeout=15)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     first, second, growth1, growth2 = map(int, ran.stdout.split())
@@ -104,11 +104,10 @@ main()
     binary = tmp_path / "list_rebind"
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-                             capture_output=True, text=True, timeout=15)
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr
-        assert ran.stdout == oracle.stdout
+    ran = subprocess.run([str(binary)], env=dict(os.environ),
+                         capture_output=True, text=True, timeout=15)
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr
+    assert ran.stdout == oracle.stdout
 
 
 _MUTATING_LIST_PROGRAM = '''
@@ -197,11 +196,10 @@ def test_typed_list_loop_observes_live_mutations(
     binary = tmp_path / "mutating_list"
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-                             capture_output=True, text=True, timeout=15)
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr
-        assert ran.stdout == oracle.stdout, f"GC{backend}: {ran.stdout!r}"
+    ran = subprocess.run([str(binary)], env=dict(os.environ),
+                         capture_output=True, text=True, timeout=15)
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr
+    assert ran.stdout == oracle.stdout, f"{ran.stdout!r}"
 
 
 def test_tuple_loop_has_no_unused_header_pointer_reload():

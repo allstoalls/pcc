@@ -414,8 +414,7 @@ def test_retired_tables_are_freed_when_no_thread_can_probe_them(
         cpp_args=("-I" + str(REPO_ROOT / "pcc/runtime/src"),),
     )
     # Every collector: alone (GC0, GC2) or beside its collector thread.
-    for backend in (0,):
-        run = subprocess.run([str(executable)], capture_output=True, text=True,
-                             timeout=120, env={**os.environ, "PCC_GC_BACKEND": str(backend)})
-        assert run.returncode == 0, f"GC{backend}: {run.returncode} {run.stderr[-2000:]}"
-        assert run.stdout.startswith(f"reclaim-ok {backend} "), run.stdout
+    run = subprocess.run([str(executable)], capture_output=True, text=True,
+                         timeout=120, env={**os.environ})
+    assert run.returncode == 0, f"{run.returncode} {run.stderr[-2000:]}"
+    assert run.stdout.startswith("reclaim-ok 0 "), run.stdout

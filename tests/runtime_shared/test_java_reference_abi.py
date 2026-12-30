@@ -127,7 +127,7 @@ def test_managed_reference_native_abi_restores_real_roots(tmp_path,monkeypatch):
         resource.setrlimit(resource.RLIMIT_AS,(64*1024*1024,64*1024*1024))
     for executable in executables:
         result=subprocess.run([str(executable)],capture_output=True,timeout=8,preexec_fn=limit,
-                              env={**os.environ,"PCC_GC_BACKEND":"0"})
+                              env={**os.environ})
         assert (result.returncode,result.stdout,result.stderr)==(0,b"",b""), (executable.name,result)
 
 
@@ -556,7 +556,7 @@ def test_nominal_final_fields_native_child_edges_survive_collection(tmp_path, mo
     def limit():
         resource.setrlimit(resource.RLIMIT_AS, (64*1024*1024,64*1024*1024))
     result = subprocess.run([str(executable)], capture_output=True, timeout=8, preexec_fn=limit,
-                            env={**os.environ, "PCC_GC_BACKEND": "0"})
+                            env={**os.environ})
     assert object_identity(ROOT, selected.parent) == identity
     assert hashlib.sha256(local.read_bytes()).hexdigest() == identity["sha256"]
     (tmp_path / "observed.stdout.bin").write_bytes(result.stdout)

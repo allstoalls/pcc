@@ -5,13 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 extern void *pcc_gc_full_state;
-extern void *pcc_gc_backend0_full_find(PyObject *,int64_t);
-extern int64_t pcc_gc_backend0_full_scan(void *,void *,int64_t,int64_t,int64_t);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
+extern void *pcc_gc_cycle_full_find(PyObject *,int64_t);
+extern int64_t pcc_gc_cycle_full_scan(void *,void *,int64_t,int64_t,int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
 extern void pcc_gc_young_request_set(int64_t);
 extern void pcc_py_gc_minor_graph_lock(void);
 extern void pcc_py_gc_minor_graph_unlock(void);
@@ -130,19 +130,19 @@ int main(int argc,char **argv) {
        pointer_word(roots[3],136)!=core||!pointer_word(core,88))return 7;
     if(!check_ring(core)||!check_task(roots[3]))return 29;
     if(py_gc_collect()!=0)return 8;
-    pcc_gc_backend0_full_set_concurrent(0);
-    pcc_gc_backend0_full_set_slice_us(0);
+    pcc_gc_cycle_full_set_concurrent(0);
+    pcc_gc_cycle_full_set_slice_us(0);
     py_gc_enable();
-    if(!pcc_gc_backend0_full_begin())return 9;
-    for(int i=0;i<20000&&pcc_gc_backend0_full_counter(3)==1;++i)
-        pcc_gc_backend0_full_step();
-    if(pcc_gc_backend0_full_counter(3)!=2)return 10;
+    if(!pcc_gc_cycle_full_begin())return 9;
+    for(int i=0;i<20000&&pcc_gc_cycle_full_counter(3)==1;++i)
+        pcc_gc_cycle_full_step();
+    if(pcc_gc_cycle_full_counter(3)!=2)return 10;
     PyObject *objects[5]={core,roots[1],roots[2],roots[3],roots[4]};
     for(int i=0;i<5;++i) {
         pcc_py_gc_minor_graph_lock();
-        void *node=pcc_gc_backend0_full_find(objects[i],1);
+        void *node=pcc_gc_cycle_full_find(objects[i],1);
         if(!node)return 11;
-        int64_t result=pcc_gc_backend0_full_scan(pcc_gc_full_state,node,0,0,1);
+        int64_t result=pcc_gc_cycle_full_scan(pcc_gc_full_state,node,0,0,1);
         pcc_py_gc_minor_graph_unlock();
         if((result==-2)!=(expected&&i<4))return 12+i;
         if(!expected&&i==0&&result!=(capacity==129?128:-1))return 17;
@@ -158,12 +158,12 @@ int main(int argc,char **argv) {
         py_list_append(roots[4],child);py_decref(child);
     }
     if(py_gc_collect()!=0)return 20;
-    pcc_gc_backend0_full_set_concurrent(1);
-    pcc_gc_backend0_full_set_slice_us(0);
-    int64_t cycles=pcc_gc_backend0_full_counter(0);
-    if(!pcc_gc_backend0_full_begin())return 21;
-    for(int i=0;i<1000000&&!pcc_gc_backend0_full_counter(4);++i)pcc_thread_safepoint();
-    if(!pcc_gc_backend0_full_counter(4))return 22;
+    pcc_gc_cycle_full_set_concurrent(1);
+    pcc_gc_cycle_full_set_slice_us(0);
+    int64_t cycles=pcc_gc_cycle_full_counter(0);
+    if(!pcc_gc_cycle_full_begin())return 21;
+    for(int i=0;i<1000000&&!pcc_gc_cycle_full_counter(4);++i)pcc_thread_safepoint();
+    if(!pcc_gc_cycle_full_counter(4))return 22;
     if(closed_branch) {
         if(py_virtual_thread_channel_close_receiver(roots[2])!=1)return 23;
     } else {
@@ -173,10 +173,10 @@ int main(int argc,char **argv) {
     }
     if(py_virtual_thread_run_until_idle(64)<0||!sender_finished||
        (!closed_branch&&received!=capacity+1)||py_err_occurred())return 25;
-    for(int i=0;i<20000&&pcc_gc_backend0_full_counter(3);++i) {
-        pcc_gc_backend0_full_step();pcc_thread_safepoint();
+    for(int i=0;i<20000&&pcc_gc_cycle_full_counter(3);++i) {
+        pcc_gc_cycle_full_step();pcc_thread_safepoint();
     }
-    if(pcc_gc_backend0_full_counter(3)||pcc_gc_backend0_full_counter(0)!=cycles+1)return 26;
+    if(pcc_gc_cycle_full_counter(3)||pcc_gc_cycle_full_counter(0)!=cycles+1)return 26;
     if(pointer_word(roots[3],168)||pointer_word(core,88))return 27;
     if(!check_ring(core)||!check_task(roots[3]))return 30;
     pcc_gc_young_request_set(1);

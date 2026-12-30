@@ -21,20 +21,19 @@ def _run_on_five_collectors(tmp_path, stem, source, expected):
         backend="self",
         ir_scaffold_mode="on",
     )
-    for backend in (0,):
-        run_env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
-        result = subprocess.run(
-            [str(exe)],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            env=run_env,
-        )
-        assert result.returncode == 0, (
-            f"PCC_GC_BACKEND={backend} rc={result.returncode}\n"
-            + result.stdout + result.stderr
-        )
-        assert result.stdout == expected, f"PCC_GC_BACKEND={backend}"
+    run_env = {**os.environ}
+    result = subprocess.run(
+        [str(exe)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env=run_env,
+    )
+    assert result.returncode == 0, (
+        f"rc={result.returncode}\n"
+        + result.stdout + result.stderr
+    )
+    assert result.stdout == expected
 
 
 def _cpython_output(source):

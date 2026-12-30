@@ -66,8 +66,7 @@ def test_temporary_instances_finalize_on_five_collectors(tmp_path, pcc_runtime_a
     executable = tmp_path / "export_module_finalizers"
     compile_python(str(source), str(executable), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=60,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr
-        assert ran.stdout == "32\n", f"GC{backend}: " + ran.stdout
+    ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=60,
+                         env=dict(os.environ))
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr
+    assert ran.stdout == "32\n", "GC0: " + ran.stdout

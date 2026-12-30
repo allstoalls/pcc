@@ -1,4 +1,4 @@
-"""``pcc_gc_backend0_mark_reachable``: all of it, from its local arrays to their end."""
+"""``pcc_gc_cycle_mark_reachable``: all of it, from its local arrays to their end."""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -19,7 +19,7 @@ from pcc.proof.collector_refinement import (
     in_collection_result, limit_of, look, missed, missing, no_flags, not_covered, one_if, otherwise, reads_count, reads_flags,
     reads_ptr, scratch_word, single_of, state_of, step, stores_state, subset_of, true_is_false,
 )
-from pcc.proof.collector_source import in_collection, pcc_gc_backend0_mark_reachable
+from pcc.proof.collector_source import in_collection, pcc_gc_cycle_mark_reachable
 from pcc.proof.collector_worklist import (
     Below, Fixed, Paint, Painted, Place, Placed, Queue, Queued, Setting, clash, flip, lit_above, lit_node, painted_keep,
     painted_step, usable, usable_present, usable_same,
@@ -611,7 +611,7 @@ def stays(
 def enters(
     fuel: Nat, w: World, m: Memory, x: Nat, node: Ptr, single: Eq[m.globals(1), State(no_flags())],
     tracked: Eq[w.node_of(At(x, 0)), node],
-) -> Eq[pcc_gc_backend0_mark_reachable(fuel, w, m, At(x, 0)), enter(fuel, w, m, At(x, 0), node)]:
+) -> Eq[pcc_gc_cycle_mark_reachable(fuel, w, m, At(x, 0)), enter(fuel, w, m, At(x, 0), node)]:
     return step(
         reads_flags(m, Global(1), 0, no_flags(), single), cong(lambda p: enter(fuel, w, m, At(x, 0), p), tracked)
     )
@@ -671,14 +671,14 @@ def mark_reachable_marks(
     left: Fn[Nat, Int], m: Memory, f: Fn[Nat, Flags], x: Nat,
     known: Known[fixed(w, k, active, refs, every, before, left, m)], scratch: Scratched[k, active, f, m, left],
     frame: Frame(k, before, m), enough: Eq[room(k, active, f, every) < fuel, True],
-) -> Reached[k, active, refs, before, left, f, x, pcc_gc_backend0_mark_reachable(fuel, w, m, At(x, 0))]:
+) -> Reached[k, active, refs, before, left, f, x, pcc_gc_cycle_mark_reachable(fuel, w, m, At(x, 0))]:
     """The source function marks ``x`` and everything it leads to, and leaves no other trace."""
     match known:
         case Knows(index, _, listed, _):
             match look(k.tracked(x)):
                 case Inr(plain):
                     return reach_ends(
-                        k, active, refs, before, left, f, x, pcc_gc_backend0_mark_reachable(fuel, w, m, At(x, 0)), Done(m, Tt()),
+                        k, active, refs, before, left, f, x, pcc_gc_cycle_mark_reachable(fuel, w, m, At(x, 0)), Done(m, Tt()),
                         trans(enters(fuel, w, m, x, Null(), single_of(scratch), missing(index, x, plain)), Refl()),
                         stays(
                             w, k, active, refs, before, left, m, f, x, scratch, frame, lambda e: absurd(true_is_false(
@@ -690,7 +690,7 @@ def mark_reachable_marks(
                     match look(chosen(active, f(x))):
                         case Inr(other):
                             return reach_ends(
-                                k, active, refs, before, left, f, x, pcc_gc_backend0_mark_reachable(fuel, w, m, At(x, 0)),
+                                k, active, refs, before, left, f, x, pcc_gc_cycle_mark_reachable(fuel, w, m, At(x, 0)),
                                 Done(m, Tt()),
                                 trans(
                                     enters(fuel, w, m, x, At(k.node(x), 0), single_of(scratch), found(index, x, tx)),
@@ -709,7 +709,7 @@ def mark_reachable_marks(
                                 case Inl(old):
                                     return reach_ends(
                                         k, active, refs, before, left, f, x,
-                                        pcc_gc_backend0_mark_reachable(fuel, w, m, At(x, 0)), Done(m, Tt()),
+                                        pcc_gc_cycle_mark_reachable(fuel, w, m, At(x, 0)), Done(m, Tt()),
                                         trans(
                                             enters(fuel, w, m, x, At(k.node(x), 0), single_of(scratch), found(index, x, tx)),
                                             trans(
@@ -722,7 +722,7 @@ def mark_reachable_marks(
                                 case Inr(new):
                                     return reach_ends(
                                         k, active, refs, before, left, f, x,
-                                        pcc_gc_backend0_mark_reachable(fuel, w, m, At(x, 0)),
+                                        pcc_gc_cycle_mark_reachable(fuel, w, m, At(x, 0)),
                                         arrays(fuel, w, lit_node(m, k.node(x), f(x)), At(x, 0)),
                                         trans(
                                             enters(fuel, w, m, x, At(k.node(x), 0), single_of(scratch), found(index, x, tx)),

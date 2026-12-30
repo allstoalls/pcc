@@ -335,57 +335,54 @@ def test_native_thread_lifecycle_logging_five_gc(python_program_compiler, reques
         assert magic in (b'\x7fELF', b'\xcf\xfa\xed\xfe', b'\xca\xfe\xba\xbe', b'\xca\xfe\xba\xbf') or magic[:2] == b'MZ'
         receipt['binary_sha256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
         selections = [None, '', 'threaded', 'gc', 'thread', 'thread,gc', 'all', '1']
-        for backend in (0,):
-            for index, (selection, format_name) in enumerate([(value, 'json') for value in selections] + [('thread', 'text')]):
-                label = f'gc{backend}-{index}'
-                log = tmp_path / (label + '.log')
-                environment = dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_LOG_FORMAT=format_name,
-                                   PCC_LOG_FILE=str(log), PATH='')
-                environment.pop('LC_ALL', None)
-                if selection is None:
-                    environment.pop('PCC_LOG', None)
-                else:
-                    environment['PCC_LOG'] = selection
-                result = run_process_group_timeout([str(binary)], env=environment, timeout=20)
-                (tmp_path / (label + '.stdout')).write_text(result.stdout)
-                (tmp_path / (label + '.stderr')).write_text(result.stderr)
-                receipt['executions'].append({'gc': backend, 'selection': selection, 'format': format_name,
-                                               'returncode': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr})
-                receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
-                assert (result.returncode, result.stdout, result.stderr) == (0, 'THREAD_LOG_OK\n', '')
-                if selection in (None, '', 'threaded'):
-                    assert not log.exists()
-                    continue
-                events = _read_events(log, format_name)
-                if selection == 'gc':
-                    assert events and all(event['category'] == 'gc' for event in events)
-                else:
-                    _check_lifecycles(events)
-                    _check_transitions(events)
-                if selection in ('gc', 'thread,gc', 'all', '1'):
-                    assert any(event['category'] == 'gc' and event['value0'] == 123456 for event in events)
-                if selection == 'thread':
-                    assert all(event['category'] == 'thread' for event in events)
-                    assert log.stat().st_size < len(events) * 512
-        for backend in (0,):
-            for mode in ('1', '2', '3'):
-                label = f'gc{backend}-tripwire-{mode}'
-                environment = dict(os.environ, PCC_GC_BACKEND=str(backend),
-                                   PCC_THREAD_PROBE_TRIPWIRE=mode, PCC_LOG='thread',
-                                   PCC_LOG_FORMAT='json', PCC_LOG_FILE=str(tmp_path / (label + '.log')),
-                                   PATH='')
-                environment.pop('LC_ALL', None)
-                result = run_process_group_timeout([str(binary)], env=environment, timeout=20)
-                (tmp_path / (label + '.stdout')).write_text(result.stdout)
-                (tmp_path / (label + '.stderr')).write_text(result.stderr)
-                receipt['executions'].append({'gc': backend, 'tripwire_mode': mode,
-                                               'returncode': result.returncode, 'stdout': result.stdout,
-                                               'stderr': result.stderr})
-                receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
-                if mode == '2':
-                    assert (result.returncode, result.stdout, result.stderr) == (0, 'NO_PARK_OK\n', '')
-                else:
-                    _assert_tripwire_abort(result, windows=os.name == 'nt')
+        for index, (selection, format_name) in enumerate([(value, 'json') for value in selections] + [('thread', 'text')]):
+            label = f'gc0-{index}'
+            log = tmp_path / (label + '.log')
+            environment = dict(os.environ, PCC_LOG_FORMAT=format_name,
+                               PCC_LOG_FILE=str(log), PATH='')
+            environment.pop('LC_ALL', None)
+            if selection is None:
+                environment.pop('PCC_LOG', None)
+            else:
+                environment['PCC_LOG'] = selection
+            result = run_process_group_timeout([str(binary)], env=environment, timeout=20)
+            (tmp_path / (label + '.stdout')).write_text(result.stdout)
+            (tmp_path / (label + '.stderr')).write_text(result.stderr)
+            receipt['executions'].append({'gc': 0, 'selection': selection, 'format': format_name,
+                                           'returncode': result.returncode, 'stdout': result.stdout, 'stderr': result.stderr})
+            receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
+            assert (result.returncode, result.stdout, result.stderr) == (0, 'THREAD_LOG_OK\n', '')
+            if selection in (None, '', 'threaded'):
+                assert not log.exists()
+                continue
+            events = _read_events(log, format_name)
+            if selection == 'gc':
+                assert events and all(event['category'] == 'gc' for event in events)
+            else:
+                _check_lifecycles(events)
+                _check_transitions(events)
+            if selection in ('gc', 'thread,gc', 'all', '1'):
+                assert any(event['category'] == 'gc' and event['value0'] == 123456 for event in events)
+            if selection == 'thread':
+                assert all(event['category'] == 'thread' for event in events)
+                assert log.stat().st_size < len(events) * 512
+        for mode in ('1', '2', '3'):
+            label = f'gc0-tripwire-{mode}'
+            environment = dict(os.environ, PCC_THREAD_PROBE_TRIPWIRE=mode, PCC_LOG='thread',
+                               PCC_LOG_FORMAT='json', PCC_LOG_FILE=str(tmp_path / (label + '.log')),
+                               PATH='')
+            environment.pop('LC_ALL', None)
+            result = run_process_group_timeout([str(binary)], env=environment, timeout=20)
+            (tmp_path / (label + '.stdout')).write_text(result.stdout)
+            (tmp_path / (label + '.stderr')).write_text(result.stderr)
+            receipt['executions'].append({'gc': 0, 'tripwire_mode': mode,
+                                           'returncode': result.returncode, 'stdout': result.stdout,
+                                           'stderr': result.stderr})
+            receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
+            if mode == '2':
+                assert (result.returncode, result.stdout, result.stderr) == (0, 'NO_PARK_OK\n', '')
+            else:
+                _assert_tripwire_abort(result, windows=os.name == 'nt')
         receipt['state'] = 'PASS'
     finally:
         captured = capfd.readouterr()

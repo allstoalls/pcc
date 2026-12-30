@@ -102,13 +102,12 @@ def test_granule_cache_survives_raw_address_reuse(
         capture_output=True, text=True, timeout=60,
     )
     assert built.returncode == 0, built.stdout + built.stderr
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(output)], capture_output=True, text=True, timeout=10,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert ran.returncode == 0, f"GC{backend}: {ran.stdout}{ran.stderr}"
-        assert ran.stdout == "granule=1 managed=1\n"
+    ran = subprocess.run(
+        [str(output)], capture_output=True, text=True, timeout=10,
+        env=dict(os.environ),
+    )
+    assert ran.returncode == 0, f"{ran.stdout}{ran.stderr}"
+    assert ran.stdout == "granule=1 managed=1\n"
 
 
 def _sha256(path: Path) -> str:
@@ -209,23 +208,22 @@ def _run_python_probe(
         runtime_archive=str(runtime_archive),
     )
     outputs: list[list[str]] = []
-    for backend in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
-        done = subprocess.run(
-            [str(exe)],
-            capture_output=True,
-            text=True,
-            timeout=180,
-            env=environment,
-        )
-        assert done.returncode == 0, (
-            f"backend {backend}:\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
-        )
-        tokens = done.stdout.split()
-        assert tokens[:2] == ["backend", str(backend)], (
-            f"requested backend {backend}, probe reported {tokens[:2]}"
-        )
-        outputs.append(tokens[2:])
+    environment = dict(os.environ)
+    done = subprocess.run(
+        [str(exe)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env=environment,
+    )
+    assert done.returncode == 0, (
+        f"\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
+    )
+    tokens = done.stdout.split()
+    assert tokens[:2] == ["backend", "0"], (
+        f"requested probe reported {tokens[:2]}"
+    )
+    outputs.append(tokens[2:])
     return outputs[0]
 
 
@@ -850,20 +848,19 @@ def test_granule_live_publication_exposes_complete_header_to_real_pthreads(
     exe = _build_threaded_object_publication_harness(
         tmp_path, granule_runtime_archives["threaded"]
     )
-    for backend in (0,):
-        done = subprocess.run(
-            [str(exe)],
-            capture_output=True,
-            text=True,
-            timeout=180,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert done.returncode == 0, (
-            f"backend {backend}:\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
-        )
-        assert done.stdout == (
-            f"backend {backend} errors 0 positive_reads 3\n"
-        )
+    done = subprocess.run(
+        [str(exe)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env=dict(os.environ),
+    )
+    assert done.returncode == 0, (
+        f"\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
+    )
+    assert done.stdout == (
+        "backend 0 errors 0 positive_reads 3\n"
+    )
 
 
 def _build_threaded_object_lifecycle_harness(
@@ -1165,25 +1162,24 @@ def test_granule_object_lifecycle_races_real_pthread_readers(
     exe = _build_threaded_object_lifecycle_harness(
         tmp_path, granule_runtime_archives["threaded"]
     )
-    for backend in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
-        done = subprocess.run(
-            [str(exe)],
-            capture_output=True,
-            text=True,
-            timeout=180,
-            env=environment,
-        )
-        assert done.returncode == 0, (
-            f"backend {backend}:\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
-        )
-        tokens = done.stdout.split()
-        assert tokens[:2] == ["backend", str(backend)]
-        values = dict(zip(tokens[2::2], tokens[3::2], strict=True))
-        assert values["errors"] == "0"
-        assert values["reuse"] == "255"
-        assert int(values["live_windows"]) >= 256
-        assert int(values["negative_windows"]) >= 768
+    environment = dict(os.environ)
+    done = subprocess.run(
+        [str(exe)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env=environment,
+    )
+    assert done.returncode == 0, (
+        f"\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
+    )
+    tokens = done.stdout.split()
+    assert tokens[:2] == ["backend", "0"]
+    values = dict(zip(tokens[2::2], tokens[3::2], strict=True))
+    assert values["errors"] == "0"
+    assert values["reuse"] == "255"
+    assert int(values["live_windows"]) >= 256
+    assert int(values["negative_windows"]) >= 768
 
 
 def _build_threaded_granule_harness(
@@ -1709,50 +1705,49 @@ def test_granule_single_writer_races_real_pthread_readers_through_grow(
     exe = _build_threaded_granule_harness(
         tmp_path, granule_runtime_archives["threaded"]
     )
-    for backend in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
-        done = subprocess.run(
-            [str(exe)],
-            capture_output=True,
-            text=True,
-            timeout=180,
-            env=environment,
-        )
-        assert done.returncode == 0, (
-            f"backend {backend}:\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
-        )
-        tokens = done.stdout.split()
-        assert tokens[:2] == ["backend", str(backend)]
-        values = dict(zip(tokens[2::2], tokens[3::2], strict=True))
-        assert values["threads"] == "1"
-        # The runtime's own slabs registered before main set the capacity:
-        # 256, doubled at each grow index they passed.
-        assert int(values["starting_cap"]) == _expected_granule_table_capacity(
-            int(values["starting_slabs"])
-        )
-        assert int(values["starting_slabs"]) > 0
-        assert int(values["starting_metadata"]) >= 2 * 65536
-        assert int(values["initial_cap"]) == _expected_granule_table_capacity(
+    environment = dict(os.environ)
+    done = subprocess.run(
+        [str(exe)],
+        capture_output=True,
+        text=True,
+        timeout=180,
+        env=environment,
+    )
+    assert done.returncode == 0, (
+        f"\nstdout:\n{done.stdout}\nstderr:\n{done.stderr}"
+    )
+    tokens = done.stdout.split()
+    assert tokens[:2] == ["backend", "0"]
+    values = dict(zip(tokens[2::2], tokens[3::2], strict=True))
+    assert values["threads"] == "1"
+    # The runtime's own slabs registered before main set the capacity:
+    # 256, doubled at each grow index they passed.
+    assert int(values["starting_cap"]) == _expected_granule_table_capacity(
+        int(values["starting_slabs"])
+    )
+    assert int(values["starting_slabs"]) > 0
+    assert int(values["starting_metadata"]) >= 2 * 65536
+    assert int(values["initial_cap"]) == _expected_granule_table_capacity(
+        int(values["initial_slabs"])
+    )
+    assert int(values["initial_slabs"]) >= int(values["starting_slabs"])
+    assert int(values["bootstrap_capacity"]) >= 0
+    assert int(values["bootstrap_metadata"]) >= 0
+    assert int(values["bootstrap_capacity"]) == (
+        (
             int(values["initial_slabs"])
+            - int(values["starting_slabs"])
         )
-        assert int(values["initial_slabs"]) >= int(values["starting_slabs"])
-        assert int(values["bootstrap_capacity"]) >= 0
-        assert int(values["bootstrap_metadata"]) >= 0
-        assert int(values["bootstrap_capacity"]) == (
-            (
-                int(values["initial_slabs"])
-                - int(values["starting_slabs"])
-            )
-            * 65536
-            + int(values["bootstrap_metadata"])
-        )
-        assert values["published"] == "600"
-        assert values["errors"] == "0"
-        assert values["final_keys"] == "9600"
-        assert int(values["observations"]) > 0
-        assert int(values["ordinary_overlap"]) > 0
-        assert int(values["grow_overlap"]) > 0
-        assert int(values["ordinary_negative_overlap"]) > 0
-        assert int(values["grow_negative_overlap"]) > 0
-        assert int(values["metadata_bytes"]) > 0
-        assert values["metadata_bytes"] == values["expected_metadata"]
+        * 65536
+        + int(values["bootstrap_metadata"])
+    )
+    assert values["published"] == "600"
+    assert values["errors"] == "0"
+    assert values["final_keys"] == "9600"
+    assert int(values["observations"]) > 0
+    assert int(values["ordinary_overlap"]) > 0
+    assert int(values["grow_overlap"]) > 0
+    assert int(values["ordinary_negative_overlap"]) > 0
+    assert int(values["grow_negative_overlap"]) > 0
+    assert int(values["metadata_bytes"]) > 0
+    assert values["metadata_bytes"] == values["expected_metadata"]

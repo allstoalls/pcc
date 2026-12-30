@@ -15,8 +15,7 @@ from tests.integration.test_owned_platform_native import compile_program, native
 pytestmark = [pytest.mark.integration, pytest.mark.pcc_gate(platforms=("linux", "win32"))]
 
 
-@pytest.mark.parametrize("gc", ["0", "1", "2", "3", "4"])
-def test_native_multi_unit_object_link_and_run(native_compiler, tmp_path, gc):
+def test_native_multi_unit_object_link_and_run(native_compiler, tmp_path):
     archive = os.environ.get("PCC_RUNTIME_ARCHIVE", "")
     if not archive or not Path(archive).is_file():
         pytest.fail("set PCC_RUNTIME_ARCHIVE to the matching owned runtime archive")
@@ -38,7 +37,7 @@ int main(void) {
     return first() + helper() == 42 && tls_value == 10 ? 0 : 32;
 }
 """, encoding="utf-8")
-    _compile_and_link_sources(native_compiler, tmp_path, gc, sources, archive)
+    _compile_and_link_sources(native_compiler, tmp_path, "0", sources, archive)
 
 
 _LINKERS = {}
@@ -68,7 +67,7 @@ def _compile_and_link_sources(native_compiler, tmp_path, gc, sources, archive, t
     output = tmp_path / "combined.o"
     environment = os.environ.copy()
     environment.pop("LC_ALL", None)
-    environment.update({"PCC_GC_BACKEND": gc, "PCC_SELF_LINK": "pcc", "PCC_SELF_OBJ": "pcc",
+    environment.update({"PCC_SELF_LINK": "pcc", "PCC_SELF_OBJ": "pcc",
                         "PCC_RUNTIME_ARCHIVE": archive,
                         "PCC_HOST_PYTHON": str(tmp_path / "forbidden-python"),
                         "CC": str(tmp_path / "forbidden-cc")})
@@ -79,7 +78,7 @@ def _compile_and_link_sources(native_compiler, tmp_path, gc, sources, archive, t
     executable = tmp_path / ("result.exe" if os.name == "nt" else "result")
     linker, link_environment = _native_linker(native_compiler, tmp_path / "linker", archive, threads)
     run([str(linker), "--target", host_target_triple(), "--object", str(output),
-         "--archive", archive, "--out", str(executable)], cwd=tmp_path, env=dict(link_environment, PCC_GC_BACKEND=gc),
+         "--archive", archive, "--out", str(executable)], cwd=tmp_path, env=dict(link_environment),
         log_path=tmp_path / "link.log", timeout=600, rss_limit=8589934592, native=True)
     dependency_receipt(executable)
     log = tmp_path / "execute.log"
@@ -88,8 +87,7 @@ def _compile_and_link_sources(native_compiler, tmp_path, gc, sources, archive, t
     assert log.read_bytes() == b""
 
 
-@pytest.mark.parametrize("gc", ["0", "1", "2", "3", "4"])
-def test_native_external_tls_across_units_and_threads(native_compiler, tmp_path, gc):
+def test_native_external_tls_across_units_and_threads(native_compiler, tmp_path):
     archive = os.environ.get("PCC_RUNTIME_ARCHIVE", "")
     if not archive or not Path(archive).is_file():
         pytest.fail("set PCC_RUNTIME_ARCHIVE to the matching owned threaded archive")
@@ -130,5 +128,5 @@ int main(void) {
     return shared_address() == &shared_tls && zero_address() == &zero_tls ? 0 : 8;
 }
 ''', encoding="utf-8")
-    _compile_and_link_sources(native_compiler, tmp_path, gc, sources,
+    _compile_and_link_sources(native_compiler, tmp_path, "0", sources,
                               str(Path(archive).resolve()), threads=True)

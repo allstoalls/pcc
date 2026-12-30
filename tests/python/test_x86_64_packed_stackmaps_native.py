@@ -309,14 +309,13 @@ def test_production_packed_builder_executes_with_native_arenas_under_all_collect
         runtime_archive=str(pcc_runtime_archive),
     )
     receipt["binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
-    for backend in (0,):
-        completed = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        (tmp_path / f"gc{backend}.stdout").write_text(completed.stdout)
-        (tmp_path / f"gc{backend}.stderr").write_text(completed.stderr)
-        receipt["gc_runs"].append({"backend": backend, "returncode": completed.returncode})
-        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
-        assert completed.returncode == 0, (backend, completed.stdout, completed.stderr)
-        assert completed.stdout.strip() == "native-packed-stackmaps-ok"
+    completed = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    (tmp_path / "gc0.stdout").write_text(completed.stdout)
+    (tmp_path / "gc0.stderr").write_text(completed.stderr)
+    receipt["gc_runs"].append({"backend": 0, "returncode": completed.returncode})
+    receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+    assert completed.returncode == 0, (completed.stdout, completed.stderr)
+    assert completed.stdout.strip() == "native-packed-stackmaps-ok"

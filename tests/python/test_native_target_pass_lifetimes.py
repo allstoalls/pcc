@@ -36,12 +36,11 @@ def test_native_threading_preserves_branch_string_owners(tmp_path, pcc_diagnosti
     expected = _thread_trampoline_branches(_SOURCE.splitlines())
     expected_fold = _fold_cond_branch_to_fallthrough(expected, [])
     expected_drop = _drop_fallthrough_uncond_branches(expected_fold)
-    for backend in (0,):
-        prefix = str(tmp_path / ("gc" + str(backend) + "-"))
-        result = subprocess.run([str(binary), str(source), str(edges), prefix],
-                                capture_output=True, text=True, timeout=15,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="/nonexistent", PCC_HOST_PYTHON="/usr/bin/false", PCC_RUNTIME_CC="/usr/bin/false"))
-        assert result.returncode == 0, result.stderr
-        for suffix, lines in (("thread", expected), ("fold", expected_fold), ("drop", expected_drop),
-                              ("thread-after-fold", expected), ("fold-after-drop", expected_fold)):
-            assert Path(prefix + suffix + ".s").read_text() == "\n".join(lines) + "\n", (backend, suffix)
+    prefix = str(tmp_path / ("gc0-"))
+    result = subprocess.run([str(binary), str(source), str(edges), prefix],
+                            capture_output=True, text=True, timeout=15,
+                            env=dict(os.environ, PATH="/nonexistent", PCC_HOST_PYTHON="/usr/bin/false", PCC_RUNTIME_CC="/usr/bin/false"))
+    assert result.returncode == 0, result.stderr
+    for suffix, lines in (("thread", expected), ("fold", expected_fold), ("drop", expected_drop),
+                          ("thread-after-fold", expected), ("fold-after-drop", expected_fold)):
+        assert Path(prefix + suffix + ".s").read_text() == "\n".join(lines) + "\n", suffix

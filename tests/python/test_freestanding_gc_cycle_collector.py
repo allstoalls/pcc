@@ -12,45 +12,45 @@ from tests.owned_c_execution import COMPILER_SUPPORT, run_assembler
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 RUNTIME_DIR = REPO_ROOT / "pcc" / "runtime"
-STRICT_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_backend0_collector.py"
+STRICT_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_cycle_collector.py"
 MANAGED_SOURCE = RUNTIME_DIR / "py" / "py_obj_gc.py"
 MAKEFILE = RUNTIME_DIR / "Makefile"
 OWNED_SYMBOLS = {
-    "pcc_gc_backend0_filter_exported_views",
-    "pcc_gc_backend0_prepare_memoryview_exports",
-    "pcc_gc_backend0_retain_exported_views",
-    "pcc_gc_backend0_ignore_value_edge",
-    "pcc_gc_backend0_rearm_raw_weak_candidates",
-    "pcc_gc_backend0_recheck_batch_mode",
-    "pcc_gc_backend0_settle_value_only_clear",
-    "pcc_gc_backend0_open_deferred_drops",
-    "pcc_gc_backend0_close_deferred_drops",
+    "pcc_gc_cycle_filter_exported_views",
+    "pcc_gc_cycle_prepare_memoryview_exports",
+    "pcc_gc_cycle_retain_exported_views",
+    "pcc_gc_cycle_ignore_value_edge",
+    "pcc_gc_cycle_rearm_raw_weak_candidates",
+    "pcc_gc_cycle_recheck_batch_mode",
+    "pcc_gc_cycle_settle_value_only_clear",
+    "pcc_gc_cycle_open_deferred_drops",
+    "pcc_gc_cycle_close_deferred_drops",
     "pcc_gc_defer_last_drop",
-    "pcc_gc_backend0_drain_deferred_drops",
-    "pcc_gc_backend0_subset_node",
-    "pcc_gc_backend0_subset_prepare",
-    "pcc_gc_backend0_subset_finish",
-    "pcc_gc_backend0_subset_recompute",
-    "pcc_gc_backend0_collect_candidates",
-    "pcc_gc_backend0_collect_impl",
-    "pcc_gc_backend0_is_weak_candidate",
-    "pcc_gc_backend0_dealloc_unreachable",
-    "pcc_gc_backend0_mark_cext_survivor",
-    "pcc_gc_backend0_release_survivor",
-    "pcc_gc_backend0_mapped_root_count",
-    "pcc_gc_backend0_mark_root_slot",
-    "pcc_gc_backend0_mark_root_slots",
-    "pcc_gc_backend0_mark_runtime_roots",
-    "pcc_gc_backend0_maybe_finalize_unreachable",
-    "pcc_gc_backend0_pending_finalizer_index",
-    "pcc_gc_backend0_settle_late_finalizers",
-    "pcc_gc_backend0_capture_callback_holds",
-    "pcc_gc_backend0_revalidate_callback_holds",
-    "pcc_gc_backend0_append_dropped_holds",
-    "pcc_gc_backend0_recheck_batch",
-    "pcc_gc_backend0_recompute_reachability",
-    "pcc_gc_backend0_visit_mapped_root_slots",
-    "pcc_gc_backend0_visit_scheduler_root_slots",
+    "pcc_gc_cycle_drain_deferred_drops",
+    "pcc_gc_cycle_subset_node",
+    "pcc_gc_cycle_subset_prepare",
+    "pcc_gc_cycle_subset_finish",
+    "pcc_gc_cycle_subset_recompute",
+    "pcc_gc_cycle_collect_candidates",
+    "pcc_gc_cycle_collect_impl",
+    "pcc_gc_cycle_is_weak_candidate",
+    "pcc_gc_cycle_dealloc_unreachable",
+    "pcc_gc_cycle_mark_cext_survivor",
+    "pcc_gc_cycle_release_survivor",
+    "pcc_gc_cycle_mapped_root_count",
+    "pcc_gc_cycle_mark_root_slot",
+    "pcc_gc_cycle_mark_root_slots",
+    "pcc_gc_cycle_mark_runtime_roots",
+    "pcc_gc_cycle_maybe_finalize_unreachable",
+    "pcc_gc_cycle_pending_finalizer_index",
+    "pcc_gc_cycle_settle_late_finalizers",
+    "pcc_gc_cycle_capture_callback_holds",
+    "pcc_gc_cycle_revalidate_callback_holds",
+    "pcc_gc_cycle_append_dropped_holds",
+    "pcc_gc_cycle_recheck_batch",
+    "pcc_gc_cycle_recompute_reachability",
+    "pcc_gc_cycle_visit_mapped_root_slots",
+    "pcc_gc_cycle_visit_scheduler_root_slots",
     "py_gc_collect",
 }
 OWNED_TLS = {"pcc_gc_deferred_drop_scope"}
@@ -58,7 +58,7 @@ RAW_IMPORTS = {
     "pcc_capi_cext_clear_pending",
     "pcc_capi_clear_cext_object",
     "pcc_capi_visit_cext_object_edges",
-    "pcc_gc_backend0_cext_edge_mode",
+    "pcc_gc_cycle_cext_edge_mode",
     "py_weakref_clear_gc0_candidates_open",
     "pcc_thread_owns_stopped_world",
     "pcc_class_del_defined_count",
@@ -79,20 +79,20 @@ RAW_IMPORTS = {
     "pcc_gc_tracking_flag_mode",
     "pcc_gc_tracking_materialized",
     "pcc_gc_tracked_dematerialize",
-    "pcc_gc_backend0_subset_active",
-    "pcc_gc_backend0_subset_pairs",
-    "pcc_gc_backend0_subset_count",
+    "pcc_gc_cycle_subset_active",
+    "pcc_gc_cycle_subset_pairs",
+    "pcc_gc_cycle_subset_count",
     "py_gc_index_find",
     "pcc_gc_reclaim_retired_index_tables",
     "free",
     "malloc",
     "pcc_capi_dealloc_cext_object",
     "pcc_capi_cext_release_hold",
-    "pcc_gc_backend0_direct_dispose_tag",
+    "pcc_gc_cycle_direct_dispose_tag",
     "pcc_capi_is_cext_type_tag",
-    "pcc_gc_backend0_clear_referents",
-    "pcc_gc_backend0_mark_reachable",
-    "pcc_gc_backend0_visit_subtract",
+    "pcc_gc_cycle_clear_referents",
+    "pcc_gc_cycle_mark_reachable",
+    "pcc_gc_cycle_visit_subtract",
     # Mapped native roots use the runtime's atomic pointer load.
     "pcc_gc_continuation_root_head",
     "pcc_gc_default_table_lock",
@@ -155,7 +155,7 @@ def _exported_symbols(source: str) -> set[str]:
 
 
 def _compile_object(tmp_path: Path, emitter: str) -> Path:
-    llvm_ir = tmp_path / ("freestanding_gc_backend0_collector_" + emitter + ".ll")
+    llvm_ir = tmp_path / ("freestanding_gc_cycle_collector_" + emitter + ".ll")
     pipeline.compile_python(
         str(STRICT_SOURCE),
         str(llvm_ir),
@@ -166,12 +166,12 @@ def _compile_object(tmp_path: Path, emitter: str) -> Path:
     if emitter == "self":
         from pcc.backend.self_backend_dispatch import emit_self_asm
 
-        source = tmp_path / "freestanding_gc_backend0_collector.s"
+        source = tmp_path / "freestanding_gc_cycle_collector.s"
         source.write_text(
             emit_self_asm(llvm_ir.read_text(encoding="utf-8")),
             encoding="utf-8",
         )
-    obj = tmp_path / ("freestanding_gc_backend0_collector_" + emitter + ".o")
+    obj = tmp_path / ("freestanding_gc_cycle_collector_" + emitter + ".o")
     result = run_assembler(
         ["clang", "-c", str(source), "-o", str(obj)],
         capture_output=True,
@@ -190,7 +190,7 @@ def test_backend0_collector_has_one_strict_source_owner():
     assert "__pcc_freestanding__ = True" in strict
     assert _exported_symbols(strict) == OWNED_SYMBOLS
     assert "py_gc_collect" not in _exported_symbols(managed)
-    assert "freestanding_gc_backend0_collector" in makefile
+    assert "freestanding_gc_cycle_collector" in makefile
 
     # High-level inspection remains managed; raw collection does not. The
     # cold live-heap diagnostics (0409a468b) are inspection too.
@@ -217,9 +217,9 @@ def test_backend0_collector_preserves_ordering_and_graph_contract():
     assert collect.index("pcc_gc_default_table_lock()") < collect.index(
         'atomic_store_i32(collecting_slot, 0, 1, "release")'
     )
-    assert "pcc_gc_backend0_visit_subtract(" in strict
-    assert "pcc_gc_backend0_mark_reachable(" in strict
-    assert "pcc_gc_backend0_clear_referents(obj)" in collect
+    assert "pcc_gc_cycle_visit_subtract(" in strict
+    assert "pcc_gc_cycle_mark_reachable(" in strict
+    assert "pcc_gc_cycle_clear_referents(obj)" in collect
     assert collect.index("py_weakref_queue_gc0_batch(") < collect.index(
         "_maybe_finalize_unreachable("
     )
@@ -230,7 +230,7 @@ def test_backend0_collector_preserves_ordering_and_graph_contract():
         "py_weakref_invalidate(obj)"
     )
     assert collect.index("py_weakref_invalidate(obj)") < collect.index(
-        "pcc_gc_backend0_clear_referents(obj)"
+        "pcc_gc_cycle_clear_referents(obj)"
     )
     # A nested collector may borrow outer node cursors. Only the outermost
     # whole-table unlock owns draining dead-node storage.
@@ -304,5 +304,5 @@ def test_production_archive_uniquely_owns_backend0_collector(
         and " U " not in line
     ]
     assert len(owners) == 1, owners
-    assert ":freestanding_gc_backend0_collector.o:" in owners[0]
+    assert ":freestanding_gc_cycle_collector.o:" in owners[0]
     assert ":py_obj_gc.o:" not in owners[0]

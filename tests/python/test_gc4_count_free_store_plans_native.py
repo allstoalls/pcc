@@ -90,7 +90,6 @@ def store_plan_binary(tmp_path_factory, pcc_runtime_archive):
 def test_native_store_plan_ownership_and_dirty_scratch(store_plan_binary, backend, tracing):
     run = subprocess.run(
         [str(store_plan_binary)], capture_output=True, text=True, timeout=20,
-        env=dict(os.environ, PATH='/nonexistent', PCC_GC_BACKEND=str(backend),
-                 PCC_GC4_TRACING_ONLY='0', PCC_GC_TRACING_ONLY=str(tracing)),
+        env=dict(os.environ, PATH='/nonexistent', PCC_GC4_TRACING_ONLY='0', PCC_GC_TRACING_ONLY=str(tracing)),
     )
     assert (run.returncode, run.stdout, run.stderr) == (0, 'STORE_PLAN_NATIVE_OK\n', ''), (backend, tracing, run)

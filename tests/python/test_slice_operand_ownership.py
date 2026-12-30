@@ -41,11 +41,10 @@ exercise({initial})
     binary = tmp_path / "slice_owner"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == "0\n", (backend, result.stdout)
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "0\n", result.stdout
 
 
 def test_slice_operand_cleanup_handles_bounds_errors_and_rebinding(
@@ -123,11 +122,10 @@ main()
     binary = tmp_path / "slice_errors"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == "24 0 8 8\nTrue\n1\n1\n2\n", (backend, result.stdout)
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "24 0 8 8\nTrue\n1\n1\n2\n", result.stdout
 
 
 @pytest.mark.parametrize("constructor", ["bytes", "bytearray", "memoryview"])
@@ -155,8 +153,7 @@ exercise(("buffer" + str(42)).encode())
     binary = tmp_path / "buffer_owner"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == "0\n", (backend, result.stdout)
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "0\n", result.stdout

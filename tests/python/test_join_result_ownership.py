@@ -48,9 +48,7 @@ main()
     binary = tmp_path / "join_owner"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        if backend == 0:
-            assert int(run.stdout) < 16384, run.stdout
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                         env=dict(os.environ))
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    assert int(run.stdout) < 16384, run.stdout

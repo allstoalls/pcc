@@ -112,11 +112,11 @@ extern int64_t pcc_gc_visit_object_slots_slice(void *,int64_t,int64_t,PccDescrib
 extern void pcc_gc_store_field_ptr(PyObject *,PyObject **,PyObject *);
 extern int64_t pcc_thread_start(void **,void *(*)(void *),void *);
 extern int64_t pcc_thread_join(void *,void **);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
 extern int pcc_gc_full_phase;
 extern void pcc_gc_young_request_set(int64_t);
 extern int64_t pcc_allocator_live_requested_bytes(void);
@@ -232,11 +232,11 @@ int main(void) {
     if(py_gc_collect()!=0)return 29;
     clear(roots);
     py_gc_enable();
-    pcc_gc_backend0_full_set_slice_us(0);pcc_gc_backend0_full_set_concurrent(0);
-    int64_t completed=pcc_gc_backend0_full_counter(0),stops=pcc_gc_backend0_full_counter(1);
-    if(!pcc_gc_backend0_full_begin())return 30;
-    for(int i=0;i<10000&&pcc_gc_full_phase;i++)pcc_gc_backend0_full_step();
-    if(pcc_gc_full_phase||pcc_gc_backend0_full_counter(0)!=completed+1||pcc_gc_backend0_full_counter(1)<=stops+1)return 31;
+    pcc_gc_cycle_full_set_slice_us(0);pcc_gc_cycle_full_set_concurrent(0);
+    int64_t completed=pcc_gc_cycle_full_counter(0),stops=pcc_gc_cycle_full_counter(1);
+    if(!pcc_gc_cycle_full_begin())return 30;
+    for(int i=0;i<10000&&pcc_gc_full_phase;i++)pcc_gc_cycle_full_step();
+    if(pcc_gc_full_phase||pcc_gc_cycle_full_counter(0)!=completed+1||pcc_gc_cycle_full_counter(1)<=stops+1)return 31;
     pcc_gc_young_request_set(1);
     if(py_gc_collect()!=1||pcc_gc_granule_is_object_start(a)!=-1)return 32;
     pcc_gc_young_request_set(0);
@@ -316,11 +316,11 @@ extern int64_t pcc_py_gc_managed_pointer_count;
 extern int64_t pcc_gc_visit_object_slots_slice(void *,int64_t,int64_t,PccDescribedSlotVisitor,void *,int64_t *);
 extern void pcc_gc_store_field_ptr(PyObject *,PyObject **,PyObject *);
 extern int64_t pcc_allocator_live_requested_bytes(void);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
 extern int pcc_gc_full_phase;
 extern void pcc_gc_young_request_set(int64_t);
 extern int64_t pcc_thread_start(void **,void *(*)(void *),void *);
@@ -416,11 +416,11 @@ int main(void){
     if(!pcc_gc_described_alloc_into_root(roots,mixed,sizeof(mixed),1000))return 30;
     a=roots[0];pcc_gc_store_field_ptr(a,slot(a,24040),a);
     if(py_gc_collect()!=0)return 31;clear(roots);
-    py_gc_enable();pcc_gc_backend0_full_set_slice_us(0);pcc_gc_backend0_full_set_concurrent(0);
-    int64_t cycles=pcc_gc_backend0_full_counter(0),stops=pcc_gc_backend0_full_counter(1);
-    if(!pcc_gc_backend0_full_begin())return 32;
-    for(int i=0;i<20000&&pcc_gc_full_phase;i++)pcc_gc_backend0_full_step();
-    if(pcc_gc_full_phase||pcc_gc_backend0_full_counter(0)!=cycles+1||pcc_gc_backend0_full_counter(1)<=stops+1)return 33;
+    py_gc_enable();pcc_gc_cycle_full_set_slice_us(0);pcc_gc_cycle_full_set_concurrent(0);
+    int64_t cycles=pcc_gc_cycle_full_counter(0),stops=pcc_gc_cycle_full_counter(1);
+    if(!pcc_gc_cycle_full_begin())return 32;
+    for(int i=0;i<20000&&pcc_gc_full_phase;i++)pcc_gc_cycle_full_step();
+    if(pcc_gc_full_phase||pcc_gc_cycle_full_counter(0)!=cycles+1||pcc_gc_cycle_full_counter(1)<=stops+1)return 33;
     pcc_gc_young_request_set(1);
     if(py_gc_collect()!=1||!dead_raw(a)||pcc_py_gc_managed_pointer_count!=keys)return 34;
     pcc_gc_young_request_set(0);
@@ -460,7 +460,7 @@ def test_final_described_lifecycle_owned_cross_target_object_abi(tmp_path,monkey
         'py_obj': {'pcc_gc_described_alloc_into_root':('i64','ptr,ptr,i64,i64')},
         'py_gc_backend': {'pcc_gc_pointer_register_raw_into_root':('i64','ptr,ptr')},
         'py_obj_dealloc': {'py_dealloc_described_layout':('void','ptr')},
-        'freestanding_gc_backend0_collector': {'pcc_gc_backend0_dealloc_unreachable':('void','ptr')},
+        'freestanding_gc_cycle_collector': {'pcc_gc_cycle_dealloc_unreachable':('void','ptr')},
         'freestanding_gc_object_slots': {'pcc_gc_visit_object_slots_slice':('i64','ptr,i64,i64,ptr,ptr,ptr')},
         'freestanding_gc_described_layout': {
             'pcc_gc_described_extent':('i64','ptr,i64,i64'),
@@ -517,7 +517,7 @@ int64_t walk(void *owner,int64_t cursor,PccDescribedSlotVisitor callback,void *c
         ('py_obj','pcc_gc_described_initialize_private','freestanding_gc_described_layout'),
         ('py_obj','pcc_gc_described_extent','freestanding_gc_described_layout'),
         ('py_obj_dealloc','pcc_gc_visit_object_slots','freestanding_gc_object_slots'),
-        ('freestanding_gc_backend0_collector','py_dealloc_described_layout','py_obj_dealloc'),
+        ('freestanding_gc_cycle_collector','py_dealloc_described_layout','py_obj_dealloc'),
         ('freestanding_gc_object_slots','pcc_gc_described_visit_slots_slice','freestanding_gc_described_layout'),
     ):
         assert symbol in undefined[consumer],(target,consumer,symbol)

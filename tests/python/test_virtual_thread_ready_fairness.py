@@ -94,10 +94,10 @@ def fairness_binary(tmp_path_factory):
     return binary
 
 
-def _run_cohort(fairness_binary, collector, carriers):
+def _run_cohort(fairness_binary, carriers):
     result = subprocess.run(
         [str(fairness_binary), str(carriers)], capture_output=True, text=True,
-        timeout=20, env=dict(os.environ, PCC_GC_BACKEND=str(collector)),
+        timeout=20, env=dict(os.environ),
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout.startswith("READY_COHORT 400 ")
@@ -106,18 +106,16 @@ def _run_cohort(fairness_binary, collector, carriers):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("collector", (0,))
-def test_one_carrier_does_not_starve_ready_local_or_overflow_work(fairness_binary, collector):
-    started, first_all, steps, published_at = _run_cohort(fairness_binary, collector, 1)
+def test_one_carrier_does_not_starve_ready_local_or_overflow_work(fairness_binary):
+    started, first_all, steps, published_at = _run_cohort(fairness_binary, 1)
     assert started == 400 and steps == 400 * 64
     assert first_all - published_at <= 400 * 3
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("collector", (0,))
-def test_two_carriers_preserve_every_cohort_owner(fairness_binary, collector):
+def test_two_carriers_preserve_every_cohort_owner(fairness_binary):
     # Steps on another CPU do not measure a queued task's scheduler turns:
     # one CPU can keep running while another is descheduled or collecting.
     # Verify bounded completion and exactly-once execution on this topology.
-    started, _first_all, steps, _published_at = _run_cohort(fairness_binary, collector, 2)
+    started, _first_all, steps, _published_at = _run_cohort(fairness_binary, 2)
     assert started == 400 and steps == 400 * 64

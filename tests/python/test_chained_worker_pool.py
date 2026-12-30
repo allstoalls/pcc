@@ -123,16 +123,15 @@ main()
         entry_module="chained_parent", recursive_stdlib=True,
         backend="self", runtime_archive=str(pcc_runtime_archive),
     )
-    for gc in (0,):
-        case = tmp_path / f"gc{gc}"
-        case.mkdir()
-        primaries, followups, paths, log = _scenario(case)
-        result = subprocess.run(
-            [str(parent), "|".join(primaries), "|".join(followups),
-             "|".join(str(path) for path in paths)],
-            env=dict(os.environ, PCC_GC_BACKEND=str(gc)),
-            capture_output=True, text=True, timeout=30,
-        )
-        assert result.returncode == 0, result.stderr
-        assert result.stdout == "ok\n", result.stdout + result.stderr
-        assert sorted(log.read_text().split()) == ["a", "b"]
+    case = tmp_path / "gc0"
+    case.mkdir()
+    primaries, followups, paths, log = _scenario(case)
+    result = subprocess.run(
+        [str(parent), "|".join(primaries), "|".join(followups),
+         "|".join(str(path) for path in paths)],
+        env=dict(os.environ),
+        capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "ok\n", result.stdout + result.stderr
+    assert sorted(log.read_text().split()) == ["a", "b"]

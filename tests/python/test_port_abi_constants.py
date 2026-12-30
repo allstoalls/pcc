@@ -711,9 +711,8 @@ def test_generated_type_tags_are_not_used_as_offsets_or_private_enum_values():
         # The retired relocation-payload module no longer owns this domain.
         # The live bounded marker, subtraction, promotion and terminal-clear
         # consumers all carry the numeric slot-role ABI independently of tags.
-        "freestanding_gc_backend0_incremental.py": ("role == PY_TYPE_", "role != PY_TYPE_"),
-        "freestanding_gc_backend0_slots.py": ("role == PY_TYPE_", "role != PY_TYPE_"),
-        "freestanding_gc_generational_promotion.py": ("role == PY_TYPE_", "role != PY_TYPE_"),
+        "freestanding_gc_cycle_incremental.py": ("role == PY_TYPE_", "role != PY_TYPE_"),
+        "freestanding_gc_cycle_slots.py": ("role == PY_TYPE_", "role != PY_TYPE_"),
         "freestanding_gc_sweep_slots.py": ("role == PY_TYPE_", "role != PY_TYPE_"),
         "py_capi_cext_runtime.py": ("member_type == PY_TYPE_",),
     }

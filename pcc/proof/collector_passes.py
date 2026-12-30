@@ -18,7 +18,7 @@ from pcc.proof.collector_refinement import (
     true_is_false,
 )
 from pcc.proof.collector_seeds import leaves_twice
-from pcc.proof.collector_source import pcc_gc_backend0_mark_reachable
+from pcc.proof.collector_source import pcc_gc_cycle_mark_reachable
 from pcc.proof.collector_worklist import Paint, Painted, Setting, later
 from pcc.proof.memory import At, Cell, Done, Field, Flags, Gone, Memory, Out, Ptr, Slot, bind, is_gone, is_null, is_tagged
 from pcc.proof.prelude import (
@@ -227,7 +227,7 @@ def le_self(n: Nat) -> Eq[n <= n, True]:
 def marks_object(
     fuel: Nat, s: Setting, base: Memory, m: Memory, f: Fn[Nat, Flags], x: Nat, known: Known[s],
     stands: Stands[s, base, f, m], enough: Eq[room(s.k, s.active, f, s.every) < fuel, True],
-) -> Passed[s, base, f, lambda v: v == x, Unit, pcc_gc_backend0_mark_reachable(fuel, s.w, m, At(x, 0))]:
+) -> Passed[s, base, f, lambda v: v == x, Unit, pcc_gc_cycle_mark_reachable(fuel, s.w, m, At(x, 0))]:
     match stands, known:
         case (
             Stand(Paint(counts, states, subset, single, limit, low, words), old, fresh, more, kept),
@@ -267,5 +267,5 @@ def marks_object(
 def marks_nothing(
     fuel: Nat, s: Setting, base: Memory, m: Memory, f: Fn[Nat, Flags], p: Ptr, stands: Stands[s, base, f, m],
     plain: Eq[is_null(p) or is_tagged(p), True],
-) -> Passed[s, base, f, lambda v: nobody(v), Unit, pcc_gc_backend0_mark_reachable(fuel, s.w, m, p)]:
-    return nothing_done(s, base, f, m, Tt(), pcc_gc_backend0_mark_reachable(fuel, s.w, m, p), branch(plain, Refl()), stands)
+) -> Passed[s, base, f, lambda v: nobody(v), Unit, pcc_gc_cycle_mark_reachable(fuel, s.w, m, p)]:
+    return nothing_done(s, base, f, m, Tt(), pcc_gc_cycle_mark_reachable(fuel, s.w, m, p), branch(plain, Refl()), stands)

@@ -10,10 +10,10 @@ from pcc.proof import extract_primary_side_index as direct
 from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 PROOF=Path(__file__).parent
-COLLECTOR=direct.RUNTIME/"freestanding_gc_backend0_incremental.py"
+COLLECTOR=direct.RUNTIME/"freestanding_gc_cycle_incremental.py"
 ALLOCATOR=direct.RUNTIME/"freestanding_allocator.py"
-ADD="708bdc653e958286e7cb280fd6e00999c8e28e3bab13524cf618bc6f6dae7932"
-BUILD="bc84ec8c208f7746446ba50932a852e5f57a83815242b93bbbd6a7b03d7acd6b"
+ADD="63072bb08c4a50e7e7746654c09d0bb4f022446e5dd7a5f7f1cbb932b8ebb764"
+BUILD="0c9247cbf1e2fd34a55528b36342f81f109d8c24d72b700acb5d946939219d3d"
 SLICE="e817bf94b6567457551fb9827dd2e71eb2f58fd5bd015431d616e4a1b918d037"
 
 

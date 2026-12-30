@@ -25,11 +25,10 @@ exercise()
     binary = tmp_path / "walrus_match"
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-                             capture_output=True, text=True, timeout=15)
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr
-        assert ran.stdout.strip() == "alpha"
+    ran = subprocess.run([str(binary)], env=dict(os.environ),
+                         capture_output=True, text=True, timeout=15)
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr
+    assert ran.stdout.strip() == "alpha"
 
 
 def test_walrus_borrowed_aliases_rebinding_and_truth_failure(tmp_path: Path, pcc_runtime_archive):
@@ -84,11 +83,10 @@ main()
     binary = tmp_path / "walrus_aliases"
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-                             capture_output=True, text=True, timeout=15)
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr
-        assert ran.stdout.strip() == "['false', 'throws']"
+    ran = subprocess.run([str(binary)], env=dict(os.environ),
+                         capture_output=True, text=True, timeout=15)
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr
+    assert ran.stdout.strip() == "['false', 'throws']"
 
 
 @pytest.mark.parametrize("extra", ("", ", **{}"))

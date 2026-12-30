@@ -277,7 +277,6 @@ PyObject *pcc_capi_call_cext_object(
     PyObject *args,
     PyObject *kwargs
 );
-PyObject *pcc_capi_cext_subtract(PyObject *left, PyObject *right);
 PyObject *pcc_capi_cext_binary_number(
     PyObject *left,
     PyObject *right,
@@ -288,7 +287,6 @@ PyObject *pcc_capi_cext_inplace_number(
     PyObject *right,
     int64_t op
 );
-PyObject *pcc_capi_cext_absolute(PyObject *value);
 int64_t pcc_capi_cext_truthy(PyObject *value);
 int64_t pcc_capi_cext_richcompare_bool(
     PyObject *left,
@@ -331,7 +329,6 @@ int64_t pcc_capi_is_type_object_value(PyObject *value);
 int64_t pcc_capi_type_object_issubclass(PyObject *derived, PyObject *cls);
 PyObject *pcc_capi_type_object_getattr(PyObject *type_object, const char *name);
 PyObject *pcc_capi_builtin_object_getattr(PyObject *o, const char *name);
-PyObject *pcc_gc_note_relocation_read(PyObject *o);
 void pcc_gc_note_store(void);
 void pcc_gc_note_safepoint(void);
 void pcc_gc_note_write_barrier(PyObject *owner, PyObject *value);
@@ -563,8 +560,6 @@ int pcc_capi_visit_cext_object_slots_i64(
     PccPyObjSlotVisitorI64 visit,
     void *ctx
 );
-void *pcc_gc_forwarding_index_find(PyObject *obj);
-void *pcc_gc_forwarding_target_index_find(PyObject *obj);
 void *pcc_gc_identity_index_find(PyObject *obj);
 int64_t pcc_gc_identity_index_insert(PyObject *obj, void *node);
 void *pcc_gc_identity_index_remove(PyObject *obj);
@@ -587,7 +582,6 @@ void *pcc_gc_frame_index_replace_preallocated(void *slots, void *node);
 void *pcc_gc_frame_index_remove(void *slots);
 void pcc_gc_frame_index_clear(void);
 extern int32_t pcc_gc_read_barrier_enabled;
-void *pcc_gc_zpage_owner_index_find(PyObject *obj);
 /* Internal: selected page/offset remain valid under uninterrupted graph lock. */
 int64_t pcc_gc_object_is_known(PyObject *obj);
 int64_t pcc_gc_object_is_known_no_lock(PyObject *obj);

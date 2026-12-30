@@ -43,7 +43,7 @@ main()
     binary = tmp_path / "dynamic_item"
     compile_python(str(program), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND="0"),
+    ran = subprocess.run([str(binary)], env=dict(os.environ),
                          capture_output=True, text=True, timeout=15)
     assert ran.returncode == 0, ran.stdout + ran.stderr
     first, second, growth1, growth2 = map(int, ran.stdout.split())

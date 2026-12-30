@@ -129,16 +129,15 @@ def _compile_program(tmp_path, name, text, pcc_runtime_archive):
 def _assert_all_collectors(binary, env, expected):
     # This proves synchronous execution under each observed collector, not
     # asynchronous resource lifetime, relocation stress or bootstrap parity.
-    for collector in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(env, PCC_GC_BACKEND=str(collector)),
-        )
-        detail = f"GC{collector}: " + result.stdout + result.stderr
-        assert result.returncode == 0, detail
-        assert result.stderr == "", detail
-        assert result.stdout == expected + f"\nGC {collector}\n", detail
-        print(f"{binary.name}: GC{collector} result and runtime identity matched")
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(env),
+    )
+    detail = "GC0: " + result.stdout + result.stderr
+    assert result.returncode == 0, detail
+    assert result.stderr == "", detail
+    assert result.stdout == expected + "\nGC 0\n", detail
+    print(f"{binary.name}: GC0 result and runtime identity matched")
 
 
 def test_cli_kernel_executes_saxpy_and_writes_back(tmp_path, pcc_runtime_archive):

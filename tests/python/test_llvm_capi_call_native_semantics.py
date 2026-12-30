@@ -129,7 +129,6 @@ def test_compiled_call_signature_replacement_and_subclass_match_host(
     )
 
     run_env = os.environ.copy()
-    run_env["PCC_GC_BACKEND"] = "0"
     run_env.pop("PCC_DEBUG_IR_CALL", None)
     run_env.pop("PCC_DEBUG_IR_RENDER", None)
     host = subprocess.run(

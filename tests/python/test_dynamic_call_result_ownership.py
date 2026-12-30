@@ -45,11 +45,10 @@ main()
     binary = tmp_path / "callback_owner"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        assert run.stdout == "0\n1\n", (backend, run.stdout)
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
+                         env=dict(os.environ))
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    assert run.stdout == "0\n1\n", run.stdout
 
 
 def test_callable_expression_result_releases_fresh_object(
@@ -78,8 +77,7 @@ main()
     binary = tmp_path / "expression_result"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        assert run.stdout == "100\n", (backend, run.stdout)
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
+                         env=dict(os.environ))
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    assert run.stdout == "100\n", run.stdout

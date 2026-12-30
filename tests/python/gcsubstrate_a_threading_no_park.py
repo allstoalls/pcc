@@ -786,34 +786,31 @@ def test_strict_thread_unregister_cleanup_reentry_fails_stop(tmp_path: Path) -> 
             }
         ''',
     )
-    for backend in (0,):
-        modes = ("cleanup", "guard") if backend == 0 else ("cleanup", "guard", "delayed")
-        for mode in modes:
-            run = subprocess.run(
-                [str(executable), str(backend), mode],
-                capture_output=True,
-                text=True,
-                timeout=20,
-                env={
-                    **os.environ,
-                    "PCC_GC_BACKEND": str(backend),
-                    # Isolate explicit collection from allocation-triggered GC.
-                    "PCC_GC_DEBT_THRESHOLD": "1099511627776",
-                },
+    modes = (("cleanup", "guard"))
+    for mode in modes:
+        run = subprocess.run(
+            [str(executable), "0", mode],
+            capture_output=True,
+            text=True,
+            timeout=20,
+            env={
+                **os.environ,
+                "PCC_GC_DEBT_THRESHOLD": "1099511627776",
+            },
+        )
+        context = f"GC0 {mode}: {run.returncode}: {run.stdout}{run.stderr}"
+        if mode == "guard" or (mode == "cleanup" and 0 == 0):
+            marker = (
+                "unregister-guard-armed\n" if mode == "guard"
+                else "cleanup-finalizer\n"
             )
-            context = f"GC{backend} {mode}: {run.returncode}: {run.stdout}{run.stderr}"
-            if mode == "guard" or (mode == "cleanup" and backend == 0):
-                marker = (
-                    "unregister-guard-armed\n" if mode == "guard"
-                    else "cleanup-finalizer\n"
-                )
-                assert run.returncode in {-int(signal.SIGABRT), 134}, context
-                assert run.stdout == "", context
-                assert run.stderr.startswith(marker), context
-            else:
-                # delayed additionally requires exactly one real callback after
-                # explicit collection and no second callback on another collect.
-                assert (run.returncode, run.stdout, run.stderr) == (0, "", ""), context
+            assert run.returncode in {-int(signal.SIGABRT), 134}, context
+            assert run.stdout == "", context
+            assert run.stderr.startswith(marker), context
+        else:
+            # delayed additionally requires exactly one real callback after
+            # explicit collection and no second callback on another collect.
+            assert (run.returncode, run.stdout, run.stderr) == (0, "", ""), context
 
 
 def test_threading_c_oracle_is_not_linked_into_pcc_python_archive():

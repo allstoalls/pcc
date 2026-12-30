@@ -284,34 +284,32 @@ def test_native_ordering_matches_cpython(tmp_path):
             runtime_archive=str(archive),
         )
         record["binary_sha256"] = sha(exe)
-        for backend in (0,):
-            # Revalidate the exact archive/provenance/inventory for EACH launch;
-            # neither a request nor a GC0-only artifact counts as five backends.
-            before = runtime_identity(archive)
-            assert before == runtime
-            assert _source_fingerprints() == inputs
-            env = dict(
-                os.environ, PCC_GC_BACKEND=str(backend),
-                PCC_TEST_NO_NATIVE_PROVISIONING="1", PCC_NO_AUTO_PCC1="1",
-            )
-            native = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60, env=env)
-            after = runtime_identity(archive)
-            row = {
-                "requested_gc_backend": backend, "runtime_before": before,
-                "runtime_after": after, "command": [str(exe)],
-                "returncode": native.returncode, "stdout": native.stdout,
-                "stderr": native.stderr,
-            }
-            record["executions"].append(row)
-            (tmp_path / f"gc{backend}.stdout").write_text(native.stdout, encoding="utf-8")
-            (tmp_path / f"gc{backend}.stderr").write_text(native.stderr, encoding="utf-8")
-            save()
-            assert after == runtime
-            assert sha(exe) == record["binary_sha256"]
-            assert _source_fingerprints() == inputs
-            assert native.returncode == 0 and native.stderr == "", f"GC{backend}: {native.stderr}"
-            row["observed_gc_backend"] = _verify_collector_output(native.stdout, backend, ref.stdout)
-            save()
+        # Revalidate the exact archive/provenance/inventory for EACH launch;
+        # neither a request nor a GC0-only artifact counts as five backends.
+        before = runtime_identity(archive)
+        assert before == runtime
+        assert _source_fingerprints() == inputs
+        env = dict(
+            os.environ, PCC_TEST_NO_NATIVE_PROVISIONING="1", PCC_NO_AUTO_PCC1="1",
+        )
+        native = subprocess.run([str(exe)], capture_output=True, text=True, timeout=60, env=env)
+        after = runtime_identity(archive)
+        row = {
+            "requested_gc_backend": 0, "runtime_before": before,
+            "runtime_after": after, "command": [str(exe)],
+            "returncode": native.returncode, "stdout": native.stdout,
+            "stderr": native.stderr,
+        }
+        record["executions"].append(row)
+        (tmp_path / "gc0.stdout").write_text(native.stdout, encoding="utf-8")
+        (tmp_path / "gc0.stderr").write_text(native.stderr, encoding="utf-8")
+        save()
+        assert after == runtime
+        assert sha(exe) == record["binary_sha256"]
+        assert _source_fingerprints() == inputs
+        assert native.returncode == 0 and native.stderr == "", f"{native.stderr}"
+        row["observed_gc_backend"] = _verify_collector_output(native.stdout, 0, ref.stdout)
+        save()
         record["status"] = "PASS"
     except BaseException as error:
         record.update(status="FAIL", error=type(error).__name__ + ": " + str(error))

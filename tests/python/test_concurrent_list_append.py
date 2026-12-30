@@ -158,13 +158,12 @@ def test_native_concurrent_append_preserves_all_values_and_growth_all_gcs(
     compile_python(str(source), str(executable), backend="self",
                    ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for gc_backend in (0,):
-        for mode, expected in (("original", "NEW_THREAD_IDENTITY_OK\n"),
-                               ("capacity", "CONCURRENT_APPEND_CONTENT_OK\n")):
-            result = subprocess.run(
-                [str(executable), mode],
-                env=dict(os.environ, PCC_GC_BACKEND=str(gc_backend)),
-                capture_output=True, text=True, timeout=30,
-            )
-            assert result.returncode == 0, (gc_backend, mode, result.stdout, result.stderr)
-            assert result.stdout == expected, (gc_backend, mode, result.stdout)
+    for mode, expected in (("original", "NEW_THREAD_IDENTITY_OK\n"),
+                           ("capacity", "CONCURRENT_APPEND_CONTENT_OK\n")):
+        result = subprocess.run(
+            [str(executable), mode],
+            env=dict(os.environ),
+            capture_output=True, text=True, timeout=30,
+        )
+        assert result.returncode == 0, (mode, result.stdout, result.stderr)
+        assert result.stdout == expected, (mode, result.stdout)

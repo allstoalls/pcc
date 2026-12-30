@@ -11,8 +11,8 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 ROOT = Path(extract.RUNTIME)
 FINGERPRINTS = {
-    "py_weakref_queue_gc0_candidates": "b03ef970758b97bd508433a6f74a1f05d80ee547bfb0e9e4fa89c9a47b3e93b9",
-    "py_weakref_queue_gc0_batch": "153225151773f4b66e9fed55e1a2c1f58315f76e78c48050183fa1aa074d804a",
+    "py_weakref_queue_gc0_candidates": "c41f8feae79f5fb66dfd78f6db2760f9e657db70631e925c7b94973ef4de0e07",
+    "py_weakref_queue_gc0_batch": "2144ff10904b2f16ac20a699f3c12761bade480ae80b6c3342be82ae7ddd66ab",
     "_queue_callback_hold": "c3aa1dbeefb78ee533d592356024622a3863a0c3aa884cf2720931f29766e2c2",
     "_defer_weakref": "fe3919286b8591643ee41f1103df08fb72b3c7342be6b17f3db5352fe080a681",
     "_gc0_clear_entries": "84e2807e57ff5d072d16c3da5ae7df1b9fd98bfb60fe5e1439cab95bf8af1ab9",
@@ -21,7 +21,7 @@ FINGERPRINTS = {
 }
 
 
-def translate(weak=ROOT / "py_weakref.py", collector=ROOT / "freestanding_gc_backend0_collector.py"):
+def translate(weak=ROOT / "py_weakref.py", collector=ROOT / "freestanding_gc_cycle_collector.py"):
     # Reuse source binding of the exact weak predicate and weak object layout.
     late_translate(weak, collector)
     tree = ast.parse(Path(weak).read_text())

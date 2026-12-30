@@ -426,14 +426,13 @@ def _run_managed_fixture(tmp_path, monkeypatch, fixture_name, *, extra_object=No
         import resource
         resource.setrlimit(resource.RLIMIT_AS, (64 * 1024 * 1024, 64 * 1024 * 1024))
 
-    for collector in (0,):
-        # GC1-4 are *rejection tests*, never collection qualification.
-        result = subprocess.run([str(binary)], env={**os.environ, "PCC_GC_BACKEND": str(collector)},
-                                capture_output=True, timeout=10, preexec_fn=limit_native_address_space)
-        (tmp_path / f"gc{collector}.stdout").write_bytes(result.stdout)
-        (tmp_path / f"gc{collector}.stderr").write_bytes(result.stderr)
-        expected_stdout = expected_gc0_stdout if collector == 0 else b""
-        assert (result.returncode, result.stdout, result.stderr) == (0, expected_stdout, b""), collector
+    # GC1-4 are *rejection tests*, never collection qualification.
+    result = subprocess.run([str(binary)], env={**os.environ},
+                            capture_output=True, timeout=10, preexec_fn=limit_native_address_space)
+    (tmp_path / "gc0.stdout").write_bytes(result.stdout)
+    (tmp_path / "gc0.stderr").write_bytes(result.stderr)
+    expected_stdout = (expected_gc0_stdout)
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected_stdout, b"")
     return (tmp_path / "gc0.stdout").read_bytes()
 
 

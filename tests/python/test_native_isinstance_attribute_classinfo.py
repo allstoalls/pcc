@@ -79,13 +79,12 @@ def test_attribute_classinfo_matches_cpython(tmp_path, mode):
         str(src), str(exe),
         ir_scaffold_mode=mode, backend="self",
     )
-    for backend in ("0",):
-        run = subprocess.run(
-            [str(exe)], capture_output=True, text=True, timeout=60,
-            env={"PCC_GC_BACKEND": backend, "PATH": "/usr/bin:/bin"},
-        )
-        assert run.returncode == 0, run.stdout + run.stderr
-        assert run.stdout == expected.stdout, (backend, run.stdout, expected.stdout)
+    run = subprocess.run(
+        [str(exe)], capture_output=True, text=True, timeout=60,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout == expected.stdout, (run.stdout, expected.stdout)
 
 
 TYPES_MODULE = '''
@@ -142,10 +141,9 @@ def test_imported_class_named_like_a_builtin_type_in_a_tuple(tmp_path, mode):
         str(src), str(exe),
         ir_scaffold_mode=mode, backend="self",
     )
-    for backend in ("0", "4"):
-        run = subprocess.run(
-            [str(exe)], capture_output=True, text=True, timeout=60,
-            env={"PCC_GC_BACKEND": backend, "PATH": "/usr/bin:/bin"},
-        )
-        assert run.returncode == 0, run.stdout + run.stderr
-        assert run.stdout == expected.stdout, (backend, run.stdout, expected.stdout)
+    run = subprocess.run(
+        [str(exe)], capture_output=True, text=True, timeout=60,
+        env={"PATH": "/usr/bin:/bin"},
+    )
+    assert run.returncode == 0, run.stdout + run.stderr
+    assert run.stdout == expected.stdout, (run.stdout, expected.stdout)

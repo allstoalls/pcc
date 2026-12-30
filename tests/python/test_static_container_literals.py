@@ -44,11 +44,10 @@ def test_static_container_emission_preserves_values_and_fresh_nested_objects(
     binary = tmp_path / "static_containers"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, f"GC{backend}: {result.stdout}{result.stderr}"
-        assert result.stdout == expected.stdout, f"GC{backend}: {result.stdout}"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stdout}{result.stderr}"
+    assert result.stdout == expected.stdout, f"{result.stdout}"
 
 
 def test_static_container_probe_reaches_each_counter(tmp_path, monkeypatch):

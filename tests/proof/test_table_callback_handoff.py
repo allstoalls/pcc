@@ -17,7 +17,7 @@ def test_source_is_current():
     ("freestanding_gc_tracking.py", "while released < depth:", "while released + 1 < depth:"),
     ("freestanding_gc_tracking.py", "while acquired < depth:\n        pcc_gc_default_table_lock()",
      "while acquired + 1 < depth:\n        pcc_gc_default_table_lock()"),
-    ("freestanding_gc_backend0_collector.py", "pcc_gc_default_table_reacquire_held(table_depth)",
+    ("freestanding_gc_cycle_collector.py", "pcc_gc_default_table_reacquire_held(table_depth)",
      "pcc_gc_default_table_reacquire_held(1)"),
     ("freestanding_thread_kernel_pthread.py", "while released < depth:", "while released + 1 < depth:"),
     ("freestanding_thread_kernel_pthread.py",
@@ -26,7 +26,7 @@ def test_source_is_current():
 ])
 def test_wrong_depth_or_restore_is_rejected(tmp_path, file, old, new):
     for name in ("freestanding_gc_tracking.py", "freestanding_thread_kernel_pthread.py",
-                 "freestanding_gc_backend0_collector.py"):
+                 "freestanding_gc_cycle_collector.py"):
         shutil.copy2(extraction.ROOT / name, tmp_path / name)
     path = tmp_path / file
     s = path.read_text()

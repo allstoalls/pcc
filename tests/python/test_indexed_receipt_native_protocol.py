@@ -244,89 +244,88 @@ def test_indexed_receipts_execute_owned_protocol_five_gc(
     compiler_program_compiler(str(source), str(binary), backend="self", ir_scaffold_mode="on",
                             runtime_archive=str(explicit_owned_runtime))
     assert inspect_owned_image(binary.read_bytes())["libpython"] == "off"
-    for backend in (0,):
-        root = tmp_path / ("gc" + str(backend))
-        root.mkdir()
-        dump = root / "dump"
-        dump.mkdir()
-        (root / "source.py").write_text("value = 42\n")
-        (root / "worker.manifest").write_text("native protocol assignment\n")
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend), PATH="",
-                           PCC_HOST_PYTHON="/nonexistent/host-python",
-                           PCC_HOST_PCC="/nonexistent/host-pcc",
-                           PCC_DEBUG_SELF_IR_DUMP_DIR=str(dump),
-                           PCC_DEBUG_SELF_IR_INVOCATION=(str(backend) * 32))
-        result = run_process_group_timeout([str(binary), str(root), "protocol"],
-                                          env=environment, timeout=10)
-        assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_NATIVE_PROTOCOL_OK\n", "")
-        receipt = json.loads((dump / "link.json").read_text())
-        assert receipt["binary_bytes"] == len(b"synthetic linked image")
-        record = {"indexed_input_invocation": str(backend) * 32,
-                  "source_sha256": hashlib.sha256((root / "source.py").read_bytes()).hexdigest()}
-        assert read_first_recorded_failure(dump, record)["stage"] == "claim"
-        failure_root = root / "failure"
-        failure_root.mkdir()
-        failure_dump = failure_root / "dump"
-        failure_dump.mkdir()
-        (failure_root / "source.py").write_bytes((root / "source.py").read_bytes())
-        (failure_root / "worker.manifest").write_text("native failed capture assignment\n")
-        failure_environment = dict(environment, PCC_DEBUG_SELF_IR_DUMP_DIR=str(failure_dump))
-        result = run_process_group_timeout([str(binary), str(failure_root), "budget"],
-                                          env=failure_environment, timeout=10)
-        assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_NATIVE_FAILURE_OK\n", "")
-        failure = read_first_recorded_failure(failure_dump, record)
-        assert failure["stage"] == "codec-preflight" and failure["index"] == 0
-        assert failure["remaining_bytes"] == 16 and failure["observed_bytes"] == 128
-        bounded = root / "oversize"
-        bounded.mkdir()
-        for index in range(129):
-            (bounded / str(index)).write_bytes(b"")
-        result = run_process_group_timeout([str(binary), str(bounded), "inventory"],
-                                          env=environment, timeout=10)
-        assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_INVENTORY_BOUND_OK\n", "")
-        raw_root = root / "raw"
-        raw_root.mkdir()
-        raw_dump = raw_root / "dump"
-        raw_dump.mkdir()
-        (raw_root / "source.py").write_bytes((root / "source.py").read_bytes())
-        (raw_root / "worker.manifest").write_text("native raw capture assignment\n")
-        raw_environment = dict(environment, PCC_DEBUG_SELF_IR_DUMP_DIR=str(raw_dump),
-                               PCC_DEBUG_SELF_IR_RECEIPT_MODE="raw-spool-v1")
-        result = run_process_group_timeout([str(binary), str(raw_root), "raw"],
-                                          env=raw_environment, timeout=10)
-        assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_NATIVE_RAW_PROTOCOL_OK\n", "")
-        raw_link = json.loads((raw_dump / "link.json").read_text())
-        assert raw_link["schema"] == "pcc.indexed-input-link.v2"
-        assert raw_link["mode"] == "raw-spool-v1"
-        raw_record = {**record, "indexed_retention_format": "raw-spool-v1"}
-        assert read_first_recorded_failure(raw_dump, raw_record)["stage"] == "retained-hash"
-        # Execute the actual native directory intrinsics and invocation bounds
-        # for both edges of the separate raw count policy, not just host scandir.
-        raw_inventory = root / "raw-inventory"
-        raw_inventory.mkdir()
-        for index in range(258):
-            (raw_inventory / str(index)).write_bytes(b"")
-        result = run_process_group_timeout([str(binary), str(raw_inventory), "raw-inventory"],
-                                          env=raw_environment, timeout=10)
-        assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_RAW_INVENTORY_OK\n", "")
-        (raw_inventory / "extra").write_bytes(b"")
-        result = run_process_group_timeout([str(binary), str(raw_inventory), "inventory"],
-                                          env=raw_environment, timeout=10)
-        assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_INVENTORY_BOUND_OK\n", "")
-        for count in (64, 65):
-            count_root = root / f"raw-count-{count}"
-            count_root.mkdir()
-            count_dump = count_root / "dump"
-            count_dump.mkdir()
-            (count_root / "source.py").write_bytes((root / "source.py").read_bytes())
-            result = run_process_group_timeout([str(binary), str(count_root), "raw-count", str(count)],
-                env=dict(raw_environment, PCC_DEBUG_SELF_IR_DUMP_DIR=str(count_dump)), timeout=10)
-            assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_RAW_COUNT_OK\n", "")
-            if count == 64:
-                manifest = json.loads((count_dump / "invocation.json").read_text())
-                assert manifest["count"] == 64
-                assert [row["index"] for row in manifest["modules"]] == list(range(64))
-            else:
-                failure = read_first_recorded_failure(count_dump, raw_record)
-                assert failure["reason"] == "module_inventory_limit"
-                assert failure["inventory_count"] == 262
+    root = tmp_path / ("gc" + "0")
+    root.mkdir()
+    dump = root / "dump"
+    dump.mkdir()
+    (root / "source.py").write_text("value = 42\n")
+    (root / "worker.manifest").write_text("native protocol assignment\n")
+    environment = dict(os.environ, PATH="",
+                       PCC_HOST_PYTHON="/nonexistent/host-python",
+                       PCC_HOST_PCC="/nonexistent/host-pcc",
+                       PCC_DEBUG_SELF_IR_DUMP_DIR=str(dump),
+                       PCC_DEBUG_SELF_IR_INVOCATION=("0" * 32))
+    result = run_process_group_timeout([str(binary), str(root), "protocol"],
+                                      env=environment, timeout=10)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_NATIVE_PROTOCOL_OK\n", "")
+    receipt = json.loads((dump / "link.json").read_text())
+    assert receipt["binary_bytes"] == len(b"synthetic linked image")
+    record = {"indexed_input_invocation": "0" * 32,
+              "source_sha256": hashlib.sha256((root / "source.py").read_bytes()).hexdigest()}
+    assert read_first_recorded_failure(dump, record)["stage"] == "claim"
+    failure_root = root / "failure"
+    failure_root.mkdir()
+    failure_dump = failure_root / "dump"
+    failure_dump.mkdir()
+    (failure_root / "source.py").write_bytes((root / "source.py").read_bytes())
+    (failure_root / "worker.manifest").write_text("native failed capture assignment\n")
+    failure_environment = dict(environment, PCC_DEBUG_SELF_IR_DUMP_DIR=str(failure_dump))
+    result = run_process_group_timeout([str(binary), str(failure_root), "budget"],
+                                      env=failure_environment, timeout=10)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_NATIVE_FAILURE_OK\n", "")
+    failure = read_first_recorded_failure(failure_dump, record)
+    assert failure["stage"] == "codec-preflight" and failure["index"] == 0
+    assert failure["remaining_bytes"] == 16 and failure["observed_bytes"] == 128
+    bounded = root / "oversize"
+    bounded.mkdir()
+    for index in range(129):
+        (bounded / str(index)).write_bytes(b"")
+    result = run_process_group_timeout([str(binary), str(bounded), "inventory"],
+                                      env=environment, timeout=10)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_INVENTORY_BOUND_OK\n", "")
+    raw_root = root / "raw"
+    raw_root.mkdir()
+    raw_dump = raw_root / "dump"
+    raw_dump.mkdir()
+    (raw_root / "source.py").write_bytes((root / "source.py").read_bytes())
+    (raw_root / "worker.manifest").write_text("native raw capture assignment\n")
+    raw_environment = dict(environment, PCC_DEBUG_SELF_IR_DUMP_DIR=str(raw_dump),
+                           PCC_DEBUG_SELF_IR_RECEIPT_MODE="raw-spool-v1")
+    result = run_process_group_timeout([str(binary), str(raw_root), "raw"],
+                                      env=raw_environment, timeout=10)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_NATIVE_RAW_PROTOCOL_OK\n", "")
+    raw_link = json.loads((raw_dump / "link.json").read_text())
+    assert raw_link["schema"] == "pcc.indexed-input-link.v2"
+    assert raw_link["mode"] == "raw-spool-v1"
+    raw_record = {**record, "indexed_retention_format": "raw-spool-v1"}
+    assert read_first_recorded_failure(raw_dump, raw_record)["stage"] == "retained-hash"
+    # Execute the actual native directory intrinsics and invocation bounds
+    # for both edges of the separate raw count policy, not just host scandir.
+    raw_inventory = root / "raw-inventory"
+    raw_inventory.mkdir()
+    for index in range(258):
+        (raw_inventory / str(index)).write_bytes(b"")
+    result = run_process_group_timeout([str(binary), str(raw_inventory), "raw-inventory"],
+                                      env=raw_environment, timeout=10)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_RAW_INVENTORY_OK\n", "")
+    (raw_inventory / "extra").write_bytes(b"")
+    result = run_process_group_timeout([str(binary), str(raw_inventory), "inventory"],
+                                      env=raw_environment, timeout=10)
+    assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_INVENTORY_BOUND_OK\n", "")
+    for count in (64, 65):
+        count_root = root / f"raw-count-{count}"
+        count_root.mkdir()
+        count_dump = count_root / "dump"
+        count_dump.mkdir()
+        (count_root / "source.py").write_bytes((root / "source.py").read_bytes())
+        result = run_process_group_timeout([str(binary), str(count_root), "raw-count", str(count)],
+            env=dict(raw_environment, PCC_DEBUG_SELF_IR_DUMP_DIR=str(count_dump)), timeout=10)
+        assert (result.returncode, result.stdout, result.stderr) == (0, "INDEXED_RAW_COUNT_OK\n", "")
+        if count == 64:
+            manifest = json.loads((count_dump / "invocation.json").read_text())
+            assert manifest["count"] == 64
+            assert [row["index"] for row in manifest["modules"]] == list(range(64))
+        else:
+            failure = read_first_recorded_failure(count_dump, raw_record)
+            assert failure["reason"] == "module_inventory_limit"
+            assert failure["inventory_count"] == 262

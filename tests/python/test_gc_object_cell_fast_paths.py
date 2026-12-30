@@ -1,16 +1,12 @@
 """Allocation and terminal-free paths that trust what their caller proved.
 
-Specification: docs/project-intent.md (five-GC lifetime equality, exact
-provenance). pcc_gc_alloc publishes a cell the object allocator just handed
+Specification: docs/project-intent.md (exact provenance). pcc_gc_alloc publishes a cell the object allocator just handed
 out without re-validating it through the granule radix
-(pcc_allocator_object_publish_fresh); GC0's terminal free retires a cell its
+(pcc_allocator_object_publish_fresh); the terminal free retires a cell its
 predicate just found LIVE with one lifecycle CAS
-(pcc_allocator_object_retire_live); a GC1-GC3 registration finds the cell's
-record, span and number with one span lookup
-(pcc_allocator_object_cell_locate) and assigns its mark bit only when the bit
-differs (page-mark assignment). This drives the production runtime
-archive under all five collectors and checks the provenance each path
-publishes against the validating predicates.
+(pcc_allocator_object_retire_live). This drives the production runtime
+archive and checks the provenance each path publishes against the validating
+predicates.
 """
 
 from __future__ import annotations
@@ -38,7 +34,6 @@ HARNESS = r'''
     extern void *pcc_allocator_object_node_record_find(void *ptr);
     extern int64_t pcc_allocator_exact_object_cache[8192];
     extern int64_t pcc_gc_granule_is_object_start(void *ptr);
-    extern int64_t pcc_gc_page_mark_test(void *obj);
     extern int64_t pcc_gc_free_watch_end(void *record);
 
     static int cached(void *obj) {
@@ -131,10 +126,9 @@ def test_object_cell_fast_paths_publish_and_retire_exact_cells(
             capture_output=True, text=True, timeout=60,
         )
         assert built.returncode == 0, built.stdout + built.stderr
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(output)], capture_output=True, text=True, timeout=10,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert ran.returncode == 0, f"GC{backend}: {ran.stdout}{ran.stderr}"
-        assert ran.stdout == "fast-paths-ok\n"
+    ran = subprocess.run(
+        [str(output)], capture_output=True, text=True, timeout=10,
+        env=dict(os.environ),
+    )
+    assert ran.returncode == 0, f"{ran.stdout}{ran.stderr}"
+    assert ran.stdout == "fast-paths-ok\n"

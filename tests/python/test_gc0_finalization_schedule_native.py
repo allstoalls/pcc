@@ -81,8 +81,7 @@ def test_gc0_finalization_schedule_owned_native(tmp_path, explicit_owned_runtime
     for probe in ("0", "2"):
         result = run_process_group_timeout(
             [str(binary)], timeout=10, env=dict(
-                os.environ, PCC_GC_BACKEND="0",
-                PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe, PATH="",
+                os.environ, PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe, PATH="",
                 PCC_HOST_PYTHON="/nonexistent/host-python",
                 PCC_HOST_PCC="/nonexistent/host-pcc",
                 PCC_TEST_NO_NATIVE_PROVISIONING="1", PCC_NO_AUTO_PCC1="1",

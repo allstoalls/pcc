@@ -567,21 +567,19 @@ def test_exact_batch_boundary_with_native_owners_all_collectors(
         evidence["route_receipts"] = _route_receipts(route_log, route_offset, compile_test)
         save_receipt()
     receipt["binary"] = _file_identity(binary)
-    for collector in (0,):
-        completed = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(collector),
-                     PCC_EXPECT_NATIVE_ARENAS="1"),
-        )
-        (tmp_path / f"gc{collector}.stdout").write_text(completed.stdout)
-        (tmp_path / f"gc{collector}.stderr").write_text(completed.stderr)
-        receipt["gc_runs"].append({
-            "collector": collector, "returncode": completed.returncode,
-            "stdout": completed.stdout, "stderr": completed.stderr,
-        })
-        save_receipt()
-        assert completed.returncode == 0, (collector, completed.stdout, completed.stderr)
-        assert completed.stderr == ""
-        assert completed.stdout == reference.stdout
+    completed = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent", PCC_EXPECT_NATIVE_ARENAS="1"),
+    )
+    (tmp_path / "gc0.stdout").write_text(completed.stdout)
+    (tmp_path / "gc0.stderr").write_text(completed.stderr)
+    receipt["gc_runs"].append({
+        "collector": 0, "returncode": completed.returncode,
+        "stdout": completed.stdout, "stderr": completed.stderr,
+    })
+    save_receipt()
+    assert completed.returncode == 0, (completed.stdout, completed.stderr)
+    assert completed.stderr == ""
+    assert completed.stdout == reference.stdout
     request.node.user_properties.append(("batch_source_sha256", closure["source_sha256"]))
     request.node.user_properties.append(("batch_receipt", str(receipt_path)))

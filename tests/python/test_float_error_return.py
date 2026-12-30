@@ -75,8 +75,7 @@ def test_native_float_error_return_and_adapter(
     python_program_compiler(str(SOURCE), str(output), backend='self',
                             ir_scaffold_mode='on',
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == 'FLOAT_CAUGHT\nADAPTER_FLOAT_CAUGHT\n'
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == 'FLOAT_CAUGHT\nADAPTER_FLOAT_CAUGHT\n'

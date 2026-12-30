@@ -39,7 +39,6 @@ def _compile_and_collect_events(tmp_path: Path, source: str):
     log_path = tmp_path / "exception.jsonl"
     run_env = {
         **env,
-        "PCC_GC_BACKEND": "0",
         "PCC_LOG": "exception,refcount",
         "PCC_LOG_FORMAT": "json",
         "PCC_LOG_FILE": str(log_path),

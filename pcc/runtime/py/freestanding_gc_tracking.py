@@ -80,11 +80,11 @@ _NODE_BYTES: i64 = 40
 _POOL_LIMIT: i64 = 4096
 _TRACKED: i64 = 2
 # Node bit of a full collection in bounded stops
-# (freestanding_gc_backend0_incremental.py): the node lives in that cycle's
+# (freestanding_gc_cycle_incremental.py): the node lives in that cycle's
 # block, in no list, and is never recycled.
 _FULL_VIEW: i64 = 64
 
-pcc_gc_backend0_full_abort = extern("pcc_gc_backend0_full_abort", (), c_void)
+pcc_gc_cycle_full_abort = extern("pcc_gc_cycle_full_abort", (), c_void)
 
 
 @c_abi_export("pcc_gc_tracked_shard_address")
@@ -525,7 +525,7 @@ def py_gc_track(obj: c_ptr) -> None:
 # Exhaustion marks this log incomplete; the next already-requested young
 # collection uses the exact object flags instead. Saturation itself must
 # never request a collection.
-# Packed retired blocks from freestanding_gc_backend0_incremental.
+# Packed retired blocks from freestanding_gc_cycle_incremental.
 _HANDOVER_NEXT: i64 = 0
 _HANDOVER_COUNT: i64 = 8
 _HANDOVER_ITEMS: i64 = 16
@@ -554,7 +554,7 @@ define_thread_local_i32("pcc_tls_young_log_unbuffered", 0)
 # allocating spent most of their time in about fifteen such stops, up to
 # 0.4 s each). Other objects use pcc_gc_young_request_set/_requested: a
 # direct reference to another object's thread-local symbol is not portable.
-define_thread_local_i32("pcc_gc_backend0_young_request", 0)
+define_thread_local_i32("pcc_gc_cycle_young_request", 0)
 pcc_allocator_granule_object_slot = extern("pcc_allocator_granule_object_slot", (c_ptr,), c_ptr)
 _pcc_gc_granule_is_object_start = extern("pcc_gc_granule_is_object_start", (c_ptr,), c_int64)
 _pcc_gc_managed_pointer_index_contains = extern(
@@ -564,12 +564,12 @@ _pcc_gc_managed_pointer_index_contains = extern(
 
 @c_abi_export("pcc_gc_young_request_set")
 def pcc_gc_young_request_set(value: i64) -> None:
-    store_i32(global_addr("pcc_gc_backend0_young_request"), 0, value)
+    store_i32(global_addr("pcc_gc_cycle_young_request"), 0, value)
 
 
 @c_abi_export("pcc_gc_young_requested")
 def pcc_gc_young_requested() -> i64:
-    return load_i32(global_addr("pcc_gc_backend0_young_request"), 0)
+    return load_i32(global_addr("pcc_gc_cycle_young_request"), 0)
 
 
 @c_abi_export("pcc_gc_young_log_pace_full")
@@ -577,7 +577,7 @@ def _young_log_pace_full() -> None:
     if atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
         atomic_store_i32(global_addr("pcc_gc_full_slice_pending"), 0, 1, "release")
         atomic_store_i32(
-            global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release"
+            global_addr("pcc_gc_auto_step_pending"), 0, 1, "release"
         )
 
 
@@ -981,7 +981,7 @@ def _tracked_growth(tracked: i64) -> None:
         growth = live
     if tracked - live >= growth:
         atomic_store_i32(
-            global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release"
+            global_addr("pcc_gc_auto_step_pending"), 0, 1, "release"
         )
 
 
@@ -1065,7 +1065,7 @@ def _young_kept_in_middle() -> i64:
     """1 when the middle generation takes what this young collection keeps."""
     if atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
         return 0
-    return 1 if load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 1 else 0
+    return 1 if load_i32(global_addr("pcc_gc_cycle_young_request"), 0) == 1 else 0
 
 
 @c_abi_export("pcc_gc_tracked_materialize")
@@ -1097,7 +1097,7 @@ def pcc_gc_tracked_materialize() -> i64:
         # place. Objects that already have a node are skipped below.
         borrowed_young = 1
         outer_head = global_load_ptr("py_gc_head")
-    elif load_i32(global_addr("pcc_gc_backend0_young_request"), 0) != 0:
+    elif load_i32(global_addr("pcc_gc_cycle_young_request"), 0) != 0:
         # Admission outside the stop can race the beginning of a handover.
         # The view then leaves the incomplete piece out. After a lost log
         # the flags show its prefix too: any subset is safe to judge, and
@@ -1109,11 +1109,11 @@ def pcc_gc_tracked_materialize() -> i64:
     if required == _TRACKED and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
         # A complete view needs every tracked object as a node of its own:
         # a full collection in bounded stops gives up its nodes first.
-        pcc_gc_backend0_full_abort()
+        pcc_gc_cycle_full_abort()
     # While a full collection has its nodes in the index, the middle
     # generation stays as it is: an object can have one node only.
     middle: i64 = 0
-    if (required != _TRACKED and load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 2
+    if (required != _TRACKED and load_i32(global_addr("pcc_gc_cycle_young_request"), 0) == 2
             and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") == 0):
         middle = 1
     if (required != _TRACKED
@@ -1121,7 +1121,7 @@ def pcc_gc_tracked_materialize() -> i64:
         # The logged inputs are stable under this stop. Validate and index
         # once, without a count pass or an intermediate array of addresses.
         atomic_store_i32(global_addr("pcc_gc_tracking_materialized"), 0, 1, "release")
-        if (load_i32(global_addr("pcc_gc_backend0_young_request"), 0) != 3
+        if (load_i32(global_addr("pcc_gc_cycle_young_request"), 0) != 3
                 and ptr_is_null(global_load_ptr("pcc_gc_young_handover_blocks")) != 0
                 and atomic_load_i32(global_addr("pcc_gc_full_handover_active"), 0, "acquire") == 0):
             # Every object with the young flag is in the log now, or joins it.

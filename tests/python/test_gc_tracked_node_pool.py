@@ -72,10 +72,9 @@ def test_tracking_node_pool_is_bounded_and_reusable(
 ):
     port = _build(tmp_path, "tracked_pool_port", pcc_runtime_archive)
     expected = "pool:4096,drain:0,reuse:1\n"
-    for backend in (0,):
-        env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
-        port_result = subprocess.run(
-            [str(port)], capture_output=True, text=True, timeout=30, env=env
-        )
-        assert port_result.returncode == 0, port_result.stderr
-        assert port_result.stdout == expected
+    env = {**os.environ}
+    port_result = subprocess.run(
+        [str(port)], capture_output=True, text=True, timeout=30, env=env
+    )
+    assert port_result.returncode == 0, port_result.stderr
+    assert port_result.stdout == expected

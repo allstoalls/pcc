@@ -32,7 +32,7 @@ RUNTIME = Path(__file__).resolve().parents[2] / "pcc" / "runtime" / "py"
 TRACKING = RUNTIME / "freestanding_gc_tracking.py"
 STATE = RUNTIME / "freestanding_gc_state.py"
 PY_OBJ = RUNTIME / "py_obj.py"
-NAME = "pcc_gc_backend0_young_request"
+NAME = "pcc_gc_cycle_young_request"
 
 
 def _module_calls(path: Path, function: str | None = None) -> list[ast.Call]:

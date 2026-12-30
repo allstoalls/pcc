@@ -42,7 +42,7 @@ pcc_resume_world = extern("pcc_resume_world", (), c_int64)
 pcc_thread_safepoint = extern("pcc_thread_safepoint", (), c_void)
 pcc_gc_default_table_lock = extern("pcc_gc_default_table_lock", (), c_void)
 pcc_gc_default_table_unlock = extern("pcc_gc_default_table_unlock", (), c_void)
-pcc_gc_backend0_full_abort = extern("pcc_gc_backend0_full_abort", (), c_void)
+pcc_gc_cycle_full_abort = extern("pcc_gc_cycle_full_abort", (), c_void)
 pcc_gc_tracked_count_flush = extern("pcc_gc_tracked_count_flush", (), c_void)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 pcc_allocator_object_cells_enumerate_slice = extern(
@@ -133,7 +133,7 @@ def _change(freeze: i64) -> None:
         # A finalizer or a callback of a collection finds its nodes here: the
         # generations stay then as they are.
         if atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
-            pcc_gc_backend0_full_abort()
+            pcc_gc_cycle_full_abort()
         pcc_gc_tracked_count_flush()
         moved: i64 = 0
         if freeze != 0:

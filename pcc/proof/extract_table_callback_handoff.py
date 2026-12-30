@@ -62,10 +62,10 @@ def translate(root=ROOT):
                and isinstance(s.target, ast.Name) and s.target.id == "_THREAD_RELEASED_DEPTH"]
     if len(offsets) != 1 or not isinstance(offsets[0], ast.Constant) or offsets[0].value != 232:
         raise ValueError("changed released-world record field")
-    every_release_is_restored(ast.parse((root / "freestanding_gc_backend0_collector.py").read_text()))
+    every_release_is_restored(ast.parse((root / "freestanding_gc_cycle_collector.py").read_text()))
     # Verify both the unique all-depth operations and their exact input token
     # are projected inside the actual callback schedule.
-    schedule.translate(root / "freestanding_gc_backend0_collector.py")
+    schedule.translate(root / "freestanding_gc_cycle_collector.py")
     return '''"""Actual finite table-depth unlock/reacquire loop projections.
 
 The acquired table depth is read once under owner identity; the source loops

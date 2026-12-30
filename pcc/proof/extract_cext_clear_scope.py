@@ -8,31 +8,31 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized,validate_bindings
 
 ROOT=Path(extract.RUNTIME)
-PINS={'freestanding_gc_backend0_collector.py': {'_collect': '6bd99244e4bbbe4090f58fd312cecb1dc3368f45d44fcbde23ea56acd4cb3f64',
-                                           '_rearm_raw_weak_candidates': 'a7974ac606b0ecfdf8cc9e9fcae4a6f514a1be74613532e3a03f35ac63bc0874',
-                                           '_recheck_batch_mode': '14155a130eae1b1236f45aa3dcca1f02b483d7cc720e62469f5aea0fe5fcd1a4',
-                                           '_pending_finalizer_index': '947276899ceee36d87236a25f4d94170a88566f5b55fe90423bf2e9fd160dae3',
-                                           '_settle_value_only_clear': 'd462b5219ab869996fa7b7a766d6a11fabf3811bfd38815f0603c0bc7e95f641',
-                                           '_capture_callback_holds': 'a4835a2e3bf9f2e8d7c27fd0005379835fe960d1a09796d2f8e87899ba0372ee',
-                                           '_revalidate_callback_holds': '40a3339623dee6947efe14767441d20aa21d5dec2354390b9f4c05003dbfb43b',
-                                           '_recheck_batch': 'a251f1284cb1f16ee6a25e7e4b48a48871c1a948137e4fae4eb472ea85012b49',
-                                           '_append_dropped_holds': '0a5557aa340ac019b3a1d107299ab0a2c814959e0464296a0ebd41073d530585',
-                                           '_settle_late_finalizers': '86c54f385b7e6894c96a48fe0489de22a8cad32ba6bc6e4c4c27a0a1aa6626b3'},
- 'freestanding_gc_backend0_slots.py': {'pcc_gc_backend0_cext_edge_mode': '7e9697f196ca34c852c03a1d8b09607cf80895df5cd60682df32808131b873f7',
-                                       '_readonly_edges': '27ce3499b3260b803de4fce2cfe210cf6bd0ed338545600b7f374a84a814c2d7',
-                                       '_subtract_value': '695ed90dc08f1d54cd6b577f26e0a6fb2e179c4972f9e819ac9f992658d9ae70',
-                                       '_mark_value': '981cbd8e8f51caf0dc5fbdfd7d9dfb7527276b7afc1c1a9a337d3b63436842b5',
-                                       'pcc_gc_backend0_subtract_slot': '4056b102444e9e417f8377dc6c9fe32559318aa15b9e72bd7dc7476a2dde61c0',
-                                       'pcc_gc_backend0_mark_slot': 'ff5bbbb1958e2d0edf7d0bd2a02cce8b12d4c38f38b3221ece0541711dbbac83'},
+PINS={'freestanding_gc_cycle_collector.py': {'_collect': '252e5a6a3a9e3dc7429c7f93b710c6ac468c86a2d1b41d1dce595d1f1247b622',
+                                           '_rearm_raw_weak_candidates': 'c536e2cdd95e6300fb61d9a0b7710e7322a7f2af4197d517f3fb12c4a5f1c21f',
+                                           '_recheck_batch_mode': '2f81ae79655399d52c79fe5af9807166fcb27600495cad06edcf1abcdc2acddb',
+                                           '_pending_finalizer_index': '3c81071f15f8e8afa41c6fd234b3247bc4f8b20d583ff33edae42a1daec84341',
+                                           '_settle_value_only_clear': '277f448f9c22c9a936891ae7696a349c0075af234418aeaa6ea4c0b95c15da8e',
+                                           '_capture_callback_holds': '1a66d0f2ca6b9572816ddb83492647f05c69dbfc3d4df2bbd669008b30b15179',
+                                           '_revalidate_callback_holds': 'ef2072c8fc2b3421a1e999df54c4e4ee2418e1d92116fe51a82f28066ef7d948',
+                                           '_recheck_batch': '4e021fd845acea30a02caa8cf9d54a8ebda7f60b4417578f67f7cdd1855cc129',
+                                           '_append_dropped_holds': '91c703b1839cd9f304f9b11d26f790493946442d74f15fb953be10e44dcd7671',
+                                           '_settle_late_finalizers': 'cdac96c5c9c1fd45c5670782e2461dc7e6a6834473570033c1484b079b37cd71'},
+ 'freestanding_gc_cycle_slots.py': {'pcc_gc_cycle_cext_edge_mode': 'dfc16e0c613f68afe3e71d4f73b699a2d733ca81b708b5d98ec8672546e27116',
+                                       '_readonly_edges': '4d97ee1f155254c5d777b8d0beef60579386e8d8ca943c25f18ef85754f9cbfa',
+                                       '_subtract_value': '5bba3b153ff33c4c97d212b05484824012980c659128184c2517bfda2d3c60b8',
+                                       '_mark_value': 'b38dc85d29c40cdf3bece66362e2766d293e2b93015f571e0757bd8f93d19ec0',
+                                       'pcc_gc_cycle_subtract_slot': '1932174b17e7ee1c169ff1c83bf8d09aadd14420d5f03bf8d01182fe6590b9bd',
+                                       'pcc_gc_cycle_mark_slot': '77143f487bd11050f1f6b6e1ef380f0b17f4bec6fc55f99895644c4cf95b8fba'},
  'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_readonly_edges': '4fa4f3e18dd245ddc4f240cbc9c7b783b8fd998503ca956b1cedcba3e9224616',
                                      'pcc_gc_visit_object_slots': '876dcf9671289a38d5cdc38468a68b570254e8e1115e01f4846008d0ff4d8af7'},
  'py_capi_object_runtime.py': {'pcc_capi_cext_clear_pending': 'b0f016b14e511b5bfa6c68bc0355e1e7daf017545fb06ce2afbdbd0fd9cd3846',
                                'pcc_capi_clear_cext_object': '57b0c87e00dd1edf0fc991992e2e91599ad7b99f6378fff5dbcc5c342d9c9e4b'},
- 'py_weakref.py': {'_clear_gc0_late_targets': '6686ec10f78145075376d4a287b180effa5b9bfa56db9ca064e47e4fcf1447bb',
+ 'py_weakref.py': {'_clear_gc0_late_targets': 'b86f7bbec1ad2dce91508e4a523adbc1e72f528ae1602e105c9a2bef472a50aa',
                     'py_weakref_clear_gc0_candidates_open': '7a43338d4aa5a7fb8b888657667c76f28a92a1951525e6e8701987beca57fc1a',
                     'py_weakref_clear_gc0_candidates': '9528e30a66799e3734005d90f8289349212e1b21d4b95f9f06b75ceca7f338d6'},
- 'freestanding_gc_sweep_slots.py': {'pcc_gc_backend0_clear_slot': '9530080943640aead7be7f1ab1d5e372fa9bd17294c509d441c1e9abebbe73bf',
-                                    'pcc_gc_backend0_direct_dispose_tag': '6a1143d37482ccdf593008e5b625c725b373a9af1e2f7d6e5139e994e0fbb015'}}
+ 'freestanding_gc_sweep_slots.py': {'pcc_gc_cycle_clear_slot': '236d6d7346065a18417de128a3b6c9ec7cfaafb8f83d5fd745d642c2369c8f81',
+                                    'pcc_gc_cycle_direct_dispose_tag': '2954fc9e5b7c3a5f721d107177a8714acf0e69c66b8e3bc4752a278650c02898'}}
 
 def translate(root=ROOT):
     root=Path(root)
@@ -44,7 +44,7 @@ def translate(root=ROOT):
                 raise ValueError("unsupported extension clear scope: "+name)
     # Bind the phase sequence to the actual inner callback block, rather
     # than inferring writable ownership from an addressless report.
-    collector=ast.parse((root/"freestanding_gc_backend0_collector.py").read_text())
+    collector=ast.parse((root/"freestanding_gc_cycle_collector.py").read_text())
     helper=function(collector,"_settle_value_only_clear")
     blocks=[n.body for n in ast.walk(helper) if isinstance(n,ast.If)
             and any(ast.unparse(x)=="pcc_capi_clear_cext_object(load_ptr(record, _CALLBACK_OBJECT))" for x in n.body)]

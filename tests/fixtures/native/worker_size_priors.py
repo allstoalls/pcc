@@ -86,7 +86,7 @@ def allocate(size):
 
 def check_owner():
     assert sys.implementation.name == os.environ["PCC_TEST_RESOURCE_OWNER"]
-    assert workers._worker_collector() == int(os.environ["PCC_GC_BACKEND"])
+    assert workers._worker_collector() == 0
 
 
 def child(root, case, index, growth, diagnostics):

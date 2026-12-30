@@ -42,7 +42,7 @@ def test_gc_backend_capability_flags_match_design_intent():
     runtime = ROOT / "pcc/runtime/py"
     collection = (runtime / "freestanding_gc_public_collection.py").read_text()
     state = (runtime / "freestanding_gc_state.py").read_text()
-    incremental = (runtime / "freestanding_gc_backend0_incremental.py").read_text()
+    incremental = (runtime / "freestanding_gc_cycle_incremental.py").read_text()
     assert 'backend: i64 = 0' in collection
     assert 'store_i32(global_addr("pcc_gc_backend_selected"), 0, backend)' in collection
     assert 'define_global_i32("pcc_gc_full_concurrent", 2)' in state

@@ -132,13 +132,12 @@ def test_object_cells_use_side_words_and_foreign_keys_use_the_hash(
         capture_output=True, text=True, timeout=60,
     )
     assert built.returncode == 0, built.stdout + built.stderr
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(output)], capture_output=True, text=True, timeout=10,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert ran.returncode == 0, f"GC{backend}: {ran.stdout}{ran.stderr}"
-        assert ran.stdout == "side-slots-ok\n"
+    ran = subprocess.run(
+        [str(output)], capture_output=True, text=True, timeout=10,
+        env=dict(os.environ),
+    )
+    assert ran.returncode == 0, f"{ran.stdout}{ran.stderr}"
+    assert ran.stdout == "side-slots-ok\n"
 
 
 EVERY_CELL = r'''

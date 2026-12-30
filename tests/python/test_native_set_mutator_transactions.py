@@ -109,11 +109,10 @@ def test_two_threads_exhaust_and_replace_the_same_public_set(tmp_path: Path, pcc
     assert reference.returncode == 0 and not reference.stderr, reference.stderr
     assert reference.stdout.splitlines() == ["0 True", "[39, 40, 41] ['complete']", "True 0", "empty pop"]
     compile_python(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        run = subprocess.run([str(binary)], text=True, capture_output=True, timeout=15,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert run.returncode == 0 and not run.stderr, (gc, run.returncode, run.stderr)
-        assert run.stdout == reference.stdout, (gc, run.stdout)
+    run = subprocess.run([str(binary)], text=True, capture_output=True, timeout=15,
+                         env=dict(os.environ))
+    assert run.returncode == 0 and not run.stderr, (run.returncode, run.stderr)
+    assert run.stdout == reference.stdout, run.stdout
 
 
 
@@ -216,7 +215,7 @@ run()
     assert ref.returncode == 0 and ref.stdout.strip() == "2 False 1 True", (ref.stdout, ref.stderr)
     compile_python(str(source), str(exe), backend="self", runtime_archive=str(pcc_runtime_archive))
     run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=15,
-                         env=dict(os.environ, PCC_GC_BACKEND="0"))
+                         env=dict(os.environ))
     assert run.returncode == 0 and run.stdout == ref.stdout and not run.stderr, (run.stdout, run.stderr)
 
 
@@ -263,8 +262,7 @@ def test_public_pop_and_clear_keep_original_method_result_and_error(tmp_path: Pa
     assert ref.returncode == 0 and not ref.stderr, ref.stderr
     assert ref.stdout.splitlines() == ["True 31", "32", "33", "True", "original key error", "35 0"]
     compile_python(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert run.returncode == 0 and not run.stderr, (backend, run.stdout, run.stderr)
-        assert run.stdout == ref.stdout, (backend, run.stdout)
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
+                         env=dict(os.environ))
+    assert run.returncode == 0 and not run.stderr, (run.stdout, run.stderr)
+    assert run.stdout == ref.stdout, run.stdout

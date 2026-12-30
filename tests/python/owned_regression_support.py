@@ -490,7 +490,6 @@ def assert_owned_program(
         PATH="",
     )
     environment.pop("LC_ALL", None)
-    environment.pop("PCC_GC_BACKEND", None)
     if provenance_probe is not None:
         environment["PCC_GC_REFCOUNT_PROVENANCE_PROBE"] = provenance_probe
     result = _record_execution(

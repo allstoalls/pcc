@@ -106,7 +106,7 @@ def test_decoder_exhaustive_native_owned_c(tmp_path, threaded_pcc_runtime_archiv
     # A raw scalar/span control on GC0. The managed encoding programs test
     # the actual source/output lifetime and exceptions separately on GC0–4.
     run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                         env=dict(os.environ, PCC_GC_BACKEND="0", PATH="/nonexistent"))
+                         env=dict(os.environ, PATH="/nonexistent"))
     (tmp_path / "stdout").write_text(run.stdout)
     (tmp_path / "stderr").write_text(run.stderr)
     assert run.returncode == 0 and run.stderr == "" and run.stdout == "UTF8_ALL_CODEPOINTS_OK\n", (run.returncode, run.stdout, run.stderr)
@@ -172,9 +172,8 @@ def test_managed_encoding_bytes_and_exception_payload_all_gc(tmp_path, threaded_
     binary = source.with_suffix("")
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in (0,):
-        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_MINOR_ALLOC_MAX="4096", PATH="/nonexistent"))
-        (tmp_path / ("contract-gc" + str(backend) + ".stdout")).write_text(run.stdout)
-        (tmp_path / ("contract-gc" + str(backend) + ".stderr")).write_text(run.stderr)
-        assert run.returncode == 0 and run.stderr == "" and run.stdout == reference.stdout, (backend, run.returncode, run.stdout, run.stderr)
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                         env=dict(os.environ, PCC_GC_MINOR_ALLOC_MAX="4096", PATH="/nonexistent"))
+    (tmp_path / ("contract-gc0.stdout")).write_text(run.stdout)
+    (tmp_path / ("contract-gc0.stderr")).write_text(run.stderr)
+    assert run.returncode == 0 and run.stderr == "" and run.stdout == reference.stdout, (run.returncode, run.stdout, run.stderr)

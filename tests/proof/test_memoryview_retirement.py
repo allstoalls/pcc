@@ -14,11 +14,11 @@ def test_source_current():
     ("py_memoryview_runtime.py","py_gc_track(view)","pass"),
     ("py_memoryview_runtime.py","pcc_gc_store_field_ptr(view, slot, null())","pcc_gc_store_ptr(view, slot, null())"),
     ("py_memoryview_runtime.py","store_i64(storage, PYBYTEARRAYOBJECT_EXPORTS_OFFSET, exports - 1)","pass"),
-    ("freestanding_gc_backend0_collector.py","count = _filter_exported_views(unreachable, count)","pass"),
-    ("freestanding_gc_backend0_collector.py","_prepare_memoryview_exports(unreachable, count)","pass"),
-    ("freestanding_gc_backend0_collector.py","count = _filter_exported_views(unreachable, count)\n    raw_seen: i64 = pcc_gc_backend0_cext_edge_mode(0)", "raw_seen: i64 = pcc_gc_backend0_cext_edge_mode(0)\n    count = _filter_exported_views(unreachable, count)"),
-    ("freestanding_gc_backend0_collector.py","pcc_gc_backend0_mark_reachable(obj)\n                    result = -1","result = -1"),
-    ("freestanding_gc_backend0_incremental.py",'or tag == abi_constant("object.type.memoryview")',''),
+    ("freestanding_gc_cycle_collector.py","count = _filter_exported_views(unreachable, count)","pass"),
+    ("freestanding_gc_cycle_collector.py","_prepare_memoryview_exports(unreachable, count)","pass"),
+    ("freestanding_gc_cycle_collector.py","count = _filter_exported_views(unreachable, count)\n    raw_seen: i64 = pcc_gc_cycle_cext_edge_mode(0)", "raw_seen: i64 = pcc_gc_cycle_cext_edge_mode(0)\n    count = _filter_exported_views(unreachable, count)"),
+    ("freestanding_gc_cycle_collector.py","pcc_gc_cycle_mark_reachable(obj)\n                    result = -1","result = -1"),
+    ("freestanding_gc_cycle_incremental.py",'or tag == abi_constant("object.type.memoryview")',''),
     ("py_capi_buffer_runtime.py","return pcc_memoryview_over_strided_items(","return py_memoryview_over_items("),
 ])
 def test_source_mutation(tmp_path,filename,old,new):

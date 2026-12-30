@@ -526,7 +526,7 @@
    "tests/python/test_freestanding_cbrt.py": 1402,
    "tests/python/test_freestanding_complex_trig.py": 918,
    "tests/python/test_freestanding_exp2.py": 503,
-   "tests/python/test_freestanding_gc_backend0_collector.py": 74,
+   "tests/python/test_freestanding_gc_cycle_collector.py": 74,
    "tests/python/test_freestanding_gc_external_resource.py": 84,
    "tests/python/test_freestanding_gc_frame_registry.py": 410,
    "tests/python/test_freestanding_gc_index_table.py": 250,

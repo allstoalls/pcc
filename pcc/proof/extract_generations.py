@@ -3,7 +3,7 @@
 ``python -m pcc.proof.extract_generations`` reads ``_gc_generation_due`` of
 ``py_obj.py`` and what ``freestanding_gc_tracking.py``,
 ``freestanding_gc_young_sieve.py`` and
-``freestanding_gc_backend0_incremental.py`` do with the middle generation, and
+``freestanding_gc_cycle_incremental.py`` do with the middle generation, and
 prints ``pcc/proof/generations_source.py``. A test repeats this.
 
 This translator is trusted. It writes ``due`` from the statements of the
@@ -21,7 +21,7 @@ import sys
 
 from pcc.proof.ways import RUNTIME, Unsupported, functions_of, statements
 
-OBJECTS, TRACKING, FULL = "py_obj.py", "freestanding_gc_tracking.py", "freestanding_gc_backend0_incremental.py"
+OBJECTS, TRACKING, FULL = "py_obj.py", "freestanding_gc_tracking.py", "freestanding_gc_cycle_incremental.py"
 SIEVE = "freestanding_gc_young_sieve.py"
 WHOLE = {
     "_middle_note": """
@@ -80,7 +80,7 @@ return total
     "_young_kept_in_middle": """
 if atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0:
     return 0
-return 1 if load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 1 else 0
+return 1 if load_i32(global_addr("pcc_gc_cycle_young_request"), 0) == 1 else 0
 """,
 }
 #: The numbers that ``_gc_generation_due`` compares, by the expressions that read them.
@@ -107,7 +107,7 @@ if ptr_is_null(obj) == 0:
             _middle_note(obj)
 """
 TAKES = """
-if (required != _TRACKED and load_i32(global_addr("pcc_gc_backend0_young_request"), 0) == 2
+if (required != _TRACKED and load_i32(global_addr("pcc_gc_cycle_young_request"), 0) == 2
         and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") == 0):
     middle = 1
 """
@@ -147,7 +147,7 @@ WRITES = {
     (TRACKING, "_middle_note"), (TRACKING, "pcc_gc_middle_drop"), (TRACKING, "_middle_rejoin"),
     (OBJECTS, "_gc_maybe_auto_collect"), (SIEVE, "pcc_gc_young_sieve"),
 }
-WORDS = ("pcc_gc_middle_blocks", "pcc_gc_backend0_middle_collections")
+WORDS = ("pcc_gc_middle_blocks", "pcc_gc_cycle_middle_collections")
 
 
 def normal(text):

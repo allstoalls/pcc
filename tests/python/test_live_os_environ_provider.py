@@ -606,51 +606,50 @@ def test_live_os_environ_native_five_gc(
         pytest.fail('Compiler output has no ELF, Mach-O, or PE executable magic')
     receipt['status'] = 'NATIVE_RUNNING'
     receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
-    for backend in (0,):
-        log_path = tmp_path / ('gc' + str(backend) + '.gc.jsonl')
-        environment = dict(
-            os.environ, PCC_GC_BACKEND=str(backend), PATH='',
-            PCC_LOG='gc', PCC_LOG_FORMAT='json', PCC_LOG_FILE=str(log_path),
-            PCC_TEST_NO_NATIVE_PROVISIONING='1', PCC_NO_AUTO_PCC1='1',
-            PCC_HOST_PYTHON='/nonexistent/host-python', PCC_HOST_PCC='/nonexistent/host-pcc',
-            PCC_GC_REFCOUNT_PROVENANCE_PROBE='2',
-        )
-        environment.pop('LC_ALL', None)
-        row = {
-            'requested_gc': backend,
-            'observed_gc': [],
-            'gc_log': str(log_path),
-            'status': 'RUNNING',
-            'errors': [],
-        }
-        try:
-            result = _record_execution(tmp_path, 'gc' + str(backend), [str(binary)], environment)
-            row.update(result)
-            assert (result['returncode'], result['stdout'], result['stderr']) == (
-                0, _expected(scenario), '',
-            ), result
-        except Exception as error:
-            row['errors'].append(type(error).__name__ + ': ' + str(error))
-            # Preserve each collector's original assertions and execute every
-            # other collector even after a failure or timeout.
-            if 'returncode' not in row:
-                row.update(
-                    command=[str(binary)], returncode=None,
-                    stdout=_error_output(getattr(error, 'stdout', None)),
-                    stderr=_error_output(getattr(error, 'stderr', None)),
-                )
-                (tmp_path / ('gc' + str(backend) + '.stdout')).write_text(row['stdout'])
-                (tmp_path / ('gc' + str(backend) + '.stderr')).write_text(row['stderr'])
-        try:
-            row['observed_gc'] = _observed_collectors(log_path)
-            row['gc_log_sha256'] = hashlib.sha256(log_path.read_bytes()).hexdigest()
-            assert row['observed_gc'] == [backend], row['observed_gc']
-        except Exception as error:
-            row['errors'].append(type(error).__name__ + ': ' + str(error))
-        row['status'] = 'FAIL' if row['errors'] else 'PASS'
-        (tmp_path / ('gc' + str(backend) + '.json')).write_text(json.dumps(row, indent=2) + '\n')
-        receipt['executions'].append(row)
-        receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
+    log_path = tmp_path / ("gc0.gc.jsonl")
+    environment = dict(
+        os.environ, PATH='',
+        PCC_LOG='gc', PCC_LOG_FORMAT='json', PCC_LOG_FILE=str(log_path),
+        PCC_TEST_NO_NATIVE_PROVISIONING='1', PCC_NO_AUTO_PCC1='1',
+        PCC_HOST_PYTHON='/nonexistent/host-python', PCC_HOST_PCC='/nonexistent/host-pcc',
+        PCC_GC_REFCOUNT_PROVENANCE_PROBE='2',
+    )
+    environment.pop('LC_ALL', None)
+    row = {
+        'requested_gc': 0,
+        'observed_gc': [],
+        'gc_log': str(log_path),
+        'status': 'RUNNING',
+        'errors': [],
+    }
+    try:
+        result = _record_execution(tmp_path, 'gc' + "0", [str(binary)], environment)
+        row.update(result)
+        assert (result['returncode'], result['stdout'], result['stderr']) == (
+            0, _expected(scenario), '',
+        ), result
+    except Exception as error:
+        row['errors'].append(type(error).__name__ + ': ' + str(error))
+        # Preserve each collector's original assertions and execute every
+        # other collector even after a failure or timeout.
+        if 'returncode' not in row:
+            row.update(
+                command=[str(binary)], returncode=None,
+                stdout=_error_output(getattr(error, 'stdout', None)),
+                stderr=_error_output(getattr(error, 'stderr', None)),
+            )
+            (tmp_path / ("gc0.stdout")).write_text(row['stdout'])
+            (tmp_path / ("gc0.stderr")).write_text(row['stderr'])
+    try:
+        row['observed_gc'] = _observed_collectors(log_path)
+        row['gc_log_sha256'] = hashlib.sha256(log_path.read_bytes()).hexdigest()
+        assert row['observed_gc'] == [0], row['observed_gc']
+    except Exception as error:
+        row['errors'].append(type(error).__name__ + ': ' + str(error))
+    row['status'] = 'FAIL' if row['errors'] else 'PASS'
+    (tmp_path / ("gc0.json")).write_text(json.dumps(row, indent=2) + '\n')
+    receipt['executions'].append(row)
+    receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
     failures = [row for row in receipt['executions'] if row['status'] != 'PASS']
     receipt['status'] = 'NATIVE_EXECUTION_FAILED' if failures else 'PASS'
     receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')

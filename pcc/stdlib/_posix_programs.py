@@ -115,7 +115,7 @@ def _start_program(paths, arguments, environment, steps=(), report=-1):
 
 
 _live_threads = extern("pcc_thread_live_count", (), c_int64)
-_collector_state = extern("pcc_gc_backend0_full_counter", (c_int64,), c_int64)
+_collector_state = extern("pcc_gc_cycle_full_counter", (c_int64,), c_int64)
 _fork_process = extern("pcc_posix_fork", (), c_int64)
 _signals_after_fork = extern("py_signal_after_fork", (), c_void)
 _imports_after_fork = extern("py_compiled_imports_after_fork", (), c_void)

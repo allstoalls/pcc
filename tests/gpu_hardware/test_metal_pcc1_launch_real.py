@@ -7371,7 +7371,6 @@ def test_level5_pcc1_compiled_program_runs_real_runtime_source_copy(tmp_path):
 
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env.pop("PCC_GC_BACKEND", None)
     build = subprocess.run(
         [
             str(pcc1),

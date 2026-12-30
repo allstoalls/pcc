@@ -502,7 +502,6 @@ def _stage_environment(gc_backend, jobs=1, rss_limit=17179869184):
     """Qualification always completes compilation in the supervised process."""
     _require_current_collector(gc_backend)
     environment = os.environ.copy()
-    environment.pop("PCC_GC_BACKEND", None)
     environment.pop("LC_ALL", None)
     environment.pop("PCC_STAGE2_EXPORT_EVIDENCE_DIR", None)
     # Stage2 sampling launch identity must never reach another stage/canary.

@@ -1,7 +1,7 @@
 """Which young objects a collection has to judge at all.
 
 Most young collections find no garbage, and the exact verdict of
-``freestanding_gc_backend0_collector.py`` costs a node, two walks over the
+``freestanding_gc_cycle_collector.py`` costs a node, two walks over the
 slots and two lookups for each reference before it can say so. The sieve asks
 the same question with one word for each object, in the stopped world:
 

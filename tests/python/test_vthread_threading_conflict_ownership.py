@@ -388,15 +388,14 @@ def test_native_lazy_conflicts_match_frozen_context_and_cpython(tmp_path, pcc_ru
     expected_wire = wire.read_bytes()
     compiler_program_compiler(str(source), str(executable), backend="self",
                             runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on")
-    for collector in ("0",):
-        wire = tmp_path / f"native_gc{collector}.wire"
-        result = subprocess.run([str(executable), str(wire)], cwd=tmp_path,
-                                env={**os.environ, "PCC_GC_BACKEND": collector},
-                                capture_output=True, text=True, timeout=30)
-        assert result.returncode == 0, (collector, result.stdout, result.stderr)
-        assert result.stderr == "", collector
-        assert result.stdout == reference.stdout, collector
-        assert wire.read_bytes() == expected_wire, collector
+    wire = tmp_path / "native_gc0.wire"
+    result = subprocess.run([str(executable), str(wire)], cwd=tmp_path,
+                            env={**os.environ},
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout == reference.stdout
+    assert wire.read_bytes() == expected_wire
 
 
 # Frozen b21016a context; only the function name differs.

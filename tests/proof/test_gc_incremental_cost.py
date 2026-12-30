@@ -28,9 +28,9 @@ def altered(tmp_path,file,old,new):
 
 
 @pytest.mark.parametrize("file,old,new",[
-    ("freestanding_gc_backend0_incremental.py","if _time_up(deadline) != 0:","if False:"),
-    ("freestanding_gc_backend0_incremental.py","if load_i64(state, _STATE_PIECE_ITEMS) >= _PIECE_ITEMS:","if load_i64(state, _STATE_PIECE_ITEMS) >= 1:"),
-    ("freestanding_gc_backend0_incremental.py","    start: i64 = pcc_platform_monotonic_us()\n    result: i64 = 0","    start: i64 = 0\n    result: i64 = 0"),
+    ("freestanding_gc_cycle_incremental.py","if _time_up(deadline) != 0:","if False:"),
+    ("freestanding_gc_cycle_incremental.py","if load_i64(state, _STATE_PIECE_ITEMS) >= _PIECE_ITEMS:","if load_i64(state, _STATE_PIECE_ITEMS) >= 1:"),
+    ("freestanding_gc_cycle_incremental.py","    start: i64 = pcc_platform_monotonic_us()\n    result: i64 = 0","    start: i64 = 0\n    result: i64 = 0"),
     ("freestanding_gc_object_slots.py","while cursor < total and examined < limit:","while cursor < total:"),
     ("freestanding_gc_tracking.py","return 1 if stay * 2 <= entries else 0","return 1 if stay <= entries else 0"),
     ("py_obj.py","    more: int = 8","    more: int = 80"),
@@ -41,7 +41,7 @@ def test_changed_source_refused(tmp_path,file,old,new):
 
 
 @pytest.mark.parametrize("file,old,new",[
-    ("freestanding_gc_backend0_incremental.py","_SLOT_BATCH: i64 = 128","_SLOT_BATCH: i64 = 256"),
+    ("freestanding_gc_cycle_incremental.py","_SLOT_BATCH: i64 = 128","_SLOT_BATCH: i64 = 256"),
     ("freestanding_gc_tracking.py","_YOUNG_LOG_MAX_CHUNKS: i64 = 128","_YOUNG_LOG_MAX_CHUNKS: i64 = 256"),
 ])
 def test_different_limit_cannot_inhabit_original_theorem(tmp_path,file,old,new):

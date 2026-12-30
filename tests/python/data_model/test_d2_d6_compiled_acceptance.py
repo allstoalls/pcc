@@ -22,7 +22,6 @@ def _compile_and_run(tmp_path: Path, source: str, *, backend: str = "0") -> list
         **runtime_options,
     )
     env = os.environ.copy()
-    env["PCC_GC_BACKEND"] = backend
     proc = subprocess.run(
         [str(exe)],
         text=True,

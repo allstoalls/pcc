@@ -100,7 +100,6 @@ def test_pressure_executes_at_legal_gates_on_every_collector(pressure_binary, ba
     binary, expected = pressure_binary
     result = subprocess.run(
         [str(binary)], capture_output=True, text=True, timeout=30,
-        env=dict(os.environ, PATH='/nonexistent', PCC_GC_BACKEND=str(backend),
-                 PCC_GC4_TRACING_ONLY='0', PCC_GC_TRACING_ONLY=str(tracing)),
+        env=dict(os.environ, PATH='/nonexistent', PCC_GC4_TRACING_ONLY='0', PCC_GC_TRACING_ONLY=str(tracing)),
     )
     assert (result.returncode, result.stdout, result.stderr) == (0, expected, ''), (backend, tracing)

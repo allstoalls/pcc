@@ -74,11 +74,9 @@ pytestmark = pytest.mark.pcc_gate(probe="pcc1")
         ),
     ],
 )
-@pytest.mark.parametrize("gc_backend", ["0", "1", "2", "3", "4"])
 def test_bootstrap_stage_cli_starts_under_gc_backend(
     stage_name: str,
     binary: Path | None,
-    gc_backend: str,
 ) -> None:
     """Bootstrapped compiler stages must start and exit cleanly under every
     selectable runtime GC backend.
@@ -91,7 +89,6 @@ def test_bootstrap_stage_cli_starts_under_gc_backend(
         pytest.fail(f"No {stage_name} binary found on disk")
     env = {
         **os.environ,
-        "PCC_GC_BACKEND": gc_backend,
     }
     proc = subprocess.run(
         [str(binary), "--help"],
@@ -102,7 +99,7 @@ def test_bootstrap_stage_cli_starts_under_gc_backend(
         env=env,
     )
     assert proc.returncode == 0, (
-        f"{stage_name} --help failed under PCC_GC_BACKEND={gc_backend} "
+        f"{stage_name} --help failed "
         f"(exit {proc.returncode}):\n"
         f"stdout:\n{proc.stdout}\n"
         f"stderr:\n{proc.stderr}"
@@ -110,10 +107,8 @@ def test_bootstrap_stage_cli_starts_under_gc_backend(
     assert "Usage:" in proc.stdout
 
 
-@pytest.mark.parametrize("gc_backend", ["0", "1", "2", "3", "4"])
 def test_pcc1_self_backend_compile_smoke_under_gc_backend(
     tmp_path: Path,
-    gc_backend: str,
 ) -> None:
     src = tmp_path / "gc_smoke.py"
     exe = tmp_path / "gc_smoke.out"
@@ -156,7 +151,6 @@ def test_pcc1_self_backend_compile_smoke_under_gc_backend(
     )
     env = {
         **os.environ,
-        "PCC_GC_BACKEND": gc_backend,
     }
     compile_cmd = [
         str(PCC1),
@@ -176,7 +170,7 @@ def test_pcc1_self_backend_compile_smoke_under_gc_backend(
         env=env,
     )
     assert compile_proc.returncode == 0, (
-        f"pcc1 compile failed under PCC_GC_BACKEND={gc_backend} "
+        f"pcc1 compile failed "
         f"(exit {compile_proc.returncode}):\n"
         f"cmd: {' '.join(compile_cmd)}\n"
         f"stdout:\n{compile_proc.stdout}\n"
@@ -192,7 +186,7 @@ def test_pcc1_self_backend_compile_smoke_under_gc_backend(
         env=env,
     )
     assert run_proc.returncode == 0, (
-        f"pcc1-built binary failed under PCC_GC_BACKEND={gc_backend} "
+        f"pcc1-built binary failed "
         f"(exit {run_proc.returncode}):\n"
         f"stdout:\n{run_proc.stdout}\n"
         f"stderr:\n{run_proc.stderr}"
@@ -204,10 +198,8 @@ def test_pcc1_self_backend_compile_smoke_under_gc_backend(
     ]
 
 
-@pytest.mark.parametrize("gc_backend", ["0", "1", "2", "3", "4"])
 def test_pcc1_threading_objects_survive_gc_backend_churn(
     tmp_path: Path,
-    gc_backend: str,
 ) -> None:
     """pcc1 must native-compile ``threading`` and keep thread objects alive
     while GC runs under every backend.
@@ -262,7 +254,6 @@ def test_pcc1_threading_objects_survive_gc_backend_churn(
     )
     env = {
         **os.environ,
-        "PCC_GC_BACKEND": gc_backend,
         "PCC_WITH_THREADS": "1",
     }
     compile_cmd = [
@@ -283,7 +274,7 @@ def test_pcc1_threading_objects_survive_gc_backend_churn(
         env=env,
     )
     assert compile_proc.returncode == 0, (
-        f"pcc1 threading compile failed under PCC_GC_BACKEND={gc_backend} "
+        f"pcc1 threading compile failed "
         f"(exit {compile_proc.returncode}):\n"
         f"cmd: {' '.join(compile_cmd)}\n"
         f"stdout:\n{compile_proc.stdout}\n"
@@ -299,7 +290,7 @@ def test_pcc1_threading_objects_survive_gc_backend_churn(
         env=env,
     )
     assert run_proc.returncode == 0, (
-        f"pcc1-built threading binary failed under PCC_GC_BACKEND={gc_backend} "
+        f"pcc1-built threading binary failed "
         f"(exit {run_proc.returncode}):\n"
         f"stdout:\n{run_proc.stdout}\n"
         f"stderr:\n{run_proc.stderr}"

@@ -23,7 +23,7 @@ def test_real_file_owned_slots_release_payload_and_close_descriptor(tmp_path, pc
     binary = tmp_path / 'fixed_owner_file'
     compile_owned_c_with_runtime(FIXTURE, binary, runtime_archive=Path(pcc_runtime_archive))
     result = subprocess.run([str(binary), 'acyclic'], cwd=tmp_path, capture_output=True, text=True,
-                            timeout=30, env=dict(os.environ, PATH='/nonexistent', PCC_GC_BACKEND='0'))
+                            timeout=30, env=dict(os.environ, PATH='/nonexistent'))
     assert (result.returncode, result.stderr) == (0, ''), result.stdout
     # Tracking of the owner after installing an arbitrary attribute is a
     # separate cycle-collection obligation, not a premise of this acyclic
@@ -94,5 +94,5 @@ def test_real_function_static_descriptor_and_owned_members(tmp_path, pcc_runtime
     binary = tmp_path / 'fixed_owner_function'
     compile_python(str(source), str(binary), backend='self', runtime_archive=str(pcc_runtime_archive))
     actual = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                            env=dict(os.environ, PATH='/nonexistent', PCC_GC_BACKEND='0'))
+                            env=dict(os.environ, PATH='/nonexistent'))
     assert (actual.returncode, actual.stdout, actual.stderr) == (reference.returncode, reference.stdout, reference.stderr)

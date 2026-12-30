@@ -157,13 +157,11 @@ pathlib.Path(result_path).write_text(
 @pytest.mark.parametrize("wrong_hash", [False, True])
 @pytest.mark.parametrize("verify_only", [False, True])
 def test_indexed_pco_rank_records_peak_rss_and_checks_output(tmp_path, wrong_hash, verify_only, monkeypatch):
-    monkeypatch.setenv("PCC_GC_BACKEND", "4")
     compiler = tmp_path / "fake-native-worker"
     compiler.write_text("#!" + sys.executable + '''
 import pathlib, sys, os
 flag, source, output, kind = sys.argv[1:]
 assert flag == "--pcc-self-backend-indexed-emit-worker" and kind == "PCO"
-assert "PCC_GC_BACKEND" not in os.environ
 assert os.environ["PATH"] == "/nonexistent"
 assert os.environ["PCC_HOST_PYTHON"] == "/usr/bin/false"
 assert os.environ["PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK"] == "1"

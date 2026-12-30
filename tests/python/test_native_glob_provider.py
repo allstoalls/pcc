@@ -53,14 +53,13 @@ def test_glob_imports_and_matches_cpython_natively(
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        root = tmp_path / ("native" + str(backend))
-        root.mkdir()
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend))
-        environment.pop("LC_ALL", None)
-        ran = subprocess.run(
-            [str(binary), str(root)], capture_output=True, text=True, timeout=60,
-            env=environment,
-        )
-        assert ran.returncode == 0, f"GC{backend}: {ran.stdout}{ran.stderr}"
-        assert ran.stdout == expected.stdout, f"GC{backend}"
+    root = tmp_path / ("native" + "0")
+    root.mkdir()
+    environment = dict(os.environ)
+    environment.pop("LC_ALL", None)
+    ran = subprocess.run(
+        [str(binary), str(root)], capture_output=True, text=True, timeout=60,
+        env=environment,
+    )
+    assert ran.returncode == 0, f"{ran.stdout}{ran.stderr}"
+    assert ran.stdout == expected.stdout, ""

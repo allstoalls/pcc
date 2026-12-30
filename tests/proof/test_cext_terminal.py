@@ -15,10 +15,10 @@ def test_source_binding():
 
 @pytest.mark.parametrize("file,old,new", [
     ("freestanding_gc_sweep_slots.py", "tag >= PY_TYPE_CEXT_TAG_BASE", "tag > PY_TYPE_CEXT_TAG_BASE"),
-    ("freestanding_gc_sweep_slots.py", "pcc_gc_backend0_direct_dispose_tag(load_i32(child, 8)) != 0",
+    ("freestanding_gc_sweep_slots.py", "pcc_gc_cycle_direct_dispose_tag(load_i32(child, 8)) != 0",
      "load_i32(child, 8) != abi_constant(\"object.type.class\")"),
-    ("freestanding_gc_backend0_collector.py", "store_i8(marks, index, 1)", "store_i8(marks, index+1, 1)"),
-    ("freestanding_gc_backend0_collector.py", "pcc_capi_cext_release_hold(obj) == 1",
+    ("freestanding_gc_cycle_collector.py", "store_i8(marks, index, 1)", "store_i8(marks, index+1, 1)"),
+    ("freestanding_gc_cycle_collector.py", "pcc_capi_cext_release_hold(obj) == 1",
      "pcc_capi_cext_release_hold(obj) != 0"),
     ("py_capi_cext_runtime.py", "ptr_eq(load_ptr(watch, 0), o) != 0",
      "ptr_eq(load_ptr(watch, 0), o) == 0"),
@@ -27,7 +27,7 @@ def test_source_binding():
 ])
 def test_changed_counted_hold_source_rejected(tmp_path,file,old,new):
     for name in ("freestanding_gc_tracking.py","freestanding_thread_kernel_pthread.py",
-                 "freestanding_gc_backend0_collector.py","freestanding_gc_sweep_slots.py",
+                 "freestanding_gc_cycle_collector.py","freestanding_gc_sweep_slots.py",
                  "py_capi_cext_runtime.py"):
         shutil.copy2(projection.ROOT/name,tmp_path/name)
     path=tmp_path/file

@@ -151,14 +151,13 @@ def test_generic_augassign_owns_results_and_parameter_branches(
         str(source), str(binary), backend='self',
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=45,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH='/nonexistent',
-                     PCC_HOST_PYTHON='/nonexistent/python', PCC_HOST_PCC='/nonexistent/pcc'),
-        )
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == expected + f'augassign-owners-ok {backend}\n'
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=45,
+        env=dict(os.environ, PATH='/nonexistent',
+                 PCC_HOST_PYTHON='/nonexistent/python', PCC_HOST_PCC='/nonexistent/pcc'),
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == expected + 'augassign-owners-ok 0\n'
 
 
 

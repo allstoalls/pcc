@@ -174,7 +174,7 @@ CATEGORIES = (
                   "pcc_gc_register_object_cell")),
     ("unregister", ("pcc_gc_note_object_freeing",)),
     ("barrier", ("pcc_gc_note_slot_write_barrier", "pcc_gc_note_store",
-                 "pcc_gc_note_relocation_read", "pcc_gc_store_ptr",
+                 "pcc_gc_store_ptr",
                  "pcc_gc_store_root_plan_init")),
     ("roots", ("pcc_gc_store_root", "pcc_gc_native_frame_enter",
                "pcc_gc_frame_leave_local_mapped", "pcc_gc_native_root_bind_range",

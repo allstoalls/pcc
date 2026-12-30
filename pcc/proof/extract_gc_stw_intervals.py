@@ -10,7 +10,7 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized,validate_bindings
 
 ROOT=Path(extract.RUNTIME)
-COLLECTOR="freestanding_gc_backend0_collector.py"
+COLLECTOR="freestanding_gc_cycle_collector.py"
 SCHEDULER="freestanding_gc_incremental_concurrent_scheduler.py"
 TOKEN="collection_stw_start"
 RECORD="pcc_gc_record_collection_stw_pause"

@@ -27,7 +27,7 @@ import pytest
 
 from tests.python.pcc1_gate import repo_root
 
-BACKENDS = ("0", "1", "2", "3", "4")
+BACKENDS = ("0",)
 
 PROGRAM = '''import threading
 import pcc.virtual_thread as vt
@@ -181,12 +181,10 @@ EXPECTED = (
 )
 
 
-def _environment(backend=None):
+def _environment():
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env.pop("PCC_WITH_THREADS", None)
-    if backend is not None:
-        env["PCC_GC_BACKEND"] = backend
     return env
 
 
@@ -201,7 +199,7 @@ def test_virtual_threads_share_locks_across_carriers_under_every_collector(tmp_p
     )
     assert build.returncode == 0, build.stderr
     for backend in BACKENDS:
-        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=300, env=_environment(backend))
+        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=300, env=_environment())
         assert run.returncode == 0, (backend, run.stderr[-2000:])
         assert run.stdout == EXPECTED, (backend, run.stdout)
 

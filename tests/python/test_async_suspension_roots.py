@@ -468,32 +468,30 @@ def _assert_native_async_program_matches_cpython(
         ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for requested_backend in (0,):
-        log = tmp_path / ("gc" + str(requested_backend) + ".jsonl")
-        ran = subprocess.run(
-            [str(executable)],
-            capture_output=True,
-            text=True,
-            timeout=20,
-            env=dict(
-                os.environ,
-                PCC_GC_BACKEND=str(requested_backend),
-                PCC_LOG="gc",
-                PCC_LOG_FORMAT="json",
-                PCC_LOG_FILE=str(log),
-            ),
-        )
-        assert ran.returncode == oracle.returncode, ran.stdout + ran.stderr
-        assert ran.stdout == oracle.stdout
-        assert ran.stderr == oracle.stderr
-        assert log.is_file()
-        observed_backends = {
-            event.fields["value1"]
-            for event in parse_log_lines(log.read_text(encoding="utf-8").splitlines())
-            if event.fields.get("category") == "gc"
-            and event.event in ("collect_start", "collect_stop", "collect_end")
-        }
-        assert observed_backends == {requested_backend}
+    log = tmp_path / ("gc0.jsonl")
+    ran = subprocess.run(
+        [str(executable)],
+        capture_output=True,
+        text=True,
+        timeout=20,
+        env=dict(
+            os.environ,
+            PCC_LOG="gc",
+            PCC_LOG_FORMAT="json",
+            PCC_LOG_FILE=str(log),
+        ),
+    )
+    assert ran.returncode == oracle.returncode, ran.stdout + ran.stderr
+    assert ran.stdout == oracle.stdout
+    assert ran.stderr == oracle.stderr
+    assert log.is_file()
+    observed_backends = {
+        event.fields["value1"]
+        for event in parse_log_lines(log.read_text(encoding="utf-8").splitlines())
+        if event.fields.get("category") == "gc"
+        and event.event in ("collect_start", "collect_stop", "collect_end")
+    }
+    assert observed_backends == {0}
 
 
 _ASYNCIO_LIFECYCLE_PROGRAM = r"""import asyncio

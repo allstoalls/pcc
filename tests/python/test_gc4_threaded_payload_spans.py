@@ -51,12 +51,10 @@ main()
 '''
 
 
-def _environment(backend=None):
+def _environment():
     env = os.environ.copy()
     env.pop("LC_ALL", None)
     env.pop("PCC_WITH_THREADS", None)
-    if backend is not None:
-        env["PCC_GC_BACKEND"] = backend
     return env
 
 
@@ -75,6 +73,6 @@ def test_threads_building_private_containers_match_cpython_under_every_collector
     # GC4 runs several times: the unlocked registration failed in most runs, not all.
     for backend, runs in (("0", 1), ("1", 1), ("2", 1), ("3", 1), ("4", 4)):
         for _ in range(runs):
-            run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=300, env=_environment(backend))
+            run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=300, env=_environment())
             assert run.returncode == 0, (backend, run.returncode, run.stderr[-2000:])
             assert run.stdout == reference.stdout, (backend, run.stdout, reference.stdout)

@@ -11,12 +11,12 @@ pcc_thread_start: 2e0d8a3bd2c53e8c25eeb4eee3ca0b0ad0016dc436448ac9325e334d034def
 pcc_gc_cycle_requested_store_release: e53c52e8025417288fdb72a3d1dac4deb8e68f7fe612ce3d24e5b54a2dc96439
 pcc_gc_scheduler_root_register_handle: d95bdd0851e9cc4c025eb422bddfd790c383e7b6114ee530b8524516d17508bf
 pcc_gc_scheduler_root_unregister_handle: 1756f17d756c3aa2fc9268d842bf527f74ef97f762f6dd8dc7595bfc7c469f97
-Global(0) is pcc_gc_backend0_subset_active.
+Global(0) is pcc_gc_cycle_subset_active.
 Global(1) is pcc_gc_full_marking.
-Global(2) is pcc_gc_backend0_subset_pairs.
+Global(2) is pcc_gc_cycle_subset_pairs.
 Global(3) is pcc_gc_scheduler_root_head.
-Global(4) is pcc_gc_backend3_oldify_suspended.
-Global(5) is pcc_gc_backend0_subset_count.
+Global(4) is unused_word.
+Global(5) is pcc_gc_cycle_subset_count.
 Global(6) is py_gc_head.
 Global(7) is pcc_gc_root_slots.
 Global(8) is pcc_gc_root_count.

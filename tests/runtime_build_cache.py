@@ -66,7 +66,6 @@ _BUILD_ENV_KEYS = (
     "CPPFLAGS",
     "LDFLAGS",
     "PCC_BACKEND",
-    "PCC_GC_BACKEND",
     "PCC_REFCOUNT_KIND",
     "PCC_WITH_THREADS",
     "PCC_WITH_LIBPYTHON",
@@ -79,9 +78,9 @@ _PCC_PY_ARCHIVE_ENV_KEYS = (
     "PCC_REFCOUNT_KIND",
     "PCC_IR_TO_OBJ_EMITTER",
 )
-# Settings of a test that say nothing about the archive it links. Every back
-# end and collector label uses the same one, and every runtime is threaded.
-_NOT_ARCHIVE_SETTINGS = ("PCC_BACKEND", "PCC_GC_BACKEND", "PCC_WITH_THREADS")
+# Settings of a test that say nothing about the archive it links: every back
+# end uses the same one, and every runtime is threaded.
+_NOT_ARCHIVE_SETTINGS = ("PCC_BACKEND", "PCC_WITH_THREADS")
 
 _REPO_ROOT = Path(__file__).absolute().parents[1]
 _RUNTIME_DIR = _REPO_ROOT / "pcc" / "runtime"
@@ -189,7 +188,6 @@ def self_host_source_key() -> str:
         "CPPFLAGS",
         "LDFLAGS",
         "MACOSX_DEPLOYMENT_TARGET",
-        "PCC_GC_BACKEND",
         "PCC_HOST_PYTHON",
         "PCC_PYTHON_CONFIG",
         "PCC_REFCOUNT_KIND",
@@ -312,9 +310,8 @@ def _pcc_runtime_source_key(
     digest = hashlib.sha256()
     digest.update(sys.version.encode("utf-8"))
     digest.update(os.path.realpath(pcc_bin).encode("utf-8"))
-    # PCC_BACKEND/PCC_GC_BACKEND do not affect ``--python-library
-    # --emit-llvm`` output. Including them would rebuild this identical
-    # archive for every meta-matrix label.
+    # PCC_BACKEND does not affect ``--python-library --emit-llvm`` output.
+    # Including it would rebuild this identical archive for every label.
     for name in _PCC_PY_ARCHIVE_ENV_KEYS:
         digest.update(name.encode("utf-8"))
         digest.update(str(os.environ.get(name, "")).encode("utf-8"))

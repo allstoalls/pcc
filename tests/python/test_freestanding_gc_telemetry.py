@@ -343,17 +343,15 @@ def test_production_archive_owns_and_runs_freestanding_gc_telemetry(
         timeout=60,
     )
     assert build.returncode == 0, build.stdout + build.stderr
-    for backend in (0,):
-        env = dict(os.environ)
-        env.pop("LC_ALL", None)
-        env["PCC_GC_BACKEND"] = str(backend)
-        result = subprocess.run(
-            [str(executable)],
-            capture_output=True,
-            text=True,
-            timeout=30,
-            env=env,
-        )
-        assert result.returncode == 0, (
-            f"GC backend {backend}: " + result.stdout + result.stderr
-        )
+    env = dict(os.environ)
+    env.pop("LC_ALL", None)
+    result = subprocess.run(
+        [str(executable)],
+        capture_output=True,
+        text=True,
+        timeout=30,
+        env=env,
+    )
+    assert result.returncode == 0, (
+        "GC backend 0: " + result.stdout + result.stderr
+    )

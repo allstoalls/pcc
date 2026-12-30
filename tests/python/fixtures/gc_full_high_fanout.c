@@ -1,10 +1,10 @@
 #include "py_runtime.h"
 #include <stdint.h>
 
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
 extern void pcc_gc_young_request_set(int64_t);
 
 static PyObject *self_cycle(void) {
@@ -27,14 +27,14 @@ static int wide_gray_frontier(void) {
         py_decref(parent);
     }
     py_gc_collect();
-    pcc_gc_backend0_full_set_slice_us(0);
-    if (!pcc_gc_backend0_full_begin()) return 32;
-    for (int i = 0; i < 10000 && pcc_gc_backend0_full_counter(3) != 0; i++) {
-        pcc_gc_backend0_full_step();
+    pcc_gc_cycle_full_set_slice_us(0);
+    if (!pcc_gc_cycle_full_begin()) return 32;
+    for (int i = 0; i < 10000 && pcc_gc_cycle_full_counter(3) != 0; i++) {
+        pcc_gc_cycle_full_step();
     }
-    if (pcc_gc_backend0_full_counter(0) != 1) return 33;
+    if (pcc_gc_cycle_full_counter(0) != 1) return 33;
     /* Dropping a queued parent would leave its grandchild unreached. */
-    if (pcc_gc_backend0_full_counter(2) != 0) return 34;
+    if (pcc_gc_cycle_full_counter(2) != 0) return 34;
     py_decref(root);
     if (py_gc_collect() != width) return 35;
     return 0;
@@ -54,13 +54,13 @@ int main(int argc, char **argv) {
     py_decref(child); /* Now kept alive only by its self edge and owner. */
     py_decref(dead);  /* Now unreachable. */
 
-    pcc_gc_backend0_full_set_slice_us(0);
-    if (!pcc_gc_backend0_full_begin()) return 11;
+    pcc_gc_cycle_full_set_slice_us(0);
+    if (!pcc_gc_cycle_full_begin()) return 11;
     int subtract = 0, mark = 0;
     PyObject *replacement = 0;
-    for (int i = 0; i < 3000 && pcc_gc_backend0_full_counter(3) != 0; i++) {
-        int64_t phase = pcc_gc_backend0_full_counter(3);
-        pcc_gc_backend0_full_step();
+    for (int i = 0; i < 3000 && pcc_gc_cycle_full_counter(3) != 0; i++) {
+        int64_t phase = pcc_gc_cycle_full_counter(3);
+        pcc_gc_cycle_full_step();
         if (phase == 2) {
             subtract++;
             if (subtract == 2) {
@@ -87,7 +87,7 @@ int main(int argc, char **argv) {
             }
         }
     }
-    if (pcc_gc_backend0_full_counter(0) != 1) return 14;
+    if (pcc_gc_cycle_full_counter(0) != 1) return 14;
     if (subtract < fanout / 256 || mark < fanout / 256) return 15;
     if (!replacement) return 16;
     pcc_gc_young_request_set(1);

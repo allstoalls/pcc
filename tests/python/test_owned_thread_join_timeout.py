@@ -72,8 +72,7 @@ def test_thread_join_provider_timeout_matches_cpython(tmp_path):
     exe = tmp_path / "thread_join_probe"
     expected = subprocess.run([sys.executable, "-c", PROGRAM], capture_output=True, timeout=10, check=True)
     _compile(tmp_path, exe)
-    for backend in (0,):
-        run = subprocess.run([str(exe)], capture_output=True, timeout=10,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert run.returncode == 0, (backend, run.stderr)
-        assert run.stdout == expected.stdout, (backend, run.stdout, expected.stdout)
+    run = subprocess.run([str(exe)], capture_output=True, timeout=10,
+                         env=dict(os.environ))
+    assert run.returncode == 0, run.stderr
+    assert run.stdout == expected.stdout, (run.stdout, expected.stdout)

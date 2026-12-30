@@ -222,19 +222,18 @@ def test_queued_graph_native_handoff_stop_registration_and_reuse(tmp_path, threa
     compile_owned_c_with_runtime(source, binary, runtime_archive=threaded_pcc_runtime_archive)
     receipt = {'source_sha256': hashlib.sha256(source.read_bytes()).hexdigest(),
                'binary_sha256': hashlib.sha256(binary.read_bytes()).hexdigest(), 'runs': []}
-    for backend in (0,):
-        result = run_process_group_timeout(
-            [str(binary)], timeout=45,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_THREADS='1', PCC_REFCOUNT_KIND='atomic'),
-        )
-        (tmp_path / f'gc{backend}.stdout').write_text(result.stdout)
-        (tmp_path / f'gc{backend}.stderr').write_text(result.stderr)
-        receipt['runs'].append({'backend': backend, 'returncode': result.returncode,
-                                'stdout': result.stdout, 'stderr': result.stderr})
-        (tmp_path / 'queued-graph.json').write_text(json.dumps(receipt, indent=2) + '\n')
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, f'QUEUED_GRAPH_OK gc={backend} fifo=012 reuse=1200\n', '',
-        ), backend
+    result = run_process_group_timeout(
+        [str(binary)], timeout=45,
+        env=dict(os.environ, PCC_THREADS='1', PCC_REFCOUNT_KIND='atomic'),
+    )
+    (tmp_path / 'gc0.stdout').write_text(result.stdout)
+    (tmp_path / 'gc0.stderr').write_text(result.stderr)
+    receipt['runs'].append({'backend': 0, 'returncode': result.returncode,
+                            'stdout': result.stdout, 'stderr': result.stderr})
+    (tmp_path / 'queued-graph.json').write_text(json.dumps(receipt, indent=2) + '\n')
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, 'QUEUED_GRAPH_OK gc=0 fifo=012 reuse=1200\n', '',
+    )
 
 
 SLEEPING_SOURCE = r'''
@@ -342,7 +341,7 @@ def test_long_graph_waits_sleep_and_hand_the_lock_over(tmp_path, threaded_pcc_ru
     before = cpu_seconds()
     result = run_process_group_timeout(
         [str(binary)], timeout=45,
-        env=dict(os.environ, PCC_GC_BACKEND='0', PCC_THREADS='1', PCC_REFCOUNT_KIND='atomic'),
+        env=dict(os.environ, PCC_THREADS='1', PCC_REFCOUNT_KIND='atomic'),
     )
     used = cpu_seconds() - before
     assert (result.returncode, result.stdout, result.stderr) == (

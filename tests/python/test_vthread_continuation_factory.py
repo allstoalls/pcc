@@ -110,8 +110,7 @@ print(vt.result(task))
     compile_python(str(source), str(executable), backend="self",
                    ir_scaffold_mode="on",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(executable)], capture_output=True, text=True,
-            timeout=15, env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr
-        assert ran.stdout.strip() == "[41, 42]"
+    ran = subprocess.run([str(executable)], capture_output=True, text=True,
+        timeout=15, env=dict(os.environ))
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr
+    assert ran.stdout.strip() == "[41, 42]"

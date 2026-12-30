@@ -116,7 +116,7 @@ def test_native_private_frames_rewrite_and_retire_without_global_registration(
     for backend, tracing in MODES:
         result = subprocess.run(
             [str(executable)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_TRACING_ONLY=str(tracing),
+            env=dict(os.environ, PCC_GC_TRACING_ONLY=str(tracing),
                      PCC_GC4_TRACING_ONLY='0'),
         )
         assert (result.returncode, result.stdout, result.stderr) == (0, '0\n', ''), (backend, tracing, result)
@@ -270,7 +270,7 @@ def test_native_private_frames_rewrite_four_carriers_and_detach_on_exit(
     for backend, tracing in MODES:
         result = subprocess.run(
             [str(executable)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_TRACING_ONLY=str(tracing),
+            env=dict(os.environ, PCC_GC_TRACING_ONLY=str(tracing),
                      PCC_GC4_TRACING_ONLY='0'),
         )
         assert (result.returncode, result.stdout, result.stderr) == (0, '0\n', ''), (backend, tracing, result)

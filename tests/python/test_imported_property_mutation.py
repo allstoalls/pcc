@@ -22,8 +22,7 @@ def test_imported_property_mutation_matches_cpython_on_five_collectors(
     binary = tmp_path / 'property-import-mutation'
     python_program_compiler(str(source), str(binary), backend='self',
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True,
-                                timeout=30, env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, expected.stdout, expected.stderr), f'GC{backend}: {result.stdout}{result.stderr}'
+    result = subprocess.run([str(binary)], capture_output=True, text=True,
+                            timeout=30, env=dict(os.environ))
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, expected.stdout, expected.stderr), f'{result.stdout}{result.stderr}'

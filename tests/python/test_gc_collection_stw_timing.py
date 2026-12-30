@@ -188,7 +188,7 @@ class CollectionWindow:
             "_finish_subset": lambda: self.advance("subset_finish", 2),
             "_prepare_subset": lambda pairs, count: count,
             "_recompute_reachability": lambda: self.advance("mark", 13),
-            "pcc_gc_backend0_cext_edge_mode": lambda enabled: 0,  # no extension values in this empty inventory
+            "pcc_gc_cycle_cext_edge_mode": lambda enabled: 0,  # no extension values in this empty inventory
             "py_weakref_queue_gc0_batch": lambda *args: self.advance("weak", 7) or 0,
             # The late clear closes the early pass's weak window over the
             # late list only (empty here).
@@ -205,7 +205,7 @@ class CollectionWindow:
         self.memory.set("py_gc_tracked_count", 0 if gc0_exit == "empty" else 1)
         self.ns["global_load_ptr"] = lambda name: None
         install(self.ns, RUNTIME / "py_obj.py", "pcc_gc_collect")
-        install(self.ns, RUNTIME / "freestanding_gc_backend0_collector.py", "_collect", "py_gc_collect")
+        install(self.ns, RUNTIME / "freestanding_gc_cycle_collector.py", "_collect", "py_gc_collect")
 
     def open_deferred_drops(self, pending):
         assert self.world and self.drop_scope is None
@@ -405,7 +405,7 @@ def test_owned_strict_collection_timing_objects_have_exact_symbol_closure(tmp_pa
     from pcc.backend.elf_x86_64 import SHN_UNDEF, STB_GLOBAL, parse_relocatable
     from pcc.frontends.python.pipeline import compile_python
     from pcc.tools.ir_to_obj import emit_object
-    from tests.python import test_freestanding_gc_backend0_collector as collector
+    from tests.python import test_freestanding_gc_cycle_collector as collector
 
     monkeypatch.setenv("PCC_IR_TO_OBJ_EMITTER", "pcc")
     target = "x86_64-unknown-linux-gnu"

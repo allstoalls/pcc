@@ -51,7 +51,6 @@ class Store:
             pcc_gc_note_store=lambda: self.events.append('note'),
             _gc_forwarding_population=lambda: int(forwarded),
             _gc_relocation_candidate=self.candidate,
-            pcc_gc_note_relocation_read=self.resolve,
             pcc_gc_note_slot_write_barrier=self.barrier,
             # This fixture checks StorePlan sequencing/RC records, not the
             # barrier policy. The native heap-barrier test runs that policy.
@@ -233,17 +232,3 @@ def test_store_plan_mode_checks_emit_scalar_ir_without_boxed_comparison(tmp_path
         for symbol in ('py_obj_eq_value', 'py_int_from_i64', 'pcc_gc_pin', 'pcc_gc_retain'):
             assert '@' + symbol + '(' not in body, (name, symbol)
         assert '.modvar.py_obj._STORE_PLAN_' not in body
-
-
-@pytest.mark.parametrize('backend', (0,))
-@pytest.mark.parametrize('count_free', [False, True])
-@pytest.mark.parametrize('kind', ['root', 'field', 'sentinel'])
-def test_locked_heap_barrier_dispatch_is_gc4_heap_only(backend, count_free, kind):
-    # GC0 has no count-free StorePlan mode, regardless of the global flag.
-    model = Store(backend=backend, count_free=count_free and backend != 0)
-    model.init(owner=kind != 'root')
-    assert model.commit(kind, model.VALUE) == 1
-    # GC4's own locked heap-store barrier belonged to the retired relocating
-    # mutator protocol (d09ce30d1): GC4 heap stores now take the shared
-    # count-free barrier, and no backend reaches the GC4-only one.
-    assert model.locked_heap_barriers == 0

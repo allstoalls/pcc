@@ -265,7 +265,6 @@ def run_backend(
     env = os.environ.copy()
     if backend != 0:
         raise GCLongrunGateError("expected the single collector (0)")
-    env.pop("PCC_GC_BACKEND", None)
     print(
         f"[gc-longrun] backend={backend} repeat={repeat_index} "
         f"rounds={rounds} start",

@@ -102,19 +102,18 @@ int main(void) {
 '''
 
 
-@pytest.mark.parametrize("backend", (0,))
 def test_gilstate_attaches_and_save_thread_detaches_on_five_collectors(
-    tmp_path: Path, backend: int
+    tmp_path: Path
 ):
     executable = _compile_runtime_probe(
         tmp_path, kind="pcc_python", threaded=True,
         stem="capi_thread_attach", source_text=ATTACH_PROBE,
     )
-    env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
+    env = {**os.environ}
     for _ in range(3):
         run = subprocess.run([str(executable)], env=env, capture_output=True,
                              text=True, timeout=60)
-        assert run.returncode == 0, f"GC{backend}: {run.returncode} {run.stderr[-2000:]}"
+        assert run.returncode == 0, f"{run.returncode} {run.stderr[-2000:]}"
         assert run.stdout == "attach-ok\n"
 
 

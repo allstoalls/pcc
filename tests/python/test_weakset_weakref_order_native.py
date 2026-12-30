@@ -431,14 +431,13 @@ def test_weakset_and_weakref_order_native_five_gc(
     binary = tmp_path / "weakset_order"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        for mode in ((), ("cyclic",)):
-            result = _run([str(binary), *mode],
-                          dict(os.environ, PCC_GC_BACKEND=str(backend)))
-            label = f"GC{backend} {mode or 'plain'}"
-            assert result.returncode == 0, (label, result.stdout, result.stderr)
-            assert result.stderr == "", (label, result.stderr)
-            assert result.stdout == _expected(backend, mode), (label, result.stdout)
+    for mode in ((), ("cyclic",)):
+        result = _run([str(binary), *mode],
+                      dict(os.environ))
+        label = f"GC0 {mode or 'plain'}"
+        assert result.returncode == 0, (label, result.stdout, result.stderr)
+        assert result.stderr == "", (label, result.stderr)
+        assert result.stdout == _expected(0, mode), (label, result.stdout)
 
 
 @pytest.mark.integration
@@ -450,10 +449,9 @@ def test_dynamic_set_methods_native_five_gc(
     binary = tmp_path / "dynamic_set"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = _run([str(binary)], dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, EXPECTED_DYNAMIC_SET, ""), f"GC{backend}"
+    result = _run([str(binary)], dict(os.environ))
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, EXPECTED_DYNAMIC_SET, ""), ""
 
 
 def test_weakset_port_semantics_on_host():

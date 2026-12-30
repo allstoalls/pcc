@@ -137,12 +137,11 @@ def slice_delete_program(request, tmp_path_factory):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("collector", (0,))
-def test_slice_delete_consumes_operands(slice_delete_program, collector):
+def test_slice_delete_consumes_operands(slice_delete_program):
     name, binary, expected = slice_delete_program
     result = subprocess.run(
         [str(binary)], capture_output=True, text=True, timeout=20,
-        env=dict(os.environ, PCC_GC_BACKEND=str(collector)),
+        env=dict(os.environ),
     )
     assert (result.returncode, result.stderr) == (0, ""), result.stdout + result.stderr
     if name != "memory":
@@ -150,7 +149,4 @@ def test_slice_delete_consumes_operands(slice_delete_program, collector):
     else:
         size, first, last, retained = map(int, result.stdout.split())
         assert (size, first, last) == (65536, 120, 120)
-        if collector == 0:
-            # One leaked receiver per iteration retains over 4 MiB. GC0's
-            # immediate accounting exposes that independently of GC cadence.
-            assert retained < 262144, retained
+        assert retained < 262144, retained

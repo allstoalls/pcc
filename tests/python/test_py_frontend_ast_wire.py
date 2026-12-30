@@ -277,15 +277,14 @@ def test_native_ast_wire_uses_shared_contract_all_gcs(tmp_path, pcc_runtime_arch
         entry_module="wire_contract", module_names=["wire_contract", *modules],
         runtime_archive=str(pcc_runtime_archive),
     )
-    for gc in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(gc))
-        environment.pop("LC_ALL", None)
-        result = subprocess.run(
-            [str(binary)], env=environment, capture_output=True, text=True, timeout=30,
-        )
-        assert result.returncode == 0, (gc, result.stderr)
-        assert result.stdout == "AST_WIRE_CONTRACT_OK\n"
-        assert result.stderr == ""
+    environment = dict(os.environ)
+    environment.pop("LC_ALL", None)
+    result = subprocess.run(
+        [str(binary)], env=environment, capture_output=True, text=True, timeout=30,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "AST_WIRE_CONTRACT_OK\n"
+    assert result.stderr == ""
 
 
 def test_private_positional_ast_wire_roundtrip_and_v1_compatibility(tmp_path):

@@ -25,9 +25,6 @@ __pcc_freestanding__ = True
 
 
 pcc_gc_config_ensure = extern("pcc_gc_config_ensure", (), c_int64)
-pcc_gc_gray_count_increment_acq_rel = extern(
-    "pcc_gc_gray_count_increment_acq_rel", (), c_void
-)
 
 
 @c_abi_export("pcc_gc_dispatch_selected_backend")

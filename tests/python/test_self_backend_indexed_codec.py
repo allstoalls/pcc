@@ -470,22 +470,21 @@ main()
     monkeypatch.chdir(snapshot)
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        restored = tmp_path / ("restored-" + str(backend) + ".pidx")
-        ran = subprocess.run([str(binary), str(sidecar), str(restored)],
-                             capture_output=True, text=True, timeout=30,
-                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout.strip() == "restore-native-ok"
-        assert restored.read_bytes() == sidecar.read_bytes(), backend
-        pco = tmp_path / ("restored-" + str(backend) + ".pco")
-        emit_indexed_module_file(str(restored), str(pco), "PCO", optimize=False)
-        assert pco.read_bytes() == expected_pco.read_bytes(), backend
-        executable = tmp_path / ("program-" + str(backend))
-        executable.write_bytes(link_executable([decode_packed_native_object(pco.read_bytes())]))
-        executable.chmod(0o755)
-        executed = subprocess.run([str(executable)], capture_output=True, timeout=10)
-        assert executed.returncode == 42, (backend, executed.stderr)
+    restored = tmp_path / ("restored-0.pidx")
+    ran = subprocess.run([str(binary), str(sidecar), str(restored)],
+                         capture_output=True, text=True, timeout=30,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout.strip() == "restore-native-ok"
+    assert restored.read_bytes() == sidecar.read_bytes()
+    pco = tmp_path / ("restored-0.pco")
+    emit_indexed_module_file(str(restored), str(pco), "PCO", optimize=False)
+    assert pco.read_bytes() == expected_pco.read_bytes()
+    executable = tmp_path / ("program-" + "0")
+    executable.write_bytes(link_executable([decode_packed_native_object(pco.read_bytes())]))
+    executable.chmod(0o755)
+    executed = subprocess.run([str(executable)], capture_output=True, timeout=10)
+    assert executed.returncode == 42, executed.stderr
 
 
 @pytest.mark.parametrize("count", [0, 3])
@@ -894,21 +893,19 @@ def test_native_read_private_ownership_under_all_collectors(
     receipt["binary"] = identity(binary)
     expected = ("legacy|ok\nempty|ok\npartial|ok\ninvalid-fd|ok\n"
                 "success|ok\nzero|ok\ninvalid-observer|rejected\n")
-    for collector in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(collector),
-                     PCC_READ_COMPLETE=str(complete), PCC_READ_PARTIAL=str(partial),
-                     PCC_READ_EMPTY=str(empty)),
-        )
-        (tmp_path / f"read-gc{collector}.stdout").write_text(result.stdout)
-        (tmp_path / f"read-gc{collector}.stderr").write_text(result.stderr)
-        receipt["gc_runs"].append({"collector": collector, "returncode": result.returncode,
-                                   "stdout": result.stdout, "stderr": result.stderr})
-        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
-        assert result.returncode == 0, (collector, result.stdout, result.stderr)
-        assert result.stderr == ""
-        assert result.stdout == expected
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent", PCC_READ_COMPLETE=str(complete), PCC_READ_PARTIAL=str(partial),
+                 PCC_READ_EMPTY=str(empty)),
+    )
+    (tmp_path / "read-gc0.stdout").write_text(result.stdout)
+    (tmp_path / "read-gc0.stderr").write_text(result.stderr)
+    receipt["gc_runs"].append({"collector": 0, "returncode": result.returncode,
+                               "stdout": result.stdout, "stderr": result.stderr})
+    receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout == expected
 
 
 # This inventory is checked against both constructors and the wire mapping.
@@ -1412,19 +1409,18 @@ main()
     receipt["binary"] = identity(binary)
     expected = "".join("closed-21\nmalformed|" + str(case) + "\n" for case in range(12))
     expected += "closed-21\nsuccess-transfer|ok\n"
-    for collector in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(collector)),
-        )
-        (tmp_path / ("seed-gc" + str(collector) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("seed-gc" + str(collector) + ".stderr")).write_text(result.stderr)
-        receipt["gc_runs"].append({"collector": collector, "returncode": result.returncode,
-                                   "stdout": result.stdout, "stderr": result.stderr})
-        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
-        assert result.returncode == 0, (collector, result.stdout, result.stderr)
-        assert result.stderr == ""
-        assert result.stdout == expected
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    (tmp_path / ("seed-gc0.stdout")).write_text(result.stdout)
+    (tmp_path / ("seed-gc0.stderr")).write_text(result.stderr)
+    receipt["gc_runs"].append({"collector": 0, "returncode": result.returncode,
+                               "stdout": result.stdout, "stderr": result.stderr})
+    receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout == expected
 
 
 _PRIVATE_VALUE_COLUMNS = ("value_scalars", "definition_positions", "used_value_ids")
@@ -1988,19 +1984,18 @@ def test_private_value_columns_native_boundary_all_collectors(
                         receipt["route_records"].append(record)
         receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
     receipt["binary"] = identity(binary)
-    for collector in (0,):
-        for case in cases:
-            result = subprocess.run(
-                [str(binary), case, str(inputs[case])], capture_output=True, text=True, timeout=30,
-                env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(collector)),
-            )
-            receipt["gc_runs"].append({"collector": collector, "case": case,
-                                       "returncode": result.returncode,
-                                       "stdout": result.stdout, "stderr": result.stderr})
-            receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
-            assert result.returncode == 0, (collector, case, result.stdout, result.stderr)
-            assert result.stderr == ""
-            assert result.stdout == "private-columns|" + case + "|ok\n"
+    for case in cases:
+        result = subprocess.run(
+            [str(binary), case, str(inputs[case])], capture_output=True, text=True, timeout=30,
+            env=dict(os.environ, PATH="/nonexistent"),
+        )
+        receipt["gc_runs"].append({"collector": 0, "case": case,
+                                   "returncode": result.returncode,
+                                   "stdout": result.stdout, "stderr": result.stderr})
+        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+        assert result.returncode == 0, (case, result.stdout, result.stderr)
+        assert result.stderr == ""
+        assert result.stdout == "private-columns|" + case + "|ok\n"
 
 
 _KERNEL_PRIVATE_FIELDS = (
@@ -2357,17 +2352,16 @@ def test_kernel_private_acquisition_rollback_native_boundary_all_collectors(
                         receipt["route_records"].append(record)
         receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
     receipt["binary"] = identity(binary)
-    for collector in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(collector)),
-        )
-        receipt["gc_runs"].append({"collector": collector, "returncode": result.returncode,
-                                   "stdout": result.stdout, "stderr": result.stderr})
-        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
-        assert result.returncode == 0, (collector, result.stdout, result.stderr)
-        assert result.stderr == ""
-        assert result.stdout == "kernel-private-boundary|ok\n"
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    receipt["gc_runs"].append({"collector": 0, "returncode": result.returncode,
+                               "stdout": result.stdout, "stderr": result.stderr})
+    receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout == "kernel-private-boundary|ok\n"
 
 
 def test_kernel_private_nonempty_decoder_success_handoff(tmp_path, monkeypatch):
@@ -2769,17 +2763,16 @@ def test_block_fact_shape_native_boundary_all_collectors(
                         receipt["route_records"].append(record)
         receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
     receipt["binary"] = identity(binary)
-    for collector in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(collector)),
-        )
-        receipt["gc_runs"].append({"collector": collector, "returncode": result.returncode,
-                                   "stdout": result.stdout, "stderr": result.stderr})
-        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
-        assert result.returncode == 0, (collector, result.stdout, result.stderr)
-        assert result.stderr == ""
-        assert result.stdout == "block-fact-boundary|ok\n"
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    receipt["gc_runs"].append({"collector": 0, "returncode": result.returncode,
+                               "stdout": result.stdout, "stderr": result.stderr})
+    receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout == "block-fact-boundary|ok\n"
 
 
 @pytest.mark.parametrize("triple", ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"])

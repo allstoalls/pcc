@@ -53,8 +53,7 @@ main()
     binary = tmp_path / "await_owners"
     compile_python(str(source), str(binary), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, f"GC{backend}: {result.stdout}; {result.stderr}"
-        assert result.stdout == expected.stdout, f"GC{backend}: {result.stdout}"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stdout}; {result.stderr}"
+    assert result.stdout == expected.stdout, f"{result.stdout}"

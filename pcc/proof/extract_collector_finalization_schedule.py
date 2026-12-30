@@ -20,7 +20,7 @@ from pcc.proof import extract
 from pcc.proof.extract_collection_entry import TAIL_OPEN, TAIL_CLOSE, raw_handoff_valid, PAUSE_END, PAUSE_RESTART, LATE_CALL
 from pcc.proof.extract_root_transfer import validate_bindings
 
-SOURCE = Path(extract.RUNTIME) / "freestanding_gc_backend0_collector.py"
+SOURCE = Path(extract.RUNTIME) / "freestanding_gc_cycle_collector.py"
 
 EXTERNAL = {
     "py_weakref_queue_gc0_batch": "(c_ptr, c_ptr, c_int64), c_int64",
@@ -34,15 +34,15 @@ EXTERNAL = {
     "pcc_thread_world_reacquire_held": "(c_int64,), c_void",
 }
 HELPERS = {
-    "_collect": "pcc_gc_backend0_collect_impl",
-    "_maybe_finalize_unreachable": "pcc_gc_backend0_maybe_finalize_unreachable",
-    "_capture_callback_holds": "pcc_gc_backend0_capture_callback_holds",
-    "_revalidate_callback_holds": "pcc_gc_backend0_revalidate_callback_holds",
-    "_append_dropped_holds": "pcc_gc_backend0_append_dropped_holds",
-    "_recheck_batch": "pcc_gc_backend0_recheck_batch",
-    "_settle_late_finalizers": "pcc_gc_backend0_settle_late_finalizers",
-    "_pending_finalizer_index": "pcc_gc_backend0_pending_finalizer_index",
-    "_prepare_memoryview_exports": "pcc_gc_backend0_prepare_memoryview_exports",
+    "_collect": "pcc_gc_cycle_collect_impl",
+    "_maybe_finalize_unreachable": "pcc_gc_cycle_maybe_finalize_unreachable",
+    "_capture_callback_holds": "pcc_gc_cycle_capture_callback_holds",
+    "_revalidate_callback_holds": "pcc_gc_cycle_revalidate_callback_holds",
+    "_append_dropped_holds": "pcc_gc_cycle_append_dropped_holds",
+    "_recheck_batch": "pcc_gc_cycle_recheck_batch",
+    "_settle_late_finalizers": "pcc_gc_cycle_settle_late_finalizers",
+    "_pending_finalizer_index": "pcc_gc_cycle_pending_finalizer_index",
+    "_prepare_memoryview_exports": "pcc_gc_cycle_prepare_memoryview_exports",
 }
 MACROS = {"collect_hold", "collect_rearm", "collect_clear"}
 UNIQUE = (set(EXTERNAL) - {"pcc_gc_default_table_lock", "pcc_gc_default_table_unlock"}) | {

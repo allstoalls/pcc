@@ -204,34 +204,32 @@ def test_dynamic_payload_native_retention_types_and_disposal_five_gc(
         magic = stream.read(4)
     assert magic in (b'\x7fELF', b'\xcf\xfa\xed\xfe', b'\xfe\xed\xfa\xcf') or magic[:2] == b'MZ'
     receipt['binary_sha256'] = hashlib.sha256(binary.read_bytes()).hexdigest()
-    for collector in (0,):
-        log = tmp_path / ('gc' + str(collector) + '.gc.jsonl')
-        environment = dict(os.environ, PATH='', PCC_GC_BACKEND=str(collector),
-                           PCC_LOG='gc', PCC_LOG_FORMAT='json', PCC_LOG_FILE=str(log))
-        environment.pop('LC_ALL', None)
-        row = {'requested_gc': collector, 'observed_gc': [], 'status': 'FAIL'}
-        try:
-            row.update(_record_execution(tmp_path, 'gc' + str(collector), [str(binary)], environment))
-            events = parse_log_lines(log.read_text().splitlines())
-            row['observed_gc'] = sorted({event.fields['value1'] for event in events
-                if event.fields.get('category') == 'gc'
-                and event.event in ('collect_start', 'collect_stop', 'collect_end')})
-            assert row['observed_gc'] == [collector]
-            assert (row['returncode'], row['stdout'], row['stderr']) == (0, EXPECTED, '')
-            row['status'] = 'PASS'
-        except Exception as error:
-            row['error'] = type(error).__name__ + ': ' + str(error)
-            if 'returncode' not in row:
-                row['returncode'] = None
-                for label in ('stdout', 'stderr'):
-                    value = getattr(error, label, '') or ''
-                    if isinstance(value, bytes):
-                        value = value.decode('utf-8', errors='replace')
-                    row[label] = value
-                    (tmp_path / ('gc' + str(collector) + '.' + label)).write_text(value)
-        receipt['executions'].append(row)
-        (tmp_path / ('gc' + str(collector) + '.json')).write_text(json.dumps(row, indent=2) + '\n')
-        output.write_text(json.dumps(receipt, indent=2) + '\n')
+    log = tmp_path / ("gc0.gc.jsonl")
+    environment = dict(os.environ, PATH='', PCC_LOG='gc', PCC_LOG_FORMAT='json', PCC_LOG_FILE=str(log))
+    environment.pop('LC_ALL', None)
+    row = {'requested_gc': 0, 'observed_gc': [], 'status': 'FAIL'}
+    try:
+        row.update(_record_execution(tmp_path, 'gc' + "0", [str(binary)], environment))
+        events = parse_log_lines(log.read_text().splitlines())
+        row['observed_gc'] = sorted({event.fields['value1'] for event in events
+            if event.fields.get('category') == 'gc'
+            and event.event in ('collect_start', 'collect_stop', 'collect_end')})
+        assert row['observed_gc'] == [0]
+        assert (row['returncode'], row['stdout'], row['stderr']) == (0, EXPECTED, '')
+        row['status'] = 'PASS'
+    except Exception as error:
+        row['error'] = type(error).__name__ + ': ' + str(error)
+        if 'returncode' not in row:
+            row['returncode'] = None
+            for label in ('stdout', 'stderr'):
+                value = getattr(error, label, '') or ''
+                if isinstance(value, bytes):
+                    value = value.decode('utf-8', errors='replace')
+                row[label] = value
+                (tmp_path / ("gc0." + label)).write_text(value)
+    receipt['executions'].append(row)
+    (tmp_path / ("gc0.json")).write_text(json.dumps(row, indent=2) + '\n')
+    output.write_text(json.dumps(receipt, indent=2) + '\n')
     receipt['status'] = 'PASS' if all(row['status'] == 'PASS' for row in receipt['executions']) else 'NATIVE_EXECUTION_FAILED'
     output.write_text(json.dumps(receipt, indent=2) + '\n')
     assert receipt['status'] == 'PASS', receipt

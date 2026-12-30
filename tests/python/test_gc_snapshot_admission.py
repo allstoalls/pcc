@@ -138,17 +138,16 @@ def test_snapshot_rejects_terminal_owners_but_keeps_finalized_live_objects(
     receipt = {"source_sha256": hashlib.sha256(source.read_bytes()).hexdigest(),
                "binary_sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
                "runtime": str(threaded_pcc_runtime_archive), "runs": []}
-    for backend in (0,):
-        result = run_process_group_timeout(
-            [str(binary)], timeout=30,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_THREADS="1",
-                     PCC_REFCOUNT_KIND="atomic", PATH="/nonexistent"),
-        )
-        (tmp_path / f"gc{backend}.stdout").write_text(result.stdout)
-        (tmp_path / f"gc{backend}.stderr").write_text(result.stderr)
-        receipt["runs"].append({"backend": backend, "returncode": result.returncode,
-                                "stdout": result.stdout, "stderr": result.stderr})
-        (tmp_path / "snapshot-admission.json").write_text(json.dumps(receipt, indent=2) + "\n")
-        expected = (f"SNAPSHOT_ADMISSION_OK gc={backend} zero=0 deallocating=0 "
-                    f"finalized={int(backend != 4)}\n")
-        assert (result.returncode, result.stdout, result.stderr) == (0, expected, ""), backend
+    result = run_process_group_timeout(
+        [str(binary)], timeout=30,
+        env=dict(os.environ, PCC_THREADS="1",
+                 PCC_REFCOUNT_KIND="atomic", PATH="/nonexistent"),
+    )
+    (tmp_path / "gc0.stdout").write_text(result.stdout)
+    (tmp_path / "gc0.stderr").write_text(result.stderr)
+    receipt["runs"].append({"backend": 0, "returncode": result.returncode,
+                            "stdout": result.stdout, "stderr": result.stderr})
+    (tmp_path / "snapshot-admission.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    expected = (f"SNAPSHOT_ADMISSION_OK gc=0 zero=0 deallocating=0 "
+                f"finalized={int(0 != 4)}\n")
+    assert (result.returncode, result.stdout, result.stderr) == (0, expected, "")

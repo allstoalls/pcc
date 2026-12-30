@@ -22,7 +22,7 @@ from tests.python.process_timeout import run_process_group_timeout
 
 ROOT = Path(__file__).resolve().parents[2]
 SOURCE = ROOT / "tests/fixtures/native/constructor/generator_terminal_clear.py"
-BACKEND_ORDER = (3, 4, 0, 1, 2)
+BACKEND_ORDER = (0,)
 
 
 def _assert_terminal_index_progress(roots, definitions, index, count, length,
@@ -304,7 +304,7 @@ def test_terminal_native_reference_and_actual_optimized_linker_input(tmp_path, m
             statuses[case]["native"][str(backend)] = "RUNNING"
             save_status()
             try:
-                env = dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_LOG="",
+                env = dict(os.environ, PCC_LOG="",
                            PCC_GC_REFCOUNT_PROVENANCE_PROBE="0")
                 result = run_process_group_timeout([str(binary), case], env=env, timeout=20)
                 (tmp_path / (case + "-gc" + str(backend) + ".stdout")).write_text(result.stdout)
@@ -389,7 +389,7 @@ def test_native_transitive_finalizer_and_weakref_range_is_rejected(tmp_path, pcc
         statuses[str(backend)] = "RUNNING"
         status_path.write_text(json.dumps(statuses, indent=2) + "\n")
         try:
-            result = _run(executable, PCC_GC_BACKEND=str(backend))
+            result = _run(executable)
             (tmp_path / ("transitive-gc" + str(backend) + ".stdout")).write_text(result.stdout)
             (tmp_path / ("transitive-gc" + str(backend) + ".stderr")).write_text(result.stderr)
             assert (result.returncode, result.stdout, result.stderr) == (

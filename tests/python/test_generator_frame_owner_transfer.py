@@ -49,11 +49,10 @@ print(sorted(events))
     executable = tmp_path / "frame_finalizers"
     compile_python(str(source), str(executable), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(executable)], text=True, capture_output=True, timeout=15,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr
-        assert ran.stdout == str(backend) + "\n" + oracle.stdout
+    ran = subprocess.run([str(executable)], text=True, capture_output=True, timeout=15,
+                         env=dict(os.environ))
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr
+    assert ran.stdout == "0" + "\n" + oracle.stdout
 
 
 RESUMED_REBIND_PROGRAM = """import gc
@@ -100,11 +99,10 @@ def test_resumed_generator_frame_does_not_keep_rebound_locals(tmp_path, pcc_runt
     executable = tmp_path / "resumed_rebind"
     compile_python(str(source), str(executable), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(executable)], text=True, capture_output=True, timeout=15,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr
-        assert ran.stdout == oracle.stdout, f"GC{backend}"
+    ran = subprocess.run([str(executable)], text=True, capture_output=True, timeout=15,
+                         env=dict(os.environ))
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr
+    assert ran.stdout == oracle.stdout, ""
 
 
 def test_unaccepted_frame_moves_stay_out_of_application_codegen(tmp_path, monkeypatch):

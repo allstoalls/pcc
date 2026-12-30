@@ -164,28 +164,27 @@ def _invoke(executable, path, ready, finish, *, action="try", offset=0, shared=F
     return [str(executable), str(path), action, str(ready), str(finish), str(offset), "shared" if shared else "exclusive"]
 
 
-def _contender(command, gc):
+def _contender(command):
     return subprocess.run(command, capture_output=True, text=True,
-                          env=dict(os.environ, PCC_GC_BACKEND=str(gc), PATH="/nonexistent"), timeout=10)
+                          env=dict(os.environ, PATH="/nonexistent"), timeout=10)
 
 
-@pytest.mark.parametrize("gc", (0,))
 @pytest.mark.parametrize("ending", ["unlock", "close", "crash"])
-def test_real_mutex_and_automatic_release(executable, tmp_path, gc, ending):
+def test_real_mutex_and_automatic_release(executable, tmp_path, ending):
     path = tmp_path / "stable-lockfile"
     path.write_bytes(b"anchor")
     inode = path.stat().st_ino
     ready, finish = tmp_path / "ready", tmp_path / "finish"
     command = _invoke(executable, path, ready, finish, action="close" if ending == "close" else "hold")
     child = subprocess.Popen(command, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(gc), PATH="/nonexistent"))
+                             env=dict(os.environ, PATH="/nonexistent"))
     try:
         deadline = time.monotonic() + 10
         while not ready.exists():
             assert child.poll() is None
             assert time.monotonic() < deadline, "native owner did not acquire lock"
             time.sleep(0.01)
-        busy = _contender(_invoke(executable, path, ready, finish), gc)
+        busy = _contender(_invoke(executable, path, ready, finish))
         assert busy.returncode == 0 and busy.stdout == "busy\n", busy.stdout + busy.stderr
         if ending == "crash":
             child.kill()
@@ -200,13 +199,13 @@ def test_real_mutex_and_automatic_release(executable, tmp_path, gc, ending):
             # This acquisition must succeed while the original owner remains
             # alive. Otherwise a broken unlock/close could pass via process exit.
             assert child.poll() is None
-            while_alive = _contender(_invoke(executable, path, ready, finish), gc)
+            while_alive = _contender(_invoke(executable, path, ready, finish))
             assert while_alive.returncode == 0 and while_alive.stdout == "locked\n", while_alive.stdout + while_alive.stderr
             Path(str(finish) + ".exit").write_text("exit")
         out, err = child.communicate(timeout=10)
         if ending != "crash":
             assert child.returncode == 0 and out == "released\n", out + err
-        acquired = _contender(_invoke(executable, path, ready, finish), gc)
+        acquired = _contender(_invoke(executable, path, ready, finish))
         assert acquired.returncode == 0 and acquired.stdout == "locked\n", acquired.stdout + acquired.stderr
         assert path.stat().st_ino == inode
         assert path.read_bytes() == b"anchor"
@@ -227,8 +226,8 @@ def test_shared_locks_coexist_but_exclude_writer(executable, tmp_path):
         while not ready.exists():
             assert owner.poll() is None and time.monotonic() < deadline
             time.sleep(0.01)
-        read = _contender(_invoke(executable, path, ready, finish, shared=True), 0)
-        write = _contender(_invoke(executable, path, ready, finish), 0)
+        read = _contender(_invoke(executable, path, ready, finish, shared=True))
+        write = _contender(_invoke(executable, path, ready, finish))
         assert read.returncode == 0 and read.stdout == "locked\n"
         assert write.returncode == 0 and write.stdout == "busy\n"
     finally:
@@ -252,8 +251,8 @@ def test_windows_disjoint_byte_offsets_do_not_conflict(executable, tmp_path):
         while not ready.exists():
             assert owner.poll() is None and time.monotonic() < deadline
             time.sleep(0.01)
-        other = _contender(_invoke(executable, path, ready, finish, offset=1), 0)
-        same = _contender(_invoke(executable, path, ready, finish, offset=0), 0)
+        other = _contender(_invoke(executable, path, ready, finish, offset=1))
+        same = _contender(_invoke(executable, path, ready, finish, offset=0))
         assert other.returncode == 0 and other.stdout == "locked\n"
         assert same.returncode == 0 and same.stdout == "busy\n"
     finally:
@@ -270,9 +269,8 @@ def test_native_lock_argument_errors_and_retry_after_exception(executable, tmp_p
     path = tmp_path / "argument-lockfile"
     path.write_bytes(b"a")
     command = _invoke(executable, path, tmp_path / "ready", tmp_path / "finish", action="arguments")
-    for gc in (0,):
-        result = _contender(command, gc)
-        assert result.returncode == 0 and result.stdout == "arguments-ok\n", (gc, result.stdout, result.stderr)
+    result = _contender(command)
+    assert result.returncode == 0 and result.stdout == "arguments-ok\n", (result.stdout, result.stderr)
 
 
 def test_host_stdlib_and_native_lock_interoperate(executable, tmp_path):
@@ -286,7 +284,7 @@ def test_host_stdlib_and_native_lock_interoperate(executable, tmp_path):
             import fcntl
             fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
         try:
-            result = _contender(_invoke(executable, path, tmp_path / "ready", tmp_path / "finish"), 0)
+            result = _contender(_invoke(executable, path, tmp_path / "ready", tmp_path / "finish"))
             assert result.returncode == 0 and result.stdout == "busy\n", result.stdout + result.stderr
         finally:
             if os.name == "nt":
@@ -294,7 +292,7 @@ def test_host_stdlib_and_native_lock_interoperate(executable, tmp_path):
                 msvcrt.locking(stream.fileno(), msvcrt.LK_UNLCK, 1)
             else:
                 fcntl.flock(stream, fcntl.LOCK_UN)
-    result = _contender(_invoke(executable, path, tmp_path / "ready", tmp_path / "finish"), 0)
+    result = _contender(_invoke(executable, path, tmp_path / "ready", tmp_path / "finish"))
     assert result.returncode == 0 and result.stdout == "locked\n", result.stdout + result.stderr
 
 
@@ -384,31 +382,30 @@ main()
     env = dict(os.environ, PCC_WITH_THREADS="1", PCC_RUNTIME_ARCHIVE=str(runtime), PCC_SELF_LINK="pcc")
     built = subprocess.run([compiler, "--backend", "self", str(source), "-o", str(executable)], env=env, capture_output=True, text=True, timeout=180)
     assert built.returncode == 0, built.stdout + built.stderr
-    for gc_kind in (1, 2, 3, 4):
-        for marker in (started, collected):
-            marker.unlink(missing_ok=True)
-        with path.open("r+b") as file:
+    for marker in (started, collected):
+        marker.unlink(missing_ok=True)
+    with path.open("r+b") as file:
+        if os.name == "nt":
+            import msvcrt
+            msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        child = subprocess.Popen([str(executable)], env=dict(env), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        try:
+            deadline = time.monotonic() + 7
+            while not collected.exists():
+                assert child.poll() is None, "native threaded lock failed before GC"
+                assert time.monotonic() < deadline, "blocked lock prevented GC progress"
+                time.sleep(0.01)
+        finally:
             if os.name == "nt":
-                import msvcrt
-                msvcrt.locking(file.fileno(), msvcrt.LK_NBLCK, 1)
+                msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
             else:
-                import fcntl
-                fcntl.flock(file, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            child = subprocess.Popen([str(executable)], env=dict(env, PCC_GC_BACKEND=str(gc_kind)), stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                fcntl.flock(file, fcntl.LOCK_UN)
             try:
-                deadline = time.monotonic() + 7
-                while not collected.exists():
-                    assert child.poll() is None, "native threaded lock failed before GC"
-                    assert time.monotonic() < deadline, "blocked lock prevented GC progress"
-                    time.sleep(0.01)
-            finally:
-                if os.name == "nt":
-                    msvcrt.locking(file.fileno(), msvcrt.LK_UNLCK, 1)
-                else:
-                    fcntl.flock(file, fcntl.LOCK_UN)
-                try:
-                    out, err = child.communicate(timeout=5)
-                except subprocess.TimeoutExpired:
-                    child.kill()
-                    out, err = child.communicate(timeout=5)
-        assert child.returncode == 0 and out == "thread-lock-gc-ok\n", (gc_kind, out, err)
+                out, err = child.communicate(timeout=5)
+            except subprocess.TimeoutExpired:
+                child.kill()
+                out, err = child.communicate(timeout=5)
+    assert child.returncode == 0 and out == "thread-lock-gc-ok\n", (out, err)

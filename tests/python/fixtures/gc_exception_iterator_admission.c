@@ -5,13 +5,13 @@
 #include <stdlib.h>
 #include <string.h>
 extern void *pcc_gc_full_state;
-extern void *pcc_gc_backend0_full_find(PyObject *,int64_t);
-extern int64_t pcc_gc_backend0_full_scan(void *,void *,int64_t,int64_t,int64_t);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
+extern void *pcc_gc_cycle_full_find(PyObject *,int64_t);
+extern int64_t pcc_gc_cycle_full_scan(void *,void *,int64_t,int64_t,int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
 extern void pcc_gc_young_request_set(int64_t);
 extern void pcc_py_gc_minor_graph_lock(void);
 extern void pcc_py_gc_minor_graph_unlock(void);
@@ -67,19 +67,19 @@ int main(int argc,char **argv) {
     r[4]=py_list_new(0);
     if(!r[3]||!r[4]||!py_gc_is_tracked(r[3])||
             word(r[3],16)!=r[2]||py_gc_collect()!=0)return 10;
-    pcc_gc_backend0_full_set_concurrent(0);
-    pcc_gc_backend0_full_set_slice_us(0);
+    pcc_gc_cycle_full_set_concurrent(0);
+    pcc_gc_cycle_full_set_slice_us(0);
     py_gc_enable();
-    if(!pcc_gc_backend0_full_begin())return 11;
-    for(int i=0;i<20000&&pcc_gc_backend0_full_counter(3)==1;++i)
-        pcc_gc_backend0_full_step();
-    if(pcc_gc_backend0_full_counter(3)!=2)return 12;
+    if(!pcc_gc_cycle_full_begin())return 11;
+    for(int i=0;i<20000&&pcc_gc_cycle_full_counter(3)==1;++i)
+        pcc_gc_cycle_full_step();
+    if(pcc_gc_cycle_full_counter(3)!=2)return 12;
     PyObject *objects[4]={r[0],r[3],r[2],r[4]};
     for(int i=0;i<4;++i) {
         pcc_py_gc_minor_graph_lock();
-        void *node=pcc_gc_backend0_full_find(objects[i],1);
+        void *node=pcc_gc_cycle_full_find(objects[i],1);
         if(!node)return 13;
-        int64_t result=pcc_gc_backend0_full_scan(pcc_gc_full_state,node,0,0,1);
+        int64_t result=pcc_gc_cycle_full_scan(pcc_gc_full_state,node,0,0,1);
         pcc_py_gc_minor_graph_unlock();
         if((result==-2)!=(expected&&i<2))return 14+i;
         printf("family=%d stop=%d\n",i,result==-2);
@@ -97,12 +97,12 @@ int main(int argc,char **argv) {
         py_list_append(r[4],child);py_decref(child);
     }
     if(py_gc_collect()!=0)return 21;
-    pcc_gc_backend0_full_set_concurrent(1);
-    pcc_gc_backend0_full_set_slice_us(0);
-    int64_t cycles=pcc_gc_backend0_full_counter(0);
-    if(!pcc_gc_backend0_full_begin())return 22;
-    for(int i=0;i<1000000&&!pcc_gc_backend0_full_counter(4);++i)pcc_thread_safepoint();
-    if(!pcc_gc_backend0_full_counter(4))return 23;
+    pcc_gc_cycle_full_set_concurrent(1);
+    pcc_gc_cycle_full_set_slice_us(0);
+    int64_t cycles=pcc_gc_cycle_full_counter(0);
+    if(!pcc_gc_cycle_full_begin())return 22;
+    for(int i=0;i<1000000&&!pcc_gc_cycle_full_counter(4);++i)pcc_thread_safepoint();
+    if(!pcc_gc_cycle_full_counter(4))return 23;
     PyObject *item=py_obj_iter_next(r[3]);
     if(!item)return 24;
     int overflow=0;
@@ -111,12 +111,12 @@ int main(int argc,char **argv) {
     if(py_obj_iter_next(r[3])||py_err_occurred()||word(r[3],16))return 26;
     a=r[5];b=r[6];
     pcc_gc_store_root(&r[5],NULL);pcc_gc_store_root(&r[6],NULL);
-    for(int i=0;i<20000&&pcc_gc_backend0_full_counter(3);++i) {
+    for(int i=0;i<20000&&pcc_gc_cycle_full_counter(3);++i) {
         py_exc_set_cause(r[0],(i&1)?r[1]:py_None);
         py_exc_set_context(r[1],(i&1)?r[0]:py_None);
-        pcc_gc_backend0_full_step();pcc_thread_safepoint();
+        pcc_gc_cycle_full_step();pcc_thread_safepoint();
     }
-    if(pcc_gc_backend0_full_counter(3)||pcc_gc_backend0_full_counter(0)!=cycles+1)return 27;
+    if(pcc_gc_cycle_full_counter(3)||pcc_gc_cycle_full_counter(0)!=cycles+1)return 27;
     py_exc_set_cause(r[0],r[1]);py_exc_set_context(r[1],r[0]);
     PyObject *cause=py_exc_get_cause(r[0]),*context=py_exc_get_context(r[1]);
     if(cause!=r[1]||context!=r[0])return 28;

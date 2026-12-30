@@ -140,10 +140,8 @@ def test_comprehension_binding_flags_native(
     python_program_compiler(str(path), str(output), backend='self',
                             ir_scaffold_mode='on',
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True,
-                                timeout=20, env=dict(os.environ, PATH='',
-                                                    PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == expected, (backend, result.stdout, result.stderr)
-        assert result.stderr == ''
+    result = subprocess.run([str(output)], capture_output=True, text=True,
+                            timeout=20, env=dict(os.environ, PATH=''))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == expected, (result.stdout, result.stderr)
+    assert result.stderr == ''

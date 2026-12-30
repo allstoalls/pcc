@@ -39,7 +39,7 @@ def test_invalid_lock_transfers_rejected(tmp_path, file, old, new):
 def test_wrong_shard_release_rejected(tmp_path):
     for path in scopes.ROOT.glob("*.py"):
         shutil.copy2(path, tmp_path / path.name)
-    path = tmp_path / "freestanding_gc_backend0_incremental.py"
+    path = tmp_path / "freestanding_gc_cycle_incremental.py"
     original = path.read_text()
     assert "pcc_gc_tracked_shard_unlock(shard)" in original
     path.write_text(original.replace("pcc_gc_tracked_shard_unlock(shard)",

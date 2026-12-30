@@ -74,10 +74,6 @@ RAW_FUNCTION_IMPORTS = {
     "pcc_thread_exit_unregisters",
 }
 RAW_GLOBAL_IMPORTS = {
-    "pcc_gc_backend3_continuation_root_scan_cursor",
-    "pcc_gc_backend3_frame_root_scan_slot",
-    "pcc_gc_backend3_scheduler_root_scan_cursor",
-    "pcc_gc_backend3_scheduler_root_scan_slot",
     "pcc_gc_continuation_root_head",
     "pcc_gc_cycle_requested",
     "pcc_gc_list_container_mode",
@@ -388,13 +384,12 @@ def test_production_archive_uniquely_owns_registry(
     implementation = _link_harness(
         tmp_path, "gc_registry_pcc_python", pcc_runtime_archive
     )
-    for backend in (0,):
-        env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
-        result = subprocess.run(
-            [str(implementation)], env=env, capture_output=True, text=True, timeout=30
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert result.stdout == _registry_expected(backend)
+    env = {**os.environ}
+    result = subprocess.run(
+        [str(implementation)], env=env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == _registry_expected(0)
 
 
 def test_root_registry_survives_pthread_mutation_and_observation(tmp_path: Path, threaded_pcc_runtime_archive: Path):
@@ -404,13 +399,12 @@ def test_root_registry_survives_pthread_mutation_and_observation(tmp_path: Path,
         threaded_pcc_runtime_archive,
         concurrent=True,
     )
-    for backend in (0,):
-        env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
-        result = subprocess.run(
-            [str(implementation)], env=env, capture_output=True, text=True, timeout=30
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert result.stdout == "final:0,0\n"
+    env = {**os.environ}
+    result = subprocess.run(
+        [str(implementation)], env=env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == "final:0,0\n"
 
 
 @pytest.mark.parametrize("name", [

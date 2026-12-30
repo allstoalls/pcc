@@ -36,7 +36,6 @@ def main() -> None:
         refused = True
     print("insufficient-refused", refused)
     os.environ["PCC_WORKER_TREE_BUDGET_BYTES"] = "8589934592"
-    os.environ["PCC_GC_BACKEND"] = "0"  # the real runtime selector must win
     batch = [3253019] * 7 + [3253021]
     chunks, jobs, admission = compiled_native_summary_plan(10, batch * 10, 2381604)
     print("summary-collector", admission["collector"])
@@ -64,22 +63,20 @@ def test_native_rss_selects_budget_and_refuses_an_unfit_worker(
         backend="self", ir_scaffold_mode="on",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        env = dict(os.environ)
-        env.pop("LC_ALL", None)
-        env["PCC_GC_BACKEND"] = str(backend)
-        env["PCC_WORKER_TREE_BUDGET_BYTES"] = str(8 * 1024**3)
-        result = subprocess.run(
-            [str(executable)], env=env, capture_output=True, text=True, timeout=20,
-        )
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout.strip().splitlines() == [
-            "rss-positive True", "collector " + str(backend),
-            "fits-phase-floor True", "jobs 2", "insufficient-refused True",
-            "summary-collector " + str(backend),
-            "summary-jobs " + str((5, 3, 3, 4, 2)[backend]), "summary-chunks 10",
-            "driver-fits-floor True", "driver-budget 7516192768",
-        ], (backend, result.stdout, result.stderr)
+    env = dict(os.environ)
+    env.pop("LC_ALL", None)
+    env["PCC_WORKER_TREE_BUDGET_BYTES"] = str(8 * 1024**3)
+    result = subprocess.run(
+        [str(executable)], env=env, capture_output=True, text=True, timeout=20,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout.strip().splitlines() == [
+        "rss-positive True", "collector " + "0",
+        "fits-phase-floor True", "jobs 2", "insufficient-refused True",
+        "summary-collector " + "0",
+        "summary-jobs " + str((5, 3, 3, 4, 2)[0]), "summary-chunks 10",
+        "driver-fits-floor True", "driver-budget 7516192768",
+    ], (result.stdout, result.stderr)
 
 
 CHILD_PROBE = r'''
@@ -100,8 +97,7 @@ from pcc.frontends.python.pipeline_frontend_workers import compiled_native_summa
 from pcc.frontends.python.worker_process_pool import run_worker_processes
 collector = extern("pcc_gc_backend", (), c_int64)
 def main() -> None:
-    actual = collector()  # initialize actual selector before changing its env hint
-    os.environ["PCC_GC_BACKEND"] = sys.argv[3]
+    actual = collector()
     os.environ["PCC_WORKER_TREE_BUDGET_BYTES"] = "8589934592"
     chunks, jobs, admission = compiled_native_summary_plan(1, [1024], 1024)
     command = worker_env_prefix(timing_enabled=False) + " " + admission["worker_env"]
@@ -133,23 +129,17 @@ def test_native_summary_child_uses_the_planned_collector_snapshot(
         entry_module="collector_parent", recursive_stdlib=True, backend="self",
         ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive),
     )
-    for inherited, conflicting in ((0, 4), (1, 0)):
-        output = tmp_path / ("child-" + str(inherited))
-        env = dict(os.environ)
-        env.pop("LC_ALL", None)
-        env["PCC_GC_BACKEND"] = str(inherited)
-        result = subprocess.run([str(parent), str(child), str(output), str(conflicting)],
-                                env=env, capture_output=True, text=True, timeout=30)
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert output.read_text() == "0"
-        assert result.stdout.strip().splitlines() == [
-            "parent 0", "planned 0", "child 0",
-        ]
+    output = tmp_path / "child-output"
+    env = dict(os.environ)
+    env.pop("LC_ALL", None)
+    result = subprocess.run([str(parent), str(child), str(output)],
+                            env=env, capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert output.read_text() == "0"
+    assert result.stdout.strip().splitlines() == ["parent 0", "planned 0", "child 0"]
     # The CPython projection must bind the same selected snapshot too.
-    monkeypatch.setenv("PCC_GC_BACKEND", "4")
     monkeypatch.setenv("PCC_WORKER_TREE_BUDGET_BYTES", str(8 * 1024**3))
     _chunks, jobs, admission = pipeline_frontend_workers.compiled_native_summary_plan(1, [1024], 1024)
-    monkeypatch.setenv("PCC_GC_BACKEND", "0")
     output = tmp_path / "host-planned-child"
     command = (pipeline_frontend_workers.worker_env_prefix(timing_enabled=False) + " "
                + admission["worker_env"] + " " + pipeline_frontend_workers.shell_quote_arg(str(child))

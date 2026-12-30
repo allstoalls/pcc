@@ -143,8 +143,7 @@ def test_native_budgeted_three_module_plan_compiles_and_executes(
         # Request the failing width even on a two-core reference host. This
         # sets a CPU ceiling, not a bypass of the process/memory admission.
         PCC_PY_FRONTEND_JOBS="3", PCC_SELF_BACKEND_JOBS="2",
-        PCC_PYTHON_IR_PASSES="off", PCC_GC_BACKEND="0",
-        PCC_DIRECT_INDEXED_KERNEL_CAPTURE="1", PCC_DIRECT_INDEXED_KERNEL_EMIT="1",
+        PCC_PYTHON_IR_PASSES="off", PCC_DIRECT_INDEXED_KERNEL_CAPTURE="1", PCC_DIRECT_INDEXED_KERNEL_EMIT="1",
         PCC_DIRECT_INDEXED_KERNEL_REQUIRE_ZERO_FALLBACK="1",
         PCC_DIRECT_INDEXED_KERNEL_RELEASE_FRONTEND="1",
         PCC_DIRECT_INDEXED_NATIVE_OBJECT="1",
@@ -214,14 +213,12 @@ def test_native_budgeted_three_module_plan_compiles_and_executes(
         assert libraries
     assert not any("libpython" in name.lower() or "llvm" in name.lower() for name in libraries)
     assert reference.stdout == "42\n"
-    for collector in (0,):
-        environment["PCC_GC_BACKEND"] = str(collector)
-        executed = subprocess.run(
-            [str(output)], env=environment, capture_output=True, text=True, timeout=10,
-        )
-        assert executed.returncode == 0, (collector, executed.stderr)
-        assert executed.stdout == reference.stdout + f"GC {collector}\n", (collector, executed.stdout)
-        assert executed.stderr == "", executed.stderr
+    executed = subprocess.run(
+        [str(output)], env=environment, capture_output=True, text=True, timeout=10,
+    )
+    assert executed.returncode == 0, executed.stderr
+    assert executed.stdout == reference.stdout + "GC 0\n", executed.stdout
+    assert executed.stderr == "", executed.stderr
 
 
 def test_bounded_pidx_batches_keep_exact_order_and_receipts(deferred_plan, monkeypatch):

@@ -48,10 +48,7 @@ OWNED_SYMBOLS = {
     "pcc_gc_foreign_lease_acquire",
     "pcc_gc_foreign_lease_count_quiescent",
     "pcc_gc_foreign_lease_release",
-    "pcc_gc_gray_count_decrement_acq_rel",
-    "pcc_gc_gray_count_increment_acq_rel",
     "pcc_gc_init_admitted_ptr_locked",
-    "pcc_gc_mark_root_gray_if_known",
     "pcc_gc_metric_pin_balance",
     "pcc_gc_metric_shard",
     "pcc_gc_metric_shard_sum",
@@ -68,9 +65,7 @@ OWNED_SYMBOLS = {
     "pcc_gc_release_nonterminal_alone",
     "pcc_gc_release_nonterminal_tail",
     "pcc_gc_resolve_borrowed_root_slot_unlocked",
-    "pcc_gc_resolve_root_slot_mode",
     "pcc_gc_resolve_root_slot_unlocked",
-    "pcc_gc_shade_gray_atomic",
     "pcc_gc_slot_lease_acquire",
     "pcc_gc_static_literal_contains",
     "pcc_gc_static_literal_probe",
@@ -89,29 +84,20 @@ OWNED_SYMBOLS = {
 }
 RAW_FUNCTION_IMPORTS = {
     "pcc_gc_config_ensure",
-    "pcc_gc_forwarding_index_find",
     "pcc_gc_granule_is_object_start",
     "pcc_gc_granule_span",
     "pcc_gc_managed_pointer_index_contains",
     "pcc_gc_managed_pointer_index_seen",
     "pcc_gc_object_index_find",
     "pcc_gc_object_index_find_stable",
-    "pcc_gc_object_is_black",
-    "pcc_gc_page_mark_set",
-    "pcc_gc_page_mark_test",
-    "pcc_platform_abort",
     "pcc_py_gc_minor_graph_lock",
     "pcc_py_gc_minor_graph_unlock",
-    "py_decref",
-    "py_incref",
 }
 RAW_GLOBAL_IMPORTS = {
     "pcc_diagnostics_runtime_log_fast_state",
     "pcc_gc_backend_frozen",
     "pcc_gc_callback_candidate_pin_dirty",
     "pcc_gc_config_initialized",
-    "pcc_gc_forwarding_population",
-    "pcc_gc_gray_count",
     "pcc_gc_mark_active",
     "pcc_gc_pins_inert",
     "pcc_gc_refcount_atomic",
@@ -236,40 +222,6 @@ int main(void) {
     if (slots[0] || slots[1] != obj) return 4;
     py_decref(obj);
     puts("root:stable");
-    return 0;
-}
-'''
-
-
-def _counter_thread_harness_source() -> str:
-    return r'''
-#include "py_runtime.h"
-#include <pthread.h>
-#include <stdint.h>
-#include <stdio.h>
-
-enum { THREADS = 4, ROUNDS = 4096 };
-extern int32_t pcc_gc_gray_count;
-extern void pcc_gc_gray_count_increment_acq_rel(void);
-extern void pcc_gc_gray_count_decrement_acq_rel(void);
-
-static void *mutate(void *raw) {
-    (void)raw;
-    for (int i = 0; i < ROUNDS; i++) {
-        pcc_gc_gray_count_increment_acq_rel();
-        pcc_gc_gray_count_decrement_acq_rel();
-    }
-    return NULL;
-}
-
-int main(void) {
-    __atomic_store_n(&pcc_gc_gray_count, 0, __ATOMIC_RELEASE);
-    pthread_t workers[THREADS];
-    for (int i = 0; i < THREADS; i++) {
-        if (pthread_create(&workers[i], NULL, mutate, NULL) != 0) return 2;
-    }
-    for (int i = 0; i < THREADS; i++) pthread_join(workers[i], NULL);
-    printf("final:%lld\n", (long long)__atomic_load_n(&pcc_gc_gray_count, __ATOMIC_ACQUIRE));
     return 0;
 }
 '''
@@ -415,22 +367,6 @@ def test_archive_owns_root_operations_and_executes_semantics(
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "root:stable\n"
-
-
-def test_gray_counter_survives_threaded_increment_decrement(
-    tmp_path: Path, pcc_runtime_archive: Path
-):
-    executable = _link_harness(
-        tmp_path,
-        "root_operations_counter_threads",
-        _counter_thread_harness_source(),
-        pcc_runtime_archive,
-    )
-    result = subprocess.run(
-        [str(executable)], capture_output=True, text=True, timeout=30
-    )
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert result.stdout == "final:0\n"
 
 
 # The C harness and the object checks are written for ELF and Mach-O hosts.

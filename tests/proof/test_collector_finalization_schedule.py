@@ -36,7 +36,7 @@ def changed(tmp_path, old, new):
     text = projection.SOURCE.read_text()
     # Choose the actual top-level orchestration, not the separately bound
     # per-record retry helper which now also releases these leases.
-    prefix, body = text.split('@c_abi_export("pcc_gc_backend0_collect_impl")', 1)
+    prefix, body = text.split('@c_abi_export("pcc_gc_cycle_collect_impl")', 1)
     # A deeper raw-value branch now has its own capture; a mutation
     # starting with explicit indentation must target the exact source row.
     pattern = r"^" + re.escape(old) if old.startswith(" ") else re.escape(old)
@@ -49,7 +49,7 @@ def changed(tmp_path, old, new):
         assert prefix.count(old) == 1, old
         prefix = prefix.replace(old, new)
     path = tmp_path / projection.SOURCE.name
-    path.write_text(prefix+'@c_abi_export("pcc_gc_backend0_collect_impl")'+body)
+    path.write_text(prefix+'@c_abi_export("pcc_gc_cycle_collect_impl")'+body)
     return path
 
 

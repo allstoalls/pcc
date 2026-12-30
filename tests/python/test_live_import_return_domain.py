@@ -150,14 +150,13 @@ main()
     compile_python_multi(paths, str(binary), module_names=names, entry_module='entry',
                          backend='self', ir_scaffold_mode='on',
                          runtime_archive=str(pcc_runtime_archive))
-    for collector in (0,):
-        log = tmp_path / ('gc' + str(collector) + '.jsonl')
-        environment = dict(os.environ, PCC_GC_BACKEND=str(collector), PATH='/nonexistent',
-                           PCC_HOST_PYTHON='/unavailable/host-python', PCC_LOG='gc',
-                           PCC_LOG_FORMAT='json', PCC_LOG_FILE=str(log))
-        actual = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, env=environment)
-        assert (actual.returncode, actual.stdout, actual.stderr) == (0, reference.stdout, reference.stderr)
-        events = parse_log_lines(log.read_text().splitlines())
-        observed = {event.fields['value1'] for event in events if event.fields.get('category') == 'gc'
-                    and event.event in ('collect_start', 'collect_stop', 'collect_end')}
-        assert observed == {collector}
+    log = tmp_path / ("gc0.jsonl")
+    environment = dict(os.environ, PATH='/nonexistent',
+                       PCC_HOST_PYTHON='/unavailable/host-python', PCC_LOG='gc',
+                       PCC_LOG_FORMAT='json', PCC_LOG_FILE=str(log))
+    actual = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30, env=environment)
+    assert (actual.returncode, actual.stdout, actual.stderr) == (0, reference.stdout, reference.stderr)
+    events = parse_log_lines(log.read_text().splitlines())
+    observed = {event.fields['value1'] for event in events if event.fields.get('category') == 'gc'
+                and event.event in ('collect_start', 'collect_stop', 'collect_end')}
+    assert observed == {0}

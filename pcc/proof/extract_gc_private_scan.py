@@ -99,7 +99,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                   'py_class_attrs_dict': '7bf052437b190fb7caec404660075d0dbf1ecaa08606f43f3ead29ad807f89de',
                                   'py_class_attrs_retarget': '1f680626d24ebc79a6004ae01c3ee5e61d124223ca84c86eb31e5e0cf4bd7fd3',
                                   'py_class_set_metaclass': '237b04e97023d1107b19344fc30cb42461efec3c5f4344458859b0e279783002',
-                                  'py_class_add_method': '0708213a538311a51e2cad00b765b1b9fb796735f881703a611eb7f9f0343f23',
+                                  'py_class_add_method': '0106c6f747e21a97d8c5dadbbadecd6ae94e4ce5059686e5f512bf52ae488774',
                                   'py_class_setattr': '60524516e15ea2269437a21437dab04c2a61690128d7c1686d19b3a393c63a96'},
  'py_class_create.py': {'py_class_new': 'db7e0b27dc2cb6df281f01c0a4364779d65924de97ee01d955806468c68b180b'},
  'py_tuple.py': {'py_tuple_new': '1a4fc3f030e19a837042e34a3f3ee9640d64761297fd098a6d230a91960467ef',
@@ -117,11 +117,11 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                  'py_gc_untrack': '7760cdb822d89c92ad1073737410585cfaf172cf43974e522f4b3f185e580fae',
                                  '_release_tracked_view': '5507b596046203f058eaa4c2a4dccfcc5a9b37ef19bef4622e4013f97da76605',
                                  'pcc_gc_tracking_enter_flag_mode': 'a8ba2868fe71d37cc938aaf268c2677f06a5042c855e48c806fb26d5a300b5fa'},
- 'freestanding_gc_backend0_incremental.py': {'_scan_requires_stop': '6c2d8982e313da34ea4bdfe3cc73271c625520dd12c6b2e1de1f7efb41740162',
-                                             '_scan': 'f5f735deea9d5e2865ee6142fa4b92c2f13a194db12a3c8bc966c67347ab401a',
-                                             '_stop': '8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a',
-                                             '_concurrent_batch': '977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b',
-                                             '_demote': '2923cf54aa396d3cfc9f3f9bbd90c6b7c9c00680203d44b146e3d61e22ce4cab'},
+ 'freestanding_gc_cycle_incremental.py': {'_scan_requires_stop': 'd9a4516e1caccdafa6a9bf01dabe2bc35cc3f850d9255eca010e8a26868102bf',
+                                             '_scan': '5bf92a8d1f36f5df6e9205c9d17794205765650f13859addef21983237311304',
+                                             '_stop': 'c4f79411f619abf9a4bb981ec7948c9d967d1faa238df7de3a764ced104cb991',
+                                             '_concurrent_batch': 'b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2',
+                                             '_demote': '10ec559c5b6d411df06f241d0a2144f8ec537dab2e0fc5ddfcbb228996c5d794'},
  'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': '35c78f6176c56301a2b662ea12d01184d478e322befd988a7bea96ef820d6296'}}
 
 # Actual descriptor publication, replace and common stripe paths.
@@ -138,7 +138,7 @@ DESCRIPTOR_PINS = {'py_class.py': {'py_classmethod_new': '749e89c949dfb40de36fec
  'freestanding_runtime_debug.py': {'publish_counts_alone': '463be07675577deb1a7074bfe1c5361c91cdf2301c61a140505f07b5f6a3c82b'},
  'freestanding_thread_kernel_pthread.py': {'pcc_container_lock': '6678866b7d0f7752235b7dd5cbb4c2f60eadae0326a1ee6b124ba8cc37eb68ba',
                                            'pcc_container_unlock': '585bcdfce1890acdf5462154a01ad9bf001ace30b5e6f38716d12d7258279293'},
- 'freestanding_gc_backend0_incremental.py': {'_worker_start': '9e1d6fe46fbc494e731df5a677e42161354964cbccab768e77a630af3aecded3'}}
+ 'freestanding_gc_cycle_incremental.py': {'_worker_start': '4471ecac0196676b235f295b76ce1546685a3ad97b0d1454b17909673c1ff6f0'}}
 for file, pins in DESCRIPTOR_PINS.items():
     PINS.setdefault(file,{}).update(pins)
 
@@ -181,7 +181,7 @@ def translate(root=ROOT):
     }.items():
         if ABI_CONSTANTS[key]!=value:
             raise ValueError("unsupported scheduler slot ABI: "+key)
-    resume.translate(root/"freestanding_gc_backend0_incremental.py")
+    resume.translate(root/"freestanding_gc_cycle_incremental.py")
     return '''"""Completed private-slot admission and cursor projection.
 
 A successful retained concurrent scan still is not ownership of the

@@ -190,11 +190,10 @@ def _assert_matches_cpython_on_five_collectors(tmp_path: Path, archive, name: st
     binary = tmp_path / name
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-                             capture_output=True, text=True, timeout=60)
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr[-2000:]
-        assert ran.stdout == expected.stdout, f"GC{backend}: {ran.stdout}"
+    ran = subprocess.run([str(binary)], env=dict(os.environ),
+                         capture_output=True, text=True, timeout=60)
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr[-2000:]
+    assert ran.stdout == expected.stdout, f"{ran.stdout}"
 
 
 def test_runtime_classes_are_collected_on_five_collectors(tmp_path: Path, pcc_runtime_archive):

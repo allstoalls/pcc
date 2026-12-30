@@ -63,10 +63,8 @@ def dict_update_binary(tmp_path_factory):
     return output
 
 
-@pytest.mark.parametrize("backend", ["0", "1", "2", "3", "4"])
-def test_dict_update_releases_owned_source(dict_update_binary, backend):
+def test_dict_update_releases_owned_source(dict_update_binary):
     env = os.environ.copy()
-    env["PCC_GC_BACKEND"] = backend
     result = subprocess.run(
         [str(dict_update_binary)],
         capture_output=True,

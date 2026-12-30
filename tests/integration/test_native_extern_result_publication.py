@@ -37,18 +37,16 @@ def test_extern_owned_result_publication_executes_all_collectors(
         ir_scaffold_mode='on', runtime_archive=str(explicit_owned_runtime),
     )
     receipt['executable_sha256'] = hashlib.sha256(output.read_bytes()).hexdigest()
-    for backend in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend), PATH='',
-                           PCC_HOST_PYTHON='/nonexistent/host-python',
-                           PCC_GC_REFCOUNT_PROVENANCE_PROBE='2')
-        environment.pop('LC_ALL', None)
-        result = run_process_group_timeout([str(output)], env=environment, timeout=20)
-        receipt['runs'].append({'gc_backend': backend, 'returncode': result.returncode,
-                                'stdout': result.stdout, 'stderr': result.stderr})
-        receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stderr == '', (backend, result.stderr)
-        marker, growth = result.stdout.split()
-        assert marker == 'EXTERN_PUBLICATION_OK'
-        if backend == 0:
-            assert int(growth) < 65536, result.stdout
+    environment = dict(os.environ, PATH='',
+                       PCC_HOST_PYTHON='/nonexistent/host-python',
+                       PCC_GC_REFCOUNT_PROVENANCE_PROBE='2')
+    environment.pop('LC_ALL', None)
+    result = run_process_group_timeout([str(output)], env=environment, timeout=20)
+    receipt['runs'].append({'gc_backend': 0, 'returncode': result.returncode,
+                            'stdout': result.stdout, 'stderr': result.stderr})
+    receipt_path.write_text(json.dumps(receipt, indent=2) + '\n')
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == '', result.stderr
+    marker, growth = result.stdout.split()
+    assert marker == 'EXTERN_PUBLICATION_OK'
+    assert int(growth) < 65536, result.stdout

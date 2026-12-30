@@ -103,15 +103,13 @@ def _build(tmp_path: Path, program: str = _PROGRAM) -> Path:
 
 def test_attribute_probe_semantics_match_cpython_on_all_gc_backends(tmp_path):
     exe = _build(tmp_path)
-    for backend in ("0",):
-        env = os.environ.copy()
-        env.pop("LC_ALL", None)
-        env["PCC_GC_BACKEND"] = backend
-        run = subprocess.run(
-            [str(exe)], text=True, capture_output=True, timeout=30, env=env
-        )
-        assert run.returncode == 0, (backend, run.stderr)
-        assert run.stdout.splitlines() == _EXPECTED, (backend, run.stdout)
+    env = os.environ.copy()
+    env.pop("LC_ALL", None)
+    run = subprocess.run(
+        [str(exe)], text=True, capture_output=True, timeout=30, env=env
+    )
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.splitlines() == _EXPECTED, run.stdout
 
 
 _LEAK_PROGRAM = """\
@@ -179,18 +177,13 @@ def test_getattr_result_ownership_matches_cpython_on_gc0_3_4(tmp_path):
     not free it).  Verified against CPython on refcount/generational/relocating.
     """
     exe = _build(tmp_path, _GETATTR_OWNERSHIP_PROGRAM)
-    for backend in ("0", "3", "4"):
-        env = os.environ.copy()
-        env.pop("LC_ALL", None)
-        env["PCC_GC_BACKEND"] = backend
-        run = subprocess.run(
-            [str(exe)], text=True, capture_output=True, timeout=30, env=env
-        )
-        assert run.returncode == 0, (backend, run.stderr)
-        assert run.stdout.splitlines() == _GETATTR_OWNERSHIP_EXPECTED, (
-            backend,
-            run.stdout,
-        )
+    env = os.environ.copy()
+    env.pop("LC_ALL", None)
+    run = subprocess.run(
+        [str(exe)], text=True, capture_output=True, timeout=30, env=env
+    )
+    assert run.returncode == 0, run.stderr
+    assert run.stdout.splitlines() == _GETATTR_OWNERSHIP_EXPECTED, run.stdout
 
 
 _GETATTR_POP_FABRICATION_PROGRAM = "# getattr(lst, 'pop') fabricates a fresh bound-method object per call (the\n# py_builtin_pop_bound path).  Before the ownership fix each fabricated object\n# leaked; the result is now released so a 4M-iteration loop stays bounded.\ndef main() -> None:\n    lst = [1, 2, 3]\n    total = 0\n    i = 0\n    while i < 4000000:\n        m = getattr(lst, 'pop')\n        total += 1\n        i += 1\n    print('done', total)\n\n\nmain()\n"

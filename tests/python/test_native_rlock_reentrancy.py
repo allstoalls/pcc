@@ -35,12 +35,11 @@ main()
     binary = tmp_path / "rlock_scope"
     compile_python(str(source), str(binary), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, f"GC{backend}: {result.stderr}"
-        assert result.stdout == (
-            "42 cannot release un-acquired lock\n"
-            "20 cannot release un-acquired lock\n"
-            "10 cannot release un-acquired lock\n"
-        ), f"GC{backend}: {result.stdout}"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=10,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == (
+        "42 cannot release un-acquired lock\n"
+        "20 cannot release un-acquired lock\n"
+        "10 cannot release un-acquired lock\n"
+    ), f"{result.stdout}"

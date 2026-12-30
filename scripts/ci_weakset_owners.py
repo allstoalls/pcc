@@ -61,7 +61,7 @@ def compiler_environment(environment, runtime, owner):
     for name in ("PCC_TEST_COMPILER", "PCC_PLATFORM_TEST_COMPILER",
                  "PCC_CURRENT_PCC1", "PCC_REQUIRE_CURRENT_PCC1", "PCC_TEST_COMPILER_LOG",
                  "PCC_TEST_COMPILER_STRICT", "PCC_TEST_COMPILER_ROUTED",
-                 "PCC_GC_BACKEND", "PCC_PYTHON_IR_PASSES"):
+                 "PCC_PYTHON_IR_PASSES"):
         env.pop(name, None)
     env.update(PCC_RUNTIME_ARCHIVE=str(runtime), PCC_THREADED_RUNTIME_ARCHIVE=str(runtime),
                PCC_NO_AUTO_PCC1="1", PCC_TEST_NO_NATIVE_PROVISIONING="1",

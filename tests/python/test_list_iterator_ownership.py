@@ -91,11 +91,9 @@ main()
     binary = tmp_path / "list_owners"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=25,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        destroyed, growth = map(int, result.stdout.split())
-        assert destroyed == 4000
-        if backend == 0:
-            assert growth < 16384, growth
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=25,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    destroyed, growth = map(int, result.stdout.split())
+    assert destroyed == 4000
+    assert growth < 16384, growth

@@ -45,13 +45,12 @@ main()
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout.strip() == "plain-source-ok"
+    ran = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout.strip() == "plain-source-ok"
 
 
 @pytest.mark.parametrize("source_shape", ["call", "attribute", "borrowed"])
@@ -116,16 +115,14 @@ main()
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        created, destroyed, growth = map(int, ran.stdout.split())
-        assert created == destroyed == 3000
-        if backend == 0:
-            assert growth < 16384, growth
+    ran = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    created, destroyed, growth = map(int, ran.stdout.split())
+    assert created == destroyed == 3000
+    assert growth < 16384, growth
 
 
 @pytest.mark.parametrize("fail_key", [False, True])
@@ -170,13 +167,12 @@ main()
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout.strip() == "source-lifetime-ok"
+    ran = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout.strip() == "source-lifetime-ok"
 
 
 @pytest.mark.parametrize("expression", [
@@ -218,13 +214,11 @@ main()
     binary = tmp_path / "sorted_owner"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        growth = list(map(int, result.stdout.split()))
-        if backend == 0:
-            assert all(value < 16384 for value in growth), growth
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    growth = list(map(int, result.stdout.split()))
+    assert all(value < 16384 for value in growth), growth
 
 
 def test_sorted_custom_comparison_releases_result_storage(
@@ -262,9 +256,7 @@ main()
     binary = tmp_path / "sorted_custom_owner"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        if backend == 0:
-            assert int(result.stdout) < 16384, result.stdout
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert int(result.stdout) < 16384, result.stdout

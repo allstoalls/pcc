@@ -186,10 +186,9 @@ def self_method_binaries(tmp_path_factory):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("collector", (0,))
 @pytest.mark.parametrize("shape", ("lifetime", "binding", "parking"))
-def test_self_method_values_preserve_binding_and_lifetimes(self_method_binaries, shape, collector):
+def test_self_method_values_preserve_binding_and_lifetimes(self_method_binaries, shape):
     binary, expected = self_method_binaries[shape]
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                            env=dict(os.environ, PCC_GC_BACKEND=str(collector)))
+                            env=dict(os.environ))
     assert (result.returncode, result.stdout, result.stderr) == (0, expected, "")

@@ -161,7 +161,7 @@ def and_only_once(w: World, h: Host, m: Memory, b: Nat, gone: Eq[m.heap(b)(12), 
 
 THREAD = '''
 from pcc.proof.collector_counted_memory import Host
-from pcc.proof.collector_counted_source import pcc_gc_backend0_full_set_concurrent, pcc_gc_backend0_full_worker_main, prepare
+from pcc.proof.collector_counted_source import pcc_gc_cycle_full_set_concurrent, pcc_gc_cycle_full_worker_main, prepare
 from pcc.proof.collector_counted_thread import (
     At_, Fair, Prepared, Step, Switch, Worker, barred_stays, ends_quietly, never_again, play, prepares, takes,
 )
@@ -178,14 +178,14 @@ def no_batch_beside_counted_objects(first: Switch, worker: Worker, steps: List[S
 
 def nobody_lifts_the_bar(
     fuel: Nat, w: World, h: Host, m: Memory, enabled: Int, p: Int, word: Eq[m.globals(12), Count(p)], low: Eq[p < nonneg(0), True],
-) -> Eq[pcc_gc_backend0_full_set_concurrent(suc(fuel), w, h, m, enabled), Done(m, nonneg(0))]:
+) -> Eq[pcc_gc_cycle_full_set_concurrent(suc(fuel), w, h, m, enabled), Done(m, nonneg(0))]:
     return barred_stays(fuel, w, h, m, enabled, p, word, low)
 
 
 def a_late_thread_leaves(
     fuel: Nat, w: World, h: Host, m: Memory, arg: Ptr, stop: Int, p: Int, alive: Int, shutdown: Eq[m.globals(11), Count(stop)],
     word: Eq[m.globals(12), Count(p)], low: Eq[p < nonneg(0), True], lives: Eq[m.globals(14), Count(alive)],
-) -> Eq[pcc_gc_backend0_full_worker_main(suc(fuel), w, h, m, arg), Done(put(m, Global(14), 0, Count(nonneg(0))), Null())]:
+) -> Eq[pcc_gc_cycle_full_worker_main(suc(fuel), w, h, m, arg), Done(put(m, Global(14), 0, Count(nonneg(0))), Null())]:
     return ends_quietly(fuel, w, h, m, arg, stop, p, alive, shutdown, word, low, lives)
 
 
@@ -233,7 +233,7 @@ def test_the_claims_hold(claims):
 # -- wrong sources -----------------------------------------------------------
 
 LAYOUT, INCREMENTAL, OBJECTS = (
-    "freestanding_gc_described_layout.py", "freestanding_gc_backend0_incremental.py", "py_counted_objects.py",
+    "freestanding_gc_described_layout.py", "freestanding_gc_cycle_incremental.py", "py_counted_objects.py",
 )
 #: The file, the theorems that must fail, the text and the wrong text.
 MUTANTS = {
@@ -264,8 +264,8 @@ MUTANTS = {
         '            and atomic_load_i32(global_addr("pcc_gc_full_phase"), 0, "acquire") != 0',
     ),
     "objects may exist before the thread has ended": (
-        OBJECTS, "thread", '    pcc_gc_backend0_full_end_concurrent()\n    atomic_store_i32(global_addr("pcc_counted_objects_ready"), 0, 1, "release")\n',
-        '    atomic_store_i32(global_addr("pcc_counted_objects_ready"), 0, 1, "release")\n    pcc_gc_backend0_full_end_concurrent()\n',
+        OBJECTS, "thread", '    pcc_gc_cycle_full_end_concurrent()\n    atomic_store_i32(global_addr("pcc_counted_objects_ready"), 0, 1, "release")\n',
+        '    atomic_store_i32(global_addr("pcc_counted_objects_ready"), 0, 1, "release")\n    pcc_gc_cycle_full_end_concurrent()\n',
     ),
 }
 

@@ -174,8 +174,7 @@ def test_shared_instance_attributes_under_four_carriers(tmp_path, threaded_pcc_r
     compile_python(str(source), str(executable), backend="self",
                    ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in (0,):
-        for run in range(2):
-            ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
-                                 env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-            assert (ran.returncode, ran.stdout, ran.stderr) == (0, EXPECTED, ""), (backend, run)
+    for run in range(2):
+        ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
+                             env=dict(os.environ, PATH="/nonexistent"))
+        assert (ran.returncode, ran.stdout, ran.stderr) == (0, EXPECTED, ""), run

@@ -235,7 +235,7 @@ def test_generator_root_groups_repository_native(tmp_path):
             _save(receipt_path, receipt)
             try:
                 _assert_integrity(_SOURCE, binary, archive, receipt)
-                native_env = dict(environment, PCC_GC_BACKEND=str(backend), PCC_LOG="gc",
+                native_env = dict(environment, PCC_LOG="gc",
                                   PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log))
                 result = _run(case_dir, label, [str(binary), case], native_env, 60)
                 execution.update(result, process_status=result["status"])

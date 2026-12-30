@@ -122,9 +122,8 @@ class AppendRoots:
         return result
 
 
-@pytest.mark.parametrize('backend', (0,))
-def test_existing_append_roots_reload_after_lock_wait_and_remain_owned(backend):
-    model = AppendRoots(backend)
+def test_existing_append_roots_reload_after_lock_wait_and_remain_owned():
+    model = AppendRoots(0)
     assert model.run() == 0
     assert model.memory[2000] == 5100 and model.memory[1116] == 1
     assert model.calls.index(('reload', 200, 5100)) < model.calls.index(('commit', 1100, 2000, 5100))
@@ -244,11 +243,9 @@ def test_concat_existing_roots_native_all_gc(tmp_path, monkeypatch, threaded_pcc
     binary = source.with_suffix('')
     compile_python(str(source), str(binary), backend='self',
                    ir_scaffold_mode='on', runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=40,
-                             env=dict(os.environ, PATH='/nonexistent', PCC_GC_BACKEND=str(backend),
-                                      PCC_GC_REFCOUNT_PROVENANCE_PROBE='2'))
-        (tmp_path / ('gc' + str(backend) + '.stdout')).write_text(ran.stdout)
-        (tmp_path / ('gc' + str(backend) + '.stderr')).write_text(ran.stderr)
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout == 'ROOTED_LIST_CONCAT_OK\n' and ran.stderr == ''
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=40,
+                         env=dict(os.environ, PATH='/nonexistent', PCC_GC_REFCOUNT_PROVENANCE_PROBE='2'))
+    (tmp_path / ("gc0.stdout")).write_text(ran.stdout)
+    (tmp_path / ("gc0.stderr")).write_text(ran.stderr)
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout == 'ROOTED_LIST_CONCAT_OK\n' and ran.stderr == ''

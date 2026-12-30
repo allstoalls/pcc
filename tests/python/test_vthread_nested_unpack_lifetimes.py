@@ -157,11 +157,10 @@ def test_nested_unpack_preserves_lifetimes_across_parking(
     binary = tmp_path / 'nested_unpack'
     python_program_compiler(str(source), str(binary), backend='self',
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH='/nonexistent',
-                     PCC_HOST_PCC='/nonexistent/pcc', PCC_HOST_PYTHON='/nonexistent/python'),
-        )
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == expected + f'backend {backend}\n'
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PATH='/nonexistent',
+                 PCC_HOST_PCC='/nonexistent/pcc', PCC_HOST_PYTHON='/nonexistent/python'),
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == expected + 'backend 0\n'

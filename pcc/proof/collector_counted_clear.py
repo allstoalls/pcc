@@ -17,7 +17,7 @@ from pcc.proof.collector_counted_walk import (
     Leaves, Sane, after_slots, child_of, fill_child, fill_word, holds, in_front, is_word, kids, one_further, reported, same_done,
     same_word, walks_all, within, word_at,
 )
-from pcc.proof.collector_disposal_source import pcc_gc_backend0_clear_slot
+from pcc.proof.collector_disposal_source import pcc_gc_cycle_clear_slot
 from pcc.proof.collector_ground import Ground, Keeps, Kept, Parted
 from pcc.proof.collector_refinement import and_left_false, both_false, differ
 from pcc.proof.memory import Done, Field, Flags, Memory, Null, Out, Ptr, Slot, State, World
@@ -227,7 +227,7 @@ def words_of(
             return fill_word(word_at(s.base, b, start, j), sane(j)(here))
 
 def clearing(w: World) -> Fn[Memory, Ptr, Int, Out[Unit]]:
-    return lambda m: lambda slot: lambda role: pcc_gc_backend0_clear_slot(w, m, slot, role, Null())
+    return lambda m: lambda slot: lambda role: pcc_gc_cycle_clear_slot(w, m, slot, role, Null())
 
 
 def later_fresh(

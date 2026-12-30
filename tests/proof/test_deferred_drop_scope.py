@@ -14,17 +14,17 @@ def test_source():
 
 
 @pytest.mark.parametrize("file,old,new",[
-    ("freestanding_gc_backend0_collector.py","        _close_deferred_drops(deferred_drops)\n        table_depth:",
+    ("freestanding_gc_cycle_collector.py","        _close_deferred_drops(deferred_drops)\n        table_depth:",
      "        table_depth:"),
-    ("freestanding_gc_backend0_collector.py","        store_ptr(tail, 0, cell)","        store_ptr(tail, 0, null())"),
-    ("freestanding_gc_backend0_collector.py","        py_decref(load_ptr(cell, 8))","        py_incref(load_ptr(cell, 8))"),
+    ("freestanding_gc_cycle_collector.py","        store_ptr(tail, 0, cell)","        store_ptr(tail, 0, null())"),
+    ("freestanding_gc_cycle_collector.py","        py_decref(load_ptr(cell, 8))","        py_incref(load_ptr(cell, 8))"),
     ("py_obj.py","if pre_rc == 1 and _defer_collector_last_owner(o) != 0:",
      "if pre_rc == 2 and _defer_collector_last_owner(o) != 0:"),
     ("py_obj.py","or pcc_thread_owns_stopped_world() != 0:\n        return\n    pending = global_addr",
      ":\n        return\n    pending = global_addr"),
 ])
 def test_bad_terminal_scope_rejected(tmp_path,file,old,new):
-    for name in ("py_obj.py","freestanding_gc_backend0_collector.py","freestanding_gc_tracking.py",
+    for name in ("py_obj.py","freestanding_gc_cycle_collector.py","freestanding_gc_tracking.py",
                  "freestanding_thread_kernel_pthread.py"):
         shutil.copy2(projection.ROOT/name,tmp_path/name)
     p=tmp_path/file

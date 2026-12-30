@@ -76,7 +76,7 @@ HOT_WORDS: dict[str, tuple[str, str]] = {
     "pcc_gc_backend4_no_refcounts": ("read", "hot-config"),
     "pcc_gc_config_initialized": ("read", "hot-config"),
     "pcc_gc_read_barrier_enabled": ("read", "hot-config"),
-    "pcc_gc_backend0_frame_roots_enabled": ("read", "hot-config"),
+    "pcc_gc_cycle_frame_roots_enabled": ("read", "hot-config"),
     "pcc_gc_frame_registry_inactive": ("read", "hot-config"),
     "pcc_gc_backend_frozen": ("read", "mode-words"),
     "pcc_gc_list_container_mode": ("read", "mode-words"),

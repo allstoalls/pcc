@@ -204,7 +204,6 @@ class _ColdMemory:
             "pcc_gc_store_root": self.store_root,
             "pcc_gc_load_ptr": lambda _owner, pointer: self.load_ptr(*pointer)
                 if isinstance(pointer, tuple) else self.load_ptr(pointer, 0),
-            "pcc_gc_note_relocation_read": lambda value: value,
             "ptr_add": lambda value, offset: (value, offset),
             "is_tagged_int": lambda _value: False,
         }
@@ -466,8 +465,7 @@ def test_native_cold_exception_identity_and_matching_all_gcs(
     python_program_compiler(str(source), str(binary), backend="self",
                             ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive))
     import os
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == "COLD_EXCEPTION_CACHE_OK\n", (backend, result.stdout)
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "COLD_EXCEPTION_CACHE_OK\n", result.stdout

@@ -337,9 +337,6 @@ def test_strict_port_routes_locked_fatal_logs_through_deferred_slot():
     # the physical store and the hand-off to a waiter.
     assert nested < handoff < deferred and nested < physical < deferred
 
-    promotion = (RUNTIME_DIR / "py/freestanding_gc_generational_promotion.py").read_text()
-    assert "pcc_py_gc_defer_tripwire(" in promotion
-    assert "pcc_runtime_tripwire_fail(" not in promotion
 
     # Deallocation runs outside the graph lock and keeps immediate fatals.
     dealloc = (RUNTIME_DIR / "py" / "py_obj_dealloc.py").read_text(

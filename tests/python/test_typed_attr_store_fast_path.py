@@ -115,8 +115,6 @@ def test_typed_attr_store_semantics_match_cpython_on_every_backend(tmp_path):
         env = _env()
         env["BENCH_N"] = n
         expected = subprocess.run([sys.executable, str(src)], text=True, capture_output=True, timeout=60, env=env).stdout
-        for backend in ("0",):
-            env["PCC_GC_BACKEND"] = backend
-            run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=60, env=env)
-            assert run.returncode == 0, (name, backend, run.stderr)
-            assert run.stdout == expected, (name, backend, run.stdout, expected)
+        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=60, env=env)
+        assert run.returncode == 0, (name, run.stderr)
+        assert run.stdout == expected, (name, run.stdout, expected)

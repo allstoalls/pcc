@@ -16,7 +16,7 @@ from pcc.proof.collector_refinement import (
 )
 from pcc.proof.collector_roots import AnObject, Names, NoObject, head_fuel, is_item, itself, link_now, many, none_left, plain_apart, tail_fuel
 from pcc.proof.collector_source import (
-    mark_runtime_roots_loop1, mark_runtime_roots_loop2, pcc_gc_backend0_mark_reachable, subset_node,
+    mark_runtime_roots_loop1, mark_runtime_roots_loop2, pcc_gc_cycle_mark_reachable, subset_node,
 )
 from pcc.proof.collector_worklist import Setting
 from pcc.proof.memory import (
@@ -64,7 +64,7 @@ class Own[k: Layout, m: Memory, own: Fn[Nat, Flags], u: Nat](Owned[k, m, own, Ju
 
 def mark_pinned(fuel: Nat, w: World, m: Memory, x: Ptr) -> Out[Unit]:
     return bind(load_i32(m, x, 12), lambda m: lambda f: bind(
-        bind(pcc_gc_backend0_mark_reachable(fuel, w, m, x), lambda m: lambda _: Done(m, Tt())) if (
+        bind(pcc_gc_cycle_mark_reachable(fuel, w, m, x), lambda m: lambda _: Done(m, Tt())) if (
             not flags_zero(flags_and(f, Bits(False, False, False, False, False, False, True)))
         ) else Done(m, Tt()),
         lambda m: lambda _: Done(m, Tt()),
@@ -131,7 +131,7 @@ def marks_pinned(
         case Inl(yes):
             match aims(
                 s, base, f, lambda v: is_pinned(own, v, Just(u)), lambda v: v == u,
-                pcc_gc_backend0_mark_reachable(fuel, s.w, m, At(u, 0)),
+                pcc_gc_cycle_mark_reachable(fuel, s.w, m, At(u, 0)),
                 lambda v: lambda e: left_part(v == u, pinned(own(v)), e), marks_object(fuel, s, base, m, f, u, known, stands, enough),
             ):
                 case Pass(after, x, g, ended, stands2, grown, leaves, sees):

@@ -17,7 +17,6 @@ def test_dotted_provider_without_parent_native_five_gc(tmp_path, monkeypatch, pc
         module_names=['filtered_parent.child', 'entry'], entry_module='entry',
         backend='self', ir_scaffold_mode='on',
         runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH='/nonexistent'))
-        assert (result.returncode, result.stdout, result.stderr) == (0, 'OPTIONAL_COMPILED_PARENT_OK\n', ''), (backend, result)
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PATH='/nonexistent'))
+    assert (result.returncode, result.stdout, result.stderr) == (0, 'OPTIONAL_COMPILED_PARENT_OK\n', ''), result

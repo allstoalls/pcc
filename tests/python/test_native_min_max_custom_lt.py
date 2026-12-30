@@ -24,7 +24,7 @@ def _run(tmp_path, source, *, backend=None):
     exe = tmp_path / "p_bin"; env = os.environ.copy(); env.pop("LC_ALL", None)
     b = subprocess.run(["uv","run","pcc","--backend","self","--ir-scaffold=on",str(src),"-o",str(exe)], text=True, capture_output=True, timeout=420, env=env)
     assert b.returncode == 0, b.stderr
-    run_env = env if backend is None else {**env, "PCC_GC_BACKEND": backend}
+    run_env = env if backend is None else {**env}
     r = subprocess.run(
         [str(exe)], text=True, capture_output=True, timeout=30, env=run_env
     )

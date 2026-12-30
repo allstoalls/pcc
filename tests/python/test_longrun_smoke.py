@@ -56,7 +56,6 @@ def longrun_binaries(tmp_path_factory):
 def test_longrun_smoke(longrun_binaries, workload):
     binary, bound = longrun_binaries[workload]
     env = os.environ.copy()
-    env.pop("PCC_GC_BACKEND", None)
     result = subprocess.run(
         [str(binary), bound],
         capture_output=True,

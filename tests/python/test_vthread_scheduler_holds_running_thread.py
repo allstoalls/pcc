@@ -246,11 +246,10 @@ def test_scheduler_step_keeps_the_running_thread_on_five_collectors(
                          module_names=["scope_lib", "program"], entry_module="program",
                          ir_scaffold_mode="on",
                          runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary), "100", "0", "3", "--summary"],
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-                             capture_output=True, text=True, timeout=120)
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stderr[-2000:]
-        summary = json.loads(ran.stdout.strip().splitlines()[-1])
-        assert summary["requests"] == 300, f"GC{backend}: {summary}"
-        assert summary["warmup_requests"] == 200, f"GC{backend}: {summary}"
+    ran = subprocess.run([str(binary), "100", "0", "3", "--summary"],
+                         env=dict(os.environ),
+                         capture_output=True, text=True, timeout=120)
+    assert ran.returncode == 0, "GC0: " + ran.stderr[-2000:]
+    summary = json.loads(ran.stdout.strip().splitlines()[-1])
+    assert summary["requests"] == 300, f"{summary}"
+    assert summary["warmup_requests"] == 200, f"{summary}"

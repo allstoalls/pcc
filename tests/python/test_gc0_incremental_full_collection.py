@@ -29,8 +29,8 @@ PRELUDE = textwrap.dedent("""
     from pcc.extern import extern, c_int64
 
     # 0: completed cycles, 1: stops, 2: candidates handed over, 3: phase.
-    full_counter = extern("pcc_gc_backend0_full_counter", (c_int64,), c_int64)
-    set_slice_us = extern("pcc_gc_backend0_full_set_slice_us", (c_int64,), c_int64)
+    full_counter = extern("pcc_gc_cycle_full_counter", (c_int64,), c_int64)
+    set_slice_us = extern("pcc_gc_cycle_full_set_slice_us", (c_int64,), c_int64)
 
     finalized = []
     saved = []
@@ -319,7 +319,7 @@ FINALIZES_OUTPUT = textwrap.dedent("""
 CONCURRENT = PRELUDE + textwrap.dedent("""
     import threading
 
-    set_concurrent = extern("pcc_gc_backend0_full_set_concurrent", (c_int64,), c_int64)
+    set_concurrent = extern("pcc_gc_cycle_full_set_concurrent", (c_int64,), c_int64)
 
 
     shared_list = [None, None, None, None]
@@ -407,5 +407,5 @@ def test_full_collection_in_bounded_stops(tmp_path, name, program, expected):
     source.write_text(program, encoding="utf-8")
     compile_python(str(source), str(executable), ir_scaffold_mode="on", backend="self")
     result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=300,
-                            env=dict(os.environ, PCC_GC_BACKEND="0"))
+                            env=dict(os.environ))
     assert (result.returncode, result.stdout) == (0, expected), result.stderr

@@ -17,12 +17,12 @@ SLOT_HASHES = {
     "_visit_weakref_slots": "2b0090d113f9c1440d7122cb523aaa5acbae2edf843c07d31378d0130982f2a6",
 }
 MARK_HASHES = {
-    "_subtract_value": "695ed90dc08f1d54cd6b577f26e0a6fb2e179c4972f9e819ac9f992658d9ae70",
-    "_mark_value": "981cbd8e8f51caf0dc5fbdfd7d9dfb7527276b7afc1c1a9a337d3b63436842b5",
-    "_readonly_edges": "27ce3499b3260b803de4fce2cfe210cf6bd0ed338545600b7f374a84a814c2d7",
-    "pcc_gc_backend0_subtract_slot": "4056b102444e9e417f8377dc6c9fe32559318aa15b9e72bd7dc7476a2dde61c0",
-    "pcc_gc_backend0_mark_slot": "ff5bbbb1958e2d0edf7d0bd2a02cce8b12d4c38f38b3221ece0541711dbbac83",
-    "pcc_gc_backend0_visit_subtract": "58e70a145fcd0b93145e623cc9b870b0b1abd4eb71e1d5f1a035b83fe2e4021f",
+    "_subtract_value": "5bba3b153ff33c4c97d212b05484824012980c659128184c2517bfda2d3c60b8",
+    "_mark_value": "b38dc85d29c40cdf3bece66362e2766d293e2b93015f571e0757bd8f93d19ec0",
+    "_readonly_edges": "4d97ee1f155254c5d777b8d0beef60579386e8d8ca943c25f18ef85754f9cbfa",
+    "pcc_gc_cycle_subtract_slot": "1932174b17e7ee1c169ff1c83bf8d09aadd14420d5f03bf8d01182fe6590b9bd",
+    "pcc_gc_cycle_mark_slot": "77143f487bd11050f1f6b6e1ef380f0b17f4bec6fc55f99895644c4cf95b8fba",
+    "pcc_gc_cycle_visit_subtract": "e64f5f26d0c1e19be298228ad680fdc7fc77941bf618b6394a5aa9ed243f5105",
 }
 
 
@@ -33,8 +33,8 @@ def checked(tree, hashes):
             raise ValueError("unsupported weak metadata source: " + name)
 
 
-def translate(weak=ROOT / "py_weakref.py", collector=ROOT / "freestanding_gc_backend0_collector.py",
-              slots=ROOT / "freestanding_gc_object_slots.py", marker=ROOT / "freestanding_gc_backend0_slots.py"):
+def translate(weak=ROOT / "py_weakref.py", collector=ROOT / "freestanding_gc_cycle_collector.py",
+              slots=ROOT / "freestanding_gc_object_slots.py", marker=ROOT / "freestanding_gc_cycle_slots.py"):
     early(weak, collector)
     body = ast.parse(Path(weak).read_text())
     checked(body, {"_unlink_raw": "8b362057a713259ee2724c9a838b894ad30e830560c264c67bbf5421580ad1e7"})

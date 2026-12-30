@@ -11,15 +11,15 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 
 ROOT = Path(extract.RUNTIME)
 FILES = {
-    "freestanding_gc_backend0_collector.py": {
-        "_collect": "6bd99244e4bbbe4090f58fd312cecb1dc3368f45d44fcbde23ea56acd4cb3f64",
-        "_settle_value_only_clear": "d462b5219ab869996fa7b7a766d6a11fabf3811bfd38815f0603c0bc7e95f641",
-        "_mark_cext_survivor": "f93c7667e5e3b1c51da153f516b789242fa06fc98d081ab0a1ff4151b05706bc",
-        "_release_survivor": "999ee6a6c6eee39d762e5d37345b4021d012d922da93bbbd71ca05dc4bf9ac6d",
+    "freestanding_gc_cycle_collector.py": {
+        "_collect": "252e5a6a3a9e3dc7429c7f93b710c6ac468c86a2d1b41d1dce595d1f1247b622",
+        "_settle_value_only_clear": "277f448f9c22c9a936891ae7696a349c0075af234418aeaa6ea4c0b95c15da8e",
+        "_mark_cext_survivor": "14d79ea6c5da8f86fbcef31f2a63b48170628fe78a701181754738009be953cd",
+        "_release_survivor": "8947a08fc70f16b1535c364a7c43041527a3aadac93f2f12c53e143aca79dc97",
     },
     "freestanding_gc_sweep_slots.py": {
-        "pcc_gc_backend0_direct_dispose_tag": "6a1143d37482ccdf593008e5b625c725b373a9af1e2f7d6e5139e994e0fbb015",
-        "pcc_gc_backend0_clear_slot": "9530080943640aead7be7f1ab1d5e372fa9bd17294c509d441c1e9abebbe73bf",
+        "pcc_gc_cycle_direct_dispose_tag": "2954fc9e5b7c3a5f721d107177a8714acf0e69c66b8e3bc4752a278650c02898",
+        "pcc_gc_cycle_clear_slot": "236d6d7346065a18417de128a3b6c9ec7cfaafb8f83d5fd745d642c2369c8f81",
     },
     "py_capi_cext_runtime.py": {
         # A deallocator may keep the body or queue the object. A queued object
@@ -39,10 +39,10 @@ def translate(root=ROOT):
         for n,wanted in hashes.items():
             if hashlib.sha256(normalized(function(tree,n)).encode()).hexdigest() != wanted:
                 raise ValueError("unsupported C-extension hold source: "+n)
-    collector = ast.parse((root / "freestanding_gc_backend0_collector.py").read_text())
+    collector = ast.parse((root / "freestanding_gc_cycle_collector.py").read_text())
     for name, sig in (
         ("pcc_capi_cext_release_hold", "(c_ptr,), c_int64"),
-        ("pcc_gc_backend0_direct_dispose_tag", "(c_int64,), c_int64"),
+        ("pcc_gc_cycle_direct_dispose_tag", "(c_int64,), c_int64"),
     ):
         expected = ast.parse(f'{name} = extern("{name}", {sig})').body[0]
         matches = [n for n in collector.body if isinstance(n,ast.Assign) and

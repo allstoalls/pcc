@@ -33,11 +33,11 @@ A node of this cycle carries _FULL_VIEW and belongs to no stopped-world
 view. It lives in a block and is never recycled: untrack clears its object
 (py_gc_untrack) and the passes skip it. A caller that needs a complete
 stopped-world view first makes the cycle give up its nodes
-(pcc_gc_backend0_full_abort).
+(pcc_gc_cycle_full_abort).
 
-The passes run in one of two ways. In a stop (pcc_gc_backend0_full_stop) a
+The passes run in one of two ways. In a stop (pcc_gc_cycle_full_stop) a
 mutator owns the stopped world and the tracked table. On the collector
-thread (pcc_gc_backend0_full_worker_main, the concurrent feature of the
+thread (pcc_gc_cycle_full_worker_main, the concurrent feature of the
 former GC2) the world runs, and the thread follows what mutators already
 obey: it holds the object-graph lock for a batch, which structural
 container changes take; it scans lists, dictionaries and instance fields under the owner's
@@ -47,7 +47,7 @@ freed, and keeps it alive with a reference while it scans it. It never
 dereferences a child. The runtime's roots and the hand-over to the young
 generation still take a stop. Mutators assist with a stop of their own
 when the work done is behind what their allocation asks for
-(pcc_gc_backend0_full_step).
+(pcc_gc_cycle_full_step).
 """
 
 from pcc import i64
@@ -110,8 +110,8 @@ pcc_gc_visit_object_slots_slice = extern(
     "pcc_gc_visit_object_slots_slice",
     (c_ptr, c_int64, c_int64, c_ptr, c_ptr, c_ptr), c_int64
 )
-pcc_gc_backend0_mark_runtime_roots = extern(
-    "pcc_gc_backend0_mark_runtime_roots", (), c_void
+pcc_gc_cycle_mark_runtime_roots = extern(
+    "pcc_gc_cycle_mark_runtime_roots", (), c_void
 )
 pcc_allocator_object_cells_enumerate_slice = extern(
     "pcc_allocator_object_cells_enumerate_slice",
@@ -249,12 +249,12 @@ _PASS_PIECE: i64 = 3
 _PACE_UNITS: i64 = 16320
 
 
-@c_abi_export("pcc_gc_backend0_full_work")
+@c_abi_export("pcc_gc_cycle_full_work")
 def _work(units: i64) -> None:
     atomic_rmw_i64("add", global_addr("pcc_gc_full_work_done"), 0, units, "relaxed")
 
 
-@c_abi_export("pcc_gc_backend0_full_find")
+@c_abi_export("pcc_gc_cycle_full_find")
 def _find(child, concurrent: i64):
     """The node of ``child``, or NULL. With the world running a cell's side
     word is read as it stands (its node's memory outlives the cycle's
@@ -275,7 +275,7 @@ def _find(child, concurrent: i64):
     return node
 
 
-@c_abi_export("pcc_gc_backend0_full_hold")
+@c_abi_export("pcc_gc_cycle_full_hold")
 def _hold(node, obj) -> i64:
     """Keep ``obj`` alive for a scan with the world running. 0: it is gone
     or its release has begun. 1: this thread took a reference. 2: it is
@@ -306,7 +306,7 @@ def _hold(node, obj) -> i64:
     return held
 
 
-@c_abi_export("pcc_gc_backend0_full_queue_release")
+@c_abi_export("pcc_gc_cycle_full_queue_release")
 def _queue_release(obj) -> None:
     cell = malloc(16)
     if ptr_is_null(cell) != 0:
@@ -329,13 +329,13 @@ def _queue_release(obj) -> None:
             published = 1
         else:
             head = observed
-    atomic_rmw_i32("or", global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release")
+    atomic_rmw_i32("or", global_addr("pcc_gc_auto_step_pending"), 0, 1, "release")
 
 
-@c_abi_export("pcc_gc_backend0_full_release")
+@c_abi_export("pcc_gc_cycle_full_release")
 def _release(obj) -> None:
     """Give back _hold's reference. When it became the last one, a mutator
-    releases it (pcc_gc_backend0_full_drain_releases): that may run a
+    releases it (pcc_gc_cycle_full_drain_releases): that may run a
     finalizer, which is the program's code."""
     count: i64 = atomic_load_i64(obj, 0, "acquire")
     trying: i64 = 1
@@ -356,8 +356,8 @@ def _release(obj) -> None:
                 count = observed
 
 
-@c_abi_export("pcc_gc_backend0_full_drain_releases")
-def pcc_gc_backend0_full_drain_releases() -> i64:
+@c_abi_export("pcc_gc_cycle_full_drain_releases")
+def pcc_gc_cycle_full_drain_releases() -> i64:
     """Release, on the calling mutator, the references the collector thread
     left behind; the number released."""
     # Every entry (including the worker-shutdown path) must preserve
@@ -367,7 +367,7 @@ def pcc_gc_backend0_full_drain_releases() -> i64:
             or pcc_py_gc_minor_graph_lock_depth() != 0
             or pcc_thread_owns_stopped_world() != 0):
         if atomic_load_i64(global_addr("pcc_gc_full_release_head"), 0, "acquire") != 0:
-            atomic_rmw_i32("or", global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release")
+            atomic_rmw_i32("or", global_addr("pcc_gc_auto_step_pending"), 0, 1, "release")
         return 0
     cell = int_to_ptr(
         atomic_rmw_i64("xchg", global_addr("pcc_gc_full_release_head"), 0, 0, "acq_rel")
@@ -382,14 +382,14 @@ def pcc_gc_backend0_full_drain_releases() -> i64:
     return released
 
 
-@c_abi_export("pcc_gc_backend0_full_time_up")
+@c_abi_export("pcc_gc_cycle_full_time_up")
 def _time_up(deadline: i64) -> i64:
     if pcc_platform_monotonic_us() >= deadline:
         return 1
     return 0
 
 
-@c_abi_export("pcc_gc_backend0_full_enter")
+@c_abi_export("pcc_gc_cycle_full_enter")
 def _enter(state, phase: i64) -> None:
     store_ptr(state, _STATE_BLOCK, load_ptr(state, _STATE_BLOCKS))
     store_i64(state, _STATE_INDEX, 0)
@@ -403,7 +403,7 @@ def _enter(state, phase: i64) -> None:
     atomic_store_i32(global_addr("pcc_gc_full_phase"), 0, phase, "release")
 
 
-@c_abi_export("pcc_gc_backend0_full_add")
+@c_abi_export("pcc_gc_cycle_full_add")
 def _add(state, obj) -> None:
     block = load_ptr(state, _STATE_TAIL)
     if ptr_is_null(block) != 0 or load_i64(block, _BLOCK_COUNT) >= _BLOCK_NODES:
@@ -434,7 +434,7 @@ def _add(state, obj) -> None:
         store_i64(block, _BLOCK_COUNT, used + 1)
 
 
-@c_abi_export("pcc_gc_backend0_full_build")
+@c_abi_export("pcc_gc_cycle_full_build")
 def _build(state, deadline: i64, concurrent: i64) -> i64:
     """Give the next old tracked containers a node."""
     batch = stack_alloc(_BATCH * 8)
@@ -486,14 +486,14 @@ def _build(state, deadline: i64, concurrent: i64) -> i64:
     return _PASS_DONE
 
 
-@c_abi_export("pcc_gc_backend0_full_subtract_slot")
+@c_abi_export("pcc_gc_cycle_full_subtract_slot")
 def _subtract_slot(slot, role: i64, context) -> None:
     if role == 3:  # borrowed update-only metadata is not a graph edge
         return
     _subtract_value(pcc_gc_load_ptr(null(), slot), context)
 
 
-@c_abi_export("pcc_gc_backend0_full_subtract_value")
+@c_abi_export("pcc_gc_cycle_full_subtract_value")
 def _subtract_value(child, context) -> None:
     if ptr_is_null(child) != 0 or is_tagged_int(child) != 0:
         return
@@ -505,7 +505,7 @@ def _subtract_value(child, context) -> None:
         store_i64(node, _NODE_GC_REFS, load_i64(node, _NODE_GC_REFS) - 1)
 
 
-@c_abi_export("pcc_gc_backend0_full_scan_requires_stop")
+@c_abi_export("pcc_gc_cycle_full_scan_requires_stop")
 def _scan_requires_stop(obj, tag: i64) -> i64:
     # These owners have mutable private slots which do not participate in
     # the container/graph lock protocol. A retained object is not a lease
@@ -532,7 +532,7 @@ def _scan_requires_stop(obj, tag: i64) -> i64:
     return 0
 
 
-@c_abi_export("pcc_gc_backend0_full_scan")
+@c_abi_export("pcc_gc_cycle_full_scan")
 def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
     """Visit one slice of the node's current slots; return the next ordinal
     or _SLOT_DONE. Reacquire all object ownership for each slice. The
@@ -570,14 +570,14 @@ def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
             pcc_container_lock(obj)
             locked = 1
 
-    visitor = function_addr("pcc_gc_backend0_full_subtract_slot")
-    value_visitor = function_addr("pcc_gc_backend0_full_subtract_value")
+    visitor = function_addr("pcc_gc_cycle_full_subtract_slot")
+    value_visitor = function_addr("pcc_gc_cycle_full_subtract_value")
     if marking == 1:
-        visitor = function_addr("pcc_gc_backend0_full_mark_slot")
-        value_visitor = function_addr("pcc_gc_backend0_full_mark_value")
+        visitor = function_addr("pcc_gc_cycle_full_mark_slot")
+        value_visitor = function_addr("pcc_gc_cycle_full_mark_value")
     elif marking == 2:
-        visitor = function_addr("pcc_gc_backend0_full_group_slot")
-        value_visitor = function_addr("pcc_gc_backend0_full_group_value")
+        visitor = function_addr("pcc_gc_cycle_full_group_slot")
+        value_visitor = function_addr("pcc_gc_cycle_full_group_value")
     slice_out = stack_alloc(_SLOT_SLICE_BYTES)
     handled: i64 = pcc_gc_visit_object_slots_slice(
         obj, cursor, _SLOT_BATCH, visitor, context, slice_out
@@ -596,7 +596,7 @@ def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
     return following
 
 
-@c_abi_export("pcc_gc_backend0_full_subtract")
+@c_abi_export("pcc_gc_cycle_full_subtract")
 def _subtract(state, deadline: i64, concurrent: i64) -> i64:
     block = load_ptr(state, _STATE_BLOCK)
     index: i64 = load_i64(state, _STATE_INDEX)
@@ -634,7 +634,7 @@ def _subtract(state, deadline: i64, concurrent: i64) -> i64:
     return _PASS_DONE
 
 
-@c_abi_export("pcc_gc_backend0_full_reach")
+@c_abi_export("pcc_gc_cycle_full_reach")
 def _reach(state, node) -> None:
     atomic_store_i32(node, _NODE_BITS, atomic_load_i32(node, _NODE_BITS, "acquire") | _FULL_REACHED, "release")
     # The node is already owned by a cycle block. One link per reached
@@ -644,7 +644,7 @@ def _reach(state, node) -> None:
     store_i64(state, _STATE_GRAY_COUNT, load_i64(state, _STATE_GRAY_COUNT) + 1)
 
 
-@c_abi_export("pcc_gc_backend0_full_mark_child")
+@c_abi_export("pcc_gc_cycle_full_mark_child")
 def _mark_child(o, concurrent: i64) -> None:
     if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
         return
@@ -659,22 +659,22 @@ def _mark_child(o, concurrent: i64) -> None:
         _reach(state, node)
 
 
-@c_abi_export("pcc_gc_backend0_full_mark")
-def pcc_gc_backend0_full_mark(o) -> None:
+@c_abi_export("pcc_gc_cycle_full_mark")
+def pcc_gc_cycle_full_mark(o) -> None:
     """Reach ``o`` when it is an unreached node of the cycle. The root
-    visitors arrive here through pcc_gc_backend0_mark_reachable while
+    visitors arrive here through pcc_gc_cycle_mark_reachable while
     pcc_gc_full_marking is set, in a stop."""
     _mark_child(o, 0)
 
 
-@c_abi_export("pcc_gc_backend0_full_mark_slot")
+@c_abi_export("pcc_gc_cycle_full_mark_slot")
 def _mark_slot(slot, role: i64, context) -> None:
     if role == 3:
         return
     _mark_value(pcc_gc_load_ptr(null(), slot), context)
 
 
-@c_abi_export("pcc_gc_backend0_full_mark_value")
+@c_abi_export("pcc_gc_cycle_full_mark_value")
 def _mark_value(child, context) -> None:
     concurrent: i64 = 1
     if ptr_is_null(context) != 0:
@@ -682,7 +682,7 @@ def _mark_value(child, context) -> None:
     _mark_child(child, concurrent)
 
 
-@c_abi_export("pcc_gc_backend0_full_rooted")
+@c_abi_export("pcc_gc_cycle_full_rooted")
 def _rooted(node, obj, concurrent: i64) -> i64:
     """1 when the node's object has a referrer outside the view. A count of
     zero belongs to a release that stopped before its untrack: its fields
@@ -705,7 +705,7 @@ def _rooted(node, obj, concurrent: i64) -> i64:
     return rooted
 
 
-@c_abi_export("pcc_gc_backend0_full_mark_pass")
+@c_abi_export("pcc_gc_cycle_full_mark_pass")
 def _mark(state, deadline: i64, concurrent: i64) -> i64:
     """Reach the nodes with outside referrers and what they reach. One unit
     scans one gray node or examines one node as a root; the runtime's own
@@ -752,7 +752,7 @@ def _mark(state, deadline: i64, concurrent: i64) -> i64:
             else:
                 store_i64(state, _STATE_ROOTS_SCANNED, 1)
                 atomic_store_i32(global_addr("pcc_gc_full_marking"), 0, 1, "release")
-                pcc_gc_backend0_mark_runtime_roots()
+                pcc_gc_cycle_mark_runtime_roots()
                 atomic_store_i32(global_addr("pcc_gc_full_marking"), 0, 0, "release")
         else:
             outcome = _PASS_DONE
@@ -768,7 +768,7 @@ def _mark(state, deadline: i64, concurrent: i64) -> i64:
     return outcome
 
 
-@c_abi_export("pcc_gc_backend0_full_group_root")
+@c_abi_export("pcc_gc_cycle_full_group_root")
 def _group_root(node):
     parent = load_ptr(node, _NODE_PARENT)
     while ptr_eq(parent, node) == 0:
@@ -780,7 +780,7 @@ def _group_root(node):
     return node
 
 
-@c_abi_export("pcc_gc_backend0_full_group_start")
+@c_abi_export("pcc_gc_cycle_full_group_start")
 def _group_start(node) -> None:
     """A node seen for the first time is a group of its own."""
     bits: i64 = atomic_load_i32(node, _NODE_BITS, "acquire")
@@ -790,7 +790,7 @@ def _group_start(node) -> None:
         store_ptr(node, _NODE_RING, node)
 
 
-@c_abi_export("pcc_gc_backend0_full_group_join")
+@c_abi_export("pcc_gc_cycle_full_group_join")
 def _group_join(first, second) -> None:
     first_root = _group_root(first)
     second_root = _group_root(second)
@@ -803,14 +803,14 @@ def _group_join(first, second) -> None:
     store_ptr(second_root, _NODE_RING, following)
 
 
-@c_abi_export("pcc_gc_backend0_full_group_slot")
+@c_abi_export("pcc_gc_cycle_full_group_slot")
 def _group_slot(slot, role: i64, context) -> None:
     if role == 3:
         return
     _group_value(pcc_gc_load_ptr(null(), slot), context)
 
 
-@c_abi_export("pcc_gc_backend0_full_group_value")
+@c_abi_export("pcc_gc_cycle_full_group_value")
 def _group_value(child, context) -> None:
     if ptr_is_null(child) != 0 or is_tagged_int(child) != 0:
         return
@@ -825,7 +825,7 @@ def _group_value(child, context) -> None:
         _group_join(load_ptr(global_load_ptr("pcc_gc_full_state"), _STATE_MARK_NODE), node)
 
 
-@c_abi_export("pcc_gc_backend0_full_group")
+@c_abi_export("pcc_gc_cycle_full_group")
 def _group(state, deadline: i64, concurrent: i64) -> i64:
     """Join each unreached node to the unreached nodes it refers to."""
     block = load_ptr(state, _STATE_BLOCK)
@@ -865,7 +865,7 @@ def _group(state, deadline: i64, concurrent: i64) -> i64:
     return _PASS_DONE
 
 
-@c_abi_export("pcc_gc_backend0_full_sweep")
+@c_abi_export("pcc_gc_cycle_full_sweep")
 def _sweep(state, deadline: i64, concurrent: i64) -> i64:
     """Take the next nodes out of the index. A grouped node keeps the address
     of its object, which is only a hint from then on. The view is gone when
@@ -927,7 +927,7 @@ def _sweep(state, deadline: i64, concurrent: i64) -> i64:
     return _PASS_DONE
 
 
-@c_abi_export("pcc_gc_backend0_full_pack_one")
+@c_abi_export("pcc_gc_cycle_full_pack_one")
 def _pack_one(state, obj) -> None:
     tail = load_ptr(state, _STATE_CANDIDATE_TAIL)
     closed: i64 = load_i64(state, _STATE_PIECE_CLOSED)
@@ -954,7 +954,7 @@ def _pack_one(state, obj) -> None:
     store_i64(state, _STATE_PIECE_ITEMS, load_i64(state, _STATE_PIECE_ITEMS) + 1)
 
 
-@c_abi_export("pcc_gc_backend0_full_pack")
+@c_abi_export("pcc_gc_cycle_full_pack")
 def _pack(state, deadline: i64) -> i64:
     """Write the candidates out, one group after the other. Nothing else
     knows these nodes, so the pass needs no stop and no lock of its own."""
@@ -996,7 +996,7 @@ def _pack(state, deadline: i64) -> i64:
     return _release_kept(state, deadline)
 
 
-@c_abi_export("pcc_gc_backend0_full_release_kept")
+@c_abi_export("pcc_gc_cycle_full_release_kept")
 def _release_kept(state, deadline: i64) -> i64:
     block = load_ptr(state, _STATE_KEPT)
     while ptr_is_null(block) == 0:
@@ -1009,7 +1009,7 @@ def _release_kept(state, deadline: i64) -> i64:
     return _PASS_DONE
 
 
-@c_abi_export("pcc_gc_backend0_full_awaits_verdict")
+@c_abi_export("pcc_gc_cycle_full_awaits_verdict")
 def _awaits_verdict(state) -> i64:
     """1 while the piece handed over last still waits for its young
     collection. The next one would only make that stop longer. Without a
@@ -1023,7 +1023,7 @@ def _awaits_verdict(state) -> i64:
     return atomic_load_i32(global_addr("pcc_gc_young_log_lost"), 0, "acquire")
 
 
-@c_abi_export("pcc_gc_backend0_full_demote")
+@c_abi_export("pcc_gc_cycle_full_demote")
 def _demote(state, deadline: i64) -> i64:
     """Visit one piece's candidates in bounded batches under the stopped
     world. Young collection cannot use the partial age changes. A candidate
@@ -1087,23 +1087,23 @@ def _demote(state, deadline: i64) -> i64:
     return _PASS_DONE
 
 
-@c_abi_export("pcc_gc_backend0_full_count_candidates")
+@c_abi_export("pcc_gc_cycle_full_count_candidates")
 def _count_candidates(demoted: i64) -> None:
     atomic_rmw_i64(
         "add", global_addr("pcc_gc_full_candidates_found"), 0, demoted, "relaxed"
     )
 
 
-@c_abi_export("pcc_gc_backend0_full_offer")
+@c_abi_export("pcc_gc_cycle_full_offer")
 def _offer() -> None:
     """A mutator runs the young collection that decides among them."""
     atomic_store_i32(global_addr("pcc_gc_full_finished"), 0, 1, "release")
     atomic_store_i32(
-        global_addr("pcc_gc_backend4_auto_step_pending"), 0, 1, "release"
+        global_addr("pcc_gc_auto_step_pending"), 0, 1, "release"
     )
 
 
-@c_abi_export("pcc_gc_backend0_full_finish")
+@c_abi_export("pcc_gc_cycle_full_finish")
 def _finish(state) -> None:
     # Gray links belong to the node blocks, discarded during sweep/abort.
     kept = load_ptr(state, _STATE_KEPT)
@@ -1124,8 +1124,8 @@ def _finish(state) -> None:
     atomic_store_i32(global_addr("pcc_gc_full_handover_active"), 0, 0, "release")
 
 
-@c_abi_export("pcc_gc_backend0_full_abort")
-def pcc_gc_backend0_full_abort() -> None:
+@c_abi_export("pcc_gc_cycle_full_abort")
+def pcc_gc_cycle_full_abort() -> None:
     """Give up the cycle and its nodes. The caller has stopped the world
     and holds the tracked table: it builds a complete view next, which
     needs every tracked object as a node of its own."""
@@ -1156,7 +1156,7 @@ def pcc_gc_backend0_full_abort() -> None:
     _finish(state)
 
 
-@c_abi_export("pcc_gc_backend0_full_start")
+@c_abi_export("pcc_gc_cycle_full_start")
 def _start() -> None:
     # A retiring worker must not advance a subsequent cycle, including
     # one for which the mutator has explicitly disabled concurrency.
@@ -1187,7 +1187,7 @@ def _start() -> None:
     pcc_gc_middle_drop()
 
 
-@c_abi_export("pcc_gc_backend0_full_advance")
+@c_abi_export("pcc_gc_cycle_full_advance")
 def _advance(deadline: i64, concurrent: i64) -> i64:
     """Work on the cycle until ``deadline``. 1: it advanced. 2: its
     candidates were handed to the young generation and it ended. 3 (on the
@@ -1254,7 +1254,7 @@ def _advance(deadline: i64, concurrent: i64) -> i64:
     return 1
 
 
-@c_abi_export("pcc_gc_backend0_full_stop")
+@c_abi_export("pcc_gc_cycle_full_stop")
 def _stop(begin: i64) -> i64:
     stw: i64 = pcc_stop_the_world()
     while stw != 0:
@@ -1292,7 +1292,7 @@ def _stop(begin: i64) -> i64:
     return result
 
 
-@c_abi_export("pcc_gc_backend0_full_concurrent_batch")
+@c_abi_export("pcc_gc_cycle_full_concurrent_batch")
 def _concurrent_batch() -> i64:
     """One batch of the cycle with the world running, under the
     object-graph lock. Its holder cannot be stopped, so no collection
@@ -1320,8 +1320,8 @@ def _concurrent_batch() -> i64:
     return outcome
 
 
-@c_abi_export("pcc_gc_backend0_full_worker_main")
-def pcc_gc_backend0_full_worker_main(arg):
+@c_abi_export("pcc_gc_cycle_full_worker_main")
+def pcc_gc_cycle_full_worker_main(arg):
     """The collector thread of one cycle. It keeps nothing of the cycle
     between two batches: a stop may advance or abort the cycle while this
     thread is parked. It ends with the cycle, when concurrency is switched
@@ -1345,7 +1345,7 @@ def pcc_gc_backend0_full_worker_main(arg):
     return null()
 
 
-@c_abi_export("pcc_gc_backend0_full_worker_start")
+@c_abi_export("pcc_gc_cycle_full_worker_start")
 def _worker_start() -> None:
     mode: i64 = atomic_load_i32(global_addr("pcc_gc_full_concurrent"), 0, "acquire")
     if mode <= 0 or (mode == 2 and pcc_thread_live_count() <= 1):
@@ -1367,21 +1367,21 @@ def _worker_start() -> None:
             and atomic_load_i32(global_addr("pcc_gc_full_worker"), 0, "acquire") == 0):
         _join_previous_worker()
         if load_i32(global_addr("pcc_gc_full_worker_atexit"), 0) == 0:
-            if atexit(function_addr("pcc_gc_backend0_worker_shutdown")) != 0:
+            if atexit(function_addr("pcc_gc_cycle_worker_shutdown")) != 0:
                 atomic_store_i32(gate, 0, 0, "release")
                 return
             store_i32(global_addr("pcc_gc_full_worker_atexit"), 0, 1)
         atomic_store_i32(global_addr("pcc_gc_full_worker"), 0, 1, "release")
         if pcc_thread_start(
             global_addr("pcc_gc_full_worker_handle"),
-            function_addr("pcc_gc_backend0_full_worker_main"),
+            function_addr("pcc_gc_cycle_full_worker_main"),
             null(),
         ) != 0:
             atomic_store_i32(global_addr("pcc_gc_full_worker"), 0, 0, "release")
     atomic_store_i32(gate, 0, 0, "release")
 
 
-@c_abi_export("pcc_gc_backend0_join_previous_worker")
+@c_abi_export("pcc_gc_cycle_join_previous_worker")
 def _join_previous_worker() -> None:
     handle = global_load_ptr("pcc_gc_full_worker_handle")
     if ptr_is_null(handle) == 0:
@@ -1390,8 +1390,8 @@ def _join_previous_worker() -> None:
         global_store_ptr("pcc_gc_full_worker_handle", null())
 
 
-@c_abi_export("pcc_gc_backend0_worker_shutdown")
-def pcc_gc_backend0_worker_shutdown() -> None:
+@c_abi_export("pcc_gc_cycle_worker_shutdown")
+def pcc_gc_cycle_worker_shutdown() -> None:
     """Close admission, synchronize with handle publication and join every started worker."""
     atomic_store_i32(global_addr("pcc_gc_full_worker_shutdown"), 0, 1, "release")
     gate = global_addr("pcc_gc_full_worker_lifecycle")
@@ -1399,7 +1399,7 @@ def pcc_gc_backend0_worker_shutdown() -> None:
         pcc_thread_safepoint()
     _join_previous_worker()
     atomic_store_i32(gate, 0, 0, "release")
-    pcc_gc_backend0_full_drain_releases()
+    pcc_gc_cycle_full_drain_releases()
 
 
 @c_abi_export("pcc_gc_after_fork_child")
@@ -1412,8 +1412,8 @@ def pcc_gc_after_fork_child() -> None:
 
 
 
-@c_abi_export("pcc_gc_backend0_full_begin")
-def pcc_gc_backend0_full_begin() -> i64:
+@c_abi_export("pcc_gc_cycle_full_begin")
+def pcc_gc_cycle_full_begin() -> i64:
     """Start a full collection; 1 when one started. Its passes then run in
     bounded stops of the mutators, or on a collector thread with the world
     running when the program is threaded and pcc_gc_full_concurrent is set."""
@@ -1425,8 +1425,8 @@ def pcc_gc_backend0_full_begin() -> i64:
     return started
 
 
-@c_abi_export("pcc_gc_backend0_full_step")
-def pcc_gc_backend0_full_step() -> i64:
+@c_abi_export("pcc_gc_cycle_full_step")
+def pcc_gc_cycle_full_step() -> i64:
     """A mutator's part in the running cycle, once per allocation tick or
     automatic-collection request. 0: no cycle runs. Otherwise it took one
     bounded stop (2 when that handed candidates over), or, with a collector
@@ -1443,8 +1443,8 @@ def pcc_gc_backend0_full_step() -> i64:
     return _stop(0)
 
 
-@c_abi_export("pcc_gc_backend0_full_set_slice_us")
-def pcc_gc_backend0_full_set_slice_us(microseconds: i64) -> i64:
+@c_abi_export("pcc_gc_cycle_full_set_slice_us")
+def pcc_gc_cycle_full_set_slice_us(microseconds: i64) -> i64:
     """Set the work budget of one stop or batch; the previous value. With 0
     each does the smallest unit of work of its phase."""
     slot = global_addr("pcc_gc_full_slice_us")
@@ -1453,8 +1453,8 @@ def pcc_gc_backend0_full_set_slice_us(microseconds: i64) -> i64:
     return atomic_load_i64(slot, 0, "acquire")
 
 
-@c_abi_export("pcc_gc_backend0_full_set_concurrent")
-def pcc_gc_backend0_full_set_concurrent(enabled: i64) -> i64:
+@c_abi_export("pcc_gc_cycle_full_set_concurrent")
+def pcc_gc_cycle_full_set_concurrent(enabled: i64) -> i64:
     """Let the next cycles of a threaded program run on a collector thread
     (1) or in the mutators' stops only (0), which also ends a running
     collector thread after its batch. -1 is like 0, and for good. Returns
@@ -1475,7 +1475,7 @@ def pcc_gc_backend0_full_set_concurrent(enabled: i64) -> i64:
     return 1 if previous > 0 else 0
 
 
-@c_abi_export("pcc_gc_backend0_full_join_barred_worker")
+@c_abi_export("pcc_gc_cycle_full_join_barred_worker")
 def _join_barred_worker() -> None:
     # The permanent bar was published before this call. A starter already
     # inside the lifecycle lease may have read the old mode and still be
@@ -1487,17 +1487,17 @@ def _join_barred_worker() -> None:
     atomic_store_i32(gate, 0, 0, "release")
 
 
-@c_abi_export("pcc_gc_backend0_full_end_concurrent")
-def pcc_gc_backend0_full_end_concurrent() -> None:
+@c_abi_export("pcc_gc_cycle_full_end_concurrent")
+def pcc_gc_cycle_full_end_concurrent() -> None:
     """No collector thread runs from here on. Join any admitted starter."""
-    pcc_gc_backend0_full_set_concurrent(-1)
+    pcc_gc_cycle_full_set_concurrent(-1)
     _join_barred_worker()
     while atomic_load_i32(global_addr("pcc_gc_full_worker"), 0, "acquire") != 0:
         pcc_thread_safepoint()
 
 
-@c_abi_export("pcc_gc_backend0_full_counter")
-def pcc_gc_backend0_full_counter(which: i64) -> i64:
+@c_abi_export("pcc_gc_cycle_full_counter")
+def pcc_gc_cycle_full_counter(which: i64) -> i64:
     """0: completed cycles. 1: stops and batches. 2: candidates handed to
     young collections. 3: the running cycle's phase. 4: batches of the
     collector thread. 5: 1 while a collector thread lives. 6: work done by

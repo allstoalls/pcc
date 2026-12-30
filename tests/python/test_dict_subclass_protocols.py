@@ -96,11 +96,10 @@ def dict_subclass_program(tmp_path_factory):
     return executable
 
 
-@pytest.mark.parametrize("backend", (0,), ids=lambda backend: f"gc{backend}")
-def test_dict_subclass_protocols_match_cpython(dict_subclass_program, backend):
+def test_dict_subclass_protocols_match_cpython(dict_subclass_program):
     run = subprocess.run(
         [str(dict_subclass_program)], capture_output=True, text=True, timeout=60,
-        env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
+        env=dict(os.environ, PATH="/nonexistent"),
     )
     assert (run.returncode, run.stderr) == (0, "")
     assert run.stdout == _EXPECTED

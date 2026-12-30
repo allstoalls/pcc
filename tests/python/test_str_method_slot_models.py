@@ -82,7 +82,6 @@ class StringMemory(Memory):
             "pcc_platform_abort":lambda:pytest.fail("lease abort"),
             "py_tls_exc_swap_slot":self.swap,
             "pcc_gc_pointer_is_managed":lambda obj:int(isinstance(obj,Object) and obj.alive),
-            "pcc_gc_note_relocation_read":lambda obj:obj,
             "pcc_capi_is_cext_type_tag":lambda tag:0,
             "pcc_gc_pin":self.pin, "pcc_gc_take_pinned_slot":self.take,
             "pcc_gc_take_slot":self.take_slot,

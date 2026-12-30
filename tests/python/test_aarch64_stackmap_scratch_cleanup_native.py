@@ -615,17 +615,15 @@ def test_exact_writer_releases_native_scratch_under_all_collectors(
         evidence["route_receipts"] = _route_receipts(route_log, route_offset, compile_test)
         receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
     receipt["binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
-    for collector in (0,):
-        completed = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(collector),
-                     PCC_EXPECT_NATIVE_ARENAS="1"),
-        )
-        (tmp_path / f"gc{collector}.stdout").write_text(completed.stdout)
-        (tmp_path / f"gc{collector}.stderr").write_text(completed.stderr)
-        receipt["gc_runs"].append({"collector": collector, "returncode": completed.returncode,
-                                   "stdout": completed.stdout, "stderr": completed.stderr})
-        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
-        assert completed.returncode == 0, (collector, completed.stdout, completed.stderr)
-        assert completed.stderr == ""
-        assert _semantic_rows(completed.stdout) == _semantic_rows(reference.stdout)
+    completed = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent", PCC_EXPECT_NATIVE_ARENAS="1"),
+    )
+    (tmp_path / "gc0.stdout").write_text(completed.stdout)
+    (tmp_path / "gc0.stderr").write_text(completed.stderr)
+    receipt["gc_runs"].append({"collector": 0, "returncode": completed.returncode,
+                               "stdout": completed.stdout, "stderr": completed.stderr})
+    receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+    assert completed.returncode == 0, (completed.stdout, completed.stderr)
+    assert completed.stderr == ""
+    assert _semantic_rows(completed.stdout) == _semantic_rows(reference.stdout)

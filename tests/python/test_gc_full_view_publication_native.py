@@ -6,14 +6,14 @@ SOURCE=r'''
 #include "Python.h"
 #include <stdint.h>
 #include <stdio.h>
-extern void *pcc_gc_backend0_full_find(PyObject *,int64_t);
-extern int64_t pcc_gc_backend0_full_hold(void *,PyObject *);
-extern void pcc_gc_backend0_full_release(PyObject *);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
+extern void *pcc_gc_cycle_full_find(PyObject *,int64_t);
+extern int64_t pcc_gc_cycle_full_hold(void *,PyObject *);
+extern void pcc_gc_cycle_full_release(PyObject *);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
 extern void pcc_gc_young_request_set(int64_t);
 extern void pcc_py_gc_minor_graph_lock(void);
 extern void pcc_py_gc_minor_graph_unlock(void);
@@ -43,42 +43,42 @@ int main(void) {
     }
     if(py_gc_collect()!=0||Py_REFCNT(target)!=2)return 2;
     py_gc_set_threshold(1000000000,1000000000,1000000000);
-    pcc_gc_backend0_full_set_concurrent(0);
-    pcc_gc_backend0_full_set_slice_us(0);
+    pcc_gc_cycle_full_set_concurrent(0);
+    pcc_gc_cycle_full_set_slice_us(0);
     py_gc_enable();
-    if(!pcc_gc_backend0_full_begin())return 3;
+    if(!pcc_gc_cycle_full_begin())return 3;
     void *node=0;
     for(int i=0;i<20000&&!node;i++){
-        if(pcc_gc_backend0_full_counter(3)!=1)return 4;
-        if(pcc_gc_backend0_full_step()!=1)return 5;
-        node=pcc_gc_backend0_full_find(target,0);
+        if(pcc_gc_cycle_full_counter(3)!=1)return 4;
+        if(pcc_gc_cycle_full_step()!=1)return 5;
+        node=pcc_gc_cycle_full_find(target,0);
     }
     if(!node || __atomic_load_n((uintptr_t*)node,__ATOMIC_ACQUIRE)!=(uintptr_t)target ||
        !(__atomic_load_n((int32_t*)((char*)node+16),__ATOMIC_ACQUIRE)&64))return 6;
     void *thread=0,*result=0;
     if(pcc_thread_start(&thread,mutator,0)!=0)return 7;
     pcc_py_gc_minor_graph_lock();
-    if(pcc_gc_backend0_full_find(target,1)!=node||
-       pcc_gc_backend0_full_hold(node,target)!=1||Py_REFCNT(target)!=3)return 8;
+    if(pcc_gc_cycle_full_find(target,1)!=node||
+       pcc_gc_cycle_full_hold(node,target)!=1||Py_REFCNT(target)!=3)return 8;
     __atomic_store_n(&stage,1,__ATOMIC_RELEASE);
     while(__atomic_load_n(&stage,__ATOMIC_ACQUIRE)<2){}
-    if(pcc_gc_backend0_full_find(target,1)!=0||
+    if(pcc_gc_cycle_full_find(target,1)!=0||
        __atomic_load_n((uintptr_t*)node,__ATOMIC_ACQUIRE)!=0||
-       pcc_gc_backend0_full_hold(node,target)!=0||Py_REFCNT(target)!=3)return 9;
+       pcc_gc_cycle_full_hold(node,target)!=0||Py_REFCNT(target)!=3)return 9;
     __atomic_store_n(&stage,3,__ATOMIC_RELEASE);
     while(__atomic_load_n(&stage,__ATOMIC_ACQUIRE)<4){}
-    if(pcc_gc_backend0_full_find(target,1)!=0||!py_gc_is_tracked(target))return 10;
-    pcc_gc_backend0_full_release(target);
+    if(pcc_gc_cycle_full_find(target,1)!=0||!py_gc_is_tracked(target))return 10;
+    pcc_gc_cycle_full_release(target);
     pcc_py_gc_minor_graph_unlock();
     if(pcc_thread_join(thread,&result)!=0||result||answer||Py_REFCNT(target)!=2)return 11;
-    for(int i=0;i<20000&&pcc_gc_backend0_full_counter(3)!=0;i++){
-        if(pcc_gc_backend0_full_step()==2){
+    for(int i=0;i<20000&&pcc_gc_cycle_full_counter(3)!=0;i++){
+        if(pcc_gc_cycle_full_step()==2){
             pcc_gc_young_request_set(3);
             if(pcc_gc_collect(0)!=0)return 12;
             pcc_gc_young_request_set(0);
         }
     }
-    if(pcc_gc_backend0_full_counter(3)!=0||!py_gc_is_tracked(target)||Py_REFCNT(target)!=2)return 13;
+    if(pcc_gc_cycle_full_counter(3)!=0||!py_gc_is_tracked(target)||Py_REFCNT(target)!=2)return 13;
     py_gc_disable();py_decref(target);py_decref(root);py_gc_collect();
     puts("published, held, invalidated, retracked without stale view");
     return 42;

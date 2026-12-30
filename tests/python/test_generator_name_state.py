@@ -173,12 +173,11 @@ def test_local_imports_restore_generator_classification_in_native_program(
     # An owned Linux program is static and names no library.
     assert (libraries == []) == sys.platform.startswith("linux")
     assert not any("libpython" in name.lower() or "llvm" in name.lower() for name in libraries)
-    for collector in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(environment, PCC_GC_BACKEND=str(collector)),
-        )
-        detail = f"scaffold={scaffold}, GC{collector}: " + result.stdout + result.stderr
-        assert result.returncode == 0, detail
-        assert result.stderr == "", detail
-        assert result.stdout == reference.stdout + f"GC {collector}\n", detail
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(environment),
+    )
+    detail = f"scaffold={scaffold}, GC0: " + result.stdout + result.stderr
+    assert result.returncode == 0, detail
+    assert result.stderr == "", detail
+    assert result.stdout == reference.stdout + "GC 0\n", detail

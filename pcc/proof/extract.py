@@ -36,42 +36,35 @@ RUNTIME = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__)
 
 #: (file, functions to translate, functions that stay outside), callees first
 SOURCES = (
-    ("freestanding_gc_backend0_slots.py", (
-        "_in_collection", "pcc_gc_backend0_subtract_slot", "pcc_gc_backend0_visit_subtract",
-        "pcc_gc_backend0_mark_slot", "pcc_gc_backend0_mark_reachable",
+    ("freestanding_gc_cycle_slots.py", (
+        "_in_collection", "pcc_gc_cycle_subtract_slot", "pcc_gc_cycle_visit_subtract",
+        "pcc_gc_cycle_mark_slot", "pcc_gc_cycle_mark_reachable",
     )),
-    ("freestanding_gc_backend0_collector.py", (
+    ("freestanding_gc_cycle_collector.py", (
         "_subset_node", "_mapped_root_count", "_mark_root_slot", "_mark_root_slots", "_visit_mapped_root_slots",
         "_visit_scheduler_root_slots",
     )),
     ("freestanding_gc_mapped_roots.py", (
-        "pcc_gc_visit_mapped_root_slot", "pcc_gc_visit_mapped_root_slots", "pcc_gc_visit_one_native_root_frame",
-        "pcc_gc_visit_native_root_frames",
+        "pcc_gc_visit_mapped_root_slots", "pcc_gc_visit_one_native_root_frame", "pcc_gc_visit_native_root_frames",
     )),
-    ("freestanding_gc_backend0_collector.py", (
+    ("freestanding_gc_cycle_collector.py", (
         "_mark_runtime_roots", "_recheck_batch", "_recompute_subset", "_recompute_reachability",
     )),
 )
 #: Functions that stay outside, with their result types. The verdict reaches none of
-#: them: ``mark_slot`` starts a pass of its own only for a null context, and the
-#: root visitor's other modes belong to the tracing collectors.
+#: them: ``mark_slot`` starts a pass of its own only for a null context.
 OUTSIDE = {
-    "pcc_gc_backend0_mark_reachable": "Unit", "pcc_gc_backend0_full_mark": "Unit",
-    "pcc_gc_resolve_borrowed_root_slot_unlocked": "Ptr", "pcc_gc_resolve_root_slot_unlocked": "Ptr",
-    "pcc_gc_mark_root_gray_if_known": "Unit", "pcc_gc_promote_cached_frame_slot": "Unit",
-    "pcc_gc_generational_retain_closed_young": "Unit", "pcc_gc_pointer_is_managed": "Int",
-    "_pcc_stack_diff_note_mapped": "Unit", "_pcc_registered_roots_hold": "Int",
+    "pcc_gc_cycle_mark_reachable": "Unit", "pcc_gc_cycle_full_mark": "Unit",
     "pcc_stop_the_world": "Int", "pcc_resume_world": "Int", "pcc_platform_abort": "Unit",
-    "pcc_thread_all_stopped_at_gates": "Int",
 }
 
 #: The functions that the disposal loops call.
 DISPOSAL = (
-    ("freestanding_gc_backend0_slots.py", ("pcc_gc_backend0_is_unreachable",)),
-    ("freestanding_gc_sweep_slots.py", ("pcc_gc_backend0_clear_slot", "pcc_gc_backend0_clear_referents")),
+    ("freestanding_gc_cycle_slots.py", ("pcc_gc_cycle_is_unreachable",)),
+    ("freestanding_gc_sweep_slots.py", ("pcc_gc_cycle_clear_slot", "pcc_gc_cycle_clear_referents")),
 )
 #: (header, the text of the first statement, the number of statements, the result), in the order of the source
-LOOPS_OF = ("freestanding_gc_backend0_collector.py", "_collect", (
+LOOPS_OF = ("freestanding_gc_cycle_collector.py", "_collect", (
     ("collect_select(tracked: i64, unreachable) -> i64", "count: i64 = 0", 2, "count"),
     ("collect_flag(count: i64, unreachable) -> None", "i: i64 = 0", 2, None),
     ("collect_hold(count: i64, unreachable) -> i64", "user_code: i64 = 0", 3, "user_code"),
@@ -122,7 +115,7 @@ COUNTED = {"py_incref": "retain", "py_decref": "release"}
 PENDING = {"py_user_del_pending": 0, "pcc_capi_cext_finalize_pending": 1}
 
 #: How the full collection joins the garbage that references connect.
-GROUPS = ("freestanding_gc_backend0_incremental.py", ("_group_root", "_group_join"))
+GROUPS = ("freestanding_gc_cycle_incremental.py", ("_group_root", "_group_join"))
 
 #: How a program's own operations move a reference without counting it.
 TRANSFERS = (
@@ -241,7 +234,7 @@ def slot_mode_functions(found):
     if ast.dump(ast.Module(body=dispatch.body, type_ignores=[])) != ast.dump(ast.Module(body=expected.body, type_ignores=[])):
         raise Unsupported(dispatch, "changed read-only edge dispatcher")
     for action in ("subtract", "mark"):
-        wrapper = found[f"pcc_gc_backend0_{action}_slot"]
+        wrapper = found[f"pcc_gc_cycle_{action}_slot"]
         helper = found[f"_{action}_value"]
         call = wrapper.body[-1]
         if ast.unparse(call) != f"_{action}_value(pcc_gc_load_ptr(null(), slot), context)":
@@ -255,15 +248,15 @@ def slot_mode_functions(found):
                 if len(node.args) != 4:
                     raise Unsupported(node, "changed readonly call arity")
                 for action in ("subtract", "mark"):
-                    slot = f"pcc_gc_backend0_{action}_slot"
-                    value = f"pcc_gc_backend0_{action}_value"
+                    slot = f"pcc_gc_cycle_{action}_slot"
+                    value = f"pcc_gc_cycle_{action}_value"
                     if ast.unparse(node.args[1]) == f"function_addr({slot!r})" and ast.unparse(node.args[2]) == f"function_addr({value!r})":
                         return ast.copy_location(ast.Call(ast.Name("pcc_gc_visit_object_slots", ast.Load()),
                             [node.args[0], ast.Name(slot, ast.Load()), node.args[3]], []), node)
                 raise Unsupported(node, "changed readonly visitor")
             return self.generic_visit(node)
-    for name in ("pcc_gc_backend0_subtract_slot", "pcc_gc_backend0_visit_subtract",
-                 "pcc_gc_backend0_mark_slot", "pcc_gc_backend0_mark_reachable"):
+    for name in ("pcc_gc_cycle_subtract_slot", "pcc_gc_cycle_visit_subtract",
+                 "pcc_gc_cycle_mark_slot", "pcc_gc_cycle_mark_reachable"):
         SlotsOnly().visit(found[name])
     return found
 
@@ -271,8 +264,9 @@ def slot_mode_functions(found):
 class Module:
     """The constants of one source file and the functions written so far."""
 
-    def __init__(self):
+    def __init__(self, retired=()):
         self.globals = {}  # symbol -> its number
+        self.retired = retired  # numbers that name nothing: the proofs keep the others
         self.functions = {}  # name -> (parameter types, result type, needs fuel)
         self.exported = {}  # the name other files call -> the name here
         self.lines = []
@@ -288,7 +282,7 @@ class Module:
         }
         self.constants.update(numbers(tree))
         found = {item.name: item for item in tree.body if isinstance(item, ast.FunctionDef)}
-        if os.path.basename(path) == "freestanding_gc_backend0_slots.py":
+        if os.path.basename(path) == "freestanding_gc_cycle_slots.py":
             return slot_mode_functions(found)
         return found
 
@@ -298,6 +292,8 @@ class Module:
             Function(self, found[name]).write()
 
     def symbol(self, name):
+        if name not in self.globals and len(self.globals) in self.retired:
+            self.globals["unused_word"] = len(self.globals)
         return f"Global({self.globals.setdefault(name, len(self.globals))})"
 
 
@@ -610,7 +606,7 @@ class Function:
                 return LOADS["load_i32"]
             if name in LOADS:
                 return LOADS[name]
-            if name in ("ptr_is_null", "ptr_eq", "is_tagged_int", "pcc_gc_backend0_direct_dispose_tag"):
+            if name in ("ptr_is_null", "ptr_eq", "is_tagged_int", "pcc_gc_cycle_direct_dispose_tag"):
                 return "Bool"
             if self.callee(name):
                 return self.callee(name)[1][1]
@@ -794,7 +790,7 @@ class Function:
         if name in ("ptr_is_null", "is_tagged_int"):
             test = {"ptr_is_null": "is_null", "is_tagged_int": "is_tagged"}[name]
             return self.value(args[0], env, "Ptr", lambda p: then(f"{test}({p})"))
-        if name == "pcc_gc_backend0_direct_dispose_tag":
+        if name == "pcc_gc_cycle_direct_dispose_tag":
             return self.value(args[0], env, "Int", lambda tag: then(f"(not deferred_kind({tag}))"))
         if name == "ptr_eq":
             return self.value(args[0], env, "Ptr", lambda p: self.value(
@@ -887,8 +883,13 @@ from pcc.proof.runtime import Int, Nat, nonneg
 '''
 
 
+def collector_module():
+    """The module whose globals the collector's proofs name by number. Number 4 is free."""
+    return Module(retired=(4,))
+
+
 def translate(root=RUNTIME):
-    module = Module()
+    module = collector_module()
     for name, functions in SOURCES:
         module.read(os.path.join(root, name), functions)
     symbols = "".join(f"\n``Global({number})`` is ``{name}``." for name, number in module.globals.items())
@@ -938,11 +939,11 @@ def translate_disposal(root=RUNTIME):
     with open(os.path.join(root, "freestanding_gc_sweep_slots.py"), encoding="utf-8") as handle:
         tree = ast.parse(handle.read())
     kind = next(n for n in tree.body if isinstance(n,ast.FunctionDef)
-                and n.name == "pcc_gc_backend0_direct_dispose_tag")
+                and n.name == "pcc_gc_cycle_direct_dispose_tag")
     expected = ["if tag == abi_constant('object.type.class') or tag == abi_constant('object.type.thread') or tag >= PY_TYPE_CEXT_TAG_BASE:\n    return 0", "return 1"]
     if [ast.unparse(n) for n in kind.body] != expected:
         raise Unsupported(kind, "changed deferred-disposal kind")
-    module = Module()
+    module = collector_module()
     for name, functions in SOURCES:
         module.read(os.path.join(root, name), functions)
     verdict, module.lines, numbered = set(module.functions), [], len(module.globals)

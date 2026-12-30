@@ -24,7 +24,6 @@ def test_subprocess_check_output_and_check_call_no_libpython(tmp_path: Path):
     exe = tmp_path / "prog"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     build = subprocess.run(
         [
             "uv",
@@ -78,7 +77,6 @@ def test_subprocess_check_true_preserves_called_process_error_fields_no_libpytho
     exe = tmp_path / "check_failure"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "4"
     build = subprocess.run(
         [
             "uv",
@@ -138,9 +136,8 @@ def test_discarded_run_computed_capture_starred_argv_and_timeout_native(tmp_path
     binary = tmp_path / "computed_run"
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, expected.stdout, "",
-        ), backend
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, expected.stdout, "",
+    )

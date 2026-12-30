@@ -19,7 +19,7 @@ from pcc.proof.collector_refinement import (
     scratch_word, step, stores_count, stores_state, true_is_false,
 )
 from pcc.proof.collector_source import (
-    in_collection, pcc_gc_backend0_mark_reachable_loop1, pcc_gc_backend0_mark_slot,
+    in_collection, pcc_gc_cycle_mark_reachable_loop1, pcc_gc_cycle_mark_slot,
 )
 from pcc.proof.collector_worklist import (
     Paint, Painted, Place, Placed, Queue, Queued, Setting, flip, lit_above, lit_node, painted_keep, painted_step, popped,
@@ -39,7 +39,7 @@ from pcc.proof.runtime import Bool, Data, Fn, Int, Nat, Pi, Type, impossible, li
 # -- the source, in named parts ----------------------------------------------
 
 def marks(fuel: Nat, w: World, context: Ptr) -> Fn[Memory, Ptr, Int, Out[Unit]]:
-    return lambda m: lambda slot: lambda role: pcc_gc_backend0_mark_slot(fuel, w, m, slot, role, context)
+    return lambda m: lambda slot: lambda role: pcc_gc_cycle_mark_slot(fuel, w, m, slot, role, context)
 
 
 def write_entry(m: Memory, context: Ptr, place: Ptr, child: Ptr, count: Int) -> Out[Unit]:
@@ -530,7 +530,7 @@ def Each(fuel: Nat, s: Setting) -> Type:
         Ptr, lambda slot: Pi[Int, lambda role: Pi[Nat, lambda x: Fn[
             Painted[s, f, m], Queued[s, m, b, cap, gray], Eq[role == nonneg(3), False],
             Eq[cell(m, slot, 0), Link(At(x, 0))], Eq[room(s.k, s.active, f, s.every) < fuel, True],
-            Marked[s, f, gray, Cons(x, Nil()), pcc_gc_backend0_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0))],
+            Marked[s, f, gray, Cons(x, Nil()), pcc_gc_cycle_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0))],
         ]]]
     ]]]]]]
 
@@ -615,7 +615,7 @@ def no_fuel(n: Nat, e: Eq[n < 0, True]) -> Empty:
 def weak_slot(
     fuel: Nat, s: Setting, m: Memory, f: Fn[Nat, Flags], slot: Ptr, role: Int,
     enough: Eq[room(s.k, s.active, f, s.every) < fuel, True], weak: Eq[role == nonneg(3), True],
-) -> Eq[pcc_gc_backend0_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0)), Done(m, Tt())]:
+) -> Eq[pcc_gc_cycle_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0)), Done(m, Tt())]:
     match fuel:
         case 0:
             return absurd(no_fuel(room(s.k, s.active, f, s.every), enough))
@@ -627,7 +627,7 @@ def plain_slot(
     fuel: Nat, s: Setting, m: Memory, f: Fn[Nat, Flags], slot: Ptr, role: Int, q: Ptr,
     enough: Eq[room(s.k, s.active, f, s.every) < fuel, True], strong: Eq[role == nonneg(3), False],
     holds: Eq[cell(m, slot, 0), Link(q)], plain: Eq[is_null(q) or is_tagged(q), True],
-) -> Eq[pcc_gc_backend0_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0)), Done(m, Tt())]:
+) -> Eq[pcc_gc_cycle_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0)), Done(m, Tt())]:
     match fuel:
         case 0:
             return absurd(no_fuel(room(s.k, s.active, f, s.every), enough))
@@ -670,7 +670,7 @@ def mark_slots(
                 case Marks(after, g, gray2, b2, cap2, ended, painted2, queue2, progress, sees):
                     return then_more(
                         s, f, gray, g, gray2, child, below,
-                        pcc_gc_backend0_mark_slot(fuel, s.w, m, At(x, o), role, At(s.desk, 0)), after,
+                        pcc_gc_cycle_mark_slot(fuel, s.w, m, At(x, o), role, At(s.desk, 0)), after,
                         lambda a: visit_slots(marks(fuel, s.w, At(s.desk, 0)), a, rest), ended, progress,
                         sees(child)(First()),
                         mark_slots(
@@ -690,7 +690,7 @@ def reaches_node(
     fuel: Nat, w: World, m: Memory, slot: Ptr, role: Int, context: Nat, x: Nat, node: Ptr, end: Out[Unit],
     strong: Eq[role == nonneg(3), False], holds: Eq[cell(m, slot, 0), Link(At(x, 0))],
     tracked: Eq[w.node_of(At(x, 0)), node], rest: Eq[seek(fuel, w, m, At(x, 0), At(context, 0), node), end],
-) -> Eq[pcc_gc_backend0_mark_slot(suc(fuel), w, m, slot, role, At(context, 0)), end]:
+) -> Eq[pcc_gc_cycle_mark_slot(suc(fuel), w, m, slot, role, At(context, 0)), end]:
     return otherwise(strong, step(reads_ptr(m, slot, 0, At(x, 0), holds), trans(
         cong(lambda p: seek(fuel, w, m, At(x, 0), At(context, 0), p), tracked), rest
     )))
@@ -762,7 +762,7 @@ def mark_child(
     known: Known[s], painted: Painted[s, f, m], queue: Queued[s, m, b, cap, gray],
     strong: Eq[role == nonneg(3), False], holds: Eq[cell(m, slot, 0), Link(At(x, 0))],
     enough: Eq[room(s.k, s.active, f, s.every) < fuel, True],
-) -> Marked[s, f, gray, Cons(x, Nil()), pcc_gc_backend0_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0))]:
+) -> Marked[s, f, gray, Cons(x, Nil()), pcc_gc_cycle_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0))]:
     match fuel, known:
         case (0, _):
             return absurd(no_fuel(room(s.k, s.active, f, s.every), enough))
@@ -770,7 +770,7 @@ def mark_child(
             match look(s.k.tracked(x)):
                 case Inr(plain):
                     return stays_put(
-                        s, m, f, gray, b, cap, x, pcc_gc_backend0_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0)),
+                        s, m, f, gray, b, cap, x, pcc_gc_cycle_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0)),
                         reaches_node(
                             fuel - 1, s.w, m, slot, role, s.desk, x, Null(), Done(m, Tt()), strong, holds,
                             missing(index, x, plain), Refl(),
@@ -784,7 +784,7 @@ def mark_child(
                     match look(chosen(s.active, f(x))):
                         case Inr(other):
                             return stays_put(
-                                s, m, f, gray, b, cap, x, pcc_gc_backend0_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0)),
+                                s, m, f, gray, b, cap, x, pcc_gc_cycle_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0)),
                                 reaches_node(
                                     fuel - 1, s.w, m, slot, role, s.desk, x, At(s.k.node(x), 0), Done(m, Tt()), strong, holds,
                                     found(index, x, tx),
@@ -800,7 +800,7 @@ def mark_child(
                                 case Inl(old):
                                     return stays_put(
                                         s, m, f, gray, b, cap, x,
-                                        pcc_gc_backend0_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0)),
+                                        pcc_gc_cycle_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0)),
                                         reaches_node(
                                             fuel - 1, s.w, m, slot, role, s.desk, x, At(s.k.node(x), 0), Done(m, Tt()), strong,
                                             holds, found(index, x, tx),
@@ -814,7 +814,7 @@ def mark_child(
                                 case Inr(new):
                                     return ends(
                                         s, f, gray, Cons(x, Nil()),
-                                        pcc_gc_backend0_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0)),
+                                        pcc_gc_cycle_mark_slot(fuel, s.w, m, slot, role, At(s.desk, 0)),
                                         enqueue(fuel - 1, s.w, lit_node(m, s.k.node(x), f(x)), At(x, 0), At(s.desk, 0)),
                                         reaches_node(
                                             fuel - 1, s.w, m, slot, role, s.desk, x, At(s.k.node(x), 0),
@@ -892,7 +892,7 @@ class Drain[s: Setting, f: Fn[Nat, Flags], gray: List[Nat], out: Out[Unit]](Drai
 
 
 def loop(fuel: Nat, w: World, m: Memory, context: Ptr, count: Int) -> Out[Unit]:
-    return pcc_gc_backend0_mark_reachable_loop1(fuel, w, m, context, count)
+    return pcc_gc_cycle_mark_reachable_loop1(fuel, w, m, context, count)
 
 
 def take(fuel: Nat, w: World, m: Memory, context: Ptr, place: Ptr) -> Out[Unit]:

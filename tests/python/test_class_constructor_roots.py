@@ -38,7 +38,6 @@ class _C3Memory(_Memory):
             "cstr":lambda value:value,
             "load_i64":lambda value,offset:self.read(value,offset) or 0,
             "load_i32":lambda value,offset:self.read(value,offset) or 0,
-            "pcc_gc_note_relocation_read":self.resolve,
             "pcc_gc_scheduler_root_register_handle":self.register,
             "pcc_gc_scheduler_root_unregister_handle":self.unregister,
             "py_tuple_new":self.tuple_new, "py_tuple_set_item":self.tuple_set,

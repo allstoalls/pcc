@@ -1,4 +1,4 @@
-"""Raw object-node pool, object list, and Backend 3 young worklist."""
+"""Raw object-node pool and object list."""
 
 from pcc import i64
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
@@ -63,28 +63,6 @@ SPAN_RECORD_NEXT = 56
 @c_abi_export("pcc_gc_object_set_list_head")
 def pcc_gc_object_set_list_head(head: c_ptr) -> None:
     global_store_ptr("pcc_gc_object_head", head)
-    pcc_gc_object_list_revision_bump()
-
-
-@c_abi_export("pcc_gc_object_list_revision_bump")
-def pcc_gc_object_list_revision_bump() -> None:
-    """Note that the set of walked objects changed: a node was linked or
-    unlinked, or a cell record registered or retired. Resumable walks and
-    remap contexts compare this revision to detect a freed (and possibly
-    reused) object, so records bump it exactly as list nodes do. A record
-    registers without the graph lock, so the bump is atomic; readers only
-    compare it for equality.
-
-    Only GC4's remap and retirement contexts and the promotion worklist's
-    cursor read it: GC1-GC3 skip the bump, which every allocating thread
-    paid on one shared line, while no promotion is queued."""
-    if (
-        ptr_is_null(global_load_ptr('pcc_gc_backend3_promotion_head')) != 0
-    ):
-        return
-    atomic_rmw_i64(
-        "add", global_addr("pcc_gc_object_list_revision"), 0, 1, "relaxed"
-    )
 
 
 @c_abi_export("pcc_gc_trace_cursor_load")
@@ -95,16 +73,6 @@ def pcc_gc_trace_cursor_load() -> c_ptr:
 @c_abi_export("pcc_gc_trace_cursor_store")
 def pcc_gc_trace_cursor_store(node: c_ptr) -> None:
     global_store_ptr("pcc_gc_trace_cursor", node)
-
-
-@c_abi_export("pcc_gc_backend3_young_list_head")
-def pcc_gc_backend3_young_list_head() -> c_ptr:
-    return global_load_ptr("pcc_gc_backend3_young_head")
-
-
-@c_abi_export("pcc_gc_backend3_young_set_head")
-def pcc_gc_backend3_young_set_head(node: c_ptr) -> None:
-    global_store_ptr("pcc_gc_backend3_young_head", node)
 
 
 @c_abi_export("pcc_gc_object_node_size")
@@ -142,67 +110,12 @@ def pcc_gc_object_node_set_prev(node: c_ptr, prev: c_ptr) -> None:
     store_ptr(node, 40, prev)
 
 
-@c_abi_export("pcc_gc_object_node_zpage")
-def pcc_gc_object_node_zpage(node: c_ptr) -> c_ptr:
-    return load_ptr(node, 48)
-
-
-@c_abi_export("pcc_gc_object_node_young_next")
-def pcc_gc_object_node_young_next(node: c_ptr) -> c_ptr:
-    return load_ptr(node, 64)
-
-
-@c_abi_export("pcc_gc_object_node_set_young_next")
-def pcc_gc_object_node_set_young_next(node: c_ptr, nxt: c_ptr) -> None:
-    store_ptr(node, 64, nxt)
-
-
-@c_abi_export("pcc_gc_object_node_young_prev")
-def pcc_gc_object_node_young_prev(node: c_ptr) -> c_ptr:
-    return load_ptr(node, 72)
-
-
-@c_abi_export("pcc_gc_object_node_set_young_prev")
-def pcc_gc_object_node_set_young_prev(node: c_ptr, prev: c_ptr) -> None:
-    store_ptr(node, 72, prev)
-
-
-@c_abi_export("pcc_gc_object_node_clear_promotion_state")
-def _clear_promotion_state(node: c_ptr) -> None:
+def _clear_links(node: c_ptr) -> None:
     if ptr_is_null(node) != 0:
         return
     store_ptr(node, 64, null())
     store_ptr(node, 72, null())
     store_i64(node, 56, 0)
-
-
-@c_abi_export("pcc_gc_backend3_promotion_unlink")
-def _promotion_unlink(node: c_ptr) -> None:
-    if ptr_is_null(node) != 0:
-        return
-    obj = load_ptr(node, 0)
-    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
-        return
-    if (load_i32(obj, 12) & 128) != 0:
-        return
-    prev = load_ptr(node, 72)
-    nxt = load_ptr(node, 64)
-    if (
-        ptr_eq(global_load_ptr("pcc_gc_backend3_promotion_head"), node) == 0
-        and ptr_eq(global_load_ptr("pcc_gc_backend3_promotion_tail"), node) == 0
-        and ptr_is_null(prev) != 0
-        and ptr_is_null(nxt) != 0
-    ):
-        return
-    if ptr_is_null(prev) == 0:
-        store_ptr(prev, 64, nxt)
-    elif ptr_eq(global_load_ptr("pcc_gc_backend3_promotion_head"), node) != 0:
-        global_store_ptr("pcc_gc_backend3_promotion_head", nxt)
-    if ptr_is_null(nxt) == 0:
-        store_ptr(nxt, 72, prev)
-    elif ptr_eq(global_load_ptr("pcc_gc_backend3_promotion_tail"), node) != 0:
-        global_store_ptr("pcc_gc_backend3_promotion_tail", prev)
-    _clear_promotion_state(node)
 
 
 @c_abi_export("pcc_gc_object_node_is_record")
@@ -223,7 +136,7 @@ def pcc_gc_object_node_release(node: c_ptr) -> None:
     if load_i64(node, 80) != 0:
         pcc_platform_abort()
         return
-    _clear_promotion_state(node)
+    _clear_links(node)
     if pcc_gc_object_node_is_record(node) != 0:
         return
     count: i64 = load_i32(global_addr("pcc_gc_object_node_free_count"), 0)
@@ -235,50 +148,22 @@ def pcc_gc_object_node_release(node: c_ptr) -> None:
     store_i32(global_addr("pcc_gc_object_node_free_count"), 0, count + 1)
 
 
-@c_abi_export("pcc_gc_backend3_young_unlink")
-def pcc_gc_backend3_young_unlink(node: c_ptr) -> None:
-    if ptr_is_null(node) != 0:
-        return
-    prev = pcc_gc_object_node_young_prev(node)
-    nxt = pcc_gc_object_node_young_next(node)
-    if ptr_is_null(prev) == 0:
-        pcc_gc_object_node_set_young_next(prev, nxt)
-    elif ptr_eq(pcc_gc_backend3_young_list_head(), node) != 0:
-        pcc_gc_backend3_young_set_head(nxt)
-    else:
-        pcc_gc_object_node_set_young_next(node, null())
-        pcc_gc_object_node_set_young_prev(node, null())
-        return
-    if ptr_is_null(nxt) == 0:
-        pcc_gc_object_node_set_young_prev(nxt, prev)
-    pcc_gc_object_node_set_young_next(node, null())
-    pcc_gc_object_node_set_young_prev(node, null())
-
-
 @c_abi_export("pcc_gc_object_node_unlink")
 def pcc_gc_object_node_unlink(node: c_ptr) -> None:
     if ptr_is_null(load_ptr(node, NODE_RECORD_SPAN)) == 0:
         # A cell record is not on the object list, and a walk standing on it
         # continues from its cell.
-        _promotion_unlink(node)
-        pcc_gc_backend3_young_unlink(node)
-        pcc_gc_object_list_revision_bump()
+        _clear_links(node)
         return
     prev = pcc_gc_object_node_prev(node)
     nxt = pcc_gc_object_node_next(node)
     if ptr_eq(pcc_gc_trace_cursor_load(), node) != 0:
         pcc_gc_trace_cursor_store(nxt)
-    if ptr_eq(
-        global_load_ptr("pcc_gc_backend4_reset_object_cursor"), node
-    ) != 0:
-        global_store_ptr("pcc_gc_backend4_reset_object_cursor", nxt)
-    _promotion_unlink(node)
-    pcc_gc_backend3_young_unlink(node)
+    _clear_links(node)
     if ptr_is_null(prev) != 0:
         pcc_gc_object_set_list_head(nxt)
     else:
         pcc_gc_object_node_set_next(prev, nxt)
-        pcc_gc_object_list_revision_bump()
     if ptr_is_null(nxt) == 0:
         pcc_gc_object_node_set_prev(nxt, prev)
 

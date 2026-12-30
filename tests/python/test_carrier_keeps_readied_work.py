@@ -398,10 +398,8 @@ main()
     binary = tmp_path / "local_children"
     compile_python(str(source), str(binary), backend="self", ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for collector in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=90,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(collector),
-                                         PATH="/nonexistent"))
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, "[300, 300, 300, 300]\n", "",
-        ), (collector, result.stdout, result.stderr)
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=90,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, "[300, 300, 300, 300]\n", "",
+    ), (result.stdout, result.stderr)

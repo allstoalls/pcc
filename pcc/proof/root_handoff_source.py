@@ -7,12 +7,12 @@ previous owner are unmodeled Fault. No concurrency or registry creation proof.
 Full actual source AST fingerprints:
 _gc_backend_fast: 7df1e30a7f83cf577e503da3317ecd7780b1552c5d0473ea855d0e05c881dbaa
 pcc_gc_store_root_take: 234a5e6856e08be4049970d7405033f8664d45b7013f7dcc2906df5f2c5daa76
-Global(0) is pcc_gc_backend0_subset_active.
+Global(0) is pcc_gc_cycle_subset_active.
 Global(1) is pcc_gc_full_marking.
-Global(2) is pcc_gc_backend0_subset_pairs.
+Global(2) is pcc_gc_cycle_subset_pairs.
 Global(3) is pcc_gc_scheduler_root_head.
-Global(4) is pcc_gc_backend3_oldify_suspended.
-Global(5) is pcc_gc_backend0_subset_count.
+Global(4) is unused_word.
+Global(5) is pcc_gc_cycle_subset_count.
 Global(6) is py_gc_head.
 Global(7) is pcc_gc_root_slots.
 Global(8) is pcc_gc_root_count.

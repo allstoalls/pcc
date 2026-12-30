@@ -116,7 +116,6 @@ def test_attribute_error_filter_native(
         runtime_archive=str(pcc_runtime_archive),
     )
     env = dict(os.environ, PATH="/nonexistent")
-    env.pop("PCC_GC_BACKEND", None)
     result = subprocess.run(
         [str(output)], cwd=tmp_path, capture_output=True, text=True, timeout=20, env=env,
     )

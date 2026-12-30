@@ -239,7 +239,7 @@ def test_settings_preserve_semantic_order_unset_and_secret_changes():
     assert b"do-not-persist-this" not in encoded and b"nor-this" not in encoded
     for name, value in (("PCC_UNKNOWN_TOKEN", "changed"), ("PCC_PYTHON_IR_PASSES", "b,a"),
                         ("PCC_WITH_THREADS", "1"), ("PCC_REFCOUNT_KIND", "plain"),
-                        ("PCC_PY_FRONTEND_JOBS", "2"), ("PCC_GC_BACKEND", "generational")):
+                        ("PCC_PY_FRONTEND_JOBS", "2")):
         assert checkpoint.settings_identity({**env, name: value}) != original
     assert checkpoint.settings_identity({}) != checkpoint.settings_identity({"PYTHONHASHSEED": ""})
     assert checkpoint.settings_identity(env) == checkpoint.settings_identity({**env, "PCC_STAGE1_CHECKPOINT_ATTEMPT": "other"})

@@ -19,7 +19,7 @@ from tests.proof.test_collector_source import Machine, MemoryFault, functions
 
 NAMES = (
     "pcc_gc_full_worker_shutdown", "pcc_gc_full_concurrent", "pcc_gc_full_phase", "pcc_gc_full_worker", "pcc_gc_backend_frozen",
-    "pcc_counted_objects_ready", "pcc_gc_backend4_auto_step_pending",
+    "pcc_counted_objects_ready", "pcc_gc_auto_step_pending",
 )
 SHUTDOWN, CONCURRENT, PHASE, WORKER, _, READY, PENDING = range(len(NAMES))
 FIRST = 11  # the number of the first of these globals
@@ -325,7 +325,7 @@ def test_the_switch_and_the_thread_agree():
         symbols[CONCURRENT] = Count(rng.choice([-1, 0, 1, 2]))
         symbols, barred = tuple(symbols), symbols[CONCURRENT] == Count(-1)
         for enabled in (-3, -1, 0, 1, 5):
-            first, second = both_ends({}, symbols, lambda _: True, "pcc_gc_backend0_full_set_concurrent", [enabled])
+            first, second = both_ends({}, symbols, lambda _: True, "pcc_gc_cycle_full_set_concurrent", [enabled])
             assert first == second and first is not None
             assert not barred or first[1] == symbols
         first, second = both_ends({}, symbols, lambda _: True, "_prepare", [], gate=thread_ends)
@@ -333,7 +333,7 @@ def test_the_switch_and_the_thread_agree():
         assert first[1][CONCURRENT] == Count(-1) and first[1][READY] == Count(1)
         # The thread takes one batch and then sees that it is switched off, so that it ends.
         first, second = both_ends(
-            {}, symbols, lambda _: True, "pcc_gc_backend0_full_worker_main", [Null()],
+            {}, symbols, lambda _: True, "pcc_gc_cycle_full_worker_main", [Null()],
             batch=lambda names: ({**batch(names)[0], "pcc_gc_full_concurrent": Count(0)}, batch(names)[1]), gate=thread_ends,
         )
         assert first == second and first is not None

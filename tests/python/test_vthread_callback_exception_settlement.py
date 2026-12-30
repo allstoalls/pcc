@@ -207,17 +207,15 @@ def test_callback_settlement_native_all_gc(tmp_path: Path, pcc_runtime_archive: 
         source.write_bytes(_PROGRAM.encode("utf-8"))
         compile_python(str(source), str(executable), backend="self",
                        ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        for arm in _ARMS:
-            log = tmp_path / f"gc{backend}-{arm}.jsonl"
-            ran = run_process_group_timeout(
-                [str(executable), arm], timeout=10,
-                env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend),
-                         PCC_LOG="gc", PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log)),
-            )
-            assert (ran.returncode, ran.stdout) == (0, f"settled {arm}\n"), (backend, arm, ran)
-            # Require proof of the actual collector, not an exact number or order
-            # of collections. Unraisable diagnostics on stderr are permitted.
-            modes = {event.fields["value1"] for event in parse_log_lines(log.read_text().splitlines())
-                     if event.fields.get("category") == "gc" and event.event == "collect_stop"}
-            assert modes == {backend}, (backend, arm, modes)
+    for arm in _ARMS:
+        log = tmp_path / f"gc0-{arm}.jsonl"
+        ran = run_process_group_timeout(
+            [str(executable), arm], timeout=10,
+            env=dict(os.environ, PATH="/nonexistent", PCC_LOG="gc", PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log)),
+        )
+        assert (ran.returncode, ran.stdout) == (0, f"settled {arm}\n"), (arm, ran)
+        # Require proof of the actual collector, not an exact number or order
+        # of collections. Unraisable diagnostics on stderr are permitted.
+        modes = {event.fields["value1"] for event in parse_log_lines(log.read_text().splitlines())
+                 if event.fields.get("category") == "gc" and event.event == "collect_stop"}
+        assert modes == {0}, (arm, modes)

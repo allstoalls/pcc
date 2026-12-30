@@ -42,7 +42,7 @@ PY_OBJ_GC_PORT = (
     REPO_ROOT
     / "pcc" / "runtime"
     / "py"
-    / "freestanding_gc_backend0_collector.py"
+    / "freestanding_gc_cycle_collector.py"
 )
 PY_GC_BACKEND_PORT = REPO_ROOT / "pcc" / "runtime" / "py" / "py_gc_backend.py"
 PY_GC_BARRIER_DISPATCHER = (
@@ -50,12 +50,6 @@ PY_GC_BARRIER_DISPATCHER = (
     / "pcc" / "runtime"
     / "py"
     / "freestanding_gc_barrier_dispatcher.py"
-)
-PY_GC_GENERATIONAL_PROMOTION = (
-    REPO_ROOT
-    / "pcc" / "runtime"
-    / "py"
-    / "freestanding_gc_generational_promotion.py"
 )
 PY_GC_OBJECT_SLOTS = (
     REPO_ROOT
@@ -188,7 +182,6 @@ __all__ = [
     "PY_OBJ_GC_PORT",
     "PY_GC_BACKEND_PORT",
     "PY_GC_BARRIER_DISPATCHER",
-    "PY_GC_GENERATIONAL_PROMOTION",
     "PY_GC_OBJECT_SLOTS",
     "PY_GC_STATE",
     "PY_GC_INCREMENTAL_CONCURRENT_SCHEDULER",

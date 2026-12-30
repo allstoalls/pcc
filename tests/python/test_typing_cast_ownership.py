@@ -48,11 +48,10 @@ main()
     binary = tmp_path / "cast_tuple_owner"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout.strip() == "cast-tuple-owner-ok"
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout.strip() == "cast-tuple-owner-ok"
 
 
 @pytest.mark.parametrize("source_kind", ["borrowed", "fresh", "attribute"])
@@ -103,11 +102,10 @@ main()
     binary = tmp_path / "cast_owner"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout.strip() == "cast-owner-ok"
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout.strip() == "cast-owner-ok"
 
 
 @pytest.mark.parametrize("freestanding", [False, True])
@@ -173,7 +171,6 @@ main()
     binary = tmp_path / "cast_raw_run"
     python_program_compiler(str(source), str(binary), backend="self",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert (ran.returncode, ran.stdout, ran.stderr) == (0, "41 True\n", ""), backend
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, "41 True\n", "")

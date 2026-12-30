@@ -281,10 +281,9 @@ def test_builtin_import_controls_execute_all_collectors(tmp_path, monkeypatch, p
     binary = tmp_path / name
     monkeypatch.setenv("PCC_PYTHON_IR_PASSES", "off")
     python_program_compiler(str(path), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"))
-        assert result.returncode == 0 and result.stdout == expected and result.stderr == "", (backend, result.returncode, result.stdout, result.stderr)
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ, PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"))
+    assert result.returncode == 0 and result.stdout == expected and result.stderr == "", (result.returncode, result.stdout, result.stderr)
 
 
 @pytest.mark.integration
@@ -294,10 +293,9 @@ def test_cold_builtin_import_identity_executes_with_real_threads(tmp_path, monke
     binary = tmp_path / "builtin_threads"
     monkeypatch.setenv("PCC_WITH_THREADS", "1")
     python_program_compiler(str(path), str(binary), backend="self", ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"))
-        assert result.returncode == 0 and result.stdout == "OWNED_BUILTIN_IMPORT_THREADS_OK\n" and result.stderr == "", (backend, result.returncode, result.stdout, result.stderr)
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ, PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"))
+    assert result.returncode == 0 and result.stdout == "OWNED_BUILTIN_IMPORT_THREADS_OK\n" and result.stderr == "", (result.returncode, result.stdout, result.stderr)
 
 
 @pytest.mark.integration
@@ -314,7 +312,6 @@ def test_cross_module_builtin_identity_executes_all_collectors(tmp_path, monkeyp
     compile_python_multi(paths, str(binary), module_names=names, entry_module="app",
                          backend="self", ir_scaffold_mode="on",
                          runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"))
-        assert result.returncode == 0 and result.stdout == "OWNED_BUILTIN_IMPORT_CROSS_MODULE_OK\n" and result.stderr == "", (backend, result.returncode, result.stdout, result.stderr)
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ, PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="/nonexistent"))
+    assert result.returncode == 0 and result.stdout == "OWNED_BUILTIN_IMPORT_CROSS_MODULE_OK\n" and result.stderr == "", (result.returncode, result.stdout, result.stderr)

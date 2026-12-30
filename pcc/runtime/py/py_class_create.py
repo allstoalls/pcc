@@ -179,7 +179,6 @@ py_exc_layout_count = extern("py_exc_layout_count", (c_ptr,), c_int64)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
-pcc_gc_note_relocation_read = extern("pcc_gc_note_relocation_read", (c_ptr,), c_ptr)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_publish_initialized = extern(
     "pcc_gc_publish_initialized", (c_ptr,), c_void
@@ -615,8 +614,6 @@ def _class_construct_base(roots, borrowed, index: int) -> None:
     value = pcc_gc_load_ptr(bases, ptr_add(bases, 24 + index * C_POINTER_SIZE))
     store_ptr(borrowed, 0, value)
     pcc_py_gc_minor_graph_unlock()
-    value = pcc_gc_note_relocation_read(pcc_gc_load_ptr(null(), borrowed))
-    store_ptr(borrowed, 0, value)
 
 
 def _class_construct_snapshot(roots, borrowed, count: int) -> None:
@@ -642,8 +639,6 @@ def _class_construct_pick(roots, borrowed, sequence: int, index: int) -> None:
     value = pcc_gc_load_ptr(items, ptr_add(items, 24 + index * C_POINTER_SIZE))
     store_ptr(borrowed, 0, value)
     pcc_py_gc_minor_graph_unlock()
-    value = pcc_gc_note_relocation_read(pcc_gc_load_ptr(null(), borrowed))
-    store_ptr(borrowed, 0, value)
 
 
 def _class_construct_equal(roots, borrowed, sequence: int, index: int) -> int:

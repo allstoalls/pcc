@@ -33,11 +33,9 @@ main()
     output = tmp_path / "extern_objects"
     compile_python(str(source), str(output), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, f"GC{backend}: {result.stderr}"
-        first, second, growth1, growth2 = map(int, result.stdout.split())
-        assert first == second == 200 * 8192
-        if backend == 0:
-            assert growth1 < 65536 and growth2 < 65536, result.stdout
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    first, second, growth1, growth2 = map(int, result.stdout.split())
+    assert first == second == 200 * 8192
+    assert growth1 < 65536 and growth2 < 65536, result.stdout

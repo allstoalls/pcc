@@ -182,16 +182,15 @@ def test_max_first_collection_native_all_gc(tmp_path: Path, explicit_owned_runti
     compile_python(str(source), str(executable), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(explicit_owned_runtime))
     assert inspect_owned_image(executable.read_bytes())["libpython"] == "off"
-    for backend in (0,):
-        log = tmp_path / f"gc{backend}.jsonl"
-        ran = run_process_group_timeout(
-            [str(executable), "normal"],
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend), PCC_LOG="gc",
-                     PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log)), timeout=10,
-        )
-        assert (ran.returncode, ran.stdout, ran.stderr) == (0, _SUCCESS, ""), (backend, ran)
-        # Prove the collector that actually ran, without making log event
-        # count, finalizer order or the integer returned by collect() an oracle.
-        observed = {event.fields["value1"] for event in parse_log_lines(log.read_text().splitlines())
-                    if event.fields.get("category") == "gc" and event.event == "collect_stop"}
-        assert observed == {backend}, (backend, observed)
+    log = tmp_path / "gc0.jsonl"
+    ran = run_process_group_timeout(
+        [str(executable), "normal"],
+        env=dict(os.environ, PCC_LOG="gc",
+                 PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log)), timeout=10,
+    )
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, _SUCCESS, ""), ran
+    # Prove the collector that actually ran, without making log event
+    # count, finalizer order or the integer returned by collect() an oracle.
+    observed = {event.fields["value1"] for event in parse_log_lines(log.read_text().splitlines())
+                if event.fields.get("category") == "gc" and event.event == "collect_stop"}
+    assert observed == {0}, observed

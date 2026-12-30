@@ -204,7 +204,6 @@ class Harness:
         assert self.ab._ACTIVE_WORKER_BUDGET is self.budget
         assert kwargs["timeout"] == 3
         env = kwargs["env"]
-        assert "PCC_GC_BACKEND" not in env
         assert env["PCC_PYTHON_IR_PASSES"] == "off"
         assert env["PATH"] == "/nonexistent"
         assert not any(key.startswith("PCC_DEBUG") for key in env)

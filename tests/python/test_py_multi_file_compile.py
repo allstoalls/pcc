@@ -571,7 +571,6 @@ class MultiFileCompileTests(unittest.TestCase):
         )
         env = os.environ.copy()
         env.pop("LC_ALL", None)
-        env["PCC_GC_BACKEND"] = "3"
         env["PCC_DEBUG_RELEASES"] = "1"
         run = subprocess.run(
             [exe],

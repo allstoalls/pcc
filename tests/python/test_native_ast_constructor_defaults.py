@@ -122,11 +122,10 @@ print("GC", observed_gc())
         ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive),
     )
     assert requests == [], (provider_name, enabled, requests)
-    for collector in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=10,
-            env=dict(os.environ, PCC_GC_BACKEND=str(collector)),
-        )
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, reference.stdout + "GC " + str(collector) + "\n", "",
-        ), (collector, result)
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=10,
+        env=dict(os.environ),
+    )
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, reference.stdout + "GC " + "0" + "\n", "",
+    ), result

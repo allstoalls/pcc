@@ -10,18 +10,18 @@ from pcc.proof.extract_primary_side_index import function
 
 ROOT=Path(extract.RUNTIME)
 FILES={
-    "freestanding_gc_backend0_incremental.py":{
-        "_queue_release":"c9e22b640c5c4c57a6d76632bde92bcd4233e5937ef20ca2ed5cced60c31d16e",
-        "_release":"ca93639bde3490faf84901e68b7c360fa0634a33696338b1ebefa11c8467a095",
-        "pcc_gc_backend0_full_drain_releases":"62dc9f743586484e71aa8402afd32a40cec06db2f83c02b55d57a0567032cb59",
-        "_hold":"f017e092436cc69c2d2e64e9f9f7d428017d5be05ca4970cafd63f3f4826636e",
-        "_scan":"f5f735deea9d5e2865ee6142fa4b92c2f13a194db12a3c8bc966c67347ab401a",
-        "_scan_requires_stop":"6c2d8982e313da34ea4bdfe3cc73271c625520dd12c6b2e1de1f7efb41740162",
-        "_concurrent_batch":"977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b",
-        "pcc_gc_backend0_worker_shutdown":"b5875226f9dc9c02ce33016c2091bce64c0a689afd8553a868e01f570e3a117f",
+    "freestanding_gc_cycle_incremental.py":{
+        "_queue_release":"b1d6e424023aadd55ca818340d44960431910c7e2b6c2bfdd6bf1c5c8580613e",
+        "_release":"c3f577513dc14e7decc6ff96ab4739ea857361c513d763b4c80def1968e6fa75",
+        "pcc_gc_cycle_full_drain_releases":"784114914cc1748a11f70d12ba80381d5cfb2e8bf4339cb55ca4a0355b3424d0",
+        "_hold":"8b10767435d65b07d06988209fd92af542a7edb7d5162e1fa55f86b27809df8f",
+        "_scan":"5bf92a8d1f36f5df6e9205c9d17794205765650f13859addef21983237311304",
+        "_scan_requires_stop":"d9a4516e1caccdafa6a9bf01dabe2bc35cc3f850d9255eca010e8a26868102bf",
+        "_concurrent_batch":"b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2",
+        "pcc_gc_cycle_worker_shutdown":"11ff4c5dd0b8aa3815f22fffb80ea549e0c6d26eec057eff10ec6633c1a9dca7",
     },
     "py_obj.py":{
-        "_gc_maybe_auto_collect":"584dd8329684db425b9ac794ff5662811ddab1be7fa5688adea4b46570a716b2",
+        "_gc_maybe_auto_collect":"0a233ebea4f054e447ceb858feeb8dcd13e7df63d2cac86666450e9c0b477a96",
     },
     "freestanding_runtime_high_substrate.py":{
         "pcc_py_gc_minor_graph_lock_depth":"7d3e9e37d32f9610f15091056c2a916e19e1ce581ad602549f2e311adda92906",
@@ -44,7 +44,7 @@ def translate(root=ROOT):
         for name,wanted in hashes.items():
             if hashlib.sha256(normalized(function(tree,name)).encode()).hexdigest()!=wanted:
                 raise ValueError("unsupported incremental release source: "+name)
-    tree=ast.parse((root/"freestanding_gc_backend0_incremental.py").read_text())
+    tree=ast.parse((root/"freestanding_gc_cycle_incremental.py").read_text())
     for name,sig in {
         "pcc_thread_no_park_depth":"(), c_int64",
         "pcc_py_gc_minor_graph_lock_depth":"(), c_int64",
@@ -63,8 +63,8 @@ def translate(root=ROOT):
             if isinstance(fn,ast.FunctionDef) and any(isinstance(n,ast.Constant) and n.value=="pcc_gc_full_release_head" for n in ast.walk(fn)):
                 census.add((path.name,fn.name))
     if census!={
-        ("freestanding_gc_backend0_incremental.py","_queue_release"),
-        ("freestanding_gc_backend0_incremental.py","pcc_gc_backend0_full_drain_releases"),
+        ("freestanding_gc_cycle_incremental.py","_queue_release"),
+        ("freestanding_gc_cycle_incremental.py","pcc_gc_cycle_full_drain_releases"),
         ("py_obj.py","_gc_maybe_auto_collect"),
     }:
         raise ValueError("unexpected release head access")

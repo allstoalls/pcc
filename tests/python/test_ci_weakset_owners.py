@@ -73,19 +73,18 @@ def test_ci_weakset_environment_rejects_an_unknown_owner():
         coverage.compiler_environment({}, Path("runtime.a"), "label-only")
 
 
-@pytest.mark.parametrize("backend", (0,))
-def test_ci_weakset_requires_observed_collector_and_semantic_output(backend):
-    correct = SimpleNamespace(returncode=0, stdout=f"semantic\nPCC_OBSERVED_GC {backend}\n", stderr="")
-    coverage.check_output(correct, "semantic\n", backend)
-    for stdout in ("semantic\n", f"semantic\nPCC_OBSERVED_GC {(backend + 1) % 5}\n",
-                   f"wrong\nPCC_OBSERVED_GC {backend}\n"):
+def test_ci_weakset_requires_observed_collector_and_semantic_output():
+    correct = SimpleNamespace(returncode=0, stdout="semantic\nPCC_OBSERVED_GC 0\n", stderr="")
+    coverage.check_output(correct, "semantic\n", 0)
+    for stdout in ("semantic\n", f"semantic\nPCC_OBSERVED_GC {(0 + 1) % 5}\n",
+                   "wrong\nPCC_OBSERVED_GC 0\n"):
         with pytest.raises(AssertionError):
             coverage.check_output(SimpleNamespace(returncode=0, stdout=stdout, stderr=""),
-                                  "semantic\n", backend)
+                                  "semantic\n", 0)
     for code, stderr in ((1, ""), (0, "warning")):
         with pytest.raises(AssertionError):
             coverage.check_output(SimpleNamespace(returncode=code, stdout=correct.stdout, stderr=stderr),
-                                  "semantic\n", backend)
+                                  "semantic\n", 0)
 
 
 def test_ci_weakset_collector_query_follows_unchanged_peer_body():
@@ -195,7 +194,6 @@ def test_ci_weakset_receipt_records_execution_or_semantic_failure(
         assert (directory / "compile.stdout").read_text() == "partial compile\n"
         assert (directory / "compile.stderr").read_text() == "streamed diagnostics\n"
         return
-    assert "PCC_GC_BACKEND" not in calls[1][1]["env"]
     assert receipt["runs"][0]["requested_gc"] == 0
     assert ("observed_gc" in receipt["runs"][0]) is (valid_output is True)
     assert len(admissions) == (2 if valid_output is True else 1)

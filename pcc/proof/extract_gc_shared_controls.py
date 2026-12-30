@@ -22,20 +22,20 @@ GLOBALS={
     "py_gc_threshold2":("define_global_i32",10),
 }
 FILES={
-    'freestanding_gc_backend0_incremental.py': {
-        '_enter': '38c1a8b2721ac9330c9be1a8277f349f2415cd248198d85ed1014ed368daea58',
-        '_count_candidates': '61127015c754cf1581a0ae227937db2781470886f3e090a78a206919b8a2c795',
-        '_finish': '5bb97a840d88c1ec6ccfe19aa320dd6269cea088321e51d241a576c54b5da63a',
-        'pcc_gc_backend0_full_abort': 'f6fafbf1e294b6e70e73c4e25be10c5f312552198e75157e95d6be2fe5132145',
-        '_start': '45acf604fbfd85ea9ffab45b613fd761911c1030b19dd03e5f069eb7c7ec7af6',
-        '_advance': '32fec243db7498d6f38438d435ab5c462c50c386ad7e53c34b3f209a245cbbc0',
-        '_stop': '8706f888b12ab68399054a32c662f3c5238760cd5f6c704b356f24f7ed4b720a',
-        '_concurrent_batch': '977104aa55c4fd4a51cd7d471a40cdcb68b3db9e79b05dd6a1bf008545c6563b',
-        'pcc_gc_backend0_full_worker_main': '1a0db43908f6e8ccaa4bcfb3e30fa15ff376af657d28ebef98d239b7b497f3dc',
-        'pcc_gc_backend0_full_begin': '78e49ab9350f83fb4bbc6d3b6a40e31ab88d23334f0a88a5cb77e059381d1159',
-        'pcc_gc_backend0_full_step': '59ea013b8f89124773e890fba52f7cbb6a9a49bfd948d9e32df8af6ae2ea40f3',
-        'pcc_gc_backend0_full_set_slice_us': '6aecc9ea300137e0012b906fad1df106d1090c02b60c94799ef42b4691a3d084',
-        'pcc_gc_backend0_full_counter': '843f80fcd5029ba7cfcf93bedd72a39ed5711c2c7566718035de9c3ae81635e5',
+    'freestanding_gc_cycle_incremental.py': {
+        '_enter': '52cd63124da890897f4a76232272708883c8a66bef44ae7cbec2e7d5ac5be628',
+        '_count_candidates': 'f4881371eed33b203d0b4b19748623b41149fef6eca5259c6a8fd6bee864a33e',
+        '_finish': '35cdef0a70d9e838ef097d270f8ce777c571bb82cc49bd808a341646cf919f18',
+        'pcc_gc_cycle_full_abort': 'ba929f2c0e1bc6640549bb6bc6d7e1a86f85eb8588b0f89a070d389eed046ec1',
+        '_start': '5d4709590cba679718aa7fec667a3d084596e08e6c23bdd1f33ccd3410b69e1f',
+        '_advance': '350d4fc3c6efddf2d9553b2a20ac883fecce40764be27bf98235ec69b025c52f',
+        '_stop': 'c4f79411f619abf9a4bb981ec7948c9d967d1faa238df7de3a764ced104cb991',
+        '_concurrent_batch': 'b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2',
+        'pcc_gc_cycle_full_worker_main': '82cc9a707accce10c91388219d4c1945acdda56043b0c4f266e8b88aa8cd38db',
+        'pcc_gc_cycle_full_begin': 'c68f983d6e42620cc03922dc0a5512fcaec036050fce3e1bda0c1d96ca805be4',
+        'pcc_gc_cycle_full_step': '71540ca6709ef4a36b2ef1ab56e67e3ebf639ac567e778e6958e35474171da79',
+        'pcc_gc_cycle_full_set_slice_us': 'cc8bdf1e8df4052f999c53bfec8644c120f5426d9998b26b306f23f51518eef4',
+        'pcc_gc_cycle_full_counter': 'a42e0ec42e4420adccdde8e8fa4c72fade106697613c9ca68542e7043b9b78d8',
     },
     'freestanding_gc_control.py': {
         'py_gc_init': '80af6f08c43973c425e8fa3ee22de6a1913382a927f22a950502bf9b105eaa20',
@@ -46,22 +46,22 @@ FILES={
         'py_gc_set_threshold': '053a043dc9570f844ff3abdf0030ba60e53f0b71d3ce3ed9f4e3cd9bcfc3eca8',
     },
     'freestanding_gc_permanent.py': {
-        '_change': '19232b6a1ea5d2d0b54867dac12300f1631954d31ae6a9f0fb8b05f2926134b3',
+        '_change': '4930505c812037ea3a70524a2043709c96dc047379a52e3e8ea2383942f6faad',
     },
     'freestanding_gc_pressure.py': {
         '_pressure_allowed': '6d60fa65eef2d8aff86ffa85d05e9efa62a53514a1a54d68ed078beeaccecd6d',
     },
     'freestanding_gc_tracking.py': {
-        '_young_log_pace_full': 'ca5a709fd72b69d26be2693bb8a5204e7b1afbf29759095be815e39c5fc042ed',
-        '_tracked_growth': '9fad2a3d7ff2573bb3d9df11d52b085f721f184ed0a22e2f851af201051589f6',
-        '_young_kept_in_middle': '9bbe90b63e3e6d6a9b56fd274aee247ea1f0462eee24532d75cbeb778dd4c379',
-        'pcc_gc_tracked_materialize': 'ed1d38626c0ddccacf224ad4917405fe9466d7faa6986767beb689ad2d1a49b6',
+        '_young_log_pace_full': '4c3c00142a1a22a69bebccecd781c9e1fc1c528e67f869c75defe437f54574b4',
+        '_tracked_growth': 'b70cde78e56dffd74ab9d3ecd713ac1a4175038ee31047d1b29953b497ad2f87',
+        '_young_kept_in_middle': '08396a3a980148f60e184014594c782b02003e2d69ba415f85c9644303c46328',
+        'pcc_gc_tracked_materialize': 'e9db69dc2f7e353e3b450f52dd4f9d9401e1b0755d28ae4e88c5d95b37813d64',
     },
     'py_obj.py': {
         '_gc_automatic_collection_enabled': '8e5630212888ec81911845f543c4888dd81c6a71342ffc69461c6f17c7eab9ac',
         '_gc_verdict_generation': '0bdc10392ee22e8a351de7b56286818d63590afb2ca61a63e3a6949534175c3c',
         '_gc_generation_due': '84c1792803075f486bdd3e7209d99a06e7248f7da64f6a3bed4eeea4188b3fcb',
-        '_gc_maybe_auto_collect': '584dd8329684db425b9ac794ff5662811ddab1be7fa5688adea4b46570a716b2',
+        '_gc_maybe_auto_collect': '0a233ebea4f054e447ceb858feeb8dcd13e7df63d2cac86666450e9c0b477a96',
     },
 }
 

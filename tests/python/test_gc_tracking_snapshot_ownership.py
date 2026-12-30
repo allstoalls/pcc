@@ -403,7 +403,7 @@ def test_candidate_collection_without_acquire_cannot_release_outer_view():
                  pcc_gc_record_collection_stw_pause=lambda a, b: None,
                  pcc_gc_reclaim_retired_index_tables=lambda: None,
                  _prepare_subset=lambda pairs, count: 0, _finish_subset=lambda: None)
-    _load(RUNTIME / 'freestanding_gc_backend0_collector.py', '_collect', rt.ns)
+    _load(RUNTIME / 'freestanding_gc_cycle_collector.py', '_collect', rt.ns)
     assert rt.ns['_collect'](123, 1) == 0
     assert rt.members() == before and rt.global_get('pcc_gc_tracking_materialized') == 1
     assert dead_node not in rt.freed and rt.load(dead_node, 0) == 0
@@ -439,7 +439,7 @@ def test_full_collector_releases_owned_empty_view_without_allocating_candidates(
                  pcc_gc_record_collection_stw_pause=lambda a, b: None,
                  pcc_gc_reclaim_retired_index_tables=lambda: None,
                  _finish_subset=lambda: None)
-    _load(RUNTIME / 'freestanding_gc_backend0_collector.py', '_collect', rt.ns)
+    _load(RUNTIME / 'freestanding_gc_cycle_collector.py', '_collect', rt.ns)
     assert rt.ns['_collect'](0, 0) == 0
     assert rt.global_get('pcc_gc_tracking_materialized') == 0
     assert rt.global_get('pcc_gc_table_lock_depth') == 0 and not rt.world

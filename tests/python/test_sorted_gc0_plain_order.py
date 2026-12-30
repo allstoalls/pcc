@@ -93,7 +93,6 @@ def test_sorted_matches_cpython_on_five_collectors(tmp_path, threaded_pcc_runtim
     compile_python(str(source), str(executable), backend="self",
                    ir_scaffold_mode="on",
                    runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
-                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, ""), backend
+    ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, "")

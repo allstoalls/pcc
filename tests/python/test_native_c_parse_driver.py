@@ -27,8 +27,7 @@ main()
         entry_module='parser_probe', recursive_stdlib=True, backend='self',
         runtime_archive=str(pcc_runtime_archive),
     )
-    for gc in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f'GC{gc}: {result.stderr}'
-        assert result.stdout == '2 add main\nadd\n', f'GC{gc}: {result.stdout}'
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=15,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f'{result.stderr}'
+    assert result.stdout == '2 add main\nadd\n', f'{result.stdout}'

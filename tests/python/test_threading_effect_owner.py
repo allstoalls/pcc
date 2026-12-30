@@ -34,11 +34,10 @@ def test_imported_event_wait_does_not_turn_main_into_a_generator(
         recursive_stdlib=True, backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, f"GC{backend}: {result.stderr}"
-        assert result.stdout == "42\n", f"GC{backend}: {result.stdout}"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == "42\n", f"{result.stdout}"
 
 
 def test_native_threading_event_still_parks_and_resumes(tmp_path, pcc_runtime_archive):
@@ -60,8 +59,7 @@ print(vt.result(thread))
     binary = tmp_path / "native_event"
     compile_python(str(source), str(binary), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, f"GC{backend}: {result.stderr}"
-        assert result.stdout == "0\n42\n", f"GC{backend}: {result.stdout}"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == "0\n42\n", f"{result.stdout}"

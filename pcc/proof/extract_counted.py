@@ -24,7 +24,7 @@ import os
 import re
 import sys
 
-from pcc.proof.extract import FLAG_BITS, FLAG_OPERATIONS, RUNTIME, SOURCES, Function, Module, Unsupported
+from pcc.proof.extract import FLAG_BITS, FLAG_OPERATIONS, RUNTIME, SOURCES, Function, Unsupported, collector_module
 
 #: (file, ((function, the test of the last statement that is translated or None), ...)), callees first
 COUNTED = (
@@ -36,9 +36,9 @@ COUNTED = (
         ("pcc_gc_visit_object_slots_slice", "tag == abi_constant('object.type.described_layout')"),
         ("pcc_gc_visit_object_slots", None),
     )),
-    ("freestanding_gc_backend0_incremental.py", (
-        ("pcc_gc_backend0_full_worker_main", None), ("pcc_gc_backend0_full_set_concurrent", None),
-        ("pcc_gc_backend0_full_end_concurrent", None),
+    ("freestanding_gc_cycle_incremental.py", (
+        ("pcc_gc_cycle_full_worker_main", None), ("pcc_gc_cycle_full_set_concurrent", None),
+        ("pcc_gc_cycle_full_end_concurrent", None),
     )),
     ("py_counted_objects.py", (("_prepare", None), ("pcc_rt_object_alloc", None), ("pcc_rt_object_free", None))),
 )
@@ -223,7 +223,7 @@ from pcc.proof.runtime import Fn, Int, Nat, nonneg
 
 
 def translate(root=RUNTIME):
-    module = Module()
+    module = collector_module()
     for name, functions in SOURCES:
         module.read(os.path.join(RUNTIME, name), functions)
     module.functions, module.exported, module.lines, numbered = {}, {}, [], len(module.globals)

@@ -139,8 +139,7 @@ def test_str_defaults_keep_identity_on_five_collectors(tmp_path: Path, pcc_runti
     binary = tmp_path / "main"
     compile_python(str(entry), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-                             capture_output=True, text=True, timeout=60)
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr[-2000:]
-        assert ran.stdout == expected.stdout, f"GC{backend}: {ran.stdout}"
+    ran = subprocess.run([str(binary)], env=dict(os.environ),
+                         capture_output=True, text=True, timeout=60)
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr[-2000:]
+    assert ran.stdout == expected.stdout, f"{ran.stdout}"

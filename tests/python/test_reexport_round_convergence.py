@@ -374,13 +374,12 @@ def test_native_real_parser_and_both_mergers_match_cpython(
     assert reference.stdout.endswith("REEXPORT_ROUND_CONVERGENCE_OK\n")
     compiler_program_compiler(str(source), str(executable), backend="self",
                             runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on")
-    for collector in ("0",):
-        result = subprocess.run([str(executable)], cwd=tmp_path,
-                                env={**os.environ, "PCC_GC_BACKEND": collector},
-                                capture_output=True, text=True, timeout=30)
-        assert result.returncode == 0, (collector, result.stdout, result.stderr)
-        assert result.stderr == "", collector
-        assert result.stdout == reference.stdout, collector
+    result = subprocess.run([str(executable)], cwd=tmp_path,
+                            env={**os.environ},
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout == reference.stdout
 
 
 @pytest.mark.integration
@@ -406,13 +405,12 @@ def test_real_redefined_import_package_matches_cpython(
     assert reference.stdout == "2\n"
     python_program_compiler(str(source), str(executable), backend="self",
                             runtime_archive=str(pcc_runtime_archive), ir_scaffold_mode="on")
-    for collector in ("0",):
-        result = subprocess.run([str(executable)], cwd=tmp_path,
-                                env={**os.environ, "PCC_GC_BACKEND": collector},
-                                capture_output=True, text=True, timeout=30)
-        assert result.returncode == 0, (collector, result.stdout, result.stderr)
-        assert result.stderr == "", collector
-        assert result.stdout == reference.stdout, collector
+    result = subprocess.run([str(executable)], cwd=tmp_path,
+                            env={**os.environ},
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == ""
+    assert result.stdout == reference.stdout
 
 
 # The two frozen 0bfe990 implementations below differ only in function name.

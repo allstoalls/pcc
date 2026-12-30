@@ -123,11 +123,11 @@ def _assert_reference(directory, name, result):
 def constructor_artifacts(tmp_path_factory):
     directory = tmp_path_factory.mktemp("constructor-native")
     # Predeclare every native attempt as UNRUN. -x, setup errors and interrupts
-    # cannot accidentally turn the remaining collector cases into passes.
+    # cannot accidentally turn the remaining cases into passes.
     for name in _DEFAULT_CASES + _GC_CASES:
         case_dir = directory / name
         case_dir.mkdir()
-        requested = (None,) if name in _DEFAULT_CASES else tuple(range(5))
+        requested = (None,) if name in _DEFAULT_CASES else (0,)
         _save(case_dir / "receipt.json", {
             "schema": "pcc.constructor-native.v1", "fixture": name,
             "compiler": "host-pcc0", "native_pcc1": "UNRUN",
@@ -220,8 +220,6 @@ def _assert_execution(program, collector):
     label = "default" if collector is None else "gc" + str(collector)
     log = directory / (label + ".gc.jsonl")
     environment = dict(environment, PCC_LOG="gc", PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log))
-    if collector is not None:
-        environment["PCC_GC_BACKEND"] = str(collector)
     execution.update(status="RUNNING", gc_log=str(log))
     _save(receipt_path, receipt)
     try:
@@ -264,6 +262,5 @@ def test_constructor_default(constructor_program):
 
 
 @pytest.mark.parametrize("constructor_program", _GC_CASES, indirect=True, scope="module")
-@pytest.mark.parametrize("collector", (0,), ids=lambda value: "gc" + str(value))
-def test_constructor_observed_gc(constructor_program, collector):
-    _assert_execution(constructor_program, collector)
+def test_constructor_observed_gc(constructor_program):
+    _assert_execution(constructor_program, 0)

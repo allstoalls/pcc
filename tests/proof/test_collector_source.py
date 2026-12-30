@@ -228,7 +228,7 @@ def rooted() -> Rooted[
     memory(), lambda _: no_flags(), none(),
 ]:
     return Rooting(
-        nonneg(0), Null(), Null(), Null(), Refl(), Refl(), Refl(), Refl(), Refl(),
+        Null(), Null(), Null(), Refl(), Refl(), Refl(), Refl(),
         ByNodes(At(2, 0), Refl(), Refl(), ChainNode(
             At(1, 0), Null(), Refl(), Refl(), AnObject(), Own(Refl(), Refl()), ChainEnd()
         )),
@@ -486,7 +486,7 @@ class Machine:
 def functions(name, names, loops=()):
     path = Path(extract.RUNTIME) / name
     tree = ast.parse(path.read_text())
-    if name == "freestanding_gc_backend0_slots.py":
+    if name == "freestanding_gc_cycle_slots.py":
         names = (*names, "_readonly_edges", "_subtract_value", "_mark_value")
     found = [item for item in tree.body if isinstance(item, ast.FunctionDef) and item.name in names]
     tree.body = [
@@ -496,14 +496,14 @@ def functions(name, names, loops=()):
 
 
 CODE = [functions(name, names) for name, names in (*extract.SOURCES, *extract.DISPOSAL)]
-CODE.append(functions("freestanding_gc_sweep_slots.py", ("pcc_gc_backend0_direct_dispose_tag",)))
+CODE.append(functions("freestanding_gc_sweep_slots.py", ("pcc_gc_cycle_direct_dispose_tag",)))
 CODE.append(functions(extract.LOOPS_OF[0], extract.LOOPS_OF[1:2], extract.LOOPS_OF[2]))
-EXPORTED = {"_mark_root_slot": "pcc_gc_backend0_mark_root_slot",
-            "_subtract_value": "pcc_gc_backend0_subtract_value",
-            "_mark_value": "pcc_gc_backend0_mark_value"}
+EXPORTED = {"_mark_root_slot": "pcc_gc_cycle_mark_root_slot",
+            "_subtract_value": "pcc_gc_cycle_subtract_value",
+            "_mark_value": "pcc_gc_cycle_mark_value"}
 SYMBOLS = (
-    "pcc_gc_backend0_subset_active", "pcc_gc_full_marking", "pcc_gc_backend0_subset_pairs",
-    "pcc_gc_scheduler_root_head", "pcc_gc_backend3_oldify_suspended", "pcc_gc_backend0_subset_count", "py_gc_head",
+    "pcc_gc_cycle_subset_active", "pcc_gc_full_marking", "pcc_gc_cycle_subset_pairs",
+    "pcc_gc_scheduler_root_head", "unused_word", "pcc_gc_cycle_subset_count", "py_gc_head",
     "pcc_gc_root_slots", "pcc_gc_root_count", "pcc_gc_frame_head", "pcc_gc_continuation_root_head",
 )
 
@@ -622,7 +622,7 @@ def both_ends(heap, symbols, nodes, slots, frames, room, entry, *arguments, pend
 
 
 def test_the_symbols_are_numbered_as_listed():
-    module = extract.Module()
+    module = extract.collector_module()
     for name, names in extract.SOURCES:
         module.read(os.path.join(extract.RUNTIME, name), names)
     assert tuple(module.globals) == SYMBOLS
@@ -674,7 +674,7 @@ def test_the_disposal_loops_agree_with_the_source(broken, entry):
         arguments = made.batch, At(40, 32)
         if entry == "select":
             made.heap.update(((42, 8 * i), Raw()) for i in range(made.batch))
-            arguments = made.symbols["pcc_gc_backend0_subset_count"].count, At(42, 0)
+            arguments = made.symbols["pcc_gc_cycle_subset_count"].count, At(42, 0)
         elif entry == "free":
             made.heap.update(((42, 8 * i), Raw()) for i in range(made.batch + 1))
             arguments = 0, made.batch, At(40, 32), 0, At(42, 0)
@@ -773,7 +773,7 @@ MUTANTS = {
         "        continuation = load_ptr(continuation, 16)\n",
     ),
     "borrowed native slots skipped": (
-        ROOTS, "        if ptr_is_null(slots) == 0 and count > 0:", "        if ptr_is_null(slots) == 0 and borrowed == 0 and count > 0:",
+        ROOTS, "            count = 0 - count", "            count = 0",
     ),
 }
 

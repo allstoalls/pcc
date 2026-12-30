@@ -15,7 +15,7 @@ class ListFactoryModel:
         self.global_words = {
             'pcc_gc_config_initialized': 1,
             'pcc_gc_backend_selected': 0,  # the one collector (item 2 (d))
-            'pcc_gc_backend0_frame_roots_enabled': 0,
+            'pcc_gc_cycle_frame_roots_enabled': 0,
         }
         self.pins, self.objects = set(), set()
         self.fresh = None
@@ -145,7 +145,7 @@ class ListFactoryModel:
             # Frame roots are required only where they are enabled; with the
             # one collector's frame roots off, the fresh object's count owns it.
             if (self.global_words['pcc_gc_backend_selected'] != 0
-                    or self.global_words['pcc_gc_backend0_frame_roots_enabled'] != 0):
+                    or self.global_words['pcc_gc_cycle_frame_roots_enabled'] != 0):
                 assert any(base <= ptr + offset < base + count * 8 for base, count in self.frames.items())
             self.fresh = None
 

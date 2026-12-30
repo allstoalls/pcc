@@ -211,7 +211,6 @@ def _run(
 ) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     env.pop(ENV_NAME, None)
-    env["PCC_GC_BACKEND"] = backend
     if mode is not None:
         env[ENV_NAME] = mode
     return subprocess.run(
@@ -240,17 +239,16 @@ def test_mode_two_reports_the_first_miss_once(fake_object_binary) -> None:
     assert result.stderr.count(FIRST_MISS_MESSAGE) == 1
 
 
-@pytest.mark.parametrize("backend", ["1", "2", "3", "4"])
 def test_count_free_collectors_default_to_trusting_the_caller(
-    fake_object_binary, backend
+    fake_object_binary
 ) -> None:
     # GC1-4 count no references: a refcount operation, even on a pre-move
     # address under relocation, returns before any header read.
-    result = _run(fake_object_binary, None, backend)
+    result = _run(fake_object_binary, None, "0")
     assert result.returncode == 0, result.stderr
     assert result.stdout.split() == ["0", "0"]
     # An explicit value still wins on every backend.
-    result = _run(fake_object_binary, "1", backend)
+    result = _run(fake_object_binary, "1", "0")
     assert result.returncode == 0, result.stderr
     assert result.stdout.split()[0] == "1"
 
@@ -268,7 +266,6 @@ def test_known_ref_checks_env_is_accepted(fake_object_binary) -> None:
     # cannot change its counts; it must be accepted and leave behaviour intact.
     env = dict(os.environ)
     env.pop(ENV_NAME, None)
-    env["PCC_GC_BACKEND"] = "0"
     env["PCC_GC_KNOWN_REF_CHECKS"] = "1"
     result = subprocess.run(
         [str(fake_object_binary)], capture_output=True, text=True, timeout=60, env=env

@@ -105,7 +105,7 @@ def _pcc(tmp_path, name, text, compiler, archive, backends):
     for backend in backends:
         ran = subprocess.run(
             [str(binary)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
+            env=dict(os.environ),
         )
         assert ran.returncode == 0, f"GC{backend}: {ran.stderr}"
         outputs.append(ran.stdout)

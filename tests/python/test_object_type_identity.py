@@ -63,7 +63,6 @@ class _PredicateModel:
             ptr_add=lambda value, offset: (value, offset),
             atomic_rmw_i32=self.rmw,
             pcc_gc_pointer_register=lambda value: 0,
-            pcc_gc_note_relocation_read=lambda value: value,
             pcc_gc_load_ptr=self.gc_load,
             pcc_py_gc_minor_graph_lock=lambda: None,
             pcc_py_gc_minor_graph_unlock=lambda: None,

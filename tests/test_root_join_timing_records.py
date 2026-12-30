@@ -61,7 +61,6 @@ def simulation(tmp_path, monkeypatch):
     monkeypatch.setenv("LC_ALL", "C")
     monkeypatch.delenv("PCC_TEST_COMPILER", raising=False)
     monkeypatch.delenv("PYTHONPYCACHEPREFIX", raising=False)
-    monkeypatch.setenv("PCC_GC_BACKEND", "2")
     monkeypatch.setattr(harness, "codegen_checksum", lambda: "host-only-codegen")
     compile_ticks = iter((100, 160))
     execution_ticks = itertools.count(1000, 10)
@@ -106,7 +105,6 @@ def simulation(tmp_path, monkeypatch):
 
     def execute(command, *, env, timeout):
         assert "LC_ALL" not in env
-        assert "PCC_GC_BACKEND" not in env
         label = "gc0" if "PCC_LOG_FILE" in env else "reference"
         state.execution_calls.append((label, command, env))
         if label == "gc0":

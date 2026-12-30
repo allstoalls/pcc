@@ -9,7 +9,7 @@ from pcc.proof.arithmetic import both, nat_eq_refl, nat_eq_true, not_of_false, n
 from pcc.proof.collection import tally
 from pcc.proof.collector_batch import at, inside_array, length, next_size, past_array
 from pcc.proof.collector_disposal_source import (
-    collect_clear_loop1, pcc_gc_backend0_clear_referents, pcc_gc_backend0_clear_slot, pcc_gc_backend0_is_unreachable,
+    collect_clear_loop1, pcc_gc_cycle_clear_referents, pcc_gc_cycle_clear_slot, pcc_gc_cycle_is_unreachable,
 )
 from pcc.proof.collector_ground import (
     Apart, Ground, Keeps, Kept, Parted, Site, emptied, last_or, recounted, restated, touched,
@@ -81,7 +81,7 @@ def is_dead(
     w: World, k: Layout, active: Flags, g: Fn[Nat, Flags], m: Memory, c: Nat, index: Indexed[w, k],
     states: Pi[Nat, lambda v: Fn[Eq[k.tracked(v), True], Eq[m.heap(k.node(v))(16), State(g(v))]]],
     subset: Eq[m.globals(0), State(active)],
-) -> Eq[pcc_gc_backend0_is_unreachable(w, m, At(c, 0)), Done(m, one_if(dead(k, active, g, c)))]:
+) -> Eq[pcc_gc_cycle_is_unreachable(w, m, At(c, 0)), Done(m, one_if(dead(k, active, g, c)))]:
     match index, look(k.tracked(c)):
         case (Index(find, _, _, _, _), Inl(t)):
             return trans(
@@ -391,7 +391,7 @@ def inner_verdict(m: Memory, c: Nat, d: Bool, n: Int, tag: Eq[m.heap(c)(8), Coun
 def let_go(w: World, m: Memory, child: Ptr) -> Out[Unit]:
     """What the source does with the object that a cleared slot named."""
     return Done(m, Tt()) if is_null(child) or is_tagged(child) else bind(
-        pcc_gc_backend0_is_unreachable(w, m, child), lambda m: lambda t: bind(
+        pcc_gc_cycle_is_unreachable(w, m, child), lambda m: lambda t: bind(
             bind(load_number(m, child, 8), lambda m: lambda tag: Done(m, not (deferred_kind(tag)))) if not (t == nonneg(0))
             else Done(m, False),
             lambda m: lambda b: Done(m, Tt()) if b else bind(release(m, child), lambda m: lambda _: Done(m, Tt())),
@@ -410,7 +410,7 @@ def by_answer(
 
 def then_goes(
     w: World, m: Memory, c: Nat, d: Bool, n: Int, b: Bool, end: Out[Unit],
-    test: Eq[pcc_gc_backend0_is_unreachable(w, m, At(c, 0)), Done(m, one_if(d))], tag: Eq[m.heap(c)(8), Count(n)],
+    test: Eq[pcc_gc_cycle_is_unreachable(w, m, At(c, 0)), Done(m, one_if(d))], tag: Eq[m.heap(c)(8), Count(n)],
     e: Eq[d and not (deferred_kind(n)), b],
     rest: Eq[Done(m, Tt()) if b else bind(release(m, At(c, 0)), lambda m: lambda _: Done(m, Tt())), end],
 ) -> Eq[let_go(w, m, At(c, 0)), end]:
@@ -428,7 +428,7 @@ def releases(m: Memory, c: Nat, n: Nat, e: Eq[m.heap(c)(0), Count(nonneg(n))], s
 
 
 def lets_live(
-    w: World, m: Memory, c: Nat, n: Nat, d: Bool, tag: Int, test: Eq[pcc_gc_backend0_is_unreachable(w, m, At(c, 0)), Done(m, one_if(d))],
+    w: World, m: Memory, c: Nat, n: Nat, d: Bool, tag: Int, test: Eq[pcc_gc_cycle_is_unreachable(w, m, At(c, 0)), Done(m, one_if(d))],
     kind: Eq[m.heap(c)(8), Count(tag)], stays: Eq[d and not (deferred_kind(tag)), False], e: Eq[m.heap(c)(0), Count(nonneg(n))],
     some: Eq[0 < n, True],
 ) -> Eq[let_go(w, m, At(c, 0)), Done(put(m, At(c, 0), 0, Count(nonneg(monus(n, 1)))), Tt())]:
@@ -439,7 +439,7 @@ def lets_live(
 
 
 def lets_dead(
-    w: World, m: Memory, c: Nat, d: Bool, tag: Int, test: Eq[pcc_gc_backend0_is_unreachable(w, m, At(c, 0)), Done(m, one_if(d))],
+    w: World, m: Memory, c: Nat, d: Bool, tag: Int, test: Eq[pcc_gc_cycle_is_unreachable(w, m, At(c, 0)), Done(m, one_if(d))],
     kind: Eq[m.heap(c)(8), Count(tag)], goes: Eq[d and not (deferred_kind(tag)), True],
 ) -> Eq[let_go(w, m, At(c, 0)), Done(m, Tt())]:
     return then_goes(w, m, c, d, tag, True, Done(m, Tt()), test, kind, goes, Refl())
@@ -454,14 +454,14 @@ def stores_link(m: Memory, b: Nat, o: Nat, p: Ptr, q: Ptr, e: Eq[m.heap(b)(o), L
 def slot_goes(
     w: World, m: Memory, b: Nat, o: Nat, role: Int, q: Ptr, after: Memory, owned: Eq[role == nonneg(1), True],
     word: Eq[m.heap(b)(o), Link(q)], goes: Eq[let_go(w, put(m, At(b, o), 0, Link(Null())), q), Done(after, Tt())],
-) -> Eq[pcc_gc_backend0_clear_slot(w, m, At(b, o), role, Null()), Done(after, Tt())]:
+) -> Eq[pcc_gc_cycle_clear_slot(w, m, At(b, o), role, Null()), Done(after, Tt())]:
     return otherwise(not_of_true(role == nonneg(1), owned), step(reads_ptr(m, At(b, o), 0, q, word), step(
         stores_link(m, b, o, q, Null(), word), goes
     )))
 
 
 def slot_stays(w: World, m: Memory, place: Ptr, role: Int, other: Eq[role == nonneg(1), False]) -> Eq[
-    pcc_gc_backend0_clear_slot(w, m, place, role, Null()), Done(m, Tt())
+    pcc_gc_cycle_clear_slot(w, m, place, role, Null()), Done(m, Tt())
 ]:
     return branch(not_of_false(role == nonneg(1), other), Refl())
 
@@ -482,7 +482,7 @@ class Clears[s: Ground, end: Fn[Nat, Nat, Bool], g: Fn[Nat, Flags], counts: Fn[N
 
 
 def clear_all(w: World, m: Memory, slots: List[Slot]) -> Out[Unit]:
-    return visit_slots(lambda m: lambda slot: lambda role: pcc_gc_backend0_clear_slot(w, m, slot, role, Null()), m, slots)
+    return visit_slots(lambda m: lambda slot: lambda role: pcc_gc_cycle_clear_slot(w, m, slot, role, Null()), m, slots)
 
 
 def clears_first(
@@ -544,7 +544,7 @@ def tag_now(
 def dead_child(
     s: Ground, done: Fn[Nat, Nat, Bool], active: Flags, g: Fn[Nat, Flags], counts: Fn[Nat, Nat], m: Memory, c: Nat,
     apart: Parted[s], kept: Kept[cut(s, done), g, counts, m], subset: Eq[s.base.globals(0), State(active)],
-) -> Eq[pcc_gc_backend0_is_unreachable(s.w, m, At(c, 0)), Done(m, one_if(dead(s.k, active, g, c)))]:
+) -> Eq[pcc_gc_cycle_is_unreachable(s.w, m, At(c, 0)), Done(m, one_if(dead(s.k, active, g, c)))]:
     match apart, kept:
         case (Apart(index, _, _, _, _), Keeps(states, _, _, names, _, _)):
             return is_dead(s.w, s.k, active, g, m, c, index, states, trans(names(0), subset))
@@ -842,17 +842,17 @@ def washes(m: Memory, n: Nat, f: Flags, state: Eq[m.heap(n)(16), State(f)]) -> E
 def referents(
     w: World, m: Memory, u: Nat, kind: Int, after: Memory, tag: Eq[m.heap(u)(8), Count(kind)],
     ended: Eq[clear_all(w, m, w.slots_of(At(u, 0))), Done(after, Tt())],
-) -> Eq[pcc_gc_backend0_clear_referents(w, m, At(u, 0)), Done(after, Tt())]:
+) -> Eq[pcc_gc_cycle_clear_referents(w, m, At(u, 0)), Done(after, Tt())]:
     return step(reads_count(m, At(u, 0), 8, kind, tag), step(ended, Refl()))
 
 
 def clears_object(
     w: World, m: Memory, n: Nat, u: Nat, after: Memory, b: Bool, yes: Eq[b, True],
     owner: Eq[load_ptr(m, At(n, 0), 0), Done(m, At(u, 0))],
-    goes: Eq[pcc_gc_backend0_clear_referents(w, m, At(u, 0)), Done(after, Tt())],
+    goes: Eq[pcc_gc_cycle_clear_referents(w, m, At(u, 0)), Done(after, Tt())],
 ) -> Eq[
     bind(load_ptr(m, At(n, 0), 0), lambda m: lambda t: bind(Done(m, t), lambda m: lambda obj: bind(
-        pcc_gc_backend0_clear_referents(w, m, obj), lambda m: lambda _: Done(m, Tt())
+        pcc_gc_cycle_clear_referents(w, m, obj), lambda m: lambda _: Done(m, Tt())
     ))) if b else Done(m, Tt()),
     Done(after, Tt()),
 ]:

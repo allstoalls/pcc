@@ -230,44 +230,6 @@ def test_pe_interns_equal_root_sets_across_input_objects_and_keeps_local_targets
     }
 
 
-@pytest.mark.parametrize("budgeted", (False, True))
-def test_merged_pe_table_uses_the_runtime_exact_pc_and_shared_location_indices(monkeypatch, budgeted):
-    # Execute the real runtime consumer logic with bounded host memory adapters.
-    # This checks its table/index contract, not native code generation or GC.
-    from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANTS
-    from pcc.runtime.py import freestanding_gc_mapped_roots as runtime
-
-    image = pe.link_executable([_object("pcc_windows_start"), _object("second")],
-                               compact_budget=_pe_budget() if budgeted else None)
-    _rva, table = _stack_table(image)
-    decoded = wire.decode_stack_map(table, expected_arch=wire.ARCH_X86_64, final_image=True)
-    visited = []
-    frame = object()
-    monkeypatch.setattr(runtime, "abi_constant", ABI_CONSTANTS.__getitem__)
-    monkeypatch.setattr(runtime, "gc_backend_current", lambda: 3)
-    monkeypatch.setattr(runtime, "null", lambda: None)
-    monkeypatch.setattr(runtime, "ptr_is_null", lambda value: int(value is None))
-    monkeypatch.setattr(runtime, "ptr_add", lambda pointer, offset: (pointer[0], pointer[1] + offset))
-    monkeypatch.setattr(runtime, "load_i32", lambda pointer, offset: struct.unpack_from("<i", pointer[0], pointer[1] + offset)[0])
-    monkeypatch.setattr(runtime, "load_i64", lambda pointer, offset: struct.unpack_from("<q", pointer[0], pointer[1] + offset)[0])
-    monkeypatch.setattr(runtime, "unsigned_div_i64", lambda a, b: (a & ((1 << 64) - 1)) // (b & ((1 << 64) - 1)))
-
-    def visit(base, offset, stable, borrowed, mode, resolve):
-        visited.append((base, offset, borrowed, mode, resolve))
-        return 0
-
-    monkeypatch.setattr(runtime, "pcc_gc_visit_mapped_root_slot", visit)
-    for function in decoded.functions:
-        for record in function.records:
-            visited.clear()
-            pc = function.function_address + record.instruction_offset
-            assert runtime.pcc_gc_consume_precise_stackmap((table, 0), len(table), pc, frame, 2, 1) == 3
-            assert visited == [(frame, -8 * index, 0, 1, 0) for index in range(1, 4)]
-            visited.clear()
-            assert runtime.pcc_gc_consume_precise_stackmap((table, 0), len(table), pc + 1, frame, 2, 1) == -13
-            assert visited == []
-
-
 @pytest.mark.parametrize("malformation", (
     "missing-relocation", "duplicate-relocation", "wrong-kind", "nonzero-addend",
     "wrong-identity", "wrong-architecture", "undefined-target", "noncode-target",

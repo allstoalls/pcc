@@ -1061,9 +1061,8 @@ def test_native_condition_collect_notify_all_and_timeouts_all_gcs(
     binary = tmp_path / "condition_semantics"
     python_program_compiler(str(source), str(binary), backend="self",
                             ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stderr == "", (backend, result.stderr)
-        assert result.stdout == f"CONDITION_STW_TIMEOUT_OK {backend}\n"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ))
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stderr == "", result.stderr
+    assert result.stdout == "CONDITION_STW_TIMEOUT_OK 0\n"

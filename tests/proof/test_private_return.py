@@ -27,9 +27,9 @@ def test_private_return_actual_source():
 ])
 def test_bad_private_cleanup_rejected(tmp_path, old, new):
     for name in ("freestanding_gc_tracking.py", "freestanding_thread_kernel_pthread.py",
-                 "freestanding_gc_backend0_collector.py"):
+                 "freestanding_gc_cycle_collector.py"):
         shutil.copy2(projection.ROOT / name, tmp_path / name)
-    path = tmp_path / "freestanding_gc_backend0_collector.py"
+    path = tmp_path / "freestanding_gc_cycle_collector.py"
     s = path.read_text()
     assert old in s
     path.write_text(s.replace(old, new, 1))

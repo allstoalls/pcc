@@ -18,7 +18,7 @@ def test_actual_table_scope_census():
     ("py_obj_gc.py","        pcc_gc_default_table_unlock()\n        if owns_world != 0:","        if owns_world != 0:"),
     ("freestanding_gc_permanent.py","    _leave(owned)\n    return count","    _leave(0)\n    return count"),
     ("freestanding_gc_tracking.py","        index = index + 1\n    pcc_gc_default_table_unlock()","        index = index + 1"),
-    ("freestanding_gc_backend0_incremental.py","    pcc_gc_default_table_unlock()\n    stopped:","    stopped:"),
+    ("freestanding_gc_cycle_incremental.py","    pcc_gc_default_table_unlock()\n    stopped:","    stopped:"),
 ])
 def test_wrong_direct_table_scope_refused(tmp_path,file,old,new):
     for path in projection.ROOT.glob("*.py"):

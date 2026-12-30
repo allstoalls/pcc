@@ -10,7 +10,7 @@ from pcc.proof import extract
 
 ROOT = Path(extract.RUNTIME)
 FINGERPRINTS = {
-    "_clear_gc0_late_targets": "6686ec10f78145075376d4a287b180effa5b9bfa56db9ca064e47e4fcf1447bb",
+    "_clear_gc0_late_targets": "b86f7bbec1ad2dce91508e4a523adbc1e72f528ae1602e105c9a2bef472a50aa",
     "py_weakref_clear_gc0_candidates_open": "7a43338d4aa5a7fb8b888657667c76f28a92a1951525e6e8701987beca57fc1a",
     "py_weakref_clear_gc0_candidates": "9528e30a66799e3734005d90f8289349212e1b21d4b95f9f06b75ceca7f338d6",
     "_restore_late_refs": "03a244bee8f4603886eaa92a5064103ed91be8f9b380049bdce96caa92650a14",
@@ -18,7 +18,7 @@ FINGERPRINTS = {
     "_invalidate_layer_snapshot": "4c5300a13a529c38d9aff3d3d53d8fd286988521ea0083f78d426fb6d6796d2b",
     "_target_directory_link_locked": "4569ee6c8a55135433815da52ef3cf503d197db4fbad04d28050ade20211e22d",
 }
-CANDIDATE = "4a2601ecb0f236dd3451f365689a415c0c626be300a49ca2d33bf3626d019fcc"
+CANDIDATE = "28b412a727b2172dc4f296fb8b58ebfc883b73b085871b161e8b0874458a4504"
 
 
 def verify_body(tree, name, digest):
@@ -34,7 +34,7 @@ def constant(tree, name, value):
         raise ValueError("unsupported weak layout: " + name)
 
 
-def translate(weak=ROOT / "py_weakref.py", collector=ROOT / "freestanding_gc_backend0_collector.py"):
+def translate(weak=ROOT / "py_weakref.py", collector=ROOT / "freestanding_gc_cycle_collector.py"):
     tree = ast.parse(Path(weak).read_text())
     validate_bindings(tree, {
         **{n: ("function", n) for n in FINGERPRINTS},
@@ -42,7 +42,7 @@ def translate(weak=ROOT / "py_weakref.py", collector=ROOT / "freestanding_gc_bac
                                          "global_load_ptr", "global_store_ptr", "global_addr",
                                          "ptr_is_null", "is_tagged_int", "malloc", "free")},
         **{n: ("other", n) for n in ("_WEAKREF_TARGET", "_WEAKREF_PREV", "_WEAKREF_NEXT",
-                                    "pcc_gc_backend0_is_weak_candidate", "pcc_thread_owns_stopped_world",
+                                    "pcc_gc_cycle_is_weak_candidate", "pcc_thread_owns_stopped_world",
                                     "pcc_diagnostics_runtime_log_event_code")},
         **{n: ("pcc.extern", n) for n in ("extern", "c_abi_export", "c_ptr", "c_int32", "c_int64", "c_void")},
     })
@@ -50,7 +50,7 @@ def translate(weak=ROOT / "py_weakref.py", collector=ROOT / "freestanding_gc_bac
         verify_body(tree, name, digest)
     for name, value in (("_WEAKREF_TARGET", 16), ("_WEAKREF_PREV", 32), ("_WEAKREF_NEXT", 40)):
         constant(tree, name, value)
-    for name, signature in (("pcc_gc_backend0_is_weak_candidate", "(c_ptr,), c_int64"),
+    for name, signature in (("pcc_gc_cycle_is_weak_candidate", "(c_ptr,), c_int64"),
                             ("pcc_thread_owns_stopped_world", "(), c_int64"),
                             ("pcc_diagnostics_runtime_log_event_code",
                              "(c_int32, c_int32, c_int64, c_int64, c_ptr), c_void")):
@@ -61,14 +61,14 @@ def translate(weak=ROOT / "py_weakref.py", collector=ROOT / "freestanding_gc_bac
             raise ValueError("unsupported weak binding: " + name)
     other = ast.parse(Path(collector).read_text())
     validate_bindings(other, {
-        "pcc_gc_backend0_is_weak_candidate": ("function", "pcc_gc_backend0_is_weak_candidate"),
+        "pcc_gc_cycle_is_weak_candidate": ("function", "pcc_gc_cycle_is_weak_candidate"),
         **{n: ("pcc.unsafe", n) for n in ("ptr_is_null", "is_tagged_int", "load_i32",
                                          "load_ptr", "global_addr", "ptr_eq")},
         **{n: ("pcc.extern", n) for n in ("extern", "c_abi_export", "c_ptr")},
         "_COLLECTOR_WEAK_CANDIDATE": ("other", "_COLLECTOR_WEAK_CANDIDATE"),
         "py_gc_index_find": ("other", "py_gc_index_find"),
     })
-    verify_body(other, "pcc_gc_backend0_is_weak_candidate", CANDIDATE)
+    verify_body(other, "pcc_gc_cycle_is_weak_candidate", CANDIDATE)
     constant(other, "_COLLECTOR_WEAK_CANDIDATE", 16)
     expected = ast.parse('py_gc_index_find = extern("py_gc_index_find", (c_ptr,), c_ptr)').body[0]
     found = [n for n in other.body if isinstance(n, ast.Assign) and

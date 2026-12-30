@@ -77,7 +77,6 @@ class CleanupModel(CallObjectLoweringMixin):
             # Cleanup transfers pending TLS to its registered owner before
             # disposal. An unexpected nonempty TLS must not be hidden here.
             py_current_exception=lambda: self.pending,
-            pcc_gc_note_relocation_read=self.weakref_resolve,
             py_tuple_new=self.weakref_tuple_new,
         )
         if backend == 0:
@@ -383,44 +382,37 @@ class CleanupModel(CallObjectLoweringMixin):
 def test_real_cleanup_preserves_exception_and_retires_owners(owners, callback, move, pending):
     # Keep the existing pytest node matrix while exercising both production
     # invalidation branches for every pending-exception/relocation scenario.
-    for backend in (0,):
-        model = CleanupModel(owners, callback, move, pending, backend=backend)
-        model._slot_call_cleanup_block(owners, "handler")
-        assert model.pending == model.original, "root disposal lost the selecting exception"
-        assert model.pending_threads == int(bool(model.pending))
-        assert model.callback_count == 1
-        assert model.retired == list(reversed(owners))
-        kinds = [event[0] for event in model.events]
-        assert max(i for i, kind in enumerate(kinds) if kind == "dispose") < kinds.index("retire-exception")
-        assert kinds.index("retire-exception") < kinds.index("retire-owner")
-        assert model.registered == [] and not any(model.roots.values())
-        assert model.events[-1] == ("branch", "handler")
-        assert model.builder._block == "entry"
+    model = CleanupModel(owners, callback, move, pending, backend=0)
+    model._slot_call_cleanup_block(owners, "handler")
+    assert model.pending == model.original, "root disposal lost the selecting exception"
+    assert model.pending_threads == int(bool(model.pending))
+    assert model.callback_count == 1
+    assert model.retired == list(reversed(owners))
+    kinds = [event[0] for event in model.events]
+    assert max(i for i, kind in enumerate(kinds) if kind == "dispose") < kinds.index("retire-exception")
+    assert kinds.index("retire-exception") < kinds.index("retire-owner")
+    assert model.registered == [] and not any(model.roots.values())
+    assert model.events[-1] == ("branch", "handler")
+    assert model.builder._block == "entry"
 
-        if callback == "weakref":
-            # A failed queue allocation must abort GC0 before clearing any
-            # weak target or calling user code. Tracing has no such allocation
-            # and must finish normally with the same allocator failure armed.
-            failure = CleanupModel(owners, callback, move, pending, backend=backend)
-            failure.weakrefs.fail_at = 1
-            if backend == 0:
-                with pytest.raises(RuntimeError, match="^abort$"):
-                    failure._slot_call_cleanup_block(owners, "handler")
-                assert failure.weakrefs.malloc_calls == 1
-                assert failure.callback_count == 0
-                assert failure.weakrefs.calls == []
-                assert failure.weakrefs.load(failure.live_weakref, 16) == failure.weakref_target
-                assert failure.weakrefs.load(failure.silent_weakref, 16) == failure.weakref_target
-                assert failure.weakrefs.load(failure.live_weakref, 24) == 0x8000
-                assert failure.weakrefs.refcounts[0x8000] == 1
-                assert failure.pending == 0
-                assert failure.roots[failure.saved] == failure.original
-                assert failure.registered[-1] == failure.saved
-            else:
-                failure._slot_call_cleanup_block(owners, "handler")
-                assert failure.pending == failure.original
-                assert failure.callback_count == 1
-                assert failure.registered == [] and not any(failure.roots.values())
+    if callback == "weakref":
+        # A failed queue allocation must abort GC0 before clearing any
+        # weak target or calling user code. Tracing has no such allocation
+        # and must finish normally with the same allocator failure armed.
+        failure = CleanupModel(owners, callback, move, pending, backend=0)
+        failure.weakrefs.fail_at = 1
+        with pytest.raises(RuntimeError, match="^abort$"):
+            failure._slot_call_cleanup_block(owners, "handler")
+        assert failure.weakrefs.malloc_calls == 1
+        assert failure.callback_count == 0
+        assert failure.weakrefs.calls == []
+        assert failure.weakrefs.load(failure.live_weakref, 16) == failure.weakref_target
+        assert failure.weakrefs.load(failure.silent_weakref, 16) == failure.weakref_target
+        assert failure.weakrefs.load(failure.live_weakref, 24) == 0x8000
+        assert failure.weakrefs.refcounts[0x8000] == 1
+        assert failure.pending == 0
+        assert failure.roots[failure.saved] == failure.original
+        assert failure.registered[-1] == failure.saved
 
 
 def test_lease_only_cleanup_preserves_exception_with_balanced_helper_owner():
@@ -829,11 +821,10 @@ def test_cleanup_callback_program_native_five_gc(tmp_path):
     result = _run_native(tmp_path, PROGRAM)
     assert result.returncode == 0, result.stdout + result.stderr
     assert result.stdout == "SLOT_CLEANUP_EXCEPTION_OK\n"
-    for backend in (0,):
-        result = subprocess.run(
-            [str(tmp_path / "prog.out")],
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-            capture_output=True, text=True, timeout=60,
-        )
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        assert result.stdout == "SLOT_CLEANUP_EXCEPTION_OK\n", backend
+    result = subprocess.run(
+        [str(tmp_path / "prog.out")],
+        env=dict(os.environ),
+        capture_output=True, text=True, timeout=60,
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "SLOT_CLEANUP_EXCEPTION_OK\n"

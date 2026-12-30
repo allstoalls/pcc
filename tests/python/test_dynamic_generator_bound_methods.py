@@ -64,7 +64,6 @@ def test_dynamic_generator_bound_methods_native_five_gc(tmp_path, pcc_runtime_ar
     output = tmp_path / "generator_consumer"
     compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(gc)))
-        assert (result.returncode, result.stdout, result.stderr) == (0, EXPECTED, ""), gc
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ, PATH="/nonexistent"))
+    assert (result.returncode, result.stdout, result.stderr) == (0, EXPECTED, "")

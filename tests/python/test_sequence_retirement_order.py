@@ -13,9 +13,8 @@ from pcc.runtime.py import py_abi_constants as abi
 
 
 @pytest.mark.parametrize("kind", ("list", "tuple"))
-@pytest.mark.parametrize("backend", (0,))
 @pytest.mark.parametrize("count", (0, 1, 3))
-def test_retirement_reverses_owners_and_reloads_remaining_children(kind, backend, count):
+def test_retirement_reverses_owners_and_reloads_remaining_children(kind, count):
     owner, array = 1000, 2000
     memory = {owner + 16: count, owner + 24: count, owner + 32: array}
     base = array if kind == "list" else owner + abi.PYTUPLEOBJECT_ITEMS_OFFSET
@@ -34,7 +33,7 @@ def test_retirement_reverses_owners_and_reloads_remaining_children(kind, backend
               store_i64=lambda p, o, v: memory.__setitem__(p + o, v),
               store_ptr=lambda p, o, v: memory.__setitem__(p + o, v),
               ptr_add=lambda p, o: p + o, ptr_is_null=lambda p: int(p == 0), null=lambda: 0,
-              pcc_gc_backend=lambda: backend, pcc_gc_load_ptr=lambda o, p: memory[p],
+              pcc_gc_backend=lambda: 0, pcc_gc_load_ptr=lambda o, p: memory[p],
               py_decref=release, free=lambda p: frees.append(("array", p)),
               pcc_gc_free_object_memory=lambda p: frees.append(("object", p)),
               # The bulk tail retires only callback-free nonterminal owners;
@@ -146,11 +145,9 @@ def test_sequence_retirement_native_all_gc(tmp_path, threaded_pcc_runtime_archiv
     binary = source.with_suffix("")
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in (0,):
-        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend),
-                                      PCC_GC_MINOR_ALLOC_MAX="4096", PATH="/nonexistent"))
-        (tmp_path / ("gc" + str(backend) + ".stdout")).write_text(run.stdout)
-        (tmp_path / ("gc" + str(backend) + ".stderr")).write_text(run.stderr)
-        assert run.returncode == 0 and run.stderr == "" and run.stdout == reference.stdout, (
-            backend, run.returncode, run.stdout, run.stderr, reference.stdout)
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=30,
+                         env=dict(os.environ, PCC_GC_MINOR_ALLOC_MAX="4096", PATH="/nonexistent"))
+    (tmp_path / ("gc0.stdout")).write_text(run.stdout)
+    (tmp_path / ("gc0.stderr")).write_text(run.stderr)
+    assert run.returncode == 0 and run.stderr == "" and run.stdout == reference.stdout, (
+        run.returncode, run.stdout, run.stderr, reference.stdout)

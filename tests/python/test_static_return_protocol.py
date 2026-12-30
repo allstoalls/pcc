@@ -109,9 +109,8 @@ def test_static_returns_run_on_five_collectors(tmp_path, pcc_runtime_archive):
     executable = tmp_path / "static_return"
     compile_python(str(source), str(executable), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        # CPython prints the same line: 20000 * (5 + 7), and every item but
-        # the one the loop variable still holds is freed.
-        assert (ran.returncode, ran.stdout, ran.stderr) == (0, "240000 39999\n", ""), backend
+    ran = subprocess.run([str(executable)], capture_output=True, text=True, timeout=120,
+                         env=dict(os.environ))
+    # CPython prints the same line: 20000 * (5 + 7), and every item but
+    # the one the loop variable still holds is freed.
+    assert (ran.returncode, ran.stdout, ran.stderr) == (0, "240000 39999\n", "")

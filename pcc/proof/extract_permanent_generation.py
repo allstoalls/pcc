@@ -76,7 +76,7 @@ def _change(freeze: i64) -> None:
     owned: i64 = _enter()
     if atomic_load_i32(global_addr('pcc_gc_tracking_materialized'), 0, 'acquire') == 0:
         if atomic_load_i32(global_addr('pcc_gc_full_phase'), 0, 'acquire') != 0:
-            pcc_gc_backend0_full_abort()
+            pcc_gc_cycle_full_abort()
         pcc_gc_tracked_count_flush()
         moved: i64 = 0
         if freeze != 0:

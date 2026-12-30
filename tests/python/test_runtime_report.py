@@ -26,7 +26,6 @@ def test_runtime_report_distinguishes_production_gated_backends(monkeypatch):
     monkeypatch.delenv("PCC_REPO_ROOT", raising=False)
     monkeypatch.delenv("PCC_WITH_THREADS", raising=False)
     monkeypatch.delenv("PCC_REFCOUNT_KIND", raising=False)
-    monkeypatch.setenv("PCC_GC_BACKEND", "4")
     report = build_runtime_report()
     payload = report.to_json()
     statuses = {cap["name"]: cap["status"] for cap in payload["capabilities"]}
@@ -44,7 +43,6 @@ def test_runtime_report_distinguishes_production_gated_backends(monkeypatch):
     assert payload["environment"] == {"PCC_WITH_THREADS": "1", "PCC_REFCOUNT_KIND": "atomic"}
     config = runtime_build_config()
     assert config["threads"] is True and config["refcount"] == "atomic"
-    assert "PCC_GC_BACKEND" not in payload["environment"]
 
     targets = {row["target"]: row for row in payload["targets"]}
     expected = {

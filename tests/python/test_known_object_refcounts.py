@@ -77,10 +77,9 @@ main()
     has_frame = any("call " in line and "@py_gen_frame_set(" in line for line in text.splitlines())
     assert has_frame == (enabled == "1")
     compile_python(str(source), str(binary), **options)
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], env=dict(os.environ,PCC_GC_BACKEND=str(backend)), capture_output=True,text=True,timeout=20)
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stdout + ran.stderr
-        assert ran.stdout.strip() == "[1, 2, 3, 4, 5]"
+    ran = subprocess.run([str(binary)], env=dict(os.environ), capture_output=True,text=True,timeout=20)
+    assert ran.returncode == 0, "GC0: " + ran.stdout + ran.stderr
+    assert ran.stdout.strip() == "[1, 2, 3, 4, 5]"
 
 
 def test_runtime_port_generator_keeps_checked_frame_access(tmp_path: Path, monkeypatch):

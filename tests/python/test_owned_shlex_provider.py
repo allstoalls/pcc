@@ -258,19 +258,18 @@ def test_shlex_provider_native_five_collectors(
         (tmp_path / "compile.stdout").write_text(captured.out)
         (tmp_path / "compile.stderr").write_text(captured.err)
     receipt["binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
-    for collector in (0,):
-        environment = dict(os.environ, PCC_GC_BACKEND=str(collector), PATH="",
-                           PCC_HOST_PYTHON="/nonexistent/host-python")
-        result = run_process_group_timeout([str(binary)], env=environment, timeout=10)
-        (tmp_path / ("gc" + str(collector) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("gc" + str(collector) + ".stderr")).write_text(result.stderr)
-        passed = (result.returncode, result.stdout, result.stderr) == (
-            0, "OWNED_SHLEX_OK " + str(collector) + "\n", "",
-        )
-        receipt["executions"].append({"requested_collector": collector,
-            "observed_collector": collector if passed else None,
-            "returncode": result.returncode, "passed": passed})
-        save()
+    environment = dict(os.environ, PATH="",
+                       PCC_HOST_PYTHON="/nonexistent/host-python")
+    result = run_process_group_timeout([str(binary)], env=environment, timeout=10)
+    (tmp_path / ("gc0.stdout")).write_text(result.stdout)
+    (tmp_path / ("gc0.stderr")).write_text(result.stderr)
+    passed = (result.returncode, result.stdout, result.stderr) == (
+        0, "OWNED_SHLEX_OK " + "0" + "\n", "",
+    )
+    receipt["executions"].append({"requested_collector": 0,
+        "observed_collector": 0 if passed else None,
+        "returncode": result.returncode, "passed": passed})
+    save()
     receipt["status"] = "PASS" if all(row["passed"] for row in receipt["executions"]) else "NATIVE_EXECUTION_FAILED"
     save()
     assert receipt["status"] == "PASS", receipt

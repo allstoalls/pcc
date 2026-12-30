@@ -79,7 +79,7 @@ def native_owner():
 
 def check_owner():
     assert owner_name() == os.environ["PCC_TEST_RESOURCE_OWNER"]
-    assert workers._worker_collector() == int(os.environ["PCC_GC_BACKEND"])
+    assert workers._worker_collector() == 0
 
 
 def child_command(root, mode, index):

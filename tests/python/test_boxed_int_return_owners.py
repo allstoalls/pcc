@@ -281,7 +281,7 @@ def test_boxed_int_return_owner_native(
     path = tmp_path / "int-return-owner.jsonl"
     program = subprocess.run(
         [str(tmp_path / "program.out")], capture_output=True, text=True, timeout=10,
-        env={**os.environ, "PCC_GC_BACKEND": "0", "PCC_LOG": "refcount",
+        env={**os.environ, "PCC_LOG": "refcount",
              "PCC_LOG_FORMAT": "json", "PCC_LOG_FILE": str(path)},
     )
     assert (program.returncode, program.stdout, program.stderr) == (

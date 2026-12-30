@@ -38,7 +38,7 @@ def test_changed_late_source_rejected(tmp_path, old, new):
 
 
 def test_changed_weak_candidate_rejected(tmp_path):
-    source = (late.ROOT / "freestanding_gc_backend0_collector.py").read_text()
+    source = (late.ROOT / "freestanding_gc_cycle_collector.py").read_text()
     old = "_COLLECTOR_WEAK_CANDIDATE = 16"
     assert old in source
     path = tmp_path / "collector.py"

@@ -27,7 +27,7 @@ def write_report(path, pid, token, peak):
 def main():
     assert sys.implementation.name == "pcc"
     collector = workers._worker_collector()
-    assert collector == int(os.environ["PCC_GC_BACKEND"])
+    assert collector == 0
     path = sys.argv[1] + "/rss"
     pid = os.getpid()
     token = "first-attempt"
@@ -94,23 +94,22 @@ def test_committed_high_water_native_five_collectors(
         "executions": [],
     }
     receipt_path = tmp_path / "high-water-execution.json"
-    for collector in (0,):
-        directory = tmp_path / ("gc" + str(collector))
-        directory.mkdir()
-        environment = os.environ.copy()
-        environment.update({
-            "PCC_GC_BACKEND": str(collector), "PATH": "",
-            "PCC_HOST_PYTHON": "/nonexistent/host-python",
-            "PCC_HOST_PCC": "/nonexistent/host-pcc",
-            "PCC_RUNTIME_CC": "/nonexistent/runtime-compiler",
-            "PCC_TEST_NO_NATIVE_PROVISIONING": "1", "PCC_NO_AUTO_PCC1": "1",
-        })
-        result = run_process_group_timeout([str(binary), str(directory)], env=environment, timeout=20)
-        receipt["executions"].append({
-            "collector": collector, "returncode": result.returncode,
-            "stdout": result.stdout, "stderr": result.stderr,
-        })
-        receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
-        assert (result.returncode, result.stdout, result.stderr) == (
-            0, "HIGH_WATER_OK " + str(collector) + "\n", "",
-        ), receipt_path.read_text()
+    directory = tmp_path / ("gc" + "0")
+    directory.mkdir()
+    environment = os.environ.copy()
+    environment.update({
+        "PATH": "",
+        "PCC_HOST_PYTHON": "/nonexistent/host-python",
+        "PCC_HOST_PCC": "/nonexistent/host-pcc",
+        "PCC_RUNTIME_CC": "/nonexistent/runtime-compiler",
+        "PCC_TEST_NO_NATIVE_PROVISIONING": "1", "PCC_NO_AUTO_PCC1": "1",
+    })
+    result = run_process_group_timeout([str(binary), str(directory)], env=environment, timeout=20)
+    receipt["executions"].append({
+        "collector": 0, "returncode": result.returncode,
+        "stdout": result.stdout, "stderr": result.stderr,
+    })
+    receipt_path.write_text(json.dumps(receipt, indent=2) + "\n")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        0, "HIGH_WATER_OK " + "0" + "\n", "",
+    ), receipt_path.read_text()

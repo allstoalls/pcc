@@ -48,11 +48,10 @@ main()
     binary = tmp_path / "sha_blocks"
     compile_python(str(source), str(binary), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, f"GC{backend}: {result.stderr}"
-        assert result.stdout == expected.stdout, f"GC{backend}: {result.stdout}"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == expected.stdout, f"{result.stdout}"
 
 
 def test_md5_is_md5_including_incremental_updates(tmp_path, pcc_runtime_archive):
@@ -91,8 +90,7 @@ main()
     binary = tmp_path / "md5_vectors"
     compile_python(str(source), str(binary), backend="self",
                    runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert result.returncode == 0, f"GC{backend}: {result.stderr}"
-        assert result.stdout == expected.stdout, f"GC{backend}: {result.stdout}"
+    result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == expected.stdout, f"{result.stdout}"

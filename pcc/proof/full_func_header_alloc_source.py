@@ -9,12 +9,12 @@ or tracking path is admitted by the selected theorem.
 Actual source AST fingerprints:
 pcc_gc_alloc: 2bdc192445d2677b70a9759a246a656b8d8e93667a00548c0e5f9f9fa54d19df
 _func_new: 08052225466118a28d18b7c63405580913101d7c6f9cafe525f15b8d2762314e
-Global(0) is pcc_gc_backend0_subset_active.
+Global(0) is pcc_gc_cycle_subset_active.
 Global(1) is pcc_gc_full_marking.
-Global(2) is pcc_gc_backend0_subset_pairs.
+Global(2) is pcc_gc_cycle_subset_pairs.
 Global(3) is pcc_gc_scheduler_root_head.
-Global(4) is pcc_gc_backend3_oldify_suspended.
-Global(5) is pcc_gc_backend0_subset_count.
+Global(4) is unused_word.
+Global(5) is pcc_gc_cycle_subset_count.
 Global(6) is py_gc_head.
 Global(7) is pcc_gc_root_slots.
 Global(8) is pcc_gc_root_count.

@@ -73,17 +73,17 @@ def _assert_nonmac_dispatch():
                    for node in function.body[function.body.index(branch) + 1:])
 
 
-def _worker(root_text, gc, release, events, mode):
+def _worker(root_text, name, release, events, mode):
     root = Path(root_text)
     os.environ["PCC_BOOTSTRAP_FULL_RUN_ID"] = "finite-lease"
     os.environ["PCC_SELF_BACKEND_OBJECT_CACHE"] = "0"
     os.environ.pop("PCC_BOOTSTRAP_FULL_MAX_ACTIVE_GC", None)
     namespace = _load(root)
-    (root / ("attempt-" + gc)).write_text(str(os.getpid()))
+    (root / ("attempt-" + name)).write_text(str(os.getpid()))
     outcome = "normal"
     start = finish = None
     try:
-        with namespace["_bootstrap_active_gc_lease"](gc, 5) as slots:
+        with namespace["_bootstrap_active_gc_lease"]("0", 1) as slots:
             assert slots == 1
             # A real exclusive file is an independent overlap oracle, not a
             # replacement for the authentic fcntl/resource-pool lock.
@@ -91,7 +91,7 @@ def _worker(root_text, gc, release, events, mode):
             fd = os.open(owner, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
             os.close(fd)
             start = time.monotonic_ns()
-            events.put(("enter", gc, start))
+            events.put(("enter", name, start))
             try:
                 if not release.wait(8):
                     raise AssertionError("finite controller did not release worker")
@@ -112,11 +112,11 @@ def _worker(root_text, gc, release, events, mode):
             raise
         outcome = "interrupt"
     finally:
-        namespace["_mark_bootstrap_gc_done"](gc)
+        namespace["_mark_bootstrap_gc_done"]("0")
     assert namespace["_pid_alive"](os.getpid())
-    assert not (namespace["_bootstrap_resource_run_dir"]() / f"active-gc{gc}-{os.getpid()}").exists()
-    assert not (namespace["_bootstrap_resource_run_dir"]() / f"waiting-gc{gc}-{os.getpid()}").exists()
-    events.put(("exit", gc, finish, outcome))
+    assert not (namespace["_bootstrap_resource_run_dir"]() / f"active-gc0-{os.getpid()}").exists()
+    assert not (namespace["_bootstrap_resource_run_dir"]() / f"waiting-gc0-{os.getpid()}").exists()
+    events.put(("exit", name, finish, outcome))
 
 
 def _one_contention_case(root, mode):
@@ -133,12 +133,12 @@ def _one_contention_case(root, mode):
         first = events.get(timeout=5)
         assert first[:2] == ("enter", "0")
         reports.append(first)
-        for gc in ("1", "2", "3", "4"):
-            worker = context.Process(target=_worker, args=(str(root), gc, release, events, "normal"))
+        for name in ("1", "2", "3", "4"):
+            worker = context.Process(target=_worker, args=(str(root), name, release, events, "normal"))
             worker.start()
             processes.append(worker)
         deadline = time.monotonic() + 5
-        while not all((root / ("attempt-" + gc)).is_file() for gc in ("1", "2", "3", "4")):
+        while not all((root / ("attempt-" + name)).is_file() for name in ("1", "2", "3", "4")):
             assert time.monotonic() < deadline, "finite waiters did not start"
             time.sleep(0.01)
         # Four real workers have attempted the lease; none may enter while
@@ -157,13 +157,13 @@ def _one_contention_case(root, mode):
         exits = {row[1]: row for row in reports if row[0] == "exit"}
         assert set(enters) == set(exits) == set("01234")
         assert exits["0"][3] == mode
-        intervals = sorted((enters[gc], exits[gc][2]) for gc in enters)
+        intervals = sorted((enters[name], exits[name][2]) for name in enters)
         assert all(start < end for start, end in intervals)
         assert all(left[1] <= right[0] for left, right in zip(intervals, intervals[1:]))
         assert not (root / "inside-critical-section").exists()
         pool = root / "pool/finite-lease"
         assert not list(pool.glob("active-gc*-*")) and not list(pool.glob("waiting-gc*-*"))
-        assert {path.name for path in pool.glob("done-gc*")} == {"done-gc" + gc for gc in "01234"}
+        assert {path.name for path in pool.glob("done-gc*")} == {"done-gc0"}
     finally:
         release.set()
         for process in processes:
@@ -198,17 +198,7 @@ def test_original_max_one_policy_remains_clamped(tmp_path, monkeypatch, override
     assert [namespace["_bootstrap_gc_active_limit"](slots) for slots in (1, 2, 5)] == [1, 1, 1]
 
 
-def test_original_cold_cache_reference_order_is_preserved(tmp_path, monkeypatch):
-    namespace = _load(tmp_path)
-    monkeypatch.setenv("PCC_SELF_BACKEND_OBJECT_CACHE", "1")
-    limit = namespace["_bootstrap_effective_active_limit_locked"]
-    assert limit(tmp_path, 5, 1, "0") == 1
-    assert limit(tmp_path, 5, 1, "4") == 0
-    (tmp_path / "done-gc0").write_text("done")
-    assert limit(tmp_path, 5, 1, "4") == 1
-
-
-def test_all_five_nonmac_nodes_avoid_the_darwin_lease():
+def test_the_nonmac_node_avoids_the_darwin_lease():
     _assert_nonmac_dispatch()
 
 

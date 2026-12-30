@@ -231,10 +231,8 @@ def test_python_proxy_shutdown_drains_channel_tasks() -> None:
 # worker crash it guards against (owned-local rebind slot missing its GC
 # frame root -> stale release after relocation) reproduced identically on
 # backend #3 (generational) and #4 (colored-relocating).
-@pytest.mark.parametrize("gc_backend", ["3", "4"])
 def test_pcc1_runs_project_python_proxy_test_mode_against_local_http(
-    gc_backend: str,
-) -> None:
+    ) -> None:
     pcc1 = find_current_pcc1(REPO)
     if pcc1 is None:
         skip_or_fail_no_current_pcc1("no current pcc1 binary for projects/python-proxy gate")
@@ -242,7 +240,6 @@ def test_pcc1_runs_project_python_proxy_test_mode_against_local_http(
     server.start()
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = gc_backend
     socks = _OneShotSocks5Server(max_connections=2)
     socks.start()
     proc = subprocess.run(

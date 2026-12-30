@@ -67,24 +67,23 @@ def frame_pool_binary(tmp_path_factory):
     }
 
 
-@pytest.mark.parametrize("backend", (0,), ids=lambda value: f"gc{value}")
-def test_owned_native_frame_pool_returns_fully_zeroed_reused_nodes(frame_pool_binary, backend):
+def test_owned_native_frame_pool_returns_fully_zeroed_reused_nodes(frame_pool_binary):
     binary, identity = frame_pool_binary
     command = [str(binary)]
     result = run_process_group_timeout(
         command, timeout=30,
         env=dict(
-            os.environ, PCC_GC_BACKEND=str(backend), PCC_THREADS="1",
+            os.environ, PCC_THREADS="1",
             PCC_REFCOUNT_KIND="atomic", PCC_GC_DEBT_THRESHOLD="1099511627776",
             PCC_TEST_NO_NATIVE_PROVISIONING="1", PCC_NO_AUTO_PCC1="1",
             PATH="/nonexistent",
         ),
     )
     receipt = dict(
-        identity, command=command, gc_backend=backend,
+        identity, command=command, gc_backend=0,
         returncode=result.returncode, stdout=result.stdout, stderr=result.stderr,
     )
-    (binary.parent / f"gc{backend}.json").write_text(json.dumps(receipt, indent=2) + "\n")
+    (binary.parent / "gc0.json").write_text(json.dumps(receipt, indent=2) + "\n")
     assert result.returncode == 0 and result.stderr == "", receipt
     assert result.stdout.startswith("FRAME_NODE_ZERO_OK "), receipt
     fields = {
@@ -94,7 +93,7 @@ def test_owned_native_frame_pool_returns_fully_zeroed_reused_nodes(frame_pool_bi
     # 17 * (two fresh + eight two-node pops + one post-drain fresh),
     # two oversize, 1031 capacity allocations and three TLS checks.
     assert fields == {
-        "gc": backend, "buckets": 17, "cycles": 8,
+        "gc": 0, "buckets": 17, "cycles": 8,
         "byte_checks": 1359,
         "cached": 0,
     }, receipt

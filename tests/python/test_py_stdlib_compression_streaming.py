@@ -430,20 +430,18 @@ def test_stream_writers_match_cpython_under_current_pcc1(
     expected_stdout = (
         "stream-writers True True True True True True True True True\n"
     )
-    for backend in (0,):
-        run_environment["PCC_GC_BACKEND"] = str(backend)
-        result = subprocess.run(
-            [str(executable)],
-            text=True,
-            capture_output=True,
-            timeout=180,
-            env=run_environment,
-        )
-        assert result.returncode == 0, (
-            f"PCC_GC_BACKEND={backend}\n" + result.stdout + result.stderr
-        )
-        assert result.stdout == expected_stdout
-        assert zlib.decompress((output_root / "pcc.zlib").read_bytes()) == payload
-        assert gzip.decompress((output_root / "pcc.gz").read_bytes()) == payload
-        assert bz2.decompress((output_root / "pcc.bz2").read_bytes()) == payload
-        assert lzma.decompress((output_root / "pcc.xz").read_bytes()) == payload
+    result = subprocess.run(
+        [str(executable)],
+        text=True,
+        capture_output=True,
+        timeout=180,
+        env=run_environment,
+    )
+    assert result.returncode == 0, (
+        result.stdout + result.stderr
+    )
+    assert result.stdout == expected_stdout
+    assert zlib.decompress((output_root / "pcc.zlib").read_bytes()) == payload
+    assert gzip.decompress((output_root / "pcc.gz").read_bytes()) == payload
+    assert bz2.decompress((output_root / "pcc.bz2").read_bytes()) == payload
+    assert lzma.decompress((output_root / "pcc.xz").read_bytes()) == payload

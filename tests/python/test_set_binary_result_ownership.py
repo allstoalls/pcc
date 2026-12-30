@@ -56,13 +56,11 @@ main()
         str(source), str(binary), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=20,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        created, destroyed, growth = map(int, ran.stdout.split())
-        assert created == destroyed == 600
-        if backend == 0:
-            assert growth < 16384, growth
+    ran = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=20,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    created, destroyed, growth = map(int, ran.stdout.split())
+    assert created == destroyed == 600
+    assert growth < 16384, growth

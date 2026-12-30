@@ -82,7 +82,6 @@ def test_temporary_call_arguments_are_released(tmp_path):
     exe = tmp_path / "prog_bin"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = "0"
     build = subprocess.run(
         [
             "uv", "run", "pcc", "--backend", "self", "--ir-scaffold=on", str(src), "-o", str(exe),

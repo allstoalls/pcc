@@ -204,47 +204,45 @@ def test_owned_os_path_provider_native_five_gc(
     receipt["binary_sha256"] = hashlib.sha256(binary.read_bytes()).hexdigest()
     receipt["binary_format"] = _native_format(binary)
     assert receipt["binary_format"] is not None, "Compiler output is not a native executable"
-    for backend in (0,):
-        root = tmp_path / ("gc" + str(backend))
-        root.mkdir()
-        log_path = root / "gc.jsonl"
-        environment = dict(os.environ, PCC_GC_BACKEND=str(backend),
-                           PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="",
-                           PCC_HOST_PYTHON="/nonexistent/host-python",
-                           PCC_HOST_PCC="/nonexistent/host-pcc",
-                           PCC_LOG="gc", PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log_path))
-        result = _record_execution(
-            root, "native", [str(binary), str(root)], environment,
-        )
-        observed = _observed_collectors(log_path)
-        receipt["executions"].append({"gc_backend": backend, "observed_gc": observed,
-                                      "gc_log_sha256": hashlib.sha256(log_path.read_bytes()).hexdigest(),
-                                      **result})
-        passed = (result["returncode"], result["stdout"], result["stderr"]) == (0, EXPECTED, "")
-        passed = passed and observed == [backend]
-        if not passed:
+    root = tmp_path / ("gc" + "0")
+    root.mkdir()
+    log_path = root / "gc.jsonl"
+    environment = dict(os.environ, PCC_GC_REFCOUNT_PROVENANCE_PROBE="2", PATH="",
+                       PCC_HOST_PYTHON="/nonexistent/host-python",
+                       PCC_HOST_PCC="/nonexistent/host-pcc",
+                       PCC_LOG="gc", PCC_LOG_FORMAT="json", PCC_LOG_FILE=str(log_path))
+    result = _record_execution(
+        root, "native", [str(binary), str(root)], environment,
+    )
+    observed = _observed_collectors(log_path)
+    receipt["executions"].append({"gc_backend": 0, "observed_gc": observed,
+                                  "gc_log_sha256": hashlib.sha256(log_path.read_bytes()).hexdigest(),
+                                  **result})
+    passed = (result["returncode"], result["stdout"], result["stderr"]) == (0, EXPECTED, "")
+    passed = passed and observed == [0]
+    if not passed:
+        receipt["status"] = "NATIVE_EXECUTION_FAILED"
+    record.write_text(json.dumps(receipt, indent=2) + "\n")
+    assert passed, result
+    if os.name == "posix":
+        working = root / "removed-cwd"
+        working.mkdir()
+        error_log = root / "gc-cwd-error.jsonl"
+        error_environment = dict(environment, PCC_LOG_FILE=str(error_log))
+        command = [str(binary), "--cwd-error", str(working)]
+        outcome = run_process_group_timeout(command, cwd=working, timeout=120,
+                                            env=error_environment)
+        row = {"gc_backend": 0, "scenario": "removed-cwd", "command": command,
+               "returncode": outcome.returncode, "stdout": outcome.stdout,
+               "stderr": outcome.stderr, "observed_gc": _observed_collectors(error_log),
+               "gc_log_sha256": hashlib.sha256(error_log.read_bytes()).hexdigest()}
+        receipt["executions"].append(row)
+        error_passed = (outcome.returncode, outcome.stdout, outcome.stderr) == (
+            0, "OWNED_OS_CWD_ERROR_OK\n", "",
+        ) and row["observed_gc"] == [0]
+        if not error_passed:
             receipt["status"] = "NATIVE_EXECUTION_FAILED"
         record.write_text(json.dumps(receipt, indent=2) + "\n")
-        assert passed, (backend, result)
-        if os.name == "posix":
-            working = root / "removed-cwd"
-            working.mkdir()
-            error_log = root / "gc-cwd-error.jsonl"
-            error_environment = dict(environment, PCC_LOG_FILE=str(error_log))
-            command = [str(binary), "--cwd-error", str(working)]
-            outcome = run_process_group_timeout(command, cwd=working, timeout=120,
-                                                env=error_environment)
-            row = {"gc_backend": backend, "scenario": "removed-cwd", "command": command,
-                   "returncode": outcome.returncode, "stdout": outcome.stdout,
-                   "stderr": outcome.stderr, "observed_gc": _observed_collectors(error_log),
-                   "gc_log_sha256": hashlib.sha256(error_log.read_bytes()).hexdigest()}
-            receipt["executions"].append(row)
-            error_passed = (outcome.returncode, outcome.stdout, outcome.stderr) == (
-                0, "OWNED_OS_CWD_ERROR_OK\n", "",
-            ) and row["observed_gc"] == [backend]
-            if not error_passed:
-                receipt["status"] = "NATIVE_EXECUTION_FAILED"
-            record.write_text(json.dumps(receipt, indent=2) + "\n")
-            assert error_passed, row
+        assert error_passed, row
     receipt["status"] = "PASS"
     record.write_text(json.dumps(receipt, indent=2) + "\n")

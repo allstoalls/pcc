@@ -81,16 +81,15 @@ def test_provider_private_qualified_return_executes_natively(tmp_path, pcc_runti
         entry_module="consumer", backend="self",
         ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive),
     )
-    for backend in (0,):
-        result = subprocess.run(
-            [str(executable)], cwd=tmp_path, capture_output=True, text=True,
-            timeout=20, env=dict(os.environ, PCC_GC_BACKEND=str(backend), PATH=""),
-        )
-        (tmp_path / ("gc" + str(backend) + ".stdout")).write_text(result.stdout)
-        (tmp_path / ("gc" + str(backend) + ".stderr")).write_text(result.stderr)
-        assert result.returncode == 0, f"GC{backend}: {result.stdout}{result.stderr}"
-        assert result.stderr == "", f"GC{backend}: {result.stderr}"
-        assert result.stdout == EXPECTED, f"GC{backend}: {result.stdout}"
+    result = subprocess.run(
+        [str(executable)], cwd=tmp_path, capture_output=True, text=True,
+        timeout=20, env=dict(os.environ, PATH=""),
+    )
+    (tmp_path / ("gc0.stdout")).write_text(result.stdout)
+    (tmp_path / ("gc0.stderr")).write_text(result.stderr)
+    assert result.returncode == 0, f"{result.stdout}{result.stderr}"
+    assert result.stderr == "", f"{result.stderr}"
+    assert result.stdout == EXPECTED, f"{result.stdout}"
 
 
 def test_wrong_class_qualified_return_is_rejected(tmp_path):

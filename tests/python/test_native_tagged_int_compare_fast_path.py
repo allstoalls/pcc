@@ -121,14 +121,12 @@ def test_dynamic_equality_with_int_literal_tests_tags_before_the_runtime_call(tm
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("backend", ["0", "4"])
-def test_tagged_int_compare_matches_cpython(tmp_path: Path, backend: str) -> None:
+def test_tagged_int_compare_matches_cpython(tmp_path: Path) -> None:
     src = tmp_path / "compares.py"
     src.write_text(PROGRAM, encoding="utf-8")
     exe = tmp_path / "compares"
     env = os.environ.copy()
     env.pop("LC_ALL", None)
-    env["PCC_GC_BACKEND"] = backend
     build = subprocess.run(
         ["uv", "run", "pcc", "--backend", "self", str(src), "-o", str(exe)],
         cwd=repo_root(), text=True, capture_output=True, timeout=600, env=env,

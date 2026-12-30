@@ -99,13 +99,12 @@ def test_boxed_int_of_float_matches_cpython(
         tmp_path, "boxed_int_float", _BOXED, python_program_compiler,
         pcc_runtime_archive,
     )
-    for backend in (0,):
-        ran = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=60,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert ran.returncode == 0, f"GC{backend}: {ran.stderr}"
-        assert ran.stdout == expected.stdout, f"GC{backend}"
+    ran = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=60,
+        env=dict(os.environ),
+    )
+    assert ran.returncode == 0, f"{ran.stderr}"
+    assert ran.stdout == expected.stdout, f""
 
 
 def test_raw_lane_int_of_float_raises_instead_of_garbage(

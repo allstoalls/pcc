@@ -308,13 +308,12 @@ def test_production_archive_uniquely_owns_root_introspection(
     implementation = _link_harness(
         tmp_path, "gc_roots_pcc_python", pcc_runtime_archive
     )
-    for backend in (0,):
-        env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
-        result = subprocess.run(
-            [str(implementation)], env=env, capture_output=True, text=True, timeout=30
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert result.stdout == ROOTS_EXPECTED[backend]
+    env = {**os.environ}
+    result = subprocess.run(
+        [str(implementation)], env=env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == ROOTS_EXPECTED[0]
 
 
 def test_root_introspection_survives_pthread_registry_contention(tmp_path: Path, threaded_pcc_runtime_archive: Path):
@@ -324,10 +323,9 @@ def test_root_introspection_survives_pthread_registry_contention(tmp_path: Path,
         threaded_pcc_runtime_archive,
         concurrent=True,
     )
-    for backend in (0,):
-        env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
-        result = subprocess.run(
-            [str(implementation)], env=env, capture_output=True, text=True, timeout=30
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        assert result.stdout == "final:0\n"
+    env = {**os.environ}
+    result = subprocess.run(
+        [str(implementation)], env=env, capture_output=True, text=True, timeout=30
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.stdout == "final:0\n"

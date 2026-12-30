@@ -18,7 +18,7 @@ RUNTIME_DIR = REPO_ROOT / "pcc" / "runtime"
 TRACKING_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_tracking.py"
 STATE_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_state.py"
 MANAGED_SOURCE = RUNTIME_DIR / "py" / "py_obj_gc.py"
-COLLECTOR_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_backend0_collector.py"
+COLLECTOR_SOURCE = RUNTIME_DIR / "py" / "freestanding_gc_cycle_collector.py"
 MAKEFILE = RUNTIME_DIR / "Makefile"
 
 PUBLIC_SYMBOLS = {"py_gc_track", "py_gc_untrack"}
@@ -75,7 +75,7 @@ RAW_FUNCTION_IMPORTS = {
     # The Darwin thread-local descriptor bootstrap of pcc_tls_tracked_delta.
     *(["tlv_bootstrap"] if sys.platform == "darwin" else []),
     # The young log keeps an entry only while its address is a live object.
-    "pcc_gc_backend0_full_abort",
+    "pcc_gc_cycle_full_abort",
     "pcc_gc_young_sieve",
     "pcc_allocator_granule_object_slot",
     "pcc_gc_granule_is_object_start",
@@ -113,7 +113,7 @@ RAW_GLOBAL_IMPORTS = {
     "pcc_gc_tracking_materialized",
     # py_gc_track schedules GC0's automatic cycle collection.
     "pcc_gc_tracked_after_collect",
-    "pcc_gc_backend4_auto_step_pending",
+    "pcc_gc_auto_step_pending",
     "py_gc_enabled",
     "py_gc_threshold0",
     "pcc_gc_deferred_node_free_head",
@@ -393,7 +393,7 @@ def test_gc_tracking_object_has_exact_raw_closure_and_atomic_lock(
     # The object also defines its thread-local pending-count word.
     assert defined == PUBLIC_SYMBOLS | INTERNAL_SYMBOLS | {
         "pcc_tls_tracked_delta", "pcc_tls_young_log_chunk", "pcc_tls_young_log_unbuffered",
-        "pcc_gc_backend0_young_request",
+        "pcc_gc_cycle_young_request",
     }
     assert "cmpxchg ptr" in ir_text
     assert "acq_rel acquire" in ir_text
@@ -455,18 +455,17 @@ def test_production_archive_uniquely_owns_tracking_gc0_to_gc4(
     implementation = _link_harness(
         tmp_path, "gc_tracking_pcc_python", pcc_runtime_archive
     )
-    for backend in (0,):
-        env = {**os.environ, "PCC_GC_BACKEND": str(backend)}
-        result = subprocess.run(
-            [str(implementation)],
-            env=env,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        assert result.returncode == 0, result.stdout + result.stderr
-        expected = TRACKING_EXPECTED
-        assert result.stdout == expected, f"GC{backend}"
+    env = {**os.environ}
+    result = subprocess.run(
+        [str(implementation)],
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+    expected = TRACKING_EXPECTED
+    assert result.stdout == expected, f""
 
 
 def test_production_archive_tracking_lock_survives_real_pthread_contention(
@@ -479,7 +478,7 @@ def test_production_archive_tracking_lock_survives_real_pthread_contention(
         pcc_runtime_archive,
         concurrent=True,
     )
-    env = {**os.environ, "PCC_GC_BACKEND": "0"}
+    env = {**os.environ}
     result = subprocess.run(
         [str(implementation)], env=env, capture_output=True, text=True, timeout=30
     )

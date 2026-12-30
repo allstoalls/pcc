@@ -104,7 +104,7 @@ def test_a_program_compiled_with_the_fused_protocol_matches_cpython(tmp_path, mo
                                text=True, timeout=30)
     assert reference.returncode == 0, reference.stderr
     result = subprocess.run([str(executable)], capture_output=True, text=True, timeout=60,
-                            env=dict(os.environ, PCC_GC_BACKEND="0"))
+                            env=dict(os.environ))
     assert (result.returncode, result.stdout) == (0, reference.stdout), result.stderr
 
 

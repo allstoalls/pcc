@@ -136,9 +136,9 @@ def test_actual_materialized_census_enters_whole_mark(tmp_path, pcc_runtime_arch
     release = "    pcc_gc_tracked_dematerialize(1);"
     assert SOURCE.count(declaration) == SOURCE.count(release) == 1
     program = SOURCE.replace(declaration, declaration +
-        "\nextern void pcc_gc_backend0_recompute_reachability(void);").replace(release, r'''
+        "\nextern void pcc_gc_cycle_recompute_reachability(void);").replace(release, r'''
     if(!status) {
-        pcc_gc_backend0_recompute_reachability();
+        pcc_gc_cycle_recompute_reachability();
         Node *last=0, *current=py_gc_head;
         for(int64_t i=size;i>0;--i) {
             if(!current || current!=nodes[i-1] || current->prev!=last ||

@@ -20,7 +20,7 @@ import pytest
 
 from pcc.frontends.python.pipeline import compile_python
 
-BACKENDS = ("0", "1", "2", "3", "4")
+BACKENDS = ("0",)
 
 
 def _run(tmp_path, source: str, backend: str) -> str:
@@ -33,7 +33,7 @@ def _run(tmp_path, source: str, backend: str) -> str:
     )
     done = subprocess.run(
         [str(exe)], capture_output=True, text=True, timeout=240,
-        env={"PCC_GC_BACKEND": backend, "PATH": "/usr/bin:/bin"},
+        env={"PATH": "/usr/bin:/bin"},
     )
     assert done.returncode == 0, done.stdout + done.stderr
     return done.stdout.strip()

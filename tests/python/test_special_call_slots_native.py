@@ -112,13 +112,11 @@ def test_special_call_slots_native_all_collectors(tmp_path, pcc_runtime_archive)
     source.write_text(PROGRAM)
     compile_python(str(source), str(output), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(pcc_runtime_archive))
-    for gc in (0,):
-        environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/usr/bin/false",
-                           PCC_HOST_PCC="/usr/bin/false", PCC_GC_BACKEND=str(gc),
-                           PCC_GC_MINOR_ALLOC_MAX="4096")
-        environment.pop("LC_ALL", None)
-        result = subprocess.run([str(output)], env=environment, capture_output=True,
-                                text=True, timeout=20)
-        assert result.returncode == 0, (gc, result.stdout, result.stderr)
-        assert result.stdout == "SPECIAL_CALL_SLOTS_OK\n"
-        assert result.stderr == ""
+    environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/usr/bin/false",
+                       PCC_HOST_PCC="/usr/bin/false", PCC_GC_MINOR_ALLOC_MAX="4096")
+    environment.pop("LC_ALL", None)
+    result = subprocess.run([str(output)], env=environment, capture_output=True,
+                            text=True, timeout=20)
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    assert result.stdout == "SPECIAL_CALL_SLOTS_OK\n"
+    assert result.stderr == ""

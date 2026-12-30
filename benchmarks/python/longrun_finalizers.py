@@ -8,7 +8,7 @@ leak. CSV line adds the canary gap as the last field:
 
     elapsed_ms,rss_bytes,peak_rss_bytes,pause_n,pause_sum_us,pause_max_us,ops,heap_in_use,heap_capacity,canary_gap
 
-argv[1] = rounds. Deterministic; runs under any PCC_GC_BACKEND=0..4.
+argv[1] = rounds. Deterministic.
 """
 import sys
 import weakref

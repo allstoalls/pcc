@@ -132,11 +132,9 @@ def test_dict_semantics_and_numeric_hash_match_cpython_on_every_backend(tmp_path
     src, exe = _compile(tmp_path, "dict_semantics", DICT_SEMANTICS)
     expected = subprocess.run([sys.executable, str(src)], text=True, capture_output=True, timeout=60).stdout
     env = _env()
-    for backend in ("0",):
-        env["PCC_GC_BACKEND"] = backend
-        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=60, env=env)
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        assert run.stdout == expected, (backend, run.stdout, expected)
+    run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=60, env=env)
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    assert run.stdout == expected, (run.stdout, expected)
 
 
 def test_dict_semantics_match_cpython_with_the_c_runtime_mirror(tmp_path, monkeypatch):
@@ -148,8 +146,6 @@ def test_dict_semantics_match_cpython_with_the_c_runtime_mirror(tmp_path, monkey
     compile_python(str(src), str(exe), ir_scaffold_mode="on", backend="self")
     expected = subprocess.run([sys.executable, str(src)], text=True, capture_output=True, timeout=60).stdout
     env = _env()
-    for backend in ("0", "3", "4"):
-        env["PCC_GC_BACKEND"] = backend
-        run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=60, env=env)
-        assert run.returncode == 0, (backend, run.stdout, run.stderr)
-        assert run.stdout == expected, (backend, run.stdout, expected)
+    run = subprocess.run([str(exe)], text=True, capture_output=True, timeout=60, env=env)
+    assert run.returncode == 0, (run.stdout, run.stderr)
+    assert run.stdout == expected, (run.stdout, expected)

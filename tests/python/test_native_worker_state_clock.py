@@ -172,7 +172,7 @@ Path(state).write_text(
 os.execve(binary, [binary, state, budget], dict(os.environ))
 ''', encoding="utf-8")
     state_path = tmp_path / "host-worker-state.tsv"
-    environment = dict(os.environ, PCC_GC_BACKEND="0")
+    environment = dict(os.environ)
     environment.pop("LC_ALL", None)
     receipt["status"] = "RUNNING"
     save()

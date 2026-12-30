@@ -71,10 +71,9 @@ def test_str_search_equality_and_module_names_match_cpython(tmp_path):
         [sys.executable, str(source)], capture_output=True, text=True, timeout=30,
     )
     assert reference.returncode == 0, reference.stderr
-    for backend in (0,):
-        result = subprocess.run(
-            [str(executable)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert result.returncode == 0, (backend, result.stderr)
-        assert result.stdout == reference.stdout, backend
+    result = subprocess.run(
+        [str(executable)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ),
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == reference.stdout

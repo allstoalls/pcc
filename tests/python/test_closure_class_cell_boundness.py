@@ -242,9 +242,7 @@ def test_class_cell_shapes_execute_all_collectors(
     monkeypatch.setenv('PCC_PYTHON_IR_PASSES', 'off')
     python_program_compiler(str(source), str(output), backend='self',
                             ir_scaffold_mode='on', runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(backend),
-                                         PCC_GC_REFCOUNT_PROVENANCE_PROBE='2', PATH='/nonexistent'))
-        assert (result.returncode, result.stdout, result.stderr) == (0, 'CLASS_CLOSURE_CELLS_OK\n', ''), (
-            backend, result.returncode, result.stdout, result.stderr)
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=30,
+                            env=dict(os.environ, PCC_GC_REFCOUNT_PROVENANCE_PROBE='2', PATH='/nonexistent'))
+    assert (result.returncode, result.stdout, result.stderr) == (0, 'CLASS_CLOSURE_CELLS_OK\n', ''), (
+        result.returncode, result.stdout, result.stderr)

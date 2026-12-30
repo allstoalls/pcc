@@ -364,7 +364,6 @@ def test_measurement_environment_drops_ambient_pcc_state(monkeypatch, tmp_path):
     tool = _load_tool()
     monkeypatch.setenv("PCC_FORCE_GENERIC_IR_CALLS", "1")
     monkeypatch.setenv("PCC_BOOTSTRAP_PROFILE_DIR", "/should/not/leak")
-    monkeypatch.setenv("PCC_GC_BACKEND", "4")
     monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
     monkeypatch.setenv("PYTHONPYCACHEPREFIX", "/should/not/leak/pycache")
     host_root = tmp_path / "host-source"
@@ -378,7 +377,6 @@ def test_measurement_environment_drops_ambient_pcc_state(monkeypatch, tmp_path):
         frontend_jobs=10,
         self_backend_jobs=8,
     )
-    assert "PCC_GC_BACKEND" not in env
     assert env["PCC_PY_FRONTEND_IR_CACHE"] == "0"
     assert env["PCC_SELF_BACKEND_OBJECT_CACHE"] == "0"
     assert "PCC_FORCE_GENERIC_IR_CALLS" not in env

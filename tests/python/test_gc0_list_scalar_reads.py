@@ -25,7 +25,7 @@ def test_native_gc0_scalar_replace_and_growth(tmp_path, threaded_pcc_runtime_arc
             for probe in ("0", "2"):
                 result = run_process_group_timeout(
                     [str(output), getter, growth], timeout=45,
-                    env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND="0", PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe),
+                    env=dict(os.environ, PATH="/nonexistent", PCC_GC_REFCOUNT_PROVENANCE_PROBE=probe),
                 )
                 assert (result.returncode, result.stdout, result.stderr) == (
                     0, "LIST_GET_SCALAR_CONCURRENCY_OK\n", "",
@@ -60,9 +60,8 @@ print(sum_ints([1, 2, 3, 4]))
     binary = tmp_path / "scalar_consumer"
     compile_python(str(source), str(binary), backend="self",
                    ir_scaffold_mode="on", runtime_archive=str(threaded_pcc_runtime_archive))
-    for backend in (0,):
-        run = run_process_group_timeout(
-            [str(binary)], timeout=30,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        assert (run.returncode, run.stdout, run.stderr) == (0, "10\n", ""), backend
+    run = run_process_group_timeout(
+        [str(binary)], timeout=30,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert (run.returncode, run.stdout, run.stderr) == (0, "10\n", "")

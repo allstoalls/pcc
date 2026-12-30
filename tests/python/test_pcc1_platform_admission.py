@@ -116,7 +116,7 @@ def product(tmp_path, monkeypatch):
     # Execution is modeled below; the producer also models its host as the
     # admitted target so this contract runs on any machine.
     monkeypatch.setattr(pipeline_targets, "host_target_triple", lambda: admission.TARGET)
-    for key, value in {"PCC_GC_BACKEND": "0", "PCC_WITH_THREADS": "1", "PCC_REFCOUNT_KIND": "atomic"}.items():
+    for key, value in {"PCC_WITH_THREADS": "1", "PCC_REFCOUNT_KIND": "atomic"}.items():
         monkeypatch.setenv(key, value)
 
     def git(command, **kwargs):

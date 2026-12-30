@@ -98,9 +98,8 @@ def test_resume_receiver_lifetimes_match_cpython_on_all_collectors(tmp_path):
                             str(source), "-o", str(binary)], capture_output=True,
                            text=True, timeout=60)
     assert build.returncode == 0, build.stdout + build.stderr
-    for backend in (0,):
-        run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=5,
-                             env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
-        assert (run.returncode, run.stdout, run.stderr) == (
-            0, expected + f"backend {backend}\n", "",
-        ), (backend, run.stdout, run.stderr)
+    run = subprocess.run([str(binary)], capture_output=True, text=True, timeout=5,
+                         env=dict(os.environ))
+    assert (run.returncode, run.stdout, run.stderr) == (
+        0, expected + "backend 0\n", "",
+    ), (run.stdout, run.stderr)

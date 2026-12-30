@@ -60,7 +60,6 @@ from pcc.unsafe import (
 __pcc_freestanding__ = True
 
 
-pcc_gc_forwarding_index_find = extern("pcc_gc_forwarding_index_find", (c_ptr,), c_ptr)
 pcc_gc_object_index_find = extern("pcc_gc_object_index_find", (c_ptr,), c_ptr)
 pcc_gc_object_index_find_stable = extern(
     "pcc_gc_object_index_find_stable", (c_ptr,), c_ptr
@@ -296,69 +295,6 @@ def pcc_gc_foreign_lease_count_quiescent() -> i64:
     return total
 
 
-@c_abi_export("pcc_gc_gray_count_increment_acq_rel")
-def pcc_gc_gray_count_increment_acq_rel() -> None:
-    atomic_rmw_i32("add", global_addr("pcc_gc_gray_count"), 0, 1, "acq_rel")
-
-
-@c_abi_export("pcc_gc_gray_count_decrement_acq_rel")
-def pcc_gc_gray_count_decrement_acq_rel() -> None:
-    slot = global_addr("pcc_gc_gray_count")
-    old: i64 = atomic_load_i32(slot, 0, "acquire")
-    while old > 0:
-        desired: i64 = old - 1
-        observed: i64 = atomic_cas_i32(
-            slot,
-            0,
-            old,
-            desired,
-            "acq_rel",
-            "acquire",
-        )
-        if observed == old:
-            return
-        old = observed
-
-
-@c_abi_export("pcc_gc_shade_gray_atomic")
-def pcc_gc_shade_gray_atomic(obj, allow_black: i64) -> None:
-    """Make ``obj`` gray once, counting only a real transition to gray.
-
-    A container write barrier shades without the graph lock while the marker
-    and graph-locked barriers shade under it, so the color test and the
-    gray-count increment must be one transition. The count is raised before
-    the color CAS and returned if another shader won: it may briefly exceed
-    the gray objects, never fall below them, so a drain cannot finish early
-    and a late decrement cannot strand an unmatched increment. Black stays
-    black unless ``allow_black`` asks for a re-scan.
-    """
-    old: i64 = atomic_load_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET, "acquire")
-    if (old & (16 | 524288)) != 0 or (
-        allow_black == 0 and pcc_gc_object_is_black(obj, old) != 0
-    ):
-        return
-    # Graying marks: an object cell's page bit is set with its colour.
-    pcc_gc_page_mark_set(obj)
-    pcc_gc_gray_count_increment_acq_rel()
-    while True:
-        if (old & (16 | 524288)) != 0 or (
-            allow_black == 0 and (old & 32) != 0
-            and pcc_gc_page_mark_test(obj) < 0
-        ):
-            pcc_gc_gray_count_decrement_acq_rel()
-            return
-        desired: i64 = (old & ~56) | 16
-        observed: i64 = atomic_cas_i32(
-            obj, PYOBJECTHEADER_FLAGS_OFFSET, old, desired, "acq_rel", "acquire"
-        )
-        if observed == old:
-            # Caller holds the graph lock/STW or an existing no-park lease.
-            # Publish work only for the winning color transition; no phase
-            # gate here, because initial and resurrection seeds run inactive.
-            return
-        old = observed
-
-
 @c_abi_export("pcc_gc_object_is_known_stable")
 def pcc_gc_object_is_known_stable(obj) -> i64:
     """Known-object query for a rooted/leased caller without graph exclusion.
@@ -389,94 +325,18 @@ def pcc_gc_object_is_known_no_lock(obj) -> i64:
     return 0 if (flags & 524288) != 0 else 1
 
 
-@c_abi_export("pcc_gc_mark_root_gray_if_known")
-def pcc_gc_mark_root_gray_if_known(obj) -> None:
-    if ptr_is_null(obj) != 0 or is_tagged_int(obj) != 0:
-        return
-    forwarding = pcc_gc_forwarding_index_find(obj)
-    if ptr_is_null(forwarding) == 0:
-        resolved = load_ptr(forwarding, 8)
-        if ptr_is_null(resolved) == 0 and ptr_eq(resolved, obj) == 0:
-            obj = resolved
-    if pcc_gc_object_is_known_no_lock(obj) == 0:
-        return
-    pcc_gc_shade_gray_atomic(obj, 1)
     # A stopped-world remark traces its roots from the tracer's stack.
-
-
-@c_abi_export("pcc_gc_resolve_root_slot_mode")
-def _resolve_root_slot_mode(slot_base, slot_offset: i64, borrowed: i64):
-    value = load_ptr(slot_base, slot_offset)
-    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
-        return value
-    if (
-        load_i32(global_addr("pcc_gc_config_initialized"), 0) != 0
-        and load_i32(global_addr("pcc_gc_refcount_provenance_probe"), 0) == 0
-        and load_i32(global_addr("pcc_diagnostics_runtime_log_fast_state"), 0) == 0
-    ):
-        # As in pcc_gc_note_relocation_read, only GC3/4 can forward a
-        # managed object. A configured nonmoving collector is already the
-        # identity here; no object/forwarding-index probe can change it.
-        # Keep pre-configuration and diagnostic paths on the checked walk.
-        return value
-    known: i64 = pcc_gc_object_is_known_no_lock(value)
-    flags: i64 = 0
-    if known != 0:
-        flags = load_i32(value, 12)
-        if (flags & 2048) == 0:
-            return value
-    forwarding = pcc_gc_forwarding_index_find(value)
-    if ptr_is_null(forwarding) != 0:
-        if known != 0:
-            # Graph exclusion does not serialize lock-free pin/unpin bits.
-            atomic_rmw_i32("and", value, 12, ~2048, "relaxed")
-        return value
-    resolved = load_ptr(forwarding, 8)
-    if ptr_is_null(resolved) != 0 or ptr_eq(resolved, value) != 0:
-        # Preserve the historical zero-hop stale-hint repair. Once a valid
-        # hop is followed, malformed metadata must never publish a prefix.
-        if known != 0:
-            atomic_rmw_i32("and", value, 12, ~2048, "relaxed")
-        return value
-    # Callers hold graph exclusion. Validate the entire chain before the
-    # single slot write and ownership transfer; do not compress its edges.
-    # Each hop consumes one indexed edge, so population bounds cycles too.
-    remaining: i64 = load_i32(global_addr("pcc_gc_forwarding_population"), 0)
-    while True:
-        if remaining <= 0 or is_tagged_int(resolved) != 0:
-            pcc_platform_abort()
-            return value
-        remaining -= 1
-        forwarding = pcc_gc_forwarding_index_find(resolved)
-        if ptr_is_null(forwarding) != 0:
-            if pcc_gc_object_is_known_no_lock(resolved) == 0:
-                pcc_platform_abort()
-                return value
-            break
-        target = load_ptr(forwarding, 8)
-        if ptr_is_null(target) != 0 or ptr_eq(target, resolved) != 0:
-            pcc_platform_abort()
-            return value
-        resolved = target
-    if borrowed != 0:
-        store_ptr(slot_base, slot_offset, resolved)
-        return resolved
-    py_incref(resolved)
-    store_ptr(slot_base, slot_offset, resolved)
-    py_decref(value)
-    return resolved
 
 
 @c_abi_export("pcc_gc_resolve_root_slot_unlocked")
 def pcc_gc_resolve_root_slot_unlocked(slot_base, slot_offset: i64):
-    return _resolve_root_slot_mode(slot_base, slot_offset, 0)
+    # No object moves, so what the slot names is the object.
+    return load_ptr(slot_base, slot_offset)
 
 
 @c_abi_export("pcc_gc_resolve_borrowed_root_slot_unlocked")
 def pcc_gc_resolve_borrowed_root_slot_unlocked(slot_base, slot_offset: i64):
-    # Resolve only an existing forwarding edge. A borrowed alias does not
-    # own a reference to transfer, and a gray/rewrite visit must not oldify.
-    return _resolve_root_slot_mode(slot_base, slot_offset, 1)
+    return load_ptr(slot_base, slot_offset)
 
 
 # Foreign-address leases are separate from legacy Boolean pin/unpin. The slot
@@ -681,9 +541,6 @@ def pcc_gc_foreign_lease_release(slot, acquired: i64) -> i64:
     return status
 
 
-pcc_gc_page_mark_set = extern("pcc_gc_page_mark_set", (c_ptr,), c_int64)
-pcc_gc_object_is_black = extern("pcc_gc_object_is_black", (c_ptr, c_int64), c_int64)
-pcc_gc_page_mark_test = extern("pcc_gc_page_mark_test", (c_ptr,), c_int64)
 
 
 @c_abi_export("pcc_gc_try_init_ptr_locked")

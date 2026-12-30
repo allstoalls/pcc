@@ -9,13 +9,13 @@ extern PyObject *py_memoryview_new(PyObject *);
 extern PyObject *py_bytearray_payload(PyObject *);
 extern int64_t py_memoryview_release(PyObject *);
 extern void *pcc_gc_full_state;
-extern void *pcc_gc_backend0_full_find(PyObject *,int64_t);
-extern int64_t pcc_gc_backend0_full_scan(void *,void *,int64_t,int64_t,int64_t);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
+extern void *pcc_gc_cycle_full_find(PyObject *,int64_t);
+extern int64_t pcc_gc_cycle_full_scan(void *,void *,int64_t,int64_t,int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
 extern void pcc_py_gc_minor_graph_lock(void);
 extern void pcc_py_gc_minor_graph_unlock(void);
 extern PyClassObject *py_class_new(const char *,PyClassObject **,int32_t,const char **,int32_t);
@@ -72,22 +72,22 @@ int main(int argc,char **argv) {
         if(!r[0]||!r[1])return 15;
         for(int i=0;i<4096;++i){PyObject *x=py_list_new(0);if(!x)return 16;py_list_append(r[0],x);py_decref(x);}
         if(exports(r[7])!=1||pcc_gc_collect(0)!=0)return 17;
-        pcc_gc_backend0_full_set_concurrent(0);pcc_gc_backend0_full_set_slice_us(0);py_gc_enable();
-        if(!pcc_gc_backend0_full_begin())return 18;
-        for(int i=0;i<20000&&pcc_gc_backend0_full_counter(3)==1;++i)pcc_gc_backend0_full_step();
-        if(pcc_gc_backend0_full_counter(3)!=2)return 19;
+        pcc_gc_cycle_full_set_concurrent(0);pcc_gc_cycle_full_set_slice_us(0);py_gc_enable();
+        if(!pcc_gc_cycle_full_begin())return 18;
+        for(int i=0;i<20000&&pcc_gc_cycle_full_counter(3)==1;++i)pcc_gc_cycle_full_step();
+        if(pcc_gc_cycle_full_counter(3)!=2)return 19;
         pcc_py_gc_minor_graph_lock();
-        void *node=pcc_gc_backend0_full_find(r[1],1);
-        int64_t route=node?pcc_gc_backend0_full_scan(pcc_gc_full_state,node,0,0,1):-99;
+        void *node=pcc_gc_cycle_full_find(r[1],1);
+        int64_t route=node?pcc_gc_cycle_full_scan(pcc_gc_full_state,node,0,0,1):-99;
         pcc_py_gc_minor_graph_unlock();
         if(route!=-1||pcc_gc_collect(0)!=0)return 20;
-        pcc_gc_backend0_full_set_concurrent(1);pcc_gc_backend0_full_set_slice_us(0);
-        if(!pcc_gc_backend0_full_begin())return 21;
-        for(int i=0;i<1000000&&!pcc_gc_backend0_full_counter(4);++i)pcc_thread_safepoint();
-        if(!pcc_gc_backend0_full_counter(4))return 22;
+        pcc_gc_cycle_full_set_concurrent(1);pcc_gc_cycle_full_set_slice_us(0);
+        if(!pcc_gc_cycle_full_begin())return 21;
+        for(int i=0;i<1000000&&!pcc_gc_cycle_full_counter(4);++i)pcc_thread_safepoint();
+        if(!pcc_gc_cycle_full_counter(4))return 22;
         if(py_memoryview_release(r[1])!=0||exports(r[7])!=0)return 23;
-        for(int i=0;i<20000&&pcc_gc_backend0_full_counter(3);++i){pcc_gc_backend0_full_step();pcc_thread_safepoint();}
-        if(pcc_gc_backend0_full_counter(3)||pcc_gc_collect(0)!=0||py_err_occurred())return 24;
+        for(int i=0;i<20000&&pcc_gc_cycle_full_counter(3);++i){pcc_gc_cycle_full_step();pcc_thread_safepoint();}
+        if(pcc_gc_cycle_full_counter(3)||pcc_gc_collect(0)!=0||py_err_occurred())return 24;
         puts("concurrent view release and scan passed");
     }
     pcc_gc_frame_leave(r);

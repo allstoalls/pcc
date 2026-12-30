@@ -42,13 +42,12 @@ main()
         capture_output=True, text=True, timeout=10,
     )
     assert reference.returncode == 0, reference.stderr
-    for backend in (0,):
-        result = subprocess.run(
-            [str(output)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-            capture_output=True, text=True, timeout=10,
-        )
-        assert result.returncode == 0, result.stderr
-        assert result.stdout == reference.stdout, f"GC{backend}: {result.stdout}"
+    result = subprocess.run(
+        [str(output)], env=dict(os.environ),
+        capture_output=True, text=True, timeout=10,
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == reference.stdout, f"{result.stdout}"
 
 
 def test_bytes_find_start_does_not_retain_search_tails(
@@ -77,7 +76,7 @@ main()
 '''
     output = _compile(tmp_path, source, pcc_runtime_archive)
     result = subprocess.run(
-        [str(output)], env=dict(os.environ, PCC_GC_BACKEND="0"),
+        [str(output)], env=dict(os.environ),
         capture_output=True, text=True, timeout=20,
     )
     assert result.returncode == 0, result.stderr
@@ -128,8 +127,7 @@ main()
     expected = subprocess.run([sys.executable, str(tmp_path / "find_start.py")],
                               capture_output=True, text=True, timeout=10)
     assert expected.returncode == 0, expected.stderr
-    for gc in (0,):
-        result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
-                                env=dict(os.environ, PCC_GC_BACKEND=str(gc)))
-        assert result.returncode == 0, f"GC{gc}: {result.stderr}"
-        assert result.stdout == expected.stdout, f"GC{gc}: {result.stdout}"
+    result = subprocess.run([str(output)], capture_output=True, text=True, timeout=20,
+                            env=dict(os.environ))
+    assert result.returncode == 0, f"{result.stderr}"
+    assert result.stdout == expected.stdout, f"{result.stdout}"

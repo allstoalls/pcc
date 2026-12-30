@@ -125,11 +125,10 @@ def _compile(tmp_path: Path, archive) -> tuple[Path, str]:
 
 def test_method_operands_match_cpython_on_five_collectors(tmp_path: Path, pcc_runtime_archive):
     binary, expected = _compile(tmp_path, pcc_runtime_archive)
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-                             capture_output=True, text=True, timeout=120)
-        assert ran.returncode == 0, f"GC{backend}: " + ran.stderr[-2000:]
-        assert ran.stdout == expected, f"GC{backend}: {ran.stdout}"
+    ran = subprocess.run([str(binary)], env=dict(os.environ),
+                         capture_output=True, text=True, timeout=120)
+    assert ran.returncode == 0, "GC0: " + ran.stderr[-2000:]
+    assert ran.stdout == expected, f"{ran.stdout}"
 
 
 def _ir_text(tmp_path: Path) -> str:

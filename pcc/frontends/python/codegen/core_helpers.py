@@ -262,7 +262,7 @@ class CoreHelperMixin:
             or self._builder_block_is_terminated()
         ):
             return
-        pending = declare_runtime_global(self.module, "pcc_gc_backend4_auto_step_pending")
+        pending = declare_runtime_global(self.module, "pcc_gc_auto_step_pending")
         flag = self.builder.load_atomic(
             pending, "acquire", 4, name=self._fresh("gc.safepoint.pending"),
         )

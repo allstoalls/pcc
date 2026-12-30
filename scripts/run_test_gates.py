@@ -81,7 +81,6 @@ _LONGRUN_WORKLOADS = (
 def _child_env() -> dict[str, str]:
     environment = dict(os.environ)
     environment.pop("LC_ALL", None)
-    environment.pop("PCC_GC_BACKEND", None)
     return environment
 
 

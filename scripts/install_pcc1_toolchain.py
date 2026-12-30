@@ -418,7 +418,6 @@ def verify_bootstrap(first: Path, second: Path):
         "PCC_REPO_ROOT",
         "PCC_RUNTIME_ARCHIVE",
         "PCC_RUNTIME_HIGH",
-        "PCC_GC_BACKEND",
         "PCC_SELF_LINK",
     ):
         if environment.get(key) != build["environment"].get(key):

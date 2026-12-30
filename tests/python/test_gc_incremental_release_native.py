@@ -15,11 +15,11 @@ extern int64_t pcc_py_gc_minor_graph_lock_depth(void);
 extern int64_t pcc_gc_tracked_table_owned_by_current(void);
 extern void pcc_gc_default_table_lock(void);
 extern void pcc_gc_default_table_unlock(void);
-extern void pcc_gc_backend0_full_release(PyObject *);
-extern int64_t pcc_gc_backend0_full_drain_releases(void);
+extern void pcc_gc_cycle_full_release(PyObject *);
+extern int64_t pcc_gc_cycle_full_drain_releases(void);
 extern int64_t pcc_thread_start(void **,void *(*)(void *),void *);
 extern int64_t pcc_thread_join(void *,void **);
-extern int32_t pcc_gc_backend4_auto_step_pending;
+extern int32_t pcc_gc_auto_step_pending;
 static int called,bad,worker_done,order[16],mode;
 typedef struct {PyObject_HEAD int id;} Probe;
 static PyTypeObject ProbeType;
@@ -49,9 +49,9 @@ static void dealloc(PyObject *self) {
         PyObject *fresh=make(3);
         if(!fresh) {bad=1;return;}
         pcc_py_gc_minor_graph_lock();
-        pcc_gc_backend0_full_release(fresh);
+        pcc_gc_cycle_full_release(fresh);
         pcc_py_gc_minor_graph_unlock();
-        if(pcc_gc_backend0_full_drain_releases()!=1) bad=1;
+        if(pcc_gc_cycle_full_drain_releases()!=1) bad=1;
     }
     PyObject_GC_Del(self);
 }
@@ -71,27 +71,27 @@ int main(void) {
         PyObject *a=make(1),*b=make(2);
         if(!a||!b||Py_REFCNT(a)!=1||Py_REFCNT(b)!=1) return 3;
         // Publish two real counted holds and preserve a separate request bit.
-        pcc_gc_backend4_auto_step_pending=2;
+        pcc_gc_auto_step_pending=2;
         if(mode==0) pcc_py_gc_minor_graph_lock();
         else if(mode==1) {while(pcc_stop_the_world()!=0)pcc_thread_safepoint();}
         else pcc_gc_default_table_lock();
-        pcc_gc_backend0_full_release(a);
-        pcc_gc_backend0_full_release(b);
-        if(pcc_gc_backend4_auto_step_pending!=3) return 4;
-        int64_t blocked=pcc_gc_backend0_full_drain_releases();
+        pcc_gc_cycle_full_release(a);
+        pcc_gc_cycle_full_release(b);
+        if(pcc_gc_auto_step_pending!=3) return 4;
+        int64_t blocked=pcc_gc_cycle_full_drain_releases();
         if(blocked!=0||called!=0||Py_REFCNT(a)!=1||Py_REFCNT(b)!=1) return 5;
         if(mode==0) pcc_py_gc_minor_graph_unlock();
         else if(mode==1) {if(pcc_resume_world()!=0)return 6;}
         else pcc_gc_default_table_unlock();
-        int64_t released=pcc_gc_backend0_full_drain_releases();
+        int64_t released=pcc_gc_cycle_full_drain_releases();
         if(released!=2||called!=3||bad||worker_done!=3||order[0]!=2||order[1]!=3||order[2]!=1) return 7;
         printf("mode=%d refused=0 detached=2 callbacks=3 workers=3\n",mode);
-        if(pcc_gc_backend0_full_drain_releases()!=0) return 8;
+        if(pcc_gc_cycle_full_drain_releases()!=0) return 8;
         PyObject *owner=make(4);
         if(!owner) return 9;
         Py_INCREF(owner);
-        pcc_gc_backend0_full_release(owner);
-        if(Py_REFCNT(owner)!=1||pcc_gc_backend0_full_drain_releases()!=0||called!=3) return 10;
+        pcc_gc_cycle_full_release(owner);
+        if(Py_REFCNT(owner)!=1||pcc_gc_cycle_full_drain_releases()!=0||called!=3) return 10;
         Py_DECREF(owner);
         if(called!=4||bad||order[3]!=4||worker_done!=4) return 11;
     }
@@ -111,7 +111,7 @@ def test_actual_incremental_release_guard_and_nested_detach(tmp_path,pcc_runtime
 
 def test_actual_oom_is_fail_stop_not_terminal_drop():
     from tests.python.runtime_body_model import load_functions
-    runtime=Path(__file__).resolve().parents[2]/"pcc/runtime/py/freestanding_gc_backend0_incremental.py"
+    runtime=Path(__file__).resolve().parents[2]/"pcc/runtime/py/freestanding_gc_cycle_incremental.py"
     class Abort(Exception):
         pass
     def abort():

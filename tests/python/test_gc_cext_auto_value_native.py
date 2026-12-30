@@ -7,11 +7,11 @@ PROGRAM = r'''
 #include <stdint.h>
 #include <stdio.h>
 extern int64_t pcc_gc_granule_is_object_start(void *);
-extern int64_t pcc_gc_backend0_full_begin(void);
-extern int64_t pcc_gc_backend0_full_step(void);
-extern int64_t pcc_gc_backend0_full_counter(int64_t);
-extern int64_t pcc_gc_backend0_full_set_concurrent(int64_t);
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_begin(void);
+extern int64_t pcc_gc_cycle_full_step(void);
+extern int64_t pcc_gc_cycle_full_counter(int64_t);
+extern int64_t pcc_gc_cycle_full_set_concurrent(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
 extern void pcc_gc_young_request_set(int64_t);
 extern int32_t pcc_gc_full_finished;
 typedef struct {PyObject_HEAD PyObject *child;} Probe;
@@ -35,24 +35,24 @@ static PyTypeObject Type={PyVarObject_HEAD_INIT(NULL,0)
     .tp_flags=Py_TPFLAGS_DEFAULT|Py_TPFLAGS_HAVE_GC|PCC_TPFLAGS_MANAGED_DEALLOC,
     .tp_traverse=traverse,.tp_clear=clear,.tp_dealloc=dealloc,.tp_new=PyType_GenericNew,};
 static int cycle(int concurrent,int64_t *collected) {
-    pcc_gc_backend0_full_set_concurrent(concurrent);
-    pcc_gc_backend0_full_set_slice_us(100);
-    int64_t initial=pcc_gc_backend0_full_counter(0),batches=pcc_gc_backend0_full_counter(4);
-    if(!pcc_gc_backend0_full_begin())return 1;
+    pcc_gc_cycle_full_set_concurrent(concurrent);
+    pcc_gc_cycle_full_set_slice_us(100);
+    int64_t initial=pcc_gc_cycle_full_counter(0),batches=pcc_gc_cycle_full_counter(4);
+    if(!pcc_gc_cycle_full_begin())return 1;
     for(int i=0;i<1000000;i++){
         int64_t r=0;
-        if(!concurrent||!pcc_gc_backend0_full_counter(5)){
-            if(pcc_gc_backend0_full_counter(3))r=pcc_gc_backend0_full_step();
+        if(!concurrent||!pcc_gc_cycle_full_counter(5)){
+            if(pcc_gc_cycle_full_counter(3))r=pcc_gc_cycle_full_step();
         }else pcc_thread_safepoint();
         if(r==2||(concurrent&&__atomic_exchange_n(&pcc_gc_full_finished,0,__ATOMIC_ACQ_REL))){
             __atomic_store_n(&pcc_gc_full_finished,0,__ATOMIC_RELEASE);
             pcc_gc_young_request_set(3);
-            *collected+=pcc_gc_collect(pcc_gc_backend0_full_counter(3)==0?2:0);
+            *collected+=pcc_gc_collect(pcc_gc_cycle_full_counter(3)==0?2:0);
             pcc_gc_young_request_set(0);
         }
-        if(!pcc_gc_backend0_full_counter(3)&&pcc_gc_backend0_full_counter(0)!=initial){
-            pcc_gc_backend0_full_set_concurrent(0);
-            if(concurrent&&pcc_gc_backend0_full_counter(4)<=batches)return 3;
+        if(!pcc_gc_cycle_full_counter(3)&&pcc_gc_cycle_full_counter(0)!=initial){
+            pcc_gc_cycle_full_set_concurrent(0);
+            if(concurrent&&pcc_gc_cycle_full_counter(4)<=batches)return 3;
             return 0;
         }
     }

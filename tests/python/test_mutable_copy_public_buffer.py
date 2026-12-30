@@ -64,7 +64,7 @@ def test_mutable_leaf_copy_public_buffer(tmp_path, python_program_compiler, pcc_
                             runtime_archive=str(pcc_runtime_archive), object_inputs=(str(helper),))
     rows = {'cpython': oracle.stdout}
     for mode in range(5):
-        env = dict(os.environ, PCC_GC_BACKEND=str(mode))
+        env = dict(os.environ)
         env.pop('PCC_GC_TRACING_ONLY', None)
         env.pop('PCC_GC4_TRACING_ONLY', None)
         out = subprocess.run([str(exe)], env=env, capture_output=True, text=True, timeout=12)

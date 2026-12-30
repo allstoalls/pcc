@@ -13,10 +13,10 @@ def test_current_projection():
 
 
 @pytest.mark.parametrize("file,old,new",[
-    ("freestanding_gc_backend0_collector.py",
+    ("freestanding_gc_cycle_collector.py",
      'atomic_load_i32(collecting_slot, 0, "acquire")',
      'load_i32(collecting_slot, 0)'),
-    ("freestanding_gc_backend0_incremental.py",
+    ("freestanding_gc_cycle_incremental.py",
      'atomic_store_i32(global_addr("pcc_gc_full_handover_active"), 0, 1, "release")',
      'atomic_store_i32(global_addr("pcc_gc_full_handover_active"), 0, 0, "release")'),
     ("freestanding_gc_tracking.py",
@@ -52,8 +52,8 @@ def test_actual_aarch64_admission_flag_ordering(tmp_path):
     from pcc.backend.self_backend_dispatch import emit_self_asm
     from pcc.tools.ir_to_obj import emit_object
     triple="aarch64-unknown-linux-gnu"
-    for module,entry in (("freestanding_gc_backend0_collector","pcc_gc_backend0_collect_impl"),
-                         ("freestanding_gc_backend0_incremental","pcc_gc_backend0_full_concurrent_batch")):
+    for module,entry in (("freestanding_gc_cycle_collector","pcc_gc_cycle_collect_impl"),
+                         ("freestanding_gc_cycle_incremental","pcc_gc_cycle_full_concurrent_batch")):
         ir=tmp_path/(module+".ll")
         compile_python(str(extract.ROOT/(module+".py")),str(ir),
                        emit_llvm_only=True,python_library=True,backend="self",target_triple=triple)

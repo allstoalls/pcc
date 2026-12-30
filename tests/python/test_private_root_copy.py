@@ -118,14 +118,13 @@ def test_private_copy_native_callbacks_exceptions_and_finalizers(
     python_program_compiler(str(source), str(binary), backend="self",
                             ir_scaffold_mode="on",
                             runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        run = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=30,
-            env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)),
-        )
-        assert (run.returncode, run.stdout, run.stderr) == (
-            0, "PRIVATE_ROOT_CALLBACKS_OK\n", "",
-        ), backend
+    run = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=30,
+        env=dict(os.environ, PATH="/nonexistent"),
+    )
+    assert (run.returncode, run.stdout, run.stderr) == (
+        0, "PRIVATE_ROOT_CALLBACKS_OK\n", "",
+    )
 
 
 BORROWED_MOVEMENT_IR = r'''

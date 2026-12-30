@@ -83,7 +83,6 @@ class ReleaseModel(Model):
             atomic_fence=lambda order: self.audit.append(("fence", order)),
             pcc_platform_abort=lambda: (_ for _ in ()).throw(RuntimeError("abort")),
             atomic_rmw_i32=self.atomic_and,
-            pcc_gc_forwarding_index_find=self.find_forwarding,
             py_incref=lambda value: self.refcount("incref", value),
             py_decref=lambda value: self.refcount("decref", value),
         )

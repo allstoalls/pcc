@@ -6,4 +6,4 @@ from tests.python.package_environment_profile_contract import (
 
 
 def test_package_environment_invariant_under_gc0(tmp_path):
-    assert_profile_environment_invariance(tmp_path, {"PCC_GC_BACKEND": "0"})
+    assert_profile_environment_invariance(tmp_path, {})

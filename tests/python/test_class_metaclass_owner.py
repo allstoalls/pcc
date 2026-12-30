@@ -45,7 +45,6 @@ class RelationMemory:
             is_tagged_int=lambda value: 0,
             null=lambda: 0,
             ptr_add=lambda value, offset: value + offset,
-            pcc_gc_note_relocation_read=lambda value: value,
             pcc_gc_load_ptr=lambda owner, slot: self.words.get(slot, 0),
             load_ptr=lambda owner, offset: self.words.get(owner + offset, 0),
             load_i32=lambda owner, offset: self.words.get(owner + offset, 0),

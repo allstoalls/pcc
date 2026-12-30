@@ -120,9 +120,8 @@ def compiled_numeric_guard(tmp_path_factory):
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("backend", (0,))
-def test_native_dynamic_numeric_methods_match_cpython(compiled_numeric_guard, backend):
+def test_native_dynamic_numeric_methods_match_cpython(compiled_numeric_guard):
     binary, expected = compiled_numeric_guard
     result = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                            env=dict(os.environ, PCC_GC_BACKEND=str(backend)))
+                            env=dict(os.environ))
     assert (result.returncode, result.stdout, result.stderr) == (0, expected, "")

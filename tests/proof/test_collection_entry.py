@@ -27,7 +27,7 @@ def runtime_with(folder, name, old, new):
         if path.name != name:
             (folder / path.name).symlink_to(path)
     text = (RUNTIME / name).read_text("utf-8")
-    marker = '@c_abi_export("pcc_gc_backend0_collect_impl")'
+    marker = '@c_abi_export("pcc_gc_cycle_collect_impl")'
     if name == COLLECTOR and text.count(old) != 1 and marker in text:
         prefix, body = text.split(marker, 1)
         assert body.count(old) == 1, body.count(old)
@@ -141,9 +141,9 @@ def check_with_facts(source):
      "        atomic_store_i32(collecting_slot, 0, 0, \"release\")\n        depth: i64 = pcc_thread_world_release_held()\n", "ends_before_the_world_runs"),
     (COLLECTOR, "    pcc_thread_world_reacquire_held(depth)\n",
      "    atomic_store_i32(collecting_slot, 0, 1, \"release\")\n        pcc_thread_world_reacquire_held(depth)\n", "keeps_it_while_finalizers_run"),
-    (COLLECTOR, '@c_abi_export("pcc_gc_backend0_collect_impl")',
+    (COLLECTOR, '@c_abi_export("pcc_gc_cycle_collect_impl")',
      'def again():\n    other = global_addr("py_gc_collecting")\n    store_i32(other, 0, 0)\n\n'
-     '@c_abi_export("pcc_gc_backend0_collect_impl")', "nobody_else_writes"),
+     '@c_abi_export("pcc_gc_cycle_collect_impl")', "nobody_else_writes"),
     (COLLECTOR, "    atomic_store_i32(collecting_slot, 0, 1, \"release\")\n",
      "    atomic_store_i32(collecting_slot, 0, 1, \"release\")\n    pcc_resume_world()\n", "ends_before_the_world_runs"),
     (COLLECTOR, "    atomic_store_i32(collecting_slot, 0, 1, \"release\")\n",

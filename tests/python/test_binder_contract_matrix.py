@@ -298,11 +298,10 @@ def test_binder_contract_native_five_gc(tmp_path, monkeypatch, cell_id):
     compile_python_multi(files, str(binary), module_names=names, entry_module=LAUNCHER_MODULE,
                          backend="self", ir_scaffold_mode="on",
                          runtime_archive=str(archive))
-    for backend in (0,):
-        environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/usr/bin/false",
-                           PCC_HOST_PCC="/usr/bin/false", PCC_GC_BACKEND=str(backend))
-        environment.pop("LC_ALL", None)
-        result = subprocess.run([str(binary)], env=environment, capture_output=True, text=True, timeout=20)
-        assert result.returncode == 0, (cell_id, backend, result.stdout, result.stderr)
-        assert result.stdout == "BINDER_CONTRACT_OK\n", (cell_id, backend, result.stdout)
-        assert result.stderr == "", (cell_id, backend, result.stderr)
+    environment = dict(os.environ, PATH="", PCC_HOST_PYTHON="/usr/bin/false",
+                       PCC_HOST_PCC="/usr/bin/false")
+    environment.pop("LC_ALL", None)
+    result = subprocess.run([str(binary)], env=environment, capture_output=True, text=True, timeout=20)
+    assert result.returncode == 0, (cell_id, result.stdout, result.stderr)
+    assert result.stdout == "BINDER_CONTRACT_OK\n", (cell_id, result.stdout)
+    assert result.stderr == "", (cell_id, result.stderr)

@@ -379,7 +379,7 @@ def test_windows_c_exit_lifecycle_executes(tmp_path, explicit_owned_runtime,
 
 @pytest.mark.integration
 @pytest.mark.pcc_gate(probe=lambda: sys.platform == "win32" and platform.machine().lower() in ("amd64", "x86_64"))
-def test_windows_managed_atexit_keeps_runtime_alive_five_collectors(
+def test_windows_managed_atexit_keeps_runtime_alive(
     tmp_path, explicit_owned_runtime, capfd,
 ):
     from pcc.frontends.python.pipeline import compile_python
@@ -402,7 +402,7 @@ live = []
 
 @c_abi_typed_export("windows_managed_exit_callback", "void", ())
 def callback() -> None:
-    assert collector() == int(os.environ["PCC_GC_BACKEND"])
+    assert collector() == 0
     payload = live[0]
     assert payload[0] == "live frame" and payload[1]["answer"] == 41
     allocated = [payload[1]["answer"] + 1, "allocated in callback"]
@@ -414,7 +414,7 @@ def callback() -> None:
 def main():
     payload = ["live frame", {"answer": 41}]
     live.append(payload)
-    assert collector() == int(os.environ["PCC_GC_BACKEND"])
+    assert collector() == 0
     assert register(function_addr("windows_managed_exit_callback")) == 0
     gc.collect()
     assert payload[1]["answer"] == 41
@@ -437,14 +437,13 @@ main()
         (tmp_path / "compile.stdout").write_text(captured.out)
         (tmp_path / "compile.stderr").write_text(captured.err)
     executions = []
-    for backend in (0,):
-        result = run_process_group_timeout(
-            [str(executable)],
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)), timeout=10,
-        )
-        executions.append({"collector": backend, "returncode": result.returncode,
-                           "stdout": result.stdout, "stderr": result.stderr})
-        (tmp_path / "managed-executions.json").write_text(json.dumps(executions, indent=2) + "\n")
-        assert (result.returncode, result.stdout, result.stderr) == (
-            37, "ATEXIT_FRAME_LIVE\nATEXIT_MANAGED_OK\n", "",
-        )
+    result = run_process_group_timeout(
+        [str(executable)],
+        env=dict(os.environ), timeout=10,
+    )
+    executions.append({"collector": 0, "returncode": result.returncode,
+                       "stdout": result.stdout, "stderr": result.stderr})
+    (tmp_path / "managed-executions.json").write_text(json.dumps(executions, indent=2) + "\n")
+    assert (result.returncode, result.stdout, result.stderr) == (
+        37, "ATEXIT_FRAME_LIVE\nATEXIT_MANAGED_OK\n", "",
+    )

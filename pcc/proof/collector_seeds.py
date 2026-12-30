@@ -17,7 +17,7 @@ from pcc.proof.collector_refinement import (
     Clear, Frame, Indexed, Layout, Reads, Scratched, branch, count_of, covered, look, otherwise, reads_count, reads_flags,
     reads_ptr, state_of, step, true_is_false,
 )
-from pcc.proof.collector_source import pcc_gc_backend0_mark_reachable, recheck_batch_loop3
+from pcc.proof.collector_source import pcc_gc_cycle_mark_reachable, recheck_batch_loop3
 from pcc.proof.collector_verdict import listed
 from pcc.proof.memory import (
     At, Bits, Count, Done, Flags, Link, Memory, Null, Out, Ptr, State, World, bind, flags_and, flags_zero, load_i32,
@@ -52,7 +52,7 @@ def ask(m: Memory, node: Ptr, o: Ptr, count: Int) -> Out[Bool]:
 
 def act(fuel: Nat, w: World, m: Memory, o: Ptr, go: Bool) -> Out[Unit]:
     return (
-        bind(pcc_gc_backend0_mark_reachable(fuel, w, m, o), lambda m: lambda _: Done(m, Tt())) if go else Done(m, Tt())
+        bind(pcc_gc_cycle_mark_reachable(fuel, w, m, o), lambda m: lambda _: Done(m, Tt())) if go else Done(m, Tt())
     )
 
 

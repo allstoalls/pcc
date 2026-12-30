@@ -10,13 +10,12 @@ def _execute(source, tmp_path, compiler, runtime):
     binary = tmp_path / "from_bytes_owner"
     compiler(str(path), str(binary), backend="self",
              runtime_archive=str(runtime))
-    for backend in (0,):
-        result = subprocess.run(
-            [str(binary)], capture_output=True, text=True, timeout=15,
-            env=dict(os.environ, PCC_GC_BACKEND=str(backend)),
-        )
-        assert result.returncode == 0, (backend, result.stdout, result.stderr)
-        yield backend, result.stdout
+    result = subprocess.run(
+        [str(binary)], capture_output=True, text=True, timeout=15,
+        env=dict(os.environ),
+    )
+    assert result.returncode == 0, (result.stdout, result.stderr)
+    yield 0, result.stdout
 
 
 def test_from_bytes_releases_slice_and_byteorder_temporaries(

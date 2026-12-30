@@ -146,8 +146,7 @@ def test_cross_module_large_integer_native(tmp_path, monkeypatch, pcc_runtime_ar
                          module_names=["provider", "consumer"], entry_module="consumer",
                          backend="self", ir_scaffold_mode="on",
                          runtime_archive=str(pcc_runtime_archive))
-    for backend in (0,):
-        ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
-                             env=dict(os.environ, PATH="/nonexistent", PCC_GC_BACKEND=str(backend)))
-        assert ran.returncode == 0, (backend, ran.stdout, ran.stderr)
-        assert ran.stdout == "CROSS_MODULE_INT_ABI_OK\n"
+    ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=20,
+                         env=dict(os.environ, PATH="/nonexistent"))
+    assert ran.returncode == 0, (ran.stdout, ran.stderr)
+    assert ran.stdout == "CROSS_MODULE_INT_ABI_OK\n"

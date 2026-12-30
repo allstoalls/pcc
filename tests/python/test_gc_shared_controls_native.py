@@ -6,7 +6,7 @@ SOURCE=r'''
 #include "py_runtime.h"
 #include <stdint.h>
 #include <stdio.h>
-extern int64_t pcc_gc_backend0_full_set_slice_us(int64_t);
+extern int64_t pcc_gc_cycle_full_set_slice_us(int64_t);
 extern int64_t pcc_thread_start(void **,void *(*)(void *),void *);
 extern int64_t pcc_thread_join(void *,void **);
 
@@ -19,7 +19,7 @@ static void *setter(void *arg) {
     while(!__atomic_load_n(&stop,__ATOMIC_ACQUIRE)) {
         int current=__atomic_load_n(&epoch,__ATOMIC_ACQUIRE);
         if(current==last) {pcc_thread_safepoint();continue;}
-        observed[id]=pcc_gc_backend0_full_set_slice_us(id==0?11:22);
+        observed[id]=pcc_gc_cycle_full_set_slice_us(id==0?11:22);
         if(id==0) {
             py_gc_enable();py_gc_set_threshold(1000,10,20);
         } else {
@@ -38,18 +38,18 @@ int main(void) {
     while(!__atomic_load_n(&ready[0],__ATOMIC_ACQUIRE)||!__atomic_load_n(&ready[1],__ATOMIC_ACQUIRE))
         pcc_thread_safepoint();
     for(int e=1;e<=200;e++) {
-        pcc_gc_backend0_full_set_slice_us(7);
+        pcc_gc_cycle_full_set_slice_us(7);
         __atomic_store_n(&epoch,e,__ATOMIC_RELEASE);
         while(__atomic_load_n(&finished[0],__ATOMIC_ACQUIRE)!=e||
               __atomic_load_n(&finished[1],__ATOMIC_ACQUIRE)!=e) {
-            int64_t gate=pcc_gc_backend0_full_set_slice_us(-1);
+            int64_t gate=pcc_gc_cycle_full_set_slice_us(-1);
             if(gate!=7&&gate!=11&&gate!=22)return 3;
             pcc_thread_safepoint();
         }
-        int64_t final=pcc_gc_backend0_full_set_slice_us(-1);
+        int64_t final=pcc_gc_cycle_full_set_slice_us(-1);
         if(!((observed[0]==7&&observed[1]==11&&final==22)||
              (observed[1]==7&&observed[0]==22&&final==11)))return 4;
-        if(pcc_gc_backend0_full_set_slice_us(-1)!=final)return 5;
+        if(pcc_gc_cycle_full_set_slice_us(-1)!=final)return 5;
         int64_t enabled=py_gc_is_enabled();
         int64_t t0=py_gc_get_threshold(0),t1=py_gc_get_threshold(1),t2=py_gc_get_threshold(2);
         // Independently published control words, not one tuple transaction.
