@@ -545,10 +545,13 @@ def _exit_42_object():
 
 @pytest.mark.integration
 def test_native_deferred_link_plan_executes_under_all_collectors(
-    tmp_path, python_program_compiler, pcc_runtime_archive,
+    tmp_path, compiler_program_compiler, pcc_runtime_archive,
 ):
     helper = tmp_path / "native-deferred"
-    python_program_compiler(
+    # Compile the unchanged entry from the compiler package root. Running
+    # it as a script in frontends/python puts that directory's types.py
+    # ahead of the standard library, unlike the compiler's own entry.
+    compiler_program_compiler(
         str(Path(driver.__file__)), str(helper), backend="self",
         runtime_archive=str(pcc_runtime_archive),
     )
