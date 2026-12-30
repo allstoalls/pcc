@@ -643,7 +643,7 @@ def test_pcc_self_link_accepts_object_only_multi_module_input(
     assert image[offset] == 0xE8
     helper = entry + 5 + struct.unpack_from("<i", image, offset + 1)[0]
     assert image[_file_offset(image, helper, 6):][:6] == b"\xb8\x2a\0\0\0\xc3"
-    assert output.stat().st_mode & 0o111
+    assert sys.platform == "win32" or output.stat().st_mode & 0o111
     assert (first.read_bytes(), second.read_bytes()) == inputs_before
 
 
@@ -711,7 +711,7 @@ def test_pcc_self_link_accepts_indexed_internal_asm_inputs_separately(
         assert image[offset] == 0xE8
         entry += 5 + struct.unpack_from("<i", image, offset + 1)[0]
     assert image[_file_offset(image, entry, 6):][:6] == b"\xb8\x25\0\0\0\xc3"
-    assert output.stat().st_mode & 0o111
+    assert sys.platform == "win32" or output.stat().st_mode & 0o111
 
 
 def test_pcc_self_link_passes_the_stable_output_as_incremental_patch_base(
@@ -1418,7 +1418,7 @@ def test_pcc_link_driver_patches_a_prior_artifact_to_exact_target_bytes(
     assert previous.read_bytes() == old_image
     assert changed_chunks == 1
     assert patched_bytes == chunk
-    assert output.stat().st_mode & 0o111
+    assert sys.platform == "win32" or output.stat().st_mode & 0o111
 
 
 def test_pcc_link_driver_publishes_a_fresh_non_mmap_inode(

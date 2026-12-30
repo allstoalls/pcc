@@ -24,7 +24,9 @@ def _load(path):
 
 @pytest.fixture
 def provider():
-    return _load(STDLIB / "_subprocess_windows.py")
+    module = _load(STDLIB / "_subprocess_windows.py")
+    module._errno_public = lambda number: number
+    return module
 
 
 @pytest.mark.parametrize("image, valid", [

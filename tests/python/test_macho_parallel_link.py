@@ -307,6 +307,18 @@ def test_positional_writer_preserves_seed_gaps_cursor_and_descriptor(tmp_path, j
         assert not stream.closed and os.fstat(descriptor).st_size == 0
 
 
+def test_a_host_without_positional_writes_writes_the_regions_in_order(tmp_path, monkeypatch):
+    from pcc.backend import macho_parallel
+
+    monkeypatch.setattr(macho_parallel.sys, "platform", "win32")
+    with (tmp_path / "ordered").open("w+b") as stream:
+        stream.write(b"abcdefghijklmnop")
+        macho_parallel.write_file_output(stream, 14, [OutputRegion(11, b"end"), OutputRegion(2, b"XY")])
+        assert stream.tell() == 16
+        stream.seek(0)
+        assert stream.read() == b"abXYefghijkend"
+
+
 @POSIX_HOST
 def test_positional_writer_rejects_actual_append_flag_before_mutation(tmp_path):
     import os

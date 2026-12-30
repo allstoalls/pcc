@@ -181,8 +181,9 @@ def run_assembler(command, **options):
     Its arm64 assembly is written for pcc's own assembler, whose directives
     match Darwin's; on Linux that assembler writes the ELF object. There clang
     must also inline atomics instead of calling libgcc's helpers. The x86-64
-    assembly carries ELF symbol directives on every system, so on Windows too
-    pcc's assembler writes the object.
+    assembly names thread storage as GNU's assembler does, which clang does not
+    read, and carries ELF symbol directives on every system. So on Linux and on
+    Windows pcc's assembler writes that object too.
     """
     if sys.platform == "win32":
         source = next(part for part in command if part.endswith((".s", ".ll", ".c")))
@@ -198,6 +199,13 @@ def run_assembler(command, **options):
             return subprocess.CompletedProcess(command, 0, "", "")
     if sys.platform == "linux" and platform.machine() not in ("aarch64", "arm64"):
         for index, part in enumerate(command):
+            if part.endswith(".s"):
+                from pcc.backend.target_objects import encode_assembly_object
+                from pcc.frontends.python.pipeline_targets import host_target_triple
+
+                Path(command[command.index("-o") + 1]).write_bytes(
+                    encode_assembly_object(Path(part).read_text(encoding="utf-8"), host_target_triple()))
+                return subprocess.CompletedProcess(command, 0, "", "")
             if part.endswith(".ll"):
                 # The names clang 18 knows. Later versions still read them.
                 text = Path(part).read_text(encoding="utf-8")

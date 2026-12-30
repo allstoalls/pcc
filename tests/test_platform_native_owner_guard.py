@@ -228,6 +228,9 @@ def _model_run(tmp_path, monkeypatch, *, image, windows=False, native=True, publ
         ),
     )
     monkeypatch.setattr(watchdog, "_tree_sample", sample)
+    if not windows:
+        # A Windows host runs the POSIX model as well and has no such signal.
+        monkeypatch.setattr(watchdog.signal, "SIGKILL", 9, raising=False)
     monkeypatch.setattr(watchdog, "WindowsJob", Job)
     monkeypatch.setattr(watchdog, "_publish_windows_root_guard", lambda *args: None)
     log = tmp_path / "model.log"

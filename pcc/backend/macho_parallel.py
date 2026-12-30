@@ -21,6 +21,7 @@ positive ``PCC_MACHO_LINK_JOBS`` value supplies an explicit worker bound.
 from __future__ import annotations
 
 import os
+import sys
 import threading
 from dataclasses import dataclass
 from typing import BinaryIO, Callable, Sequence, TypeVar, cast
@@ -469,6 +470,22 @@ def materialize_output(
     return bytes(materialize_output_buffer(size, regions, jobs=jobs))
 
 
+def _write_file_in_order(file: BinaryIO, size: int, regions) -> None:
+    try:
+        cursor = file.tell()
+        file.truncate(size)
+        for chunk in _output_chunks(regions):
+            file.seek(chunk.destination)
+            file.write(chunk.source[chunk.source_start:chunk.source_end])
+        file.flush()
+        os.fsync(file.fileno())
+        file.seek(cursor)
+    except (OSError, ValueError) as exc:
+        raise ParallelLinkError(
+            "could not write the file-backed Mach-O output file"
+        ) from exc
+
+
 def write_file_output(
     file: BinaryIO,
     size: int,
@@ -484,10 +501,15 @@ def write_file_output(
     The descriptor must be seekable and open for read/write without O_APPEND.
     Workers use the same frozen contiguous partition as buffer publication,
     with at most two 1 MiB slices per active worker and no image-sized copy.
+    Windows has no positional write: there one writer moves the cursor and
+    puts it back.
     """
+    validated = _validated_regions(size, regions)
+    if sys.platform == "win32":
+        _write_file_in_order(file, size, validated)
+        return
     import fcntl
 
-    validated = _validated_regions(size, regions)
     chunks = _output_chunks(validated)
     worker_count = resolve_link_jobs(len(chunks), size, requested=jobs)
     try:
