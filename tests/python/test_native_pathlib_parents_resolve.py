@@ -6,10 +6,7 @@ missing names became CPython fallbacks in that module's top-level code -- and
 module-level code is outside the strict no-libpython stub projection, which
 failed the whole self-host compile.
 
-``resolve`` does not follow symlinks: there is no native ``realpath`` yet, so
-it is ``absolute()`` plus ``normpath``.  That narrowing is deliberate and is
-the same kind already documented on ``is_file``/``is_dir``; the callers in
-this tree want an absolute root, not link identity.
+``resolve`` follows symlinks, as CPython does.
 """
 
 from __future__ import annotations
@@ -145,12 +142,7 @@ def test_package_inspect_module_init_needs_no_libpython():
     assert os.path.basename(str(path)) == "inspect.py"
 
 
-def test_resolve_does_not_follow_symlinks(tmp_path):
-    """The documented narrowing, pinned so it cannot be mistaken for working.
-
-    ``Path.resolve`` is ``absolute()`` + ``normpath``; there is no native
-    ``realpath``.  CPython returns the link target.
-    """
+def test_resolve_follows_symlinks(tmp_path):
     from pcc.frontends.python.pipeline import compile_python
 
     target = tmp_path / "real"
@@ -186,8 +178,4 @@ def test_resolve_does_not_follow_symlinks(tmp_path):
         timeout=180,
         check=True,
     )
-    # pcc keeps the link path; CPython reports the target. On Windows both
-    # ask the file system for the final path.
-    assert run.stdout.strip() == str(target.resolve() if sys.platform == "win32" else link)
-    assert reference.stdout.strip() == str(target.resolve())
-    assert run.stdout != reference.stdout
+    assert run.stdout == reference.stdout == str(target.resolve()) + "\n"

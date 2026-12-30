@@ -50,6 +50,7 @@ int main(void) {
 )
 
 
+@pytest.mark.pcc_gate(platforms=("darwin", "linux"))  # Windows frames have no run-time sized part
 @pytest.mark.parametrize("name,source,expected", PROGRAMS, ids=[row[0] for row in PROGRAMS])
 def test_repeated_declarations_reuse_their_storage(name, source, expected, tmp_path):
     unit = TranslationUnit(name="main.c", path=str(tmp_path / "main.c"), source=source)

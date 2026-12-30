@@ -5,6 +5,8 @@ N4659 [stmt.return]/2, [dcl.init.list]/3,7, [dcl.fct.def.general]/8, [dcl.fct]/5
 Every use of `__func__` in one function names the same array. GAPS are valid C++17 that stays diagnosed; INVALID must be
 rejected by both compilers.
 """
+import sys
+
 import pytest
 
 from pcc.frontends.cpp import CppDiagnostic, CppParser
@@ -267,6 +269,8 @@ def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expect
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
+    if sys.platform != 'darwin':  # libstdc++ has other names for its own types than libc++
+        source = ''.join(line for line in source.splitlines(True) if '"std::vector<std::string>"' not in line)
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 

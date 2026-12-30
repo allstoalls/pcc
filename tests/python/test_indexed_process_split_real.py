@@ -42,7 +42,7 @@ def _counted_root_witness(obj, module):
     owners = {
         "indexed_split_leaf": (
             "user_indexed_split_leaf_bump",
-            ("pcc_gc_clear_root", "pcc_gc_root_move", "py_cleanup_one_root_preserving_exception"),
+            ("pcc_gc_clear_root", "pcc_gc_clear_owned_root", "py_cleanup_one_root_preserving_exception"),
         ),
         "indexed_split_entry": (
             "user_indexed_split_entry_choose",
@@ -74,7 +74,7 @@ def _negative_counted_root_witness(obj, module):
     from pcc.backend.elf_x86_64 import R_X86_64_PLT32, SHN_UNDEF
 
     witness = _counted_root_witness(obj, module)
-    missing = "pcc_gc_root_move" if module == "indexed_split_leaf" else "py_list_from_owned_roots"
+    missing = "pcc_gc_clear_owned_root" if module == "indexed_split_leaf" else "py_list_from_owned_roots"
     owner, = [symbol for symbol in obj.symbols
               if symbol.name == witness["owner"] and symbol.section_index != SHN_UNDEF]
     index = owner.section_index - 1

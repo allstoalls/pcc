@@ -411,7 +411,8 @@ def test_programs_run_natively_with_owned_compile_assemble_and_link(name, tmp_pa
 
 @pytest.mark.parametrize('name', ('names', 'buffers'))
 @pytest.mark.xdist_group(name='cpp-darwin-native')
-@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+# The expected texts are those of libc++abi; libstdc++ writes some of them differently.
+@pytest.mark.pcc_gate(platforms=('darwin',), unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_library_gives_the_same_text(name, tmp_path):
     source, expected = PROGRAMS[name]
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected

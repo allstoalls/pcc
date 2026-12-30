@@ -34,10 +34,11 @@ _POSIX = pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_os_program_matches_cpython(name, tmp_path, pcc_runtime_archive, python_program_compiler):
     source = tmp_path / ("os_" + name + "_program.py")
     source.write_text((_FIXTURES / ("os_" + name + ".py")).read_text(encoding="utf-8"), encoding="utf-8")
-    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=120)
-    assert expected.returncode == 0, expected.stderr
     binary = tmp_path / ("os_" + name)
     python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    # After the compiler, whose reads can still move the access times that the program prints.
+    expected = subprocess.run([sys.executable, str(source)], capture_output=True, text=True, timeout=120)
+    assert expected.returncode == 0, expected.stderr
     ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=120)
     assert (ran.returncode, ran.stdout, ran.stderr) == (0, expected.stdout, expected.stderr)
 
