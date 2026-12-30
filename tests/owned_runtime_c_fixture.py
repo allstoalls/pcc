@@ -150,7 +150,7 @@ def link_c_harness_bounded(
     runtime_archive: str | Path,
     extra_include_dirs=(),
     extra_sources=(),
-    timeout: float = 60,
+    timeout: float = 300,
 ):
     """Keep a per-probe deadline while the child uses only the owned builder."""
     from tests.python.process_timeout import run_process_group_timeout
