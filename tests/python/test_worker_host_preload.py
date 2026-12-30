@@ -33,6 +33,15 @@ def test_manifest_boundary(tmp_path):
     assert not preload._worker_spec([sys.executable, "-m", "pcc", preload._WORKER, "missing"])
 
 
+def test_private_graph_is_checked_before_a_worker_can_be_preloaded(tmp_path, monkeypatch):
+    monkeypatch.setattr(workers, "_SHARED_TABLE_MIN_CHARS", 1)
+    argv = _manifest(tmp_path, _batch=workers.WorkerManifestBatch())
+    assert preload._worker_spec(argv)
+    table, = tmp_path.glob("*.table")
+    table.write_bytes(b"invalid")
+    assert not preload._worker_spec(argv)
+
+
 def test_host_import_excluded_from_native_closure():
     from pcc.frontends.python.pipeline_dependency_closure import _package_import_targets
     source = Path(pool.__file__)

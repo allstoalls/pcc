@@ -28,15 +28,19 @@ def _stable_env(env):
 
 
 def _worker_spec(argv):
-    """Only the ordinary singleton CPython direct-object manifest v4 route."""
+    """Only ordinary singleton CPython direct-object manifests."""
     if (len(argv) != 5 or argv[1:4] != ["-m", "pcc", _WORKER]
             or os.path.realpath(argv[0]) != os.path.realpath(sys.executable)):
         return False
     try:
-        from pcc.frontends.python.pipeline_frontend_workers import read_worker_manifest
+        from pcc.frontends.python.pipeline_frontend_workers import (
+            WORKER_MANIFEST_V4,
+            WORKER_MANIFEST_V6,
+            read_worker_manifest,
+        )
 
         with open(argv[-1], encoding="utf-8") as f:
-            if f.readline().rstrip("\r\n") != "pcc.frontends.python.codegen_worker.v4":
+            if f.readline().rstrip("\r\n") not in (WORKER_MANIFEST_V4, WORKER_MANIFEST_V6):
                 return False
         manifest = read_worker_manifest(argv[-1])
         return (manifest.get("job_kind") == "codegen"

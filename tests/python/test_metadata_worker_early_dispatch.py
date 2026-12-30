@@ -7,19 +7,22 @@ from pathlib import Path
 import subprocess
 import sys
 
+import pytest
+
 from pcc.frontends.python import pipeline_frontend_workers as workers
 from pcc.frontends.python.pipeline_frontend_metadata_worker import (
     try_run_owned_metadata_worker,
 )
 
 
-def _manifest(tmp_path, kind, source_dir, *, exports="", ast_dir=None, indices=(0, 1)):
+def _manifest(tmp_path, kind, source_dir, *, exports="", ast_dir=None, indices=(0, 1), shared=False):
     tmp_path.mkdir()
     if ast_dir is None:
         ast_dir = tmp_path / "ast"
         ast_dir.mkdir()
     path = tmp_path / "worker.manifest"
-    workers.write_worker_manifest(
+    write = workers.WorkerManifestBatch().write if shared else workers.write_worker_manifest
+    write(
         str(path), str(tmp_path / "result.tsv"), str(tmp_path), str(exports),
         str(ast_dir), [str(source_dir / "a.py"), str(source_dir / "b.py")],
         ["pkg.a", "pkg.b"], list(indices), entry_module="pkg.a",
@@ -65,7 +68,9 @@ def _outputs(root):
     }
 
 
-def test_owned_export_and_checkpoint_sidecar_bytes_match(tmp_path):
+@pytest.mark.parametrize("shared", [False, True])
+def test_owned_export_and_checkpoint_sidecar_bytes_match(tmp_path, monkeypatch, shared):
+    monkeypatch.setattr(workers, "_SHARED_TABLE_MIN_CHARS", 1)
     sources = tmp_path / "sources"
     sources.mkdir()
     (sources / "a.py").write_text(
@@ -76,7 +81,10 @@ def test_owned_export_and_checkpoint_sidecar_bytes_match(tmp_path):
         old = tmp_path / ("old-" + str(checkpoint))
         fast = tmp_path / ("fast-" + str(checkpoint))
         for root, early in ((old, False), (fast, True)):
-            r = _run(_manifest(root, "export", sources), fast=early, checkpoint=checkpoint)
+            path = _manifest(root, "export", sources, shared=shared and early)
+            if early and shared:
+                assert path.read_text().splitlines()[0] == workers.WORKER_MANIFEST_V6
+            r = _run(path, fast=early, checkpoint=checkpoint)
             assert r.returncode == 0, r.stderr
         assert _outputs(old) == _outputs(fast)
 

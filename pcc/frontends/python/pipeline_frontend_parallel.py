@@ -794,6 +794,7 @@ def build_shared_exports(
             ir_scaffold_mode=ir_scaffold_mode,
             verbose=verbose,
             job_kind="export",
+            standalone=bool(os.environ.get("PCC_STAGE2_EXPORT_EVIDENCE_DIR")),
         )
         _retain_stage2_export_manifest(manifest_path, module_names, chunk, worker_prefix)
         manifest_paths.append(manifest_path)
@@ -2081,6 +2082,13 @@ def compile_parallel_uncached(
                     checkpoint_skip_masks[worker_index]
                     if checkpoint_root else ()
                 ),
+                # These consumers retain, hash or transfer the self-contained
+                # manifest independently of the temporary worker directory.
+                standalone=bool(
+                    stage2_checkpoint_root or deferred_codegen_plan or host_indexed_split
+                    or input_receipt_invocation is not None
+                    or os.environ.get("PCC_STAGE2_WORKER_CPU_ASM_DIR")
+                ),
             )
             if input_receipt_invocation is not None:
                 from pcc.backend.indexed_input_receipts import attach_manifest
@@ -2178,6 +2186,7 @@ def compile_parallel_uncached(
                     sibling_inits=sibling_inits,
                     ir_scaffold_mode=ir_scaffold_mode,
                     verbose=verbose,
+                    standalone=True,
                 )
                 if input_receipt_invocation is not None:
                     from pcc.backend.indexed_input_receipts import attach_manifest

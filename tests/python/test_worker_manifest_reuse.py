@@ -1,4 +1,4 @@
-"""Worker graph reuse is local to a batch and preserves the v4/v5 wire."""
+"""Large private worker graphs can share a table. Replay inputs stay self-contained."""
 
 import hashlib
 import os
@@ -110,6 +110,88 @@ def test_admission_still_hashes_each_real_input(tmp_path, monkeypatch):
             hashlib.sha256(path.read_bytes()).hexdigest() for path in (manifests[index], sources[index]))
 
 
+def test_large_private_workers_share_a_checked_graph_across_phases(tmp_path):
+    """Singleton work must not write one complete source graph per assignment."""
+    names = ["pkg.module_" + str(i) for i in range(1024)]
+    paths = ["packages/" + "深" * 64 + "/" + name + ".py" for name in names]
+    reader = workers._AdmissionManifests()
+    entries = []
+    try:
+        for job in ("export", "summary", "codegen"):
+            batch = workers.WorkerManifestBatch()
+            for index in (0, 1, 1023):
+                path = tmp_path / (job + str(index))
+                _write(path, batch.write, paths, names, index, job_kind=job)
+                entries.append(path)
+                manifest = workers.read_worker_manifest(path)
+                assert reader.read(path) == manifest
+                assert manifest["src_paths"] == paths
+                assert manifest["module_names"] == names
+                assert manifest["sibling_inits"] == tuple(names[1:])
+                assert manifest["assigned_indices"] == [index]
+                assert manifest["job_kind"] == job
+        table_bytes = workers._module_table(paths, names, names[1:]).encode()
+        assert sum(item.stat().st_size for item in tmp_path.iterdir()) < 2 * len(table_bytes)
+        table, = set(tmp_path.iterdir()).difference(entries)
+        assert table.read_bytes() == table_bytes
+        original = entries[-1]
+        paths[-1] = "replacement.py"
+        changed = tmp_path / "changed"
+        _write(changed, batch.write, paths, names, 1023)
+        assert reader.read(changed)["src_paths"][-1] == "replacement.py"
+        assert reader.read(original)["src_paths"][-1] != "replacement.py"
+        table.write_bytes(table_bytes.replace(b"pkg.module_0", b"pkg.module_X"))
+        for read in (workers.read_worker_manifest, reader.read):
+            with pytest.raises(workers.FrontendWorkerContractError, match="module table"):
+                read(original)
+        table.unlink()
+        with pytest.raises(workers.FrontendWorkerContractError, match="module table"):
+            reader.read(original)
+        assert reader.read(changed)["src_paths"] == paths
+    finally:
+        set_program_modules([])
+
+
+def test_standalone_and_checkpoint_manifests_are_independent(tmp_path, monkeypatch):
+    monkeypatch.setattr(workers, "_SHARED_TABLE_MIN_CHARS", 1)
+    batch = workers.WorkerManifestBatch()
+    for name, version, options in (
+        ("retained", workers.WORKER_MANIFEST_V4, {"standalone": True}),
+        ("checkpoint", workers.WORKER_MANIFEST_V5,
+         {"checkpoint_root": str(tmp_path), "checkpoint_build_digest": "a" * 64, "checkpoint_graph_digest": "b" * 64}),
+    ):
+        path = tmp_path / name
+        _write(path, batch.write, ["main.py"], ["main"], 0, **options)
+        expected = path.read_bytes()
+        assert path.read_text().splitlines()[0] == version
+        _write(path, workers.write_worker_manifest, ["main.py"], ["main"], 0, **options)
+        assert path.read_bytes() == expected
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["checkpoint", "retained"]
+
+
+def test_shared_manifest_keeps_its_graph_local_and_validates_references(tmp_path, monkeypatch):
+    monkeypatch.setattr(workers, "_SHARED_TABLE_MIN_CHARS", 1)
+    batch = workers.WorkerManifestBatch()
+    first = tmp_path / "worker"
+    _write(first, batch.write, ["original.py"], ["m"], 0)
+    lines = first.read_text().splitlines()
+    assert lines[0] == workers.WORKER_MANIFEST_V6
+    second = tmp_path / "next" / "worker"
+    second.parent.mkdir()
+    second.write_bytes(first.read_bytes())
+    with pytest.raises(workers.FrontendWorkerContractError, match="missing.*module table"):
+        workers.read_worker_manifest(second)
+    _write(second, batch.write, ["original.py"], ["m"], 0)
+    try:
+        assert workers.read_worker_manifest(second)["src_paths"] == ["original.py"]
+        for fields in (lines[:9], lines[:9] + ["../" + "a" * 61] + lines[10:], lines + ["extra"]):
+            second.write_text("\n".join(fields) + "\n")
+            with pytest.raises(workers.FrontendWorkerContractError):
+                workers.read_worker_manifest(second)
+    finally:
+        set_program_modules([])
+
+
 PROGRAM = """
 import sys
 from pcc.frontends.python import pipeline_frontend_workers as workers
@@ -130,6 +212,17 @@ def main():
         assert row["assigned_indices"] == [i]
         assert row["src_paths"] == paths
         assert row["result_path"] == path + ".tsv"
+    paths[0] = "a" * 65536 + ".py"
+    for i in (0, 1):
+        batch = workers.WorkerManifestBatch()
+        path = sys.argv[1] + "large" + str(i)
+        batch.write(path, path + ".tsv", "ir", "exports", "ast", paths, names, [i],
+                    entry_module="a", sibling_inits=("b", "c"), ir_scaffold_mode="on", verbose=False)
+        with open(path, "r", encoding="utf-8") as stream:
+            assert stream.readline().strip() == workers.WORKER_MANIFEST_V6
+        row = read(path)
+        assert row["assigned_indices"] == [i]
+        assert row["src_paths"] == paths
     print("manifest-ok")
 
 

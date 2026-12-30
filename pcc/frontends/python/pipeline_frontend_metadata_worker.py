@@ -360,7 +360,7 @@ def try_run_owned_metadata_worker(manifest_path: str):
     from pcc.frontends.python.pipeline_frontend_workers import (
         read_worker_manifest, safe_exception_text, write_worker_error,
         worker_timing_enabled, WORKER_MANIFEST_V3, WORKER_MANIFEST_V4,
-        WORKER_MANIFEST_V5,
+        WORKER_MANIFEST_V5, WORKER_MANIFEST_V6,
     )
 
     try:
@@ -368,7 +368,7 @@ def try_run_owned_metadata_worker(manifest_path: str):
         # versioned header here, not its potentially large module table.
         with open(manifest_path, "r", encoding="utf-8") as stream:
             version = stream.readline().rstrip("\r\n")
-            if version not in (WORKER_MANIFEST_V3, WORKER_MANIFEST_V4, WORKER_MANIFEST_V5):
+            if version not in (WORKER_MANIFEST_V3, WORKER_MANIFEST_V4, WORKER_MANIFEST_V5, WORKER_MANIFEST_V6):
                 return False, 0
             stream.readline()  # result
             stream.readline()  # IR directory

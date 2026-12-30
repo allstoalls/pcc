@@ -29,6 +29,10 @@ WORKER_MANIFEST_V2 = "pcc.frontends.python.codegen_worker.v2"
 WORKER_MANIFEST_V3 = "pcc.frontends.python.codegen_worker.v3"
 WORKER_MANIFEST_V4 = "pcc.frontends.python.codegen_worker.v4"
 WORKER_MANIFEST_V5 = "pcc.frontends.python.codegen_worker.v5"
+WORKER_MANIFEST_V6 = "pcc.frontends.python.codegen_worker.v6"
+# Keep small graphs inline. A large build may write several manifests per
+# module, each otherwise containing every source path in the program.
+_SHARED_TABLE_MIN_CHARS = 64 * 1024
 WORKER_ERROR_MAX_BYTES = 16384
 
 # Export batches retain all lifted ASTs until publication. Keep their size
@@ -755,12 +759,18 @@ def _module_table(src_paths, module_names, sibling_inits):
     return "".join(lines)
 
 
+def _module_table_path(manifest, digest):
+    return os.path.join(os.path.dirname(manifest), "modules-" + digest + ".table")
+
+
 class WorkerManifestBatch:
-    """Serialize one graph per compiler batch, keeping the v4/v5 files independent."""
+    """Share large source tables only within a compiler-owned worker directory."""
 
     def __init__(self):
         self.inputs = None
         self.table = ""
+        self.table_digest = ""
+        self.table_path = ""
 
     def write(self, *args, **options):
         options["_batch"] = self
@@ -774,7 +784,29 @@ class WorkerManifestBatch:
             table = _module_table(src_paths, module_names, sibling_inits)
             self.inputs = inputs
             self.table = table
+            self.table_digest = ""
+            self.table_path = ""
         return self.table
+
+    def publish_table(self, manifest):
+        import hashlib
+
+        if not self.table_digest:
+            self.table_digest = hashlib.sha256(self.table.encode("utf-8")).hexdigest()
+        path = _module_table_path(manifest, self.table_digest)
+        if path != self.table_path:
+            # The coordinator writes before dispatch. A later phase can find
+            # an earlier batch's table, which must still match byte for byte.
+            data = self.table.encode("utf-8")
+            try:
+                with open(path, "xb") as stream:
+                    if stream.write(data) != len(data):
+                        raise OSError("short write of frontend worker module table")
+            except FileExistsError:
+                if _read_module_table(manifest, self.table_digest) != self.table:
+                    raise FrontendWorkerContractError("conflicting frontend worker module table")
+            self.table_path = path
+        return self.table_digest
 
 
 def write_worker_manifest(
@@ -796,6 +828,7 @@ def write_worker_manifest(
     checkpoint_build_digest: str = "",
     checkpoint_graph_digest: str = "",
     checkpoint_skip_indices=(),
+    standalone: bool = False,
     _batch=None,
 ) -> None:
     if checkpoint_root:
@@ -808,11 +841,14 @@ def write_worker_manifest(
             len(module_names),
             job_kind,
         )
+    table = (_module_table(src_paths, module_names, sibling_inits) if _batch is None
+             else _batch.module_table(src_paths, module_names, sibling_inits))
+    version = WORKER_MANIFEST_V5 if checkpoint_root else WORKER_MANIFEST_V4
+    if _batch is not None and not standalone and not checkpoint_root and len(table) >= _SHARED_TABLE_MIN_CHARS:
+        version = WORKER_MANIFEST_V6
+        table = _batch.publish_table(path) + "\n"
     with open(path, "w", encoding="utf-8") as stream:
-        stream.write(
-            (WORKER_MANIFEST_V5 if checkpoint_root else WORKER_MANIFEST_V4)
-            + "\n"
-        )
+        stream.write(version + "\n")
         stream.write(result_path + "\n")
         stream.write(ir_dir + "\n")
         stream.write(exports_path + "\n")
@@ -821,10 +857,7 @@ def write_worker_manifest(
         stream.write(entry_module + "\n")
         stream.write(ir_scaffold_mode + "\n")
         stream.write("1\n" if verbose else "0\n")
-        if _batch is None:
-            stream.write(_module_table(src_paths, module_names, sibling_inits))
-        else:
-            stream.write(_batch.module_table(src_paths, module_names, sibling_inits))
+        stream.write(table)
         stream.write(str(len(assigned_indices)) + "\n")
         for index in assigned_indices:
             stream.write(str(index) + "\n")
@@ -867,9 +900,36 @@ def _validate_checkpoint_manifest(
         skipped.add(index)
 
 
-def read_worker_manifest(path: str):
+def _read_module_table(manifest, digest):
+    import hashlib
+
+    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        raise FrontendWorkerContractError("invalid frontend worker module table digest")
+    path = _module_table_path(manifest, digest)
+    if os.path.islink(path) or not os.path.isfile(path):
+        raise FrontendWorkerContractError("missing frontend worker module table")
+    with open(path, "rb") as stream:
+        data = stream.read()
+    if hashlib.sha256(data).hexdigest() != digest:
+        raise FrontendWorkerContractError("frontend worker module table digest mismatch")
+    return data.decode("utf-8")
+
+
+def _worker_manifest_text(path):
+    """Expand a private v6 reference before parsing or reusing any v4 fields."""
     with open(path, "r", encoding="utf-8") as stream:
-        return _parse_worker_manifest(stream.read().splitlines())
+        text = stream.read()
+    if not text.startswith(WORKER_MANIFEST_V6 + "\n"):
+        return text
+    fields = text.split("\n", 10)
+    if len(fields) != 11:
+        raise FrontendWorkerContractError("truncated frontend worker module table reference")
+    table = _read_module_table(path, fields[9])
+    return WORKER_MANIFEST_V4 + "\n" + "\n".join(fields[1:9]) + "\n" + table + fields[10]
+
+
+def read_worker_manifest(path: str):
+    return _parse_worker_manifest(_worker_manifest_text(path).splitlines())
 
 
 class _AdmissionManifests:
@@ -886,8 +946,7 @@ class _AdmissionManifests:
         self.manifest = None
 
     def read(self, path):
-        with open(path, "r", encoding="utf-8") as stream:
-            text = stream.read()
+        text = _worker_manifest_text(path)
         header = WORKER_MANIFEST_V4 + "\n"
         start = len(header)
         if text.startswith(header) and text.endswith("\n"):
