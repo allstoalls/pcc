@@ -147,25 +147,32 @@ def class_value_same(plain: Bool, counted: Bool, yes: Eq[decided(ValueOfClass() 
             return not_both(False, yes, Refl())
 
 
+def missed_same(missing: Bool, default: Bool, behind: Bool, special: Bool, clear: Pi[Eq[missing, True], lambda _: Eq[behind, False]],
+                quiet: Pi[Eq[missing, True], lambda _: Eq[special, False]], yes: Eq[decided(Default() if missing and default else Undecided()), True]) -> Eq[
+    Default() if missing and default else Undecided(), SomethingElse() if behind else of_miss(special, default)
+]:
+    match missing, default:
+        case (True, True):
+            match clear(Refl()), quiet(Refl()):
+                case Refl(), Refl():
+                    return Refl()
+        case (False, _):
+            return not_both(False, yes, Refl())
+        case (True, False):
+            return not_both(False, yes, Refl())
+
+
 def empty_same(own: Own, counted: Bool, missing: Bool, default: Bool, behind: Bool, special: Bool, clear: Pi[Eq[missing, True], lambda _: Eq[behind, False]],
                quiet: Pi[Eq[missing, True], lambda _: Eq[special, False]], yes: Eq[decided(of_field(False, counted, own, missing, default)), True]) -> Eq[
     of_field(False, counted, own, missing, default), of_own_whole(own, SomethingElse() if behind else of_miss(special, default))
 ]:
-    """An empty field of an instance without a dict: the default, when a getattr with one has missed the name."""
+    """An empty field of an instance whose own dict lacks the name: the default, when a getattr with one has missed it."""
     match own:
         case NoDict():
-            match missing, default:
-                case (True, True):
-                    match clear(Refl()), quiet(Refl()):
-                        case Refl(), Refl():
-                            return Refl()
-                case (False, _):
-                    return not_both(False, yes, Refl())
-                case (True, False):
-                    return not_both(False, yes, Refl())
-        case Has():
-            return not_both(False, yes, Refl())
+            return missed_same(missing, default, behind, special, clear, quiet, yes)
         case Lacks():
+            return missed_same(missing, default, behind, special, clear, quiet, yes)
+        case Has():
             return not_both(False, yes, Refl())
         case Unsure():
             return not_both(False, yes, Refl())

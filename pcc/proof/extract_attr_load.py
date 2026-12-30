@@ -45,7 +45,7 @@ if kind == _ATTR_RES_FIELD:
     field = load_ptr(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + load_i64(entry, 16) * C_POINTER_SIZE)
     if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
         return field
-    if ptr_is_null(field) == 0 or load_i32(entry, 36) & 4 == 0 or ptr_is_null(fallback) != 0 or (ptr_is_null(_instance_dict_of(inst, cls)) == 0):
+    if ptr_is_null(field) == 0 or load_i32(entry, 36) & 4 == 0 or ptr_is_null(fallback) != 0 or (_nothing_own(inst, name, entry) == 0):
         return null()
     py_incref(fallback)
     return fallback
@@ -220,6 +220,13 @@ else:
     return
 if ptr_is_null(entry) == 0 and (load_i32(entry, 12) == _ATTR_RES_ABSENT or _nothing_behind_field(entry, name) != 0):
     store_i32(entry, 36, load_i32(entry, 36) | 4)
+'''
+#: Whether the instance's own dict has nothing of the name. A record has the length and the hash of the name where a place has them.
+NOTHING_OWN = '''
+own = _instance_dict_of(o, load_ptr(site, 0))
+if ptr_is_null(own) != 0:
+    return 1
+return pcc_dict_lacks_name(own, name, load_i32(site, 32), load_i64(site, 24))
 '''
 #: What an empty field asks after itself and the instance's dict has to be nothing for the class: the questions of the whole lookup.
 BEHIND_FIELD = '''
@@ -594,7 +601,7 @@ def translate(root=RUNTIME):
     numbers = numbers_in(module_of(root, CONSTANTS), module)
     for name, wanted in (
         ("_attr_load_at", LOAD), ("_own_place_note", OWN_NOTE), ("pcc_class_attr_load_alone", WITHOUT_SITE), ("_class_read_alone", CLASS_LOAD),
-        ("_value_key", VALUE_KEY), ("_value_miss_alone", VALUE_MISS), ("_attr_res_find_any", FIND), ("_attr_res_slot", SLOT),
+        ("_nothing_own", NOTHING_OWN), ("_value_key", VALUE_KEY), ("_value_miss_alone", VALUE_MISS), ("_attr_res_find_any", FIND), ("_attr_res_slot", SLOT),
     ):
         if lines(functions[name].body) != texts(wanted):
             raise Unsupported(name)
@@ -742,6 +749,8 @@ def of_field(bound: Bool, counted: Bool, own: Own, missing: Bool, default: Bool)
         return FieldValue() if counted else Undecided()
     match own:
         case NoDict():
+            return Default() if missing and default else Undecided()
+        case Lacks():
             return Default() if missing and default else Undecided()
         case _:
             return Undecided()

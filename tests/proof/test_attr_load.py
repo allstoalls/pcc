@@ -118,10 +118,13 @@ def empty_field() -> And[
     ],
     And[
         Eq[whole(False, False, False, Field(), False, NoDict(), False, False, False, True), Default()],
-        Eq[from_record(True, True, True, Field(), False, False, NoDict(), False, True, True), Default()],
+        And[
+            Eq[from_record(True, True, True, Field(), False, False, NoDict(), False, True, True), Default()],
+            Eq[from_record(True, True, True, Field(), False, False, Lacks(), False, True, True), Default()],
+        ],
     ],
 ]:
-    return Both(Both(Refl(), Refl()), Both(Refl(), Refl()))
+    return Both(Both(Refl(), Refl()), Both(Refl(), Both(Refl(), Refl())))
 
 
 def it_answers() -> And[
@@ -155,7 +158,8 @@ def test_the_theorems_say_that_both_lookups_agree():
     ("_attr_res_slot", "slot * _ATTR_RES_ENTRY_SIZE", "slot * 64"),
     ("_attr_load_at", "name, site, 1)", "name, site, 0)"),
     ("_attr_load_at", " or (load_i32(entry, 36) & 4) == 0 or ptr_is_null(fallback) != 0\n                or", " or ptr_is_null(fallback) != 0\n                or"),
-    ("_attr_load_at", "\n                or ptr_is_null(_instance_dict_of(inst, cls)) == 0):", "):"),
+    ("_attr_load_at", "\n                or _nothing_own(inst, name, entry) == 0):", "):"),
+    ("_nothing_own", "return pcc_dict_lacks_name(own, name, load_i32(site, 32), load_i64(site, 24))", "return 1"),
     ("_attr_load_at", "        if found != 0:\n            return null()\n", ""),
     # A value of the program's own class can have a __get__.
     ("_attr_load_at", "load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) <= PY_TYPE_SET and ", ""),

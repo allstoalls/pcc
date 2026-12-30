@@ -2080,8 +2080,8 @@ def pcc_class_attr_res_note_store(cls, name) -> None:
 
 
 def _nothing_behind_field(entry, name) -> int:
-    """Whether the record is of a field, and an instance without a dict whose
-    field is empty has no attribute `name` at all: `_instance_getattr_default_body`
+    """Whether the record is of a field, and an instance whose field is empty
+    has no attribute `name` but in its own dict: `_instance_getattr_default_body`
     asks the class, `object` and `__getattr__` after the field. `object` has
     only names that begin with two underscores."""
     cls = load_ptr(entry, 0)
@@ -2202,7 +2202,7 @@ def _attr_load_at(inst, name, out_self, fallback, site):
         if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
             return field
         if (ptr_is_null(field) == 0 or (load_i32(entry, 36) & 4) == 0 or ptr_is_null(fallback) != 0
-                or ptr_is_null(_instance_dict_of(inst, cls)) == 0):
+                or _nothing_own(inst, name, entry) == 0):
             return null()
         py_incref(fallback)
         return fallback

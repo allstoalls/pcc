@@ -115,6 +115,8 @@ def of_field(bound: Bool, counted: Bool, own: Own, missing: Bool, default: Bool)
     match own:
         case NoDict():
             return Default() if missing and default else Undecided()
+        case Lacks():
+            return Default() if missing and default else Undecided()
         case _:
             return Undecided()
 
