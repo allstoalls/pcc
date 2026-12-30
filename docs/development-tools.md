@@ -559,7 +559,9 @@ also pauses the trial for diagnosis. Neither condition establishes a loss.
 The cumulative wait for idle is limited to 30 minutes. The caller's shorter
 deadline still applies. Three consecutive exclusions for the same reason
 emit a warning. Warnings and stops go to standard error and `alerts.jsonl`.
-Keep the partial evidence in `stopped.json` and move to the next item.
+Keep the partial evidence in `stopped.json`. A host-load stop pauses
+the queue. [Resume the interrupted comparison](../benchmarks/python/README.md#resume-a-feature-comparison)
+when the host is available. Only a candidate-specific stop releases the next item.
 Only a completed `report.json` can qualify a candidate.
 
 For a runtime experiment, build all three arms with the same gateway

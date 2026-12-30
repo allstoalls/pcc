@@ -318,14 +318,22 @@ def choose(reports):
 
 def _quiet(deadline):
     streak = []
+    observations = []
+    best = 0
     while len(streak) < 3:
         if time.monotonic() + 1 > deadline:
-            raise TimeoutError("no quiet window before deadline")
+            error = TimeoutError("no quiet window before deadline")
+            error.observations = dict(seconds=len(observations), longest_quiet_streak=best,
+                                      minimum=min(observations, default=None),
+                                      median=median(observations) if observations else None)
+            raise error
         before = host.sample()
         time.sleep(1)
         v = host.window(before, host.sample(), os.cpu_count())["background_percent"]
         require(v is not None, "background CPU unavailable")
+        observations.append(v)
         streak = streak + [v] if v < 15 else []
+        best = max(best, len(streak))
     return streak
 
 

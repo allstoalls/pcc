@@ -9,8 +9,9 @@ from pathlib import Path
 import sys
 
 from benchmarks import bench_pcc_user as user
-from benchmarks.python import feature_costs as costs
+from benchmarks.python import feature_costs as costs, feature_resume
 from scripts import pcc_optimization_trials as trials, perf_host_load as host
+from scripts.file_lock import performance_lock_path
 
 ARMS = trials.ARMS
 
@@ -73,12 +74,13 @@ def timed_builds(out, pairs, compile_one, expected):
                 elapsed_ns=trials._score(samples, "elapsed_ns"))
 
 
-def _execution_pairs(plan, out, names, timeout, wait_limit):
+def _execution_pairs(plan, out, names, timeout, wait_limit, saved=None):
     """Check answers immediately. Only clean pairs can spend a win opportunity."""
     env = user._program_environment(out)
     size, pairs = plan["size"], plan["pairs"]
     targets = [plan["target"]] if plan["target"] else names
-    samples, launches, attempts = [], [], []
+    samples, launches = [], []
+    attempts = list(saved["attempts"]) if saved else []
     admission = trials.Admission(wait_limit)
 
     def stop(reason, **details):
@@ -89,8 +91,9 @@ def _execution_pairs(plan, out, names, timeout, wait_limit):
         order = plan["orders"][len(samples)]
         try:
             preflight = [] if warmup else admission.quiet()
-        except TimeoutError:
-            return stop("wait_limit", limit_seconds=min(wait_limit, trials.MAX_WAIT_SECONDS))
+        except TimeoutError as exc:
+            return stop("wait_limit", limit_seconds=min(wait_limit, trials.MAX_WAIT_SECONDS),
+                        background_percent=getattr(exc, "observations", None))
         row, launch = {}, {}
         before = host.sample()
         for label in order:
@@ -106,7 +109,8 @@ def _execution_pairs(plan, out, names, timeout, wait_limit):
                 raise ValueError(f"{key} differs from the CPython warmup")
             values.append(dict(feature=key[0], count=key[1], answer=answer,
                                ns={k: v[key][1] for k, v in row.items()}))
-        item = dict(pair=len(samples) - 1, order=order, preflight=preflight, load=load, values=values)
+        item = dict(pair=len(samples) - 1, order=order, preflight=preflight, load=load, values=values,
+                    launch_ns=launch)
         attempts.append(item)
         trials._save(out / f"attempt-{len(attempts):04d}.json", item)
         if not warmup and not admission.record(out, item["pair"], load["background_percent"]):
@@ -116,6 +120,10 @@ def _execution_pairs(plan, out, names, timeout, wait_limit):
         samples.append(row)
         launches.append(launch)
         if warmup:
+            if saved:
+                prior, times = feature_resume.restore(saved, plan, names, reference)
+                samples.extend(prior)
+                launches.extend(times)
             continue
         # A neighbouring control need not improve. With no named primary
         # stop only if no selected feature can still win at the largest size.
@@ -137,7 +145,11 @@ def _execution_pairs(plan, out, names, timeout, wait_limit):
 
 
 def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, timeout=420, features=(),
-            time_builds=False, target=None, wait_limit=1800):
+            time_builds=False, target=None, wait_limit=1800, resume=None, queue=None):
+    expected = feature_resume.check_queue(queue, resume)
+    if resume and time_builds:
+        raise ValueError("build measurements require new compiles")
+    saved = feature_resume.load(resume, expected) if resume else None
     if pairs < 5 or min(size, batches, timeout) < 1 or size % 16:
         raise ValueError("use five or more pairs, positive limits and a multiple of 16 for size")
     if time_builds and sys.platform != "darwin":
@@ -157,9 +169,9 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
         check_controls(compilers)
         for compiler in compilers.values():
             costs.check_native_linkage(compiler)
-    paths = [*program.parent.rglob("*.py"), Path(sys.executable), Path(__file__),
-             Path(costs.__file__), Path(user.__file__), Path(trials.__file__),
-             *archives.values(), *compilers.values()]
+    tools = [sys.executable, __file__, costs.__file__, user.__file__, trials.__file__,
+             host.__file__, feature_resume.__file__]
+    paths = [*program.parent.rglob("*.py"), *tools, *archives.values(), *compilers.values()]
     for root in roots.values():
         paths.append(root / "revision")
         paths.append(root / "runtime/libpy_runtime_pcc_py.a.provenance.json")
@@ -186,26 +198,32 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
 
     builds, images = {}, {}
     commands = {"cpython": costs.reference_command(group, program)}
-    for arm in ARMS:
-        images[arm], builds[arm] = compile_one(arm, out / arm)
-        commands[arm] = [str(images[arm])]
-    digests = check_controls(images)
-    if digests["base"] == digests["trial"]:
-        raise ValueError("the candidate did not change the program")
-    inputs.update({str(images[arm]): digests[arm] for arm in ARMS})
     orders = [trials.order("python-features", i) for i in range(-1, pairs)]
     plan = dict(orders=orders, schema="pcc.python-feature-pairs.v1", group=group, revisions=revisions,
                 driver="pcc1" if native else "pcc0", inputs=inputs, builds=builds,
                 commands=commands, size=size, batches=batches, pairs=pairs, features=list(features),
                 target=target, wait_limit=min(wait_limit, trials.MAX_WAIT_SECONDS))
+    if saved:
+        images = feature_resume.reuse(resume, saved, plan, out, tools)
+        plan["resumed_from"] = saved["evidence_sha256"]
+        builds.update(saved["plan"]["builds"])
+    else:
+        for arm in ARMS:
+            images[arm], builds[arm] = compile_one(arm, out / arm)
+    commands.update({arm: [str(images[arm])] for arm in ARMS})
+    digests = check_controls(images)
+    if digests["base"] == digests["trial"]:
+        raise ValueError("the candidate did not change the program")
+    inputs.update({str(images[arm]): digests[arm] for arm in ARMS})
     if time_builds:
         plan["compile_trials"] = timed_builds(out, pairs, compile_one, digests)
     trials._save(out / "plan.json", plan)
-    report = _execution_pairs(plan, out, names, timeout, wait_limit)
+    report = _execution_pairs(plan, out, names, timeout, wait_limit, saved)
     if any(trials.sha(path) != digest for path, digest in inputs.items()):
         raise ValueError("feature trial input changed")
     if report["schema"] != trials.STOPPED:
         trials._save(out / "report.json", report)
+    feature_resume.update_queue(queue, out, report)
     return report
 
 
@@ -218,6 +236,9 @@ def main():
     parser.add_argument("--target", help="judge win feasibility on this selected feature at the largest size")
     parser.add_argument("--wait-limit", type=int, default=1800, help="quiet admission budget in seconds, at most 1800")
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--resume", type=Path, help="continue a load-stopped execution in a new --out directory")
+    parser.add_argument("--queue", type=Path, default=performance_lock_path(trials.ROOT).parent,
+                        help="directory for the shared timing pause (default: main checkout build directory)")
     parser.add_argument("--native", action="store_true")
     parser.add_argument("--time-builds", action="store_true",
                         help="also compare uncached compiler CPU and elapsed time on Darwin")
@@ -228,8 +249,12 @@ def main():
     roots = {arm: getattr(args, arm).resolve(strict=True) for arm in ARMS}
     report = compare(roots, args.out.resolve(), args.group, native=args.native,
                      pairs=args.pairs, size=args.size, batches=args.batches, features=args.feature,
-                     time_builds=args.time_builds, target=args.target, wait_limit=args.wait_limit)
+                     time_builds=args.time_builds, target=args.target, wait_limit=args.wait_limit,
+                     resume=args.resume.resolve(strict=True) if args.resume else None,
+                     queue=args.queue.resolve(strict=True) / ".pcc-feature-timing-paused.json")
     if report["schema"] == trials.STOPPED:
+        if report["result"]["reason"] in feature_resume.LOAD_STOPS:
+            raise SystemExit(3)
         return
     if args.time_builds:
         for key in ("cpu_s", "elapsed_ns"):

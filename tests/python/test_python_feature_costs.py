@@ -288,6 +288,77 @@ def test_feature_pairs_stop_before_spending_another_opportunity(tmp_path, monkey
     assert len(report["attempts"]) == len(calls) // 4
 
 
+def test_resume_feature_queue_after_load_stop(tmp_path, monkeypatch):
+    from benchmarks.python import feature_trials as runner
+
+    names = ["python.stdlib.math"]
+    queue = tmp_path / "pause.json"
+    roots = {arm: tmp_path / arm for arm in runner.ARMS}
+    for arm, root in roots.items():
+        (root / "source/pcc").mkdir(parents=True)
+        (root / "source/pcc/owner.py").write_text("x = 0")
+        (root / "revision").write_text("new" if arm == "trial" else "old")
+        (root / "runtime").mkdir()
+        (root / "runtime/libpy_runtime_pcc_py.a").write_text("new" if arm == "trial" else "old")
+        (root / "runtime/libpy_runtime_pcc_py.a.provenance.json").write_text("{}")
+    calls = []
+
+    def build(directory, source, archive, *args, **kwargs):
+        directory.mkdir()
+        image = directory / "program"
+        image.write_bytes(archive.read_bytes())
+        return image, {}
+
+    def invoke(command, *_):
+        arm = next((k for k in runner.ARMS if command[0].endswith(f"/{k}/program")), "cpython")
+        calls.append(arm)
+        # Preserve the first eligible loss across the interruption.
+        cost = 100 if arm != "trial" else (102 if (len(calls) - 1) // 4 == 1 else 60)
+        return "\n".join(f"{names[0]} {size} 42 {cost}" for size in (64, 256, 1024)), 1
+
+    windows = iter([[1, 2, 3], [3, 4, 5], None])
+
+    def quiet(_):
+        values = next(windows, [4, 5, 6])
+        if not values:
+            raise TimeoutError
+        return values
+
+    monkeypatch.setattr(costs, "compile_program", build)
+    monkeypatch.setattr(costs, "check_native_linkage", lambda path: [])
+    monkeypatch.setattr(costs, "invoke", invoke)
+    monkeypatch.setattr(runner.trials, "_quiet", quiet)
+    monkeypatch.setattr(runner.host, "sample", lambda: None)
+    loads = iter([30, 5, 24])  # warmup, loss, excluded
+    monkeypatch.setattr(runner.host, "window", lambda *_: dict(background_percent=next(loads, 3)))
+    first = tmp_path / "first"
+    options = dict(group="library", features=names, queue=queue)
+    stopped = runner.compare(roots, first, **options)
+    assert stopped["result"]["completed"] == 1 and queue.exists()
+    monkeypatch.setattr(costs, "compile_program", lambda *a, **kw: pytest.fail("rebuilt"))
+    with pytest.raises(ValueError, match="queue paused"):
+        runner.compare(roots, tmp_path / "next", **options)
+    with pytest.raises(ValueError, match="changed feature trial pairs"):
+        runner.compare(roots, tmp_path / "changed", pairs=6, resume=first, **options)
+    image = first / "trial/program"
+    image.write_bytes(b"replacement")
+    with pytest.raises(ValueError, match="program bytes"):
+        runner.compare(roots, tmp_path / "bad", resume=first, **options)
+    image.write_bytes(b"new")
+    report = runner.compare(roots, tmp_path / "again", resume=first, **options)
+    assert not queue.exists()
+    assert report["resumed_from"] == stopped["evidence_sha256"]
+    assert [a["pair"] for a in report["attempts"]] == [-1, 0, 1, -1, 1, 2, 3, 4]
+    assert len(calls) == 32 and len(report["launches_ns"]) == 6
+    assert report["results"][-1]["comparison"]["wins"] == 4
+    assert report["results"][-1]["comparison"]["losses"] == 1
+    assert (first / "stopped.json").exists() and (tmp_path / "again/report.json").exists()
+    stopped["attempts"][1]["preflight"] = [99]
+    (first / "stopped.json").write_text(json.dumps(stopped))
+    with pytest.raises(ValueError, match="intact"):
+        runner.compare(roots, tmp_path / "tampered", resume=first, **options)
+
+
 def test_feature_pairs_require_an_independent_byte_identical_control(tmp_path):
     from benchmarks.python.feature_trials import check_controls
 

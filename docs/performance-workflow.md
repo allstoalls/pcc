@@ -21,8 +21,11 @@ actual consumer and measure it before claiming a performance change.
 - On the shared development Mac, use daytime for implementation and correctness.
   Coordinate the early-morning timing window with the other sessions so they
   pause heavy work. Check each new pair. Stop for a clear reversal or an
-  unreachable win count. After 30 minutes waiting for quiet, preserve the
-  evidence and give the next candidate a turn. See the
+  unreachable win count. A load failure affects every candidate on the host.
+  Pause the queue on an admission timeout or repeated load exclusion. Stop
+  preparing new candidates, identify competing work and resume the same
+  frozen experiment in a quiet window. Do not spend another candidate's
+  wait budget on the same host condition. See the
   [stop receipts](development-tools.md#compare-and-replay-performance-trials).
 
 ## Keep what was learned and what was gained
@@ -32,6 +35,10 @@ Agents change from one session to the next. The repository has to remember for t
 - **Before you start an idea**, search the [candidate records](../benchmarks/candidates) by word and by path:
   `uv run --frozen python -m scripts.pcc_candidates find WORDS`. A rejected idea names the condition that reopens
   it. Leave it alone until that condition holds.
+- **Before starting another candidate**, finish the current measurement and
+  integrate a qualifying result. A blocked host suspends the performance
+  queue across sessions. A correctness failure or a failed hypothesis is
+  specific to the candidate. Record that result before moving on.
 - **After every measurement**, add the attempt to the candidate's file, also when it was inconclusive or the host
   was too busy. Close the candidate as `adopted` or `rejected`, or write its next step. The
   [field guide](development-tools.md#record-a-performance-idea) has an example.

@@ -60,6 +60,18 @@ def test_return_when_no_win_is_possible_or_direction_is_clear(tmp_path, monkeypa
     assert (tmp_path / "trial/progress.json").exists()
 
 
+def test_quiet_timeout_reports_observations_without_admitting_a_burst(monkeypatch):
+    seconds = iter([0, 1, 2, 3, 4])
+    values = iter([1, 2, 15, 3])
+    monkeypatch.setattr(trials.time, "monotonic", lambda: next(seconds))
+    monkeypatch.setattr(trials.time, "sleep", lambda _: None)
+    monkeypatch.setattr(trials.host, "sample", lambda: None)
+    monkeypatch.setattr(trials.host, "window", lambda *_: dict(background_percent=next(values)))
+    with pytest.raises(TimeoutError) as error:
+        trials._quiet(4)
+    assert error.value.observations == dict(seconds=4, minimum=1, median=2.5, longest_quiet_streak=2)
+
+
 def test_wait_budget_preserves_valid_work_and_alerts_on_repeated_noise(tmp_path, monkeypatch, capsys):
     now = [50]
     monkeypatch.setattr(trials.time, "monotonic", lambda: now[0])

@@ -193,3 +193,22 @@ The [shared scoring rule](../../scripts/pcc_optimization_trials.py)
 compares each operation at each size with the no-change control. Keep
 the compiler identity with the report. A pcc0 result qualifies only the
 output of that driver.
+
+### Resume a feature comparison
+
+Under the shared performance lock, the CLI exits with status 3 on a load
+timeout or repeated exclusion. It writes `.pcc-feature-timing-paused.json`
+in the main checkout's build directory. Use the same directory throughout
+a campaign if setting `--queue DIR`. Further comparisons in this queue
+must resume the interrupted trial. Inspect the preflight minimum, median
+and longest quiet streak in `stopped.json` before retrying. Pause competing
+builds and keep disposable outputs out of indexed directories on macOS.
+
+Repeat the live command with the same roots and measurement settings,
+adding `--resume OLD_OUT` and changing `--out` to a fresh directory.
+The driver checks the input set and copies the three verified programs.
+It runs a fresh warmup, checks prior answers against CPython and continues
+the original order at the first missing pair. Accepted losses and ties
+stay in the series. Load exclusions and warmups never count. The original
+evidence remains intact. A further load stop points to the new directory.
+Timed builds and stops due to candidate performance cannot be resumed.
