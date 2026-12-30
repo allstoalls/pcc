@@ -20,8 +20,9 @@ SHARD_COUNTS = {"not integration": 24, "integration": 16}
 PLATFORM_SHARD_COUNTS = {"macos-arm64": {"not integration": 12, "integration": 10}}
 # pyproject.toml starts six workers. A hosted macOS runner has three cores and
 # leaves the tests less than 3 GiB, so six workers leave no room for the
-# programs they start.
-WORKERS = {"macos-arm64": 3}
+# programs they start. Linux runners have four cores: in run 52614910612 six
+# workers with a compiler each ran 43 native compiles into their deadlines.
+WORKERS = {"macos-arm64": 3, "linux-x86_64": 3, "linux-aarch64": 3}
 # #61 linux-x86_64 ordinary shard 1 ran six simultaneous pcc1 compiles
 # into their 900 s deadline. The exact old compiler and asyncio source
 # passed alone in 97.97 s with automatic inner width, but 570.77 s with
@@ -34,7 +35,9 @@ WORKERS = {"macos-arm64": 3}
 # selection, compiler options, runtime, memory or time acceptance limits.
 # On macOS three workers with a compiler each held up to 2.5 GiB of the 3 GiB in
 # run 52462164398, and 48 compiles of this group found no room to finish.
-ORDINARY_WORKERS = {"linux-x86_64": 2, "macos-arm64": 2}
+# In run 52614910612 the asyncio compiles passed with two workers on x86-64 and
+# met their deadline 13 times with six on arm64, and six proofs did on Windows.
+ORDINARY_WORKERS = {"linux-x86_64": 2, "linux-aarch64": 2, "macos-arm64": 2, "windows-x86_64": 3}
 DEFAULT_WORKERS = 6
 FILE_PATTERNS = ("test_*.py", "*_test.py")  # pytest's python_files default
 

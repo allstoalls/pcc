@@ -5,6 +5,7 @@ The program is compiled and linked for the target on any host. It also runs
 where this host can run it: natively, or in a JavaScript engine for wasm64.
 The runtime of a target is built on first use; CI builds it before this file.
 """
+import os
 import subprocess
 from pathlib import Path
 
@@ -17,6 +18,12 @@ from tests.go.test_go_managed_cli_program import SOURCE as MANAGED_GO
 from tests.wasm64_host import UNAVAILABLE, run_script
 
 pytestmark = pytest.mark.integration
+
+# A job that names one runtime archive has that of its host alone. The
+# language-targets workflow builds the archive of every target.
+_ONE_ARCHIVE = "PCC_RUNTIME_ARCHIVE names the runtime of this host alone" if os.environ.get("PCC_RUNTIME_ARCHIVE") else None
+TARGETS = [pytest.param(target, id=target, marks=pytest.mark.pcc_gate(
+    unavailable=None if target == host_target_triple() else _ONE_ARCHIVE)) for target in PROGRAM_TARGETS]
 
 # Source, standard output and standard error.
 PROGRAMS = {
@@ -75,7 +82,7 @@ def run_where_possible(program, target):
     return None
 
 
-@pytest.mark.parametrize("target", PROGRAM_TARGETS)
+@pytest.mark.parametrize("target", TARGETS)
 @pytest.mark.parametrize("name", PROGRAMS)
 def test_program_of_a_language_for_a_target(name, target, tmp_path, capfd):
     text, output, errors = PROGRAMS[name]
@@ -89,7 +96,7 @@ def test_program_of_a_language_for_a_target(name, target, tmp_path, capfd):
         assert (ran.returncode, ran.stdout, ran.stderr) == (0, output, errors)
 
 
-@pytest.mark.parametrize("target", PROGRAM_TARGETS)
+@pytest.mark.parametrize("target", TARGETS)
 def test_an_object_of_a_target_links_into_a_program(target, tmp_path, capfd):
     library, main, compiled = tmp_path / "library.c", tmp_path / "main.c", tmp_path / "library.o"
     library.write_text("int seen = 5;\nint twice(int number) { seen++; return number * 2; }\n")

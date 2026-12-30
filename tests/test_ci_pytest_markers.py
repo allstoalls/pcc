@@ -326,10 +326,7 @@ def test_complete_marker_entry_real_six_worker_execution(tmp_path, monkeypatch):
         assert watchdog[watchdog.index("--timeout") + 1] == str(gate.TIMEOUTS[marker])
         assert command[-3:] == ["-m", marker, "tests"]
         assert not any(option in command for option in ("-n0", "-o", "--collect-only", "--noconftest", "-k", "--ignore"))
-        if marker == "not integration":
-            assert command[command.index("-n") + 1] == str(workers) == "2"
-        else:
-            assert "-n" not in command and workers == 6
+        assert command[command.index("-n") + 1] == str(workers) == {"not integration": "2", "integration": "3"}[marker]
         env = dict(os.environ, PYTHONPATH=str(gate.ROOT), PCC_MARKER_REPORT_DIR=str(out))
         env.pop("PYTEST_ADDOPTS", None)
         inherited = tmp_path / "external-go-cache"
@@ -554,8 +551,8 @@ def test_unified_workflow_covers_both_groups_on_four_native_platforms(tmp_path, 
 
 
 @pytest.mark.parametrize("platform_id,ordinary,integration", [
-    ("linux-x86_64", 2, 6), ("linux-aarch64", 6, 6),
-    ("macos-arm64", 2, 3), ("windows-x86_64", 6, 6),
+    ("linux-x86_64", 2, 3), ("linux-aarch64", 2, 3),
+    ("macos-arm64", 2, 3), ("windows-x86_64", 3, 6),
 ])
 def test_platform_shards_use_exact_outer_width(tmp_path, platform_id, ordinary, integration):
     for marker, partition, workers in (("not integration", "all", ordinary),

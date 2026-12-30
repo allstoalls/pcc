@@ -4,7 +4,7 @@ import pytest
 
 from tests.integration.test_owned_platform_native import compile_run, native_compiler
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.pcc_gate(platforms=("linux", "win32"))]
 
 
 def test_owned_signal_records_and_mask_bounds(native_compiler, tmp_path):

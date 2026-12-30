@@ -736,6 +736,7 @@ def test_cpp_tinyxml2_explicit_cpp17_reference_oracle(tmp_path):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux", "win32"))
 def test_cpp_tinyxml2_native_linux_windows_project_exact_outcome(
     native_compiler, tmp_path
 ):
@@ -795,6 +796,7 @@ def test_cpp_tinyxml2_upstream_tests_explicit_host_pcc_project(tmp_path):
 
 
 @pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("linux", "win32"))
 def test_cpp_tinyxml2_upstream_tests_native_linux_windows_project(
     native_compiler, tmp_path
 ):

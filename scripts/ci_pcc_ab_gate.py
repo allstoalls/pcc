@@ -38,8 +38,8 @@ ORDINARY_SHARD_SECONDS = 5400
 INTEGRATION_SHARD_SECONDS = 7200
 SHARD_COUNTS = {"not integration": 24, "integration": 16}
 PLATFORM_SHARD_COUNTS = {"macos-arm64": {"not integration": 12, "integration": 10}}
-WORKERS = {"macos-arm64": 3}
-ORDINARY_WORKERS = {"linux-x86_64": 2, "macos-arm64": 2}
+WORKERS = {"macos-arm64": 3, "linux-x86_64": 3, "linux-aarch64": 3}
+ORDINARY_WORKERS = {"linux-x86_64": 2, "linux-aarch64": 2, "macos-arm64": 2, "windows-x86_64": 3}
 # Keep the existing master_* receipt keys readable across the branch rename.
 DEFAULT_BRANCH = "main"
 DEFAULT_REF = "refs/heads/" + DEFAULT_BRANCH

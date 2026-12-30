@@ -35,6 +35,9 @@ MESON = "needs a configured NumPy Meson build tree; neither NumPy frontier job b
 SIMPLEJSON = "needs the pinned simplejson source archive (PCC_SIMPLEJSON_411_SDIST), which no CI job fetches"
 UNFINISHED = "a whole project that its source frontend cannot compile yet; PCC_UNFINISHED_PROJECTS runs it"
 SPEEDUP = "compares wall-clock times, so it needs a quiet multicore host"
+WASM64 = "needs the runtime for wasm64, which the language-targets workflow builds; the pytest jobs have that of their host"
+WASM64_PROGRAMS = ("main.c", "library.c", "main.cpp", "main.py", "files.py", "main.go", "slices.go", "main.rs",
+                   "Main.java", "Main.scala", "main.ts", "main.scm", "main.ml", "main.pl", "Main.hs")
 # Each key is the start of a node name, up to a complete test name.
 NOT_RUN_IN_CI = {
     "tests/ds4/test_ds4_primitive_oracle.py::": METAL,
@@ -49,6 +52,9 @@ NOT_RUN_IN_CI = {
     "tests/python/test_bootstrap_gate_baseline.py::test_bootstrap_pcc2_pcc3_byte_identical[": STAGE2,
     **{f"tests/python/test_pcc1_gc_backend_matrix.py::test_bootstrap_stage_cli_starts_under_gc_backend[{gc}-pcc2-": STAGE2
        for gc in range(5)},
+    **{f"tests/integration/test_language_targets.py::test_program_of_a_language_for_a_target[{name}-wasm64-unknown-unknown]": WASM64
+       for name in WASM64_PROGRAMS},
+    "tests/integration/test_language_targets.py::test_an_object_of_a_target_links_into_a_program[wasm64-unknown-unknown]": WASM64,
     "tests/python/test_boc_benchmarks.py::test_boc_ring_correctness_and_speedup": SPEEDUP,
     "tests/python/test_boc_threading_proof.py::test_pcc_threads_give_real_parallel_speedup": SPEEDUP,
     "tests/python/test_p0_threaded_gc_runtime.py::test_cpu_bound_threads_scale_on_four_cores": SPEEDUP,

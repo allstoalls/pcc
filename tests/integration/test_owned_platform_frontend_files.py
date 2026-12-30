@@ -8,7 +8,7 @@ import pytest
 from pcc.frontends.python import pipeline_frontend_parallel as frontend
 from tests.integration.test_owned_platform_native import compile_run, native_compiler
 
-pytestmark = pytest.mark.integration
+pytestmark = [pytest.mark.integration, pytest.mark.pcc_gate(platforms=("linux", "win32"))]
 
 
 def test_native_frontend_artifact_copy(native_compiler, tmp_path):
