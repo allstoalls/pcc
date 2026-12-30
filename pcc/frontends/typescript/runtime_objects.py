@@ -15,7 +15,7 @@ that occurs in the program, or a text. The value is a PROPERTY if it is an
 accessor or differs from its object in being enumerable or writable.
 
 Flags of an OBJECT or ARRAY: 1, its plain properties are not enumerable; 2, it takes no new ones; 4, it is
-frozen. Flags of a PROPERTY: 1, not enumerable; 2, an accessor; 4, read-only.
+frozen; 8, an arguments object. Flags of a PROPERTY: 1, not enumerable; 2, an accessor; 4, read-only.
 """
 
 SOURCE = r'''

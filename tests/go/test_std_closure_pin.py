@@ -83,14 +83,14 @@ def test_math_bits_external_tests_with_the_pinned_closure_stop_inside_testing():
         project.PACKAGE: source(project.NORMAL + project.INTERNAL_TEST),
         project.PACKAGE + '_test': source(project.EXTERNAL_TEST),
     })
-    # Dependencies are checked first. internal/unsafeheader only declares its
-    # unsafe.Pointer headers and passes; internal/abi's RegArgs has an array of
-    # unsafe.Pointer, storage whose references need the shared collector.
-    with pytest.raises(UnsupportedGo, match=r"^abi\.go:38:7: Go: pointer-bearing arrays") as caught:
+    # The layout of RegArgs is known. The first method that requires a usable
+    # receiver still needs traced storage for the pointer array.
+    with pytest.raises(UnsupportedGo, match=r"^abi\.go:47:19: Go: pointer-bearing arrays") as caught:
         compile_go_packages(packages, target_triple="x86_64-unknown-linux-gnu")
-    assert (caught.value.filename, caught.value.line, caught.value.column) == ('abi.go', 38, 7)
+    assert (caught.value.filename, caught.value.line, caught.value.column) == ('abi.go', 47, 19)
     assert caught.value.code == "go.unsupported.pointer-storage"
     assert dict(std['internal/abi'])['abi.go'].splitlines()[37].strip() == 'Ptrs [IntArgRegs]unsafe.Pointer'
+    assert dict(std['internal/abi'])['abi.go'].splitlines()[46].strip() == 'func (r *RegArgs) Dump() {'
     assert [name for name, _ in std['testing'][:2]] == ['allocs.go', 'benchmark.go']
 
 

@@ -363,8 +363,16 @@ OS APIs, compiler ownership or performance. Read
 Import search starts at an entry file's directory and walks to a recognized
 project root (`pcc-package.json`, `pyproject.toml`, `setup.py`, or `.git`).
 `PCC_PACKAGE_SITE` and the selected package environment are additional source
-locations. Every imported package still has to fit the implemented semantics
-and ABI; discovery of a package is not compatibility proof.
+locations. For a selected `site-packages` or `dist-packages` directory, PCC
+reads static directory entries in visible `.pth` files in filename order.
+Existing directories follow the site that lists them. Relative paths start at
+that site. Repeated directories keep their first position. PCC ignores
+executable import lines and does not read more `.pth` files from a directory
+added this way. Both `pcc -m package` and ordinary imports search those paths.
+The script cache tracks their order and source files, so editing a dependency
+in a separate source tree invalidates the old executable. Compiling the
+selected package still requires support for its Python semantics and any
+native extension ABI.
 
 The executable holds the entry, every module that the entry imports anywhere,
 and every module that those modules import at module scope. Inside a function of

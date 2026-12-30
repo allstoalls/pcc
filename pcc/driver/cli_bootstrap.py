@@ -11,7 +11,7 @@ from pcc.driver.cli_shared_paths import (
     _iter_py_sources_under,
     run_cache_identity,
 )
-from pcc.driver.paths import native_executable, resolve_pcc_dir_from_environment
+from pcc.driver.paths import expanded_site_roots, native_executable, resolve_pcc_dir_from_environment
 from pcc.driver.python_program import (
     _PYTHON_ARGV0_MARKER,
     become as _become_program,
@@ -8816,7 +8816,7 @@ def _module_search_roots():
     # Module entry lookup precedes the script compiler, which is where
     # ordinary imports get their package sites. Include the same overlay
     # that pip selected, even in a fresh launcher with an empty sys.path.
-    for root in package_site_roots():
+    for root in expanded_site_roots(package_site_roots()):
         _append_unique_path(roots, root)
     i = 0
     while i < len(sys.path):

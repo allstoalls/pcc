@@ -58,6 +58,21 @@ function argument(values, index) {
   return $below(index, values.length) ? values[index] : undefined
 }
 
+function arguments_object(values, iterator) {
+  // CreateUnmappedArgumentsObject. Indexed properties have no aliases to
+  // parameter storage and writing them never changes the length property.
+  const object = new_object(OBJECT_PROTOTYPE)
+  object[4] = 8
+  for (let i = 0; i < values.length; i++) define(object, i, values[i])
+  define_hidden(object, $key("length"), values.length)
+  define_hidden(object, $symbol(0), iterator)
+  const denied = $make(FUNCTION, $code((self) => {
+    type_error("'caller', 'callee', and 'arguments' properties may not be accessed on strict mode functions or the arguments objects for calls to them")
+  }), 0, 0, undefined)
+  define_getter(object, $key("callee"), denied, denied, 1)
+  return object
+}
+
 function call0(f, self) {
   const kind = f[1]
   if (kind === 0) return $call(f[0], self)

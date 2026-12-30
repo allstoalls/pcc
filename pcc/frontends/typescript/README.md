@@ -6,7 +6,7 @@ the tree or raises `SourceError` at its position. The classes `Node`, `Position`
 
 `lowering.compile_source(text, filename, target, load=None)` compiles a program to machine code through the
 functional layer (`pcc/ir/functional`). It removes the types and checks none of them, as `node` does: a program
-with a type error compiles and runs. Use `pcc FILE.ts -o OUT` with the relative import loader.
+with a type error compiles and runs. Use `pcc FILE.ts -o OUT` to load a local project.
 
 | Module | Content |
 | --- | --- |
@@ -18,6 +18,8 @@ with a type error compiles and runs. Use `pcc FILE.ts -o OUT` with the relative 
 | `declarations.py` | Variables, functions, classes, interfaces, enums, namespaces, imports and exports |
 | `statements.py` | Statements, the whole file and `parse_source` |
 | `modules.py` | The files of a program, their order and their exports |
+| `module_paths.py` | Local project configuration, source paths and package entry points |
+| `runtime_regexp.py` | Matching regular expressions against UTF-16 strings |
 | `tree.py` | The program without types, with every name bound |
 | `names.py`, `resolution.py`, `resolution_functions.py`, `resolution_statements.py` | From the syntax tree to `tree.py` |
 | `blocks.py` | How values look in a running program, and blocks of terms |
@@ -67,7 +69,8 @@ These errors depend on scopes, on the enclosing function or on the compiler opti
 A program does what the same text does as a module in Node.js 22, and `console.log` prints the same characters.
 
 - **Functions**: declarations, expressions, arrow functions, methods and closures, with default, rest and
-  destructured parameters, any number of arguments and recursion.
+  destructured parameters, any number of arguments and recursion. Ordinary functions get an unmapped
+  `arguments` object containing the actual arguments. Arrow functions use the enclosing binding.
 - **Variables**: `var`, `let` and `const` with their scopes. Each round of a `for` has its own `let`. Reading a
   variable before its initialization is a `ReferenceError`.
 - **Statements**: `if`, `while`, `do`, `for`, `for`-`of`, `for`-`in`, `switch`, labels, `break`, `continue`,
@@ -78,8 +81,12 @@ A program does what the same text does as a module in Node.js 22, and `console.l
 - **Classes**: fields, methods, accessors, private names, static members and blocks, parameter properties,
   `extends`, `super`, and classes that extend `Error`.
 - **Enums**, constant ones too, whose values are constants or earlier members.
-- **Imports** of other TypeScript files by relative names, with `export *`, default exports, namespaces whose
-  members are used by name, and cycles. The files run in the order of JavaScript.
+- **Imports** of local source files, with `export *`, default exports, namespaces whose members are used by
+  name, and cycles. The nearest `tsconfig.json` supplies `baseUrl`, `paths`, local `extends`, `allowJs` and
+  module resolution settings. A `.js` import can resolve to a `.ts` file. Local `node_modules` packages can
+  supply entry points through `main` and conditional `exports`. Declaration files never supply executable code.
+- **Regular expressions** with `test`, `exec` and `lastIndex` support literal characters, classes, anchors,
+  alternation, word boundaries, greedy and lazy `*`, `+`, `?` and the flags `g`, `m`, `s`, `y`.
 - **Errors**: those of the language have the class and, with rare exceptions, the message of V8. An error that
   nothing catches prints `Uncaught` and its text to standard error, and the exit status is 1.
 
@@ -98,9 +105,10 @@ the last reference goes. Objects that refer to each other in a cycle are left to
 | Code | Construct |
 | --- | --- |
 | `async`, `generator` | `async`, `await`, `for await`, `function*`, `yield` |
-| `regular-expression`, `bigint`, `tagged-template` | The literals |
+| `regular-expression` | Unsupported patterns and flags, including groups, backreferences and counted repetitions |
+| `bigint`, `tagged-template` | The literals |
 | `decorator`, `accessor`, `using`, `namespace` | Decorators, `accessor` fields, `using`, namespaces with values |
-| `arguments`, `meta-property` | `arguments`, `new.target`, `import.meta` |
+| `arguments`, `meta-property` | `arguments` without an enclosing binding, `new.target`, `import.meta` |
 | `import` | An import of a value that `load` does not find, a dynamic import, `export =` |
 | `import-assignment`, `namespace-object` | An assignment to an import, an imported namespace as a value |
 | `global`, `builtin`, `builtin-method` | A name, a member or a method of the standard library that is not in `builtins.py` |

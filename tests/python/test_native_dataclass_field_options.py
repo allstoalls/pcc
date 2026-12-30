@@ -192,3 +192,95 @@ def test_field_options(tmp_path, pcc_runtime_archive):
     actual = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
     assert expected.returncode == 0, expected.stderr
     assert (actual.returncode, actual.stdout) == (0, expected.stdout), actual.stderr
+
+
+def test_hash_option_is_evaluated_when_the_class_is_defined(tmp_path, pcc_runtime_archive):
+    """dataclasses.field takes hash from the class body and defaults None to compare."""
+    (tmp_path / "model.py").write_text(
+        """\
+import dataclasses as dc
+import os
+
+events = []
+
+def choose():
+    events.append("choose")
+    return "INCLUDE_FIELD" in os.environ
+
+def inherit():
+    events.append("inherit")
+    return None
+
+@dc.dataclass(unsafe_hash=True)
+class Row:
+    left: int
+    middle: int = dc.field(init=False, compare=False, hash=choose(), repr=False)
+    right: int = dc.field(hash=inherit())
+    hidden: int = dc.field(default=1, compare=False, hash=inherit())
+
+    def __post_init__(self):
+        self.middle = 5
+""",
+        encoding="utf-8",
+    )
+    source = tmp_path / "main.py"
+    source.write_text(
+        """\
+from dataclasses import dataclass, field, fields
+from model import Row, events
+import os
+
+@dataclass(unsafe_hash=True)
+class Child(Row):
+    last: int = 11
+
+enabled = "INCLUDE_FIELD" in os.environ
+os.environ["INCLUDE_FIELD"] = "changed"
+for cls in (Row, Child):
+    obj = cls(2, 7)
+    expected = (2, 5, 7) if enabled else (2, 7)
+    if cls is Child:
+        expected += (11,)
+    print(hash(obj) == hash(expected), hash(cls(2, 7)) == hash(expected))
+    options = fields(cls)
+    print(options[1].hash, options[2].hash, options[3].hash)
+print(events)
+
+order = []
+def note(label, value):
+    order.append(label)
+    return value
+
+@dataclass(slots=True, frozen=True)
+class Frozen:
+    key: int
+    option: int = field(default=note("default", 13), hash=note("hash", enabled),
+                        metadata=note("metadata", {"id": 3}))
+    missing: int = field(init=False, hash=note("skip", False), repr=False)
+
+obj = Frozen(3)
+print(hash(obj) == hash((3, 13) if enabled else (3,)), fields(obj)[1].metadata["id"])
+print(order)
+""",
+        encoding="utf-8",
+    )
+    binary = tmp_path / "app"
+    env = dict(os.environ, PCC_NO_AUTO_PCC1="1", PCC_RUNTIME_ARCHIVE=str(pcc_runtime_archive))
+    env.pop("INCLUDE_FIELD", None)
+    build = subprocess.run(
+        [sys.executable, "-m", "pcc", "--backend=self", "-o", str(binary), str(source)],
+        capture_output=True, text=True, timeout=300, env=env, check=False,
+    )
+    assert build.returncode == 0, build.stdout + build.stderr
+    for enabled in (False, True):
+        if enabled:
+            env["INCLUDE_FIELD"] = "1"
+        ran = subprocess.run([str(binary)], env=env, capture_output=True, text=True, timeout=30, check=False)
+        assert ran.returncode == 0, ran.stderr
+        assert ran.stdout.splitlines() == [
+            "True True", f"{enabled} None None",
+            "True True", f"{enabled} None None",
+            "['choose', 'inherit', 'inherit']",
+            "True 3",
+            "['default', 'hash', 'metadata', 'skip']",
+        ]

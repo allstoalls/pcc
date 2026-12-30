@@ -9,7 +9,7 @@
   "inventory": {
     "chapters_complete": false,
     "features_complete": false,
-    "notes": "This inventory covers selected GNU C11 features and AArch64 extended asm. See docs/developer-reference.md for the separate NumPy build results."
+    "notes": "Selected GNU C11 features, AArch64 extended assembly and Darwin platform interfaces. See docs/developer-reference.md for the separate NumPy build results."
   },
   "chapters": [
     {
@@ -36,6 +36,16 @@
       "id": "arm.aaelf64",
       "title": "ELF for the Arm 64-bit Architecture",
       "url": "https://github.com/ARM-software/abi-aa/blob/main/aaelf64/aaelf64.rst"
+    },
+    {
+      "id": "darwin.mach-semaphore",
+      "title": "Mach semaphore operations",
+      "url": "https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/semaphore.h"
+    },
+    {
+      "id": "darwin.mach-task",
+      "title": "Mach task interfaces",
+      "url": "https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/task.defs"
     }
   ],
   "features": [
@@ -210,6 +220,43 @@
       ],
       "diagnostics": [],
       "evidence": []
+    },
+    {
+      "id": "c.darwin.mach-semaphores",
+      "title": "Mach task semaphore lifecycle",
+      "chapter_ids": [
+        "darwin.mach-task",
+        "darwin.mach-semaphore"
+      ],
+      "scope": "Provide the Darwin port and time types and declarations for Mach semaphore operations. Resolve these OS primitives in the owned Mach-O linker. The native check covers create, signal, wait, timeout and destroy.",
+      "tests": [
+        "tests/python/test_sdk_struct_helpers_pcc.py::test_mach_semaphore_lifecycle"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:7c62eb941ca304a65df44625b889e2dbb3917ee0621b2db5afaff8e4466ee76d",
+        "sources": [
+          {
+            "path": "pcc/backend/darwin_platform_abi.py",
+            "sha256": "b32bfe45cfbc4b4eec4f34993883fed20e5a7a39b76e848cfcb0290e834c6a0f"
+          },
+          {
+            "path": "utils/fake_libc_include/mach/mach.h",
+            "sha256": "4a9f5e970cdb937fd5047f9b7a7890ef043d614e64a814b93bbb36bce527e12e"
+          },
+          {
+            "path": "utils/fake_libc_include/mach/semaphore.h",
+            "sha256": "b2a91c406627b2bbe76417702d0eae43dbf30fc5b85f0a673107e8df40b09334"
+          },
+          {
+            "path": "utils/fake_libc_include/mach/task.h",
+            "sha256": "e36c97aef642e6ea1901a7058ec798c959acae1e9ba248e80b9aa272b154d64d"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

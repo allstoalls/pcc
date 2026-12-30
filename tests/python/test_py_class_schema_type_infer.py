@@ -21,6 +21,7 @@ from pcc.frontends.python.py_ast import (
     Module,
     Name,
     Return,
+    SetType,
     StrType,
     TupleType,
 )
@@ -657,3 +658,26 @@ def test_bare_builtin_container_annotations_are_not_user_classes():
     assert isinstance(_return_type(_func(mod, "make_list")), ListType)
     assert isinstance(_func(mod, "make_dict").return_ty, DictType)
     assert isinstance(_return_type(_func(mod, "make_dict")), DictType)
+
+
+@pytest.mark.parametrize(("imports", "hint", "expr", "kind"), [
+    ("from typing import Dict", "Dict", "{}", DictType),
+    ("from typing import Dict as Table", "Table", "{}", DictType),
+    ("from typing import List", "'List'", "[1]", ListType),
+    ("import typing as t", "t.Tuple", "(1, 2)", TupleType),
+    ("from typing import Set as Names", "Names", "{1}", SetType),
+    ("from typing import FrozenSet", "FrozenSet", "frozenset()", SetType),
+])
+def test_bare_typing_containers_have_builtin_layouts(imports, hint, expr, kind):
+    """typing container aliases without type arguments use the builtin container."""
+    source = f"{imports}\ndef make() -> {hint}:\n    values: {hint} = {expr}\n    return values\n"
+    for exports in (None, {"typing": {}}):
+        module = _infer(source, external_exports=exports)
+        assert isinstance(_func(module, "make").return_ty, kind)
+        assert isinstance(_return_type(_func(module, "make")), kind)
+
+
+def test_a_local_dict_class_is_not_the_typing_alias():
+    source = "from typing import Dict\nclass Dict: pass\ndef make():\n    values: Dict = {}\n"
+    with pytest.raises(type_infer.PyFrontendError, match="cannot assign value of type 'dict'"):
+        _infer(source, external_exports={"typing": {}})

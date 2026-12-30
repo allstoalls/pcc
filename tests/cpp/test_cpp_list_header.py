@@ -14,6 +14,87 @@ from tests.cpp.test_cpp_owned_execution import owned_only
 
 LIBRARY = TRAPPING_LIBRARY
 PROGRAMS = (
+    ('forward-links', 1234, r'''
+#include <forward_list>
+template<class T, class Alloc> int digits(const std::forward_list<T, Alloc>& values) {
+    int n = 0;
+    for (const T& x : values) n = 10 * n + x;
+    return n;
+}
+int cpp_test_entry() {
+    std::forward_list<int> a{1, 4}, b{2, 3};
+    auto it = b.begin();
+    int *address = &*it;
+    a.splice_after(a.begin(), b);
+    if (!b.empty() || &*it != address || *it++ != 2 || *it != 3) return -1;
+    std::forward_list<int> copy(a);
+    auto last = copy.insert_after(copy.cbefore_begin(), {7, 8});
+    if (*last != 8 || digits(copy) != 781234) return -2;
+    copy.erase_after(copy.before_begin(), ++last);
+    copy.reverse();
+    if (digits(copy) != 4321 || copy.front() != 4) return -3;
+    return digits(a);
+}
+'''),
+    ('forward-modifiers', 26, r'''
+#include <forward_list>
+#include <list>
+#include <iterator>
+int cpp_test_entry() {
+    std::forward_list<int> a(2, 6), b(3);
+    a.resize(4, 7);
+    a.resize(3);
+    auto two = a.begin();
+    ++two;
+    b.splice_after(b.before_begin(), a, a.before_begin(), ++two);
+    if (a.front() != 7 || b.front() != 6 || std::distance(b.begin(), b.end()) != 5) return -1;
+    b.splice_after(b.before_begin(), b, b.before_begin());
+    b.splice_after(b.begin(), b, b.before_begin());
+    if (b.insert_after(b.before_begin(), 0, 1) != b.before_begin()) return -2;
+    a.splice_after(a.begin(), b, b.before_begin());
+    auto next = b.erase_after(b.before_begin());
+    if (next == b.end() || *next != 0) return -3;
+    b.assign(2, 4);
+    b.push_front(5);
+    std::forward_list<int> copy;
+    copy = a;
+    b.swap(copy);
+    a = {0};
+    a.clear();
+    if (!a.empty()) return -4;
+    int total = 0;
+    for (int x : copy) total += x;
+    for (int x : b) total += x;
+    return total;
+}
+'''),
+    ('forward-lifetime', 42, r'''
+#include <forward_list>
+#include <utility>
+int live;
+struct Item {
+    int value;
+    explicit Item(int n) : value(n) { if (n < 0) throw n; ++live; }
+    Item(const Item&) = delete;
+    ~Item() { --live; }
+};
+int cpp_test_entry() {
+    int value = 0;
+    {
+        std::forward_list<Item> nodes;
+        nodes.emplace_front(2);
+        auto entry = nodes.emplace_after(nodes.cbefore_begin(), 40);
+        try { nodes.emplace_after(entry, -1); } catch (int) {}
+        if (live != 2 || entry->value != 40) return -1;
+        std::forward_list<Item> moved(std::move(nodes));
+        value = moved.front().value;
+        moved.pop_front();
+        if (live != 1) return -2;
+        value += moved.front().value;
+    }
+    return live == 0 ? value : -3;
+}
+'''),
     ('first-look', 982539452, r'''
 #include <list>
 #include <string>
@@ -69,6 +150,8 @@ int cpp_test_entry() {
 '''),
 )
 INVALID = (
+    '#include <forward_list>\nvoid f(std::forward_list<int> &xs) { --xs.begin(); }',
+    '#include <forward_list>\nvoid f(const std::forward_list<int> &xs) { xs.front() = 1; }',
     '#include <list>\nint f(std::list<int>&l){return l[0];}',
     '#include <list>\nauto f(std::list<int>&l){return l.begin()+1;}',
     '#include <list>\nvoid f(const std::list<int>&l){l.push_back(1);}',

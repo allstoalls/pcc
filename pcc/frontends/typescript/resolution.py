@@ -31,6 +31,15 @@ class ExpressionResolver(NameResolver):
 
     on_string = on_number
 
+    def on_regular_expression(self, node):
+        pattern, flags = node.value
+        if any(flag not in "gmsy" for flag in flags):
+            raise unsupported(node.position, "regular-expression", f"regular expression flags '{flags}'")
+        # A literal always constructs a fresh intrinsic, even inside a scope
+        # that declares a variable named RegExp.
+        return tree.New(node.position, tree.GlobalName(node.position, "RegExp"),
+                        [Constant(node.position, pattern), Constant(node.position, flags)])
+
     def on_null(self, node):
         return Constant(node.position, CONSTANTS[node.kind])
 

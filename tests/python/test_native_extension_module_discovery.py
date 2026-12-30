@@ -45,6 +45,50 @@ def test_packed_names_bring_in_the_compiled_modules(site):
     assert "secrets" in _modules(source, "pkg.user")
 
 
+def test_extension_passes_share_imports_only_within_one_discovery(site, monkeypatch):
+    """Import statements at module scope and deferred function imports are separate questions."""
+    from pcc.frontends.python import module_lookup, program_annotations, py_lift
+
+    (site / "pkg" / "_native.so").write_bytes(_packed_table("secrets"))
+    path = site / "pkg" / "user.py"
+    path.write_text("import pkg._native\nimport os\ndef later():\n    import decimal\n")
+    source = str(path)
+    calls = []
+    lift = py_lift.parse_and_lift
+
+    def observe(text, filename, *args, **kwargs):
+        if filename == source:
+            calls.append(filename)
+        return lift(text, filename, *args, **kwargs)
+
+    monkeypatch.setattr(py_lift, "parse_and_lift", observe)
+    assert module_lookup.hold()
+    previous = program_annotations.set_program_reads_annotations(False)
+    try:
+        assert "secrets" in _modules(path, "pkg.user")
+        assert "secrets" in _modules(path, "pkg.user")
+        eager = closure._stdlib_absolute_imports_in(source)
+        assert "os" in eager and "decimal" not in eager
+        eager.clear()
+        assert "os" in closure._stdlib_absolute_imports_in(source)
+        assert len(calls) == 1
+        assert "decimal" in closure._stdlib_absolute_imports_in(source, include_function_bodies=True)
+        assert len(calls) == 2
+        program_annotations.set_program_reads_annotations(True)
+        assert "os" in closure._stdlib_absolute_imports_in(source)
+        assert len(calls) == 3
+        module_lookup.forget()
+        path.write_text("import statistics\n")
+        assert closure._stdlib_absolute_imports_in(source) == ["statistics"]
+        assert len(calls) == 4
+    finally:
+        program_annotations.set_program_reads_annotations(previous)
+        module_lookup.release()
+    path.write_text("import csv\n")
+    assert closure._stdlib_absolute_imports_in(source) == ["csv"]
+    assert len(calls) == 5
+
+
 @pytest.mark.parametrize(("where", "name", "text"), [
     ("pkg/user.py", "pkg.user", "from . import _native\n"),
     ("pkg/user.py", "pkg.user", "from ._native import value\n"),

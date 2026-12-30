@@ -411,6 +411,16 @@
       "id": "lexical.tstrings",
       "title": "Template string literals",
       "url": "https://docs.python.org/3.15/reference/lexical_analysis.html#t-strings"
+    },
+    {
+      "id": "library.site-paths",
+      "title": "Site path configuration files",
+      "url": "https://docs.python.org/3.15/library/site.html#site.addsitedir"
+    },
+    {
+      "id": "library.typing-containers",
+      "title": "Aliases for builtin container types",
+      "url": "https://docs.python.org/3.15/library/typing.html#deprecated-aliases"
     }
   ],
   "features": [
@@ -3829,6 +3839,109 @@
           {
             "path": "pcc/stdlib/_pcc_annotation_text.py",
             "sha256": "3348ef302e81698704c4c821bd0b37ff3fe3be6d2af7e6079976297fa0a306db"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.imports.static-site-directories",
+      "title": "Static site directories in module execution and script reuse",
+      "chapter_ids": [
+        "library.site-paths",
+        "executionmodel.resolution-of-names"
+      ],
+      "scope": "Resolve static directory lines of visible .pth files at selected sites in filename order. Use the same directories for module entry, transitive imports and source cache validation. Executable hooks are excluded.",
+      "tests": [
+        "tests/python/test_pipeline_packages.py::test_editable_site_paths_enter_the_program_closure",
+        "tests/python/test_pipeline_packages.py::test_module_entry_and_imports_use_the_same_static_site_paths",
+        "tests/python/test_pipeline_packages.py::test_static_site_paths_participate_in_program_reuse",
+        "tests/python/test_public_cli_parity.py::test_module_run_recompiles_an_editable_sibling",
+        "tests/python/test_native_extension_module_discovery.py::test_extension_passes_share_imports_only_within_one_discovery"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:dcf9f5178c2daae80bff6de8d542d3d55c261cd921e85bef53de48363674a4a3",
+        "sources": [
+          {
+            "path": "pcc/driver/cli_bootstrap.py",
+            "sha256": "b44c893adc1e62eee24780f3d9ce814968bd1e590767403263471fc5e40a8df1"
+          },
+          {
+            "path": "pcc/driver/cli_shared_paths.py",
+            "sha256": "6f09eec71ade07daaaf04eee07222a38ac2306dc15f131aa5e17084724cc87c1"
+          },
+          {
+            "path": "pcc/driver/paths.py",
+            "sha256": "775df0caf723978923de6bdd62d901e608efbfcfdee27d8deb43a274c37a35db"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_dependency_closure.py",
+            "sha256": "723b6a6ce6f5ecb22c11533e6c4f88ca388d939f4170434fbb4228d6ee2bb769"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_packages.py",
+            "sha256": "abcacd0467ffc308aef74e4c116805185a1763941dd50937729bae68195b9b79"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.dataclasses.field-hash-expression",
+      "title": "Field hash options evaluated at class definition",
+      "chapter_ids": [
+        "library.dataclasses"
+      ],
+      "scope": "Evaluate a field's hash expression once in the class body. Generated hashes include the selected fields in declaration order and use compare for None. Field inspection and imported subclasses retain the original option.",
+      "tests": [
+        "tests/python/test_native_dataclass_field_options.py::test_hash_option_is_evaluated_when_the_class_is_defined"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:868c5d741ab9245963038b492267caf4eae808d9fef4f8eff70827278a580c45",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/class_gen.py",
+            "sha256": "f77795b0e01fb2174f3b0a87d32d4d1d2ad87b1c4a2f76dbee6428211e6ffe6c"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_exports.py",
+            "sha256": "1f1b6362d76eed6d5e2691a6c8162575d2ad109f506c64f3fd02a4274427a5c3"
+          },
+          {
+            "path": "pcc/stdlib/dataclasses.py",
+            "sha256": "6a619097d24a7916a6c9f2d33b47c0bda2db38fc4110c141e44c851a01ab8639"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.typing.bare-container-aliases",
+      "title": "Bare aliases for builtin containers",
+      "chapter_ids": [
+        "library.typing-containers",
+        "executionmodel.resolution-of-names"
+      ],
+      "scope": "Resolve unparameterized List, Dict, Set, FrozenSet and Tuple annotations from lexical typing imports, including import aliases and simple forward references. Local classes keep their nominal identities.",
+      "tests": [
+        "tests/python/test_py_class_schema_type_infer.py::test_bare_typing_containers_have_builtin_layouts",
+        "tests/python/test_py_class_schema_type_infer.py::test_a_local_dict_class_is_not_the_typing_alias"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:867f4595421b9ac989613158e0ec1575bbf0af1f16926d7a2db6da36903b62f4",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "3bd43b137d7fb0ee22f197e180fd9aa729a0b9b7187f321975df3be725edf348"
           }
         ]
       },

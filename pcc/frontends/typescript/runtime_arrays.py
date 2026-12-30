@@ -337,7 +337,7 @@ function array_flat_map(self, f, receiver) {
 }
 
 function array_values(self) {
-  need_array(self)
+  if (!$is(self, OBJECT)) need_array(self)
   return $make(ITERATOR, 0, self, 0, undefined, undefined)
 }
 

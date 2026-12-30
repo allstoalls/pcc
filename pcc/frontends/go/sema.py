@@ -171,21 +171,22 @@ def is_boolean(dtype):
     return underlying(dtype) in ("bool", "untyped bool")
 
 
-def checked_array_type(token, count, element):
+def checked_array_type(token, count, element, *, layout_only=False):
     """Abstract elements are opaque; every concrete instance rechecks layout.
 
     Value-record elements reuse the existing aggregate ABI. Their entire
     storage closure is checked even for an empty array or an unused result;
-    an array cannot hide a pointer/interface/slice-bearing record.
+    an array cannot hide a pointer/interface/slice-bearing record. The layout
+    of pointer slots is known even when their storage would need GC roots.
     """
     if not isinstance(element, TypeParameter):
-        if is_pointer(element):
+        if is_pointer(element) and not layout_only:
             raise UnsupportedGo(token, 'go.unsupported.pointer-storage',
                                 "pointer-bearing arrays require aggregate lifetime/storage analysis")
         if isinstance(underlying(element), ArrayType) or is_string(element):
             raise UnsupportedGo(token, 'go.unsupported.array-element-types',
                                 "nested arrays and string-element arrays are not implemented")
-        if (not isinstance(underlying(element), StructType) and
+        if (not isinstance(underlying(element), StructType) and not is_pointer(element) and
                 not is_numeric(element) and not is_boolean(element)):
             raise UnsupportedGo(token, 'go.unsupported.array-element-types',
                                 "arrays require scalar or admitted value-record elements")
@@ -195,7 +196,7 @@ def checked_array_type(token, count, element):
     result = ArrayType(count, element)
     require_bounded_value_layout(result, token)
     if isinstance(underlying(element), StructType):
-        require_value_type(element, token)
+        require_value_type(element, token, declaration=layout_only)
     return result
 
 
@@ -354,12 +355,6 @@ def coerce(expr, dtype):
     raise GoDiagnostic(expr.token, f"cannot use {expr.type} as {dtype}")
 
 
-def bool_pointer_field_metadata(dtype):
-    pointer = underlying(dtype)
-    return isinstance(pointer, PointerType) and underlying(pointer.element) == "bool"
-
-
-
 def fixed_blank_padding(dtype):
     """Only nonempty byte arrays and pure blank-field record trees."""
     # Nominal records may share subtrees. Memoize by node identity so a
@@ -415,7 +410,7 @@ def require_value_type(dtype, token, *, declaration=False):
         raise UnsupportedGo(token, 'go.unsupported.slice-storage',
                             "signature slice identity does not supply slice storage")
     if isinstance(base, ArrayType):
-        checked_array_type(token, base.count, base.element)
+        checked_array_type(token, base.count, base.element, layout_only=declaration)
     elif isinstance(base, PointerType):
         if callable_signature(base.element) is not None:
             raise UnsupportedGo(token, 'go.unsupported.function-values',
@@ -426,23 +421,25 @@ def require_value_type(dtype, token, *, declaration=False):
         if is_pointer(base.element):
             raise UnsupportedGo(token, 'go.unsupported.pointer-storage',
                                 "pointer-bearing pointees require a recursive lifetime/storage contract")
-        require_value_type(base.element, token)
+        require_value_type(base.element, token, declaration=declaration)
     elif isinstance(base, StructType):
         # Bound shared record/empty-array type graphs before recursively
         # revisiting their storage closures or constructing expanded IR types.
         require_bounded_value_layout(base, token)
         for field in base.fields:
-            if callable_signature(field.type) is not None:
+            if not declaration and callable_signature(field.type) is not None:
                 raise UnsupportedGo(token, 'go.unsupported.function-values',
                                     'function-valued record storage is not implemented')
-            if is_pointer(field.type) and not (declaration and (
-                    bool_pointer_field_metadata(field.type) or is_unsafe_pointer(field.type))):
+            if not declaration and is_pointer(field.type):
                 raise UnsupportedGo(token, 'go.unsupported.pointer-storage',
                                     "pointer-bearing records require aggregate lifetime/storage analysis")
             if interface_type(field.type) is not None:
                 raise UnsupportedGo(token, 'go.unsupported.interface-types',
                                     "interface-bearing records require a runtime storage contract")
-            require_value_type(field.type, token)
+            if declaration and isinstance(underlying(field.type), SliceType):
+                # The slice header has a fixed layout independent of backing storage.
+                continue
+            require_value_type(field.type, token, declaration=declaration)
 
 
 def validate_value_types(program, *, source_only=False, managed_scalar_execution=False):
@@ -1283,9 +1280,9 @@ class Analyzer:
             for index, (token, field_type) in enumerate(dtype.fields):
                 blank = token.text == "_"
                 if blank:
-                    if not isinstance(field_type, (ArraySyntax, TypeName)):
+                    if not isinstance(field_type, (ArraySyntax, TypeName, PointerSyntax, str)):
                         raise UnsupportedGo(token, 'go.unsupported.blank-struct-fields',
-                                            "blank struct fields require fixed byte-array or named blank-record padding")
+                                            "blank struct fields require scalars, fixed padding or pointer layout metadata")
                 else:
                     if token.text in names:
                         raise GoDiagnostic(token, "duplicate struct field " + token.text)
@@ -1302,10 +1299,11 @@ class Analyzer:
                         raise GoDiagnostic(token, "embedded field cannot point to an interface or pointer type")
                     raise UnsupportedGo(token, 'go.unsupported.embedded-fields',
                                         "embedded pointer fields require lifetime storage and receiver adjustment")
-                field_type = self.resolve_type(field_type, signature=signature)
-                if blank and not fixed_blank_padding(field_type):
+                field_type = self.resolve_type(field_type, signature=signature or isinstance(field_type, SliceSyntax))
+                if blank and not (is_numeric(field_type) or is_boolean(field_type) or
+                                  is_pointer(field_type) or fixed_blank_padding(field_type)):
                     raise UnsupportedGo(token, 'go.unsupported.blank-struct-fields',
-                                        "blank padding requires nonempty fixed byte arrays or pure blank records")
+                                        "blank struct fields require scalars, fixed padding or pointer layout metadata")
                 if embedded and (not isinstance(field_type, DefinedType)
                                  or not isinstance(underlying(field_type), StructType)):
                     raise UnsupportedGo(token, 'go.unsupported.embedded-fields',
@@ -1313,10 +1311,8 @@ class Analyzer:
                 if contains_parameter(field_type):
                     raise UnsupportedGo(token, 'go.unsupported.generic-boundaries',
                                         'dependent record layouts require generic data checking')
-                if (not signature and isinstance(underlying(field_type), PointerType)
-                        and not bool_pointer_field_metadata(field_type)):
-                    raise UnsupportedGo(token, 'go.unsupported.pointer-storage',
-                                        "pointer-bearing records require aggregate lifetime/storage analysis")
+                # A declaration or an unevaluated layout query needs the field
+                # type. require_value_type checks references before any storage.
                 if not signature and interface_type(field_type) is not None:
                     raise UnsupportedGo(token, 'go.unsupported.interface-types',
                                         "interface-bearing records require a runtime storage contract")
@@ -1330,7 +1326,7 @@ class Analyzer:
             return dtype
         element = self.resolve_type(dtype.element, signature=signature)
         if not signature:
-            checked_array_type(dtype.token, 0, element)
+            checked_array_type(dtype.token, 0, element, layout_only=True)
         if dtype.length is None:
             raise GoDiagnostic(dtype.token, "array length inference requires a composite literal")
         count = self.array_index_constant(dtype.length, "array length")
@@ -1339,7 +1335,7 @@ class Analyzer:
                 raise UnsupportedGo(dtype.token, 'go.unsupported.limit-array-elements',
                                     "array exceeds implementation limit (4096 elements)")
             return ArrayType(count, element)
-        return checked_array_type(dtype.token, count, element)
+        return checked_array_type(dtype.token, count, element, layout_only=True)
 
     def static_initializer(self, expr):
         if expr.constant is not None:

@@ -127,7 +127,7 @@ class CallLowering(ExpressionLowering):
 
     def kind_of(self, function):
         """How the code takes its arguments: their number, or PACKED."""
-        if function.rest is not None or len(function.parameters) > REGISTERS:
+        if function.rest is not None or function.arguments is not None or len(function.parameters) > REGISTERS:
             return PACKED
         return len(function.parameters)
 

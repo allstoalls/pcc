@@ -113,7 +113,7 @@ class Parser(DeclarationParser):
             position = self.expect("if").position
             condition = self.parse_condition()
             consequent = self.parse_nested_statement(allows_function=True)
-            if consequent.kind == "empty":
+            if consequent.kind == "empty" and not self.source.filename.endswith((".js", ".jsx", ".cjs", ".mjs")):
                 raise SourceError(consequent.position, "the body of an 'if' cannot be an empty statement")
             links.append((position, condition, consequent))
             if not self.accept("else"):

@@ -129,12 +129,15 @@ function advance(iterator) {
   if (kind < 3) {
     if (source === undefined) return 0
     const at = iterator[2]
-    if (at >= source[1]) {
+    const indexed = $is(source, ARRAY)
+    const length = indexed ? source[1] : to_integer(get(source, $key("length")))
+    if (at >= length) {
       iterator[1] = undefined
       return 0
     }
     iterator[2] = at + 1
-    iterator[3] = kind === 1 ? at : kind === 0 ? element(source, at) : array_of([at, element(source, at)])
+    iterator[3] = indexed ? (kind === 1 ? at : kind === 0 ? element(source, at) : array_of([at, element(source, at)]))
+                          : get(source, at)
     return 1
   }
   if (kind === 6) {

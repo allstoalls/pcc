@@ -23,6 +23,164 @@ def run(source, directory):
     return execute(compile_source(source, "a.ts", HOST), directory)
 
 
+def test_tsconfig_paths_resolve_local_sources(tmp_path):
+    """TypeScript module resolution, paths and file extension substitution."""
+    (tmp_path / "tsconfig.json").write_text(
+        '''{ // The most specific prefix wins.
+          "compilerOptions": {"baseUrl": "./app", "paths": {
+             "*": ["wrong/*"], "@/*": ["missing/*", "src/*"],
+             "answer": ["src/answer.js"], /* exact match */
+          },},
+        }'''
+    )
+    src = tmp_path / "app/src"
+    src.mkdir(parents=True)
+    (src / "answer.ts").write_text("export const answer = 42;")
+    (src / "index.ts").write_text("export {answer} from 'answer';")
+    entry = src / "main.ts"
+    entry.write_text("import {answer} from '@/index.js'; console.log(answer);")
+    compile_source(entry.read_text(), str(entry), TARGETS[0], read_import)
+    assert read_import("external", str(entry)) is None
+    assert read_import("./answer.js", str(entry))[1] == str(src / "answer.ts")
+
+
+@native
+def test_local_imports_share_one_module_and_run_its_effects_once(tmp_path):
+    """TypeScript Modules Reference, paths, baseUrl, extension substitution and directory modules."""
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "base.json").write_text(
+        '{"compilerOptions":{"baseUrl":"../lib","paths":{"*":["bad/*"],'
+        '"unit/*":["missing/*","good/*"],"unit/exact":["answer.ts"]}}}'
+    )
+    (tmp_path / "tsconfig.json").write_text(
+        '\ufeff{"extends":"./config/base",/*x*/"compilerOptions":{"module":"CommonJS"},}'
+    )
+    lib = tmp_path / "lib"
+    (lib / "good").mkdir(parents=True)
+    (lib / "bad/unit").mkdir(parents=True)
+    (lib / "bad/unit/item.ts").write_text("throw Error('wrong pattern');")
+    (lib / "good/exact.ts").write_text("throw Error('wrong priority');")
+    (lib / "good/item.ts").write_text("console.log('init'); export const item = 40;")
+    (lib / "answer.ts").write_text("export const delta = 1;")
+    (lib / "extra.ts").write_text("export const extra = 1;")
+    (lib / "good/index.ts").write_text("export {item} from './item.js';")
+    entry = tmp_path / "main.ts"
+    entry.write_text(
+        "import './lib/good/item'; import {item} from 'unit/item';"
+        "import {item as other} from './lib/good'; import {delta} from 'unit/exact';"
+        "import {extra} from 'extra'; console.log(item + delta + extra, other);"
+    )
+    result = execute(compile_source(entry.read_text(), str(entry), HOST, read_import), tmp_path)
+    assert (result.output, result.errors, result.status) == ("init\n42 40\n", "", 0)
+
+
+@pytest.mark.pcc_gate(platforms=("darwin", "linux"))
+def test_an_entry_symlink_and_a_cyclic_import_name_one_module(tmp_path):
+    from pcc.frontends.typescript.modules import load_files
+
+    actual = tmp_path / "actual.ts"
+    actual.write_text("import './other.js';")
+    (tmp_path / "other.ts").write_text("import './actual.js';")
+    entry = tmp_path / "start.ts"
+    entry.symlink_to(actual)
+    files = load_files(entry.read_text(), str(entry), read_import)
+    assert len(files) == 2
+    assert files[0].links["./actual.js"] is files[1]
+
+
+def test_source_lookup_obeys_module_mode_and_ignores_declarations(tmp_path):
+    """TypeScript Modules Reference, extensionless imports and NodeNext format detection."""
+    entry = str(tmp_path / "entry.ts")
+    config = tmp_path / "tsconfig.json"
+    config.write_text('{"compilerOptions":{"module":"NodeNext","paths":{"a/*-end":["./src/*"]}}}')
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src/file.ts").write_text("export {};")
+    (tmp_path / "src/types.d.ts").write_text("declare const value: number;")
+    assert read_import("a/file-end", entry)[0] == "export {};"
+    assert read_import("a/file", entry) is None
+    assert read_import("./src/types.d.ts", entry) is None
+    assert read_import("file", entry) is None
+    (tmp_path / "package.json").write_text('{"type":"module"}')
+    assert read_import("./src/file", entry) is None
+    assert read_import("./src/file.js", entry)[0] == "export {};"
+    assert read_import("./src/file", str(tmp_path / "entry.cts"))[0] == "export {};"
+
+
+@native
+def test_packages_export_runtime_sources_without_a_host_loader(tmp_path):
+    """TypeScript Modules Reference, node_modules lookups and package.json exports."""
+    (tmp_path / "tsconfig.json").write_text(
+        '{"compilerOptions":{"module":"NodeNext","allowJs":true}}'
+    )
+    (tmp_path / "package.json").write_text('{"type":"module"}')
+    package = tmp_path / "node_modules/@shapes/area"
+    lib = package / "lib"
+    lib.mkdir(parents=True)
+    (package / "package.json").write_text(
+        '{"type":"module","exports":{".":{"types":"./types.d.ts","import":"./lib/main.mjs",'
+        '"require":"./lib/other.cjs"},"./ops/*":"./lib/*.js","./ops/private":null}}'
+    )
+    (package / "types.d.ts").write_text("declare const area: number;")
+    (lib / "main.mts").write_text("export {square} from './square.js';")
+    (lib / "square.js").write_text("export function square(n) { return n * n; }")
+    (lib / "other.cts").write_text("export const marker = true;")
+    (lib / "private.ts").write_text("export const hidden = 42;")
+    (lib / "extra.ts").write_text("export const extra = 6;")
+    legacy = tmp_path / "node_modules/increment"
+    legacy.mkdir()
+    (legacy / "package.json").write_text('{"main":"./impl.js"}')
+    (legacy / "impl.ts").write_text("export const delta = 1;")
+    entry = tmp_path / "app/main.ts"
+    entry.parent.mkdir()
+    entry.write_text(
+        "import {square} from '@shapes/area'; import {extra} from '@shapes/area/ops/extra';"
+        "import {delta} from 'increment'; console.log(square(extra) + extra * delta);"
+    )
+    outcome = execute(compile_source(entry.read_text(), str(entry), HOST, read_import), tmp_path)
+    assert (outcome.status, outcome.output, outcome.errors) == (0, "42\n", "")
+    assert read_import("@shapes/area", str(entry.with_suffix(".cts")))[1] == str(lib / "other.cts")
+    for specifier in ("@shapes/area/ops/private", "@shapes/area/lib/private.js",
+                      "@shapes/area/../area/lib/private.js", "node:fs"):
+        assert read_import(specifier, str(entry)) is None
+
+
+@native
+def test_js_empty_if_evaluates_its_condition_and_keeps_the_else_branch(tmp_path):
+    """ECMAScript EmptyStatement is a valid Statement in an IfStatement."""
+    (tmp_path / "tsconfig.json").write_text('{"compilerOptions":{"allowJs":true}}')
+    source = "let n = 0; if (++n === 1); else n = 9; if (false); else ++n; console.log(n);"
+    (tmp_path / "branch.js").write_text(source)
+    entry = str(tmp_path / "main.ts")
+    result = execute(compile_source("import './branch.js';", entry, HOST, read_import), tmp_path)
+    assert (result.status, result.output, result.errors) == (0, "2\n", "")
+    with pytest.raises(SourceError, match="empty statement"):
+        compile_source(source, entry, HOST)
+
+
+def test_js_source_opt_in_and_declarations_never_replace_executable_code(tmp_path):
+    """TSConfig allowJs and module file extension substitution."""
+    entry = str(tmp_path / "main.ts")
+    (tmp_path / "helper.js").write_text("export const n = 7")
+    (tmp_path / "helper.d.ts").write_text("export declare const n: number")
+    assert read_import("./helper.js", entry) is None
+    (tmp_path / "tsconfig.json").write_text('{"compilerOptions":{"allowJs":true}}')
+    assert read_import("./helper", entry)[0] == "export const n = 7"
+    (tmp_path / "helper.ts").write_text("export const n = 13")
+    assert read_import("./helper.js", entry)[0] == "export const n = 13"
+    assert read_import("./helper.d.ts", entry) is None
+
+
+def test_a_broken_project_diagnoses_the_configuration(tmp_path):
+    """TypeScript TSConfig Reference, extends and paths."""
+    config = tmp_path / "tsconfig.json"
+    entry = str(tmp_path / "entry.ts")
+    for invalid in ('{"extends":"./tsconfig"}', '{"compilerOptions":{"paths":{"a":"./a"}}}', '{/*'):
+        config.write_text(invalid)
+        with pytest.raises(ValueError, match="tsconfig.json"):
+            read_import("a", entry)
+
+
 @native
 @pytest.mark.parametrize("name", programs(PROGRAMS, ".ts", "mathematics"))
 def test_a_program_prints_what_node_prints(tmp_path, name):
@@ -60,6 +218,73 @@ def test_what_shows_only_at_run_time_stops_the_program(tmp_path, source, slug):
 
 
 @native
+def test_regexp_literals_execute_on_utf16_and_keep_their_own_state(tmp_path):
+    """ECMA-262 22.2.7.2 RegExpBuiltinExec and 22.2.2.3.1 RepeatMatcher."""
+    source = r"""
+function fresh() { return /a+/g; }
+const r = fresh();
+console.log(/a+/.test('a'), r instanceof RegExp, r === fresh(), r.source, r.flags);
+const first = r.exec("🐝aaa-baa");
+console.log(first[0], first.index, first.input, first.groups, r.lastIndex);
+console.log(r.test("🐝aaa-baa"), r.lastIndex, r.test("🐝aaa-baa"), r.lastIndex);
+const sticky = /[a-c]+\d+?/y;
+sticky.lastIndex = 1;
+console.log(sticky.exec("!abc123")[0], sticky.lastIndex, sticky.test("!abc123"), sticky.lastIndex);
+console.log(/a*ab/.exec("aaaab")[0], /a+?a/.exec("aaa")[0], /b|ab/.exec("ab")[0], /a|ab/.exec("ab")[0]);
+console.log(/^[^\s]+$/.test("x y"), /^x.y$/s.test("x\ny"), /^x.y$/.test("x\ny"), /^ok$/m.test("a\nok\nb"));
+console.log(/\b[A-Z]?\w+\b/.exec("!Test_8!")[0], /\.\d+$/.test("v.12"), /^\D\S\W$/.test("a9!"));
+const literal = /x*/g;
+console.log(literal.exec("abc")[0].length, literal.lastIndex, literal.toString());
+const plain = new RegExp("x+", "ms");
+plain.lastIndex = 2;
+console.log(plain.exec("xx")[0], plain.lastIndex, plain.flags);
+"""
+    result = execute(compile_source(source, "regular.ts", HOST), tmp_path, 2)
+    expected = ("true true false a+ g\n"
+                "aaa 2 🐝aaa-baa undefined 5\ntrue 9 false 0\nabc1 5 false 0\n"
+                "aaaab aa ab a\nfalse true false true\nTest_8 true true\n0 0 /x*/g\nxx 2 ms\n")
+    assert (result.status, result.output, result.errors) == (0, expected * 2, "")
+    assert result.growth == (0, 0)
+
+
+@native
+def test_unmapped_arguments_use_actual_calls_and_the_nearest_ordinary_function(tmp_path):
+    """ECMA-262 CreateUnmappedArgumentsObject and FunctionDeclarationInstantiation."""
+    source = """
+function f(value = arguments.length, ...rest) {
+  const see = () => arguments;
+  function nested() { return arguments.length; }
+  console.log(value, arguments.length, nested(7, 8), see() === arguments, Array.isArray(arguments));
+  arguments[0] = 9;
+  value = 42;
+  if (rest.length) rest[0] = 88;
+  return see;
+}
+console.log(f.length, f()().length);
+const get = f(undefined, 2, 3, 4);
+const a = get();
+console.log(Object.keys(a).join(), a[0], a[1], [...a].join(), a === get());
+a.length = 2;
+console.log(Array.from(a).join(), a[3], a[Symbol.iterator] === Array.prototype.values);
+try { a.callee } catch (err) { console.log(err instanceof TypeError) }
+class Sample {
+  constructor() { this.n = arguments.length }
+  count(x) { return arguments.length }
+}
+const sample = new Sample(0, 1, 2);
+const call = sample.count;
+console.log(sample.n, sample.count(), sample.count(undefined), call(...[1,2,3,4,5]));
+function original() { return arguments.length }
+console.log(original(1,2), original.length, original.apply(null, a));
+"""
+    outcome = execute(compile_source(source, "args.ts", HOST), tmp_path, 2)
+    expected = ("0 0 2 true false\n0 0\n4 4 2 true false\n"
+                "0,1,2,3 9 2 9,2,3,4 true\n9,2 4 true\ntrue\n3 0 1 5\n2 0 2\n")
+    assert (outcome.status, outcome.output, outcome.errors) == (0, expected * 2, "")
+    assert outcome.growth == (0, 0)
+
+
+@native
 def test_a_class_can_be_found_through_its_instances(tmp_path):
     """A program that mentions `constructor` has a cycle in each class, so it says nothing about growth."""
     outcome = run("""
@@ -75,14 +300,14 @@ console.log(Object.getOwnPropertyNames(B.prototype), Object.keys(B.prototype))
 @pytest.mark.parametrize("source, slug, column", [
     ("async function f() {}", "async", 1),
     ("function* f() { yield 1 }", "generator", 1),
-    ("/a+/.test('a')", "regular-expression", 1),
+    (r"/\p{Letter}/u.test('a')", "regular-expression", 1),
     ("@dec class A {}", "decorator", 1),
     ("import { a } from './a.ts'; a()", "import", 10),
     ("console.log(1n)", "bigint", 13),
     ("'a'.localeCompare('b')", "builtin-method", 1),
     ("Math.hypot(1)", "builtin", 1),
     ("fetch('x')", "global", 1),
-    ("function f() { return arguments.length }", "arguments", 23),
+    ("() => arguments.length", "arguments", 7),
     ("class A { constructor() { return { a: 1 } } }", "constructor-result", 27),
 ])
 @pytest.mark.parametrize("target", TARGETS)

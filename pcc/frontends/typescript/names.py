@@ -14,7 +14,6 @@ ERASED = ("as", "satisfies", "non_null", "instantiation", "parenthesized")
 LEXICAL = ("let", "const", "class", "parameter", "enum")
 CONSTANTS = {"null": None, "true": True, "false": False}
 UNSUPPORTED = {
-    "regular_expression": ("regular-expression", "regular expressions"),
     "bigint": ("bigint", "bigint values"),
     "tagged_template": ("tagged-template", "tagged templates"),
     "await": ("async", "'await'"),
@@ -106,9 +105,21 @@ class NameResolver:
     def reference(self, node, *, called=False, assigned=False):
         """The use of a name. The binding learns who uses it and when."""
         binding = self.scope.find(node.value)
+        if node.value == "arguments":
+            scope = self.scope
+            while scope is not None and "arguments" not in scope.names:
+                owner = scope.function
+                if owner is not None and not owner.arrow and scope.parent.function is not owner:
+                    if assigned:
+                        raise SourceError(node.position, "cannot assign to 'arguments' in strict code")
+                    if owner.arguments is None:
+                        owner.arguments = Binding("arguments", "arguments", node.position, owner, ready=True)
+                    binding = owner.arguments
+                    break
+                scope = scope.parent
         if binding is None:
             if node.value == "arguments":
-                raise unsupported(node.position, "arguments", "the 'arguments' object")
+                raise unsupported(node.position, "arguments", "'arguments' outside a function")
             if node.value == "undefined" and not assigned:
                 return Constant(node.position, UNDEFINED)
             return tree.GlobalName(node.position, node.value)

@@ -8,6 +8,7 @@ without initializing the compiler.
 import os
 import sys
 
+from pcc.driver.paths import expanded_site_roots
 from pcc.package.schema import NATIVE_EXTENSION_SUFFIXES
 
 
@@ -286,7 +287,7 @@ def run_cache_identity(
             digest.update((path + "\0" + _run_file_identity(path)).encode("utf-8"))
         digest.update(b"\0")
     seen = set()
-    for root in roots:
+    for root in expanded_site_roots(roots):
         digest.update(("root\0" + os.path.abspath(root) + "\0").encode("utf-8"))
         cycles = []
         sources = _script_inputs_under(root, cycles)

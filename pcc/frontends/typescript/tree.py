@@ -118,6 +118,7 @@ class Function(Expression):
     hoisted: list = field(default_factory=list)  # The `var` bindings.
     constructor: bool = False
     uses_this: bool = False  # Itself or an arrow function inside.
+    arguments: object = None  # The implicit binding, only for functions that use it.
 
     @property
     def expected(self):

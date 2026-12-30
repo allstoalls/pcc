@@ -1,7 +1,7 @@
 """Statements and functions as terms of the functional layer."""
 from dataclasses import dataclass, field
 
-from pcc.ir.functional import If, Int, Jump, Lambda, Make, Raise, Stop, Var
+from pcc.ir.functional import Global, If, Int, Jump, Lambda, Make, Raise, Stop, Var
 
 from . import tree
 from .blocks import (
@@ -326,6 +326,11 @@ class StatementLowering(CallLowering):
                           for item in function.parameters)
             values = [Value(Var(name)) for name in names]
         self.open_parameters(function)
+        if function.arguments is not None:
+            # Defaults and closures see the original argument list, even if
+            # the formal parameters receive defaults or are later assigned.
+            iterator = Global(self.program.library_function("Array.prototype.values"))
+            self.start(function.arguments, self.let(self.runtime("arguments_object", Var(packed), iterator)))
         for item, value in zip(function.parameters, values):
             self.bind_part(item, value, lambda target, value: self.bind_target(target, value, MISSING))
         if function.rest is not None:

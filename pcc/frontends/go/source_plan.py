@@ -82,6 +82,61 @@ def runtime_owner(path):
     return path in ('unsafe','runtime','C') or path.startswith(('runtime/','internal/runtime/'))
 
 
+# The source-only Go 1.27.3 closure. Its manifest authenticates the union of
+# possible files across targets. It does not confer ownership of assembly.
+_CLOSURE = "pcc-std-closure-lock.json"
+_CLOSURE_SIZE = 285097
+_CLOSURE_SHA256 = "a689035f1adcb1b8232028aa03713725d8f78b199d59f66773c8a2b13e102ac3"
+
+
+def standard_source_loader(root, system, arch):
+    """Read a package on demand, only from an explicitly supplied, pinned source tree."""
+    if not root or not os.path.isabs(root) or not os.path.isfile(os.path.join(root, _CLOSURE)):
+        return None
+    if not hasattr(os, "O_DIRECTORY") or not hasattr(os, "O_NOFOLLOW"):
+        _bad("Go source snapshots require descriptor-relative directory access")
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root, flags)
+    try:
+        try:
+            raw = _read_original(fd, _CLOSURE, _CLOSURE_SIZE)
+        except GoSourcePlanError as error:
+            raise GoSourcePlanError("cannot read pinned Go source manifest") from error
+    finally:
+        os.close(fd)
+    if _sha(raw) != _CLOSURE_SHA256:
+        _bad("pinned Go source manifest checksum mismatch")
+    plan = json.loads(raw)
+    inventory = {item["path"]: item for item in plan["files"]}
+
+    def load(path):
+        from .build_constraints import filename_matches, source_matches
+
+        if path not in plan["packages"] or runtime_owner(path):
+            return None
+        if [system, arch] not in plan["build_contexts"]:
+            _bad("Go source manifest does not cover this target")
+        units = []
+        fd = os.open(root, flags)
+        try:
+            for name in plan["packages"][path]:
+                if not filename_matches(name, system, arch):
+                    continue
+                filename = "src/" + path + "/" + name
+                row = inventory[filename]
+                data = _read_original(fd, filename, row["size"])
+                if _sha(data) != row["sha256"]:
+                    _bad("pinned Go source checksum mismatch: " + filename)
+                source = data.decode("utf-8")
+                if source_matches(filename, source, system, arch):
+                    units.append((filename, source))
+        finally:
+            os.close(fd)
+        return tuple(units)
+
+    return load
+
+
 @dataclass(frozen=True)
 class LockedGoPackage:
     imports: tuple

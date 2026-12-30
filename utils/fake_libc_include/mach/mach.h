@@ -18,6 +18,8 @@ typedef unsigned int natural_t;
 typedef int integer_t;
 typedef unsigned int mach_msg_type_number_t;
 typedef unsigned int mach_port_t;
+typedef mach_port_t task_t;
+typedef mach_port_t semaphore_t;
 typedef mach_port_t task_name_t;
 typedef natural_t task_flavor_t;
 typedef integer_t *task_info_t;
@@ -43,6 +45,10 @@ typedef struct mach_task_basic_info *mach_task_basic_info_t;
 #define MACH_TASK_BASIC_INFO 20
 #define MACH_TASK_BASIC_INFO_COUNT 12
 #define KERN_SUCCESS 0
+#define KERN_INVALID_ARGUMENT 4
+#define KERN_RESOURCE_SHORTAGE 6
+#define KERN_ABORTED 14
+#define KERN_OPERATION_TIMED_OUT 49
 
 extern mach_port_t mach_task_self_;
 #define mach_task_self() mach_task_self_

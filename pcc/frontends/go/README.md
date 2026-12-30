@@ -5,6 +5,20 @@ source and return `pcc.ir.ir.Module`. Object emission and linking use the shared
 PCC self backend and owned linker. There is no Go-to-C/Python source rewrite,
 external compiler fallback, independent collector, or scheduler.
 
+The command line resolves imports inside the nearest `go.mod` module. It
+reads packages on demand, in filename order, excluding tests, hidden files
+and nested modules. File suffixes and `//go:build` or legacy `// +build`
+constraints select pure Go files for the program target with cgo disabled.
+Experiment tags need an explicit implementation.
+
+An absolute `GOROOT` can name the pinned source snapshot under
+`tests/go/upstream/go1.27.3`. The loader checks the manifest and original
+file bytes before parsing. It leaves `unsafe` and runtime packages with their
+compiler owners. Standard packages outside the snapshot and other third-party
+dependencies still need explicit inputs through the package API. For example,
+`math/bits` runs from source. The `time` dependency graph reaches
+`internal/abi/abi.go:47:19`, where a method receiver requires pointer storage.
+
 ## Admitted language
 
 - Main packages and explicitly supplied source-package graphs, with separate
@@ -349,11 +363,11 @@ compound field/index targets are evaluated once. Unexported fields carry their
 originating package identity. Unnamed function parameters and result type lists
 accept these types without converting them into variables or first-class tuples.
 
-This private PCC Go aggregate ABI is neither the official Go ABI nor an assertion
-of cross-language C compatibility. Local type declarations, struct tags, embedded
-fields, blank fields, pointer-bearing fields, recursive layouts and
-arrays of records remain explicit boundaries. Array bounds still require the
-existing static proof; no abort replaces a missing recoverable panic. Types have
+PCC uses a private aggregate ABI. Blank numeric and boolean fields and fixed
+byte padding contribute to value layout. Type declarations and layout queries
+can account for pointer arrays, pointer fields, function fields and slice
+headers. Materializing aggregates containing managed references still needs
+tracked storage. Array bounds still require the existing static proof. Types have
 32 declaration-expansion levels, 256 fields and 4096 expanded scalar slots as
 explicit implementation limits. No runtime allocation/GC/initialization mechanism
 is added. Complete original math/bits inputs retain their existing shared `error`

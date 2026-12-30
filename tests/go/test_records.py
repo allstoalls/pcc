@@ -65,11 +65,13 @@ GRADUATED_AGGREGATE_COMPARISON = (
 GRADUATED_STRUCT_TAG = ('type A struct{X int `json:"x"`}', "", "struct tags")
 GRADUATED_LOCAL_TYPE = ("", "type A int", "local type declarations")
 GRADUATED_RECORD_ARRAY = ("type A struct{X int}", "var a [2]A;_=a", "aggregate elements")
+GRADUATED_BLANK_FIELD = ("type A struct{_ int}", "", "blank struct fields")
 
 
 @pytest.mark.parametrize("declarations,body,message", [
     case for case in INVALID if case not in (
-        GRADUATED_AGGREGATE_COMPARISON, GRADUATED_STRUCT_TAG, GRADUATED_RECORD_ARRAY, GRADUATED_LOCAL_TYPE)
+        GRADUATED_AGGREGATE_COMPARISON, GRADUATED_STRUCT_TAG, GRADUATED_RECORD_ARRAY, GRADUATED_LOCAL_TYPE,
+        GRADUATED_BLANK_FIELD)
 ])
 def test_nominal_and_record_boundaries_are_source_diagnostics(declarations, body, message, monkeypatch):
     from pcc.frontends.go.lowering import Lowerer

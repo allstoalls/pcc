@@ -39,6 +39,41 @@ def test_public_module_runner_never_interprets_module_with_runpy(monkeypatch, ho
     assert calls == [("demo", ["left", "--right"])]
 
 
+def test_module_run_recompiles_an_editable_sibling(tmp_path, pcc_runtime_archive):
+    work = tmp_path / "work"
+    site = tmp_path / "site-packages"
+    app = tmp_path / "src" / "example_app"
+    library = tmp_path / "lib" / "example_library"
+    for directory in (work, site, app, library):
+        directory.mkdir(parents=True)
+    (site / "installed.pth").write_text(
+        "import sys; sys.exit(7)\n../src\n../lib\n", encoding="utf-8"
+    )
+    (app / "__init__.py").write_text("factor = 2\n", encoding="utf-8")
+    (app / "__main__.py").write_text(
+        "from . import factor\nfrom example_library import value\nprint(factor * value)\n",
+        encoding="utf-8",
+    )
+    env = dict(
+        os.environ,
+        PYTHONPATH=str(ROOT),
+        PCC_RUNTIME_ARCHIVE=str(pcc_runtime_archive),
+        PCC_PACKAGE_SITE=str(site),
+        PCC_PY_RUN_CACHE_DIR=str(tmp_path / "cache"),
+        PCC_BACKEND="self",
+    )
+    env.pop("PCC_PYTHON_INCLUDE_MODULES", None)
+    env.pop("PCC_DISABLE_PY_RUN_CACHE", None)
+    for value in (21, 37):
+        (library / "__init__.py").write_text(f"value = {value}\n", encoding="utf-8")
+        result = subprocess.run(
+            [sys.executable, "-m", "pcc", "-m", "example_app"],
+            cwd=work, env=env, capture_output=True, text=True, timeout=60, check=False,
+        )
+        assert result.returncode == 0, result.stderr
+        assert result.stdout == f"{2 * value}\n"
+
+
 def test_c_request_enters_full_frontend_in_process(monkeypatch, host_compiler):
     import pcc.driver.cli_bootstrap as bootstrap
     import pcc.driver.cli_core as core

@@ -151,6 +151,42 @@ def directory_entry_names(directory: str) -> tuple:
     return names
 
 
+def expanded_site_roots(roots) -> list[str]:
+    """Search static .pth directories immediately after their selected site.
+
+    Keep this outside environment resolution. File contents and the existence
+    of a referenced directory can change without a change to the environment.
+    Only the original sites can supply .pth files. Never execute startup hooks.
+    """
+    out = []
+    seen = set()
+    for root in roots:
+        if root not in seen:
+            seen.add(root)
+            out.append(root)
+        if os.path.basename(os.path.normpath(root)) not in ("site-packages", "dist-packages"):
+            continue
+        if not os.path.isdir(root):
+            continue
+        for name in sorted(directory_entry_names(root)):
+            if name.startswith(".") or not name.endswith(".pth"):
+                continue
+            path = os.path.join(root, name)
+            if not os.path.isfile(path):
+                continue
+            with open(path, encoding="utf-8") as stream:
+                lines = stream.read().removeprefix("\ufeff").splitlines()
+            for line in lines:
+                line = line.rstrip()
+                if not line or line.startswith(("#", "import ", "import\t")):
+                    continue
+                directory = os.path.abspath(os.path.join(root, line))
+                if directory not in seen and os.path.isdir(directory):
+                    seen.add(directory)
+                    out.append(directory)
+    return out
+
+
 def path_component_matches_case(path: str, expected_name: str) -> bool:
     """Return whether *path*'s last component really is ``expected_name``.
 

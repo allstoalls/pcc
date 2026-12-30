@@ -89,6 +89,7 @@ UNSUPPORTED = [
     # Exact former pointer-receiver original: test_pointer_methods.GRADUATED.
     ('method-values', 'var t T;p:=&t;_=p.M', 'type T int;func(t T)M(){}'),
     ('method-values', '_=(*T).M', 'type T int;func(t T)M(){}'),
+    ('pointer-storage', 'var r R;_=r', 'type R struct{P *int}'),
 ]
 
 
@@ -101,8 +102,10 @@ GRADUATED_POINTER_SWITCH = ('pointer-switch', 'x:=1;p:=&x;switch p{case nil:}', 
 assert UNSUPPORTED.count(GRADUATED_POINTER_SWITCH) == 1
 # Both original source forms remain positive/native/reference obligations in
 # test_pointer_switches; historical unsupported outcomes are not rewritten.
+GRADUATED_POINTER_FIELD = ('pointer-storage', '', 'type R struct{P *int}')
+assert UNSUPPORTED.count(GRADUATED_POINTER_FIELD) == 1
 ACTIVE_UNSUPPORTED = [case for case in UNSUPPORTED
-                      if case not in (GRADUATED_ARRAY_RANGE, GRADUATED_POINTER_SWITCH)]
+                      if case not in (GRADUATED_ARRAY_RANGE, GRADUATED_POINTER_SWITCH, GRADUATED_POINTER_FIELD)]
 
 
 @pytest.mark.parametrize('suffix,body,declarations', ACTIVE_UNSUPPORTED)

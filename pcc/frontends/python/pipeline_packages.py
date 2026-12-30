@@ -6,6 +6,7 @@ import json
 import os
 from typing import Optional
 
+from pcc.driver.paths import directory_entry_names, expanded_site_roots, resolve_module_src
 from pcc.package.environment import package_environment_fingerprint as environment_fingerprint
 from pcc.package.environment import package_site_roots as environment_site_roots
 from pcc.package.schema import (
@@ -14,7 +15,6 @@ from pcc.package.schema import (
     PCC_NATIVE_ABI_TAG,
     PCC_NATIVE_PYTHON_TAG,
 )
-from pcc.driver.paths import directory_entry_names, resolve_module_src
 from pcc.frontends.python import module_lookup as _module_lookup
 from pcc.frontends.python.module_inputs import note_native_extension
 
@@ -39,14 +39,7 @@ def _find_package_site_roots(_name: str) -> list[str]:
     if roots is None:
         roots = tuple(environment_site_roots())
         _SITE_ROOTS_CACHE[fingerprint] = roots
-    out: list[str] = []
-    seen: set[str] = set()
-    for root in roots:
-        if root in seen or not os.path.isdir(root):
-            continue
-        seen.add(root)
-        out.append(root)
-    return out
+    return [root for root in expanded_site_roots(roots) if os.path.isdir(root)]
 
 
 def native_extension_name_uses_cpython_abi(path: str) -> bool:

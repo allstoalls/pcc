@@ -2414,6 +2414,20 @@ def _stdlib_absolute_imports_in(
     helpers (for example pydoc -> http.server -> email).  Callers may request
     them for the narrower scan of PCC providers.
     """
+    # The extension pass runs again when the graph gains providers. Keep only
+    # import names for that discovery, never a lifted tree or a cross-build
+    # answer. Reading annotations can change the imports that survive lifting.
+    kind = "lifted imports" if include_function_bodies else "lifted imports at initialization"
+    if program_reads_annotations():
+        kind += " with annotations"
+    found = _module_lookup.look(
+        kind, str(src_path),
+        lambda path: _lifted_absolute_imports(path, include_function_bodies),
+    )
+    return list(found)
+
+
+def _lifted_absolute_imports(src_path: str, include_function_bodies: bool) -> list[str]:
     from pcc.frontends.python.py_ast import ClassDef as _ClassDef
     from pcc.frontends.python.py_ast import ExceptHandler as _ExceptHandler
     from pcc.frontends.python.py_ast import For as _For

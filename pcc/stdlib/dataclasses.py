@@ -175,9 +175,12 @@ def _compiled_field(owner, name, flags):
         default = getattr(owner, "__pcc_dataclass_default_" + name + "__")
     elif "d" in flags or "x" in flags:
         default = getattr(owner, name, MISSING)
+    hash_option = True if "H" in flags else False if "h" in flags else None
+    if "q" in flags:
+        hash_option = getattr(owner, "__pcc_dataclass_hash_" + name + "__")
     made = Field(
         default, default_factory, "i" not in flags, "r" not in flags,
-        True if "H" in flags else False if "h" in flags else None, "c" not in flags,
+        hash_option, "c" not in flags,
         getattr(owner, "__pcc_dataclass_metadata_" + name + "__") if "m" in flags else None,
         "k" in flags,
         getattr(owner, "__pcc_dataclass_doc_" + name + "__") if "o" in flags else None,

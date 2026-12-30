@@ -1973,6 +1973,10 @@ _ABC_PUBLIC_NAMES = (
     "abstractstaticmethod", "get_cache_token", "update_abstractmethods",
 )
 _TYPING_FORM_NAMES = ("List", "Dict", "Set", "Tuple", "FrozenSet", "Optional", "Callable", "Any")
+_TYPING_CONTAINERS = {
+    "typing.List": "list", "typing.Dict": "dict", "typing.Tuple": "tuple",
+    "typing.Set": "set", "typing.FrozenSet": "frozenset",
+}
 
 
 def _bind_marker_name(bindings: dict, name: str, value: str) -> None:
@@ -2130,6 +2134,9 @@ def scope_bindings(statements, bindings: dict, declared: list, results=None) -> 
                 elif (not s.level and s.module in ("typing", "typing_extensions")
                       and name in _PARAMETER_NAMES):
                     value = _PARAMETER_FACTORY
+                elif (not s.level and s.module in ("typing", "typing_extensions")
+                      and "typing." + name in _TYPING_CONTAINERS):
+                    value = "typing." + name
                 elif not s.level and s.module in _TYPING_MODULES:
                     value = _TYPING_BINDING
                 elif not s.level and s.module == "abc" and name == "abstractmethod":
@@ -2345,7 +2352,25 @@ def _is_own_form_name(name: str, lifter) -> bool:
     if name not in _TYPING_FORM_NAMES:
         return False
     binding = _marker_binding_of(name, lifter)
-    return binding is not None and binding != _TYPING_BINDING
+    return binding is not None and binding not in (_TYPING_BINDING, "typing." + name)
+
+
+def _bare_typing_container(name: str, lifter):
+    """Project an imported bare alias exactly as its builtin spelling.
+
+    A module or local class called Dict must keep its own identity. Use the
+    lexical binding before the typing providers are split across modules.
+    """
+    owner, dot, member = name.partition(".")
+    binding = _marker_binding_of(owner, lifter)
+    if dot:
+        if binding not in (_TYPING_PACKAGE, _TYPING_EXTENSIONS):
+            return None
+        binding = "typing." + member
+    builtin = _TYPING_CONTAINERS.get(binding)
+    if builtin is None:
+        return None
+    return _lookup_type_name(builtin) or _class_type(builtin)
 
 
 def _lift_type(node) -> pa.Type:
@@ -2364,6 +2389,9 @@ def _lift_type_in(node, lifter) -> pa.Type:
         marker = _marker_name_type(node_name, lifter)
         if marker is not None:
             return marker
+        container = _bare_typing_container(node_name, lifter)
+        if container is not None:
+            return container
         if node_name in _MACHINE_LANE_NAMES:
             return _class_type(node_name)
         if _is_own_form_name(node_name, lifter):
@@ -2380,6 +2408,10 @@ def _lift_type_in(node, lifter) -> pa.Type:
         # Unknown nominal types preserve the qualifier for import resolution;
         # dropping it conflates an imported marker with an unrelated class.
         attr_name = _node_attr_name(node)
+        if isinstance(node.obj, pp._Name):
+            container = _bare_typing_container(_node_ident(node.obj) + "." + attr_name, lifter)
+            if container is not None:
+                return container
         if attr_name in _MACHINE_LANE_NAMES:
             if isinstance(node.obj, pp._Name) and _names_pcc_package(_node_ident(node.obj), lifter):
                 return _lookup_type_name(attr_name)
@@ -2541,6 +2573,9 @@ def _lift_type_in(node, lifter) -> pa.Type:
         name = "".join(cooked).strip()
         if not name or _is_annotation_scope_name(name.split(".", 1)[0], lifter):
             return _DYN
+        container = _bare_typing_container(name, lifter)
+        if container is not None:
+            return container
         ty = _lookup_type_name(name)
         if ty is not None:
             return ty

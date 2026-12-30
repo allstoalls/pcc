@@ -22,6 +22,53 @@ UNAVAILABLE = None if HOST else "requires an arm64 Darwin or x86_64 Linux host f
 REFERENCE = os.environ.get("PCC_GO_REFERENCE") or shutil.which("go")
 
 PROGRAMS = {
+    "blank-scalar-fields": (
+        (
+            'package main\nimport "unsafe"\ntype Count uint32\n'
+            'type Row struct { _ bool; N byte; _ Count; _ float64; X int32 }\n'
+            'var seen int\nfunc mark(n int) int { seen = seen*10+n; return n }\n'
+            'func main() { x := Row{mark(1)==1, byte(mark(2)), Count(mark(3)), 0, int32(mark(4))}; '
+            'y := Row{false, 2, 9, 0, 4}; println(seen, x==y, unsafe.Offsetof(x.X), unsafe.Sizeof(x)) }\n'
+        ),
+        0, "1234 true 16 24\n",
+    ),
+    "blank-pointer-layout": (
+        (
+            'package main\nimport "unsafe"\n'
+            'type Header struct { A uint16; _ unsafe.Pointer; _ *byte; B int32 }\n'
+            'func main() { println(unsafe.Offsetof(Header{}.B), unsafe.Sizeof(Header{})) }\n'
+        ),
+        0, "24 32\n",
+    ),
+    "slice-field-layout": (
+        (
+            'package main\nimport "unsafe"\n'
+            'type Item struct { N int; Next *byte }\n'
+            'type List struct { Tag byte; Entries []Item; Final uint16 }\n'
+            'func main() { println(unsafe.Sizeof(List{}), unsafe.Alignof(List{}), '
+            'unsafe.Offsetof(List{}.Entries), unsafe.Offsetof(List{}.Final)) }\n'
+        ),
+        0, "40 8 8 32\n",
+    ),
+    "record-layout": (
+        (
+            'package main\nimport "unsafe"\n'
+            'type Header struct { N uint16; Ptr *byte; Call func(int) bool; Words [2]*uint64 }\n'
+            'func main() { println(unsafe.Sizeof(Header{}), unsafe.Alignof(Header{}), '
+            'unsafe.Offsetof(Header{}.Call), unsafe.Offsetof(Header{}.Words)) }\n'
+        ),
+        0, "40 8 16 24\n",
+    ),
+    "pointer-layout": (
+        (
+            'package main\nimport "unsafe"\n'
+            'type Slots [3]unsafe.Pointer\n'
+            'type Entry struct { Tag byte; P Slots; Count uint32 }\n'
+            'func main() { println(unsafe.Sizeof(Slots{}), unsafe.Alignof(Slots{}), '
+            'unsafe.Offsetof(Entry{}.P), unsafe.Offsetof(Entry{}.Count), unsafe.Sizeof(Entry{})) }\n'
+        ),
+        0, "24 8 8 32 40\n",
+    ),
     "println-values": ("package main\n\nfunc add(a, b int) int { return a + b }\n\n"
                        "func main() {\n\tprintln(add(20, 22), true, \"ok\")\n\tprint(\"x\", -7, \"\\n\")\n}\n",
                        0, "42 true ok\nx-7\n"),
@@ -37,6 +84,35 @@ PROGRAMS = {
 SIGNED_SHIFT = ("package main\n\nfunc f(n int) int { return 1 << n }\n\n"
                 "func main() {\n\tprintln(f(3))\n\tprintln(f(-1))\n}\n")
 PROGRAMS["negative-shift"] = (SIGNED_SHIFT, 2, "8\npanic: runtime error: negative shift amount\n")
+
+
+def record_declarations():
+    """Keep the exact declaration-only inputs in the executable and reference tests."""
+    from tests.go import (
+        test_aggregate_equality,
+        test_blank_types,
+        test_diagnostics,
+        test_local_types,
+        test_pointers,
+        test_records,
+        test_struct_tags,
+    )
+
+    _, body, declarations = test_pointers.GRADUATED_POINTER_FIELD
+    return {
+        "record-declaration": test_diagnostics.GRADUATED_POINTER_FIELD_CASE[1],
+        "record-pointer": test_pointers.source(declarations, body),
+        "record-local": "package main;" + test_local_types.POINTER_FIELD_DECLARATION + ";func main(){}",
+        "record-tag": test_struct_tags.POINTER_FIELD_DECLARATION,
+        "blank-declaration": test_diagnostics.GRADUATED_BLANK_FIELD_CASE[1],
+        "blank-record": test_records.source(*test_records.GRADUATED_BLANK_FIELD[:2]),
+        "blank-type": test_blank_types.BLANK_FIELD_DECLARATION,
+        "blank-tag": test_struct_tags.BLANK_FIELD_DECLARATION,
+        "blank-equality": test_aggregate_equality.GRADUATED_BLANK_FIELD[1],
+    }
+
+
+PROGRAMS.update({name: (source, 0, "") for name, source in record_declarations().items()})
 PROGRAM_CASES = sorted(PROGRAMS)
 
 
@@ -54,6 +130,107 @@ def run(binary):
 
 def first_lines(text, count):
     return "".join(text.splitlines(keepends=True)[:count])
+
+
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_go_command_finds_original_packages_in_the_main_module(tmp_path):
+    """Go Modules Reference, resolving a package to a module."""
+    (tmp_path / "go.mod").write_text("module example.org/demo // main module\n\ngo 1.22\n")
+    app = tmp_path / "cmd" / "demo"
+    app.mkdir(parents=True)
+    lib = tmp_path / "lib"
+    lib.mkdir()
+    (lib / "value.go").write_text("package lib\nconst base = 40\n")
+    (lib / "ignored_test.go").write_text("package lib_test\n")
+    (lib / "answer.go").write_text(
+        'package lib\nimport "example.org/demo/delta"\n'
+        'func Answer() int { return base + delta.Add() }\n'
+    )
+    (tmp_path / "delta").mkdir()
+    (tmp_path / "delta/value.go").write_text("package delta\nfunc Add() int { return 2 }\n")
+    built, binary = build(app, "main", 'package main\nimport "example.org/demo/lib"\n'
+                          'func main() { println(lib.Answer()) }\n')
+    assert built == 0
+    assert run(binary) == (0, "", "42\n")
+
+
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE, platforms=("darwin", "linux"))
+def test_go_cli_uses_the_checked_standard_sources_in_a_module(tmp_path, monkeypatch):
+    """Go packages and imports, Go 1.27.3 math/bits. The sources implement every operation."""
+    from scripts.go_std_closure import FIXTURE
+
+    monkeypatch.setenv("GOROOT", str(FIXTURE))
+    monkeypatch.setenv("PATH", "")
+    (tmp_path / "go.mod").write_text("module example.org/counter\n")
+    lib = tmp_path / "bitset"
+    lib.mkdir()
+    (lib / "count.go").write_text(
+        'package bitset\nimport "math/bits"\nfunc Count(n uint64) int { return bits.OnesCount64(n) }\n'
+    )
+    (lib / "count_excluded.go").write_text("//go:build !unix || cgo\n\npackage invalid\n")
+    (lib / "count_linux_386.go").write_text("package invalid\n")
+    (lib / "scale.go").write_text(
+        "//go:build (linux || darwin) && (amd64 || arm64) && go1.22\n\n"
+        "package bitset\nconst Scale = 7\n"
+    )
+    built, binary = build(tmp_path, "count", 'package main\nimport "example.org/counter/bitset"\n'
+                          'func main() { println(bitset.Count(0x3f)*bitset.Scale) }\n')
+    assert built == 0
+    assert run(binary) == (0, "", "42\n")
+
+
+def test_go_source_selection_uses_the_target_and_checks_all_constraints(tmp_path):
+    """cmd/go build constraints, including filename suffixes and legacy conjunctions."""
+    from pcc.frontends.go.module_sources import module_loader
+
+    (tmp_path / "go.mod").write_text("module example.org/app\n")
+    directory = tmp_path / "p"
+    directory.mkdir()
+    for filename, header in [
+        ("a_linux_amd64.go", ""), ("b_arm64.go", ""), ("c_darwin.go", ""),
+        ("d.go", "// +build linux,amd64 darwin,386\n// +build !cgo\n\n"),
+        ("e.go", "//go:build linux && !(amd64 || arm64)\n\n"),
+        ("f.go", "/*\n//go:build never\n*/\n"),
+    ]:
+        (directory / filename).write_text(header + "package p\n")
+    path = str(tmp_path / "main.go")
+    load = module_loader(path, "x86_64-unknown-linux-gnu")
+    assert [os.path.basename(f) for f, _ in load("example.org/app/p")] == ["a_linux_amd64.go", "d.go", "f.go"]
+    arm = module_loader(path, "arm64-apple-darwin")
+    assert [os.path.basename(f) for f, _ in arm("example.org/app/p")] == ["b_arm64.go", "c_darwin.go", "f.go"]
+    for condition in ("linux || )", "unix &&", "amd64 amd64", "linux\n//go:build unix"):
+        (directory / "invalid.go").write_text("//go:build " + condition + "\n\npackage p\n")
+        with pytest.raises(ValueError, match="invalid.go"):
+            load("example.org/app/p")
+
+
+def test_go_cli_checks_the_pinned_bytes_before_parsing(tmp_path, monkeypatch):
+    """The manifest is selected explicitly. Never import arbitrary sources from a host installation."""
+    from pcc.frontends.go.module_sources import module_loader
+    from scripts.go_std_closure import FIXTURE, LOCK
+
+    root = tmp_path / "release"
+    pkg = root / "src/math/bits"
+    pkg.mkdir(parents=True)
+    for name in ("bits.go", "bits_errors.go", "bits_tables.go"):
+        shutil.copyfile(FIXTURE / "src/math/bits" / name, pkg / name)
+    monkeypatch.setenv("GOROOT", str(root))
+    path = str(tmp_path / "main.go")
+    target = "arm64-apple-darwin"
+    load = module_loader(path, target)
+    assert load is None or load("math/bits") is None
+    (root / LOCK).write_text("{}")
+    if not hasattr(os, "O_DIRECTORY") or not hasattr(os, "O_NOFOLLOW"):
+        with pytest.raises(ValueError, match="descriptor-relative"):
+            module_loader(path, target)
+        return
+    with pytest.raises(ValueError, match="manifest"):
+        module_loader(path, target)("math/bits")
+    shutil.copyfile(FIXTURE / LOCK, root / LOCK)
+    original = (pkg / "bits.go").read_bytes()
+    (pkg / "bits.go").write_bytes(b"x" + original[1:])
+    with pytest.raises(ValueError, match="bits.go"):
+        module_loader(path, target)("math/bits")
 
 
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE)

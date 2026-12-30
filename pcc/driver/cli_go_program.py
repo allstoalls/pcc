@@ -65,7 +65,9 @@ def link_managed_go_program(compilation, target, *, archive="", companion=""):
 
 def compile_go_program(path, output, write_error, target=""):
     """Compile PATH to OUTPUT; report through write_error; return the exit status."""
-    from pcc.frontends.go import GoDiagnostic, UnsupportedGo, compile_go_sources
+    from pcc.frontends.go import GoDiagnostic, UnsupportedGo
+    from pcc.frontends.go.module_sources import module_loader
+    from pcc.frontends.go.packages import compile_packages
     if not os.path.isfile(path):
         write_error("Error: input file not found: " + path)
         return 1
@@ -75,7 +77,8 @@ def compile_go_program(path, output, write_error, target=""):
         target = program_target(target, host_go_target())
         units = ((os.path.basename(path), source),)
         try:
-            module = compile_go_sources(units, target_triple=target)
+            module = compile_packages({"main": units}, main_package="main", target_triple=target,
+                                      source_loader=module_loader(path, target))
         except UnsupportedGo as ordinary_error:
             if ordinary_error.code != "go.unsupported.slice-storage":
                 raise

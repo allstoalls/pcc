@@ -540,6 +540,11 @@
       "id": "cstdlib.syn",
       "title": "21.2.2 Header <cstdlib> synopsis",
       "url": "https://www.open-std.org/jtc1/sc22/wg21/docs/papers/2017/n4659.pdf"
+    },
+    {
+      "id": "forwardlist",
+      "title": "Class template forward_list",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/forwardlist"
     }
   ],
   "features": [
@@ -6732,6 +6737,32 @@
         "cpp.unsupported.function-names"
       ],
       "evidence": []
+    },
+    {
+      "id": "cpp.library.forward-list",
+      "title": "Singly linked storage and forward iteration",
+      "chapter_ids": [
+        "forwardlist"
+      ],
+      "scope": "Support the default allocator, range and list construction, const and mutable forward iterators, element lifetime, insertion, erasure, resize, reverse and splicing while preserving node addresses. Custom allocators and sorting operations are outside this implementation.",
+      "tests": [
+        "tests/cpp/test_cpp_list_header.py::test_programs_compile_to_stable_linux_artifacts",
+        "tests/cpp/test_cpp_list_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_list_header.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:77ffb31c72e0c070f0854d0d6c05ee0b3bf87cdbab028cefb36746a0b1f22792",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/include/forward_list",
+            "sha256": "1b06617ff9746ed3b84376d8c2ff95dc5c7018133ed9ed9970eec686f5cca893"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

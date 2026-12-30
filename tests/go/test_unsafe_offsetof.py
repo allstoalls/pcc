@@ -26,6 +26,37 @@ func main(){
 """
 
 
+@pytest.mark.parametrize("field,code", (
+    ("[]int", "slice-storage"), ("func(int) bool", "function-values"),
+    ("*byte", "pointer-storage"), ("[3]*int", "pointer-storage"),
+))
+def test_layout_queries_do_not_open_runtime_record_storage(field, code):
+    """Go unsafe.Sizeof includes the field descriptor, never its referent."""
+    prefix = 'package main\nimport "unsafe"\ntype Packet struct { Data ' + field + ' }\n'
+    compile_go(prefix + 'func main() { println(unsafe.Sizeof(Packet{})) }')
+    for use in ('var p Packet; _=p', 'var rows [2]Packet; _=rows', '_=Packet{}'):
+        with pytest.raises(UnsupportedGo) as error:
+            compile_go(prefix + 'func main() { println(unsafe.Sizeof(Packet{})); ' + use + ' }')
+        assert error.value.code == "go.unsupported." + code
+
+
+@pytest.mark.parametrize("use", (
+    "var stored Record", "func f(v Table) {}", "func f() Record { for {} }",
+    "func f(){ var v Record; _ = v }", "func f(){ _ = Table{} }",
+    "func f(){ var p *Table; _ = p }", "func f(){ var a [0]unsafe.Pointer; _ = a }",
+    "var h struct { _ unsafe.Pointer; N int }", "var s struct { _ *byte; N int }",
+))
+def test_pointer_array_layout_does_not_admit_storage(use):
+    """Go size and alignment guarantees. A layout query allocates no backing array."""
+    prefix = ('package main\nimport "unsafe"\ntype Table [2]unsafe.Pointer\n'
+              'type Record struct { N uint32; T Table }\n')
+    main = "func main() { println(unsafe.Sizeof(Record{})) }\n"
+    compile_go(prefix + main)
+    with pytest.raises(UnsupportedGo) as error:
+        compile_go(prefix + use + "\n" + main)
+    assert error.value.code == "go.unsupported.pointer-storage"
+
+
 @pytest.mark.parametrize("target", ("x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu", "arm64-apple-darwin"))
 def test_non_evaluated_field_layout_is_a_constant(target, monkeypatch):
     forbid_external_compiler(monkeypatch)

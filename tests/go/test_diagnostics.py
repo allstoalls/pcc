@@ -96,6 +96,8 @@ CASES = [
     ('linkname-directives', 'package main\nimport _ "unsafe"\n//go:linkname X dep.X\nvar X int\nfunc main(){}\n'),
     # A string seen through an unsafe.Pointer still has no provenance contract.
     ('unsafe-operations', 'package main;import "unsafe";func main(){s:="a";_=unsafe.Pointer(&s)}'),
+    ('pointer-storage', original('type T struct{P *int}', 'var x T; _=x')),
+    ('blank-struct-fields', original('type T struct{_ string}')),
 ]
 
 
@@ -127,6 +129,8 @@ GRADUATED_LINKNAME_CASE = ('linkname-directives',
                            'package main\nimport _ "unsafe"\n//go:linkname X\nvar X int\nfunc main(){}\n')
 # Package unsafe is implemented (test_unsafe_operations).
 GRADUATED_UNSAFE_CASE = ('unsafe-operations', 'package main;import "unsafe";func main(){_=unsafe.Sizeof(0)}')
+GRADUATED_POINTER_FIELD_CASE = ('pointer-storage', original('type T struct{P *int}'))
+GRADUATED_BLANK_FIELD_CASE = ('blank-struct-fields', original('type T struct{_ int}'))
 RETIRED_DOT_IMPORT_CASE = ('dot-imports', 'package main;import . "local";func main(){}')
 # Exact historical input/index retained. It now reaches missing supplied source
 # (or unused import with that source), not positive program acceptance.
@@ -139,7 +143,8 @@ GRADUATED_CASES = (GRADUATED_SIGNED_SHIFT_CASE, GRADUATED_RECEIVER_CASE, GRADUAT
                   GRADUATED_STRUCT_TAG_CASE, GRADUATED_BLANK_FUNCTION_CASE, GRADUATED_BLANK_TYPE_CASE,
                   GRADUATED_RECORD_ARRAY_CASE, *GRADUATED_AGGREGATE_CASES, GRADUATED_DIVISION_CASE,
                   GRADUATED_LOCAL_TYPE_CASE, GRADUATED_FUNCTION_TYPE_CASE,
-                  GRADUATED_INIT_FUNCTION_CASE, GRADUATED_LINKNAME_CASE, GRADUATED_UNSAFE_CASE)
+                  GRADUATED_INIT_FUNCTION_CASE, GRADUATED_LINKNAME_CASE, GRADUATED_UNSAFE_CASE,
+                  GRADUATED_POINTER_FIELD_CASE, GRADUATED_BLANK_FIELD_CASE)
 assert all(CASES.count(case) == 1 for case in GRADUATED_CASES)
 assert all(CASES.count(case) == 1 for case in RETIRED_CASES)
 ACTIVE_CASES = [(i, name, text) for i, (name, text) in enumerate(CASES)

@@ -130,7 +130,8 @@ UNSUPPORTED = [
 # The exact original graduates unchanged in test_record_arrays with native
 # and same-source official-reference obligations. Other gaps stay explicit.
 GRADUATED_RECORD_ARRAY = ('array-element-types', source('type R struct{X int}', 'var a [1]R;_=a==a'))
-ACTIVE_UNSUPPORTED = [case for case in UNSUPPORTED if case != GRADUATED_RECORD_ARRAY]
+GRADUATED_BLANK_FIELD = ('blank-struct-fields', source('type R struct{_ int;X int}', 'var a R;_=a==a'))
+ACTIVE_UNSUPPORTED = [case for case in UNSUPPORTED if case not in (GRADUATED_RECORD_ARRAY, GRADUATED_BLANK_FIELD)]
 
 
 @pytest.mark.parametrize('code,original', ACTIVE_UNSUPPORTED)

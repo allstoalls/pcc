@@ -77,10 +77,11 @@ INVALID = (
     ('type _ Missing','undefined type Missing','undefined: Missing'),
     ('goto L;type A int;var x A;L:_=x','jumps over','jumps over declaration'),
 )
+POINTER_FIELD_DECLARATION = 'func F(){type X struct{p *int}}'
 BOUNDARIES = (
     ('func F[T any](){type X struct{}}','go.unsupported.local-type-declarations'),
     ('func F(){type X []int}','go.unsupported.slice-storage'),
-    ('func F(){type X struct{p *int}}','go.unsupported.pointer-storage'),
+    ('func F(){type X struct{p *int};var v X;_=v}','go.unsupported.pointer-storage'),
     ('func F(){type max int}','go.unsupported.predeclared-shadowing'),
 )
 

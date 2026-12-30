@@ -112,3 +112,45 @@ def test_sdk_struct_helpers_match_cc_oracle_and_query_for_real(tmp_path):
     assert ours["rss_over_1mb"] == "1"
     assert ours["heap_in_use_positive"] == "1"
     assert ours["peak_rss_over_1mb"] == "1"
+
+
+@pytest.mark.pcc_gate(platforms=("darwin",))
+def test_mach_semaphore_lifecycle(tmp_path):
+    from pcc.api import build
+    from pcc.backend.macho_exec import link_executable
+
+    src = tmp_path / "semaphore.c"
+    src.write_text(
+        r"""
+#include <mach/task.h>
+#include <mach/semaphore.h>
+#include <mach/mach.h>
+
+int main(void) {
+    semaphore_t sem;
+    mach_timespec_t now = {0, 0};
+    task_t self = mach_task_self();
+    if (semaphore_create(self, &sem, SYNC_POLICY_FIFO, 0) != KERN_SUCCESS)
+        return 1;
+    if (semaphore_signal(sem) != KERN_SUCCESS)
+        return 2;
+    if (semaphore_wait(sem) != KERN_SUCCESS)
+        return 3;
+    kern_return_t result = semaphore_timedwait(sem, now);
+    if (semaphore_destroy(self, sem) != KERN_SUCCESS)
+        return 4;
+    if (result != KERN_OPERATION_TIMED_OUT)
+        return 5;
+    return result;
+}
+""",
+        encoding="utf-8",
+    )
+    # The program needs only the Mach system calls. Link the object directly
+    # to ensure these come from the platform without a support library.
+    artifact = build(src, kind="object", out_dir=tmp_path)
+    executable = tmp_path / "semaphore"
+    executable.write_bytes(link_executable([Path(artifact.output_path).read_bytes()]))
+    executable.chmod(0o700)
+    result = subprocess.run([str(executable)], capture_output=True, timeout=10, check=False)
+    assert result.returncode == 49, result.stderr

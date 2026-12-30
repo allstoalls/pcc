@@ -1,0 +1,252 @@
+// C++17 [forward.list]. A before-begin link owns the first node but never
+// a T. Iterators travel with the nodes when a chain changes owners.
+#ifndef _PCC_CXX_FORWARD_LIST
+#define _PCC_CXX_FORWARD_LIST
+
+#pragma GCC system_header
+
+#include <__pcc_allocator.h>
+#include <__pcc_iterator.h>
+#include <cstddef>
+#include <initializer_list>
+#include <new>
+#include <type_traits>
+#include <utility>
+
+namespace std {
+inline namespace __pcc {
+
+template<class T, class Allocator> class forward_list;
+
+struct __forward_link {
+    __forward_link *__next;
+};
+
+template<class T> struct __forward_node : __forward_link {
+    alignas(T) unsigned char __storage[sizeof(T)];
+    T *__value() noexcept { return reinterpret_cast<T *>(__storage); }
+};
+
+template<class T, class Value> class __forward_iterator {
+    __forward_link *__pos;
+    template<class, class> friend class __forward_iterator;
+    template<class, class> friend class forward_list;
+    explicit __forward_iterator(__forward_link *__link) noexcept : __pos(__link) {}
+
+public:
+    using iterator_category = forward_iterator_tag;
+    using value_type = T;
+    using difference_type = ptrdiff_t;
+    using pointer = Value *;
+    using reference = Value &;
+
+    __forward_iterator() noexcept : __pos(nullptr) {}
+    template<class V, class = typename enable_if<is_convertible<V *, Value *>::value>::type>
+    __forward_iterator(const __forward_iterator<T, V> &__other) noexcept : __pos(__other.__pos) {}
+    pointer operator->() const { return static_cast<__forward_node<T> *>(__pos)->__value(); }
+    reference operator*() const { return *static_cast<__forward_node<T> *>(__pos)->__value(); }
+    __forward_iterator &operator++() { __pos = __pos->__next; return *this; }
+    __forward_iterator operator++(int) { __forward_iterator __old(*this); ++*this; return __old; }
+    template<class V> bool operator==(const __forward_iterator<T, V> &__i) const { return __pos == __i.__pos; }
+    template<class V> bool operator!=(const __forward_iterator<T, V> &__i) const { return __pos != __i.__pos; }
+};
+
+template<class T, class Allocator = allocator<T> > class forward_list {
+    static_assert(is_same<Allocator, allocator<T> >::value, "custom forward_list allocators are not supported");
+    using __node = __forward_node<T>;
+    __forward_link __head;
+
+    // Commit the chain (before, tail] after pos without invalidating an
+    // iterator or moving an element. An empty chain has tail == before.
+    static void __transfer(__forward_link *__pos, __forward_link *__before, __forward_link *__tail) noexcept {
+        if (__before == __tail || __pos == __before || __pos == __tail) return;
+        __forward_link *__first = __before->__next;
+        __before->__next = __tail->__next;
+        __tail->__next = __pos->__next;
+        __pos->__next = __first;
+    }
+
+    template<class... Args> static __forward_link *__add(__forward_link *__at, Args &&...__args) {
+        __node *__n = allocator<__node>().allocate(1);
+        try {
+            ::new (static_cast<void *>(__n->__value())) T(std::forward<Args>(__args)...);
+        } catch (...) {
+            allocator<__node>().deallocate(__n, 1);
+            throw;
+        }
+        __n->__next = __at->__next;
+        __at->__next = __n;
+        return __n;
+    }
+
+    static void __drop(__forward_link *__at) noexcept {
+        __node *__removed = static_cast<__node *>(__at->__next);
+        __at->__next = __removed->__next;
+        __removed->__value()->~T();
+        allocator<__node>().deallocate(__removed, 1);
+    }
+
+public:
+    using value_type = T;
+    using allocator_type = Allocator;
+    using size_type = size_t;
+    using difference_type = ptrdiff_t;
+    using reference = T &;
+    using const_reference = const T &;
+    using pointer = T *;
+    using const_pointer = const T *;
+    using iterator = __forward_iterator<T, T>;
+    using const_iterator = __forward_iterator<T, const T>;
+
+    forward_list() noexcept { __head.__next = nullptr; }
+    explicit forward_list(const Allocator &) noexcept : forward_list() {}
+    explicit forward_list(size_type __n, const Allocator & = Allocator()) : forward_list() { resize(__n); }
+    forward_list(size_type __n, const T &__v, const Allocator & = Allocator()) : forward_list() {
+        insert_after(before_begin(), __n, __v);
+    }
+    template<class I, class = typename iterator_traits<I>::iterator_category>
+    forward_list(I __first, I __last, const Allocator & = Allocator()) : forward_list() {
+        insert_after(before_begin(), __first, __last);
+    }
+    forward_list(initializer_list<T> __items, const Allocator & = Allocator())
+        : forward_list(__items.begin(), __items.end()) {}
+    forward_list(const forward_list &__src) : forward_list(__src.begin(), __src.end()) {}
+    forward_list(forward_list &&__src) noexcept : forward_list() { swap(__src); }
+    forward_list(const forward_list &__src, const Allocator &) : forward_list(__src) {}
+    forward_list(forward_list &&__src, const Allocator &) : forward_list(std::move(__src)) {}
+    ~forward_list() { clear(); }
+
+    forward_list &operator=(const forward_list &__src) {
+        if (this != &__src) assign(__src.begin(), __src.end());
+        return *this;
+    }
+    forward_list &operator=(forward_list &&__src) noexcept {
+        if (this != &__src) { clear(); swap(__src); }
+        return *this;
+    }
+    forward_list &operator=(initializer_list<T> __items) {
+        assign(__items);
+        return *this;
+    }
+    template<class I, class = typename iterator_traits<I>::iterator_category>
+    void assign(I __first, I __last) {
+        forward_list __replacement(__first, __last);
+        swap(__replacement);
+    }
+    void assign(size_type __n, const T &__value) {
+        forward_list __replacement(__n, __value);
+        swap(__replacement);
+    }
+    void assign(initializer_list<T> __items) { assign(__items.begin(), __items.end()); }
+    allocator_type get_allocator() const noexcept { return Allocator(); }
+
+    iterator before_begin() noexcept { return iterator(&__head); }
+    const_iterator before_begin() const noexcept { return const_cast<forward_list *>(this)->before_begin(); }
+    const_iterator cbefore_begin() const noexcept { return before_begin(); }
+    iterator begin() noexcept { return iterator(__head.__next); }
+    const_iterator begin() const noexcept { return const_iterator(__head.__next); }
+    const_iterator cbegin() const noexcept { return begin(); }
+    iterator end() noexcept { return iterator(); }
+    const_iterator end() const noexcept { return const_iterator(); }
+    const_iterator cend() const noexcept { return end(); }
+    [[nodiscard]] bool empty() const noexcept { return !__head.__next; }
+    size_type max_size() const noexcept { return size_t(-1) / 2 / sizeof(__node); }
+    reference front() { return *begin(); }
+    const_reference front() const { return *begin(); }
+
+    template<class... Args> reference emplace_front(Args &&...__args) {
+        return *iterator(__add(&__head, std::forward<Args>(__args)...));
+    }
+    void push_front(const T &__value) { emplace_front(__value); }
+    void push_front(T &&__value) { emplace_front(std::move(__value)); }
+    void pop_front() { __drop(&__head); }
+    template<class... Args> iterator emplace_after(const_iterator __pos, Args &&...__args) {
+        return iterator(__add(__pos.__pos, std::forward<Args>(__args)...));
+    }
+    iterator insert_after(const_iterator __pos, const T &__value) { return emplace_after(__pos, __value); }
+    iterator insert_after(const_iterator __pos, T &&__value) { return emplace_after(__pos, std::move(__value)); }
+
+    // A failed construction destroys only the pending chain.
+    iterator insert_after(const_iterator __pos, size_type __n, const T &__value) {
+        forward_list __pending;
+        __forward_link *__tail = &__pending.__head;
+        for (size_type __i = 0; __i < __n; ++__i) __tail = __add(__tail, __value);
+        if (__pending.empty()) return iterator(__pos.__pos);
+        __transfer(__pos.__pos, &__pending.__head, __tail);
+        return iterator(__tail);
+    }
+    template<class I, class = typename iterator_traits<I>::iterator_category>
+    iterator insert_after(const_iterator __pos, I __first, I __last) {
+        forward_list __pending;
+        __forward_link *__tail = &__pending.__head;
+        for (; __first != __last; ++__first) __tail = __add(__tail, *__first);
+        if (__pending.empty()) return iterator(__pos.__pos);
+        __transfer(__pos.__pos, &__pending.__head, __tail);
+        return iterator(__tail);
+    }
+    iterator insert_after(const_iterator __pos, initializer_list<T> __items) {
+        return insert_after(__pos, __items.begin(), __items.end());
+    }
+    iterator erase_after(const_iterator __pos) {
+        __drop(__pos.__pos);
+        return iterator(__pos.__pos->__next);
+    }
+    iterator erase_after(const_iterator __first, const_iterator __last) {
+        while (__first.__pos->__next != __last.__pos) __drop(__first.__pos);
+        return iterator(__last.__pos);
+    }
+    void clear() noexcept { while (__head.__next) __drop(&__head); }
+    void swap(forward_list &__other) noexcept { std::swap(__head.__next, __other.__head.__next); }
+    void resize(size_type __n) {
+        __forward_link *__at = &__head;
+        while (__n && __at->__next) { --__n; __at = __at->__next; }
+        if (!__n) { erase_after(iterator(__at), end()); return; }
+        forward_list __pending;
+        __forward_link *__tail = &__pending.__head;
+        for (size_type __i = 0; __i < __n; ++__i) __tail = __add(__tail);
+        __transfer(__at, &__pending.__head, __tail);
+    }
+    void resize(size_type __n, const T &__value) {
+        __forward_link *__at = &__head;
+        while (__n && __at->__next) { --__n; __at = __at->__next; }
+        if (__n) insert_after(iterator(__at), __n, __value);
+        else erase_after(iterator(__at), end());
+    }
+
+    void splice_after(const_iterator __pos, forward_list &__src, const_iterator __before, const_iterator __last) noexcept {
+        __forward_link *__tail = __before.__pos;
+        while (__tail->__next != __last.__pos) __tail = __tail->__next;
+        __transfer(__pos.__pos, __before.__pos, __tail);
+    }
+    void splice_after(const_iterator __pos, forward_list &__src, const_iterator __before) noexcept {
+        __transfer(__pos.__pos, __before.__pos, __before.__pos->__next);
+    }
+    void splice_after(const_iterator __pos, forward_list &__src) noexcept {
+        if (this != &__src) splice_after(__pos, __src, __src.before_begin(), __src.end());
+    }
+    void splice_after(const_iterator __pos, forward_list &&__src) noexcept { splice_after(__pos, __src); }
+    void splice_after(const_iterator __pos, forward_list &&__src, const_iterator __before) noexcept {
+        splice_after(__pos, __src, __before);
+    }
+    void splice_after(const_iterator __pos, forward_list &&__src, const_iterator __before, const_iterator __last) noexcept {
+        splice_after(__pos, __src, __before, __last);
+    }
+    void reverse() noexcept {
+        __forward_link *__at = __head.__next;
+        __head.__next = nullptr;
+        while (__at) {
+            __forward_link *__next = __at->__next;
+            __at->__next = __head.__next;
+            __head.__next = __at;
+            __at = __next;
+        }
+    }
+};
+
+template<class T, class A> void swap(forward_list<T, A> &__x, forward_list<T, A> &__y) noexcept {
+    __x.swap(__y);
+}
+
+} // namespace __pcc
+} // namespace std
+#endif

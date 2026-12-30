@@ -108,6 +108,7 @@ from pcc.frontends.python.py_ast import (
     Assign,
     Attr,
     AugAssign,
+    BinOp,
     BoolExpr,
     BoolLit,
     BoolType,
@@ -247,14 +248,37 @@ def _mutable_default_kind(value) -> str:
     return ""
 
 
-def _dataclass_field_option(call, option):
-    """The value of ``field(option=...)`` when it is given and not None."""
-    if not _is_ast_node(call, Call):
-        return None
-    for key, value in call.kwargs:
-        if key == option and not _is_ast_node(value, NoneLit):
-            return value
-    return None
+def _dataclass_field_options(stmt, name, flags, body):
+    """Evaluate field options once, in argument order around the default."""
+    later = []
+    if "m" not in flags and "o" not in flags and "q" not in flags:
+        return later
+    destination = body
+    letters = {"metadata": "m", "doc": "o", "hash": "q"}
+    for option, value in stmt.value.kwargs:
+        if option in ("default", "default_factory"):
+            destination = later
+        elif option in letters and letters[option] in flags:
+            target = "__pcc_dataclass_" + option + "_" + name + "__"
+            destination.append(Assign(
+                stmt.span, (Name(stmt.span, DynType("dyn"), target),), value, None,
+            ))
+    return later
+
+
+def _dataclass_hash_choice(span, name, flags):
+    """Keep the original option for fields() and freeze its meaning for __hash__."""
+    dynamic = DynType("dyn")
+    boolean = BoolType("bool")
+    option = Name(span, dynamic, "__pcc_dataclass_hash_" + name + "__")
+    selected = IfExpr(
+        span, boolean,
+        Compare(span, boolean, "is", option, NoneLit(span, NoneType("None"))),
+        BoolLit(span, boolean, "c" not in flags),
+        Call(span, boolean, Name(span, dynamic, "bool"), (option,), (), builtin_callee=True),
+    )
+    target = Name(span, dynamic, "__pcc_dataclass_in_hash_" + name + "__")
+    return Assign(span, (target,), selected, None)
 
 
 def _classgen_dataclass_factory_default(parent, default):
@@ -3856,6 +3880,7 @@ class ClassLowering:
         self,
         cd: ClassDef,
         field_names: list[str],
+        conditional: set[str],
     ) -> FuncDef:
         """CPython's @dataclass(frozen=True) with default eq synthesizes
         ``__hash__ = hash(field tuple)``.  Without this, the generic
@@ -3868,7 +3893,35 @@ class ClassLowering:
         tuple hash)."""
         span = cd.span
         int_ty = IntType(name="int")
-        tup = self._dataclass_field_tuple(span, "self", field_names)
+        if not conditional:
+            tup = self._dataclass_field_tuple(span, "self", field_names)
+        else:
+            # Read a field only when selected. An omitted init=False field
+            # need not exist. Group runs of unconditional fields together.
+            dynamic = DynType("dyn")
+            pieces = []
+            run = []
+            for name in field_names:
+                if name not in conditional:
+                    run.append(name)
+                    continue
+                if run:
+                    pieces.append(self._dataclass_field_tuple(span, "self", run))
+                    run = []
+                choice = Attr(
+                    span, dynamic, Name(span, dynamic, "__class__"),
+                    "__pcc_dataclass_in_hash_" + name + "__",
+                )
+                pieces.append(IfExpr(
+                    span, dynamic, choice,
+                    self._dataclass_field_tuple(span, "self", [name]),
+                    self._dataclass_field_tuple(span, "self", []),
+                ))
+            if run:
+                pieces.append(self._dataclass_field_tuple(span, "self", run))
+            tup = pieces[0]
+            for piece in pieces[1:]:
+                tup = BinOp(span, dynamic, "+", tup, piece)
         result = Call(
             span=span,
             ty=int_ty,
@@ -4028,13 +4081,7 @@ class ClassLowering:
                 flags = dataclass_field_flags(
                     stmt.value if stmt.has_value else None, field_bindings, class_kw_only, slotted,
                 )
-                for letter, option in (("m", "metadata"), ("o", "doc")):
-                    if letter in flags:
-                        remaining_body.append(Assign(
-                            stmt.span,
-                            (Name(stmt.span, dynamic, "__pcc_dataclass_" + option + "_" + name + "__"),),
-                            _dataclass_field_option(stmt.value, option), None,
-                        ))
+                later_options = _dataclass_field_options(stmt, name, flags, remaining_body)
                 if marker == "InitVar":
                     flags = "v" + flags
                     ann = DynType("dyn")
@@ -4097,6 +4144,9 @@ class ClassLowering:
                             + " is not allowed: use default_factory"
                         )
                     default = Name(default.span, ann or DynType("dyn"), stored)
+                remaining_body.extend(later_options)
+                if "q" in flags and marker != "InitVar":
+                    remaining_body.append(_dataclass_hash_choice(stmt.span, name, flags))
                 # Required fields have no initializer; explicit None remains
                 # a real default in the generated constructor signature.
                 fields[name] = (ann, default, flags)
@@ -4120,6 +4170,7 @@ class ClassLowering:
         repr_names: list[str] = []
         compare_names: list[str] = []
         hash_names: list[str] = []
+        conditional_hashes: set[str] = set()
         keyword_args: list = []
         dynamic = DynType(name="dyn")
         post_init_arguments: list = []
@@ -4143,7 +4194,9 @@ class ClassLowering:
                 repr_names.append(fname)
             if "c" not in flags:
                 compare_names.append(fname)
-            if "H" in flags or ("h" not in flags and "c" not in flags):
+            if "q" in flags:
+                conditional_hashes.add(fname)
+            if "q" in flags or "H" in flags or ("h" not in flags and "c" not in flags):
                 hash_names.append(fname)
             if "i" in flags:
                 if "d" not in flags and "f" not in flags:
@@ -4319,7 +4372,7 @@ class ClassLowering:
             # than clearing it; see _dataclass_synthetic_hash.
             new_body.insert(
                 insert_at,
-                self._dataclass_synthetic_hash(cd, hash_names),
+                self._dataclass_synthetic_hash(cd, hash_names, conditional_hashes),
             )
             insert_at += 1
         if bool(options.get("order", False)):

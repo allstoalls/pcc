@@ -1041,7 +1041,7 @@
       "chapter_ids": [
         "declarations"
       ],
-      "scope": "Fixed nonempty byte-array padding and named records composed entirely of such blank padding occupy their declared layout; positional operands still evaluate once without storage and equality skips padding. Non-padding blank field shapes remain explicitly unimplemented.",
+      "scope": "The remaining blank field gap covers unsupported shapes such as strings. Numeric, boolean and fixed padding fields have value layouts. Blank pointer fields have layout metadata only.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/go/test_diagnostics.py::test_capability_codes_are_explicit_source_located_and_fail_before_ir",
@@ -1692,7 +1692,7 @@
       "tests": [
         "tests/go/test_runtime_error_panics.py::test_signed_shift_guards_before_the_clamped_shift_on_every_target",
         "tests/go/test_runtime_error_panics.py::test_signed_dynamic_shifts_match_official_go_and_terminal_line",
-        "tests/go/test_go_cli_program.py::test_program"
+        "tests/go/test_go_cli_program.py::test_owned_go_program_runs_with_go_output_semantics"
       ],
       "diagnostics": [],
       "evidence": [],
@@ -2085,7 +2085,7 @@
         "types",
         "variables"
       ],
-      "scope": "Package pointer storage, pointer-bearing aggregates and pointer-to-pointer storage require recursive ownership/lifetime analysis.",
+      "scope": "Storage of pointers in packages and aggregates, including a receiver containing an array of pointers, needs recursive lifetime analysis. Layout queries require no such storage.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/go/test_pointers.py::test_pointer_capabilities_are_explicit_and_fail_closed",
@@ -3984,6 +3984,80 @@
       ],
       "diagnostics": [],
       "evidence": []
+    },
+    {
+      "id": "go.packages.local-source-selection",
+      "title": "Target selection in local modules and pinned source packages",
+      "chapter_ids": [
+        "imports",
+        "packages"
+      ],
+      "scope": "Load imports from the nearest go.mod and target-selected files from a verified Go 1.27.3 source snapshot supplied through GOROOT. Exclude cgo and tests. Arbitrary host libraries, assembly and dependency downloads are outside this scope.",
+      "tests": [
+        "tests/go/test_go_cli_program.py::test_go_command_finds_original_packages_in_the_main_module",
+        "tests/go/test_go_cli_program.py::test_go_cli_uses_the_checked_standard_sources_in_a_module",
+        "tests/go/test_go_cli_program.py::test_go_source_selection_uses_the_target_and_checks_all_constraints",
+        "tests/go/test_go_cli_program.py::test_go_cli_checks_the_pinned_bytes_before_parsing"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:5f4ecb78ce9b3637d0e7decd275c438299874fc3aac12f030504e6cd5326b8c9",
+        "sources": [
+          {
+            "path": "pcc/driver/cli_go_program.py",
+            "sha256": "7eb0365f13b3d3ba5179c84516a5ecf17587832c878384aabd8acacf19d8da08"
+          },
+          {
+            "path": "pcc/frontends/go/build_constraints.py",
+            "sha256": "118155acc0ae736e117af269ee0d59ec18c602bdd29d117e3a9909a35d0f4d9f"
+          },
+          {
+            "path": "pcc/frontends/go/module_sources.py",
+            "sha256": "f497cb02b67ede13a6639ed85e1ee27780339ff0ebc3e01d702bab2ce98fb3ee"
+          },
+          {
+            "path": "pcc/frontends/go/packages.py",
+            "sha256": "c3d59c9ec89e3fbebd03dabaa07e75ed04708b38c13e8e34a2051b6de8ad9035"
+          },
+          {
+            "path": "pcc/frontends/go/source_plan.py",
+            "sha256": "f4a52f249345278b3b98d81ab6e72088197e846683777879d04f71ca1caeff6d"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "go.types.aggregate-layout-queries",
+      "title": "Scalar blank fields and reference-bearing type layouts",
+      "chapter_ids": [
+        "structs",
+        "arrays",
+        "system"
+      ],
+      "scope": "Evaluate positional operands of blank scalar fields once. Give fixed arrays of pointers, record pointer fields, function fields and slice headers their target layout without authorizing storage of managed references.",
+      "tests": [
+        "tests/go/test_unsafe_offsetof.py::test_layout_queries_do_not_open_runtime_record_storage",
+        "tests/go/test_unsafe_offsetof.py::test_pointer_array_layout_does_not_admit_storage",
+        "tests/go/test_unsafe_offsetof.py::test_formerly_closed_members_have_exact_values",
+        "tests/go/test_go_cli_program.py::test_owned_go_program_runs_with_go_output_semantics",
+        "tests/go/test_std_closure_pin.py::test_math_bits_external_tests_with_the_pinned_closure_stop_inside_testing"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:81c367648646b104410fcf4ac16bd66e29943dd6c1bfbc2a4cc121ec1aba2d31",
+        "sources": [
+          {
+            "path": "pcc/frontends/go/sema.py",
+            "sha256": "7886b4527d4bc6f2877256941085e864eb5dd77b5f07b4d9b72012c0c71d5d1f"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

@@ -36,9 +36,15 @@ def programs(directory, suffix, *calling):
             for path in sorted(directory.glob("*" + suffix))]
 
 
+def math_imports(module):
+    return tuple(sorted(
+        item.name for item in module.functions if item.is_declaration and item.name in LIBRARY
+    ))
+
+
 def link(module, entry="run", objects=()):
     """The program with `objects`, which C code became."""
-    used = sorted(item.name for item in module.functions if item.is_declaration and item.name in LIBRARY)
+    used = math_imports(module)
     assert not (used and NO_LIBRARY), (NO_LIBRARY, used)
     program = emit_owned_object(str(module), HOST)
     if HOST == WASM64:
@@ -48,7 +54,16 @@ def link(module, entry="run", objects=()):
         from pcc.backend.arm64_asm_driver import assemble_file
         sections, undefined = assemble_file(DARWIN_STARTUP.replace("ENTRY", entry))
         startup = macho_obj.emit_object(sections, undefined=undefined)
-        return macho_exec.link_executable([program, observer_object(), *objects, startup])
+        inputs = [program, observer_object(), *objects, startup]
+        if used:
+            # The standalone observer has its own allocator and no PCC runtime.
+            # Keep its reference math provider out of the runtime link below.
+            from tests.darwin_system_library import lend_system_library
+
+            with pytest.MonkeyPatch.context() as patch:
+                lend_system_library(patch)
+                return macho_exec.link_executable(inputs)
+        return macho_exec.link_executable(inputs)
     from pcc.backend.elf_x86_64 import link_static_executable, parse_relocatable
     from pcc.backend.x86_64_asm_driver import assemble_file
     return link_static_executable([assemble_file(LINUX_STARTUP.replace("ENTRY", entry)),
@@ -88,7 +103,7 @@ def supplies_objects(path):
 
 
 @functools.lru_cache(maxsize=None)
-def runtime_host(archive):
+def runtime_host(archive, library=()):
     """A macOS program of the runtime that loads others, linked once per test process.
 
     A program may print its own name, so this file has the name that `execute` gives.
@@ -98,7 +113,7 @@ def runtime_host(archive):
     path = Path(directory.name) / "program"
     observer = c_object(RUNTIME_OBSERVER.name, RUNTIME_OBSERVER, RUNTIME_OBSERVER.read_text(encoding="utf-8"))
     path.write_bytes(macho_exec.link_executable([observer], archives=[Path(archive).read_bytes()],
-                                                export_symbols=tuple("_" + name for name in RUNTIME_FUNCTIONS)))
+                                                export_symbols=tuple("_" + name for name in RUNTIME_FUNCTIONS + library)))
     path.chmod(0o755)
     return path, directory
 
@@ -108,12 +123,15 @@ def link_with_runtime(module, directory, archive, objects=()):
     program = emit_owned_object(str(module), HOST)
     if HOST == DARWIN:
         from pcc.backend.macho_shared import link_shared_library
+        # The program and the runtime host must agree on the math functions
+        # supplied by the archive. LibSystem does not own this part of the ABI.
+        library_names = math_imports(module)
         library = Path(directory) / "program.dylib"
         library.unlink(missing_ok=True)
         library.write_bytes(link_shared_library(
             [program, *objects], target=HOST, identity="program", export_symbols=("_run",),
-            host_import_symbols=tuple("_" + name for name in RUNTIME_FUNCTIONS)))
-        return [str(runtime_host(archive)[0]), str(library)]
+            host_import_symbols=tuple("_" + name for name in RUNTIME_FUNCTIONS + library_names)))
+        return [str(runtime_host(archive, library_names)[0]), str(library)]
     from pcc.backend.owned_elf_link import link_inputs
     observer = c_object(RUNTIME_OBSERVER.name, RUNTIME_OBSERVER, RUNTIME_OBSERVER.read_text(encoding="utf-8"),
                         cpp_args=["-DLINKED"])

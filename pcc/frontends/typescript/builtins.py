@@ -138,7 +138,7 @@ find return""".split(),
 MISSING_MEMBERS = frozenset(name for kind, names in STANDARD_MEMBERS.items() for name in names) - frozenset(
     name for members in MEMBERS.values() for name in members) - {"constructor", "prototype", "size", "return"}
 
-CLASSES = ("Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError")
+CLASSES = ("Error", "TypeError", "RangeError", "SyntaxError", "ReferenceError", "EvalError", "URIError", "RegExp")
 CONSTRUCTORS = {"Array": "new_array_object", "Map": "new_map", "Set": "new_set"}
 INSTANCES = {"Array": "is_array_object", "Map": "is_map", "Set": "is_set", "Object": "is_object",
              "Function": "is_function_object"}

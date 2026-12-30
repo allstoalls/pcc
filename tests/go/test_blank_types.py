@@ -80,12 +80,13 @@ INVALID = (
     ('package main;type _ interface{M();M(int)};func main(){}', 'duplicate interface method', 'duplicate method M'),
     ('package main;type _ int;func F[T _](){};func main(){}', 'undefined type constraint _', 'cannot use _ as value or type'),
 )
+BLANK_FIELD_DECLARATION = 'package main;type _ struct{_ int};func main(){}'
 FRONTIERS = (
     ('package main;type _ []int;func main(){}', 'go.unsupported.slice-storage'),
     ('package main;type _ = []int;func main(){}', 'go.unsupported.slice-storage'),
     ('package main;type _ interface{~int};func main(){}', 'go.unsupported.generic-boundaries'),
     ('package main;type _[T any] struct{};func main(){}', 'go.unsupported.generic-boundaries'),
-    ('package main;type _ struct{_ int};func main(){}', 'go.unsupported.blank-struct-fields'),
+    ('package main;type _ struct{_ string};func main(){}', 'go.unsupported.blank-struct-fields'),
     ('package main;type _ int;var _=7;func main(){}', 'go.unsupported.blank-package-variables'),
 )
 IMPORT_GRAPHS = tuple({

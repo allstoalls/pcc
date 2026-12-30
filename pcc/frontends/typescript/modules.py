@@ -2,6 +2,7 @@
 import os.path
 
 from ..source_tree import SourceError
+from .module_paths import project_imports
 from .statements import parse_source
 
 
@@ -48,16 +49,8 @@ class File:
 
 
 def read_import(specifier, filename):
-    """(text, filename) of a relative import, or None. TypeScript also lets a `.js` name mean the `.ts` file."""
-    if not specifier.startswith(("./", "../")):
-        return None
-    path = os.path.normpath(os.path.join(os.path.dirname(filename), specifier))
-    names = (path, path[:-3] + ".ts") if path.endswith(".js") else (path,)
-    for name in names:
-        if name.endswith((".ts", ".mts")) and os.path.isfile(name):
-            with open(name, encoding="utf-8") as file:
-                return file.read(), name
-    return None
+    """Return (text, filename) of a local runtime import, or None."""
+    return project_imports(filename)(specifier, filename)
 
 
 def imports(node):
@@ -70,6 +63,9 @@ def imports(node):
 def load_files(text, filename, load):
     """The Files of a program in the order in which they run. `load` is a function like `read_import`."""
     files, order, early = {}, [], []
+    if load is read_import:
+        filename = os.path.realpath(filename)
+        load = project_imports(filename)
 
     def visit(text, filename):
         file = files[os.path.normpath(filename)] = File(filename, parse_source(text, filename))

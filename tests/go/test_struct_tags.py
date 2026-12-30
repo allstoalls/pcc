@@ -261,10 +261,12 @@ def test_invalid_tag_identity_or_literal_is_rejected_before_lowering(original, p
     assert not isinstance(caught.value, UnsupportedGo)
 
 
+POINTER_FIELD_DECLARATION = source('type T struct{X *int `tag`}')
+BLANK_FIELD_DECLARATION = source('type T struct{_ int `tag`}')
 FRONTIERS = (
     (source('type Base int;type T struct{Base `tag`}'), 'go.unsupported.embedded-fields'),
-    (source('type T struct{_ int `tag`}'), 'go.unsupported.blank-struct-fields'),
-    (source('type T struct{X *int `tag`}'), 'go.unsupported.pointer-storage'),
+    (source('type T struct{_ string `tag`}'), 'go.unsupported.blank-struct-fields'),
+    (source('type T struct{X *int `tag`}', 'var x T;_=x'), 'go.unsupported.pointer-storage'),
     (source('type T struct{X any `tag`}'), 'go.unsupported.interface-types'),
     (source('type A struct{X int `a`};type B struct{X int `b`}',
             'a:=A{};p:=&a;q:=(*B)(p);_=q'), 'go.unsupported.pointer-conversions'),

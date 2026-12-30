@@ -367,6 +367,7 @@ function object_to_text(self) {
   if (self === undefined) return "[object Undefined]"
   if (self === null) return "[object Null]"
   if (tag === ARRAY) return "[object Array]"
+  if (tag === OBJECT && self[4] & 8) return "[object Arguments]"
   if (tag === FUNCTION || tag === CLASS) return "[object Function]"
   if (tag === TEXT) return "[object String]"
   if (self === true || self === false) return "[object Boolean]"

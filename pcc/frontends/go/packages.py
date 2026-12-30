@@ -84,7 +84,8 @@ def parse_package(units, *, require_main):
 
 
 def _analyze_packages(packages, *, main_package, target_triple, standard_library=None, instances=None,
-                      prove_scalar_slice_owners=False, cmpstring_assembly=None, countstring_assembly=None):
+                      prove_scalar_slice_owners=False, cmpstring_assembly=None, countstring_assembly=None,
+                      source_loader=None):
     from .source_plan import runtime_owner
     if cmpstring_assembly is not None:
         from .native_cmpstring import (BYTEALG_PACKAGE, COMPARE_SOURCE, STRINGS_COMPARE_SOURCE,
@@ -153,10 +154,12 @@ def _analyze_packages(packages, *, main_package, target_triple, standard_library
                 raise UnsupportedGo(import_token, "go.unsupported.owned-runtime-surface",
                                     "original source is supplied but PCC runtime/intrinsic owner is unavailable: "+path)
             units=standard_library.units(path)
-        elif path in packages:
-            units=packages[path]
         else:
-            raise GoDiagnostic(import_token, "import source unavailable: " + path + "; provide original package sources")
+            units = packages.get(path)
+            if units is None and source_loader is not None:
+                units = source_loader(path)
+            if units is None:
+                raise GoDiagnostic(import_token, "import source unavailable: " + path + "; provide original package sources")
         program = parse_package(units, require_main=path == main_package)
         component_native = {}
         component_cmpstring = None
@@ -448,12 +451,13 @@ def analyze_source_instances(instances, *, main_instance, target_triple, prove_s
 
 
 def compile_packages(packages, *, main_package, target_triple, standard_library=None, cmpstring_assembly=None,
-                     countstring_assembly=None):
+                     countstring_assembly=None, source_loader=None):
     main, analyzed, order, standard_used = _analyze_packages(packages, main_package=main_package,
                                                             target_triple=target_triple,
                                                             standard_library=standard_library,
                                                             cmpstring_assembly=cmpstring_assembly,
-                                                            countstring_assembly=countstring_assembly)
+                                                            countstring_assembly=countstring_assembly,
+                                                            source_loader=source_loader)
     init_functions = [function for path in initialization_order(analyzed)
                       for function in analyzed[path].init_functions]
     main_function = analyzed[main_package].functions["main"]

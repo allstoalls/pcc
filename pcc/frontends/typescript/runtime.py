@@ -68,4 +68,8 @@ def routine(name):
 
 
 def class_source(name):
+    if name == "RegExp":
+        from .runtime_regexp import SOURCE
+
+        return SOURCE
     return ERROR if name == "Error" else DERIVED.replace("NAME", name)

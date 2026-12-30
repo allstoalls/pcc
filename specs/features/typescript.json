@@ -9,13 +9,28 @@
   "inventory": {
     "chapters_complete": false,
     "features_complete": false,
-    "notes": "Only the program entry is listed. Qualify the CLI and upstream project independently."
+    "notes": "Selected program, project resolution and runtime features. Qualify the CLI and upstream projects independently."
   },
   "chapters": [
     {
       "id": "program",
       "title": "Modules",
       "url": "https://www.typescriptlang.org/docs/handbook/2/modules.html"
+    },
+    {
+      "id": "modules.reference",
+      "title": "Module resolution reference",
+      "url": "https://www.typescriptlang.org/docs/handbook/modules/reference.html#paths"
+    },
+    {
+      "id": "ecma.regexp",
+      "title": "RegExp builtin execution",
+      "url": "https://tc39.es/ecma262/multipage/text-processing.html#sec-regexpbuiltinexec"
+    },
+    {
+      "id": "ecma.arguments",
+      "title": "Unmapped arguments objects",
+      "url": "https://tc39.es/ecma262/multipage/ordinary-and-exotic-objects-behaviours.html#sec-createunmappedargumentsobject"
     }
   ],
   "features": [
@@ -55,6 +70,144 @@
           {
             "path": "pcc/frontends/typescript/lowering.py",
             "sha256": "d94de961e26c00a193de982e409819d99da5968d20caa6893463bc4b8e816077"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "typescript.modules.local-project",
+      "title": "Local project imports and runtime source selection",
+      "chapter_ids": [
+        "program",
+        "modules.reference"
+      ],
+      "scope": "Read local tsconfig files and inherited baseUrl and paths. Resolve extension substitutions, local package entry points and selected conditional exports. Use JavaScript sources with allowJs and keep declarations out of executable input. Canonical paths share one module.",
+      "tests": [
+        "tests/typescript/test_execution.py::test_tsconfig_paths_resolve_local_sources",
+        "tests/typescript/test_execution.py::test_local_imports_share_one_module_and_run_its_effects_once",
+        "tests/typescript/test_execution.py::test_an_entry_symlink_and_a_cyclic_import_name_one_module",
+        "tests/typescript/test_execution.py::test_source_lookup_obeys_module_mode_and_ignores_declarations",
+        "tests/typescript/test_execution.py::test_packages_export_runtime_sources_without_a_host_loader",
+        "tests/typescript/test_execution.py::test_js_empty_if_evaluates_its_condition_and_keeps_the_else_branch",
+        "tests/typescript/test_execution.py::test_js_source_opt_in_and_declarations_never_replace_executable_code",
+        "tests/typescript/test_execution.py::test_a_broken_project_diagnoses_the_configuration"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a4141145654dd15d7256c6ac64954e7d258bbc5cab55b79b4a4b60c9f18fe61e",
+        "sources": [
+          {
+            "path": "pcc/frontends/typescript/module_paths.py",
+            "sha256": "ab8d626b4c2e0841a13e4307da96713f0d451c61c0fd97dfe5a015c1b1936c85"
+          },
+          {
+            "path": "pcc/frontends/typescript/modules.py",
+            "sha256": "8a8df082dd57be964cbcad0d132b80fd6dd6de2fad72d3652e58be0c3fb1b472"
+          },
+          {
+            "path": "pcc/frontends/typescript/statements.py",
+            "sha256": "66a3fdfe29599aaf1233e0c8ead9d0c840ae0498602b64e20c74972034b62f78"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "typescript.runtime.simple-regexp",
+      "title": "Regular expression matching on UTF-16 code units",
+      "chapter_ids": [
+        "ecma.regexp"
+      ],
+      "scope": "Use test and exec with character classes, boundaries, alternation, simple greedy or lazy quantifiers and g, m, s and y flags. Track lastIndex. Groups, backreferences and counted repetitions remain unsupported.",
+      "tests": [
+        "tests/typescript/test_execution.py::test_regexp_literals_execute_on_utf16_and_keep_their_own_state",
+        "tests/typescript/test_execution.py::test_what_cannot_be_compiled_is_an_error_at_its_position"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:14fbca807fdc657414c32b9b4f6c7a272c5e5e6782cb48b555cca5111571b4ea",
+        "sources": [
+          {
+            "path": "pcc/frontends/typescript/builtins.py",
+            "sha256": "4f64a37d12afbf6314e107274dff3cdb47db4e3bea80d11f882caf189c107f22"
+          },
+          {
+            "path": "pcc/frontends/typescript/names.py",
+            "sha256": "1782f5629857a515185ef03e554b432bf56751cc3199cdb8a7b219c79fdd9e8d"
+          },
+          {
+            "path": "pcc/frontends/typescript/resolution.py",
+            "sha256": "c86c60b980a32dd1d17793c9bd7113ffda925bfbff059059c53ba14cf8b865cc"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime.py",
+            "sha256": "a5188fdd947a0de8670a225ed1f1d2bc0db5c80004b3f2ef7a5ae8c6dc40a632"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_regexp.py",
+            "sha256": "e763ca9b2eb13a38c399d62bd248ea3c5ba9f4f352c6034a326a3f8a59ce4fb1"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "typescript.runtime.unmapped-arguments",
+      "title": "Unmapped arguments and arrow function capture",
+      "chapter_ids": [
+        "ecma.arguments"
+      ],
+      "scope": "Expose the actual arguments of an ordinary strict function independently of the formal parameters. Resolve references inside arrows through the nearest enclosing ordinary function.",
+      "tests": [
+        "tests/typescript/test_execution.py::test_unmapped_arguments_use_actual_calls_and_the_nearest_ordinary_function",
+        "tests/typescript/test_execution.py::test_what_cannot_be_compiled_is_an_error_at_its_position"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:59400cf1a8ed4c9a12abe1f460a24b210716ddbc7b498b8b38ebf822ce536975",
+        "sources": [
+          {
+            "path": "pcc/frontends/typescript/call_lowering.py",
+            "sha256": "3cabc747c874a236184ea898c5ddb3c4e3f7b17fd8b930c409d125fec55dd84e"
+          },
+          {
+            "path": "pcc/frontends/typescript/names.py",
+            "sha256": "1782f5629857a515185ef03e554b432bf56751cc3199cdb8a7b219c79fdd9e8d"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_arrays.py",
+            "sha256": "bb897b025a912f97b90223672524cdf94750b141e5130a544560a01668bb5ff0"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_calls.py",
+            "sha256": "49df1b3e5f3ee06bfaa87e5e9602f31fffc9796c01d6d1976c5e6d0bfe34b32c"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_iteration.py",
+            "sha256": "a85bdedf62067aa452e6ecccf18ea3bb839ab18fc3ad3157ef7e72da6d44612d"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_library.py",
+            "sha256": "cc72e4a58632d9a8a131805447d3104a68e8efcf1622f2bc1131e2cd2fa20022"
+          },
+          {
+            "path": "pcc/frontends/typescript/runtime_objects.py",
+            "sha256": "c2997735bc74d002508f2ab4f1728fa0d26672a35991137b42fb700e691583d4"
+          },
+          {
+            "path": "pcc/frontends/typescript/statement_lowering.py",
+            "sha256": "b941a7acdc80fd064c923567490d63f96dd96b6aa3e5b51d3d343266f1b96e03"
+          },
+          {
+            "path": "pcc/frontends/typescript/tree.py",
+            "sha256": "8fde1d5beed2086152d1ae9327f17f056486eb9691c9e873393faa971ee474af"
           }
         ]
       },

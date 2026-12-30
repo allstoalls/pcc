@@ -1275,7 +1275,8 @@ def dataclass_field_flags(default, field_bindings, kw_only=False, slotted=False)
     """The options of one dataclass field, one letter each.
 
     ``i`` init=False, ``r`` repr=False, ``c`` compare=False, ``h`` hash=False,
-    ``H`` hash=True, ``k`` keyword only, ``d`` a default and ``f`` a
+    ``H`` hash=True, ``q`` hash evaluated by the class body,
+    ``k`` keyword only, ``d`` a default and ``f`` a
     default_factory, ``m`` metadata and ``o`` a doc. ``p`` says that the
     class keeps the default under another name, because the class has a slot
     of the field's name. A field without options has no letters. The callers add
@@ -1308,7 +1309,9 @@ def dataclass_field_flags(default, field_bindings, kw_only=False, slotted=False)
         elif key == "default_factory":
             flags += "f"
         elif key in letters:
-            if key == "hash" and _closed_world_is_node(value, NoneLit):
+            if key == "hash" and not _closed_world_is_node(value, BoolLit):
+                if not _closed_world_is_node(value, NoneLit):
+                    flags += "q"
                 continue
             if not _closed_world_is_node(value, BoolLit):
                 raise PyPipelineError(
