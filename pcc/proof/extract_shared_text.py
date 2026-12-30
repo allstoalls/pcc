@@ -59,10 +59,11 @@ if byte_len == 0 or (byte_len == 1 and ptr_is_null(utf8) == 0):
 return _str_new(utf8, byte_len, -1)
 """,
         "_str_new": """
-if byte_len < 0:
-    return null()
-s = pcc_gc_alloc(PYSTROBJECT_SIZE + byte_len + 1, PY_TYPE_STR, 0)
+s = null()
+if 0 <= byte_len and byte_len <= 9223372036854775807 - PYSTROBJECT_SIZE - 1:
+    s = pcc_gc_alloc(PYSTROBJECT_SIZE + byte_len + 1, PY_TYPE_STR, 0)
 if ptr_is_null(s) != 0:
+    py_raise_owned(py_exc_new(19, null()))
     return null()
 store_i64(s, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)
 store_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET, PY_TYPE_STR)

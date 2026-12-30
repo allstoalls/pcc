@@ -37,16 +37,18 @@ py_obj_slice = extern("py_obj_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_zero_slice_step = extern("py_raise_zero_slice_step", (), c_void)
 py_method_bound_i64 = extern("py_method_bound_i64", (c_ptr, c_int64), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 
 
 def _str_alloc(byte_len: int):
-    if byte_len < 0:
-        return null()
-    if byte_len > 9223372036854775807 - 41:
-        return null()
-    s = pcc_gc_alloc(PYSTROBJECT_SIZE + byte_len + 1, PY_TYPE_STR, 0)
+    """NEW str of ``byte_len`` bytes still to be filled, or NULL with MemoryError."""
+    s = null()
+    if 0 <= byte_len and byte_len <= 9223372036854775807 - 41:
+        s = pcc_gc_alloc(PYSTROBJECT_SIZE + byte_len + 1, PY_TYPE_STR, 0)
     if ptr_is_null(s) != 0:
+        py_raise_owned(py_exc_new(19, null()))  # PY_EXC_MEMORYERROR
         return null()
     store_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET, byte_len)
     store_i64(s, PYSTROBJECT_CP_LEN_OFFSET, -1)

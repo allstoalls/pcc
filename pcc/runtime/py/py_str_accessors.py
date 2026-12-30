@@ -162,14 +162,12 @@ pcc_debug_bad_str_concat = extern(
 
 
 def _str_alloc(byte_len: int):
-    # Local replica of py_str_alloc — alloc PyStrObject sized for
-    # byte_len + NUL. PyStrObject = 40 bytes.
-    if byte_len < 0:
-        return null()
-    if byte_len > 9223372036854775807 - 41:
-        return null()
-    s = pcc_gc_alloc(PYSTROBJECT_SIZE + byte_len + 1, PY_TYPE_STR, 0)
+    """NEW str of ``byte_len`` bytes still to be filled, or NULL with MemoryError."""
+    s = null()
+    if 0 <= byte_len and byte_len <= 9223372036854775807 - 41:
+        s = pcc_gc_alloc(PYSTROBJECT_SIZE + byte_len + 1, PY_TYPE_STR, 0)
     if ptr_is_null(s) != 0:
+        py_raise_owned(py_exc_new(19, null()))  # PY_EXC_MEMORYERROR
         return null()
     store_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET, byte_len)  # byte_len
     store_i64(s, PYSTROBJECT_CP_LEN_OFFSET, -1)  # cp_len
@@ -3875,8 +3873,6 @@ def py_str_append_local(right, slot, mode: int) -> int:
         spare = total >> 3
     out = _str_alloc(total + spare)
     if ptr_is_null(out) != 0:
-        if py_err_occurred() == 0:
-            py_raise_owned(py_exc_new(19, cstr("")))  # MemoryError
         return -1
     store_i32(out, PYOBJECTHEADER_FLAGS_OFFSET,
               load_i32(out, PYOBJECTHEADER_FLAGS_OFFSET) | PY_FLAG_STR_APPENDED)
@@ -3908,9 +3904,9 @@ def py_str_repeat(s, n):
         return py_str_new(null(), 0)
     if byte_len == 0:
         return py_str_new(null(), 0)
-    if count > 9223372036854775807 // byte_len:
-        return null()
-    total: int = count * byte_len
+    total: int = -1
+    if count <= 9223372036854775807 // byte_len:
+        total = count * byte_len
     out = _str_alloc(total)
     if ptr_is_null(out) != 0:
         return null()
@@ -4346,79 +4342,58 @@ def _skip_utf8_word(data, i: int, n: int) -> int:
     return i
 
 
-def _fill_byte_count(pad: int, fillobj) -> int:
-    # Total bytes for `pad` fill codepoints (fill default ' ' is 1 byte).
-    if ptr_is_null(fillobj) != 0:
-        return pad
-    return pad * load_i64(fillobj, PYSTROBJECT_BYTE_LEN_OFFSET)
+def _fill_with(target, fill, unit: int, count: int) -> None:
+    """``count`` times the ``unit`` bytes at ``fill``."""
+    if unit == 1:
+        memset(target, load_i8(fill, 0) & 255, count)
+        return
+    index: int = 0
+    while index < count:
+        memmove(ptr_add(target, index * unit), fill, unit)
+        index = index + 1
 
 
-def _fill_pad(buf, pos: int, pad: int, fillobj) -> int:
-    # Write `pad` fill codepoints into buf starting at pos; return new pos.
+def _str_padded(s, left: int, right: int, width: int, fill, unit: int):
+    """NEW str of ``width`` characters, ``s`` between ``left`` and ``right``
+    times the ``unit`` bytes at ``fill``, or NULL with MemoryError."""
+    size: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
+    total: int = -1
+    if left + right <= (9223372036854775807 - size) // unit:
+        total = size + (left + right) * unit
+    out = _str_alloc(total)
+    if ptr_is_null(out) != 0:
+        return null()
+    data = ptr_add(out, PYSTROBJECT_DATA_OFFSET)
+    _fill_with(data, fill, unit, left)
+    data = ptr_add(data, left * unit)
+    memmove(data, ptr_add(s, PYSTROBJECT_DATA_OFFSET), size)
+    _fill_with(ptr_add(data, size), fill, unit, right)
+    store_i64(out, PYSTROBJECT_CP_LEN_OFFSET, width)
+    return out
+
+
+def _str_padded_with(s, left: int, right: int, width: int, fillobj):
+    """`_str_padded` with the character ``fillobj``, a space when it is NULL."""
     if ptr_is_null(fillobj) != 0:
-        p: int = 0
-        while p < pad:
-            store_i8(buf, pos, 32)  # ' '
-            pos = pos + 1
-            p = p + 1
-        return pos
-    fill_bytes: int = load_i64(fillobj, PYSTROBJECT_BYTE_LEN_OFFSET)
-    fill_data = ptr_add(fillobj, PYSTROBJECT_DATA_OFFSET)
-    q: int = 0
-    while q < pad:
-        b: int = 0
-        while b < fill_bytes:
-            store_i8(buf, pos, load_i8(fill_data, b))
-            pos = pos + 1
-            b = b + 1
-        q = q + 1
-    return pos
+        return _str_padded(s, left, right, width, cstr(" "), 1)
+    return _str_padded(s, left, right, width, ptr_add(fillobj, PYSTROBJECT_DATA_OFFSET),
+                       load_i64(fillobj, PYSTROBJECT_BYTE_LEN_OFFSET))
 
 
 @c_abi_export("py_str_rjust")
 def py_str_rjust(s, width: int, fillobj):
-    n = py_str_len(s)
+    n: int = py_str_len(s)
     if width <= n:
         return py_str_unchanged(s)
-    pad: int = width - n
-    s_bytes: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    s_data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    pad_bytes: int = _fill_byte_count(pad, fillobj)
-    buf = py_mem_alloc(s_bytes + pad_bytes + 1)
-    if ptr_is_null(buf) != 0:
-        return null()
-    pos: int = _fill_pad(buf, 0, pad, fillobj)
-    k: int = 0
-    while k < s_bytes:
-        store_i8(buf, pos + k, load_i8(s_data, k))
-        k = k + 1
-    store_i8(buf, pos + s_bytes, 0)
-    out = py_str_new(buf, pos + s_bytes)
-    py_mem_free(buf)
-    return out
+    return _str_padded_with(s, width - n, 0, width, fillobj)
 
 
 @c_abi_export("py_str_ljust")
 def py_str_ljust(s, width: int, fillobj):
-    n = py_str_len(s)
+    n: int = py_str_len(s)
     if width <= n:
         return py_str_unchanged(s)
-    pad: int = width - n
-    s_bytes: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    s_data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    pad_bytes: int = _fill_byte_count(pad, fillobj)
-    buf = py_mem_alloc(s_bytes + pad_bytes + 1)
-    if ptr_is_null(buf) != 0:
-        return null()
-    k: int = 0
-    while k < s_bytes:
-        store_i8(buf, k, load_i8(s_data, k))
-        k = k + 1
-    pos: int = _fill_pad(buf, s_bytes, pad, fillobj)
-    store_i8(buf, pos, 0)
-    out = py_str_new(buf, pos)
-    py_mem_free(buf)
-    return out
+    return _str_padded_with(s, 0, width - n, width, fillobj)
 
 
 def _str_rsplit_whitespace_maxsplit(s, receiver, maxsplit: int):
@@ -4540,65 +4515,26 @@ def py_str_rsplit_maxsplit(s, sep, maxsplit: int):
 
 @c_abi_export("py_str_center")
 def py_str_center(s, width: int, fillobj):
-    n = py_str_len(s)
+    n: int = py_str_len(s)
     if width <= n:
         return py_str_unchanged(s)
     marg: int = width - n
     left: int = marg // 2 + (marg & width & 1)  # CPython center split
-    right: int = marg - left
-    s_bytes: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    s_data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    pad_l: int = _fill_byte_count(left, fillobj)
-    pad_r: int = _fill_byte_count(right, fillobj)
-    buf = py_mem_alloc(s_bytes + pad_l + pad_r + 1)
-    if ptr_is_null(buf) != 0:
-        return null()
-    pos: int = _fill_pad(buf, 0, left, fillobj)
-    k: int = 0
-    while k < s_bytes:
-        store_i8(buf, pos + k, load_i8(s_data, k))
-        k = k + 1
-    pos = pos + s_bytes
-    pos = _fill_pad(buf, pos, right, fillobj)
-    store_i8(buf, pos, 0)
-    out = py_str_new(buf, pos)
-    py_mem_free(buf)
-    return out
+    return _str_padded_with(s, left, marg - left, width, fillobj)
 
 
 @c_abi_export("py_str_zfill")
 def py_str_zfill(s, width: int):
-    n = py_str_len(s)
+    n: int = py_str_len(s)
     if width <= n:
         return py_str_unchanged(s)
     pad: int = width - n
-    s_bytes: int = load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET)
-    s_data = ptr_add(s, PYSTROBJECT_DATA_OFFSET)
-    sign: int = 0
-    if s_bytes > 0:
-        c0: int = load_i8(s_data, 0) & 0xFF
-        if c0 == 43 or c0 == 45:  # leading '+' or '-'
-            sign = 1
-    buf = py_mem_alloc(s_bytes + pad + 1)
-    if ptr_is_null(buf) != 0:
-        return null()
-    pos: int = 0
-    if sign != 0:
-        store_i8(buf, 0, load_i8(s_data, 0))
-        pos = 1
-    z: int = 0
-    while z < pad:
-        store_i8(buf, pos, 48)  # '0'
-        pos = pos + 1
-        z = z + 1
-    k: int = sign
-    while k < s_bytes:
-        store_i8(buf, pos, load_i8(s_data, k))
-        pos = pos + 1
-        k = k + 1
-    store_i8(buf, pos, 0)
-    out = py_str_new(buf, pos)
-    py_mem_free(buf)
+    out = _str_padded(s, pad, 0, width, cstr("0"), 1)
+    if ptr_is_null(out) == 0 and load_i64(s, PYSTROBJECT_BYTE_LEN_OFFSET) > 0:
+        first: int = load_i8(s, PYSTROBJECT_DATA_OFFSET) & 255
+        if first == 43 or first == 45:  # The sign goes before the zeros.
+            store_i8(out, PYSTROBJECT_DATA_OFFSET, first)
+            store_i8(out, PYSTROBJECT_DATA_OFFSET + pad, 48)
     return out
 
 

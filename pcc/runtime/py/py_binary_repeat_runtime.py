@@ -155,10 +155,11 @@ def _mul_text(output, source, tag: int, count: int) -> int:
         return 0
     if count > (_MUL_MAX_INDEX - data_offset - 1) // length:
         if tag == PY_TYPE_BYTES:
-            return _mul_error(15, cstr("repeated bytes are too long"))
-        if count > _MUL_MAX_INDEX // py_str_len(source):
+            if count > _MUL_MAX_INDEX // length:
+                return _mul_error(15, cstr("repeated bytes are too long"))
+        elif count > _MUL_MAX_INDEX // py_str_len(source):
             return _mul_error(15, cstr("repeated string is too long"))
-        return _mul_error(19, cstr("repeated string is too large"))
+        return _mul_error(19, null())
     total: int = length * count
     if tag == PY_TYPE_STR:
         store_ptr(output, 0, py_str_new(null(), total))

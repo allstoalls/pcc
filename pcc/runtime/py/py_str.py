@@ -2,7 +2,7 @@
 
 __pcc_runtime_port__ = True
 
-from pcc.extern import extern, c_abi_export, c_int32, c_int64, c_ptr
+from pcc.extern import extern, c_abi_export, c_int32, c_int64, c_ptr, c_void
 from pcc.runtime.py.py_abi_constants import (
     PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
@@ -25,13 +25,17 @@ from pcc.unsafe import (
 
 pcc_gc_alloc = extern("pcc_gc_alloc", (c_int64, c_int32, c_int32), c_ptr)
 pcc_ascii_image_text = extern("pcc_ascii_image_text", (c_ptr, c_int64), c_ptr)
+py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
+py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 
 
 def _str_new(utf8, byte_len: int, characters: int):
-    if byte_len < 0:
-        return null()
-    s = pcc_gc_alloc(PYSTROBJECT_SIZE + byte_len + 1, PY_TYPE_STR, 0)
+    """NEW str, or NULL with MemoryError."""
+    s = null()
+    if 0 <= byte_len and byte_len <= 9223372036854775807 - PYSTROBJECT_SIZE - 1:
+        s = pcc_gc_alloc(PYSTROBJECT_SIZE + byte_len + 1, PY_TYPE_STR, 0)
     if ptr_is_null(s) != 0:
+        py_raise_owned(py_exc_new(19, null()))  # PY_EXC_MEMORYERROR
         return null()
     store_i64(s, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)
     store_i32(s, PYOBJECTHEADER_TYPE_TAG_OFFSET, PY_TYPE_STR)
