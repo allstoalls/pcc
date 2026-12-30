@@ -1,0 +1,43 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "After both operands of a list addition or set union are evaluated, an exact right operand and an inherited builtin method let the operator use the subclass payload directly. This avoids general argument binding on the selected call.",
+ "issue": 400,
+ "paths": [
+  "pcc/frontends/python/codegen/binary_op_lowering.py",
+  "pcc/frontends/python/codegen/runtime_abi.py",
+  "pcc/ir/eqsat/calls.py",
+  "pcc/proof/selected_binary.py",
+  "pcc/runtime/py/py_class_members.py"
+ ],
+ "commits": [
+  "d1c480e021a1bd927bcbffdbc5526969173123d4"
+ ],
+ "status": "open",
+ "attempts": [
+  {
+   "date": "2026-12-30",
+   "base": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1",
+   "trial": "d1c480e021a1bd927bcbffdbc5526969173123d4",
+   "workload": "objects, pcc0 on macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 35763838578,
+   "after": 36019930476,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/400#issuecomment-8211941125",
+   "note": "The 0.72% difference was inside the 18.70% floor."
+  },
+  {
+   "date": "2026-12-30",
+   "base": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1",
+   "trial": "d1c480e021a1bd927bcbffdbc5526969173123d4",
+   "workload": "startup, pcc0 on macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 31916622,
+   "after": 31240818,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/400#issuecomment-8211941125",
+   "note": "The 2.12% difference was inside the 12.42% floor. The other six programs were unchanged within resolved floors."
+  }
+ ],
+ "next": "Run nine quiet pairs on list-set-bases and int-float-subclasses at 64, 256 and 1024 against two 66c13cf64 builds. Isolate the three calls against two zero-round builds of 28cbbe670 with identical runtime archives. Qualify the matching pcc1."
+}
