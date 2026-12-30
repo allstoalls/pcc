@@ -680,11 +680,13 @@ def test_factory_binder_runtime_reaches_owned_emitter(tmp_path):
     target = "arm64-apple-darwin23.6.0"
     _compile_runtime_module("py_func", str(runtime / "py" / "py_func.py"), str(output), target)
     text = output.read_text()
-    factory = _body(text, "user_py_func__bind_dataclass_factory")
-    assert "@py_obj_call_deferred" in factory
-    assert "@py_gen_run_may_park_sync" not in factory
-    assert "@pcc_gc_frame_enter" in factory
-    assert "strict.nolib.stub" not in factory
+    product = _body(text, "user_py_func__factory_product")
+    assert "@py_obj_call_deferred" in product
+    assert "@py_gen_run_may_park_sync" not in product
+    assert "strict.nolib.stub" not in product
+    binder = _body(text, "user_py_func__bind_dataclass_factory")
+    assert "@pcc_gc_frame_enter" in binder
+    assert "strict.nolib.stub" not in binder
     data = emit_owned_object(optimize_ir(text, runtime_ir_passes(str(runtime))), target)
     assert data[:4] == b"\xcf\xfa\xed\xfe"
 

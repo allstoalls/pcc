@@ -67,5 +67,19 @@ def written_from(given: Nat) -> Nat:
     return given
 
 
+def made(factory: Fn[Nat, Bool], owned: list[Nat], index: Nat, words: Nat) -> list[Nat]:
+    match words:
+        case 0:
+            return owned
+        case _:
+            if factory(index):
+                return made(factory, [index, *owned], index + 1, words - 1)
+            return made(factory, owned, index + 1, words - 1)
+
+
+def made_from(given: Nat) -> Nat:
+    return given
+
+
 def finished_words() -> Nat:
     return 8

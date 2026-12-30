@@ -3,16 +3,17 @@
 ``_vector_bind_rest`` fills the words of the formals that got no positional
 argument. It sets the bit of a word that owns its value: the value of a
 keyword from a mapping, the tuple made for ``*args`` and the dictionary made
-for ``**kwargs``. One loop releases those words when the call goes
-to the binder after all, and one in ``_vector_finish_owned`` when the function
-has returned. ``_vector_plain_defaults`` takes the place of the first function
+for ``**kwargs``. ``_vector_make_factories`` then sets the bits of the words
+that get what a dataclass factory makes. One loop releases those words when the
+call goes to the binder after all or a factory raised, and one in
+``_vector_finish_owned`` when the function has returned. ``_vector_plain_defaults`` takes the place of the first function
 for a call without keywords whose other formals have plain defaults: it writes
 those borrowed words and leaves the mask of its caller empty.
 
-This translator reads from the source which bit the first loop sets, which
-bit and which word the other two take, where each loop starts and how it
-steps. A digest covers everything else in the three functions, in their caller
-and in the two functions that make a tuple and a dictionary. After a change there, review the projection and run this module with
+This translator reads from the source which bit the first two loops set, which
+bit and which word the others take, where each loop starts and how it
+steps. A digest covers everything else in these functions, in their caller
+and in the three functions that make a tuple, a dictionary and a factory's value. After a change there, review the projection and run this module with
 ``--locks``. A mask is a list of its set bits; it has room for them, because
 a frame has at most eight words. ``named`` and ``plain`` stand for what the
 kind of a formal, the lookup and the signature say, so the theorems hold for every call.
@@ -26,7 +27,8 @@ import sys
 
 SOURCE = Path(__file__).resolve().parents[1] / 'runtime/py/py_func.py'
 FUNCTIONS = ('_vector_bind_rest', '_vector_finish_owned', '_vector_call_bound',
-             '_vector_rest_tuple', '_vector_rest_mapping', '_vector_plain_defaults')
+             '_vector_rest_tuple', '_vector_rest_mapping', '_vector_plain_defaults',
+             '_factory_product', '_vector_make_factories')
 CONSTANTS = ('_VECTOR_FRAME_BYTES', '_VECTOR_FRAME_CAPTURES_SLOT', '_VECTOR_FRAME_ARGS_SLOT')
 
 
@@ -129,6 +131,25 @@ def written(body):
     return start, step, taken(offset.left, 'right')
 
 
+def making(body):
+    """Where the loop over the factories starts and how it steps, the bit of a
+    word that it asks for, the word it fills and the bit it sets."""
+    node, start, step = loop(body, 'index < arity', 0)
+    require(len(node.body) == 2 and isinstance(node.body[0], ast.If) and not node.body[0].orelse, 'factory check')
+    check = node.body[0]
+    require(isinstance(check.test, ast.Compare) and isinstance(check.test.left, ast.BinOp)
+            and isinstance(check.test.left.op, ast.BitAnd) and ast.unparse(check.test.left.left) == 'factories', 'factory test')
+    asked = bit(check.test.left.right)
+    require(len(check.body) == 4 and isinstance(check.body[0], ast.Assign) and ast.unparse(check.body[0].targets[0]) == 'word', 'factory word')
+    filled = word(check.body[0].value)
+    last = check.body[3]
+    require(isinstance(last, ast.Assign) and ast.unparse(last.targets[0]) == 'owned' and isinstance(last.value, ast.BinOp)
+            and isinstance(last.value.op, ast.BitOr) and ast.unparse(last.value.left) == 'owned', 'factory bit')
+    set_bit = bit(last.value.right)
+    require(filled == set_bit, 'the word and the bit of a factory')
+    return start, step, asked, set_bit
+
+
 def project(text=None):
     tree = ast.parse(SOURCE.read_text(encoding='utf-8') if text is None else text)
     functions = {node.name: node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in FUNCTIONS}
@@ -151,6 +172,7 @@ def project(text=None):
         'refused': release(bind, 'index < arity', 1),
         'finished': release(finish, 'index < _VECTOR_FRAME_MAX_ARGS', 0),
         'written': written(functions['_vector_plain_defaults'].body),
+        'made': making(functions['_vector_make_factories'].body),
         'words': words.value,
     }
     locks = {name: digest(node) for name, node in functions.items()}
@@ -165,7 +187,9 @@ LOCKS = {
     '_vector_rest_tuple': '9e88a8b447ec66a14281fe15b673365cb4966cbc0c4d5709069dea5b8efb7268',
     '_vector_rest_mapping': 'd123c1de0d5a1a5f77c4dda80187f567a68b49b3eda69fd90718d8fd61630a1e',
     '_vector_plain_defaults': 'ed1fa475e56bd90b556788e62fc94c445d6848e673c1d9dae290bd979741b01a',
-    '_vector_bind_rest': '30329ba6f697d70ca1a83b2f2478b815aef0d2be0bf35d2ea835ea641a72ecc3',
+    '_factory_product': '90427d8718d55b60dad70a5c97070972484bcbf75cee1e52ddb0ad2dc6d7bcf3',
+    '_vector_make_factories': '9baf22fa2e39851580b3133ed35804f278e6a616fcb642bfad3e400d64b86538',
+    '_vector_bind_rest': 'b226d12f715b585c3ba451fb4edeed10b205748ba7fd1f07d19c7d4269fee0d1',
     '_vector_call_bound': 'ed52107fc5499ef82b92f865daaab7daf6f247f978c1206fa47b1d1f8d21500f',
     '_VECTOR_FRAME_BYTES': 'd1937b1346818dd9007e109eb57bce4624b9bcb060789c4d5ce4ab5e74a6b0e7',
     '_VECTOR_FRAME_CAPTURES_SLOT': '3665a31e7cefc7e4d62b864a2de16f8ac2d46f669e7695b79bdeb398cebfcfae',
@@ -197,6 +221,21 @@ def written(index: Nat, words: Nat) -> list[Nat]:
 
 
 def written_from(given: Nat) -> Nat:
+    return {start}
+'''
+
+MADE = '''
+def made(factory: Fn[Nat, Bool], owned: list[Nat], index: Nat, words: Nat) -> list[Nat]:
+    match words:
+        case 0:
+            return owned
+        case _:
+            if factory({asked}):
+                return made(factory, [{bit}, *owned], {step}, words - 1)
+            return made(factory, owned, {step}, words - 1)
+
+
+def made_from(given: Nat) -> Nat:
     return {start}
 '''
 
@@ -241,6 +280,8 @@ def translate(text=None):
         out.append(WALK.format(name=name, start=start, step=step, held=held, word=released))
     start, step, position = terms['written']
     out.append(WRITTEN.format(start=start, step=step, word=position))
+    start, step, asked, position = terms['made']
+    out.append(MADE.format(start=start, step=step, asked=asked, bit=position))
     out.append(f'\ndef finished_words() -> Nat:\n    return {terms["words"]}\n')
     return '\n'.join(out)
 

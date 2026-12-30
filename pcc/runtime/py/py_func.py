@@ -2562,19 +2562,7 @@ def _bind_dataclass_factory(factory, bound, remaining, names, kinds, has_default
     _factory_binding_root(slots, 64, name)
     _factory_binding_root(slots, 72, kind_obj)
     _factory_binding_root(slots, 80, has_default_obj)
-    empty_args = py_tuple_new(0)
-    _factory_binding_root(slots, 0, empty_args)
-    py_decref(empty_args)
-    result = null()
-    if ptr_is_null(load_ptr(slots, 0)) == 0:
-        # A factory returning a generator supplies that generator as the field
-        # value. Do not synchronously drive compiler continuation roles here.
-        result = py_obj_call_deferred(load_ptr(slots, 8), load_ptr(slots, 0), null())
-    if ptr_is_null(result):
-        _func_runtime_error_if_unset(
-            cstr("dataclass default factory"),
-            cstr("dataclass default factory returned NULL without exception"),
-        )
+    result = _factory_product(load_ptr(slots, 8))
     pcc_gc_store_root(slots, result)
     py_decref(result)
     offset: int = 80
@@ -3310,14 +3298,56 @@ def _vector_plain_defaults(frame, captures, given: int, arity: int) -> int:
     return 1
 
 
+def _factory_product(factory):
+    """What a dataclass factory makes: NEW, or NULL with an exception. The
+    caller owns the factory."""
+    if ptr_eq(factory, global_addr("PyList_Type")) != 0:
+        return py_list_new(0)
+    if ptr_eq(factory, global_addr("PyDict_Type")) != 0:
+        return py_dict_new()
+    nothing = py_tuple_new(0)
+    if ptr_is_null(nothing) != 0:
+        return null()
+    # A factory returning a generator supplies that generator as the field
+    # value. Do not synchronously drive compiler continuation roles here.
+    result = py_obj_call_deferred(factory, nothing, null())
+    py_decref(nothing)
+    if ptr_is_null(result) != 0:
+        _func_runtime_error_if_unset(
+            cstr("dataclass default factory"),
+            cstr("dataclass default factory returned NULL without exception"),
+        )
+    return result
+
+
+def _vector_make_factories(frame, factories: int, given: int, arity: int, owned: int) -> int:
+    """Put what the factories in the words of the mask ``factories`` make there.
+
+    Such a word borrows its factory. What the factory makes is the word's own,
+    so its bit joins the mask ``owned``, which this returns. The word of one
+    that raises is empty, and the words after it still borrow.
+    """
+    index: int = given
+    while index < arity:
+        if (factories & logical_shift_left_i64(1, index)) != 0:
+            word = ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE)
+            store_ptr(word, 0, _factory_product(load_ptr(word, 0)))
+            if ptr_is_null(load_ptr(word, 0)) != 0:
+                break
+            owned = owned | logical_shift_left_i64(1, index)
+        index = index + 1
+    return owned
+
+
 def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs, words, count: int, rest) -> int:
     """Fill the words of the formals that got no positional argument.
 
     Each takes the keyword of its name or its plain default; ``*args`` takes
     a new tuple of the values in ``rest`` and ``**kwargs`` a new dictionary.
-    Returns the mask of the words that own their value, or -1 when the call
-    needs the binder: it reports what is missing or left over, and calls
-    dataclass factories.
+    A default that is a dataclass factory is called last. Returns the mask of
+    the words that own their value, or -1 with the exception that a factory
+    raised, or without one when the call needs the binder, which reports what
+    is missing or left over.
 
     The captures pair is written when a function is made and never replaced,
     and the caller owns the function, or the pair that it saved, until the
@@ -3349,6 +3379,7 @@ def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs, words, co
             return -1
         keywords = py_dict_len(kwargs)
     owned: int = 0
+    factories: int = 0
     taken: int = 0
     complete: int = 1
     index: int = given
@@ -3374,15 +3405,24 @@ def _vector_bind_rest(frame, captures, given: int, arity: int, kwargs, words, co
         if ptr_is_null(load_ptr(word, 0)) == 0:
             if owns != 0:
                 owned = owned | logical_shift_left_i64(1, index)
-        elif _signature_default_kind(_tuple_borrow_known(has_defaults, index)) == 1:
-            store_ptr(word, 0, _tuple_borrow_known(defaults, index))
+        else:
+            default_kind: int = _signature_default_kind(_tuple_borrow_known(has_defaults, index))
+            if default_kind != 0:
+                store_ptr(word, 0, _tuple_borrow_known(defaults, index))
+            if default_kind == 2:
+                factories = factories | logical_shift_left_i64(1, index)
         if ptr_is_null(load_ptr(word, 0)) != 0:
             complete = 0
             break
         index = index + 1
     if complete != 0 and taken == keywords and (keywords == 0 or py_err_occurred() == 0):
-        return owned
-    # The mapping still holds every value, so these releases free nothing.
+        if factories == 0:
+            return owned
+        owned = _vector_make_factories(frame, factories, given, arity, owned)
+        if py_err_occurred() == 0:
+            return owned
+    # The mapping still holds every value, so these releases free nothing but
+    # what the factories before one that raised have made.
     index = given
     while index < arity:
         word = ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE)

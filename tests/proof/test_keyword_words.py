@@ -28,6 +28,20 @@ PLAIN = '''    index = given
         store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE, _tuple_borrow_known(defaults, index))
         index = index + 1
 '''
+MAKE = '''    index: int = given
+    while index < arity:
+        if (factories & logical_shift_left_i64(1, index)) != 0:
+            word = ptr_add(frame, (_VECTOR_FRAME_ARGS_SLOT + index) * C_POINTER_SIZE)
+            store_ptr(word, 0, _factory_product(load_ptr(word, 0)))
+            if ptr_is_null(load_ptr(word, 0)) != 0:
+                break
+            owned = owned | logical_shift_left_i64(1, index)
+        index = index + 1
+    return owned
+'''
+FILLED = '''            if owns != 0:
+                ''' + OWNED + '''
+'''
 
 
 def altered(old, new):
@@ -47,7 +61,11 @@ def test_the_theorems_check():
 
 
 @pytest.mark.parametrize('old,new', [
-    (OWNED, 'owned = owned | logical_shift_left_i64(1, index + 1)'),
+    (FILLED, FILLED.replace('(1, index)', '(1, index + 1)')),
+    (MAKE, MAKE.replace('int = given', 'int = given + 1')),
+    (MAKE, MAKE.replace('(factories & logical_shift_left_i64(1, index))', '(factories & logical_shift_left_i64(1, index + 1))')),
+    (MAKE, MAKE.replace('index = index + 1', 'index = index + 2')),
+    (MAKE, MAKE.replace('_SLOT + index)', '_SLOT + (index + 1))').replace(OWNED, OWNED.replace('index)', 'index + 1)'))),
     (FINISH, FINISH.replace('index: int = 0', 'index: int = 1')),
     (FINISH, FINISH.replace('_SLOT + index)', '_SLOT + (index + 1))')),
     (FINISH, FINISH.replace('(1, index)', '(1, index + 1)')),
@@ -79,14 +97,17 @@ def test_a_wrong_release_has_no_proof(old, new):
     ('                or ptr_is_null(_tuple_borrow_known(defaults, index)) != 0):', '                ):'),
     ('if given < arity and named == 0 and count == 0:', 'if given < arity and count == 0:'),
     ('if filled == 0 and (given < arity or named != 0 or count > 0):', 'if given < arity or named != 0 or count > 0:'),
-    (OWNED, 'owned = logical_shift_left_i64(1, index)'),
-    ('''            if owns != 0:
-                ''' + OWNED + '''
-''', '''            if owns != 0:
-                pass
-'''),
-    ('''            if owns != 0:
-                ''' + OWNED, '            ' + OWNED),
+    (FILLED, FILLED.replace('owned | ', '')),
+    (FILLED, FILLED.replace(OWNED, 'pass')),
+    (FILLED, '            ' + OWNED + '\n'),
+    (MAKE, MAKE.replace('owned | ', '')),
+    (MAKE, MAKE.replace('!= 0:\n            word', '== 0:\n            word')),
+    (MAKE, MAKE.replace('                break\n', '                pass\n')),
+    (MAKE, MAKE.replace('(1, index)\n', '(1, given)\n')),
+    ('        if py_err_occurred() == 0:\n            return owned\n', '        return owned\n'),
+    ('default_kind != 0:', 'default_kind == 1:'),
+    ('default_kind == 2:', 'default_kind != 0:'),
+    ('        return py_list_new(0)\n    if ptr_eq(factory', '        return py_dict_new()\n    if ptr_eq(factory'),
     ('_vector_rest_tuple(rest))\n            owns = 1', '_vector_rest_tuple(rest))'),
     ('kwargs, words, count))\n            owns = 1', 'kwargs, words, count))'),
     ('_tuple_borrow_known(names, index)))\n                owns = 1', '_tuple_borrow_known(names, index)))'),

@@ -12,11 +12,16 @@ released after the function has returned.
 
 Both lists equal ``bound``: the same words, in order, each once. So the counts
 of the values are what they were, and a borrowed word is never released.
+A formal whose default is a dataclass factory first borrows it as a plain one.
+When the call is complete, ``made`` adds the words that own what the factories
+made to the mask, and then the released words are those of ``bound`` for the
+formals that get either kind of owned value. When a factory raises, ``factory``
+says which ones were called before it.
 A call without keywords whose other formals have plain defaults goes by
 ``written`` instead, which lists the words that ``_vector_plain_defaults``
 writes: all formals from ``given`` on. Its mask is empty, as ``bound`` would
 have it for such a call, and so nothing is released.
-The terms come from the source of the two functions. That a set bit is an
+The terms come from the source of these functions. That a set bit is an
 element of the list, that the frame stays registered meanwhile, and that the
 lookup and the two makers return an owned reference are premises.
 """
@@ -24,10 +29,10 @@ from __future__ import annotations
 
 from pcc.proof.arithmetic import monus_back, nat_eq_refl, nat_eq_true, zero_add
 from pcc.proof.keyword_words_source import (
-    bound, finished, finished_from, finished_words, holds, refused, refused_from, written, written_from,
+    bound, finished, finished_from, finished_words, holds, made, made_from, refused, refused_from, written, written_from,
 )
-from pcc.proof.prelude import Eq, Refl, cong, decided, monus, sym, trans
-from pcc.proof.runtime import Bool, Fn, Nat, impossible, linear, rewrite
+from pcc.proof.prelude import Eq, Refl, band, bor, cong, decided, monus, sym, trans
+from pcc.proof.runtime import Bool, Fn, Nat, Pi, Type, impossible, linear, rewrite
 
 
 def never(anything: Bool, wrong: Eq[1 <= 0, True]) -> Eq[anything, False]:
@@ -186,3 +191,147 @@ def positional_words_stay_borrowed(
     """No word of a positional argument is released: the caller owns its value."""
     return rewrite(finished_call_releases_what_it_owns(named, plain, given, words, fits),
                    absent(named, plain, low, given, words, positional))
+
+
+def asked(factory: Fn[Nat, Bool], index: Nat, words: Nat, k: Nat) -> Bool:
+    """Whether the loop over the factories sets the bit ``k``."""
+    match words:
+        case 0:
+            return False
+        case _:
+            return bor(band(k == index, factory(index)), asked(factory, index + 1, words - 1, k))
+
+
+def nothing_more(held: Bool) -> Eq[held, bor(held, False)]:
+    match held:
+        case True:
+            return Refl()
+        case False:
+            return Refl()
+
+
+def set_first(here: Bool, held: Bool, later: Bool) -> Eq[bor(bor(here, held), later), bor(held, bor(band(here, True), later))]:
+    match here, held:
+        case (True, True):
+            return Refl()
+        case (True, False):
+            return Refl()
+        case (False, _):
+            return Refl()
+
+
+def not_set(here: Bool, held: Bool, later: Bool) -> Eq[bor(held, later), bor(held, bor(band(here, False), later))]:
+    match here:
+        case True:
+            return Refl()
+        case False:
+            return Refl()
+
+
+def owned_already(here: Bool, held: Bool, factory: Bool, later: Bool) -> Eq[
+    bor(bor(here, held), bor(band(here, factory), later)), bor(here, bor(held, later))
+]:
+    match here:
+        case True:
+            return Refl()
+        case False:
+            return Refl()
+
+
+def made_too(here: Bool, held: Bool, later: Bool) -> Eq[bor(held, bor(band(here, True), later)), bor(here, bor(held, later))]:
+    match here, held:
+        case (True, True):
+            return Refl()
+        case (True, False):
+            return Refl()
+        case (False, _):
+            return Refl()
+
+
+def made_adds(
+    factory: Fn[Nat, Bool], owned: list[Nat], index: Nat, words: Nat, k: Nat,
+) -> Eq[holds(made(factory, owned, index, words), k), bor(holds(owned, k), asked(factory, index, words, k))]:
+    """The factories add their own bits to the mask and take none away."""
+    match words:
+        case 0:
+            return nothing_more(holds(owned, k))
+        case _:
+            later = asked(factory, index + 1, words - 1, k)
+            return decided(factory(index),
+                lambda yes: rewrite(yes, trans(made_adds(factory, [index, *owned], index + 1, words - 1, k),
+                    set_first(k == index, holds(owned, k), later))),
+                lambda no: rewrite(no, trans(made_adds(factory, owned, index + 1, words - 1, k),
+                    not_set(k == index, holds(owned, k), later))))
+
+
+def borrowed[A: Type](plain: Bool, known: Eq[bor(False, plain), True], then: Fn[Eq[plain, True], A]) -> A:
+    return then(known)
+
+
+def either_is_owned(
+    named: Fn[Nat, Bool], factory: Fn[Nat, Bool], plain: Fn[Nat, Bool], index: Nat, words: Nat, k: Nat,
+    total: Pi[Nat, lambda i: Eq[bor(named(i), plain(i)), True]],
+) -> Eq[
+    bor(holds(bound(named, plain, index, words), k), asked(factory, index, words, k)),
+    holds(bound(lambda i: bor(named(i), factory(i)), plain, index, words), k),
+]:
+    """``total``: the call is complete, so each formal has an owned value or a borrowed default."""
+    match words:
+        case 0:
+            return Refl()
+        case _:
+            here = k == index
+            held = holds(bound(named, plain, index + 1, words - 1), k)
+            later = asked(factory, index + 1, words - 1, k)
+            rest = either_is_owned(named, factory, plain, index + 1, words - 1, k, total)
+            return decided(named(index),
+                lambda yes: rewrite(yes, trans(owned_already(here, held, factory(index), later), cong(lambda x: bor(here, x), rest))),
+                lambda no: rewrite(no, borrowed(plain(index), trans(cong(lambda x: bor(x, plain(index)), sym(no)), total(index)),
+                    lambda filled: rewrite(filled, decided(factory(index),
+                        lambda yes: rewrite(yes, trans(made_too(here, held, later), cong(lambda x: bor(here, x), rest))),
+                        lambda neither: rewrite(neither, rewrite(filled, trans(sym(not_set(here, held, later)), rest))))))))
+
+
+def same_bits_same_walk(
+    one: list[Nat], other: list[Nat], index: Nat, words: Nat, same: Pi[Nat, lambda k: Eq[holds(one, k), holds(other, k)]],
+) -> Eq[refused(one, index, words), refused(other, index, words)]:
+    """What a walk releases depends on the bits of the mask alone."""
+    match words:
+        case 0:
+            return Refl()
+        case _:
+            rest = same_bits_same_walk(one, other, index + 1, words - 1, same)
+            return rewrite(same(index), decided(holds(other, index),
+                lambda yes: rewrite(yes, cong(lambda tail: [index, *tail], rest)), lambda no: rewrite(no, rest)))
+
+
+def refused_factories_release_what_they_made(
+    named: Fn[Nat, Bool], factory: Fn[Nat, Bool], plain: Fn[Nat, Bool], given: Nat, words: Nat,
+    total: Pi[Nat, lambda i: Eq[bor(named(i), plain(i)), True]],
+) -> Eq[
+    refused(made(factory, bound(named, plain, given, words), made_from(given), words), refused_from(given), words),
+    bound(lambda i: bor(named(i), factory(i)), plain, given, words),
+]:
+    owned = bound(named, plain, given, words)
+    both = bound(lambda i: bor(named(i), factory(i)), plain, given, words)
+    return trans(
+        same_bits_same_walk(made(factory, owned, given, words), both, given, words, lambda k: trans(
+            made_adds(factory, owned, given, words, k), either_is_owned(named, factory, plain, given, words, k, total))),
+        refused_call_releases_what_it_owns(lambda i: bor(named(i), factory(i)), plain, given, words))
+
+
+def finished_factories_release_what_they_made(
+    named: Fn[Nat, Bool], factory: Fn[Nat, Bool], plain: Fn[Nat, Bool], given: Nat, words: Nat, fits: Eq[given + words <= 8, True],
+    total: Pi[Nat, lambda i: Eq[bor(named(i), plain(i)), True]],
+) -> Eq[
+    finished(made(factory, bound(named, plain, given, words), made_from(given), words), finished_from(given), finished_words()),
+    bound(lambda i: bor(named(i), factory(i)), plain, given, words),
+]:
+    """Each word that owns the value of a keyword or of a factory is released once."""
+    owned = bound(named, plain, given, words)
+    mask = made(factory, owned, given, words)
+    both = bound(lambda i: bor(named(i), factory(i)), plain, given, words)
+    return trans(same_walk(mask, 0, 8), trans(
+        same_bits_same_walk(mask, both, 0, 8, lambda k: trans(
+            made_adds(factory, owned, given, words, k), either_is_owned(named, factory, plain, given, words, k, total))),
+        trans(sym(same_walk(both, 0, 8)), finished_call_releases_what_it_owns(lambda i: bor(named(i), factory(i)), plain, given, words, fits))))
