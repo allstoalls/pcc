@@ -102,6 +102,9 @@ def tcsetattr(fd, when, attributes, /):
         for place in range(20):
             store_i8(record, 32 + place, characters[place])
     else:
+        for speed in flags[4:]:
+            if speed & ~CBAUD and not B57600 <= speed <= B4000000:
+                raise error(22, _k.message(22))  # glibc takes only the B constants
         # The speed of both directions is in the control flags.
         speed = flags[5] & CBAUD
         if flags[4] == 0:
