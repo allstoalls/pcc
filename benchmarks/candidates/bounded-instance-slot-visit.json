@@ -1,5 +1,10 @@
 {
  "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "bounds comparisons per visited instance",
+  "direction": "decrease",
+  "probe": "one instance with several reference fields"
+ },
  "hypothesis": "The collector counts and compares two bounds for every instance field. Bounding the whole visit once removes that work from programs that build many objects.",
  "issue": 334,
  "paths": [

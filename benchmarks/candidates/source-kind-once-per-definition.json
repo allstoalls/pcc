@@ -1,5 +1,10 @@
 {
  "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "yield scans per definition",
+  "direction": "decrease",
+  "probe": "a generator with a nested ordinary function"
+ },
  "hypothesis": "Function headers, frame layouts and code descriptors each walk a definition to learn whether it yields. Classify every frozen definition once and share the answer.",
  "issue": 392,
  "paths": [

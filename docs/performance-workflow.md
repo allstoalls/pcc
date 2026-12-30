@@ -9,6 +9,22 @@ Start with a [real workload and a reference](design/pcc-self-optimization.md#fin
 Use size and scheduling experiments to choose a hypothesis. Check the
 actual consumer and measure it before claiming a performance change.
 
+## Decide whether to measure
+
+- Start with the smallest case that can contradict the proposed mechanism.
+  Declare the expected direction and check the count before waiting for idle.
+  Return a reversed mechanism for investigation. Keep the idea open.
+- For a set of slow features, combine disjoint sample weights across workloads.
+  Rank shared costs before choosing a fix. If a path accounts for fraction
+  `f` of PCC time at a PCC/CPython ratio of `r`, removing it completely
+  would leave `r * (1 - f)`. Choose a broader change if that limit is too small.
+- On the shared development Mac, use daytime for implementation and correctness.
+  Coordinate the early-morning timing window with the other sessions so they
+  pause heavy work. Check each new pair. Stop for a clear reversal or an
+  unreachable win count. After 30 minutes waiting for quiet, preserve the
+  evidence and give the next candidate a turn. See the
+  [stop receipts](development-tools.md#compare-and-replay-performance-trials).
+
 ## Keep what was learned and what was gained
 
 Agents change from one session to the next. The repository has to remember for them.

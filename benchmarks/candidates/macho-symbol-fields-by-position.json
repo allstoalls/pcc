@@ -1,5 +1,10 @@
 {
  "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "private symbol dictionaries",
+  "direction": "decrease",
+  "probe": "a consumed Mach-O view with local, external and undefined symbols"
+ },
  "hypothesis": "The final link builds a named row for every private Mach-O symbol. Keeping the fields by position until a caller asks for names avoids most of those objects.",
  "issue": 392,
  "paths": [

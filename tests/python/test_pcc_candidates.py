@@ -19,6 +19,17 @@ def test_every_committed_record_is_valid():
     assert {record["status"] for record in records.values()} <= candidates.STATES.keys()
 
 
+def test_open_candidates_name_a_falsifiable_mechanism():
+    idea = dict(ADOPTED, status="open", next="Probe before timing")
+    with pytest.raises(ValueError, match="mechanism"):
+        candidates.validate(idea)
+    check = dict(metric="calls", direction="decrease", probe="one call with two arguments")
+    assert candidates.validate(dict(idea, mechanism=check))["mechanism"] == check
+    for key, value in (("direction", "faster"), ("metric", ""), ("probe", " ")):
+        with pytest.raises(ValueError):
+            candidates.validate(dict(idea, mechanism={**check, key: value}))
+
+
 @pytest.mark.parametrize("change, message", [
     (dict(after=2.5), "a gain has to lower"),
     (dict(verdict="loss"), "a loss has to raise"),

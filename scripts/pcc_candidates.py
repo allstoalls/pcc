@@ -76,7 +76,16 @@ def validate(record):
     state = record.get("status")
     require(state in STATES, f"unknown status {state}")
     expected = COMMON | STATES[state]
+    if "mechanism" in record or state == "open":
+        expected = expected | {"mechanism"}
     require(record.keys() == expected, f"{state} needs exactly {sorted(expected)}")
+    if "mechanism" in record:
+        mechanism = record["mechanism"]
+        require(isinstance(mechanism, dict) and set(mechanism) == {"metric", "direction", "probe"},
+                "a mechanism needs a metric, a direction and a probe")
+        _text(mechanism, "metric")
+        _text(mechanism, "probe")
+        require(mechanism["direction"] in ("decrease", "increase"), "invalid mechanism direction")
     for key in ("hypothesis", *sorted(STATES[state])):
         _text(record, key)
     require(type(record["issue"]) is int and record["issue"] > 0, "issue must be a number")
@@ -126,6 +135,9 @@ def packets(words, directory=PACKETS):
 
 def describe(name, record):
     lines = [f"{name} [{record['status']}] #{record['issue']}", "  " + record["hypothesis"]]
+    if "mechanism" in record:
+        m = record["mechanism"]
+        lines.append(f"  {m['direction']} {m['metric']} on {m['probe']}")
     for row in record["attempts"]:
         change = 100 * (row["after"] / row["before"] - 1)
         lines.append(f"  {row['date']} {row['workload']}: {row['metric']} {row['before']:g} -> {row['after']:g} "

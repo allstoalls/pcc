@@ -76,26 +76,43 @@ def test_frozen_control_routing_and_rejection_of_changed_evidence(tmp_path, monk
     monkeypatch.setattr(pools.trials, "_quiet", lambda _: [0, 0, 0])
     monkeypatch.setattr(pools.trials, "try_exclusive_file_lock", lambda _: nullcontext(True))
     seen = []
+    probe = []
+    for i in range(4):
+        sidecar = tmp_path / f"module_{i}.direct.pidx"
+        sidecar.write_bytes(f"index {i}".encode())
+        sidecar.with_suffix(".pco").write_bytes(f"object {i}".encode())
+        (tmp_path / f"module_{i}.json").write_text("{}")
+        result = tmp_path / f"probe-{i}.tsv"
+        result.write_text(f"OK\t{i}\tpackage.{i}\t0\t0\t0\tunused.ll\t0\t2\t6\tPIDX\t{sidecar}\n")
+        lines = manifest.read_text().splitlines()
+        lines[1], lines[-1] = str(result), str(i)
+        path = tmp_path / f"probe-{i}.manifest"
+        path.write_text("\n".join(lines) + "\n")
+        probe.append(path)
+    trial_idle = 3100
 
     def measure(compiler, env, modules, path, direct, width, cap, timeout):
         expected = dict(base=base, control=control, trial=trial if retained else base)
         assert compiler == expected[path.name]
         assert direct == (path.name == "trial")
         assert env["PCC_DIRECT_INDEXED_SIDECAR"] == (("with-pco" if retained else "0") if direct else "1")
-        seen.append(path.name)
-        n = 1 if direct else 2
-        window = dict(attempts={"retire": n}, capacity=dict(launches=n, width=width))
+        seen.append((path.name, len(modules)))
+        n = len(modules) * (1 if direct else 2)
+        idle = trial_idle if direct else 4854
+        window = dict(attempts={"retire": n}, capacity=dict(launches=n, width=width, unused_worker_ms=idle),
+                      wall_ms_by_active_workers={"2" if direct else "4": 100})
         return dict(elapsed_s=1 if direct else 2, cpu_s=3, instructions=5, max_rss_bytes=4,
                     tree_rss_bytes=5, direct=direct, window=window, fallback_records=0,
-                    objects={module["name"]: pools.trials.sha(module["pco"])},
-                    pidx={} if direct and not retained else {module["name"]: pools.trials.sha(module["pidx"])}), {
-                        "background_percent": 1,
+                    objects={m["name"]: pools.trials.sha(m["pco"]) for m in modules},
+                    pidx={} if direct and not retained else {m["name"]: pools.trials.sha(m["pidx"]) for m in modules}), {
+                        "background_percent": 95 if len(modules) == 4 else 1,
                     }
 
     monkeypatch.setattr(pools, "_measure", measure)
     report = pools.compare(base, control, receipt, [manifest], tmp_path / "good",
-                           trial=trial if retained else None)
-    assert len(seen) == 18 and pools.trials.audit(report)["selected"] == "trial"
+                           trial=trial if retained else None, probe_manifests=probe if retained else ())
+    assert [n for _, n in seen] == ([4] * 3 if retained else []) + [1] * 18
+    assert pools.trials.audit(report)["selected"] == "trial"
     for arm, field, bad in (("base", "direct", True), ("trial", "fallback_records", 1),
                             ("control", "objects", {}), ("control", "pidx", {}),
                             ("trial", "tree_rss_bytes", 13 << 30)):
@@ -108,6 +125,16 @@ def test_frozen_control_routing_and_rejection_of_changed_evidence(tmp_path, monk
     with pytest.raises(ValueError, match="admission"):
         pools.trials.evaluate(report["plan"], rows)
     if retained:
+        seen.clear()
+        monkeypatch.setattr(pools.trials, "_quiet", lambda _: pytest.fail("waited for idle"))
+        short = pools.compare(base, control, receipt, [manifest], tmp_path / "one", trial=trial)
+        assert short["result"]["reason"] == "insufficient_parallel_work" and not seen
+        trial_idle = 13481
+        wrong = pools.compare(base, control, receipt, probe, tmp_path / "wrong", trial=trial)
+        assert wrong["result"]["reason"] == "mechanism_reversed"
+        assert wrong["result"]["mechanism"]["values"] == dict(base=4854, control=4854, trial=13481)
+        assert [n for _, n in seen] == [4, 4, 4]
+        assert not wrong["attempts"] and not (tmp_path / "wrong/study/report.json").exists()
         rows = deepcopy(report["attempts"])
         rows[0]["rows"]["trial"]["pidx"] = {}
         with pytest.raises(ValueError, match="pool outputs"):

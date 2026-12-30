@@ -1,5 +1,10 @@
 {
  "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "dependent loads on the slot lookup path",
+  "direction": "decrease",
+  "probe": "one live allocator cell and one out-of-range pointer"
+ },
  "hypothesis": "Loading the stable slab bounds and the side storage before the cell check shortens every side slot lookup of the allocator.",
  "issue": 334,
  "paths": [

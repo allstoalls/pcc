@@ -9,6 +9,85 @@ import pytest
 from scripts import pcc_optimization_trials as trials
 
 
+def _stream(tmp_path, monkeypatch, rates, *, busy=(), probe=None, timeout=14400, quiet=None):
+    """Run a predeclared stream. Access past its end fails the test."""
+    monkeypatch.setattr(trials, "try_exclusive_file_lock", lambda _: contextlib.nullcontext(True))
+    monkeypatch.setattr(trials, "_quiet", quiet or (lambda _: [2, 3, 4]))
+    args = argparse.Namespace(case="handler", workers=1, pairs=5, rounds=1, factor="example",
+                              output=tmp_path / "trial", replay=None, timeout=timeout)
+    inputs = {} if probe is None else dict(mechanism=dict(metric="calls", direction="decrease"))
+    values = iter(rates)
+
+    def measure(arm, path):
+        index = int(path.parent.name.split("-")[1])
+        rate = next(values) if arm == "trial" else 100
+        return (dict(qps=rate, requests=100, cpu_us=2, peak_rss_bytes=3, latency_p99_ms=4),
+                dict(background_percent=35 if index in busy else 5))
+
+    report = trials.run(args, lambda: inputs, measure, probe=probe)
+    if report["schema"] == trials.STOPPED:
+        assert json.loads((args.output / "stopped.json").read_bytes()) == report
+        assert not (args.output / "report.json").exists()
+        assert report["result"]["eligible"] is False
+        with pytest.raises(ValueError, match="schema"):
+            trials.audit(report)
+    return report
+
+
+def test_mechanism_precedes_all_quiet_waits_and_cannot_elect(tmp_path, monkeypatch, capsys):
+    def reversed_probe(_):
+        return dict(values=dict(base=8, control=9, trial=10))
+
+    r = _stream(tmp_path, monkeypatch, [], probe=reversed_probe, quiet=lambda _: pytest.fail("waited"))
+    assert r["result"]["reason"] == "mechanism_reversed" and r["attempts"] == []
+    assert "mechanism_reversed" in capsys.readouterr().err
+    assert trials.mechanism_check(dict(direction="increase"), dict(base=18, control=19, trial=7))["opposite"]
+    r = _stream(tmp_path / "pass", monkeypatch, [120] * 5,
+                probe=lambda _: dict(values=dict(base=9, control=8, trial=4)))
+    assert trials.audit(r)["pairs"] == 5
+
+
+@pytest.mark.parametrize("rates,reason", [
+    ([99, 98], "insufficient_possible_wins"),
+    ([100, 100], "insufficient_possible_wins"),
+    ([80], "adverse_trend"),
+])
+def test_return_when_no_win_is_possible_or_direction_is_clear(tmp_path, monkeypatch, rates, reason):
+    report = _stream(tmp_path, monkeypatch, rates)
+    assert report["result"]["reason"] == reason
+    assert report["result"]["completed"] == len(report["attempts"]) == len(rates)
+    assert report["result"]["progress"]["required"] == 4
+    assert (tmp_path / "trial/progress.json").exists()
+
+
+def test_wait_budget_preserves_valid_work_and_alerts_on_repeated_noise(tmp_path, monkeypatch, capsys):
+    now = [50]
+    monkeypatch.setattr(trials.time, "monotonic", lambda: now[0])
+
+    def quiet(deadline):
+        assert deadline == 1850
+        if now[0] >= deadline:
+            raise TimeoutError
+        now[0] += 450
+        return [2, 3, 4]
+
+    r = _stream(tmp_path, monkeypatch, [110, 98, 98, 98], busy=(1, 2, 3), quiet=quiet)
+    assert r["result"]["reason"] == "wait_limit"
+    assert r["result"]["completed"] == 1 and len(r["attempts"]) == 4
+    assert r["result"]["limit_seconds"] == 1800
+    alerts = [json.loads(s) for s in (tmp_path / "trial/alerts.jsonl").read_text().splitlines()]
+    assert [event["reason"] for event in alerts] == ["repeated_exclusion", "wait_limit"]
+    assert "repeated_exclusion" in capsys.readouterr().err
+
+
+def test_win_budget_ignores_busy_and_reference_arms(tmp_path, monkeypatch):
+    r = _stream(tmp_path, monkeypatch, [99, 80, 80, 120, 120, 120, 120], busy=(1, 2))
+    assert trials.audit(r)["selected"] == "trial"
+    assert r["result"]["excluded"] == 2
+    assert len(r["attempts"]) == 7
+    assert [trials.required_wins(n) for n in (5, 6, 9, 10, 11)] == [4, 5, 8, 8, 9]
+
+
 def make_run(tmp_path, monkeypatch, *, mode="handler", busy=False, name="first", replay=None):
     args = argparse.Namespace(case=mode, workers=4, pairs=5, rounds=10, factor="reuse slots",
                               output=tmp_path / name, replay=replay, timeout=30)
@@ -246,7 +325,8 @@ def test_emit_preflights_inputs_and_exports_only_clean_triples(tmp_path, monkeyp
         item = dict(index=0, artifact_sha256="a" * 64, artifact_kind="PCO",
                     metrics=dict(cpu_s=1, instructions=1, max_rss_bytes=1))
         receipt = dict(status="COMPLETE", items=[item], gc_backend=collector, completed_count=1, selected_count=1,
-                       elapsed_s=1, compiler_sha256=trials.sha(binaries[path.name]),
+                       elapsed_s=1 if path.name == "trial" else 2,
+                       compiler_sha256=trials.sha(binaries[path.name]),
                        input_manifest_sha256=trials.sha(inputs), attempt=path.parent.name)
         (path / "manifest.json").write_text(json.dumps(receipt))
 

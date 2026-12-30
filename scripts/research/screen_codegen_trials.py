@@ -28,6 +28,14 @@ def _artifacts(plan):
 
 def screen(choices, cohort, compiler, guard, reports):
     """Use the large training effect to predict the held-out relative effect."""
+    for report in reports:
+        if report.get("schema") == trials.STOPPED:
+            plan, attempts, result = report["plan"], report["attempts"], report["result"]
+            require(result["status"] == "stopped" and result["eligible"] is False
+                    and report["evidence_sha256"] == trials.digest([plan, attempts, result]),
+                    "invalid stop receipt")
+            return dict(schema="pcc.codegen_screen.v1", cohort=cohort, next_step="keep_base",
+                        stopped=result, evidence=report["evidence_sha256"])
     selected = choices[cohort]
     train, held = selected["train"], selected["holdout"]
     require(len(train) == len(held) == 16 and len(set(train + held)) == 32,

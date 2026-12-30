@@ -500,11 +500,12 @@ uv run --frozen python -m scripts.pcc_candidates check
 [pcc_candidates.py](../scripts/pcc_candidates.py) reads one JSON file per idea from
 [benchmarks/candidates](../benchmarks/candidates). The file name is the id. A search by words also lists the older
 source packets in `docs/research/unapplied-candidates`. Start a new file from
-[an adopted one](../benchmarks/candidates/private-keyword-vectors.json) and run `check`.
+[an open one](../benchmarks/candidates/guarded-container-binary.json) and run `check`.
 
 | Field | Meaning |
 | --- | --- |
 | `hypothesis` | What costs time now and why the change removes it |
+| `mechanism` | Every open idea names its `metric`, expected `direction` (`increase` or `decrease`) and smallest discriminating `probe`. |
 | `issue`, `paths`, `commits` | The owning issue, the files that change and full commit ids. Local commits are fine while the idea is open. |
 | `attempts` | One row per measured quantity. Every quantity is a cost, so `after` below `before` is better. `evidence` is a link or a repository path. |
 | `verdict` | `gain`, `loss` or `inconclusive`. Use `ineligible` when the host was too busy or a check failed. |
@@ -549,6 +550,17 @@ Use trusted binaries. Each trial tests one named change against a base
 and a separate unchanged control. The driver writes the plan before it
 runs any arm. Programs, inputs and compiler paths come from the live
 command. Saved JSON supplies no commands. Use a fresh output directory.
+
+Read `progress.json` after each qualified pair. The driver stops when even
+winning all remaining pairs would miss the four-fifths requirement. Ties
+consume an opportunity. Busy attempts and warmups do not. A median change
+in the wrong direction exceeding both 10% and twice the control noise
+also pauses the trial for diagnosis. Neither condition establishes a loss.
+The cumulative wait for idle is limited to 30 minutes. The caller's shorter
+deadline still applies. Three consecutive exclusions for the same reason
+emit a warning. Warnings and stops go to standard error and `alerts.jsonl`.
+Keep the partial evidence in `stopped.json` and move to the next item.
+Only a completed `report.json` can qualify a candidate.
 
 For a runtime experiment, build all three arms with the same gateway
 package following the [handler setup](performance/handler-asyncio-comparison.md).
@@ -652,10 +664,16 @@ and waited workers. Check elapsed time, peak memory, checked artifacts
 and launches in `study/report.json`. This experiment excludes the actual
 native coordinator and linking. Confirm any choice on an ordinary build.
 
-For a measured nomination, take the first 1, 4 and 16 modules of a
-[training cohort](#select-frontend-workers-for-a-profile) in order, then
-all 16 modules of its holdout. Use a different output directory for each.
-Supply their four study reports in that order. Use `generation` or
+For the packed worker start with four modules from the
+[training cohort](#select-frontend-workers-for-a-profile). Before waiting for
+idle the driver compares unused worker milliseconds on both controls and
+the trial. It checks both outputs and records launches and peak concurrency
+in `study/probe.json`. More idle time than both controls sends the change
+back for diagnosis. A single module cannot test parallelism. Pass those
+same four training paths with repeated `--probe-manifest` options for the
+one-module check and both 16-module studies. The holdout stays out of the probe.
+Use a different directory for each study. Supply completed reports to the
+reader in training order 1, 4, 16 and then the 16-module holdout. Use `generation` or
 `export_views`, the same factor and the same compiler builds throughout.
 
 ```sh

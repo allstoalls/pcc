@@ -1,5 +1,10 @@
 {
  "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "decoded dependency bytes",
+  "direction": "decrease",
+  "probe": "one native module with imports outside its dependency closure"
+ },
  "hypothesis": "Each compiler worker decodes the dependency table of all modules. Indexing the root's member and writing a missing argument expression as null leaves less to read and decode.",
  "issue": 392,
  "paths": [

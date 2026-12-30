@@ -29,6 +29,8 @@ from scripts.file_lock import performance_lock_path, try_exclusive_file_lock
 from scripts.pcc_optimization_opportunities import duration, require
 
 SCHEMA = "pcc.optimization_trials.v1"
+STOPPED = "pcc.optimization_stopped.v1"
+MAX_WAIT_SECONDS = 30 * 60
 ARMS = ("base", "trial", "control")
 # Primary metric first. A reference never replaces the duplicate base.
 # Combining two worker lifetimes changes the largest individual process
@@ -84,12 +86,66 @@ def _score(rows, metric):
     wins = sum(sign * (y - x) > 0 for x, y in zip(base, trial))
     losses = sum(sign * (y - x) < 0 for x, y in zip(base, trial))
     verdict = "inconclusive"
-    if sign * delta > noise and wins >= .8 * len(rows):
+    if sign * delta > noise and wins >= required_wins(len(rows)):
         verdict = "gain"
-    elif sign * delta < -noise and losses >= .8 * len(rows):
+    elif sign * delta < -noise and losses >= required_wins(len(rows)):
         verdict = "loss"
     return dict(base=b, trial=t, control=c, change_pct=delta, control_noise_pct=noise,
                 wins=wins, losses=losses, verdict=verdict)
+
+
+def required_wins(pairs):
+    """Use the same exact four-fifths rule for admission and final scoring."""
+    return (4 * pairs + 4) // 5
+
+
+def progress(rows, metric, pairs):
+    """Only complete, eligible pairs enter this calculation. Never elect early."""
+    require(0 < len(rows) <= pairs, "invalid progress count")
+    stats = _score(rows, metric)
+    remaining = pairs - len(rows)
+    needed = required_wins(pairs)
+    possible = stats["wins"] + remaining
+    reason = None
+    if remaining and possible < needed:
+        reason = "insufficient_possible_wins"
+    elif remaining:
+        # A large reversal merits diagnosis even before a second loss.
+        # This can only defer a trial. It is never evidence of a slowdown.
+        cost = stats["change_pct"] * (-1 if metric == "qps" else 1)
+        if cost > max(10, 2 * stats["control_noise_pct"]):
+            reason = "adverse_trend"
+    return dict(metric=metric, completed=len(rows), remaining=remaining, required=needed,
+                wins=stats["wins"], possible=possible, change_pct=stats["change_pct"],
+                control_noise_pct=stats["control_noise_pct"], reason=reason)
+
+
+def alert(out, reason, **details):
+    event = dict(reason=reason, **details)
+    with (out / "alerts.jsonl").open("a") as stream:
+        print(canonical(event), file=stream, flush=True)
+    print("PCC Tune:", canonical(event), file=sys.stderr, flush=True)
+
+
+def stopped(out, plan, attempts, reason, **details):
+    """Persist an incomplete experiment separately from selectable reports."""
+    result = dict(status="stopped", eligible=False, reason=reason, **details)
+    report = dict(schema=STOPPED, plan=plan, attempts=attempts, result=result,
+                  evidence_sha256=digest([plan, attempts, result]))
+    _save(out / "stopped.json", report)
+    alert(out, reason, receipt=str(out / "stopped.json"), **details)
+    return report
+
+
+def mechanism_check(expected, values):
+    """A probe can return a hypothesis for diagnosis, never accept it."""
+    require(set(values) == set(ARMS) and all(type(v) is int and v >= 0 for v in values.values()),
+            "expected three nonnegative mechanism counts")
+    direction = expected["direction"]
+    require(direction in ("decrease", "increase"), "invalid mechanism direction")
+    a, b = values["base"], values["control"]
+    opposite = values["trial"] > max(a, b) if direction == "decrease" else values["trial"] < min(a, b)
+    return dict(expected=expected, values=values, opposite=opposite)
 
 
 def _check_work(plan, arm, row):
@@ -263,7 +319,7 @@ def choose(reports):
 def _quiet(deadline):
     streak = []
     while len(streak) < 3:
-        if time.monotonic() >= deadline:
+        if time.monotonic() + 1 > deadline:
             raise TimeoutError("no quiet window before deadline")
         before = host.sample()
         time.sleep(1)
@@ -273,13 +329,43 @@ def _quiet(deadline):
     return streak
 
 
+class Admission:
+    """Preserve the caller's deadline and limit cumulative quiet waits per trial."""
+
+    def __init__(self, timeout):
+        self.deadline = time.monotonic() + timeout
+        self.remaining = MAX_WAIT_SECONDS
+        self.consecutive = 0
+        self.previous = None
+
+    def quiet(self):
+        start = time.monotonic()
+        try:
+            return _quiet(min(self.deadline, start + self.remaining))
+        finally:
+            self.remaining = max(0, self.remaining - (time.monotonic() - start))
+
+    def record(self, out, pair, cpu):
+        require(cpu is None or type(cpu) in (float, int) and 0 <= cpu <= 100,
+                "invalid background CPU")
+        if cpu is not None and cpu <= 20:
+            self.consecutive = 0
+            return True
+        reason = "missing_cpu" if cpu is None else "busy"
+        self.consecutive = self.consecutive + 1 if self.previous == reason else 1
+        self.previous = reason
+        if self.consecutive == 3:
+            alert(out, "repeated_exclusion", cause=reason, consecutive=3, pair=pair)
+        return False
+
+
 def _save(path, value):
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(value, sort_keys=True, indent=2, allow_nan=False) + "\n")
     tmp.replace(path)
 
 
-def run(args, identity, measure, *, on_accepted=None):
+def run(args, identity, measure, *, on_accepted=None, probe=None):
     """Execute one factor with an immutable schedule and a separately supplied runner."""
     require(args.pairs >= 5 and args.rounds > 0 and args.timeout > 0 and args.factor.strip(),
             "need a named factor, positive work and time, and at least five pairs")
@@ -298,14 +384,39 @@ def run(args, identity, measure, *, on_accepted=None):
     out = args.output
     out.mkdir(parents=True, exist_ok=False)
     _save(out / "plan.json", plan)
-    deadline = time.monotonic() + args.timeout
     attempts = []
+    accepted = []
+    admission = Admission(args.timeout)
+    answer = None
+
+    def stop(reason, **details):
+        require(identity() == inputs, "inputs changed during experiment")
+        return stopped(out, plan, attempts, reason, completed=len(accepted), **details)
+
+    if probe is not None:
+        # The structural check uses the same guard and identities as timing,
+        # but never waits for quiet or contributes a pair.
+        with try_exclusive_file_lock(performance_lock_path(ROOT)) as held:
+            if held:
+                observation = probe(out / "probe")
+        if not held:
+            return stop("probe_lock_busy")
+        require(identity() == inputs, "inputs changed during probe")
+        _save(out / "probe.json", observation)
+        if observation.get("reason"):
+            return stop(observation["reason"], probe=observation)
+        check = mechanism_check(plan["mechanism"], observation["values"])
+        if check["opposite"]:
+            return stop("mechanism_reversed", mechanism=check)
     # The first complete compilation round primes file-system caches. Handlers and
     # servers do their own protocol-specific warmup inside each invocation.
     index = -1 if args.case in COMPILATIONS else 0
     number = 0
     while index < args.pairs:
-        pre = _quiet(deadline)
+        try:
+            pre = admission.quiet()
+        except TimeoutError:
+            return stop("wait_limit", limit_seconds=min(args.timeout, MAX_WAIT_SECONDS))
         with try_exclusive_file_lock(performance_lock_path(ROOT)) as held:
             if not held:
                 continue
@@ -317,6 +428,10 @@ def run(args, identity, measure, *, on_accepted=None):
             for arm in order(args.case, index):
                 row, sample = measure(arm, path / arm)
                 _check_work(plan, arm, row)
+                if args.case == "application":
+                    if answer is None:
+                        answer = row["answer"]
+                    require(answer == row["answer"], "application output differs")
                 item["order"].append(arm)
                 item["rows"][arm] = row
                 item["load"].append(dict(sample, case=arm))
@@ -330,6 +445,14 @@ def run(args, identity, measure, *, on_accepted=None):
         if not warmup:
             attempts.append(item)
         _save(path / "sample.json", item)
+        if not admission.record(out, item["pair"], value):
+            continue
+        if not warmup:
+            accepted.append(item["rows"])
+            state = progress(accepted, plan["metrics"][0], args.pairs)
+            _save(out / "progress.json", state)
+            if state["reason"]:
+                return stop(state["reason"], progress=state)
     require(identity() == inputs, "inputs changed during experiment")
     result = evaluate(plan, attempts)
     report = dict(schema=SCHEMA, plan=plan, attempts=attempts, result=result,

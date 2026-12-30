@@ -12,7 +12,7 @@ import shlex
 import sys
 from unittest.mock import patch
 
-from scripts import pcc_optimization_trials as trials, perf_host_load as host
+from scripts import pcc_candidates, pcc_optimization_trials as trials, perf_host_load as host
 from scripts import run_pcc_compile_ab as ab, run_process_tree_sample as sampler
 from scripts.pcc_optimization_opportunities import require
 from scripts.research import compare_codegen_routes as routes
@@ -123,8 +123,20 @@ def _measure(compiler, template, modules, out, direct, width, rss_limit, timeout
                 tree_rss_bytes=tree["peak_tree_rss_bytes"]), load
 
 
+def _worker_probe(rows):
+    """Keep the concurrency evidence alongside the proposed idle-time reduction."""
+    idle, peak, launches = {}, {}, {}
+    for arm in trials.ARMS:
+        window = rows[arm]["window"]
+        idle[arm] = window["capacity"]["unused_worker_ms"]
+        launches[arm] = window["capacity"]["launches"]
+        active = window["wall_ms_by_active_workers"]
+        peak[arm] = max((int(k) for k, ms in active.items() if ms > 0), default=0)
+    return dict(values=idle, peak_workers=peak, launches=launches)
+
+
 def compare(compiler, control, receipt, manifests, out, *, trial=None, width=6, pairs=5,
-            timeout=1800, rss_limit=12 << 30, replay=None):
+            timeout=1800, rss_limit=12 << 30, replay=None, probe_manifests=()):
     """Use an independently built identical compiler for the split control."""
     from pcc.frontends.python.pipeline_frontend_workers import read_worker_manifest
 
@@ -134,9 +146,21 @@ def compare(compiler, control, receipt, manifests, out, *, trial=None, width=6, 
     modules = [routes.inputs(p) for p in manifests]
     context = read_worker_manifest(str(manifests[0]))
     common = manifests[0].read_text().splitlines()[2:-1]
+    # Only the four-module training case can be its own probe. Never
+    # silently use the first four modules of a held-out cohort.
+    expected = None
+    probe_modules = []
+    if trial is not None:
+        expected = pcc_candidates.load()["packed-native-worker"]["mechanism"]
+        require(expected["metric"] == "unused_worker_ms", "worker probe metric changed")
+        paths = probe_manifests or (manifests if len(manifests) == 4 else ())
+        require(all(path.is_absolute() for path in paths), "need absolute probe manifests")
+        probe_modules = [routes.inputs(p) for p in paths]
     require(len({m["name"] for m in modules}) == len(modules)
+            and len({m["name"] for m in probe_modules}) == len(probe_modules)
             and all(m["manifest"].read_text().splitlines()[2:-1] == common
-                    and context["module_names"][int(m["index"])] == m["name"] for m in modules),
+                    and context["module_names"][int(m["index"])] == m["name"]
+                    for m in modules + probe_modules),
             "expected distinct modules from one frozen context")
     compilers = dict(base=compiler, control=control, trial=trial or compiler)
     retain = trial is not None
@@ -145,7 +169,7 @@ def compare(compiler, control, receipt, manifests, out, *, trial=None, width=6, 
     def identity():
         for p in set(compilers.values()):
             routes.check_native_linkage(p)
-        hashes = routes.seal(compiler, receipt, modules)
+        hashes = routes.seal(compiler, receipt, modules + probe_modules)
         require(not compiler.samefile(control) and hashes[str(compiler)] == trials.sha(control),
                 "expected a distinct byte-identical control compiler")
         if retain:
@@ -160,7 +184,9 @@ def compare(compiler, control, receipt, manifests, out, *, trial=None, width=6, 
             hashes[str(p)] = trials.sha(p)
         for name in (__file__, routes.__file__, sampler.__file__, ab.__file__):
             hashes[str(name)] = trials.sha(name)
-        return dict(arms={a: dict(image=str(p), sha256=trials.sha(p), mode=modes[a])
+        return dict(**(dict(mechanism=expected, probe_modules=[m["name"] for m in probe_modules])
+                       if expected else {}),
+                    arms={a: dict(image=str(p), sha256=trials.sha(p), mode=modes[a])
                           for a, p in compilers.items()},
                     inputs=hashes, rss_limit=rss_limit,
                     modules=[m["name"] for m in modules],
@@ -185,10 +211,26 @@ def compare(compiler, control, receipt, manifests, out, *, trial=None, width=6, 
         return _measure(compilers[arm], templates[arm], modules, path, arm == "trial",
                         width, rss_limit, timeout)
 
+    def probe(path):
+        names = [m["name"] for m in probe_modules]
+        if len(names) != 4 or width < 2:
+            return dict(reason="insufficient_parallel_work", modules=names, required_modules=4,
+                        minimum_workers=2)
+        path.mkdir()
+        plan = dict(frozen, case="pool", workers=width, modules=names,
+                    objects={m["name"]: frozen["inputs"][str(m["pco"])] for m in probe_modules},
+                    pidx={m["name"]: frozen["inputs"][str(m["pidx"])] for m in probe_modules})
+        rows = {}
+        for arm in trials.order("pool", -1):
+            rows[arm], _ = _measure(compilers[arm], templates[arm], probe_modules,
+                                    path / arm, arm == "trial", width, rss_limit, timeout)
+            trials._check_work(plan, arm, rows[arm])
+        return dict(_worker_probe(rows), modules=names)
+
     factor = "native packing with retained index" if retain else "native direct packed output"
     args = argparse.Namespace(case="pool", workers=width, factor=factor,
                               rounds=1, pairs=pairs, timeout=timeout, output=out / "study", replay=replay)
-    return trials.run(args, checked, measure)
+    return trials.run(args, checked, measure, probe=probe if expected else None)
 
 
 def main():
@@ -199,6 +241,8 @@ def main():
     parser.add_argument("--compiler", type=Path, required=True)
     parser.add_argument("--control", type=Path, required=True)
     parser.add_argument("--trial", type=Path, help="native compiler producing both artifacts in one process")
+    parser.add_argument("--probe-manifest", type=Path, action="append", default=[],
+                        help="four training manifests for the packed worker probe, one option per module")
     parser.add_argument("--stage-receipt", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--pairs", type=int, default=5)
@@ -209,6 +253,7 @@ def main():
     args = parser.parse_args()
     report = compare(args.compiler, args.control, args.stage_receipt, args.manifests, args.output,
                      trial=args.trial, width=args.width, pairs=args.pairs, timeout=args.timeout,
+                     probe_manifests=args.probe_manifest,
                      replay=args.replay)
     print(report["result"])
 

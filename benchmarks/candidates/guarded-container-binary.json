@@ -1,5 +1,10 @@
 {
  "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "guarded container operator calls",
+  "direction": "increase",
+  "probe": "the list addition and two set unions in container_bases"
+ },
  "hypothesis": "After both operands of a list addition or set union are evaluated, an exact right operand and an inherited builtin method let the operator use the subclass payload directly. This avoids general argument binding on the selected call.",
  "issue": 400,
  "paths": [

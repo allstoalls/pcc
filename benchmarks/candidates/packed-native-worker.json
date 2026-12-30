@@ -1,5 +1,10 @@
 {
  "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "unused_worker_ms",
+  "direction": "decrease",
+  "probe": "four independent training modules with at least two worker slots"
+ },
  "hypothesis": "One native worker that keeps the PIDX and emits the packed object starts half as many processes and removes idle slots between the frontend and backend halves.",
  "issue": 392,
  "paths": [
@@ -146,5 +151,5 @@
    "note": "Medians of four complete triples only. Lower concurrency confounds the observed memory difference."
   }
  ],
- "next": "Check how admission accounts for the frontend and packed object lifetimes. Run the 4 and 16 training modules and the 16 held-out modules under tree-rss-v1. Repeat the single module if the schedule changes. Keep the split implementation until all four studies qualify."
+ "next": "Parked as inconclusive. Do not queue more timing. Revisit admission only when a change to the lifetime estimates can be checked on four modules first. The divergence between reservations and observed usage does not establish the cause."
 }
