@@ -15,6 +15,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from pcc.proof.arithmetic import band_left, band_right, nat_eq_true
 from pcc.proof.lists import append, same, same_true
 from pcc.proof.prelude import Eq, Refl, cong
 from pcc.proof.runtime import Bool, Data, Fn, Nat, rewrite
@@ -138,3 +139,49 @@ def same_attempts(order: list[Nat], attempts: list[Attempt], call: Fn[Nat, list[
     trace(using_slots(order, attempts), call), trace(original(attempts), call)
 ]:
     return cong(lambda plan: trace(plan, call), same_order(order, attempts, ok))
+
+
+# A list concatenation or set union with an exact right operand. The guard
+# runs after both operands. A miss (0) leaves the entire protocol, including
+# reflected dispatch, to the original operator. A hit (1) has selected the
+# immutable inherited method and its already initialized payload. In both
+# cases invoke may observe operand identity, mutate state or raise.
+def accepts_container(op: Nat, chosen: Nat, order: list[Nat]) -> Bool:
+    return chosen == op and accepts(order)
+
+
+def bound_container(op: Nat, selected: Bool, receiver: Nat, other: Nat,
+                    storage: Fn[Nat, Nat], invoke: Fn[Nat, list[Nat], Answer]) -> Answer:
+    if selected:
+        match packed(True, receiver, other, []):
+            case [owner, argument]:
+                return invoke(1)([op, storage(owner), argument])
+            case _:
+                return Declined()
+    return invoke(0)([op, receiver, other])
+
+
+def guarded_container(chosen: Nat, selected: Bool, operands: list[Nat],
+                      storage: Fn[Nat, Nat], invoke: Fn[Nat, list[Nat], Answer]) -> Answer:
+    match operands:
+        case [left, right]:
+            if selected:
+                return invoke(1)([chosen, storage(left), right])
+            return invoke(0)([chosen, left, right])
+        case _:
+            return Declined()
+
+
+def same_container(op: Nat, chosen: Nat, order: list[Nat], selected: Bool, left: Nat, right: Nat,
+                   storage: Fn[Nat, Nat], invoke: Fn[Nat, list[Nat], Answer],
+                   ok: Eq[accepts_container(op, chosen, order), True]) -> Eq[
+    guarded_container(chosen, selected, words(order, left, right), storage, invoke),
+    bound_container(op, selected, left, right, storage, invoke)
+]:
+    operator = nat_eq_true(chosen, op, band_left(chosen == op, accepts(order), ok))
+    positions = same_true(order, [0, 1], band_right(chosen == op, accepts(order), ok))
+    match selected:
+        case True:
+            return rewrite(operator, rewrite(positions, Refl()))
+        case False:
+            return rewrite(operator, rewrite(positions, Refl()))

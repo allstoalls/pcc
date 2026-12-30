@@ -151,6 +151,7 @@ py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_obj_call_context_is_deferred = extern("py_obj_call_context_is_deferred", (), c_int64)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
@@ -3966,6 +3967,52 @@ def _container_constructor_base(cls, source) -> int:
             or _inherits_container_method(cls, cstr("__init__")) == 0):
         return 0
     return index
+
+
+def _inherited_binary_storage(receiver, other, tag: int, name):
+    """Borrow an initialized payload only after live builtin selection.
+
+    An exact RHS cannot be a strict subclass of the receiver. For a sole
+    direct builtin parent with an immutable published namespace, absence
+    from both parts of the subclass dictionary selects that parent's
+    method. Do not allocate a namespace, initialize storage, or run a
+    descriptor on a miss. The caller roots both inputs through the kernel.
+    """
+    if _member_tag(other) != tag or py_err_occurred() != 0 or py_obj_call_context_is_deferred() != 0:
+        return null()
+    kind: int = _member_tag(receiver)
+    if (kind != PY_TYPE_INSTANCE and kind < PY_TYPE_USER_CLASS_START
+            or kind >= PY_TYPE_CEXT_TAG_BASE and pcc_capi_is_cext_type_tag(kind) != 0):
+        return null()
+    cls = _object_receiver_class(receiver)
+    if ptr_is_null(cls) != 0:
+        return null()
+    index: int = _container_namespace_index(_direct_builtin_parent(cls))
+    if tag == PY_TYPE_LIST:
+        if index != 3:
+            return null()
+    elif index != 4 and index != 12:
+        return null()
+    if (ptr_is_null(pcc_gc_load_ptr(null(), _builtin_namespace_slot(index))) != 0
+            or _inherits_container_method(cls, name) == 0):
+        return null()
+    return _container_storage(receiver, tag, 0)
+
+
+@c_abi_export("py_obj_add_list_rhs")
+def py_obj_add_list_rhs(receiver, other):
+    storage = _inherited_binary_storage(receiver, other, PY_TYPE_LIST, cstr("__add__"))
+    if ptr_is_null(storage) != 0:
+        return py_obj_add(receiver, other)
+    return py_obj_add(storage, other)
+
+
+@c_abi_export("py_obj_or_set_rhs")
+def py_obj_or_set_rhs(receiver, other):
+    storage = _inherited_binary_storage(receiver, other, PY_TYPE_SET, cstr("__or__"))
+    if ptr_is_null(storage) != 0:
+        return py_obj_or(receiver, other)
+    return py_obj_or(storage, other)
 
 
 def _container_clear(storage, tag: int) -> int:

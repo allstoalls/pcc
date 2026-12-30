@@ -19,6 +19,7 @@ from pcc.frontends.python.py_ast import (
     IfExpr,
     IntLit,
     IntType,
+    ListExpr,
     ListType,
     SetType,
     StrType,
@@ -43,6 +44,23 @@ _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _DOUBLE = ir.DoubleType()
 _CSTR = ir.IntType(8).as_pointer()
+
+
+def _container_operator(expr, runtime_name):
+    # The shape limits speculation. Only runtime selection can establish
+    # the method, the concrete operand types and the inherited storage.
+    if runtime_name == "py_obj_add" and isinstance(expr.rhs, ListExpr):
+        op, guarded = 0, "py_obj_add_list_rhs"
+    elif runtime_name == "py_obj_or" and isinstance(expr.rhs, Call) and expr.rhs.is_set_literal:
+        op, guarded = 1, "py_obj_or_set_rhs"
+    else:
+        return runtime_name, ()
+    from pcc.ir.eqsat.calls import container_order
+
+    order = container_order(op)
+    if order is None:
+        return runtime_name, ()
+    return guarded, order
 
 
 def _same_type_kind(a: Type, b: Type) -> bool:
@@ -525,8 +543,11 @@ class BinaryOpLoweringMixin:
                 self._slot_call_check_status(status, "multiplication", expr.span)
                 self._emit_post_call_err_check(expr.span)
             else:
+                order = ()
+                if isinstance(expr.lhs.ty, ClassType):
+                    runtime_name, order = _container_operator(expr, runtime_name)
                 self._slot_call_runtime_call(
-                    runtime_name, (left, right), result_slot=output, span=expr.span,
+                    runtime_name, (left, right), result_slot=output, argument_order=order, span=expr.span,
                 )
             if join is not None:
                 self.builder.branch(join)

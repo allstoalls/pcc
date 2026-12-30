@@ -110,6 +110,50 @@ def positional_order(n):
     return plan.order
 
 
+def _container_alternatives(graph, owner, node):
+    if node.opcode != "binary-dispatch":
+        _alternatives(graph, owner, node)
+        return
+    # Only the private two-word binder may be replaced. The guarded
+    # operator still dispatches normally if live selection misses.
+    for child in graph.classes[node.operands[0]]:
+        if child.opcode == "slots" and child.value == 2 and len(child.operands) == 2:
+            graph.merge(owner, graph.add(Node("guarded-binary", "result", child.operands, node.value)))
+
+
+@lru_cache(maxsize=2)
+def _container_search(op):
+    graph = EGraph(max_nodes=10, max_matches=32)
+    inputs = tuple(graph.add(Node("input", "word", (), i)) for i in range(2))
+    args = graph.add(Node("tuple", "args", inputs))
+    empty = graph.add(Node("dict", "kwargs"))
+    call = graph.add(Node("packed-call", "result", (args, empty)))
+    root = graph.add(Node("binary-dispatch", "result", (call,), op))
+    graph.saturate(_container_alternatives)
+    plan = graph.extract(root, _allocations)
+    result = plan[-1]
+    if result.opcode != "guarded-binary" or any(plan[i].opcode != "input" for i in result.operands):
+        return None
+    return result.value, tuple(plan[i].value for i in result.operands)
+
+
+def container_order(op):
+    """Roots for a guarded list addition (0) or set union (1)."""
+    from pcc.proof.selected_binary import accepts_container
+
+    if type(op) is not int or op not in (0, 1):
+        return None
+    plan = _container_search(op)
+    if plan is None:
+        return None
+    chosen, order = plan
+    if (type(chosen) is not int or type(order) is not tuple
+            or any(type(i) is not int for i in order)
+            or not accepts_container(op, chosen, list(order))):
+        return None
+    return order
+
+
 def keyword_plan(n, k, *, merged):
     if n < 0 or k < 1 or n + k > 8:
         return None

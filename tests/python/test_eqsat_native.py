@@ -50,10 +50,26 @@ def construct(value):
     weight = Weight(value)
     return count + int(2 * weight)
 
+class Row(list):
+    pass
+
+class Tags(set):
+    pass
+
+class Fixed(frozenset):
+    pass
+
+def containers(value):
+    copied = Row([value]) + [value + 1]
+    union = Tags([value]) | {value + 2}
+    frozen = Fixed([value]) | {value + 3}
+    return copied[1], sorted(union), sorted(frozen), type(frozen) is frozenset
+
 print("CHECKED_CALLS", factor(-3, 9223372036854775807, 7))
 print(masked(8), masked(4), masked(-3), masked(1 << 67), masked((1 << 67) + 1))
 print(packed(scale, 14), unpack(scale, {"by": 4}))
 print(construct(4))
+print(containers(5))
 """
 
 
@@ -79,6 +95,9 @@ def _check_lowering(modules):
         assert packed.count("py_obj_call_keywords_borrowed_roots") == 1
         assert "py_call_merge_kwargs_for_call" not in packed
         assert "py_call_merge_kwargs_for_call" in callees("unpack")
+        binary = callees("containers")
+        assert binary.count("py_obj_add_list_rhs") == 1
+        assert binary.count("py_obj_or_set_rhs") == 2
         # Both outer calls and both inner allocations consume the checked
         # roots. Class lookup must still precede each allocator invocation.
         for name in ("construct", "Count___new__", "Weight___new__"):
@@ -100,7 +119,7 @@ def test_checked_rewrites_reach_the_executable(
     monkeypatch.setenv("PYTHONPATH", str(Path(__file__).resolve().parents[2]))
     mode = request.node.callspec.params["python_program_compiler"]
     assert_owned_program(
-        PROGRAM, "CHECKED_CALLS -21\n3 11 11 3 11\n42 56\n14\n", tmp_path,
+        PROGRAM, "CHECKED_CALLS -21\n3 11 11 3 11\n42 56\n14\n(6, [5, 7], [5, 8], True)\n", tmp_path,
         python_program_compiler, mode, explicit_owned_runtime, capfd,
         emitted_ir_check=_check_lowering, retain_dump_evidence=True,
     )

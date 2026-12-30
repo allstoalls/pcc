@@ -754,6 +754,8 @@ def _runtime_signatures_part_17():
     # instead of getattr + bound method + a second tuple + py_obj_call.
     "py_instance_method_call_direct": (_PYOBJ, [_PYOBJ, _CSTR, _PYOBJ], False),
     "py_obj_add": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_obj_add_list_rhs": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
+    "py_obj_or_set_rhs": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_obj_sub": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_obj_mul": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     # Registered owning operands; distinct empty output receives NEW on success.

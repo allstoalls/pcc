@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from pcc.ir.eqsat import calls
-from pcc.proof import eqsat_allocator, eqsat_call
+from pcc.proof import eqsat_allocator, eqsat_call, selected_binary
 from tests.python.test_shared_call_binding import _emit, _function
 
 
@@ -75,6 +75,49 @@ def test_allocators_with_unpacking_or_keywords_retain_the_binder(operands):
     assert "@py_super_new_lookup_slots(" in body
     assert "super.new.invoke.borrowed.roots" not in body
     assert "@py_obj_call_slots(" in body
+
+
+def test_container_binary_search_needs_both_the_operator_and_the_order(monkeypatch):
+    for op in (0, 1):
+        assert calls.container_order(op) == (0, 1)
+    for op in (-1, 2, False, True):
+        assert calls.container_order(op) is None
+    for plan in (None, (1, (0, 1)), (False, (0, 1)), (0, (False, True)),
+                 (0, (1, 0)), (0, (0, 0)), (0, (0,)), (0, (0, 1, 2))):
+        monkeypatch.setattr(calls, "_container_search", lambda op: plan)
+        assert calls.container_order(0) is None
+
+
+def test_container_operators_in_the_real_workload_require_a_checked_plan(monkeypatch):
+    from tests.python.test_slot_call_subscript_producers import _assert_immediate_publication
+
+    text = Path("benchmarks/python/features/classes.py").read_text()
+    program = text[text.index("class Scores(list):"):text.index("class ImportedChild(")]
+    body = _function(_emit(program), "user_binding_container_bases")
+    monkeypatch.setattr(selected_binary, "accepts_container", lambda *args: False)
+    rejected = _function(_emit(program), "user_binding_container_bases")
+    for symbol, ordinary, count in (("py_obj_add_list_rhs", "py_obj_add", 1),
+                                    ("py_obj_or_set_rhs", "py_obj_or", 2)):
+        _assert_immediate_publication(body, symbol)
+        assert body.count("@" + symbol + "(") == count
+        assert "@" + symbol + "(" not in rejected
+        assert rejected.count("@" + ordinary + "(") == body.count("@" + ordinary + "(") + count
+
+
+def test_nonliteral_and_augmented_container_operators_keep_their_protocol():
+    code = """class Bag(set): pass
+class Row(list): pass
+def probe(items):
+    left = Bag()
+    right = Row()
+    left |= {4}
+    right += [4]
+    return left | items, right + items
+"""
+    body = _function(_emit(code))
+    assert "@py_obj_or_set_rhs(" not in body
+    assert "@py_obj_add_list_rhs(" not in body
+    assert "@py_obj_or(" in body and "@py_obj_add(" in body
 
 
 def test_mutable_container_constructors_consume_only_the_checked_plan(monkeypatch):

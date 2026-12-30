@@ -17,6 +17,8 @@ import re
 import subprocess
 import sys
 
+import pytest
+
 PROGRAM = r'''class S(set):
     pass
 
@@ -230,6 +232,41 @@ show("hash failed", lambda: S([key]))
 print("hash once", records)
 
 
+def selected_operators():
+    row = L([key])
+    tags = S([3])
+    copied = row + [key]
+    merged = tags | {5}
+    print("payload", type(copied) is list, copied[0] is copied[1] is key,
+          type(merged) is set, sorted(merged), sorted(tags))
+
+    def append_instead(self, other):
+        records.append(("rebound", self is row, other[0] is key))
+        return self
+
+    def replace_add():
+        records.append("right")
+        L.__add__ = append_instead
+        return key
+
+    def fail_once(self, other):
+        records.append(("raising", self is tags, sorted(other)))
+        raise LookupError("union")
+
+    def replace_union():
+        S.__or__ = fail_once
+        return 7
+
+    print("after rhs", (row + [replace_add()]) is row)
+    try:
+        tags | {replace_union()}
+    except LookupError as error:
+        print("live union", error, records)
+
+
+selected_operators()
+
+
 def changed_init(self, source):
     records.append(("initialize", source is original))
     self.add(73)
@@ -283,16 +320,18 @@ def test_unbound_list_contains_direct_call_and_binding_controls():
     assert "@py_list_contains_member(" not in shadowed
 
 
-def test_list_and_set_subclass_program_matches_cpython(tmp_path):
-    from pcc.frontends.python.pipeline import compile_python
-
+@pytest.mark.pcc_gate(probe="self_backend")
+def test_list_and_set_subclass_program_matches_cpython(tmp_path, python_program_compiler, pcc_runtime_archive):
     source = tmp_path / "container_subclasses.py"
     source.write_text(PROGRAM, encoding="utf-8")
     reference = subprocess.run([sys.executable, str(source)], capture_output=True,
                                text=True, timeout=60)
     assert reference.returncode == 0, reference.stderr
+    assert "payload True True True [3, 5] [3]" in reference.stdout
+    assert "after rhs True" in reference.stdout
+    assert "'right', ('rebound', True, True), ('raising', True, [7])]" in reference.stdout
     executable = tmp_path / "container_subclasses"
-    compile_python(str(source), str(executable), ir_scaffold_mode="on", backend="self")
+    python_program_compiler(str(source), str(executable), backend="self", runtime_archive=str(pcc_runtime_archive))
     environment = dict(os.environ)
     environment.pop("LC_ALL", None)
     result = subprocess.run([str(executable)], capture_output=True, text=True,

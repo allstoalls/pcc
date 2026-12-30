@@ -36,6 +36,10 @@ def test_checked_order_is_the_one_consumed_by_the_binder():
     ("receiver if i == 0 else other", "other if i == 0 else receiver"),
     ("return packed(binds, receiver, other, extra)", "return [receiver, other]"),
     ("*using_slots(order, rest)", "*original([])"),
+    ("chosen == op and accepts(order)", "accepts(order)"),
+    ("[chosen, storage(left), right]", "[chosen, left, right]"),
+    ("invoke(0)([chosen, left, right])", "invoke(0)([chosen, right, left])"),
+    ("invoke(1)([chosen, storage(left), right])", "invoke(0)([chosen, storage(left), right])"),
 ])
 def test_a_different_call_plan_is_not_proved(before, after):
     source = PROOF.read_text()
@@ -63,3 +67,33 @@ def test_declining_advances_to_the_reflected_call_but_a_failure_stops():
     assert plan == [(8, [1, 2]), (9, [2, 1]), (10, [5, 5, 7])]
     assert model.trace(plan, call) == [(8, model.Declined()), (9, model.Failed(11))]
     assert observed == plan[:2]
+
+
+@pytest.mark.parametrize("wrapper, operator, tag, name", [
+    ("py_obj_add_list_rhs", "py_obj_add", "PY_TYPE_LIST", "__add__"),
+    ("py_obj_or_set_rhs", "py_obj_or", "PY_TYPE_SET", "__or__"),
+])
+def test_container_wrappers_invoke_exactly_one_operator_with_the_proved_inputs(
+        wrapper, operator, tag, name):
+    tree = ast.parse(RUNTIME.with_name("py_class_members.py").read_text())
+    fn = next(f for f in tree.body if isinstance(f, ast.FunctionDef) and f.name == wrapper)
+    assert [ast.unparse(stmt) for stmt in fn.body] == [
+        f"storage = _inherited_binary_storage(receiver, other, {tag}, cstr('{name}'))",
+        f"if ptr_is_null(storage) != 0:\n    return {operator}(receiver, other)",
+        f"return {operator}(storage, other)",
+    ]
+
+
+def test_container_error_is_final_and_does_not_retry_the_operator():
+    calls = []
+
+    def invoke(path):
+        def apply(args):
+            calls.append((path, args))
+            return model.Failed(42)
+        return apply
+
+    for selected in (False, True):
+        result = model.guarded_container(1, selected, [7, 7], lambda slot: slot + 1, invoke)
+        assert result == model.Failed(42)
+    assert calls == [(0, [1, 7, 7]), (1, [1, 8, 7])]
