@@ -14,6 +14,7 @@ from pcc import i64
 from pcc.extern import extern, c_abi_export, c_int32, c_ptr, c_int64, c_void, c_double
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
+    PYCLASSOBJECT_FIELD_NAMES_OFFSET,
     PYCLASSOBJECT_METACLASS_OFFSET,
     PYCLASSOBJECT_MRO_OFFSET,
     PYCLASSOBJECT_NAME_OFFSET,
@@ -7563,8 +7564,61 @@ def py_builtin_hasattr(o, name) -> int:
     return present
 
 
+# The slot owns one managed object for the life of the process. A bare
+# image header has no managed-pointer provenance. In particular this
+# cannot be the shared empty tuple, None, or a user-supplied default.
+define_global_ptr_null("pcc_hasattr_missing")
+pcc_class_lookup_field_index = extern("pcc_class_lookup_field_index", (c_ptr, c_ptr), c_ptr)
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
+
+
+def _hasattr_default():
+    slot = global_addr("pcc_hasattr_missing")
+    saved = atomic_load_i64(slot, 0, "acquire")
+    if saved != 0:
+        return int_to_ptr(saved)
+    made = py_tuple_new(1)
+    if ptr_is_null(made) != 0:
+        return null()
+    py_tuple_set_item(made, 0, global_load_ptr("py_None"))
+    prior = atomic_cas_i64(slot, 0, 0, ptr_to_int(made), "acq_rel", "acquire")
+    if prior == 0:
+        return made
+    py_decref(made)
+    return int_to_ptr(prior)
+
+
+def _probe_instance_attribute(o, text, missing):
+    # _instance_lookup_rooted resolves an empty field by its class-owned
+    # name. The lookup table uses the address to choose a slot and checks
+    # spelling inside it. Use that same spelling for the entire operation.
+    if pcc_gc_counts_alone() != 0:
+        cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+        index: int = pcc_class_lookup_field_index(cls, text)
+        if index >= 0:
+            py_incref(cls)
+            names = load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+            name = load_ptr(names, index * C_POINTER_SIZE)
+            answer = py_obj_getattr_with_default(o, missing, name)
+            py_decref(cls)
+            return answer
+    return py_obj_getattr_with_default(o, missing, text)
+
+
 def _probe_attribute(o, text) -> int:
-    got = py_obj_getattr_maybe(o, text)
+    tag: int = _type_of(o) if ptr_is_null(o) == 0 else -1
+    if tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
+        # The getattr record checks the current field and instance dict
+        # even on a miss. A class write invalidates its proof of absence.
+        missing = _hasattr_default()
+        if ptr_is_null(missing) != 0:
+            return -1
+        got = _probe_instance_attribute(o, text, missing)
+        if ptr_eq(got, missing) != 0:
+            py_decref(got)
+            return 0
+    else:
+        got = py_obj_getattr_maybe(o, text)
     if ptr_is_null(got) == 0:
         py_decref(got)
         return 1

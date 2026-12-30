@@ -114,9 +114,28 @@ def main():
     del box.value
     check(box, ("value",))
     check(other, ("value",))
+    spelling = "".join(("va", "lue"))
+    check(box, (spelling, "other", spelling))
+    for public in ((), (None,), False, 0):
+        box.value = public
+        check(box, (spelling, "value"))
+        del box.value
+        check(box, ("value",))
     box.value = "bound"
     check(box, ("value",))
     print(getattr(box, "value", None))
+    del box.value
+    check(box, ("value",))
+    Box.value = None
+    check(box, ("value",))
+    del Box.value
+    check(box, ("value",))
+    box.__dict__["value"] = None
+    check(box, ("value",))
+    del box.__dict__["value"]
+    check(box, ("value",))
+    Box.value = property(lambda self: print("recomputed"))
+    check(box, ("value",))
     value = Index()
     check(value, ("__index__",))
     value.__index__ = 42
