@@ -163,6 +163,7 @@ py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
 pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
@@ -1076,11 +1077,27 @@ def _direct_class_init(roots, sources, counts: i64, owner, container: int) -> in
     instance_slot = ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
     returned_slot = ptr_add(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE)
     if ptr_is_null(owner) == 0:
+        # A numeric __new__ was admitted on the sole-carrier path, but
+        # arbitrary allocator code may have since started another mutator.
+        # The numeric layout's __init__ method-table lookup borrows its
+        # value. Re-admit the fast path now, or retain that value under the
+        # same graph lease as the table's namespace writers. The slot is
+        # empty (the allocator owner was already returned), so this store
+        # does not release a displaced callable. No Python call under lease.
+        guarded: int = 0
+        if container == 0 and pcc_gc_counts_alone() == 0:
+            pcc_py_gc_minor_graph_lock()
+            guarded = 1
         init = py_class_lookup(owner, cstr("__init__"))
-        if (ptr_is_null(init) != 0 or is_tagged_int(init) != 0
-                or load_i32(init, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC):
+        usable: int = 0
+        if (ptr_is_null(init) == 0 and is_tagged_int(init) == 0
+                and load_i32(init, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC):
+            pcc_gc_store_root(init_slot, init)
+            usable = 1
+        if guarded != 0:
+            pcc_py_gc_minor_graph_unlock()
+        if usable == 0:
             return -1 if py_err_occurred() != 0 else 0
-        pcc_gc_store_root(init_slot, init)
     if container != 0:
         status: int = _container_init_root(container, init_slot, instance_slot, load_ptr(sources, 0))
         if status <= 0:

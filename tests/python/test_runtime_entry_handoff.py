@@ -275,6 +275,7 @@ class SpecialCallModel(HandoffModel):
             # covered by test_plain_class_calls.
             _plain_class_init=lambda cls: 0,
             _number_constructor=lambda cls: 0,
+            pcc_gc_counts_alone=lambda: 1,
             function_addr=lambda name: name,
             global_addr=lambda name: name,
             pcc_gc_frame_enter=lambda frame_map, roots: self.frames.append(roots),
@@ -890,7 +891,8 @@ def test_sentinel_publishes_only_a_complete_instance(failure):
 @pytest.mark.parametrize("outcome", [
     "decline", "new raises", "foreign", "no init", "replacement", "derived", "init raises", "bad return",
 ])
-def test_number_constructor_uses_the_live_result_once(outcome):
+@pytest.mark.parametrize("thread_after_new", [False, True])
+def test_number_constructor_uses_the_live_result_once(outcome, thread_after_new):
     from pcc.proof.eqsat_allocator import rooted_number
 
     model = SpecialCallModel()
@@ -903,15 +905,31 @@ def test_number_constructor_uses_the_live_result_once(outcome):
     made, trace = [], []
     owner = 0 if outcome == "foreign" else child if outcome == "derived" else cls
     selected = 0
+    carrier_started = False
+    graph_depth = 0
+    def graph_enter():
+        nonlocal graph_depth
+        assert graph_depth == 0
+        graph_depth = 1
+    def graph_exit():
+        nonlocal graph_depth
+        assert graph_depth == 1
+        graph_depth = 0
+    def retain_root(slot, obj):
+        if carrier_started and obj == selected and obj != 0:
+            assert graph_depth == 1
+            assert model.load(slot) == 0
+        model.root_store(slot, obj)
 
     def allocate(fn, receiver, args, count, handled):
-        nonlocal selected
+        nonlocal selected, carrier_started
         assert (receiver, count, model.load(args)) == (cls, 1, arg_slot)
         assert model.references[fn] == 2
         model.store(handled, 0, int(outcome != "decline"))
         if outcome == "decline":
             return 0
         trace.append((1, [fn, receiver, model.load(arg_slot)]))
+        carrier_started = thread_after_new
         if outcome == "new raises":
             model.error = model.exception("allocator failure")
             return 0
@@ -925,11 +943,12 @@ def test_number_constructor_uses_the_live_result_once(outcome):
 
     def lookup(actual, name):
         assert name == "__init__" and actual == owner
+        assert graph_depth == int(carrier_started)
         trace.append((3, [actual]))
         return selected
 
     def initialize(fn, receiver, args, count, output, bound):
-        assert count == bound == 1
+        assert count == bound == 1 and graph_depth == 0
         trace.append((4, [model.load(fn), model.load(receiver), model.load(model.load(args))]))
         if outcome == "init raises":
             model.error = model.exception("initializer failure")
@@ -940,8 +959,12 @@ def test_number_constructor_uses_the_live_result_once(outcome):
     model.ns.update(_number_constructor=lambda owner: method if owner == cls else 0,
                     py_func_try_vector_call_method_roots=allocate, _constructed_class=classify,
                     pcc_gc_publish_owned_root=lambda slot: 0, py_class_lookup=lookup,
+                    pcc_gc_counts_alone=lambda: int(not carrier_started),
+                    pcc_py_gc_minor_graph_lock=graph_enter,pcc_py_gc_minor_graph_unlock=graph_exit,
+                    pcc_gc_store_root=retain_root,
                     py_obj_call_vector_borrowed_roots=initialize)
     status = model.ns["py_class_call_borrowed_roots"](cls, sources, 1, result_slot)
+    assert graph_depth == 0
     expected = rooted_number(method, cls, [value], made, lambda obj: owner, lambda actual: selected)
     assert trace == ([] if outcome == "decline" else expected)
     success = outcome in ("foreign", "no init", "replacement", "derived")

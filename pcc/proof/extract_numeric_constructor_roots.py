@@ -18,7 +18,7 @@ PINS={
     '_direct_call':'838c45be80b89e89b1df7b8ef84b1446a394c2f4fa96614c3469ba6542261d8d',
     '_direct_class_call':'5b3d7df35cf5da4ea5810499ad7cc410b2fd480772bac70ea9dcdc53149a2c5c',
     '_direct_number_call':'5b8b265885094dde4ae8665e483333814f4d6a747a2265f7c643db5ce7098015',
-    '_direct_class_init':'1c6dbe103bf1191ab9e99fa321acc58d7f0d3dd9ec6f4a281c0b8fa5b03cc2ce',
+    '_direct_class_init':'5978ae4b0ca53328fb540e64bc05e386db65e8c80f5579bcac0337c9fb35c13b',
     'py_class_call_borrowed_roots':'a26bd962cb9223c7b945918b687a207402e4a50a99291b8e8795cf92b91d70f6',
     '_direct_call_shape':'183dd34c8fdc93789550833e53d2bd7408769ec6c59e006aa85140ca47b80ecd'},
  'py_class_members.py':{'_number_constructor':'1efa3685425c42677f307bb24e4331f603d133f600a0119790cc16cf9a3be1cd'},
@@ -65,6 +65,9 @@ def translate(root=ROOT):
         ('_number_constructor','pcc_class_number_constructor','(c_ptr,)','c_ptr'),
         ('_constructed_class','pcc_constructed_class','(c_ptr,c_ptr)','c_ptr'),
         ('py_class_lookup','py_class_lookup','(c_ptr,c_ptr)','c_ptr'),
+        ('pcc_gc_counts_alone','pcc_gc_counts_alone','()','c_int64'),
+        ('pcc_py_gc_minor_graph_lock','pcc_py_gc_minor_graph_lock','()','c_void'),
+        ('pcc_py_gc_minor_graph_unlock','pcc_py_gc_minor_graph_unlock','()','c_void'),
     ):
         wanted=normalized(ast.parse(f'{local} = extern({symbol!r}, {args}, {result})').body[0])
         if sum(normalized(s)==wanted for s in tree.body)!=1:

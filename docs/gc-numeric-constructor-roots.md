@@ -44,3 +44,7 @@ and output evidence, not an assertion that every runtime guard hit.
 - Runtime archive: `0f9c8b003e4bfbbe80c614f67b89d721b0afa92a92c53bdd2bc2166e040df648`
 - Executable: `02b1df293334f46b497205d5145a8ed28de9d3a0722b7d87823e0c8ae4a15939`
 - Observed executable input module: `564678ecad55df420b21bcbe3dc2e968a2719aa7289f15ba21ac3baf21d72520`
+
+Follow-up: [numeric initializer lookup after allocator thread start](gc-numeric-initializer-lease.md)
+closes the selected numeric post-allocator borrow-to-own lifetime boundary.
+It does not imply all method-table readers are synchronized.
