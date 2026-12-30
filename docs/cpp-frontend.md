@@ -1077,6 +1077,11 @@ initializer, which a constructor or an aggregate uses if nothing else initialize
 ([tests](../tests/cpp/test_cpp_anonymous_union_defaults.py)). Such an initializer in
 `union { ... } u;`, or in a nested anonymous union, is diagnosed.
 
+An anonymous structure, as in `union { struct { int max, min; }; int rune; };`, is a GNU extension with
+the same rules for names ([tests](../tests/cpp/test_cpp_anonymous_structures.py)). A constructor can
+initialize any number of its members. Diagnosed are members with special members of their own, `const` or
+reference members and default member initializers in it.
+
 A union with a name can have functions, constructors, a destructor, static members, friends, member
 templates and one default member initializer (`variant_members.py`). A member can have any class. A
 constructor initializes the member that it names, or the one with the default member initializer,
@@ -1088,8 +1093,7 @@ members too, as in `union V { ... } v;`.
 
 Copy and move members can be
 defaulted in the class (`defaulted_copies.py`). Every special member can be defaulted after its
-class, as in `T::~T() = default;`, but not the copies of a class template. Anonymous structures are
-diagnosed.
+class, as in `T::~T() = default;`, but not the copies of a class template.
 
 `struct A::B { ... };` and `enum class A::E { ... };` define a class or an enumeration that a class or
 a namespace declares ([tests](../tests/cpp/test_cpp_outside_definitions.py)). For a class template this is

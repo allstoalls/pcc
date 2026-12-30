@@ -550,6 +550,11 @@
       "id": "posix.headers",
       "title": "POSIX.1-2017 headers",
       "url": "https://pubs.opengroup.org/onlinepubs/9699919799/basedefs/contents.html"
+    },
+    {
+      "id": "gnu.unnamed-fields",
+      "title": "Unnamed Structure and Union Fields",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Unnamed-Fields.html"
     }
   ],
   "features": [
@@ -6892,6 +6897,33 @@
           {
             "path": "pcc/frontends/cpp/outside_members.py",
             "sha256": "80d273cbc2923f6ea8319df5a62d2ddca9155e236c1db14a46e0ab498d7bd882"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.gnu.anonymous-structures",
+      "title": "Anonymous structures in a class",
+      "chapter_ids": [
+        "class.union",
+        "gnu.unnamed-fields"
+      ],
+      "scope": "struct { T a; U b; }; in a class or in an anonymous union declares its members in the scope of the class. A constructor initializes any number of them; copies, aggregates and class templates work. Not members with special members of their own, const or reference members, default member initializers in it, or a const structure. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_anonymous_structures.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_anonymous_structures.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_anonymous_structures.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:bc85328995e4b5c91ff85433acd90f32a7743be319ce6f88643f302f58f87532",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/anonymous_unions.py",
+            "sha256": "2f2d5b80322f664f8e4ec8cb16356c84d6ef065fb4585a640eaa977211079b7e"
           }
         ]
       },

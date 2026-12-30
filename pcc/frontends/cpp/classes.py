@@ -1197,7 +1197,7 @@ def _unnamed_member_class(parser, definition):
 
     The class has no name: only its members' declarators use it. Its ABI name
     is the unnamed-type-name counted in the enclosing class. Without a
-    declarator the members of a union belong to the enclosing class
+    declarator its members belong to the enclosing class
     (anonymous_unions.py).
     """
     mutable = const = False
@@ -1228,8 +1228,8 @@ def _unnamed_member_class(parser, definition):
     definition.nested_definitions.append(nested)
     const = parser._accept("const") is not None or const
     if parser._peek().value == ";":
-        if not dtype.is_union or mutable or const:
-            _unsupported(keyword, "an anonymous struct or qualified anonymous union is not implemented")
+        if mutable or const:
+            _unsupported(keyword, "a qualified anonymous union or structure is not implemented")
         from pcc.frontends.cpp.anonymous_unions import declare
         declare(parser, definition, nested, keyword)
         parser._expect(";")

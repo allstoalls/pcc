@@ -252,20 +252,21 @@ def lower_member_initializers(parser, definition, this, initializers):
         # [class.cdtor]/4: after the base subobjects, before any member, the
         # tables of this class (the base constructors stored theirs).
         stores.extend(table_stores(parser, definition, this, this.coord))
-    from pcc.frontends.cpp.anonymous_unions import field as member_field, initialized_member
+    from pcc.frontends.cpp.anonymous_unions import field as member_field, initialized_in_place
     from pcc.frontends.cpp.class_arrays import constructed as constructed_array, member as array_member
     from pcc.frontends.cpp.class_temporaries import end_statement
     from pcc.frontends.cpp.implicit_members import CopiedStorage
     from pcc.frontends.cpp.variant_members import initialized as initialized_members
+    members = []
     for member in initialized_members(definition, initializers):
+        members += ([member] if isinstance(initializers.get(member), CopiedStorage)
+                    else initialized_in_place(definition, member, initializers))
+    for member in members:
         given = initializers.get(member)
         if isinstance(given, CopiedStorage):
             field = member_field(c_ast.ID(this.c_name, member.coord), "->", member, member.coord)
             stores.extend(given.stores(parser, member.dtype, field, member.coord))
             stores.extend(subobject_region(parser, member, this))
-            continue
-        member = initialized_member(member, initializers)
-        if member is None:
             continue
         if array_type(member.dtype):
             from pcc.frontends.cpp.arrays import const_array_elements, zero_array_member
@@ -386,17 +387,17 @@ def _check_constexpr_constructor(parser, definition, symbol, declaration, stores
     Any other constructor has no such facts: an object that needs its value in
     a constant expression reports the gap, and an ordinary object calls it.
     """
-    from pcc.frontends.cpp.anonymous_unions import initialized_member, unnamed_path
+    from pcc.frontends.cpp.anonymous_unions import initialized_in_place, left_out, unnamed_path
     from pcc.frontends.cpp.empty_values import passed_parameters
     passed = passed_parameters(parser, symbol.parameters, symbol.coord)
-    members = [initialized_member(member, initializers) for member in definition.members]
+    members = [target for member in definition.members for target in initialized_in_place(definition, member, initializers)]
     if any(not literal_type(symbol.parameters[index]) for index in passed):
         raise CppDiagnostic("cpp.unsupported.classes",
                             "a parameter of a constexpr constructor requires a literal type", symbol.coord)
     delegating = definition.dtype in initializers
-    if not delegating and not definition.dtype.is_union and any(
-            member is not None and member not in initializers and not is_class_type(unqualified(member.dtype))
-            and getattr(member, "default_initializer_tokens", None) is None for member in members):
+    if not delegating and not definition.dtype.is_union and (left_out(definition, initializers) or any(
+            member not in initializers and not is_class_type(unqualified(member.dtype))
+            and getattr(member, "default_initializer_tokens", None) is None for member in members)):
         raise CppDiagnostic("cpp.unsupported.classes",
                             "a constexpr constructor that leaves a member uninitialized is not implemented", symbol.coord)
     from pcc.frontends.cpp.constants import NOT_CONSTEXPR_CALL, converted_fact, known
@@ -413,7 +414,7 @@ def _check_constexpr_constructor(parser, definition, symbol, declaration, stores
     if (definition.bases or definition.dynamic or delegating
             or definition.calls_destructor() or definition.dtype.is_union
             or body.block_items or len(stores) != len(definition.members)
-            or any(not parser.types.integral(m.dtype) for m in members if m is not None)):
+            or any(not parser.types.integral(m.dtype) for m in members)):
         return
     parameters = {p.name for p in declaration.type.args.params[1:]}
     for store in stores:
