@@ -1,0 +1,68 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "managed allocations in append_subclass per iteration",
+  "direction": "decrease",
+  "probe": "unchanged Packet constructor, mutation and indexed access at 64, 256 and 1024 iterations"
+ },
+ "hypothesis": "Use one fresh mutable payload for an inherited bytearray allocator and initializer on an exact bytes argument. Preserve the actual class, metaclass call, slot ownership and all overrides. Class dispatch covers 939 of 1151 samples. Even after excluding the allocator and the actual initialization body, 677 remain. Removing 60% of that work projects 35.29% less time, with an optimistic limit of 7.12 times CPython. Expect at least seven fewer allocations (empty store, binders for both calls and replacement) and three fewer independent argument or constructor searches after checking both live slots. Keep inputs and outputs unaliased.",
+ "issue": 334,
+ "paths": [
+  "pcc/runtime/py/py_obj_ops_dispatch.py",
+  "pcc/runtime/py/py_class_builtin_types.py"
+ ],
+ "commits": [
+  "2ef08e69985fd22d194c599a3cfe0cb2607a1df5"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "816aff64c64f4743609faa2722dd0fc8f9c08c99",
+   "workload": "append_subclass, pcc0 macOS arm64",
+   "metric": "allocations per iteration",
+   "before": 15,
+   "after": 3,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8227547733",
+   "note": "Mechanism only. Four native programs and the checked class and epoch rule passed. The warm class avoids all five special lookups without retaining any object."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "816aff64c64f4743609faa2722dd0fc8f9c08c99",
+   "workload": "closure_heavy, pcc0 macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 15022610143,
+   "after": 15013757718,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8230199824",
+   "note": "All eight answers matched CPython. The unchanged build and candidate are 1.59% and 1.53% above the historical best. Accept this instance of the warning only because the matched difference is below 1% and goes down. Keep the best."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "816aff64c64f4743609faa2722dd0fc8f9c08c99",
+   "workload": "python.classes.builtin-container-bases, 1024, pcc0 macOS arm64, first warmup",
+   "metric": "ns per iteration",
+   "before": 2254.6067237854004,
+   "after": 1338.5906219482422,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8230199824",
+   "note": "All three mutable_binary operations matched the reference. The warmup had 30.18% background CPU, and the 480-second admission window yielded no eligible pairs."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "816aff64c64f4743609faa2722dd0fc8f9c08c99",
+   "workload": "python.classes.builtin-container-bases, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 2216.850124359131,
+   "after": 1324.3489265441895,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/mutable_binary.py",
+   "note": "256 batches, 5/5 wins, -40.26% elapsed, 1.46% control noise. Independent control 2195.53 ns, CPython 133.95 ns. Maximum admitted background CPU 18.55%. At 1024, neither append nor the independent subclass view cleared control noise. The integrated runtime shares the existing single-thread predicate declaration with the namedtuple change. Retain historical instruction alerts. The integrated build has no resolved regression against the preceding measured build. Report SHA-256 8f7138ea4850c0b6870e85679ab641d024c5d386c4a11743584a33420fbe6fc5."
+  }
+ ]
+}
