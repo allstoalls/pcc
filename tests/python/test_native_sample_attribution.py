@@ -58,6 +58,46 @@ def test_truncated_pc_group_is_never_assigned_to_one_symbol():
     assert total == 12 and not foreign
 
 
+def test_verified_abbreviated_function_has_one_weight_in_both_views():
+    from scripts import pcc_flamegraph as flame
+
+    # Darwin sample abbreviates both lists, even for a parent with children.
+    raw = """Call graph:
+    17 enter  (in demo) + 12,4,...  [0x10100c,0x101004,...]
+    + 10 target.slow.0  (in demo) + 0, 8, 12, ...  [0x101020, 0x101028, 0x10102C, ...]
+    + 2 target.slow.0  (in other) + 0,8,...  [0x101020,0x101028,...]
+"""
+    symbols = [(0x1000, "_enter"), (0x1020, "_target.slow.0"), (0x1030, "")]
+    counts, total, foreign = profiler._self_time(raw, "demo", symbols=symbols, slide=0x100000)
+    assert (counts, total, foreign) == ({"_enter": 5, "_target.slow.0": 10}, 17, 2)
+    assert flame._fold(raw, "demo", symbols, 0x100000) == {
+        "_enter": 5, "_enter;_target.slow.0": 10, "_enter;target.slow.0 [other]": 2,
+    }
+    # No individual address or share of the weight can be recovered.
+    assert profiler._self_time(raw, "demo") == ({(): 15}, 17, 2)
+
+
+@pytest.mark.parametrize("row", [
+    "stale (in demo) + 0,4,... [0x101000,0x101004,...]",
+    "enter (in demo) + 0,8,... [0x101000,0x101004,...]",
+    "enter (in demo) + 0,4,8,... [0x101000,0x101004,...]",
+    "enter (in demo) + 0,4,... [0x101000,0x101024,...]",
+    "enter (in demo) + 0,0,... [0x101000,0x101000,...]",
+    "enter (in demo) + 0,... [0x101000,...]",
+    "enter (in demo) + 0,4,... [0x101000,0x101004,...] trailing",
+    "??? (in demo) + 0,4,... [0x101000,0x101004,...]",
+    "<__TEXT,__stubs> (in demo) + 0,4,... [0x101030,0x101034,...]",
+])
+def test_ambiguous_abbreviated_groups_keep_all_their_weight_unknown(row):
+    from scripts import pcc_flamegraph as flame
+
+    symbols = [(0x1000, "_enter"), (0x1020, "_enter"), (0x1030, "<__TEXT,__stubs>")]
+    text = "Call graph:\n  12 " + row + "\n"
+    unknown = {"<native frame without complete PCs>": 12}
+    assert profiler._self_time(text, "demo", symbols=symbols, slide=0x100000) == (unknown, 12, 0)
+    assert flame._fold(text, "demo", symbols, 0x100000) == unknown
+
+
 @pytest.mark.parametrize("malformed", ["pid", "image", "multiple", "base", "missing", "no-load", "other"])
 def test_image_header_must_match_the_live_process(malformed):
     header = "Process:    demo [73]\nLoad Address:    0x1100\n"

@@ -217,7 +217,7 @@ def _fold(
     for depth, own, rest in _sample_rows(text, amount):
         pcs = _native_addresses(rest, image)
         if pcs is not None:
-            label = _native_label(pcs, symbols, slide)
+            label = _native_label(pcs, symbols, slide, rest)
         elif origin := _IN_IMAGE.search(rest):
             name = rest.split("(in ")[0].strip() or "???"
             label = name + " [" + origin[1] + "]"

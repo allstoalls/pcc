@@ -914,6 +914,11 @@ reuses captured stacks without rerunning the workload. Capture modes accept
 `--evidence-dir NEW_DIR` and preserve raw samples/child stderr even on failure.
 
 Resolve samples against the sampled executable's own symbols and image slide.
+When Darwin shortens both lists in a function group with an ellipsis, the
+flat profile and flame graph count the group once only if at least two distinct
+visible addresses agree with one symbol entry, the printed function name and
+every printed offset. Otherwise the group's full weight remains unresolved.
+Never apportion a shortened group to individual instructions.
 Follow the working child process, not a shell/watchdog wrapper. Separate leaf
 self time from cumulative call trees and exclude blocked samples consistently
 between arms. Count only the call graph, not its repeated flat summary.

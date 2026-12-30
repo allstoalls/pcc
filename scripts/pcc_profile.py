@@ -50,6 +50,11 @@ _ROW = re.compile(
 )
 _ADDR = re.compile(r"load address 0x(?P<load>[0-9a-f]+) \+ 0x(?P<off>[0-9a-f]+)")
 _ABS_ADDRS = re.compile(r"\[(0x[0-9a-fA-F]+(?:,\s*0x[0-9a-fA-F]+)*)\]")
+_ABBREVIATED = re.compile(
+    r"(?P<name>\S+)\s+\(in [^()]+\)\s+\+\s*"
+    r"(?P<offsets>\d{1,20}(?:,\s*\d{1,20})+),\s*\.\.\.\s+"
+    r"\[(?P<pcs>0x[0-9a-fA-F]{1,16}(?:,\s*0x[0-9a-fA-F]{1,16})+),\s*\.\.\.\]"
+)
 _IN_IMAGE = re.compile(r"\(in ([^)]+)\)")
 _IMAGE_ROW = re.compile(r"^\s*0x([0-9a-f]+)\s+-\s+0x[0-9a-f]+\s+\+?(\S+)")
 
@@ -235,9 +240,39 @@ def _native_addresses(rest, image):
     return ()
 
 
-def _native_label(addresses, symbols, slide):
+def _abbreviated_function(row, symbols, slide):
+    """Check a Darwin sample function group without guessing its omitted PCs.
+
+    sample prints a function name, decimal offsets and absolute PCs, but
+    shortens long lists with an ellipsis. Require independent agreement of
+    every visible pair with one entry point in the measured image. The
+    group's weight belongs to the function once, never to a particular PC.
+    """
+    match = _ABBREVIATED.fullmatch(row.rstrip())
+    if not match or match["name"] == "???":
+        return None
+    offsets = match["offsets"].split(",")
+    pcs = match["pcs"].split(",")
+    if len(offsets) != len(pcs):
+        return None
+    entry = None
+    visible = set()
+    for pc, offset in zip(pcs, offsets):
+        address = int(pc, 16) - slide
+        name, delta = _resolve(symbols, address)
+        if (name.startswith("<") or name not in (match["name"], "_" + match["name"])
+                or delta != int(offset)):
+            return None
+        if entry is not None and address - delta != entry:
+            return None
+        entry = address - delta
+        visible.add(address)
+    return name if len(visible) >= 2 else None
+
+
+def _native_label(addresses, symbols, slide, row):
     if not addresses:
-        return "<native frame without complete PCs>"
+        return _abbreviated_function(row, symbols, slide) or "<native frame without complete PCs>"
     # A grouped row has a single weight. Never apportion it to individual
     # functions when the exact program counters span multiple symbols.
     names = sorted({_resolve(symbols, address - slide)[0] for address in addresses})
@@ -256,7 +291,7 @@ def _self_time(text: str, image_name: str, *, symbols=None, slide=0) -> tuple[co
         if pcs is None:
             foreign += own
         elif symbols is not None:
-            counts[_native_label(pcs, symbols, slide)] += own
+            counts[_native_label(pcs, symbols, slide, rest)] += own
         else:
             counts[pcs[0] if len(pcs) == 1 else pcs] += own
     return counts, total, foreign
