@@ -1,0 +1,45 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "issue": 334,
+ "paths": [
+  "scripts/gen_builtin_docs.py",
+  "pcc/runtime/py/py_builtin_docs.py",
+  "pcc/runtime/py/py_obj_ops_dispatch.py"
+ ],
+ "hypothesis": "Index the immutable builtin text by the first name byte and the special-method table by the first byte after the two underscores. In 7497 samples of the unchanged help workload, 1462 leaves scanned the document table and a disjoint 475 were in the builtin special-name fallback. Eliminating both would leave 4.81 times CPython. Removing 85% of the combined 25.84% projects 21.96% less time. The function type needs only five preceding records instead of the full sorted prefix. Each special-name query examines at most one initial group instead of 53 entries. Save no Python result objects. Keep a new string for every successful read.",
+ "mechanism": {
+  "metric": "name and field bytes skipped when finding a builtin docstring",
+  "direction": "decrease",
+  "probe": "Compare the exact builtin table traversal for function.__doc__ with the original, check every builtin and special method record and missing names, then verify instructions for the unchanged builtin_site program."
+ },
+ "commits": [
+  "49c94a4748b2bb4d166f9857977608ec5bc8d64d"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "7c06f3a633b6d4d6f3700b9d692639406dcc1f02",
+   "workload": "builtin_site group verification, pcc0 macOS arm64",
+   "metric": "instructions retired per launch",
+   "before": 21691955746,
+   "after": 13803397099,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8230391430",
+   "note": "Lookups for function start after 13,580 bytes. The remaining prefix is 1,175 bytes instead of 14,755. The builtin docs fixture and all three help checksums matched CPython. The separate allocation debugger reached its time limit and supplies no comparison. This is a mechanism screen only."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "7c06f3a633b6d4d6f3700b9d692639406dcc1f02",
+   "workload": "core.builtin.help, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 70045.5576171875,
+   "after": 53245.74279785156,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_site.py",
+   "note": "8 batches, 5/5 wins, -23.98% elapsed, 2.25% control noise. Independent control 70560.45 ns, CPython 10814.55 ns. Maximum admitted background CPU 9.22%. The generated builtin documentation matched the generator. Retain historical instruction alerts. The integrated build has no resolved regression against the preceding measured build. Report SHA-256 08975a979b61cef1344a7a989500c86588850e235080c25e320c4398db45d455."
+  }
+ ]
+}
