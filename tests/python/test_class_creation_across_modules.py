@@ -826,7 +826,7 @@ class Base(metaclass=Meta):
 def test_prepared_class_checks_its_mapping_before_borrowing_an_outer_parameter(tmp_path):
     names = _method_parameter_modules(tmp_path)
     reference = subprocess.check_output([sys.executable, str(tmp_path / "main.py")], timeout=15)
-    assert reference == b"(17, 31, 17)\n"
+    assert reference.split() == [b"(17,", b"31,", b"17)"]
     unit = _ir(tmp_path, names).split("; ---- module: main ----")[1].split("; ---- module:")[0]
     assert len(re.findall(r"call [^\n]*@py_obj_subscript\(", unit)) >= 2
 

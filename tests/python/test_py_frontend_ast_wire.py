@@ -225,7 +225,9 @@ def _pcc_modules_imported_by(program: str) -> dict[str, str]:
     directly or through the module level of another one."""
     root = Path(__file__).resolve().parents[2]
     found: dict[str, str] = {}
-    pending = [program]
+    # The lifter imports these two in functions that it calls for a class.
+    pending = [program, "import pcc.frontends.python.codegen.builtin_exceptions, "
+                        "pcc.frontends.python.class_body_statements"]
     while pending:
         nodes: list[ast.AST] = list(ast.parse(pending.pop()).body)
         names: list[str] = []

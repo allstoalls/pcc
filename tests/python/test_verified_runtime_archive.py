@@ -61,6 +61,8 @@ def test_a_changed_file_is_checked_and_refused(checked, name):
         owned._verified_manifest(archive, str(runtime))
     assert len(checks) == 2
     path.write_bytes(contents)
+    if os.name == "nt":  # a clock tick is long enough to give the old write time again
+        os.utime(path, ns=(state.st_atime_ns, state.st_mtime_ns + 2 * 10**6))
     owned._verified_manifest(archive, str(runtime))
     owned._verified_manifest(archive, str(runtime))
     assert len(checks) == 3

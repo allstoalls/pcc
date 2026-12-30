@@ -475,6 +475,9 @@ class Worker:
     source.write_text(program, encoding="utf-8")
     repo = Path(__file__).resolve().parents[2]
     monkeypatch.setenv("PCC_PACKAGE_SITE", str(repo))
+    # The lifter imports these two in functions that it calls for a class.
+    monkeypatch.setenv("PCC_PYTHON_INCLUDE_MODULES", "pcc.frontends.python.codegen.builtin_exceptions,"
+                                                     "pcc.frontends.python.class_body_statements")
     reference_env = dict(os.environ)
     reference_env["PYTHONPATH"] = str(repo) + os.pathsep + reference_env.get(
         "PYTHONPATH", "",
