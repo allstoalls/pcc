@@ -57,53 +57,53 @@ from pcc.proof.runtime import Bool
 
 
 def a_tuple(defers: Bool, references: Bool) -> Eq[
-    dies(False, True, False, False, False, True, True, True, False, False, True, references, defers, Tuple()),
+    dies(False, True, False, False, True, True, False, False, True, references, defers, Tuple()),
     Both(True, [Untrack(), Deeper(), Items(), Drain(), Back()]),
 ]:
-    return dies_as_before(False, True, False, False, False, True, True, True, False, False, True, references, defers, Tuple())
+    return dies_as_before(False, True, False, False, True, True, False, False, True, references, defers, Tuple())
 
 
 def a_dict_inside(defers: Bool, references: Bool) -> Eq[
-    dies(False, True, False, False, False, True, True, True, False, False, False, references, defers, Dict()),
+    dies(False, True, False, False, True, True, False, False, False, references, defers, Dict()),
     Both(True, [Untrack(), Deeper(), Items(), Back()]),
 ]:
-    return dies_as_before(False, True, False, False, False, True, True, True, False, False, False, references, defers, Dict())
+    return dies_as_before(False, True, False, False, True, True, False, False, False, references, defers, Dict())
 
 
 def a_str(defers: Bool, references: Bool, deep: Bool) -> Eq[
-    dies(False, False, False, False, False, True, True, True, True, deep, True, references, defers, Str()), Both(True, [Leaf()]),
+    dies(False, False, False, False, True, True, True, deep, True, references, defers, Str()), Both(True, [Leaf()]),
 ]:
-    return dies_as_before(False, False, False, False, False, True, True, True, True, deep, True, references, defers, Str())
+    return dies_as_before(False, False, False, False, True, True, True, deep, True, references, defers, Str())
 
 
 def a_float_at_once() -> And[
-    Eq[frees_alone(False, False, True, True, False, False, True, True, True, False), Both(True, [Retire(), Account(), Trace(), Poison(), Put()])],
-    Eq[ends_alone(False, False, False, False, False, False, True, True, False, False, True, True, True, False, Float()),
+    Eq[frees_alone(False, True, False, False, True, True, True, False), Both(True, [Retire(), Account(), Trace(), Poison(), Put()])],
+    Eq[ends_alone(False, False, False, False, False, True, False, False, True, True, True, False, Float()),
        Both(True, [Retire(), Account(), Trace(), Poison(), Put()])],
 ]:
-    return Both(Refl(), ends_as_before(False, False, False, False, False, False, True, True, False, False, True, True, True, False, Float()))
+    return Both(Refl(), ends_as_before(False, False, False, False, False, True, False, False, True, True, True, False, Float()))
 
 
 def bytes_as_with_a_note() -> And[
-    Eq[noted_and_freed(notes(False, False, True, True, False, False, True), frees_memory(False, False, True, True, False, False, True, True, True, False)),
+    Eq[noted_and_freed(notes(False, True, False, False, True), frees_memory(False, True, False, False, True, True, True, False)),
        Both(True, [Retire(), Account(), Trace(), Poison(), Put()])],
-    Eq[ends_alone(False, False, False, False, False, False, True, True, False, False, True, True, True, False, Bytes()),
+    Eq[ends_alone(False, False, False, False, False, True, False, False, True, True, True, False, Bytes()),
        Both(True, [Retire(), Account(), Trace(), Poison(), Put()])],
 ]:
-    return Both(leaf_as_note_and_free(False, False, True, True, False, False, True, True, True, False),
-                ends_as_before(False, False, False, False, False, False, True, True, False, False, True, True, True, False, Bytes()))
+    return Both(leaf_as_note_and_free(False, True, False, False, True, True, True, False),
+                ends_as_before(False, False, False, False, False, True, False, False, True, True, True, False, Bytes()))
 
 
 def a_complex(defers: Bool, references: Bool, deep: Bool) -> Eq[
-    dies(False, False, False, False, False, True, True, True, True, deep, True, references, defers, Complex()), Both(True, [Leaf()]),
+    dies(False, False, False, False, True, True, True, deep, True, references, defers, Complex()), Both(True, [Leaf()]),
 ]:
-    return dies_as_before(False, False, False, False, False, True, True, True, True, deep, True, references, defers, Complex())
+    return dies_as_before(False, False, False, False, True, True, True, deep, True, references, defers, Complex())
 
 
 def one_that_never_dies() -> Eq[
-    ends_alone(True, False, False, False, False, False, True, True, False, False, True, True, True, False, Str()), Both(True, [Whole()]),
+    ends_alone(True, False, False, False, False, True, False, False, True, True, True, False, Str()), Both(True, [Whole()]),
 ]:
-    return ends_as_before(True, False, False, False, False, False, True, True, False, False, True, True, True, False, Str())
+    return ends_as_before(True, False, False, False, False, True, False, False, True, True, True, False, Str())
 
 
 def over_both_words() -> Eq[written_over(), True]:

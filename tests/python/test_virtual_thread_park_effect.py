@@ -450,7 +450,7 @@ def test_continuation_predicate_excludes_source_generators(kind, flags, may_park
     assert namespace["py_gen_is_continuation"](kind) == continuation
 
 
-def test_generator_close_reloads_gc4_roots_across_cleanup_safepoints() -> None:
+def test_generator_close_reloads_roots_across_cleanup_safepoints() -> None:
     py_source = (REPO / "pcc" / "runtime" / "py" / "py_gen.py").read_text(
         encoding="utf-8"
     )

@@ -188,7 +188,6 @@ class Runtime:
             "_gc0_terminal_free_has_no_metadata": lambda obj: 0,
             "pcc_gc_pointer_is_managed": lambda obj: int(obj in self.managed),
             "_object_graph_lock": lock, "_object_graph_unlock": unlock,
-            "_gc3_forwarded_target_may_die": lambda obj: 1,
             "pcc_gc_object_index_find": lambda obj: self.nodes.get(obj, 0),
             "pcc_gc_note_object_freeing": note,
             "pcc_gc_pointer_unregister": unregister,

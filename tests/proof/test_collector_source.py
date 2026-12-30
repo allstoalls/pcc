@@ -49,7 +49,7 @@ from pcc.proof.collector_refinement import (
     Clear, Index, Indexed, Layout, Nodes, NoSlots, Reads, Scratch, Scratched, Strong, chosen, no_flags,
 )
 from pcc.proof.collector_roots import AnObject, NoFrame, NoHandle
-from pcc.proof.collector_runtime import ByNodes, Kinds, NoRegistry, Rooted, Rooting, Roots, is_root
+from pcc.proof.collector_runtime import ByNodes, Kinds, Rooted, Rooting, Roots, is_root
 from pcc.proof.collector_source import recompute_reachability
 from pcc.proof.collector_verdict import graph, listed
 from pcc.proof.collector_walk import Line, LineEnd, LineNode
@@ -150,7 +150,7 @@ def memory() -> Memory:
 
 
 def none() -> Roots:
-    return Kinds(items(), Nil(), Nil(), Nil(), Nil(), Nil())
+    return Kinds(items(), Nil(), Nil(), Nil(), Nil())
 
 
 def found(v: Nat, e: Eq[v, 1]) -> Eq[node_of(At(v, 0)), At(2, 0)]:
@@ -232,7 +232,7 @@ def rooted() -> Rooted[
         ByNodes(At(2, 0), Refl(), Refl(), ChainNode(
             At(1, 0), Null(), Refl(), Refl(), AnObject(), Own(Refl(), Refl()), ChainEnd()
         )),
-        NoRegistry(Refl()), NoStack(), NoFrame(), NoFrame(), NoHandle(),
+        NoStack(), NoFrame(), NoFrame(), NoHandle(),
     )
 
 

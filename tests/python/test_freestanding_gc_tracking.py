@@ -417,7 +417,7 @@ TRACKING_EXPECTED = (
 
 
 
-def test_production_archive_uniquely_owns_tracking_gc0_to_gc4(
+def test_production_archive_uniquely_owns_tracking(
     tmp_path: Path,
     pcc_runtime_archive: Path,
 ):

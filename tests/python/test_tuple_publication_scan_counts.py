@@ -11,15 +11,13 @@ ROOT = Path(__file__).resolve().parents[2]
 RUNTIME = ROOT / "pcc/runtime"
 
 
-@pytest.mark.parametrize("initialized", [False, True])
-def test_out_of_order_null_and_alias_stores_keep_counted_owners(initialized):
+def test_out_of_order_null_and_alias_stores_keep_counted_owners():
     length = 4
     owner, child, none = 4096, 8192, 12288
     words = {owner + abi.PYTUPLEOBJECT_LEN_OFFSET: length, child: 1, none: 1,
              child + abi.PYOBJECTHEADER_TYPE_TAG_OFFSET: abi.PY_TYPE_LIST,
              none + abi.PYOBJECTHEADER_TYPE_TAG_OFFSET: abi.PY_TYPE_NONE}
     reads, tracks = [], []
-    ready = {"pcc_gc_config_initialized": int(initialized), "pcc_gc_backend_selected": 0}
 
     def retain(item):
         if item:
@@ -31,7 +29,6 @@ def test_out_of_order_null_and_alias_stores_keep_counted_owners(initialized):
 
     def store(owner, slot, item):
         old = words.get(slot, 0)
-        ready["pcc_gc_config_initialized"] = 1
         retain(item)
         words[slot] = item
         release(old)
@@ -41,8 +38,6 @@ def test_out_of_order_null_and_alias_stores_keep_counted_owners(initialized):
         words[obj + abi.PYOBJECTHEADER_FLAGS_OFFSET] = abi.PY_FLAG_GC_TRACKED
 
     def read32(base, offset):
-        if isinstance(base, str):
-            return ready[base]
         return words.get(base + offset, 0)
 
     def load_slot(obj, slot):
@@ -71,7 +66,7 @@ def test_out_of_order_null_and_alias_stores_keep_counted_owners(initialized):
     assert tracks == [owner] and words[child] == 4
     assert [words[owner + abi.PYTUPLEOBJECT_ITEMS_OFFSET + i*8] for i in range(length)] == [child, none, child, child]
     assert reads == [(owner, owner+abi.PYTUPLEOBJECT_ITEMS_OFFSET+i*8)
-                     for i in ((1,1,3,0,2) if initialized else (1,3,0,2))]
+                     for i in (1, 1, 3, 0, 2)]
     # Replacing with itself conserves the slot count; clearing drops its owner.
     put(owner,3,child)
     assert words[child]==4

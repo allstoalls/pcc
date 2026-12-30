@@ -21,7 +21,6 @@ class TerminalRuntime(Runtime):
             "_object_graph_lock": self.lock,
             "_object_graph_unlock": self.unlock,
             "_gc0_terminal_free_has_no_metadata": lambda obj: 0,
-            "_gc3_forwarded_target_may_die": lambda obj: 1,
             "pcc_gc_pointer_is_managed": lambda obj: int(
                 self.granules.get(obj) == "live" or obj in self.exact or obj in self.nodes),
             "pcc_gc_object_index_find": self.find,

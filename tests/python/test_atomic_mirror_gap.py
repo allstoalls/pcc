@@ -170,7 +170,7 @@ def test_pcc_unsafe_atomic_surface_is_pinned():
                 " release",
             ),
         ),
-        ("py_gc_telemetry.py", ("load atomic i32", " monotonic")),
+        ("py_gc_telemetry.py", ("load atomic i64", " monotonic")),
     ],
 )
 def test_gc_ports_emit_ordering_explicit_intrinsics_not_c_helpers(

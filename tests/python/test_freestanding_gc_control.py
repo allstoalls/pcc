@@ -228,7 +228,7 @@ CONTROL_EXPECTED = (
 )
 
 
-def test_production_archive_uniquely_owns_gc_control_gc0_to_gc4(
+def test_production_archive_uniquely_owns_gc_control(
     tmp_path: Path,
     pcc_runtime_archive: Path,
 ):

@@ -422,7 +422,7 @@ def test_self_external_resource_phase_boundaries(
 
 
 @pytest.mark.parametrize("emitter", ["llvm", "self"])
-def test_freestanding_external_resource_under_gc0_to_gc4(
+def test_freestanding_external_resource(
     tmp_path: Path, emitter: str
 ):
     supported = (

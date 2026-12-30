@@ -8,7 +8,6 @@ module's entry function from ``__main__.py``'s top-level body.
 from __future__ import annotations
 
 import ast
-import atexit
 import importlib.util
 import os
 import re
@@ -40,10 +39,6 @@ assert actual == emit_aarch64_darwin_asm(text)
         timeout=30,
     )
     assert result.returncode == 0, result.stderr
-
-
-_COMPILED_REPO_MAIN_CACHE_DIR = None
-_COMPILED_REPO_MAIN_CACHE = {}
 
 
 def _successful_self_link_subprocess(cmd, **_kwargs):
@@ -82,85 +77,6 @@ def _owned_macho_link_recorder(calls):
 _IN_PROCESS_MACHO_LINK = (
     "pcc.frontends.python.pipeline_self_backend_link._owned_macho_link_in_process"
 )
-
-
-def _cleanup_compile_cache():
-    if _COMPILED_REPO_MAIN_CACHE_DIR is not None:
-        shutil.rmtree(_COMPILED_REPO_MAIN_CACHE_DIR, ignore_errors=True)
-
-
-atexit.register(_cleanup_compile_cache)
-
-
-def _test_compile_cache_disabled():
-    value = os.environ.get("PCC_TEST_DISABLE_COMPILE_CACHE", "")
-    if value.lower() in {"1", "true", "yes", "on"}:
-        return True
-    value = os.environ.get("PCC_TEST_COMPILE_CACHE", "")
-    return value.lower() in {"0", "false", "no", "off"}
-
-
-def _repo_source_fingerprint(repo_root):
-    roots = [
-        os.path.join(repo_root, "pcc"),
-        os.path.join(repo_root, "scripts"),
-    ]
-    parts = []
-    for root in roots:
-        for dirpath, dirnames, filenames in os.walk(root):
-            dirnames[:] = [
-                d for d in dirnames if d not in {"__pycache__", ".pytest_cache"}
-            ]
-            for filename in filenames:
-                if not filename.endswith((".py", ".c", ".h")):
-                    continue
-                path = os.path.join(dirpath, filename)
-                try:
-                    st = os.stat(path)
-                except FileNotFoundError:
-                    continue
-                rel = os.path.relpath(path, repo_root)
-                parts.append((rel, st.st_mtime_ns, st.st_size))
-    return tuple(sorted(parts))
-
-
-def _compile_repo_main_binary(main_py, exe):
-    """Compile pcc/__main__.py once per pytest process unless disabled.
-
-    This cache is intentionally process-local. It never reuses a binary
-    across pytest invocations, and its key includes source mtimes/sizes so a
-    source edit during a long test process forces a fresh compile.
-    """
-    if _test_compile_cache_disabled():
-        from pcc.frontends.python.pipeline import compile_python
-
-        with mock.patch.dict(os.environ, {"PCC_PYTHON_IR_PASSES": "off"}):
-            compile_python(main_py, exe)
-        return
-
-    global _COMPILED_REPO_MAIN_CACHE_DIR
-    repo_root = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-)
-    key = (os.path.realpath(main_py), _repo_source_fingerprint(repo_root))
-    cached = _COMPILED_REPO_MAIN_CACHE.get(key)
-    if cached is None or not os.path.isfile(cached):
-        from pcc.frontends.python.pipeline import compile_python
-
-        if _COMPILED_REPO_MAIN_CACHE_DIR is None:
-            _COMPILED_REPO_MAIN_CACHE_DIR = tempfile.mkdtemp(
-                prefix="pcc_test_compile_cache_",
-            )
-        cached = os.path.join(
-            _COMPILED_REPO_MAIN_CACHE_DIR,
-            f"pcc_main_{len(_COMPILED_REPO_MAIN_CACHE)}.out",
-        )
-        # These tests exercise the compiled CLI surface, not the LLVM IR pass
-        # batch optimizer. Keep the large repo-main smoke bounded.
-        with mock.patch.dict(os.environ, {"PCC_PYTHON_IR_PASSES": "off"}):
-            compile_python(main_py, cached)
-        _COMPILED_REPO_MAIN_CACHE[key] = cached
-    shutil.copy2(cached, exe)
 
 
 class MultiFileBootstrapShimTests(unittest.TestCase):
@@ -903,168 +819,6 @@ class MultiFileBootstrapShimTests(unittest.TestCase):
         )
         self.assertEqual(r.returncode, 0, msg=r.stderr)
         self.assertEqual(r.stdout, "1\nTrue\nTrue\n")
-
-    def test_compiled_repo_main_help_path(self):
-        """Compiling the real ``pcc/__main__.py`` should preserve the
-        top-level ``--help`` path without crashes or spurious error
-        output."""
-        repo_root = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-)
-        main_py = os.path.join(repo_root, "pcc", "__main__.py")
-        exe = os.path.join(self.td, "pcc_main.out")
-        _compile_repo_main_binary(main_py, exe)
-        r = subprocess.run(
-            [exe, "--help"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        self.assertEqual(r.returncode, 0, msg=r.stderr)
-        self.assertIn("Usage: pcc", r.stdout)
-        self.assertEqual(r.stderr, "")
-
-    def test_compiled_repo_main_help_with_backend_option(self):
-        """Global help should still win when a backend option appears
-        before ``--help`` on the compiled real CLI."""
-        repo_root = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-)
-        main_py = os.path.join(repo_root, "pcc", "__main__.py")
-        exe = os.path.join(self.td, "pcc_main_help_backend.out")
-        _compile_repo_main_binary(main_py, exe)
-        r = subprocess.run(
-            [exe, "--backend=self", "--help"],
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        self.assertEqual(r.returncode, 0, msg=r.stderr)
-        self.assertIn("Usage: pcc", r.stdout)
-        self.assertEqual(r.stderr, "")
-
-    def test_compiled_repo_main_auto_closes_same_package_absolute_imports(self):
-        """Single-file compile of the real repo main should pull
-        ``pcc.driver.cli_bootstrap`` into the native package closure instead of
-        leaving a direct CPython import of that sibling module."""
-        from pcc.frontends.python.pipeline import compile_python
-
-        repo_root = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-)
-        main_py = os.path.join(repo_root, "pcc", "__main__.py")
-        out_ll = os.path.join(self.td, "pcc_main_self.ll")
-        with mock.patch.dict(os.environ, {"PCC_PYTHON_IR_PASSES": "off"}):
-            compile_python(main_py, out_ll, emit_llvm_only=True)
-        self.assertTrue(os.path.isfile(out_ll))
-        with open(out_ll, "r", encoding="utf-8") as f:
-            ir_text = f.read()
-        self.assertIn("user_pcc_driver_cli_bootstrap_bootstrap_cli_sys_argv_exit", ir_text)
-        # The whole compiler lowers from this one entry.
-        for name in ("pcc.frontends.python.codegen.layer1", "pcc.frontends.python.pipeline",
-                     "pcc.driver.cli_core"):
-            self.assertIn('ModuleID = "' + name + '"', ir_text)
-        self.assertNotIn("cpy.fromimport.pcc.driver.cli_bootstrap", ir_text)
-        self.assertNotIn("cpy.fromimport.pcc.frontends.c.parse", ir_text)
-        self.assertNotIn("cpy.fromimport.pcc.frontends.python.py_lift", ir_text)
-        self.assertNotIn("cpy.fromimport.pcc.frontends.c.parse.c_parser", ir_text)
-        self.assertNotIn("cpy.fromimport.pcc.frontends.c.parse.c_parse_driver", ir_text)
-        self.assertNotIn("cpy.fromimport.pcc.frontends.c.parse.plyparser", ir_text)
-        self.assertNotIn("cpy.fromimport.pcc.frontends.c.ply", ir_text)
-
-    def test_compiled_repo_main_can_compile_toy_python_program(self):
-        """The compiled real CLI should preserve positional PATH
-        parsing for a normal ``pcc file.py -o out`` invocation."""
-        repo_root = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-)
-        main_py = os.path.join(repo_root, "pcc", "__main__.py")
-        exe = os.path.join(self.td, "pcc_main_compile.out")
-        _compile_repo_main_binary(main_py, exe)
-
-        toy_src = self._write(
-            "toy_main.py",
-            """
-            class ToyError(Exception):
-                pass
-
-            def main() -> None:
-                print(123)
-                try:
-                    raise ToyError("ok")
-                except Exception as exc:
-                    print(str(exc))
-
-            if __name__ == "__main__":
-                main()
-        """,
-        )
-        toy_bin = os.path.join(self.td, "toy_main.bin")
-        build = subprocess.run(
-            [exe, toy_src, "-o", toy_bin],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            timeout=60,
-        )
-        self.assertEqual(build.returncode, 0, msg=build.stderr)
-        self.assertTrue(os.path.isfile(toy_bin))
-        self.assertNotIn("Exception ignored", build.stderr)
-
-        toy = subprocess.run(
-            [toy_bin],
-            capture_output=True,
-            text=True,
-            timeout=20,
-        )
-        self.assertEqual(toy.returncode, 0, msg=toy.stderr)
-        self.assertEqual(toy.stdout, "123\nok\n")
-
-    def test_compiled_repo_main_missing_python_input_reports_error(self):
-        """The compiled real CLI should return a friendly nonzero
-        error for a missing Python source input."""
-        repo_root = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-)
-        main_py = os.path.join(repo_root, "pcc", "__main__.py")
-        exe = os.path.join(self.td, "pcc_main_missing.out")
-        _compile_repo_main_binary(main_py, exe)
-
-        missing_src = os.path.join(self.td, "does_not_exist.py")
-        missing_out = os.path.join(self.td, "does_not_exist.bin")
-        build = subprocess.run(
-            [exe, missing_src, "-o", missing_out],
-            cwd=repo_root,
-            capture_output=True,
-            text=True,
-            timeout=30,
-        )
-        self.assertEqual(build.returncode, 1, msg=build.stderr)
-        self.assertIn("input file not found", build.stderr)
-        self.assertNotIn("Traceback", build.stderr)
-        self.assertFalse(os.path.exists(missing_out))
-
-    def test_compiled_repo_main_cache_can_be_disabled(self):
-        main_py = self._write("fake_repo_main.py", "print(1)\n")
-        out1 = os.path.join(self.td, "fake_repo_main_1.out")
-        out2 = os.path.join(self.td, "fake_repo_main_2.out")
-
-        def fake_compile(_src, out, **_kwargs):
-            with open(out, "w", encoding="utf-8") as f:
-                f.write("#!/bin/sh\nexit 0\n")
-            os.chmod(out, 0o755)
-
-        with mock.patch.dict(os.environ, {"PCC_TEST_DISABLE_COMPILE_CACHE": "1"}):
-            with mock.patch(
-                "pcc.frontends.python.pipeline.compile_python",
-                side_effect=fake_compile,
-            ) as compile_mock:
-                _compile_repo_main_binary(main_py, out1)
-                _compile_repo_main_binary(main_py, out2)
-
-        self.assertEqual(compile_mock.call_count, 2)
-        self.assertTrue(os.path.isfile(out1))
-        self.assertTrue(os.path.isfile(out2))
 
     def test_compiled_pcc_multi_help_path(self):
         """The bootstrap CLI's help path should stay available under

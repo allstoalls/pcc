@@ -150,7 +150,7 @@ def test_root_operations_have_one_strict_source_owner():
     assert '"pcc_gc_init_admitted_ptr_locked"' in (RUNTIME_DIR / "py/py_list.py").read_text()
 
 
-def test_strict_gc3_known_object_gate_rejects_deallocating_header_state():
+def test_strict_known_object_gate_rejects_deallocating_header_state():
     strict = ROOT_OPS_SOURCE.read_text(encoding="utf-8")
     body = strict.split("def pcc_gc_object_is_known_no_lock(", 1)[1].split(
         '@c_abi_export("pcc_gc_mark_root_gray_if_known")', 1
@@ -224,7 +224,7 @@ int main(void) {
 '''
 
 
-def _gc3_deallocating_known_harness_source() -> str:
+def _deallocating_known_harness_source() -> str:
     return r'''
 #define _GNU_SOURCE
 #include "py_runtime.h"
@@ -368,14 +368,14 @@ def test_archive_owns_root_operations_and_executes_semantics(
 
 # The C harness and the object checks are written for ELF and Mach-O hosts.
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
-def test_strict_gc3_known_object_gate_executes_deallocating_rejection(
+def test_strict_known_object_gate_executes_deallocating_rejection(
     tmp_path: Path,
     pcc_runtime_archive: Path,
 ):
     executable = _link_harness(
         tmp_path,
-        "root_operations_gc3_deallocating",
-        _gc3_deallocating_known_harness_source(),
+        "root_operations_deallocating",
+        _deallocating_known_harness_source(),
         pcc_runtime_archive,
     )
     result = subprocess.run(
