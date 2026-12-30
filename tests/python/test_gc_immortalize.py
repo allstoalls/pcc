@@ -55,6 +55,45 @@ if __name__ == "__main__":
 '''
 
 
+# New references to an immortal object are not counted. The collector subtracts
+# every reference that it finds, and took such an object for garbage when a
+# dead cycle referred to it. The code object of a function is immortal.
+DEAD_CYCLE_SRC = '''
+import gc
+import sys
+
+
+class Kept:
+    def __init__(self):
+        self.name = "kept"
+        self.parts = ["a", "b"]
+
+
+def frame():
+    return sys._getframe()
+
+
+def dead_cycles(kept):
+    gc.immortalize(kept)
+    for _ in range(3):
+        cycle = [frame(), kept]
+        cycle.append(cycle)
+    kept.parts.append(cycle)
+    return id(kept)
+
+
+address = dead_cycles(Kept())
+gc.collect()
+fresh = [[object(), "x" + str(i)] for i in range(500)]
+print(type(frame.__code__).__name__, frame.__code__.co_name)
+print(address not in [id(item) for pair in fresh for item in [pair] + pair])
+for i in range(3):
+    dead_cycles(Kept())
+    gc.collect()
+print(frame().f_code is frame.__code__, len(fresh))
+'''
+
+
 SHARED_THREADS_SRC = '''
 import gc
 from threading import Thread
@@ -145,3 +184,8 @@ def test_immortalized_shared_object_threads_read_correctly(
     assert len(worker_lines) == 4, f"expected 4 workers:\n{out}"
     for ln in worker_lines:
         assert ln.endswith(" acc=70000"), f"wrong worker result: {ln}\n{out}"
+
+
+def test_a_dead_cycle_does_not_free_an_immortal_object(tmp_path, threaded_runtime):
+    out = _compile_and_run(tmp_path, "immortal_dead_cycle", DEAD_CYCLE_SRC)
+    assert out.split("\n") == ["code frame", "True", "True 500", ""], out

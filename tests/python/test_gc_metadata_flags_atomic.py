@@ -142,7 +142,10 @@ class MetadataRuntime(Runtime):
     def invoke(self):
         n, obj, name = self.ns, self.target, self.site
         if name == "pcc_gc_immortalize":
+            untracked = []
+            n["py_gc_untrack"] = untracked.append
             n[name](obj)
+            assert untracked == [obj]
             # The one collector never moves it: immortalize pins nothing.
             assert (self.pin_calls, self.unpin_calls, obj.pins) == (0, 0, 0)
             return

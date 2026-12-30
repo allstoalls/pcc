@@ -2297,11 +2297,15 @@ def pcc_gc_pin_slot_for_take(slot, keep_pinned: int) -> int:
 def pcc_gc_immortalize(o) -> None:
     # Set PY_FLAG_IMMORTAL (0x1) so py_incref/py_decref stop touching this
     # object's refcount cache line. The one collector never moves it.
+    # New references are not counted from here on, so the collector, which
+    # subtracts every reference it finds, may not see the object as a
+    # candidate. Untracked, it keeps what it refers to, as a builtin type does.
     if ptr_is_null(o) != 0:
         return
     if is_tagged_int(o) != 0:
         return
     atomic_rmw_i32("or", o, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL, "relaxed")
+    py_gc_untrack(o)
     return
 
 

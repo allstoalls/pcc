@@ -33,6 +33,7 @@ pcc_class_own_member = extern("pcc_class_own_member", (c_ptr, c_ptr), c_int64)
 pcc_class_reserve_payload = extern("pcc_class_reserve_payload", (c_ptr,), c_void)
 pcc_class_super_raise_message = extern(
     "pcc_class_super_raise_message", (c_int64, c_ptr, c_int64), c_ptr)
+pcc_gc_immortalize = extern("pcc_gc_immortalize", (c_ptr,), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_builtin_member_begin = extern(
     "py_builtin_member_begin", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64), c_int64)
@@ -671,7 +672,7 @@ def py_weakref_proxy_types_init(plain, callable) -> int:
         if index == 1:
             cls = callable
         pcc_class_reserve_payload(cls)
-        atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL, "relaxed")
+        pcc_gc_immortalize(cls)
         atomic_cas_i64(classes, index * C_POINTER_SIZE, 0, ptr_to_int(cls), "acq_rel", "acquire")
         index = index + 1
     return 0

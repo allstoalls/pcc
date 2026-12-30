@@ -11,7 +11,7 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE, PY_FLAG_FUNC_ASYNC, PY_FLAG_FUNC_AUTO_PARK, PY_FLAG_FUNC_CONTINUATION_FACTORY,
-    PY_FLAG_FUNC_TRANSPARENT_CALL, PY_FLAG_FUNC_YIELDS, PY_FLAG_IMMORTAL, PY_TYPE_CEXT_TAG_BASE,
+    PY_FLAG_FUNC_TRANSPARENT_CALL, PY_FLAG_FUNC_YIELDS, PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_DICT, PY_TYPE_FUNC, PY_TYPE_INSTANCE, PY_TYPE_LIST, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START,
     PY_TYPE_COROUTINE, PY_TYPE_GEN, PYGENOBJECT_CODE_OFFSET,
     PYINSTANCEOBJECT_CLS_OFFSET, PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
@@ -24,6 +24,7 @@ from pcc.unsafe import (
     ptr_to_int, stack_alloc, store_i64, store_ptr, strlen,
 )
 
+pcc_gc_immortalize = extern("pcc_gc_immortalize", (c_ptr,), c_void)
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_is_cell = extern("pcc_is_cell", (c_ptr,), c_int64)
@@ -325,7 +326,7 @@ def py_code_of(descriptor):
             py_decref(made)
         else:
             # The descriptor keeps it for good.
-            atomic_rmw_i32("or", made, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL, "relaxed")
+            pcc_gc_immortalize(made)
             address = ptr_to_int(made)
     code = int_to_ptr(address)
     py_incref(code)
@@ -382,7 +383,7 @@ def py_func_set_code(func, code) -> int:
     store_i64(descriptor, CODE_FLAGS, py_int_value_i64(flags))
     py_decref(flags)
     py_incref(code)
-    atomic_rmw_i32("or", code, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL, "relaxed")
+    pcc_gc_immortalize(code)
     atomic_store_i64(ptr_add(descriptor, CODE_OBJECT), 0, ptr_to_int(code), "release")
     return 0
 
