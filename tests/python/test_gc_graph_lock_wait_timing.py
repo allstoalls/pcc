@@ -449,11 +449,11 @@ def _native_probe_source():
                 and len(statement.test.comparators) == 1
                 and isinstance(statement.test.comparators[0], ast.Constant)
                 and statement.test.comparators[0].value in range(146, 158)]
-    assert len(branches) == 12
+    assert len(branches) == len(METRICS)
     telemetry.body = branches + [ast.Return(value=ast.Constant(value=-1))]
     module = ast.fix_missing_locations(ast.Module(body=[telemetry], type_ignores=[]))
     lines = ["@c_abi_export('graph_wait_probe')", "def graph_wait_probe() -> i64:"]
-    for site, name in enumerate(SITES):
+    for site, name in SITES.items():
         initial = [(1 << 31) - 1, (1 << 40) + 3, (1 << 32) + 7]
         for field, value in zip(FIELDS, initial):
             lines.append(f'    store_i64(global_addr("pcc_gc_metric_graph_wait_{name}_{field}"), 0, {value})')
