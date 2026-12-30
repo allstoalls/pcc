@@ -1,0 +1,43 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "second special selection for a plain async method after a vector decline",
+  "direction": "decrease",
+  "probe": "compare the unchanged async_for loop under both compilers' source snapshots and check async method entry and replacement on a live class"
+ },
+ "hypothesis": "Retain the selected async method when the vector binder has made no call. In 454 async-for samples 222 performed full named dispatch. Even reserving 37 of those for the normal tuple call leaves 185 samples, a 40.75% ceiling. Retiring 65% projects 26.49% less time and an ideal limit of 6.19 times CPython. Remove one repeated method lookup and at least two root registrations per step. Expect no fewer Python objects, since each step still owns its argument tuple and fresh coroutine.",
+ "issue": 334,
+ "paths": [
+  "pcc/runtime/py/py_class_special.py"
+ ],
+ "commits": [
+  "55e3d04eed8c2d65a15b933ba35bacbf49bf3604"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "270fb750582cc2a53e7c41ff6b7406013e6fbd10",
+   "workload": "async_protocols group verification, pcc0 macOS arm64",
+   "metric": "instructions retired per launch",
+   "before": 5146613601,
+   "after": 5053744036,
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8228421632",
+   "note": "The 64-step workload made 65 calls to full named dispatch before this change and zero after it. Both versions created 3,082 objects for 1,024 steps. Three native checks passed. This is a mechanism screen only."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "270fb750582cc2a53e7c41ff6b7406013e6fbd10",
+   "workload": "core.async.for, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 832.7843322753906,
+   "after": 514.5508499145508,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/async_protocols.py",
+   "note": "128 batches, 5/5 wins, -38.21% elapsed, 2.30% control noise. Independent control 841.20 ns, CPython 83.61 ns. Maximum admitted background CPU 14.15%. The 64-iteration control varied more than the change. Both larger sizes cleared the floor. Retain historical instruction alerts. The integrated build has no resolved regression against the preceding measured build. Report SHA-256 30e3a390d06dab21840d1132190dba0eca17e998152479afe0fdfa129843fdf4."
+  }
+ ]
+}
