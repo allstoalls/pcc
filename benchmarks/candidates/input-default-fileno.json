@@ -1,0 +1,70 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "mechanism": {
+  "metric": "managed allocations in call_input per line",
+  "direction": "decrease",
+  "probe": "read the allocation counter on the unchanged stream workload and check default, overridden and shadowed fileno methods"
+ },
+ "hypothesis": "Avoid constructing the ignored UnsupportedOperation only for the selected bound implementation of _IOBase.fileno in input's terminal check. Leave all method selection and stream callbacks live. This body covers 1083 of 2523 samples. Retiring 65% of that work after allowing for the bound method check projects 27.91% less time. Its absolute limit leaves 9.62 times CPython. Expect at least two fewer managed objects net (the exception and its argument and initialization storage, less the method binding) and two fewer class lookups for exception construction.",
+ "issue": 334,
+ "paths": [
+  "pcc/frontends/python/codegen/call_expression_lowering.py",
+  "pcc/frontends/python/codegen/runtime_abi.py",
+  "pcc/runtime/py/py_obj_ops_dispatch.py",
+  "pcc/stdlib/_io.py"
+ ],
+ "commits": [
+  "66d9c43fc833230c2ea2baca15ecb9c442b3df64"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-30",
+   "workload": "call_input, 1024 iterations, pcc0 macOS arm64",
+   "metric": "managed allocations per iteration",
+   "before": 13.0078125,
+   "after": 12.0078125,
+   "note": "One net allocation avoided. The two native checks and 47 independently replayed declarations passed. This screen has no timing verdict.",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "94769fe53881312104a42bd968d5f327aceb0271",
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8227547733"
+  },
+  {
+   "date": "2026-12-31",
+   "workload": "closure_heavy, pcc0 macOS arm64",
+   "metric": "median retired instructions per launch",
+   "before": 15022610143,
+   "after": 15013045474,
+   "note": "Both exceed the historical best (1.59% and 1.52%) within 1% of each other. Keep the alert and original baseline. No extra regression above the resolution. All eight answers matched.",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "94769fe53881312104a42bd968d5f327aceb0271",
+   "verdict": "inconclusive",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8227547733"
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "94769fe53881312104a42bd968d5f327aceb0271",
+   "workload": "core.builtin.input, 1024, pcc0 macOS arm64, first warmup",
+   "metric": "ns per iteration",
+   "before": 4148.111218261719,
+   "after": 2118.474578857422,
+   "verdict": "ineligible",
+   "evidence": "https://github.com/allstoalls/pcc/issues/334#issuecomment-8229827412",
+   "note": "The warmup ran at 22.22% background CPU. The 420-second quiet admission budget expired with no measured pairs."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "f2bc6bb32737373f85639c53875364e9b6444b8b",
+   "trial": "94769fe53881312104a42bd968d5f327aceb0271",
+   "workload": "core.builtin.input, n=1024, pcc0 self, macOS arm64",
+   "metric": "ns per iteration",
+   "before": 4164.359539794922,
+   "after": 2091.392266845703,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_streams.py",
+   "note": "160 batches, 5/5 wins, -49.78% elapsed, 2.55% control noise. Independent control 4168.70 ns, CPython 247.98 ns. Maximum admitted background CPU 18.51%. All sizes won 5/5. Seven focused checks passed, including both pcc0 executable cases. The separate input parity test could not start on pcc1 because a current native compiler was unavailable. Historical instruction warnings retained. Report SHA-256 30b445654309aad7916c4ca9404deaf5f073b98b2a312b16f8f1a5e21d89242d."
+  }
+ ]
+}
