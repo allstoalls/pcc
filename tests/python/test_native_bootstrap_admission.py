@@ -203,7 +203,7 @@ def test_public_host_entry_rejects_owned_meson_before_child_process(tmp_path, en
 
 
 def test_public_host_console_installs_pure_package_and_reuses_cache(tmp_path):
-    """Real host console success; file-copy helpers are not a native build."""
+    """Real host console success: copying a pure package starts no process."""
     assert sys.implementation.name == "cpython"
     root = Path(__file__).resolve().parents[2]
     project = tmp_path / "demo"
@@ -216,41 +216,19 @@ def test_public_host_console_installs_pure_package_and_reuses_cache(tmp_path):
     (payload / "__init__.py").write_text(package_text, encoding="utf-8")
     cache = tmp_path / "cache"
     sites = [tmp_path / "site", tmp_path / "cached-site"]
-    commands = []
-    for index, site in enumerate(sites):
-        source = payload if index == 0 else cache / "demo"
-        expected = [
-            ["mkdir", "-p", str(site)],
-            ["rm", "-rf", str(site / "demo")],
-            ["cp", "-R", str(source), str(site)],
-        ]
-        if index == 0:
-            expected.extend([
-                ["mkdir", "-p", str(cache)],
-                ["rm", "-rf", str(cache / "demo")],
-                ["cp", "-R", str(payload), str(cache)],
-            ])
-        expected.append(["mkdir", "-p", str(cache / "demo")])
-        commands.append(expected)
-    allowed_path = tmp_path / "allowed-commands.json"
-    allowed_path.write_text(json.dumps(commands[0] + commands[1]), encoding="utf-8")
     probe = tmp_path / "probe"
     probe.mkdir()
     audit_log = tmp_path / "process-events.jsonl"
     entry_log = tmp_path / "entry.json"
     (probe / "sitecustomize.py").write_text(
         "import json, os, sys\n"
-        "with open(os.environ['PCC_ADMISSION_COMMANDS']) as stream:\n"
-        "    allowed = json.load(stream)\n"
         "def audit_process(event, args):\n"
         "    if event not in ('subprocess.Popen', 'os.system', 'os.exec', 'os.posix_spawn', 'os.fork', 'os.forkpty', 'os.spawn'):\n"
         "        return\n"
         "    command = list(args[1]) if event in ('subprocess.Popen', 'os.posix_spawn') else []\n"
-        "    accepted = command in allowed\n"
         "    with open(os.environ['PCC_ADMISSION_AUDIT'], 'a') as stream:\n"
-        "        stream.write(json.dumps({'event': event, 'command': command, 'accepted': accepted}) + '\\n')\n"
-        "    if not accepted:\n"
-        "        raise RuntimeError('unexpected process in pure-package host install')\n"
+        "        stream.write(json.dumps({'event': event, 'command': command}) + '\\n')\n"
+        "    raise RuntimeError('unexpected process in pure-package host install')\n"
         "sys.addaudithook(audit_process)\n",
         encoding="utf-8",
     )
@@ -267,7 +245,6 @@ def test_public_host_console_installs_pure_package_and_reuses_cache(tmp_path):
     environment.pop("PCC_TEST_COMPILER", None)
     environment.update(
         PYTHONPATH=os.pathsep.join((str(probe), str(root))),
-        PCC_ADMISSION_COMMANDS=str(allowed_path),
         PCC_ADMISSION_AUDIT=str(audit_log),
         PCC_ADMISSION_ENTRY=str(entry_log),
         PCC_TEST_NO_NATIVE_PROVISIONING="1",
@@ -301,7 +278,5 @@ def test_public_host_console_installs_pure_package_and_reuses_cache(tmp_path):
             assert record["build_report"]["build_ownership"] == "not-required"
             assert record["build_report"]["actions"] == []
             assert record["build_report"].get("build_compiler") is None
-    events = [json.loads(line) for line in audit_log.read_text(encoding="utf-8").splitlines()]
-    assert all(event["accepted"] for event in events), events
-    assert [event["command"] for event in events if event["event"] == "subprocess.Popen"] == commands[0] + commands[1]
+    assert not audit_log.exists(), audit_log.read_text(encoding="utf-8")
     assert not (project / "build").exists()
