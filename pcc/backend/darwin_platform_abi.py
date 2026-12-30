@@ -34,6 +34,8 @@ _cfgetispeed _cfgetospeed _cfsetispeed _cfsetospeed
 _tcflow _tcflush _tcgetattr _tcsendbreak _tcsetattr _ttyname_r _unlockpt
 _accept _bind _connect _getaddrinfo _freeaddrinfo _gai_strerror
 _gethostbyaddr _gethostbyname _gethostname _getnameinfo _getpeername
+_getprotobyname _getservbyname _getservbyport _hstrerror
+_if_freenameindex _if_indextoname _if_nameindex _if_nametoindex
 _getsockname _getsockopt _kevent _kqueue _listen _poll _recv _recvfrom
 _recvmsg _select _send _sendfile _sendmsg _sendto _sethostname _setsockopt
 _shutdown _socket _socketpair

@@ -12,6 +12,25 @@ HERE = Path(__file__).parent
 STDLIB = HERE.parent.parent / "pcc" / "stdlib"
 
 
+def test_darwin_inet_rules_leave_strict_conversion_unchanged():
+    spec = importlib.util.spec_from_file_location("_socket_inet", STDLIB / "_socket_inet.py")
+    inet = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(inet)
+    assert inet.read_ipv4(b"010.0.0.1") is None
+    assert inet.read_ipv4(b"010.0.0.1", True) == bytes((10, 0, 0, 1))
+    assert inet.read_loose(b"010.0.0.1", darwin=True) == bytes((8, 0, 0, 1))
+    assert inet.read_ipv4(b"1.2..4", True) is None
+    assert inet.read_ipv6(b"00000::ffff:001.2.3.4") is None
+    assert inet.read_ipv6(b"00000::ffff:001.2.3.4", True) == bytes(10) + b"\xff\xff\1\2\3\4"
+    assert inet.read_ipv6(b"11111::", True) is None
+    assert inet.read_loose(b"0x.1", darwin=True) == b"\0\0\0\1"
+    assert inet.read_loose(b"1.0x", darwin=True) is None
+    assert inet.read_loose(b"4294967297") is None
+    assert inet.read_loose(b"4294967297", darwin=True) == b"\0\0\0\1"
+    assert inet.read_loose(b"1.4294967297", darwin=True) is None
+    assert inet.read_loose(b"18446744073709551617.2.3.4", darwin=True) == b"\1\2\3\4"
+
+
 def _compile(name, folder, archive, monkeypatch):
     from pcc.frontends.python.pipeline import compile_python
 

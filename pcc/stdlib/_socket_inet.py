@@ -1,17 +1,20 @@
-"""Numeric Internet addresses as the GNU C library reads and writes them, for
-the systems whose own functions a program cannot call.
+"""Numeric Internet address conversion in PCC.
 
 Names are bytes, packed addresses are bytes in network order.
 """
 
 
-def read_ipv4(name):
+def read_ipv4(name, padded=False):
     """inet_pton(AF_INET): four decimal numbers, or None."""
     parts = name.split(b".")
     if len(parts) != 4:
         return None
     packed = []
     for part in parts:
+        # Darwin accepts leading zeros in decimal components, including
+        # the IPv4 tail of an IPv6 address. Empty components remain invalid.
+        if padded and part:
+            part = part.lstrip(b"0") or b"0"
         if not 1 <= len(part) <= 3 or len(part) > 1 and part[0] == 48:
             return None
         for digit in part:
@@ -24,7 +27,9 @@ def read_ipv4(name):
     return bytes(packed)
 
 
-def _group(text):
+def _group(text, padded=False):
+    if padded and text:
+        text = text.lstrip(b"0") or b"0"
     if not 1 <= len(text) <= 4:
         return -1
     for digit in text:
@@ -33,7 +38,7 @@ def _group(text):
     return int(text, 16)
 
 
-def read_ipv6(name):
+def read_ipv6(name, padded=False):
     """inet_pton(AF_INET6), or None."""
     groups = []
     gap = -1
@@ -52,13 +57,13 @@ def read_ipv6(name):
                 return None
             gap = len(groups)
         elif last and b"." in part:
-            packed = read_ipv4(part)
+            packed = read_ipv4(part, padded)
             if packed is None:
                 return None
             groups.append(packed[0] << 8 | packed[1])
             groups.append(packed[2] << 8 | packed[3])
         else:
-            number = _group(part)
+            number = _group(part, padded)
             if number < 0:
                 return None
             groups.append(number)
@@ -103,7 +108,7 @@ def write_ipv6(packed):
     return text
 
 
-def _number(text):
+def _number(text, darwin=False):
     """A number in decimal, octal or hexadecimal digits, or -1."""
     base = 10
     digits = b"0123456789"
@@ -116,13 +121,21 @@ def _number(text):
         digits = b"01234567"
     if not text:
         return -1
+    number = 0
     for digit in text:
         if digit not in digits:
             return -1
+        if darwin:
+            # BSD accumulates in an unsigned long before checking the
+            # width of each part. Do not use the host's integer text limit.
+            value = digit - 48 if digit <= 57 else (digit | 32) - 87
+            number = (number * base + value) & 0xffffffffffffffff
+    if darwin:
+        return number
     return int(text, base)
 
 
-def read_loose(name, rest=True):
+def read_loose(name, rest=True, darwin=False):
     """inet_aton(): up to four numbers, the last of which fills what is left.
     With ``rest``, anything may follow a white space."""
     if rest:
@@ -135,11 +148,14 @@ def read_loose(name, rest=True):
         return None
     value = 0
     for part in parts[:-1]:
-        number = _number(part)
+        # BSD accepts an empty hexadecimal prefix only before a dot.
+        number = 0 if darwin and part in (b"0x", b"0X") else _number(part, darwin)
         if not 0 <= number <= 255:
             return None
         value = value << 8 | number
-    number = _number(parts[-1])
+    number = _number(parts[-1], darwin)
+    if darwin and len(parts) == 1 and number >= 0:
+        number &= 0xffffffff
     bits = 8 * (5 - len(parts))
     if not 0 <= number < 1 << bits:
         return None

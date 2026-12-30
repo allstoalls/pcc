@@ -55,6 +55,11 @@ unless the symbol has an explicit provider such as the main program or a
 requested framework. Classify calls by what they do on that target. A Linux
 implementation of `read` does not make `read` a C library fallback on Darwin.
 
+Darwin supplies the host, protocol and service databases, resolver error
+messages and network interface names. The [socket adapter](../pcc/stdlib/_socket_darwin.py)
+uses those named OS services. PCC [parses and formats numeric addresses](../pcc/stdlib/_socket_inet.py)
+itself, including Darwin's padded decimal components and legacy IPv4 numbers.
+
 PCC Python extensions must bind their C services to the loading program's
 runtime. Check each symbol's provider and the executable's exports as well as
 loaded libraries. Audit runtime symbol lookups in source separately. Foreign

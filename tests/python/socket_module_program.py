@@ -23,13 +23,15 @@ for call in (socket.htons, socket.ntohs, socket.htonl, socket.ntohl):
         show(call, value)
     refused(call)
 for value in ("127.0.0.1", "1.2", "1", "0x7f.1", "1.2.3.4 ", "1.2.3.4 x", "256.1.1.1", "", "010.1", b"1.2.3.4", 1,
+              "010.0.0.1", "0x.1", "1.0x", "4294967297", "1.4294967297", "18446744073709551617.2.3.4",
               "a\0b", "::1", "\u00e9"):
     show(socket.inet_aton, value)
 for value in (b"\1\2\3\4", b"123", bytearray(b"1234"), "abcd"):
     show(socket.inet_ntoa, value)
 print(socket.inet_ntoa(memoryview(b"01234")[1:]))
 for family in (socket.AF_INET, socket.AF_INET6, 99, "x"):
-    for value in ("127.0.0.1", "::1", "::ffff:1.2.3.4", "1", "::1::", "a\0", b"::1", "1:2:3:4:5:6:7:8", "::1.2.3.256"):
+    for value in ("127.0.0.1", "::1", "::ffff:1.2.3.4", "1", "::1::", "a\0", b"::1", "1:2:3:4:5:6:7:8", "::1.2.3.256",
+                  "010.0.0.1", "0.1..2", "::ffff:001.2.3.4", "00000::1", "11111::"):
         show(socket.inet_pton, family, value)
     for value in (b"1234", b"0123456789abcdef", b"", bytes(16), bytes(15) + b"\1", bytes(10) + b"\xff\xff\1\2\3\4",
                   bytes(12) + b"\1\2\3\4", "a"):

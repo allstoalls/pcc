@@ -2,6 +2,7 @@
 Linux does not have, and the name service of libSystem.
 """
 import _posixcall as _k
+import _socket_inet as _inet
 from _thread import allocate_lock as _allocate_lock
 from pcc.extern import (
     c_int as _c_int, c_rawptr as _c_rawptr, c_uint32 as _c_uint32, c_void as _c_void, extern as _extern,
@@ -229,9 +230,6 @@ _WIDE_OPTIONS_FAMILY = -1
 _EAI_SYSTEM_ERROR = EAI_SYSTEM
 _GET_CONTROL_INFO = 0xC0644E03  # CTLIOCGINFO
 
-_inet_pton = _extern("inet_pton", (_c_int, _c_rawptr, _c_rawptr), _c_int)
-_inet_ntop = _extern("inet_ntop", (_c_int, _c_rawptr, _c_rawptr, _c_uint32), _c_rawptr)
-_inet_aton = _extern("inet_aton", (_c_rawptr, _c_rawptr), _c_int)
 _gai_strerror = _extern("gai_strerror", (_c_int,), _c_rawptr)
 _hstrerror = _extern("hstrerror", (_c_int,), _c_rawptr)
 _freeaddrinfo = _extern("freeaddrinfo", (_c_rawptr,), _c_void)
@@ -269,24 +267,15 @@ def _sockaddr_family(data):
 
 def _pton(family, name):
     """The packed address of a numeric one, or None."""
-    packed = _stack_alloc(16)
-    if _inet_pton(family, _k.bytes_address(name), packed) != 1:
-        return None
-    return _k.new_bytes(packed, 4 if family == AF_INET else 16)
+    return _inet.read_ipv4(name, True) if family == AF_INET else _inet.read_ipv6(name, True)
 
 
 def _ntop(family, packed):
-    text = _stack_alloc(48)
-    if _ptr_is_null(_inet_ntop(family, _k.bytes_address(packed), text, 48)):
-        _k.fail(-_last_error())
-    return _k.new_bytes(text, _strlen(text)).decode("ascii")
+    return _inet.write_ipv4(packed) if family == AF_INET else _inet.write_ipv6(packed)
 
 
 def _aton(name):
-    packed = _stack_alloc(4)
-    if _inet_aton(_k.bytes_address(name), packed) == 0:
-        return None
-    return _k.new_bytes(packed, 4)
+    return _inet.read_loose(name, darwin=True)
 
 
 def _check_other_family(family, protocol):

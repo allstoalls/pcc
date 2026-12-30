@@ -244,6 +244,20 @@ class ExtensionSymbolTests(unittest.TestCase):
         with self.assertRaisesRegex(BackendUnavailable, "___error"):
             _shared_image([weak], export_symbols=("_PyInit_demo",))
 
+    def test_darwin_socket_services_are_distinct_from_address_conversion(self):
+        services = ("_getprotobyname", "_getservbyname", "_getservbyport", "_hstrerror",
+                    "_if_nameindex", "_if_freenameindex", "_if_nametoindex", "_if_indextoname")
+        with patch.object(macho_exec, "_libsystem_exports_symbol", return_value=True):
+            for name in services:
+                image = macho_exec.link_executable([_unit("_main", name)])
+                self.assertEqual(_imports(image)[name][:2], (1, False))
+            for name in ("_inet_aton", "_inet_ntop", "_inet_pton", "_if_unlisted"):
+                with self.subTest(name=name), self.assertRaisesRegex(LinkError, name):
+                    macho_exec.link_executable([_unit("_main", name)])
+        with patch.object(macho_exec, "_libsystem_exports_symbol", return_value=False):
+            with self.assertRaisesRegex(LinkError, "not exported"):
+                macho_exec.link_executable([_unit("_main", services[0])])
+
     def test_darwin_nonlocal_jumps_are_resolved_before_system_lookup(self):
         from pcc.backend.darwin_platform_abi import DARWIN_SYSTEM_ABI
 
