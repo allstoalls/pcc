@@ -1,5 +1,6 @@
 """Offline controls for the M1–M7 self-build comparison. No bootstrap here."""
 import json
+import shutil
 import tarfile
 from types import SimpleNamespace
 
@@ -57,6 +58,87 @@ def test_complete_pair_includes_barrier_and_distinguishes_cpu_time(run):
     assert report["cpu_delta_ms"] == 10000
     assert report["stage1"]["compile_ms"] > report["stage2"]["compile_ms"]
     assert report["workers"]["matching_ir_counts"] == 1
+
+
+def _seal_runs(run, observations):
+    root = run.parent
+    (root / "source").mkdir()
+    (root / "source/input.py").write_text("pass")
+    (root / "runtime").mkdir()
+    for suffix in ("", ".provenance.json", ".capi_syms"):
+        (root / "runtime" / (pair.RUNTIME + suffix)).write_bytes(b"runtime")
+    inputs = dict(revision="a" * 40, **pair._inputs(root))
+    pair._write(root / "inputs.json", inputs)
+    for sample in range(2, len(observations) + 1):
+        copy = root / f"pair-{sample}"
+        shutil.copytree(run, copy)
+        for path in copy.rglob("*.json"):
+            path.write_text(path.read_text().replace("pair-1", copy.name))
+    for number, (delta, busy, peak) in enumerate(observations, 1):
+        folder = root / f"pair-{number}"
+        load = pair.perf_host_load.HostLoad()
+        load.cores = 10
+        for label in ("before", "pair", "stage1", "stage2"):
+            active = 3 if label == "stage2" and busy else 1
+            window = dict(seconds=3, busy_cores=active, benchmark_cores=0, background_percent=10 * active)
+            load.windows.append(dict(window, case=label))
+            if label.startswith("stage"):
+                path = folder / "profile" / (label + ".result.json")
+                result = json.loads(path.read_text())
+                if label == "stage2":
+                    result["wall_ms"] = 1009 + delta
+                    result["compile_wall_ms"] = result["wall_ms"] - result["publish_barrier_ms"]
+                path.write_text(json.dumps(dict(result, host_load=window)))
+        guard = folder / "images/stage2.compile-process/result.json"
+        guard.write_text(json.dumps(dict(json.loads(guard.read_text()), peak_tree_rss_bytes=peak)))
+        evidence = pair._load_record([1, 2, 3], load)
+        pair._write(folder / "load.json", evidence)
+        pair._write(folder / "pair.json", dict(pair.summarize(folder), inputs=inputs, load=evidence))
+
+
+def test_review_rechecks_every_run_without_bootstrapping(run, monkeypatch, capsys):
+    _seal_runs(run, [(9, False, 29999), (-900, True, 29999),
+                     (-19, False, 30001), (0, False, 30000)])
+    monkeypatch.setattr(pair, "measure", lambda *_: pytest.fail("review launched a compiler"))
+    monkeypatch.setattr(pair.sys, "argv", ["pair", str(run.parent), "--review"])
+    pair.main()
+    checked = json.loads(capsys.readouterr().out)
+    assert [r["eligible"] for r in checked["samples"]] == [True, False, True, True]
+    assert checked["median_delta_ms"] == 0
+    assert checked["eligible"] == checked["within_500s"] == 3
+    assert checked["not_slower"] == checked["peak_not_higher"] == 2
+    assert checked["all_three"] == 1
+    assert checked == pair.review(run.parent)
+
+
+def test_review_has_no_median_when_all_observations_are_busy(run):
+    _seal_runs(run, [(-900, True, 20000)])
+    checked = pair.review(run.parent)
+    assert checked["eligible"] == checked["not_slower"] == checked["all_three"] == 0
+    assert checked["median_delta_ms"] is None
+
+
+@pytest.mark.parametrize("fault", ["source", "incomplete", "load", "elapsed", "clock", "image"])
+def test_review_rejects_changed_inputs_and_evidence(run, fault):
+    _seal_runs(run, [(0, False, 30000)])
+    if fault == "source":
+        (run.parent / "source/input.py").write_text("other")
+    elif fault == "incomplete":
+        (run.parent / "pair-2").mkdir()
+    elif fault == "image":
+        (run / "images/pcc1").write_bytes(b"changed")
+    else:
+        path = run / ("pair.json" if fault == "elapsed" else "load.json")
+        result = json.loads(path.read_text())
+        if fault == "load":
+            result["timing_eligible"] = False
+        elif fault == "clock":
+            result["windows"][1]["seconds"] = 0.2
+        else:
+            result["wall_delta_ms"] -= 1
+        path.write_text(json.dumps(result))
+    with pytest.raises(ValueError):
+        pair.review(run.parent)
 
 
 def test_a_busy_preflight_only_permits_diagnostics(monkeypatch, capsys):

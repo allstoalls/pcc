@@ -8,9 +8,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 from pathlib import Path
 import shutil
+from statistics import median
 import subprocess
 import sys
 import tarfile
@@ -201,6 +203,80 @@ def _include_stage_loads(run, load):
         load.windows.append(dict(row, case=label))
 
 
+def _review_load(run, total_ms):
+    """Derive eligibility again from the recorded pair and per-stage clocks."""
+    record = json.loads((run / "load.json").read_bytes())
+    windows = record["windows"]
+    require([w["case"] for w in windows] == ["before", "pair", "stage1", "stage2"],
+            "expected the preflight, pair and both stage windows")
+    load = perf_host_load.HostLoad()
+    load.cores = record["logical_cpus"]
+    require(type(load.cores) is int and load.cores > 0, "invalid CPU count")
+    load.windows = windows[:2]
+    _include_stage_loads(run, load)
+    for w in load.windows:
+        value = w.get("background_percent")
+        if value is None:
+            continue
+        seconds = w["seconds"]
+        busy, own = w["busy_cores"], w["benchmark_cores"]
+        require(all(type(v) in (float, int) and math.isfinite(v) for v in (seconds, busy, own, value))
+                and seconds >= 0.1 and 0 <= busy <= load.cores and own >= 0
+                and math.isclose(value, max(0, busy - own) * 100 / load.cores)
+                and (w["case"] != "pair" or seconds * 1000 >= total_ms - 2),
+                "invalid background CPU reading or uncovered pair")
+    preflight = record["preflight"]
+    require(isinstance(preflight, list) and all(
+        type(v) in (float, int) and 0 <= v <= 100 for v in preflight
+    ), "invalid quiet readings")
+    checked = _load_record(preflight, load)
+    require(record == checked, "load evidence differs from the stage clocks")
+    return checked
+
+
+def review(directory):
+    """Read every numbered run, including busy attempts, without executing it."""
+    directory = directory.resolve(strict=True)
+    inputs = json.loads((directory / "inputs.json").read_bytes())
+    require(inputs == dict(revision=inputs["revision"], **_inputs(directory)), "frozen inputs changed")
+    runs = sorted((p for p in directory.glob("pair-*") if p.name[5:].isdecimal()),
+                  key=lambda p: int(p.name[5:]))
+    require(runs, "no numbered bootstrap runs")
+    identity = None
+    rows = []
+    for run in runs:
+        number = int(run.name[5:])
+        require(number > 0 and run.name == f"pair-{number}" and not run.is_symlink()
+                and (run / "pair.json").is_file(), f"incomplete or indirect observation {run.name}")
+        result = summarize(run)
+        a, b = result["stage1"], result["stage2"]
+        workers = result["workers"]
+        load = _review_load(run, a["wall_ms"] + b["wall_ms"])
+        original = json.loads((run / "pair.json").read_bytes())
+        require(original == dict(result, inputs=inputs, load=load), f"observation changed at {run.name}")
+        stages = [workers["stage1"], workers["stage2"]]
+        current = dict(image=a["image_sha256"], modules=a["modules"], target=stages[0]["target"],
+                       routes=[s["routes"] for s in stages], logical_cpus=load["logical_cpus"])
+        if identity is None:
+            identity = current
+        require(identity == current, "compiler, module count, route or machine differs between runs")
+        retried = any(s.get("worker_window", {}).get("attempts", {}).get("cancel") for s in stages)
+        rows.append(dict(sample=number, pair_sha256=sha(run / "pair.json"),
+                         load_status=load["status"], max_background_percent=load["max_background_percent"],
+                         retried=retried, eligible=load["timing_eligible"] and not retried,
+                         stage1_ms=a["wall_ms"], stage2_ms=b["wall_ms"], delta_ms=result["wall_delta_ms"],
+                         cpu_delta_ms=result["cpu_delta_ms"], stage1_peak_bytes=a["compile_tree_rss_bytes"],
+                         stage2_peak_bytes=b["compile_tree_rss_bytes"]))
+    valid = [r for r in rows if r["eligible"]]
+    checks = [(r["delta_ms"] <= 0, max(r["stage1_ms"], r["stage2_ms"]) <= 500000,
+               r["stage2_peak_bytes"] <= r["stage1_peak_bytes"]) for r in valid]
+    return dict(schema="pcc.self_compile_review.v1", inputs=inputs, identity=identity, samples=rows,
+                eligible=len(valid), not_slower=sum(c[0] for c in checks),
+                within_500s=sum(c[1] for c in checks), peak_not_higher=sum(c[2] for c in checks),
+                all_three=sum(all(c) for c in checks),
+                median_delta_ms=median(r["delta_ms"] for r in valid) if valid else None)
+
+
 def measure(directory, sample):
     directory = directory.resolve()
     require(not directory.is_relative_to(ROOT) and sample > 0, "use an external directory and positive sample")
@@ -243,9 +319,14 @@ def measure(directory, sample):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    parser.add_argument("--sample", type=int, default=1)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--sample", type=int, default=1)
+    mode.add_argument("--review", action="store_true", help="audit all numbered observations offline")
     args = parser.parse_args()
     try:
+        if args.review:
+            print(json.dumps(review(args.directory), indent=2, sort_keys=True, allow_nan=False))
+            return
         report = measure(args.directory, args.sample)
     except (OSError, subprocess.SubprocessError, ValueError, TypeError, KeyError) as error:
         parser.error(str(error))

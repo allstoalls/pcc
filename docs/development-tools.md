@@ -182,6 +182,21 @@ pair cannot attribute a speedup. This route checks the two compiler images
 and per-module IR counts. Use separate split-host evidence below for
 individual PIDX and PCO byte comparisons.
 
+Review every numbered run in the same directory without building anything.
+
+```sh
+uv run --frozen python -m scripts.research.measure_bootstrap_pair "$PAIR" --review
+```
+
+The review checks the frozen source and runtime, reads the stage guards,
+recomputes worker totals, hashes both images and rechecks the load windows.
+It rejects an incomplete or changed run. It lists busy and retried runs
+but excludes them from the median paired difference and all three counts.
+`not_slower` counts Stage2 times at or below Stage1. `within_500s` counts
+pairs where both times meet 500 seconds. `peak_not_higher` compares the
+compile tree peaks. `all_three` requires the same pair to meet all three
+targets. A series on one revision cannot attribute a gain to a change.
+
 ### Select frontend workers for a profile
 
 Use the two completed compile logs of the ordinary pair. Set `COUNT` to
