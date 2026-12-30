@@ -996,6 +996,24 @@ def py_func_get_code_metadata(func):
     return code
 
 
+def _keep_member(func, name, value) -> int:
+    """Keep ``value`` as the function's own member ``name``; 0, or -1 with an
+    exception."""
+    members = pcc_gc_load_ptr(func, ptr_add(func, 88))
+    if ptr_is_null(members) != 0:
+        members = py_dict_new()
+        if ptr_is_null(members) != 0:
+            return -1
+        pcc_gc_store_ptr(func, ptr_add(func, 88), members)
+        py_decref(members)
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return -1
+    py_dict_set(members, key, value)
+    py_decref(key)
+    return -1 if py_err_occurred() != 0 else 0
+
+
 @c_abi_export("py_func_get_defaults_metadata")
 def py_func_get_defaults_metadata(func):
     if ptr_is_null(func) or is_tagged_int(func):
@@ -1107,7 +1125,7 @@ def py_func_get_defaults_metadata(func):
     py_decref(has_defaults)
     py_decref(defaults)
     py_decref(signature)
-    if py_obj_setattr(func, cstr("__defaults__"), out) != 0:
+    if _keep_member(func, cstr("__defaults__"), out) != 0:
         py_decref(out)
         return null()
     return out
@@ -1263,10 +1281,109 @@ def py_func_get_kwdefaults_metadata(func):
     py_decref(signature)
     if ptr_is_null(out):
         return null()
-    if py_obj_setattr(func, cstr("__kwdefaults__"), out) != 0:
+    if _keep_member(func, cstr("__kwdefaults__"), out) != 0:
         py_decref(out)
         return null()
     return out
+
+
+def _fill_new_defaults(signature, value, keywords: int, has_defaults, defaults) -> None:
+    """Items 3 and 4 of another signature like ``signature``, whose calls fill
+    in ``value`` (py_func_set_defaults). They are new and hold nothing yet."""
+    names = _tuple_borrow_known(signature, 1)
+    kinds = _tuple_borrow_known(signature, 2)
+    count: int = py_tuple_len(kinds)
+    given: int = 0
+    if keywords == 0 and _is_tuple(value) != 0:
+        given = py_tuple_len(value)
+    # The last parameters that take a positional argument get the defaults.
+    first: int = 0 - given
+    index: int = 0
+    while index < count:
+        if py_int_value_i64(_tuple_borrow_known(kinds, index)) < 2:
+            first = first + 1
+        index = index + 1
+    place: int = 0
+    index = 0
+    while index < count:
+        kind: int = py_int_value_i64(_tuple_borrow_known(kinds, index))
+        flag = _tuple_borrow_known(_tuple_borrow_known(signature, 3), index)
+        default = _tuple_borrow_known(_tuple_borrow_known(signature, 4), index)
+        found = null()
+        if (kind < 2 and keywords == 0) or (kind == 2 and keywords != 0):
+            if kind < 2:
+                if place >= first:
+                    found = _tuple_borrow_known(value, place - first)
+                    py_incref(found)
+                place = place + 1
+            elif _is_dict(value) != 0:
+                found = py_dict_get(value, _tuple_borrow_known(names, index))
+            flag = global_load_ptr("py_False")
+            default = global_load_ptr("py_None")
+            if ptr_is_null(found) == 0:
+                flag = global_load_ptr("py_True")
+                default = found
+        py_tuple_set_item(has_defaults, index, flag)
+        py_tuple_set_item(defaults, index, default)
+        if ptr_is_null(found) == 0:
+            py_decref(found)
+        index = index + 1
+
+
+@c_abi_export("py_func_set_defaults")
+def py_func_set_defaults(func, value, keywords: int) -> int:
+    """Let the calls of ``func`` fill in ``value``: its new ``__defaults__``, a
+    tuple, or with ``keywords`` its ``__kwdefaults__``, a dict. None takes
+    them away. 0, or -1 with an exception.
+
+    Nothing writes to a signature, so the function gets another one. A call
+    that took defaults from the old one holds it (_vector_call_bound)."""
+    if ptr_eq(value, global_load_ptr("py_None")) == 0:
+        if keywords == 0 and _is_tuple(value) == 0:
+            _func_type_error(cstr("__defaults__ must be set to a tuple object"))
+            return -1
+        if keywords != 0 and _is_dict(value) == 0:
+            _func_type_error(cstr("__kwdefaults__ must be set to a dict object"))
+            return -1
+    captures = pcc_gc_load_ptr(func, ptr_add(func, 64))
+    if _is_tuple(captures) == 0 or py_tuple_len(captures) != 2:
+        return 0
+    signature = _tuple_borrow_known(captures, 1)
+    if _signature_valid(signature) == 0:
+        return 0
+    count: int = py_tuple_len(_tuple_borrow_known(signature, 2))
+    size: int = py_tuple_len(signature)
+    has_defaults = py_tuple_new(count)
+    defaults = py_tuple_new(count)
+    fresh = py_tuple_new(size)
+    pair = py_tuple_new(2)
+    status: int = -1
+    if ptr_is_null(has_defaults) == 0 and ptr_is_null(defaults) == 0 and ptr_is_null(fresh) == 0 and ptr_is_null(pair) == 0:
+        _fill_new_defaults(signature, value, keywords, has_defaults, defaults)
+        index: int = 0
+        while index < size:
+            part = _tuple_borrow_known(signature, index)
+            if index == 3:
+                part = has_defaults
+            elif index == 4:
+                part = defaults
+            py_tuple_set_item(fresh, index, part)
+            index = index + 1
+        py_tuple_set_item(pair, 0, _tuple_borrow_known(captures, 0))
+        py_tuple_set_item(pair, 1, fresh)
+        if py_err_occurred() == 0:
+            pcc_gc_store_ptr(func, ptr_add(func, 64), pair)
+            status = 0
+    _drop_made(has_defaults)
+    _drop_made(defaults)
+    _drop_made(fresh)
+    _drop_made(pair)
+    return status
+
+
+def _drop_made(made) -> None:
+    if ptr_is_null(made) == 0:
+        py_decref(made)
 
 
 @c_abi_export("py_func_redefine")
@@ -3483,6 +3600,11 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot
     owned: int = 0
     named: int = 1 if _is_none_or_null(kwargs) == 0 else 0
     filled: int = 0
+    # What the frame borrows from the signature stays when somebody gives the
+    # function other defaults while the call runs (py_func_set_defaults).
+    held: int = 1 if given < arity and ptr_is_null(snapshot) != 0 else 0
+    if held != 0 and pcc_gc_retain_alone(captures) == 0:
+        py_incref(captures)
     if given < arity and named == 0 and count == 0:
         filled = _vector_plain_defaults(frame, captures, given, arity)
     if filled == 0 and (given < arity or named != 0 or count > 0):
@@ -3496,6 +3618,8 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot
         owned = _vector_bind_rest(frame, captures, given, arity, kwargs, words, count, rest)
         if owned < 0:
             pcc_gc_frame_leave(frame)
+            if held != 0:
+                py_decref(captures)
             if py_err_occurred() != 0:
                 # A key is no string, its own comparison raised, or memory
                 # ran out: that is the call's outcome.
@@ -3506,6 +3630,8 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot
     if owned != 0:
         _vector_finish_owned(frame, owned, entry_name, result)
     pcc_gc_frame_leave(frame)
+    if held != 0:
+        py_decref(captures)
     if ptr_is_null(result) != 0:
         _func_runtime_error_if_unset(
             entry_name, cstr("compiled native function returned NULL without exception"))

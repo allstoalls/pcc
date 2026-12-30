@@ -567,12 +567,16 @@ def _run(tmp_path, program, archive):
 
 
 def test_a_function_keeps_its_captures_pair():
-    """The vector frame borrows from the pair, so nothing may replace it."""
+    """The vector frame borrows from the pair, so nothing but new defaults replaces it.
+
+    A call that takes a default holds the pair until it ends.
+    """
     runtime = Path(__file__).resolve().parents[2] / "pcc" / "runtime" / "py"
     writes = re.compile(r"(?:pcc_gc_store_(?:field_)?ptr\w*\([^\n]*ptr_add\((?:fn|func|function|method|original), 64\)"
                         r"|store_ptr\((?:fn|func|function|method|original), 64,)[^\n]*")
     found = {line for path in sorted(runtime.glob("py_*.py")) for line in writes.findall(path.read_text())}
-    assert found == {"store_ptr(fn, 64, null())", "pcc_gc_store_ptr(fn, ptr_add(fn, 64), captures)"}
+    assert found == {"store_ptr(fn, 64, null())", "pcc_gc_store_ptr(fn, ptr_add(fn, 64), captures)",
+                     "pcc_gc_store_ptr(func, ptr_add(func, 64), pair)"}
 
 
 @pytest.mark.integration

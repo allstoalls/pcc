@@ -32,7 +32,7 @@ PINS={
                        '_call_with_tuple_of_roots':'f0a108c8ba36bc89cf048ea1088f8999015f89d6228ab6fb4a1fe39aaa8e6269'},
  'py_inherited_members.py':{'pcc_inherited_member_call_roots':'9fd3d3b4c2c7a1c2bce51f0aecfb71c0f04e26327cfe191094bb07abc966163e'},
  'py_func.py':{'py_func_try_vector_call_method_roots':'c5a1772a24b3e8f774944db579ab260ada227cd604cc0cb51872a055d71d0b8c',
-               '_vector_call_bound':'f5642d7db262e7278f9019a4a1ba9ec53d58e85a8b6cb270fccc44ac4d0ac125'},
+               '_vector_call_bound':'5fc4d3c7d6a05050f3a10c88a588469f15939647816ae477e70753829923330a'},
  'py_obj.py':{'pcc_gc_store_root':'ce5d1fca4d51121bc65c304d8c96f1a16b2d8d8739c4ae449dc26c13cbc876df',
               'pcc_gc_publish_owned_root':'12ed7635b3136f3a644966466265e8140057b90ba0f683bbcef743b18ebcb2b3',
               'pcc_gc_root_move':'039ecabdf1ad1e8a942649b6e9dc60c41031e55199f8b245d4f41d9d0e8722d3',

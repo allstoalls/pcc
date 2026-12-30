@@ -522,6 +522,7 @@ py_coroutine_body = extern("py_coroutine_body", (c_ptr,), c_ptr)
 py_frame_suspended = extern("py_frame_suspended", (c_ptr, c_int64, c_ptr), c_ptr)
 py_frame_running = extern("py_frame_running", (c_ptr,), c_ptr)
 py_func_set_code = extern("py_func_set_code", (c_ptr, c_ptr), c_int64)
+py_func_set_defaults = extern("py_func_set_defaults", (c_ptr, c_ptr, c_int64), c_int64)
 py_func_closure = extern("py_func_closure", (c_ptr,), c_ptr)
 py_func_globals = extern("py_func_globals", (c_ptr,), c_ptr)
 py_class_metaclass = extern("py_class_metaclass", (c_ptr,), c_ptr)
@@ -8148,6 +8149,10 @@ def pcc_obj_setattr_by_record(o, name, v, site) -> int:
             return py_annotations_store(_func_member_dict(o, 1), name, v, 1)
         if _cstr_is_dunder_code(name) != 0:
             return py_func_set_code(o, v)
+        if _cstr_is_dunder_defaults(name) != 0 and py_func_set_defaults(o, v, 0) != 0:
+            return -1
+        if strcmp(name, cstr("__kwdefaults__")) == 0 and py_func_set_defaults(o, v, 1) != 0:
+            return -1
         if load_i8(name, 0) != 95 and _func_type_tag(o) == -4:
             return _no_dict_setattr_error(o, cstr("builtin_function_or_method"), name)
         if _type_of(v) != PY_TYPE_STR and _func_name_must_be_str(o, name, v) != 0:
@@ -8260,13 +8265,15 @@ def _func_delattr(o, name) -> int:
     """Delete ``name`` from the dict of function ``o`` where
     py_obj_setattr keeps it: CPython's AttributeError when it is not
     there, and its TypeError for a name and ``__dict__`` itself. A function
-    without ``__module__`` or ``__doc__`` has None for it."""
+    without ``__module__``, ``__doc__`` or defaults has None for them."""
     if _cstr_is_dunder_dict(name) != 0:
         py_raise_owned(py_exc_new(3, cstr("cannot delete __dict__")))
         return -1
     if _func_name_must_be_str(o, name, null()) != 0:
         return -1
-    if _func_type_tag(o) == PY_TYPE_FUNC and (strcmp(name, cstr("__module__")) == 0 or _cstr_is_dunder_doc(name) != 0):
+    if _func_type_tag(o) == PY_TYPE_FUNC and (
+            strcmp(name, cstr("__module__")) == 0 or _cstr_is_dunder_doc(name) != 0
+            or _cstr_is_dunder_defaults(name) != 0 or strcmp(name, cstr("__kwdefaults__")) == 0):
         return py_obj_setattr(o, name, global_load_ptr("py_None"))
     if py_annotations_name(name) != 0:
         return py_annotations_store(_func_member_dict(o, 1), name, null(), 1)
