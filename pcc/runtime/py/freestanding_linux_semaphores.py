@@ -1,11 +1,11 @@
-"""POSIX semaphores of static Linux programs, over futexes.
+"""POSIX semaphores and named shared memory of static Linux programs.
 
 A semaphore has glibc's layout, so that a process with glibc can share a named
 one: the low half of the first word is the value, and its high half counts the
 threads that wait. A named semaphore is the file ``/dev/shm/sem.NAME``. It
 appears there complete, because a file without a name is written first and then
 linked. Opening a name twice gives two mappings of one semaphore, where glibc
-returns the first address again.
+returns the first address again. Shared memory is the file ``/dev/shm/NAME``.
 """
 
 from pcc import i64
@@ -24,7 +24,7 @@ _SIZE = 32
 _WAITER = 4294967296
 _VALUE_MASK = 4294967295
 _VALUE_MAX = 2147483647
-_NAME_MAX = 251  # what "sem." leaves of a file name
+_NAME_MAX = 255
 _CREATE = 64
 _EXCLUSIVE = 128
 _HERE = -100  # AT_FDCWD
@@ -125,9 +125,13 @@ def sem_wait(semaphore: c_ptr) -> i64:
 
 
 @c_abi_export("pcc_linux_semaphore_path")
-def _path(name: c_ptr, path: c_ptr) -> i64:
-    """Write the file name of a semaphore; an error number, or 0."""
-    prefix = cstr("/dev/shm/sem.")
+def _path(name: c_ptr, path: c_ptr, semaphore: i64) -> i64:
+    """Write the file name of a semaphore or of shared memory; an error number, or 0."""
+    prefix = cstr("/dev/shm/")
+    limit: i64 = _NAME_MAX
+    if semaphore != 0:
+        prefix = cstr("/dev/shm/sem.")
+        limit = _NAME_MAX - 4
     length: i64 = 0
     while load_i8(prefix, length) != 0:
         store_i8(path, length, load_i8(prefix, length))
@@ -135,9 +139,7 @@ def _path(name: c_ptr, path: c_ptr) -> i64:
     start: i64 = 1 if load_i8(name, 0) == 47 else 0
     index: i64 = 0
     while load_i8(name, start + index) != 0:
-        if index >= _NAME_MAX:
-            return 36
-        if load_i8(name, start + index) == 47:
+        if index >= limit or load_i8(name, start + index) == 47:
             return 22
         store_i8(path, length + index, load_i8(name, start + index))
         index = index + 1
@@ -201,7 +203,7 @@ def _create(path: c_ptr, mode: i64, value: i64) -> i64:
 def sem_open(name: c_ptr, flags: i64, mode: i64, value: i64) -> c_ptr:
     """C declares the last two with an ellipsis; both ABIs pass them alike."""
     path = stack_alloc(272)
-    result: i64 = 0 - _path(name, path)
+    result: i64 = 0 - _path(name, path, 1)
     if result == 0 and flags & _CREATE != 0 and value > _VALUE_MAX:
         result = -22
     attempts: i64 = 0
@@ -233,10 +235,39 @@ def sem_close(semaphore: c_ptr) -> i64:
 
 @c_abi_typed_export("sem_unlink", "i32", ("ptr",))
 def sem_unlink(name: c_ptr) -> i64:
+    return _unlink(name, 1)
+
+
+@c_abi_export("pcc_linux_shared_name_unlink")
+def _unlink(name: c_ptr, semaphore: i64) -> i64:
     path = stack_alloc(272)
-    result: i64 = 0 - _path(name, path)
-    if result == 0:
+    result: i64 = -2  # a name that no file can have
+    if _path(name, path, semaphore) == 0:
         result = _call(263, 35, _HERE, ptr_to_int(path), 0, 0, 0, 0)
+    if result == -1:
+        result = -13  # another user's file in the sticky directory
     if result < 0:
         return _failure(0 - result)
     return 0
+
+
+@c_abi_typed_export("shm_open", "i32", ("ptr", "i32", "u32"))
+def shm_open(name: c_ptr, flags: i64, mode: i64) -> i64:
+    path = stack_alloc(272)
+    result: i64 = 0 - _path(name, path, 0)
+    if result == 0:
+        # with O_CLOEXEC and O_NOFOLLOW, whose bit differs
+        access: i64 = flags | 524288 | 131072
+        if load_i8(target_platform_machine(), 0) == 97:
+            access = flags | 524288 | 32768
+        result = _call(257, 56, _HERE, ptr_to_int(path), access, mode, 0, 0)
+        if result == -21:
+            result = -22
+    if result < 0:
+        return _failure(0 - result)
+    return result
+
+
+@c_abi_typed_export("shm_unlink", "i32", ("ptr",))
+def shm_unlink(name: c_ptr) -> i64:
+    return _unlink(name, 0)

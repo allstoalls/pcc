@@ -48,7 +48,7 @@ _NAMES = """
     rewind rewinddir rindex rint rintf rmdir round roundf scalbln scalblnf scalbn scalbnf scanf
     sched_yield select sem_close sem_destroy sem_getvalue sem_init sem_open sem_post sem_timedwait
     sem_trywait sem_unlink sem_wait send setbuf setenv setitimer setlocale setpgid setrlimit
-    setsockopt setvbuf shutdown sigaction sigaddset sigdelset sigemptyset sigfillset sigismember
+    setsockopt setvbuf shm_open shm_unlink shutdown sigaction sigaddset sigdelset sigemptyset sigfillset sigismember
     signal sigpending sigprocmask sigsuspend sin sinf sinh sinhf sleep snprintf socket sprintf sqrt
     sqrtf srand sscanf stat stderr stdin stdout stpcpy stpncpy strcasecmp strcasestr strcat strchr
     strchrnul strcmp strcoll strcpy strcspn strdup strerror strerror_r strftime strlcat strlcpy

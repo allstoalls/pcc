@@ -45,8 +45,8 @@ if len(sys.argv) > 1:
 
 @pytest.mark.parametrize("machine,target", ((EM_X86_64, "x86_64-unknown-linux-gnu"), (EM_AARCH64, "aarch64-unknown-linux-gnu")))
 def test_shared_libraries_get_every_semaphore_function(machine, target):
-    exported = set(re.findall(r'@c_abi_typed_export\("(sem_\w+)"', SOURCE.read_text(encoding="utf-8")))
-    assert len(exported) == 10 and exported == {name for name in c_library_names(machine) if name.startswith("sem_")}
+    exported = set(re.findall(r'@c_abi_typed_export\("(sh?e?m_\w+)"', SOURCE.read_text(encoding="utf-8")))
+    assert len(exported) == 12 and exported == {name for name in c_library_names(machine) if name.startswith(("sem_", "shm_"))}
     assert SOURCE.stem in runtime_modules(str(ROOT / "pcc/runtime"), target)
 
 
