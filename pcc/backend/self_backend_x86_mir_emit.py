@@ -22,7 +22,10 @@ from .x86_64_register_copies import _GP_NAMES, _REG_BASE, _WIDTH_SLOTS, _IMMEDIA
 from .self_backend_aarch64_darwin_tail_calls import (
     aarch64_tail_call_id_for_block, plan_aarch64_tail_calls, require_planned_tail_calls,
 )
-from .self_backend_call_flags import IS_THREAD_WORD_SET, ZERO_WHILE_CLEAR
+from .self_backend_call_flags import (
+    FRAME_DEPTH, FRAME_ENTER, FRAME_LIMIT, FRAME_STATE, FRAME_TOP, IS_THREAD_WORD_SET,
+    RECORD_BACK, RECORD_CODE, RECORD_LINE, ZERO_WHILE_CLEAR,
+)
 from .self_backend_x86_frame import fixed_frame_padding, emit_fixed_frame_padding
 from .self_backend_x86_mir_clears import cleared_at_once, roots_cleared_at_once
 from .self_backend_x86_mir_layout import ending_blocks, ordered_blocks
@@ -178,7 +181,7 @@ def _filled(count: int, byte: int) -> list[str]:
 class Lowerer:
     __slots__=("func","plan","mir","allocation","kernel","pinned","flag_branches","flag_exits","polls","exit_polls",
                "suffix_positions","compact_padding","frame_layout","physical_frame_size","saved_area","outgoing_area","tail_blocks","locations",
-               "last_calls","calls_ahead","vector_arguments","next_block","edge_ways","flag_selects","retirable",
+               "last_calls","calls_ahead","vector_arguments","next_block","edge_ways","flag_selects","retirable","cold_lines",
                "_retire_register_owner","_retire_register_masks")
 
     def __init__(self, func, plan, mir: X86MIRFunction, allocation: X86MIRAllocation, compact_padding=None, frame_layout=None):
@@ -208,6 +211,8 @@ class Lowerer:
         # edges that no block goes on to, for the end of the function.
         self.next_block=-1
         self.edge_ways: list[str] = []
+        # What few runs reach, for the very end of the function.
+        self.cold_lines: list[str] = []
         self.suffix_positions=_instruction_suffixes(self.kernel,plan)
         # Whether a number waits in a vector register for a call, or at the start.
         self.vector_arguments=False
@@ -1040,6 +1045,10 @@ class Lowerer:
             return self.signed_overflow(_SIGNED_OVERFLOW[callee],args)
         if not indirect and callee.startswith("llvm.memset."):
             return self.memory_intrinsic(callee,args,operation,live_after)
+        entering=False
+        if operation.instruction_id in self.mir.selection.frame_calls:
+            entering=callee==FRAME_ENTER
+            if not entering:return self.unlink_frame(*args[0])
         if not indirect and callee in VECTOR_CALLS:
             return vector.intrinsic(self,name,ret_ty,callee,args)
         # The caller gives the place of a record that no registers hold.
@@ -1095,6 +1104,10 @@ class Lowerer:
         # Never retire a value into a register containing another argument.
         lines.extend(self.retire(operation.inputs,live_after,outgoing_regs))
         lines=_without_flags(lines)
+        if entering:
+            lines=self.link_frame(operation.instruction_id,lines,args[0][1]!="null")
+            dest=self.destination(name,ret_ty) if name is not None else None
+            return lines if dest is None else lines+self.copy(dest,_register(0,dest.width))
         if tail:
             # The callee returns to this function's caller. The planner allows
             # it only without stack arguments or roots.
@@ -1115,6 +1128,42 @@ class Lowerer:
         if name is not None and not ret_ty.is_void:
             dest=self.destination(name,ret_ty)
             if dest is not None:lines.extend(self.copy(dest,_register(0,dest.width)))
+        return lines
+
+    def link_frame(self,instruction_id,arguments,recorded):
+        """``FRAME_ENTER`` with ``arguments`` for its registers, by the code of the function.
+
+        A count at the limit, which is 0 while a signal waits, goes to the
+        runtime. RAX is not 0 where the frame is entered.
+        """
+        label=x64._value_label(self.func.name,str(instruction_id),"frame")
+        depth="QWORD PTR "+x64.thread_word(FRAME_STATE,FRAME_DEPTH)
+        top="QWORD PTR "+x64.thread_word(FRAME_STATE,FRAME_TOP)
+        self.cold_lines.extend(("",label+"_limit:",*([] if recorded else arguments),
+                                "  call "+x64._asm_symbol(FRAME_ENTER),"  jmp "+label+"_entered"))
+        lines=[*(arguments if recorded else []),
+               "  mov rax, "+depth,
+               "  cmp eax, DWORD PTR "+x64._global_symbol_addr(FRAME_LIMIT),
+               "  jge "+label+"_limit",
+               "  add rax, 1",
+               f"  mov {depth}, rax"]
+        if recorded:
+            lines.extend(("  mov rcx, "+top,
+                          f"  mov QWORD PTR [rdi{_displaced(RECORD_LINE)}], 0",
+                          f"  mov QWORD PTR [rdi{_displaced(RECORD_BACK)}], rcx",
+                          f"  mov QWORD PTR [rdi{_displaced(RECORD_CODE)}], rsi",
+                          f"  mov {top}, rdi"))
+        lines.append(label+"_entered:")
+        return lines
+
+    def unlink_frame(self,ty,record):
+        """``FRAME_LEAVE``. The function has entered its frame, so the count is not 0."""
+        lines=[]
+        if record!="null":
+            home=self.location(record,ty)
+            lines.append(f"  mov r11, QWORD PTR [rbp - {int(home.payload)-RECORD_BACK}]")
+            lines.append(f"  mov QWORD PTR {x64.thread_word(FRAME_STATE,FRAME_TOP)}, r11")
+        lines.append(f"  sub QWORD PTR {x64.thread_word(FRAME_STATE,FRAME_DEPTH)}, 1")
         return lines
 
     def system_call(self,data,operation,live_after):
@@ -1619,7 +1668,7 @@ def _emit_exact_indexed_mir_blocks(lowerer:Lowerer)->list[str]:
     from .self_backend_emit import _x86_block_id_route_indexes,_record_call_safepoint_at_return
     func=lowerer.func;kernel=lowerer.kernel;plan=lowerer.plan
     entry,suffix,terminator=_x86_block_id_route_indexes(plan,kernel)
-    lines=[];cold_lines=[]
+    lines=[];cold_lines=lowerer.cold_lines
     order=ordered_blocks(kernel,lowerer.mir.blocks)
     for place,block in enumerate(order):
         block_id=block.block_id;name=kernel.block_names[block_id]

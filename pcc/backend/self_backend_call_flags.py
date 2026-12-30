@@ -80,6 +80,18 @@ ZERO_WHILE_CLEAR = {"py_err_occurred": ("py_exc_pending_threads", 192)}
 # word and calls nothing.
 IS_THREAD_WORD_SET = {"py_err_occurred": "py_tls_current_exc_storage"}
 
+# What a compiled function does as it starts and as it ends: it links a record
+# of its frame into its thread's state, counts itself, and undoes both
+# (py_recursion_runtime.py). Where the code reaches a thread-local of the
+# program in one instruction it does that itself and calls the runtime only
+# when the count has reached the limit (pcc.proof.frame_entry).
+FRAME_ENTER = "py_recursion_enter"
+FRAME_LEAVE = "py_recursion_leave"
+FRAME_STATE = "pcc_py_frame_state"
+FRAME_TOP, FRAME_DEPTH = 0, 8
+FRAME_LIMIT = "pcc_py_recursion_entry_limit"
+RECORD_LINE, RECORD_BACK, RECORD_CODE = 0, 8, 16
+
 
 def callee_may_run_python(callee: str) -> bool:
     """Whether a direct call of ``callee`` can run Python code."""
@@ -130,6 +142,8 @@ def classify_call_flags(
 
 __all__ = [
     "IS_THREAD_WORD_SET",
+    "FRAME_ENTER", "FRAME_LEAVE", "FRAME_STATE", "FRAME_TOP", "FRAME_DEPTH", "FRAME_LIMIT",
+    "RECORD_LINE", "RECORD_BACK", "RECORD_CODE",
     "ZERO_WHILE_CLEAR",
     "CALL_FLAG_CONTINUATION",
     "CALL_FLAG_EXCEPTION_POLL",

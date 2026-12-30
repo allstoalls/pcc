@@ -326,7 +326,7 @@ class CoreHelperMixin:
         if module_frame:
             builder.call(self.runtime["py_frame_push"], [record, descriptor])
             builder.branch(original_entry)
-            entered = None
+            entered = failure = None
         else:
             failure = fn.append_basic_block(name=self._fresh("activation.failure"))
             entered = builder.call(
@@ -342,6 +342,9 @@ class CoreHelperMixin:
             else:
                 builder.ret(self._zero_of(return_type))
         for block in fn.blocks:
+            # What was refused at its entry has nothing to leave.
+            if block is failure:
+                continue
             terminator = block._instrs[-1]
             if _instruction_opname_text(terminator) in ("ret", "ret void", "ret_void"):
                 anchor = terminator

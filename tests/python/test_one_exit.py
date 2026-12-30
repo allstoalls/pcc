@@ -59,21 +59,22 @@ def assembly(tmp_path_factory):
         monkeypatch.undo()
 
 
+LEAVES = "sub QWORD PTR fs:pcc_py_frame_state@TPOFF + 8, 1"
+
+
 def _calls(assembly, name):
-    text = "\n".join(_function_body(assembly, name))
+    text = "\n".join(_function_body(assembly, name)).replace(LEAVES, "call leaves")
     return re.findall(r"call\s+(\w+)", text)
 
 
 def test_a_function_has_one_exit(assembly):
     """Three returns and the errors: one place leaves, and lets go of each name there."""
     called = _calls(assembly, "user_edges_many")
-    # The other one is where the function did not start: too deep a recursion.
-    assert called.count("py_recursion_leave") == 2
+    assert called.count("leaves") == 1 and "py_recursion_leave" not in called
     assert "pcc_gc_clear_owned_root" not in called
-    leaves = [index for index, name in enumerate(called) if name == "py_recursion_leave"]
     # Three names, each assigned once: one call lets go of them, and no assignment does.
-    assert [called[leave - 1] for leave in leaves].count("pcc_gc_clear_roots") == 1
-    assert called[:leaves[0]].count("pcc_gc_clear_root") == 0
+    before = called[:called.index("leaves")]
+    assert before[-1] == "pcc_gc_clear_roots" and "pcc_gc_clear_root" not in before
 
 
 def test_a_cell_has_no_flag(assembly):

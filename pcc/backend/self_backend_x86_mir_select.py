@@ -25,11 +25,14 @@ Everything stays inside one block and keeps the order of memory accesses:
 * A pointer reinterpreted as an integer, or the reverse, stays the same
   bits: its readers read the original, again without crossing a call.
 * Values with a mapped, reloaded or addressable home are left alone.
+* A function that keeps the record of its frame in its frame links and unlinks
+  it itself. Leaving calls nothing then and takes no answer of the entry.
 """
 
 from .self_backend_ir import (
     PARSED_INSTRUCTION_KIND_ATOMICRMW as ATOMICRMW,
     PARSED_INSTRUCTION_KIND_BINOP as BINOP,
+    PARSED_INSTRUCTION_KIND_BR_COND as BR_COND,
     PARSED_INSTRUCTION_KIND_CALL as CALL,
     PARSED_INSTRUCTION_KIND_CAST as CAST,
     PARSED_INSTRUCTION_KIND_CMPXCHG as CMPXCHG,
@@ -44,6 +47,7 @@ from .self_backend_ir import (
     TypeDesc,
     _interned_operands,
 )
+from .self_backend_call_flags import FRAME_ENTER, FRAME_LEAVE
 from .self_backend_parse import const_int_from_value
 
 _LOADS = (LOAD, LOAD_ATOMIC)
@@ -56,10 +60,10 @@ _IN_PLACE = ("add", "sub", "and", "or", "xor")
 class X86MIRSelection:
     """Private typed machine record, immutable under its function owner."""
     __slots__ = ("absorbed", "addresses", "indices", "extensions", "masks", "loads", "updates", "aliases",
-                 "thread_words")
+                 "thread_words", "frame_calls")
 
     def __init__(self, absorbed=frozenset(), addresses=None, indices=None, extensions=None, masks=None, loads=None,
-                 updates=None, aliases=None, thread_words=None) -> None:
+                 updates=None, aliases=None, thread_words=None, frame_calls=frozenset()) -> None:
         # Instruction IDs that emit nothing.
         self.absorbed = absorbed
         # Memory instruction ID -> data of the address computation it absorbed.
@@ -78,6 +82,8 @@ class X86MIRSelection:
         self.aliases = {} if aliases is None else aliases
         # Value ID -> the operand for the thread-local word whose address it is, which only memory instructions use.
         self.thread_words = {} if thread_words is None else thread_words
+        # IDs of the calls that enter and leave a frame, which the code does itself.
+        self.frame_calls = frame_calls
 
 
 EMPTY_SELECTION = X86MIRSelection()
@@ -203,6 +209,78 @@ def _name_thread_words(kernel, blocks, counts, fixed, suffixes, absorbed, words)
     return changed
 
 
+def _where_refused(kernel, blocks, block, entered) -> set[int]:
+    """The blocks that a function can reach where ``block`` was refused the entry: all, unless it asks at its end."""
+    from .self_backend_x86_mir_layout import _condition
+
+    test, _value = _condition(kernel, block) if block.terminator_kind == BR_COND else (None, None)
+    if (test is None or test[0] not in ("ne", "eq") or str(test[4]) != "0"
+            or kernel.value_id(str(test[3])) != entered):
+        return {other.block_id for other in blocks}
+    by_id = {other.block_id: other for other in blocks}
+    reached: set[int] = set()
+    waiting = [block.successors[1 if test[0] == "ne" else 0]]
+    while waiting:
+        place = waiting.pop()
+        if place not in reached:
+            reached.add(place)
+            waiting.extend(by_id[place].successors)
+    return reached
+
+
+def _enter_and_leave_here(kernel, values, blocks, suffixes):
+    """The blocks and the calls that enter or leave a frame where the function does all of them itself.
+
+    The record is in the function's own frame, or there is none and the entry
+    is only counted. An exit that calls the runtime would need what the
+    entry's call answers, so either each of them is done here or none is.
+    The runtime does nothing at an exit of a function that was refused at its
+    entry, and this code does not ask: such a function must not leave.
+    """
+    from . import self_backend_x86_64_linux as x64
+    from .self_backend_x86_mir import X86MIRBlock, X86MIRInstruction
+
+    if x64._WINDOWS_ABI or x64._PIC_OBJECT:
+        return blocks, frozenset()
+    leaves: dict[int, tuple[int, ...]] = {}
+    calls: set[int] = set()
+    entering: list = []
+    leaving: set[int] = set()
+    for block in blocks:
+        for position, operation in enumerate(block.instructions):
+            if operation.kind != CALL:
+                continue
+            header = kernel.call_header(kernel.instruction_metadata_by_id(operation.instruction_id).second)
+            callee = "" if header.third & 1 else kernel.call_texts[header.second]
+            if callee != FRAME_ENTER and callee != FRAME_LEAVE:
+                continue
+            record = kernel.instruction_data_by_id(operation.instruction_id, block.block_id, position)[4][0][1]
+            value = kernel.value_id(record)
+            if (record != "null" and (value < 0 or not values[value].addressable)
+                    or (block.block_id, position) in suffixes):
+                return blocks, frozenset()
+            calls.add(operation.instruction_id)
+            if callee == FRAME_LEAVE:
+                leaves[operation.instruction_id] = () if value < 0 else (value,)
+                leaving.add(block.block_id)
+            else:
+                entering.append((block, operation.result))
+    if not leaves:
+        return blocks, frozenset(calls)
+    for block, entered in entering:
+        if not leaving.isdisjoint(_where_refused(kernel, blocks, block, entered)):
+            return blocks, frozenset()
+    changed = []
+    for block in blocks:
+        operations = tuple(
+            X86MIRInstruction(old.instruction_id, CALL, -1, leaves[old.instruction_id], 0, (), -1, False, False, ())
+            if old.instruction_id in leaves else old for old in block.instructions)
+        changed.append(X86MIRBlock(
+            block.block_id, operations, block.phi_defs, block.terminator_kind,
+            block.terminator_inputs, block.successors, block.exits))
+    return changed, frozenset(calls)
+
+
 def _read_wide(kernel, blocks, counts, fixed, suffixes, absorbed, extensions, aliases):
     """Widen a number as it is read where it has other readers too, which take the low part of the wide one."""
     from .self_backend_x86_mir import X86MIRBlock, X86MIRInstruction
@@ -262,6 +340,7 @@ def select_x86_operands(kernel, values, blocks, edge_uses, pinned, suffixes, abs
     from . import self_backend_x86_64_linux as x64
     from .self_backend_x86_mir import X86MIRBlock, X86MIRInstruction
 
+    blocks, frame_calls = _enter_and_leave_here(kernel, values, blocks, suffixes)
     counts = _use_counts(blocks, edge_uses)
     fixed = set(pinned)
     addresses: dict[int, tuple] = {}
@@ -560,7 +639,7 @@ def select_x86_operands(kernel, values, blocks, edge_uses, pinned, suffixes, abs
         selected_blocks.append(X86MIRBlock(
             block.block_id, tuple(operations), block.phi_defs, block.terminator_kind,
             block.terminator_inputs, block.successors, block.exits))
-    if not absorbed:
+    if not absorbed and not frame_calls:
         return blocks, EMPTY_SELECTION
     return selected_blocks, X86MIRSelection(
-        frozenset(absorbed), addresses, index_forms, extensions, masks, loads, updates, aliases, thread_words)
+        frozenset(absorbed), addresses, index_forms, extensions, masks, loads, updates, aliases, thread_words, frame_calls)
