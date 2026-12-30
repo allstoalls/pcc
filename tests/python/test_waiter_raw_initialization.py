@@ -15,10 +15,12 @@ SOURCE = r'''
 extern void user_py_threading__waiter_clear(void *node);
 extern int64_t pcc_gc_unmanaged_refcount_ops;
 int main(void) {
-    uint64_t node[4]={UINT64_C(0xa5a5a5a5a5a5a5a4),1,2,3};
+    /* A node has five words. The sixth must stay as it is. */
+    uint64_t node[6]={UINT64_C(0xa5a5a5a5a5a5a5a4),1,2,3,4,5};
     int64_t before=pcc_gc_unmanaged_refcount_ops;
     user_py_threading__waiter_clear(node);
-    if(node[0] || node[1] || node[2] || node[3]) return 3;
+    if(node[0] || node[1] || node[2] || node[3] || node[4]) return 3;
+    if(node[5]!=5) return 6;
     PyObject *keeper=py_list_new(0);
     py_incref(keeper);
     int64_t references=pcc_refcount_load(keeper);
