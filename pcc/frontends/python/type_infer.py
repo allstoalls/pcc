@@ -592,6 +592,7 @@ def _make_class_type(
 # position (for callables that is a ``FuncType``).
 # ---------------------------------------------------------------------------
 
+_BUILTIN_TYPE_OBJECT = ClassType("type", "builtins", (("__name__", TYPE_STR),), ())
 _BUILTIN_TYPES: dict[str, Type] = {
     "True": TYPE_BOOL,
     "False": TYPE_BOOL,
@@ -609,7 +610,7 @@ _BUILTIN_TYPES: dict[str, Type] = {
     "type": FuncType(
         name="callable",
         params=(TYPE_DYN,),
-        ret=ClassType("type", "", (("__name__", TYPE_STR),), ()),
+        ret=_BUILTIN_TYPE_OBJECT,
     ),
     "set": FuncType(
         name="callable",
@@ -1360,10 +1361,12 @@ class _InferCtx:
             if self.is_structural_class_type(ty):
                 return TYPE_DYN
             return ty
-        if isinstance(ty, ListType):
+        if isinstance(ty, (ListType, SetType)):
             elem = self.structural_annotation(ty.elem)
             if elem == ty.elem:
                 return ty
+            if isinstance(ty, SetType):
+                return SetType(name=ty.name, elem=elem)
             return _make_list_type(elem)
         if isinstance(ty, DictType):
             key = self.structural_annotation(ty.key)
@@ -1467,10 +1470,12 @@ class _InferCtx:
             if fields == ty_fields and bases == ty_bases and not qualifier_bound:
                 return ty
             return _make_class_type(ty.name, ty_module, fields, bases)
-        if isinstance(ty, ListType):
+        if isinstance(ty, (ListType, SetType)):
             elem = self.resolve_type_refs(ty.elem)
             if elem == ty.elem:
                 return ty
+            if isinstance(ty, SetType):
+                return SetType(name=ty.name, elem=elem)
             return _make_list_type(elem)
         if isinstance(ty, ValueArrayType):
             elem = self.resolve_type_refs(ty.elem)
@@ -1783,6 +1788,10 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                     return _with_ty(expr, TYPE_DYN)
                 return _with_ty(expr, found)
             scope_cur = scope_cur.parent
+        # A class stored in a container or returned to Python is a type
+        # object. Only the direct call uses its constructor signature.
+        if not ctx.pointer_lane and ident in _ALIASED_BUILTIN_CLASSES:
+            return _with_ty(expr, _BUILTIN_TYPE_OBJECT)
         builtin = _BUILTIN_TYPES.get(ident)
         if builtin is not None:
             return _with_ty(expr, builtin)
@@ -1898,8 +1907,12 @@ def _infer_expr(ctx: _InferCtx, scope: _Scope, expr: Expr) -> Expr:
                 args=(target, value),
                 ty=value.ty,
             )
-        if expr.builtin_callee and isinstance(expr.func, Name):
-            # The compiler's own call of a builtin: no binding resolves it.
+        if isinstance(expr.func, Name) and (
+            expr.builtin_callee
+            or (expr.func.ident in _ALIASED_BUILTIN_CLASSES and not _scope_binds_visibly(scope, expr.func.ident))
+        ):
+            # A compiler-inserted builtin call or a direct call of an
+            # unshadowed builtin class has a known constructor.
             callee = _with_ty(
                 expr.func, _BUILTIN_TYPES.get(_name_ident(expr.func) or "", TYPE_DYN),
             )
@@ -4713,6 +4726,11 @@ def _type_from_isinstance_arg(
                     )
         ty = ctx.resolve_type_refs(expr.ty)
         if isinstance(ty, ClassType):
+            # The metaclass of the classinfo object describes that object,
+            # not the instance that passed the check. In particular, leave
+            # bytes and bytearray to the excluded-builtin rule below.
+            if ty.name == "type" and _class_type_module(ty) == "builtins":
+                return None
             return None if _class_is_interface(ctx, ty) else ty
         found = ctx.class_types.get(expr_ident) if expr_ident is not None else None
         if found is not None:
@@ -6631,12 +6649,14 @@ def _resolve_export_type_refs(
             # A provider's unresolved prefix is never a consumer import alias.
             return ty
         return ctx.resolve_type_refs(ty)
-    if isinstance(ty, ListType):
+    if isinstance(ty, (ListType, SetType)):
         elem = _resolve_export_type_refs(
             ctx, module_name, module_exports, memo, ty.elem
         )
         if elem == ty.elem:
             return ty
+        if isinstance(ty, SetType):
+            return SetType(name=ty.name, elem=elem)
         return _make_list_type(elem)
     if isinstance(ty, DictType):
         key = _resolve_export_type_refs(ctx, module_name, module_exports, memo, ty.key)
@@ -6837,6 +6857,22 @@ def _bind_external_import_exports(
 
     for attr_name, as_name in names:
         local_name = as_name or attr_name
+        if attr_name == "*" and scope is ctx.globals:
+            from pcc.frontends.python.pipeline_closed_world import (
+                _closed_world_star_export_items,
+            )
+
+            # Only names the star actually exports can denote its aliases.
+            # A later explicit import survives in annotation_module_bindings
+            # because a star clears older bindings, and a local class still
+            # owns its annotation.
+            for key, item in _closed_world_star_export_items(module_exports):
+                if key in ctx.annotation_module_bindings:
+                    continue
+                own = ctx.own_exports.get(key)
+                if own is None or _export_binds_annotation_value(ctx.module_name, own):
+                    _record_imported_alias(ctx, resolved_module, key, item)
+            continue
         info = module_exports.get(attr_name)
         if resolved_module == "threading" and attr_name in _NATIVE_THREADING_WAIT_CLASSES:
             cls_ty = _native_threading_class_type(attr_name)

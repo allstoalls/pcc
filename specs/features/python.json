@@ -436,6 +436,16 @@
       "id": "datamodel.module-getattr",
       "title": "Module attribute access",
       "url": "https://docs.python.org/3.15/reference/datamodel.html#customizing-module-attribute-access"
+    },
+    {
+      "id": "library.typing-class-objects",
+      "title": "The type of class objects",
+      "url": "https://docs.python.org/3.15/library/typing.html#the-type-of-class-objects"
+    },
+    {
+      "id": "simple.import-star",
+      "title": "The import statement",
+      "url": "https://docs.python.org/3.15/reference/simple_stmts.html#the-import-statement"
     }
   ],
   "features": [
@@ -921,10 +931,10 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "626bbb59ef58d57171b30ba6a0765f8480bc3fef03be4b7813addad174933a6c"
+            "sha256": "3cf5038f17e842ad1ceaf9e0d37c8147474346acbebda22815d0c3f0ee0a6b39"
           }
         ],
-        "source_revision": "sha256:ae9a72b98f9587c65ce4e2adc9c8f6e079b6b5e45c7bf7385e115725d5ab43f9"
+        "source_revision": "sha256:54ade7e416bb31ca4f2ba759932e174c30762b11ebe2b5849bbcb34e24f04420"
       },
       "acceptance": [],
       "tests": [
@@ -1053,7 +1063,7 @@
       "scope": "A class that lists typing.Protocol (by name, module alias or Protocol[T]) among its bases is a protocol (PEP 544). A parameter, return, variable or container element annotated with it accepts any object with the members, also across modules through the class export's protocol flag, and its receivers dispatch on the object instead of calling the protocol's own body. A class deriving from a protocol without listing Protocol stays nominal and inherits the protocol's default methods. typing.Protocol and typing.Generic, bare or qualified, are the owned _typing module's classes and join the class's bases (python.typing.generic-runtime), and abc.ABC and abc.ABCMeta are runtime classes (python.classes.abstract-base-classes, python.abc.abcmeta-values); an unlowered compile-time-only provider value as a base is PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED. isinstance against a runtime_checkable protocol is still nominal. Host-pcc0 IR obligations and native programs (one module and two modules) matched with CPython are present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:fc4a8af97671e701821b6bf7f048165272d7807be07d2b8a13c565ed5a606d43",
+        "source_revision": "sha256:fd34873758251504cf9fc8ea0bf743071c1ab8a92b73c12e1ccd64efa3498ba3",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -1069,7 +1079,7 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "626bbb59ef58d57171b30ba6a0765f8480bc3fef03be4b7813addad174933a6c"
+            "sha256": "3cf5038f17e842ad1ceaf9e0d37c8147474346acbebda22815d0c3f0ee0a6b39"
           }
         ]
       },
@@ -4004,7 +4014,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:77642e7d23d62b3c59f1acd9692576520dafa529203a9350d0d6ea3ea16ac92c",
+        "source_revision": "sha256:0713007cac8c7611f2e3c9f53d646759781e5d96c61c805cf443e0e1bc459ec5",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
@@ -4024,7 +4034,45 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "626bbb59ef58d57171b30ba6a0765f8480bc3fef03be4b7813addad174933a6c"
+            "sha256": "3cf5038f17e842ad1ceaf9e0d37c8147474346acbebda22815d0c3f0ee0a6b39"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.typing.class-values-and-container-aliases",
+      "title": "Class objects and imported aliases in containers",
+      "chapter_ids": [
+        "library.typing-class-objects",
+        "simple.import-star",
+        "library.typing-containers"
+      ],
+      "scope": "An unshadowed builtin class such as str or bytes is a type object when stored, passed or returned. Its direct call keeps its constructor result. The class object's metaclass does not establish an instance layout after isinstance. Star imports honor visible value aliases, including callable unions. Local and imported set and frozenset element annotations resolve structural hints and aliases with their defining owner.",
+      "tests": [
+        "tests/python/test_native_builtin_type_imports.py::test_builtin_classes_in_annotated_tuples_are_values",
+        "tests/python/test_native_builtin_type_imports.py::test_functions_and_instances_are_not_class_values",
+        "tests/python/test_native_builtin_type_imports.py::test_stored_class_objects_match_cpython",
+        "tests/python/test_library_class_annotation_relation.py::test_a_star_import_binds_the_providers_callable_alias",
+        "tests/python/test_library_class_annotation_relation.py::test_a_star_import_requires_a_visible_value_alias",
+        "tests/python/test_library_class_annotation_relation.py::test_a_later_explicit_class_import_wins_over_a_star_alias",
+        "tests/python/test_library_class_annotation_relation.py::test_imported_set_result_uses_the_providers_element_alias",
+        "tests/python/test_py_class_schema_type_infer.py::test_set_elements_resolve_lexical_type_aliases",
+        "tests/python/test_py_class_schema_type_infer.py::test_set_of_protocols_does_not_fix_an_element_layout"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:8d6fa4749fed9ce2d4f5435f2b49665470e18c238c0b3552c43686670d553b56",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_closed_world.py",
+            "sha256": "83e1911a0b8a72093dfcdce5a115fb15fd9ab34e7be262f018bf1cfd3585f275"
+          },
+          {
+            "path": "pcc/frontends/python/type_infer.py",
+            "sha256": "3cf5038f17e842ad1ceaf9e0d37c8147474346acbebda22815d0c3f0ee0a6b39"
           }
         ]
       },

@@ -144,3 +144,65 @@ def test_explicit_or_unprovided_names_do_not_get_dynamic_hints(tmp_path, provide
     source = "from provider import Options as Config\ndef f() -> Config:\n    return 1\n"
     with pytest.raises(PyFrontendError, match="return type mismatch"):
         _infer_consumer(tmp_path, source, provider=provider)
+
+
+@pytest.mark.parametrize("mode", ["memory", "indexed"])
+def test_a_star_import_binds_the_providers_callable_alias(tmp_path, mode):
+    """https://docs.python.org/3.15/reference/simple_stmts.html#the-import-statement"""
+    from tests.python.test_qualified_annotation_identity import _infer_consumer
+
+    provider = """from typing import Callable, Union
+Action = Union[Callable[[str], str], Callable[[], str]]
+__all__ = ["Action"]
+"""
+    source = """from provider import *
+def f() -> Action:
+    def wrap(text):
+        return text
+    return wrap
+"""
+    module = _infer_consumer(tmp_path, source, provider=provider, mode=mode)
+    assert isinstance(module.body[-1].return_ty, type_infer.DynType)
+
+
+@pytest.mark.parametrize("provider", [
+    "Action = str\n__all__ = []\n",
+    "class Action: pass\n",
+])
+def test_a_star_import_requires_a_visible_value_alias(tmp_path, provider):
+    from tests.python.test_qualified_annotation_identity import _infer_consumer
+
+    source = "from provider import *\ndef f() -> Action:\n    return 1\n"
+    with pytest.raises(PyFrontendError, match="return type mismatch"):
+        _infer_consumer(tmp_path, source, provider=provider)
+
+
+def test_a_later_explicit_class_import_wins_over_a_star_alias(tmp_path):
+    from tests.python.test_qualified_annotation_identity import _infer_consumer
+
+    source = """from provider import *
+from pkg.model import Module as Action
+def f() -> Action:
+    return 1
+"""
+    with pytest.raises(PyFrontendError, match="return type mismatch"):
+        _infer_consumer(tmp_path, source, provider="Action = str\n")
+
+
+@pytest.mark.parametrize("mode", ["memory", "indexed"])
+def test_imported_set_result_uses_the_providers_element_alias(tmp_path, mode):
+    from tests.python.test_qualified_annotation_identity import _infer_consumer
+
+    provider = """from typing import Literal
+Mode = Literal["on", "off"]
+def modes() -> set[Mode]:
+    return {"on"}
+"""
+    source = """from provider import modes
+class Mode: pass
+def f():
+    return modes()
+"""
+    result = _infer_consumer(tmp_path, source, provider=provider, mode=mode)
+    item = result.body[-1].body[-1].value.ty.elem
+    assert isinstance(item, type_infer.DynType)

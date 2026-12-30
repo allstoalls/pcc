@@ -723,3 +723,29 @@ def test_unrelated_callable_names_keep_their_class_type(imports):
     result = _func(parse_and_lift(source, "schema.py", "schema"), "pick").return_ty
     assert isinstance(result, ClassType)
     assert result.name == "Callable"
+
+
+@pytest.mark.parametrize("container", ["set", "frozenset"])
+def test_set_elements_resolve_lexical_type_aliases(container):
+    display = '{"on"}' if container == "set" else 'frozenset({"on"})'
+    module = _infer(f"""
+        from typing import Literal
+        Mode = Literal["on", "off"]
+        def enabled() -> {container}[Mode]:
+            modes: {container}[Mode] = {display}
+            return modes
+    """)
+    annotation = _func(module, "enabled").return_ty
+    assert isinstance(annotation, SetType) and annotation.name == container
+    assert isinstance(annotation.elem, DynType)
+
+
+def test_set_of_protocols_does_not_fix_an_element_layout():
+    module = _infer("""
+        from typing import Protocol
+        class Named(Protocol):
+            name: str
+        def collect(items: set[Named]) -> set[Named]:
+            return items
+    """)
+    assert isinstance(_func(module, "collect").return_ty.elem, DynType)

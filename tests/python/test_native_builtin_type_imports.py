@@ -15,6 +15,90 @@ import sys
 
 import pytest
 
+from tests.python import owned_regression_support
+
+explicit_owned_runtime = owned_regression_support.explicit_owned_runtime
+
+
+TYPES = """kinds: tuple[type, ...] = (str, bytes)
+
+def choices() -> tuple[type, type]:
+    return int, float
+
+def as_type() -> type:
+    return bool
+
+def as_text(value) -> str:
+    return str(value)
+
+def accepted(value) -> bytes:
+    if isinstance(value, bytes):
+        return value
+    return b""
+"""
+
+
+def test_builtin_classes_in_annotated_tuples_are_values():
+    """https://docs.python.org/3.15/library/typing.html#the-type-of-class-objects"""
+    from pcc.frontends.python import py_ast as ast
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+
+    module = infer_module(parse_and_lift(TYPES, "kinds.py", "kinds"))
+    kinds = next(s for s in module.body if isinstance(s, ast.Assign) and s.targets[0].ident == "kinds")
+    assert [t.name for t in kinds.value.ty.elems] == ["type", "type"]
+    functions = {s.name: s for s in module.body if isinstance(s, ast.FuncDef)}
+    assert isinstance(functions["as_text"].body[-1].value.ty, ast.StrType)
+    assert isinstance(functions["as_type"].body[-1].value.ty, ast.ClassType)
+    value = functions["accepted"].body[0].body[0].value
+    assert value.ty.name != "type"
+
+
+@pytest.mark.parametrize("prefix, value", [
+    ("", "len"),
+    ("def str(x): return x\n", "str"),
+    ("", "str(1)"),
+    ("", "lambda x: x"),
+])
+def test_functions_and_instances_are_not_class_values(prefix, value):
+    from pcc.frontends.python.py_lift import parse_and_lift
+    from pcc.frontends.python.type_infer import infer_module
+    from pcc.frontends.python.types import PyFrontendError
+
+    source = prefix + f"items: tuple[type, ...] = ({value},)\n"
+    with pytest.raises(PyFrontendError, match="cannot assign"):
+        infer_module(parse_and_lift(source, "items.py", "items"))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_stored_class_objects_match_cpython(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    (tmp_path / "forms.py").write_text("""from typing import Callable, Literal, Union
+Action = Union[Callable[[str], str], Callable[[], str]]
+Mode = Literal["on", "off"]
+__all__ = ["Action", "Mode"]
+""")
+    program = "from forms import *\n" + TYPES + """
+def pick() -> Action:
+    def label(name):
+        return name + "!"
+    return label
+
+modes: set[Mode] = {"on"}
+print(pick()("ok"), "on" in modes)
+print(kinds[0] is str, kinds[1] is bytes, isinstance(b"text", kinds))
+print(choices()[0]("17") + 1, choices()[1]("2.5"), as_type() is bool)
+print(as_text(8) + "0", kinds[0](9) + "1")
+print(accepted(b"ok"), accepted("other"))
+"""
+    mode = request.node.callspec.params["python_program_compiler"]
+    owned_regression_support.assert_owned_program(
+        program, "ok! True\nTrue True True\n18 2.5 True\n80 91\nb'ok' b''\n", tmp_path,
+        python_program_compiler, mode, explicit_owned_runtime, capfd, provenance_probe="2",
+    )
+
 
 def test_builtin_type_attribute_identity(tmp_path, monkeypatch, python_program_compiler,
                                          pcc_runtime_archive):
