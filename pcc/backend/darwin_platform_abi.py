@@ -14,7 +14,7 @@ cpow cproj creal csin csinh csqrt ctan ctanh
 """.split()
 
 DARWIN_SYSTEM_ABI = frozenset("""
-___error ___stack_chk_fail ___stack_chk_guard __tlv_bootstrap
+___error ___stack_chk_fail ___stack_chk_guard __tlv_bootstrap __tlv_atexit
 _backtrace _backtrace_symbols _backtrace_symbols_fd
 _newlocale _duplocale _freelocale _uselocale _strtod_l _strtof_l _strtold_l
 __Exit __exit _environ _atexit _exit _abort
