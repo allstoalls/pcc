@@ -415,7 +415,10 @@ class _Lifter:
         if isinstance(owner, pp._FuncDef):
             if owner.returns is not None:
                 ret_ty = self._lift_annotation(owner.returns)
-                if not self.raw_module and isinstance(ret_ty, (pa.NoneType, pa.ClassType)):
+                if not self.raw_module and (
+                    isinstance(ret_ty, (pa.NoneType, pa.ClassType, pa.StrType, pa.BytesType))
+                    or _ordinary_scalar_result(ret_ty)
+                ):
                     results = []
             for param in owner.params:
                 if param[1]:
@@ -2053,8 +2056,13 @@ def _container_display(expr) -> bool:
     return isinstance(expr, (pp._List, pp._Tuple, pp._Set, pp._Dict))
 
 
+def _ordinary_scalar_result(ty) -> bool:
+    return (isinstance(ty, (pa.BoolType, pa.FloatType))
+            or isinstance(ty, pa.IntType) and ty.name == "int" and ty.width == 64)
+
+
 def _needs_boxed_result(ret_ty, results, bindings) -> bool:
-    """A Python hint cannot turn a returned object into void or a class.
+    """An explicit Python object cannot use a void or numeric result ABI.
 
     Only a bare return or a literal None proves no result value. A class
     hint cannot establish a layout for a container display, including one
@@ -2063,16 +2071,24 @@ def _needs_boxed_result(ret_ty, results, bindings) -> bool:
     # A nominal hint with every value return explicitly unchecked gives
     # callers no layout proof. Leave other paths subject to their usual
     # checks, and keep explicit foreign results in enter_marker_scope.
-    all_ignored = bool(results)
+    scalar = _ordinary_scalar_result(ret_ty)
+    has_value = False
+    all_ignored = True
     for result in results:
         expr = result.value
+        if expr is None or isinstance(expr, pp._None):
+            if scalar:
+                return True
+            continue
+        has_value = True
         if not result.ignores_result:
             all_ignored = False
         if isinstance(ret_ty, pa.NoneType) or _container_display(expr):
             return True
         if isinstance(expr, pp._Name) and bindings.get(_node_ident(expr)) == _CONTAINER_BINDING:
             return True
-    return all_ignored
+    # A directive alone cannot change an ordinary numeric call boundary.
+    return has_value and all_ignored and not scalar
 
 
 def scope_bindings(statements, bindings: dict, declared: list, results=None) -> None:
@@ -2080,7 +2096,7 @@ def scope_bindings(statements, bindings: dict, declared: list, results=None) -> 
 
     Nested function and class bodies are separate scopes and are not read.
     ``global`` and ``nonlocal`` names go to ``declared``, each with whether
-    it is global. Where the result layout matters, collect non-None return
+    it is global. Where the result layout matters, collect return
     statements in the same scope without walking a second time.
     """
     for s in statements:
@@ -2098,8 +2114,7 @@ def scope_bindings(statements, bindings: dict, declared: list, results=None) -> 
                 if isinstance(value, pp._Assign) and value.annotation is None:
                     _bind_marker_chain(value.target, bindings)
         elif results is not None and isinstance(s, pp._Return):
-            if s.value is not None and not isinstance(s.value, pp._None):
-                results.append(s)
+            results.append(s)
         elif isinstance(s, pp._AugAssign):
             _bind_marker_target(s.target, bindings)
         elif isinstance(s, pp._FuncDef) or isinstance(s, pp._ClassDef):

@@ -206,6 +206,104 @@ def pointer(value) -> Handle:
     assert isinstance(_module(source, False).body[-1].return_ty, ClassType)
 
 
+RESULTS = """from __future__ import annotations
+
+def packet(value) -> float:
+    return (value,)
+
+def collect(value) -> int:
+    data = [value]
+    return data
+
+def maybe(flag) -> bool:
+    if not flag:
+        return
+    return True
+
+def measure(flag) -> float:
+    return None
+
+def sentinel() -> bytes:
+    return False  # type: ignore[return-value]
+
+def label(flag) -> str:
+    if not flag:
+        return
+    return "ok"
+
+def parse(value: str | None) -> tuple[float, ...] | None:
+    if value is None:
+        return value
+    return (float(value),)
+
+def fallback(value: str | None) -> str:
+    if value is None:
+        value = "empty"
+    return value
+"""
+
+
+@pytest.mark.parametrize("shallow", [False, True])
+def test_scalar_hints_cannot_unbox_explicit_containers_or_absent_values(tmp_path, shallow):
+    from pcc.frontends.python.pipeline_context import build_closed_world_context
+
+    path = tmp_path / "provider.py"
+    path.write_text(RESULTS)
+    parsed, exports, _ = build_closed_world_context(
+        [str(path)], ["provider"], lift_indices=[] if shallow else None,
+    )
+    functions = {s.name: s for s in parsed[0].body if isinstance(s, FuncDef)}
+    for name in ("packet", "collect", "maybe", "measure", "sentinel"):
+        assert isinstance(functions[name].return_ty, DynType)
+        assert functions[name].has_return_annotation
+        assert exports["provider"][name]["return_ty"] == ("dyn",)
+    if not shallow:
+        infer_module(parsed[0])
+
+
+@pytest.mark.parametrize("body", [
+    "def f(value) -> float:\n    return value  # type: ignore\n",
+    "from pcc import i64\ndef f() -> i64:\n    return (1,)\n",
+    "from pcc.extern import c_abi_export\n@c_abi_export('f')\ndef f() -> float:\n    return (1,)\n",
+    "__pcc_runtime_port__ = True\ndef f() -> float:\n    return (1,)\n",
+    "def f() -> float:\n    def inner():\n        return (1,)\n    return 1.0\n",
+])
+def test_proven_scalar_and_explicit_abi_results_stay_typed(body):
+    for shallow in (False, True):
+        assert not isinstance(_module(body, shallow).body[-1].return_ty, DynType)
+
+
+@pytest.mark.parametrize("source", [
+    "def f() -> str:\n    return 3\n",
+    "def f(value: str) -> tuple[int]:\n    if value is not None:\n        return value\n",
+    "def f(value: str) -> tuple[int]:\n    if value is None:\n        value = 'x'\n        return value\n",
+])
+def test_only_the_none_arm_can_return_the_guarded_name(source):
+    with pytest.raises(PyFrontendError, match="return type mismatch"):
+        infer_module(_module(source, False))
+
+
+@pytest.mark.integration
+@pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
+def test_actual_results_cross_a_typed_module_boundary(
+    python_program_compiler, request, explicit_owned_runtime, tmp_path, capfd,
+):
+    (tmp_path / "provider.py").write_text(RESULTS)
+    program = """from provider import packet, collect, maybe, measure, sentinel, label, parse, fallback
+item = object()
+print(packet(item)[0] is item, collect(item)[0] is item)
+print(maybe(False) is None, maybe(True) is True, sentinel() is False)
+print(label(False) is None, label(True), parse(None) is None, parse("2.5"))
+print(packet.__annotations__["return"], maybe.__annotations__["return"])
+print(measure(False) is None, fallback(None), fallback("present"))
+"""
+    mode = request.node.callspec.params["python_program_compiler"]
+    owned_regression_support.assert_owned_program(
+        program, "True True\nTrue True True\nTrue ok True (2.5,)\nfloat bool\nTrue empty present\n",
+        tmp_path, python_program_compiler, mode, explicit_owned_runtime, capfd, provenance_probe="2",
+    )
+
+
 @pytest.mark.integration
 @pytest.mark.parametrize("python_program_compiler", ("pcc0", "pcc1"), indirect=True)
 def test_ignored_factory_preserves_identity_and_annotations(

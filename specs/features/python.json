@@ -931,10 +931,10 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "3cf5038f17e842ad1ceaf9e0d37c8147474346acbebda22815d0c3f0ee0a6b39"
+            "sha256": "172be991e431bc4a6da14d76362ebdb98dd156a7fa09aa4d377a01de2ad7a6cc"
           }
         ],
-        "source_revision": "sha256:54ade7e416bb31ca4f2ba759932e174c30762b11ebe2b5849bbcb34e24f04420"
+        "source_revision": "sha256:f52b8a8447e442e044980b18e228dc09c16da470c67ac5d7c89f47b305ab67f3"
       },
       "acceptance": [],
       "tests": [
@@ -981,7 +981,7 @@
       "chapter_ids": [
         "simple.return"
       ],
-      "scope": "For ordinary Python functions and methods, an explicit value other than literal None keeps a boxed return even under a None hint. A container display returned directly or through a local bound only by such displays does not acquire a nominal class layout from a hint. When all value returns carry an inline type: ignore or type: ignore[return-value] directive, a nominal class hint cannot establish a layout either. Full lifting and export-only lifting agree. Bare returns and literal None keep the existing void convention. Foreign pointer declarations, explicit exports and runtime ports retain their own ABI.",
+      "scope": "For ordinary Python functions and methods, an explicit value other than literal None keeps a boxed return under a None hint. Container displays, including a local bound only by displays, cannot establish a class layout or an int, float or bool result. A bare return produces None in an object slot. Scalar hints with explicit absent results keep those values boxed. In an is None branch a local can return the tested value until reassigned. When every value return carries an inline type: ignore or type: ignore[return-value] directive, a nominal class, str or bytes hint gives no layout proof. Full and export-only lifting agree. Directives alone do not change numeric calls. Foreign pointers, explicit native exports and runtime ports retain their ABI.",
       "implementation": {
         "status": "supported",
         "sources": [
@@ -995,14 +995,18 @@
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "c39865eac444a694ce2cf82b074612b25719fb7dc6b5ed23f70beb9eecb24f8d"
+            "sha256": "0c8f1eebd48d6fc054333d670cc29188a34328227e851dd8b9f1b5b7dbfca345"
           },
           {
             "path": "pcc/frontends/python/py_parse.py",
             "sha256": "de1ec2fb46e192b865411e62f33e61eec130f3d54f271357286bd62609112af7"
+          },
+          {
+            "path": "pcc/frontends/python/type_infer.py",
+            "sha256": "172be991e431bc4a6da14d76362ebdb98dd156a7fa09aa4d377a01de2ad7a6cc"
           }
         ],
-        "source_revision": "sha256:bb5e17085474fea8d274b6cc47d5f5b1e7618f136d57ba389b3301d0fbe7d7f8"
+        "source_revision": "sha256:87dae46350c15c9d59d15d5c8b5aef6a94d7b3941dc07446ca2586fe231ecaa8"
       },
       "acceptance": [],
       "tests": [
@@ -1012,7 +1016,11 @@
         "tests/python/test_boxed_result_hints.py::test_ignored_nominal_factory_results_keep_the_runtime_object",
         "tests/python/test_boxed_result_hints.py::test_only_return_directives_on_the_functions_own_value_paths_count",
         "tests/python/test_boxed_result_hints.py::test_return_directives_cannot_change_a_native_result_contract",
-        "tests/python/test_boxed_result_hints.py::test_ignored_factory_preserves_identity_and_annotations"
+        "tests/python/test_boxed_result_hints.py::test_ignored_factory_preserves_identity_and_annotations",
+        "tests/python/test_boxed_result_hints.py::test_scalar_hints_cannot_unbox_explicit_containers_or_absent_values",
+        "tests/python/test_boxed_result_hints.py::test_proven_scalar_and_explicit_abi_results_stay_typed",
+        "tests/python/test_boxed_result_hints.py::test_only_the_none_arm_can_return_the_guarded_name",
+        "tests/python/test_boxed_result_hints.py::test_actual_results_cross_a_typed_module_boundary"
       ],
       "diagnostics": [],
       "evidence": []
@@ -1063,7 +1071,7 @@
       "scope": "A class that lists typing.Protocol (by name, module alias or Protocol[T]) among its bases is a protocol (PEP 544). A parameter, return, variable or container element annotated with it accepts any object with the members, also across modules through the class export's protocol flag, and its receivers dispatch on the object instead of calling the protocol's own body. A class deriving from a protocol without listing Protocol stays nominal and inherits the protocol's default methods. typing.Protocol and typing.Generic, bare or qualified, are the owned _typing module's classes and join the class's bases (python.typing.generic-runtime), and abc.ABC and abc.ABCMeta are runtime classes (python.classes.abstract-base-classes, python.abc.abcmeta-values); an unlowered compile-time-only provider value as a base is PCC-PY-OWNED-MODULE-BASE-UNIMPLEMENTED. isinstance against a runtime_checkable protocol is still nominal. Host-pcc0 IR obligations and native programs (one module and two modules) matched with CPython are present; native-pcc1 acceptance is unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:fd34873758251504cf9fc8ea0bf743071c1ab8a92b73c12e1ccd64efa3498ba3",
+        "source_revision": "sha256:e13e16050eb80f4e475916e26bb70388f369092f18b8166f81201e0e22c26c60",
         "sources": [
           {
             "path": "pcc/frontends/python/codegen/class_gen.py",
@@ -1079,7 +1087,7 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "3cf5038f17e842ad1ceaf9e0d37c8147474346acbebda22815d0c3f0ee0a6b39"
+            "sha256": "172be991e431bc4a6da14d76362ebdb98dd156a7fa09aa4d377a01de2ad7a6cc"
           }
         ]
       },
@@ -3981,11 +3989,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:ace4c2489aaea133100a93be02d5e1274e9af09e2aa12d316b0750060265503e",
+        "source_revision": "sha256:cb8a15780d409e5eca5c69d6e83d0d5c549500de63b5728ecb53fd0863a0ff00",
         "sources": [
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "c39865eac444a694ce2cf82b074612b25719fb7dc6b5ed23f70beb9eecb24f8d"
+            "sha256": "0c8f1eebd48d6fc054333d670cc29188a34328227e851dd8b9f1b5b7dbfca345"
           }
         ]
       },
@@ -4014,7 +4022,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:0713007cac8c7611f2e3c9f53d646759781e5d96c61c805cf443e0e1bc459ec5",
+        "source_revision": "sha256:d03a2572d3ed5a9c3c43f336a0d1e5107613265a7d4c177b6e9230f6a0151445",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
@@ -4030,11 +4038,11 @@
           },
           {
             "path": "pcc/frontends/python/py_lift.py",
-            "sha256": "c39865eac444a694ce2cf82b074612b25719fb7dc6b5ed23f70beb9eecb24f8d"
+            "sha256": "0c8f1eebd48d6fc054333d670cc29188a34328227e851dd8b9f1b5b7dbfca345"
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "3cf5038f17e842ad1ceaf9e0d37c8147474346acbebda22815d0c3f0ee0a6b39"
+            "sha256": "172be991e431bc4a6da14d76362ebdb98dd156a7fa09aa4d377a01de2ad7a6cc"
           }
         ]
       },
@@ -4064,7 +4072,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:8d6fa4749fed9ce2d4f5435f2b49665470e18c238c0b3552c43686670d553b56",
+        "source_revision": "sha256:c8a070f46575836a5bd975ebef416cd0599c2639d9f464526ad170fcc2726311",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_closed_world.py",
@@ -4072,7 +4080,7 @@
           },
           {
             "path": "pcc/frontends/python/type_infer.py",
-            "sha256": "3cf5038f17e842ad1ceaf9e0d37c8147474346acbebda22815d0c3f0ee0a6b39"
+            "sha256": "172be991e431bc4a6da14d76362ebdb98dd156a7fa09aa4d377a01de2ad7a6cc"
           }
         ]
       },

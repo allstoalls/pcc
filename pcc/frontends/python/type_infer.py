@@ -4754,13 +4754,18 @@ def _narrow_scope_for_cond(ctx: _InferCtx, scope: _Scope, cond: Expr) -> _Scope:
     if isinstance(cond, BoolExpr) and cond.op == "and":
         narrowed_left = _narrow_scope_for_cond(ctx, scope, cond.left)
         return _narrow_scope_for_cond(ctx, narrowed_left, cond.right)
-    if (
-        isinstance(cond, Compare)
-        and cond.op == "is not"
-        and isinstance(cond.lhs, Name)
-        and isinstance(cond.rhs, NoneLit)
-    ):
-        return _narrow_scope_for_not_none(ctx, scope, cond.lhs)
+    if isinstance(cond, Compare) and isinstance(cond.lhs, Name) and isinstance(cond.rhs, NoneLit):
+        if cond.op == "is not":
+            return _narrow_scope_for_not_none(ctx, scope, cond.lhs)
+        if cond.op == "is" and not ctx.pointer_lane:
+            # For an optional object the annotation describes its payload.
+            # Inside this arm the local is None until the next assignment.
+            name = _name_ident(cond.lhs)
+            current = scope.lookup_local(name)
+            if _typeconf_object_kind(current) not in (0, _JOIN_DYN, _JOIN_NONE):
+                narrowed = _Scope(parent=scope)
+                narrowed.update(name, TYPE_NONE)
+                return narrowed
     return _narrow_scope_for_isinstance(ctx, scope, cond)
 
 
@@ -8307,12 +8312,19 @@ def _check_returns(body: tuple[Stmt, ...], ret_ty: Type, ctx) -> None:
     for s in body:
         if isinstance(s, Return):
             if s.value is None:
-                if not _is_none_type(ret_ty):
-                    _raise_frontend_error(
-                        s.span,
-                        f"function annotated to return {ret_ty.name!r} but returns no value",
-                        f"return a value of type {ret_ty.name!r}",
-                    )
+                # A bare return has the same Python result as return None.
+                # Only an ordinary object slot can represent it as-is.
+                if _is_none_type(ret_ty):
+                    continue
+                if (not ctx.pointer_lane and not _is_valueclass_type(ret_ty)
+                        and not isinstance(ret_ty, (RawPointerType, ValueArrayType))
+                        and _is_assignable(ret_ty, TYPE_NONE)):
+                    continue
+                _raise_frontend_error(
+                    s.span,
+                    f"function annotated to return {ret_ty.name!r} but returns no value",
+                    f"return a value of type {ret_ty.name!r}",
+                )
             else:
                 vty = s.value.ty
                 if isinstance(vty, DynType) or isinstance(ret_ty, DynType):
