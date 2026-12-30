@@ -21,6 +21,10 @@ def test_positional_transport_and_numeric_payload_agree_with_binding():
     ("same(original, order) and count == length(original)", "same(original, order)"),
     ("return build(cls)(copy(value))", "return build(cls)(value)"),
     ("return build(cls)(value)", "return build(value)(cls)"),
+    ("(1, [method, cls, value])", "(1, [method, value, cls])"),
+    ("if receiver == 0:", "if receiver == 1:"),
+    ("chosen = select(receiver)", "chosen = select(cls)"),
+    ("(4, [chosen, result, value])", "(4, [chosen, cls, value])"),
 ])
 def test_invalid_allocator_transform_is_not_proved(old, new):
     source = PROOF.read_text()

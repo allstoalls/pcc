@@ -9397,6 +9397,20 @@ class ClassLowering:
                 return name
         return None
 
+    def checked_constructor_family(self, info) -> str:
+        """A candidate for passing one positional argument in its root.
+
+        Runtime dispatch checks the actual callable after argument evaluation.
+        """
+        if "__new__" in info.methods:
+            bases = self._class_declared_base_names(info)
+            if (len(bases) == 1 and bases[0] in ("int", "float")
+                    and bases[0] not in self.classes):
+                return "ctor.number"
+        if self._class_builtin_container_base(info) in ("list", "set"):
+            return "ctor.container"
+        return ""
+
     def class_holds_builtin_value(self, info) -> bool:
         """Whether ``info`` (transitively) derives from int, float, str,
         tuple, bytes, bytearray or frozenset. The builtin's ``__new__`` gives such an instance its

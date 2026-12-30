@@ -134,6 +134,59 @@ class Derived(Allocator):
         return super().__new__(cls, operand(value))
 
 
+def replacement(self, value):
+    events.append(("replacement", type(self).__name__, value))
+
+
+class Reading(int):
+    def __new__(cls, value):
+        events.append(("allocate", value))
+        if value == 0:
+            return value
+        if value == 1:
+            return int.__new__(Detailed, value)
+        if value == 2:
+            cls.__init__ = replacement
+        if value < 0:
+            raise ValueError("no reading")
+        return super().__new__(cls, value)
+
+    def __init__(self, value):
+        events.append(("initial", value))
+
+
+class Detailed(Reading):
+    def __init__(self, value):
+        events.append(("child", value))
+
+
+class Wrong(float):
+    def __new__(cls, value):
+        return super().__new__(cls, value)
+
+    def __init__(self, value):
+        return value
+
+
+def replace_allocator():
+    events.append("operand")
+    Reading.__new__ = staticmethod(later)
+    return 5
+
+
+def number_calls():
+    for n in (0, 1, 3, 2, 4, -1):
+        try:
+            item = Reading(n)
+            print("reading", type(item).__name__, int(item))
+        except ValueError as exc:
+            print("reading", str(exc))
+    print("allocator events", events)
+    events.clear()
+    print("changed by argument", Reading(replace_allocator()), events)
+    show("initializer result", lambda: Wrong(3))
+
+
 class ConvertInt(int):
     def __new__(cls, value):
         return super().__new__(cls, value)
@@ -202,6 +255,8 @@ show("failed operand", lambda: Derived(-1))
 print("conversions", ConvertInt(Conversion()), Celsius(Conversion()), ConvertInt(True))
 show("failed conversion", lambda: ConvertInt(RejectConversion()))
 print("single evaluation", events)
+events.clear()
+number_calls()
 i = I(5)
 f = F(1.5)
 show("mro", lambda: [c.__name__ for c in I.__mro__])
@@ -430,6 +485,10 @@ def test_int_and_float_subclasses_match_cpython(tmp_path: Path):
     assert "I from_bytes I 256" in expected
     assert "True from_bytes bool True" in expected
     assert "fromhex new Twice 2.0" in expected
+    assert "('allocate', 1), ('child', 1)" in expected
+    assert "('allocate', 2), ('replacement', 'Reading', 2)" in expected
+    assert "changed by argument 7 ['operand', 'later', ('replacement', 'Reading', 5)]" in expected
+    assert "initializer result TypeError __init__() should return None, not 'int'" in expected
     assert _run_pcc(source, tmp_path) == expected
 
 

@@ -47,6 +47,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_GC_DEALLOCATING,
     PY_FLAG_IMMORTAL,
     PYPROPERTYOBJECT_FGET_OFFSET,
+    PYSTATICMETHODOBJECT_FUNC_OFFSET,
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
@@ -3892,6 +3893,60 @@ def _inherits_container_method(cls, name) -> int:
     return 1 if status == 0 else 0
 
 
+def _direct_builtin_parent(cls):
+    """The sole base before object, with an ordinary metaclass and no other thread."""
+    if pcc_gc_counts_alone() == 0:
+        return null()
+    meta = _metaclass(cls)
+    if ptr_is_null(meta) == 0 and py_builtin_type_class_tag(meta) != PY_TYPE_CLASS:
+        return null()
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    if count != 2 and count != 3:
+        return null()
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    if ptr_eq(pcc_gc_load_ptr(cls, mro), cls) == 0:
+        return null()
+    if count == 3 and ptr_eq(pcc_gc_load_ptr(cls, ptr_add(mro, 2 * C_POINTER_SIZE)),
+                             global_load_ptr("py_object_root_cache")) == 0:
+        return null()
+    return pcc_gc_load_ptr(cls, ptr_add(mro, C_POINTER_SIZE))
+
+
+@c_abi_export("pcc_class_number_constructor")
+def _number_constructor(cls):
+    """Borrow a direct numeric subclass's current class-body __new__.
+
+    The method table alone cannot rule out a later assignment. Decline on
+    an override or any lookup that might call user code. The ordinary class
+    call then performs that lookup once.
+    """
+    parent = _direct_builtin_parent(cls)
+    if (ptr_is_null(parent) != 0 or (ptr_eq(parent, global_load_ptr("pcc_type_cls_int")) == 0
+                                    and ptr_eq(parent, global_load_ptr("pcc_type_cls_float")) == 0)):
+        return null()
+    name = cstr("__new__")
+    method = _own_method(cls, name)
+    if _member_tag(method) != PY_TYPE_FUNC:
+        return null()
+    attrs = py_class_attrs_dict(cls, 0)
+    if ptr_is_null(attrs) == 0:
+        found = stack_alloc(C_POINTER_SIZE)
+        store_ptr(found, 0, null())
+        status: int = pcc_dict_get_name_bytes(attrs, name, 7, found)
+        if status < 0:
+            return null()
+        if status > 0:
+            value = load_ptr(found, 0)
+            selected = value
+            if _member_tag(value) == PY_TYPE_STATICMETHOD:
+                selected = pcc_gc_load_ptr(value, ptr_add(value, PYSTATICMETHODOBJECT_FUNC_OFFSET))
+            same: int = 1 if ptr_eq(selected, method) != 0 else 0
+            py_decref(value)
+            if same == 0:
+                return null()
+    return method
+
+
 @c_abi_export("pcc_container_constructor_base")
 def _container_constructor_base(cls, source) -> int:
     """Mutable builtin namespace for a direct subclass, or zero before effects.
@@ -3900,21 +3955,10 @@ def _container_constructor_base(cls, source) -> int:
     Only the builtin allocator of a plain list or set subclass can turn
     the class into an empty instance without inspecting the source.
     """
-    if pcc_gc_counts_alone() == 0 or _member_tag(source) != PY_TYPE_LIST:
+    parent = _direct_builtin_parent(cls)
+    if ptr_is_null(parent) != 0 or _member_tag(source) != PY_TYPE_LIST:
         return 0
-    meta = _metaclass(cls)
-    if ptr_is_null(meta) == 0 and py_builtin_type_class_tag(meta) != PY_TYPE_CLASS:
-        return 0
-    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
-    if count != 2 and count != 3:
-        return 0
-    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
-    if ptr_eq(pcc_gc_load_ptr(cls, mro), cls) == 0:
-        return 0
-    if count == 3 and ptr_eq(pcc_gc_load_ptr(cls, ptr_add(mro, 2 * C_POINTER_SIZE)),
-                             global_load_ptr("py_object_root_cache")) == 0:
-        return 0
-    index: int = _container_namespace_index(pcc_gc_load_ptr(cls, ptr_add(mro, C_POINTER_SIZE)))
+    index: int = _container_namespace_index(parent)
     if index != 3 and index != 4:
         return 0
     if (_inherits_container_method(cls, cstr("__new__")) == 0

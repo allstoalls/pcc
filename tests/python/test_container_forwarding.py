@@ -162,8 +162,21 @@ def test_constructor_guard_declines_ambiguous_or_replaced_entries():
     class Custom(set, metaclass=Meta):
         pass
 
+    class Amount(float):
+        pass
+
+    class Count(int):
+        pass
+
+    class DerivedCount(Count):
+        pass
+
+    class CustomCount(int, metaclass=Meta):
+        pass
+
     methods, attrs, released = set(), {}, []
-    roots = {"pcc_type_cls_list": list, "pcc_type_cls_set": set,
+    roots = {"pcc_type_cls_int": int, "pcc_type_cls_float": float,
+             "pcc_type_cls_list": list, "pcc_type_cls_set": set,
              "pcc_type_cls_frozenset": frozenset, "py_object_root_cache": object}
 
     def lookup(mapping, name, length, word):
@@ -176,7 +189,8 @@ def test_constructor_guard_declines_ambiguous_or_replaced_entries():
         return 1
 
     ns = load_functions(RUNTIME / "py_class_members.py", [
-        "_container_constructor_base", "_inherits_container_method", "_container_namespace_index",
+        "_container_constructor_base", "_direct_builtin_parent", "_inherits_container_method",
+        "_container_namespace_index", "_number_constructor",
     ], {
         "pcc_gc_counts_alone": lambda: True,
         "_member_tag": lambda src: abi.PY_TYPE_LIST if type(src) is list else -1,
@@ -207,5 +221,35 @@ def test_constructor_guard_declines_ambiguous_or_replaced_entries():
         attrs[name] = object()
         assert guard(Tags, []) == 0
         assert released.pop() is attrs.pop(name)
+    number = ns["_number_constructor"]
+    method = object()
+    def tag(obj):
+        if isinstance(obj, staticmethod):
+            return abi.PY_TYPE_STATICMETHOD
+        return abi.PY_TYPE_FUNC if obj is method else -1
+
+    def add(obj, offset):
+        if isinstance(obj, staticmethod):
+            assert offset == abi.PYSTATICMETHODOBJECT_FUNC_OFFSET
+            return [obj.__func__]
+        return obj[offset // abi.C_POINTER_SIZE:]
+
+    ns.update(_own_method=lambda cls, name: method if name == "__new__" else None,
+              _member_tag=tag, ptr_add=add)
+    for cls in (Count, Amount):
+        assert number(cls) is method
+    for cls in (Bag, DerivedCount, CustomCount, int, float):
+        assert number(cls) is None
+    attrs["__new__"] = None
+    assert number(Count) is None
+    for replacement in (object(), staticmethod(object())):
+        attrs["__new__"] = replacement
+        assert number(Count) is None and released.pop() is replacement
+    for entry in (method, staticmethod(method)):
+        attrs["__new__"] = entry
+        assert number(Count) is method and released.pop() is entry
+    attrs.clear()
     ns["pcc_gc_counts_alone"] = lambda: False
+    assert number(Count) is None
+    ns["_member_tag"] = lambda obj: abi.PY_TYPE_LIST
     assert guard(Bag, []) == 0

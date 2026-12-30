@@ -1,4 +1,4 @@
-"""Send an already selected super allocator the original argument roots.
+"""Send a selected allocator the original argument roots.
 
 The lookup precedes the operands. Each word denotes an occurrence, so
 two positions with the same value still occupy two slots. The call may
@@ -9,6 +9,11 @@ on a genuine subclass with one exact, matching value. The normal binder
 would supply (cls, (value,), {}). Keep the int owner or copy the float,
 then construct the instance. The copy and construction functions are
 opaque. They can observe all bits of a float, including signed zero.
+
+The outer class call starts after argument evaluation and selection of
+the live numeric allocator. Its result determines whether to initialize
+and which class to query. A trace interpreter may observe side effects,
+an exception, or a non-None initializer result at the recorded calls.
 """
 
 from __future__ import annotations
@@ -81,3 +86,78 @@ def same_instance(floating: Bool, cls: Nat, value: Nat, order: list[Nat], count:
             return rewrite(inputs, Refl())
         case False:
             return rewrite(inputs, Refl())
+
+
+# Event 1 calls the selected __new__. An empty result means failure.
+# Event 2 asks for the actual class of the returned object, or zero for
+# a foreign object. Event 3 looks up __init__ there after __new__ ran.
+# A nonzero lookup selects the function called by event 4.
+def packed_number(method: Nat, cls: Nat, args: list[Nat], made: list[Nat],
+                  owner: Fn[Nat, Nat], select: Fn[Nat, Nat]) -> list[tuple[Nat, list[Nat]]]:
+    call = (1, [method, cls, *args])
+    match made:
+        case []:
+            return [call]
+        case [instance, *_]:
+            check = (2, [instance, cls])
+            actual = owner(instance)
+            if actual == 0:
+                return [call, check]
+            lookup = (3, [actual])
+            init = select(actual)
+            if init == 0:
+                return [call, check, lookup]
+            return [call, check, lookup, (4, [init, instance, *args])]
+
+
+def rooted_number(method: Nat, cls: Nat, values: list[Nat], made: list[Nat],
+                  owner: Fn[Nat, Nat], select: Fn[Nat, Nat]) -> list[tuple[Nat, list[Nat]]]:
+    match values:
+        case [value]:
+            entered = (1, [method, cls, value])
+            match made:
+                case []:
+                    return [entered]
+                case [result, *_]:
+                    test = (2, [result, cls])
+                    receiver = owner(result)
+                    if receiver == 0:
+                        return [entered, test]
+                    resolve = (3, [receiver])
+                    chosen = select(receiver)
+                    if chosen == 0:
+                        return [entered, test, resolve]
+                    return [entered, test, resolve, (4, [chosen, result, value])]
+        case _:
+            return []
+
+
+def same_number_trace(method: Nat, cls: Nat, value: Nat, made: list[Nat],
+                      owner: Fn[Nat, Nat], select: Fn[Nat, Nat]) -> Eq[
+    rooted_number(method, cls, [value], made, owner, select),
+    packed_number(method, cls, [value], made, owner, select)
+]:
+    match made:
+        case []:
+            return Refl()
+        case [obj, *_]:
+            match owner(obj) == 0:
+                case True:
+                    return Refl()
+                case False:
+                    match select(owner(obj)) == 0:
+                        case True:
+                            return Refl()
+                        case False:
+                            return Refl()
+
+
+def same_construction(method: Nat, cls: Nat, value: Nat, order: list[Nat], count: Nat,
+                      made: list[Nat], owner: Fn[Nat, Nat], select: Fn[Nat, Nat],
+                      observe: Fn[list[tuple[Nat, list[Nat]]], list[Nat]],
+                      valid: Eq[accepts([value], order, count), True]) -> Eq[
+    observe(rooted_number(method, cls, taken(order, count), made, owner, select)),
+    observe(packed_number(method, cls, [value], made, owner, select))
+]:
+    words = supplied([value], order, count, valid)
+    return rewrite(words, cong(observe, same_number_trace(method, cls, value, made, owner, select)))

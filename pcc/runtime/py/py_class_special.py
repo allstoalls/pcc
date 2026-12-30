@@ -274,6 +274,8 @@ _has_cached_new = extern("pcc_class_has_cached_new", (c_ptr,), c_int64)
 _object_new_cached = extern("pcc_class_object_new_cached", (c_ptr,), c_ptr)
 _class_method_alias_sync = extern("pcc_class_method_alias_sync", (c_ptr, c_ptr, c_ptr), c_void)
 py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
+_number_constructor = extern("pcc_class_number_constructor", (c_ptr,), c_ptr)
+_constructed_class = extern("pcc_constructed_class", (c_ptr, c_ptr), c_ptr)
 _container_constructor_base = extern("pcc_container_constructor_base", (c_ptr, c_ptr), c_int64)
 _container_init_root = extern("pcc_container_init_root", (c_int64, c_ptr, c_ptr, c_ptr), c_int64)
 _object_overrides = extern("pcc_class_object_overrides", (c_ptr, c_ptr), c_int64)
@@ -1012,6 +1014,34 @@ def _direct_sentinel(roots, sources, counts: i64) -> int:
     return 0
 
 
+def _direct_number_call(roots, sources, method) -> int:
+    """Try a selected numeric __new__ once, then initialize its actual result.
+
+    The vector binder can decline only before entry. The initializer slot
+    keeps the allocator live while it can replace itself. Reload both class
+    and result after the call, including when it returns a subclass instance.
+    """
+    method_slot = ptr_add(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)
+    instance_slot = ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
+    pcc_gc_store_root(method_slot, method)
+    handled = stack_alloc(8)
+    store_ptr(instance_slot, 0, py_func_try_vector_call_method_roots(
+        load_ptr(method_slot, 0), load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE), sources, 1, handled))
+    if load_i64(handled, 0) == 0:
+        return 1
+    if ptr_is_null(load_ptr(instance_slot, 0)) != 0:
+        return _special_error(cstr("class __new__ returned NULL without setting an exception"))
+    if pcc_gc_publish_owned_root(instance_slot) != 0 or py_err_occurred() != 0:
+        return -1
+    pcc_gc_store_root(method_slot, null())
+    owner = _constructed_class(load_ptr(instance_slot, 0),
+                               load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE))
+    if ptr_is_null(owner) != 0:
+        return 0
+    # Neither numeric layout can have the dict or exception base initializer.
+    return _direct_class_init(roots, sources, 1, owner, 0)
+
+
 def _direct_class_call(roots, sources, counts: i64) -> int:
     """Construct and initialize once over the owning roots of `_direct_call`."""
     store_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE,
@@ -1021,27 +1051,39 @@ def _direct_class_call(roots, sources, counts: i64) -> int:
         cls = load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)
         if counts == 1:
             flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
-            if ((flags & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS) != 0
-                    and (flags & (PY_FLAG_IMMORTAL | PY_FLAG_CLASS_DICT_SUBCLASS
-                                  | _EXCEPTION_SUBCLASS_CLASS_FLAG | _STRUCTSEQ_CLASS_FLAG)) == 0):
-                container = _container_constructor_base(cls, load_ptr(load_ptr(sources, 0), 0))
+            if (flags & (PY_FLAG_IMMORTAL | PY_FLAG_CLASS_DICT_SUBCLASS
+                         | _EXCEPTION_SUBCLASS_CLASS_FLAG | _STRUCTSEQ_CLASS_FLAG)) == 0:
+                if (flags & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS) != 0:
+                    container = _container_constructor_base(cls, load_ptr(load_ptr(sources, 0), 0))
+                else:
+                    method = _number_constructor(cls)
+                    if (ptr_is_null(method) == 0
+                            and ptr_is_null(load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)) == 0):
+                        return _direct_number_call(roots, sources, method)
         if container == 0:
             return _direct_sentinel(roots, sources, counts)
     store_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE,
               py_instance_new(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
     if ptr_is_null(load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("py_instance_new returned NULL without setting an exception"))
+    owner = null()
+    if container != 0:
+        owner = load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)
+    return _direct_class_init(roots, sources, counts, owner, container)
+
+
+def _direct_class_init(roots, sources, counts: i64, owner, container: int) -> int:
+    """Use the chosen plain initializer, or look it up on the class just constructed."""
     init_slot = ptr_add(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)
     instance_slot = ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
     returned_slot = ptr_add(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE)
-    if container != 0:
-        # Resolve __init__ after allocation, just like the general class
-        # call. A changed selection can still use this instance and source.
-        init = py_class_lookup(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE), cstr("__init__"))
+    if ptr_is_null(owner) == 0:
+        init = py_class_lookup(owner, cstr("__init__"))
         if (ptr_is_null(init) != 0 or is_tagged_int(init) != 0
                 or load_i32(init, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC):
             return -1 if py_err_occurred() != 0 else 0
         pcc_gc_store_root(init_slot, init)
+    if container != 0:
         status: int = _container_init_root(container, init_slot, instance_slot, load_ptr(sources, 0))
         if status <= 0:
             return status

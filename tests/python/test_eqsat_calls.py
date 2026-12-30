@@ -44,6 +44,27 @@ def test_real_numeric_allocators_use_roots_after_lookup_only_with_a_proof(monkey
         packed = _function(rejected, symbol)
         assert packed.index("@py_super_new_lookup_slots(") < packed.index("@py_tuple_from_owned_roots(")
         assert "@py_obj_call_slots(" in packed
+    outer = _function(selected, "user_binding_number_subclasses")
+    assert sum("ctor.number.invoke.borrowed.roots" in line and " = call " in line
+               for line in outer.splitlines()) == 2
+    assert "@py_tuple_from_owned_roots(" not in outer
+    assert "@py_obj_call_slots(" not in outer
+    packed = _function(rejected, "user_binding_number_subclasses")
+    assert packed.count("@py_tuple_from_owned_roots(") == 2
+    assert packed.count("@py_obj_call_slots(") == 2
+
+
+@pytest.mark.parametrize("arguments", ["value=x", "*x", "**x", "x, x"])
+def test_numeric_constructor_does_not_bypass_the_general_binder(arguments):
+    source = f"""class Amount(float):
+    def __new__(cls, value):
+        return super().__new__(cls, value)
+def call(x):
+    return Amount({arguments})
+"""
+    body = _function(_emit(source), "user_binding_call")
+    assert "ctor.number.invoke.borrowed.roots" not in body
+    assert "@py_obj_call_slots(" in body
 
 
 @pytest.mark.parametrize("operands", ["cls, *xs", "cls, value, base=10", "cls, value, **kw"])

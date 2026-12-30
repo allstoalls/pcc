@@ -2647,12 +2647,11 @@ class CallExpressionLoweringMixin:
                         call_kwargs = tuple(ordered_keywords)
                     # The base name only selects a transport candidate. Neither
                     # class identity nor mutable methods are constant here.
-                    if not (len(arg_exprs) == 1 and class_info is not None and not classmethod_constructor
-                            and self.class_lowering._class_builtin_container_base(class_info) in ("list", "set")
-                            and self._emit_checked_allocator_call(
-                                expr, arg_exprs, call_kwargs, roots, target, "ctor.container",
-                                callable_root, result_root,
-                            )):
+                    family = ""
+                    if len(arg_exprs) == 1 and class_info is not None and not classmethod_constructor:
+                        family = self.class_lowering.checked_constructor_family(class_info)
+                    if not family or not self._emit_checked_allocator_call(
+                            expr, arg_exprs, call_kwargs, roots, target, family, callable_root, result_root):
                         deferred_star = self._slot_call_deferred_star(arg_exprs)
                         args_root = (self._emit_slot_call_operand(deferred_star, "ctor.unpack.args")
                                      if deferred_star is not None else

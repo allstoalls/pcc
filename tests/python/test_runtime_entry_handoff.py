@@ -275,6 +275,7 @@ class SpecialCallModel(HandoffModel):
             # No class is plain unless a test says so; the lookup itself is
             # covered by test_plain_class_calls.
             _plain_class_init=lambda cls: 0,
+            _number_constructor=lambda cls: 0,
             function_addr=lambda name: name,
             global_addr=lambda name: name,
             pcc_gc_frame_enter=lambda frame_map, roots: self.frames.append(roots),
@@ -885,6 +886,73 @@ def test_sentinel_publishes_only_a_complete_instance(failure):
     if not failure:
         assert seen == [("_sentinel__name", name), ("_sentinel__shown", name),
                         ("_sentinel__defined_in", module)]
+
+
+@pytest.mark.parametrize("outcome", [
+    "decline", "new raises", "foreign", "no init", "replacement", "derived", "init raises", "bad return",
+])
+def test_number_constructor_uses_the_live_result_once(outcome):
+    from pcc.proof.eqsat_allocator import rooted_number
+
+    model = SpecialCallModel()
+    cls, child = model.cls(), model.cls()
+    value = model.make(model.abi.PY_TYPE_INT)
+    method, changed = model.make(model.abi.PY_TYPE_FUNC), model.make(model.abi.PY_TYPE_FUNC)
+    model.store(method, model.ns["_FUNC_VECTOR_DESCRIPTOR_OFFSET"], 1)
+    arg_slot, result_slot = model.own(value), model.own(0)
+    sources = model.own(arg_slot)
+    made, trace = [], []
+    owner = 0 if outcome == "foreign" else child if outcome == "derived" else cls
+    selected = 0
+
+    def allocate(fn, receiver, args, count, handled):
+        nonlocal selected
+        assert (receiver, count, model.load(args)) == (cls, 1, arg_slot)
+        assert model.references[fn] == 2
+        model.store(handled, 0, int(outcome != "decline"))
+        if outcome == "decline":
+            return 0
+        trace.append((1, [fn, receiver, model.load(arg_slot)]))
+        if outcome == "new raises":
+            model.error = model.exception("allocator failure")
+            return 0
+        selected = 0 if outcome == "no init" else changed
+        made.append(model.make(model.abi.PY_TYPE_INSTANCE))
+        return made[0]
+
+    def classify(obj, requested):
+        trace.append((2, [obj, requested]))
+        return owner
+
+    def lookup(actual, name):
+        assert name == "__init__" and actual == owner
+        trace.append((3, [actual]))
+        return selected
+
+    def initialize(fn, receiver, args, count, output, bound):
+        assert count == bound == 1
+        trace.append((4, [model.load(fn), model.load(receiver), model.load(model.load(args))]))
+        if outcome == "init raises":
+            model.error = model.exception("initializer failure")
+            return -1
+        model.root_store(output, value if outcome == "bad return" else model.none)
+        return 0
+
+    model.ns.update(_number_constructor=lambda owner: method if owner == cls else 0,
+                    py_func_try_vector_call_method_roots=allocate, _constructed_class=classify,
+                    pcc_gc_publish_owned_root=lambda slot: 0, py_class_lookup=lookup,
+                    py_obj_call_vector_borrowed_roots=initialize)
+    status = model.ns["py_class_call_borrowed_roots"](cls, sources, 1, result_slot)
+    expected = rooted_number(method, cls, [value], made, lambda obj: owner, lambda actual: selected)
+    assert trace == ([] if outcome == "decline" else expected)
+    success = outcome in ("foreign", "no init", "replacement", "derived")
+    assert status == (1 if outcome == "decline" else 0 if success else -1)
+    assert model.load(result_slot) == (made[0] if success else 0)
+    if made:
+        assert model.references[made[0]] == int(success)
+    assert all(model.references[obj] == 1 for obj in (method, changed, cls, value))
+    assert model.load(arg_slot) == value and bool(model.error) == (status < 0)
+    assert not model.frames and not model.registered
 
 
 @pytest.mark.parametrize("outcome", ["allocation failure", "inherited", "replaced", "failure"])

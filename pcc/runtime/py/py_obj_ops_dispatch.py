@@ -8239,6 +8239,7 @@ def _raise_not_callable(callable, tag: int):
     return py_raise_named_error(3, cstr("'"), callable, cstr("' object is not callable"))
 
 
+@c_abi_export("pcc_constructed_class")
 def _constructed_class(obj, cls):
     """BORROWED class of ``obj``, made by ``cls.__new__``, when that is ``cls``
     or a class derived from it; else NULL. Its ``__init__`` runs on ``obj``."""
