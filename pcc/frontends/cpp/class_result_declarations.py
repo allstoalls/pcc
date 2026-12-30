@@ -4,7 +4,7 @@ Pending declarations are deliberately NOT C AST nodes. Every projection consumes
 one canonical function's separately classified ABI, never a changed source dtype.
 """
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.classes import being_completed, is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import unqualified
 
@@ -18,7 +18,7 @@ def admitted_signature(parser, dtype, member_definition, template_parameters, co
     # The only incomplete result we defer is the actual enclosing class. Other
     # forward declarations keep the old unsupported result diagnostic.
     if (not plain.complete and getattr(plain, 'complete_layout', None) is not None
-            and plain.layout_pattern.members is not None
+            and plain.layout_pattern.members is not None and not being_completed(plain)
             and (member_definition is None or plain is not member_definition.dtype)):
         plain.complete_layout(coord)
     if not plain.complete:

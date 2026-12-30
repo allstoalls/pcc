@@ -23,7 +23,7 @@ from pcc.frontends.cpp.sema import (
 )
 from pcc.frontends.cpp.classes import (
     ClassType, c_class_type, default_initialize,
-    is_class_type, member_access, parse_class,
+    being_completed, is_class_type, member_access, parse_class,
     outer_object, parse_elaborated_alias_type, parse_elaborated_type,
     project_class_declarations, require_complete,
 )
@@ -2180,7 +2180,7 @@ class CppParser:
                       or befriending and parent.kind == "friend" and parent.definition.dtype.internal_linkage
                       or member_owner is not None and member_owner.dtype.internal_linkage)
         internal_signature = own_value_parameter = awaiting = False
-        from pcc.frontends.cpp.pending_signatures import later_member
+        from pcc.frontends.cpp.pending_signatures import AwaitedClass, later_member
         for signature_index, signature_type in enumerate((result_type,) + tuple(dtype for param, dtype in params)):
             plain = unqualified(signature_type)
             if is_class_type(plain) and not (signature_index == 0 and class_result_projection):
@@ -2188,7 +2188,10 @@ class CppParser:
                 if (not plain.complete and self._peek().value == "{"
                         and (getattr(plain, "complete_layout", None) or retained and not dependent(plain))
                         and (member_definition is None or plain is not member_definition.dtype)):
-                    require_complete(plain, name.coord)  # [dcl.fct.def.general]/2
+                    if befriending and being_completed(plain):
+                        raise AwaitedClass(plain, name.coord)
+                    if not (being_completed(plain) and later_member(self, plain, member_definition)):
+                        require_complete(plain, name.coord)  # [dcl.fct.def.general]/2
                 if member_definition is not None and plain is member_definition.dtype and not plain.complete:
                     # The class is complete where a member function is defined
                     # or called; materialize_completed_class checks it then.
@@ -2643,7 +2646,7 @@ class CppParser:
         for dtype in map(unqualified, signature):
             complete_layout = getattr(dtype, "complete_layout", None)
             if (is_class_type(dtype) and not dtype.complete and complete_layout is not None
-                    and dtype.layout_pattern.members is not None
+                    and dtype.layout_pattern.members is not None and not being_completed(dtype)
                     and (member_definition is None or dtype is not member_definition.dtype)):
                 complete_layout(None)
 

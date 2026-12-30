@@ -79,6 +79,7 @@ class ClassType:
         self.friend_of = []
         # Functions declared with this class before its definition (pending_signatures.py).
         self.awaiting_functions = []
+        self.awaiting_friends = []
 
     @property
     def complete(self):
@@ -102,6 +103,11 @@ def complete_if_defined(dtype, coord=None):
             and owner.layout_pattern.members is not None):
         owner.complete_layout(coord)
     return owner
+
+
+def being_completed(dtype):
+    """Whether this is a specialization whose class body is being read now, such as the class that names this base."""
+    return getattr(dtype, "layout_state", None) == "in-progress" and not dtype.complete
 
 
 def require_complete(dtype, coord):

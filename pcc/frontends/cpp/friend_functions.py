@@ -255,7 +255,16 @@ def declare(parser, definition):
     for nested in definition.nested_definitions:
         declare(parser, nested)
     for item in definition.friend_declarations:
-        _declare(parser, definition, item)
+        declare_one(parser, definition, item, definition.method_declarations)
+
+
+def declare_one(parser, definition, item, declarations):
+    """Declare one friend function, now or when the class of a value in its signature is complete."""
+    from pcc.frontends.cpp.pending_signatures import AwaitedClass
+    try:
+        _declare(parser, definition, item, declarations)
+    except AwaitedClass as error:
+        error.awaited.awaiting_friends.append((definition, item))
 
 
 def _instantiation(definition):
@@ -270,7 +279,7 @@ def _binding(parser, definition):
     return instantiation.scope, instantiation.pattern.definition_serial
 
 
-def _declare(parser, definition, item):
+def _declare(parser, definition, item, declarations):
     from pcc.frontends.cpp.retained_class_templates import enter, leave
     tokens = item.tokens
     scope = FriendScope(definition)
@@ -289,7 +298,7 @@ def _declare(parser, definition, item):
         else:
             declaration = parser._function()
             if declaration is not None and scope.introduced:
-                definition.method_declarations.append(declaration)
+                declarations.append(declaration)
         if parser._peek().kind != 'EOF':
             invalid(parser._peek(), 'this friend declaration is not valid')
     finally:

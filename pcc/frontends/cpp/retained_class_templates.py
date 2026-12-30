@@ -407,13 +407,16 @@ class Instantiation:
     def defer(self, parser, definition):
         """Give each in-class body to the request that first uses it."""
         for pending in definition.inline_constructors + definition.inline_methods:
-            member = DeferredMember(self, definition, pending)
-            pending.symbol.class_template_instance = member
-            bind_member(parser, member)
-            self.members.append(member)
+            self.add(parser, definition, pending)
         if not self.pattern.full_specialization:
             from pcc.frontends.cpp.outside_members import await_definitions
             await_definitions(definition)
+
+    def add(self, parser, definition, pending):
+        member = DeferredMember(self, definition, pending)
+        pending.symbol.class_template_instance = member
+        bind_member(parser, member)
+        self.members.append(member)
 
     def request_all(self, parser):
         """Bind all members, which checks them. A unit emits those that it uses."""

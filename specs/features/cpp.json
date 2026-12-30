@@ -7035,6 +7035,37 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "cpp.templates.awaited-classes",
+      "title": "Functions of a specialization with values of the class that is being completed",
+      "chapter_ids": [
+        "temp.inst",
+        "dcl.fct"
+      ],
+      "scope": "A base specialization can define members and friends that take or return by value the class whose definition is being read. They are declared when that class is complete, and their bodies are bound when a use requests them. Not a virtual function with such a type. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_awaited_classes.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_awaited_classes.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_awaited_classes.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:c388f9cbe11df619ca7c827865e3552d1106f1742315770575ee57f09871b412",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/friend_functions.py",
+            "sha256": "871cecb31e1776dc4407293127d6a13e9ff06fdf62cacc43a2957ad910370297"
+          },
+          {
+            "path": "pcc/frontends/cpp/pending_signatures.py",
+            "sha256": "254b4233084787cc185137874b24a4d3e163bd2d40a2afca18c68b1ff2ac8e7b"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

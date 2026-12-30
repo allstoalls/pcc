@@ -755,6 +755,9 @@ function with such a type is diagnosed
 Also a function that is defined in a class can name a member class that is defined later. A
 constructor, and a function of another member class, that does so is diagnosed
 ([tests](../tests/cpp/test_cpp_later_member_classes.py)).
+A specialization can also define members and friends with values of a class whose definition is being
+read, such as the class that derives from it. They are declared when that class is complete
+([tests](../tests/cpp/test_cpp_awaited_classes.py)).
 
 A pointer to a non-static member function has the layout that the Itanium C++
 ABI gives it on each target (`member_pointers.py`). `&C::f`, null values, tables

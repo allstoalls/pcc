@@ -8,10 +8,23 @@ defines the class has none, and nothing there can call the function.
 
 [class.mem]/6: a function that a class defines can use a member class that the
 same class defines later. Its body is bound when the whole class is complete.
+
+[temp.inst]/2,3: completing a specialization declares its functions and does not
+define them. A base class can so define members and friends with values of the
+class that derives from it, whose definition is being read. They are declared
+when that class is complete.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import unqualified
+
+
+class AwaitedClass(CppDiagnostic):
+    """A friend definition uses a class whose definition is being read."""
+
+    def __init__(self, awaited, coord):
+        super().__init__("cpp.incomplete-class", "incomplete class '" + awaited.name + "'", coord)
+        self.awaited = awaited
 
 
 def _incomplete(symbol):
@@ -24,9 +37,10 @@ def _incomplete(symbol):
 
 
 def later_member(parser, dtype, member_definition):
-    """Whether this incomplete class is a member of the class whose member function is defined ahead."""
+    """Whether the member function that is defined ahead can await this incomplete class."""
+    from pcc.frontends.cpp.classes import being_completed
     return (member_definition is not None and parser._peek().value == "{"
-            and dtype.declaration_scope is member_definition.scope)
+            and (dtype.declaration_scope is member_definition.scope or being_completed(dtype)))
 
 
 class DeferredDefinition:
@@ -39,6 +53,7 @@ class DeferredDefinition:
         self.definition, self.symbol, self.scope = definition, symbol, scope
         self.parameter_symbols, self.parameters = parameter_symbols, parameters
         self.body = collect_body(parser)
+        self.late = False  # Whether the class that defines the function is complete already.
         symbol.awaiting_definition = self
         definition.awaiting_definitions.append(symbol)
         defer(symbol)
@@ -54,17 +69,24 @@ class DeferredDefinition:
         this = None if getattr(symbol, "method_static", False) else Symbol(
             "this", "value", coord, c_name=parser._local_projection_name("this"), dtype=object_pointer_type(symbol))
         declaration = _declaration(parser, symbol, names, self.parameter_symbols, this)
-        self.definition.inline_methods.append(DeferredMethod(
-            symbol, symbol.dtype, self.scope, self.parameter_symbols, declaration, this, self.body, coord))
+        method = DeferredMethod(symbol, symbol.dtype, self.scope, self.parameter_symbols, declaration, this, self.body, coord)
+        self.definition.inline_methods.append(method)
+        if self.late:
+            self.definition.dtype.instantiation.add(parser, self.definition, method)
         symbol.awaiting_definition = None
         return declaration
 
 
 def require_definitions(definition):
     """The class is complete, and so must be the classes that its functions use."""
+    from pcc.frontends.cpp.classes import being_completed
     for symbol in definition.awaiting_definitions:
         if symbol.awaiting_definition is not None:
             awaited = _incomplete(symbol)
+            instantiated = getattr(definition.dtype, "instantiation", None) is not None
+            if instantiated and (awaited is None or being_completed(awaited)):
+                symbol.awaiting_definition.late = True  # The class that is read now, or the one around this one.
+                continue
             if awaited is None:
                 raise CppDiagnostic("cpp.unsupported.class-value-abi",
                                     "class by-value function ABI/lifetime is not implemented", symbol.coord)
@@ -93,6 +115,11 @@ def declarations(parser, dtype):
             found.append(symbol.awaiting_definition.declaration(parser))
         else:
             found.append(_declaration(parser, symbol))
+    friends, dtype.awaiting_friends = dtype.awaiting_friends, []
+    if friends:
+        from pcc.frontends.cpp.friend_functions import declare_one
+        for definition, item in friends:
+            declare_one(parser, definition, item, found)
     return found
 
 
