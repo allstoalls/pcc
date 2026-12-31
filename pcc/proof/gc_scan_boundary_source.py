@@ -13,7 +13,7 @@ from pcc.proof.prelude import List, Cons, Nil, monus
 from pcc.proof.gc_private_scan_source import requires_stop
 
 def stripe(tag: Nat) -> Bool:
-    return tag == 5 or tag == 6 or tag == 8 or tag == 200 or tag == 11 or tag == 101 or tag == 19 or tag == 102 or tag == 103 or tag >= 104
+    return tag == 5 or tag == 6 or tag == 8 or tag == 200 or tag == 11 or tag == 101 or tag == 19 or tag == 102 or tag == 103 or tag == 35 or tag >= 104
 
 def route(tag: Nat, frame: Bool, cext: Bool, concurrent: Bool,
           present: Bool, held: Nat) -> Nat:

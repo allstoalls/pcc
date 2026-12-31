@@ -50,7 +50,7 @@ not the assumption that every integer above the base is registered.
 | ordinary list, dict, set, instance, memoryview, property, classmethod, staticmethod, valuebox, native user-class range | graph + same-object stripe | all readers and writers must acquire the same stripe; allocation extent and stable class geometry |
 | weakref | graph only | reciprocal-list/index and callback-ownership proofs cover the linked operations; global live-node/address correspondence remains |
 | managed buffer | graph only | currently immutable admitted exporter field until stopped resource cut or untracked terminal retirement; internal forwarded leases remain separate |
-| described layout | graph only if an incremental worker can run | v1 private descriptor publication must also bind the actual mutable-slot writer contract; v2 counted objects permanently bar and join the worker before publication |
+| described layout | graph only in this historical certificate; see [v1 writer follow-up](gc-described-writer.md) | v1 mutable slot writer now shares the collector stripe; v2 counted objects permanently bar and join the worker before publication |
 | none, bool, int, float, str, complex, bytes, bytearray, CPython handle, thread lock/rlock/event/condition/semaphore | graph-only entry, pointer-free core predicate | valid concrete layouts/foreign-handle semantics, not arbitrary raw words |
 | Ellipsis, NotImplemented | graph-only entry, no core family | immortal singleton contract |
 | user base marker (100), unassigned/reserved tags | dispatcher observation only | no claim of valid allocated object |
@@ -112,3 +112,8 @@ The descriptor subclass replacement and snapshot contract is documented
 separately in [Descriptor subclass payload ownership](gc-descriptor-payload.md).
 These scoped results do not discharge the full remaining source-to-heap
 binding column.
+
+The [native FILE active I/O retirement cut](gc-file-active-io.md) and the
+[v1 described writer/scan exclusion](gc-described-writer.md) discharge those
+local synchronization cases; the linked FILE callback and global
+source-to-heap composition remain separate.

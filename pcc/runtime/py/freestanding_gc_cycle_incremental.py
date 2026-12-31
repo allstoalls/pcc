@@ -566,6 +566,10 @@ def _scan(state, node, cursor: i64, marking: i64, concurrent: i64) -> i64:
             or tag == abi_constant("object.type.memoryview")
             or tag == abi_constant("object.type.classmethod")
             or tag == abi_constant("object.type.staticmethod")
+            # Version 1 described fields use the ordinary retaining field
+            # transaction, including conditional stores. The counted v2
+            # publication independently bars the concurrent worker.
+            or tag == abi_constant("object.type.described_layout")
             or tag >= abi_constant("object.type.user_class_start")
         ):
             pcc_container_lock(obj)

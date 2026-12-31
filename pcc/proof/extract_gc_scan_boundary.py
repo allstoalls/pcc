@@ -16,7 +16,7 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import ABI_CONSTANT
 ROOT = Path(extract.RUNTIME)
 PINS = {
     "freestanding_gc_cycle_incremental.py": {
-        "_scan": "5bf92a8d1f36f5df6e9205c9d17794205765650f13859addef21983237311304",
+        "_scan": "5cb39f74410fa69270a055aa8611f26d710dcbb0c930318dc62ae3851ac4fcc9",
         "_hold": "8b10767435d65b07d06988209fd92af542a7edb7d5162e1fa55f86b27809df8f",
         "_release": "c3f577513dc14e7decc6ff96ab4739ea857361c513d763b4c80def1968e6fa75",
         "_stop": "c4f79411f619abf9a4bb981ec7948c9d967d1faa238df7de3a764ced104cb991",

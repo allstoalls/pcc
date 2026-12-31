@@ -58,7 +58,12 @@ int64_t pcc_gc_described_visit_slots_slice(void *owner, int64_t cursor,
  * resulting object. Object-family cells and raw mappings use their respective
  * exact provenance/publication owners; malformed/overflowing geometry and
  * allocation/index failure publish neither root nor new object.
- * Returns 1 on success, 0 on invalid input or allocation failure. */
+ * After publication, mutable owned slots use pcc_gc_store_field_ptr or
+ * pcc_gc_store_field_ptr_if_empty with the described object as owner. Raw
+ * pointer stores are private-initialization operations only; an owning read
+ * must follow the same field transaction. The concurrent visitor acquires
+ * the same owner's stripe in container mode. Returns 1 on success, 0 on
+ * invalid input or allocation failure. */
 int64_t pcc_gc_described_alloc_into_root(void *output,const int64_t *descriptor,
     int64_t descriptor_bytes,int64_t repeat_count);
 

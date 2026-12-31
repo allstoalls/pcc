@@ -41,14 +41,14 @@ def stopped_families()->Eq[routes(
 
 def stripe_families()->Eq[routes(
         Cons(5,Cons(6,Cons(8,Cons(11,Cons(19,Cons(101,Cons(102,Cons(103,
-        Cons(104,Cons(200,Nil[Nat]())))))))))),
+        Cons(104,Cons(200,Cons(35,Nil[Nat]()))))))))))),
         False,False,3),True]:
     return Refl()
 
 def graph_only_families()->Eq[routes(
         Cons(0,Cons(1,Cons(2,Cons(3,Cons(4,Cons(16,Cons(17,Cons(18,
         Cons(21,Cons(22,Cons(23,Cons(24,Cons(25,Cons(26,Cons(32,Cons(33,
-        Cons(34,Cons(35,Cons(36,Cons(100,Nil[Nat]())))))))))))))))))))),
+        Cons(34,Cons(36,Cons(100,Nil[Nat]()))))))))))))))))))),
         False,False,2),True]:
     return Refl()
 
@@ -81,7 +81,7 @@ def request_retains_cursor(tag:Nat,frame:Bool,cext:Bool,index:Nat,ordinal:Nat,gr
 # Version 2 described objects publish ready only after the permanent worker
 # barrier and the lifecycle-owned join. The existing worker proof rules out
 # reopening after arbitrary subsequent start attempts. This is distinct from
-# version 1: it does not prove private descriptor fields are immutable.
+# version 1: published mutable fields use the field transaction and stripe.
 from pcc.proof.gc_worker_admission_source import after_join, start_handles, later_starts
 
 def counted_described_worker_bar(old:Nat,pending:Bool,success:Bool,attempts:List[Bool])->Eq[
@@ -119,7 +119,7 @@ def concurrent_never_opaque(tag:Nat,frame:Bool,cext:Bool,handled:Bool)->Eq[
 def user_class_stripe(tag:Nat,within:Eq[104<=tag,True])->Eq[stripe(tag),True]:
     # The dynamic user range is protected, not merely its first tag. The
     # actual extension predicate takes priority before this range test.
-    match known(tag == 5 or tag == 6 or tag == 8 or tag == 200 or tag == 11 or tag == 101 or tag == 19 or tag == 102 or tag == 103):
+    match known(tag == 5 or tag == 6 or tag == 8 or tag == 200 or tag == 11 or tag == 101 or tag == 19 or tag == 102 or tag == 103 or tag == 35):
         case Inl(named):
             return rewrite(named,Refl())
         case Inr(other):

@@ -26,7 +26,7 @@ PINS = {'py_weakref.py': {'_stands_for': '5472676139edaf78c13493c6c5899762792863
                    '_gc0_clear_entries': '84e2807e57ff5d072d16c3da5ae7df1b9fd98bfb60fe5e1439cab95bf8af1ab9'},
  'freestanding_gc_cycle_incremental.py': {'_concurrent_batch': 'b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2',
                                           '_advance': '350d4fc3c6efddf2d9553b2a20ac883fecce40764be27bf98235ec69b025c52f',
-                                          '_scan': '5bf92a8d1f36f5df6e9205c9d17794205765650f13859addef21983237311304',
+                                          '_scan': '5cb39f74410fa69270a055aa8611f26d710dcbb0c930318dc62ae3851ac4fcc9',
                                           '_scan_requires_stop': '4b99c3e4babbfe38f610d5f75577a08a3135be13de1a934384092938dba5857c',
                                           '_subtract_slot': '5d9e158f28e679247e3aea8f412d6b38dbd7c17ec361b3c5e7135eb356b3ca0c',
                                           '_mark_slot': '388451397075e0710c2167be4f15c1ffe1d85e261106da0ee34aba7f75b5f0fc',
