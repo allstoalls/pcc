@@ -193,10 +193,16 @@ def poll_c(descriptors: c_ptr, count: i64, timeout_ms: i64) -> i64:
 
 @c_abi_typed_export("sysconf", "i64", ("i32",))
 def sysconf_c(name: i64) -> i64:
-    if name == 84:  # _SC_NPROCESSORS_ONLN
+    if name == 83 or name == 84:  # _SC_NPROCESSORS_CONF, _SC_NPROCESSORS_ONLN
         return pcc_platform_cpu_count()
     if name == 30:  # _SC_PAGESIZE
         return _page_size()
+    if name == 2:  # _SC_CLK_TCK, the USER_HZ of the kernel's interfaces
+        return 100
+    if name == 75:  # _SC_THREAD_STACK_MIN
+        return 131072 if load_i8(target_platform_machine(), 0) == 97 else 16384
+    if name == 180:  # _SC_HOST_NAME_MAX
+        return 64
     pcc_errno_set(22)
     return -1
 

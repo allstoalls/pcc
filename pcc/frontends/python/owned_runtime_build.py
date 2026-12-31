@@ -138,7 +138,7 @@ def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
     if target_os_name(target) == "win32":
         names = [name for name in names if name != "freestanding_platform_rss"]
         names.append("freestanding_windows_rss")
-        names.extend(("freestanding_thread_objects", "freestanding_windows", "freestanding_windows_process", "freestanding_windows_start", "freestanding_windows_socket", "freestanding_windows_system", "freestanding_windows_file_lock", "freestanding_windows_time", "freestanding_time_format", "freestanding_windows_directory", "freestanding_windows_signal", "freestanding_windows_libc", "freestanding_libc_common", "freestanding_signal_set", "freestanding_c_library", "freestanding_c_math"))
+        names.extend(("freestanding_thread_objects", "freestanding_windows", "freestanding_windows_process", "freestanding_windows_start", "freestanding_windows_socket", "freestanding_windows_system", "freestanding_windows_file_lock", "freestanding_windows_time", "freestanding_time_format", "freestanding_time_parse", "freestanding_windows_directory", "freestanding_windows_signal", "freestanding_windows_libc", "freestanding_libc_common", "freestanding_signal_set", "freestanding_c_library", "freestanding_c_math"))
         if threads:
             names.append("freestanding_windows_threads")
     elif target_os_name(target) == "linux":
@@ -147,7 +147,7 @@ def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
         if threads:
             names.extend(("freestanding_linux_threads", "freestanding_thread_objects"))
         names.append("freestanding_wasm64_start" if is_wasm64_triple(target) else "freestanding_c_linux_start")
-        names.extend(("freestanding_linux_libc", "freestanding_linux_files", "freestanding_linux_names", "freestanding_linux_interfaces", "freestanding_posix_fnmatch", "freestanding_internet_text", "freestanding_c_library", "freestanding_c_math", "freestanding_libc_common", "freestanding_linux_time", "freestanding_time_format", "freestanding_posix_timezone", "freestanding_linux_directory", "freestanding_linux_signal", "freestanding_linux_static_loader", "freestanding_linux_gnu_libc", "freestanding_signal_set", "freestanding_linux_posix", "freestanding_linux_c_system", "freestanding_posix_process", "freestanding_posix_faults"))
+        names.extend(("freestanding_linux_libc", "freestanding_linux_files", "freestanding_linux_names", "freestanding_linux_interfaces", "freestanding_posix_fnmatch", "freestanding_internet_text", "freestanding_c_library", "freestanding_c_math", "freestanding_libc_common", "freestanding_linux_time", "freestanding_time_format", "freestanding_time_parse", "freestanding_posix_timezone", "freestanding_linux_directory", "freestanding_linux_signal", "freestanding_linux_static_loader", "freestanding_linux_gnu_libc", "freestanding_signal_set", "freestanding_linux_posix", "freestanding_linux_c_system", "freestanding_posix_process", "freestanding_posix_faults"))
         if is_wasm64_triple(target):
             names.append("freestanding_wasm64_libc")
         elif threads:
@@ -166,7 +166,7 @@ def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
             "freestanding_darwin_main", "freestanding_darwin_posix",
             "freestanding_darwin_c", "freestanding_posix_fnmatch", "freestanding_internet_text", "freestanding_c_library", "freestanding_c_math",
             "freestanding_posix_process", "freestanding_posix_faults",
-            "freestanding_linux_time", "freestanding_time_format", "freestanding_posix_timezone",
+            "freestanding_linux_time", "freestanding_time_format", "freestanding_time_parse", "freestanding_posix_timezone",
         ))
     if gc_stress_every:
         names.append("freestanding_gc_pressure")

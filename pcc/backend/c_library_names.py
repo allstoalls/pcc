@@ -41,7 +41,7 @@ scalbnf scanf send setbuf setenv setlocale setsockopt setvbuf shutdown signal
 sin sinf sinh sinhf sleep snprintf sprintf sqrt sqrtf sqrtl srand stpcpy
 stpncpy strcasecmp strcasestr strcat strchr strchrnul strcmp strcoll strcpy
 strcspn strerror strerror_r strftime strlcat strlcpy strlen strncasecmp strncat
-strncmp strncpy strnlen strpbrk strrchr strsep strspn strstr strtod strtof
+strncmp strncpy strnlen strpbrk strptime strrchr strsep strspn strstr strtod strtof
 strtoimax strtok strtok_r strtol strtoll strtoul strtoull strtoumax strxfrm
 system tan tanf tanh tanhf time timegm tmpfile tmpnam tolower toupper towlower
 towupper trunc truncf unlink unsetenv vfprintf vprintf vscanf vsnprintf wcrtomb

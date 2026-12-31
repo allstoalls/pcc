@@ -14,8 +14,8 @@ from pcc import i64
 from pcc.extern import c_abi_export, c_abi_typed_export, c_double, c_int32, c_ptr, c_void, extern
 from pcc.unsafe import (
     f32_copysign, f32_floor, f32_sqrt, raw_float_is_negative,
-    f32_narrow, f32_widen, f64_bits, f64_div, f64_sqrt, float_to_i64, i64_to_float, load_f64, load_i32, stack_alloc,
-    store_f64, store_i32, store_i64,
+    f32_narrow, f32_widen, f64_bits, f64_div, f64_sqrt, float_to_i64, i64_to_float, load_f64, load_i8, load_i32,
+    stack_alloc, store_f64, store_i32, store_i64,
 )
 
 __pcc_freestanding__ = True
@@ -60,14 +60,40 @@ def is_finite(value: float) -> bool:
     return (f64_bits(value) & 9223372036854775807) < 9218868437227405312
 
 
+@c_abi_export("pcc_c_nan_payload")
+def nan_payload(text: c_ptr) -> i64:
+    # The integer that the whole string spells with a base as in C source, or 0.
+    base: i64 = 10
+    index: i64 = 0
+    value: i64 = 0
+    if load_i8(text, 0) == 48:
+        base = 8
+        if load_i8(text, 1) == 120 or load_i8(text, 1) == 88:
+            base = 16
+            index = 2
+    while load_i8(text, index) != 0:
+        code: i64 = load_i8(text, index) & 255
+        digit: i64 = code - 48
+        if code >= 65:
+            digit = (code | 32) - 87
+            if digit < 10:
+                return 0
+        if digit < 0 or digit >= base or (code > 57 and code < 65):
+            return 0
+        value = value * base + digit
+        index = index + 1
+    return value
+
+
+# 7.12.11.2: a quiet NaN whose payload is that integer, as far as it fits.
 @c_abi_export("nan")
 def nan(text: c_ptr) -> float:
-    return from_bits(9221120237041090560)
+    return from_bits(9221120237041090560 | (nan_payload(text) & 2251799813685247))
 
 
 @c_abi_typed_export("nanf", "f32", ("ptr",))
 def nanf(text: c_ptr) -> float:
-    return f32_narrow(nan(text))
+    return f32_narrow(from_bits(9221120237041090560 | (nan_payload(text) & 4194303) << 29))
 
 
 # The larger or smaller number; a NaN counts as missing.

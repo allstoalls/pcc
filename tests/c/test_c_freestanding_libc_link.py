@@ -262,6 +262,7 @@ def test_c_freestanding_libc_link_view_lists_only_pcc_python_sources():
         "freestanding_linux_time",
         "freestanding_time_calendar",
         "freestanding_time_format",
+        "freestanding_time_parse",
         "freestanding_posix_timezone",
         "freestanding_libc_common",
         "freestanding_errno",

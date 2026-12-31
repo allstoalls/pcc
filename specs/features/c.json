@@ -81,6 +81,16 @@
       "id": "gnu.overflow-builtins",
       "title": "Integer Overflow Builtins",
       "url": "https://gcc.gnu.org/onlinedocs/gcc/Integer-Overflow-Builtins.html"
+    },
+    {
+      "id": "posix.strptime",
+      "title": "strptime",
+      "url": "https://pubs.opengroup.org/onlinepubs/9699919799/functions/strptime.html"
+    },
+    {
+      "id": "c.math.nan",
+      "title": "The nan functions, C11 7.12.11.2",
+      "url": "https://port70.net/~nsz/c/c11/n1570.html#7.12.11.2"
     }
   ],
   "features": [
@@ -602,6 +612,57 @@
           {
             "path": "pcc/backend/self_backend_wide_int.py",
             "sha256": "7af0683024612f1021dd63caada9b5d689496f69f4b5dd9f70ea575469154507"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.library.strptime",
+      "title": "strptime",
+      "chapter_ids": [
+        "posix.strptime"
+      ],
+      "scope": "All conversions of POSIX.1-2017 for the C locale, with the E and O modifiers, %s and the zone conversions of the BSD and GNU libraries. The function is pcc runtime Python on every target.",
+      "tests": [
+        "tests/python/test_owned_time_parse.py::test_result_is_that_of_the_system",
+        "tests/python/test_owned_time_parse.py::test_extensions_and_open_points",
+        "tests/python/test_owned_time_parse.py::test_every_runtime_offers_strptime"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:229016b2c0e3c55512dd007bc7271818608d02b86df48e64d37e0ff2929e3f08",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/freestanding_time_parse.py",
+            "sha256": "ccd40f6d08d5555de8d2b19b4d8fddac55dfe845851b3a76303f03b234dfe905"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.library.nan-payloads",
+      "title": "nan and nanf with a payload",
+      "chapter_ids": [
+        "c.math.nan"
+      ],
+      "scope": "nan and nanf read the number that the whole string spells, in decimal, octal or hexadecimal, and keep its low bits in the significand. Any other string gives a zero payload. A long double of more than 64 bits has no payload.",
+      "tests": [
+        "tests/python/test_owned_nan_payloads.py::test_payload_is_that_of_the_system",
+        "tests/python/test_owned_nan_payloads.py::test_payload_of_a_float"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:8654d46fd97a91ab4b095d9be5094b46e424d80a2cb7abadd24e2eaffb2ab267",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/freestanding_c_math.py",
+            "sha256": "bd49d9daec22676c78eee33b11ff8c60de53a95ec227bd2ac344e6a45803c04c"
           }
         ]
       },

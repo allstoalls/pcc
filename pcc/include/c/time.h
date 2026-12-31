@@ -72,6 +72,7 @@ struct tm *localtime(const time_t *timer);
 struct tm *gmtime_r(const time_t *timer, struct tm *result);
 struct tm *localtime_r(const time_t *timer, struct tm *result);
 size_t strftime(char *s, size_t max, const char *format, const struct tm *tm);
+char *strptime(const char *s, const char *format, struct tm *tm);
 char *ctime(const time_t *timer);
 char *asctime(const struct tm *tm);
 int nanosleep(const struct timespec *req, struct timespec *rem);

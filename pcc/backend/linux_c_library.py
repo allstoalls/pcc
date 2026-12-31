@@ -54,7 +54,7 @@ _NAMES = """
     sigpending sigprocmask sigsuspend sin sinf sinh sinhf sleep snprintf socket sprintf sqrt sqrtf
     srand sscanf stat stderr stdin stdout stpcpy stpncpy strcasecmp strcasestr strcat strchr
     strchrnul strcmp strcoll strcpy strcspn strdup strerror strerror_r strftime strlcat strlcpy
-    strlen strncasecmp strncat strncmp strncpy strndup strnlen strpbrk strrchr strsep strspn strstr
+    strlen strncasecmp strncat strncmp strncpy strndup strnlen strpbrk strptime strrchr strsep strspn strstr
     strtod strtof strtoimax strtok strtok_r strtol strtoll strtoul strtoull strtoumax strxfrm
     sysconf system tan tanf tanh tanhf tcdrain tcflow tcflush tcgetattr tcsendbreak tcsetattr time
     timegm tmpfile tmpnam tolower toupper towlower towupper trunc truncf umask uname ungetc unlink

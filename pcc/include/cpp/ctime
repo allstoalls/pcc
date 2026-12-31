@@ -54,6 +54,7 @@ char* ctime(const time_t*);
 tm* gmtime(const time_t*);
 tm* localtime(const time_t*);
 size_t strftime(char*, size_t, const char*, const tm*);
+char* strptime(const char*, const char*, tm*);
 char* asctime_r(const tm*, char*);
 char* ctime_r(const time_t*, char*);
 tm* gmtime_r(const time_t*, tm*);

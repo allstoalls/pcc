@@ -30,7 +30,7 @@ _remquof _rewind _rindex _rint _rintf _round _roundf _scalbln _scalblnf _scalbn 
 _setbuf _setenv _setlocale _setvbuf _sin _sinf _sinh _sinhf _sleep _snprintf _sprintf _sqrt _sqrtf
 _srand _sscanf _stderr _stdin _stdout _stpcpy _stpncpy _strcasecmp _strcasestr _strcat _strchr
 _strchrnul _strcmp _strcoll _strcpy _strcspn _strdup _strerror _strerror_r _strftime _strlcat
-_strlcpy _strlen _strncasecmp _strncat _strncmp _strncpy _strndup _strnlen _strpbrk _strrchr _strsep
+_strlcpy _strlen _strncasecmp _strncat _strncmp _strncpy _strndup _strnlen _strpbrk _strptime _strrchr _strsep
 _strspn _strstr _strtod _strtof _strtoimax _strtok _strtok_r _strtol _strtoll _strtoul _strtoull
 _strtoumax _strxfrm _tan _tanf _tanh _tanhf _time _timegm _tmpfile _tmpnam _tolower _toupper
 _towlower _towupper _trunc _truncf _ungetc _unsetenv _usleep _vfprintf _vfscanf _vprintf _vscanf
