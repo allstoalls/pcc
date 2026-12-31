@@ -18,7 +18,7 @@ Owned surface (stable C ABI names):
   pcc_capi_type_own_lookup, pcc_capi_type_fill_dict, pcc_capi_type_descriptor_new,
   pcc_capi_value_descr_get, pcc_capi_value_descr_set,
   pcc_capi_value_is_data_descriptor, pcc_capi_value_type_getattr,
-  pcc_capi_metatype_setattr, pcc_capi_special_bound,
+  pcc_capi_metatype_setattr, pcc_capi_special_bound, pcc_capi_special_state,
   pcc_capi_super_start, pcc_capi_super_getattr,
   pcc_capi_type_object_repr, pcc_capi_cext_object_type_name,
   PyType_GetName, PyType_GetQualName, PyType_GetModuleName,
@@ -91,6 +91,8 @@ py_obj_type_name = extern("py_obj_type_name", (c_ptr,), c_ptr)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_staticmethod_new = extern("py_staticmethod_new", (c_ptr,), c_ptr)
+PyErr_GetRaisedException = extern("PyErr_GetRaisedException", (), c_ptr)
+PyErr_SetRaisedException = extern("PyErr_SetRaisedException", (c_ptr,), c_void)
 PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
 py_class_own_attribute = extern("py_class_own_attribute", (c_ptr, c_ptr), c_ptr)
 py_descriptor_get = extern("py_descriptor_get", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -809,6 +811,31 @@ def pcc_capi_special_bound(o, name) -> c_ptr:
     if py_err_occurred() != 0 or ptr_is_null(load_ptr(value_type, 0)):
         return null()
     return pcc_capi_value_type_getattr(load_ptr(value_type, 0), o, name)
+
+
+@c_abi_typed_export("pcc_capi_special_state", "i64", ("ptr", "ptr"))
+def pcc_capi_special_state(o, name) -> int:
+    """Whether the type of a C object has the special method ``name``: 0
+    absent, 1 present, 2 present and None. Nothing is bound, and an
+    exception that is set stays set."""
+    type_object = pcc_capi_type(o)
+    if ptr_is_null(type_object):
+        return 0
+    raised = PyErr_GetRaisedException()
+    state: int = 0
+    name_obj = PyUnicode_FromString(name)
+    if not ptr_is_null(name_obj):
+        value_type = stack_alloc(8)
+        found = pcc_capi_type_lookup(type_object, name_obj, 0, value_type)
+        py_decref(name_obj)
+        if ptr_is_null(found):
+            state = 0 if ptr_is_null(load_ptr(value_type, 0)) else 1
+        else:
+            state = 2 if ptr_eq(found, global_load_ptr("py_None")) else 1
+            if not is_tagged_int(found):
+                py_decref(found)
+    PyErr_SetRaisedException(raised)
+    return state
 
 
 @c_abi_typed_export("pcc_capi_super_start", "ptr", ("ptr", "ptr"))

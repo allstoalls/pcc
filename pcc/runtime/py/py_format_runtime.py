@@ -104,6 +104,7 @@ py_obj_ascii = extern("py_obj_ascii", (c_ptr,), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_float_to_f64 = extern("py_float_to_f64", (c_ptr,), c_double)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
+PyMapping_Check = extern("PyMapping_Check", (c_ptr,), c_int32)
 PyObject_CheckBuffer = extern("PyObject_CheckBuffer", (c_ptr,), c_int32)
 PyBytes_FromObject = extern("PyBytes_FromObject", (c_ptr,), c_ptr)
 PyNumber_Check = extern("PyNumber_Check", (c_ptr,), c_int32)
@@ -2973,6 +2974,8 @@ def _percent_takes_keys(arguments, bytes_mode: int) -> int:
         return 0
     if bytes_mode != 0 and (ptr_is_null(py_bytes_payload(arguments)) == 0 or ptr_is_null(py_bytearray_payload(arguments)) == 0):
         return 0
+    if pcc_capi_is_cext_type_tag(tag) != 0:
+        return 2 if PyMapping_Check(arguments) != 0 else 0
     return 2 if py_obj_special_present(arguments, cstr("__getitem__")) != 0 else 0
 
 

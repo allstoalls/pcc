@@ -531,6 +531,11 @@
       "id": "library.typing",
       "title": "typing: Support for type hints",
       "url": "https://docs.python.org/3.15/library/typing.html"
+    },
+    {
+      "id": "capi.async-structs",
+      "title": "Async object structures",
+      "url": "https://docs.python.org/3.15/c-api/typeobj.html#async-object-structures"
     }
   ],
   "features": [
@@ -4983,6 +4988,40 @@
           {
             "path": "pcc/stdlib/_types.py",
             "sha256": "8227108b2348a2e221040f2b08a804526c7937ffcd7c50d6ec705ac484fc883e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-special-methods",
+      "title": "Special methods of C types in presence checks",
+      "chapter_ids": [
+        "capi.async-structs",
+        "datamodel.special-method-lookup"
+      ],
+      "scope": "async for, aiter, anext, await and the other checks that ask for a special method before calling it find the slots of a C extension type, inherited ones too, and a slot that is None. A pending exception stays. The % operator takes an extension mapping for %(name)s. A C extension and its program match CPython on macOS arm64. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/python/test_capi_async_iteration.py::test_cpython_reference",
+        "tests/python/test_capi_async_iteration.py::test_owned_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:146801dd09e1f49d6a15628560c7801811120e6aa5728457e58281b6b809087c",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_type_descriptor_runtime.py",
+            "sha256": "202bf7710c2428ae128a3c9e3b9a358844740ac7ec931d8368595e483e116da3"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_special.py",
+            "sha256": "567ded06087b5e075d05e2f45c93a6e3b02d30da88a3a60b8d70c33b2540c5fc"
+          },
+          {
+            "path": "pcc/runtime/py/py_format_runtime.py",
+            "sha256": "cc467d189b8dc60e55ffb1d8e512b463ab7af57a49528f3edd1d677d4f503e20"
           }
         ]
       },

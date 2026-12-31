@@ -207,6 +207,7 @@ pcc_gc_unregister_continuation_root_node = extern(
     "pcc_gc_unregister_continuation_root_node", (c_ptr,), c_void
 )
 pcc_capi_special_bound = extern("pcc_capi_special_bound", (c_ptr, c_ptr), c_ptr)
+pcc_capi_special_state = extern("pcc_capi_special_state", (c_ptr, c_ptr), c_int64)
 pcc_class_namespace_acquire_slots = extern(
     "pcc_class_namespace_acquire_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64
 )
@@ -1700,6 +1701,8 @@ def py_obj_special_present(value, name) -> int:
     """
     if ptr_is_null(value) != 0 or is_tagged_int(value) != 0 or ptr_is_null(name) != 0:
         return 0
+    if pcc_capi_is_cext_type_tag(load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)) != 0:
+        return 1 if pcc_capi_special_state(value, name) != 0 else 0
     if _special_native_instance(value):
         cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
         member: int = _builtin_member_code(cls, name)
@@ -1732,6 +1735,8 @@ def py_obj_special_state(value, name) -> int:
     not reversible). Type-level only, for an address-leased value."""
     if ptr_is_null(value) != 0 or is_tagged_int(value) != 0 or ptr_is_null(name) != 0:
         return 0
+    if pcc_capi_is_cext_type_tag(load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)) != 0:
+        return pcc_capi_special_state(value, name)
     if _special_native_instance(value):
         cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
         member: int = _builtin_member_code(cls, name)
