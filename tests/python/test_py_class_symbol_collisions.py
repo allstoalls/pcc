@@ -145,9 +145,9 @@ def test_extern_subclass_preserves_untyped_inherited_slot_order(tmp_path):
     def body(symbol):
         return re.search(rf"^define [^\n]*@{symbol}\(.*?^}}", ir_text, re.M | re.S).group(0)
 
-    # The class of ``self`` is known, so its slot is; ``fn`` can be any object.
+    # The class of ``self`` is the likely one, so its slot is tried; ``fn`` can be any object.
     own = body("user_main_Method_own_type")
-    assert re.findall(r"@py_instance_get_field\(ptr %[^,]*, i32 (\d+)\)", own) == ["9"]
+    assert re.findall(r"@py_instance_get_field_named\(ptr %[^,]*, i32 (\d+), ptr ", own) == ["9"]
     hinted = body("user_main_get_return_type")
-    assert "@py_instance_get_field(" not in hinted
+    assert "@py_instance_get_field" not in hinted
     assert hinted.count("@py_obj_get_declared_field(") == 2

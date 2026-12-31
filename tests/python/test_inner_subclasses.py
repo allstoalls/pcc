@@ -198,7 +198,7 @@ def test_methods_find_the_fields_that_a_joined_class_moved(tmp_path, bases, guar
         assert called == {"py_instance_get_field_named", "py_instance_assign_field_named",
                           "py_class_mark_open_fields"}
     else:
-        assert called == {"py_instance_get_field", "py_instance_assign_field"}
+        assert called == {"py_instance_get_field_named", "py_instance_assign_field_named"}
 
 
 def test_source_known_at_run_time_leaves_the_compiler_closed():

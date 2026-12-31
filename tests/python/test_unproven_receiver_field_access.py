@@ -406,8 +406,8 @@ def test_unproven_receivers_never_use_a_bare_slot(tmp_path, layout):
     names = re.findall(r"^def (\w+)", _ACCESS, re.MULTILINE)
     for name in names:
         body = functions["user_main_" + name]
-        assert "@py_instance_get_field(" not in body, name
-        assert "@py_instance_set_field(" not in body, name
+        assert "@py_instance_get_field" not in body, name
+        assert "@py_instance_set_field" not in body, name
         assert "@py_obj_get_declared_field(" in body, name
     for name in ("write_int", "write_object"):
         assert functions["user_main_" + name].count("@py_obj_set_declared_field(") == 1
@@ -415,9 +415,11 @@ def test_unproven_receivers_never_use_a_bare_slot(tmp_path, layout):
 
 def test_self_keeps_the_slot(tmp_path):
     body = _functions(tmp_path, _write(tmp_path, "same", ""))["user_main_Box_own"]
-    assert "@py_instance_get_field(" in body
-    assert "@py_instance_assign_field(" in body
+    assert "@py_instance_get_field_named(" in body
+    assert "@py_instance_assign_field_named(" in body
     assert "_declared_field(" not in body
+    # The class statement and the method give the runtime one constant for a name.
+    assert "@.class_name." in body and "@.pyattr." not in body
 
 
 def test_private_name_is_the_lexical_one(tmp_path):
@@ -853,7 +855,7 @@ attempt("chosen", lambda: A().chosen(False))
 def test_a_declared_number_field_is_compared_with_none(tmp_path):
     text = _ir(tmp_path, _write(tmp_path, "same", _LAZY, ""))
     body = re.search(r"^define [^\n]*@user_main_A_none\(.*?^}", text, re.MULTILINE | re.DOTALL)[0]
-    assert len(re.findall(r"call [^\n]*@py_instance_get_field\(", body)) == 4
+    assert len(re.findall(r"call [^\n]*@py_instance_get_field_named\(", body)) == 4
 
 
 @pytest.mark.integration

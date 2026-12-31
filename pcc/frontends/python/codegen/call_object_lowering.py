@@ -3890,9 +3890,11 @@ class CallObjectLoweringMixin:
                 # AttributeError for that NULL, and so does this one.
                 # A receiver whose class is only expected is resolved by name.
                 proven = self._receiver_class_is_proven(expr.obj)
-                if proven and self.class_lowering.fields_may_move(self.current_class):
+                if (proven and isinstance(expr.obj, Name)
+                        and self.class_lowering.slots_need_a_name(self.current_class)):
                     getter = "py_instance_get_field_named"
-                    field = (ir.Constant(_I32, field_index), self._attr_name_ptr(runtime_name))
+                    field = (ir.Constant(_I32, field_index),
+                             self.class_lowering.field_name_ptr(expr.name))
                 elif proven:
                     getter = "py_instance_get_field"
                     field = (ir.Constant(_I32, field_index),)

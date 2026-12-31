@@ -59,8 +59,8 @@ def test_int_field_update_keeps_boxed_operands_and_the_receiver_layout(source):
     assert "exact.int.lhs.frame.err" in ir
     for name in ("gather", "merge", "next"):
         body = _function(ir, "user_binding_Mask_" + name)
-        assert "@py_instance_get_field(" in body
-        assert "@py_instance_assign_field(" in body
+        assert "@py_instance_get_field_named(" in body
+        assert "@py_instance_assign_field_named(" in body
         assert "@py_int_to_i64_lane(" not in body
         assert "@py_obj_getattr(" not in body
     assert "@py_obj_inplace_op(" in _function(ir, "user_binding_Mask_merge")

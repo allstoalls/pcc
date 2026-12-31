@@ -8,6 +8,7 @@ barrier. A function answers yes or no, with the list of what it did. The questio
 the one of instances; ``below`` and ``beyond``: its tag is below those of the
 program's classes, above them; ``instance``: _ptr_is_instance takes it;
 ``negative`` and ``outside``: the place is before the fields, after them;
+``elsewhere``: the class has another field there than the named one;
 ``some_hook`` and ``hooked``: a field of some class, of this one, may have a
 descriptor; ``small``: the value is an immediate; ``some``: it is not NULL;
 ``counted``: it has one more reference. ``recorded``: a method of this name is
@@ -47,7 +48,7 @@ class Other(Event):
     """Something else decides."""
 
 
-def field_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool, counted: Bool) -> And[Bool, list[Event]]:
+def field_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, elsewhere: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool, counted: Bool) -> And[Bool, list[Event]]:
     """``_field_alone``."""
     return (
         (
@@ -56,11 +57,17 @@ def field_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, negative:
                 (
                     Both(False, []) if outside
                     else (
-                        (
-                            Both(False, []) if hooked
+                        Both(False, []) if elsewhere
+                        else (
+                            (
+                                Both(False, []) if hooked
+                                else (
+                                    Both(True, []) if small
+                                    else (Both(True, [Up()]) if counted else Both(False, [])) if some else Both(False, [])
+                                )
+                            ) if some_hook
                             else Both(True, []) if small else (Both(True, [Up()]) if counted else Both(False, [])) if some else Both(False, [])
-                        ) if some_hook
-                        else Both(True, []) if small else (Both(True, [Up()]) if counted else Both(False, [])) if some else Both(False, [])
+                        )
                     )
                 ) if plain
                 else (
@@ -70,16 +77,19 @@ def field_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, negative:
                         else (
                             Both(False, []) if outside
                             else (
-                                (
-                                    Both(False, []) if hooked
+                                Both(False, []) if elsewhere
+                                else (
+                                    (
+                                        Both(False, []) if hooked
+                                        else (
+                                            Both(True, []) if small
+                                            else (Both(True, [Up()]) if counted else Both(False, [])) if some else Both(False, [])
+                                        )
+                                    ) if some_hook
                                     else (
                                         Both(True, []) if small
                                         else (Both(True, [Up()]) if counted else Both(False, [])) if some else Both(False, [])
                                     )
-                                ) if some_hook
-                                else (
-                                    Both(True, []) if small
-                                    else (Both(True, [Up()]) if counted else Both(False, [])) if some else Both(False, [])
                                 )
                             )
                         )
@@ -91,35 +101,16 @@ def field_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, negative:
     )
 
 
-def field(address: Bool, plain: Bool, below: Bool, negative: Bool, outside: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool, counted: Bool) -> And[Bool, list[Event]]:
+def field(address: Bool, plain: Bool, below: Bool, negative: Bool, outside: Bool, elsewhere: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool, counted: Bool) -> And[Bool, list[Event]]:
     """The read of a field: ``_field_read`` from there."""
     return (
         (
             (
-                Both(False, []) if negative
+                Both(False, [Other()]) if negative
                 else (
-                    Both(False, []) if outside
+                    Both(False, [Other()]) if outside
                     else (
-                        (
-                            Both(False, [Other()]) if hooked
-                            else (
-                                Both(True, []) if small
-                                else (Both(True, [Up()]) if counted else Both(False, [Other()])) if some else Both(False, [Other()])
-                            )
-                        ) if some_hook
-                        else (
-                            Both(True, []) if small
-                            else (Both(True, [Up()]) if counted else Both(False, [Other()])) if some else Both(False, [Other()])
-                        )
-                    )
-                )
-            ) if plain
-            else (
-                Both(False, [Other()]) if below
-                else (
-                    Both(False, []) if negative
-                    else (
-                        Both(False, []) if outside
+                        Both(False, [Other()]) if elsewhere
                         else (
                             (
                                 Both(False, [Other()]) if hooked
@@ -135,9 +126,34 @@ def field(address: Bool, plain: Bool, below: Bool, negative: Bool, outside: Bool
                         )
                     )
                 )
+            ) if plain
+            else (
+                Both(False, [Other()]) if below
+                else (
+                    Both(False, [Other()]) if negative
+                    else (
+                        Both(False, [Other()]) if outside
+                        else (
+                            Both(False, [Other()]) if elsewhere
+                            else (
+                                (
+                                    Both(False, [Other()]) if hooked
+                                    else (
+                                        Both(True, []) if small
+                                        else (Both(True, [Up()]) if counted else Both(False, [Other()])) if some else Both(False, [Other()])
+                                    )
+                                ) if some_hook
+                                else (
+                                    Both(True, []) if small
+                                    else (Both(True, [Up()]) if counted else Both(False, [Other()])) if some else Both(False, [Other()])
+                                )
+                            )
+                        )
+                    )
+                )
             )
         ) if address
-        else Both(False, [])
+        else Both(False, [Other()])
     )
 
 

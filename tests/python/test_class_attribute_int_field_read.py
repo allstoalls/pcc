@@ -38,14 +38,14 @@ _PLAIN = (
 
 def test_class_object_receiver_is_not_read_as_an_instance():
     body = _function(_emit(_PLAIN + "def probe(p: Plain):\n    return Plain.token is p.token\n"))
-    assert not [args for args in _calls(body, "py_instance_get_field")
+    assert not [args for args in _calls(body, "py_instance_get_field_named")
                 if args.startswith("ptr %cls.")], body
     assert _calls(body, "py_obj_getattr")
 
 
 def test_possible_data_descriptor_class_value_keeps_the_by_name_read():
     body = _function(_emit(_PLAIN + "def probe(p: Plain):\n    return p.token + 1\n"))
-    assert not _calls(body, "py_instance_get_field"), body
+    assert not _calls(body, "py_instance_get_field_named"), body
     assert _calls(body, "py_obj_getattr")
 
 
@@ -55,16 +55,16 @@ def test_field_hiding_a_literal_class_value_is_read_as_a_declared_field():
               "    def own(self):\n        return self.token + 1\n"
               "def probe(q: Lit):\n    return q.token + 1\n")
     text = _emit(source)
-    # Method dispatch proves ``self``: its slot index is enough.
+    # Method dispatch suggests the class of ``self``: its slot is read, with a check of the name.
     own = _function(text, "user_binding_Lit_own")
-    fields = _calls(own, "py_instance_get_field")
-    assert len(fields) == 1 and fields[0].endswith(", i32 0"), own
+    fields = _calls(own, "py_instance_get_field_named")
+    assert len(fields) == 1 and ", i32 0, ptr " in fields[0], own
     assert not _calls(own, "py_obj_getattr")
     # An annotation does not prove ``q``: the runtime checks its class.
     body = _function(text)
     fields = _calls(body, "py_obj_get_declared_field")
     assert len(fields) == 1 and "@.pyattr.token" in fields[0], body
-    assert not _calls(body, "py_instance_get_field")
+    assert not _calls(body, "py_instance_get_field_named")
     assert not _calls(body, "py_obj_getattr")
 
 
@@ -93,7 +93,7 @@ def test_class_alias_is_not_a_proven_instance(binding):
     # declaration have distinct attribute lookup protocols.
     program = _ALIAS_CLASSES + "\ndef probe(flag):\n    " + binding + "\n    return cls.type\n"
     body = _function(_emit(program))
-    assert not _calls(body, "py_instance_get_field")
+    assert not _calls(body, "py_instance_get_field_named")
     assert not _calls(body, "py_obj_get_declared_field")
     assert _calls(body, "py_obj_getattr")
 
@@ -130,7 +130,7 @@ def test_module_attribute_class_receiver_is_not_read_as_an_instance(tmp_path):
                      output.read_text(), re.M | re.S).group(1)
     # Only the instance ``p`` may be read by slot; ``model.Plain`` is the
     # class object.
-    receivers = [args.split(",")[0] for getter in ("py_instance_get_field", "py_obj_get_declared_field")
+    receivers = [args.split(",")[0] for getter in ("py_instance_get_field_named", "py_obj_get_declared_field")
                  for args in _calls(body, getter)]
     assert all(receiver.startswith("ptr %p.") for receiver in receivers), receivers
 

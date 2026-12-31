@@ -101,7 +101,7 @@ def test_pcc_cross_module_class_schema_matches_local_layout(tmp_path):
     assert env_loads
     # Cross-module class-schema consistency check: every reader of
     # ``L1CodeGen.env`` from another module must agree on the same
-    # ``py_instance_get_field(..., i32 N)`` index. The original test
+    # ``py_instance_get_field_named(..., i32 N, name)`` index. The original test
     # cross-checked the index against the AST source position of the
     # ``self.env = {}`` line, but that mapping broke when L1CodeGen's
     # constructor was split into ``Layer1InitMixin._init_l1_state`` —
@@ -112,7 +112,7 @@ def test_pcc_cross_module_class_schema_matches_local_layout(tmp_path):
     # every emit picks the same N.
     indices = []
     for line in env_loads:
-        m = re.search(r"i32\s+(\d+)\)", line)
+        m = re.search(r"i32\s+(\d+), ptr ", line)
         assert m is not None, line
         indices.append(int(m.group(1)))
     assert len(set(indices)) == 1, indices

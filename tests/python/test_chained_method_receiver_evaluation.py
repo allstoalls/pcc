@@ -176,7 +176,7 @@ def invoke(parent):
     body = re.search(r"(?ms)^define[^\n]*@user_receiver_once_invoke\([^\n]*\{\n(.*?)^}", output.read_text())
     assert body is not None and "strict.nolib.stub" not in body[1]
     assert body[1].count("@py_obj_getattr(") == 1
-    assert "@py_instance_get_field(" not in body[1]
+    assert "@py_instance_get_field" not in body[1]
     assert "@py_obj_load_method(" in body[1]
 
 

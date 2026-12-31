@@ -8963,6 +8963,23 @@ class ClassLowering:
                 and (self.class_open_at_run_time(info)
                      or self._open_to_subclasses(info, FIELDS_MOVE)))
 
+    def slots_need_a_name(self, info: Optional[ClassInfo]) -> bool:
+        """Whether a method of ``info`` names the field with its slot.
+
+        ``self`` is what the caller passed: ``Other.show(own)`` and
+        ``Own.show = Other.show`` run a method on an object of another class,
+        so the runtime checks that the slot has the field of that name. A
+        value class and the runtime's own modules have no such calls.
+        """
+        parent = self.parent
+        return (info is not None and not info.valueclass
+                and not parent._freestanding_module and not parent._runtime_port_module)
+
+    def field_name_ptr(self, attr_name: str) -> ir.Value:
+        """The constant that the class statement gives the runtime for the
+        field too, so the runtime mostly compares two addresses."""
+        return self._cname_ptr(self.private_field_key(attr_name))
+
     def _finds_moved_fields(self, info: ClassInfo) -> bool:
         """Whether no method of ``info`` depends on the slots of its fields."""
         fields = _classgen_effective_field_names(info)
@@ -8985,15 +9002,15 @@ class ClassLowering:
 
         The index only holds for an instance of that class. Where the class
         is an annotation or an inferred type, any object can be there, so the
-        runtime resolves the name on the object it gets.
+        runtime resolves the name on the object it gets. That of ``self`` is
+        the likely one: the runtime checks it (slots_need_a_name).
         """
         builder = self.parent.builder
         runtime = self.parent.runtime
-        if proven and self.fields_may_move(info):
+        if proven and self.slots_need_a_name(info):
             return builder.call(
                 runtime["py_instance_get_field_named"],
-                [receiver, ir.Constant(_I32, idx),
-                 self.parent._attr_name_ptr(self.private_field_key(attr_name))],
+                [receiver, ir.Constant(_I32, idx), self.field_name_ptr(attr_name)],
                 name=self._fresh(name),
             )
         if proven:
@@ -9078,12 +9095,11 @@ class ClassLowering:
                 name=self._fresh(f"self.setattr.{attr_name}"),
             ), True
         skips_setattr = self._self_store_skips_setattr(info, attr_name)
-        if self.fields_may_move(info):
+        if self.slots_need_a_name(info):
             store = "py_instance_set_field_named" if skips_setattr else "py_instance_assign_field_named"
             return builder.call(
                 runtime[store],
-                [self_val, ir.Constant(_I32, idx), value,
-                 self.parent._attr_name_ptr(self.private_field_key(attr_name))],
+                [self_val, ir.Constant(_I32, idx), value, self.field_name_ptr(attr_name)],
                 name=self._fresh(f"self.assign.{attr_name}"),
             ), True
         if skips_setattr:

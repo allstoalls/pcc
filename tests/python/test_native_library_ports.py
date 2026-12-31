@@ -217,7 +217,7 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 }
 
 
-for _name in ("small_library_modules", "hash_modules", "binascii_module", "builtin_subclass_operations", "builtin_subclass_methods", "builtin_subclass_operators", "builtin_subclass_construction", "builtin_subclass_initializers", "exception_subclass_initializers", "unicode_error_subclasses", "builtin_subclass_given_itself", "super_stops_at_builtin_types", "super_calls_with_several_stars", "deep_nesting", "text_codecs", "codecs_module", "cjk_codecs",
+for _name in ("small_library_modules", "hash_modules", "binascii_module", "builtin_subclass_operations", "builtin_subclass_methods", "builtin_subclass_operators", "builtin_subclass_construction", "builtin_subclass_initializers", "exception_subclass_initializers", "unicode_error_subclasses", "borrowed_method_fields", "builtin_subclass_given_itself", "super_stops_at_builtin_types", "super_calls_with_several_stars", "deep_nesting", "text_codecs", "codecs_module", "cjk_codecs",
               "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
               "io_file_codecs", "io_file_errors", "zlib_module", "gzip_module", "bz2_module", "lzma_module",
               "zstd_module", "buffer_exporters", "shutil_module", "tarfile_module", "zipfile_module",

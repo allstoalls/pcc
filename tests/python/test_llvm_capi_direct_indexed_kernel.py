@@ -1490,7 +1490,7 @@ def test_direct_publication_uses_exact_static_abi_in_stage1_context(tmp_path):
         assert method_match is not None, method
         method_body = method_match.group(1)
         current_loads = re.findall(
-            r"%self\.current\.[^\n]* = call ptr [^\n]*@py_instance_get_field\(",
+            r"%self\.current\.[^\n]* = call ptr [^\n]*@py_instance_get_field_named\(",
             method_body,
         )
         assert len(current_loads) == 1, (method, len(current_loads))

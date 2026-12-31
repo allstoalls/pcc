@@ -40,7 +40,7 @@ def test_hinted_receiver_reads_the_declared_field():
     body = _function(_emit(_CLASS + "def probe(item: Item):\n    return str(item.name)\n"))
     fields = _calls(body, "py_obj_get_declared_field")
     assert len(fields) == 1 and "@.pyattr.name" in fields[0], fields
-    assert not _calls(body, "py_obj_getattr") and not _calls(body, "py_instance_get_field")
+    assert not _calls(body, "py_obj_getattr") and not _calls(body, "py_instance_get_field_named")
     # The field is published to its operand root, then checked for NULL.
     assert "attr.name.missing" in body
 
@@ -48,8 +48,8 @@ def test_hinted_receiver_reads_the_declared_field():
 def test_self_in_a_method_reads_the_declared_field_slot():
     text = _emit(_CLASS + "    def show(self):\n        return str(self.name)\n")
     body = _function(text, "user_binding_Item_show")
-    fields = _calls(body, "py_instance_get_field")
-    assert len(fields) == 1 and fields[0].endswith(", i32 0"), fields
+    fields = _calls(body, "py_instance_get_field_named")
+    assert len(fields) == 1 and ", i32 0, ptr " in fields[0], fields
     assert not _calls(body, "py_obj_getattr")
 
 
@@ -60,13 +60,13 @@ def test_class_object_receiver_keeps_the_by_name_lookup():
         "def probe():\n    return str(Item.name)\n"
     )
     body = _function(_emit(source))
-    assert not _calls(body, "py_instance_get_field")
+    assert not _calls(body, "py_instance_get_field_named")
 
 
 def test_unhinted_receiver_keeps_the_by_name_lookup():
     body = _function(_emit(_CLASS + "def probe(item):\n    return str(item.name)\n"))
     assert len(_calls(body, "py_obj_getattr")) == 1
-    assert not _calls(body, "py_instance_get_field")
+    assert not _calls(body, "py_instance_get_field_named")
 
 
 @pytest.mark.parametrize("member", (
@@ -86,8 +86,8 @@ def test_descriptors_keep_the_by_name_lookup(member):
     )
     body = _function(_emit(source))
     assert _calls(body, "py_obj_getattr")
-    assert not [args for args in _calls(body, "py_instance_get_field")
-                if args.endswith(", i32 0")]
+    assert not [args for args in _calls(body, "py_instance_get_field_named")
+                if ", i32 0, ptr " in args]
 
 
 PROGRAM = textwrap.dedent('''\

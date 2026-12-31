@@ -8,8 +8,9 @@ and when it does not, it has done nothing, so those go on. ``cleared_as_before``
 once more. ``dropped_as_before`` and ``counted_as_before`` say the same of
 ``py_decref`` and ``py_incref`` themselves.
 
-``assigned_as_before`` and ``named_as_before``: ``py_instance_assign_field`` and
-``py_obj_setattr`` find the same field on their short way. A store by name asks
+``assigned_as_before`` and ``named_as_before``: ``py_instance_assign_field``, with
+the name of the field or without it, and ``py_obj_setattr`` find the same field on
+their short way. A store by name asks
 the record of the class. ``marked`` and ``noted_after``: the mark in it stands
 only where nothing else answers for the name, and those answers last until the
 epoch of the classes changes, which ends the record.
@@ -154,49 +155,14 @@ def counted_as_before(header: Bool, ordinary: Bool, lasting: Bool, dead: Bool) -
 
 
 def assigned_as_before(
-    header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, negative: Bool, declared: Bool, hooks: Bool, asked: Bool, moved: Bool,
+    header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, negative: Bool, declared: Bool, elsewhere: Bool, hooks: Bool,
+    asked: Bool, moved: Bool,
 ) -> right(
-    assign_alone(header, plain, of_a_class, foreign, negative, declared, hooks, asked, moved),
-    assign(header, plain, of_a_class, negative, declared, hooks, asked, moved),
+    assign_alone(header, plain, of_a_class, foreign, negative, declared, elsewhere, hooks, asked, moved),
+    assign(header, plain, of_a_class, negative, declared, elsewhere, hooks, asked, moved),
 ):
-    match header, negative, declared, moved:
-        case (True, False, True, False):
-            match plain, of_a_class, foreign, hooks, asked:
-                case (True, _, _, True, True):
-                    return Refl()
-                case (True, _, _, True, False):
-                    return Refl()
-                case (True, _, _, False, _):
-                    return Refl()
-                case (False, True, True, _, _):
-                    return Refl()
-                case (False, True, False, True, True):
-                    return Refl()
-                case (False, True, False, True, False):
-                    return Refl()
-                case (False, True, False, False, _):
-                    return Refl()
-                case (False, False, _, _, _):
-                    return Refl()
-        case (True, False, True, True):
-            match plain, of_a_class, foreign, hooks, asked:
-                case (True, _, _, True, True):
-                    return Refl()
-                case (True, _, _, True, False):
-                    return Refl()
-                case (True, _, _, False, _):
-                    return Refl()
-                case (False, True, True, _, _):
-                    return Refl()
-                case (False, True, False, True, True):
-                    return Refl()
-                case (False, True, False, True, False):
-                    return Refl()
-                case (False, True, False, False, _):
-                    return Refl()
-                case (False, False, _, _, _):
-                    return Refl()
-        case (True, False, False, _):
+    match header, negative, declared, elsewhere, moved:
+        case (True, False, True, True, _):
             match plain, of_a_class, foreign:
                 case (True, _, _):
                     return Refl()
@@ -206,9 +172,55 @@ def assigned_as_before(
                     return Refl()
                 case (False, False, _):
                     return Refl()
-        case (True, True, _, _):
+        case (True, False, True, False, False):
+            match plain, of_a_class, foreign, hooks, asked:
+                case (True, _, _, True, True):
+                    return Refl()
+                case (True, _, _, True, False):
+                    return Refl()
+                case (True, _, _, False, _):
+                    return Refl()
+                case (False, True, True, _, _):
+                    return Refl()
+                case (False, True, False, True, True):
+                    return Refl()
+                case (False, True, False, True, False):
+                    return Refl()
+                case (False, True, False, False, _):
+                    return Refl()
+                case (False, False, _, _, _):
+                    return Refl()
+        case (True, False, True, False, True):
+            match plain, of_a_class, foreign, hooks, asked:
+                case (True, _, _, True, True):
+                    return Refl()
+                case (True, _, _, True, False):
+                    return Refl()
+                case (True, _, _, False, _):
+                    return Refl()
+                case (False, True, True, _, _):
+                    return Refl()
+                case (False, True, False, True, True):
+                    return Refl()
+                case (False, True, False, True, False):
+                    return Refl()
+                case (False, True, False, False, _):
+                    return Refl()
+                case (False, False, _, _, _):
+                    return Refl()
+        case (True, False, False, _, _):
+            match plain, of_a_class, foreign:
+                case (True, _, _):
+                    return Refl()
+                case (False, True, True):
+                    return Refl()
+                case (False, True, False):
+                    return Refl()
+                case (False, False, _):
+                    return Refl()
+        case (True, True, _, _, _):
             return Refl()
-        case (False, _, _, _):
+        case (False, _, _, _, _):
             return Refl()
 
 

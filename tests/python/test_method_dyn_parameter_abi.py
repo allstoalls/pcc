@@ -116,7 +116,7 @@ def test_unannotated_object_parameter_reads_its_field_by_name(tmp_path, monkeypa
     body = method.group(1)
     # One typed caller does not prove the class of an unannotated parameter.
     assert re.search(r"\bcall\b[^\n]*@py_obj_getattr\([^\n]*@\.pyattr\.scratch,", body)
-    assert "@py_instance_get_field(" not in body
+    assert "@py_instance_get_field" not in body
     assert re.search(r"\bcall\b[^\n]*@py_obj_subscript\(", body)
 
 

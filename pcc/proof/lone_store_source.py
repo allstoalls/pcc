@@ -16,7 +16,8 @@ one reference.
 Those of a field: ``header``: the owner is neither NULL nor an immediate;
 ``plain``, ``of_a_class``, ``foreign``: its type is that of an instance, one of the
 types of classes, one of a C extension; ``negative`` and ``declared``: the number
-of the field is below 0, is one of the class; ``hooks``: some class has a hook or
+of the field is below 0, is one of the class; ``elsewhere``: the class has another
+field there than the named one; ``hooks``: some class has a hook or
 a descriptor; ``asked``: this one may; ``moved``: a dict has the fields.
 
 Those of a name: ``found``: the record of the class and the name counts;
@@ -301,16 +302,19 @@ def count(header: Bool, ordinary: Bool, lasting: Bool, dead: Bool) -> And[Bool, 
     )
 
 
-def assign_alone(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, negative: Bool, declared: Bool, hooks: Bool, asked: Bool, moved: Bool) -> And[Bool, list[Event]]:
-    """``py_instance_assign_field`` up to where the ordinary way begins."""
+def assign_alone(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, negative: Bool, declared: Bool, elsewhere: Bool, hooks: Bool, asked: Bool, moved: Bool) -> And[Bool, list[Event]]:
+    """``py_instance_assign_field_named`` up to where the ordinary way begins."""
     return (
         (
             Both(False, []) if negative
             else (
                 (
                     (
-                        (Both(False, []) if asked else Both(False, []) if moved else Both(True, [Put()])) if hooks
-                        else Both(False, []) if moved else Both(True, [Put()])
+                        Both(False, []) if elsewhere
+                        else (
+                            (Both(False, []) if asked else Both(False, []) if moved else Both(True, [Put()])) if hooks
+                            else Both(False, []) if moved else Both(True, [Put()])
+                        )
                     ) if declared
                     else Both(False, [])
                 ) if plain
@@ -319,8 +323,11 @@ def assign_alone(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, neg
                         Both(False, []) if foreign
                         else (
                             (
-                                (Both(False, []) if asked else Both(False, []) if moved else Both(True, [Put()])) if hooks
-                                else Both(False, []) if moved else Both(True, [Put()])
+                                Both(False, []) if elsewhere
+                                else (
+                                    (Both(False, []) if asked else Both(False, []) if moved else Both(True, [Put()])) if hooks
+                                    else Both(False, []) if moved else Both(True, [Put()])
+                                )
                             ) if declared
                             else Both(False, [])
                         )
@@ -333,35 +340,38 @@ def assign_alone(header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, neg
     )
 
 
-def assign(header: Bool, plain: Bool, of_a_class: Bool, negative: Bool, declared: Bool, hooks: Bool, asked: Bool, moved: Bool) -> And[Bool, list[Event]]:
-    """``py_instance_assign_field`` from there."""
+def assign(header: Bool, plain: Bool, of_a_class: Bool, negative: Bool, declared: Bool, elsewhere: Bool, hooks: Bool, asked: Bool, moved: Bool) -> And[Bool, list[Event]]:
+    """``_field_assign`` from there."""
     return (
-        (
+        Both(False, [Other()]) if negative
+        else (
             (
-                Both(True, []) if negative
-                else (
-                    (
-                        (Both(False, [Other()]) if asked else Both(False, [Other()]) if moved else Both(True, [Put()])) if hooks
-                        else Both(False, [Other()]) if moved else Both(True, [Put()])
-                    ) if declared
-                    else Both(True, [])
-                )
-            ) if plain
-            else (
                 (
-                    Both(True, []) if negative
-                    else (
-                        (
+                    (
+                        Both(False, [Other()]) if elsewhere
+                        else (
                             (Both(False, [Other()]) if asked else Both(False, [Other()]) if moved else Both(True, [Put()])) if hooks
                             else Both(False, [Other()]) if moved else Both(True, [Put()])
+                        )
+                    ) if declared
+                    else Both(False, [Other()])
+                ) if plain
+                else (
+                    (
+                        (
+                            Both(False, [Other()]) if elsewhere
+                            else (
+                                (Both(False, [Other()]) if asked else Both(False, [Other()]) if moved else Both(True, [Put()])) if hooks
+                                else Both(False, [Other()]) if moved else Both(True, [Put()])
+                            )
                         ) if declared
-                        else Both(True, [])
-                    )
-                ) if of_a_class
-                else Both(True, [])
-            )
-        ) if header
-        else Both(True, [])
+                        else Both(False, [Other()])
+                    ) if of_a_class
+                    else Both(False, [Other()])
+                )
+            ) if header
+            else Both(False, [Other()])
+        )
     )
 
 

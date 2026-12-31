@@ -332,7 +332,6 @@ _HAS_SUBCLASS = 2
 _FIELD_MAY_BE_DESCRIPTOR = 4
 _HAS_DATA_DESCRIPTOR = 8
 _FIELDS_OPEN = 1024
-_FIELDS_MOVED = 2048
 _BASES_OPEN = 4096
 _ATTR_RES_METHOD = 2
 _ATTR_RES_DATA_DESCRIPTOR = 5
@@ -790,7 +789,7 @@ def _class_new_over_classes(name, bases, n_bases: int):
     free(fields)
     if ptr_is_null(cls) != 0:
         return cls
-    _class_note_layout(cls, load_i64(out, C_POINTER_SIZE))
+    _class_note_layout(cls)
     if layout_n > 0 and _runtime_bases_fields_are_slots(bases, n_bases) != 0:
         atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _SLOT_FIELDS_CLASS_FLAG, "relaxed")
     _class_mark_builtin_roles(cls)
@@ -860,7 +859,7 @@ def _class_new_slots_over_classes(name, bases, n_bases: int, slot_names, n_slots
     free(fields)
     if ptr_is_null(cls) != 0:
         return cls
-    _class_note_layout(cls, load_i64(out, C_POINTER_SIZE))
+    _class_note_layout(cls)
     if _runtime_bases_fields_are_slots(bases, n_bases) != 0:
         atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, _SLOT_FIELDS_CLASS_FLAG, "relaxed")
     _class_mark_builtin_roles(cls)
@@ -985,8 +984,7 @@ def _names_position(names, count: int, name) -> int:
 def _fields_may_move(base, layout, layout_n: int) -> int:
     """Whether every compiled method of ``base`` finds its fields in
     ``layout``: those of a class that py_class_mark_open_fields has not marked
-    address them by position. 2 when some field is elsewhere or not there."""
-    result: int = 1
+    address them by position."""
     n_mro: int = load_i32(base, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(base, PYCLASSOBJECT_MRO_OFFSET)
     index: int = 0
@@ -999,21 +997,15 @@ def _fields_may_move(base, layout, layout_n: int) -> int:
             if _names_position(layout, layout_n, load_ptr(names, position * C_POINTER_SIZE)) != position:
                 if (load_i32(owner, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _FIELDS_OPEN) == 0:
                     return 0
-                result = 2
             position = position + 1
         index = index + 1
-    return result
+    return 1
 
 
-def _class_note_layout(cls, moved: int) -> None:
+def _class_note_layout(cls) -> None:
     """``cls`` was laid out by _runtime_bases_layout: its own methods find
-    fields by name, no code knows its bases, and with ``moved`` its instances
-    keep a field of a base elsewhere than the base's own instances do."""
-    marks: int = _FIELDS_OPEN | _BASES_OPEN
-    if moved != 0:
-        marks = marks | _FIELDS_MOVED
-        store_i32(global_addr("pcc_class_fields_moved"), 0, 1)
-    atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, marks, "relaxed")
+    fields by name, and no code knows its bases."""
+    atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, _FIELDS_OPEN | _BASES_OPEN, "relaxed")
 
 
 def _runtime_bases_layout(name, bases, n_bases: int, out) -> int:
@@ -1546,7 +1538,7 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
         inherited = inherited | base_hooks
         index = index + 1
     inherited = inherited & (
-        _STORES_MAY_HOOK | _FIELD_MAY_BE_DESCRIPTOR | _HAS_DATA_DESCRIPTOR | _FIELDS_MOVED)
+        _STORES_MAY_HOOK | _FIELD_MAY_BE_DESCRIPTOR | _HAS_DATA_DESCRIPTOR)
     if inherited != 0:
         atomic_rmw_i32("or", c, PYCLASSOBJECT_STORE_HOOKS_OFFSET, inherited, "relaxed")
     if append_root != 0:

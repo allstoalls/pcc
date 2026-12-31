@@ -47,7 +47,7 @@ def test_native_lambda_unknown_self_uses_runtime_layout(tmp_path, monkeypatch, p
     actual = re.search(r'(%[^\s]+) = call ptr \(ptr, ptr\) @py_obj_getattr\(ptr [^,]+, ptr .*@\.pyattr\.builder', callback)
     assert actual is not None
     # Lookup must consult the actual object, not either static layout.
-    assert '@py_instance_get_field(' not in callback
+    assert '@py_instance_get_field' not in callback
     assert re.search(r'@user_pcc_ir_ir_IRBuilder_call2\(ptr ' + re.escape(actual[1]) + r',', callback)
     assert '@py_cpy_' not in callback
 
@@ -85,7 +85,7 @@ def test_capture_type_does_not_freeze_parameters_or_mutable_cells(tmp_path, monk
         body = re.search(r'(?ms)^define[^\n]*@user_cells___nested_callback\([^\n]*\).*?^}', text).group()
         assert '@py_list_getitem(' in body
         assert 'cell.bound.error' in body and '@py_exc_new(' in body
-        assert '@py_instance_get_field(' not in body
+        assert '@py_instance_get_field' not in body
     else:
         assert observations == [expected] * len(observations) and observations
 

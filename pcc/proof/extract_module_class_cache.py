@@ -14,7 +14,7 @@ PINS={
   "pcc_runtime_module_class":"29525ee30439e6a57e133db2201ba543385ee9a0ed9046cf0ab2dc218affbaa9",
  },
  "py_class_create.py":{
-  "py_class_new":"db7e0b27dc2cb6df281f01c0a4364779d65924de97ee01d955806468c68b180b",
+  "py_class_new":"7b145c954e89aa2db0e93c6f2c6998d70ac6a47c3f403cd42cedec8c6ce59119",
   "py_class_new_builtin":"fd7aae9f12259acb57b86d7987a1747afa9f4810edfb8492fe4023f773add336",
   "_class_construct_finish":"88cf969ecb68b408c0b06f1902bf50a115bef0822bf189b7d701eeab0e3dfae5",
   "_class_list_add":"6b27832a352d22b2f747e5f59417287007f86499a17efae25ecb9041b45a6394",

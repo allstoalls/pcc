@@ -2,8 +2,9 @@
 
 ``_field_alone`` leaves out the test that its object is one of the collector's,
 the lock and the atomic counts. ``field_as_before``: when it has the field, it
-has done what ``py_instance_get_field`` does, and when it has none, it has done
-nothing, so that goes on. ``entry_as_before``: an answer of
+has done what ``_field_read`` does, and when it has none, it has done nothing,
+so that goes on. ``only_the_named``: a slot with another field than the one that
+the method named gives no answer on either way. ``entry_as_before``: an answer of
 ``pcc_class_has_native_entry_alone`` is the one of ``py_obj_method_has_native_entry``,
 with the same counts, unless it leaves the question to that.
 
@@ -15,7 +16,7 @@ process has one thread while it runs one is ``sole_thread.py``.
 """
 from __future__ import annotations
 
-from pcc.proof.lone_field_source import Ask, Event, Up, entry, entry_alone, field, field_alone, types_are_made
+from pcc.proof.lone_field_source import Ask, Event, Other, Up, entry, entry_alone, field, field_alone, types_are_made
 from pcc.proof.prelude import And, Both, Eq, Refl, Tt, Unit
 from pcc.proof.runtime import Bool, Type
 
@@ -30,52 +31,56 @@ def right(said: And[Bool, list[Event]], whole: And[Bool, list[Event]]) -> Type:
 
 
 def field_as_before(
-    address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool,
-    counted: Bool,
+    address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, elsewhere: Bool, some_hook: Bool, hooked: Bool,
+    small: Bool, some: Bool, counted: Bool,
 ) -> right(
-    field_alone(address, plain, below, beyond, negative, outside, some_hook, hooked, small, some, counted),
-    field(address, plain, below, negative, outside, some_hook, hooked, small, some, counted),
+    field_alone(address, plain, below, beyond, negative, outside, elsewhere, some_hook, hooked, small, some, counted),
+    field(address, plain, below, negative, outside, elsewhere, some_hook, hooked, small, some, counted),
 ):
     match address, negative, plain, below, beyond, outside:
         case (True, False, True, _, _, False):
-            match some_hook, hooked, small, some, counted:
-                case (True, True, _, _, _):
+            match elsewhere, some_hook, hooked, small, some, counted:
+                case (True, _, _, _, _, _):
                     return Refl()
-                case (True, False, True, _, _):
+                case (False, True, True, _, _, _):
                     return Refl()
-                case (True, False, False, True, True):
+                case (False, True, False, True, _, _):
                     return Refl()
-                case (True, False, False, True, False):
+                case (False, True, False, False, True, True):
                     return Refl()
-                case (True, False, False, False, _):
+                case (False, True, False, False, True, False):
                     return Refl()
-                case (False, _, True, _, _):
+                case (False, True, False, False, False, _):
                     return Refl()
-                case (False, _, False, True, True):
+                case (False, False, _, True, _, _):
                     return Refl()
-                case (False, _, False, True, False):
+                case (False, False, _, False, True, True):
                     return Refl()
-                case (False, _, False, False, _):
+                case (False, False, _, False, True, False):
+                    return Refl()
+                case (False, False, _, False, False, _):
                     return Refl()
         case (True, False, False, False, False, False):
-            match some_hook, hooked, small, some, counted:
-                case (True, True, _, _, _):
+            match elsewhere, some_hook, hooked, small, some, counted:
+                case (True, _, _, _, _, _):
                     return Refl()
-                case (True, False, True, _, _):
+                case (False, True, True, _, _, _):
                     return Refl()
-                case (True, False, False, True, True):
+                case (False, True, False, True, _, _):
                     return Refl()
-                case (True, False, False, True, False):
+                case (False, True, False, False, True, True):
                     return Refl()
-                case (True, False, False, False, _):
+                case (False, True, False, False, True, False):
                     return Refl()
-                case (False, _, True, _, _):
+                case (False, True, False, False, False, _):
                     return Refl()
-                case (False, _, False, True, True):
+                case (False, False, _, True, _, _):
                     return Refl()
-                case (False, _, False, True, False):
+                case (False, False, _, False, True, True):
                     return Refl()
-                case (False, _, False, False, _):
+                case (False, False, _, False, True, False):
+                    return Refl()
+                case (False, False, _, False, False, _):
                     return Refl()
         case (False, _, _, _, _, _):
             return Refl()
@@ -89,6 +94,38 @@ def field_as_before(
             return Refl()
         case (True, False, False, False, False, True):
             return Refl()
+
+
+def only_the_named(
+    address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool,
+    counted: Bool,
+) -> And[
+    Eq[field_alone(address, plain, below, beyond, negative, outside, True, some_hook, hooked, small, some, counted), Both(False, [])],
+    Eq[field(address, plain, below, negative, outside, True, some_hook, hooked, small, some, counted), Both(False, [Other()])],
+]:
+    match address, negative, plain, below, beyond, outside:
+        case (False, _, _, _, _, _):
+            return Both(Refl(), Refl())
+        case (True, True, True, _, _, _):
+            return Both(Refl(), Refl())
+        case (True, True, False, True, _, _):
+            return Both(Refl(), Refl())
+        case (True, True, False, False, _, _):
+            return Both(Refl(), Refl())
+        case (True, False, True, _, _, True):
+            return Both(Refl(), Refl())
+        case (True, False, True, _, _, False):
+            return Both(Refl(), Refl())
+        case (True, False, False, True, _, _):
+            return Both(Refl(), Refl())
+        case (True, False, False, False, True, True):
+            return Both(Refl(), Refl())
+        case (True, False, False, False, True, False):
+            return Both(Refl(), Refl())
+        case (True, False, False, False, False, True):
+            return Both(Refl(), Refl())
+        case (True, False, False, False, False, False):
+            return Both(Refl(), Refl())
 
 
 def the_same(said: And[Bool, list[Event]], whole: And[Bool, list[Event]]) -> Type:

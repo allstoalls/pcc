@@ -143,8 +143,6 @@ from pcc.unsafe import (
 
 py_class_special_thread_exit = extern("py_class_special_thread_exit", (), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
-py_threading_class_of = extern("py_threading_class_of", (c_ptr,), c_ptr)
-py_threading_member = extern("py_threading_member", (c_ptr, c_ptr), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
@@ -537,10 +535,8 @@ def _note_class_defines_del() -> None:
 # _HAS_DATA_DESCRIPTOR: one holds some data descriptor, so a subclass looks for
 # the names of its new fields. _HAS_SUBCLASS: the class is a base. The bits
 # 16 to 64 belong to py_match_runtime.py, 256 and 512 to py_weakref_type.py.
-# _FIELDS_MOVED: an instance keeps a field of a base elsewhere than the base's
-# own instances do. py_class_create.py makes such classes, only over bases with
-# its _FIELDS_OPEN, and pcc_class_fields_moved says whether there is one.
-# Its _BASES_OPEN (4096) allows an assignment to ``__bases__``.
+# The _FIELDS_OPEN (1024) of py_class_create.py allows a subclass with another
+# order of the fields, its _BASES_OPEN (4096) an assignment to ``__bases__``.
 # _ANSWERS_CLASS: the class itself defines ``__class__`` or
 # ``__getattribute__``, so an instance may claim another class than its own.
 # The six bits from 16 on belong to isinstance (py_obj_ops_dispatch.py).
@@ -560,11 +556,9 @@ _HAS_SUBCLASS = 2
 _FIELD_MAY_BE_DESCRIPTOR = 4
 _HAS_DATA_DESCRIPTOR = 8
 _ANSWERS_CLASS = 128
-_FIELDS_MOVED = 2048
 _LATE_STORE_HOOKS_SHIFT = 8
 define_global_i32("pcc_class_store_hooks", 0)
 define_global_i32("pcc_class_answers_class", 0)
-define_global_i32("pcc_class_fields_moved", 0)
 
 
 @c_abi_export("pcc_class_answers_dunder_class")
@@ -2409,7 +2403,7 @@ def py_obj_setattr_at(o, name, value, site) -> int:
     return pcc_obj_setattr_by_record(o, name, value, site)
 
 
-def _field_store_alone(inst, idx: int, value) -> int:
+def _field_store_alone(inst, idx: int, value, name) -> int:
     """py_instance_assign_field for a field that no hook and no descriptor
     answers for, as pcc_class_attr_store_alone."""
     if pcc_gc_counts_alone() == 0 or ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0 or idx < 0:
@@ -2419,6 +2413,8 @@ def _field_store_alone(inst, idx: int, value) -> int:
         return 0
     cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
     if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
+        return 0
+    if ptr_is_null(name) == 0 and ptr_eq(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE), name) == 0 and _other_field(cls, idx, name) != 0:
         return 0
     seen: int = load_i32(global_addr("pcc_class_store_hooks"), 0)
     # _STORES_MAY_HOOK | _FIELD_MAY_BE_DESCRIPTOR in _class_store_flags(cls)
@@ -6352,23 +6348,25 @@ def py_instance_new(cls) -> c_ptr:
     return ptr_add(inst, 0)
 
 
-def _sync_object_field(o, idx: int):
-    """NEW field ``idx`` that a method of threading.Event and the like reads
-    on the runtime's own object, or NULL."""
-    cls = py_threading_class_of(o)
-    if ptr_is_null(cls) != 0:
-        return null()
-    value = null()
-    names = load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
-    if ptr_is_null(names) == 0 and idx >= 0 and idx < load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
-        name = load_ptr(names, idx * C_POINTER_SIZE)
-        if ptr_is_null(name) == 0:
-            value = py_threading_member(o, name)
-    py_decref(cls)
-    return value
+# A method can be called with any object as its ``self``: ``Other.show(own)``,
+# ``Own.show = Other.show``. Compiled code knows the slot of a field only in the
+# class around it, so it names the field too, by an immutable image constant.
+# The slot counts where the class of the object has that name at it; in the
+# module of that class it is mostly the same constant. Any other object is
+# asked by name. A NULL name stands for no question: value classes and the
+# runtime's own objects.
+def _other_field(cls, idx: int, name) -> int:
+    """Whether slot ``idx`` of the instances of ``cls`` has another field than
+    ``name``, which is not the constant that the class has there."""
+    return 1 if _strs_eq(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE), name) == 0 else 0
 
 
-def _field_alone(inst, idx: int):
+def _field_elsewhere(inst, name):
+    """The read of a field that ``inst`` has in no slot of the asked number."""
+    return null() if ptr_is_null(name) != 0 else py_obj_get_declared_field(inst, name)
+
+
+def _field_alone(inst, idx: int, name):
     """`py_instance_get_field` for a bound field while the process has one
     thread, or NULL when that has to decide, and then nothing has happened.
     pcc/proof/lone_field.py."""
@@ -6379,6 +6377,8 @@ def _field_alone(inst, idx: int):
         return null()
     cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
     if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
+        return null()
+    if ptr_is_null(name) == 0 and ptr_eq(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE), name) == 0 and _other_field(cls, idx, name) != 0:
         return null()
     # _FIELD_MAY_BE_DESCRIPTOR of some class, early or late
     if (load_i32(global_addr("pcc_class_store_hooks"), 0) & 0x404) != 0 and (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:
@@ -6391,29 +6391,41 @@ def _field_alone(inst, idx: int):
 
 @c_abi_export("py_instance_get_field")
 def py_instance_get_field(inst, idx: int):
-    alone = _field_alone(inst, idx)
+    alone = _field_alone(inst, idx, null())
     if ptr_is_null(alone) == 0:
         return alone
     # The rest is a function of its own: it has a frame.
-    return _field_read(inst, idx)
+    return _field_read(inst, idx, null())
 
 
-def _field_read(inst, idx: int):
+@c_abi_export("py_instance_get_field_named")
+def py_instance_get_field_named(inst, idx: int, name):
+    """``self.<name>`` in a method of a class that keeps the field in slot
+    ``idx``, whatever object ``self`` is."""
+    alone = _field_alone(inst, idx, name)
+    if ptr_is_null(alone) == 0:
+        return alone
+    return _field_read(inst, idx, name)
+
+
+def _field_read(inst, idx: int, name):
     # Every static `self.field` read lands here.
     if ptr_is_null(inst) != 0 or is_tagged_int(inst) != 0:
-        return null()
+        return _field_elsewhere(inst, name)
     if pcc_gc_granule_is_object_start(inst) != 1 and pcc_gc_pointer_is_managed(inst) == 0:
         return null()
     tag: int = load_i32(inst, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
-        return _sync_object_field(inst, idx)
+        return _field_elsewhere(inst, name)
     cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
     if ptr_is_null(cls) != 0:
         return null()
     if load_i32(cls, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_CLASS:
         return null()
     if idx < 0 or idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
-        return null()
+        return _field_elsewhere(inst, name)
+    if ptr_is_null(name) == 0 and ptr_eq(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE), name) == 0 and _other_field(cls, idx, name) != 0:
+        return _field_elsewhere(inst, name)
     # _FIELD_MAY_BE_DESCRIPTOR of some class, early or late
     if (load_i32(global_addr("pcc_class_store_hooks"), 0) & 0x404) != 0:
         if (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:
@@ -6566,39 +6578,16 @@ def py_obj_generic_set_declared_field(obj, name, value) -> int:
     return _store_declared_field(obj, name, value, 1)
 
 
-def _fields_moved(inst) -> int:
-    if load_i32(global_addr("pcc_class_fields_moved"), 0) == 0 or not _ptr_is_instance(inst):
-        return 0
-    cls = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET))
-    return load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _FIELDS_MOVED
-
-
-@c_abi_export("py_instance_get_field_named")
-def py_instance_get_field_named(inst, idx: int, name):
-    """``self.<name>`` in a method of a class that the running program may
-    subclass: py_instance_get_field unless the subclass has moved the field.
-    ``name`` must be an immutable image constant, here and in the two stores."""
-    if _fields_moved(inst) != 0:
-        return py_obj_get_declared_field(inst, name)
-    return py_instance_get_field(inst, idx)
-
-
 @c_abi_export("py_instance_set_field_named")
 def py_instance_set_field_named(inst, idx: int, value, name) -> int:
-    """py_instance_set_field in such a method: a store of a generated
-    ``__init__``, past any ``__setattr__``."""
-    if _fields_moved(inst) != 0:
-        return py_obj_generic_setattr(inst, name, value)
-    py_instance_set_field(inst, idx, value)
-    return 0
-
-
-@c_abi_export("py_instance_assign_field_named")
-def py_instance_assign_field_named(inst, idx: int, value, name) -> int:
-    """py_instance_assign_field in such a method."""
-    if _fields_moved(inst) != 0:
-        return py_obj_set_declared_field(inst, name, value)
-    return py_instance_assign_field(inst, idx, value)
+    """py_instance_set_field where any object can be ``self``: a store of a
+    generated ``__init__``, past any ``__setattr__``."""
+    if idx >= 0 and _ptr_is_instance(inst):
+        cls = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET))
+        if idx < load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET) and _other_field(cls, idx, name) == 0:
+            py_instance_set_field(inst, idx, value)
+            return 0
+    return py_obj_generic_set_declared_field(inst, name, value)
 
 
 @c_abi_export("py_instance_load_stored_field")
@@ -6832,15 +6821,34 @@ def py_instance_assign_field(inst, idx: int, value) -> int:
     """``self.<field idx> = value`` in a method: the class's own
     ``__setattr__``, else a property or other data descriptor of that name,
     else the slot. Negative with an exception."""
-    if _field_store_alone(inst, idx, value) != 0:
+    if _field_store_alone(inst, idx, value, null()) != 0:
         return 0
-    if not _ptr_is_instance(inst):
+    return _field_assign(inst, idx, value, null())
+
+
+@c_abi_export("py_instance_assign_field_named")
+def py_instance_assign_field_named(inst, idx: int, value, name) -> int:
+    """``self.<name> = value`` in a method of a class that keeps the field in
+    slot ``idx``, whatever object ``self`` is. It may fail without an
+    exception, as py_obj_setattr."""
+    if _field_store_alone(inst, idx, value, name) != 0:
         return 0
-    if idx < 0:
-        return 0
+    return _field_assign(inst, idx, value, name)
+
+
+def _assign_elsewhere(inst, value, name) -> int:
+    """The store of a field that ``inst`` has in no slot of the asked number."""
+    return 0 if ptr_is_null(name) != 0 else py_obj_set_declared_field(inst, name, value)
+
+
+def _field_assign(inst, idx: int, value, name) -> int:
+    if idx < 0 or not _ptr_is_instance(inst):
+        return _assign_elsewhere(inst, value, name)
     cls = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET))
     if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
-        return 0
+        return _assign_elsewhere(inst, value, name)
+    if ptr_is_null(name) == 0 and ptr_eq(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE), name) == 0 and _other_field(cls, idx, name) != 0:
+        return _assign_elsewhere(inst, value, name)
     seen: int = load_i32(global_addr("pcc_class_store_hooks"), 0)
     if seen != 0:
         # _STORES_MAY_HOOK | _FIELD_MAY_BE_DESCRIPTOR in _class_store_flags(cls)

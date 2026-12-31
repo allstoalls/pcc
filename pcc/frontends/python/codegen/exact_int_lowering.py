@@ -670,7 +670,8 @@ class ExactIntLoweringMixin:
                 field_index = self._declared_instance_field_read_index(expr)
                 if field_index is not None and not release_receiver:
                     got = self.class_lowering.emit_declared_field_load(
-                        self.current_class, expr.name, field_index, container,
+                        self.current_class if isinstance(expr.obj, Name) else None,
+                        expr.name, field_index, container,
                         self._receiver_class_is_proven(expr.obj), "exact.int.field.obj",
                     )
                     self._emit_attribute_error_if_null(got, expr.name, expr.span)
@@ -1560,7 +1561,7 @@ class ExactIntLoweringMixin:
                 return False
             return expr.ident in self.env or expr.ident in self._module_globals
         if isinstance(expr, Attr) and isinstance(expr.obj, Name):
-            # A slot read (`py_instance_get_field`) of a declared field
+            # A slot read (`py_instance_get_field_named`) of a declared field
             # retains and returns the field; it never allocates or raises.
             # A by-name read can run __get__ or raise, and so can a declared
             # field read of a receiver whose class is only expected.

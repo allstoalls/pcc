@@ -25,7 +25,7 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.extern import c_abi_export, c_bool, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_rmw_i32, atomic_rmw_i64, atomic_store_i32, cstr, free, global_addr, load_i32, load_ptr,
-    malloc, null, ptr_add, ptr_eq, ptr_is_null, stack_alloc, store_i32, store_ptr,
+    malloc, null, ptr_add, ptr_eq, ptr_is_null, stack_alloc, store_ptr,
 )
 
 _bump_class_attr_cache_epoch = extern("pcc_class_bump_class_attr_cache_epoch", (), c_void)
@@ -69,11 +69,9 @@ _super_raise_message = extern("pcc_class_super_raise_message", (c_int64, c_ptr, 
 _TYPE_ERROR = 3
 _NOT_IMPLEMENTED_ERROR = 11
 _MEMORY_ERROR = 19
-# Of py_class_create.py: what a class takes from its bases, the mark of a class
-# whose instances keep a field of a base elsewhere, and that of one whose bases
-# the code around it does not know.
-_INHERITED_HOOKS = 2061
-_FIELDS_MOVED = 2048
+# Of py_class_create.py: what a class takes from its bases, and the mark of one
+# whose bases the code around it does not know.
+_INHERITED_HOOKS = 13
 _BASES_OPEN = 4096
 
 
@@ -301,9 +299,6 @@ def _order_from_bases(cls):
     else:
         order = _order_tuple(probe, cls)
         hooks: int = load_i32(probe, PYCLASSOBJECT_STORE_HOOKS_OFFSET) & _INHERITED_HOOKS
-        if movable == 2:
-            hooks = hooks | _FIELDS_MOVED
-            store_i32(global_addr("pcc_class_fields_moved"), 0, 1)
         atomic_rmw_i32("or", cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET, hooks, "relaxed")
     py_decref(probe)
     return order

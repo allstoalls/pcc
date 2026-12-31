@@ -804,11 +804,11 @@ class Open:
 ''', _CLASSES))
     for name in ("Base_bump", "Base___init__", "Frozen_move", "Open___init__"):
         body = functions["user_main_" + name]
-        assert "@py_instance_assign_field(" in body, name
-        assert "@py_instance_set_field(" not in body, name
+        assert "@py_instance_assign_field_named(" in body, name
+        assert "@py_instance_set_field" not in body, name
     # dataclass() stores the fields of a frozen instance through object.
-    assert "@py_instance_set_field(" in functions["user_main_Frozen___init__"]
-    assert "@py_instance_assign_field(" not in functions["user_main_Frozen___init__"]
+    assert "@py_instance_set_field_named(" in functions["user_main_Frozen___init__"]
+    assert "@py_instance_assign_field" not in functions["user_main_Frozen___init__"]
     # A default that only the run knows may be a descriptor: it is asked for by
     # name, still through object.
     named = functions["user_main_Named___init__"]

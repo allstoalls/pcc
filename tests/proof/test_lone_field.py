@@ -41,20 +41,30 @@ def test_the_translation_is_that_of_the_source():
 
 #: The theorems as they are to be read, so a weaker one fails here.
 CLAIMS = '''
-from pcc.proof.lone_field import entry_as_before, field_as_before, made_once, right, the_same
-from pcc.proof.lone_field_source import Up, entry, entry_alone, field, field_alone, types_are_made
+from pcc.proof.lone_field import entry_as_before, field_as_before, made_once, only_the_named, right, the_same
+from pcc.proof.lone_field_source import Other, Up, entry, entry_alone, field, field_alone, types_are_made
 from pcc.proof.prelude import And, Both, Eq, Refl
 from pcc.proof.runtime import Bool
 
 
 def a_field(
+    address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, elsewhere: Bool, some_hook: Bool, hooked: Bool,
+    small: Bool, some: Bool, counted: Bool,
+) -> right(
+    field_alone(address, plain, below, beyond, negative, outside, elsewhere, some_hook, hooked, small, some, counted),
+    field(address, plain, below, negative, outside, elsewhere, some_hook, hooked, small, some, counted),
+):
+    return field_as_before(address, plain, below, beyond, negative, outside, elsewhere, some_hook, hooked, small, some, counted)
+
+
+def another_field(
     address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool,
     counted: Bool,
-) -> right(
-    field_alone(address, plain, below, beyond, negative, outside, some_hook, hooked, small, some, counted),
-    field(address, plain, below, negative, outside, some_hook, hooked, small, some, counted),
-):
-    return field_as_before(address, plain, below, beyond, negative, outside, some_hook, hooked, small, some, counted)
+) -> And[
+    Eq[field_alone(address, plain, below, beyond, negative, outside, True, some_hook, hooked, small, some, counted), Both(False, [])],
+    Eq[field(address, plain, below, negative, outside, True, some_hook, hooked, small, some, counted), Both(False, [Other()])],
+]:
+    return only_the_named(address, plain, below, beyond, negative, outside, some_hook, hooked, small, some, counted)
 
 
 def a_method(
@@ -68,7 +78,7 @@ def a_type() -> Eq[types_are_made(), True]:
 
 
 def they_answer() -> And[
-    Eq[field_alone(True, True, False, False, False, False, False, False, False, True, True), Both(True, [Up()])],
+    Eq[field_alone(True, True, False, False, False, False, False, False, False, False, True, True), Both(True, [Up()])],
     Eq[entry_alone(True, True, False, False, True, True, True, False, False, True), Both(True, [])],
 ]:
     return Both(Refl(), Refl())
@@ -83,6 +93,10 @@ def test_the_theorems_say_that_both_ways_do_the_same():
     # A value without a reference of its own.
     (CLASSES, "_field_alone", " and pcc_gc_retain_alone(field) != 0", ""),
     (CLASSES, "_field_alone", "    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):\n        return null()\n", ""),
+    # A method that another class borrows would take what that class has there.
+    (CLASSES, "_field_alone", " and _other_field(cls, idx, name) != 0:\n        return null()", " and idx < 0:\n        return null()"),
+    (CLASSES, "_field_read", " and _other_field(cls, idx, name) != 0:\n        return _field_elsewhere(inst, name)", " and idx < 0:\n        return _field_elsewhere(inst, name)"),
+    (CLASSES, "py_instance_get_field_named", "_field_alone(inst, idx, name)", "_field_alone(inst, idx, null())"),
     # A descriptor of a class that the program changed answers for the name.
     (CLASSES, "_field_alone", " and (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:\n        return null()", " and idx < 0:\n        return null()"),
     # Another thread can take the last reference between the load and the count.

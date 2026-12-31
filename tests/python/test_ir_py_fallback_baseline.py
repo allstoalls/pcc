@@ -192,10 +192,10 @@ def test_declared_signature_uses_static_fields_without_memoization(
     # _direct_first_libpython_callee, is an empty str; the direct call answer,
     # the twins and the frame's line record follow it, _frame_line last.
     assert re.search(
-        r"@py_instance_assign_field\([^\n]*i32 25, ptr @\.pystr\.obj\.",
+        r"@py_instance_assign_field_named\([^\n]*i32 25, ptr @\.pystr\.obj\.",
         init_body,
     )
-    assert re.search(r"@py_instance_assign_field\([^\n]*i32 33, ", init_body)
+    assert re.search(r"@py_instance_assign_field_named\([^\n]*i32 33, ", init_body)
     assert "i32 34" not in init_body
     assert "_callee_signature_cache" not in ir_py_contextual_text
     assert re.search(

@@ -48,8 +48,8 @@ def test_hoisted_closure_reads_self_fields_with_the_host_layout(tmp_path):
         if line.startswith("define "):
             current = re.search(r"@([^\s(]+)\(", line).group(1)
         match = re.search(
-            r"%self\.env\.[0-9.]+ = call ptr \(ptr, i32\) "
-            r"@py_instance_get_field\(ptr %[^,]+, i32 (\d+)\)",
+            r"%self\.env\.[0-9.]+ = call ptr \(ptr, i32, ptr\) "
+            r"@py_instance_get_field_named\(ptr %[^,]+, i32 (\d+), ptr ",
             line,
         )
         if match:

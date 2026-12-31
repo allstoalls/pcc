@@ -1195,8 +1195,8 @@ void      py_instance_set_field(PyInstanceObject *inst, int32_t idx, PyObject *v
 /* `self.<field idx> = value`: the class's own __setattr__ when it has one,
  * else the field. Negative with an exception. */
 int64_t   py_instance_assign_field(PyInstanceObject *inst, int32_t idx, PyObject *value);
-/* The three accessors for a class of py_class_mark_open_fields: a subclass
- * that the running program makes can keep the field at another index. */
+/* The three accessors of compiled methods, which any object can reach as
+ * `self`: the index counts where the class has that name at it. */
 PyObject *py_instance_get_field_named(PyInstanceObject *inst, int32_t idx, const char *name);
 int64_t   py_instance_set_field_named(PyInstanceObject *inst, int32_t idx, PyObject *value, const char *name);
 int64_t   py_instance_assign_field_named(PyInstanceObject *inst, int32_t idx, PyObject *value, const char *name);

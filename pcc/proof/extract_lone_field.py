@@ -23,19 +23,26 @@ CLASS_READ = "cls = pcc_gc_load_ptr({0}, ptr_add({0}, PYINSTANCEOBJECT_CLS_OFFSE
 TAG = "tag: int = load_i32({0}, PYOBJECTHEADER_TYPE_TAG_OFFSET)"
 SORT = {"tag != PY_TYPE_INSTANCE": "(not plain)", "tag < PY_TYPE_USER_CLASS_START": "below"}
 BEYOND = {"tag >= PY_TYPE_CEXT_TAG_BASE": "beyond"}
+#: Whether the slot has another field than the one that was named.
+ELSEWHERE = (
+    "ptr_is_null(name) == 0 and ptr_eq(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE), name) == 0 and "
+    "(_other_field(cls, idx, name) != 0)"
+)
 #: Where a field is, and whether a descriptor may answer for it.
 PLACE = {
+    ELSEWHERE: "elsewhere",
     "idx < 0": "negative", "idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)": "outside",
     "load_i32(global_addr('pcc_class_store_hooks'), 0) & 1028": "some_hook", "_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR": "hooked",
 }
 #: ``py_obj_method_has_native_entry``, which this is for no site: attr_site.py.
 ENTRY_BY_RECORD = "pcc_obj_method_has_native_entry_by_record"
 FIRST = {
-    "py_instance_get_field": "alone = _field_alone(inst, idx)\nif ptr_is_null(alone) == 0:\n    return alone",
+    "py_instance_get_field": "alone = _field_alone(inst, idx, null())\nif ptr_is_null(alone) == 0:\n    return alone",
+    "py_instance_get_field_named": "alone = _field_alone(inst, idx, name)\nif ptr_is_null(alone) == 0:\n    return alone",
     ENTRY_BY_RECORD: "alone: int = pcc_class_has_native_entry_alone(obj, name, entry, site)\nif alone >= 0:\n    return alone",
 }
 #: What the read of a field does when the short way has no answer.
-READ, READ_ASKED = "_field_read", "return _field_read(inst, idx)"
+READ, READ_ASKED = "_field_read", {"py_instance_get_field": "null()", "py_instance_get_field_named": "name"}
 ENTRY = "ptr_eq(load_ptr(func, 56), entry)"
 BOUND = "ptr_is_null(load_ptr(func, 80))"
 
@@ -51,9 +58,9 @@ def field(functions):
         "pcc_gc_counts_alone()": True, "ptr_is_null(inst)": "(not address)", "is_tagged_int(inst)": "(not address)", **SORT, **BEYOND, **PLACE,
         "is_tagged_int(field)": "small", "ptr_is_null(field)": "(not some)", "pcc_gc_retain_alone(field)": ("counted", "Up()"),
     }, {}, quiet=(TAG.format("inst"), CLASS.format("inst"), "field = load_ptr(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE)"))
-    name = "py_instance_get_field"
-    if [ast.unparse(line) for line in statements(without_first(functions[name]))] != [READ_ASKED]:
-        raise Unsupported(f"{name} does more than to ask the two ways")
+    for name, asked in READ_ASKED.items():
+        if [ast.unparse(line) for line in statements(without_first(functions[name]))] != [f"return {READ}(inst, idx, {asked})"]:
+            raise Unsupported(f"{name} does more than to ask the two ways")
     long = Ways(functions, {
         "ptr_is_null(inst)": "(not address)", "is_tagged_int(inst)": "(not address)",
         "pcc_gc_granule_is_object_start(inst) != 1": False, **SORT, "ptr_is_null(cls)": False,
@@ -63,7 +70,7 @@ def field(functions):
         TAG.format("inst"), CLASS.format("inst"),
         "word: int = atomic_load_i64(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE, 'relaxed')",
     ), stops={
-        "return _sync_object_field(inst, idx)": (0, "Other()"), "return _instance_missing_field_lookup(inst, idx)": (0, "Other()"),
+        "return _field_elsewhere(inst, name)": (0, "Other()"), "return _instance_missing_field_lookup(inst, idx)": (0, "Other()"),
         "field_out = stack_alloc(C_POINTER_SIZE)": (0, "Other()"),
     })
     return short, long
@@ -155,8 +162,8 @@ def translate(root=RUNTIME):
 
 
 QUESTIONS = (
-    "address", "plain", "below", "beyond", "instance", "negative", "outside", "some_hook", "hooked", "small", "some", "counted",
-    "recorded", "same_code", "free", "dict", "has", "lacks",
+    "address", "plain", "below", "beyond", "instance", "negative", "outside", "elsewhere", "some_hook", "hooked", "small", "some",
+    "counted", "recorded", "same_code", "free", "dict", "has", "lacks",
 )
 MADE_FACT = '''
 
@@ -174,6 +181,7 @@ barrier. A function answers yes or no, with the list of what it did. The questio
 the one of instances; ``below`` and ``beyond``: its tag is below those of the
 program's classes, above them; ``instance``: _ptr_is_instance takes it;
 ``negative`` and ``outside``: the place is before the fields, after them;
+``elsewhere``: the class has another field there than the named one;
 ``some_hook`` and ``hooked``: a field of some class, of this one, may have a
 descriptor; ``small``: the value is an immediate; ``some``: it is not NULL;
 ``counted``: it has one more reference. ``recorded``: a method of this name is

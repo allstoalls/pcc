@@ -15,7 +15,7 @@ from __future__ import annotations
 import ast
 import sys
 
-from pcc.proof.ways import RUNTIME, Unsupported, Ways, ended_with, events, functions_of, without, written
+from pcc.proof.ways import RUNTIME, Unsupported, Ways, ended_with, events, functions_of, statements, without, written
 
 FILES = ("py_obj.py", "py_class.py", "py_obj_ops_dispatch.py")
 SHORT_ROOT = """
@@ -165,6 +165,11 @@ def whole(functions, name, statement, old, counted):
     }, quiet=quiet, into=("py_decref",), follows=(counted, "dropped"))
 
 PLACE = "PYINSTANCEOBJECT_FIELDS_OFFSET + {} * C_POINTER_SIZE"
+#: Whether the slot has another field than the one that was named.
+ELSEWHERE = (
+    "ptr_is_null(name) == 0 and ptr_eq(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE), name) == 0 and "
+    "(_other_field(cls, idx, name) != 0)"
+)
 #: The type of an object that is asked for a field.
 KIND = {"tag != PY_TYPE_INSTANCE": "(not plain)", "tag < PY_TYPE_USER_CLASS_START": "(not of_a_class)"}
 FOREIGN = {"tag >= PY_TYPE_CEXT_TAG_BASE": "foreign"}
@@ -182,10 +187,14 @@ def ordinary_instance(name):
 
 
 def by_number(functions):
-    """``py_instance_assign_field`` up to what follows its short way, and as if it had none."""
-    name, put = "py_instance_assign_field", f"ptr_add(inst, {PLACE.format('idx')})"
+    """``_field_store_alone`` and ``_field_assign``, which both entries ask one after the other."""
+    for entry, asked in {"py_instance_assign_field": "null()", "py_instance_assign_field_named": "name"}.items():
+        ways = f"if _field_store_alone(inst, idx, value, {asked}) != 0:\n    return 0", f"return _field_assign(inst, idx, value, {asked})"
+        if tuple(map(ast.unparse, statements(functions[entry]))) != ways:
+            raise Unsupported(f"{entry} does more than to ask the two ways")
+    name, put = "_field_assign", f"ptr_add(inst, {PLACE.format('idx')})"
     both = {
-        "idx < 0": "negative", "idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)": "(not declared)", "seen != 0": "hooks",
+        "idx < 0": "negative", "idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET)": "(not declared)", ELSEWHERE: "elsewhere", "seen != 0": "hooks",
         "(load_i32(cls, PYCLASSOBJECT_STORE_HOOKS_OFFSET) | seen >> 8) & 5": "asked",
     }
     seen = "seen: int = load_i32(global_addr('pcc_class_store_hooks'), 0)"
@@ -194,13 +203,14 @@ def by_number(functions):
         **both, **KIND, **FOREIGN, "pcc_gc_counts_alone()": True, "ptr_is_null(inst)": "(not header)", "is_tagged_int(inst)": "(not header)",
         "ptr_is_null(_instance_fields_dict(inst, cls)) == 0": "moved", f"pcc_gc_store_alone({put}, value)": (True, "Put()"),
     }, {}, quiet=(reads[1], seen, "cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)"), into=("_field_store_alone",), stops={
-        "if not _ptr_is_instance(inst):": ("declined", None),
+        "return _field_assign(inst, idx, value, name)": ("declined", None),
     })
-    long = Ways({**functions, name: without(functions[name], "if _field_store_alone(inst, idx, value) != 0:\n    return 0")}, {
+    long = Ways(functions, {
         **both, **asks, "ptr_is_null(fields_dict) == 0": "moved",
     }, {f"pcc_gc_store_field_ptr(inst, {put}, value)": "Put()"}, quiet=(*reads, seen, "fields_dict = _instance_fields_dict(inst, cls)"), into=("_ptr_is_instance",), stops={
         "hooked: int = _assign_field_past_slot(inst, cls, idx, value)": "Other()",
         "return _instance_moved_field_store(inst, fields_dict, cls, idx, value)": "Other()",
+        "return _assign_elsewhere(inst, value, name)": "Other()",
     })
     return alone, long
 
@@ -262,7 +272,7 @@ def note(functions):
 
 
 SLOT_QUESTIONS = ("same", "header", "ordinary", "lasting", "dead", "old_header", "old_ordinary", "old_lasting", "others")
-NUMBER_QUESTIONS = ("header", "plain", "of_a_class", "foreign", "negative", "declared", "hooks", "asked", "moved")
+NUMBER_QUESTIONS = ("header", "plain", "of_a_class", "foreign", "negative", "declared", "elsewhere", "hooks", "asked", "moved")
 NAME_QUESTIONS = (
     "header", "plain", "of_a_class", "foreign", "found", "noted", "field", "hook", "hooked", "stream", "builtin", "exception", "moved",
 )
@@ -293,10 +303,11 @@ def translate(root=RUNTIME):
     for title, function, (alone, long) in (("drop", "py_decref", drops(objects)), ("count", "py_incref", counts(objects))):
         add(alone, function, {"None": "True", "'declined'": "False"}, f"{title}_alone", f"``{function}`` on its short way.", SLOT_QUESTIONS)
         add(long, function, {"None": "True"}, title, f"``{function}`` as if it had none.", SLOT_QUESTIONS)
-    for title, function, (alone, long), questions in (
-        ("assign", "py_instance_assign_field", by_number(classes), NUMBER_QUESTIONS), ("set_named", STORE_BY_RECORD, by_name(named), NAME_QUESTIONS),
+    for title, first, function, (alone, long), questions in (
+        ("assign", "py_instance_assign_field_named", "_field_assign", by_number(classes), NUMBER_QUESTIONS),
+        ("set_named", STORE_BY_RECORD, STORE_BY_RECORD, by_name(named), NAME_QUESTIONS),
     ):
-        add(alone, function, {"0": "True", "'declined'": "False"}, f"{title}_alone", f"``{function}`` up to where the ordinary way begins.", questions)
+        add(alone, first, {"0": "True", "'declined'": "False"}, f"{title}_alone", f"``{first}`` up to where the ordinary way begins.", questions)
         ends = {"0": "True", "None": "False", HOOK: "False", "stored": "False", "refused": "False", "_instance_store_status(o, name)": "False"}
         add(long, function, ends, title, f"``{function}`` from there.", questions)
     add(note(classes), "pcc_class_attr_res_note_store", {"None": "True"}, "note", "``pcc_class_attr_res_note_store``.", NAME_QUESTIONS)
@@ -323,7 +334,8 @@ one reference.
 Those of a field: ``header``: the owner is neither NULL nor an immediate;
 ``plain``, ``of_a_class``, ``foreign``: its type is that of an instance, one of the
 types of classes, one of a C extension; ``negative`` and ``declared``: the number
-of the field is below 0, is one of the class; ``hooks``: some class has a hook or
+of the field is below 0, is one of the class; ``elsewhere``: the class has another
+field there than the named one; ``hooks``: some class has a hook or
 a descriptor; ``asked``: this one may; ``moved``: a dict has the fields.
 
 Those of a name: ``found``: the record of the class and the name counts;
