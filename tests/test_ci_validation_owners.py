@@ -64,14 +64,14 @@ CPP_DARWIN_FEATURES = {
     "hint_attributes": 1, "implicit_members": 21, "incomplete_class_signatures": 12, "indirect_class_calls": 2,
     "inherited_constructor_templates": 1, "inherited_constructors": 2, "inherited_reference_members": 3,
     "injected_base_names": 0, "injected_class_names": 11, "inline_functions_across_units": 2,
-    "inline_members_after_class": 1, "inline_objects": 7, "inline_variables": 5, "integer_formats": 1,
-    "internal_objects": 4, "iterator_concept_constants": 4, "iterator_header": 8, "jump_and_context_headers": 3,
-    "jumps_and_lifetimes": 2, "lambda_expressions": 49, "later_member_classes": 1, "lazy_member_instantiation": 14,
-    "library_deduction_guides": 2, "library_header_forms": 5, "library_values": 8, "limits_headers": 2,
-    "list_header": 5, "local_pointer_arrays": 1, "local_static_objects": 5, "logical_operator_candidates": 1,
-    "logical_operator_functions": 1, "max_alignment": 2, "mem_initializers": 3, "member_and_explicit_templates": 4,
-    "member_class_definitions": 2, "member_class_template_packs": 8, "member_class_templates": 4,
-    "member_function_template_instances": 22, "member_offsets": 2, "member_pointers": 2,
+    "inline_members_after_class": 1, "inline_objects": 7, "inline_variables": 5, "instantiated_thread_objects": 2,
+    "integer_formats": 1, "internal_objects": 4, "iterator_concept_constants": 4, "iterator_header": 8,
+    "jump_and_context_headers": 3, "jumps_and_lifetimes": 2, "lambda_expressions": 49, "later_member_classes": 1,
+    "lazy_member_instantiation": 14, "library_deduction_guides": 2, "library_header_forms": 5, "library_values": 8,
+    "limits_headers": 2, "list_header": 5, "local_pointer_arrays": 1, "local_static_objects": 5,
+    "logical_operator_candidates": 1, "logical_operator_functions": 1, "max_alignment": 2, "mem_initializers": 3,
+    "member_and_explicit_templates": 4, "member_class_definitions": 2, "member_class_template_packs": 8,
+    "member_class_templates": 4, "member_function_template_instances": 22, "member_offsets": 2, "member_pointers": 2,
     "member_template_definitions": 19, "member_template_results": 1, "member_templates_by_target": 0,
     "member_using_declarations": 1, "members_from_braced_lists": 2, "members_with_only_a_destructor": 1,
     "memory_builtins": 1, "minmax": 6, "multiple_inheritance": 6, "mutex_and_vector_headers": 5,
@@ -468,9 +468,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 1662 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 1715 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 658
+    assert len(grouped_native) == 1664 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 1717 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 659
     assert sum(entry["lane"] == "reference" for entry in reference) == 20
     # These independently reviewed external syntax-only functions add one
     # model row each; their original parametrizations and gates stay intact.

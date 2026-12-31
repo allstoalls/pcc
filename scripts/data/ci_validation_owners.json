@@ -7992,6 +7992,20 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_instantiated_thread_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link[one-unit]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_instantiated_thread_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link[two-units]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_integer_formats.py::test_integer_formats_execute_with_the_owned_toolchain",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
