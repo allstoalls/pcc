@@ -142,3 +142,9 @@ and any remaining source writer/resource rows still require a coverage
 argument at the latest revision. The global collector refinement and
 cost/measurement acceptance are separate; the number of accepted local
 declarations is not a percentage of that global proof.
+
+[Production C buffer lease roster composition](gc-buffer-lease-roster.md)
+now adds the physical row and count transfer proof, the actual marking
+trace from a fresh recheck, and the augmented-root disposal theorem.
+The full cross-callback resource/heap refinement and overall GC
+acceptance still require their same-snapshot premises to be joined.

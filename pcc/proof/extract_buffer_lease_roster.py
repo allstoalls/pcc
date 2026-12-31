@@ -1,0 +1,48 @@
+"""Bind the lease roster and export count transfer to actual runtime source.
+
+Reuse both verified local projections and extend with the actual root
+marking/revalidation, export admission and physical row removal bodies.
+The projection is at stopped/graph-locked transaction boundaries; opaque
+foreign records are subject to the legitimate C acquisition contract.
+"""
+from pathlib import Path
+import ast,hashlib,sys
+from pcc.proof import extract_internal_buffer_lease as internal
+from pcc.proof import extract_managed_buffer_retirement as managed
+from pcc.proof.extract_root_transfer import normalized,validate_bindings
+from pcc.proof.extract_primary_side_index import function
+
+ROOT=internal.ROOT
+PINS={'freestanding_gc_cycle_collector.py': {'_recheck_batch_mode': '2f81ae79655399d52c79fe5af9807166fcb27600495cad06edcf1abcdc2acddb',
+                                        '_recheck_batch': '4e021fd845acea30a02caa8cf9d54a8ebda7f60b4417578f67f7cdd1855cc129',
+                                        '_revalidate_callback_holds': 'ef2072c8fc2b3421a1e999df54c4e4ee2418e1d92116fe51a82f28066ef7d948',
+                                        '_settle_late_finalizers': 'cdac96c5c9c1fd45c5670782e2461dc7e6a6834473570033c1484b079b37cd71',
+                                        '_retain_exported_views': '71bff8a99358d80904d19d60a61acbbe6b86ae77fa6b7b0b9268e11bf138ee3a',
+                                        '_collect': '8e804b69b2c7d7ee9c52a3138eb42d2fea6df9b16d591fc69f3f74cdf7634bf8',
+                                        '_pending_managed_buffer': 'f71113d44e292c9fc4ea0f59fe3761bc31c8c1991682fdd8b3fd7006511c6c90'},
+ 'freestanding_gc_cycle_slots.py': {'pcc_gc_cycle_is_unreachable': '6162bcf6a73c3e60c09ab292b8e151fa8c6d3a6ba6171a2b7e9d89bc93f245b2',
+                                    'pcc_gc_cycle_mark_reachable': '7cbd12df386ed8a00b42d18b63aa68eba9c6c5b5817c8520a43d0d7e96e587af'},
+ 'py_memoryview_runtime.py': {'pcc_memoryview_gc_has_exports': 'e852ac18ee58f978a0b1f41ba6e1cf4d83048d8d9e99675b8b5ba33e69cf2a86',
+                              'pcc_memoryview_gc_prepare_clear': 'abe1639d5cf83b0fd87baf407d0521b38895d3fe1efa0e75acf72a4bcdf71d7c'},
+ 'py_capi_buffer_runtime.py': {'_buffer_get_open_roots': 'cc4567bf5ff50c69ff8d7c9e196c46330b28518680287a434f8b1a95a7596f35',
+                               '_buffer_get_close_roots': 'cbe08128bc2a83234fdb8a3fe1b1a763d122eec069b9c52c14cef65f6cfa57bc',
+                               '_view_describe': 'f8457546a8c9a009ddb85d99462cf01677603e20ac8135c93f67ed7e5af10d87',
+                               '_adopt_internal_view_lease': '7ed371220bd91f54e9f45e365f8ed929556103ca6045ef4f55b47cff181c3eee',
+                               'pcc_capi_exporter_view': 'c02e583e82640ee7ed7ba2e123efa135465455c31bd0337acb431c1101de73f4',
+                               'pcc_capi_managed_buffer_take': '1e3c295ddef1f625803c9af535a9843209c405ad320ec299b550c27645797240'},
+ 'py_capi_misc_runtime.py': {'PyBuffer_Release': '5410e012e3ea33bd19021027aeb1aae58fe5f75b94d598a23d9921917e36ee6f'}}
+
+def translate(root=ROOT):
+    root=Path(root)
+    internal.translate(root)
+    managed.translate(root)
+    for file,pins in PINS.items():
+        tree=ast.parse((root/file).read_text())
+        validate_bindings(tree,{name:("function",name) for name in pins})
+        for name,digest in pins.items():
+            if hashlib.sha256(normalized(function(tree,name)).encode()).hexdigest()!=digest:
+                raise ValueError("unsupported buffer roster source: "+name)
+    return '"""Stopped lease-list roster and two-phase export-count transfer.\n\nEach valid PccBufferMeta is linked once by its raw address. Its returned\nview owner is stable until removal; marker zero is external. A nonzero\nmarker identifies the exact managed buffer with the matching graph edge.\nUnlinking a row transfers its export decrement to a pending local\nobligation: a stopped view may see the conservative count until that\ndecrement has executed. The registered roots bridge acquisition before\nthe real Py_buffer.obj reference is installed.\n"""\nfrom __future__ import annotations\nfrom dataclasses import dataclass\nfrom pcc.proof.runtime import Data,Nat,Bool,Fn\nfrom pcc.proof.prelude import Cons,Nil,List,Maybe,Just,Nothing,monus\nfrom pcc.proof.collection import tally,Ref,Edge\n\nclass Lease(Data): pass\n@dataclass(frozen=True)\nclass Row(Lease):\n    address:Nat\n    owner:Nat\n    view:Bool\n    manager:Nat\n\ndef names_view(r:Lease,v:Nat)->Bool:\n    match r:\n        case Row(_,owner,view,_): return view and owner==v\n\ndef external_hit(r:Lease,v:Nat)->Bool:\n    match r:\n        case Row(_,owner,view,manager): return (view and owner==v) and manager==0\n\ndef internal_hit(r:Lease,v:Nat)->Bool:\n    match r:\n        case Row(_,owner,view,manager): return (view and owner==v) and manager!=0\n\ndef view_count(rows:List[Lease],v:Nat)->Nat:\n    match rows:\n        case Nil(): return 0\n        case Cons(row,rest): return tally(names_view(row,v),view_count(rest,v))\n\ndef external_count(rows:List[Lease],v:Nat)->Nat:\n    match rows:\n        case Nil(): return 0\n        case Cons(row,rest): return tally(external_hit(row,v),external_count(rest,v))\n\ndef internal_count(rows:List[Lease],v:Nat)->Nat:\n    match rows:\n        case Nil(): return 0\n        case Cons(row,rest): return tally(internal_hit(row,v),internal_count(rest,v))\n\ndef external_seen(rows:List[Lease],v:Nat)->Bool:\n    match rows:\n        case Nil(): return False\n        case Cons(row,rest): return external_hit(row,v) or external_seen(rest,v)\n\ndef mark_from_roster(rows:List[Lease],v:Nat,before:Bool)->Bool:\n    match rows:\n        case Nil(): return before\n        case Cons(row,rest): return mark_from_roster(rest,v,before or external_hit(row,v))\n\ndef reclassify(row:Lease,manager:Nat)->Lease:\n    match row:\n        case Row(address,owner,view,_): return Row(address,owner,view,manager)\n\ndef managed_edge(row:Lease)->Edge:\n    match row:\n        case Row(_,owner,_,manager): return Ref(manager,owner)\n\ndef exports(rows:List[Lease],v:Nat,pending:Nat)->Nat:\n    return view_count(rows,v)+pending\n' + '\ndef scan_marks(rows:List[Lease],state:Fn[Nat,Bool],\n               mark:Fn[Fn[Nat,Bool],Fn[Nat,Fn[Nat,Bool]]])->Fn[Nat,Bool]:\n    match rows:\n        case Nil(): return state\n        case Cons(Row(_,owner,view,manager),rest):\n            if view and manager==0:\n                return scan_marks(rest,mark(state)(owner),mark)\n            return scan_marks(rest,state,mark)\n' + '\ndef join_rows(prefix:List[Lease],rest:List[Lease])->List[Lease]:\n    match prefix:\n        case Nil(): return rest\n        case Cons(row,more): return Cons(row,join_rows(more,rest))\n' + '\ndef row_address(r:Lease)->Nat:\n    match r:\n        case Row(address,_,_,_): return address\n\ndef first_row(rows:List[Lease],address:Nat)->Maybe[Lease]:\n    match rows:\n        case Nil(): return Nothing()\n        case Cons(row,rest):\n            if row_address(row)==address: return Just(row)\n            return first_row(rest,address)\n\ndef authenticated(rows:List[Lease],address:Nat,returned:Nat)->Bool:\n    match first_row(rows,address):\n        case Nothing():return False\n        case Just(Row(_,owner,view,manager)):\n            return (view and owner==returned) and manager==0\n' + '\n# Once unlinked, the intact release still owns Py_buffer.obj. The export\n# decrement moves an obligation from before-debit to before-owner-drop;\n# it does not relinquish that owner.\ndef release_owners(before_debit:Nat,before_drop:Nat)->Nat:\n    return before_debit+before_drop\n' + '\n# Per-view accounting at source transaction boundaries. An installed\n# acquisition has its borrowed frame until the actual Py_buffer owner\n# increment completes. Removed rows transfer to the two release stages.\nclass Ledger(Data): pass\n@dataclass(frozen=True)\nclass Balance(Ledger):\n    listed:Nat\n    acquiring:Nat\n    before_debit:Nat\n    before_drop:Nat\n    exports_word:Nat\n    owner_credits:Nat\n\nclass Move(Data): pass\n@dataclass(frozen=True)\nclass Publish(Move): pass\n@dataclass(frozen=True)\nclass AcquireOwner(Move): pass\n@dataclass(frozen=True)\nclass Reclassify(Move): pass\n@dataclass(frozen=True)\nclass Unlink(Move): pass\n@dataclass(frozen=True)\nclass DebitExport(Move): pass\n@dataclass(frozen=True)\nclass DropOwner(Move): pass\n\ndef initial_ledger()->Ledger:\n    return Balance(0,0,0,0,0,0)\n\ndef ledger_step(s:Ledger,event:Move)->Ledger:\n    match s:\n        case Balance(rows,acquiring,debit,drop,exports_word,credits):\n            match event:\n                case Publish():\n                    return Balance(rows+1,acquiring+1,debit,drop,exports_word+1,credits)\n                case AcquireOwner():\n                    if acquiring==0: return s\n                    return Balance(rows,acquiring-1,debit,drop,exports_word,credits+1)\n                case Reclassify():return s\n                case Unlink():\n                    if acquiring<rows:\n                        return Balance(rows-1,acquiring,debit+1,drop,exports_word,credits)\n                    return s\n                case DebitExport():\n                    if debit==0:return s\n                    return Balance(rows,acquiring,debit-1,drop+1,monus(exports_word,1),credits)\n                case DropOwner():\n                    if drop==0:return s\n                    return Balance(rows,acquiring,debit,drop-1,exports_word,monus(credits,1))\n\ndef ledger_run(s:Ledger,moves:List[Move])->Ledger:\n    match moves:\n        case Nil():return s\n        case Cons(event,rest):return ledger_run(ledger_step(s,event),rest)\n'
+
+if __name__=="__main__":
+    sys.stdout.write(translate())

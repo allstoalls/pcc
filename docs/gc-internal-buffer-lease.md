@@ -66,3 +66,8 @@ The integration parent `5d93824e9` changes only an unrelated Mach-O link
 replay JSON relative to the measured parent. The final source/strict owner
 checks passed, including self-emitted object and archive symbol ownership.
 The LLVM object variant was not run: clang is absent on this Linux host.
+
+The follow-up [production lease roster and fresh verdict composition](gc-buffer-lease-roster.md)
+connects physical row identity, conservative export-decrement transfer,
+and actual source mark steps to the augmented-root disposal theorem.
+It includes native stopped-world roster observations.

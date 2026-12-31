@@ -56,6 +56,46 @@ static PyObject *forward(PyObject **temporary,PyObject *owner) {
     return PyMemoryView_FromObject(*temporary);
 }
 static int64_t exports(PyObject *v) {return *(int64_t*)((char*)v+72);}
+
+/* Inspect only currently linked, known records under a stable stopped view.
+   The expected row identity must match before dereferencing its manager. */
+typedef struct LeaseRow {
+    int64_t shape,stride;
+    PyObject *leaf,*owner;
+    struct LeaseRow *next;
+    uintptr_t manager;
+} LeaseRow;
+extern LeaseRow *pcc_capi_buffer_lease_head;
+typedef struct ExpectedLease {
+    LeaseRow *row;
+    PyObject *owner,*manager;
+} ExpectedLease;
+static int check_roster(ExpectedLease *rows,int n,PyObject **views,int nv) {
+    int seen[8]={0},ok=1,visited=0;
+    if(n>8||pcc_stop_the_world()!=0)return 0;
+    for(LeaseRow *row=pcc_capi_buffer_lease_head;row;row=row->next) {
+        int j=0;
+        while(j<n&&rows[j].row!=row)++j;
+        if(j==n||seen[j]++||++visited>n){ok=0;break;}
+        if(row->owner!=rows[j].owner||row->manager!=(uintptr_t)rows[j].manager){ok=0;break;}
+        if(rows[j].manager) {
+            PyObject *base=rows[j].manager;
+            Py_buffer *record=*(Py_buffer**)((char*)base+24);
+            if(*(LeaseRow**)((char*)base+32)!=row||
+               *(PyObject**)((char*)base+16)!=row->owner||
+               !record||record->obj!=row->owner||record->internal!=row){ok=0;break;}
+        }
+    }
+    if(visited!=n)ok=0;
+    for(int i=0;i<n;++i)if(seen[i]!=1)ok=0;
+    for(int i=0;i<nv;++i) {
+        int expected=0;
+        for(int j=0;j<n;++j)if(rows[j].owner==views[i])++expected;
+        if(exports(views[i])!=expected)ok=0;
+    }
+    if(pcc_resume_world()!=0)return 0;
+    return ok;
+}
 int main(int argc,char **argv) {
     if(argc!=3)return 1;int fixed=atoi(argv[1]),callback=atoi(argv[2]);
     py_gc_init();py_gc_disable();if(PyType_Ready(&Type)||PyType_Ready(&CallbackType))return 2;
@@ -75,17 +115,32 @@ int main(int argc,char **argv) {
     PyObject *ma=*(PyObject**)((char*)b+16),*mb=*(PyObject**)((char*)c+16),*mc=*(PyObject**)((char*)d+16);
     if(PyMemoryView_GET_BASE(b)!=a||PyMemoryView_GET_BASE(c)!=b||PyMemoryView_GET_BASE(d)!=a)return 8;
     if(exports(a)!=2||exports(b)!=1||exports(c)!=0||exports(d)!=0)return 9;
+
+    ExpectedLease rows[5]={
+        {*(LeaseRow**)((char*)ma+32),a,ma},
+        {*(LeaseRow**)((char*)mb+32),b,mb},
+        {*(LeaseRow**)((char*)mc+32),a,mc},
+        {NULL,NULL,NULL},{NULL,NULL,NULL}};
+    PyObject *views[4]={a,b,c,d};
+    if(!check_roster(rows,3,views,4))return 21;
     if(py_memoryview_release(a)!=-1||!PyErr_ExceptionMatches(PyExc_BufferError))return 10;
     PyErr_Clear();
     py_list_append(list,b);py_list_append(list,c);py_list_append(list,d);
     Py_buffer ext_a,ext_c;
     if(PyObject_GetBuffer(a,&ext_a,PyBUF_SIMPLE)||PyObject_GetBuffer(c,&ext_c,PyBUF_SIMPLE))return 11;
     if(!ext_a.buf||!ext_c.buf||exports(a)!=3||exports(c)!=1)return 12;
+
+    rows[3]=(ExpectedLease){ext_a.internal,a,NULL};
+    rows[4]=(ExpectedLease){ext_c.internal,c,NULL};
+    if(!check_roster(rows,5,views,4))return 22;
     for(int i=0;i<7;++i)pcc_gc_store_root(&r[i],NULL);
     if(forward_retired!=3||forward_releases||py_gc_collect()!=0||((char*)ext_a.buf)[1]!='b'||((char*)ext_c.buf)[2]!='c')return 13;
+    if(!check_roster(rows,5,views,4))return 23;
     PyBuffer_Release(&ext_c);
     if(py_gc_collect()!=0||((char*)ext_a.buf)[1]!='b'||exports(c)!=0||exports(a)!=3)return 14;
+    if(!check_roster(rows,4,views,4))return 24;
     PyBuffer_Release(&ext_a);
+    if(!check_roster(rows,3,views,4))return 25;
     if(callback) {
         if(!pcc_gc_pointer_is_managed(a))return 17;
         CallbackOwner *x=(CallbackOwner*)PyType_GenericAlloc(&CallbackType,0);
@@ -98,7 +153,10 @@ int main(int argc,char **argv) {
         if(first!=1||!callback_opened||callback_bad||callback_retired!=1||
            !callback_lease.buf||((char*)callback_lease.buf)[1]!='b')return 19;
         if(!pcc_gc_pointer_is_managed(list)||!pcc_gc_pointer_is_managed(d))return 20;
+        rows[3]=(ExpectedLease){callback_lease.internal,a,NULL};
+        if(!check_roster(rows,4,views,4))return 26;
         PyBuffer_Release(&callback_lease);
+        if(!check_roster(rows,3,views,4))return 27;
     }
     int64_t n=py_gc_collect();
     int live=pcc_gc_pointer_is_managed(list)+pcc_gc_pointer_is_managed(a)+
@@ -109,6 +167,7 @@ int main(int argc,char **argv) {
            (long long)n,live,forward_retired,forward_releases,callback_opened);
     if(fixed?(n!=8||live!=0):(n!=0||live!=8))return 15;
     if(py_gc_collect()!=0||forward_retired!=3||forward_releases)return 16;
+    if(!check_roster(rows,0,NULL,0))return 28;
     pcc_gc_frame_leave(r);
     return 0;
 }
