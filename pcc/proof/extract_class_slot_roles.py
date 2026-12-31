@@ -13,7 +13,7 @@ PINS={'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': 'de
                                      'pcc_gc_visit_object_slots': '876dcf9671289a38d5cdc38468a68b570254e8e1115e01f4846008d0ff4d8af7',
                                      '_visit_class_slots': '057ff04e378fe2af7eb575f9d3ea51ccfeadb10f13952071403b3a45496820ae',
                                      '_visit_instance_slots': 'c9167759c5ba5a551444ce698921bc2257593c6bd7180f181e9be85caad11c3a'},
- 'py_class_create.py': {'_class_payload_bases': '32fab44444334a8adf93b7714a8c58e74ff40143b79342172cb6b40cc98eac1b',
+ 'py_class_create.py': {'_class_payload_bases': '4513d5ce00d1937174cbebc05f1aac98a32ef46b8532cae6eb9855eb96c8cfed',
 'py_class_new': 'db7e0b27dc2cb6df281f01c0a4364779d65924de97ee01d955806468c68b180b',
                         'py_class_dealloc': '8311ea20ba534ca256ee0cc1e71abc7f86f3e86ba5c2be02b4582d0c88440ea9',
                         'py_instance_dealloc': '720cc3b05b1cd4269fbf7ee6f636511c844b504e3e321328d1a6fd7273debf1c'},

@@ -13,7 +13,7 @@ from pcc.proof.extract_counts_word import translate as counts
 ROOT=Path(extract.RUNTIME)
 PINS={
  "py_class.py":{
-  "py_instance_copy_builtin_payload":"eccee876aa1047e8015e575f1b20076ca90f2682c048a35b6e406a5712fc5d0d",
+  "py_instance_copy_builtin_payload":"4d5ed8de0ab4a928780c7a01ad09ae8ca645d85e33d5f6a85134fc533469e560",
   "_frozenset_new":"0d1312c5cc53ea519d7fa601347ebd6331c9e67a76992d5994259a1bf6ceec6e",
   "py_instance_new":"46b5b6ad8d46bdc081f1da2133c0c1aa06ed69e7da1b1117a2d33888bd3e9eca",
   "_instance_builtin_payload_slot":"23f75f0d399c037b9c580803c113445170b30c9f1317142d559508d55be84599",
@@ -26,7 +26,7 @@ PINS={
   "_structseq_c_object":"74bf135fe1b5894a41d8f98296b717d3ad0784c6a5521d1544862c242b22da11",
   "_bytearray_new_entry":"3e2ba6c2a12825fd3bac1458ba41a722bb8887cd2af7dec70e96861950dcccbc",
   "_number_new_roots":"0e9771e1afa2f9cdd1d6f343092476c92d5ddf3777a257a291e557f0eb50bbbc",
-  "_number_new":"3cc4d2d6be27f6c80dfdf9935287e1c335e5338cb0f2ac66cb2518ca0a130696",
+  "_number_new":"19160e93697f03645b204fd999c75aa8845f944b49f03c7995fed3f32b2d4198",
  },
  "py_class_special.py":{
   "_tuple_new_is_plain":"63fa2713ef63a0af74c43d3515edcf2f97dfad1076d2151461bace916d1e2f22",
