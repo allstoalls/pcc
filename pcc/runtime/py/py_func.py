@@ -3624,10 +3624,12 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot
     filled: int = 0
     # What the frame borrows from the signature stays when somebody gives the
     # function other defaults while the call runs (py_func_set_defaults).
-    held: int = 1 if given < arity and ptr_is_null(snapshot) != 0 else 0
+    # Where only ``*args`` is left, nothing comes from the signature.
+    only_rest: int = 1 if stars == 1 and given + 1 == arity and named == 0 and count == 0 else 0
+    held: int = 1 if given < arity and ptr_is_null(snapshot) != 0 and only_rest == 0 else 0
     if held != 0 and pcc_gc_retain_alone(captures) == 0:
         py_incref(captures)
-    if given < arity and named == 0 and count == 0:
+    if given < arity and named == 0 and count == 0 and only_rest == 0:
         filled = _vector_plain_defaults(frame, captures, given, arity)
     if filled == 0 and (given < arity or named != 0 or count > 0):
         rest = stack_alloc(_VECTOR_REST_WORDS * C_POINTER_SIZE)
@@ -3637,7 +3639,12 @@ def _vector_call_bound(method, self_obj, args, sources, n: int, kwargs, snapshot
         store_i64(rest, 3 * C_POINTER_SIZE, n)
         store_ptr(rest, 4 * C_POINTER_SIZE, receiver)
         store_ptr(rest, 5 * C_POINTER_SIZE, receiver if ptr_is_null(self_obj) != 0 else self_obj)
-        owned = _vector_bind_rest(frame, captures, given, arity, kwargs, words, count, rest)
+        if only_rest != 0:
+            others = _vector_rest_tuple(rest)
+            store_ptr(frame, (_VECTOR_FRAME_ARGS_SLOT + given) * C_POINTER_SIZE, others)
+            owned = logical_shift_left_i64(1, given) if ptr_is_null(others) == 0 else -1
+        else:
+            owned = _vector_bind_rest(frame, captures, given, arity, kwargs, words, count, rest)
         if owned < 0:
             pcc_gc_frame_leave(frame)
             if held != 0:

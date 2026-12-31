@@ -190,7 +190,7 @@ LOCKS = {
     '_factory_product': '90427d8718d55b60dad70a5c97070972484bcbf75cee1e52ddb0ad2dc6d7bcf3',
     '_vector_make_factories': '9baf22fa2e39851580b3133ed35804f278e6a616fcb642bfad3e400d64b86538',
     '_vector_bind_rest': 'b226d12f715b585c3ba451fb4edeed10b205748ba7fd1f07d19c7d4269fee0d1',
-    '_vector_call_bound': 'ed52107fc5499ef82b92f865daaab7daf6f247f978c1206fa47b1d1f8d21500f',
+    '_vector_call_bound': 'b4599ba87191005bf0c536727a3ee3659127462933549c23fedc106756b7329b',
     '_VECTOR_FRAME_BYTES': 'd1937b1346818dd9007e109eb57bce4624b9bcb060789c4d5ce4ab5e74a6b0e7',
     '_VECTOR_FRAME_CAPTURES_SLOT': '3665a31e7cefc7e4d62b864a2de16f8ac2d46f669e7695b79bdeb398cebfcfae',
     '_VECTOR_FRAME_ARGS_SLOT': 'dcce64221460ae02ade35eabf689c8afe44d59a36c7cf9a2a9db244a4284ded2',
