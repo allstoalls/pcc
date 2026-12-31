@@ -339,7 +339,7 @@ class ConsumerModel:
                    py_exc_builtin_class=lambda code: code,
                    py_exc_matches=lambda exc,cls: int(self.obj(exc)['value'][0]==cls))
         names = {'_write_handled', '_type_of', '_protocol_unary_pin_result',
-                 'py_user_special_dispatch', 'py_tuple_iter_new'}
+                 'py_user_special_dispatch', '_special_dispatch', 'py_tuple_iter_new'}
         for filename, prefixes in [('py_protocol_runtime.py', ('_named_', '_NAMED_')),
                                     ('py_iter.py', ('_tuple_iter_', '_TUPLE_ITER_'))]:
             tree=ast.parse((RUNTIME/filename).read_text())
@@ -473,7 +473,7 @@ def test_consumers_use_owned_dispatch_and_canonical_type_publication():
                  'py_user_eq_dispatch','py_user_order_dispatch','py_user_binop_dispatch'):
         text=ast.unparse(methods[name])
         assert '_lookup_dunder' not in text and 'py_class_lookup' not in text
-        assert 'py_user_special_dispatch' in text or '_named_binary' in text
+        assert '_special_dispatch' in text or '_named_binary' in text
     dunder=ast.parse((RUNTIME/'py_dunder.py').read_text())
     methods={n.name:n for n in dunder.body if isinstance(n,ast.FunctionDef)}
     for name in ('str','repr','iter','next'):

@@ -62,6 +62,7 @@ def test_real_shape_protocol():
     ("py_class.py","_class_seal_layout(load_ptr(inputs, C_POINTER_SIZE))","pass"),
     ("py_class.py","allowed = 0\n        else:", "allowed = 1\n        else:"),
     ("py_class.py","store_i32(cls, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET, needed)","store_i32(cls, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET, needed + 8)"),
+    ("py_class.py","!= load_i32(new, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET)","< 0"),
     ("py_weakref_type.py","pcc_class_reserve_payload(plain) == 0 or pcc_class_reserve_payload(callable) == 0","False"),
     ("py_class_create.py","atomic_store_i32(cls, PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET, PY_TYPE_VALUEBOX, \"release\")",
                          "store_i32(cls, PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET, PY_TYPE_VALUEBOX)"),

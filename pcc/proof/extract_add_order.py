@@ -25,6 +25,8 @@ SAME = {"PY_TYPE_STR": "py_str_concat", "PY_TYPE_LIST": "py_list_concat", "PY_TY
 #: The last ones refuse: an operand that no case before took, by the tag of the left one.
 REFUSED = {"PY_TYPE_STR": "text_refused", "PY_TYPE_LIST": "list_refused", "PY_TYPE_TUPLE": "tuple_refused"}
 BEGIN = ["at: int = _type_of(a)", "bt: int = _type_of(b)"]
+#: They stand in a function of their own, which is the last thing the function does.
+LAST = "_add_by_sequence"
 #: Whether a tag is one of an extension's types: there are ``extensions`` of them.
 EXTENSION = """
 count: int = atomic_load_i32(global_addr('pcc_capi_cext_type_count'), 0, 'acquire')
@@ -98,6 +100,10 @@ def translate(root=RUNTIME):
     wanted = "if at == bt:\n" + "\n".join(f"    if at == {tag}:\n        return {call}(a, b)" for tag, call in SAME.items())
     if [ast.unparse(node) for node in first] != BEGIN or ast.unparse(same) != wanted:
         raise Unsupported("the case for two operands of one tag")
+    begin, *last = statements(reader.functions[LAST])
+    if ast.unparse(begin) != BEGIN[0] or ast.unparse(body[-1]) != f"return {LAST}(a, b)":
+        raise Unsupported("the last cases of py_obj_add")
+    body = body[:-1] + last
     text, refused, names = "", {}, {"a": "at", "b": "bt", "at": "at", "bt": "bt"}
     cases = [node for node in body[4:] if isinstance(node, ast.If)]
     for number, node in enumerate(cases):

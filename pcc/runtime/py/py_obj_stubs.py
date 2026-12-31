@@ -3746,7 +3746,7 @@ def py_bytes_getitem(o, k):
     if i < 0:
         i = i + n
     if i < 0 or i >= n or ptr_is_null(data):
-        py_raise_owned(py_exc_new(5, cstr("bytes index out of range")))  # PY_EXC_INDEXERROR
+        py_raise_owned(py_exc_new(5, cstr("index out of range")))  # PY_EXC_INDEXERROR
         return null()
     return py_int_from_i64(load_i8(data, i) & 255)
 

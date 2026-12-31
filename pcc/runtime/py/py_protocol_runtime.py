@@ -104,7 +104,7 @@ py_instance_special_function = extern("py_instance_special_function", (c_ptr, c_
 py_instance_truth_function = extern("py_instance_truth_function", (c_ptr, c_ptr), c_ptr)
 py_instance_len_part = extern("py_instance_len_part", (c_ptr,), c_ptr)
 py_instance_protocol_call = extern(
-    "py_instance_protocol_call", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr
+    "py_instance_protocol_call", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_ptr
 )
 py_instances_binary_function = extern(
     "py_instances_binary_function", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
@@ -123,6 +123,10 @@ py_func_new_named = extern("py_func_new_named", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_dict_namespace_member = extern("py_dict_namespace_member", (c_ptr,), c_ptr)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_subscript = extern("py_obj_subscript", (c_ptr, c_ptr), c_ptr)
+py_obj_setitem = extern("py_obj_setitem", (c_ptr, c_ptr, c_ptr), c_int64)
+py_obj_delitem = extern("py_obj_delitem", (c_ptr, c_ptr), c_int64)
+py_obj_contains = extern("py_obj_contains", (c_ptr, c_ptr), c_int64)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -330,6 +334,10 @@ def _protocol_require_result(result, helper_name, message):
         py_runtime_error_if_unset(helper_name, message)
     return result
 
+
+# In ``handled`` of _special_dispatch: nothing was called, and the caller
+# applies the operation to the builtin value that the instance keeps.
+_BY_BUILTIN_PART = 4
 
 # Match the managed binary callback transaction below. py_func_call borrows
 # callable/args and returns one NEW result owner, including aliases. Publish
@@ -1033,7 +1041,13 @@ def py_search_bound_i64(obj) -> int:
 def py_user_contains_dispatch(obj, item, handled) -> int:
     selected = stack_alloc(8)
     scalar = stack_alloc(8)
-    py_user_special_dispatch(obj, cstr("__contains__"), item, null(), 1, 2, scalar, selected)
+    part = _special_dispatch(obj, cstr("__contains__"), item, null(), 1, 2, scalar, selected, 1)
+    if load_i64(selected, 0) == _BY_BUILTIN_PART:
+        _write_handled(handled, 1)
+        py_incref(obj)
+        found: int = py_obj_contains(part, item)
+        py_decref(obj)
+        return found
     _write_handled(handled, load_i64(selected, 0))
     if load_i64(selected, 0) != 0:
         return load_i64(scalar, 0)
@@ -1155,7 +1169,18 @@ def py_user_richcompare_dispatch(a, b, op: int, selected):
 @c_abi_export("py_user_getitem_dispatch")
 def py_user_getitem_dispatch(obj, key):
     selected = stack_alloc(8)
-    result = py_user_special_dispatch(obj, cstr("__getitem__"), key, null(), 1, 0, null(), selected)
+    result = _special_dispatch(obj, cstr("__getitem__"), key, null(), 1, 0, null(), selected, 1)
+    if load_i64(selected, 0) == _BY_BUILTIN_PART:
+        if is_tagged_int(key) != 0 and _type_of(result) != PY_TYPE_DICT:
+            return py_obj_subscript(result, key)
+        # The key's methods can drop every other reference to the instance.
+        py_incref(obj)
+        if _type_of(result) == PY_TYPE_DICT:
+            item = py_dict_subclass_getitem(obj, key)
+        else:
+            item = py_obj_subscript(result, key)
+        py_decref(obj)
+        return item
     if load_i64(selected, 0) != 0:
         return result
     if _class_is_dict_subclass(obj) != 0:
@@ -1756,7 +1781,13 @@ def py_obj_inplace_op(a, b, op_code: int):
 @c_abi_export("py_user_setitem_dispatch")
 def py_user_setitem_dispatch(obj, key, value, handled) -> int:
     selected = stack_alloc(8)
-    py_user_special_dispatch(obj, cstr("__setitem__"), key, value, 2, 5, null(), selected)
+    part = _special_dispatch(obj, cstr("__setitem__"), key, value, 2, 5, null(), selected, 1)
+    if load_i64(selected, 0) == _BY_BUILTIN_PART:
+        _write_handled(handled, 1)
+        py_incref(obj)
+        py_obj_setitem(part, key, value)
+        py_decref(obj)
+        return -1 if py_err_occurred() != 0 else 0
     _write_handled(handled, load_i64(selected, 0))
     if load_i64(selected, 0) != 0:
         if py_err_occurred() != 0:
@@ -1777,7 +1808,13 @@ def py_user_setitem_dispatch(obj, key, value, handled) -> int:
 @c_abi_export("py_user_delitem_dispatch")
 def py_user_delitem_dispatch(obj, key, handled) -> int:
     selected = stack_alloc(8)
-    py_user_special_dispatch(obj, cstr("__delitem__"), key, null(), 1, 5, null(), selected)
+    part = _special_dispatch(obj, cstr("__delitem__"), key, null(), 1, 5, null(), selected, 1)
+    if load_i64(selected, 0) == _BY_BUILTIN_PART:
+        _write_handled(handled, 1)
+        py_incref(obj)
+        py_obj_delitem(part, key)
+        py_decref(obj)
+        return -1 if py_err_occurred() != 0 else 0
     _write_handled(handled, load_i64(selected, 0))
     if load_i64(selected, 0) != 0:
         if py_err_occurred() != 0:
@@ -1870,6 +1907,8 @@ def py_dict_subclass_getitem(obj, key):
         value = py_dict_get(backing, key)
         if ptr_is_null(value) == 0:
             return value
+        if py_err_occurred() != 0:
+            return null()  # the key has no hash, or a comparison failed
     handled = stack_alloc(8)
     result = _special_call(obj, cstr("__missing__"), key, 1, handled)
     if load_i64(handled, 0) != 0:
@@ -3361,6 +3400,10 @@ def _named_direct_result(receiver, result, conversion: int, scalar, handled):
 
 @c_abi_export("py_user_special_dispatch")
 def py_user_special_dispatch(obj, name, arg0, arg1, nargs: int, conversion: int, scalar, handled):
+    return _special_dispatch(obj, name, arg0, arg1, nargs, conversion, scalar, handled, 0)
+
+
+def _special_dispatch(obj, name, arg0, arg1, nargs: int, conversion: int, scalar, handled, parts: int):
     """Leased raw operands to owning named dispatch; 0/6/7 return NEW results.
 
     Scalar conversions: 1 length, 2 truth, 3 bool, 4 hash, 5 discard.
@@ -3370,13 +3413,18 @@ def py_user_special_dispatch(obj, name, arg0, arg1, nargs: int, conversion: int,
     Conversion 10 preserves the NEW object result of conversion 0.
     An absent method is handled=0; selected
     None, descriptor errors and callback failures all remain handled=1.
+    With ``parts``, handled=_BY_BUILTIN_PART returns the builtin value
+    (borrowed) of an instance whose class inherits the method from its type.
     ``name`` is a constant string.
     """
     if conversion != 1 and conversion != 6 and conversion != 8:
         # A plain function called through its vector entry, or no method.
         selected = stack_alloc(8)
-        result = py_instance_protocol_call(obj, name, arg0, arg1, nargs, selected)
+        result = py_instance_protocol_call(obj, name, arg0, arg1, nargs, selected, parts)
         state: int = load_i64(selected, 0)
+        if state == 3:
+            _write_handled(handled, _BY_BUILTIN_PART)
+            return result
         if state != 0:
             if ptr_is_null(scalar) == 0:
                 store_i64(scalar, 0, 0)

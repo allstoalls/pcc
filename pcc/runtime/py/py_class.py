@@ -7529,6 +7529,34 @@ def _mutable_instance_class(cls) -> int:
     return 1
 
 
+def _builtin_value_class(cls):
+    """The builtin type (borrowed) whose value each instance of the program's
+    class ``cls`` keeps in the owner after its fields, or NULL."""
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
+            & (PY_FLAG_IMMORTAL | _EXCEPTION_SUBCLASS_CLASS_FLAG | _STRUCTSEQ_CLASS_FLAG)) != 0:
+        return null()
+    if py_builtin_type_class_tag(cls) != -2:
+        return null()
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 1
+    while index < count:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        tag: int = py_builtin_type_class_tag(owner)
+        if tag != -1 and tag != -2:
+            if (tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_SET
+                    or tag == _FROZENSET_CLASS_TAG or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES
+                    or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT):
+                return owner
+            return null()
+        index = index + 1
+    return null()
+
+
+def _reassignable_class(cls) -> bool:
+    return _mutable_instance_class(cls) != 0 or ptr_is_null(_builtin_value_class(cls)) == 0
+
+
 def _is_module_class(cls) -> bool:
     """Whether ``cls`` is the module type or derived from it."""
     module_class = int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))
@@ -7548,11 +7576,18 @@ def _same_instance_layout(old, new) -> int:
     # class. Compare the complete physical layout before changing any owner.
     count: int = load_i32(old, PYCLASSOBJECT_N_FIELDS_OFFSET)
     if (count < 0 or count != load_i32(new, PYCLASSOBJECT_N_FIELDS_OFFSET)
-            or load_i32(old, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET) != load_i32(new, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET)
-            or _instance_storage_slot_count(old) != count + 1):
+            or load_i32(old, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET) != load_i32(new, PYCLASSOBJECT_INSTANCE_SIZE_OFFSET)):
+        return 0
+    # Two classes of one builtin type keep its value in the same owner. Every
+    # other instance has only its fields and the dynamic owner.
+    value_class = _builtin_value_class(old)
+    if ptr_eq(value_class, _builtin_value_class(new)) == 0:
+        return 0
+    if ptr_is_null(value_class) != 0 and _instance_storage_slot_count(old) != count + 1:
         return 0
     difference: int = load_i32(old, PYOBJECTHEADER_FLAGS_OFFSET) ^ load_i32(new, PYOBJECTHEADER_FLAGS_OFFSET)
-    if (difference & PY_FLAG_CLASS_SLOTS_ONLY) != 0:
+    if (difference & (PY_FLAG_CLASS_SLOTS_ONLY | PY_FLAG_CLASS_DICT_SUBCLASS
+                      | PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS)) != 0:
         return 0
     if ((load_i32(old, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) == 0
             and (difference & _SLOT_FIELDS_CLASS_FLAG) != 0):
@@ -7583,7 +7618,7 @@ def _instance_change_class_body(inputs, previous) -> int:
     old = load_ptr(previous, 0)
     new = load_ptr(inputs, C_POINTER_SIZE)
     if (ptr_is_null(old) != 0
-            or (not (_mutable_instance_class(old) != 0 and _mutable_instance_class(new) != 0)
+            or (not (_reassignable_class(old) and _reassignable_class(new))
                 and not (_is_module_class(old) and _is_module_class(new)))):
         py_raise_owned(py_exc_new(3, cstr(
             "__class__ assignment only supported for mutable types or ModuleType subclasses")))

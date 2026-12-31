@@ -543,6 +543,12 @@ py_type_new_from_objects = extern("py_type_new_from_objects", (c_ptr, c_ptr, c_p
 py_user_ternary_dispatch = extern(
     "py_user_ternary_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
+py_user_special_dispatch = extern(
+    "py_user_special_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_ptr
+)
+py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
+py_inherited_sequence = extern("py_inherited_sequence", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_inherited_operands = extern("py_inherited_operands", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_user_binop_dispatch = extern(
     "py_user_binop_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
@@ -589,7 +595,7 @@ py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_bytes_getitem = extern("py_bytes_getitem", (c_ptr, c_ptr), c_ptr)
 py_bytes_concat = extern("py_bytes_concat", (c_ptr, c_ptr), c_ptr)
-py_bytes_concat_like = extern("py_bytes_concat_like", (c_ptr, c_ptr), c_ptr)
+py_bytes_concat_like = extern("py_bytes_concat_like", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_bytearray_setitem = extern("py_bytearray_setitem", (c_ptr, c_ptr, c_ptr), c_int64)
 py_bytearray_del_slice = extern(
     "py_bytearray_del_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64
@@ -1194,13 +1200,7 @@ def py_obj_add(a, b):
             if ptr_is_null(right_bytes) == 0:
                 return py_bytes_concat(a, right_bytes)
     if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
-        return py_user_binop_dispatch(
-            a,
-            b,
-            cstr("__add__"),
-            cstr("__radd__"),
-            cstr("unsupported operand type(s) for +"),
-        )
+        return _add_by_class(a, b)
     if (at == PY_TYPE_INT or at == PY_TYPE_BOOL) and (bt == PY_TYPE_INT or bt == PY_TYPE_BOOL):
         return py_int_add(a, b)
     if _complex_numeric_pair(at, bt) != 0:
@@ -1211,6 +1211,63 @@ def py_obj_add(a, b):
         return py_float_add(a, b)
     if (at == PY_TYPE_BYTES or at == PY_TYPE_BYTEARRAY) and (bt == PY_TYPE_BYTES or bt == PY_TYPE_BYTEARRAY):
         return py_bytes_concat(a, b)
+    return _add_by_sequence(a, b)
+
+
+def _add_by_class(a, b):
+    """``a + b`` with an instance of a program's class on either side."""
+    parts = stack_alloc(2 * C_POINTER_SIZE)
+    if py_inherited_operands(a, b, cstr("__add__"), cstr("__radd__"), parts) != 0:
+        return py_obj_add(load_ptr(parts, 0), load_ptr(parts, C_POINTER_SIZE))
+    if ptr_is_null(py_inherited_sequence(a, cstr("__add__"), cstr("__radd__"))) != 0:
+        return py_user_binop_dispatch(
+            a, b, cstr("__add__"), cstr("__radd__"), cstr("unsupported operand type(s) for +"))
+    # A sequence joins after the number methods, and only ``b`` can have one.
+    if _has_class_operators(_type_of(b)) != 0:
+        selected = stack_alloc(8)
+        result = py_user_special_dispatch(b, cstr("__radd__"), a, null(), 1, 0, null(), selected)
+        if ptr_is_null(result) == 0:
+            if ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
+                return result
+            py_decref(result)
+        elif py_err_occurred() != 0:
+            return null()
+    # The method may have changed either operand.
+    left = py_inherited_sequence(a, cstr("__add__"), cstr("__radd__"))
+    if ptr_is_null(left) != 0:
+        return py_raise_binary_type_error(cstr("unsupported operand type(s) for +"), a, b)
+    tag: int = _type_of(left)
+    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
+        return py_bytes_concat_like(left, b, a)
+    right = _joined_sequence(tag, b)
+    if ptr_is_null(right) == 0:
+        return py_obj_add(left, right)
+    if py_err_occurred() != 0:
+        return null()
+    return _add_by_sequence(left, b)
+
+
+def _joined_sequence(tag: int, value):
+    """The str, list or tuple (borrowed), as ``tag`` says, that ``value`` is
+    or keeps; NULL for another value. bytes_concat asks for its own."""
+    if is_tagged_int(value) != 0:
+        return null()
+    if tag == PY_TYPE_STR:
+        return py_str_payload(value)
+    if tag == PY_TYPE_TUPLE:
+        return py_tuple_payload(value)
+    if tag == PY_TYPE_LIST:
+        if _type_of(value) == PY_TYPE_LIST:
+            return value
+        if _has_class_operators(_type_of(value)) != 0:
+            return py_container_subclass_storage(value, PY_TYPE_LIST)
+    return null()
+
+
+def _add_by_sequence(a, b):
+    """The end of ``a + b`` once neither operand's number method answered: a
+    builtin sequence ``a`` joins or refuses ``b``, and other types refuse."""
+    at: int = _type_of(a)
     if at == PY_TYPE_STR:
         # str has no nb_add; its sq_concat raises for the right operand.
         return py_str_concat_error(b)
@@ -1221,7 +1278,7 @@ def py_obj_add(a, b):
         return py_raise_type_named_error(cstr("can only concatenate tuple (not \""), b, cstr("\") to tuple"))
     if at == PY_TYPE_BYTES or at == PY_TYPE_BYTEARRAY:
         # bytes_concat also takes a view's elements.
-        return py_bytes_concat_like(a, b)
+        return py_bytes_concat_like(a, b, a)
     return py_raise_binary_type_error(cstr("unsupported operand type(s) for +"), a, b)
 
 
@@ -3224,9 +3281,18 @@ def py_obj_delitem(o, k) -> int:
     return -1
 
 
+def _sequence_took_index(o, key) -> int:
+    """1 when a type with CPython's tp_as_sequence converts ``key`` to an
+    index before it refuses the store or the deletion, as PyObject_SetItem
+    and PyObject_DelItem do. The conversion may raise."""
+    if _has_sequence_slots(o) == 0 or py_obj_has_index(key) == 0:
+        return 0
+    py_sequence_index_i64(key, cstr(""), cstr(""))
+    return 1
+
+
 def _has_sequence_slots(o) -> int:
-    """Whether ``o``'s type has CPython's tp_as_sequence: deleting an index
-    from one that cannot delete says ``doesn't``, as PySequence_DelItem does."""
+    """Whether ``o``'s type has CPython's tp_as_sequence."""
     if ptr_is_null(o) != 0 or is_tagged_int(o) != 0:
         return 0
     tag: int = _type_of(o)
@@ -3241,7 +3307,9 @@ def py_obj_assign_subscript(o, key, value) -> int:
         return 0
     status: int = py_obj_setitem(o, key, value)
     if status < 0 and py_err_occurred() == 0:
-        py_raise_type_named_error(cstr("'"), o, cstr("' object does not support item assignment"))
+        _sequence_took_index(o, key)
+        if py_err_occurred() == 0:
+            py_raise_type_named_error(cstr("'"), o, cstr("' object does not support item assignment"))
     return status
 
 
@@ -3249,11 +3317,13 @@ def py_obj_assign_subscript(o, key, value) -> int:
 def py_obj_delete_subscript(o, key) -> int:
     status: int = py_obj_delitem(o, key)
     if status < 0 and py_err_occurred() == 0:
-        if _has_sequence_slots(o) != 0 and (is_tagged_int(key) != 0 or _type_of(key) == PY_TYPE_INT
-                                             or _type_of(key) == PY_TYPE_BOOL):
-            py_raise_type_named_error(cstr("'"), o, cstr("' object doesn't support item deletion"))
-        else:
-            py_raise_type_named_error(cstr("'"), o, cstr("' object does not support item deletion"))
+        # PySequence_DelItem says ``doesn't`` where PyObject_DelItem does not.
+        indexed: int = _sequence_took_index(o, key)
+        if py_err_occurred() == 0:
+            if indexed != 0:
+                py_raise_type_named_error(cstr("'"), o, cstr("' object doesn't support item deletion"))
+            else:
+                py_raise_type_named_error(cstr("'"), o, cstr("' object does not support item deletion"))
     return status
 
 

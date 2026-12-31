@@ -41,7 +41,9 @@ from pcc.runtime.py.py_abi_constants import (
     PYPROPERTYOBJECT_FGET_OFFSET,
     PYSTATICMETHODOBJECT_FUNC_OFFSET,
     PY_TYPE_BOOL,
+    PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_COMPLEX,
     PY_TYPE_CLASS,
     PY_TYPE_CLASSMETHOD,
     PY_TYPE_DICT,
@@ -154,6 +156,7 @@ py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 
 # py_raise increfs; a caller that created the exception must release it.
+py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
@@ -1482,9 +1485,9 @@ _SELECTS_NOTHING = 1
 _SELECTS_FUNCTION = 2
 _SELECTS_OTHER = 3
 _SELECTS_NONE = 4  # for _SPECIAL_TRUTH alone: __bool__ is None
-# In the last word of a record of __len__, the truth or the hash: the member is
-# the one of the builtin base, so the value that the instance keeps has the
-# answer. A str has no entry for its hash.
+# In the last word of a record of __len__, the truth, the hash or a name: the
+# member is the one of the builtin base, so the value that the instance keeps
+# has the answer. A str has no entry for its hash.
 _BUILTIN_PART = 5
 _FROZENSET_CLASS_TAG = -6  # py_builtin_type_class_tag of frozenset
 
@@ -1611,6 +1614,9 @@ def _class_special_selection(cls, which: int):
     record = stack_alloc(2 * C_POINTER_SIZE)
     selection: int = _SELECTS_OTHER
     function = null()
+    plain: int = 0
+    if which >= _SPECIAL_NUMBERS and _class_has_plain_bases(cls) != 0:
+        plain = 1
     pcc_py_gc_minor_graph_lock()
     slot = _special_lookup_locked(cls, _special_method_name(which), record)
     kind: int = load_i64(record, 0)
@@ -1627,7 +1633,8 @@ def _class_special_selection(cls, which: int):
             kind = 1
             slot = null()
     builtin: int = 0
-    if which == _SPECIAL_TRUTH or which == _SPECIAL_LEN or which == _SPECIAL_HASHING:
+    if (which == _SPECIAL_TRUTH or which == _SPECIAL_LEN or which == _SPECIAL_HASHING
+            or (which >= _SPECIAL_NUMBERS and plain == 0)):
         name = _special_method_name(which) if counts == 0 else cstr("__len__")
         builtin = _builtin_part_answers_locked(cls, name, slot)
     if kind == 0:
@@ -1643,9 +1650,10 @@ def _class_special_selection(cls, which: int):
                 elif which == _SPECIAL_TRUTH and counts == 0 and ptr_eq(candidate, global_load_ptr("py_None")) != 0:
                     selection = _SELECTS_NONE
     pcc_py_gc_minor_graph_unlock()
-    plain: int = 0
     if builtin != 0:
-        selection = _SELECTS_OTHER
+        # The callers of a name can still ask for the function itself.
+        if which < _SPECIAL_NUMBERS:
+            selection = _SELECTS_OTHER
         plain = _BUILTIN_PART
     elif which == _SPECIAL_TRUTH:
         shows: int = _class_shows_its_truth(cls) if counts != 0 else 0
@@ -1657,8 +1665,6 @@ def _class_special_selection(cls, which: int):
         if kind == 0:
             shown: int = _class_shows_its_truth(cls)
             plain = _BUILTIN_PART if shown == 2 else shown
-    elif which >= _SPECIAL_NUMBERS and _class_has_plain_bases(cls) != 0:
-        plain = 1
     if ptr_is_null(table) != 0:
         table = malloc(_SPECIAL_METHOD_ENTRIES * _SPECIAL_METHOD_ENTRY_SIZE)
         if ptr_is_null(table) != 0:
@@ -2091,12 +2097,16 @@ def _protocol_vector_call(function, receiver, arg0, arg1, nargs: int, handled):
 
 
 @c_abi_export("py_instance_protocol_call")
-def py_instance_protocol_call(o, name, arg0, arg1, nargs: int, handled):
+def py_instance_protocol_call(o, name, arg0, arg1, nargs: int, handled, parts: int):
     """``type(o).name(o, arg0, arg1)``, of which the first ``nargs`` arguments
     count, for a native instance whose class's method is a plain function with
     a vector entry or a plain async binder: its result, or NULL with an exception, and 1
     in ``handled``. 2 says that the class selects no such method; 0, with
     nothing called, that the named protocol must decide.
+
+    With ``parts``, 3 says that the class leaves the method to its builtin
+    base. Nothing is called, and the result is the str, list, dict, ...
+    (borrowed) that the instance keeps, on which that method acts.
 
     ``name`` is a constant string: its address keys the record."""
     store_i64(handled, 0, 0)
@@ -2115,6 +2125,11 @@ def py_instance_protocol_call(o, name, arg0, arg1, nargs: int, handled):
         # A builtin base can have a member that no namespace shows.
         store_i64(handled, 0, 2)
         return null()
+    if parts != 0 and load_i64(entry, 32) == _BUILTIN_PART:
+        part = _instance_builtin_part(o, cls)
+        if ptr_is_null(part) == 0:
+            store_i64(handled, 0, 3)
+            return part
     if selection != _SELECTS_FUNCTION:
         return null()
     function = _attr_res_hold(entry)
@@ -2133,6 +2148,85 @@ def py_instance_protocol_call(o, name, arg0, arg1, nargs: int, handled):
         py_decref(o)
     py_decref(function)
     return result
+
+
+def _inherited_operand(value, name, rname):
+    """The builtin number or sequence (borrowed) that stands for ``value`` in
+    ``name``: ``value`` itself, or the one that an instance keeps when its
+    class leaves ``name`` and the reflected ``rname`` to the builtin base. A
+    sequence has no reflected method. NULL when the protocol must decide."""
+    if is_tagged_int(value) != 0:
+        return value
+    part = value
+    if _special_native_instance(value):
+        cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
+        if ptr_is_null(cls) != 0:
+            return null()
+        entry = _class_special_selection(cls, ptr_to_int(name))
+        if ptr_is_null(entry) != 0 or load_i64(entry, 32) != _BUILTIN_PART:
+            return null()
+        entry = _class_special_selection(cls, ptr_to_int(rname))
+        if ptr_is_null(entry) != 0:
+            return null()
+        reflected: int = 1 if load_i64(entry, 32) == _BUILTIN_PART else 0
+        if reflected == 0 and load_i32(entry, 12) != _SELECTS_NOTHING:
+            return null()
+        part = _instance_builtin_part(value, cls)
+        if ptr_is_null(part) != 0:
+            return null()
+        number: int = 1 if _inherited_operand_kind(part) == PY_TYPE_INT else 0
+        if number != reflected:
+            return null()
+    return part if _inherited_operand_kind(part) != 0 else null()
+
+
+def _inherited_operand_kind(part) -> int:
+    """PY_TYPE_INT for every number, the tag of a sequence that only joins its
+    own kind, PY_TYPE_BYTES for a bytearray too, and 0 for any other value."""
+    if is_tagged_int(part) != 0:
+        return PY_TYPE_INT
+    tag: int = load_i32(part, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_BOOL or tag == PY_TYPE_COMPLEX:
+        return PY_TYPE_INT
+    if tag == PY_TYPE_BYTEARRAY:
+        return PY_TYPE_BYTES
+    if tag == PY_TYPE_STR or tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_BYTES:
+        return tag
+    return 0
+
+
+@c_abi_export("py_inherited_operands")
+def py_inherited_operands(a, b, name, rname, parts) -> int:
+    """1 with the builtin values (borrowed) of two operands in ``parts`` when
+    no class of the program takes part in ``a name b`` and the values are a
+    pair that the operation takes. 0 when the protocol must decide, which
+    also names the operands of an error.
+
+    ``name`` and ``rname`` are constant strings, as in py_instance_protocol_call."""
+    if py_err_occurred() != 0:
+        return 0
+    left = _inherited_operand(a, name, rname)
+    if ptr_is_null(left) != 0:
+        return 0
+    right = _inherited_operand(b, name, rname)
+    if ptr_is_null(right) != 0 or _inherited_operand_kind(left) != _inherited_operand_kind(right):
+        return 0
+    store_ptr(parts, 0, left)
+    store_ptr(parts, C_POINTER_SIZE, right)
+    return 1
+
+
+@c_abi_export("py_inherited_sequence")
+def py_inherited_sequence(value, name, rname):
+    """The builtin sequence (borrowed) that ``value`` is, or that it keeps
+    when its class leaves ``name`` to the builtin base; NULL otherwise. Such
+    a value has no number method for ``name``."""
+    if py_err_occurred() != 0:
+        return null()
+    part = _inherited_operand(value, name, rname)
+    if ptr_is_null(part) != 0 or _inherited_operand_kind(part) == PY_TYPE_INT:
+        return null()
+    return part
 
 
 _OPERAND_OTHER = 0
@@ -2162,7 +2256,7 @@ def _binary_operand_method(value, name, state):
     if ptr_is_null(cls) != 0:
         return null()
     entry = _class_special_selection(cls, ptr_to_int(name))
-    if ptr_is_null(entry) != 0 or load_i64(entry, 32) == 0:
+    if ptr_is_null(entry) != 0 or load_i64(entry, 32) != 1:
         return null()
     selection: int = load_i32(entry, 12)
     if selection == _SELECTS_NOTHING:
@@ -3972,7 +4066,8 @@ def _tuple_view_body(slots, tokens, operation: int, iteration_index: int) -> int
             return -1
         if compatible != 0:
             if operation == 13:
-                py_raise_owned(py_exc_new(3, cstr("can only concatenate tuple to tuple")))
+                py_raise_type_named_error(cstr("can only concatenate tuple (not \""),
+                    load_ptr(slots, _TUPLE_VIEW_ARGUMENT * C_POINTER_SIZE), cstr("\") to tuple"))
                 return -1
             return _tuple_view_not_implemented(slots, tokens)
         left = load_ptr(slots, _TUPLE_VIEW_PAYLOAD * C_POINTER_SIZE)

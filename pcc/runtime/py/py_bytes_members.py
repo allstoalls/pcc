@@ -1696,12 +1696,13 @@ def _concat_member(receiver, value, owner):
 
 
 @c_abi_export("py_bytes_concat_like")
-def py_bytes_concat_like(receiver, value):
+def py_bytes_concat_like(receiver, value, owner):
     """``receiver + value`` for exact bytes or bytearray ``receiver`` and an
-    operand that is neither, NEW or NULL with CPython's TypeError."""
+    operand that is neither, NEW or NULL with CPython's TypeError. ``owner``
+    is the left operand, which keeps ``receiver`` when it is an instance."""
     if is_tagged_int(value) != 0:
-        return _concat_error(value, receiver)
-    return _concat_member(receiver, value, receiver)
+        return _concat_error(value, owner)
+    return _concat_member(receiver, value, owner)
 
 
 def _size_argument(value, fits_index: int) -> int:
