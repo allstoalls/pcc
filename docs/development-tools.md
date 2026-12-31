@@ -534,10 +534,12 @@ attempt leaves its files in place. The next attempt uses a fresh directory.
 For a paired test set `PCC_PERF_HOME` outside the checkout. Run the first
 two commands at the baseline commit, then the third at the candidate commit
 after its checks. Omit `--archive` to build a runtime in the sealed source.
-The control needs its own build. Use unique names for every arm.
+The control needs its own build. Build both baseline arms under the same
+PCC_PERF_HOME. Tune uses one staging pathname for the independent builds
+because runtime objects contain source filenames. Use unique arm names.
 
 ```sh
-uv run --frozen python -m scripts.pcc_tune freeze base --archive "$ARCHIVE"
+uv run --frozen python -m scripts.pcc_tune freeze base
 uv run --frozen python -m scripts.pcc_tune freeze control
 uv run --frozen python -m scripts.pcc_tune freeze trial --archive "$TRIAL_ARCHIVE"
 arms="$PCC_PERF_HOME/arms"

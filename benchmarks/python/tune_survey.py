@@ -92,6 +92,26 @@ def profile(report, out, row, destination):
     return receipt, folded
 
 
+def _build(arm):
+    """Fresh sources at one stable path keep embedded filenames identical."""
+    source = arm / "source"
+    staging = arm.parent / ".feature-build"
+    if staging.exists():
+        raise ValueError(f"another build or interrupted snapshot at {staging}")
+    source.rename(staging)
+    try:
+        env = dict(os.environ, PYTHONPATH=str(staging), PYTHONDONTWRITEBYTECODE="1")
+        command = [sys.executable, "-B", "scripts/build_runtime_archive.py",
+                   "--timeout", "1350", "--out", str(arm / "build")]
+        build = subprocess.run(command, cwd=staging, env=env, check=True, text=True,
+                               stdout=subprocess.PIPE, timeout=1680)
+        (arm / "build.log").write_text(build.stdout)
+        runtime = Path(build.stdout.splitlines()[-1]).resolve(strict=True)
+        return source / runtime.relative_to(staging)
+    finally:
+        staging.rename(source)
+
+
 def freeze(name, archive=None):
     """Seal HEAD into PCC_PERF_HOME. An omitted archive builds a fresh control.
 
@@ -109,15 +129,7 @@ def freeze(name, archive=None):
     source = arm / "source"
     revision = json.loads((arm / "source.json").read_text())["revision"]
     if archive is None:
-        env = dict(os.environ, PYTHONPATH=str(source), PYTHONDONTWRITEBYTECODE="1")
-        command = [sys.executable, "-B", "scripts/build_runtime_archive.py",
-                   "--timeout", "1350", "--out", str(arm / "build")]
-        build = subprocess.run(command, cwd=source, env=env, check=True, text=True,
-                               stdout=subprocess.PIPE, timeout=1680)
-        (arm / "build.log").write_text(build.stdout)
-        archive = Path(build.stdout.splitlines()[-1]).resolve(strict=True)
-        if not archive.is_relative_to(source):
-            raise ValueError("expected an independent runtime in the frozen source")
+        archive = _build(arm)
     from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
     from pcc.frontends.python.pipeline_targets import host_target_triple
 

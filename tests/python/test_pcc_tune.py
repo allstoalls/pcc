@@ -374,3 +374,29 @@ def test_seal_binds_runtime_to_frozen_source(tmp_path, monkeypatch):
     assert (arm/"revision").read_text().strip() == "d"*40
     with pytest.raises(ValueError, match="new arm"):
         tune.tune_survey.freeze("base", runtime)
+
+
+def test_builds_embed_the_same_path_without_reusing_outputs(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    def build(command, *, cwd, env, **kwargs):
+        assert str(cwd) == env["PYTHONPATH"]
+        result = cwd / "new.a"
+        assert not result.exists()
+        result.write_text(str(cwd))
+        if (cwd / "fail").exists():
+            raise RuntimeError("interrupted")
+        return SimpleNamespace(stdout=str(result))
+
+    monkeypatch.setattr(tune.tune_survey.subprocess, "run", build)
+    for name in ("base", "control", "failed"):
+        arm = tmp_path / name
+        (arm / "source").mkdir(parents=True)
+        if name == "failed":
+            (arm / "source/fail").touch()
+            with pytest.raises(RuntimeError):
+                tune.tune_survey._build(arm)
+            assert (arm / "source/fail").is_file()
+        else:
+            assert tune.tune_survey._build(arm).read_text() == str(tmp_path / ".feature-build")
+    assert not (tmp_path / "base/source/new.a").samefile(tmp_path / "control/source/new.a")
