@@ -113,6 +113,7 @@ class CppToken:
     pack = None
     hides_pack = False  # Whether this is the name of something else in the scope of a pack.
     gnu = False  # Whether this `alignas` stands for the GNU attribute `aligned`.
+    pack_limit = 0  # Of `#pragma pack`, where this is a class-key.
 
     def __init__(self, kind, value, coord):
         self.kind = kind
@@ -776,6 +777,8 @@ class CppParser:
             elif token.value == "__thread":
                 kind, token.value = constinit.GNU_THREAD, "thread_local"
             tokens.append(CppToken(kind, _ALTERNATIVE_TOKENS.get(token.value, token.value), coord))
+            if lexer.pack.limit and token.value in ("class", "struct", "union"):
+                tokens[-1].value, tokens[-1].pack_limit = str(token.value), lexer.pack.limit
         tokens.append(CppToken("EOF", "<eof>", Coord(lexer.filename, lexer.lineno)))
         return aligned_first(ordered(tokens, _KEYWORDS), _KEYWORDS, lambda like, kind, value: CppToken(kind, value, like.coord))
 

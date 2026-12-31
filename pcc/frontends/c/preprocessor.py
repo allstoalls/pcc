@@ -1196,7 +1196,9 @@ class Preprocessor:
 
         pragma = re.match(r"pragma\b(.*)", directive)
         if pragma:
-            self._handle_pragma(pragma.group(1).strip())
+            marker = self._handle_pragma(pragma.group(1).strip())
+            if marker:
+                output.append(self._mark(marker, self._file, self._line_no) if self.line_markers else marker)
         elif directive.startswith("error"):
             raise RuntimeError("owned preprocessor: #" + directive)
         elif directive.startswith("warning"):
@@ -1206,7 +1208,14 @@ class Preprocessor:
         return
 
     def _handle_pragma(self, pragma):
-        """Share directive and operator semantics without expanding pragma tokens."""
+        """Share directive and operator semantics without expanding pragma tokens.
+
+        Returns the text that stands for the pragma in the output: only `pack`
+        has any, whose arguments Clang expands (pragma_pack.py).
+        """
+        if re.match(r"pack\b", pragma):
+            from pcc.frontends.c.parse.pragma_pack import normalized
+            return normalized(self._expand_line(pragma[len("pack"):]))
         stack_pragma = re.fullmatch(r'(push_macro|pop_macro)\s*\(\s*"([A-Za-z_$][\w$]*)"\s*\)', pragma)
         if stack_pragma:
             operation, name = stack_pragma.groups()
@@ -1220,10 +1229,11 @@ class Preprocessor:
                 else:
                     self.macros[name] = saved
                 self._invalidate_expand_cache()
-            return
+            return ""
 
         if pragma == "once":
             self.once_files.add(self._physical_file)
+        return ""
 
     def _rollback_pragma_expansion(self):
         # Appending a physical line retries macro expansion from its beginning.
@@ -1491,8 +1501,8 @@ class Preprocessor:
                         set(self.once_files),
                     )
                 self._pragma_generation += 1
-                self._handle_pragma(pragma)
-                replacement = []
+                marker = self._handle_pragma(pragma)
+                replacement = [_MacroToken(" ", marker)] if marker else []
                 hidden = token.hide_set
             elif name == "__LINE__":
                 replacement = [_MacroToken("", str(self._line_no))]

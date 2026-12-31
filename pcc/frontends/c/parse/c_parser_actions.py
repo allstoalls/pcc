@@ -17,6 +17,7 @@ from pcc.frontends.c.ast import c_ast
 # the new driver must produce ``Coord`` instances that compare
 # equal (they're used in AST nodes). The import is data-only:
 # ``Coord`` is a small dataclass-style container, no PLY.
+from pcc.frontends.c.parse.pragma_pack import ATTRIBUTE as PACK_ATTRIBUTE
 from pcc.frontends.c.parse.plyparser import (
     Coord, PLYParser, join_string_literals
 )
@@ -734,7 +735,9 @@ class CParserActions(PLYParser):
                                             | struct_or_union TYPEID
             """
         klass = self._select_struct_union_class(p[1])
-        p[0] = klass(name=p[2], decls=None, coord=self._coord(p.lineno(2)), attributes=getattr(p[1], 'attributes', ()))
+        # `#pragma pack` counts for a definition only.
+        attributes = tuple(item for item in getattr(p[1], 'attributes', ()) if item.name != PACK_ATTRIBUTE)
+        p[0] = klass(name=p[2], decls=None, coord=self._coord(p.lineno(2)), attributes=attributes)
 
     def p_struct_or_union_specifier_2(self, p):
         """ struct_or_union_specifier : struct_or_union brace_open brace_close

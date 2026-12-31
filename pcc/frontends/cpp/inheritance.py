@@ -220,7 +220,8 @@ def check_derived_definition(definition):
     empty += [base for base in virtual_bases(definition) if is_empty_class(base)]
     definition.dtype.empty_base_alignment = max(
         [definition.dtype.empty_base_alignment]
-        + [max(base.requested_alignment, base.empty_base_alignment) for base in empty])
+        + [min(max(base.requested_alignment, base.empty_base_alignment), definition.dtype.pack_limit or 4096)
+           for base in empty])
 
 
 class BaseSlot:

@@ -16,6 +16,7 @@ record. This owner decides, before code generation, what each one means:
   definitions, and an asm label
   (``__asm("sym")``) on a file-scope extern object or external function declaration.
   ``aligned`` on a function is honored only up to its natural alignment.
+  ``#pragma pack`` arrives as an attribute of the record too (pragma_pack.py).
 * every other attribute, or an honored one in a position this owner does not
   model, is a CodegenError gap, never a silently erased semantic.
 """
@@ -23,6 +24,7 @@ import weakref
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.codegen.c_declaration_state import CodegenError
+from pcc.frontends.c.parse.pragma_pack import ATTRIBUTE as PACK_ATTRIBUTE
 
 INERT = frozenset({
     "noinline", "noipa", "noclone", "always_inline", "flatten", "hot", "cold", "optimize", "target",
@@ -37,7 +39,7 @@ INERT = frozenset({
     "nocommon", "common", "uninitialized", "strict_flex_array", "counted_by", "copy",
     "dllimport", "dllexport",
 })
-HONORED = frozenset({"aligned", "packed"})
+HONORED = frozenset({"aligned", "packed", PACK_ATTRIBUTE})
 
 
 def gnu_name(attribute):

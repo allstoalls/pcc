@@ -130,7 +130,7 @@ def record(dtype, types, coord):
     from pcc.frontends.cpp import bit_fields
     from pcc.frontends.cpp.base_graph import virtual_bases
     from pcc.frontends.cpp.inheritance import is_empty_class
-    from pcc.frontends.cpp.size_queries import member_layout, object_layout
+    from pcc.frontends.cpp.size_queries import limited, member_layout, object_layout
     from pcc.frontends.cpp.virtual_functions import owns_vptr
     owner = unqualified(dtype)
     definition = owner.definition
@@ -145,11 +145,11 @@ def record(dtype, types, coord):
 
     def base_field(base):
         if not base.definition.bases and pod_for_layout(base, types):
-            return object_layout(base, types, coord)
+            return limited(object_layout(base, types, coord), owner)
         found = record(base, types, coord)
         alignment = max(found.base_alignment, base.requested_alignment, base.empty_base_alignment)
         size = object_layout(base, types, coord).size if pod_for_layout(base, types) else found.base_size
-        return CAbiScalarLayout(size, alignment)
+        return limited(CAbiScalarLayout(size, alignment), owner)
 
     # Only the empty subobjects of a base can share an address with another part.
     compared = len(direct) + len(shared) > 1 or any(map(is_empty_class, direct + shared))
@@ -185,7 +185,7 @@ def record(dtype, types, coord):
             bases.append(BaseStorage(base, name, len(fields), 0, 0, False, virtual))
             place(base_field(base), base)
             return
-        layout = object_layout(base, types, coord)
+        layout = limited(object_layout(base, types, coord), owner)
         following = -(-position // (layout.alignment * 8)) * layout.alignment
         found = []
         _empty_subobjects(base, types, coord, found, 0)
@@ -195,15 +195,15 @@ def record(dtype, types, coord):
         empty_bases.append(BaseStorage(base, None, start, layout.size, layout.alignment, True, virtual))
 
     if owns_vptr(definition):
-        place(pointer_scalar_layout())
+        place(limited(pointer_scalar_layout(), owner))
     for base in direct:
         place_base(base, False)
     before = len(fields)
     for member in declared:
         if member.bit_width or member.kind == "unnamed":
-            place(bit_fields.storage(member, types))
+            place(bit_fields.storage(member, types, owner.pack_limit))
         else:
-            place(member_layout(member, types), member.dtype, True)
+            place(limited(member_layout(member, types), owner), member.dtype, True)
     own, base_size = len(fields), extent
     for base in shared:
         place_base(base, True)

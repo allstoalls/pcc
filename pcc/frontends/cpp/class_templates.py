@@ -72,6 +72,7 @@ class ClassTemplatePattern:
         self.pack_elements = frozenset()  # The parameters of a partial specialization that a pack stands for.
         self.constant_redeclarations = []
         self.alignment = ()  # The tokens of `alignas(...)` before the name.
+        self.pack_limit = 0  # Of `#pragma pack`, at the definition.
         # The members that are defined after the class, and the complete specializations.
         self.outside_definitions, self.instantiations = [], []
         self.full_specialization = False
@@ -431,6 +432,7 @@ def parse_declaration(parser, parameters, parent, *, explicit=False, member_defi
     if pattern.members is not None:
         raise CppDiagnostic('cpp.class-redefinition', 'class template is already defined', name.coord)
     pattern.class_key, pattern.body_parameters, pattern.alignment = keyword.value, parameters, alignment
+    pattern.pack_limit = keyword.pack_limit
     from pcc.frontends.cpp.retained_class_templates import belongs, retain
     if packs is not None or belongs(parser, pattern, partial):
         retain(parser, pattern, previous)

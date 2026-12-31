@@ -650,9 +650,10 @@ def instantiate(parser, dtype, pattern, arguments, coord):
     body = pattern.member_tokens if pattern.retained_body is None else pattern.retained_body
     tokens = bind_pack(parser, parameters, pattern, arguments, body, pattern.definition_serial, "class")
     saved = enter(parser, tokens, scope, parameters, pattern.definition_serial)
+    keyword = CppToken(pattern.class_key, pattern.class_key, pattern.coord)
+    keyword.pack_limit = pattern.pack_limit
     try:
-        declaration = _parse_class_definition(
-            parser, CppToken(pattern.class_key, pattern.class_key, pattern.coord), dtype)
+        declaration = _parse_class_definition(parser, keyword, dtype)
         definition = dtype.definition
         parser.class_template_declarations.extend(project_class_declarations(declaration, definition))
         _check_redeclarations(parser, pattern, arguments, dtype.definition)

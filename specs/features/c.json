@@ -101,6 +101,11 @@
       "id": "c.stdatomic",
       "title": "Atomics",
       "url": "https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2310.pdf#section.7.17"
+    },
+    {
+      "id": "gnu.structure-packing",
+      "title": "Structure-Layout Pragmas",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Structure-Layout-Pragmas.html"
     }
   ],
   "features": [
@@ -776,6 +781,62 @@
           {
             "path": "pcc/include/c/stdatomic.h",
             "sha256": "817df7d886bde524077359eee305264a95754c86ba72296e6a8220a45cfdcf3c"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.pragma-pack",
+      "title": "#pragma pack",
+      "chapter_ids": [
+        "gnu.structure-packing"
+      ],
+      "scope": "pack(n), pack(), pack(0), pack(push), pack(push, n), pack(pop) and the names and values that Clang and MSVC accept after push and pop, also through _Pragma and with macros as arguments. The value counts where the definition of a record starts and reaches the file that includes a header. It caps the alignment of every member, also one that aligned requests. Bit-fields follow each other without padding, and the attribute aligned of the record still raises the record. Malformed arguments are errors. Layouts for macOS arm64, Linux aarch64 and Linux x86-64 match Clang; programs ran on macOS arm64 only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/c/test_c_pragma_pack.py::test_program_prints_the_layouts",
+        "tests/c/test_c_pragma_pack.py::test_reference_compiler_prints_the_same",
+        "tests/c/test_c_pragma_pack.py::test_record_layouts",
+        "tests/c/test_c_pragma_pack.py::test_malformed_arguments_are_errors",
+        "tests/c/test_c_pragma_pack.py::test_the_pragma_of_a_header_reaches_the_file_that_includes_it"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:4f73df0f04657e473cc281549e94b0976d8c8a246bac2ac9a96786bfc419311f",
+        "sources": [
+          {
+            "path": "pcc/frontends/c/codegen/c_codegen.py",
+            "sha256": "ac375489499abd6979120e84c7204b1751898b7589fc76feec1a26c2a2f6d5cb"
+          },
+          {
+            "path": "pcc/frontends/c/codegen/c_gnu_attributes.py",
+            "sha256": "a075cdd83d0c0ba5a31ed95f1e9fb04cbeb88b19fa89902c79187994e7818776"
+          },
+          {
+            "path": "pcc/frontends/c/lex/c_lexer.py",
+            "sha256": "33222974b256f4d9a64be9b1ba381ec17848fb8762971d3e3163d8549e684f0d"
+          },
+          {
+            "path": "pcc/frontends/c/parse/c_lex.py",
+            "sha256": "029c042a0ef7d849892551298d37a622a4cbc3b2045839392c4ec0664c1479d5"
+          },
+          {
+            "path": "pcc/frontends/c/parse/c_parser.py",
+            "sha256": "7db55dcccbaa82d3f4cdc7917582e0f4389eb443d94cf88a7f39d7d80d165c08"
+          },
+          {
+            "path": "pcc/frontends/c/parse/c_parser_actions.py",
+            "sha256": "4acd1a46cad402960e2393e1f27c3c0e0a2ed2f5663d6dc10ae3210ef9be4d2d"
+          },
+          {
+            "path": "pcc/frontends/c/parse/pragma_pack.py",
+            "sha256": "560383a06c1bce1143ed51f5af1ca4849fab86a9dad7d1240b12cf90e125503c"
+          },
+          {
+            "path": "pcc/frontends/c/preprocessor.py",
+            "sha256": "4872c2b8408871091d83db6b602eb9b79671202e7363a5f778a05113aed127f4"
           }
         ]
       },

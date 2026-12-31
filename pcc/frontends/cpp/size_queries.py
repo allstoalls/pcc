@@ -28,6 +28,13 @@ def _record_layout(dtype, size, alignment):
     return CAbiScalarLayout(-(-size // alignment) * alignment, alignment)
 
 
+def limited(layout, owner):
+    """The storage of a part of a class under `#pragma pack`, which limits also what `alignas` requests."""
+    if not owner.pack_limit or layout.alignment <= owner.pack_limit:
+        return layout
+    return CAbiScalarLayout(layout.size, owner.pack_limit)
+
+
 def member_layout(member, types):
     """The storage of a data member, with the alignment that its `alignas` requests ([dcl.align])."""
     if isinstance(unqualified(member.dtype), ReferenceType):
@@ -40,6 +47,14 @@ def member_layout(member, types):
         raise CppDiagnostic("cpp.invalid-alignment",
                             "alignas cannot weaken the alignment of the member's type", member.coord)
     return CAbiScalarLayout(layout.size, member.member_alignment)
+
+
+def _variant_layout(member, types, owner):
+    layout = limited(member_layout(member, types), owner)
+    if not member.bit_width or not owner.pack_limit:
+        return layout
+    # Without the padding of its type's alignment only its own bytes count.
+    return CAbiScalarLayout((member.bit_width + 7) // 8, layout.alignment)
 
 
 def object_layout(dtype, types, coord):
@@ -55,7 +70,7 @@ def object_layout(dtype, types, coord):
         from pcc.frontends.cpp.base_layout import record
         if plain.is_union:
             # [class.union]/2: every member starts at offset 0.
-            fields = [member_layout(member, types) for member in plain.definition.members]
+            fields = [_variant_layout(member, types, plain) for member in plain.definition.members]
             alignment = max([1] + [field.alignment for field in fields])
             size = max([1] + [field.size for field in fields])
             return _record_layout(plain, size, alignment)

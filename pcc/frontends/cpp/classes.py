@@ -69,6 +69,7 @@ class ClassType:
         self.member_union = False  # The union of a `union { ... };` or `union { ... } a;` in a class.
         self.requested_alignment = 0
         self.gnu_alignment = False  # Whether the GNU attribute requests it.
+        self.pack_limit = 0  # The largest alignment of its members under `#pragma pack`, or 0.
         self.empty_base_alignment = 0
         # A class-virt-specifier belongs to this canonical nominal identity,
         # not a spelling, typedef, projected C tag or individual declaration.
@@ -150,6 +151,9 @@ def c_record(dtype, declarations, coord):
     if declarations is not None and alignment:
         amount = c_ast.Constant("int", str(alignment), coord)
         attributes = (c_ast.GnuAttribute("aligned", [amount], coord),)
+    if declarations is not None and dtype.pack_limit:
+        from pcc.frontends.c.parse.pragma_pack import attribute
+        attributes += (attribute(dtype.pack_limit, coord),)
     return record(dtype.c_tag, declarations, coord, attributes=attributes)
 
 
@@ -1015,6 +1019,7 @@ def _define_declared_class(parser, keyword, requested, gnu):
 
 def _parse_class_definition(parser, keyword, dtype, *, outside=False):
     """Complete and project one class, leaving any declarator to the caller."""
+    dtype.pack_limit = keyword.pack_limit
     from pcc.frontends.cpp.friend_functions import ahead as friend_ahead
     enclosing = None if outside else getattr(parser.scope, "class_type", None)
     # [class]/2: final is an identifier outside the class-virt-specifier

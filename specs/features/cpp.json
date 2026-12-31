@@ -1005,6 +1005,11 @@
       "id": "util.smartptr",
       "title": "Shared-ownership pointers",
       "url": "https://timsong-cpp.github.io/cppwp/n4659/util.smartptr"
+    },
+    {
+      "id": "gnu.structure-packing",
+      "title": "Structure-Layout Pragmas",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Structure-Layout-Pragmas.html"
     }
   ],
   "features": [
@@ -10919,6 +10924,67 @@
           {
             "path": "pcc/frontends/c/codegen/c_initializer_lowering.py",
             "sha256": "20e1ab08c29870b8d4f26a64b1d2befb28546a60b81d8e199aa69376e3f440df"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.pragma-pack",
+      "title": "#pragma pack for classes",
+      "chapter_ids": [
+        "gnu.structure-packing",
+        "itanium.layout"
+      ],
+      "scope": "The value of #pragma pack at the class-key of a definition caps the alignment of members, bases and the vptr, also what alignas requests. For a class template the value at the template definition counts, not the one at the instantiation. Bit-fields follow each other without padding. Programs run natively on macOS arm64 with owned compile, assemble and link and match a reference compiler. Linux has compile artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_pragma_pack.py::test_programs_compile_to_stable_linux_artifacts",
+        "tests/cpp/test_cpp_pragma_pack.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_pragma_pack.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_pragma_pack.py::test_a_malformed_pack_value_is_an_error",
+        "tests/cpp/test_cpp_pragma_pack.py::test_the_value_at_the_definition_counts"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:5e69f8c54b6c996e4c3484142c1322c62d9b9c36e7015d327ec7970f4c5f3c64",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/base_layout.py",
+            "sha256": "feef1505bb5a3ef3f65d9d5ffae90e32be1138164a5a06152c357b594ccf8d71"
+          },
+          {
+            "path": "pcc/frontends/cpp/bit_fields.py",
+            "sha256": "c78f75d4f78cdcc78a3408e51d3a4ad252ee4b2e855940def29ddb57a0d56623"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_templates.py",
+            "sha256": "db3f6fb4c30f8048093d995362c14142a03b983df0feba86f793bf9c590577a5"
+          },
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "94abc7f91dd1520ceaf1529cbd46a4f6beeb47b14e40dd8d30c779ba6735a5ff"
+          },
+          {
+            "path": "pcc/frontends/cpp/inheritance.py",
+            "sha256": "a77b1d6d6b157dca06658e350a633f61eeddd2d25c3115668b94bc2d76d638af"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "af4d8a0ca0f38ecb7286f92ba57df785c27293c86293dcf27db49a933f369a3a"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_class_templates.py",
+            "sha256": "0afab4b4bb36d444f925f502056383f3be8879b462903514a188a1b54060ac4a"
+          },
+          {
+            "path": "pcc/frontends/cpp/size_queries.py",
+            "sha256": "3aa1724de45f79c03ba522a5839cdf000e9e7cb06364b20b9ca9736ae5a03b47"
+          },
+          {
+            "path": "pcc/frontends/cpp/variadic_templates.py",
+            "sha256": "1c094a3f3bdc1d7ff622e1e82e06cb410459d54a1e24f6e15488023ec0f315e8"
           }
         ]
       },

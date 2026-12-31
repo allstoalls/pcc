@@ -16,6 +16,7 @@ from __future__ import annotations
 import re
 from typing import Callable, Optional
 
+from pcc.frontends.c.parse.pragma_pack import MARKER, PackStack
 
 # ---------------------------------------------------------------------------
 # Token object — minimal surface compatible with PLY's LexToken
@@ -152,6 +153,7 @@ class CLexer:
         self.last_token: Optional[Token] = None
 
         # Active input state
+        self.pack = PackStack()
         self._src = ""
         self._pos = 0
         self.lineno = 1
@@ -169,6 +171,7 @@ class CLexer:
         self.lineno = 1
 
     def input(self, text: str) -> None:
+        self.pack = PackStack()
         self._src = text
         self._pos = 0
         self.lineno = 1
@@ -297,6 +300,8 @@ class CLexer:
 
         kw = KEYWORD_MAP.get(text)
         if kw is not None:
+            if self.pack.limit and kw in ("STRUCT", "UNION"):
+                return Token(kw, self.pack.keyword(text), self.lineno, start)
             return Token(kw, text, self.lineno, start)
         if self.type_lookup_func(text):
             return Token("TYPEID", text, self.lineno, start)
@@ -524,7 +529,8 @@ class CLexer:
           - ``# <num> [...]`` or ``#line <num> [...]`` — GCC/cpp line
             directive. Update self.lineno / self.filename, consume
             rest of line, return None.
-          - ``#pragma ...`` — consume to EOL, return None.
+          - ``#pragma pack(...)`` — change ``self.pack``, consume to its
+            ``)``, return None. Any other pragma: consume to EOL.
           - Bare ``#`` — emit PPHASH token.
         """
         src = self._src
@@ -570,6 +576,14 @@ class CLexer:
             self.lineno = lineno
             return None
         if src.startswith("pragma", rest_start):
+            packing = MARKER.match(src, rest_start)
+            if packing is not None:
+                try:
+                    self.pack.apply(packing.group(1).strip())
+                except RuntimeError as error:
+                    self._error(start, str(error))
+                self._pos = packing.end()
+                return None
             # Consume to end of line
             while self._pos < len(src) and src[self._pos] != "\n":
                 self._pos += 1

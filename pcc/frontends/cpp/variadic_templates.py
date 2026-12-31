@@ -76,7 +76,7 @@ def _parse_class(parser, parameters, pack, pack_type, parent, coord, member_defi
         if pattern.retained_body is not None:
             raise CppDiagnostic("cpp.class-redefinition", "class template is already defined", name.coord)
         pattern.parameters = pattern.body_parameters = parameters
-        pattern.pack_name = pack
+        pattern.pack_name, pattern.pack_limit = pack, keyword.pack_limit
         from pcc.frontends.cpp.parameter_packs import class_body
         start = parser.cursor.position
         parser.cursor.position = class_body(parser.cursor.tokens, start)  # After `final` and the base clause.

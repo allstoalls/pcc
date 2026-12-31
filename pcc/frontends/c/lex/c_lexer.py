@@ -11,6 +11,7 @@ import sys
 
 from pcc.frontends.c.ply import lex
 from pcc.frontends.c.ply.lex import TOKEN
+from pcc.frontends.c.parse.pragma_pack import MARKER, PackStack
 
 
 class CLexer(object):
@@ -71,6 +72,7 @@ class CLexer(object):
         self.lexer.lineno = 1
 
     def input(self, text):
+        self.pack = PackStack()
         self.lexer.input(text)
 
     def token(self):
@@ -322,7 +324,15 @@ class CLexer(object):
             t.lexer.begin('ppline')
             self.pp_line = self.pp_filename = None
         elif self.pragma_pattern.match(t.lexer.lexdata, pos=t.lexer.lexpos):
-            t.lexer.begin('pppragma')
+            packing = MARKER.match(t.lexer.lexdata, t.lexer.lexpos)
+            if packing is None:
+                t.lexer.begin('pppragma')
+                return
+            try:
+                self.pack.apply(packing.group(1).strip())
+            except RuntimeError as error:
+                self._error(str(error), t)
+            t.lexer.lexpos = packing.end()
         else:
             t.type = 'PPHASH'
             return t
@@ -559,6 +569,8 @@ class CLexer(object):
     @TOKEN(identifier)
     def t_ID(self, t):
         t.type = self.keyword_map.get(t.value, "ID")
+        if self.pack.limit and t.type in ("STRUCT", "UNION"):
+            t.value = self.pack.keyword(t.value)
         if t.type == 'ID' and self.type_lookup_func(t.value):
             t.type = "TYPEID"
         return t

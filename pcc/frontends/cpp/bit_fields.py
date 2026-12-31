@@ -36,6 +36,7 @@ class Storage:
     unit: int  # The size of the declared type, in bytes.
     width: int
     alignment: int
+    crosses: bool = False  # Whether it can cross a unit, as under `#pragma pack`.
 
 
 def in_order(definition):
@@ -68,17 +69,20 @@ def unit(dtype, types, coord):
     return object_layout(underlying(dtype), types, coord)
 
 
-def storage(member, types):
+def storage(member, types, pack_limit=0):
     """The place that a member with a width or an unnamed bit-field needs.
 
     AAPCS64 counts the type of an unnamed bit-field for the alignment of the class. The other targets do not.
     """
     from pcc.backend.self_backend_target_match import is_aarch64_linux_triple
     layout = unit(member.dtype, types, member.coord)
-    if member.kind == "unnamed":
-        return Storage(layout.size, member.width,
-                       layout.alignment if is_aarch64_linux_triple(types.target_triple) else 1)
-    return Storage(layout.size, member.bit_width, layout.alignment)
+    count = member.width if member.kind == "unnamed" else member.bit_width
+    alignment = layout.alignment
+    if member.kind == "unnamed" and not is_aarch64_linux_triple(types.target_triple):
+        alignment = 1
+    if pack_limit and count:
+        return Storage(layout.size, count, min(alignment, pack_limit), True)
+    return Storage(layout.size, count, alignment)
 
 
 def width(parser, dtype, colon, named):
@@ -125,6 +129,8 @@ def placed(field, position):
     """The first bit of a field that follows the bit `position`, and its end."""
     count = field.width if isinstance(field, Storage) else field.size * 8
     step = field.unit * 8 if isinstance(field, Storage) else field.alignment * 8
+    if isinstance(field, Storage) and field.crosses:
+        return position, position + count
     if not isinstance(field, Storage) or not count or position // step != (position + count - 1) // step:
         position = -(-position // step) * step
     return position, position + count

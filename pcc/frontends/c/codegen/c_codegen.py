@@ -4145,6 +4145,11 @@ class CCodeGenerator(
             return CCodeGenerator._backend_frame_alignment(ir_type.element)
         return ir_type_align(ir_type)
 
+    def _pack_limit(self, node):
+        """The largest alignment that `#pragma pack` lets the members of a record have, or 0."""
+        from pcc.frontends.c.parse.pragma_pack import pack_limit
+        return pack_limit(getattr(node, "attributes", ()))
+
     def _member_needs_explicit_layout(self, decl):
         """A member whose alignment the natural IR record cannot express."""
         if getattr(decl, "align", ()):
@@ -4439,10 +4444,15 @@ class CCodeGenerator(
     def _build_layout_backed_struct(self, node):
         from pcc.frontends.c.codegen.c_gnu_attributes import attributes_named, gnu_alignment
         record_packed = bool(attributes_named(getattr(node, "attributes", ()), "packed"))
+        # `#pragma pack` limits the alignment of each member, also what `aligned` or
+        # `packed` says of it. A bit-field then follows the one before it, as in a
+        # packed record, but its limited alignment still counts for the record.
+        pack_limit = self._pack_limit(node)
         any_packed_bitfield = False
         current_bit = 0
         max_align = 1
         zero_width_align = 1  # of packed zero-width bit-fields, where the ABI counts them
+        limited_align = 1  # of the bit-fields under `#pragma pack`
         member_names = []
         member_decl_types = []
         member_types = []
@@ -4453,7 +4463,7 @@ class CCodeGenerator(
             if decl.bitsize is not None and getattr(decl, "align", ()):
                 raise SemanticError("an alignment specifier cannot apply to a bit-field")
             if decl.bitsize is not None and (
-                    record_packed or attributes_named(getattr(decl, "attributes", ()), "packed")):
+                    record_packed or pack_limit or attributes_named(getattr(decl, "attributes", ()), "packed")):
                 any_packed_bitfield = True
                 layout = self._packed_bitfield_layout(decl, current_bit)
                 if layout is None:
@@ -4464,6 +4474,9 @@ class CCodeGenerator(
                     if self._unnamed_bitfield_aligns_record():
                         zero_width_align = max(zero_width_align, unit_align)
                     continue
+                if pack_limit and (decl.name is not None or self._unnamed_bitfield_aligns_record()):
+                    limited_align = max(limited_align, min(
+                        pack_limit, self._ir_type_align(self._bitfield_storage_ir_type(decl))))
                 if decl.name is not None:
                     field_layouts[decl.name] = layout
                 field_layouts_by_index.append(layout)
@@ -4520,6 +4533,9 @@ class CCodeGenerator(
                     raise SemanticError(f"alignment {requested} of member '{decl.name}' is less strict "
                                         f"than its type's {member_align}")
                 member_align = max(member_align, requested)
+            if pack_limit:
+                member_align = min(member_align, pack_limit)
+                requested = min(requested or 0, pack_limit)
             align_bits = member_align * 8
             current_bit = self._align_up(current_bit, align_bits)
             max_align = max(max_align, member_align)
@@ -4538,13 +4554,13 @@ class CCodeGenerator(
             member_types.append(semantic_ir_type)
             current_bit += self._ir_type_size(semantic_ir_type) * 8
 
-        max_align = max(max_align, zero_width_align)
+        max_align = max(max_align, zero_width_align, limited_align)
         if record_packed:
-            max_align = zero_width_align
+            max_align = max(zero_width_align, limited_align)
             for decl in node.decls:
                 requested = self._declared_alignment(decl)
                 if requested is not None:
-                    max_align = max(max_align, requested)
+                    max_align = max(max_align, min(requested, pack_limit or requested))
         record_alignment = gnu_alignment(getattr(node, "attributes", ()), self._eval_const_numeric)
         if record_alignment is not None:
             max_align = max(max_align, record_alignment)
@@ -8587,8 +8603,11 @@ class CCodeGenerator(
             return opaque
 
         from pcc.frontends.c.codegen.c_gnu_attributes import attributes_named
+        pack_limit = self._pack_limit(node)
         if (any(decl.bitsize is not None for decl in node.decls)
                 or attributes_named(node.attributes, "packed") or attributes_named(node.attributes, "aligned")
+                or pack_limit and any(self._ir_type_align(self._resolve_struct_member_ir_type(decl)) > pack_limit
+                                      for decl in node.decls)
                 or any(self._member_needs_explicit_layout(decl) for decl in node.decls)):
             return self._build_layout_backed_struct(node)
 
@@ -8657,6 +8676,11 @@ class CCodeGenerator(
         max_size = 0
         max_align = 1
         zero_width_align = 1
+        from pcc.frontends.c.codegen.c_gnu_attributes import attributes_named, gnu_alignment
+        pack_limit = self._pack_limit(node)  # As in _build_layout_backed_struct.
+        limited_align = 1
+        union_packed = bool(attributes_named(getattr(node, "attributes", ()), "packed"))
+        exact_bitfields = union_packed or bool(pack_limit)
         for field_index, decl in enumerate(node.decls):
             if decl.bitsize is not None:
                 bitfield_member_indices.add(field_index)
@@ -8682,6 +8706,9 @@ class CCodeGenerator(
                     al = 1
                 elif bit_width == 0:
                     zero_width_align = max(zero_width_align, al)
+            if decl.bitsize is not None and exact_bitfields:
+                # Without the padding of its type's alignment only its own bytes count.
+                sz = (bitfield_widths[field_index] + 7) // 8
             requested = self._declared_alignment(decl)
             if requested is not None:
                 if decl.bitsize is not None and getattr(decl, "align", ()):
@@ -8691,15 +8718,18 @@ class CCodeGenerator(
                                         f"than its type's {al}")
                 # GNU aligned never decreases a member's alignment.
                 al = max(al, requested)
+            if pack_limit and not (decl.bitsize is not None and bitfield_widths[field_index] == 0):
+                al = min(al, pack_limit)
+                limited_align = max(limited_align, al if decl.bitsize is not None else 1)
             if sz > max_size:
                 max_size = sz
             if al > max_align:
                 max_align = al
 
-        from pcc.frontends.c.codegen.c_gnu_attributes import attributes_named, gnu_alignment
-        union_packed = bool(attributes_named(getattr(node, "attributes", ()), "packed"))
         if union_packed:
-            max_align = max([zero_width_align] + [self._declared_alignment(decl) or 1 for decl in node.decls])
+            requests = [self._declared_alignment(decl) or 1 for decl in node.decls]
+            max_align = max([zero_width_align, limited_align] + [
+                min(requested, pack_limit or requested) for requested in requests])
         record_alignment = gnu_alignment(getattr(node, "attributes", ()), self._eval_const_numeric)
         if record_alignment is not None:
             max_align = max(max_align, record_alignment)
@@ -8737,7 +8767,11 @@ class CCodeGenerator(
                 storage_align=1 if union_packed else 0,
                 is_unsigned=self._bitfield_decl_is_unsigned(node.decls[index].type, width))
             for index, width in bitfield_widths.items()}
-        if max_align > 8 or union_packed:
+        if exact_bitfields:
+            for index, width in bitfield_widths.items():
+                if width:
+                    union_type.bitfield_layouts[index] = self._packed_bitfield_layout(node.decls[index], 0)
+        if max_align > 8 or union_packed or pack_limit:
             # The IR body cannot carry this alignment; record the C layout.
             union_type.custom_align = max_align
             union_type.custom_size = self._align_up(max_size, max_align)
