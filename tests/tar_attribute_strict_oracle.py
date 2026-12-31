@@ -576,8 +576,13 @@ def _binding_cstrings(section, value):
             if len(values) == 1 and re.fullmatch(pattern, values[0])}
 
 
-def _static_method_signature_descriptors(section, argument_names=('self', 'intrinsic', 'expr'), *, projected=False):
-    """Exact no-default signatures of the admitted unsafe methods."""
+def _static_method_signature_descriptors(section, argument_names=('self', 'intrinsic', 'expr'), *, projected=False,
+                                         captures=False):
+    """Exact no-default signatures of the admitted unsafe methods.
+
+    The runtime makes the object of such a descriptor once: the marker 8 and
+    an empty cell of its own come first. With ``captures`` the object is the
+    pair of an empty captures tuple and the signature."""
     globals_by_name = {}
     for match in _GLOBAL.finditer(section):
         name = '@' + match['symbol'].strip('"')
@@ -596,6 +601,10 @@ def _static_method_signature_descriptors(section, argument_names=('self', 'intri
                  4, tail_tag, *((12,) * tail_count), 4, tail_tag, *((10,) * tail_count))
     literals = {value: _signature_string_objects(globals_by_name, value)
                 for value in words if isinstance(value, str)}
+    before = 6 if captures else 2
+    words = (8, None, *((4, 5, 4, 1) if captures else ()), *words)
+    empty_cells = {name for name, values in globals_by_name.items()
+                   if len(values) == 1 and re.fullmatch(r'internal\s+global\s+ptr\s+null', values[0])}
     descriptors = set()
     for name, definitions in globals_by_name.items():
         if len(definitions) != 1:
@@ -608,7 +617,10 @@ def _static_method_signature_descriptors(section, argument_names=('self', 'intri
             continue
         valid = True
         for cell, expected in zip(cells, words):
-            if isinstance(expected, int):
+            if expected is None:
+                cell_name = re.fullmatch(r'ptr\s+bitcast\s*\(ptr\s+(@(?:"[^"]+"|[\w.$]+))\s+to\s+ptr\)', cell)
+                valid = bool(cell_name and next(iter(_tokens(cell_name[1]))) in empty_cells)
+            elif isinstance(expected, int):
                 valid = bool(re.fullmatch(r'ptr\s+inttoptr\s*\(i64\s+' + str(expected) + r'\s+to\s+ptr\)', cell))
             else:
                 # Object leaves point at the object header, not its byte data.
@@ -620,10 +632,10 @@ def _static_method_signature_descriptors(section, argument_names=('self', 'intri
         if valid and projected:
             # Projection must share the exact object leaves of the original,
             # not merely equal strings. Every vector drops only its receiver.
-            start = len(legacy_words)
-            valid = cells[start + 2] == cells[2]
+            start = before + len(legacy_words)
+            valid = cells[start + 2] == cells[before + 2]
             for part in range(4):
-                original = 3 + part * (count + 2)
+                original = before + 3 + part * (count + 2)
                 tail = start + 3 + part * (count + 1)
                 valid = valid and cells[tail + 2:tail + count + 1] == cells[original + 3:original + count + 2]
         if valid:
@@ -636,7 +648,7 @@ def _static_method_signatures(section, flow, assignments):
     return {result for result, callee, args, line in flow.calls
             if result and callee == 'py_static_aggregate_build' and line.startswith('call ptr ')
             and len(args) == 1 and args[0].startswith('ptr ')
-            and _exact_address(args[0], assignments, descriptors, '[23 x ptr]') is not None}
+            and _exact_address(args[0], assignments, descriptors, '[25 x ptr]') is not None}
 
 
 def _method_code_descriptors(section, method_name, argument_names):
@@ -711,8 +723,8 @@ def _require_method_class_binding(section, initializer_body, symbol, *, require_
     argument_names = (('self', 'expr') if symbol in argument_methods else
                       ('self',) if symbol == _PLATFORM_TEXT_METHOD else ('self', 'intrinsic', 'expr'))
     count = len(argument_names)
-    descriptor_type = f'[{11 + 4 * count} x ptr]'
-    projected_type = f'[{18 + 8 * count} x ptr]'
+    descriptor_type = f'[{17 + 4 * count} x ptr]'
+    projected_type = f'[{24 + 8 * count} x ptr]'
     flow = _Flow(initializer_body, exact_addresses=True)
     assignments = {}
     for line in initializer_body.splitlines():
@@ -744,8 +756,8 @@ def _require_method_class_binding(section, initializer_body, symbol, *, require_
                          and operands[1] == 'i64 0' and flow.reaches(operands[2], magic)
                          for _value, setter, operands, _ in flow.calls)}
     signatures |= _static_method_signatures(section, flow, assignments)
-    descriptors = _static_method_signature_descriptors(section, argument_names)
-    projected = _static_method_signature_descriptors(section, argument_names, projected=True)
+    descriptors = _static_method_signature_descriptors(section, argument_names, captures=True)
+    projected = _static_method_signature_descriptors(section, argument_names, projected=True, captures=True)
     codes = _method_code_descriptors(section, method_name, argument_names)
     for constructor_index, (_status, callee, args, line) in enumerate(flow.calls):
         if not line.startswith('call i64 '):

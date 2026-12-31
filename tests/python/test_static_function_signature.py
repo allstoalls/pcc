@@ -117,8 +117,10 @@ def test_constant_signatures_use_one_static_descriptor_per_def(tmp_path):
     assert main.count("@py_func_new_static_def(") == 3
     descriptor = re.search(re.escape(builds[0]) + r"\"? = internal constant \[(\d+) x ptr\]", text)
     assert descriptor is not None
-    # magic + 4 header/count pairs per tuple + 4 fields x 4 parameters + outer pair
-    assert int(descriptor.group(1)) == 2 + 1 + 4 * (2 + 4)
+    # The marker and the cell of an object that is made once, the pair of an
+    # empty captures tuple and the signature, and its words: the outer pair,
+    # magic, 4 header/count pairs per tuple and 4 fields x 4 parameters
+    assert int(descriptor.group(1)) == 2 + 4 + 2 + 1 + 4 * (2 + 4)
     assert "@py_tuple_set_item" not in main
 
 

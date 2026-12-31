@@ -115,7 +115,7 @@ def test_actual_runtime_helper_publishes_new_before_any_callback(tmp_path, monke
     for n in tree.body:
         if isinstance(n,(ast.Import,ast.ImportFrom)) or isinstance(n,ast.Assign) and not any(isinstance(t,ast.Name) and t.id.startswith('_FUNC_METADATA') for t in n.targets):
             if n.lineno < first_function or ast.unparse(getattr(n, 'value', n)).startswith('extern(') or any(isinstance(t,ast.Name) and t.id.startswith('_FUNC_CONSTRUCTION') for t in getattr(n,'targets',())): selected.append(n)
-        if isinstance(n,ast.FunctionDef) and (n.name.startswith('_func_construction') or n.name in ('py_func_new_signature_slots','py_func_new_named','py_func_new_bound','_func_new')): selected.append(n)
+        if isinstance(n,ast.FunctionDef) and (n.name.startswith('_func_construction') or n.name in ('_func_new_signature_alone','py_func_new_signature_slots','py_func_new_named','py_func_new_bound','_func_new')): selected.append(n)
     from pcc.runtime.py import py_abi_constants as abi
     selected = [n for n in selected if not (isinstance(n, ast.ImportFrom) and n.module == 'pcc.runtime.py.py_abi_constants')]
     selected[1:1] = [ast.Assign(targets=[ast.Name(id=name, ctx=ast.Store())], value=ast.Constant(value=getattr(abi,name))) for name in dir(abi) if name.isupper() and type(getattr(abi,name)) is int]

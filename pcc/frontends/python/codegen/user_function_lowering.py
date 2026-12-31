@@ -3025,7 +3025,7 @@ class UserFunctionLoweringMixin:
         static_words = self._static_native_func_signature_words(original_args)
         if static_words is not None:
             try:
-                sig = self._emit_static_aggregate_words(static_words, "func.sig")
+                sig = self._emit_static_aggregate_words(static_words, "func.sig", True)
                 self._publish_slot_call_owned(result_root, sig, label="native signature")
                 self._emit_post_call_err_check()
                 self._guard_cpy_value_not_null(self.builder.load(result_root))
@@ -3294,6 +3294,29 @@ class UserFunctionLoweringMixin:
             [self.builder.load(output), self.builder.bitcast(descriptor, _CSTR)],
         )
 
+    def _emit_captures_of_locals(self, exprs, label):
+        """A new tuple of what a callable captures, by one call, or None.
+
+        Each capture is a local that is read where it lives. Its slot keeps the
+        object, or the variable's cell, and nothing runs between the loads and
+        the call, which counts the references of the tuple."""
+        if (not self.builder._direct_indexed_no_text or not 1 <= len(exprs) <= 16
+                or getattr(self, "_generator_ctx_stack", ())
+                or not all(isinstance(expr, Name) and self._slot_call_in_place_operand(expr) for expr in exprs)):
+            return None
+        slots = [self._slot_call_name_source(expr)[0] for expr in exprs]
+        words = self._alloca_in_entry(ir.ArrayType(_CSTR, len(slots)), name=self._fresh(label + ".captures.items"))
+        for index, slot in enumerate(slots):
+            self.builder.store(
+                self.builder.load(slot, name=self._fresh(label + ".capture")),
+                self.builder.gep(words, [ir.Constant(_I32, 0), ir.Constant(_I32, index)], inbounds=True),
+            )
+        return self.builder.call(
+            self.runtime["py_tuple_of_values"],
+            [self._as_gc_ptr(words), ir.Constant(_I64, len(slots)), ir.Constant(_I64, 0)],
+            name=self._fresh(label + ".captures.new"),
+        )
+
     def _emit_rooted_native_callable(
         self, adapter, original_args, capture_exprs, display_name_ptr,
         qualname, captured, fd, label, cache_gv=None, enclosing_capture_names=(),
@@ -3334,6 +3357,11 @@ class UserFunctionLoweringMixin:
                     bound_words.extend(static_words[start + 3:start + 2 + n])
                 static_words[1] = ir.Constant(_I64, 13).inttoptr(_CSTR)
                 static_words.extend(bound_words)
+            if static_words is not None:
+                # What the callable captures: an empty tuple and the signature.
+                static_words = [
+                    ir.Constant(_I64, bits).inttoptr(_CSTR) for bits in (4, (2 << 1) | 1, 4, (0 << 1) | 1)
+                ] + static_words
         doc = None
         if (static_words is not None and fd.body and isinstance(fd.body[0], ExprStmt)
                 and isinstance(fd.body[0].expr, StrLit)):
@@ -3358,7 +3386,7 @@ class UserFunctionLoweringMixin:
                     self.runtime["py_func_new_static_def"],
                     [
                         adapter, display_name_ptr,
-                        emit_static_aggregate_descriptor(self, static_words, "func.sig"),
+                        emit_static_aggregate_descriptor(self, static_words, "func.sig", True),
                         code,
                         doc if doc is not None else ir.Constant(_CSTR, None),
                         ir.Constant(_I64, function_header_flags(self, fd, function_name)),
@@ -3383,10 +3411,20 @@ class UserFunctionLoweringMixin:
             roots.append(captures)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            value = self.builder.call(
-                self.runtime["py_tuple_new"], [ir.Constant(_I64, len(capture_exprs))],
-                name=self._fresh(label + ".captures.new"),
-            )
+            value = None
+            if not enclosing_capture_names and bridge_capture is None:
+                nested = enter_class_nested_scope(self) if nested_scope else None
+                try:
+                    value = self._emit_captures_of_locals(capture_exprs, label)
+                finally:
+                    leave_class_nested_scope(self, nested)
+            if value is None:
+                value = self.builder.call(
+                    self.runtime["py_tuple_new"], [ir.Constant(_I64, len(capture_exprs))],
+                    name=self._fresh(label + ".captures.new"),
+                )
+            else:
+                capture_exprs = ()
             self._publish_slot_call_owned(captures, value, label="callable captures")
             self._emit_post_call_err_check(fd.span)
             self._guard_cpy_value_not_null(self.builder.load(captures))

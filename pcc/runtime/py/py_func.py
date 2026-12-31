@@ -127,6 +127,7 @@ py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
 )
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_gc_retain_alone = extern("pcc_gc_retain_alone", (c_ptr,), c_int64)
 pcc_class_method_alone = extern("pcc_class_method_alone", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_call_method_by_words = extern("pcc_call_method_by_words", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr)
@@ -249,7 +250,11 @@ def py_func_init_metadata_slots(callable_slot: c_ptr, definition: c_ptr) -> int:
     if ptr_is_null(callable_slot) != 0 or ptr_is_null(definition) != 0:
         py_runtime_error_if_unset(cstr("function metadata"), cstr("invalid metadata source"))
         return -1
-    token: int = pcc_gc_foreign_lease_acquire(callable_slot)
+    # Where no other thread can run, nothing takes the callable from its slot.
+    alone: int = pcc_gc_counts_alone()
+    token: int = 0
+    if alone == 0:
+        token = pcc_gc_foreign_lease_acquire(callable_slot)
     if token < 0:
         py_runtime_error_if_unset(cstr("function metadata"), cstr("callable owner lease failed"))
         return -1
@@ -262,7 +267,7 @@ def py_func_init_metadata_slots(callable_slot: c_ptr, definition: c_ptr) -> int:
     else:
         store_ptr(function, _FUNC_DEFINITION_OFFSET, definition)
         status = 0
-    if pcc_gc_foreign_lease_release(callable_slot, token) != 0:
+    if alone == 0 and pcc_gc_foreign_lease_release(callable_slot, token) != 0:
         pcc_platform_abort()
         return -1
     return status
@@ -391,6 +396,26 @@ def _func_construction_lease_new(slot: c_ptr) -> int:
     return token
 
 
+py_tuple_of_values = extern("py_tuple_of_values", (c_ptr, c_int64, c_int64), c_ptr)
+
+
+def _func_new_signature_alone(captures_slot, signature_slot, entry, name, output_slot) -> int:
+    """py_func_new_signature_slots while no other thread can run. The caller's
+    slots own the two sources throughout, and the new pair and function have
+    each one owner, so nothing here needs a lease or a root of its own."""
+    words = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(words, 0, load_ptr(captures_slot, 0))
+    store_ptr(words, C_POINTER_SIZE, load_ptr(signature_slot, 0))
+    pair = py_tuple_of_values(words, 2, 0)
+    if ptr_is_null(pair) == 0:
+        store_ptr(output_slot, 0, py_func_new_named_raw(entry, pair, name))
+        py_decref(pair)
+    if ptr_is_null(load_ptr(output_slot, 0)) != 0:
+        py_runtime_error_if_unset(cstr("function construction"), cstr("allocation failed"))
+        return -1
+    return 0 if py_err_occurred() == 0 else -1
+
+
 @c_abi_export("py_func_new_signature_slots")
 def py_func_new_signature_slots(
     captures_slot: c_ptr, signature_slot: c_ptr, entry: c_ptr,
@@ -412,6 +437,8 @@ def py_func_new_signature_slots(
     if ptr_eq(output_slot, captures_slot) != 0 or ptr_eq(output_slot, signature_slot) != 0 or ptr_is_null(load_ptr(output_slot, 0)) == 0:
         py_runtime_error_if_unset(cstr("function construction"), cstr("output slot must be empty and distinct"))
         return -1
+    if pcc_gc_counts_alone() != 0:
+        return _func_new_signature_alone(captures_slot, signature_slot, entry, name, output_slot)
     slots = stack_alloc(_FUNC_CONSTRUCTION_SLOT_COUNT * C_POINTER_SIZE)
     tokens = stack_alloc(_FUNC_CONSTRUCTION_SLOT_COUNT * C_POINTER_SIZE)
     handles = stack_alloc(_FUNC_CONSTRUCTION_SLOT_COUNT * C_POINTER_SIZE)
@@ -469,17 +496,15 @@ py_static_aggregate_build = extern("py_static_aggregate_build", (c_ptr,), c_ptr)
 
 @c_abi_export("py_func_new_static_def")
 def py_func_new_static_def(
-    entry: c_ptr, name: c_ptr, signature_desc: c_ptr, definition: c_ptr,
+    entry: c_ptr, name: c_ptr, captures_desc: c_ptr, definition: c_ptr,
     doc: c_ptr, role: int, cache: c_ptr, output_slot: c_ptr,
 ) -> int:
     """Construct a capture-free callable from static data in one call.
 
-    The same steps, roots and order the general inline route emits around
-    ``py_func_new_signature_slots``: an empty captures tuple, the signature
-    built from ``signature_desc`` (a static aggregate descriptor), the
-    callable, the metadata of its ``definition``, then ``__doc__``,
-    the compiler role flag and the definition cache under one publication
-    lease. ``doc`` is null or an immortal static str; ``role`` is 0,
+    What py_func_new_signature_slots makes for each callable, the pair of an
+    empty captures tuple and the signature, is the same for every callable of
+    one definition: ``captures_desc``, a static aggregate descriptor, gives
+    one that is made once. ``doc`` is null or an immortal static str; ``role`` is 0,
     PY_FLAG_FUNC_AUTO_PARK, PY_FLAG_FUNC_CONTINUATION_FACTORY or
     PY_FLAG_FUNC_TRANSPARENT_CALL, with PY_FLAG_FUNC_ASYNC and
     PY_FLAG_FUNC_YIELDS added for the kind of function and
@@ -490,7 +515,7 @@ def py_func_new_static_def(
     """
     if py_err_occurred() != 0:
         return -1
-    if ptr_is_null(signature_desc) != 0 or ptr_is_null(output_slot) != 0 or ptr_is_null(load_ptr(output_slot, 0)) == 0:
+    if ptr_is_null(captures_desc) != 0 or ptr_is_null(output_slot) != 0 or ptr_is_null(load_ptr(output_slot, 0)) == 0:
         py_runtime_error_if_unset(cstr("function construction"), cstr("invalid static definition"))
         return -1
     # 0x20000000 is PY_FLAG_FUNC_BUILTIN.
@@ -498,67 +523,24 @@ def py_func_new_static_def(
     if entry_role != 0 and entry_role != 8388608 and entry_role != 67108864 and entry_role != 16777216:
         py_runtime_error_if_unset(cstr("function construction"), cstr("invalid static definition"))
         return -1
-    slots = stack_alloc(_FUNC_CONSTRUCTION_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_FUNC_CONSTRUCTION_SLOT_COUNT * C_POINTER_SIZE)
-    handles = stack_alloc(_FUNC_CONSTRUCTION_SLOT_COUNT * C_POINTER_SIZE)
-    memset(slots, 0, _FUNC_CONSTRUCTION_SLOT_COUNT * C_POINTER_SIZE)
-    memset(tokens, 0, _FUNC_CONSTRUCTION_SLOT_COUNT * C_POINTER_SIZE)
-    memset(handles, 0, _FUNC_CONSTRUCTION_SLOT_COUNT * C_POINTER_SIZE)
-    registered: int = 0
-    while registered < _FUNC_CONSTRUCTION_SLOT_COUNT:
-        handle = pcc_gc_scheduler_root_register_handle(ptr_add(slots, registered * C_POINTER_SIZE))
-        if ptr_is_null(handle) != 0:
-            break
-        store_ptr(handles, registered * C_POINTER_SIZE, handle)
-        registered = registered + 1
-    if registered != _FUNC_CONSTRUCTION_SLOT_COUNT:
-        py_runtime_error_if_unset(cstr("function construction"), cstr("root registration failed"))
-        _func_construction_close(slots, tokens, handles, registered)
-        return -1
-    captures = ptr_add(slots, _FUNC_CONSTRUCTION_CAPTURES_SLOT * C_POINTER_SIZE)
-    signature = ptr_add(slots, _FUNC_CONSTRUCTION_SIGNATURE_SLOT * C_POINTER_SIZE)
-    status: int = -1
-    store_ptr(captures, 0, py_tuple_new(0))
-    token: int = _func_construction_lease_new(captures)
-    if token >= 0:
-        store_i64(tokens, _FUNC_CONSTRUCTION_CAPTURES_SLOT * C_POINTER_SIZE, token)
-        if py_err_occurred() == 0:
-            store_ptr(signature, 0, py_static_aggregate_build(signature_desc))
-            token = _func_construction_lease_new(signature)
-            if token >= 0:
-                store_i64(tokens, _FUNC_CONSTRUCTION_SIGNATURE_SLOT * C_POINTER_SIZE, token)
-                if py_err_occurred() == 0:
-                    status = py_func_new_signature_slots(captures, signature, entry, name, output_slot)
-    _func_construction_close(slots, tokens, handles, registered)
-    if status != 0 or py_err_occurred() != 0:
-        return -1
-    if py_func_init_metadata_slots(output_slot, definition) != 0 or py_err_occurred() != 0:
-        return -1
-    if ptr_is_null(doc) == 0:
-        token = pcc_gc_foreign_lease_acquire(output_slot)
-        if token < 0:
-            py_runtime_error_if_unset(cstr("function construction"), cstr("docstring lease failed"))
-            return -1
-        status = py_obj_setattr(load_ptr(output_slot, 0), cstr("__doc__"), doc)
-        if pcc_gc_foreign_lease_release(output_slot, token) != 0:
-            pcc_platform_abort()
-            return -1
-        if status != 0 or py_err_occurred() != 0:
-            return -1
-    token = pcc_gc_foreign_lease_acquire(output_slot)
-    if token < 0:
-        py_runtime_error_if_unset(cstr("function construction"), cstr("callable publication lease failed"))
-        return -1
+    captures = py_static_aggregate_build(captures_desc)
+    if ptr_is_null(captures) == 0:
+        store_ptr(output_slot, 0, py_func_new_named_raw(entry, captures, name))
     current = load_ptr(output_slot, 0)
+    if ptr_is_null(current) != 0:
+        py_runtime_error_if_unset(cstr("function construction"), cstr("allocation failed"))
+        return -1
+    store_ptr(current, _FUNC_DEFINITION_OFFSET, definition)
+    if ptr_is_null(doc) == 0 and py_obj_setattr(current, cstr("__doc__"), doc) != 0:
+        return -1
+    if py_err_occurred() != 0:
+        return -1
     # The role write inserts no safepoint.
     if role != 0:
         atomic_rmw_i32("or", current, PYOBJECTHEADER_FLAGS_OFFSET, role, "relaxed")
     if ptr_is_null(cache) == 0:
         py_incref(current)
         store_ptr(cache, 0, current)
-    if pcc_gc_foreign_lease_release(output_slot, token) != 0:
-        py_runtime_error_if_unset(cstr("function construction"), cstr("callable publication release failed"))
-        return -1
     return 0
 
 

@@ -12,8 +12,10 @@ from test_runtime_entry_handoff import SpecialCallModel
 RUNTIME = Path(__file__).resolve().parents[2] / 'pcc/runtime/py/py_func.py'
 
 class ConstructionModel(SpecialCallModel):
-    def __init__(self, failure=None, cleanup_effect=False):
+    def __init__(self, failure=None, cleanup_effect=False, alone=0):
         super().__init__()
+        self.ns.update(pcc_gc_counts_alone=lambda: alone, py_tuple_of_values=self.pair_of,
+                       py_decref=self.drop_reference)
         self.failure = failure
         self.cleanup_effect = cleanup_effect
         self.original_error = 0
@@ -55,7 +57,7 @@ class ConstructionModel(SpecialCallModel):
             isinstance(t, ast.Name) and t.id.startswith('_FUNC_CONSTRUCTION_') for t in n.targets)]
         exec(compile(ast.Module(body=constants, type_ignores=[]), str(RUNTIME), 'exec'), self.ns)
         _functions(RUNTIME, {'_func_construction_close', '_func_construction_lease_new',
-                   'py_func_new_signature_slots', 'py_func_new_named', 'py_func_new_bound'}, self.ns)
+                   'py_func_new_signature_slots', '_func_new_signature_alone', 'py_func_new_named', 'py_func_new_bound'}, self.ns)
         self.ns['py_func_new_named_raw'] = self.ns['py_func_new_named']
 
     def fail(self):
@@ -82,6 +84,15 @@ class ConstructionModel(SpecialCallModel):
             self.fail()
             return 0
         value = self.tuple_new(length)
+        self.new_values.append(value)
+        return value
+
+    def pair_of(self, words, count, given):
+        assert count == 2 and given == 0
+        if self.failure == 'wrapper':
+            self.fail()
+            return 0
+        value = self.tuple((self.load(words), self.load(words, 8)))
         self.new_values.append(value)
         return value
 
@@ -135,6 +146,21 @@ def test_construction_preserves_wrapper_and_named_function_layout():
     assert m.tuple_values(m.load(fn, 64)) == (m.load(m.captures), m.load(m.signature))
     assert m.sets == [0, 1]
     m.balanced()
+
+@pytest.mark.parametrize('failure', [None, 'wrapper', 'function', 'function_tls'])
+def test_construction_alone_needs_no_root_or_lease_of_its_own(failure):
+    m = ConstructionModel(failure, alone=1)
+    assert m.invoke() == (0 if failure is None else -1)
+    assert m.error == m.original_error and bool(m.error) == (failure is not None)
+    assert not m.registration_count and not m.copy_count and not m.new_lease_count
+    fn = m.load(m.output)
+    assert bool(fn) == (failure in (None, 'function_tls'))
+    if fn:
+        assert m.load(fn, 56) == 1234 and m.load(fn, 72) == 'target'
+        assert m.tuple_values(m.load(fn, 64)) == (m.load(m.captures), m.load(m.signature))
+        assert m.references[m.load(fn, 64)] == m.references[fn] == 1
+    m.balanced()
+
 
 @pytest.mark.parametrize('failure', ['register1', 'register2', 'register3', 'register4',
     'copy1', 'copy2', 'wrapper', 'lease1', 'store0', 'store1', 'function', 'function_tls', 'lease2'])

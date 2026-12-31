@@ -71,6 +71,7 @@ from pcc.unsafe import (
     global_addr,
     global_load_ptr,
     int_to_ptr,
+    atomic_cas_i64,
     atomic_load_i32,
     atomic_load_i64,
     atomic_rmw_i32,
@@ -108,6 +109,7 @@ py_class_namespace_commit_locked = extern(
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
+pcc_gc_immortalize = extern("pcc_gc_immortalize", (c_ptr,), c_void)
 pcc_gc_try_init_ptr_locked = extern("pcc_gc_try_init_ptr_locked", (c_ptr, c_ptr), c_int64)
 pcc_gc_retain_alone = extern("pcc_gc_retain_alone", (c_ptr,), c_int64)
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
@@ -1865,9 +1867,45 @@ def py_static_aggregate_build(desc):
     """
     if ptr_is_null(desc) != 0:
         return null()
+    if ptr_to_int(load_ptr(desc, 0)) == _STATIC_AGG_ONCE:
+        return _static_agg_once(desc)
     cursor = stack_alloc(8)
     store_i64(cursor, 0, 0)
     return _static_agg_at(desc, cursor)
+
+
+# A descriptor that starts with this marker has the address of a cell after
+# it, and then the words of a tuple that nothing in the runtime writes to and no
+# program can: every evaluation gives the same object, which the cell holds.
+_STATIC_AGG_ONCE = 8
+
+
+def _static_agg_once(desc):
+    cell = load_ptr(desc, 8)
+    made: int = atomic_load_i64(cell, 0, "acquire")
+    if made == 0:
+        cursor = stack_alloc(8)
+        store_i64(cursor, 0, 2)
+        fresh = _static_agg_at(desc, cursor)
+        if ptr_is_null(fresh) != 0:
+            return null()
+        _static_agg_keep(fresh)
+        made = atomic_cas_i64(cell, 0, 0, ptr_to_int(fresh), "acq_rel", "acquire")
+        if made == 0:
+            return fresh
+        # Another thread was first. What this one made stays, unused.
+    return int_to_ptr(made)
+
+
+def _static_agg_keep(made) -> None:
+    """Let a new constant tuple and the tuples in it live for good."""
+    index: int = 0
+    while index < load_i64(made, PYTUPLEOBJECT_LEN_OFFSET):
+        item = load_ptr(made, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE)
+        if is_tagged_int(item) == 0 and load_i32(item, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_TUPLE:
+            _static_agg_keep(item)
+        index = index + 1
+    pcc_gc_immortalize(made)
 
 
 @c_abi_export("py_dict_get")

@@ -35,10 +35,18 @@ def _dict_literal_key_hash_cannot_raise(key_expr) -> bool:
     return isinstance(key_expr, _HASHABLE_LITERAL_KEYS)
 
 
-def emit_static_aggregate_descriptor(host, words, label):
-    """One read-only static aggregate descriptor global; its base pointer."""
+def emit_static_aggregate_descriptor(host, words, label, once=False):
+    """One read-only static aggregate descriptor global; its base pointer.
+
+    With ``once`` the runtime makes one object, which every evaluation gives,
+    and keeps it in a cell that the descriptor names (_static_agg_once)."""
     counter = getattr(host, "_static_agg_counter", 0) + 1
     host._static_agg_counter = counter
+    if once:
+        made = ir.GlobalVariable(host.module, _CSTR, name=".pcc.static.made." + label + "." + str(counter))
+        made.linkage = "internal"
+        made.initializer = ir.Constant(_CSTR, None)
+        words = [ir.Constant(_I64, 8).inttoptr(_CSTR), made.bitcast(_CSTR), *words]
     arr_ty = ir.ArrayType(_CSTR, len(words))
     gv = ir.GlobalVariable(
         host.module, arr_ty, name=".pcc.static.agg." + label + "." + str(counter)
@@ -1277,9 +1285,9 @@ class LiteralLoweringMixin:
             return None
         return self._emit_static_aggregate_words(words, label)
 
-    def _emit_static_aggregate_words(self, words, label):
-        """One read-only descriptor global plus one build call."""
-        base = emit_static_aggregate_descriptor(self, words, label)
+    def _emit_static_aggregate_words(self, words, label, once=False):
+        """One descriptor global plus one build call."""
+        base = emit_static_aggregate_descriptor(self, words, label, once)
         return self.builder.call(
             self.runtime["py_static_aggregate_build"],
             [base],

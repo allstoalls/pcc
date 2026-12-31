@@ -1590,10 +1590,13 @@ check_status:
     return 2 + len(damages) + len(live_damages)
 
 
-def _static_binding_fixture():
+def _static_binding_fixture(captures=False):
     pool = _Pool()
     section, body = _method_ir(pool)
-    cells = []
+    size = '29' if captures else '25'
+    cells = ['ptr inttoptr (i64 8 to ptr)', 'ptr bitcast (ptr @signature_cell to ptr)']
+    if captures:
+        cells += [f'ptr inttoptr (i64 {word} to ptr)' for word in (4, 5, 4, 1)]
     words = (4, 11, '__pcc_func_signature_v1__', 4, 7, 'self', 'intrinsic', 'expr',
              4, 7, 1, 1, 1, 4, 7, 12, 12, 12, 4, 7, 10, 10, 10)
     for word in words:
@@ -1601,18 +1604,19 @@ def _static_binding_fixture():
             cells.append(f'ptr inttoptr (i64 {word} to ptr)')
         else:
             name = pool.name(word)
-            size = len(word.encode()) + 1
+            length = len(word.encode()) + 1
             data = ''.join('\\' + format(byte, '02X') for byte in word.encode()) + '\\00'
             obj = name.replace('.literal.', '.object.')
             pool.declarations += (
-                f'{obj} = internal global {{ i64, i32, i32, i64, i64, i64, [{size} x i8] }} '
-                f'{{ i64 1, i32 4, i32 1, i64 {size - 1}, i64 -1, i64 -1, [{size} x i8] c"{data}" }}\n'
+                f'{obj} = internal global {{ i64, i32, i32, i64, i64, i64, [{length} x i8] }} '
+                f'{{ i64 1, i32 4, i32 1, i64 {length - 1}, i64 -1, i64 -1, [{length} x i8] c"{data}" }}\n'
             )
             cells.append(f'ptr bitcast (ptr {obj} to ptr)')
-    descriptor = '@".signature.descriptor" = internal constant [23 x ptr] [' + ', '.join(cells) + ']\n'
+    descriptor = ('@signature_cell = internal global ptr null\n'
+                  '@".signature.descriptor" = internal constant [' + size + ' x ptr] [' + ', '.join(cells) + ']\n')
     body = body.replace(
         '%signature_tuple = call ptr @py_tuple_new(i64 5)',
-        '%descriptor = getelementptr inbounds [23 x ptr], ptr @".signature.descriptor", i32 0, i32 0\n'
+        '%descriptor = getelementptr inbounds [' + size + ' x ptr], ptr @".signature.descriptor", i32 0, i32 0\n'
         '  %signature_tuple = call ptr @py_static_aggregate_build(ptr %descriptor)',
     )
     body = re.sub(r'^  call void @py_tuple_set_item\(ptr %signature_tuple, i64 0,.*\n', '', body, flags=re.M)
@@ -1625,7 +1629,7 @@ def _check_static_unsafe_method_signatures_keep_real_class_binding():
 
 
 def _static_constructor_binding_fixture():
-    section, body = _static_binding_fixture()
+    section, body = _static_binding_fixture(captures=True)
     # The current runtime constructor owns these two allocations internally.
     body = re.sub(r'^  (?:%capture_tuple = |store ptr %capture_tuple, |%signature_tuple = |store ptr %signature_tuple, ).*\n',
                   '', body, flags=re.M)
@@ -1669,7 +1673,7 @@ def _check_method_binding_preserves_exact_class_root_address_aliases(alias, *, c
 
 
 _STATIC_METHOD_BINDING_DAMAGES = (
-    'mutable', 'short', 'long', 'tuple_kind', 'outer_count', 'inner_count', 'magic', 'name',
+    'mutable', 'filled_cell', 'constant_cell', 'made_each_time', 'short', 'long', 'tuple_kind', 'outer_count', 'inner_count', 'magic', 'name',
     'kind', 'flag', 'default', 'raw_string', 'object_tag', 'object_length', 'duplicate_descriptor',
     'offset', 'unknown_address', 'cyclic_address', 'loaded_address', 'build_arity', 'build_type',
     'build_argument_type', 'unused_build', 'wrong_class', 'both_wrong_class', 'unpublished_class',
@@ -1682,10 +1686,14 @@ def _check_static_unsafe_method_binding_rejects_malformed_or_detached_values(dam
     section, body = _static_constructor_binding_fixture() if constructor else _static_binding_fixture()
     original = (section, body)
     descriptor = next(line for line in section.splitlines() if line.startswith('@".signature.descriptor"'))
+    words = 29 if constructor else 25
     replacements = {
-        'mutable': ('internal constant [23 x ptr]', 'internal global [23 x ptr]'),
-        'short': ('[23 x ptr]', '[22 x ptr]'),
-        'long': ('[23 x ptr]', '[24 x ptr]'),
+        'mutable': (f'internal constant [{words} x ptr]', f'internal global [{words} x ptr]'),
+        'filled_cell': ('@signature_cell = internal global ptr null', '@signature_cell = internal global ptr @static_module'),
+        'constant_cell': ('@signature_cell = internal global ptr null', '@signature_cell = internal constant ptr null'),
+        'made_each_time': ('ptr inttoptr (i64 8 to ptr)', 'ptr inttoptr (i64 4 to ptr)'),
+        'short': (f'[{words} x ptr]', f'[{words - 1} x ptr]'),
+        'long': (f'[{words} x ptr]', f'[{words + 1} x ptr]'),
         'tuple_kind': ('ptr inttoptr (i64 4 to ptr)', 'ptr inttoptr (i64 6 to ptr)'),
         'outer_count': ('ptr inttoptr (i64 11 to ptr)', 'ptr inttoptr (i64 9 to ptr)'),
         'inner_count': ('ptr inttoptr (i64 7 to ptr)', 'ptr inttoptr (i64 5 to ptr)'),
@@ -1709,7 +1717,7 @@ def _check_static_unsafe_method_binding_rejects_malformed_or_detached_values(dam
     elif damage == 'duplicate_descriptor':
         section += descriptor + '\n'
     elif damage in ('offset', 'unknown_address', 'cyclic_address', 'loaded_address'):
-        old = '%descriptor = getelementptr inbounds [23 x ptr], ptr @".signature.descriptor", i32 0, i32 0'
+        old = f'%descriptor = getelementptr inbounds [{words} x ptr], ptr @".signature.descriptor", i32 0, i32 0'
         new = {
             'offset': old[:-1] + '1',
             'unknown_address': '%descriptor = inttoptr i64 16 to ptr',
@@ -1872,25 +1880,25 @@ def _check_real_three_argument_method_bindings_use_both_signature_representation
     # statement runs; closure dependencies run it in module-top instead.
     initializer = 'main'
     body = oracle._definition(section, initializer).group('body')
-    assert bool(re.search(r'@"?\.pcc\.static\.agg\.func\.sig\.\d+"? = internal constant \[42 x ptr\]', section)) == static
+    assert bool(re.search(r'@"?\.pcc\.static\.agg\.func\.sig\.\d+"? = internal constant \[48 x ptr\]', section)) == static
     if static:
         # Independently reject a well-formed but incorrect receiver-elided
         # projection, even when the original five fields remain intact.
-        descriptors = oracle._static_method_signature_descriptors(section, projected=True)
+        descriptors = oracle._static_method_signature_descriptors(section, projected=True, captures=True)
         assert descriptors
         for name in descriptors:
             match = next(m for m in oracle._GLOBAL.finditer(section)
                          if '@' + m['symbol'].strip('"') == name)
-            cells = oracle._arguments(re.fullmatch(r'internal\s+constant\s+\[42 x ptr\]\s+\[(.*)\]', match['value'])[1])
-            for index, replacement in ((24, 'ptr inttoptr (i64 9 to ptr)'),
-                                       (28, cells[5]), (34, 'ptr inttoptr (i64 3 to ptr)'),
-                                       (41, 'ptr null')):
+            cells = oracle._arguments(re.fullmatch(r'internal\s+constant\s+\[48 x ptr\]\s+\[(.*)\]', match['value'])[1])
+            for index, replacement in ((30, 'ptr inttoptr (i64 9 to ptr)'),
+                                       (34, cells[11]), (40, 'ptr inttoptr (i64 3 to ptr)'),
+                                       (47, 'ptr null')):
                 damaged = cells.copy()
                 damaged[index] = replacement
                 assert damaged != cells
                 corrupt = section.replace(match[0], match[0].replace(match['value'],
-                    'internal constant [42 x ptr] [' + ', '.join(damaged) + ']'), 1)
-                assert name not in oracle._static_method_signature_descriptors(corrupt, projected=True)
+                    'internal constant [48 x ptr] [' + ', '.join(damaged) + ']'), 1)
+                assert name not in oracle._static_method_signature_descriptors(corrupt, projected=True, captures=True)
     flow = oracle._Flow(body)
     constructors = [callee for _, callee, _, _ in flow.calls
                     if callee in ('py_func_new_static_def', 'py_func_new_signature_slots')]
