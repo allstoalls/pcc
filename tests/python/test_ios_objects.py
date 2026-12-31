@@ -96,17 +96,18 @@ def test_regular_module_keeps_its_runtime_imports(tmp_path):
     assert not any(name.startswith("_Py") for name in undefined)
 
 
-def test_simulator_runtime_uses_apple_services_and_its_own_target(tmp_path):
+@pytest.mark.parametrize("target,platform", [(DEVICE, spec.PLATFORM_IOS), (SIMULATOR, spec.PLATFORM_IOSSIMULATOR)])
+def test_ios_runtime_uses_apple_services_and_its_own_target(tmp_path, target, platform):
     runtime = Path(__file__).resolve().parents[2] / "pcc" / "runtime"
-    names = runtime_modules(str(runtime), SIMULATOR)
+    names = runtime_modules(str(runtime), target)
     assert {"freestanding_darwin_main", "freestanding_thread_kernel_pthread",
             "freestanding_darwin_posix", "freestanding_errno", "py_print_sys"} <= set(names)
     assert "freestanding_linux_threads" not in names
     for name, symbol in (("freestanding_darwin_main", "_pcc_process_call_main"),
                          ("freestanding_platform_io", "_write"), ("freestanding_errno", "___error")):
         ir = tmp_path / (name + ".ll")
-        _compile_runtime_module(name, str(runtime / "py" / (name + ".py")), str(ir), SIMULATOR)
-        obj = _check(emit_object(ir.read_text()), 7, 0x110201)
+        _compile_runtime_module(name, str(runtime / "py" / (name + ".py")), str(ir), target)
+        obj = _check(emit_object(ir.read_text()), platform, 0x110201)
         assert symbol in {s["name"] for s in obj.symbols() if not s["n_sect"]}
     assert b"ios\0" in obj.data
 
@@ -141,12 +142,8 @@ long long compute(void) {{ return pcc_ios_add(20, 22); }}
         macho_exec.prepare_executable_object([obj])
     with pytest.raises(LinkError, match="platform"):
         link_relocatable([obj.data])
-    if target == DEVICE:
-        with pytest.raises(ValueError, match="runtime builder target is unsupported"):
-            ensure_target_runtime(str(tmp_path), target)
-    else:
-        with pytest.raises(ValueError, match="explicit runtime archive is missing"):
-            ensure_target_runtime(str(tmp_path), target, explicit_archive=str(tmp_path / "missing.a"))
+    with pytest.raises(ValueError, match="explicit runtime archive is missing"):
+        ensure_target_runtime(str(tmp_path), target, explicit_archive=str(tmp_path / "missing.a"))
 
 
 def test_no_implicit_retarget_or_host_assembler(tmp_path, monkeypatch):
@@ -169,18 +166,20 @@ def test_no_implicit_retarget_or_host_assembler(tmp_path, monkeypatch):
     assert output.read_bytes() == b"keep"
 
 
-def test_ios_rejects_device_link_host_execution_and_conflicting_outputs(tmp_path, capsys):
+def test_ios_rejects_c_link_host_execution_and_conflicting_outputs(tmp_path, capsys):
     src = tmp_path / "add.py"
     src.write_text(ADD)
     out = tmp_path / "existing"
     out.write_bytes(b"keep")
     c_src = tmp_path / "program.c"
     c_src.write_text("int main(void) { return 0; }")
-    for target, source in ((DEVICE, src), (DEVICE, c_src), (SIMULATOR, c_src)):
-        assert cli_main(["--target", target, "-o", str(out), str(source)]) != 0
+    for target in (DEVICE, SIMULATOR):
+        assert cli_main(["--target", target, "-o", str(out), str(c_src)]) != 0
         assert "iOS linking" in capsys.readouterr().err
-    assert cli_main(["--target", SIMULATOR, str(src)]) != 0
-    assert "iOS linking" in capsys.readouterr().err
+        assert cli_main(["--target", target, str(src)]) != 0
+        assert "iOS linking" in capsys.readouterr().err
+    assert cli_main(["--target", "arm64-apple-ios14.7", "-o", str(out), str(src)]) != 0
+    assert "15 or later" in capsys.readouterr().err
     flags = ["--target", SIMULATOR, "--python-library", "--emit-obj", str(out)]
     for extra in (["-o", str(out)], ["--link-arg", "other.o"], ["--emit-llvm=" + str(out)]):
         assert cli_main([*flags, *extra, str(src)]) != 0
@@ -199,24 +198,36 @@ def test_simulator_executable_preserves_platform_and_deployment_version():
     exe = _check(image, spec.PLATFORM_IOSSIMULATOR, 0x110201, spec.MH_EXECUTE)
     commands = {c.cmd for c in exe.commands}
     assert {spec.LC_MAIN, spec.LC_DYLD_CHAINED_FIXUPS, spec.LC_CODE_SIGNATURE} <= commands
-    with pytest.raises(LinkError, match="newer iOS Simulator"):
+    with pytest.raises(LinkError, match="newer iOS"):
         macho_exec.link_executable([obj], target_triple=RUNTIME_TARGET)
     for other in (DEVICE, "arm64-apple-darwin"):
         with pytest.raises(LinkError, match="platform"):
             macho_exec.link_executable([_main_object(other)], target_triple=SIMULATOR)
     with pytest.raises(LinkError, match="unsupported Mach-O executable target"):
-        macho_exec.link_executable([obj], target_triple=DEVICE)
+        macho_exec.link_executable([obj], target_triple="arm64-apple-ios")
     with pytest.raises(LinkError, match="chained fixups"):
         macho_exec.link_executable([obj], target_triple="arm64-apple-ios14.0-simulator")
 
 
-def test_simulator_program_requires_a_matching_runtime(tmp_path, monkeypatch, capsys):
+def test_device_link_keeps_its_own_platform_and_rejects_foreign_inputs():
+    obj = _main_object(DEVICE)
+    image = macho_exec.link_executable([obj], target_triple=DEVICE)
+    _check(image, spec.PLATFORM_IOS, 0x110201, spec.MH_EXECUTE)
+    for other in (SIMULATOR, "arm64-apple-darwin"):
+        with pytest.raises(LinkError, match="platform"):
+            macho_exec.link_executable([_main_object(other)], target_triple=DEVICE)
+    with pytest.raises(LinkError, match="newer iOS"):
+        macho_exec.link_executable([obj], target_triple="arm64-apple-ios17.2")
+
+
+@pytest.mark.parametrize("target", [DEVICE, RUNTIME_TARGET])
+def test_ios_program_requires_a_matching_runtime(tmp_path, monkeypatch, capsys, target):
     src = tmp_path / "ordinary.py"
     src.write_text(PROGRAM)
     out = tmp_path / "ordinary"
     out.write_bytes(b"keep")
     monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(tmp_path / "missing.a"))
-    assert cli_main(["--target", RUNTIME_TARGET, "-o", str(out), str(src)]) != 0
+    assert cli_main(["--target", target, "-o", str(out), str(src)]) != 0
     assert "explicit runtime archive is missing" in capsys.readouterr().err
     assert out.read_bytes() == b"keep"
 

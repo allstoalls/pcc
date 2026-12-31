@@ -951,12 +951,15 @@ def _normalize_cli_text_seq(values):
 def _ios_output_error(target, linking, *, python_program=False):
     if not target or "-ios" not in target.lower():
         return ""
-    from pcc.backend.self_backend_target_match import ios_deployment_version, is_aarch64_ios_simulator_triple
+    from pcc.backend.self_backend_target_match import ios_deployment_version
 
-    if ios_deployment_version(target) is None:
+    deployment = ios_deployment_version(target)
+    if deployment is None:
         return "unsupported iOS target, expected arm64-apple-iosVERSION[-simulator]"
-    if linking and not (python_program and is_aarch64_ios_simulator_triple(target)):
+    if linking and not python_program:
         return "iOS linking is unavailable, use --emit-obj"
+    if linking and deployment[0] < 15:
+        return "iOS executables require a deployment version of 15 or later"
     return ""
 
 

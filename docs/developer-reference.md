@@ -208,7 +208,8 @@ python -m pcc --python-library --target arm64-apple-ios17.0-simulator --emit-obj
 | C host calling the freestanding Python function | supported on the simulator with an external Xcode host | [Simulator test](../tests/python/test_ios_objects.py) calls `long long pcc_ios_add(long long, long long)`. |
 | Owned arm64 simulator executable | supported | Check platform 7, deployment version, chained fixups, signature and exit status under `simctl`. |
 | Ordinary Python on the simulator | supported for the [tested programs](https://github.com/allstoalls/pcc/issues/402) with host pcc0 | Compare output and identity with CPython and verify that the executable imports only libSystem. |
-| Device executable or final C link | explicitly_unimplemented | The CLI requires object output for these targets. |
+| Device executable | supported for Mach-O emission | [#403](https://github.com/allstoalls/pcc/issues/403) tracks device runtime, provisioning and execution separately. |
+| Final iOS C link | explicitly_unimplemented | The CLI requires object output for C. |
 | Device execution, UIKit application packaging and signing | missing | Require separate on-device and app checks. |
 
 The deployment version is part of the triple, for example `17.2.1`.
@@ -257,6 +258,13 @@ against a matching 233-member runtime and linked the executable with PCC.
 It ran on iOS Simulator 17.2 with a 17.0 deployment target. The same CLI
 also ran a script with a Python class, a shared instance and UTF-8 output.
 Native pcc1, dynamic execution, UIKit and device builds need separate checks.
+
+For a device build use `arm64-apple-ios17.0` for both the runtime and
+the Python program. The owned linker stamps platform 2 and rejects simulator
+objects, even when they use the same processor. The embedded signature
+establishes code integrity only. Provisioning and signing the complete app
+for an iPhone are separate steps. A device executable cannot run via
+`simctl` or on the build host.
 
 ### Runtime archive
 

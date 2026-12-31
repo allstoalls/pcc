@@ -1403,8 +1403,8 @@ def _check_input_platform(obj, index: int, target_triple: str) -> None:
             continue
         if command.body["platform"] != platform:
             raise LinkError(f"input {index} targets a different Mach-O platform")
-        if platform == spec.PLATFORM_IOSSIMULATOR and command.body["minos"] > minimum:
-            raise LinkError(f"input {index} needs a newer iOS Simulator deployment version")
+        if platform in (spec.PLATFORM_IOS, spec.PLATFORM_IOSSIMULATOR) and command.body["minos"] > minimum:
+            raise LinkError(f"input {index} needs a newer iOS deployment version")
         found = True
     if not found and platform != spec.PLATFORM_MACOS:
         raise LinkError(f"input {index} has no Mach-O platform")

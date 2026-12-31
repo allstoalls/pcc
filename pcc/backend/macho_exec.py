@@ -1125,13 +1125,13 @@ def _prepare_executable_inputs(objects, archives, entry, minos, identifier,
     # Preserve fail-closed option validation before parsing potentially large
     # inputs.  ``link_prepared_executable`` validates again for direct users.
     if target_triple:
-        from .self_backend_target_match import is_aarch64_ios_simulator_triple, ios_deployment_version
+        from .self_backend_target_match import ios_deployment_version
 
-        if not is_aarch64_ios_simulator_triple(target_triple):
-            raise LinkError("unsupported Mach-O executable target: " + target_triple)
         version = ios_deployment_version(target_triple)
+        if version is None:
+            raise LinkError("unsupported Mach-O executable target: " + target_triple)
         if version[0] < 15:
-            raise LinkError("chained fixups require iOS Simulator 15 or later")
+            raise LinkError("chained fixups require iOS 15 or later")
         minos = (version[0], version[1])
     minos = _validate_minos(minos)
     export_symbols = _validated_symbol_inventory(export_symbols, "export symbols")
