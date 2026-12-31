@@ -12,4 +12,4 @@ def test_positive_export_admission(tmp_path,threaded_pcc_runtime_archive):
     for _ in range(5):
         run=subprocess.run([binary],capture_output=True,text=True,timeout=30)
         assert (run.returncode,run.stdout,run.stderr)==(0,
-            "positive=-1 dead=1 skipped=0 graph=3 post-release=1 cycle=2\n","")
+            "positive=-1 dead=1 skipped=0 graph=3 post-release=1 prepared=1/2 cycle=2\n","")

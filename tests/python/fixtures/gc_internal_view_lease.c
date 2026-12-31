@@ -5,6 +5,9 @@
 #include <stdlib.h>
 extern PyObject *py_memoryview_over_memory(PyObject *,const void *,int64_t,int64_t);
 extern int64_t py_memoryview_release(PyObject *);
+extern PyObject *py_memoryview_new(PyObject *);
+extern PyObject *py_bytearray_payload(PyObject *);
+extern PyClassObject *py_class_new(const char *,PyClassObject **,int32_t,const char **,int32_t);
 typedef struct { PyObject_HEAD PyObject *target; } Forward;
 static int forward_releases,forward_retired;
 static int callback_opened,callback_bad,callback_retired;
@@ -189,10 +192,45 @@ int main(int argc,char **argv) {
             callback_target_ref=weak[3];
         } else return 35;
         pcc_gc_store_root(&r[6],NULL);
+        /* In the early weakref route the same collection must retain the
+           callback's graph while still preparing an unrelated dead view.
+           Keep only its payload and basic weakref rooted. */
+        PyObject *dead[8]={0};int32_t dead_map=8;
+        PyObject *dead_owner=NULL,*dead_list=NULL,*dead_view=NULL;
+        if(callback==2) {
+            pcc_gc_frame_enter(&dead_map,dead);
+            PyClassObject *bases[1]={(PyClassObject*)py_builtin_type_for_tag(18)};
+            const char *fields[1]={"cycle"};
+            dead[0]=(PyObject*)py_class_new("DisjointViewOwner",bases,1,fields,1);
+            dead[1]=py_tuple_new(1);dead[2]=py_bytes_new("xyz",3);
+            if(!dead[0]||!dead[1]||!dead[2])return 41;
+            py_tuple_set_item(dead[1],0,dead[2]);
+            dead[3]=py_obj_call(dead[0],dead[1],NULL);if(!dead[3])return 42;
+            dead[4]=py_bytearray_payload(dead[3]);if(!dead[4])return 43;py_incref(dead[4]);
+            dead[5]=py_list_new(0);dead[6]=py_memoryview_new(dead[3]);
+            if(!dead[5]||!dead[6]||*(int64_t*)((char*)dead[4]+40)!=1)return 44;
+            py_list_append(dead[5],dead[6]);
+            if(py_obj_setattr(dead[3],"cycle",dead[5]))return 45;
+            dead[7]=py_weakref_new(dead[6],NULL);if(!dead[7])return 46;
+            dead_owner=dead[3];dead_list=dead[5];dead_view=dead[6];
+            pcc_gc_store_root(&dead[3],NULL);pcc_gc_store_root(&dead[5],NULL);
+            pcc_gc_store_root(&dead[6],NULL);
+        }
         int64_t first=py_gc_collect();
-        if(first!=1||!callback_opened||callback_bad||callback_retired!=1||
+        if(first!=(callback==2?4:1)||!callback_opened||callback_bad||callback_retired!=1||
            !callback_lease.buf||((char*)callback_lease.buf)[1]!='b')return 19;
         if(!pcc_gc_pointer_is_managed(list)||!pcc_gc_pointer_is_managed(d))return 20;
+        if(callback==2) {
+            if(pcc_gc_pointer_is_managed(dead_owner)||pcc_gc_pointer_is_managed(dead_list)||
+               pcc_gc_pointer_is_managed(dead_view)||*(int64_t*)((char*)dead[4]+40)!=0||
+               !weak_points(dead[7],py_None))return 47;
+            PyObject *grown=py_bytearray_append(dead[4],py_int_from_i64(33));
+            if(!grown||py_bytes_len(dead[4])!=4)return 48;
+            py_decref(grown);
+            for(int i=0;i<8;i++)pcc_gc_store_root(&dead[i],NULL);
+            pcc_gc_frame_leave(dead);
+            puts("early rescue and disjoint dead view prepared");
+        }
         rows[3]=(ExpectedLease){callback_lease.internal,a,NULL};
         if(!check_roster(rows,4,views,4))return 26;
         /* A weak callback runs before the silent late-ref cut, so a

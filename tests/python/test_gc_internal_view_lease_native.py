@@ -15,6 +15,7 @@ def test_internal_view_lease_chain(tmp_path,threaded_pcc_runtime_archive):
         for callback in (0,1,2):
             run=subprocess.run([binary,"1",str(callback)],capture_output=True,text=True,timeout=30)
             assert (run.returncode,run.stdout,run.stderr)==(0,
+                ("early rescue and disjoint dead view prepared\n" if callback==2 else "")+
                 f"collected=8 live=0 forward_retired=3 forward_released=0 callback={callback}\n","")
 
 

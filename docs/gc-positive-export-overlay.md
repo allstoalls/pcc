@@ -57,3 +57,8 @@ Nineteen adjacent source and rejecting-proof controls passed; three
 standalone independent-certificate cases were deselected in that
 source-test run. The overlay certificate was independently checked
 directly as described above.
+
+The [conditional final preparation and disposal proof](gc-final-view-control.md)
+connects both no-rearm and raw-rearm branches to the actual selected
+scalar loop, fresh post-callback source recheck, late weak cut and
+physical disposal with their explicit final-heap premises.
