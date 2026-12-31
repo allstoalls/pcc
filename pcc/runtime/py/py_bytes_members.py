@@ -1808,7 +1808,7 @@ def _special_member(operation: int, receiver, args):
         template = value
         if _tag(receiver) != PY_TYPE_BYTEARRAY:
             template = _exact_bytes(value)
-        else:
+        elif _tag(value) != PY_TYPE_BYTEARRAY:
             template = py_bytearray_payload(value)
         if ptr_is_null(template) != 0:
             return _not_implemented()
