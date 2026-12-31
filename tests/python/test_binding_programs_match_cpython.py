@@ -15,6 +15,7 @@ PROGRAMS = Path(__file__).resolve().parents[1] / "fixtures" / "native"
 
 @pytest.mark.integration
 @pytest.mark.parametrize("name", [
+    "allocators_beside_builtin_bases",
     "assignment_targets",
     "async_comprehensions",
     "async_context_managers",

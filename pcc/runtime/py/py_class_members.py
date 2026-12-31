@@ -3931,20 +3931,36 @@ def _inherits_container_method(cls, name) -> int:
     return 1 if status == 0 else 0
 
 
+def _tag_has_value(tag: int) -> int:
+    """Whether instances of the builtin class with ``tag`` have a value or
+    items of their own."""
+    return 1 if (tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES
+                 or tag == PY_TYPE_TUPLE or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
+                 or tag == _FROZENSET_CLASS_TAG or tag == PY_TYPE_BYTEARRAY) else 0
+
+
 @c_abi_export("pcc_class_builtin_allocates")
 def _class_builtin_allocates(cls) -> int:
     """1 when a builtin base with a value or items of its own comes before
-    every program class that has a ``__new__``: that base's own is used. A
-    builtin class with ``__new__`` in its method table is found by a lookup."""
+    the program class whose ``__new__`` a lookup finds: that base's own is
+    used. A builtin class with ``__new__`` in its method table is found by a
+    lookup."""
     count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    if (count > 0 and ptr_eq(pcc_gc_load_ptr(cls, ptr_add(mro, (count - 1) * C_POINTER_SIZE)),
+                             global_load_ptr("py_object_root_cache")) != 0):
+        count = count - 1
+    # The class, the base and a program class after it. Two bases with values
+    # cannot meet, so the last class is no such base either.
+    if count < 3:
+        return 0
+    if _tag_has_value(py_builtin_type_class_tag(
+            pcc_gc_load_ptr(cls, ptr_add(mro, (count - 1) * C_POINTER_SIZE)))) != 0:
+        return 0
     index: int = 0
     while index < count:
         owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
-        tag: int = py_builtin_type_class_tag(owner)
-        if (tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES
-                or tag == PY_TYPE_TUPLE or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
-                or tag == _FROZENSET_CLASS_TAG or tag == PY_TYPE_BYTEARRAY):
+        if _tag_has_value(py_builtin_type_class_tag(owner)) != 0:
             return 1 if _class_has_method_entry(owner, cstr("__new__")) == 0 else 0
         if ptr_is_null(owner) != 0 or _inherits_container_method(owner, cstr("__new__")) == 0:
             return 0
