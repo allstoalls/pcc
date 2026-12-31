@@ -7,6 +7,7 @@ never commands or paths to execute. Use the tree guard around live trials.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import hashlib
 import json
 import math
@@ -25,12 +26,15 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(ROOT))
 
 from scripts import pcc_perf as perf, perf_host_load as host
-from scripts.file_lock import performance_lock_path, try_exclusive_file_lock
+from scripts.file_lock import exclusive_file_lock, performance_lock_path, try_exclusive_file_lock
 from scripts.pcc_optimization_opportunities import duration, require
 
 SCHEMA = "pcc.optimization_trials.v1"
 STOPPED = "pcc.optimization_stopped.v1"
 MAX_WAIT_SECONDS = 30 * 60
+# With nobody building, a host this long without a quiet window is a desktop
+# in use. Stop then and resume later.
+IDLE_LIMIT = 5 * 60
 ARMS = ("base", "trial", "control")
 # Primary metric first. A reference never replaces the duplicate base.
 # Combining two worker lifetimes changes the largest individual process
@@ -337,6 +341,32 @@ def _quiet(deadline):
     return streak
 
 
+def check_outer_lock():
+    """Refuse to wait for a lock that a parent of this process holds."""
+    try:
+        owner = json.loads(performance_lock_path(ROOT).read_bytes())
+    except (OSError, ValueError):
+        return
+    pid = os.getpid()
+    while owner.get("active") and pid > 1:
+        pid = int(subprocess.check_output(["ps", "-o", "ppid=", "-p", str(pid)]))
+        require(pid != owner["pid"], "this trial takes the performance lock for each group, "
+                                     "start its guard with --no-performance-lock")
+
+
+@contextlib.contextmanager
+def performance_lock():
+    """Wait for other builds, then hold the shared lock."""
+    check_outer_lock()
+    with exclusive_file_lock(performance_lock_path(ROOT)):
+        yield
+
+
+def _building():
+    with try_exclusive_file_lock(performance_lock_path(ROOT)) as free:
+        return not free
+
+
 class Admission:
     """Preserve the caller's deadline and limit cumulative quiet waits per trial."""
 
@@ -346,12 +376,38 @@ class Admission:
         self.consecutive = 0
         self.previous = None
 
-    def quiet(self):
+    def quiet(self, limit=MAX_WAIT_SECONDS):
         start = time.monotonic()
         try:
-            return _quiet(min(self.deadline, start + self.remaining))
+            return _quiet(min(self.deadline, start + self.remaining, start + limit))
         finally:
             self.remaining = max(0, self.remaining - (time.monotonic() - start))
+
+    @contextlib.contextmanager
+    def turn(self, *, quiet=True):
+        """Hold the lock for one group of launches and yield its quiet samples.
+
+        The wait for a quiet host holds nothing, so other sessions can build.
+        """
+        if not quiet:
+            asked = time.monotonic()
+            with performance_lock():
+                self.deadline += time.monotonic() - asked
+                yield []
+            return
+        while True:
+            building = _building()
+            try:
+                samples = self.quiet(IDLE_LIMIT)
+            except TimeoutError:
+                left = min(self.remaining, self.deadline - time.monotonic())
+                if left > 1 and (building or _building()):
+                    continue
+                raise
+            with try_exclusive_file_lock(performance_lock_path(ROOT)) as held:
+                if held:
+                    yield samples
+                    return
 
     def record(self, out, pair, cpu):
         require(cpu is None or type(cpu) in (float, int) and 0 <= cpu <= 100,

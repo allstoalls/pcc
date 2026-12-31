@@ -1,8 +1,11 @@
 """Functional checks of the CPython side and the timing report. No benchmark runs."""
 import ast
+import contextlib
 import json
+import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -232,6 +235,71 @@ def test_feature_pairs_compare_each_size_and_withhold_noisy_wins():
         score(samples, 2)
 
 
+@pytest.fixture
+def performance_lock(tmp_path, monkeypatch):
+    """Keep the tests off the lock that real builds share."""
+    from scripts import pcc_optimization_trials as trials
+
+    path = tmp_path / "performance.lock"
+    monkeypatch.setattr(trials, "performance_lock_path", lambda root: path)
+    return path
+
+
+def test_a_group_holds_the_lock_and_the_wait_for_quiet_does_not(performance_lock, monkeypatch):
+    from scripts import pcc_optimization_trials as trials
+    from scripts.file_lock import exclusive_file_lock
+
+    other = contextlib.ExitStack()
+    seen = []
+
+    def quiet(_):
+        seen.append(trials._building())
+        if len(seen) == 1:
+            other.enter_context(exclusive_file_lock(performance_lock))
+        if len(seen) == 3:  # somebody built through two windows, one of them busy
+            other.close()
+            raise TimeoutError
+        return [len(seen)] * 3
+
+    monkeypatch.setattr(trials, "_quiet", quiet)
+    admission = trials.Admission(300)
+    with admission.turn() as samples:
+        assert trials._building() and samples == [4, 4, 4]
+    assert seen == [False, True, True, False] and not trials._building()
+    with admission.turn(quiet=False) as samples:
+        assert trials._building() and samples == []
+    assert len(seen) == 4 and not trials._building()
+
+
+def test_a_busy_desktop_stops_the_wait_early(performance_lock, monkeypatch):
+    from scripts import pcc_optimization_trials as trials
+
+    limits = []
+
+    def quiet(deadline):
+        limits.append(deadline - time.monotonic())
+        raise TimeoutError
+
+    monkeypatch.setattr(trials, "_quiet", quiet)
+    with pytest.raises(TimeoutError), trials.Admission(1800).turn():
+        pytest.fail("measured on a busy host")
+    assert len(limits) == 1 and trials.IDLE_LIMIT - 5 < limits[0] <= trials.IDLE_LIMIT
+
+
+@pytest.mark.parametrize("active", [True, False])
+def test_a_trial_never_waits_for_the_lock_of_its_own_guard(performance_lock, active):
+    from scripts import pcc_optimization_trials as trials
+
+    performance_lock.write_text(json.dumps(dict(active=active, pid=os.getppid())))
+    if active:
+        with pytest.raises(ValueError, match="--no-performance-lock"), trials.performance_lock():
+            pytest.fail("took the lock")
+        return
+    with trials.performance_lock():
+        assert trials._building()
+
+
+@pytest.mark.usefixtures("performance_lock")
 @pytest.mark.parametrize("scenario", ["target", "small", "wrong", "busy", "wait", "group", "late"])
 def test_feature_pairs_stop_before_spending_another_opportunity(tmp_path, monkeypatch, scenario):
     from benchmarks.python import feature_trials as runner
@@ -249,6 +317,7 @@ def test_feature_pairs_stop_before_spending_another_opportunity(tmp_path, monkey
         return [1, 2, 3]
 
     def invoke(cmd, *_):
+        assert t._building()
         index = len(calls) // 4
         calls.append(cmd[0])
         lines = []
@@ -288,6 +357,31 @@ def test_feature_pairs_stop_before_spending_another_opportunity(tmp_path, monkey
     assert len(report["attempts"]) == len(calls) // 4
 
 
+@pytest.mark.parametrize("completed", [0, 1])
+def test_only_a_series_without_a_measured_pair_accepts_a_new_driver(tmp_path, monkeypatch, completed):
+    from benchmarks.python import feature_resume as resume
+
+    old, new = tmp_path / "old", tmp_path / "new"
+    new.mkdir()
+    inputs = {"python": "p", "/driver.py": "1"}
+    for arm in resume.trials.ARMS:
+        (old / arm).mkdir(parents=True)
+        (old / arm / "program").write_text(arm)
+        inputs[str(old / arm / "program")] = resume.trials.sha(old / arm / "program")
+    keys = "schema group revisions driver size batches pairs orders features target".split()
+    plan = dict.fromkeys(keys, 1) | dict(inputs=inputs, commands=dict(cpython=["python"]))
+    saved = dict(plan=plan, result=dict(completed=completed), attempts=[dict(launch_ns={})])
+    now = dict(plan, inputs={"python": "p", "/driver.py": "2"})
+    monkeypatch.setattr(costs, "check_native_linkage", lambda path: [])
+    if completed:
+        with pytest.raises(ValueError, match="changed measurement tool"):
+            resume.reuse(old, saved, now, new, ["/driver.py"])
+        return
+    images = resume.reuse(old, saved, now, new, ["/driver.py"])
+    assert {arm: path.read_text() for arm, path in images.items()} == {arm: arm for arm in images}
+
+
+@pytest.mark.usefixtures("performance_lock")
 def test_resume_feature_queue_after_load_stop(tmp_path, monkeypatch):
     from benchmarks.python import feature_trials as runner
 

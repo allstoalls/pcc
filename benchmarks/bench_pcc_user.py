@@ -2,6 +2,8 @@
 
 Use a frozen build of pcc1, its source root and runtime archive. Run this
 module under scripts/run_process_tree_sample.py with --performance-lock.
+compare_runtime and compare_cached wait for a quiet host and take the lock
+for each group themselves. Run those two with --no-performance-lock.
 The first run of each route starts with an empty private cache. Repetitions
 keep that cache. Time the initial launch of every fresh image and repeated
 launches of the first image separately. The OS file cache stays warm.
@@ -11,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import collections
+import contextlib
 import hashlib
 import json
 import os
@@ -317,37 +320,38 @@ def _launch_pairs(out, commands, envs, expected, pairs, rounds, timeout, caches=
     valid, attempts = [], []
     admission = trials.Admission(timeout)
     while len(valid) < pairs:
-        try:
-            preflight = admission.quiet()
-        except TimeoutError:
-            return attempts, dict(reason="wait_limit", completed=len(valid),
-                                  limit_seconds=min(timeout, trials.MAX_WAIT_SECONDS))
-        item = {"preflight": preflight, "order": [], "rows": {}, "load": []}
-        attempts.append(item)
-        for arm in trials.order("script", len(valid)):
-            samples = []
-            before = host.sample()
-            for repeat in range(rounds):
-                metrics, answer = measure(commands[arm], envs[arm], out,
-                                          f"{len(attempts)}-{arm}-{repeat}", timeout)
-                if answer != expected:
-                    raise ValueError(f"{arm} produced different output on reuse")
-                samples.append(metrics)
-            load = host.window(before, host.sample(), os.cpu_count())
-            if caches is not None and arm != "reference" and _cached_program(out / arm) != caches[arm]:
-                raise ValueError(f"{arm} rebuilt or replaced the executable")
-            item["order"].append(arm)
-            item["load"].append(load)
-            item["rows"][arm] = {
-                "ms": statistics.median(row["elapsed_ns"] for row in samples) / 1e6,
-                "instructions": statistics.median(row["instructions"] for row in samples),
-                "rss": max(row["max_rss_bytes"] for row in samples),
-                "samples": samples,
-            }
-            if load["background_percent"] is None:
-                raise ValueError("missing CPU sample or too few repeats for a 100 ms measurement")
-            if load["background_percent"] > 20:
-                break
+        with contextlib.ExitStack() as held:
+            try:
+                preflight = held.enter_context(admission.turn())
+            except TimeoutError:
+                return attempts, dict(reason="wait_limit", completed=len(valid),
+                                      limit_seconds=min(timeout, trials.MAX_WAIT_SECONDS))
+            item = {"preflight": preflight, "order": [], "rows": {}, "load": []}
+            attempts.append(item)
+            for arm in trials.order("script", len(valid)):
+                samples = []
+                before = host.sample()
+                for repeat in range(rounds):
+                    metrics, answer = measure(commands[arm], envs[arm], out,
+                                              f"{len(attempts)}-{arm}-{repeat}", timeout)
+                    if answer != expected:
+                        raise ValueError(f"{arm} produced different output on reuse")
+                    samples.append(metrics)
+                load = host.window(before, host.sample(), os.cpu_count())
+                if caches is not None and arm != "reference" and _cached_program(out / arm) != caches[arm]:
+                    raise ValueError(f"{arm} rebuilt or replaced the executable")
+                item["order"].append(arm)
+                item["load"].append(load)
+                item["rows"][arm] = {
+                    "ms": statistics.median(row["elapsed_ns"] for row in samples) / 1e6,
+                    "instructions": statistics.median(row["instructions"] for row in samples),
+                    "rss": max(row["max_rss_bytes"] for row in samples),
+                    "samples": samples,
+                }
+                if load["background_percent"] is None:
+                    raise ValueError("missing CPU sample or too few repeats for a 100 ms measurement")
+                if load["background_percent"] > 20:
+                    break
         trials._save(out / f"attempt-{len(attempts):04d}.json", item)
         if not admission.record(out, len(valid), load["background_percent"]):
             if admission.consecutive >= 3:
@@ -406,12 +410,13 @@ def compare_runtime(python: Path, runs: dict[str, tuple[Path, Path, Path]], out:
     }
     trials._save(out / "plan.json", plan)
     expected, warmup = None, {}
-    for arm, command in commands.items():
-        warmup[arm], answer = measure(command, envs[arm], out, "warm-" + arm, timeout)
-        if expected is None:
-            expected = answer
-        if answer != expected or answer[1]:
-            raise ValueError(f"{arm} output differs or has diagnostics")
+    with trials.performance_lock():
+        for arm, command in commands.items():
+            warmup[arm], answer = measure(command, envs[arm], out, "warm-" + arm, timeout)
+            if expected is None:
+                expected = answer
+            if answer != expected or answer[1]:
+                raise ValueError(f"{arm} output differs or has diagnostics")
     attempts, summary = _launch_pairs(out, commands, envs, expected, pairs, rounds, timeout)
     if any(ab.sha256_path(p) != digest for p, digest in hashes.items()):
         raise ValueError("runtime inputs changed during measurement")
@@ -428,8 +433,8 @@ def compare_cached(script: Path, builds: dict, out: Path, *, pairs=5, rounds=16,
 
     Each build is (compiler, sealed source directory, runtime). The second
     base can be its independently compiled, byte-identical fixed point.
-    Time only hits, check parity and file reuse separately. Use the same
-    external process-tree guard as for the single-build CLI.
+    Time only hits, check parity and file reuse separately. Use the external
+    process-tree guard with --no-performance-lock.
     """
     from scripts import pcc_optimization_trials as trials
     from scripts.run_pcc_stage1_build import _require_immutable_source
@@ -456,16 +461,17 @@ def compare_cached(script: Path, builds: dict, out: Path, *, pairs=5, rounds=16,
     identities = {p: ab.sha256_path(p) for p in inputs}
     commands = {"reference": [sys.executable, "-I", str(program)]}
     envs = {"reference": environment(out / "reference", *builds["base"][1:], host=False)}
-    _, expected = measure(commands["reference"], envs["reference"], out, "reference", timeout)
     caches, cold = {}, {}
-    for arm, (compiler, root, archive) in builds.items():
-        envs[arm] = environment(out / arm, root, archive, host=False)
-        commands[arm] = [str(compiler), str(program)]
-        cold[arm], answer = measure(commands[arm], envs[arm], out, arm, timeout)
-        if answer != expected:
-            raise ValueError(f"{arm} produced different output at first compilation")
-        caches[arm] = _cached_program(out / arm)
-        check_native_linkage(caches[arm][0])
+    with trials.performance_lock():
+        _, expected = measure(commands["reference"], envs["reference"], out, "reference", timeout)
+        for arm, (compiler, root, archive) in builds.items():
+            envs[arm] = environment(out / arm, root, archive, host=False)
+            commands[arm] = [str(compiler), str(program)]
+            cold[arm], answer = measure(commands[arm], envs[arm], out, arm, timeout)
+            if answer != expected:
+                raise ValueError(f"{arm} produced different output at first compilation")
+            caches[arm] = _cached_program(out / arm)
+            check_native_linkage(caches[arm][0])
     attempts, summary = _launch_pairs(out, commands, envs, expected, pairs, rounds, timeout, caches)
     if any(ab.sha256_path(p) != digest for p, digest in identities.items()):
         raise ValueError("measurement inputs changed")

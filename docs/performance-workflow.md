@@ -26,7 +26,8 @@ A framework change, profiling run or wait for the host counts as no optimization
   would leave `r * (1 - f)`. Choose a broader change if that limit is too small.
 - On the shared development Mac, use daytime for implementation and correctness.
   Coordinate the early-morning timing window with the other sessions so they
-  pause heavy work. Check each new pair. Stop for a clear reversal or an
+  pause heavy work. A trial takes the performance lock for each group of launches and
+  never while it waits for a quiet host. A daytime trial cannot block a build. Check each new pair. Stop for a clear reversal or an
   unreachable win count. A load failure affects every candidate on the host.
   Pause the queue on an admission timeout or repeated load exclusion. Stop
   preparing new candidates, identify competing work and resume the same

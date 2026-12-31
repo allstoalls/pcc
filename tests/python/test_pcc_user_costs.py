@@ -93,6 +93,7 @@ def test_cached_pairs_use_real_repeats_and_an_independent_control(tmp_path, monk
     monkeypatch.setattr("scripts.run_pcc_stage1_build._require_immutable_source", lambda *args: None)
     monkeypatch.setattr(user, "check_native_linkage", lambda path: [])
     monkeypatch.setattr(trials, "_quiet", lambda end: [0, 0, 0])
+    monkeypatch.setattr(trials, "performance_lock_path", lambda root: tmp_path / "performance.lock")
     monkeypatch.setattr(perf_host_load, "sample", lambda: None)
     loads = iter([None if problem == "missing_load" else 21] + [1] * 24)
     monkeypatch.setattr(perf_host_load, "window", lambda *args: {"background_percent": next(loads)})
@@ -213,6 +214,7 @@ def test_runtime_pairs_require_independent_builds_and_equal_work(tmp_path, monke
         runs["control"][index].hardlink_to(runs["base"][index])
     monkeypatch.setattr(user, "check_native_linkage", lambda p: [])
     monkeypatch.setattr(trials, "_quiet", lambda end: [1, 2, 0])
+    monkeypatch.setattr(trials, "performance_lock_path", lambda root: tmp_path / "performance.lock")
     monkeypatch.setattr(perf_host_load, "sample", lambda: None)
     monkeypatch.setattr(perf_host_load, "window", lambda *args: {"background_percent": 1})
     calls = []

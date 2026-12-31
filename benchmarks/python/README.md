@@ -146,8 +146,12 @@ sleeps have separate checks. They never enter the operation ranking.
 
 ## Paired feature trials
 
-Run under the same guard. Use separate frozen directories for the base, a
-fresh independent build of that revision, and the candidate. Each must
+Run under the same guard with `--no-performance-lock`. The driver takes the
+shared lock for the three builds, for the warmup and for each pair. It holds
+nothing while it waits for a quiet host, so other sessions can build in
+between. It refuses a guard that holds the lock.
+
+Use separate frozen directories for the base, a fresh independent build of that revision, and the candidate. Each must
 contain a `revision` file, its compiler sources at `source/pcc`, and its
 verified runtime archive and provenance at `runtime/libpy_runtime_pcc_py.a`
 and `runtime/libpy_runtime_pcc_py.a.provenance.json`. Add `--native` to use
@@ -170,8 +174,9 @@ with `--target`. Tune checks each complete pair against the warmup answers
 and uses the largest size for the remaining win count. A clear adverse
 trend at a smaller size also returns the target for diagnosis. Without
 a target it waits until every selected feature has a stop reason. The
-first launch and busy pairs cannot earn wins. Use `--wait-limit` to
-shorten the 30-minute admission limit. Read individual observations in
+first launch and busy pairs cannot earn wins. A trial waits at most 30
+minutes in total, or `--wait-limit` seconds. It stops after five minutes
+without a quiet window if nobody was building in that time. Read individual observations in
 `attempt-*.json`, the latest decision in `progress.json` and early exits in
 `stopped.json`. A stopped trial has no selectable timing report.
 
@@ -196,7 +201,7 @@ output of that driver.
 
 ### Resume a feature comparison
 
-Under the shared performance lock, the CLI exits with status 3 on a load
+One trial of a queue runs at a time. The CLI exits with status 3 on a load
 timeout or repeated exclusion. It writes `.pcc-feature-timing-paused.json`
 in the main checkout's build directory. Use the same directory throughout
 a campaign if setting `--queue DIR`. Further comparisons in this queue
@@ -212,3 +217,4 @@ the original order at the first missing pair. Accepted losses and ties
 stay in the series. Load exclusions and warmups never count. The original
 evidence remains intact. A further load stop points to the new directory.
 Timed builds and stops due to candidate performance cannot be resumed.
+A changed driver can only continue a trial that has no accepted pair yet.

@@ -12,7 +12,7 @@ LOAD_STOPS = ("wait_limit", "repeated_exclusion")
 
 
 def check_queue(queue, resume):
-    """The supervising performance lock serializes reads and updates of this file."""
+    """The driver runs one trial of a queue at a time, so nobody else updates this file."""
     if queue and queue.exists():
         state = json.loads(queue.read_text())
         if not resume or str(resume) != state["resume"]:
@@ -60,7 +60,8 @@ def reuse(directory, saved, plan, out, tools):
         if len(matches) != 1:
             raise ValueError(f"missing or ambiguous trial tool {path}")
         prior = old_inputs.pop(matches[0])
-        if (not legacy or path == plan["commands"]["cpython"][0]) and prior != plan["inputs"][path]:
+        measured = saved["result"]["completed"] or path == plan["commands"]["cpython"][0]
+        if measured and prior != plan["inputs"][path]:
             raise ValueError(f"changed measurement tool {path}")
 
     # Only the staging directory moves. Require the same complete input set,

@@ -1,8 +1,14 @@
-"""Paired Python feature trials, run under the shared performance guard."""
+"""Paired Python feature trials.
+
+Run under the process-tree guard with --no-performance-lock. The builds, the
+warmup and each pair take the shared lock on their own. The wait for a quiet
+host holds nothing, so other sessions can build meanwhile.
+"""
 
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -11,7 +17,7 @@ import sys
 from benchmarks import bench_pcc_user as user
 from benchmarks.python import feature_costs as costs, feature_resume
 from scripts import pcc_optimization_trials as trials, perf_host_load as host
-from scripts.file_lock import performance_lock_path
+from scripts.file_lock import performance_lock_path, try_exclusive_file_lock
 
 ARMS = trials.ARMS
 
@@ -98,19 +104,21 @@ def _execution_pairs(plan, out, names, timeout, wait_limit, saved=None):
     while len(samples) <= pairs:
         warmup = not samples
         order = plan["orders"][len(samples)]
-        try:
-            preflight = [] if warmup else admission.quiet()
-        except TimeoutError as exc:
-            return stop("wait_limit", limit_seconds=min(wait_limit, trials.MAX_WAIT_SECONDS),
-                        background_percent=getattr(exc, "observations", None))
         row, launch = {}, {}
-        before = host.sample()
-        for label in order:
-            arm = "cpython" if label == "reference" else label
-            command = [*plan["commands"][arm], str(size), str(plan["batches"]), *plan["features"]]
-            stdout, launch[arm] = costs.invoke(command, env, out, timeout)
-            row[arm] = costs.parse_output(stdout, names, size)
-        load = host.window(before, host.sample(), os.cpu_count())
+        with contextlib.ExitStack() as held:
+            try:
+                preflight = held.enter_context(admission.turn(quiet=not warmup))
+            except TimeoutError as exc:
+                return stop("wait_limit", limit_seconds=min(wait_limit, trials.MAX_WAIT_SECONDS),
+                            waited_seconds=round(trials.MAX_WAIT_SECONDS - admission.remaining),
+                            background_percent=getattr(exc, "observations", None))
+            before = host.sample()
+            for label in order:
+                arm = "cpython" if label == "reference" else label
+                command = [*plan["commands"][arm], str(size), str(plan["batches"]), *plan["features"]]
+                stdout, launch[arm] = costs.invoke(command, env, out, timeout)
+                row[arm] = costs.parse_output(stdout, names, size)
+            load = host.window(before, host.sample(), os.cpu_count())
         reference = (samples[0] if samples else row)["cpython"]
         values = []
         for key, (answer, _) in reference.items():
@@ -163,6 +171,7 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
         raise ValueError("use five or more pairs, positive limits and a multiple of 16 for size")
     if time_builds and sys.platform != "darwin":
         raise ValueError("paired build measurements require Darwin /usr/bin/time")
+    trials.check_outer_lock()
     names = selected_names(group, features)
     if (target is not None and target not in names) or wait_limit <= 0:
         raise ValueError("need a selected target and a positive admission limit")
@@ -218,15 +227,17 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
         plan["resumed_from"] = saved["evidence_sha256"]
         builds.update(saved["plan"]["builds"])
     else:
-        for arm in ARMS:
-            images[arm], builds[arm] = compile_one(arm, out / arm)
+        with trials.performance_lock():
+            for arm in ARMS:
+                images[arm], builds[arm] = compile_one(arm, out / arm)
     commands.update({arm: [str(images[arm])] for arm in ARMS})
     digests = check_controls(images)
     if digests["base"] == digests["trial"]:
         raise ValueError("the candidate did not change the program")
     inputs.update({str(images[arm]): digests[arm] for arm in ARMS})
     if time_builds:
-        plan["compile_trials"] = timed_builds(out, pairs, compile_one, digests)
+        with trials.performance_lock():
+            plan["compile_trials"] = timed_builds(out, pairs, compile_one, digests)
     trials._save(out / "plan.json", plan)
     report = _execution_pairs(plan, out, names, timeout, wait_limit, saved)
     if any(trials.sha(path) != digest for path, digest in inputs.items()):
@@ -257,11 +268,14 @@ def main():
     parser.add_argument("--size", type=int, default=64)
     args = parser.parse_args()
     roots = {arm: getattr(args, arm).resolve(strict=True) for arm in ARMS}
-    report = compare(roots, args.out.resolve(), args.group, native=args.native,
-                     pairs=args.pairs, size=args.size, batches=args.batches, features=args.feature,
-                     time_builds=args.time_builds, target=args.target, wait_limit=args.wait_limit,
-                     resume=args.resume.resolve(strict=True) if args.resume else None,
-                     queue=args.queue.resolve(strict=True) / ".pcc-feature-timing-paused.json")
+    queue = args.queue.resolve(strict=True) / ".pcc-feature-timing-paused.json"
+    with try_exclusive_file_lock(queue.with_suffix(".lock")) as alone:
+        if not alone:
+            raise SystemExit("another feature trial of this queue is running")
+        report = compare(roots, args.out.resolve(), args.group, native=args.native,
+                         pairs=args.pairs, size=args.size, batches=args.batches, features=args.feature,
+                         time_builds=args.time_builds, target=args.target, wait_limit=args.wait_limit,
+                         resume=args.resume.resolve(strict=True) if args.resume else None, queue=queue)
     if report["schema"] == trials.STOPPED:
         if report["result"]["reason"] in feature_resume.LOAD_STOPS:
             raise SystemExit(3)
