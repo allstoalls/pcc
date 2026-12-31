@@ -1,0 +1,149 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "Creating an instance of a list, tuple, dict or set subclass runs the general class call: argument containers, two method selections, two binders and the builtin's constructor over them. The per-class record of the plain constructor can also say that the first __new__ and __init__ are the builtin's. The call then makes the value from the caller's own argument slots and puts it into the new instance under one set of roots. A __new__ or __init__ of the program still runs, over the same direct constructor.",
+ "issue": 334,
+ "paths": [
+  "pcc/runtime/py/py_class_special.py",
+  "pcc/runtime/py/py_class_builtin_types.py",
+  "pcc/runtime/py/py_class_members.py"
+ ],
+ "commits": [
+  "441ea533624b72de5f27e0da5d640395339b5a12",
+  "3f6a657a5e3774163e933725d6ca739ede65ea4b"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "a8f6c95fb679414065b84f089c2d404a6daa0c57",
+   "trial": "441ea533624b72de5f27e0da5d640395339b5a12",
+   "workload": "int subclass, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 17015,
+   "after": 18262,
+   "verdict": "loss",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "Every class call with a __new__ searched the method tables of all bases to find whether a builtin base comes first. The next commit answers from the end of the resolution order."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "a8f6c95fb679414065b84f089c2d404a6daa0c57",
+   "trial": "3f6a657a5e3774163e933725d6ca739ede65ea4b",
+   "workload": "list subclass from a list of one item, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 6793,
+   "after": 2943,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "391 ns to 165 ns, CPython 78 ns and 1461 instructions."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "a8f6c95fb679414065b84f089c2d404a6daa0c57",
+   "trial": "3f6a657a5e3774163e933725d6ca739ede65ea4b",
+   "workload": "tuple subclass without arguments, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 21837,
+   "after": 2021,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "1432 ns to 120 ns, CPython 55 ns and 959 instructions."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "a8f6c95fb679414065b84f089c2d404a6daa0c57",
+   "trial": "3f6a657a5e3774163e933725d6ca739ede65ea4b",
+   "workload": "tuple subclass from a tuple of three, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 23648,
+   "after": 2832,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "1547 ns to 168 ns, CPython 68 ns and 1281 instructions."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "a8f6c95fb679414065b84f089c2d404a6daa0c57",
+   "trial": "3f6a657a5e3774163e933725d6ca739ede65ea4b",
+   "workload": "dict subclass from a dict of one item, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 39348,
+   "after": 4209,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "2791 ns to 246 ns, CPython 86 ns and 1616 instructions."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "a8f6c95fb679414065b84f089c2d404a6daa0c57",
+   "trial": "3f6a657a5e3774163e933725d6ca739ede65ea4b",
+   "workload": "dict subclass from one keyword argument, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 41321,
+   "after": 5222,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "3010 ns to 316 ns, CPython 100 ns and 1866 instructions."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "a8f6c95fb679414065b84f089c2d404a6daa0c57",
+   "trial": "3f6a657a5e3774163e933725d6ca739ede65ea4b",
+   "workload": "set subclass from a tuple of three, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 22160,
+   "after": 4323,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "1519 ns to 254 ns, CPython 91 ns and 1848 instructions."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "a8f6c95fb679414065b84f089c2d404a6daa0c57",
+   "trial": "3f6a657a5e3774163e933725d6ca739ede65ea4b",
+   "workload": "tuple subclass with its own __new__ over tuple.__new__, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 24985,
+   "after": 12709,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "1668 ns to 773 ns, CPython 130 ns and 2550 instructions."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "a8f6c95fb679414065b84f089c2d404a6daa0c57",
+   "trial": "3f6a657a5e3774163e933725d6ca739ede65ea4b",
+   "workload": "list subclass with its own __init__ over list.__init__, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 10924,
+   "after": 10933,
+   "verdict": "inconclusive",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 3026 instructions."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "a8f6c95fb679414065b84f089c2d404a6daa0c57",
+   "trial": "3f6a657a5e3774163e933725d6ca739ede65ea4b",
+   "workload": "plain class with its own __new__, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 14662,
+   "after": 14701,
+   "verdict": "inconclusive",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 1908 instructions."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "a8f6c95fb679414065b84f089c2d404a6daa0c57",
+   "trial": "3f6a657a5e3774163e933725d6ca739ede65ea4b",
+   "workload": "int subclass, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 17016,
+   "after": 17062,
+   "verdict": "inconclusive",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 1132 instructions."
+  }
+ ]
+}
