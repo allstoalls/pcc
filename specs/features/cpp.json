@@ -4690,7 +4690,7 @@
       "chapter_ids": [
         "dcl.dcl"
       ],
-      "scope": "Objects of a namespace that a function call or a constructor initializes, in the order of the unit. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "scope": "Objects of a namespace that a function call or a constructor initializes, in the order of the unit. A call of a function that is not constexpr makes the initialization dynamic, also when the unit has no definition of the function. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
       "tests": [
         "tests/cpp/test_cpp_internal_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
         "tests/cpp/test_cpp_internal_objects.py::test_reference_compiler_returns_the_same_value",
@@ -4702,8 +4702,12 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:1e0e1a41f47f58081bbbe27d6008bb1e0c15705eb3a3935d571134296e8063ee",
+        "source_revision": "sha256:f1a07bcd0d4cdf6ab3bb69b3ac1f68454088f3e3cfedb7c2e7dc62a1764b1d1f",
         "sources": [
+          {
+            "path": "pcc/frontends/cpp/constant_calls.py",
+            "sha256": "bedce0cf8f88a71a97d854e7aeefb1f760c9a428f11b9f5a6c377302aa079f15"
+          },
           {
             "path": "pcc/frontends/cpp/dynamic_initialization.py",
             "sha256": "1029e2cb9c7d38a4895b028e32afc91535cddaa62379d0640aeb8df06fa12364"

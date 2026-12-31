@@ -7,7 +7,7 @@ import pytest
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
-    REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
+    RECORDER, REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
 )
 from tests.cpp.owned_execution import TRAPPING_LIBRARY, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
@@ -197,6 +197,34 @@ int cpp_test_entry() {
   const E *all[] = {&a, &b, &c, &d, &e[0], &e[1], &late, &h, &sliced, &copy};
   for (const E *p : all) r = (r * 7 + p->a * 3 + int(p->b)) % 1000003;
   return r + order % 1000 * 1000 + seen * 100;
+}
+'''),
+    ('calls-of-functions-without-a-definition', 489334129, r'''
+#include <optional>
+#include <string>
+''' + RECORDER + r'''
+struct N { int v; N(int x) : v(x) {} N(const N &o) : v(o.v) {} ~N() {} int get() const { return v; } };
+struct M { int k; static N make(int); N same() const; const N &ref() const; static const N &shared(); };
+struct Z { int a; };
+N outer(int); const N &kept(); Z plain(); const Z &plain_ref();
+namespace env { std::optional<std::string> get(const char *name); }
+// Nothing here is a constant: the functions are not constexpr, and none has a definition yet.
+const bool set = env::get("GRPC").has_value();
+const int made = M::make(4).get(), result = outer(5).v, referred = kept().v, copied = plain().a, inside = plain_ref().a;
+M m{3};
+const int same = m.same().v, member = m.ref().v, common = M::shared().get();
+namespace env { std::optional<std::string> get(const char *name) { return std::string(name); } }
+N outer(int x) { return x; }
+const N &kept() { static N s(6); return s; }
+Z plain() { return Z{11}; }
+const Z &plain_ref() { static Z s{12}; return s; }
+N M::make(int x) { return N(x); }
+N M::same() const { return N(k + 5); }
+const N &M::ref() const { static N s(9); return s; }
+const N &M::shared() { static N s(7); return s; }
+int cpp_test_entry() {
+  printf("%d %d %d %d %d %d %d %d %d\n", set, made, result, referred, copied, inside, same, member, common);
+  return recorded();
 }
 '''),
 )

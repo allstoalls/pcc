@@ -360,7 +360,8 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
     # argument evaluation order, or repeat an effectful object expression.
     node = c_ast.StmtExpr(c_ast.Compound([temporary, *bound, call], coord), coord)
     fact = None
-    from pcc.frontends.cpp.constant_calls import call_fact, names_object
+    from pcc.frontends.cpp.constant_calls import call_fact, exclude, names_object
+    exclude(parser, selected)
     if (not isinstance(selected.dtype, ReferenceType) and not getattr(selected, "method_virtual", False)
             and names_object(parser, object_expression.node)):
         fact = call_fact(parser, selected, operands, coord)
@@ -420,11 +421,12 @@ def call_static_member(parser, group, arguments, coord, discarded_base=None, che
     node = c_ast.FuncCall(c_ast.ID(selected.c_name, coord), c_ast.ExprList(converted, coord), coord)
     if bound:
         node = c_ast.StmtExpr(c_ast.Compound([*bound, node], coord), coord)
+    from pcc.frontends.cpp.constant_calls import call_fact, exclude
+    exclude(parser, selected)
     fact = None
     if not isinstance(selected.dtype, ReferenceType) and (
             discarded_base is None or isinstance(discarded_base, c_ast.UnaryOp) and discarded_base.op == "&"
             and isinstance(discarded_base.expr, c_ast.ID)):  # Naming an object is no obstacle, reading one is.
-        from pcc.frontends.cpp.constant_calls import call_fact
         fact = call_fact(parser, selected, operands, coord)
     if discarded_base is not None:
         node = c_ast.ExprList([discarded_base, node], coord)

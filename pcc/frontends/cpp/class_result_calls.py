@@ -77,7 +77,9 @@ def selected_call(parser, selected, converted_arguments, coord,
     evaluated or already packed into converted_arguments. Builder sequences it
     exactly once before the explicit arguments when materialized.
     """
+    from pcc.frontends.cpp.constant_calls import exclude
     from pcc.frontends.cpp.parser import Expression
+    exclude(parser, selected)
     plan = CallResultPlan(parser, selected, converted_arguments, coord,
                           object_expression, discarded_object, temporaries, virtual)
     result = Expression(plan, plan.source_type)

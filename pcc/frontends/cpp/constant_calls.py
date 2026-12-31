@@ -155,6 +155,12 @@ def _argument_fact(parser, argument, parameter, coord):
     return unmodeled(dtype, "an argument of class type has no modeled constant value", coord)
 
 
+def exclude(parser, selected):
+    """Note for the evaluation of the lowered code that [expr.const]/2.2 excludes a call of `selected`."""
+    if not constexpr(selected):
+        parser.lowered.excluded[selected.c_name] = NOT_CONSTEXPR_CALL
+
+
 def call_fact(parser, selected, arguments, coord):
     """The fact of a call of `selected` with these converted-to-be arguments."""
     dtype = unqualified(selected.dtype)

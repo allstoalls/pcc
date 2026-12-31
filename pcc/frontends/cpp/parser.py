@@ -4977,8 +4977,9 @@ class CppParser:
         if bound:
             call = c_ast.StmtExpr(c_ast.Compound([*bound, call], coord), coord)
         fact = None
+        from pcc.frontends.cpp.constant_calls import call_fact, exclude
+        exclude(self, selected)
         if callee is None and not isinstance(dtype, ReferenceType):
-            from pcc.frontends.cpp.constant_calls import call_fact
             fact = call_fact(self, selected, operands, coord)
         return call_result(call, selected.dtype, coord, allow_class=ordinary_class_result_context(self),
                            selected=selected, constant_fact=fact)
