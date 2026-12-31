@@ -296,7 +296,7 @@ def _projection_state(budget):
     source = native.OwnedMergedSourceView((obj.Section(
         "__text", "__TEXT", data=b"\xc0\x03\x5f\xd6", align_log2=2,
         flags=obj.TEXT_SECTION_FLAGS, symbols=(obj.TextSymbol("_main", 0),),
-    ),))
+    ),), compact_budget=budget)
     return output._OwnedOutput(source, budget, ())
 
 
