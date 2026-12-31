@@ -3262,34 +3262,59 @@ def _is_instance_tag(tag: int) -> int:
     return 0
 
 
+def _raise_count_error(prefix, count: int, suffix) -> None:
+    """TypeError ``<prefix><count><suffix>``, a text of less than 90 bytes."""
+    message = stack_alloc(96)
+    length: int = _cstr_append(message, 0, prefix)
+    digits = stack_alloc(24)
+    index: int = 0
+    if count == 0:
+        store_i8(digits, 0, 48)
+        index = 1
+    while count > 0:
+        store_i8(digits, index, 48 + count % 10)
+        count = count // 10
+        index = index + 1
+    while index > 0:
+        index = index - 1
+        store_i8(message, length, load_i8(digits, index))
+        length = length + 1
+    length = _cstr_append(message, length, suffix)
+    store_i8(message, length, 0)
+    py_raise_owned(py_exc_new(3, message))
+
+
+def _function_type_error(args, nargs: int, kwargs, nkwargs: int):
+    """function(code, globals, ...) where nothing makes code objects: the
+    TypeError about the first wrong argument."""
+    code = null()
+    if nargs > 0:
+        code = py_tuple_get(args, 0)
+    elif nkwargs != 0:
+        key = py_str_new(cstr("code"), 4)
+        code = py_dict_get(kwargs, key)
+        py_decref(key)
+    if ptr_is_null(code) != 0:
+        py_raise_owned(py_exc_new(3, cstr("function() missing required argument 'code' (pos 1)")))
+        return null()
+    count: int = nargs + nkwargs
+    if count == 1:
+        py_raise_owned(py_exc_new(3, cstr("function() missing required argument 'globals' (pos 2)")))
+    elif count > 6:
+        _raise_count_error(cstr("function() takes at most 6 arguments ("), count, cstr(" given)"))
+    else:
+        py_raise_argument_error(cstr("function() argument 'code' must be code, not "), code)
+    py_decref(code)
+    return null()
+
+
 def _method_type_call(args, nargs: int, nkwargs: int):
     """types.MethodType(function, instance): bind ``function`` to ``instance``."""
     if nkwargs != 0:
         py_raise_owned(py_exc_new(3, cstr("method() takes no keyword arguments")))
         return null()
     if nargs != 2:
-        message = stack_alloc(64)
-        prefix = cstr("method expected 2 arguments, got ")
-        length: int = 0
-        while load_i8(prefix, length) != 0:
-            store_i8(message, length, load_i8(prefix, length))
-            length = length + 1
-        digits = stack_alloc(24)
-        count: int = 0
-        value: int = nargs
-        if value == 0:
-            store_i8(digits, 0, 48)
-            count = 1
-        while value > 0:
-            store_i8(digits, count, 48 + value % 10)
-            value = value // 10
-            count = count + 1
-        while count > 0:
-            count = count - 1
-            store_i8(message, length, load_i8(digits, count))
-            length = length + 1
-        store_i8(message, length, 0)
-        py_raise_owned(py_exc_new(3, message))
+        _raise_count_error(cstr("method expected 2 arguments, got "), nargs, cstr(""))
         return null()
     # No allocation separates these reads from the bind call, which roots
     # its borrowed operands itself; the tuple keeps both alive meanwhile.
@@ -9422,11 +9447,7 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
             function_new = py_class_lookup(callable, cstr("__new__"))
             if ptr_is_null(function_new) == 0:  # _types is linked
                 return _class_call_new_method(function_new, callable, args, kwargs)
-            if nargs == 0 and nkwargs == 0:
-                py_raise_owned(py_exc_new(3, cstr("function() missing required argument 'code' (pos 1)")))
-            else:
-                py_raise_owned(py_exc_new(3, cstr("function() argument 'code' must be code")))
-            return null()
+            return _function_type_error(args, nargs, kwargs, nkwargs)
         if ptr_eq(callable, global_load_ptr("pcc_type_cls_method")) != 0:
             return _method_type_call(args, nargs, nkwargs)
         descriptor_tag: int = py_builtin_type_class_tag(callable)

@@ -357,6 +357,26 @@ def module_value_binding_names(body) -> set:
     return out
 
 
+def module_function_names(body) -> set:
+    """Module-scope names that a ``def`` statement binds.
+
+    As a class base such a name holds a value too: a function that no class
+    statement accepts, or what its decorator made of it.
+    """
+    from pcc.frontends.python.py_ast import ClassDef as _ClassDef, FuncDef as _FuncDef
+
+    names: set = set()
+    pending = [body]
+    while pending:
+        for stmt in pending.pop():
+            if _closed_world_is_node(stmt, _FuncDef):
+                names.add(_py_ast_field_value(stmt, "name", ""))
+            elif not _closed_world_is_node(stmt, _ClassDef):
+                for field in ("body", "else_body", "finally_body", "handlers"):
+                    pending.append(_py_ast_field_value(stmt, field, ()))
+    return names
+
+
 def function_declared_module_names(body) -> set:
     """Names that functions and classes declare ``global`` and may rebind."""
     counts: dict = {}

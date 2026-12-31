@@ -123,17 +123,57 @@ _add_class_method(CodeType, "__replace__", _code_replace)
 # --- function -----------------------------------------------------------------
 
 
-def _function_new(cls, code, globals, name=None, argdefs=None, closure=None, kwdefaults=None):
+def _argument_type(value):
+    """How the message about a wrong argument names its type."""
+    return "None" if value is None else type(value).__name__
+
+
+_FUNCTION_PARAMETERS = ("code", "globals", "name", "argdefs", "closure", "kwdefaults")
+
+
+def _function_arguments(args, kwargs):
+    """The six arguments of the constructor, in the order in which CPython
+    finds what is wrong with them."""
+    count = len(args)
+    given = count + len(kwargs)
+    if given > 6:
+        raise TypeError(f"function() takes at most 6 {'' if args else 'keyword '}arguments ({given} given)")
+    values = [*args, None, None, None, None, None, None][:6]
+    for at in range(count, 6):
+        name = _FUNCTION_PARAMETERS[at]
+        if name in kwargs:
+            values[at] = kwargs[name]
+        elif at < 2:
+            raise TypeError(f"function() missing required argument '{name}' (pos {at + 1})")
+    for key in kwargs:
+        if key not in _FUNCTION_PARAMETERS:
+            raise TypeError(f"function() got an unexpected keyword argument '{key}'")
+        at = _FUNCTION_PARAMETERS.index(key)
+        if at < count:
+            raise TypeError(f"argument for function() given by name ('{key}') and position ({at + 1})")
+    return values
+
+
+def _function_new(cls, *args, **kwargs):
     """Create a function object. ``code`` must be the code of a compiled
     function, whose names stay those of its own module."""
+    if not isinstance(cls, type):
+        raise TypeError(f"function.__new__(X): X is not a type object ({type(cls).__name__})")
+    if cls is not FunctionType:
+        raise TypeError(f"function.__new__({cls.__name__}): {cls.__name__} is not a subtype of function")
+    code, globals, name, argdefs, closure, kwdefaults = _function_arguments(args, kwargs)
     if not isinstance(code, CodeType):
-        raise TypeError("function() argument 'code' must be code, not " + type(code).__name__)
+        raise TypeError("function() argument 'code' must be code, not " + _argument_type(code))
     if not isinstance(globals, dict):
-        raise TypeError("function() argument 'globals' must be dict, not " + type(globals).__name__)
+        raise TypeError("function() argument 'globals' must be dict, not " + _argument_type(globals))
     if name is not None and not isinstance(name, str):
         raise TypeError("arg 3 (name) must be None or string")
     if argdefs is not None and not isinstance(argdefs, tuple):
         raise TypeError("arg 4 (defaults) must be None or tuple")
+    if closure is None and code.co_freevars:
+        raise TypeError("arg 5 (closure) must be tuple")
+    if closure is not None and not isinstance(closure, tuple):
+        raise TypeError("arg 5 (closure) must be None or tuple")
     if kwdefaults is not None and not isinstance(kwdefaults, dict):
         raise TypeError("arg 6 (kwdefaults) must be None or dict")
     function = _function_from_code(code, argdefs, closure, kwdefaults)
@@ -144,6 +184,11 @@ def _function_new(cls, code, globals, name=None, argdefs=None, closure=None, kwd
     return function
 
 
+def _function_parameters(cls, code, globals, name=None, argdefs=None, closure=None, kwdefaults=None):
+    """What inspect.signature shows of ``_function_new``."""
+
+
+_function_new.__wrapped__ = _function_parameters
 _set_class_attribute(FunctionType, "__new__", staticmethod(_function_new))
 _add_class_method(FunctionType, "__new__", _function_new)
 

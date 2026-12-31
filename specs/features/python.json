@@ -4940,6 +4940,53 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.function-class-bases",
+      "title": "Names of functions as class bases",
+      "chapter_ids": [
+        "compound.class-definitions",
+        "datamodel.class-creation"
+      ],
+      "scope": "A name that a function statement binds, decorated or not, can be a class base in its own module and in a module that imports it. The object that the name holds decides at run time: __mro_entries__ runs, and a plain function gives the error of the function type. That constructor checks its arguments in the order of CPython and with its messages, without the suggestion of a similar keyword. A code object still runs with the globals of its own module, and other globals raise NotImplementedError. Programs match CPython on macOS arm64. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/python/test_function_class_bases.py::test_cpython_reference",
+        "tests/python/test_function_class_bases.py::test_native_program",
+        "tests/python/test_function_class_bases.py::test_functions_of_a_module"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a80fff0d0450fbaae4caf0bac16d42b1ecd97bec0bdc4ddd10ba2251079929cc",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/class_gen.py",
+            "sha256": "d97039a75e37cd4310044e2cfd7bcf6fbaa3c763491242b982ced61feccbd42a"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_context.py",
+            "sha256": "dcf27a0ace977041d16818267c487cb5a31fcdace5babad2e1d0e2782e621b81"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_exports.py",
+            "sha256": "7b1388c24e7f36e24065217f885a9b38e14c8011aadaaf500f1e43093847c6f3"
+          },
+          {
+            "path": "pcc/runtime/py/py_code_object.py",
+            "sha256": "de1dd54cd5c7bc7c395ed7e45b3e1313cdd77117219e0a289f749e36f1fc47cf"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
+            "sha256": "4060f6394bdd18bbf8eb987f9a5dcabeaa20f31261b8a269df55e84f7993930f"
+          },
+          {
+            "path": "pcc/stdlib/_types.py",
+            "sha256": "8227108b2348a2e221040f2b08a804526c7937ffcd7c50d6ec705ac484fc883e"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

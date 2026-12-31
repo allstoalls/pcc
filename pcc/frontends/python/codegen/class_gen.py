@@ -2360,6 +2360,7 @@ class ClassLowering:
         # Module-scope names bound by value statements; see
         # _module_runtime_base_flags.
         self._module_value_names = None
+        self._class_base_values = None
         self._module_binding_counts = None
         self._module_bound_names = None
         self._module_import_origins = None
@@ -2410,8 +2411,14 @@ class ClassLowering:
 
     def _base_value_names(self):
         """The module's names that hold a value when a class header reads
-        them, those of an import that this compile does not provide too."""
-        value_names = self.module_value_names()
+        them, those of a function statement and of an import that this
+        compile does not provide too."""
+        value_names = self._class_base_values
+        if value_names is None:
+            from pcc.frontends.python.pipeline_exports import module_function_names
+
+            value_names = self.module_value_names() | module_function_names(self.parent.ast_module.body)
+            self._class_base_values = value_names
         imported = self.parent._run_time_import_name_set()
         return value_names | imported if imported else value_names
 
@@ -2449,7 +2456,7 @@ class ClassLowering:
         if not exports:
             return False
         export = exports.get(qualified[separator + 1:])
-        return isinstance(export, dict) and export.get("kind") == "module_global"
+        return isinstance(export, dict) and export.get("kind") in ("module_global", "function")
 
     def _base_names_unlisted_value(self, base, statement) -> bool:
         """True when a base comes from a compiled module whose declarations
@@ -3140,7 +3147,7 @@ class ClassLowering:
                     base_info = self._declare_exported_class(export, base.name)
                     base = Name(base.span, base.ty, base_info.name)
                     changed = True
-                elif exported.get("kind") == "module_global":
+                elif exported.get("kind") in ("module_global", "function"):
                     runtime_attributes.append(len(bases))
                 else:
                     raise ClassLoweringError("native class base is not a class: " + module_name + "." + base.name)

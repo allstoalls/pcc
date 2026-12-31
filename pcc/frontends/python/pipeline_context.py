@@ -44,6 +44,7 @@ from pcc.frontends.python.pipeline_exports import (
     has_semantic_native_decorator,
     export_dataclass_factory_default, dataclass_field_flags, dataclass_kw_only, dataclass_marker, dataclass_spec_text,
     module_import_origins,
+    module_function_names,
     module_value_binding_names,
     structural_class_names,
     runtime_base_flags,
@@ -326,6 +327,7 @@ def build_closed_world_context(
         module_value_names = module_value_binding_names(ast_body)
         import_origins = module_import_origins(ast_body)
         rebound_names = module_value_names | top_level_class_names
+        base_value_names = module_value_names | module_function_names(ast_body)
         annotation_modules = annotation_module_bindings(ast_mod)
         module_protocol_names, module_record_names = structural_class_names(ast_mod, annotation_modules)
         rebound_bases = rebound_names | top_level_func_names
@@ -1252,7 +1254,7 @@ def build_closed_world_context(
             # A run-time base value, or a base built from one, gives the
             # class an instance layout known only when its statement runs.
             runtime_layout = False
-            for runtime_base in runtime_base_flags(written_bases, module_value_names, top_level_class_names):
+            for runtime_base in runtime_base_flags(written_bases, base_value_names, top_level_class_names):
                 if runtime_base:
                     runtime_layout = True
             for base in stmt_bases:
