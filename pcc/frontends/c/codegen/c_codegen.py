@@ -2173,6 +2173,8 @@ class CCodeGenerator(
 
         decoded = aarch64_scalar_minmax(node, str(self.module.triple))
         if decoded is None:
+            if str(self.module.triple).startswith(("aarch64-", "arm64-")):
+                return self._codegen_aarch64_asm_block(node)
             raise CodegenError(f"{node.coord}: inline assembly templates are not implemented for this form")
         operation, single, reverse = decoded
         dtype = _float if single else _double
@@ -2190,6 +2192,85 @@ class CCodeGenerator(
         if self._volatile_function and self._is_volatile_lvalue(output):
             self._mark_volatile_slot(address)
         self._safe_store(self.builder.call(intrinsic, values), address)
+        return None, None
+
+    def _codegen_aarch64_asm_block(self, node):
+        """Call the function that c_asm_blocks.py assembles from the template."""
+        from hashlib import sha256
+        from pcc.frontends.c.codegen.c_asm_blocks import UnsupportedBlock, assemble, operands
+
+        def refuse(message):
+            raise CodegenError(f"{node.coord}: inline assembly templates are not implemented for this form: {message}")
+        try:
+            found, sources = operands([(self._asm_text(text), name) for text, _, name in node.outputs],
+                                      [(self._asm_text(text), name) for text, _, name in node.inputs])
+        except UnsupportedBlock as error:
+            refuse(error)
+        area = self._alloca_in_entry(ir.ArrayType(int64_t, 2 * max(len(found), 1)), "asm.operands")
+
+        def place(index, dtype):
+            pointer = self.builder.gep(area, [ir.Constant(int64_t, 0), ir.Constant(int64_t, 2 * index)], inbounds=True)
+            return self.builder.bitcast(pointer, ir.PointerType(dtype))
+
+        def put(index, value):
+            operand, dtype = found[index], value.type
+            if operand.kind == "vector":
+                size = self._ir_type_size(dtype)
+                if isinstance(dtype, (ir.IntType, ir.PointerType)) or size not in (4, 8, 16):
+                    refuse("a vector register needs a floating-point or vector operand")
+                operand.size = size
+            elif isinstance(dtype, ir.PointerType):
+                value = self.builder.ptrtoint(value, int64_t)
+            elif isinstance(dtype, ir.IntType) and dtype.width <= 64:
+                value = self._implicit_convert(value, int64_t)
+            else:
+                refuse("a general register needs an integer or pointer operand")
+            self.builder.store(value, place(index, value.type))
+        addresses = [self._codegen_lvalue_address(expression) for _, expression, _ in node.outputs]
+        for index, (address, (_, expression, _)) in enumerate(zip(addresses, node.outputs)):
+            operand, dtype = found[index], address.type.pointee
+            if operand.kind == "memory":
+                self.builder.store(self.builder.ptrtoint(address, int64_t), place(index, int64_t))
+                continue
+            if operand.kind == "vector":
+                operand.size = self._ir_type_size(dtype)
+            if (operand.size not in (4, 8, 16) if operand.kind == "vector" else not (
+                    isinstance(dtype, ir.PointerType) or isinstance(dtype, ir.IntType) and dtype.width <= 64)):
+                refuse("this type of an output operand is not implemented")
+            if self._asm_text(node.outputs[index][0]).startswith("+"):
+                put(index, self.codegen(expression)[0] if isinstance(expression, c_ast.ID) else self._safe_load(address))
+        names = {name: index for index, (_, _, name) in enumerate(node.outputs) if name}
+        names.update(enumerate([*range(len(node.outputs)), *sources]))
+        for index, (_, expression, name) in zip(sources, node.inputs):
+            if found[index].kind == "memory":
+                address = self._codegen_lvalue_address(expression)
+                self.builder.store(self.builder.ptrtoint(address, int64_t), place(index, int64_t))
+            else:
+                put(index, self._decay_array_value_to_pointer(self.codegen(expression)[0]))
+            if name:
+                names[name] = index
+        try:
+            words, alignment = assemble(self._asm_text(node.template), found, names,
+                                        [self._asm_text(text) for text in node.clobbers],
+                                        target_os_name(str(self.module.triple)) in ("darwin", "ios"))
+        except UnsupportedBlock as error:
+            refuse(error)
+        symbol = "__pcc_asm_" + sha256(repr((words, alignment)).encode()).hexdigest()[:24]
+        code = self.module.globals.get(symbol)
+        if code is None:
+            code = ir.GlobalVariable(self.module, ir.ArrayType(int32_t, len(words)), symbol)
+            code.initializer = ir.Constant(code.value_type, [ir.Constant(int32_t, word) for word in words])
+            code.global_constant, code.linkage, code.align = True, "internal", 1 << alignment
+            from pcc.backend.macho_spec import ASM_BLOCK_SECTION
+            code.section = ",".join(ASM_BLOCK_SECTION)
+        function = ir.PointerType(ir.FunctionType(ir.VoidType(), [voidptr_t]))
+        self.builder.call(self.builder.bitcast(code, function), [self.builder.bitcast(area, voidptr_t)])
+        for index, (address, (_, expression, _)) in enumerate(zip(addresses, node.outputs)):
+            if found[index].kind == "memory":
+                continue
+            if self._volatile_function and self._is_volatile_lvalue(expression):
+                self._mark_volatile_slot(address)
+            self._safe_store(self.builder.load(place(index, address.type.pointee)), address)
         return None, None
 
     def _codegen_x86_64_cpuid(self, node, leaf, subleaf, results):

@@ -135,6 +135,8 @@ def explicit_global_section(global_: GlobalDef) -> str | None:
     if len(sections) > 1 or match is None:
         raise BackendUnavailable("unsupported section attribute on " + global_.name + ": " + repr(sections))
     parts = [part.strip() for part in match.group(1).split(",")]
+    if tuple(parts) == ASM_BLOCK_SECTION and global_.is_internal and global_.is_constant:
+        return ",".join(parts) + ",regular,pure_instructions"
     if len(parts) != 2 or not is_user_data_section(parts[0], parts[1]):
         raise BackendUnavailable(
             "self-aarch64-darwin places a section attribute only in a plain __DATA,<name> section, got "
@@ -170,9 +172,10 @@ def emit_globals(
                 raise BackendUnavailable("self-aarch64 constructor tables take no section attribute")
             lines.extend(_emit_global_ctors(global_, module_symbols))
             continue
-        if has_section and is_aarch64_linux_triple(module_symbols.target_triple):
-            raise BackendUnavailable("self-aarch64-linux does not place a section attribute yet: " + global_.name)
         explicit_section = explicit_global_section(global_)
+        if (has_section and is_aarch64_linux_triple(module_symbols.target_triple)
+                and not explicit_section.startswith(",".join(ASM_BLOCK_SECTION))):
+            raise BackendUnavailable("self-aarch64-linux does not place a section attribute yet: " + global_.name)
         if explicit_section is not None:
             section = ".section " + explicit_section
         else:

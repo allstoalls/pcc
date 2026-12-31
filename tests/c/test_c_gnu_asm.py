@@ -3,8 +3,8 @@
 GCC manual, "Extended Asm" and "Asm Labels". The owned path used to erase
 asm by macro and by a text pass, which also dropped real instruction
 templates and the assignments an empty template's tied operands perform. An
-empty template becomes the C it means (c_asm) before AST passes. AArch64
-scalar FMIN/FMAX follow Arm ARM floating-point data processing (two source)
+empty template becomes the C it means (c_asm) before AST passes. Other AArch64
+templates are assembled by pcc. Scalar FMIN/FMAX follow Arm ARM floating-point data processing (two source)
 and GCC's AArch64 operand modifiers. An asm label on a
 file-scope extern object declaration names the assembler symbol it refers to
 exactly (no Mach-O '_'), so a label that spells a C object's symbol reaches
@@ -12,6 +12,7 @@ that object, as with clang. External function declarations use the same raw
 symbol convention; definitions and block-scope labels are explicit gaps.
 """
 import os
+import platform
 import re
 import shutil
 import subprocess
@@ -280,13 +281,139 @@ def test_scalar_minmax_propagates_nan_in_ir(target):
             assert f"call {ty} ({ty}, {ty}) @llvm.{op}.{suffix}" in ir
 
 
+# GCC manual, "Extended Asm": a template with register and memory operands is
+# assembled by pcc (c_asm_blocks.py, arm64_asm_forms.py) into a function of the
+# module. Matching and read-write operands, early clobbers, named operands,
+# local labels, alignment, the modifiers of the AArch64 family and clobbered
+# callee-saved registers keep their meaning.
+BLOCKS = """
+typedef unsigned long long u64;
+static int digits(u64 v) { u64 n; __asm__("clz %[n], %[v]\\n" : [n] "=r"(n) : [v] "r"(v)); return 9 - (63 - (int)n) / 7; }
+/* A computed jump into a row of pairs of instructions, as upb writes a varint. */
+static char *encode(char *p, u64 v) {
+    u64 skip = digits(v), at, mask;
+    p += skip;
+    __asm__ volatile("adr %[at], 0f\\n" "add %[at], %[at], %[skip], lsl #" "3\\n" "mov %w[mask], #0x80\\n" "br %[at]\\n"
+        ".p2align " "3\\n" "0:\\n"
+        "orr %[at], %[mask], %[v], lsr #56\\n strb %w[at], [%[p], #8]\\n orr %[at], %[mask], %[v], lsr #49\\n strb %w[at], [%[p], #7]\\n"
+        "orr %[at], %[mask], %[v], lsr #42\\n strb %w[at], [%[p], #6]\\n orr %[at], %[mask], %[v], lsr #35\\n strb %w[at], [%[p], #5]\\n"
+        "orr %[at], %[mask], %[v], lsr #28\\n strb %w[at], [%[p], #4]\\n orr %w[at], %w[mask], %w[v], lsr #21\\n strb %w[at], [%[p], #3]\\n"
+        "orr %w[at], %w[mask], %w[v], lsr #14\\n strb %w[at], [%[p], #2]\\n orr %w[at], %w[mask], %w[v], lsr #7\\n strb %w[at], [%[p], #1]\\n"
+        "orr %w[at], %w[v], #0x80\\n strb %w[at], [%[p]]\\n"
+        : [at] "=&r"(at), [mask] "=&r"(mask) : [v] "r"(v), [p] "r"(p), [skip] "r"(skip) : "memory");
+    p[9 - skip] = v >> 7 * (9 - skip);
+    return p;
+}
+static u64 decode(const char *p, int *n) { u64 v = 0; for (*n = 0; ; ++*n) { v |= (u64)(p[*n] & 127) << 7 * *n; if (!(p[*n] & 128)) return v; } }
+static int gcd(int a, int b) {
+    int t;
+    __asm__("1: cbz %w1, 2f\\n\\tsdiv %w2, %w0, %w1\\n\\tmsub %w2, %w2, %w1, %w0\\n\\tmov %w0, %w1\\n\\tmov %w1, %w2\\n\\tb 1b\\n2:"
+        : "+r"(a), "+r"(b), "=&r"(t) : : "cc");
+    return a;
+}
+static double mix(double a, float b) {
+    double r; float s;
+    __asm__("fmul %d0, %d2, %d2 // a square\\n fadd %s1, %s3, %s3" : "=&w"(r), "=&w"(s) : "w"(a), "w"(b));
+    return r + s;
+}
+static int memory(int *p, short *q) {
+    int old;
+    __asm__ volatile("ldr %w0, %1\\n add %w0, %w0, #1\\n str %w0, %1\\n ldrh w9, %2\\n add %w0, %w0, w9"
+        : "=&r"(old), "+m"(*p) : "Q"(*q) : "w9", "memory");
+    return old;
+}
+static long saved(long a) {
+    long r;
+    __asm__("mov x19, %1\\n mov x28, #5\\n add %0, x19, x28\\n mov x30, #0\\n fmov d8, x30"
+        : "=r"(r) : "r"(a) : "x19", "x28", "lr", "d8", "cc");
+    return r;
+}
+static int tied(int x, const char *s) {
+    unsigned char c = 250; char *e;
+    __asm__("add %w0, %w0, %w2" : "=r"(x) : "0"(x), "r"(-3));
+    __asm__("add %w[c], %w[c], #10" : [c] "+r"(c));
+    __asm__("sub %0, %1, #-2" : "=r"(e) : "r"(s));
+    return x * 1000 + c * 10 + *e - 'a';
+}
+int main(void) {
+    u64 v[] = {128, 300, 1ull << 21, 0xdeadbeefull, 0x123456789abcdefull, ~0ull, 1ull << 63}, back;
+    double keep = 2.25; int m = 41, n; short q = 1000;
+    for (int i = 0; i < 7; i++) { char text[12]; char *at = encode(text, v[i]); back = decode(at, &n); if (back != v[i] || at + n + 1 != text + 10) return i + 1; }
+    if (gcd(1071, 462) != 21) return 11;
+    if (mix(1.5, 2.25f) * keep != 15.1875) return 12;
+    if (memory(&m, &q) != 1042 || m != 42) return 13;
+    if (saved(37) != 42) return 14;
+    if (tied(10, "abc") != 7042) return 15;
+    return 42;
+}
+"""
+
+
+@pytest.mark.pcc_gate(machines=("arm64", "aarch64"))
+def test_aarch64_templates_with_operands_native():
+    assert CEvaluator(backend="self").evaluate(BLOCKS, use_compile_cache=False) == 42
+
+
+@pytest.mark.parametrize("target", ["arm64-apple-darwin", "aarch64-unknown-linux-gnu"])
+def test_aarch64_templates_are_code_of_the_object(target):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    ir = _compile_asm(BLOCKS, target)
+    image = emit_owned_object(ir, target)
+    # clz x1, x2; br x1; msub w3, w3, w2, w1 with the registers of these operands.
+    for word in (0xDAC01041, 0xD61F0020, 0x1B028463):
+        assert word.to_bytes(4, "little") in image
+    assert _compile_asm(BLOCKS, target).count("@__pcc_asm_") == ir.count("@__pcc_asm_")
+
+
+@pytest.mark.parametrize("statement,word", [
+    ('double d = a, e = b; asm("fmin %d0, %d1, %d2" : "+w"(d) : "w"(d), "w"(e)); r = d', 0x1E625820),
+    ('double d = a, e = b; asm("fmax %d0, %d1, %d2" : "=w"(d) : "w"(d), "w"(e) : "memory"); r = d', 0x1E624820),
+    ('double d = a, e = b; asm volatile("fmax %d0, %d1, %d2" : "=w"(d) : "w"(d), "w"(e)); r = d', 0x1E624820),
+    ('double d = a, e = b; asm("fmin %d0, %d1, %d2\\n nop" : "=w"(d) : "w"(d), "w"(e)); r = d', 0x1E625820),
+    ('asm("mrs %0, cntpct_el0" : "=r"(r))', 0xD53BE021),
+    ('asm("isb\\n mrs %0, cntvct_el0" : "=r"(r))', 0xD53BE041),
+])
+def test_forms_outside_the_intrinsics_are_assembled(statement, word):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    ir = _compile_asm("long f(long a, long b) { long r = 0; " + statement + "; return r; }", "arm64-apple-darwin")
+    assert word.to_bytes(4, "little") in emit_owned_object(ir, "arm64-apple-darwin")
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(machines=("arm64", "aarch64"), probe=lambda: reference_compiler() is not None)
+def test_aarch64_templates_match_reference(tmp_path):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    target = "arm64-apple-darwin" if platform.system() == "Darwin" else "aarch64-unknown-linux-gnu"
+    unit, image = tmp_path / "blocks.c", tmp_path / "blocks.o"
+    unit.write_text(BLOCKS)
+    image.write_bytes(emit_owned_object(_compile_asm(BLOCKS, target), target))
+    for name, inputs in (("reference", [str(unit), "-std=gnu11", "-O2", "-w"]), ("owned", [str(image)])):
+        subprocess.run([reference_compiler(), *inputs, "-o", str(tmp_path / name)], check=True, timeout=60)
+        assert subprocess.run([str(tmp_path / name)], timeout=30).returncode == 42
+
+
+@pytest.mark.parametrize("statement", [
+    'asm("add %0, %1, %2" : "=r"(r) : "r"(a), "i"(4))',
+    'asm("add %0, %1, %w2, uxtw" : "=r"(r) : "r"(a), "r"(b))',
+    'asm("cmp %0, %1, lsl #3" : "+r"(r) : "r"(a) : "cc")',
+    'asm("add %w0, %1, %2" : "=r"(r) : "r"(a), "r"(b))',
+    'asm("ret %0" : "=r"(r))',
+    'asm("bl helper" : "=r"(r))',
+    'asm("adrp %0, symbol" : "=r"(r))',
+    'asm("mov %0, %1" : "=r"(r) : "w"(a))',
+    'asm("mov %0, %7" : "=r"(r) : "r"(a))',
+    'asm("mov %q0, %1" : "=r"(r) : "r"(a))',
+    'asm("mov %0, #1; mov %0, #2" : "=r"(r) : : "x99")',
+    'asm(".quad 0" : "=r"(r))',
+])
+def test_unmodeled_aarch64_templates_are_rejected(statement):
+    with pytest.raises(CodegenError, match="inline assembly templates are not implemented for this form"):
+        _compile_asm("long f(long a, long b) { long r = 0; " + statement + "; return r; }", "aarch64-unknown-linux-gnu")
+
+
 @pytest.mark.parametrize("template", [
     'asm("fmin %d0, %s1, %d2" : "=w"(r) : "w"(a), "w"(b))',
-    'asm("fmin %d0, %d1, %d2" : "+w"(r) : "w"(a), "w"(b))',
-    'asm("fmax %d0, %d1, %d2" : "=w"(r) : "w"(a), "w"(b) : "memory")',
-    'asm volatile("fmax %d0, %d1, %d2" : "=w"(r) : "w"(a), "w"(b))',
     'asm("fmin %d0, %d1, %d[bad]" : "=w"(r) : "w"(a), "w"(b))',
-    'asm("fmin %d0, %d1, %d2; nop" : "=w"(r) : "w"(a), "w"(b))',
     'asm("fmin %s0, %s1, %s2" : "=w"(r) : "w"(a), "w"(b))',
 ])
 def test_unmodeled_scalar_asm_is_rejected(template):
@@ -411,15 +538,25 @@ def test_aarch64_counter_moves_forward():
 
 
 @pytest.mark.parametrize("template,message", [
-    ('asm("mrs %0, cntpct_el0" : "=r"(v))', "inline assembly templates"),
     ('asm("mrs %1, cntvct_el0" : "=r"(v))', "inline assembly templates"),
-    ('asm("isb; mrs %0, cntvct_el0" : "=r"(v))', "inline assembly templates"),
     ('asm("mrs %0, cntvct_el0" : "=m"(v))', "inline assembly templates"),
     ('asm("mrs %0, cntvct_el0" : "=r"(n))', "64-bit integer"),
 ])
 def test_other_system_register_reads_are_explicit_gaps(template, message):
     with pytest.raises(CodegenError, match=message):
         _compile_asm("void f(void) { long v; int n; " + template + "; }", "arm64-apple-darwin")
+
+
+@pytest.mark.parametrize("target", ["arm64-apple-darwin", "arm64-apple-ios17.0", "arm64-apple-ios17.0-simulator"])
+def test_apple_targets_reserve_x18_and_separate_statements_alike(target):
+    from pcc.backend.owned_object_emit import emit_owned_object
+    ir = _compile_asm('long f(long a) { asm("add %0, %0, #1 %% add %0, %0, #2" : "+r"(a)); return a; }', target)
+    linux = _compile_asm('long f(long a) { asm("add %0, %0, #1; add %0, %0, #2" : "+r"(a)); return a; }',
+                         "aarch64-unknown-linux-gnu")
+    symbol = "__pcc_asm_"
+    assert ir.split(symbol)[1][:24] == linux.split(symbol)[1][:24] and emit_owned_object(ir, target)
+    with pytest.raises(CodegenError, match="x18"):
+        _compile_asm('void f(void) { asm("nop" : : : "x18"); }', target)
 
 
 def test_counter_read_requires_aarch64():

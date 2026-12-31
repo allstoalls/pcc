@@ -41,6 +41,7 @@ from .self_backend_value_arena import CompilerIntArena
 
 _SECTION_FLAGS = {
     ("__TEXT", "__text", "regular,pure_instructions"): TEXT_SECTION_FLAGS,
+    (*spec.ASM_BLOCK_SECTION, "regular,pure_instructions"): TEXT_SECTION_FLAGS,
     ("__TEXT", "__cstring", "cstring_literals"): CSTRING_SECTION_FLAGS,
     ("__TEXT", "__const", ""): DATA_SECTION_FLAGS,
     ("__DATA", "__data", ""): DATA_SECTION_FLAGS,
@@ -89,7 +90,9 @@ class _SectionBuffer:
 
     @property
     def is_text(self) -> bool:
-        return bool(self.flags & spec.S_ATTR_PURE_INSTRUCTIONS)
+        """Whether instructions are written here. The code of asm statements comes as data directives."""
+        return bool(self.flags & spec.S_ATTR_PURE_INSTRUCTIONS) and (
+            self.segname, self.sectname) != spec.ASM_BLOCK_SECTION
 
     def append(self, raw: bytes) -> None:
         self.chunks.append(raw)

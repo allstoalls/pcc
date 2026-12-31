@@ -816,11 +816,9 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
         rd, d64 = _reg(ops[0])
         rn, _ = _reg(ops[1])
         if ops[2].startswith("#"):
-            if mn != "and":
-                raise EncodeError(f"{mn} immediate not in the proven subset")
             n_bit, immr, imms = _logical_imm(_imm_exact(ops[2]), d64)
             return (
-                _sf(d64) | 0x12000000 | (n_bit << 22)
+                _sf(d64) | 0x12000000 | (opc << 29) | (n_bit << 22)
                 | (immr << 16) | (imms << 10) | (rn << 5) | rd
             )
         rm, _ = _reg(ops[2])
@@ -863,6 +861,15 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
         return (
             _sf(d64) | 0x1AC00000 | (rm << 16) | (op2 << 10) | (rn << 5) | rd
         )
+
+    if mn == "adr":
+        rd, d64 = _reg(ops[0])
+        if not d64 or _is_sp_token(ops[0]):
+            raise EncodeError(f"adr requires an x register: {line!r}")
+        delta = labels[ops[1]] - at if ops[1] in labels else None
+        if delta is None or not -(1 << 20) <= delta < 1 << 20:
+            raise EncodeError(f"adr needs a label of this section within 1 MiB: {line!r}")
+        return 0x10000000 | ((delta & 3) << 29) | (((delta >> 2) & 0x7FFFF) << 5) | rd
 
     if mn == "adrp":
         rd, _ = _reg(ops[0])

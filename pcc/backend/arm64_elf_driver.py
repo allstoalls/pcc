@@ -18,6 +18,7 @@ from .elf_x86_64 import (
 
 _SECTIONS = {
     ("__TEXT", "__text"): (".text", SHF_ALLOC | SHF_EXECINSTR),
+    ("__TEXT", "__pcc_asm"): (".text.pcc_asm", SHF_ALLOC | SHF_EXECINSTR),
     ("__TEXT", "__cstring"): (".rodata.str", SHF_ALLOC),
     ("__TEXT", "__const"): (".rodata", SHF_ALLOC),
     ("__DATA", "__const"): (".data.rel.ro", SHF_ALLOC),

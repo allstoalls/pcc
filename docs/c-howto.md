@@ -185,8 +185,13 @@ double maximum(double a, double b) {
 }
 ```
 
-Other nonempty templates, and an `fmin` or `fmax` with clobbers or `volatile`,
-raise a compilation error. The executed checks are
+Any other template on AArch64 is assembled by pcc into a small function that
+the statement calls. The template may have several instructions, numeric local
+labels, alignment directives, named, matching and read-write operands, and the
+constraints `r`, `w`, `Q` and `m`. The instructions are the ones listed in
+`pcc/backend/arm64_asm_forms.py`. Immediate operands, templates that name a
+symbol, and templates for other processors raise a compilation error. The
+executed checks are
 `tests/c/test_c_gnu_attributes.py`, `tests/c/test_c_gnu_asm.py`,
 `tests/c/test_c_weak_functions.py` and `tests/c/test_c_constructor_attributes.py`.
 

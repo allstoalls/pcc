@@ -157,14 +157,14 @@
       "chapter_ids": [
         "gnu.extended-asm"
       ],
-      "scope": "Other instructions, unsupported operand bindings, volatile or clobbering forms, and mismatched targets or scalar types.",
+      "scope": "On AArch64 the instructions, constraints and operand kinds that c.gnu.asm.aarch64-templates excludes. On other targets every nonempty template without an entry of its own, and mismatched targets or scalar types.",
       "implementation": {
         "status": "explicitly_unimplemented",
-        "source_revision": "871bc8e4e83c0871a24e4ea1a02bbea2ed68a346",
+        "source_revision": "sha256:721e0dc4c40008ef2af448140d698e4951c1219e391f79501646b7d269ff8a0a",
         "sources": [
           {
             "path": "pcc/frontends/c/codegen/c_codegen.py",
-            "sha256": "16019f8c1347893e113246900c0474ace2fcd076540c7ac542e1a40f6ae5e90e"
+            "sha256": "c855220d74869024b6b7b7c718dd54aab889e364684ea6ef793dd2e152a051cc"
           }
         ]
       },
@@ -702,6 +702,45 @@
           {
             "path": "pcc/frontends/c/codegen/c_gnu_attributes.py",
             "sha256": "42aac7c77b9bdf3c33b4bf2bc7fa6a7f501c0b155415aff8024bc80631c94a50"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.gnu.asm.aarch64-templates",
+      "title": "AArch64 asm statements with operands",
+      "chapter_ids": [
+        "gnu.extended-asm",
+        "gnu.constraints"
+      ],
+      "scope": "Templates of one or more instructions of arm64_asm_forms.py with numeric local labels, alignment directives and named, matching and read-write operands with the constraints r, w, Q and m. Immediate operands, constraint alternatives, templates that name a symbol, register variables and nonempty asm at file scope are rejected.",
+      "tests": [
+        "tests/c/test_c_gnu_asm.py::test_aarch64_templates_with_operands_native",
+        "tests/c/test_c_gnu_asm.py::test_aarch64_templates_are_code_of_the_object",
+        "tests/c/test_c_gnu_asm.py::test_forms_outside_the_intrinsics_are_assembled",
+        "tests/c/test_c_gnu_asm.py::test_aarch64_templates_match_reference",
+        "tests/c/test_c_gnu_asm.py::test_unmodeled_aarch64_templates_are_rejected",
+        "tests/python/test_arm64_asm_forms.py::test_each_form_encodes_as_the_system_assembler_does",
+        "tests/python/test_arm64_asm_forms.py::test_a_line_outside_the_table_is_an_error"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:06fec90ce41084450adbd0e8a2a7c64b5ebb3a7b8a42c69889800ce213158b6d",
+        "sources": [
+          {
+            "path": "pcc/backend/arm64_asm_forms.py",
+            "sha256": "e9980bf575a252f697873912373a2c68f332d74d4f055bc3628425132c4a74d2"
+          },
+          {
+            "path": "pcc/backend/arm64_instruction.py",
+            "sha256": "969047c2f37057833b372c74864978918c84ea5f08a8001ed824f0f85f497985"
+          },
+          {
+            "path": "pcc/frontends/c/codegen/c_asm_blocks.py",
+            "sha256": "b8a6587c2ef4f0a8d9d54558546872d7189696c74f5c72d28ad906e63fe9ce64"
           }
         ]
       },
