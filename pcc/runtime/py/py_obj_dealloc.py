@@ -211,6 +211,9 @@ def _dealloc_dispatch(o, tag: int) -> None:
     if tag == PY_TYPE_DICT:
         py_dealloc_dict(o)
         return
+    if tag == PY_TYPE_EXC:
+        py_dealloc_exc(o)
+        return
     if tag == PY_TYPE_SET:
         py_dealloc_set(o)
         return
@@ -273,9 +276,6 @@ def _dealloc_dispatch(o, tag: int) -> None:
         return
     if tag == PY_TYPE_INSTANCE or tag == PY_TYPE_VALUEBOX:
         py_instance_dealloc(o)
-        return
-    if tag == PY_TYPE_EXC:
-        py_dealloc_exc(o)
         return
     if tag == PY_TYPE_CPY_HANDLE:
         py_dealloc_cpy_handle(o)
@@ -502,7 +502,7 @@ def pcc_dealloc_alone(o, tag: int) -> int:
         if (flags & (PY_FLAG_GC_TRACKED | PY_FLAG_STR_INTERNED | PY_FLAG_STR_OFFSETS)) != 0:
             return 0
         return 1 if pcc_gc_free_terminal_leaf(o) != 0 else 0
-    if tag != PY_TYPE_TUPLE and tag != PY_TYPE_LIST and tag != PY_TYPE_DICT:
+    if tag != PY_TYPE_TUPLE and tag != PY_TYPE_LIST and tag != PY_TYPE_EXC and tag != PY_TYPE_DICT:
         return 0
     depth_slot = global_addr("pcc_dealloc_depth")
     depth: int = load_i32(depth_slot, 0)
@@ -515,6 +515,8 @@ def pcc_dealloc_alone(o, tag: int) -> int:
         py_dealloc_tuple(o)
     elif tag == PY_TYPE_LIST:
         py_dealloc_list(o)
+    elif tag == PY_TYPE_EXC:
+        py_dealloc_exc(o)
     else:
         py_dealloc_dict(o)
     depth_after: int = load_i32(depth_slot, 0)

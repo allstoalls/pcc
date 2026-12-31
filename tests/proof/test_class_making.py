@@ -126,8 +126,18 @@ def test_the_state_of_an_exception_is_whole_before_anyone_has_it():
     functions = functions_of(RUNTIME, STATE)
     text = "\n".join(map(ast.unparse, statements(functions["_exc_new_alone"])))
     order = [text.index(step) for step in (
-        "memset(ptr_add(e, 16), 0, 72)", "store_i64(e, 0, 1)", "py_incref(cls)\nstore_ptr(e, 16, cls)",
+        "e = pcc_gc_alloc(88, PY_TYPE_EXC, 0)", "py_incref(cls)\nstore_ptr(e, 16, cls)",
         "py_incref(value)\nstore_ptr(e, 24, value)", "py_gc_track(e)", "return e")]
     assert order == sorted(order) and text.count("store_ptr(") == 2 and text.count("py_incref(") == 2
+    # The other cells and the header are the allocator's: lone_birth.py for the quick way.
+    made = "\n".join(map(ast.unparse, statements(functions_of(RUNTIME, "py_obj.py")["pcc_gc_alloc"])))
+    order = [made.index(step) for step in (
+        "memset(obj, 0, size)", "store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)", "store_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET, type_tag)")]
+    assert order == sorted(order)
+    # The instance takes the reference of the root in its empty cell.
+    kept = ast.unparse(functions["_exception_new_kept"])
+    alone = kept[kept.index("elif pcc_gc_counts_alone() != 0 and ptr_is_null(load_ptr(owner, 0)) != 0:"):kept.index("    else:\n")]
+    order = [alone.index(step) for step in ("store_ptr(owner, 0, state)", "store_ptr(slots, C_POINTER_SIZE, null())")]
+    assert order == sorted(order) and alone.count("store_ptr(") == 2 and "py_incref(" not in alone and "py_decref(" not in alone
     first = ast.unparse(statements(functions["py_exc_new_with_value"])[0])
     assert first.startswith("if pcc_gc_counts_alone() != 0:")

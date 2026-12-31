@@ -48,7 +48,7 @@ PINS = {'py_capi_buffer_runtime.py': {'_managed_buffer': 'e87e655659e1212e91303d
  'freestanding_gc_cycle_incremental.py': {'_hold': '8b10767435d65b07d06988209fd92af542a7edb7d5162e1fa55f86b27809df8f',
                                           '_scan': '5cb39f74410fa69270a055aa8611f26d710dcbb0c930318dc62ae3851ac4fcc9'},
  'freestanding_gc_tracking.py': {'py_gc_track': 'b1910cf03239fef210f28dafa25e00e7f394cb6e7a748d41aabdc596253ad159'},
- 'py_obj_dealloc.py': {'_dealloc_dispatch': 'f1a1ab39b5b84895ee359dcee4373a6653e07747e5a78c1ffe9d0d4e0e71a676'},
+ 'py_obj_dealloc.py': {'_dealloc_dispatch': '544894b196367202f0e72a52eee6038ffd2698209c0ac7c6dc3a7e30d4fd1867'},
  'py_obj.py': {'pcc_gc_alloc': 'a8672d602bdee45b85f5506d9c82f6db95cdce69480b06a5bafa23abd231eb82',
                '_finish_dead': 'c41b8f016431ccb64afa669e5dda5d354a75bea066fa48d455bee6e43829e27d',
                '_py_decref_prepare': 'f0459709428cbd9969cfbcbdb2b0dcccda310b39c8262aa359542233756cbc69'}}

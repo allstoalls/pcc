@@ -1,7 +1,7 @@
 """An object dies in a process with one thread on the short way as it does on the long one.
 
 ``pcc_dealloc_alone`` takes the death of a str, an int, a float, bytes, a
-complex, a tuple, a list and a dict when the process has one thread and nothing has to be noted.
+complex, a tuple, a list, an exception and a dict when the process has one thread and nothing has to be noted.
 ``dies_as_before``: when it does its work, it has done what ``_finish_dead``
 would have done, step by step, and when it declines, it has done nothing, so
 that function goes on as before. ``last_as_before``: the last reference gets
@@ -32,8 +32,8 @@ from __future__ import annotations
 
 from pcc.proof.lists import append
 from pcc.proof.lone_death_source import (
-    Bytes, Complex, Dead, Dict, Died, Event, Float, Int, Leaf, List, Other, Poison, Put, Str, Tag, Tuple, Untrack, Whole, Zero, dies, dies_alone, drops_alone,
-    ends_alone, frees_alone, frees_leaf, frees_memory, is_dict, is_list, is_tuple, item, item_alone, last, last_alone, notes, written_over,
+    Bytes, Complex, Dead, Dict, Died, Event, Exc, Float, Int, Leaf, List, Other, Poison, Put, Str, Tag, Tuple, Untrack, Whole, Zero, dies, dies_alone, drops_alone,
+    ends_alone, frees_alone, frees_leaf, frees_memory, is_dict, is_exc, is_list, is_tuple, item, item_alone, last, last_alone, notes, written_over,
 )
 from pcc.proof.prelude import And, Both, Eq, Inl, Inr, Or, Refl
 from pcc.proof.runtime import Bool, Type
@@ -129,6 +129,18 @@ def dies_as_before(
                 return Refl()
             return Refl()
         case List():
+            if deep:
+                return Refl()
+            if switching:
+                return Refl()
+            if exact:
+                if live:
+                    if references:
+                        return Refl()
+                    return Refl()
+                return Refl()
+            return Refl()
+        case Exc():
             if deep:
                 return Refl()
             if switching:
@@ -361,7 +373,7 @@ def without_written_over(done: list[Event]) -> list[Event]:
 
 
 def holds_items(tag: Tag) -> Bool:
-    return is_tuple(tag) or is_list(tag) or is_dict(tag)
+    return is_tuple(tag) or is_list(tag) or is_exc(tag) or is_dict(tag)
 
 
 def the_steps_between(switching: Bool, exact: Bool, live: Bool, deep: Bool, outermost: Bool) -> And[

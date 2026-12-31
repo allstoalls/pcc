@@ -27,7 +27,7 @@ EXTENSION = "py_capi_cext_runtime.py"
 LOG = "load_i32(global_addr('pcc_diagnostics_runtime_log_fast_state'), 0)"
 
 #: The types without references of their own, and those that let go of their items.
-LEAVES, HOLDERS = ("Str", "Int", "Float", "Bytes", "Complex"), ("Tuple", "List", "Dict")
+LEAVES, HOLDERS = ("Str", "Int", "Float", "Bytes", "Complex"), ("Tuple", "List", "Exc", "Dict")
 #: These types, by the names that the functions have for the tag.
 TAGS = {
     f"{tag} == PY_TYPE_{name.upper()}": f"is_{name.lower()}(tag)"
@@ -57,11 +57,12 @@ def death(functions):
     }
     ends = {
         "store_i32(depth_slot, 0, depth + 1)": "Deeper()", "store_i32(depth_slot, 0, depth_after - 1)": "Back()", "_trash_drain()": "Drain()",
-        "py_dealloc_tuple(o)": "Items()", "py_dealloc_list(o)": "Items()", "py_dealloc_dict(o)": "Items()", "py_gc_untrack(o)": "Untrack()",
+        "py_dealloc_tuple(o)": "Items()", "py_dealloc_list(o)": "Items()", "py_dealloc_dict(o)": "Items()", "py_dealloc_exc(o)": "Items()",
+        "py_gc_untrack(o)": "Untrack()",
     }
     short = Ways(functions, {
         **{key: value for key, value in TAGS.items() if key.startswith("tag ==") and key[15:] != "DICT"},
-        **{key.replace("==", "!="): f"(not {value})" for key, value in TAGS.items() if key[:6] == "tag ==" and key[15:] in ("TUPLE", "LIST", "DICT")},
+        **{key.replace("==", "!="): f"(not {value})" for key, value in TAGS.items() if key[:6] == "tag ==" and key[15:] in ("TUPLE", "LIST", "EXC", "DICT")},
         **flags, **NOTHING_NOTED, **ALONE, **CELL, **LEAF, "depth > 48": "deep", "depth_after == 1": "outermost",
     }, ends, quiet=(
         "flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)", "depth_slot = global_addr('pcc_dealloc_depth')",

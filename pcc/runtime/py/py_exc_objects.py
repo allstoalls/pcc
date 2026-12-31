@@ -191,23 +191,20 @@ def _exc_construct_body(borrowed, owned, msg) -> int:
     return 1
 
 
-def _exc_new_alone(cls, value, log_code: int, log_tag: int):
+def _exc_new_alone(cls, value):
     """NEW exception object of the builtin class ``cls`` with the argument
     ``value``, or NULL without memory, while no other thread can run. The
     caller keeps both. Nobody else has the object before it is complete, so
-    its cells are plain stores. pcc/proof/class_making.py."""
-    e = pcc_gc_alloc(88, PY_TYPE_EXC, 0)   # sizeof(PyExceptionObject)
+    its cells are plain stores, and the log is off (pcc_publish_counts_alone).
+    pcc/proof/class_making.py."""
+    # sizeof(PyExceptionObject), with its header and zeros in the cells
+    e = pcc_gc_alloc(88, PY_TYPE_EXC, 0)
     if ptr_is_null(e):
         return null()
-    memset(ptr_add(e, 16), 0, 72)
-    store_i64(e, 0, 1)
-    store_i32(e, 8, PY_TYPE_EXC)
     py_incref(cls)
     store_ptr(e, 16, cls)
     py_incref(value)
     store_ptr(e, 24, value)
-    pcc_diagnostics_runtime_log_event_code(6, 1, 12, 0, e)
-    pcc_diagnostics_runtime_log_event_code(6, log_code, log_tag, 0, e)
     py_gc_track(e)
     return e
 
@@ -260,7 +257,7 @@ def py_exc_new(type_tag: int, msg):
                 text = py_str_new(msg, strlen(msg))
                 if ptr_is_null(text) != 0:
                     return null()
-            made = _exc_new_alone(builtin, text, 2, type_tag)
+            made = _exc_new_alone(builtin, text)
             if ptr_is_null(text) == 0:
                 py_decref(text)
             return made
@@ -283,7 +280,7 @@ def py_exc_new_with_value(type_tag: int, value):
     if pcc_gc_counts_alone() != 0:
         builtin = py_exc_builtin_class(type_tag)
         if ptr_is_null(builtin) == 0:
-            return _exc_new_alone(builtin, value, 8, type_tag)
+            return _exc_new_alone(builtin, value)
     borrowed = stack_alloc(16)
     store_ptr(borrowed, 0, null())
     store_ptr(borrowed, 8, value)
@@ -454,6 +451,13 @@ def _exception_new_kept(cls, value, several: int):
     if ptr_is_null(state) != 0 or ptr_is_null(owner) != 0:
         py_runtime_error_if_unset(cstr("exception construction"), cstr("no place for the exception state"))
         pcc_gc_store_root(slots, null())
+    elif pcc_gc_counts_alone() != 0 and ptr_is_null(load_ptr(owner, 0)) != 0:
+        # Nobody else has the instance, and its cell is empty: the reference
+        # goes there from the root.
+        if several != 0:
+            store_i32(state, 12, load_i32(state, 12) | PY_FLAG_EXC_ARGS_TUPLE)
+        store_ptr(owner, 0, state)
+        store_ptr(slots, C_POINTER_SIZE, null())
     else:
         if several != 0:
             atomic_rmw_i32("or", state, 12, PY_FLAG_EXC_ARGS_TUPLE, "relaxed")
