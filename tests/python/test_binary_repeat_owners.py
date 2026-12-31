@@ -222,6 +222,15 @@ class RepeatMemory(PercentMemory):
         def increment(value):
             self.object(value)['refs'] += 1
 
+        def unchanged(value):
+            """py_str_unchanged: a copy of the str that an instance keeps."""
+            source = self.object(value)
+            if source['role'] == 'kept':
+                self.park()
+                return self.new(source['tag'], bytearray(source['data']), 'result', pending=True)
+            increment(value)
+            return value
+
         def has_index(value):
             # CPython's _PyIndex_Check. An instance does not come here.
             assert self.object(value)['tag'] != ABI['PY_TYPE_INSTANCE']
@@ -288,7 +297,7 @@ class RepeatMemory(PercentMemory):
             py_bytes_from_obj=self.bytes_copy,
             py_bytearray_from_obj=mutable_copy,
             py_index_i64_checked_slots=index_checked,
-            py_int_to_i64=int_to_i64, py_incref=increment, memset=self.fill,
+            py_int_to_i64=int_to_i64, py_incref=increment, py_str_unchanged=unchanged, memset=self.fill,
             py_str_len=lambda value: len(self.object(value)['data'].decode()),
             py_obj_has_index=has_index, py_raise_type_named_error=type_named_error,
             py_obj_mul=generic,
@@ -299,8 +308,8 @@ class RepeatMemory(PercentMemory):
         )
         return env
 
-    def run(self, left, right, *, alias=False):
-        a = self.make(left, 'left')
+    def run(self, left, right, *, alias=False, role='left'):
+        a = self.make(left, role)
         b = a if alias else self.make(right, 'right')
         if alias:
             self.object(a)['refs'] += 1
@@ -346,6 +355,19 @@ def test_repetition_owns_sources_elements_and_output(value, count, reflected, re
     if type(value) is tuple and count == 1:
         source = model.load(model.caller + (8 if reflected else 0))
         assert source.identity == result.identity
+    model.close()
+
+
+@pytest.mark.parametrize('value,count', (('ab', 1), ('', 3), ('ab', 0), ('ab', 3)))
+def test_a_kept_str_is_never_the_result(value, count):
+    model = RepeatMemory()
+    status, result = model.run(value, count, role='kept')
+    assert status == 0 and model.value(result) == value * count
+    assert result.identity != model.load(model.caller).identity
+    model.close()
+    model = RepeatMemory(failure='result')
+    status, _ = model.run(value, count, role='kept')
+    assert status == -1 and model.pending != 'disposal-error'
     model.close()
 
 

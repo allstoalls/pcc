@@ -1265,7 +1265,7 @@ def _populate_static_native_exports_8(out):
                 ("_Pass", ("line",)),
                 ("_Pattern", ("kind", "line", "value", "name", "keys", "items")),
                 ("_Raise", ("exc", "cause", "line", "start_line", "col", "end_line", "end_col")),
-                ("_Return", ("value", "line")),
+                ("_Return", ("value", "line", "ignores_result")),
                 ("_Set", ("elems", "line", "start_line", "col", "end_line", "end_col")),
                 (
                     "_Slice",

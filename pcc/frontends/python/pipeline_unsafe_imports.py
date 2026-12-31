@@ -19,7 +19,7 @@ from pcc.frontends.python.unsafe_intrinsic_policy import (
 # annotation scopes and lazy expressions have not been proven provider-free.
 _RAW_FIELDS = {
     "_Pass": (),
-    "_Return": ("value",),
+    "_Return": ("value", "ignores_result"),
     "_Expr": ("expr",),
     "_Num": ("text", "is_int"),
     "_ComplexNum": ("text",),
