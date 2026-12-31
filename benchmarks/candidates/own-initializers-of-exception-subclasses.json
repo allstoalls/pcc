@@ -1,0 +1,210 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "An __init__ of the program in a class over a builtin exception calls the inherited initializer. That call makes a tuple of the arguments, binds it to (self, *args, **kwargs) and stores it by the name \"args\". The initializer can have an operation number like those of list, dict and set, so that the state of the exception takes the arguments from the slots of the call.",
+ "issue": 334,
+ "paths": [
+  "pcc/runtime/py/py_inherited_members.py",
+  "pcc/runtime/py/py_exc_objects.py",
+  "pcc/runtime/py/py_class_members.py",
+  "pcc/frontends/python/codegen/method_call_expression_lowering.py"
+ ],
+ "commits": [
+  "ebca1b0c0c1e1c008900648bd07a9d88b7cd67ce",
+  "24c974681a8bd58bb89a7a2da23c7a93dd2e0971"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "Exception subclass whose __init__ calls super().__init__(x), pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 13671,
+   "after": 4223,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "3525 to 970 cycles, CPython 445 cycles and 2719 instructions. The trial was measured before its last rebase, which added three collector commits and one of str."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "Exception subclass whose __init__ calls super().__init__() and sets one attribute, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 13290,
+   "after": 4284,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "3311 to 889 cycles, CPython 566 cycles and 3075 instructions."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "Exception subclass whose __init__ calls super().__init__(message) and sets one attribute, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 14422,
+   "after": 4903,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "3545 to 1075 cycles, CPython 588 cycles and 3402 instructions."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "ValueError subclass whose __init__ calls super().__init__(a, b), pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 14626,
+   "after": 5200,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "3545 to 1062 cycles, CPython 498 cycles and 2973 instructions."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "subclass of that class with an __init__ that calls super().__init__(7, message), pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 14538,
+   "after": 4911,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "3658 to 1030 cycles, CPython 707 cycles and 3942 instructions."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "Exception subclass whose __init__ calls Exception.__init__(self, x), pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 11787,
+   "after": 4029,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "2693 to 875 cycles, CPython 430 cycles and 2297 instructions."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "Exception subclass whose __init__ calls super().__init__(*args), one argument, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 14059,
+   "after": 4815,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "3382 to 1017 cycles, CPython 464 cycles and 2766 instructions."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "the same with **kwargs kept as an attribute, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 16275,
+   "after": 7039,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "3963 to 1537 cycles, CPython 853 cycles and 4877 instructions."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "KeyError subclass whose __init__ calls super().__init__(x), pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 14457,
+   "after": 4215,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "3519 to 887 cycles, CPython 484 cycles and 2907 instructions."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "Exception subclass with that __init__, raised and caught, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 17149,
+   "after": 7643,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "4116 to 1685 cycles, CPython 710 cycles and 4240 instructions."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "OSError subclass whose __init__ calls super().__init__(2, x), pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 41999,
+   "after": 36744,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "11253 to 10507 cycles, CPython 494 cycles and 2892 instructions. The initializer of the builtin class, which sets the members, is most of the rest."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "ImportError subclass whose __init__ calls super().__init__(x, name=\"n\"), pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 36726,
+   "after": 31106,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "9694 to 7933 cycles, CPython 700 cycles and 4044 instructions. The initializer of the builtin class, which sets the members, is most of the rest."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "StopIteration subclass whose __init__ calls super().__init__(x), pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 27611,
+   "after": 21587,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "7176 to 5464 cycles, CPython 461 cycles and 2643 instructions. The initializer of the builtin class, which sets the members, is most of the rest."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "Exception subclass without an __init__, one argument, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 2737,
+   "after": 2741,
+   "verdict": "inconclusive",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "559 to 577 cycles, CPython 226 cycles and 1127 instructions."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "plain class whose __init__ calls the __init__ of a plain class, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 1682,
+   "after": 1682,
+   "verdict": "inconclusive",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "291 to 296 cycles, CPython 272 cycles and 1773 instructions."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "6027873a33f85381cd09a80f087418ae0323afe3",
+   "trial": "24c974681a8bd58bb89a7a2da23c7a93dd2e0971",
+   "workload": "list subclass whose __init__ calls super().__init__(items), one item, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 3736,
+   "after": 3740,
+   "verdict": "inconclusive",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "712 to 709 cycles, CPython 548 cycles and 3032 instructions."
+  }
+ ]
+}
