@@ -90,6 +90,7 @@ class _EnvironmentModel:
             "cstr": lambda value: value,
             "py_obj_type_name": self.type_name,
             "py_str_utf8": self.utf8,
+            "py_text_name": lambda value: value,
             "getenv": self.getenv,
             "strlen": len,
             "py_str_new": self.new_string,

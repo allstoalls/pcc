@@ -2,7 +2,7 @@
 
 print wrote every separator, digit and repr byte with its own write(), so two
 threads printing at once interleaved inside a line ("workerworker 0"), which
-CPython's GIL never shows, and an int cost one system call per digit. Each
+CPython shows only rarely, and an int cost one system call per digit. Each
 call now collects its output and writes it once. Text already produced is
 written out before a __str__ or __repr__ runs, so a print nested in that code
 lands where CPython puts it. Container reprs read the container again for
@@ -103,8 +103,10 @@ def _compile(tmp_path: Path, archive, name: str, program: str):
 
 
 def test_concurrent_prints_keep_their_lines_whole(tmp_path: Path, pcc_runtime_archive):
-    binary, expected = _compile(tmp_path, pcc_runtime_archive, "whole_lines", THREADS_PROGRAM)
-    want = sorted(expected.splitlines())
+    # CPython's own output can have a torn line on a busy machine: its print()
+    # writes each argument to the stream, and threads switch between two writes.
+    binary, _ = _compile(tmp_path, pcc_runtime_archive, "whole_lines", THREADS_PROGRAM)
+    want = sorted([f"worker {n} line {i} of 300" for n in range(4) for i in range(300)] + ["done"])
     for _ in range(5):
         ran = subprocess.run([str(binary)], capture_output=True, text=True, timeout=60)
         assert ran.returncode == 0, ran.stderr[-2000:]

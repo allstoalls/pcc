@@ -88,6 +88,7 @@ py_str_concat = extern("py_str_concat", (c_ptr, c_ptr), c_ptr)
 py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
 py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
@@ -275,9 +276,10 @@ def _format_int(o) -> None:
 
 
 def _format_str(o) -> None:
-    n: int = load_i64(o, 16)
+    """Write a str, or the text of an instance of a subclass that a __str__ returned."""
+    n: int = py_str_byte_len(o)
     if n > 0:
-        _write_lit(ptr_add(o, 40), n)
+        _write_lit(py_str_utf8(o), n)
 
 
 def _repr_quote(data, n: int) -> int:

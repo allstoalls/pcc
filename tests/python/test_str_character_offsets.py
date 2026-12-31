@@ -58,6 +58,7 @@ class Runtime:
             "malloc": self.malloc, "free": self.free,
             "is_tagged_int": lambda value: 0,
             "py_str_forget_interned": lambda value: None,
+            "_type_of": lambda value: abi.PY_TYPE_STR,
             "pcc_gc_free_object_memory": lambda value: self.free(value),
         })
         tree = ast.parse(SOURCE.read_text())

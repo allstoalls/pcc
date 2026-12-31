@@ -1187,6 +1187,9 @@ def py_str_byte_len(s) -> int:
 
 @c_abi_export("py_str_utf8")
 def py_str_utf8(s):
+    """The bytes of a str or of an instance of a subclass, or NULL."""
+    if ptr_is_null(s) == 0 and _type_of(s) != PY_TYPE_STR:
+        s = py_str_payload(s)
     if ptr_is_null(s) != 0:
         return null()
     return ptr_add(s, PYSTROBJECT_DATA_OFFSET)
@@ -1195,16 +1198,14 @@ def py_str_utf8(s):
 @c_abi_export("pcc_capi_str_utf8_pinned")
 def pcc_capi_str_utf8_pinned(s):
     # The one collector never moves s, so its UTF-8 bytes stay put while the
-    # caller holds a reference; nothing is pinned (item 2 (d)). A str
-    # subclass instance (PyUnicode_DATA) gives the bytes of the str it holds.
-    payload = py_str_payload(s)
-    if ptr_is_null(payload) == 0:
-        return py_str_utf8(payload)
+    # caller holds a reference; nothing is pinned (item 2 (d)).
     return py_str_utf8(s)
 
 
 @c_abi_export("py_str_len")
 def py_str_len(s) -> int:
+    if ptr_is_null(s) == 0 and _type_of(s) != PY_TYPE_STR:
+        s = py_str_payload(s)
     if ptr_is_null(s) != 0:
         return 0
     cp: int = load_i64(s, PYSTROBJECT_CP_LEN_OFFSET)
@@ -1583,8 +1584,17 @@ def _encode_error_id(errors) -> int:
 
 
 
+@c_abi_export("py_text_name")
+def py_text_name(name):
+    """The name of an encoding or an error handler, borrowed: the text that an
+    instance of a str subclass keeps. What is no text stays, for its error."""
+    text = py_str_payload(name)
+    return name if ptr_is_null(text) != 0 else text
+
+
 @c_abi_export("py_text_codec_id")
 def py_text_codec_id(encoding) -> int:
+    encoding = py_text_name(encoding)
     if _encode_validate_name(encoding) == 0:
         return -1
     codec: int = _encode_codec_id(encoding)
@@ -1602,6 +1612,7 @@ def py_text_codec_id(encoding) -> int:
 def py_text_decode_codec_id(encoding) -> int:
     """py_text_codec_id for a decode: a binary transform names
     codecs.decode() in its LookupError, as bytes.decode() reports it."""
+    encoding = py_text_name(encoding)
     if _encode_validate_named(encoding, cstr("decode() argument 'encoding' must be str, not ")) == 0:
         return -1
     codec: int = _encode_codec_id(encoding)
@@ -1612,6 +1623,7 @@ def py_text_decode_codec_id(encoding) -> int:
 
 @c_abi_export("py_text_error_id")
 def py_text_error_id(errors) -> int:
+    errors = py_text_name(errors)
     if _encode_validate_name(errors) == 0:
         return -1
     # Like CPython, an unknown handler is an error only when first needed.
@@ -1621,6 +1633,7 @@ def py_text_error_id(errors) -> int:
 @c_abi_export("py_text_decode_error_id")
 def py_text_decode_error_id(errors) -> int:
     """py_text_error_id for bytes.decode(), with its argument's TypeError."""
+    errors = py_text_name(errors)
     if _encode_validate_named(errors, cstr("decode() argument 'errors' must be str, not ")) == 0:
         return -1
     return _encode_error_id(errors)
@@ -2039,6 +2052,8 @@ def _str_encode_escaped(s, raw: int):
 
 def _str_encode_names_leased(s, encoding, errors):
     # NULL denotes an omitted argument. Python None remains a TypeError.
+    encoding = py_text_name(encoding)
+    errors = py_text_name(errors)
     if _encode_validate_named(encoding, cstr("encode() argument 'encoding' must be str, not ")) == 0:
         return null()
     if _encode_validate_named(errors, cstr("encode() argument 'errors' must be str, not ")) == 0:

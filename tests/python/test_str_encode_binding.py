@@ -67,6 +67,7 @@ class _EncoderModel:
             "py_raise_type_named_error": lambda prefix, value, suffix: self.raise_error(
                 TypeError(bytes(prefix.data).rstrip(b"\0").decode() + type(value).__name__
                           + bytes(suffix.data).rstrip(b"\0").decode())),
+            "py_str_payload": lambda p: p if getattr(p, "tag", None) == abi.PY_TYPE_STR else None,
             "py_raise_argument_error": lambda prefix, value: self.raise_error(
                 TypeError(bytes(prefix.data).rstrip(b"\0").decode() + type(value).__name__)),
             "py_unicode_encode_error": self.unicode_error,

@@ -156,6 +156,7 @@ py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_exact_copy = extern("py_str_exact_copy", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
+py_text_name = extern("py_text_name", (c_ptr,), c_ptr)
 py_user_str_dispatch = extern("py_user_str_dispatch", (c_ptr,), c_ptr)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 pcc_capi_cext_object_repr = extern("pcc_capi_cext_object_repr", (c_ptr,), c_ptr)
@@ -3630,6 +3631,8 @@ def _bytes_decode_exact(value, encoding, errors, codec: int, mode: int):
 
 
 def _bytes_decode_guarded(value, encoding, errors, codec: int, mode: int):
+    encoding = py_text_name(encoding)
+    errors = py_text_name(errors)
     held = py_bytes_payload(value)
     if ptr_is_null(held) == 0:
         # The bytes a subclass instance holds, whatever its methods say.
@@ -5007,9 +5010,9 @@ def _repr_buffer_add(buf, data, n: int) -> None:
 
 
 def _repr_buffer_take(buf, piece) -> None:
-    """Append an owned str's text and release it."""
+    """Append the text of an owned str, or instance of a subclass, and release it."""
     if ptr_is_null(piece) == 0:
-        _repr_buffer_add(buf, ptr_add(piece, 40), load_i64(piece, 16))
+        _repr_buffer_add(buf, py_str_utf8(piece), py_str_byte_len(piece))
         py_decref(piece)
 
 

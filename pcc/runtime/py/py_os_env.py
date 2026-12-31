@@ -44,6 +44,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
+py_text_name = extern("py_text_name", (c_ptr,), c_ptr)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
@@ -187,8 +188,9 @@ def py_os_putenv(key, value):
 
 
 def _names_variable(value) -> int:
-    """Whether a key or a value is a str; the TypeError otherwise."""
-    if not ptr_is_null(value) and _type_of(value) == PY_TYPE_STR:
+    """Whether a key or a value is a str, or keeps the text of one; the
+    TypeError otherwise."""
+    if not ptr_is_null(value) and _type_of(py_text_name(value)) == PY_TYPE_STR:
         return 1
     message = stack_alloc(256)
     prefix = cstr("str expected, not ")
@@ -212,6 +214,8 @@ def _names_variable(value) -> int:
 
 def _storable(key, value) -> int:
     """Whether setenv can store the two texts; the exception otherwise."""
+    key = py_text_name(key)
+    value = py_text_name(value)
     raw = py_str_utf8(key)
     length: int = load_i64(key, PYSTROBJECT_BYTE_LEN_OFFSET)
     text = py_str_utf8(value)
