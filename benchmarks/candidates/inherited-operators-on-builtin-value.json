@@ -1,0 +1,112 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "A builtin subclass that inherits a subscript, store, deletion, membership test or addition pays for the general special method protocol, about 97% of the samples. The per-class record of the selected method can also say that the builtin base's own member answers. The operation then acts on the builtin value the instance keeps, as len, truth and hash already do, and any class, base or mixin that defines the method still decides.",
+ "issue": 334,
+ "paths": [
+  "pcc/runtime/py/py_class_special.py",
+  "pcc/runtime/py/py_obj_ops_dispatch.py",
+  "pcc/runtime/py/py_protocol_runtime.py"
+ ],
+ "commits": [
+  "ac201b15592f4bd476965ae58e891e40e4cbe80a"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "71bf04354529af4e04deb578b515f502f1bd386a",
+   "trial": "ac201b15592f4bd476965ae58e891e40e4cbe80a",
+   "workload": "dict subclass, value[key], pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 11846,
+   "after": 883,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "780.1 ns to 49.2 ns, CPython 29.1 ns and 630 instructions."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "71bf04354529af4e04deb578b515f502f1bd386a",
+   "trial": "ac201b15592f4bd476965ae58e891e40e4cbe80a",
+   "workload": "list subclass, value[index], pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 13045,
+   "after": 612,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "887.9 ns to 48.0 ns, CPython 31.6 ns."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "71bf04354529af4e04deb578b515f502f1bd386a",
+   "trial": "ac201b15592f4bd476965ae58e891e40e4cbe80a",
+   "workload": "dict subclass, value[key] = item, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 12213,
+   "after": 817,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "1007.0 ns to 54.1 ns, CPython 46.7 ns."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "71bf04354529af4e04deb578b515f502f1bd386a",
+   "trial": "ac201b15592f4bd476965ae58e891e40e4cbe80a",
+   "workload": "set subclass, key in value, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 13838,
+   "after": 1325,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "964.6 ns to 74.8 ns, CPython 41.0 ns."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "71bf04354529af4e04deb578b515f502f1bd386a",
+   "trial": "ac201b15592f4bd476965ae58e891e40e4cbe80a",
+   "workload": "int subclass, value + n, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 6995,
+   "after": 629,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "419.9 ns to 39.1 ns, CPython 34.1 ns."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "71bf04354529af4e04deb578b515f502f1bd386a",
+   "trial": "ac201b15592f4bd476965ae58e891e40e4cbe80a",
+   "workload": "str subclass, value + value, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 11041,
+   "after": 1523,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "571.1 ns to 94.6 ns, CPython 41.3 ns. The smallest gain of the fourteen operations."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "71bf04354529af4e04deb578b515f502f1bd386a",
+   "trial": "ac201b15592f4bd476965ae58e891e40e4cbe80a",
+   "workload": "collections.Counter, value[key] += 1, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 28982,
+   "after": 1693,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "1885.1 ns to 97.3 ns, CPython 81.5 ns."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "71bf04354529af4e04deb578b515f502f1bd386a",
+   "trial": "ac201b15592f4bd476965ae58e891e40e4cbe80a",
+   "workload": "class with its own __getitem__, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 1045,
+   "after": 1064,
+   "verdict": "loss",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "One more argument on the general protocol. The time stayed at 60.2 ns. The eight whole programs of the instruction check moved by at most 0.51%, inside their floors."
+  }
+ ]
+}
