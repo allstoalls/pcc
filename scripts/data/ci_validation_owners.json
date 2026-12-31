@@ -7173,6 +7173,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_function_type_qualifiers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[results-by-reference]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_functional_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link[constexpr-default-searcher]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -7664,6 +7671,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_incomplete_class_signatures.py::test_programs_run_natively_with_owned_compile_assemble_and_link[base-that-returns-the-deriving-class]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_incomplete_class_signatures.py::test_programs_run_natively_with_owned_compile_assemble_and_link[calls-of-members-with-later-classes]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -13299,6 +13313,13 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_unit_local_classes.py::test_programs_run_natively_with_owned_compile_assemble_and_link[two-unnamed-namespace-classes-of-one-name]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_unit_local_specializations.py::test_each_unit_has_its_own_specialization",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
