@@ -1,0 +1,113 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "An instance of a program's exception class is made through a call frame of its own with eight roots, and its state is cleared twice, stored under the graph lock and freed by the general function for deaths. While the process has one thread the slots of the caller can keep the operands, plain stores can fill the state, and the short way for the end of an object can take it.",
+ "issue": 334,
+ "paths": [
+  "pcc/runtime/py/py_class_special.py",
+  "pcc/runtime/py/py_exc_objects.py",
+  "pcc/runtime/py/py_obj_dealloc.py"
+ ],
+ "commits": [
+  "6403eb1fbf67c6480f82c81bfa06c6a2de574670",
+  "555b0b98c32484e282a3efb5b0ee392473a61951"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2027-01-01",
+   "base": "4a5306a00f52a9aad248f9a0d647a5f192d31609",
+   "trial": "8b26589455893240b880e49809d9857cc0260297",
+   "workload": "Exception subclass without an __init__, one argument, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 2737,
+   "after": 2209,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "565 to 423 cycles, CPython 203 cycles and 1122 instructions. Measured alone in a loop, of which only the operation is counted. The trial was linked with runtime modules that the compiler before the change of self made: their IR is the same under both."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "4a5306a00f52a9aad248f9a0d647a5f192d31609",
+   "trial": "8b26589455893240b880e49809d9857cc0260297",
+   "workload": "Exception subclass without an __init__, no argument, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 2700,
+   "after": 2174,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "552 to 408 cycles, CPython 183 cycles and 953 instructions. Measured alone in a loop, of which only the operation is counted."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "4a5306a00f52a9aad248f9a0d647a5f192d31609",
+   "trial": "8b26589455893240b880e49809d9857cc0260297",
+   "workload": "Exception subclass without an __init__, two arguments, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 3236,
+   "after": 3005,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "647 to 584 cycles, CPython 214 cycles and 1183 instructions. Measured alone in a loop, of which only the operation is counted. Two arguments still take the frame."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "4a5306a00f52a9aad248f9a0d647a5f192d31609",
+   "trial": "8b26589455893240b880e49809d9857cc0260297",
+   "workload": "Exception subclass whose __init__ calls super().__init__(x), pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 4209,
+   "after": 4020,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "858 to 808 cycles, CPython 466 cycles and 2720 instructions. Measured alone in a loop, of which only the operation is counted."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "4a5306a00f52a9aad248f9a0d647a5f192d31609",
+   "trial": "8b26589455893240b880e49809d9857cc0260297",
+   "workload": "Exception subclass without an __init__, raised and caught, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 5482,
+   "after": 4954,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "1175 to 1047 cycles, CPython 339 cycles and 2005 instructions. Measured alone in a loop, of which only the operation is counted."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "4a5306a00f52a9aad248f9a0d647a5f192d31609",
+   "trial": "8b26589455893240b880e49809d9857cc0260297",
+   "workload": "ValueError with one argument, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 1055,
+   "after": 894,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "203 to 162 cycles, CPython 154 cycles and 867 instructions. Measured alone in a loop, of which only the operation is counted."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "4a5306a00f52a9aad248f9a0d647a5f192d31609",
+   "trial": "8b26589455893240b880e49809d9857cc0260297",
+   "workload": "method that reads a field of self, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 264,
+   "after": 273,
+   "verdict": "loss",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "45 to 46 cycles, CPython 66 cycles and 431 instructions. Measured alone in a loop, of which only the operation is counted. The name of the field is asked for since dc0317fa8a, which corrects borrowed methods. 8b26589455 takes back most of the cost: it was 286 instructions and 50 cycles between the two."
+  },
+  {
+   "date": "2027-01-01",
+   "base": "4a5306a00f52a9aad248f9a0d647a5f192d31609",
+   "trial": "8b26589455893240b880e49809d9857cc0260297",
+   "workload": "method that writes a field of self, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation",
+   "before": 331,
+   "after": 343,
+   "verdict": "loss",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "56 to 57 cycles, CPython 71 cycles and 469 instructions. Measured alone in a loop, of which only the operation is counted. As above: it was 358 instructions and 62 cycles between the two."
+  }
+ ]
+}

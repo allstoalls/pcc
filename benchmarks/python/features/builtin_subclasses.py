@@ -249,6 +249,76 @@ def exception_initializers(count: int) -> int:
     return total
 
 
+class _Plain(Exception):
+    pass
+
+
+class _Fields:
+    def __init__(self):
+        self.first = 1
+        self.second = 2
+        self.last = 0
+
+    def read(self):
+        return self.first
+
+    def write(self, value):
+        self.last = value
+
+
+def exceptions_without_argument(count: int) -> int:
+    error = None
+    for _ in range(count):
+        error = _Plain()
+    return count + len(error.args)
+
+
+def exceptions_with_an_argument(count: int) -> int:
+    error = None
+    for i in range(count):
+        error = _Plain(i)
+    return error.args[0]
+
+
+def exceptions_with_two_arguments(count: int) -> int:
+    error = None
+    for i in range(count):
+        error = _Plain(i, 2)
+    return error.args[0] + error.args[1]
+
+
+def builtin_exceptions(count: int) -> int:
+    error = None
+    for i in range(count):
+        error = ValueError(i)
+    return error.args[0]
+
+
+def raised_exceptions(count: int) -> int:
+    total = 0
+    for i in range(count):
+        try:
+            raise _Plain(i)
+        except _Plain:
+            total += 1
+    return total
+
+
+def field_reads(count: int) -> int:
+    fields = _Fields()
+    total = 0
+    for _ in range(count):
+        total += fields.read()
+    return total
+
+
+def field_writes(count: int) -> int:
+    fields = _Fields()
+    for i in range(count):
+        fields.write(i)
+    return fields.last
+
+
 CASES = {
     "core.classes.inherited-subscript": (subscripts, 1440),
     "core.classes.inherited-store": (stores, 304),
@@ -264,6 +334,13 @@ CASES = {
     "core.classes.own-creation": (own_creation, 352),
     "core.classes.own-initializers": (own_initializers, 536),
     "core.classes.exception-initializers": (exception_initializers, 480),
+    "core.classes.exception-without-argument": (exceptions_without_argument, 64),
+    "core.classes.exception-with-an-argument": (exceptions_with_an_argument, 63),
+    "core.classes.exception-with-two-arguments": (exceptions_with_two_arguments, 65),
+    "core.classes.builtin-exception": (builtin_exceptions, 63),
+    "core.classes.raised-exception": (raised_exceptions, 64),
+    "core.classes.field-read-in-a-method": (field_reads, 64),
+    "core.classes.field-write-in-a-method": (field_writes, 63),
     "core.classes.extended-inherited-methods": (extended_methods, 768),
     "core.classes.methods-of-the-builtin-type": (methods_of_the_type, 768),
 }
