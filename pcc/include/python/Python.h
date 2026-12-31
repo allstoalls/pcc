@@ -1009,7 +1009,12 @@ PyObject *_PyDict_GetItemWithError(PyObject *dp, PyObject *key);
 int _PyObject_GC_IS_TRACKED(PyObject *op);
 int pcc_capi_visit_slot(PyObject **slot, visitproc visit, void *arg);
 #define Py_CHARMASK(c) ((unsigned char)((c) & 0xff))
-#if defined(__PCC_HAS_POINTER_SLOT) && !defined(__cplusplus)
+#if defined(__cplusplus) && defined(__has_builtin)
+#if __has_builtin(__builtin_pcc_pointer_slot)
+#define __PCC_HAS_POINTER_SLOT 1
+#endif
+#endif
+#ifdef __PCC_HAS_POINTER_SLOT
 /* A cast such as (PyObject *)Py_TYPE(obj) still names a pointer slot
  * the collector must be able to rewrite. Evaluate its address once. */
 #define Py_VISIT(op) do { \

@@ -22,6 +22,9 @@ other counts of a zero bit pattern are undefined, so they have none.
 `__builtin_prefetch` evaluates its address and requires constant options.
 `__builtin_trap` and `__builtin_unreachable` take nothing and do not return.
 `__builtin_addressof(x)` is the address of the object x, never a call of an `operator&`.
+`__builtin_pcc_pointer_slot(x)` is the address of the stored pointer that x reads,
+also behind casts to other pointer types, as in C. `Py_VISIT` gives the
+collector the slot that it may rewrite.
 
 `__builtin_constant_p(x)` never evaluates x. It is 1 for a constant expression.
 For every other x it is a call, which the C owner answers with 0 and the
@@ -93,7 +96,7 @@ SPECIALS = {
 FUNCTIONS = (ENDS | frozenset(SPECIALS) | CLASSIFICATION | OVERFLOW | FENCES | frozenset(ATOMIC)
              | frozenset(SYNC) | frozenset(MEMORY) | frozenset(SWAPS) | frozenset(COUNTS)
              | {"__sync_synchronize", "__builtin_expect", "__builtin_prefetch", "__builtin_addressof",
-                "__builtin_constant_p"})
+                "__builtin_constant_p", "__builtin_pcc_pointer_slot"})
 ONE_ARGUMENT = CLASSIFICATION | FENCES | frozenset(SWAPS) | frozenset(COUNTS)
 
 
@@ -134,6 +137,8 @@ def parse(parser, token):
         if not arguments[0].lvalue:
             raise CppDiagnostic("cpp.not-lvalue", "'__builtin_addressof' requires an lvalue", token.coord)
         return parser._unary_expression("&", arguments[0], token.coord)
+    if name == "__builtin_pcc_pointer_slot":
+        return _pointer_slot(parser, token, arguments)
     if name == "__builtin_constant_p":
         return _constant(parser, token, arguments)
     if name in ENDS:
@@ -165,6 +170,20 @@ def _require_count(token, arguments, expected):
     if len(arguments) != expected:
         raise CppDiagnostic("cpp.no-matching-function",
                             "'" + token.value + "' takes " + str(expected) + " argument(s)", token.coord)
+
+
+def _pointer_slot(parser, token, arguments):
+    from pcc.frontends.cpp.parser import Expression
+    _require_count(token, arguments, 1)
+    node, slot = arguments[0].node, PointerType(PointerType("void"))
+    while isinstance(node, c_ast.Cast) and isinstance(node.to_type.type, c_ast.PtrDecl):
+        node = node.expr
+    stored = isinstance(node, (c_ast.ID, c_ast.StructRef, c_ast.ArrayRef)) or (
+        isinstance(node, c_ast.UnaryOp) and node.op == "*")
+    if not stored or not pointer_type(unqualified(arguments[0].dtype)):
+        raise CppDiagnostic("cpp.not-lvalue", "'" + token.value + "' requires a stored pointer", token.coord)
+    address = _cast(parser, c_ast.UnaryOp("&", node, token.coord), slot, token.coord)
+    return Expression(address, slot, constant_fact=not_constant(slot, "the address of a pointer slot", token.coord))
 
 
 def _constant(parser, token, arguments):

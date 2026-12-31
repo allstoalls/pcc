@@ -10726,6 +10726,35 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "cpp.forms.pointer-slot",
+      "title": "`__builtin_pcc_pointer_slot`",
+      "chapter_ids": [
+        "gnu.c-extensions"
+      ],
+      "scope": "`__builtin_pcc_pointer_slot(x)` is the address of the stored pointer that x reads, also behind casts to other pointer types. pcc's `Python.h` uses it for `Py_VISIT` in C++ as in C, so the collector can rewrite the slot. A value that is not stored in an object is refused. The builtin is pcc's own and has no reference compiler.",
+      "tests": [
+        "tests/cpp/test_cpp_pointer_slot_builtin.py::test_the_stored_pointer_can_be_rewritten",
+        "tests/cpp/test_cpp_pointer_slot_builtin.py::test_a_value_has_no_slot"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:631e37703914bc58a083be33f74d329de967bf195e26baaed49803807da00633",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/builtins.py",
+            "sha256": "3ead9b3798035bc22204c82840ae70cf1f71fd510957244a4728265843094db6"
+          },
+          {
+            "path": "pcc/include/python/Python.h",
+            "sha256": "c272b1e4597794a3a7dd8d8a14c5096fa1f78608dd196018bd4753ad2c453a3f"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {
