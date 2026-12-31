@@ -115,7 +115,7 @@ ADMITTED = (
     '#include <cstdio>\nint f(FILE*s){return fseeko(s,off_t(1)<<40,SEEK_SET)==0&&ftello(s)>0&&fileno(s);}',
 )
 INVALID = (
-    ('#include <new>\nstruct Q{};Q q;int main(){int*p=new(q)int();return 0;}', 'cpp.unsupported.class-values'),
+    ('#include <new>\nstruct Q{};Q q;int main(){int*p=new(q)int();return 0;}', 'cpp.no-viable-overload'),
     ('struct V{V(int&a){}};int main(){V v(1);return 0;}', 'cpp.no-viable-overload'),
     ('struct V{V(const char&a){}V(const short&a){}};int main(){V v(1);return 0;}', 'cpp.ambiguous-overload'),
     ('struct S{int x;};struct T{const S s;T(){}};int f(){return 0;}', 'cpp.const-initializer'),
@@ -126,7 +126,6 @@ INVALID = (
 )
 GAPS = (
     ('int main(){int a=0;switch(a,1){case 1:return 0;}return 1;}', 'cpp.unsupported.syntax'),
-    ('int f(){void*p=::operator new(4);::operator delete(p);return 0;}', 'cpp.unsupported.allocation'),
 )
 
 

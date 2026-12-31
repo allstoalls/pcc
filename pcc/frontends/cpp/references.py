@@ -55,6 +55,9 @@ def lvalue_reference(referent, coord):
         raise CppDiagnostic('cpp.unsupported.references', 'reference collapsing requires declaration provenance', coord)
     if unqualified(referent) == 'void':
         raise CppDiagnostic('cpp.invalid-reference-type', 'a reference cannot refer to void', coord)
+    if function_type(referent) and referent.member_only:
+        raise CppDiagnostic('cpp.invalid-function-type', 'a reference cannot refer to a function type with '
+                            'cv-qualifiers or a ref-qualifier', coord)
     return ReferenceType(referent)
 
 
@@ -73,8 +76,6 @@ def check_result(dtype, coord, *, allow_class=False):
     from pcc.frontends.cpp.types import array_type, contains_array
     if not isinstance(dtype, ReferenceType):
         return
-    if is_class_type(dtype.referent) and volatile_qualified(dtype.referent):
-        raise CppDiagnostic('cpp.unsupported.volatile', 'volatile class objects are not implemented', coord)
     if ((is_class_type(dtype.referent) and not allow_class)
             or contains_array(dtype.referent) and not array_type(dtype.referent)):
         raise CppDiagnostic('cpp.unsupported.references', 'reference results require scalar or object-pointer referents', coord)
@@ -85,7 +86,7 @@ def call_result(node, dtype, coord, *, allow_class=False, selected=None, constan
 
     `constant_fact` is the value of a call that constant_calls.py evaluates.
     """
-    from pcc.frontends.cpp.constants import NOT_CONSTEXPR_CALL, not_constant, unmodeled
+    from pcc.frontends.cpp.constants import NOT_CONSTEXPR_CALL, POINTER_CALL, not_constant, unmodeled
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.lowered_unit import constexpr
     from pcc.frontends.cpp.parser import Expression
@@ -106,7 +107,8 @@ def call_result(node, dtype, coord, *, allow_class=False, selected=None, constan
     if selected is not None and constexpr(selected):
         fact = unmodeled(dtype, 'constexpr function evaluation is not implemented', coord)
     else:
-        fact = not_constant(dtype, NOT_CONSTEXPR_CALL, coord)
+        through_pointer = selected is not None and selected.called_through_pointer
+        fact = not_constant(dtype, POINTER_CALL if through_pointer else NOT_CONSTEXPR_CALL, coord)
     result = Expression(node, dtype, constant_fact=fact)
     result.constant_object = constant_object
     return result
@@ -144,6 +146,9 @@ def object_of_xvalue(expression):
 
 def directly_compatible(source, destination, lvalue):
     referent = destination.referent
+    if lvalue and function_type(source) and function_type(referent):
+        from pcc.frontends.cpp.function_pointers import same_function
+        return same_function(source, referent)  # CWG 2352
     return (lvalue and unqualified(source) == unqualified(referent)
             and retains_qualifiers(source, referent))
 
@@ -363,11 +368,12 @@ def convert_call_arguments(parser, arguments, parameters, coord):
             if isinstance(target, ReferenceType) and is_class_type(target.referent):
                 continue
             from pcc.frontends.cpp.class_values import constructs, same_class_value
-            if target is not None and not is_class_type(
+            if target is None:
+                continue  # varargs.py
+            if not is_class_type(
                     target.referent if isinstance(target, ReferenceType) else target):
                 continue  # [over.match.conv]
-            if target is None or same_class_value(parser, argument, target) is None and not constructs(
-                    parser, argument, target):
+            if same_class_value(parser, argument, target) is None and not constructs(parser, argument, target):
                 raise CppDiagnostic('cpp.unsupported.class-value-abi',
                                     'class arguments require an explicit reference parameter', coord)
     from pcc.frontends.cpp.empty_values import omitted

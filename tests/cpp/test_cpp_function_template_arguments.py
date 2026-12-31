@@ -243,6 +243,7 @@ ADMITTED = (
     'int w(int x){return x;} template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<(w)>(0); }',
     'int w(int x){return x;} template<int (*f)(int)> int h(int x){return f(x);} template<int (*f)(int)> int k(int x){ return h<f>(x)+h<(int(*)(int))f>(x); } int main(){ return k<w>(0); }',
     'int w(int x){return x;} static void (*p)(long)=(void(*)(long))w; int main(){ return p==nullptr; }',
+    'struct S { virtual void f(); }; template <void (S::*M)()> void call(S &s) { (s.*M)(); } void h(S &s) { call<&S::f>(s); }',
 )
 INVALID = (
     ('struct S { void f(); void f2() const; int g(); }; struct U { void f(); }; template <void (S::*M)()> void call(S &s) { (s.*M)(); } S s; void h() { call<&U::f>(s); }', 'cpp.invalid-template-argument'),
@@ -268,15 +269,7 @@ INVALID = (
     ('int w(int x){return x;} int (*const p)(int)=w; template<int (*f)(int)> int h(int x){return f(x);} int main(){ return h<p>(0); }', 'cpp.nonconstant-template-argument'),
 )
 GAPS = (
-    ('struct S { void f(); void f(int); }; template <void (S::*M)()> void call(S &s) { (s.*M)(); } S s; void h() { call<&S::f>(s); }', 'cpp.unsupported.member-pointers'),
-    ('struct S { virtual void f(); }; template <void (S::*M)()> void call(S &s) { (s.*M)(); } void h(S &s) { call<&S::f>(s); }', 'cpp.unsupported.member-pointers'),
-    ('struct S { int v; }; template <int S::*M> int get(S &s) { return s.*M; } S s; int h() { return get<&S::v>(s); }', 'cpp.unsupported.syntax'),
-    ('int g(int x){return x+1;} template<typename T, T (*f)(T)=g> static int h(T x){return f(x);} int main(){ return h(1)-2; }', 'cpp.unsupported.template-default-arguments'),
-    ('template<int *p> int h(){return *p;} int x; int main(){return h<&x>();}', 'cpp.unsupported.non-type-template-parameters'),
-    ('template<int &p> int h(){return p;} int x; int main(){return h<x>();}', 'cpp.unsupported.non-type-template-parameters'),
-    ('template<int (&p)(int)> int h(){return p(1);} int x(int a){return a-1;} int main(){return h<x>();}', 'cpp.unsupported.non-type-template-parameters'),
-    ('template<int (*)(int)> int h(){return 0;} int x(int a){return a-1;} int main(){return h<x>();}', 'cpp.unsupported.non-type-template-parameters'),
-    ('template<int (*f)(int), int (*k)(int)=f> static int h(int x){return k(x);} int g(int x){return x;} int main(){ return h<g>(0); }', 'cpp.unsupported.template-default-arguments'),
+    ('struct S { void f(); void f(int); }; template <void (S::*M)()> void call(S &s) { (s.*M)(); } S s; void h() { call<&S::f>(s); }', 'cpp.unsupported.non-type-template-parameters'),
     ('template<class T> void v(T){} template<void (*f)(int)> static int h(){ f(1); return 0;} int main(){ return h<v>(); }', 'cpp.unsupported.non-type-template-parameters'),
     ('template<class T> void v(T){} template<class T> void v(T*){} template<void (*f)(int)> static int h(){ f(1); return 0;} int main(){ return h<v<int>>(); }', 'cpp.unsupported.template-id-values'),
     ('template<void (*f)(int[2])> static int h(){ int a[2]={1,2}; f(a); return a[1];} void g(int *p){p[1]=0;} int main(){ return h<g>(); }', 'cpp.unsupported.arrays-or-lambdas'),

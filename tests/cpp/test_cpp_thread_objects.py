@@ -16,6 +16,34 @@ from tests.cpp.test_cpp_owned_execution import owned_only
 
 LIBRARY = TRAPPING_LIBRARY
 PROGRAMS = (
+    ('members-named-after-their-definitions', 29860, r'''
+int calls;
+int next() { return ++calls * 20; }
+struct P { int x; P(int x) : x(x) { ++calls; } ~P() { } };
+struct S {
+  static thread_local int a, b;
+  static thread_local P p;
+  static thread_local const int c;
+  static int own() { return a + p.x; }
+  struct In { static thread_local int z; };
+};
+thread_local int S::a = next();
+thread_local P S::p(next());
+thread_local const int S::c = next();
+thread_local int S::b = 5;
+thread_local int S::In::z = next();
+template <class T> struct Q { static thread_local T v; static T get() { return v; } };
+template <class T> thread_local T Q<T>::v = next();
+static thread_local int hidden = next();
+thread_local P whole{next()};
+int cpp_test_entry() {
+  S s;
+  int first = S::a + s.p.x + S::p.x + S::b;
+  int more = S::own() + S::c + S::In::z + s.c;
+  int rest = Q<int>::v + Q<char>::get() + hidden + whole.x;
+  return (first + more * 3 + rest * 5) * 10 + calls;
+}
+'''),
     ('first-look', 45112376, r'''
 #include <string>
 #include <thread>
@@ -120,6 +148,26 @@ struct T { int v; constexpr T(int v) : v(v) {} }; constinit thread_local T a{4};
   extern thread_local T c; int g() { return c.v; } thread_local T c{6}; int cpp_test_entry() { a.v++; b.v++;
   return a.v * 100 + b.v * 10 + g(); }
 '''),
+    ('scalars', 18107383, r'''
+int count; int next() { return ++count; }
+extern thread_local int a; struct S { static thread_local int m, n; static thread_local const char *text; static int sum(); };
+static thread_local int d; int early() { return a + S::m + d; }
+int S::sum() { return m * 10 + n; }
+thread_local int a = next() + 1; thread_local int S::m = a + 5; thread_local int S::n{3}; thread_local const char *S::text = "xy" + (next() > 100);
+static thread_local int e = next(); extern "C" thread_local int plain = 9; extern "C" int plain_twice() { return plain * 2; }
+struct Inc; extern thread_local Inc inc; Inc *where() { return &inc; } struct Inc { int v = next(); }; thread_local Inc inc; extern thread_local int table[3]; int third() { return table[2]; } thread_local int table[3] = {1, next(), 7};
+namespace { struct L { static thread_local int q; static int get() { return q; } }; thread_local int L::q = next(); }
+int cpp_test_entry() { int x = early(); d = 4; return x + S::sum() * 100 + (S::text[0] == 'x') * 100000 + plain_twice() * 1000000 + (where()->v != 0) * 2 + third() * 10 + (e != 0) + (L::get() != 0); }
+'''),
+    ('class-arrays', 88124, r'''
+int n; struct T { int v; T() : v(++n) {} ~T() { --n; } }; thread_local T a, b, c[2]; thread_local T d[2][2];
+int cpp_test_entry() { return c[1].v + b.v * 10 + a.v * 100 + d[1][1].v * 1000 + n * 10000; }
+'''),
+    ('jump-past-block-object', 73, r'''
+int made; struct T { int v; T() : v(7) { ++made; } }; int f(bool skip) { if (skip) goto done; { thread_local T t;
+  t.v += 0; } done: return made; } int g(int n) { if (n) goto l; thread_local T t; return t.v; l: return 3; }
+  int cpp_test_entry() { int before = f(true); return g(1) + g(0) * 10 + before; }
+'''),
 )
 INVALID = (
     'struct T{T();};thread_local T t;static T t;',
@@ -139,12 +187,7 @@ INVALID = (
     'struct T{T();int v;};int f(){thread_local T t;return [t]{return t.v;}();}',
 )
 GAPS = (
-    ('int f();thread_local int a=f();', 'cpp.unsupported.dynamic-initialization'),
-    ('struct T;extern thread_local T t;T*f(){return &t;}struct T{T();int v;};', 'cpp.unsupported.thread-local-objects'),
-    ('struct T{T();int v;};void f(){goto l;thread_local T t;l:;}', 'cpp.unsupported.goto-lifetime'),
-    ('struct T{T();};thread_local T a,b,c[2];', 'cpp.unsupported.dynamic-initialization'),
     ('struct T{T();};inline thread_local T t;', 'cpp.unsupported.thread-local-objects'),
-    ('struct T{T();};struct S{static thread_local T t;};thread_local T S::t;', 'cpp.unsupported.static-class-lifetime'),
 )
 
 

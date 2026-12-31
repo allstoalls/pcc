@@ -61,6 +61,12 @@ static constinit std::atomic<bool> warn{false}; constinit int a = 5; constinit c
   static constinit int k; }; constinit int S::k = 6; int cpp_test_entry() { static constinit int b = 4;
   warn.store(true); a++; b++; return a + b * 10 + warn.load() * 100 + name[1] * 1000 + S::k * 1000000; }
 '''),
+    ('classes-with-objects', 445, r'''
+constinit struct S { int a; } s = {3};
+struct Limits { int low; constexpr Limits(int n) : low(n) {} };
+constinit struct { Limits l; int n; } both = {Limits(4), 5};
+int cpp_test_entry() { s.a++; return s.a * 100 + both.l.low * 10 + both.n; }
+'''),
     ('constinit-tls', 9, r'''
 extern thread_local constinit int t; thread_local constinit int t = 9; int cpp_test_entry() { return t; }
 '''),
@@ -139,9 +145,6 @@ INVALID = (
     'int g(int constinit x);',
     'int f();struct A{int x;int y;};constinit A a={1,f()};',
 )
-GAPS = (
-    ('constinit struct S{int a;}s={3};', 'cpp.unsupported.syntax'),
-)
 
 
 def units(source, target='arm64-apple-darwin', standard='c++20'):
@@ -183,10 +186,3 @@ def test_invalid_programs_are_rejected(source):
 def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path, 'c++20')
     assert rejected, message
-
-
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_parts_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code

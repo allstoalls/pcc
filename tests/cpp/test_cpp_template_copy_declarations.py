@@ -121,7 +121,6 @@ def test_specializations_project_only_exact_declared_copy_symbols():
     ('struct S{static int&operator[](int);};', 'cpp.invalid-subscript-operator'),
     ('struct S{int&operator[](int,int);};', 'cpp.invalid-subscript-operator'),
     ('struct S{int&operator[](int=0);};', 'cpp.invalid-subscript-operator'),
-    ('template<class T>int select(int);template<class T>struct S{int f(int n){return select<T>(n);}};int g(S<int>&s){return s.f(1);}', 'cpp.template-definition'),
 ))
 def test_copy_and_call_boundaries_still_fail_closed(source, code):
     with pytest.raises(CppDiagnostic) as error:
@@ -134,8 +133,11 @@ def test_copy_and_call_boundaries_still_fail_closed(source, code):
     ('template<class T>class Box{Box(Box&);public:Box(const Box&);};void f(const Box<int>*p){Box<int>b(*p);}',
      '_ZN3BoxIiEC1ERKS0_'),
     ('template<class T>struct Box{T get(int);};int f(Box<int>*p){return p->get(1);}', '_ZN3BoxIiE3getEi'),
+    ('template<class T>struct Box{Box&operator=(const Box&);};void f(Box<int>&a,Box<int>&b){a=b;}', '_ZN3BoxIiEaSERKS0_'),
+    ('template<class T>int select(int);template<class T>struct S{int f(int n){return select<T>(n);}};int g(S<int>&s){return s.f(1);}',
+     '_Z6selectIiEii'),
 ))
-def test_a_member_without_a_definition_is_an_external_reference(source, symbol):
+def test_a_template_without_a_definition_is_an_external_reference(source, symbol):
     # Another unit can define it with an explicit instantiation.
     with pytest.raises(ElfError, match='undefined static ELF symbols: ' + symbol):
         compile_host_cpp((('unit.cpp', source + 'int cpp_test_entry(){return 0;}'),))

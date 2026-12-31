@@ -245,8 +245,6 @@ INVALID = (
 )
 GAPS = (
     ('template<class T> struct L;\ntemplate<> struct L<int>{static const float x;};\nconstexpr float L<int>::x=1;float g(){return L<int>::x;}', 'cpp.unsupported.inline-variables'),
-    ('struct S{static constexpr float x=1.5f;};const float*p=&S::x;', 'cpp.unsupported.static-data-members'),
-    ('struct S{static constexpr float x=1.5f;};float f(const float&r){return r;}float g(){return f(S::x);}', 'cpp.unsupported.static-data-members'),
 )
 
 

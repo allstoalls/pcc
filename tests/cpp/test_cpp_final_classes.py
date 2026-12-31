@@ -66,7 +66,7 @@ INVALID = (
     ("nested", "struct O{struct B final{int x;};};struct D:O::B{};", "cpp.derive-final-class"),
     ("template-ordinary-base", "struct B final{int x;};template<typename T>struct D:B{};D<int> d;",
      "cpp.derive-final-class"),
-    ("final-forward-not-definition", "class B final;", "cpp.invalid-class-final"),
+    ("object-named-final-of-an-incomplete-class", "class B final;", "cpp.incomplete-class"),
     ("duplicate-specifier", "class B final final{};", "cpp.invalid-class-final"),
 )
 

@@ -47,6 +47,12 @@ def _parameters(parser, parameters, variadic=False):
     return "(" + ", ".join([type_text(parser, item) for item in parameters] + ["..."] * bool(variadic)) + ")"
 
 
+def _form(function):
+    """What follows the parameters of a function type."""
+    nothrow, qualifiers, reference = function.form
+    return "".join([" " + word for word in (*qualifiers, reference, "noexcept" * bool(nothrow)) if word])
+
+
 def type_text(parser, dtype, declarator=""):
     """The declaration of `declarator` with this type, or the type alone."""
     from pcc.frontends.cpp.parameter_packs import PackExpansion
@@ -63,14 +69,14 @@ def type_text(parser, dtype, declarator=""):
         return type_text(parser, dtype.element, declarator + "[" + bound + "]")
     plain, qualifiers = unqualified(dtype), _qualifiers(dtype)
     if isinstance(plain, FunctionType):
-        return type_text(parser, plain.result, declarator + _parameters(parser, plain.parameters))
+        return type_text(parser, plain.result, declarator + _parameters(parser, plain.parameters) + _form(plain))
     if isinstance(plain, MemberPointerType):
         pointer = type_text(parser, plain.owner) + "::*" + _joined(qualifiers, declarator)
         if not function_type(plain.function):
             return type_text(parser, plain.function, pointer)
-        function = unqualified(plain.function)
+        function = unqualified(plain.member)
         return type_text(parser, function.result, "(" + pointer + ")" + _parameters(parser, function.parameters)
-                         + " const" * bool(plain.const))
+                         + _form(function))
     if isinstance(plain, (PointerType, ReferenceType)):
         target = plain.pointee if isinstance(plain, PointerType) else plain.referent
         sign = "*" if isinstance(plain, PointerType) else "&&" if plain.rvalue else "&"
@@ -204,7 +210,8 @@ def argument_text(parser, argument, typed):
         if argument.name is None:
             return "nullptr"
         symbol = argument.symbol
-        return "&" + (argument.name if symbol is None else _scope(parser, symbol) + symbol.name)
+        address = "" if isinstance(argument.dtype, ReferenceType) else "&"
+        return address + (argument.name if symbol is None else _scope(parser, symbol) + symbol.name)
     if isinstance(argument, ValueParameter):
         return _parameter_name(argument)
     if not isinstance(argument, IntegralArgument):

@@ -115,7 +115,7 @@ INVALID = (
     ('extern "C"{typedef void C(int);}void f(C*){}void f(void(*)(int)){}', 'cpp.redefinition'),
 )
 GAPS = (
-    ('int u(int);int(*(f)(int)noexcept)(int)noexcept;', 'cpp.unsupported.exceptions'),
+    ('int u(int);int(*(f)(int)noexcept)(int)noexcept;', 'cpp.unsupported.function-pointers'),
 )
 
 

@@ -64,7 +64,6 @@ INVALID = (
 )
 GAPS = (
     ('template<char... C> int operator""_x() { return sizeof...(C); }', 'cpp.unsupported.user-defined-literals'),
-    ('int operator""_x(char c); int (*p)(char) = operator""_x;', 'cpp.unsupported.class-operators'),
 )
 
 

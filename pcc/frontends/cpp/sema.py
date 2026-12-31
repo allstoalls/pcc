@@ -12,7 +12,7 @@ from pcc.frontends.cpp.types import (
     ConstType, ReferenceType, array_type, is_enum_type, mangle_function, mangle_object, pointer_type, unqualified,
 )
 from pcc.frontends.cpp.templates import (
-    TypeParameter, deduce, mangle_instance, names_member_types, same_type, signature_key, substitute,
+    TypeParameter, deduce, mangle_instance, names_member_types, same_signature, same_type, substitute,
 )
 
 
@@ -66,13 +66,17 @@ class Symbol:
         # The placeholder in the declared result type, what a use calls to
         # replace it, and the definition that this binds (deduced_results.py).
         self.deduced_result = self.result_binder = self.bound_definition = None
+        self.awaited_result = False  # Whether the C declaration waits for the end of the class.
         self.binding_result = False
+        self.require_order = None  # Checks, among the bodies of a class, that a use follows the function.
         self._nonthrowing = False
         # What decides `nonthrowing` when it is first needed, and what does so
         # for the specializations of a template (exception_specifications.py).
         self.nonthrowing_condition = None
         self.bind_condition = None
         self.noreturn = False
+        self.only_declaration = False  # A friend with default arguments cannot be declared again ([dcl.fct.default]/4).
+        self.weak = False  # `__attribute__((weak))` on some declaration: a definition elsewhere may replace this one.
         self.thread_function = None  # What a use of this thread_local object calls (thread_objects.py).
         self.address_name = None  # The C parameter that points to the object (class_parameters.py).
         self.method_ref_qualifier = None  # "&" or "&&" after the parameters of a member function.
@@ -80,7 +84,9 @@ class Symbol:
         self.bit_width = 0  # The width of a data member that is a bit-field.
         self.overloads = []
         self.template_parameters = ()
+        self.alias_template_ids = ()  # Those in a template's signature whose arguments its types do not show.
         self.scalar_reference_template = False
+        self.called_through_pointer = False  # Stands for the unnamed function behind a pointer.
         self.deleted_template = False
         self.template_origin = None
         self.template_arguments = ()
@@ -130,12 +136,16 @@ class Symbol:
         self.declaration_scopes = []
         # Constant-expression proof belongs to this declaration identity, not
         # to its spelling or C AST. Publish only after successful initialization.
-        self.constant_fact = None
+        self._constant_fact = None
         self.initialization_complete = False
         # An inline constant: its address constant, used by value only, or the
         # initializer of an object that its first use defines.
-        self.constant_node = None
-        self.inline_object = None
+        self._constant_node = None
+        self._constant_referent = None  # What a reference with a constant initializer is bound to.
+        self._inline_object = None
+        # Evaluates the initializer in the class of a static member of a class
+        # template, which gives those four, when one is needed (static_data_members.py).
+        self.awaited_constant = None
         # Reads the definition of a static member of a class template at its first
         # use, and whether a use came first (outside_members.py).
         self.template_definition = None
@@ -143,12 +153,70 @@ class Symbol:
         # What binds the body of this member function of a class template.
         self.class_template_instance = None
         self.explicitly_specialized = False
+        self.definition_error = None  # Of a variable template specialization, for its other uses.
         self.inline_variable = False
 
     @property
     def body_parameters(self):
         """The template parameters with the names that the definition gives them ([temp.param]/6)."""
         return self.definition_parameters or self.template_parameters
+
+    def bind_constant(self):
+        """[temp.inst]/3: a use instantiates the initializer."""
+        awaited = self.awaited_constant
+        if awaited is None:
+            return
+        self.awaited_constant = self._recursive_constant
+        try:
+            awaited()
+        except CppDiagnostic:
+            self.awaited_constant = awaited
+            raise
+        self.awaited_constant = None
+
+    def _recursive_constant(self):
+        raise CppDiagnostic("cpp.invalid-constexpr-object", "the value of '" + self.name + "' depends on itself",
+                            self.coord)
+
+    @property
+    def constant_fact(self):
+        if self.awaited_constant is not None:
+            self.bind_constant()
+        return self._constant_fact
+
+    @constant_fact.setter
+    def constant_fact(self, value):
+        self._constant_fact = value
+
+    @property
+    def constant_node(self):
+        if self.awaited_constant is not None:
+            self.bind_constant()
+        return self._constant_node
+
+    @constant_node.setter
+    def constant_node(self, value):
+        self._constant_node = value
+
+    @property
+    def constant_referent(self):
+        if self.awaited_constant is not None:
+            self.bind_constant()
+        return self._constant_referent
+
+    @constant_referent.setter
+    def constant_referent(self, value):
+        self._constant_referent = value
+
+    @property
+    def inline_object(self):
+        if self.awaited_constant is not None:
+            self.bind_constant()
+        return self._inline_object
+
+    @inline_object.setter
+    def inline_object(self, value):
+        self._inline_object = value
 
     @property
     def nonthrowing(self):
@@ -190,8 +258,12 @@ class Scope:
     empty_byte = False
     # The function whose parameters and body this scope holds.
     function_symbol = None
+    # Whether this scope reads the declarator of a specialization or an explicit instantiation (inheritance.py).
+    unchecked_access = False
     # Each FriendName of this scope with the class that has the friend.
     friend_names = None
+    # The template parameters of a specialization while a definition after the class renames them (outside_members.py).
+    own_names = None
     # The template template parameters by the names that stand for their arguments here.
     template_names = MappingProxyType({})
 
@@ -390,7 +462,9 @@ class Scope:
                 definition = getattr(class_type, "definition", None)
                 if definition is not None and definition.bases:
                     from pcc.frontends.cpp.inheritance import injected_base, visible_member
-                    direct = visible_member(definition, name)
+                    direct = getattr(class_type, "declaration_symbol", None)
+                    if direct is None or direct.name != name:  # [class]/2: its own name hides that of a base.
+                        direct = visible_member(definition, name)
                     if direct is None:
                         direct = injected_base(definition, name, coord)
                 if getattr(class_type, "cpp_class_pattern", False) and class_type.bases:
@@ -430,7 +504,15 @@ class Scope:
                     # [class.qual]/2 keeps an elaborated injected-class-name
                     # a type, not a constructor. Reuse its canonical symbol.
                     symbol = getattr(injected, "declaration_symbol", None)
-            naming = getattr(scope, "class_type", None) if index or name.global_scope else None
+            if symbol is None and index and (kinds is None or "type" in kinds):
+                definition = getattr(getattr(scope, "class_type", None), "definition", None)
+                # [class.qual]/2: `S::S` names the constructor where the lookup does not ignore functions.
+                constructor = kinds is None and definition is not None and part == definition.dtype.name
+                if definition is not None and definition.bases and not constructor:
+                    from pcc.frontends.cpp.inheritance import injected_base
+                    symbol = injected_base(definition, part, name.coord, qualified=True)
+            naming = (getattr(scope, "class_type", None) if index or name.global_scope
+                      else getattr(symbol, "found_through", None))
             self.check_named_member_access(symbol, name.coord, naming)
             if symbol is not None and symbol.used_member is not None and symbol.kind not in ("function", "member"):
                 symbol = symbol.used_member
@@ -443,7 +525,9 @@ class Scope:
                     owner = unqualified(symbol.dtype)
                     complete_layout = getattr(owner, "complete_layout", None)
                     if complete_layout is not None and not owner.complete:
-                        complete_layout(name.coord)
+                        from pcc.frontends.cpp.template_id_members import being_read
+                        if not being_read(owner):
+                            complete_layout(name.coord)
                     definition = owner.definition
                     if definition is None:
                         raise CppDiagnostic("cpp.incomplete-class",
@@ -466,6 +550,15 @@ class Scope:
                     raise kind("cpp.not-a-namespace", "'" + part + "' does not name a namespace", name.coord)
                 scope = symbol.namespace_scope
         return symbol
+
+    def declarator_qualifier(self, qualifier):
+        """What the qualifier of a declarator-id names, and the accesses to check from the declared member.
+
+        [class.access]/6: the member that is declared can name the classes around it.
+        """
+        lookup = Scope(self)
+        lookup.deferred_member_access = []
+        return lookup.resolve_name(qualifier, qualifier_only=True), lookup.deferred_member_access
 
     def check_named_member_access(self, symbol, coord, naming=None):
         """A name without an object expression: its implicit object, if any, is
@@ -729,6 +822,13 @@ class Scope:
             raise CppDiagnostic("cpp.conflicting-constexpr", "function declarations must agree on constexpr", symbol.coord)
         if previous.nonthrowing != symbol.nonthrowing:
             raise CppDiagnostic("cpp.conflicting-exception-specification", "function declarations have different exception specifications", symbol.coord)
+        if previous.only_declaration:
+            raise CppDiagnostic("cpp.invalid-friend", "a friend declaration with a default argument is the only "
+                                "declaration of the function", symbol.coord)
+        if symbol.weak and previous.defined and not previous.weak:
+            raise CppDiagnostic("cpp.unsupported.attributes", "the attribute 'weak' after the definition of '"
+                                + symbol.name + "' is not implemented", symbol.coord)
+        previous.weak = previous.weak or symbol.weak
         if symbol.noreturn and not previous.noreturn:
             raise CppDiagnostic("cpp.invalid-noreturn", "the first declaration of a noreturn function must carry the attribute", symbol.coord)
 
@@ -756,7 +856,7 @@ class Scope:
                 if bool(candidate.template_parameters) != bool(symbol.template_parameters):
                     continue
                 if symbol.template_parameters:
-                    if signature_key(candidate) != signature_key(symbol):
+                    if not same_signature(candidate, symbol):
                         continue
                 elif (candidate.parameters != symbol.parameters
                       or candidate.variadic != symbol.variadic):
@@ -785,6 +885,9 @@ class Scope:
                 if definition and candidate.defined:
                     raise CppDiagnostic("cpp.redefinition",
                                         f"redefinition of '{symbol.name}'", symbol.coord)
+                if symbol.template_parameters and not getattr(candidate, "pack_placeholder", False):
+                    from pcc.frontends.cpp.template_defaults import merge_defaults
+                    merge_defaults(candidate.template_parameters, symbol.template_parameters, ordered=False)
                 if definition:
                     candidate.defined = True
                 if self not in candidate.declaration_scopes:
@@ -971,6 +1074,7 @@ def viable_candidates(group, arguments, types, coord, null_constants=None, lvalu
     from pcc.frontends.cpp import array_references
     from pcc.frontends.cpp.parameter_packs import expanded
     lvalue_arrays = array_references.lvalue_arrays(arguments)
+    offered = arguments  # A constructor that takes an array by reference can convert an argument.
     source_arguments, arrays = array_references.separate(arguments)
     group = expanded(group, source_arguments, explicit_arguments)
     arguments = [unqualified(argument) for argument in source_arguments]
@@ -981,28 +1085,6 @@ def viable_candidates(group, arguments, types, coord, null_constants=None, lvalu
     lvalues = [False] * len(arguments) if lvalues is None else lvalues
     if null_constants is None:
         null_constants = [False] * len(arguments)
-    if (any(pointer_type(t) or t == "nullptr" for t in arguments)
-            and any(candidate.template_parameters and len(candidate.parameters) == len(arguments)
-                    and candidate.bind_signature_type is None for candidate in group.overloads)):
-        # Admit a single by-value function template with a direct type
-        # parameter for each pointer argument. There is no template
-        # partial ordering, reference binding, or explicit pointer
-        # declarator deduction in this lane. Concrete scalar pointees
-        # use the existing type/mangling and checked Pattern replay.
-        direct = len(group.overloads) == 1 and explicit_arguments is None
-        if direct:
-            selected = group.overloads[0]
-            direct = all(isinstance(p, TypeParameter) for p in selected.template_parameters)
-            for source, formal in zip(arguments, selected.parameters):
-                if source == "nullptr":
-                    direct = False
-                elif pointer_type(source):
-                    direct = (direct and isinstance(formal, TypeParameter)
-                              and types.arithmetic_operand(unqualified(source.pointee))
-                              and not is_enum_type(unqualified(source.pointee)))
-        if not direct:
-            raise CppDiagnostic("cpp.unsupported.pointer-templates",
-                                "pointer-involving template overload sets are not implemented", coord)
     if any(getattr(candidate, "scalar_reference_template", False) for candidate in group.overloads):
         if len(group.overloads) != 1:
             raise CppDiagnostic("cpp.unsupported.references",
@@ -1059,14 +1141,14 @@ def viable_candidates(group, arguments, types, coord, null_constants=None, lvalu
                 continue
             if isinstance(destination, ReferenceType):
                 from pcc.frontends.cpp.references import conversion_rank
-                source = array_references.source_type(source_arguments[index], arrays[index], destination)
+                source = array_references.source_type(offered[index], arrays[index], destination)
                 lvalue = lvalue_arrays[index] if source is arrays[index] else lvalues[index]
                 rank = conversion_rank(source, destination, lvalue, types, null,
                                        user_conversions=user_conversions)
             else:
                 from pcc.frontends.cpp.references import value_conversion_rank
-                rank = value_conversion_rank(source, destination, types, null, lvalue=lvalues[index],
-                                             user_conversions=user_conversions)
+                rank = value_conversion_rank(source if arrays[index] is None else offered[index], destination, types,
+                                             null, lvalue=lvalues[index], user_conversions=user_conversions)
             if rank is None:
                 break
             ranks.append(rank)
@@ -1075,6 +1157,20 @@ def viable_candidates(group, arguments, types, coord, null_constants=None, lvalu
         if len(ranks) == len(arguments):
             viable.append((candidate, ranks))
     return ViableCandidates(arguments, source_arguments, arrays, null_constants, viable, binding_errors, packed)
+
+
+def _hides_inherited(candidate, other, count):
+    """[over.match.best]/1: a constructor of a class D is better than one of a base of D with the same parameter types."""
+    if getattr(other, "constructor_inherited", None) is None:
+        return False
+    owners = []
+    for symbol in (candidate, other):
+        while getattr(symbol, "constructor_inherited", None) is not None:
+            symbol = symbol.constructor_inherited
+        owners.append(getattr(symbol, "class_owner", None))
+    from pcc.frontends.cpp.inheritance import is_proper_base
+    return (owners[0] is not None and is_proper_base(owners[1], owners[0])
+            and candidate.parameters[:count] == other.parameters[:count])
 
 
 def best_viable(name, found, types, coord):
@@ -1132,8 +1228,8 @@ def best_viable(name, found, types, coord):
             if no_worse and (better or non_template_preferred):
                 continue
             rewritten, other_rewritten = (getattr(item, "rewritten", 0) for item in (candidate, other))
-            if (no_worse and not better and rewritten < other_rewritten
-                    and candidate.template_origin is None and other.template_origin is None):
+            if (no_worse and not better and candidate.template_origin is None and other.template_origin is None
+                    and (rewritten < other_rewritten or _hides_inherited(candidate, other, len(arguments)))):
                 continue
             if (no_worse and not better
                     and candidate.template_origin is not None
@@ -1152,6 +1248,7 @@ def best_viable(name, found, types, coord):
                                                (rewritten == 2, other_rewritten == 2))
                 from pcc.frontends.cpp.deduction_guides import rank
                 if order == -1 or order == 0 and (rewritten < other_rewritten
+                                                  or _hides_inherited(candidate, other, len(arguments))
                                                   or rank(origin) < rank(other.template_origin)):
                     continue
                 if order is None:

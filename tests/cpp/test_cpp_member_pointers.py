@@ -2,8 +2,8 @@
 
 N4659 [dcl.mptr], [expr.unary.op]/4, [expr.mptr.oper], [conv.mem]; Itanium
 ABI 2.3. The calls must follow the same record as clang's, also for a virtual
-function that a base class declares. GAPS are valid C++17 that stays
-diagnosed; INVALID must be rejected by both compilers.
+function that a base class declares.
+INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -106,10 +106,13 @@ ADMITTED = (
     'struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &P::f; return m == m ? 0 : 1; }',
     'struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &P::f; return m && 1; }',
     'struct P { int f() { return 0; } }; int main() { bool b = &P::f; return 0; }',
+    'struct P { int x; }; int main() { P p = {0}; int P::*m = &P::x; return p.*m; }',
+    'struct P { int f(int x) { return x; } int f() { return 0; } }; int main() { P p; int (P::*m)(int) = &P::f; return (p.*m)(0); }',
+    'struct P { virtual int f() { return 0; } }; int main() { int (P::*m)() = &P::f; P p; return (p.*m)(); }',
 )
 INVALID = (
-    ('struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = P::f; return (p.*m)(); }', 'cpp.unsupported.syntax'),
-    ('struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &(P::f); return (p.*m)(); }', 'cpp.unsupported.syntax'),
+    ('struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = P::f; return (p.*m)(); }', 'cpp.invalid-conversion'),
+    ('struct P { int f() { return 0; } }; int main() { P p; int (P::*m)() = &(P::f); return (p.*m)(); }', 'cpp.invalid-conversion'),
     ('struct P { int f() { return 0; } }; int main() { P p; int (*m)() = &P::f; return 0; }', 'cpp.invalid-conversion'),
     ('struct P { int f() { return 0; } }; struct Q {}; int main() { Q q; int (P::*m)() = &P::f; return (q.*m)(); }', 'cpp.invalid-operands'),
     ('struct P { int f() { return 0; } }; int main() { const P p = {}; int (P::*m)() = &P::f; return (p.*m)(); }', 'cpp.no-viable-overload'),
@@ -163,13 +166,6 @@ INVALID = (
     ('struct P { int f() { return 0; } int v; }; int main() { P p; P *q = &p; int (P::*m)() = &P::f;  return (p.*m).v(); }', 'cpp.member-function-use'),
     ('struct P { int f() { return 0; } int v; }; int main() { P p; P *q = &p; int (P::*m)() = &P::f;  return (!(p.*m))(); }', 'cpp.member-function-use'),
     ('struct P { int f() { return 0; } int v; }; int main() { P p; P *q = &p; int (P::*m)() = &P::f;  return (p.*m && 1); }', 'cpp.member-function-use'),
-)
-GAPS = (
-    ('struct P { int f() { return 0; } }; struct Q : P {}; int main() { Q q; int (Q::*m)() = &P::f; return (q.*m)(); }', 'cpp.unsupported.member-pointers'),
-    ('struct P { int f(int x) { return x; } int f() { return 0; } }; int main() { P p; int (P::*m)(int) = &P::f; return (p.*m)(0); }', 'cpp.unsupported.member-pointers'),
-    ('struct P { int x; }; int main() { P p = {0}; int P::*m = &P::x; return p.*m; }', 'cpp.unsupported.syntax'),
-    ('struct P { virtual int f() { return 0; } }; int main() { int (P::*m)() = &P::f; P p; return (p.*m)(); }', 'cpp.unsupported.member-pointers'),
-    ('struct P { int f() { return 0; } }; int main() { int (P::*m)() = &P::f; return (P().*m)(); }', 'cpp.unsupported.member-pointers'),
 )
 
 
@@ -262,15 +258,8 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

@@ -3,8 +3,8 @@
 N4659 [temp.param]/9, [temp.arg.explicit]/3, [temp.dep.candidate]. NumPy's
 clip.cpp takes `class T = typename Tag::type`, passes `Tag{}` and
 `std::is_base_of<...>{}` to overloads, and calls compiler builtins on `T`.
-ADMITTED also pins forms that moved to instantiation-time binding. GAPS are
-valid C++17 that stays diagnosed; INVALID must be rejected by both compilers.
+ADMITTED also pins forms that moved to instantiation-time binding.
+INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -120,15 +120,13 @@ ADMITTED = (
     'struct D{using type=int;};template<class G,class T=typename G::type*>int f(T const&a){return *a;}int run(){int x=4;return f<D>(&x);}',
     'struct E{};template<class T>int f(T,int a){return a;}int run(){return f(E{},3);}',
     'template<class T>int g(T const a){return a;}int run(){return g(4);}',
+    'struct A { template <class U> struct In { }; }; template <class T> int f(typename T::template In<int> *x) { return 1; } int run() { A::In<int> i; return f<A>(&i); }',
 )
 INVALID = (
     ('template<class T>int g(T const a){a=1;return a;}int run(){return g(4);}', 'cpp.const-assignment'),
     ('struct E{};struct F{};template<class T>int f(T,T){return 1;}int run(){return f(E{},F{});}', 'cpp.no-viable-overload'),
     ('struct D{using type=int;};template<class T=typename G::type,class G=int>int f(T const&a){return 1;}int run(){return 1;}', 'cpp.not-a-namespace'),
     ('template<class T>int g(T const&a){return h<T>(a);}template<class T>int h(T const&a){return a+2;}int run(){return g(3);}', 'cpp.undeclared'),
-)
-GAPS = (
-    ('struct A { template <class U> struct In { }; }; template <class T> int f(typename T::template In<int> *x) { return 1; } int run() { A::In<int> i; return f<A>(&i); }', 'cpp.unsupported.templates'),
 )
 
 
@@ -170,15 +168,8 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(source)
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

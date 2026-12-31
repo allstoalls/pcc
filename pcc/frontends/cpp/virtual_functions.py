@@ -36,6 +36,7 @@ from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, const
 
 
 VPTR_FIELD = "__pcc_cpp_vptr"
+TABLE_TAG = "__pcc_cpp_vtable_"
 TABLE_OBJECT = "__pcc_cpp_vtable_object_"
 DELETING = "__pcc_cpp_deleting_"
 COMPLETE = "__pcc_cpp_complete_destructor_"
@@ -76,7 +77,7 @@ def _table_pointer(dtype, node, coord):
 
 
 def table_tag(dtype):
-    return "__pcc_cpp_vtable_" + dtype.c_tag
+    return TABLE_TAG + dtype.c_tag
 
 
 def table_object(dtype):
@@ -233,8 +234,6 @@ def declare_virtual(definition, symbol, virtual_token, specifiers, pure, coord):
     for other in _all_overridden(definition, symbol):
         _check_final(other, coord)
         _check_return(definition, symbol, other, coord)
-    if symbol.name.startswith("operator"):
-        _unsupported(coord, "virtual operator functions require operator-call dispatch")
     symbol.method_virtual = True
     symbol.method_pure = pure
     symbol.method_final = "final" in specifiers
@@ -284,13 +283,55 @@ def _rename(node, name):
 def _prototype(parser, symbol):
     """The C type of the function, whose class result can be complete only now."""
     from pcc.frontends.cpp.class_result_declarations import DeferredClassResultDeclaration
-    prototype = symbol.virtual_prototype
+    from pcc.frontends.cpp.pending_signatures import _declaration
+    prototype = getattr(symbol, "virtual_prototype", None)
+    if prototype is None:  # Its signature has a member class, which is complete now but not declared to C yet.
+        prototype = _declaration(parser, symbol)
     if isinstance(prototype, DeferredClassResultDeclaration):
         prototype = prototype.materialize(parser)
     result = deepcopy(prototype.type)
     if getattr(symbol, "destructor", False):
         result.args.params = result.args.params[:1]  # An entry destroys a complete object.
     return result
+
+
+def _fill_type(parser, symbol, declaration, coord, *, pointer):
+    """Give a C declaration the type of this function, or of a pointer to it.
+
+    A class of the signature can be incomplete ([dcl.fct]/9). C has function
+    types with incomplete structures, and nothing calls the function before the
+    class is complete. The declaration then gets the type that the class needs.
+    """
+    from pcc.frontends.cpp.members import object_pointer_type
+    from pcc.frontends.cpp.pending_signatures import when_complete
+
+    def fill(function=None):
+        function = _prototype(parser, symbol) if function is None else function
+        _rename(function, declaration.name)
+        declaration.type = c_ast.PtrDecl([], function, coord) if pointer else function
+    if not when_complete(symbol, fill):
+        parameters = [parser._decl(None, dtype, coord) for dtype in (object_pointer_type(symbol), *symbol.parameters)]
+        if symbol.variadic:
+            parameters.append(c_ast.EllipsisParam(coord))
+        fill(c_ast.FuncDecl(c_ast.ParamList(parameters, coord), parser._decl(None, symbol.dtype, coord).type, coord))
+
+
+def _awaiting_declarations(parser, definition, coord):
+    """The C declarations of the functions in the tables that no declaration precedes yet."""
+    from pcc.frontends.cpp.pending_signatures import _incomplete
+    found = {}
+    for table in definition.virtual_tables:
+        for entry in table.entries:
+            symbol = entry.overrider
+            if not entry.deleting and not symbol.method_pure and _incomplete(symbol) is not None:
+                found.setdefault(id(symbol), symbol)
+    declarations = []
+    for symbol in found.values():
+        declaration = c_ast.Decl(symbol.c_name, [], ["static"] if symbol.internal_linkage else [], [], None, None, None,
+                                 coord)
+        _fill_type(parser, symbol, declaration, coord, pointer=False)
+        declarations.append(declaration)
+    return declarations
 
 
 def entry_function(parser, entry, coord):
@@ -324,10 +365,8 @@ def complete_class(parser, definition):
         implicit.append(declare_implicit_default_constructor(parser, definition))
     fields, functions = [], []
     for index, entry in enumerate(entries):
-        name = _slot_name(index)
-        function = _prototype(parser, entry.overrider)
-        _rename(function, name)
-        field = c_ast.Decl(name, [], [], [], c_ast.PtrDecl([], function, coord), None, None, coord)
+        field = c_ast.Decl(_slot_name(index), [], [], [], None, None, None, coord)
+        _fill_type(parser, entry.overrider, field, coord, pointer=True)
         fields.append(field)
     if destructor is not None and definition.dynamic and virtual_bases(definition.dtype):
         functions.append(complete_destructor(parser, definition, destructor))
@@ -337,14 +376,15 @@ def complete_class(parser, definition):
         fields.append(c_ast.Decl("empty", [], [], [], c_ast.TypeDecl(
             "empty", [], c_ast.IdentifierType(["long"], coord), coord), None, None, coord))
     table = c_ast.Decl(None, [], [], [], c_ast.Struct(table_tag(definition.dtype), fields, coord), None, None, coord)
+    awaiting = _awaiting_declarations(parser, definition, coord)
     declarations, thunks = groups(parser, definition)
-    return [table, *(deepcopy(function.decl) for function in functions), *declarations, *implicit,
+    return [table, *awaiting, *(deepcopy(function.decl) for function in functions), *declarations, *implicit,
             *functions, *thunks]
 
 
 def _deleting_destructor(parser, definition, destructor):
     """[class.dtor]/12: destroy the complete object, then free its storage."""
-    from pcc.frontends.cpp.heap_allocation import free_after
+    from pcc.frontends.cpp.heap_allocation import deallocator, free_after
     owner, coord = definition.dtype, definition.dtype.coord
     name = DELETING + owner.c_tag
     declaration = parser._decl(name, "void", coord)
@@ -355,7 +395,15 @@ def _deleting_destructor(parser, definition, destructor):
     this = declaration.type.args.params[0].name
     if this is None:
         raise ValueError("a destructor prototype names its object")
-    body = free_after(parser, destructor, this, owner, coord)
+    try:
+        deallocate = deallocator(parser, owner, False, False, coord, definition.scope)  # As in a function of the class.
+    except CppDiagnostic as error:
+        if error.code.startswith("cpp.unsupported") or not getattr(destructor, "defined_elsewhere", False):
+            raise
+
+        def deallocate(address, size):  # The definition of the destructor is ill-formed, so nothing gets here.
+            return c_ast.FuncCall(c_ast.ID("__builtin_trap", coord), None, coord)
+    body = free_after(parser, destructor, this, owner, coord, deallocate)
     return c_ast.FuncDef(declaration, None, c_ast.Compound(body, coord), coord)
 
 

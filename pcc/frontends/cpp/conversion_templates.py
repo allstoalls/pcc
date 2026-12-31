@@ -66,17 +66,23 @@ def parse(parser, definition, parameters):
         parser.dependent_member_types = parser.retained_signature = False
         parser.signature_parameters = None
     dtype = unqualified(dtype)
-    if parser._peek().value != "{":
-        unsupported("a conversion function template requires a definition in its class", coord)
+    if parser._peek().value not in ("{", ";"):
+        unsupported("this form of a conversion function template is not implemented", coord)
     symbol = Symbol("operator <" + mangle_template_type(dtype, None, True) + ">", "function", coord, arity=0,
                     dtype=dtype, parameters=())
     symbol.template_parameters = parameters
+    symbol.alias_template_ids = tuple(parser.alias_template_ids or ())
     symbol.conversion_type, symbol.conversion_explicit = dtype, "explicit" in specifiers
     symbol.constexpr = symbol.constexpr_function = "constexpr" in specifiers
     symbol = declare_member_template(definition, symbol, const)
     record(parser, symbol, exception_specification)
-    retain_tokens(parser, definition, symbol, [], collect_body(parser))
-    symbol.defined = True
+    if parser._accept(";"):  # Another unit can define its specializations. Most often it has unevaluated uses only.
+        from pcc.frontends.cpp.retained_templates import declare
+        symbol.parameter_symbols, symbol.class_definition, symbol.definition_scope = [], definition, definition.scope
+        declare(parser, symbol)
+    else:
+        retain_tokens(parser, definition, symbol, [], collect_body(parser))
+        symbol.defined = True
     # Deduction sees the type as that of a parameter ([temp.deduct.conv]/1).
     symbol.deduced_signature = copy.copy(symbol)
     symbol.deduced_signature.parameters = (dtype.referent if isinstance(dtype, ReferenceType) else dtype,)
@@ -88,10 +94,10 @@ def specialize(origin, needed):
     """The conversion function that `origin` gives for the type `needed`, or None."""
     parser = origin.deduced_signature.parser
     from pcc.frontends.cpp.member_template_instances import make_candidate
-    from pcc.frontends.cpp.templates import deduce
+    from pcc.frontends.cpp.templates import deduce, forms_aliases
     try:
         arguments = deduce(origin.deduced_signature, [needed], None, parser.types, unbound_is_nonviable=True)
-        if arguments is None:
+        if arguments is None or not forms_aliases(origin, arguments):
             return None
         known = origin.deduced_signature.functions.get(arguments)
         if known is not None:

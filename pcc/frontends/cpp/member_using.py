@@ -78,16 +78,77 @@ def _declarator(parser, definition):
         return
     if not is_proper_base(owner, definition):
         raise CppDiagnostic("cpp.invalid-using-declaration", "a class using-declaration must name a member of a base", coord)
-    if member == "operator=":
-        _unsupported("a using-declaration of an assignment operator is not implemented", coord)
-    found, declaring = find_member(owner, member)
+    if member == "operator=":  # The own functions of this class hide it for ordinary lookup.
+        found, declaring = _own_assignments(owner), owner
+    else:
+        found, declaring = find_member(owner, member)
     if found is None:
         raise CppDiagnostic("cpp.no-member", "class '" + owner.name + "' has no member '" + member + "'", coord)
     from pcc.frontends.cpp.inheritance import member_accessible
-    for item in found.overloads or [found]:
+    for item in found.overloads or ([] if member == "operator=" else [found]):
         if not member_accessible(parser.scope, declaring, getattr(item, "access", "public"), owner):
             raise CppDiagnostic("cpp.member-access", "'" + member + "' is a member that this class cannot use", coord)
-    definition.using_declarations.append(UsingDeclaration(member, coord, owner, definition.access))
+    declarations = definition.used_assignments if member == "operator=" else definition.using_declarations
+    declarations.append(UsingDeclaration(member, coord, owner, definition.access))
+
+
+def _own_assignments(owner):
+    from pcc.frontends.cpp.classes import require_complete
+    require_complete(owner, owner.coord)
+    return owner.definition.scope.names.get("operator=") or Symbol("operator=", "function", owner.coord)
+
+
+def _assignments(parser, owner):
+    """The `operator=` functions of a class, with the implicit ones and those of its using-declarations.
+
+    A function without a C name stands for an implicit one that is a C structure copy.
+    """
+    from pcc.frontends.cpp.implicit_members import assignment_candidates, structure_copies
+    group = assignment_candidates(parser, owner)
+    found = list(_own_assignments(owner).overloads) + structure_copies(owner) if group is None else list(group.overloads)
+    own = [_signature(method) for method in found]
+    for item in owner.definition.used_assignments:
+        found += [_view(owner.definition, item, method) for method in _assignments(parser, unqualified(item.owner))
+                  if _signature(method) not in own]
+    return found
+
+
+def used_assignments(parser, dtype, coord):
+    """The candidates for an assignment to a class with a `using Base::operator=;`, or None."""
+    owner = unqualified(dtype)
+    if getattr(owner, "definition", None) is None or not owner.definition.used_assignments:
+        return None
+    group = Symbol("operator=", "function", coord)
+    group.class_owner, group.access = owner, "public"
+    group.overloads = _assignments(parser, owner)
+    return group
+
+
+def assign(parser, lhs, rhs, coord):
+    """`lhs = rhs` if a function of a base that the class names in a using-declaration does it, or None."""
+    from pcc.frontends.cpp.class_values import assign as assign_class
+    from pcc.frontends.cpp.inheritance import base_subobject
+    from pcc.frontends.cpp.member_template_calls import call, has_templates, selected_member
+    from pcc.frontends.cpp.members import call_member, single_overload
+    from pcc.frontends.cpp.operators import assigned_in_order
+    from pcc.frontends.cpp.references import ordinary_class_result_context
+    group = used_assignments(parser, lhs.dtype, coord) if ordinary_class_result_context(parser) else None
+    if group is None:
+        return None
+    receiver = parser._unary_expression("&", lhs, coord)
+    method = selected_member(parser, group, receiver, [rhs], coord)
+    if method.used_member is None:
+        return None
+    if method.used_member.c_name is None:
+        parser.scope.check_member_access(method, coord)
+        return assign_class(parser, base_subobject(parser, lhs, method.used_member.class_owner, coord), rhs, coord)
+    group.overloads = [candidate for candidate in group.overloads
+                       if candidate.used_member is not None and candidate.used_member.c_name is not None]
+    if has_templates(group):
+        return assigned_in_order(parser, lhs, rhs, coord, lambda held: call(
+            parser, group, parser._unary_expression("&", lhs, coord), [held], coord))
+    return assigned_in_order(parser, lhs, rhs, coord, lambda held: call_member(
+        parser, single_overload(group, method, coord), parser._unary_expression("&", lhs, coord), [held], coord))
 
 
 def declare(definition):

@@ -3,7 +3,7 @@
 Only compiler-owned integer arithmetic is used. A wide literal never passes
 through the host's binary64 representation before reaching its target format.
 """
-from pcc.backend.wide_float import encode_float_bits, encode_ratio, decode_float_bits
+from pcc.backend.wide_float import decode_float_bits, encode_float_bits, encode_ratio, is_finite_bits
 from pcc.ir.compat import ir_c as ir
 
 
@@ -19,6 +19,8 @@ class ConstFloatValue:
     @classmethod
     def convert(cls, value, width):
         if isinstance(value, ConstFloatValue):
+            if value.width == width:
+                return value
             sign, numerator, denominator, special = decode_float_bits(value.bits, value.width)
             if special:
                 return cls.parse(("-" if sign else "") + special, width)
@@ -40,6 +42,9 @@ class ConstFloatValue:
             denominator >>= 1
             exponent -= 1
         return prefix + "0x" + format(numerator, "x") + "p" + str(exponent)
+
+    def finite(self):
+        return is_finite_bits(self.bits, self.width)
 
     def __bool__(self):
         _, numerator, _, special = decode_float_bits(self.bits, self.width)

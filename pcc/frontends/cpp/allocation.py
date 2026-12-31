@@ -42,13 +42,11 @@ def validate_declaration(parser, name, result, parameters, nonthrowing,
         return
     if name.value not in OPERATOR_CODES:
         return
-    if member is not None:
-        raise CppDiagnostic('cpp.unsupported.class-allocation-functions',
-                            'class allocation lookup and static operator rules are not implemented', name.coord)
-    if parser.scope.namespace_path() or parser.scope.internal_linkage or parser.language_linkage == 'C' or (storage is not None and storage.value != 'extern'):
+    if member is None and (parser.scope.namespace_path() or parser.scope.internal_linkage or parser.language_linkage == 'C'
+                           or storage is not None and storage.value != 'extern'):
         raise CppDiagnostic('cpp.invalid-allocation-function',
                             'non-member allocation functions require global C++ linkage', name.coord)
-    if template_parameters:
+    if template_parameters and member is None:
         raise CppDiagnostic('cpp.unsupported.allocation-templates',
                             'allocation function templates require dedicated overload rules', name.coord)
     size = c_size_type_name(parser.types.target_triple)
@@ -58,6 +56,8 @@ def validate_declaration(parser, name, result, parameters, nonthrowing,
     if result != expected_result or not parameters or unqualified(parameters[0]) != first:
         raise CppDiagnostic('cpp.invalid-allocation-function',
                             'allocation/deallocation function has an invalid result or first parameter', name.coord)
+    if member is not None:
+        return  # class_allocation.py looks it up.
     reserved = not variadic and tuple(unqualified(p) for p in parameters) == (first, PointerType('void'))
     if reserved and not nonthrowing:
         raise CppDiagnostic('cpp.invalid-placement-function',
@@ -72,10 +72,14 @@ def validate_declaration(parser, name, result, parameters, nonthrowing,
         # [basic.stc.dynamic]/2: these are implicitly declared, and do not throw.
         raise CppDiagnostic('cpp.conflicting-exception-specification',
                             'function declarations have different exception specifications', name.coord)
-    if defining and (variadic or (name.value, tuple(unqualified(p) for p in parameters)) not in usual):
+    from pcc.frontends.cpp.class_allocation import alignment_type
+    replaceable = any([alignment_type(p) or is_class_type(p.referent if isinstance(p, ReferenceType) else p) and unqualified(
+        p.referent if isinstance(p, ReferenceType) else p).qualified_name == ('std', 'nothrow_t') for p in parameters[1:]])
+    if defining and replaceable:
         # [replacement.functions]: the usual unaligned forms are replaceable and
         # called by new/delete-expressions (heap_allocation.py). Aligned and
-        # nothrow replacements need their own selection rules.
+        # nothrow replacements need their own selection rules. Another list of
+        # parameters declares a function that no library provides.
         raise CppDiagnostic('cpp.unsupported.allocation-function-definitions',
                             'only the usual unaligned allocation functions can be replaced here', name.coord)
 
@@ -108,7 +112,7 @@ def _delete_operand(expression, coord):
 
 
 def lower_delete(parser, expression, global_only, array, coord):
-    """Deallocation through the global usual functions (heap_allocation.py)."""
+    """Deallocation through the usual functions (heap_allocation.py)."""
     _delete_operand(expression, coord)
     from pcc.frontends.cpp.heap_allocation import lower_delete as lower_heap_delete
     return lower_heap_delete(parser, expression, global_only, array, coord)
@@ -140,7 +144,7 @@ def parse_delete(parser):
 def parse_allocating_new(parser, global_only, coord, nothrow=None):
     """`new type-id [count] new-initializer(opt)`, without a placement list or after `(std::nothrow)`."""
     from pcc.frontends.cpp.parser import Expression
-    from pcc.frontends.cpp.templates import Pattern, dependent, value_dependent
+    from pcc.frontends.cpp.templates import Pattern, dependent
     in_class_template = getattr(parser, 'class_template_method', None) is not None and nothrow is None
     if (parser.template_function is not None or parser.parsing_template) and not in_class_template:
         raise CppDiagnostic('cpp.unsupported.allocation-templates', 'dependent allocation is not implemented', coord)
@@ -151,36 +155,74 @@ def parse_allocating_new(parser, global_only, coord, nothrow=None):
     if in_class_template and parser._peek().value == '[':
         from pcc.frontends.cpp.allocation_patterns import parse_array_new
         return parse_array_new(parser, global_only, coord, element=dtype)
-    count = None
-    if parser._accept('['):
-        if parser._accept(']'):
-            return _new_listed_array(parser, dtype, global_only, coord, nothrow)
-        from pcc.frontends.cpp.conversion_functions import constant_operand
-        count = constant_operand(parser, parser._expression(), coord)
-        parser._require_value(count)
-        parser._expect(']')
-        if parser._peek().value == '[':
-            raise CppDiagnostic('cpp.unsupported.array-new', 'multidimensional array-new is not implemented', coord)
-        if parser._peek().value == '{' and not in_class_template:
-            from pcc.frontends.cpp.heap_allocation import lower_new
-            from pcc.frontends.cpp.initializers import parse_initializer_list
-            return lower_new(parser, dtype, count, 'list', [parse_initializer_list(parser)], global_only, coord, nothrow)
+    if parser._peek().value == '[':
+        return _new_array(parser, dtype, global_only, coord, nothrow)
+    if array_type(dtype) and not in_class_template and type(unqualified(dtype).bound) is int:
+        # [expr.new]/5: `new A` for an array type `A` is the array form.
+        plain = unqualified(dtype)
+        return _new_array(parser, plain.element, global_only, coord, nothrow, count=parser._sizeof_result(plain.bound, coord))
     if in_class_template and parser._peek().value == '{':
         raise CppDiagnostic('cpp.unsupported.allocation', 'braced new-initializers are not implemented here', coord)
     kind, arguments = _new_initializer(parser, dtype, coord, pattern=in_class_template)
     if in_class_template:
         # Member Patterns are instantiated with the specialization's types.
         result = PointerType(dtype)
-        children = ([count] if count is not None else []) + arguments
-        return Expression(Pattern('new-object', coord, (global_only, dtype, count is not None, kind), children),
+        return Expression(Pattern('new-object', coord, (global_only, dtype, kind), arguments),
                           result, constant_fact=not_constant(result, 'C++17 new-expression', coord))
-    if dependent(dtype) or (count is not None and value_dependent(count)):
+    if dependent(dtype):
         raise CppDiagnostic('cpp.unsupported.allocation-templates', 'dependent allocation is not implemented', coord)
     from pcc.frontends.cpp.heap_allocation import lower_new
-    return lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow)
+    return lower_new(parser, dtype, None, kind, arguments, global_only, coord, nothrow)
 
 
-def _new_listed_array(parser, dtype, global_only, coord, nothrow):
+def _array_bound(parser, coord):
+    """The value between the brackets of `new T[count]`, or None for `new T[]`."""
+    from pcc.frontends.cpp.conversion_functions import constant_operand
+    parser._expect('[')
+    if parser._accept(']'):
+        return None
+    count = constant_operand(parser, parser._expression(), coord)
+    parser._require_value(count)
+    parser._expect(']')
+    return count
+
+
+def _element_bounds(parser, dtype, coord):
+    """The element type of `new T[count][2][3]`, whose bounds after the first are ahead ([expr.new]/6)."""
+    from pcc.frontends.cpp.constants import KNOWN, converted_fact
+    from pcc.frontends.cpp.lowered_unit import constant_argument
+    from pcc.frontends.cpp.types import ArrayType
+    if parser._accept('[') is None:
+        return dtype
+    bound = constant_argument(parser, parser._expression, coord)
+    parser._expect(']')
+    fact = converted_fact(parser._constant_fact(bound), c_size_type_name(parser.types.target_triple), parser.types, coord)
+    if not parser.types.integral_operand(bound.dtype) or fact.status != KNOWN or parser._constant_fact(bound).value <= 0:
+        raise CppDiagnostic('cpp.invalid-new-array-bound',
+                            'an array-new bound after the first is a positive integral constant', coord)
+    return ArrayType(_element_bounds(parser, dtype, coord), fact.value)
+
+
+def _new_array(parser, dtype, global_only, coord, nothrow=None, place=None, allocation=None, *, count=None):
+    """The array form of a new-expression, from its `[` on, or after its type if `count` is given."""
+    from pcc.frontends.cpp.heap_allocation import lower_new
+    from pcc.frontends.cpp.templates import dependent, value_dependent
+    if count is None:
+        count = _array_bound(parser, coord)
+        dtype = _element_bounds(parser, dtype, coord)
+    if dependent(dtype) or count is not None and value_dependent(count):
+        raise CppDiagnostic('cpp.unsupported.allocation-templates', 'dependent allocation is not implemented', coord)
+    if count is None:
+        return _new_listed_array(parser, dtype, global_only, coord, nothrow, place, allocation)
+    if parser._peek().value == '{':
+        from pcc.frontends.cpp.initializers import parse_initializer_list
+        kind, arguments = 'list', [parse_initializer_list(parser)]
+    else:
+        kind, arguments = _new_initializer(parser, dtype, coord)
+    return lower_new(parser, dtype, count, kind, arguments, global_only, coord, nothrow, place, allocation)
+
+
+def _new_listed_array(parser, dtype, global_only, coord, nothrow, place=None, allocation=None):
     """`new T[]{...}`: the list gives the number of elements ([expr.new]/6 as of C++20, and P1009)."""
     from pcc.frontends.cpp.arrays import deduce_list_bound
     from pcc.frontends.cpp.heap_allocation import lower_new
@@ -190,7 +232,8 @@ def _new_listed_array(parser, dtype, global_only, coord, nothrow):
         raise CppDiagnostic('cpp.invalid-new-array-bound', 'an array-new without a bound requires a braced list', coord)
     initializer = parse_initializer_list(parser)
     bound = deduce_list_bound(ArrayType(dtype, None), initializer, parser.types).bound
-    return lower_new(parser, dtype, parser._sizeof_result(bound, coord), 'list', [initializer], global_only, coord, nothrow)
+    return lower_new(parser, dtype, parser._sizeof_result(bound, coord), 'list', [initializer], global_only, coord, nothrow,
+                     place, allocation)
 
 
 def _new_initializer(parser, dtype, coord, *, pattern=False):
@@ -258,12 +301,11 @@ def _nothrow(expression):
 
 
 def instantiate_new(parser, pattern, bindings, environment):
-    global_only, dtype, has_count, kind = pattern.value
+    global_only, dtype, kind = pattern.value
     dtype = parser._substitute_pattern_type(dtype, bindings, pattern.coord)
     children = [parser._instantiate_expression(child, bindings, environment) for child in pattern.children]
-    count = children.pop(0) if has_count else None
     from pcc.frontends.cpp.heap_allocation import lower_new
-    return lower_new(parser, dtype, count, kind, children, global_only, pattern.coord)
+    return lower_new(parser, dtype, None, kind, children, global_only, pattern.coord)
 
 
 def _cast(parser, node, dtype, coord):
@@ -290,14 +332,16 @@ def parse_new(parser):
         if not placement and not patterned and parser._peek().value == ')' and _nothrow(expression):
             parser._expect(')')
             return parse_allocating_new(parser, global_only, coord, expression)
-        parser._require_value(expression)
+        parser._require_value(expression, allow_class=not patterned)
         placement.append(parser._decay_array(expression))
         if parser._accept(')'):
             break
         parser._expect(',')
     dtype = parser._abstract_pointer_type(parser._type(check_lowering=False))
+    if parser._peek().value == '[' and not patterned:
+        return _placed_array(parser, dtype, placement, global_only, coord)
     if parser._peek().value == '[' or array_type(dtype):
-        raise CppDiagnostic('cpp.unsupported.array-new', 'array construction, cookies and failure cleanup are not implemented', coord)
+        raise CppDiagnostic('cpp.unsupported.array-new', 'placement new of this array type is not implemented here', coord)
     if not patterned:
         check_reserved_placement(parser, dtype, placement, global_only, allocation_group, coord)
     else:
@@ -336,36 +380,48 @@ def check_placement_object(dtype, global_only, coord):
     for member in owner.definition.members:
         if array_type(member.dtype):
             require_trivial_member_array(member.dtype, member.coord, allow_class=True)
-    if not global_only and 'operator new' in owner.definition.scope.names:
-        raise CppDiagnostic('cpp.unsupported.class-allocation-functions', 'class-specific allocation lookup is not implemented', coord)
     return owner
 
 
 def check_reserved_placement(parser, dtype, placement, global_only, allocation_group, coord):
-    """Original pre-initializer validation, shared without changing diagnostics."""
+    """Pre-initializer validation. Returns the allocated type, and the function to call if it is no reserved one."""
     owner = check_placement_object(dtype, global_only, coord)
-    group = allocation_group
+    allocation = _placement(parser, dtype, placement, global_only, allocation_group, False, coord)
+    return owner, None if allocation.reserved() else allocation
+
+
+def _placed_array(parser, dtype, placement, global_only, coord):
+    """`new (place) T[count]`, with the storage that `operator new[](size_t, void *)` or another function returns."""
+    check_placement_object(dtype, global_only, coord)
+    allocation = _placement(parser, dtype, placement, global_only,
+                            parser.scope.global_scope().names.get('operator new[]'), True, coord)
+    if not allocation.reserved():
+        return _new_array(parser, dtype, global_only, coord, allocation=allocation)
+    return _new_array(parser, dtype, global_only, coord, place=allocation.place())
+
+
+def _placement(parser, dtype, placement, global_only, group, array, coord):
+    """The function that the placement arguments select, in the class of the object or among the global ones."""
+    from pcc.frontends.cpp.class_allocation import Allocation, class_functions
+    from pcc.frontends.cpp.size_queries import object_layout
+    own, naming = class_functions(dtype, 'operator new[]' if array else 'operator new', global_only)
+    if own is not None:
+        group = own
     if group is None or group.kind != 'function':
         raise CppDiagnostic('cpp.undeclared-allocation-function', 'placement new requires its allocation function declaration', coord)
-    size_type = c_size_type_name(parser.types.target_triple)
-    selected = resolve_overload(group, [size_type] + [arg.dtype for arg in placement], parser.types,
-                                coord, [False] + [arg.null_pointer for arg in placement],
-                                [False] + [arg.lvalue or arg.assignment_result for arg in placement])
-    if (selected.variadic or selected.parameters != (size_type, PointerType('void')) or not selected.nonthrowing
-            or selected.language_linkage != 'C++' or selected.dtype != PointerType('void')):
-        raise CppDiagnostic('cpp.unsupported.placement-allocation-overload',
-                            'only the reserved nonallocating placement function is implemented', coord)
-    if len(placement) != 1:
-        raise AssertionError('reserved placement overload has one placement argument')
-    return owner
+    alignment = object_layout(unqualified(dtype), parser.types, coord).alignment
+    return Allocation(parser, dtype, array, group, naming, placement, alignment, global_only, coord)
 
 
 def lower_reserved_placement(parser, dtype, placement, arguments, initialization_kind,
                              global_only, allocation_group, coord):
     """One reserved placement owner for ordinary and instantiated expressions."""
-    from pcc.frontends.cpp.heap_allocation import initialize
+    from pcc.frontends.cpp.heap_allocation import initialize, lower_new
     from pcc.frontends.cpp.parser import Expression
-    owner = check_reserved_placement(parser, dtype, placement, global_only, allocation_group, coord)
+    owner, allocation = check_reserved_placement(parser, dtype, placement, global_only, allocation_group, coord)
+    if allocation is not None:
+        kind = 'direct' if arguments and initialization_kind == 'default' else initialization_kind
+        return lower_new(parser, dtype, None, kind, arguments, global_only, coord, allocation=allocation)
     name = parser._fresh_projection_name('__pcc_cpp_placement_')
     pointer_type = PointerType(dtype)
     storage = parser._convert(placement[0], PointerType('void'), coord)
@@ -384,14 +440,41 @@ def lower_reserved_placement(parser, dtype, placement, arguments, initialization
     return Expression(node, pointer_type, constant_fact=not_constant(pointer_type, 'placement construction', coord))
 
 
+def qualified_pseudo_destructor(parser, expression, operator):
+    """`p->T::~T()` and `p->n::T::~T()` for a scalar, or None if something else follows ([basic.lookup.qual]/6)."""
+    from pcc.frontends.cpp.declarators import QualifiedName, separator_at
+    tokens, index, names = parser.cursor.tokens, parser.cursor.position, []
+    while tokens[index].kind == 'ID' and (tokens[index + 1].value == '::' or separator_at(tokens, index + 1)):
+        names.append(tokens[index])
+        index += 2 if tokens[index + 1].value == '::' else 3
+    if not names or tokens[index].value != '~' or tokens[index + 1].kind != 'ID':
+        return None
+    coord = operator.coord
+    if operator.value == '->' and not isinstance(unqualified(expression.dtype), PointerType):
+        return None
+    held = parser._unary_expression('*', expression, coord) if operator.value == '->' else expression
+    if is_class_type(held.dtype) or not held.lvalue:
+        return None
+    parser.cursor.position = index + 2
+    for last in (names[-1], tokens[index + 1]):
+        name = QualifiedName((*names[:-1], last))
+        _require_named(parser, name, held.dtype, coord)
+    return _pseudo_destructor(parser, name, held.dtype, parser._unary_expression('&', held, coord).node, coord)
+
+
+def _require_named(parser, name, dtype, coord):
+    named = parser.scope.resolve_name(name)
+    if named is None or named.kind != 'type' or unqualified(named.dtype) != unqualified(dtype):
+        raise CppDiagnostic('cpp.destructor-type-mismatch', 'destructor name must denote the type of the object', coord)
+    return named
+
+
 def _pseudo_destructor(parser, name, dtype, address, coord):
     """[expr.pseudo]: the only effect is the evaluation of the operand."""
     from pcc.frontends.cpp.parser import Expression
-    named = parser.scope.resolve_name(name)
     if array_type(dtype) or function_type(dtype):
         raise CppDiagnostic('cpp.invalid-destructor-receiver', 'a pseudo-destructor call requires a scalar', coord)
-    if named is None or named.kind != 'type' or unqualified(named.dtype) != unqualified(dtype):
-        raise CppDiagnostic('cpp.destructor-type-mismatch', 'destructor name must denote the type of the object', coord)
+    named = _require_named(parser, name, dtype, coord)
     parser.scope.check_member_access(named, coord)
     parser._expect('(')
     parser._expect(')')
@@ -399,7 +482,8 @@ def _pseudo_destructor(parser, name, dtype, address, coord):
                       constant_fact=not_constant('void', 'pseudo-destructor call', coord))
 
 
-def explicit_destructor(parser, expression, operator):
+def explicit_destructor(parser, expression, operator, *, qualified=False):
+    """`x.~T()` or `p->~T()`; a `qualified` name calls the destructor of its class ([class.dtor]/14)."""
     from pcc.frontends.cpp.parser import Expression
     coord = operator.coord
     parser._expect('~')
@@ -433,16 +517,16 @@ def explicit_destructor(parser, expression, operator):
     # The current class model keeps the injected class declaration there, so
     # recover only that one nominal identity explicitly, not arbitrary names.
     class_name = owner.definition.scope.names.get(name.identifier.value)
-    if class_name is None and name.identifier.value == owner.name:
+    injected = class_name is None and name.identifier.value == owner.name
+    if injected:
         class_name = owner.declaration_scope.names.get(owner.name)
+    arguments = parser._peek().value == '<'
+
     def matches(candidate):
         return candidate is not None and (
             candidate.kind == 'type' and unqualified(candidate.dtype) == owner
+            or candidate.kind == 'alias-template' and arguments
             or candidate is getattr(owner, 'template_origin', None))
-    if (matches(context_name) and matches(class_name) and context_name is not class_name
-            and getattr(class_name, 'access', 'public') != 'public'):
-        raise CppDiagnostic('cpp.unsupported.destructor-alias-lookup',
-                            'dual matching aliases with non-public class access require further access resolution', coord)
     named = context_name if matches(context_name) else class_name
     if (not matches(named) and name.identifier.value == owner.name
             and class_name is not None and class_name.kind != 'type'):
@@ -450,8 +534,19 @@ def explicit_destructor(parser, expression, operator):
                             'destructor type-only lookup with a hidden injected name is not implemented', coord)
     if not matches(named):
         raise CppDiagnostic('cpp.destructor-type-mismatch', 'destructor name must denote the receiver class', coord)
-    # Owner lookup is not permission to use a private alias from the caller.
-    parser.scope.check_member_access(named, coord)
+    # Owner lookup is not permission to use a private alias from the caller. [class]/2: the injected name is public.
+    if not injected or named is not class_name:
+        parser.scope.check_member_access(named, coord)
+    if arguments:
+        from pcc.frontends.cpp.alias_templates import named_type
+        from pcc.frontends.cpp.class_templates import specialize
+        template = getattr(owner, 'template_origin', None)
+        if template is None and named.kind != 'alias-template':
+            raise CppDiagnostic('cpp.invalid-destructor-name', 'the class is no specialization of a template', coord)
+        given = (named_type(parser, named, coord).dtype if named.kind == 'alias-template'
+                 else specialize(parser, template, coord))
+        if unqualified(given) is not owner:
+            raise CppDiagnostic('cpp.destructor-type-mismatch', 'destructor name must denote the receiver class', coord)
     parser._expect('(')
     parser._expect(')')
     destructor = owner.definition.destructor
@@ -470,13 +565,13 @@ def explicit_destructor(parser, expression, operator):
     pointer = _cast(parser, c_ast.ID(saved, coord), PointerType(owner), coord)
     from pcc.frontends.cpp.virtual_tables import complete_arguments
     function = None if destructor is None else c_ast.ID(destructor.c_name, coord)
-    if getattr(destructor, 'method_virtual', False):
+    if getattr(destructor, 'method_virtual', False) and not qualified:
         # [class.dtor]/14: an unqualified explicit call invokes the final overrider.
         from pcc.frontends.cpp.virtual_functions import callee
         function = callee(destructor, c_ast.ID(saved, coord), coord)
         if parser.unevaluated_depth and destructor.nonthrowing:
             parser.nonthrowing_entries.append(function)
-    tables = [] if getattr(destructor, 'method_virtual', False) else complete_arguments(owner, coord)
+    tables = [] if getattr(destructor, 'method_virtual', False) and not qualified else complete_arguments(owner, coord)
     effect = (c_ast.FuncCall(function, c_ast.ExprList([pointer, *tables], coord), coord)
               if destructor is not None else _cast(parser, c_ast.ID(saved, coord), 'void', coord))
     node = c_ast.StmtExpr(c_ast.Compound([temporary, effect], coord), coord)

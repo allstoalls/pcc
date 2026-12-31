@@ -82,7 +82,9 @@ def _parse_list(parser):
                     parser.scope.declare(Symbol(name.value, "template-type", name.coord, dtype=parameter))
             else:
                 dtype = unqualified(parser._value_parameter_type(parameters, enclosing))
-                if dependent(dtype) or not parser.types.integral(dtype) and not is_enum_type(dtype):
+                from pcc.frontends.cpp.placeholder_parameters import placeholder
+                if placeholder(dtype) is None and (
+                        dependent(dtype) or not parser.types.integral(dtype) and not is_enum_type(dtype)):
                     unsupported(coord, "the type of this value parameter in the list of a template template parameter "
                                 "is not implemented")
                 variadic = parser._accept("...") is not None
@@ -120,6 +122,31 @@ def parse_default(parser, parameter):
     return bind_argument(parameter, argument)
 
 
+def declared_names(tokens):
+    """The names that the program can declare as class templates or alias templates, and possibly others.
+
+    A declaration that follows the end of another one has no template-head, so its name is not one of them.
+    """
+    found = set()
+    for index, token in enumerate(tokens):
+        if (token.value not in ("class", "struct", "union", "using") or index == 0
+                or tokens[index - 1].value in ("{", "}", ";", ":", "::")):
+            continue
+        depth, index = 0, index + 1
+        while tokens[index].kind != "EOF":
+            value = tokens[index].value
+            if value in ("(", "["):
+                depth += 1
+            elif value in (")", "]") and depth:
+                depth -= 1
+            elif not depth and tokens[index].kind == "ID":
+                found.add(value)
+            elif not depth and value not in (":", "::"):
+                break
+            index += 1
+    return found
+
+
 def argument_here(parser):
     """The template argument at the cursor if it names a template, which is then consumed.
 
@@ -149,7 +176,7 @@ def _member_of_specialization(parser):
     from pcc.frontends.cpp.template_id_members import _select_member, template_member_type
     from pcc.frontends.cpp.classes import is_class_type
     tokens, start, coord = parser.cursor.tokens, parser.cursor.position, parser._peek().coord
-    if tokens[start].value in _KEYWORDS or not _member_name_ends(tokens, start):
+    if tokens[start].value in _KEYWORDS or not _member_name_ends(tokens, start, parser.possible_templates):
         return None
     symbol = parser.scope.resolve_name(parser._name())
     symbol = getattr(symbol, "injected_template", None) or symbol
@@ -176,8 +203,11 @@ def _member_of_specialization(parser):
     return found
 
 
-def _member_name_ends(tokens, index):
-    """Whether the template argument at `index` ends with `> :: [template] name`, outside of parentheses."""
+def _member_name_ends(tokens, index, names):
+    """Whether the template argument at `index` ends with `> :: [template] name`, outside of parentheses.
+
+    Reading the class twice in each argument of a deep nest takes exponential time, so the name must be in `names`.
+    """
     from pcc.frontends.cpp.parameter_packs import balanced_end
     angles = 0
     while tokens[index].kind != "EOF":
@@ -195,7 +225,7 @@ def _member_name_ends(tokens, index):
         index += 1
     before = index - 2 if tokens[index - 2].value == "template" else index - 1
     before -= 1 if tokens[before - 1].value == "::" else 2
-    return (tokens[index - 1].kind == "ID" and tokens[before].value in (":", "::")
+    return (tokens[index - 1].kind == "ID" and tokens[index - 1].value in names and tokens[before].value in (":", "::")
             and tokens[before - 1].value in (">", ">>"))
 
 
@@ -378,8 +408,9 @@ def _converted(argument, pattern, index, arguments, parser):
     if not isinstance(argument, IntegralArgument):
         return argument
     destination = pattern.parameters[index].dtype if index < len(pattern.parameters) else pattern.pack_type
+    from pcc.frontends.cpp.placeholder_parameters import placeholder
     destination = substitute(destination, arguments)
-    if same_type(destination, argument.dtype):
+    if same_type(destination, argument.dtype) or placeholder(destination) is not None:
         return argument
     if is_enum_type(destination):
         raise SubstitutionFailure("cpp.invalid-template-argument",

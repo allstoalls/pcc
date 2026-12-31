@@ -17,7 +17,7 @@ from pcc.frontends.cpp.class_values import trivially_copied
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
-from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, array_type, unqualified
+from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, array_type, function_type, unqualified
 
 ALWAYS, SOMETIMES, REPEATED = 0, 1, 2
 
@@ -34,10 +34,11 @@ class FullExpression:
 
 
 def _copied_to_functions(parser):
-    """Whether the nodes being bound are a default that several functions or calls copy."""
+    """Whether the nodes being bound are a default that several functions copy."""
     binding = getattr(parser, "default_argument_binding", None)
-    return (binding is not None and not binding.at_call
-            or getattr(parser, "default_initializer_receivers", None) is not None)
+    if binding is not None and not binding.at_call:
+        binding.owns_objects = True  # Each call binds this default again.
+    return getattr(parser, "default_initializer_receivers", None) is not None
 
 
 def materialize(parser, expression, coord):
@@ -92,6 +93,9 @@ def after(parser, statement, result, coord):
     from pcc.frontends.cpp.assignment_results import lvalue
     from pcc.frontends.cpp.constants import unmodeled
     from pcc.frontends.cpp.parser import Expression
+    if result.xvalue_object is not None and is_class_type(result.dtype):
+        from pcc.frontends.cpp.references import object_of_xvalue, xvalue
+        return xvalue(after(parser, statement, object_of_xvalue(result), coord), coord)
     if result.assignment_result and is_class_type(result.dtype):
         result = lvalue(parser, result, coord)
     fact = unmodeled(unqualified(result.dtype), "use of a class temporary", coord)
@@ -113,6 +117,37 @@ def after(parser, statement, result, coord):
     return xvalue(referred, coord) if expiring else referred
 
 
+SelectedObject = object()  # `c ? S().a : S().b`: a condition selects which temporary object there is.
+
+
+def kept_object(expression, coord):
+    """What makes the temporary object of this expression, the reference that it binds, and what names the part."""
+    if expression.temporary_object is SelectedObject:
+        unsupported(coord, "the life of a temporary object that a condition selects cannot be extended yet")
+    return expression.temporary_object
+
+
+def keep_object(result, expression, use, coord):
+    """Let a local reference that binds `result`, a part of the object of `expression`, extend that object's life.
+
+    `use` names the part again for the object that the block then owns ([class.temporary]/6).
+    """
+    from pcc.frontends.cpp.references import xvalue
+    from pcc.frontends.cpp.types import RvalueReferenceType
+    if expression.temporary_object is not None:
+        operand, inner, named = kept_object(expression, coord)
+    elif is_class_type(expression.dtype) and not expression.lvalue and expression.xvalue_object is None:
+        operand, inner, named = expression, RvalueReferenceType(expression.dtype), lambda held: held
+    else:
+        return
+
+    def part(held):
+        whole = named(held)
+        return use(whole if whole.xvalue_object is not None else xvalue(whole, coord))
+
+    result.temporary_object = operand, inner, part
+
+
 def extended(parser, expression, reference, coord):
     """The temporary object that a local reference binds, and its statements.
 
@@ -125,6 +160,11 @@ def extended(parser, expression, reference, coord):
     from pcc.frontends.cpp.parser import Expression
     from pcc.frontends.cpp.conversion_functions import converted as converted_scalar
     referent = unqualified(reference.referent)
+    if expression.temporary_object is not None:
+        operand, inner, use = kept_object(expression, coord)
+        held, before = extended(parser, operand, inner, coord)
+        expression, statements = extended(parser, use(held), reference, coord)
+        return expression, [*before, *statements]
     expression = converted_scalar(parser, expression, referent, coord)
     dtype = unqualified(expression.dtype)
     if not pending_node(expression.node):
@@ -195,19 +235,22 @@ def bound_argument(parser, argument, referent, coord):
         if not convertible:
             return held, source
         argument = xvalue(held, coord)
-    elif not converts(argument.dtype, referent, argument.lvalue, parser.types, argument.null_pointer):
+    elif not takes(argument, referent, parser.types):
         return None
     held, construction = materialize(parser, converted(parser, referent, [parser._decay_array(argument)], coord,
                                                        copy_initialization=True), coord)
     return held, construction if source is None else c_ast.Compound([source, construction], coord)
 
 
-def _deduced(template, source, lvalue, types):
-    """The specialization of a constructor template for one argument of type `source`, or None."""
+def _deduced(template, source, lvalue, types, array=None):
+    """The specialization of a constructor template for one argument of type `source`, or None.
+
+    `array` is the array or function type that a reference parameter sees instead.
+    """
     from pcc.frontends.cpp.sema import function_specialization
     from pcc.frontends.cpp.templates import deduce, names_member_types
     try:
-        bindings = deduce(template, [source], None, types, lvalues=[lvalue],
+        bindings = deduce(template, [source], None, types, lvalues=[lvalue], arrays=[array],
                           omitted_arguments=len(template.parameters) > 1)
         if bindings is None or not names_member_types(template, bindings):
             return None
@@ -223,12 +266,17 @@ def converts(source, destination, lvalue, types, null_pointer=False):
 
     Its own parameter gets a standard conversion only.
     """
+    from pcc.frontends.cpp.array_references import ArrayArgument, separate, source_type
     from pcc.frontends.cpp.constructor_lists import converting_candidates
     from pcc.frontends.cpp.constructors import is_copy_constructor
     from pcc.frontends.cpp.inheritance import derived_to_base
     from pcc.frontends.cpp.parameter_packs import expanded
     from pcc.frontends.cpp.references import conversion_rank, value_conversion_rank
     destination = unqualified(destination)
+    if array_type(source) or function_type(source):
+        source = ArrayArgument(source, lvalue)
+    array_lvalue = lvalue or getattr(source, "array", None) is not None and source.lvalue
+    (source,), (array,) = separate([source])
     if (not is_class_type(destination) or unqualified(source) is destination
             or is_class_type(source) and derived_to_base(source, destination)):
         return False
@@ -245,17 +293,25 @@ def converts(source, destination, lvalue, types, null_pointer=False):
                                                 or any(value is None for value in defaults[1:])):
             continue
         if constructor.template_parameters:
-            constructor = _deduced(constructor, source, lvalue, types)
+            constructor = _deduced(constructor, source, array_lvalue, types, array)
             if constructor is None:
                 continue
         first = constructor.parameters[0]
         if isinstance(first, ReferenceType):
-            rank = conversion_rank(source, first, lvalue, types, null_pointer, user_conversions=False)
+            offered = source_type(source, array, first)
+            rank = conversion_rank(offered, first, lvalue if offered is source else array_lvalue, types, null_pointer,
+                                   user_conversions=False)
         else:
             rank = value_conversion_rank(source, first, types, null_pointer, user_conversions=False)
         if rank is not None:
             return True
     return False
+
+
+def takes(expression, destination, types):
+    """Whether a converting constructor of `destination` takes this expression."""
+    from pcc.frontends.cpp.array_references import argument_type
+    return converts(argument_type(expression), destination, expression.lvalue, types, expression.null_pointer)
 
 
 def end_statement(parser, node, coord):

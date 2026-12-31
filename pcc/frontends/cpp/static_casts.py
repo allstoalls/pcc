@@ -12,7 +12,6 @@ Arithmetic casts keep their path in `_explicit_arithmetic_cast`.
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import not_constant
-from pcc.frontends.cpp.declarators import DeclaratorParser
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
     PointerType,
@@ -97,11 +96,7 @@ def _convert_void_pointer(parser, dtype, expression, coord):
 def parse(parser, token):
     parser._expect('<')
     dtype = parser._type(check_lowering=False)
-    declaration = DeclaratorParser(
-        parser.cursor, parser._identifier,
-        parse_parameters=parser._sizeof_parameter_syntax,
-        parse_array_bound=parser._array_bound,
-    ).parse_abstract()
+    declaration = parser._type_declarator().parse_abstract()
     dtype = parser._alias_declarator_type(declaration, dtype)
     parser._check_value_type(dtype, token)
     parser._expect('>')
@@ -120,18 +115,47 @@ def parse(parser, token):
     return parser._explicit_arithmetic_cast(dtype, expression, token.coord, 'static_cast')
 
 
+def temporary_reference(parser, dtype, expression, coord):
+    """/4: the cast to a reference that binds a temporary object, or None. The full-expression destroys the object."""
+    from pcc.frontends.cpp.class_temporaries import unsupported
+    from pcc.frontends.cpp.function_pointers import select
+    from pcc.frontends.cpp.references import binds_temporary, materialize_arguments
+    if not dtype.rvalue and not binds_temporary(dtype.referent):
+        return None
+    expression = select(parser, expression, dtype, coord)
+    before, (held,) = materialize_arguments(parser, [expression], [dtype], coord, result_type=dtype)
+    if not before or held is None:
+        return None
+    if any([isinstance(item, c_ast.Decl) for item in before]):
+        unsupported(coord, 'a cast to a reference here has no full-expression that owns its temporary object')
+    result = _object_reference(parser, dtype, held, coord, before)
+    result.temporary_object = expression, dtype, lambda held: _object_reference(parser, dtype, held, coord)
+    return result
+
+
 def _convert_reference(parser, dtype, expression, coord):
-    """/1, /2 and /4: an lvalue for `T &`, an xvalue for `T &&`. Neither makes an object."""
+    result = _object_reference(parser, dtype, expression, coord)
+    if expression.temporary_object is not None:
+        result.temporary_object = expression, dtype, lambda held: _object_reference(parser, dtype, held, coord)
+    return result
+
+
+def _object_reference(parser, dtype, expression, coord, before=()):
+    """/1, /2 and /4: an lvalue for `T &`, an xvalue for `T &&`. `before` constructs the object that it refers to."""
     from pcc.frontends.cpp.parser import Expression
     from pcc.frontends.cpp.conversion_functions import referent as converted_referent
     from pcc.frontends.cpp.references import bind, direct_binding, xvalue
     referent = dtype.referent
     expression = converted_referent(parser, expression, dtype, coord, direct=True)
-    source = expression.xvalue_object if dtype.rvalue and expression.xvalue_object is not None else expression
-    if not source.lvalue or source.bit_field:
-        raise CppDiagnostic('cpp.unsupported.static-cast',
-                            'static_cast of this expression to a reference requires a temporary object', coord)
+    from pcc.frontends.cpp.references import binds_temporary
+    names_object = expression.xvalue_object is not None and (dtype.rvalue or binds_temporary(referent))
+    source = expression.xvalue_object if names_object else expression
     target = ReferenceType(referent)
+    if not source.lvalue or source.bit_field:
+        result = temporary_reference(parser, dtype, expression, coord)
+        if result is None:
+            raise CppDiagnostic('cpp.invalid-reference-binding', 'this reference cannot refer to the expression', coord)
+        return result
     if _to_derived(parser, PointerType(source.dtype), PointerType(referent), coord):
         from pcc.frontends.cpp.inheritance import derived_pointer
         address = parser._unary_expression('&', source, coord)
@@ -139,16 +163,25 @@ def _convert_reference(parser, dtype, expression, coord):
     elif direct_binding(source, target):
         node = (source.node if unqualified(source.dtype) == unqualified(referent)
                 else c_ast.UnaryOp('*', bind(parser, source, target, coord, allow_class=True), coord))
-    elif not dtype.rvalue or unqualified(source.dtype) == unqualified(referent):
-        raise CppDiagnostic('cpp.invalid-reference-binding',
-                            'static_cast to a reference requires a compatible object and keeps const', coord)
     else:
-        raise CppDiagnostic('cpp.unsupported.static-cast',
-                            'static_cast of this expression to a reference requires a temporary object', coord)
+        result = (None if unqualified(source.dtype) == unqualified(referent)
+                  else temporary_reference(parser, dtype, expression, coord))
+        if result is None:
+            raise CppDiagnostic('cpp.invalid-reference-binding',
+                                'static_cast to a reference requires a compatible object and keeps const', coord)
+        return result
     same = unqualified(source.dtype) == unqualified(referent)
     result = Expression(node, referent, True, constant_fact=source.constant_fact if same else not_constant(
         unqualified(referent), 'a reference to a base or derived class', coord),
         discarded_known=source.discarded_known and same, discarded_node=source.discarded_node if same else None)
+    if before:
+        from pcc.frontends.cpp.classes import is_class_type
+        address = node.expr if isinstance(node, c_ast.UnaryOp) and node.op == '*' else c_ast.UnaryOp('&', node, coord)
+        body = c_ast.StmtExpr(c_ast.Compound([*before, address], coord), coord)
+        known = is_class_type(referent)
+        result = Expression(c_ast.UnaryOp('*', body, coord), referent, True, constant_fact=not_constant(
+            unqualified(referent), 'use of a temporary object', coord),
+            discarded_known=known, discarded_node=body if known else None)
     result.by_value = source.by_value
     if not dtype.rvalue:
         return result

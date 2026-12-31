@@ -65,6 +65,7 @@ CASES = (
      'if(sizeof(b)!=sizeof(a))return 1;return (*p)[0]+(*p)[1];}'),
     ('const-alias-elements', 'using A=int[];int cpp_test_entry(){const A a={17,25};'
      'const int*p=a;return p[0]+p[1];}'),
+    ('brace-elision', 'int cpp_test_entry(){int a[][2]={1,2,3,4,33};return sizeof(a)==24?a[1][0]+a[1][1]+a[2][0]+a[2][1]+2:1;}'),
 )
 PROGRAMS = (
     ('former-unknown-bound-original', (
@@ -100,12 +101,9 @@ INVALID = (
      'cpp.switch-jump-initialization'),
     ('inner-bound-stays-required', 'void f(){int a[][]={{42}};}', 'cpp.incomplete-array-element'),
 )
-DEFERRED = (
-    ('brace-elision', 'void f(){int a[][2]={1,2,3,4};}', 'cpp.unsupported.array-brace-elision'),
-)
 
 
-@pytest.mark.parametrize('name,source,code', INVALID + DEFERRED, ids=[row[0] for row in INVALID + DEFERRED])
+@pytest.mark.parametrize('name,source,code', INVALID, ids=[row[0] for row in INVALID])
 def test_deduced_array_boundaries(name, source, code):
     with pytest.raises(CppDiagnostic) as caught:
         CppParser().parse(source)

@@ -13,14 +13,16 @@ type of one or a template-id of the parameters. retained_class_templates.py
 parses it for each specialization, where it is a class like any other, but
 unqualified lookup in the class does not examine it (visible_member).
 """
+from contextlib import contextmanager
+
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.base_graph import (
     ACCESS_ORDER, BaseSpecifier, base_chain, find_member, is_proper_base, route, route_access, routes, virtual_bases,
 )
 from pcc.frontends.cpp.base_layout import base_address, storage
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.sema import Symbol
-from pcc.frontends.cpp.types import PointerType, const_qualified, retains_qualifiers, unqualified
+from pcc.frontends.cpp.sema import Scope, Symbol
+from pcc.frontends.cpp.types import PointerType, retains_qualifiers, unqualified, with_qualifiers
 
 
 def unsupported(message, coord):
@@ -40,12 +42,16 @@ def visible_member(definition, name):
     return find_member(definition, name, [specifier for specifier in bases if not specifier.dependent])[0]
 
 
-def injected_base(definition, name, coord):
+def injected_base(definition, name, coord, *, qualified=False):
     """[class.qual], [temp.local]/3: the base whose injected-class-name lookup in this class finds, as a type, or None.
 
     Several specializations of one template share the name, which then only names the template (/4).
+    A name after `C::` is `qualified`: lookup then sees the bases that depend on template parameters too.
     """
-    found, pending = [], [specifier.dtype for specifier in definition.bases if not specifier.dependent]
+    found = []
+    pending = [specifier.dtype for specifier in definition.bases if qualified or not specifier.dependent]
+    if qualified and definition.dtype.name == name:
+        pending = [definition.dtype]  # Its own name hides that of a base.
     while pending:
         base = pending.pop(0)
         origin = getattr(base, "template_origin", None)
@@ -64,14 +70,25 @@ def injected_base(definition, name, coord):
         return origin
     symbol = Symbol(name, "type", coord, dtype=found[0])
     symbol.class_declaration, symbol.injected_template = True, origin
+    # The name is a public member of the base ([class]/2), found through this class.
+    symbol.class_owner, symbol.access, symbol.found_through = found[0], "public", definition.dtype
     return symbol
+
+
+def find_qualified(owner, name, coord):
+    """What `owner::name` names, with the class that declares it: a member, or a base by its own name."""
+    symbol, declaring = find_member(owner, name)
+    if symbol is None and owner.definition is not None:
+        symbol = injected_base(owner.definition, name, coord, qualified=True)
+        declaring = getattr(symbol, "class_owner", None)
+    return symbol, declaring
 
 
 def converted_chain(dtype):
     """The bases that a conversion of this class can reach. It completes a specialization ([temp.inst]/2,7)."""
     dtype = unqualified(dtype)
     if getattr(dtype, "layout_state", None) == "incomplete":
-        pattern = dtype.layout_pattern
+        pattern = dtype.selected_pattern()
         if pattern.bases or pattern.retained_body and pattern.retained_body[0].value in (":", "final"):
             dtype.complete_layout(None)
     return base_chain(dtype)
@@ -257,17 +274,25 @@ def effective_access(derived, owner, declared):
 
 def base_subobject(parser, expression, base, coord):
     """An lvalue of the `base` subobject of a class lvalue, preserving cv."""
-    from pcc.frontends.cpp.types import ConstType
+    return _along(parser, expression, route(expression.dtype, base, coord), coord)
+
+
+def slot_subobject(parser, expression, slot, coord):
+    """The same for a BaseSlot of the class, whose type can name another subobject too."""
+    return _along(parser, expression, (slot,), coord)
+
+
+def _along(parser, expression, steps, coord):
     result = expression
-    for step in route(expression.dtype, base, coord):
+    for step in steps:
         dtype = unqualified(step.dtype)
-        qualified = ConstType(dtype) if const_qualified(result.dtype) else dtype
+        qualified = with_qualifiers(dtype, result.dtype)
         owner = unqualified(result.dtype).definition
         item = None if step.virtual else storage(owner, dtype)
         if step.virtual:
             from pcc.frontends.cpp.virtual_tables import subobject_address
             node = _address_once(parser, result, coord, lambda address: subobject_address(
-                owner.dtype, (step,), address, coord, const=const_qualified(result.dtype)))
+                owner.dtype, (step,), address, coord, result.dtype))
         elif item is None:
             node = c_ast.UnaryOp("*", _pointer_cast(parser._unary_expression("&", result, coord).node, qualified, coord),
                                  coord)
@@ -317,15 +342,30 @@ class AccessContext:
     """The classes and the functions that contain a scope."""
 
     def __init__(self, scope):
-        self.classes, self.functions = lexical_classes(scope), []
+        self.classes, self.functions, self.unchecked = lexical_classes(scope), [], False
         while scope is not None:
+            self.unchecked = self.unchecked or scope.unchecked_access
             if scope.function_symbol is not None:
                 self.functions.append(scope.function_symbol)
             scope = scope.parent
 
 
+@contextmanager
+def unchecked_access(parser):
+    """[temp.explicit]/12, [temp.spec] (P0692): the names in the declarator of an explicit instantiation or of a
+    specialization are not subject to access control.
+    """
+    parent = parser.scope
+    parser.scope = Scope(parent)
+    parser.scope.unchecked_access = True
+    try:
+        yield
+    finally:
+        parser.scope = parent
+
+
 def member_or_friend(context, dtype):
-    if any(item is dtype for item in context.classes):
+    if context.unchecked or any(item is dtype for item in context.classes):
         return True
     from pcc.frontends.cpp.friend_classes import befriends
     return befriends(dtype.definition, context)
@@ -400,11 +440,10 @@ def require_accessible_base(scope, derived, base, coord):
 
 def base_pointer(parser, expression, base, coord, *, nullable=False):
     """D cv* to B cv*. With `nullable` a null pointer stays null ([conv.ptr]/3)."""
-    from pcc.frontends.cpp.types import ConstType
     from pcc.frontends.cpp.virtual_tables import static_offset, subobject_address
     pointee = unqualified(expression.dtype).pointee
-    derived, base, const = unqualified(pointee), unqualified(base), const_qualified(pointee)
-    target = ConstType(base) if const else base
+    derived, base = unqualified(pointee), unqualified(base)
+    target = with_qualifiers(base, pointee)
     path = route(derived, base, coord)
     virtual, node = any([step.virtual for step in path]), expression.node
     if not virtual and not static_offset(derived, path):
@@ -421,7 +460,7 @@ def base_pointer(parser, expression, base, coord, *, nullable=False):
         name = parser._fresh_projection_name("__pcc_cpp_derived_")
         declarations.append(parser._decl(name, PointerType(pointee), coord, node))
         node = c_ast.ID(name, coord)
-    value = subobject_address(derived, path, node, coord, const=const)
+    value = subobject_address(derived, path, node, coord, pointee)
     if nullable:
         value = c_ast.TernaryOp(node, value, _pointer_cast(c_ast.Constant("int", "0", coord), target, coord), coord)
     if declarations:

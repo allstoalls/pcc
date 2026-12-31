@@ -5,13 +5,12 @@ mangled name, in the form of the declaration. Another compiler's unit calls the
 same specialization by this name. The expected names are those of the reference
 compiler for the unit with this one declaration, which checks them again.
 """
-import subprocess
 
 import pytest
 
 from pcc.frontends.cpp import CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
-from tests.cpp.darwin_execution import REFERENCE, REFERENCE_UNAVAILABLE
+from tests.cpp.darwin_execution import REFERENCE_UNAVAILABLE, reference_symbols
 
 HEAD = '''
 typedef unsigned long U;namespace h {
@@ -155,8 +154,4 @@ def test_names_are_those_of_the_abi(declaration, call, name):
 @pytest.mark.parametrize('declaration,call,name', FORMS, ids=[row[2].split('IDT')[0] for row in FORMS])
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_uses_the_same_name(declaration, call, name, tmp_path):
-    (tmp_path / 'unit.cpp').write_text(unit(declaration, call))
-    subprocess.run([REFERENCE, '-std=c++17', '-w', '-c', str(tmp_path / 'unit.cpp'), '-o', str(tmp_path / 'unit.o')],
-                   check=True, capture_output=True, timeout=120)
-    symbols = subprocess.run(['nm', str(tmp_path / 'unit.o')], check=True, capture_output=True, text=True, timeout=30).stdout
-    assert {name, '_' + name} & {line.split()[-1] for line in symbols.splitlines()}
+    assert {name, '_' + name} & reference_symbols(unit(declaration, call), tmp_path)

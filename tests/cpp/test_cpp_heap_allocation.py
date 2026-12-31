@@ -108,10 +108,8 @@ def test_moved_allocation_originals_reach_the_allocation_functions():
 
 
 @pytest.mark.parametrize('source,code', (
-    ('struct S{static void*operator new(unsigned long);};void f(){new S;}', 'cpp.unsupported.class-allocation-functions'),
     ('struct A{virtual void g()=0;};void f(){new A;}', 'cpp.abstract-class'),
     ('void f(){new void;}', 'cpp.invalid-new-type'),
-    ('void f(int n){new int[n][4];}', 'cpp.unsupported.array-new'),
 ))
 def test_unmodeled_or_invalid_allocation_is_explicit(source, code):
     with pytest.raises(CppDiagnostic) as error:
@@ -128,8 +126,12 @@ def test_cpp_executables_link_weak_default_allocation_functions():
     library, unwinder = evaluator._cxx_allocation_support_units([('main.cpp', '', None, [])])
     functions = {'_Znwm', '_Znam', '_ZnwmRKSt9nothrow_t', '_ZnamRKSt9nothrow_t', '_ZdlPv', '_ZdlPvm', '_ZdaPv',
                  '_ZdaPvm', '_ZdlPvRKSt9nothrow_t'}
+    aligned = {'_ZnwmSt11align_val_t', '_ZnamSt11align_val_t', '_ZnwmSt11align_val_tRKSt9nothrow_t',
+               '_ZnamSt11align_val_tRKSt9nothrow_t', '_ZdlPvSt11align_val_t', '_ZdaPvSt11align_val_t',
+               '_ZdlPvmSt11align_val_t', '_ZdaPvmSt11align_val_t', '_ZdlPvSt11align_val_tRKSt9nothrow_t',
+               '_ZdaPvSt11align_val_tRKSt9nothrow_t', '_ZdaPvRKSt9nothrow_t'}
     externals = {(kind, name) for unit in (library, unwinder) for kind, name, _ in unit[3]}
-    assert {name for kind, name in externals if name.startswith(('_Zn', '_Zd')) and kind == 'weak function'} == functions
+    assert {name for kind, name in externals if name.startswith(('_Zn', '_Zd')) and kind == 'weak function'} == functions | aligned
     assert not any(name.startswith(('_Zn', '_Zd')) for kind, name in externals if kind == 'function')
     assert ('object', '_ZSt7nothrow') in externals
     shared = [(kind, name) for unit in (library, unwinder) for kind, name, _ in unit[3]

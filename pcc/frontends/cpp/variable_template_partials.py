@@ -32,12 +32,15 @@ def _unsupported(coord, message):
 
 def _template_id(parser):
     """The indexes of the name, its `<` and the `=` of `template<...> T v<...> = ...;` at the cursor."""
-    from pcc.frontends.cpp.parameter_packs import header_end
+    from pcc.frontends.cpp.parameter_packs import balanced_end, header_end
     tokens = parser.cursor.tokens
     index = after = header_end(tokens, parser.cursor.position)[0]
     opening, depth = None, 0
     while True:
         value = tokens[index].value
+        if depth and value in ("(", "[", "{"):
+            index = balanced_end(tokens, index)
+            continue
         if tokens[index].kind == "EOF" or value in _KEYS or not depth and value == "(":
             return None
         if not depth and value in ("=", "{"):
@@ -96,8 +99,6 @@ def parse(parser, found):
     specifiers = [token for token in tokens[after:at] if token.value in _SPECIFIERS]
     if not any(token.value == "constexpr" for token in specifiers):
         _unsupported(name.coord, "a partial specialization of a variable template must be constexpr here")
-    if any(token.value == "static" for token in specifiers):
-        raise CppDiagnostic("cpp.invalid-storage-specifier", "a specialization cannot have a storage class", name.coord)
     last, depth = end, 0
     while depth or tokens[last].value != ";":
         if tokens[last].kind == "EOF":
@@ -158,6 +159,9 @@ def define(parser, symbol, found, coord):
     symbol.partial_value = symbol.constexpr_object = symbol.constexpr_variable = True
     symbol.defined = symbol.initialization_complete = True
     symbol.object_declaration = None
+    member = found.symbol
+    symbol.constant_node = getattr(member, "constant_node", None)
+    symbol.constant_referent = getattr(member, "constant_referent", None)
     if not symbol.internal_linkage:
         return None
     node = c_ast.Cast(c_ast.Typename(None, [], parser._scalar_type(None, unqualified(found.dtype), coord), coord),

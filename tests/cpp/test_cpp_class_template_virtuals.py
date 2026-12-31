@@ -49,6 +49,9 @@ PROGRAMS = {
     "construction-dispatch":
         "struct B{int seen;B(){seen=f();} virtual int f(){return 40;}};template<int N> struct D:B{D(){} int f() override{return N;}};"
         "int main(){D<2> d;B*b=&d;return d.seen+b->f();}",
+    "virtual-operator":
+        "struct B{virtual int operator[](int i)=0;};template<int N> struct D:B{D(){} virtual int operator[](int i){return i+N;}};"
+        "int main(){D<1> d;B*b=&d;return (*b)[20]+d[20];}",
 }
 EXPECTED = {"virtual-base-destructor-order": 42}
 INVALID = {
@@ -75,11 +78,6 @@ INVALID = {
     "destructor-override-without-virtual-base":
         ("struct B{B(){} virtual int f(){return 1;}};template<int N> struct D:B{D(){} ~D() override{}};"
          "int main(){D<1> d;return 0;}", "cpp.invalid-override"),
-}
-GAPS = {
-    "virtual-operator":
-        ("template<int N> struct D{D(){} virtual int operator[](int i){return i;}};int main(){D<1> d;return 0;}",
-         "cpp.unsupported.virtual-functions"),
 }
 
 
@@ -109,14 +107,6 @@ def test_each_specialization_owns_a_table_of_its_final_overriders():
 @pytest.mark.parametrize("name", INVALID)
 def test_invalid_virtual_class_template_originals_are_ordinary_errors(name):
     source, code = INVALID[name]
-    with pytest.raises(CppDiagnostic) as caught:
-        lower(source)
-    assert caught.value.code == code
-
-
-@pytest.mark.parametrize("name", GAPS)
-def test_unmodeled_virtual_class_template_shapes_keep_an_explicit_capability_code(name):
-    source, code = GAPS[name]
     with pytest.raises(CppDiagnostic) as caught:
         lower(source)
     assert caught.value.code == code
@@ -159,14 +149,14 @@ def test_virtual_class_template_originals_execute_against_explicit_cpp17_referen
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("name", [*INVALID, *GAPS])
-def test_explicit_reference_rejects_invalid_and_accepts_gap_originals(name, tmp_path):
-    source = INVALID[name][0] if name in INVALID else GAPS[name][0]
+@pytest.mark.parametrize("name", INVALID)
+def test_explicit_reference_rejects_invalid_originals(name, tmp_path):
+    source = INVALID[name][0]
     unit = tmp_path / "original.cpp"
     unit.write_text(source)
     result = subprocess.run([oracle(), "-std=c++17", "-pedantic-errors", "-fsyntax-only", str(unit)],
                             capture_output=True, timeout=30)
-    assert (result.returncode != 0) == (name in INVALID), result.stderr
+    assert result.returncode != 0, result.stderr
 
 
 def test_constructor_body_destroys_the_base_on_an_exception():

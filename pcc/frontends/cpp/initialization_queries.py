@@ -64,6 +64,7 @@ def _usable(symbol):
 def _selected(parser, group, arguments, coord, user_conversions=True):
     """The usable function that overload resolution selects, or None."""
     from pcc.frontends.cpp.array_references import argument_types
+    from pcc.frontends.cpp.default_constructors import decide
     try:
         selected = resolve_overload(group, argument_types(arguments), parser.types, coord,
                                     [False] * len(arguments), [argument.lvalue for argument in arguments],
@@ -72,12 +73,13 @@ def _selected(parser, group, arguments, coord, user_conversions=True):
         if error.code in _ILL_FORMED:
             return None
         raise
+    decide(parser, selected)
     return selected if _usable(selected) else None
 
 
 def _call(parser, function, arguments, coord):
     """The call of a selected function, with the conversions of its arguments."""
-    result = Operation(function.nonthrowing, False)
+    result = Operation(function.nonthrowing, getattr(function, "copy_trivial", False))
     for argument, parameter in zip(arguments, function.parameters):
         result = result.then(converted(parser, argument, parameter, coord))
         if result is None:
@@ -175,7 +177,7 @@ def _class(parser, dtype, arguments, coord, direct):
         if volatile_qualified(source):
             return None
         try:
-            group = copying_constructors(parser, owner, arguments[0], coord)
+            group = copying_constructors(parser, owner, arguments[0], coord, direct=direct)
         except CppDiagnostic as error:
             if error.code in _ILL_FORMED:
                 return None
@@ -262,6 +264,7 @@ def assigned(parser, dtype, source, coord):
     """`declval<T>() = declval<U>()`"""
     from pcc.frontends.cpp.implicit_members import assignment_candidates
     from pcc.frontends.cpp.member_template_calls import selected_member
+    from pcc.frontends.cpp.member_using import used_assignments
     from pcc.frontends.cpp.parser import Expression
     argument = _value(parser, source, coord)
     referent = dtype.referent if isinstance(dtype, ReferenceType) else dtype
@@ -273,7 +276,7 @@ def assigned(parser, dtype, source, coord):
         return converted(parser, argument, unqualified(referent), coord)
     _complete(referent, coord)
     owner = unqualified(referent)
-    group = assignment_candidates(parser, owner)
+    group = used_assignments(parser, owner, coord) or assignment_candidates(parser, owner)
     if group is None:
         if const_qualified(referent) or volatile_qualified(referent):
             return None
@@ -297,7 +300,7 @@ def returned(parser, source, dtype, coord):
 def trivially_copyable(parser, dtype, coord):
     """[class]/6: each copy and move operation is trivial or deleted, one is not deleted, and so is the destructor."""
     from pcc.frontends.cpp.constructors import is_copy_constructor
-    from pcc.frontends.cpp.implicit_members import _parts
+    from pcc.frontends.cpp.implicit_members import _parts, assignment_candidates, copy_candidates
     from pcc.frontends.cpp.member_initialization import requires_destruction
     definition = _complete(dtype, coord)
     owner = unqualified(dtype)
@@ -316,10 +319,9 @@ def trivially_copyable(parser, dtype, coord):
             return False
     if not declared and not definition.defaulted_copies:
         return True
-    if destroyed(parser, dtype, coord) is None:
-        _unsupported(coord, "whether this class with an inaccessible destructor is trivially copyable is not decided here")
-    return any(constructed(parser, owner, (source,), coord) or assigned(parser, ReferenceType(owner), source, coord)
-               for source in (ReferenceType(ConstType(owner)), owner))
+    groups = copy_candidates(parser, owner), assignment_candidates(parser, owner)
+    return any([group is None or any([getattr(item, "copy_trivial", False) for item in group.overloads])
+                for group in groups])  # The access does not matter.
 
 
 def _operand(dtype):

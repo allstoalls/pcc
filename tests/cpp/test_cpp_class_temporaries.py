@@ -3,8 +3,8 @@
 N4659 [class.temporary]/4,6, [over.match.copy], [over.ics.rank]/2. A temporary
 is constructed where the expression needs it. It is destroyed when the
 full-expression ends, in the reverse order, and only if it was constructed. A
-`const` reference that it initializes keeps it for its whole block. GAPS are
-valid C++17 that is not implemented; INVALID must be rejected by both compilers.
+`const` reference that it initializes keeps it for its whole block. ADMITTED are
+valid C++17 forms that only have to compile; INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -260,9 +260,9 @@ INVALID = [
     ('struct H{const int k;H(int);~H();};H f(){return H(1);}void g(H&a){a=H(2);}', 'cpp.use-of-deleted-function'),
     ('struct S{S(int);explicit S(const S&);~S();};int main(){S a(1);S b=a;return 0;}', 'cpp.no-viable-overload'),
 ]
-GAPS = [
-    (PLAIN + 'int x=S(4).get();', 'cpp.unsupported.dynamic-initialization'),
-]
+ADMITTED = (
+    PLAIN + 'int x=S(4).get();',
+)
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -290,14 +290,19 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 
-@pytest.mark.parametrize('source,code', INVALID + GAPS)
+@pytest.mark.parametrize('source', ADMITTED)
+def test_admitted_programs_are_accepted(source):
+    CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
+
+
+@pytest.mark.parametrize('source,code', INVALID)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED] + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

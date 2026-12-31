@@ -65,7 +65,6 @@ INVALID = (
 GAPS = (
     ('const int &r = 5;', 'cpp.unsupported.references'),
     ('int g; inline int &r = g;', 'cpp.unsupported.references'),
-    ('int g; constexpr int &r = g;', 'cpp.unsupported.references'),
 )
 
 

@@ -58,17 +58,13 @@ def parse_decltype(parser):
 def type_of(expression, coord):
     """[dcl.type.simple]/4: what `decltype` gives for this expression."""
     if expression.symbol is not None and expression.symbol.kind == "function":
-        raise CppDiagnostic("cpp.unsupported.decltype-functions",
-                            "function entity decltype requires overload/type formation", coord)
+        raise CppDiagnostic("cpp.ambiguous-overload", "a set of overloaded functions has no type", coord)
     if expression.decltype_entity is not None:
         return expression.decltype_entity
     if expression.xvalue_object is not None:
         from pcc.frontends.cpp.references import rvalue_reference
         return rvalue_reference(expression.xvalue_object.dtype, coord)
     if expression.lvalue or expression.assignment_result:
-        from pcc.frontends.cpp.types import ReferenceType, array_type
-        if array_type(expression.dtype) or getattr(expression, "bit_field", False):
-            raise CppDiagnostic("cpp.unsupported.references",
-                                "decltype of this glvalue requires another reference type", coord)
+        from pcc.frontends.cpp.types import ReferenceType
         return ReferenceType(expression.dtype)
     return expression.dtype

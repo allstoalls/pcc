@@ -101,7 +101,7 @@ def test_decltype_nullptr_originals_execute_against_explicit_cpp17_reference(nam
 @pytest.mark.parametrize('source,code', (
     ('using T=decltype(auto);','cpp.unsupported.decltype-auto'),
     ('using T=decltype(missing);','cpp.undeclared'),
-    ('int f(int);int f(double);using T=decltype(f);','cpp.unsupported.decltype-functions'),
+    ('int f(int);int f(double);using T=decltype(f);','cpp.ambiguous-overload'),
     (PREFIX+'int f(){N n=1;return 0;}','cpp.invalid-conversion'),
     (PREFIX+'int f(){N n=nullptr;int x=n;return x;}','cpp.invalid-conversion'),
     (PREFIX+'int f(){N n=nullptr;bool b=n;return 0;}','cpp.invalid-conversion'),

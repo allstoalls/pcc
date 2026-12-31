@@ -196,6 +196,17 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('initialized-by-a-call-and-specialized-before-the-definition', 42, r'''
+int calls;
+int next() { return ++calls * 20; }
+struct S { static thread_local int a; };
+thread_local int S::a = next();
+template <class T> struct C { T f(); };
+template <> int C<int>::f();
+int use() { return C<int>().f(); }
+template <> int C<int>::f() { return 21; }
+int cpp_test_entry() { return use() + S::a + calls; }
+'''),
 )
 INVALID = (
     'template<class T> struct C { T n; }; template<class T> T C<T>::get(int k) { return n + k; }',
@@ -215,15 +226,6 @@ INVALID = (
     'template<class T, class U = int> struct V; template<class T, class U = int> struct V { };',
     'template<class T, class U> struct V; template<class T = int, class U> struct V { };',
     'template<class T> struct alignas(3) S { T t; }; S<int> s;',
-)
-GAPS = (
-    ('int f(); template<class T> struct C { static int p; }; template<class T> int C<T>::p = f(); int g() { return C<int>::p; }', 'cpp.unsupported.dynamic-initialization'),
-    ('int f(); struct S { static thread_local int a; }; thread_local int S::a = f();', 'cpp.unsupported.dynamic-initialization'),
-    ('template<class T> struct C { T f(); }; template<> int C<int>::f();', 'cpp.unsupported.explicit-specialization'),
-    ('template<class T> struct C { template<class U> int f(U); }; template<class A> template<class U> int C<A>::f(U) { return 1; } C<int> c;', 'cpp.unsupported.class-templates'),
-    ('template<class T> struct C { template<class... U> int f(U...); }; template<class T> template<class... U> int C<T>::f(U...) { return 1; } C<int> c;', 'cpp.unsupported.class-templates'),
-    ('template<class... T> struct C { int f(); }; template<class... T> int C<T...>::f() { return 1; } C<int> c;', 'cpp.unsupported.class-templates'),
-    ('template<class T> struct C { constexpr int f() const; }; template<class T> constexpr int C<T>::f() const { return 1; } C<int> c;', 'cpp.unsupported.inline-member-declarations'),
 )
 
 
@@ -266,10 +268,3 @@ def test_invalid_programs_are_rejected(source):
 def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path, 'c++20')
     assert rejected, message
-
-
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_parts_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code

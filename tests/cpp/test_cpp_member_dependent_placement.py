@@ -8,6 +8,7 @@ import subprocess
 
 import pytest
 
+from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from tests.cpp.owned_execution import Execution, compile_host_cpp, write_host_executable
 from tests.cpp.test_cpp_class_execution import record_execution
@@ -71,25 +72,30 @@ def test_member_placement_actual_owned_storage_and_effects(name,body,tmp_path,mo
     record_execution(oracle,expected)
 
 
-DEFERRED = (
+DECLARED = (
     ('nonreserved-overload',
      'void* operator new(size_type,int*);struct N{N(int);};N::N(int){}'
      'struct F{template<class T>T* make(int*p){return new(p)T(7);}};'
      'int f(int*p){F maker;return (void*)maker.make<N>(p)!=p;}',
-     'cpp.unsupported.placement-allocation-overload'),
+     '_ZnwmPi'),
     ('class-allocation-owner',
      'struct N{static void* operator new(size_type,void*);N(int);};N::N(int){}'
      'struct F{template<class T>T* make(void*p){return new(p)T(7);}};'
      'int f(void*p){F maker;return (void*)maker.make<N>(p)!=p;}',
-     'cpp.unsupported.class-allocation-functions'),
+     '_ZN1NnwEmPv'),
 )
 
 
-@pytest.mark.parametrize('name,body,code',DEFERRED,ids=[row[0] for row in DEFERRED])
-def test_dependent_placement_never_substitutes_an_unowned_path(name,body,code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='x86_64-unknown-linux-gnu').parse(DECLARATION+body)
-    assert error.value.code==code
+@pytest.mark.parametrize('name,body,called',DECLARED,ids=[row[0] for row in DECLARED])
+def test_dependent_placement_calls_the_selected_allocation_function(name,body,called):
+    tree=CppParser(target_triple='x86_64-unknown-linux-gnu').parse(DECLARATION+body)
+    calls=[]
+    class Calls(c_ast.NodeVisitor):
+        def visit_FuncCall(self,node):
+            calls.append(getattr(node.name,'name',None))
+            self.generic_visit(node)
+    Calls().visit(tree)
+    assert called in calls
 
 
 @pytest.mark.parametrize('name,body,code', (

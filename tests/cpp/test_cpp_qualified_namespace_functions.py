@@ -118,7 +118,7 @@ INVALID = (
     ('namespace A{int f();}int A::f(){return 1;}int A::f(){return 2;}', 'cpp.redefinition'),
     ('namespace B{int f();}namespace A{using namespace B;}int A::f(){return 0;}', 'cpp.namespace-member-not-found'),
     ('namespace B{int f();}namespace A{using B::f;}int A::f(){return 0;}', 'cpp.namespace-member-not-found'),
-    ('namespace A{int value;}int A::value(){return 0;}', 'cpp.namespace-member-not-found'),
+    ('namespace A{int value;}int A::value(){return 0;}', 'cpp.no-matching-namespace-function'),
     # [namespace.qual]/6: cross-namespace class/enum names are not hidden by
     # functions. Validate the full lookup set before declaration-owner filtering.
     ('namespace A{enum f{value};inline namespace V{int f();}}int g(){return A::f();}', 'cpp.ambiguous-name'),
@@ -131,9 +131,7 @@ INVALID = (
 )
 
 DEFERRED = (
-    # Valid source; neither a namespace-object definition nor cross-inline
-    # overload-context selection is implemented by this function-only slice.
-    'namespace A{extern int value;}int A::value=42;',
+    # Valid source; cross-inline overload-context selection is not implemented.
     'namespace A{int f();}int (A::f)(){return 42;}',
     'namespace A{inline namespace V{int f(int);}int f(long);}'
     'int A::f(int value){return value;}',

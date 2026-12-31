@@ -5,15 +5,15 @@ is an lvalue of its function type; every value use converts it to a pointer.
 An overloaded name has no type until a target selects one function.
 
 A call through a pointer binds its arguments with the rules of a direct call
-to one function of the pointed-to type. Nothing is known about the callee, so
-no analysis may treat the call as one that cannot throw.
+to one function of the pointed-to type. Only a `noexcept` in that type tells
+that the call cannot throw ([except.spec]/1).
 
 Definition-time template Patterns have no replay rules for these values and
 keep their diagnostic. So do functions with an ellipsis and functions that
 take or return a class by value for which class_result_abi.py has no convention.
 """
 from pcc.frontends.c.ast import c_ast
-from pcc.frontends.cpp.classes import is_class_type
+from pcc.frontends.cpp.classes import complete_if_defined, is_class_type, require_complete
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.types import (
@@ -56,21 +56,32 @@ def require_value(parser, dtype, coord):
         unsupported(coord, "function pointers in template definitions are not implemented")
 
 
-def require_class_operands(parser, types, coord):
+def awaits_class(dtype):
+    """Whether a by-value class of this function type is still incomplete, so its C type is not known yet."""
+    return any([is_class_type(part) and not unqualified(part).complete for part in (dtype.result, *dtype.parameters)])
+
+
+def require_class_operands(parser, types, coord, *, used=True):
     """The by-value classes of a function type: C aggregates, and empty classes that no register holds.
 
-    `types` are the result and the parameters.
+    `types` are the result and the parameters. [dcl.fct]/9: a function type can
+    have an incomplete class, and only a use of the function needs the class.
     """
     from pcc.frontends.cpp.class_result_abi import in_memory
-    from pcc.frontends.cpp.class_values import available
+    from pcc.frontends.cpp.class_values import available, trivially_copied
     from pcc.frontends.cpp.empty_values import left_out, returned
     for position, dtype in enumerate(types):
         owner = unqualified(dtype)
         if not is_class_type(owner):
             continue
-        complete_layout = getattr(owner, "complete_layout", None)
-        if complete_layout is not None and not owner.complete:
-            complete_layout(coord)
+        if used:
+            complete_if_defined(owner, coord)
+        if not owner.complete:
+            if used:
+                unsupported(coord, "the address of a function with an incomplete by-value class is not implemented")
+            continue
+        if not used and trivially_copied(owner):
+            continue  # Also in a template, where no value of the class is available.
         if not available(parser, owner) and not (
                 left_out(parser, owner, coord) if position else returned(parser, owner)) and not in_memory(owner, coord):
             unsupported(coord, "function types with by-value classes require their call ABI")
@@ -82,14 +93,16 @@ def _type_of(parser, selected, coord):
     if selected.variadic:
         unsupported(coord, "pointers to functions with an ellipsis are not implemented")
     require_class_operands(parser, (selected.dtype,) + selected.parameters, coord)
-    return FunctionType(selected.dtype, selected.parameters, selected.language_linkage or "C++")
+    return FunctionType(selected.dtype, selected.parameters, selected.language_linkage or "C++",
+                        (bool(selected.nonthrowing), (), ""))
 
 
-def _designated(parser, selected, coord):
+def designate(parser, selected, coord):
     from pcc.frontends.cpp.deleted_functions import require_usable
     from pcc.frontends.cpp.parser import Expression
     require_usable(selected, coord)
     dtype = _type_of(parser, selected, coord)
+    parser.lowered.addressed[selected.c_name] = selected
     return Expression(c_ast.ID(selected.c_name, coord), dtype, True, static_address=selected, decltype_entity=dtype)
 
 
@@ -106,19 +119,27 @@ def designator(parser, group, coord, naming=None):
         if getattr(selected, "class_owner", None) is None:
             from pcc.frontends.cpp.class_template_members import request_body
             request_body(parser, selected, coord)
-            return _designated(parser, selected, coord)
+            return designate(parser, selected, coord)
         if getattr(selected, "method_static", False):
-            # [class.static.mfct]: an ordinary function in the class's scope.
-            from pcc.frontends.cpp.members import check_static_access
-            check_static_access(parser.scope, selected, naming, coord)
-            selected = selected.used_member or selected
-            if not parser.unevaluated_depth:
-                from pcc.frontends.cpp.class_template_members import request_body
-                request_body(parser, selected, coord)
-            return _designated(parser, selected, coord)
+            return _static_member(parser, selected, naming, coord)
     from pcc.frontends.cpp.overload_sets import OverloadSet
-    dtype = group.dtype if _in_pattern(parser) else OverloadSet(group)
+    dtype = group.dtype if _in_pattern(parser) else OverloadSet(parser, group, naming)
     return Expression(c_ast.ID(group.c_name, coord), dtype, symbol=group)
+
+
+def _static_member(parser, selected, naming, coord):
+    """[class.static.mfct]: an ordinary function in the class's scope, which the class `naming` qualifies."""
+    from pcc.frontends.cpp.class_template_members import request_body
+    from pcc.frontends.cpp.members import check_static_access
+    check_static_access(parser.scope, selected, naming, coord)
+    selected = selected.used_member or selected
+    if selected.template_origin is not None:
+        from pcc.frontends.cpp.member_template_instances import request_selected
+        parser._check_call_value_abi(selected, coord)
+        selected = request_selected(parser, selected, coord)
+    elif not parser.unevaluated_depth:
+        request_body(parser, selected, coord)
+    return designate(parser, selected, coord)
 
 
 def _mentions(key, index):
@@ -193,7 +214,7 @@ def template_id_designator(parser, group, explicit, coord):
         parser.scope.check_named_member_access(selected, coord)
         selected = request_selected(parser, selected, coord)
         parser._check_call_value_abi(selected, coord)
-        return _designated(parser, selected, coord)
+        return designate(parser, selected, coord)
     return _designated_specialization(parser, selected, coord)
 
 
@@ -208,12 +229,26 @@ def _designated_specialization(parser, selected, coord):
     if not parser.unevaluated_depth:
         selected = parser.instance_registry.request((origin, selected.template_arguments), selected,
                                                     context=coord).value
-    return _designated(parser, selected, coord)
+    return designate(parser, selected, coord)
 
 
 def same_function(first, second):
-    """Equal apart from language linkage, which no pcc target's ABI uses."""
-    return (first.result == second.result and first.parameters == second.parameters)
+    """Whether a function of the type `first` is one of the type `second` as well.
+
+    [conv.fctptr]: only a `noexcept` can be left out. No pcc target's ABI uses the language linkage.
+    """
+    return first == second or first.nothrow and first.formed(nothrow=False) == second
+
+
+def object_designator(parser, group, discarded, coord, naming):
+    """`object.name` for a static member function: [expr.ref]/4 evaluates the object and denotes the function."""
+    result = designator(parser, group, coord, naming)
+    if discarded is None or isinstance(discarded, c_ast.ID):
+        return result
+    if result.static_address is None:
+        unsupported(coord, "an overloaded function that an object expression with effects names is not implemented")
+    result.node, result.static_address = c_ast.ExprList([discarded, result.node], coord), None
+    return result
 
 
 def select(parser, expression, dtype, coord):
@@ -225,10 +260,14 @@ def select(parser, expression, dtype, coord):
     if selected is None:
         return expression
     if getattr(selected, "class_owner", None) is not None:
-        unsupported(coord, "the address of a member function is not implemented")
+        from pcc.frontends.cpp.member_pointers import selected_member
+        from pcc.frontends.cpp.overload_sets import nonstatic
+        if nonstatic(selected):
+            return selected_member(parser, selected, expression.dtype.naming, expression.dtype.declaring, coord)
+        return _static_member(parser, selected, expression.dtype.naming, coord)
     if selected.template_origin is not None:
         return _designated_specialization(parser, selected, coord)
-    return _designated(parser, selected, coord)
+    return designate(parser, selected, coord)
 
 
 def decay(parser, expression):
@@ -258,7 +297,7 @@ def names_function(parser, expression, dtype, coord):
 
 
 def linkage_conversion(source, destination):
-    """[dcl.link]/1 makes the types distinct; the supported ABIs do not."""
+    """[conv.fctptr]: a pointer to a `noexcept` function is one to a function."""
     return (pointer_to_function(source) and pointer_to_function(destination)
             and same_function(unqualified(source).pointee, unqualified(destination).pointee))
 
@@ -300,7 +339,10 @@ def call(parser, callee, coord):
         name = parser._fresh_projection_name("__pcc_cpp_callee_")
         declaration = parser._decl(name, callee.dtype, coord, callee.node)
     candidate = Symbol(name, "function", coord, dtype=target.result, parameters=target.parameters)
-    candidate.language_linkage = target.language_linkage
+    candidate.language_linkage, candidate.nonthrowing = target.language_linkage, target.nothrow
+    candidate.called_through_pointer = True
+    for dtype in (target.result, *target.parameters):  # [expr.call]/7, [dcl.fct]/9
+        require_complete(dtype, coord)
     require_class_operands(parser, (target.result, *target.parameters), coord)
     plan_result(parser, candidate, coord)
     group = Symbol(name, "function", coord)

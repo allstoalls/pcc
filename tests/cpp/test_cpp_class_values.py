@@ -169,11 +169,6 @@ INVALID = (
      'int f(){struct L{int a;};return 0;}L x;'),
 )
 # Valid C++17 that must stay diagnosed, never miscompiled.
-GAPS = (
-    ('class-through-ellipsis',
-     'struct S{int n;};int v(int,...);int f(){S s{1};return v(1,s);}',
-     'cpp.unsupported.class-value-abi'),
-)
 
 
 def units(source):
@@ -212,10 +207,3 @@ def test_invalid_programs_are_rejected(name, source):
 def test_reference_compiler_rejects_them_too(name, source, tmp_path):
     rejected, message = reference_rejects(units(source), tmp_path)
     assert rejected, message
-
-
-@pytest.mark.parametrize('name,source,code', GAPS, ids=[row[0] for row in GAPS])
-def test_unimplemented_forms_stay_diagnosed(name, source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(source)
-    assert error.value.code == code

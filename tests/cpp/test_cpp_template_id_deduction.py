@@ -160,10 +160,9 @@ def test_complete_explicit_arguments_leave_conversions_to_overload_resolution():
     assert deduce(f, ["unrelated-convertible-type"], [value_argument(4)], TYPES) == (size(4),)
 
 def test_runtime_value_parameter_is_not_a_deduction_source():
+    # [temp.deduct.type]/2: N has no argument, so deduction fails.
     n = ValueParameter(0, "N", "unsigned long", COORD)
-    with pytest.raises(CppDiagnostic) as error:
-        deduce(function((n,), "int"), ["int"], types=TYPES)
-    assert error.value.code == "cpp.unsupported.non-type-template-deduction"
+    assert deduce(function((n,), "int"), ["int"], types=TYPES) is None
 
 
 def test_a_scoped_enumeration_does_not_convert_to_an_explicit_argument():

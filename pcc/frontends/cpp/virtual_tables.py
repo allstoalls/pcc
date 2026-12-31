@@ -32,7 +32,7 @@ from pcc.frontends.cpp.base_layout import offset
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.exception_runtime import available
 from pcc.frontends.cpp.type_information import record
-from pcc.frontends.cpp.types import ConstType, PointerType, unqualified
+from pcc.frontends.cpp.types import PointerType, unqualified, with_qualifiers
 
 # The words before the address that a table pointer holds: the type, the
 # offset to the start of the object, then the offsets of virtual bases.
@@ -241,6 +241,11 @@ class Group:
         parser, coord = self.parser, self.coord
         name = "%s_thunk_%d" % (self.name, len(self.functions))
         slot = owner.definition.virtual_entries[position].overrider
+        from pcc.frontends.cpp.pending_signatures import _incomplete
+        if _incomplete(slot) is not None:
+            raise CppDiagnostic("cpp.unsupported.virtual-functions",
+                                "a virtual function of a base at another address with an incomplete class in its signature "
+                                "is not implemented", entry.overrider.coord)
         prototype = _prototype(parser, slot)
         _rename(prototype, name)
         result = slot.dtype
@@ -407,9 +412,35 @@ def _store(root, address, table, coord):
     return c_ast.Assignment("=", pointer, _table_pointer(root, table, coord), coord)
 
 
+def use(parser, definition):
+    """[basic.def.odr]/3, [class.dtor]/9: the functions that the emitted tables name need definitions.
+
+    They are the implicit destructor and the members of a class template. A
+    unit without a constructor or destructor of the class emits no table and
+    can leave the class of a member incomplete, as other compilers let it.
+    """
+    if definition.uses_tables or parser.unevaluated_depth:
+        return
+    definition.uses_tables = True
+    from pcc.frontends.cpp.class_template_members import request_body
+    from pcc.frontends.cpp.default_destructors import request_definition
+    for table in definition.virtual_tables:
+        for entry in table.entries:
+            selected = entry.overrider
+            if entry.deleting or selected.method_pure:
+                continue
+            if getattr(selected, "destructor", False):
+                request_definition(parser, selected, selected.coord)
+            request_body(parser, selected, definition.dtype.coord, table_use=True)
+    if virtual_bases(definition.dtype):  # The tables during construction name the functions of the bases.
+        for specifier in definition.bases:
+            use(parser, unqualified(specifier.dtype).definition)
+
+
 def stores(parser, definition, this, coord):
     """[class.cdtor]/4: `*this` and its base subobjects get the tables of this class."""
     from pcc.frontends.cpp.virtual_functions import table_object, vptr_owner
+    use(parser, definition)
     owner, found = definition.dtype, []
     shared = bool(virtual_bases(owner))
     array = parser._fresh_projection_name("__pcc_cpp_array_") if shared else None
@@ -435,18 +466,21 @@ def base_offset(address, owner, base, coord):
         "-", c_ast.Constant("int", str(FIRST_BASE_OFFSET + position), coord), coord), coord)
 
 
-def subobject_address(derived, path, address, coord, const=False):
+def subobject_address(derived, path, address, coord, qualified=None):
     """The address of the subobject at the end of a route from the object at `address`, which is evaluated once.
 
     With a virtual step `address` has to be free of effects, because the table is read through it.
+    The result has the const and volatile of the type `qualified`.
     """
-    from pcc.frontends.cpp.virtual_functions import _class_pointer
+    from pcc.frontends.cpp.classes import c_class_type
     derived, target = unqualified(derived), unqualified(path[-1].dtype)
+    pointee = target if qualified is None else with_qualifiers(target, qualified)
+    typename = c_ast.Typename(None, [], c_ast.PtrDecl([], c_class_type(None, pointee, coord), coord), coord)
     last = max([index for index, step in enumerate(path) if step.virtual], default=None)
     if last is None:
         distance = static_offset(derived, path)
         if not distance:
-            return _class_pointer(target, address, coord, const=const)
+            return c_ast.Cast(typename, address, coord)
         distance = _node(distance, coord)
     else:
         base = unqualified(path[last].dtype)
@@ -454,9 +488,6 @@ def subobject_address(derived, path, address, coord, const=False):
         rest = static_offset(base, path[last + 1:])
         if rest:
             distance = c_ast.BinaryOp("+", distance, _node(rest, coord), coord)
-    pointee = ConstType(target) if const else target
-    from pcc.frontends.cpp.classes import c_class_type
-    typename = c_ast.Typename(None, [], c_ast.PtrDecl([], c_class_type(None, pointee, coord), coord), coord)
     return moved(address, distance, typename, coord)
 
 

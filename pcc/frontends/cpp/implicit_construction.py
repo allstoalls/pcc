@@ -68,5 +68,5 @@ def initialize_local(parser, symbol):
     _construct(parser, symbol.dtype, c_ast.ID(symbol.c_name, coord), coord, statements)
     parser._end_init_declarator()
     symbol.initialization_complete = True
-    symbol.jump_entry = "initialized"
+    symbol.jump_entry = "class-default"
     return statements

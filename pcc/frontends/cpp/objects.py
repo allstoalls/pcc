@@ -82,10 +82,6 @@ def static_initializer(parser, dtype, coord):
     """
     equals = parser._accept("=")
     if parser._peek().value == "{":
-        if member_pointer_type(dtype):
-            raise CppDiagnostic("cpp.unsupported.namespace-object-initialization",
-                                "list initialization of a member pointer with static storage is not implemented",
-                                parser._peek().coord)
         from pcc.frontends.cpp.braced_lists import scalar_element
         return static_value(parser, scalar_element(parser, dtype, copied=equals is not None), dtype, coord)
     direct = None if equals is not None else parser._expect("(")
@@ -102,8 +98,13 @@ def static_initializer(parser, dtype, coord):
 def static_value(parser, expression, dtype, coord):
     """One checked scalar value with static storage: the object or an element."""
     if member_pointer_type(dtype):
-        from pcc.frontends.cpp.member_pointers import constant_fields
-        return constant_fields(parser, expression, dtype, coord), None
+        from pcc.frontends.cpp.member_pointers import constant_fields, designated
+        try:
+            return constant_fields(parser, expression, dtype, coord), designated(expression, dtype, coord)
+        except CppDiagnostic as error:
+            if error.code != "cpp.unsupported.dynamic-initialization":
+                raise
+            raise not_static(parser, expression, parser._convert(expression, dtype, coord), error.code, error.message, coord)
     if array_type(expression.dtype) and expression.symbol is not None:
         expression = parser._decay_array(expression)
     converted = parser._convert(expression, dtype, coord)
@@ -240,7 +241,8 @@ def _scalar(parser, name, dtype, constexpr, coord):
             raise
         parser.dynamic_initializers += parser.temporary_storage
         initialize(parser, name, dtype, end_value(parser, error.value, dtype, coord), coord)
-        return None, None
+        from pcc.frontends.cpp.data_member_pointers import data_pointer, null
+        return null(coord) if data_pointer(dtype) else None, None
 
 
 def define(parser, name, dtype, has_initializer, constexpr, coord):
@@ -306,6 +308,9 @@ def zero_initializer(parser, dtype, coord):
     if isinstance(dtype, ConstType):
         raise CppDiagnostic("cpp.const-initializer", "const objects require an initializer", coord)
     zero = c_ast.Constant("int", "0", coord)
+    if member_pointer_type(dtype):
+        from pcc.frontends.cpp.data_member_pointers import data_pointer, null
+        return null(coord) if data_pointer(dtype) else c_ast.InitList([], coord)
     if vector_type(dtype):
         return c_ast.InitList([zero], coord)
     target = c_ast.Typename(None, [], parser._scalar_type(None, dtype, coord), coord)
@@ -369,9 +374,12 @@ def _const_default_elements(dtype):
     return is_class_type(dtype) and unqualified(dtype).definition.const_default_constructible
 
 
-def _storage(symbol):
-    """The storage class of this object's C definition."""
-    return (["static"] if symbol.internal_linkage else []) + (["thread_local"] if symbol.thread_local else [])
+def _define_storage(symbol, decl):
+    """Give the C definition of this object its storage class."""
+    decl.storage = (["static"] if symbol.internal_linkage else []) + (["thread_local"] if symbol.thread_local else [])
+    if symbol.internal_linkage and symbol.object_declaration is not None:
+        # In C an earlier `extern` declaration would have external linkage.
+        symbol.object_declaration.storage = list(decl.storage)
 
 
 def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, constexpr=False, thread=False):
@@ -403,17 +411,14 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
             if not is_class_type(leaf):
                 parser._check_object_type(leaf, coord)
     elif is_class_type(dtype):
-        owner = unqualified(dtype)
         # [basic.def]: an extern declaration without an initializer does not
         # define an object. Bind its real class/cv/name identity without
         # allocating storage or requesting initialization/destruction. Neither
         # constructor accessibility, abstractness nor completeness constrains
         # this declaration ([basic.types]/5), and it completes no template
-        # specialization. Internal types and dependent contexts retain their
-        # separate owners.
+        # specialization. Dependent contexts retain their separate owners.
         if (parser.scope.kind != "namespace" or parser.parsing_template or parser.template_function is not None
-                or parser.instantiating_template or not definition and (
-                    owner.internal_linkage or parser.scope.internal_linkage)):
+                or parser.instantiating_template):
             raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
                                 "namespace class objects require lifetime/static initialization semantics", coord)
         if definition:
@@ -426,8 +431,9 @@ def parse_namespace_object(parser, name, dtype, storage, implicit_extern=False, 
     symbol = parser.scope.declare_namespace_object(fresh, definition, specifier)
     if thread and definition:
         from pcc.frontends.cpp.thread_objects import define as define_thread_object
+        gnu = parser.constinit is not None and parser.constinit.kind == constinit.GNU_THREAD
         return define_thread_object(parser, symbol, lambda: _namespace_object(
-            parser, name, dtype, specifier, symbol, fresh, definition, constexpr, thread), symbol is fresh)
+            parser, name, dtype, specifier, symbol, fresh, definition, constexpr, thread), gnu)
     return _namespace_object(parser, name, dtype, specifier, symbol, fresh, definition, constexpr, thread)
 
 
@@ -453,13 +459,18 @@ def _namespace_object(parser, name, dtype, specifier, symbol, fresh, definition,
     if definition:
         # [dcl.array]/3: an omitted bound is that of an earlier declaration.
         # Otherwise the initializer completes it.
-        if static_construction(dtype, coord):
-            decl.init = construct_static(parser, symbol, symbol.dtype if array_type(dtype) else dtype)
+        constructed = static_construction(dtype, coord)
+        if not constructed:
+            defines = lambda: define(parser, symbol.c_name, symbol.dtype if array_type(dtype) else dtype,
+                                     has_initializer, constexpr, coord)
+            found = _members_ahead(parser, dtype, defines) if has_initializer and not constexpr else defines()
+        if constructed or found is None:
+            decl.init = construct_static(parser, symbol, symbol.dtype if array_type(dtype) else dtype,
+                                         strict=not constructed)
             symbol.initialization_complete = True
             parser.constinit = required if parser._peek().value == "," else None
             return defined(parser, symbol, decl, symbol.dtype, first)
-        init, completed, proof = define(parser, symbol.c_name, symbol.dtype if array_type(dtype) else dtype,
-                                        has_initializer, constexpr, coord)
+        init, completed, proof = found
         constinit.require_constant(symbol, len(parser.dynamic_initializers) != dynamic, coord)
         if completed is not dtype:
             dtype = symbol.dtype = completed
@@ -472,7 +483,7 @@ def _namespace_object(parser, name, dtype, specifier, symbol, fresh, definition,
         parser.constinit = required
     if definition:
         decl.init = init
-        decl.storage = _storage(symbol)
+        _define_storage(symbol, decl)
         symbol.initialization_complete = True
         parser.lowered.publish(symbol, init)
         if isinstance(dtype, ConstType) and proof is not None:
@@ -482,8 +493,38 @@ def _namespace_object(parser, name, dtype, specifier, symbol, fresh, definition,
     return decl if first or definition else None
 
 
-def construct_static(parser, symbol, dtype):
-    """The C initializer of a class object or array, or None for one that code constructs before main."""
+def _members_ahead(parser, dtype, define):
+    """What `define` makes of the initializer ahead, or None when that is no list of the members of an aggregate."""
+    from pcc.frontends.cpp.arrays import element_type
+    from pcc.frontends.cpp.constant_calls import returns_list_ahead
+    if not is_class_type(element_type(dtype)):
+        return define()
+    tokens, position = parser.cursor.tokens, parser.cursor.position
+    if not array_type(dtype) and tokens[position].value != "{" and tokens[position + 1].value != "{":
+        index = position + 1
+        while tokens[index].value not in (";", "(", ")", "{", "}", ",", "["):
+            index += 1
+        with parser.cursor.tentative():
+            parser.cursor.position = position + 1
+            listed = tokens[index].value == "{" or returns_list_ahead(parser)
+        if tokens[position].value == "(" or not listed:
+            return None
+    halved, code = parser.cursor.halved, len(parser.dynamic_initializers)
+    try:
+        return define()
+    except CppDiagnostic as error:
+        if not error.code.startswith("cpp.unsupported."):
+            raise
+    parser.cursor.position, parser.cursor.halved = position, halved
+    del parser.dynamic_initializers[code:]
+    return None
+
+
+def construct_static(parser, symbol, dtype, *, strict=False):
+    """The C initializer of a class object or array, or None for one that code constructs before main.
+
+    With `strict`, it has to be known whether the initializer is a constant expression.
+    """
     from pcc.frontends.cpp.dynamic_initialization import define_object
     from pcc.frontends.cpp.inline_variables import constant_construction
     from pcc.frontends.cpp.list_objects import static_object
@@ -492,7 +533,7 @@ def construct_static(parser, symbol, dtype):
         parser._end_init_declarator()
         return initializer
     initializer = None if array_type(dtype) else constant_construction(parser, dtype, symbol.coord)
-    return define_object(parser, symbol, dtype) if initializer is None else initializer
+    return define_object(parser, symbol, dtype, strict=strict) if initializer is None else initializer
 
 
 def mutable(dtype):
@@ -510,5 +551,5 @@ def defined(parser, symbol, decl, dtype, first=False):
         symbol.object_declaration.type = decl.type
     if decl.init is None:
         decl.init = c_ast.InitList([], symbol.coord)
-    decl.storage = _storage(symbol)
+    _define_storage(symbol, decl)
     return decl

@@ -122,7 +122,6 @@ def test_reference_compiler_rejects_the_same_sources(tmp_path):
 
 @pytest.mark.parametrize('source,code', (
     ('struct S{static inline thread_local int a[2]={1,2};};', 'cpp.unsupported.static-data-members'),
-    ('struct S{static int a[],b;};', 'cpp.unsupported.init-declarator-list'),
 ))
 def test_remaining_array_shapes_stay_explicit(source, code):
     with pytest.raises(CppDiagnostic) as error:

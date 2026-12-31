@@ -6,11 +6,12 @@ the parser has, and binds a definition that nothing has needed yet: the body
 of a specialization or of a member of one ([temp.inst]/2).
 """
 from copy import copy
+from weakref import WeakKeyDictionary
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constant_evaluation import Evaluator, Memory, NotConstant, Place, Unmodeled
 from pcc.frontends.cpp.constants import (
-    KNOWN, NON_CONST_READ, NOT_CONSTANT, POINTER, UNMODELED, ConstantFact, not_constant, unmodeled,
+    EVALUATED, KNOWN, NOT_CONSTANT, POINTER, UNMODELED, ConstantFact, not_constant, unmodeled,
 )
 from pcc.frontends.cpp.floating_constants import FLOATING
 from pcc.frontends.cpp.sema import Symbol
@@ -18,10 +19,16 @@ from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, is_en
 
 
 class _Records:
-    """The classes of the unit by their C tags, which can change until a class is complete."""
+    """The classes of the unit by their C tags, which can change until a class is complete.
+
+    A pointer can also name a class that has no definition.
+    """
 
     def __init__(self):
-        self.classes, self._tags = [], {}
+        self.classes, self._tags = {}, {}
+
+    def add(self, dtype):
+        self.classes[dtype] = True
 
     def get(self, tag):
         found = self._tags.get(tag)
@@ -37,9 +44,12 @@ class LoweredUnit:
     def __init__(self, parser):
         self.parser = parser
         self.types, self.fields, self.strings, self.sizes = {}, {}, {}, {}
+        self.common = {}  # The type of the usual arithmetic conversions by the types of the operands.
+        self.bases = WeakKeyDictionary()  # The value of a base for the initializer that gives its bytes.
         self.records = _Records()
         self.functions = {}  # The definitions that were bound outside the instance registry: (symbol, FuncDef).
         self.selected = {}  # What makes the definition of a function that only constant expressions name.
+        self.addressed = {}  # The functions that an expression names without a call.
         self.excluded = {}  # Why a constant expression cannot call a function: by its name.
         self._entries, self._seen = {}, 0
         self._objects, self._known = {}, 0
@@ -71,18 +81,23 @@ class LoweredUnit:
         if found is not None:
             return found[0]
         entry = self._entry(name)
-        return None if entry is None else entry.value
+        return self.addressed.get(name) if entry is None else entry.value
 
-    def definition(self, name, coord):
-        """The C definition of a function that a constant expression calls."""
+    def require_constexpr(self, name, coord):
+        """[expr.const]/2.2: the symbol of a function that a constant expression can call."""
         symbol = self.function(name)
         if not constexpr(symbol):
             raise NotConstant("call to a non-constexpr function", coord)
-        if not _defined(symbol):
+        return symbol
+
+    def definition(self, name, coord):
+        """The C definition of a function that a constant expression calls."""
+        symbol = self.require_constexpr(name, coord)
+        if not bodies_usable(getattr(symbol, "class_owner", None)):
             raise NotConstant("call to the undefined constexpr function '" + symbol.name + "'", coord)
         if name not in self.functions:
             entry = self._entry(name)
-            if entry is None:
+            if entry is None and name in self.selected:
                 self.selected[name][1](coord)
                 entry = self._entry(name)
             if entry is None:
@@ -98,6 +113,11 @@ class LoweredUnit:
     def publish(self, symbol, initializer):
         """The C initializer of an object whose C name code can use from here on."""
         self._objects[symbol.c_name] = symbol, initializer
+
+    def initializer(self, symbol):
+        """The published C initializer of the object, or None."""
+        found, initializer = self._objects.get(symbol.c_name, (None, None))
+        return initializer if found is symbol else None
 
     def object(self, evaluator, name, coord):
         """(place, type, bit) of an object that the evaluation did not create."""
@@ -199,13 +219,17 @@ def full_expression(parser, parse):
         parser.full_expression, parser.temporary_storage, parser.open_temporaries = previous
 
 
-def _defined(symbol):
-    """[class.mem]/6: the bodies of the member functions follow the outermost class around them."""
-    owner = getattr(symbol, "class_owner", None)
-    while owner is not None:
-        if not owner.complete:
+def bodies_usable(dtype):
+    """Whether the bodies of the functions that this class defines can be used.
+
+    [class.mem]/6: they follow the outermost class around them. [temp.inst]/3: a
+    specialization of a class template has each one when something uses it.
+    """
+    while dtype is not None:
+        instantiation = getattr(dtype, "instantiation", None)
+        if not dtype.complete and (instantiation is None or instantiation.pattern.full_specialization):
             return False
-        owner = getattr(owner, "enclosing_class", None)
+        dtype = getattr(dtype, "enclosing_class", None)
     return True
 
 
@@ -216,7 +240,10 @@ def constant_argument(parser, parse, coord):
 
 def _constant_argument(parser, expression, coord):
     from pcc.frontends.cpp.conversion_functions import constant_operand
-    expression = constant_operand(parser, expression, coord)
+    from pcc.frontends.cpp.object_arguments import static_object
+    named, expression = expression, constant_operand(parser, expression, coord)
+    if expression is not named and named.lvalue and static_object(named.symbol):
+        expression.converted_object = named  # The parameter can be a reference to the object.
     dtype = unqualified(expression.dtype)
     if expression.constant_fact is None or not (parser.types.integral_operand(dtype) or is_enum_type(dtype)):
         return expression
@@ -240,7 +267,7 @@ def required_fact(parser, expression):
     """The value of an expression where only a constant is allowed ([expr.const]/2-5)."""
     fact = parser._constant_fact(expression)
     # An object that the evaluation creates can be read, const or not.
-    undecided = fact.status == UNMODELED or fact.status == NOT_CONSTANT and fact.reason == NON_CONST_READ
+    undecided = fact.status == UNMODELED or fact.status == NOT_CONSTANT and fact.reason in EVALUATED
     if not undecided or parser.template_function is not None or parser.parsing_template:
         return fact
     dtype, coord = unqualified(expression.dtype), expression.node.coord

@@ -22,7 +22,7 @@ def declare(closure, definition, coord):
     if closure.captures or closure.this is not None or method is None or method.variadic:
         return
     use(method, coord)
-    dtype = PointerType(FunctionType(method.dtype, method.parameters, "C++"))
+    dtype = PointerType(FunctionType(method.dtype, method.parameters, "C++", (bool(method.nonthrowing), (), "")))
     symbol = Symbol(name_for(dtype), "function", coord, arity=0, dtype=dtype, parameters=())
     symbol.class_owner, symbol.access, symbol.method_const = closure.dtype, "public", True
     symbol.conversion_type, symbol.conversion_explicit, symbol.nonthrowing = dtype, False, True
@@ -43,13 +43,13 @@ def _method(owner):
 
 def pointer(parser, expression, conversion, coord):
     """The value of the conversion function for this object, or None if the class is no closure."""
-    from pcc.frontends.cpp.function_pointers import _designated, decay
+    from pcc.frontends.cpp.function_pointers import decay, designate
     from pcc.frontends.cpp.parser import Expression
     if getattr(conversion, "closure_method", None) is None:
         return None
     if conversion.closure_function is None:
         conversion.closure_function = _function(parser, conversion, coord)
-    result = decay(parser, _designated(parser, conversion.closure_function, coord))
+    result = decay(parser, designate(parser, conversion.closure_function, coord))
     if isinstance(expression.node, c_ast.ID) or getattr(expression, "closure_object", False):
         return result
     return Expression(c_ast.StmtExpr(c_ast.Compound([expression.node, result.node], coord), coord), result.dtype)

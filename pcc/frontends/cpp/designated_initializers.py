@@ -29,10 +29,11 @@ def ordered(initializer, dtype):
     require_complete(owner, initializer.coord)
     if not owner.definition.aggregate:
         raise CppDiagnostic("cpp.invalid-designator", "designators need an aggregate class", initializer.coord)
-    members = owner.definition.members
+    members = owner.definition.elements
+    direct = len(members) - len(owner.definition.members)
     clauses, position = [], 0
     for token, clause in zip(initializer.designators, initializer.values):
-        index = next((index for index, member in enumerate(members) if member.name == token.value), None)
+        index = next((index for index, member in enumerate(members) if index >= direct and member.name == token.value), None)
         if index is None and any(member.name == "<unnamed>" for member in members):
             raise CppDiagnostic("cpp.unsupported.designators",
                                 "a designator of a member of an anonymous union is not implemented", token.coord)

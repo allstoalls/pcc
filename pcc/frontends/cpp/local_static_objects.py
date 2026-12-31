@@ -123,8 +123,12 @@ def shared_once(parser, symbol, statements, coord):
 
 
 def _define_storage(parser, name, dtype, shared, coord, initializer=None, thread=False):
-    declaration = parser._decl(name, dtype, coord, None if shared else initializer)
+    declaration = parser._decl(name, dtype, coord)
     declaration.storage = ["extern" if shared else "static", *(["thread_local"] if thread else [])]
+    if initializer is not None and not shared:  # It comes after everything that its initializer can name.
+        definition = parser._decl(name, dtype, coord, initializer)
+        definition.storage = list(declaration.storage)
+        parser.inline_constant_objects.append(definition)
     if shared:
         definition = parser._decl(name, dtype, coord, initializer if initializer is not None else
                                   c_ast.InitList([], coord) if dtype != "long long"
@@ -151,11 +155,11 @@ def _store(parser, name, dtype, value, coord):
 
 def _once(parser, guard, statements, coord):
     """Run `statements` unless the guard shows that they have run."""
-    from pcc.frontends.cpp.heap_allocation import _prototype
+    from pcc.frontends.cpp.heap_allocation import declare_function
     pointer = PointerType("long long")
 
     def call(function, result):
-        _prototype(parser, function, result, (pointer,), coord)
+        declare_function(parser, function, result, (pointer,), coord)
         return c_ast.FuncCall(c_ast.ID(function, coord), c_ast.ExprList(
             [c_ast.UnaryOp("&", c_ast.ID(guard, coord), coord)], coord), coord)
     # The first byte tells that the object is initialized. __ATOMIC_ACQUIRE is 2.

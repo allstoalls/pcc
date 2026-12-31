@@ -13,7 +13,8 @@ The `__atomic_` functions act on an integer or pointer object. The C owner maps
 them to atomic instructions, and an order that is not a constant to the
 sequentially consistent one. Its compare-exchange takes integers only, so the
 one for pointers acts on their integer representation. A signal fence is
-lowered as a thread fence, which orders more.
+lowered as a thread fence, which orders more. The older `__sync_` functions are
+the same operations with a fixed order.
 
 The bit builtins convert their operand to an unsigned type of 16, 32 or 64
 bits, and have a value in a constant expression. `__builtin_clz(0)` and the
@@ -22,6 +23,10 @@ other counts of a zero bit pattern are undefined, so they have none.
 `__builtin_trap` and `__builtin_unreachable` take nothing and do not return.
 `__builtin_addressof(x)` is the address of the object x, never a call of an `operator&`.
 
+`__builtin_constant_p(x)` never evaluates x. It is 1 for a constant expression.
+For every other x it is a call, which the C owner answers with 0 and the
+evaluation of a constexpr function according to the values that x has there.
+
 `__builtin_huge_val`, `__builtin_inf` and `__builtin_nan`, with `f` for float
 and `l` for long double, are constants. The payload of a NaN must be empty.
 """
@@ -29,9 +34,10 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.c_abi_layout import builtin_scalar_layout, c_size_type_name
 from pcc.frontends.cpp import floating_constants
 from pcc.frontends.cpp.constants import (
-    KNOWN, converted_fact, floating, known, not_constant, operands_fact, unmodeled,
+    KNOWN, converted_fact, floating, known, not_constant, null_pointer_fact, operands_fact, unmodeled,
 )
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.floating_constants import FLOATING
 from pcc.frontends.cpp.types import FLOAT_RANKS, ConstType, PointerType, is_enum_type, pointer_type, unqualified
 
 CLASSIFICATION = frozenset(("__builtin_isnan", "__builtin_isinf", "__builtin_isfinite"))
@@ -48,6 +54,16 @@ ATOMIC = {
     "__atomic_or_fetch": "vo", "__atomic_xor_fetch": "vo",
 }
 FENCES = frozenset(("__atomic_thread_fence", "__atomic_signal_fence"))
+ACQUIRE, RELEASE, SEQUENTIAL = 2, 3, 5
+# The operation and the order that each of these has. The compare-and-swap keeps its name.
+SYNC = {
+    "__sync_lock_test_and_set": ("__atomic_exchange_n", ACQUIRE), "__sync_lock_release": ("__atomic_store_n", RELEASE),
+    "__sync_val_compare_and_swap": (None, SEQUENTIAL), "__sync_bool_compare_and_swap": (None, SEQUENTIAL),
+    **{"__sync_fetch_and_" + operation: ("__atomic_fetch_" + operation, SEQUENTIAL)
+       for operation in ("add", "sub", "and", "or", "xor")},
+    **{"__sync_" + operation + "_and_fetch": ("__atomic_" + operation + "_fetch", SEQUENTIAL)
+       for operation in ("add", "sub", "and", "or", "xor")},
+}
 # The operand's type and width.
 SWAPS = {
     "__builtin_bswap16": ("unsigned short", 16),
@@ -75,8 +91,9 @@ SPECIALS = {
     for suffix, dtype in (("", "double"), ("f", "float"), ("l", "long double"))
 }
 FUNCTIONS = (ENDS | frozenset(SPECIALS) | CLASSIFICATION | OVERFLOW | FENCES | frozenset(ATOMIC)
-             | frozenset(MEMORY) | frozenset(SWAPS) | frozenset(COUNTS)
-             | {"__builtin_expect", "__builtin_prefetch", "__builtin_addressof"})
+             | frozenset(SYNC) | frozenset(MEMORY) | frozenset(SWAPS) | frozenset(COUNTS)
+             | {"__sync_synchronize", "__builtin_expect", "__builtin_prefetch", "__builtin_addressof",
+                "__builtin_constant_p"})
 ONE_ARGUMENT = CLASSIFICATION | FENCES | frozenset(SWAPS) | frozenset(COUNTS)
 
 
@@ -105,6 +122,11 @@ def parse(parser, token):
         return _memory(parser, token, arguments)
     if name in ATOMIC:
         return _atomic(parser, token, arguments, ATOMIC[name])
+    if name in SYNC:
+        return _sync(parser, token, arguments)
+    if name == "__sync_synchronize":
+        _require_count(token, arguments, 0)
+        return _call(parser, "__atomic_thread_fence", [_order(SEQUENTIAL, token.coord)], "void", token.coord)
     if name == "__builtin_prefetch":
         return _prefetch(parser, token, arguments)
     if name == "__builtin_addressof":
@@ -112,6 +134,8 @@ def parse(parser, token):
         if not arguments[0].lvalue:
             raise CppDiagnostic("cpp.not-lvalue", "'__builtin_addressof' requires an lvalue", token.coord)
         return parser._unary_expression("&", arguments[0], token.coord)
+    if name == "__builtin_constant_p":
+        return _constant(parser, token, arguments)
     if name in ENDS:
         _require_count(token, arguments, 0)
         return _call(parser, name, [], "void", token.coord)
@@ -143,6 +167,23 @@ def _require_count(token, arguments, expected):
                             "'" + token.value + "' takes " + str(expected) + " argument(s)", token.coord)
 
 
+def _constant(parser, token, arguments):
+    from pcc.frontends.cpp.parser import Expression
+    _require_count(token, arguments, 1)
+    coord, (argument,) = token.coord, arguments
+    if isinstance(argument.node, c_ast.Constant) and argument.node.type == "string":
+        fact = known("int", 1, coord)
+    elif unqualified(argument.dtype) == "void":
+        return Expression(c_ast.Constant("int", "0", coord), "int", constant_fact=known("int", 0, coord))
+    else:
+        parser._require_value(argument)
+        fact = parser._constant_fact(argument)
+        if fact.status not in (KNOWN, FLOATING) and not null_pointer_fact(fact):
+            return _call(parser, token.value, [argument.node], "int", coord)
+        fact = known("int", 1, coord)
+    return Expression(c_ast.Constant("int", "1", coord), "int", constant_fact=fact)
+
+
 def _bits(parser, token, argument):
     from pcc.frontends.cpp.parser import Expression
     coord, name = token.coord, token.value
@@ -170,12 +211,18 @@ def _bits(parser, token, argument):
 
 
 def _special(parser, token, arguments):
+    from pcc.frontends.cpp.heap_allocation import declare_function
     from pcc.frontends.cpp.parser import Expression
     coord, (value, dtype) = token.coord, SPECIALS[token.value]
     _require_count(token, arguments, 1 if value == "nan" else 0)
     if arguments and not (isinstance(arguments[0].node, c_ast.Constant) and arguments[0].node.value == '""'):
-        raise CppDiagnostic("cpp.unsupported.nan-payload",
-                            "'" + token.value + "' is implemented for an empty payload only", coord)
+        if dtype == "long double":
+            raise CppDiagnostic("cpp.unsupported.nan-payload",
+                                "'" + token.value + "' is implemented for an empty payload only", coord)
+        text = parser._convert(parser._decay_array(arguments[0]), PointerType(ConstType("char")), coord)
+        name = "nan" if dtype == "double" else "nanf"
+        declare_function(parser, name, dtype, (PointerType(ConstType("char")),), coord)
+        return _call(parser, name, [text], dtype, coord)
     fact = floating(dtype, floating_constants.special(value, dtype, parser.types), coord)
     return Expression(floating_constants.special_node(value, dtype, coord), dtype, constant_fact=fact)
 
@@ -214,7 +261,7 @@ def _memory(parser, token, arguments):
 def _call(parser, name, nodes, result, coord):
     from pcc.frontends.cpp.parser import Expression
     call = c_ast.FuncCall(c_ast.ID(name, coord), c_ast.ExprList(nodes, coord), coord)
-    fact = (not_constant(result, "a builtin with a side effect", coord) if name.startswith("__atomic_") or name in ENDS
+    fact = (not_constant(result, "a builtin with a side effect", coord) if name.startswith(("__atomic_", "__sync_")) or name in ENDS
             else unmodeled(result, "builtin constant evaluation is not implemented", coord))
     return Expression(call, result, constant_fact=fact)
 
@@ -230,8 +277,9 @@ def _object(parser, token, argument, readable):
     pointee = dtype.pointee if pointer_type(dtype) else None
     held = unqualified(pointee) if pointee is not None else None
     supported = held is not None and (pointer_type(held) or parser.types.integral(held)
-                                      or token.value in ATOMIC and is_enum_type(held) and "fetch" not in token.value)
-    if held is not None and not supported and token.value in ATOMIC and held != "void":
+                                      or token.value.startswith(("__atomic_", "__sync_")) and is_enum_type(held)
+                                      and "fetch" not in token.value)
+    if held is not None and not supported and token.value.startswith(("__atomic_", "__sync_")) and held != "void":
         raise CppDiagnostic("cpp.unsupported.atomic-objects",
                             "atomic operations are implemented for integer, enumeration and pointer objects only", token.coord)
     if not supported:
@@ -258,6 +306,35 @@ def _atomic(parser, token, arguments, operands):
             nodes[index] = _cast(parser, nodes[index], integer, coord)
     result = _call(parser, name, nodes, "bool", coord)
     result.node = _cast(parser, result.node, "bool", coord)
+    return result
+
+
+def _order(order, coord):
+    return c_ast.Constant("int", str(order), coord)
+
+
+def _sync(parser, token, arguments):
+    """GCC manual, "Legacy __sync Built-in Functions". Arguments that follow the operands are ignored."""
+    coord, name = token.coord, token.value
+    operation, order = SYNC[name]
+    count = 1 if name == "__sync_lock_release" else 2 if operation is not None else 3
+    if len(arguments) < count:
+        _require_count(token, arguments, count)
+    address, dtype = _object(parser, token, arguments[0], False)
+    if "fetch" in name and (pointer_type(dtype) or dtype == "bool"):
+        raise CppDiagnostic("cpp.unsupported.atomic-objects", "'" + name + "' is implemented for integer objects only",
+                            coord)
+    nodes = [address] + [parser._convert(argument, dtype, coord) for argument in arguments[1:count]]
+    if name == "__sync_lock_release":
+        zero = c_ast.Constant("int", "0", coord)
+        return _call(parser, operation, [address, _cast(parser, zero, dtype, coord), _order(order, coord)], "void", coord)
+    if operation is not None:
+        return _call(parser, operation, [*nodes, _order(order, coord)], dtype, coord)
+    if pointer_type(dtype):
+        integers = (PointerType("unsigned long long"), "unsigned long long", "unsigned long long")
+        nodes = [_cast(parser, node, integer, coord) for node, integer in zip(nodes, integers)]
+    result = _call(parser, name, nodes, "bool" if "bool" in name else dtype, coord)
+    result.node = _cast(parser, result.node, unqualified(result.dtype), coord)
     return result
 
 

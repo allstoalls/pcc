@@ -224,7 +224,6 @@ INVALID = (
 )
 GAPS = (
     ('int f(int (*p)(int,...));', 'cpp.unsupported.variadic-functions'),
-    ('int (*f(int))(int);', 'cpp.unsupported.function-pointers'),
 )
 
 

@@ -175,9 +175,9 @@ BOUNDARIES = (
     ('template-assignment-without-operand', 'template<class T>struct S{int operator=();};S<int> s;',
      'cpp.invalid-assignment-operator'),
     ('unowned-template-allocation-operator', 'template<class T>struct S{int operator new();};S<int> s;',
-     'cpp.unsupported.class-allocation-functions'),
+     'cpp.invalid-allocation-function'),
     ('unowned-template-deallocation-operator', 'template<class T>struct S{int operator delete();};S<int> s;',
-     'cpp.unsupported.class-allocation-functions'),
+     'cpp.invalid-allocation-function'),
     # Exact former assignment original: test_cpp_explicit_assignment.PROGRAMS.
     ('reference-temporary', 'const int&f(){return 42;}', 'cpp.unsupported.reference-temporaries'),
     # allocation-use moved verbatim to test_cpp_heap_allocation's MOVED_ORIGINALS.

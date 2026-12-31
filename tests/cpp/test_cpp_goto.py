@@ -98,6 +98,10 @@ ADMITTED = (
     'int f(int n) { x: ; return n; goto x; }',
     'int f(int n) { if (n) x: n = 3; else goto x; return n; }',
     'int f(int n) { goto x; using T = int; typedef long U; x: return sizeof(U) + T(n); }',
+    'struct S { ~S(); int a; }; int f(int n) { { S s; goto x; } x: return n; }',
+    'struct S { ~S(); int a; }; int f(int n) { again: S s; if (n--) goto again; return n; }',
+    'int f(int n) { goto x; struct P { int a; } p; x: p.a = n; return p.a; }',
+    'int f(int n) { goto x; static int k = 4; x: return k; }',
 )
 INVALID = (
     ('int f(int n) { goto x; }', 'cpp.undeclared-label'),
@@ -115,11 +119,7 @@ INVALID = (
     ('template <class T> T f(T n) { goto x; } int g() { return f(3); }', 'cpp.undeclared-label'),
 )
 GAPS = (
-    ('struct S { ~S(); int a; }; int f(int n) { { S s; goto x; } x: return n; }', 'cpp.unsupported.goto-lifetime'),
-    ('struct S { ~S(); int a; }; int f(int n) { again: S s; if (n--) goto again; return n; }', 'cpp.unsupported.goto-lifetime'),
     ('template <class T> T f(T n) { if constexpr (sizeof(T) == 4) { goto x; x: n = 1; } return n; } int g() { return f(3); }', 'cpp.unsupported.goto'),
-    ('int f(int n) { goto x; struct P { int a; } p; x: p.a = n; return p.a; }', 'cpp.unsupported.goto-lifetime'),
-    ('int f(int n) { goto x; static int k = 4; x: return k; }', 'cpp.unsupported.goto-lifetime'),
 )
 
 

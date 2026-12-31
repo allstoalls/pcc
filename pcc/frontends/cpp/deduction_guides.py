@@ -20,7 +20,7 @@ constructors whose signature these tokens do not express.
 """
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.parameter_packs import balanced_end, header_end
+from pcc.frontends.cpp.parameter_packs import balanced_end, class_body, header_end
 from pcc.frontends.cpp.sema import Symbol, declaration_serial
 from pcc.frontends.cpp.types import qualify_const, unqualified
 
@@ -125,10 +125,7 @@ class _Members:
         self.name, self.tokens = name, tokens
         self.aliases, self.types = {}, set()
         self.constructors = []  # (the member template's header, the parameters, whether it is explicit)
-        index = 0
-        while index < len(tokens) and tokens[index].value != "{":
-            index = balanced_end(tokens, index) if tokens[index].value == "(" else index + 1
-        self._scan(index + 1)
+        self._scan(class_body(tokens, 0) + 1)
 
     def _scan(self, index):
         tokens = self.tokens
@@ -187,7 +184,9 @@ class _Members:
 
 def _items(header, coord):
     """(declaration, default, name, whether it is a pack) of each parameter of `template <...>`."""
-    inner, items, depth, start, index = header[2:-1], [], 0, 0, 0
+    # A header that ends in `>>` also closes the template-id of its last default.
+    closing = [_token(">", ">", coord)] if header[-1].value == ">>" else []
+    inner, items, depth, start, index = [*header[2:-1], *closing], [], 0, 0, 0
     closed = (*inner, _token("EOF", "", coord))
     while index <= len(inner):
         value = inner[index].value if index < len(inner) else ","
@@ -267,11 +266,13 @@ def _outside(tokens, members, owner, arguments, coord, seen=()):
 def _candidates(parser, template, coord):
     """The candidates that the primary template itself gives: those of its constructors, and copies."""
     pattern = template.dtype
-    if pattern.constructor_guides is not None:
-        return pattern.constructor_guides
-    if pattern.members is None:
-        raise CppDiagnostic("cpp.incomplete-class", "class template '" + pattern.name + "' is not defined here", coord)
-    body = pattern.member_tokens if pattern.retained_body is None else pattern.retained_body
+    # [over.match.class.deduct]/1: a template that is not defined has the candidate of a default
+    # constructor. A use after its definition has the constructors.
+    defined = pattern.members is not None
+    if defined in pattern.constructor_guides:
+        return pattern.constructor_guides[defined]
+    body = (_token("{", "{", coord), _token("}", "}", coord)) if not defined else (
+        pattern.member_tokens if pattern.retained_body is None else pattern.retained_body)
     if not pattern.headers or body is None:
         unsupported(coord, "this class template has no retained definition to deduce arguments from")
     owner = _token("ID", pattern.name, coord)
@@ -284,13 +285,15 @@ def _candidates(parser, template, coord):
     if not sources:
         guides.append((CONSTRUCTOR, header, [opening, closing], False))
     for _, parameters, explicit, inner in sources:
-        joined = header if not inner else [*header[:-1], _token(",", ",", coord), *inner[2:]]
+        joined = header if not inner else [*header[:-1], _token(",", ",", coord),
+                                           *_outside(inner[2:], members, owner, arguments, coord)]
         guides.append((CONSTRUCTOR_TEMPLATE if inner else CONSTRUCTOR, joined,
                        _outside(parameters, members, owner, arguments, coord), explicit))
-    pattern.constructor_guides = found = []
+    pattern.constructor_guides[defined] = found = []
+    prefix = _guide_name(pattern.name) + ("_" if defined else "_undefined_")
     for number, (place, joined, parameters, explicit) in enumerate(guides):
         try:
-            guide = _declare(parser, pattern.scope, _guide_name(pattern.name) + "_" + str(number), joined, parameters,
+            guide = _declare(parser, pattern.scope, prefix + str(number), joined, parameters,
                              result, coord, pattern.definition_serial or declaration_serial())
         except CppDiagnostic as error:
             found.append(_Unexamined(error, parameters))

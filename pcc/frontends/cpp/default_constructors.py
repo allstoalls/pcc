@@ -78,6 +78,15 @@ def plan(parser, definition, symbol):
     plan_default(parser, definition, symbol)
     if symbol.constexpr and not symbol.constructor_deleted:
         _check_constexpr(definition, symbol)
+    elif symbol.constexpr and getattr(definition.dtype, 'instantiation', None) is None:
+        raise CppDiagnostic('cpp.invalid-defaulted-constructor',
+                            'a constexpr defaulted constructor is deleted', symbol.coord)
+
+
+def decide(parser, symbol):
+    """Plan the constructor of a member class now, if its enclosing class still awaits completion."""
+    if getattr(symbol, 'constructor_trivial', False) is None:
+        plan(parser, symbol.class_owner.definition, symbol)
 
 
 def _check_constexpr(definition, symbol):
@@ -92,11 +101,32 @@ def _check_constexpr(definition, symbol):
     classes = [definition, *(base.definition for base in base_chain(definition.dtype))]
     if not any(item.members or item.dynamic for item in classes):
         return
-    if any(getattr(member, 'default_initializer_tokens', None) is None for member in definition.members):
+    if not all([_initialized(member) for member in definition.members]):
         if getattr(definition.dtype, 'instantiation', None) is None:
             raise CppDiagnostic('cpp.invalid-defaulted-constructor',
                                 'a constexpr constructor must initialize every member', symbol.coord)
         symbol.constexpr = False
+
+
+def _initialized(member):
+    """Whether a constexpr constructor without a mem-initializer for this member initializes it."""
+    from pcc.frontends.cpp.classes import element_class
+    if getattr(member, 'default_initializer_tokens', None) is not None:
+        return True
+    owner = element_class(member.dtype)
+    if owner is None or owner.definition is None:
+        return False
+    definition = owner.definition
+    for constructor in definition.constructors.overloads:
+        defaults = getattr(constructor, 'default_arguments', ()) or ()
+        if len(constructor.parameters) == len([default for default in defaults if default is not None]):
+            if constructor.constexpr or not constructor.constructor_defaulted:
+                return constructor.constexpr
+            break
+    else:
+        if definition.constructors.overloads:
+            return False
+    return not definition.dynamic and all([_initialized(part) for part in [*definition.bases, *definition.members]])
 
 
 def request_definition(parser, symbol):

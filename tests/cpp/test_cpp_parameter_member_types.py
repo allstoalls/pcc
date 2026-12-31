@@ -2,8 +2,8 @@
 
 N4659 [temp.res], [temp.deduct.type]/5, [temp.deduct]/8, [class.template].
 NumPy's timsort keeps its buffers in `buffer_<Tag>`, whose element is a
-`typename Tag::type`, and overloads helpers on such class templates. GAPS are
-valid C++17 that stays diagnosed; INVALID must be rejected by both compilers.
+`typename Tag::type`, and overloads helpers on such class templates.
+INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -134,6 +134,8 @@ ADMITTED = (
     'template <class T> struct buf { T *p; }; template <class T> int f(buf<T> *b, int n) { return 1; } template <class T> int f(buf<T> *b, long n) { return 2; } int g(buf<int> *b) { return f(b, 1L); }',
     'template <class T> struct H { typedef T type; }; template <class T> int f(typename H<T>::type *x) { return 1; } int g(long *p) { return f<long>(p); }',
     'template <class T> struct buf { T *p; }; template <class T> static buf<T> *f(buf<T> *b) { return b; } int g(buf<int> *b) { return f(b) == b; }',
+    'struct A { template <class U> struct In { }; }; template <class T> int f(typename T::template In<int> *x) { return 1; } int g(A::In<int> *p) { return f<A>(p); }',
+    'struct A { struct B { typedef int type; }; }; template <class T> int f(typename T::B::type *x) { return *x; } int g(int *p) { return f<A>(p); }',
 )
 INVALID = (
     ('struct A { typedef long type; }; template <class T> int f(typename T::type *x) { return 1; } int g(long *p) { return f(p); }', 'cpp.no-viable-overload'),
@@ -147,10 +149,6 @@ INVALID = (
     ('struct A { }; template <class T> struct S { typename T::type *p; }; int g() { S<A> s; return 1; }', 'cpp.no-member'),
     ('struct A { typedef long &type; }; template <class T> int f(typename T::type *x) { return 1; } int g(long *p) { return f<A>(p); }', 'cpp.invalid-reference-type'),
     ('template <class T> struct buf { T *p; }; template <class T> int f(buf<T> *b) { return 1; } int g(buf<int> *b) { return f<long>(b); }', 'cpp.no-viable-overload'),
-)
-GAPS = (
-    ('struct A { template <class U> struct In { }; }; template <class T> int f(typename T::template In<int> *x) { return 1; } int g(A::In<int> *p) { return f<A>(p); }', 'cpp.unsupported.templates'),
-    ('struct A { struct B { typedef int type; }; }; template <class T> int f(typename T::B::type *x) { return *x; } int g(int *p) { return f<A>(p); }', 'cpp.unsupported.templates'),
 )
 
 
@@ -194,15 +192,8 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(source)
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

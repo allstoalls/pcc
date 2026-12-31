@@ -73,9 +73,6 @@ INVALID = (
     'template<bool B, class T> struct enable_if {}; template<class T> struct enable_if<true, T> { using type = T; }; template<class T, typename enable_if<sizeof(T) == 4, int>::type = 0> struct C {}; C<char> c;',
     'template<class T> struct id { using type = T; }; template<class T, typename id<T>::type V> struct C {}; C<int, int> c;',
 )
-GAPS = (
-    ('template<class T> struct id { using type = T; }; template<class T, typename id<T>::type V> using A = T; A<int, 3> a;', 'cpp.unsupported.non-type-template-parameters'),
-)
 
 
 def units(source, target='arm64-apple-darwin', standard='c++20'):
@@ -117,10 +114,3 @@ def test_invalid_programs_are_rejected(source):
 def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path, 'c++20')
     assert rejected, message
-
-
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_parts_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code

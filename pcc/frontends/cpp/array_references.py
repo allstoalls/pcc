@@ -20,10 +20,14 @@ def _decays(dtype):
     return array_type(dtype) or function_type(dtype)
 
 
+def argument_type(argument):
+    """The type that overload resolution sees for this argument expression."""
+    return argument.dtype if argument.array_object is None else ArrayArgument(
+        argument.array_object.dtype, argument.array_object.xvalue_object is None)
+
+
 def argument_types(arguments):
-    """The types that overload resolution sees for these argument expressions."""
-    return [argument.dtype if argument.array_object is None else ArrayArgument(
-        argument.array_object.dtype, argument.array_object.xvalue_object is None) for argument in arguments]
+    return [argument_type(argument) for argument in arguments]
 
 
 def lvalue_arrays(arguments):

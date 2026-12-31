@@ -3,8 +3,8 @@
 N4659 [temp.res], [temp.deduct.call]. NumPy's sort kernels deduce element types
 from pointers, call comparisons through a tag argument and name member types.
 Such a body keeps its tokens and is bound for each specialization. ADMITTED
-includes sources that other modules used to pin as gaps. GAPS are valid C++17
-that stays diagnosed; INVALID must be rejected by both compilers.
+includes sources that other modules used to pin as gaps. INVALID must be rejected
+by both compilers.
 """
 import pytest
 
@@ -94,9 +94,6 @@ INVALID = (
     ('struct A { typedef long type; }; template <class T> int f(T *x) { T::type *y = 0; return 1; } int g(A *p) { return f(p); }', 'cpp.typename-required'),
     ('template <class T> int f(const T *x) { return *static_cast<T *>(x); } int g(int *p) { return f(p); }', 'cpp.invalid-conversion'),
 )
-GAPS = (
-    ('template <class T> int f(T *x) { return 1; } template <class T> int f(T x) { return 2; } int g(int *p) { return f(p); }', 'cpp.unsupported.pointer-templates'),
-)
 
 
 def units(source):
@@ -136,15 +133,8 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(source)
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

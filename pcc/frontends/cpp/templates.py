@@ -10,8 +10,8 @@ from dataclasses import dataclass, field
 from pcc.frontends.cpp.constants import KNOWN, NOT_CONSTANT, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.types import (
-    ArrayType, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, VolatileType, _mangle_type, _substitution,
-    const_qualified, encode_namespaces, encoded_operator, is_enum_type, scalar_mangling_code, unqualified,
+    ArrayType, ConstType, FlexibleBound, FunctionType, MemberPointerType, PointerType, ReferenceType, Substitutions,
+    VolatileType, _mangle_type, _substitution, const_qualified, encode_namespaces, encoded_operator, in_result, is_enum_type, scalar_mangling_code, unqualified,
     volatile_qualified, without_qualifier,
 )
 
@@ -66,6 +66,7 @@ class ValueParameter:
         # The converted IntegralArgument of a nondependent default.
         self.default_value = None
         self.retained_default = None
+        self.names_alias = False  # Whether the type has an alias template-id that depends on earlier parameters.
 
 
 @dataclass(frozen=True)
@@ -133,8 +134,10 @@ class ArrayBoundParameter:
 
     def argument(self, bound):
         """[temp.deduct.type]/17-18: the value that N has for this bound, or None."""
+        if isinstance(bound, ArrayBoundParameter) or _kept(bound):  # In partial ordering.
+            return getattr(bound, "parameter", bound)
         limit = 1 if self.parameter.dtype == "bool" else (1 << (self.width - (not self.unsigned))) - 1
-        if bound is None or bound > limit:
+        if bound is None or bound > limit or isinstance(bound, FlexibleBound):
             return None
         return IntegralArgument(self.parameter.dtype, bound, self.width, self.unsigned)
 
@@ -230,7 +233,8 @@ def dependent(dtype):
     if isinstance(dtype, PointerType):
         return dependent(dtype.pointee)
     if isinstance(dtype, ArrayType):
-        return dependent(dtype.element) or isinstance(dtype.bound, (ArrayBoundPattern, ArrayBoundParameter))
+        return (dependent(dtype.element) or isinstance(dtype.bound, (ArrayBoundPattern, ArrayBoundParameter))
+                or _kept(dtype.bound))
     if isinstance(dtype, FunctionType):
         return dependent(dtype.result) or any(map(dependent, dtype.parameters))
     if isinstance(dtype, MemberPointerType):
@@ -249,10 +253,10 @@ def type_key(dtype):
         return ("restrict-pointer" if dtype.restricted else "pointer", type_key(dtype.pointee))
     if isinstance(dtype, ArrayType):
         bound = dtype.bound
-        return ("array", type_key(dtype.element),
-                type_key(bound.parameter) if isinstance(bound, ArrayBoundParameter) else bound)
+        return ("array", type_key(dtype.element), type_key(bound.parameter) if isinstance(bound, ArrayBoundParameter)
+                else type_key(bound) if _kept(bound) else bound)
     if isinstance(dtype, FunctionType):
-        return ("function", type_key(dtype.result), tuple(map(type_key, dtype.parameters)))
+        return ("function", type_key(dtype.result), tuple(map(type_key, dtype.parameters)), dtype.form)
     if isinstance(dtype, MemberPointerType):
         return ("member-pointer", type_key(dtype.owner), type_key(dtype.function), dtype.const)
     if getattr(dtype, 'cpp_template_id_pattern', False):
@@ -260,7 +264,7 @@ def type_key(dtype):
         return ('template-id', dtype.symbol if parameter is None else type_key(parameter),
                 tuple(type_key(a) for a in dtype.arguments))
     if getattr(dtype, 'cpp_template_member_type_pattern', False):
-        return ('member-type', type_key(dtype.owner), dtype.name)
+        return ('member-type', type_key(dtype.owner), dtype.name, dtype.arguments)
     if getattr(dtype, 'cpp_pack_expansion', False):
         return ('pack-expansion', type_key(dtype.pattern))
     if getattr(dtype, 'cpp_retained_type', False) or getattr(dtype, 'cpp_retained_argument', False):
@@ -287,6 +291,12 @@ def same_type(lhs, rhs):
     return type_key(lhs) == type_key(rhs)
 
 
+def dependent_template_id(symbol, arguments, coord):
+    """`instantiate_class` of a substitution whose arguments name the parameters of another template."""
+    from pcc.frontends.cpp.class_templates import TemplateIdPattern
+    return TemplateIdPattern(symbol, arguments, coord)
+
+
 def substitute(dtype, arguments, instantiate_class=None):
     from pcc.frontends.cpp.types import qualify_const, qualify_volatile
     if isinstance(dtype, ReferenceType):
@@ -300,6 +310,9 @@ def substitute(dtype, arguments, instantiate_class=None):
         pointee = substitute(dtype.pointee, arguments, instantiate_class)
         if isinstance(unqualified(pointee), ReferenceType):
             raise CppDiagnostic('cpp.invalid-reference-type', 'substitution cannot form a pointer to a reference', None)
+        if isinstance(pointee, FunctionType) and pointee.member_only:
+            raise SubstitutionFailure('cpp.invalid-function-type', 'a pointer cannot point to a function type with '
+                                      'cv-qualifiers or a ref-qualifier', None)
         return PointerType(pointee, restricted=dtype.restricted)
     if isinstance(dtype, ArrayType):
         if isinstance(dtype.bound, ArrayBoundPattern):
@@ -310,6 +323,8 @@ def substitute(dtype, arguments, instantiate_class=None):
             bound = arguments[bound.parameter.index].value
             if bound <= 0:  # [temp.deduct]/8
                 raise SubstitutionFailure('cpp.invalid-array-bound', 'array bound must be positive', None)
+        elif _kept(bound):
+            bound = bound.extent(arguments)
         return ArrayType(element, bound)
     if isinstance(dtype, FunctionType) and dependent(dtype):
         return _substitute_function(dtype, arguments, instantiate_class)
@@ -343,7 +358,7 @@ def substitute(dtype, arguments, instantiate_class=None):
             else:
                 converted.append(substitute(arg, arguments, instantiate_class))
         converted = tuple(converted)
-        if any(arg is None or dependent(arg) for arg in converted):
+        if instantiate_class is not dependent_template_id and any(arg is None or dependent(arg) for arg in converted):
             raise CppDiagnostic('cpp.unsupported.class-templates',
                                 'class template arguments remain dependent after substitution', dtype.coord)
         if getattr(dtype.symbol, 'template_parameter', None) is not None:
@@ -352,9 +367,11 @@ def substitute(dtype, arguments, instantiate_class=None):
                                dtype.coord)
         return instantiate_class(dtype.symbol, converted, dtype.coord)
     if getattr(dtype, 'cpp_template_member_type_pattern', False):
-        from pcc.frontends.cpp.template_id_members import select_member_type
-        return select_member_type(substitute(dtype.owner, arguments, instantiate_class), dtype.name,
-                                  dtype.scope, dtype.coord)
+        from pcc.frontends.cpp.template_id_members import TemplateMemberTypePattern, select_member_type
+        owner = substitute(dtype.owner, arguments, instantiate_class)
+        if instantiate_class is dependent_template_id and dependent(owner):
+            return TemplateMemberTypePattern(owner, dtype.name, dtype.scope, dtype.coord, dtype.arguments, dtype.parser)
+        return select_member_type(owner, dtype.name, dtype.scope, dtype.coord)
     if getattr(dtype, 'cpp_retained_type', False):
         return dtype.bind(arguments)
     if isinstance(dtype, (TypeParameter, ValueParameter)):
@@ -374,13 +391,98 @@ def _substitute_function(dtype, arguments, instantiate_class):
             for parameter in parameters):
         raise CppDiagnostic("cpp.unsupported.non-type-template-parameters",
                             "this substituted function type is not implemented", None)
-    return FunctionType(result, parameters, dtype.language_linkage)
+    return dtype.rebuilt(result, parameters)
 
 
 def signature_key(function):
     parameters = tuple(map(parameter_kind, function.template_parameters))
     return (parameters, function.pack_position, type_key(function.dtype),
             tuple(type_key(p) for p in function.parameters))
+
+
+def same_signature(first, second):
+    """[temp.over.link]/6: whether two declarations of a template have equivalent parameters and results.
+
+    Two spellings can stand for one type. A template-id of an alias template is the type that it names
+    ([temp.alias]/2), and a name can have a qualifier in one of the declarations only.
+    """
+    keys = signature_key(first), signature_key(second)
+    if keys[0] == keys[1]:
+        return True
+    if (len(keys[0][0]) != len(keys[1][0]) or keys[0][1] != keys[1][1] or len(keys[0][3]) != len(keys[1][3])
+            or any([one != other and (one[0] != 'value' or other[0] != 'value') for one, other in zip(
+                keys[0][0], keys[1][0])])):
+        return False
+    pairs = [(one, other) for one, other, one_key, other_key in zip(
+        _signature_types(first), _signature_types(second), (*keys[0][0], keys[0][2], *keys[0][3]),
+        (*keys[1][0], keys[1][2], *keys[1][3])) if one_key != other_key]
+    return all([_can_agree(*pair) for pair in pairs]) and all(_same_dependent_type(*pair) for pair in pairs)
+
+
+def _signature_types(function):
+    return (*[parameter.dtype if isinstance(parameter, ValueParameter) else None
+              for parameter in function.template_parameters], function.dtype, *function.parameters)
+
+
+def _kept_tokens(dtype):
+    return getattr(dtype, 'cpp_retained_type', False) or getattr(dtype, 'cpp_retained_argument', False)
+
+
+def _type_parts(dtype):
+    """What a dependent type is apart from the types in it, and these. A kind that is not known here gives None."""
+    if isinstance(dtype, (ConstType, VolatileType)):
+        return type(dtype), (dtype.base,)
+    if isinstance(dtype, PointerType):
+        return PointerType, (dtype.pointee,)
+    if isinstance(dtype, ReferenceType):
+        return (ReferenceType, dtype.rvalue), (dtype.referent,)
+    if getattr(dtype, 'cpp_template_id_pattern', False):
+        return dtype.symbol, dtype.arguments
+    return None
+
+
+def _can_agree(first, second):
+    """A quick check of two types with different keys: whether their names in a symbol can be the same."""
+    while not _kept_tokens(first) and not _kept_tokens(second):
+        parts = _type_parts(first), _type_parts(second)
+        if None in parts:
+            return _keeps_tokens(first) or _keeps_tokens(second)
+        if parts[0][0] != parts[1][0] or len(parts[0][1]) != len(parts[1][1]):
+            return False
+        if len(parts[0][1]) != 1:
+            return all([type_key(one) == type_key(other) or _can_agree(one, other) for one, other in zip(
+                parts[0][1], parts[1][1])])
+        (first,), (second,) = parts[0][1], parts[1][1]
+    return True
+
+
+def _same_dependent_type(first, second):
+    """Whether two dependent types that are written in different ways have the same name in a symbol."""
+    from pcc.frontends.cpp.template_abi import mangle_template_type
+    try:
+        return mangle_template_type(first, Substitutions()) == mangle_template_type(second, Substitutions())
+    except CppDiagnostic:
+        return False
+
+
+def _keeps_tokens(dtype):
+    """Whether a part of this type is known as its tokens only."""
+    if getattr(dtype, 'cpp_retained_type', False) or getattr(dtype, 'cpp_retained_argument', False):
+        return True
+    if isinstance(dtype, FunctionType):
+        parts = (dtype.result, *dtype.parameters)
+    elif isinstance(dtype, MemberPointerType):
+        parts = (dtype.owner, dtype.member)
+    elif getattr(dtype, 'cpp_template_id_pattern', False):
+        parts = dtype.arguments
+    elif getattr(dtype, 'cpp_template_member_type_pattern', False):
+        parts = (dtype.owner,)
+    elif getattr(dtype, 'cpp_pack_expansion', False):
+        parts = (dtype.pattern,)
+    else:
+        inner = _innermost(dtype)
+        parts = () if inner is dtype else (inner,)
+    return any(map(_keeps_tokens, parts))
 
 
 def _fully_explicit_pattern(dtype, explicit_count):
@@ -400,7 +502,12 @@ def _fully_explicit_pattern(dtype, explicit_count):
         return _fully_explicit_pattern(dtype.pointee, explicit_count)
     if isinstance(dtype, ArrayType) and dependent(dtype):
         return ((not isinstance(dtype.bound, ArrayBoundParameter) or dtype.bound.parameter.index < explicit_count)
+                and (not _kept(dtype.bound) or _fully_explicit_pattern(dtype.bound, explicit_count))
                 and _fully_explicit_pattern(dtype.element, explicit_count))
+    if isinstance(dtype, MemberPointerType):
+        return _fully_explicit_pattern(dtype.owner, explicit_count) and _fully_explicit_pattern(dtype.function, explicit_count)
+    if isinstance(dtype, FunctionType):
+        return all(_fully_explicit_pattern(part, explicit_count) for part in (dtype.result, *dtype.parameters))
     if getattr(dtype, 'cpp_template_id_pattern', False):
         parameter = getattr(dtype.symbol, 'template_parameter', None)
         return ((parameter is None or parameter.index < explicit_count)
@@ -432,6 +539,21 @@ def _innermost(dtype):
             return dtype
 
 
+def _kept(bound):
+    """Whether an array bound or a template argument is an expression that keeps its tokens."""
+    return getattr(bound, 'cpp_retained_argument', False)
+
+
+def retained_bound(dtype):
+    """The first such bound in a type, or None."""
+    while isinstance(dtype, (ReferenceType, ConstType, VolatileType, PointerType, ArrayType)):
+        if isinstance(dtype, ArrayType) and _kept(dtype.bound):
+            return dtype.bound
+        dtype = (dtype.referent if isinstance(dtype, ReferenceType) else dtype.pointee if isinstance(dtype, PointerType)
+                 else dtype.element if isinstance(dtype, ArrayType) else dtype.base)
+    return None
+
+
 def parameter_members(dtype):
     """The `T::name` types in a pattern."""
     dtype = _innermost(dtype)
@@ -441,6 +563,32 @@ def parameter_members(dtype):
             for found in parameter_members(argument)]
 
 
+def forms_aliases(function, bindings):
+    """[temp.alias]/2, [temp.deduct]/8: each argument of an alias template-id in the signature must be valid.
+
+    The types of the signature do not show one that the alias does not use, as in `void_t<typename T::type>`.
+    """
+    try:
+        for named in function.alias_template_ids:
+            _form_alias(function, named, bindings)
+    except CppDiagnostic as error:
+        if error.code.startswith('cpp.unsupported.'):
+            raise
+        return False
+    return True
+
+
+def _form_alias(function, named, bindings):
+    bind, formed = function.bind_signature_type or substitute, []
+    for argument in named.arguments:
+        if getattr(argument, 'cpp_omitted_default', False):
+            formed.append(argument.value(tuple(formed)))
+        elif _kept(argument):
+            formed.append(argument.value(bindings, bind(argument.destination, formed)))
+        else:
+            formed.append(bind(argument, bindings))
+
+
 def names_member_types(function, bindings):
     """[temp.deduct]/8: `T::name` in the signature must name a type.
 
@@ -448,7 +596,7 @@ def names_member_types(function, bindings):
     viable. Every other substitution failure stays an error.
     """
     from pcc.frontends.cpp.template_id_members import names_member_type
-    return all(names_member_type(bindings[member.owner.index], member.name, member.coord)
+    return forms_aliases(function, bindings) and all(names_member_type(bindings[member.owner.index], member.name, member.coord)
                for dtype in (function.dtype,) + tuple(function.parameters) for member in parameter_members(dtype))
 
 
@@ -468,8 +616,8 @@ def _deduce_array(formal, actual, bindings, explicit_count, exact):
             bindings[index] = value
         elif bindings[index].value != value.value:
             return False
-    elif formal.bound != actual.bound:
-        return False
+    elif not _kept(formal.bound) and formal.bound != actual.bound:
+        return False  # [temp.deduct.type]/5.3: nothing is deduced from an expression.
     element, inner = formal.element, actual.element
     while not exact and isinstance(element, (ConstType, VolatileType)):
         plain = without_qualifier(inner, type(element))
@@ -479,8 +627,38 @@ def _deduce_array(formal, actual, bindings, explicit_count, exact):
     return _deduce_type_pattern(element, inner, bindings, explicit_count, True)
 
 
+def _deduce_member_pointer(formal, actual, bindings, explicit_count):
+    """`T U::*` ([temp.deduct.type]/8), where T can also be the type of a member function."""
+    actual = unqualified(actual)
+    named_class = _non_deduced(formal.owner)
+    if named_class and not dependent(formal.function):
+        return True  # [temp.deduct.call]/4: nothing is deduced, and the argument is converted.
+    if not isinstance(actual, MemberPointerType):
+        return False
+    if named_class:
+        formal = MemberPointerType(actual.owner, formal.function, formal.const)
+    if isinstance(formal.function, TypeParameter):
+        return (_deduce_type_pattern(formal.function, actual.member, bindings, explicit_count, True)
+                and (_deduce_type_pattern(formal.owner, actual.owner, bindings, explicit_count, True)
+                     if dependent(formal.owner) else same_type(formal.owner, actual.owner)))
+    if formal.const != actual.const:
+        return False
+    return all(_deduce_type_pattern(pattern, argument, bindings, explicit_count, True)
+               if dependent(pattern) else same_type(pattern, argument)
+               for pattern, argument in ((formal.function, actual.function), (formal.owner, actual.owner)))
+
+
+def _non_deduced(dtype):
+    """Whether this type is a nested name or has an expression, from which nothing is deduced ([temp.deduct.type]/5)."""
+    dtype = _innermost(dtype)
+    return getattr(dtype, 'cpp_retained_type', False) or getattr(dtype, 'cpp_template_member_type_pattern', False)
+
+
 def _named_by_tokens(dtype):
     """The positions of the template parameters in the types that keep their tokens."""
+    bound = retained_bound(dtype)
+    if bound is not None:
+        return bound.named | _named_by_tokens(_innermost(dtype))
     dtype = _innermost(dtype)
     if getattr(dtype, 'cpp_retained_type', False):
         return dtype.named
@@ -489,9 +667,44 @@ def _named_by_tokens(dtype):
     return frozenset()
 
 
+def _may_name(dtype, index):
+    """Whether the type of a function parameter, or an argument in it, can name the template parameter at `index`."""
+    if isinstance(dtype, (str, *VALUE_ARGUMENTS)):
+        return False
+    if isinstance(dtype, (TypeParameter, ValueParameter)):
+        return dtype.index == index
+    if isinstance(dtype, (ConstType, VolatileType)):
+        parts = [dtype.base]
+    elif isinstance(dtype, ReferenceType):
+        parts = [dtype.referent]
+    elif isinstance(dtype, PointerType):
+        parts = [dtype.pointee]
+    elif isinstance(dtype, FunctionType):
+        parts = [dtype.result, *dtype.parameters]
+    elif isinstance(dtype, MemberPointerType):
+        parts = [dtype.owner, dtype.function]
+    elif isinstance(dtype, ArrayType):
+        parts = [dtype.element, *([dtype.bound] if _kept(dtype.bound) else [])]
+        if isinstance(dtype.bound, ArrayBoundPattern):
+            return True
+        if isinstance(dtype.bound, ArrayBoundParameter):
+            parts.append(dtype.bound.parameter)
+    elif getattr(dtype, 'cpp_template_id_pattern', False):
+        parts = [*dtype.arguments, *([dtype.symbol.template_parameter] if dtype.symbol.template_parameter else [])]
+    elif getattr(dtype, 'cpp_template_member_type_pattern', False):
+        parts = [dtype.owner]
+    elif getattr(dtype, 'named', None) is not None:
+        return index in dtype.named
+    else:
+        return hasattr(dtype, 'node') or dependent(dtype)
+    return any([_may_name(part, index) for part in parts])
+
+
 def _deduces_nothing(dtype):
     """[temp.deduct.call]/4: a parameter with only non-deduced contexts takes any argument that converts to it."""
-    dtype = _innermost(dtype)
+    bound, dtype = retained_bound(dtype), _innermost(dtype)
+    if bound is not None and not dependent(dtype):
+        return True
     if getattr(dtype, 'cpp_retained_type', False):
         return True
     return (getattr(dtype, 'cpp_template_id_pattern', False) and getattr(dtype.symbol, 'template_parameter', None) is None
@@ -561,8 +774,7 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
         if len(formal.arguments) != len(actual_arguments):
             return False
         for position, (parameter, argument) in enumerate(zip(formal.arguments, actual_arguments)):
-            if (getattr(parameter, 'cpp_retained_argument', False) or getattr(parameter, 'cpp_retained_type', False)
-                    or getattr(_innermost(parameter), 'cpp_template_member_type_pattern', False)):
+            if getattr(parameter, 'cpp_retained_argument', False) or _non_deduced(parameter):
                 continue  # [temp.deduct.type]/5.1,5.2,5.4: the call checks the substituted type.
             if getattr(parameter, 'cpp_omitted_default', False):
                 if not same_type(parameter.value(tuple(actual_arguments[:position])), argument):
@@ -575,7 +787,19 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
                     continue
                 if not isinstance(argument, VALUE_ARGUMENTS):
                     return False
-                destination = substitute(parameter.dtype, bindings)
+                from pcc.frontends.cpp.placeholder_parameters import argument_type, placeholder
+                if placeholder(parameter.dtype) is not None:
+                    try:
+                        destination = argument_type(parameter.dtype, argument.dtype, parameter.coord)
+                    except CppDiagnostic:
+                        return False
+                elif dependent(parameter.dtype) and not getattr(
+                        parameter.dtype, 'cpp_retained_type', False):  # [temp.deduct.type]/13
+                    if not _deduce_type_pattern(parameter.dtype, argument.dtype, bindings, explicit_count, True):
+                        return False
+                    destination = argument.dtype
+                else:
+                    destination = substitute(parameter.dtype, bindings)
                 if dependent(destination):
                     raise CppDiagnostic('cpp.unsupported.non-type-template-deduction',
                                         'deduced integral parameter type must be independently known', parameter.coord)
@@ -602,11 +826,16 @@ def _deduce_type_pattern(formal, actual, bindings, explicit_count, exact=False):
                                     'only direct class template arguments can be deduced', formal.coord)
         return True
     if isinstance(formal, FunctionType):
+        if isinstance(actual, FunctionType) and actual.nothrow and not exact:
+            actual = actual.formed(nothrow=formal.nothrow)  # [temp.deduct.call]/4: a function pointer conversion.
         return (isinstance(actual, FunctionType) and len(formal.parameters) == len(actual.parameters)
+                and formal.form == actual.form
                 and all(_deduce_type_pattern(parameter, argument, bindings, explicit_count, True)
                         if dependent(parameter) else same_type(parameter, argument)
                         for parameter, argument in zip((formal.result, *formal.parameters),
                                                        (actual.result, *actual.parameters))))
+    if isinstance(formal, MemberPointerType) and dependent(formal):
+        return _deduce_member_pointer(formal, actual, bindings, explicit_count)
     if dependent(formal):
         raise CppDiagnostic('cpp.unsupported.non-type-template-deduction',
                             'this dependent parameter shape is not implemented', getattr(formal, 'coord', None))
@@ -656,15 +885,13 @@ def bind_explicit(parameters, explicit, types, bind=None):
         else:
             if argument.kind != "value":
                 raise CppDiagnostic("cpp.template-argument-kind", "template parameter requires a value argument", argument.coord)
+            from pcc.frontends.cpp.function_arguments import converted_argument
+            from pcc.frontends.cpp.placeholder_parameters import placeholder
             dtype = (bind or substitute)(parameter.dtype, bindings)
-            if dependent(dtype):
+            if dependent(dtype) and placeholder(dtype) is None:
                 raise CppDiagnostic("cpp.unsupported.non-type-template-deduction",
                                     "non-type parameter type requires an earlier explicit type argument", argument.coord)
-            if isinstance(dtype, (PointerType, MemberPointerType)):
-                from pcc.frontends.cpp.function_arguments import convert
-                bindings[parameter.index] = convert(argument.value, dtype, argument.coord)
-            else:
-                bindings[parameter.index] = convert_integral_argument(argument.value, dtype, types, argument.coord)
+            bindings[parameter.index] = converted_argument(argument.value, dtype, types, argument.coord)
     return bindings
 
 
@@ -672,6 +899,13 @@ def _forwarded(parameter, explicit_count):
     """[temp.deduct.call]/3: whether this is `T &&` for a T that the call deduces."""
     return (isinstance(parameter, ReferenceType) and parameter.rvalue and isinstance(parameter.referent, TypeParameter)
             and parameter.referent.index >= explicit_count)
+
+
+def declared_pair(parameter, argument, explicit_count=0):
+    """[temp.deduct.type]/10: the parameter `T &&` of a declared function takes `A &` with T as `A &`."""
+    if isinstance(argument, ReferenceType) and not argument.rvalue and _forwarded(parameter, explicit_count):
+        return parameter.referent, argument
+    return parameter, argument
 
 
 def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_is_nonviable=False, lvalues=(),
@@ -728,6 +962,8 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
         lvalue = position < len(lvalues) and lvalues[position]
         if lvalue and _forwarded(parameter, len(explicit)):
             parameter, source = parameter.referent, ReferenceType(source)
+        if result is not None:
+            parameter, source = declared_pair(parameter, source, len(explicit))
         if not deduce_parameter(parameter, source, bindings, len(explicit)):
             return None
     if (result is not None and function.dtype is not None and not _deduces_nothing(function.dtype)
@@ -740,29 +976,46 @@ def deduce(function, arguments, explicit_arguments=None, types=None, *, unbound_
         for parameter in function.template_parameters:
             if bindings[parameter.index] is None:
                 bindings[parameter.index] = default_argument(function, parameter, bindings)
+                if bindings[parameter.index] is None:
+                    break  # Deduction fails, and a later default can name this parameter.
     for parameter, binding in zip(function.template_parameters, bindings):
         if binding is None and parameter.index in named_only:
             raise CppDiagnostic("cpp.unsupported.non-type-template-deduction",
                                 "deducing a template argument from this parameter type is not implemented",
                                 parameter.coord)
         if binding is None and isinstance(parameter, ValueParameter):
-            if unbound_is_nonviable or isinstance(parameter.dtype, (PointerType, MemberPointerType)):
-                # This parameter has neither a deduced nor explicit argument,
-                # and there are no defaults in the admitted template syntax.
+            if (unbound_is_nonviable or isinstance(parameter.dtype, (PointerType, MemberPointerType))
+                    or not any([_may_name(formal, parameter.index) for formal in function.parameters])):
+                # [temp.deduct.type]/2: this parameter has neither a deduced nor explicit argument,
+                # and no default.
                 return None
             raise CppDiagnostic("cpp.unsupported.non-type-template-deduction",
                                 "non-type template arguments must be provided explicitly", parameter.coord)
-    if any(binding is None for binding in bindings):
+    if any(binding is None for binding in bindings) or not all(
+            _names_class(function, formal, argument, bindings) for formal, argument in zip(function.parameters, arguments)
+            if isinstance(formal, MemberPointerType) and not _fully_explicit_pattern(formal, len(explicit))):
         return None
     return tuple(bindings)
 
 
-def mangle_argument(argument, substitutions):
+def _names_class(function, formal, actual, bindings):
+    """[temp.deduct.call]/4: whether `R (Named<T>::*)(A)` with a deduced R or A is the type of the argument."""
+    actual = unqualified(actual)
+    if not (_non_deduced(formal.owner) and dependent(formal.function) and isinstance(actual, MemberPointerType)):
+        return True
+    try:
+        return same_type((getattr(function, 'bind_signature_type', None) or substitute)(formal.owner, bindings), actual.owner)
+    except SubstitutionFailure:
+        return False
+
+
+def mangle_argument(argument, substitutions, exact=False):
+    """`exact`: the encoding shows a conversion of the argument, because the template does not give its type."""
     if isinstance(argument, FunctionArgument):
         if argument.name is None:
             return "L" + _mangle_type(argument.dtype, substitutions) + "0E"
-        from pcc.frontends.cpp.template_abi import mangle_function_argument
-        return "XadL" + mangle_function_argument(argument.symbol, substitutions) + "EE"
+        from pcc.frontends.cpp.template_abi import mangle_address_argument
+        return mangle_address_argument(argument, substitutions, exact)
     if isinstance(argument, IntegralArgument):
         value = ("n" + str(-argument.value) if argument.value < 0 else str(argument.value))
         code = (_mangle_type(argument.dtype, substitutions) if is_enum_type(argument.dtype)
@@ -778,7 +1031,7 @@ def mangle_instance(function, arguments, substitutions=None):
     private, declared = has_private_name(function, arguments), function.template_parameters
     function, arguments, packs = encoded(function, arguments)
     path = function.owner.namespace_path() if function.owner is not None else ()
-    substitutions = [] if substitutions is None else substitutions
+    substitutions = Substitutions(1) if substitutions is None else substitutions
     key = ('function-template-prefix', function)
     if key in substitutions:
         template = _substitution(substitutions.index(key))
@@ -790,6 +1043,6 @@ def mangle_instance(function, arguments, substitutions=None):
             + mangle_function_arguments(declared, arguments, substitutions, private, packs) + 'E')
     if path not in ((), ('std',)):
         name = 'N' + name + 'E'
-    signature = mangle_template_type(function.dtype, substitutions, private)
+    signature = in_result(substitutions, lambda: mangle_template_type(function.dtype, substitutions, private))
     signature += ''.join(mangle_template_type(p, substitutions, private) for p in function.parameters) or 'v'
     return '_Z' + name + signature + ('z' if function.variadic else '')

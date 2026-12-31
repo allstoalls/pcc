@@ -99,7 +99,9 @@ def test_linux_units_compile_to_stable_artifacts(owned_only):
     units = (*UNITS[:1], ('entry.cpp', SHARED + 'int cpp_test_entry() { return step() + made.a + keys[1].sum(); }\n'))
     artifact = compile_host_cpp(units)
     assert artifact == compile_host_cpp(units)
-    assert 'external thread_local' in artifact.ir[1] and 'llvm.global_ctors' not in ''.join(artifact.ir)
+    # A unit that only declares the variables calls the functions that give their addresses.
+    assert 'external thread_local' not in artifact.ir[1] and 'call' in artifact.ir[1] and '_ZTW' in artifact.ir[1]
+    assert 'llvm.global_ctors' not in ''.join(artifact.ir)
 
 
 @pytest.mark.xdist_group(name='cpp-darwin-native')

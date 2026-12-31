@@ -107,6 +107,13 @@ class ArrayType:
         return hash(("array", self.element, self.bound))
 
 
+class FlexibleBound(int):
+    """The bound of `T last[];` in a class, a GNU extension: the member adds no size and holds no element of the object."""
+
+    def __str__(self):
+        return ""
+
+
 def array_type(dtype):
     return isinstance(dtype, ArrayType)
 
@@ -152,25 +159,56 @@ class FunctionType:
     [dcl.link]/1 makes the language linkage a part of the type. GCC and Clang
     do not, and C libraries define functions that their headers declare in
     `extern "C"`, so the linkage takes no part in the identity or the mangling.
+
+    `form` has what else the type says ([dcl.fct]/1,6): whether it is
+    `noexcept`, its cv-qualifiers in order, and "&", "&&" or "".
     """
-    def __init__(self, result, parameters, language_linkage="C++"):
+    def __init__(self, result, parameters, language_linkage="C++", form=(False, (), "")):
         self.result = result
         self.parameters = tuple(unqualified(p) for p in parameters)
         self.language_linkage = language_linkage
+        self.form = form
+
+    @property
+    def nothrow(self):
+        return self.form[0]
+
+    @property
+    def member_only(self):
+        """[dcl.fct]/6: only a non-static member function can have this type."""
+        return bool(self.form[1] or self.form[2])
+
+    def rebuilt(self, result, parameters):
+        return FunctionType(result, parameters, self.language_linkage, self.form)
+
+    def formed(self, **changes):
+        """The same function type with another part of its form."""
+        nothrow, qualifiers, reference = self.form
+        return FunctionType(self.result, self.parameters, self.language_linkage, (
+            changes.get("nothrow", nothrow), changes.get("qualifiers", qualifiers), changes.get("reference", reference)))
 
     def __eq__(self, other):
         return (isinstance(other, FunctionType) and self.result == other.result
-                and self.parameters == other.parameters)
+                and self.parameters == other.parameters and self.form == other.form)
 
     def __hash__(self):
-        return hash((FunctionType, self.result, self.parameters))
+        return hash((FunctionType, self.result, self.parameters, self.form))
 
 
 class MemberPointerType:
     """A pointer to a non-static member function of `owner` ([dcl.mptr])."""
 
     def __init__(self, owner, function, const=False):
+        if isinstance(function, FunctionType) and "const" in function.form[1]:
+            const, function = True, function.formed(qualifiers=tuple(
+                [qualifier for qualifier in function.form[1] if qualifier != "const"]))
         self.owner, self.function, self.const = owner, function, const
+
+    @property
+    def member(self):
+        """The type of the member, which a const member function qualifies itself (Itanium 5.1.5.3)."""
+        return self.function if not self.const else self.function.formed(
+            qualifiers=("const", *self.function.form[1]))
 
     def __eq__(self, other):
         return (isinstance(other, MemberPointerType) and self.owner == other.owner
@@ -303,6 +341,12 @@ def without_qualifier(dtype, qualifier):
     return None
 
 
+def with_qualifiers(dtype, other):
+    """The unqualified `dtype` with the const and volatile of `other`."""
+    dtype = qualify_volatile(dtype) if volatile_qualified(other) else dtype
+    return qualify_const(dtype) if const_qualified(other) else dtype
+
+
 def retains_qualifiers(source, destination):
     """Whether binding a `destination` glvalue to a `source` one discards no const or volatile."""
     return ((not const_qualified(source) or const_qualified(destination))
@@ -370,6 +414,9 @@ def composite_qualified_pointer(first, second):
     """[expr.type] qualification-combined type of two similar pointers."""
     a, left = pointer_qualification_signature(first)
     b, right = pointer_qualification_signature(second)
+    if (isinstance(a, FunctionType) and isinstance(b, FunctionType) and a.nothrow != b.nothrow
+            and len(left) == len(right) == 2):
+        a, b = a.formed(nothrow=False), b.formed(nothrow=False)
     if a != b or len(left) != len(right):
         return None
     qualifiers = [x | y for x, y in zip(left, right)]
@@ -455,14 +502,8 @@ def _mangle_class(dtype, substitutions):
     template_origin = getattr(dtype, "template_origin", None)
     template_prefix = ("class-template-prefix", template_origin)
     def encode_arguments():
-        from pcc.frontends.cpp.templates import VALUE_ARGUMENTS, mangle_argument
-        encoded = [mangle_argument(arg, substitutions) if isinstance(arg, VALUE_ARGUMENTS)
-                   else _mangle_type(arg, substitutions) for arg in dtype.template_arguments]
-        pattern = template_origin.dtype
-        if getattr(pattern, "variadic", False):
-            count = len(pattern.parameters)
-            return "".join(encoded[:count]) + "J" + "".join(encoded[count:]) + "E"
-        return "".join(encoded)
+        from pcc.frontends.cpp.template_abi import mangle_class_arguments
+        return mangle_class_arguments(template_origin.dtype, dtype.template_arguments, substitutions)
     if template_origin is not None and template_prefix in substitutions:
         encoded = _substitution(substitutions.index(template_prefix)) + "I" + encode_arguments() + "E"
         # Namespace template members keep nested-name framing even when the
@@ -522,6 +563,49 @@ def _mangle_template_name(symbol, substitutions):
     return encoded
 
 
+class Substitutions(list):
+    """The substitution table of a symbol, and the place in the symbol that is being encoded.
+
+    The name of a function parameter in a signature (5.1.6) tells how many functions and function types
+    are around it, apart from the one in whose result type it is. That number is `nesting`.
+    """
+
+    def __init__(self, depth=0):
+        super().__init__()
+        self.depth, self.in_result = depth, 0
+
+    @property
+    def nesting(self):
+        return self.depth - self.in_result
+
+    def inside(self, depth, in_result, encode):
+        saved = self.depth, self.in_result
+        self.depth, self.in_result = depth, in_result
+        try:
+            return encode()
+        finally:
+            self.depth, self.in_result = saved
+
+
+def in_function(substitutions, encode):
+    """What `encode` gives for the parts of one more function or function type."""
+    return encode() if substitutions is None else substitutions.inside(substitutions.depth + 1, 0, encode)
+
+
+def in_result(substitutions, encode):
+    """What `encode` gives for the result type of the innermost function."""
+    return encode() if substitutions is None else substitutions.inside(substitutions.depth, 1, encode)
+
+
+def function_code(dtype, encode, substitutions):
+    """Itanium 5.1.5.3: the encoding of a function type, whose parts `encode` encodes."""
+    nothrow, qualifiers, reference = dtype.form
+    parts = in_function(substitutions, lambda: in_result(substitutions, lambda: encode(dtype.result)) + (
+        "".join([encode(parameter) for parameter in dtype.parameters]) or "v"))
+    return ("V" * ("volatile" in qualifiers) + "K" * ("const" in qualifiers) + "Do" * bool(nothrow) + "F" + parts
+            + {"": "", "&": "R", "&&": "O"}[reference] + "E")
+
+
 def _mangle_type(dtype, substitutions):
     if dtype == "nullptr":
         return "Dn"
@@ -539,22 +623,10 @@ def _mangle_type(dtype, substitutions):
     elif isinstance(dtype, VectorType):
         encoded = "Dv" + str(dtype.count) + "_" + _mangle_type(dtype.element, substitutions)
     elif isinstance(dtype, FunctionType):
-        encoded = ("F" + _mangle_type(dtype.result, substitutions)
-                   + ("".join(_mangle_type(p, substitutions) for p in dtype.parameters) or "v") + "E")
+        encoded = function_code(dtype, lambda part: _mangle_type(part, substitutions), substitutions)
     elif isinstance(dtype, MemberPointerType):
         encoded = "M" + _mangle_type(dtype.owner, substitutions)
-        if dtype.const:
-            # Itanium 5.1.5.3: the qualifiers belong to the function type.
-            key = ("const-member-function", dtype.function)
-            if key in substitutions:
-                encoded += _substitution(substitutions.index(key))
-            else:
-                function = dtype.function
-                encoded += ("KF" + _mangle_type(function.result, substitutions)
-                            + ("".join(_mangle_type(p, substitutions) for p in function.parameters) or "v") + "E")
-                substitutions.append(key)
-        else:
-            encoded += _mangle_type(dtype.function, substitutions)
+        encoded += _mangle_type(dtype.member, substitutions)
     elif isinstance(dtype, ReferenceType):
         encoded = ("O" if dtype.rvalue else "R") + _mangle_type(dtype.referent, substitutions)
     elif isinstance(dtype, PointerType):
@@ -587,6 +659,8 @@ def encoded_operator(name, operands):
     """The <operator-name> of an operator function that has this many operands."""
     if name.startswith('operator""'):
         return "li" + str(len(name) - len('operator""')) + name[len('operator""'):]
+    if name in ALLOCATION_OPERATOR_CODES:
+        return ALLOCATION_OPERATOR_CODES[name]
     codes = OPERATOR_CODES.get(name)
     return None if codes is None else codes[0 if operands < 2 else 1]
 
@@ -620,11 +694,11 @@ def mangle_function(name, parameters, namespace_path=(), variadic=False, local_n
     """The symbol, or its encoding inside another one that shares `substitutions`."""
     if name == "main" and not namespace_path:
         return name
-    substitutions = [] if substitutions is None else substitutions
+    substitutions = Substitutions(1) if substitutions is None else substitutions
     # Like a namespace-scope data object, an explicitly static function
     # uses the local-source-name marker on its leaf, not before the namespace.
     encoded_name = ("L" if local_name else "") + (
-        encoded_operator(name, len(parameters)) or ALLOCATION_OPERATOR_CODES.get(name, str(len(name)) + name))
+        encoded_operator(name, len(parameters)) or str(len(name)) + name)
     encoded_name = encode_scoped_name(namespace_path, encoded_name, substitutions)
     return "_Z" + encoded_name + (
         "".join(_mangle_type(unqualified(p), substitutions) for p in parameters)
@@ -661,6 +735,7 @@ class ArithmeticTypes:
         # Whether the unit needs the record of class_result_abi.c_declaration().
         self.uses_result_register = False
         self._builtin = {}  # The width and the signedness of each fundamental type.
+        self.ranges = {}  # The least and the greatest value of each integral type (constants.py).
 
     def _builtin_layout(self, name):
         found = self._builtin.get(name) if isinstance(name, str) else None
@@ -745,6 +820,9 @@ class ArithmeticTypes:
         if destination == "nullptr":
             return 2 if null_pointer else None  # [conv.ptr]/1
         if isinstance(destination, MemberPointerType):
+            from pcc.frontends.cpp.data_member_pointers import convertible
+            if isinstance(source, MemberPointerType) and convertible(source, destination):
+                return 0 if source.owner == destination.owner else 2
             return 2 if null_pointer or source == "nullptr" else None  # [conv.mem]/1
         if isinstance(source, MemberPointerType):
             return 2 if destination == "bool" else None
@@ -763,7 +841,7 @@ class ArithmeticTypes:
                     return 2
                 from pcc.frontends.cpp.function_pointers import linkage_conversion
                 if linkage_conversion(source, destination):
-                    return 2
+                    return 0  # [over.ics.scs] Table 12: a function pointer conversion is an exact match.
             return None
         if isinstance(source, PointerType):
             return 2 if destination == "bool" else None
@@ -814,6 +892,10 @@ class ArithmeticTypes:
             if isinstance(first, PointerType) and isinstance(second, PointerType):
                 a = pointer_qualification_conversion(first, second)
                 b = pointer_qualification_conversion(second, first)
+                if a != b:
+                    return -1 if a else 1
+                from pcc.frontends.cpp.function_pointers import linkage_conversion
+                a, b = linkage_conversion(first, second), linkage_conversion(second, first)
                 if a != b:
                     return -1 if a else 1
                 # [over.ics.rank]/4.4: D* to B* beats D* to void*, and a nearer

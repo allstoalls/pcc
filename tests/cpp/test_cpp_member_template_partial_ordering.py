@@ -70,11 +70,16 @@ def test_unsupported_is_not_proved_ambiguity_or_winner():
     owner = object()
     a, b = origin(owner, ('T',)), origin(owner, (('p', 'T'),))
     for attr, value in [('method_static', True), ('method_const', True),
-                        ('method_volatile', True), ('method_ref_qualifier', '&&'),
-                        ('variadic', True), ('class_owner', object())]:
+                        ('method_volatile', True), ('method_ref_qualifier', '&&'), ('class_owner', None)]:
         old = getattr(b, attr, None)
         setattr(b, attr, value)
         assert compare_template_order(a, b, 1) is None
+        setattr(b, attr, old)
+    # An ellipsis takes no part, and a using-declaration can name the member of another class.
+    for attr, value in [('variadic', True), ('class_owner', object())]:
+        old = getattr(b, attr, None)
+        setattr(b, attr, value)
+        assert compare_template_order(a, b, 1) == 1
         setattr(b, attr, old)
     b.template_parameters = (ValueParameter(0, 'N', 'int', None),)
     assert compare_template_order(a, b, 1) is None

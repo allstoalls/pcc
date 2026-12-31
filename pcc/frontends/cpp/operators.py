@@ -52,7 +52,7 @@ def global_function_ahead(parser, token):
 
 
 def named_function(parser, keyword):
-    """`operator@(arguments)` ([over.oper]/4): the name, as the name of any function.
+    """`operator@(arguments)`, `operator@ <T>(arguments)` or the function itself ([over.oper]/4).
 
     Returns its token, its path and what lookup finds: unqualified, or in the
     global namespace for `::operator@`.
@@ -70,10 +70,11 @@ def named_function(parser, keyword):
     name = QualifiedName([token], qualified, keyword.coord)
     symbol = parser.scope.resolve_name(name)
     if token.value in ALLOCATION_FUNCTIONS and symbol is None:
-        raise CppDiagnostic('cpp.unsupported.allocation',
-                            'a call of ' + token.value + ' by name needs its declaration in <new>', token.coord)
+        from pcc.frontends.cpp.class_allocation import implicit_declaration
+        symbol = implicit_declaration(parser, token.value, token.coord)
     if token.value.startswith('operator ') and token.value not in ALLOCATION_FUNCTIONS or (
-            parser._peek().value != '(' or symbol is None and token.value == 'operator='):
+            parser._peek().value != '(' and (symbol is None or symbol.kind != 'function')
+            or symbol is None and token.value == 'operator='):
         raise CppDiagnostic('cpp.unsupported.class-operators',
                             'this use of ' + token.value + ' by name is not implemented', token.coord)
     return token, name, symbol
@@ -96,7 +97,6 @@ def named_assignment(parser, naming, receiver, coord):
     from pcc.frontends.c.ast import c_ast
     from pcc.frontends.cpp.class_values import assign
     from pcc.frontends.cpp.classes import require_complete
-    from pcc.frontends.cpp.implicit_members import assignment_candidates
     from pcc.frontends.cpp.inheritance import base_subobject, require_accessible_base
     from pcc.frontends.cpp.parser import Expression
     from pcc.frontends.cpp.types import unqualified
@@ -111,13 +111,12 @@ def named_assignment(parser, naming, receiver, coord):
         require_accessible_base(parser.scope, owner, naming, coord)
         receiver = base_subobject(parser, receiver, naming, coord)
         receiver.object_class = owner
+    receiver.exact_object = True
     parser._expect('(')
     arguments = parser._call_arguments()
     if len(arguments) != 1:
         raise CppDiagnostic('cpp.no-viable-overload', "'operator=' takes one argument", coord)
-    group = assignment_candidates(parser, naming)
-    if (_observable(receiver.node) or getattr(arguments[0].dtype, 'cpp_braced_list', False)
-            or group is not None and any(getattr(method, 'method_virtual', False) for method in group.overloads)):
+    if _observable(receiver.node) or getattr(arguments[0].dtype, 'cpp_braced_list', False):
         raise CppDiagnostic('cpp.unsupported.class-operators',
                             'this call of operator= by its qualified name is not implemented', coord)
     result = assign(parser, receiver, arguments[0], coord)
@@ -332,16 +331,28 @@ def enumeration_call(parser, operator, operands, coord):
         parser, operator, operands, selected, coord)
 
 
-def require_callable(parser, function, coord):
-    """[over.call.object]: a class without operator() and without conversion functions has no call."""
+def surrogate_call(parser, function, coord):
+    """[over.call.object]/2: the function pointer that a class object without operator() converts to for a call.
+
+    None if the class has an operator(). A conversion to a function pointer
+    beside an operator() is not a candidate here.
+    """
     from pcc.frontends.cpp.classes import require_complete
-    from pcc.frontends.cpp.conversion_functions import _declared
+    from pcc.frontends.cpp.conversion_functions import converted, function_pointers
     from pcc.frontends.cpp.inheritance import find_member
-    from pcc.frontends.cpp.types import unqualified
+    from pcc.frontends.cpp.types import function_type, unqualified
     owner = unqualified(function.dtype)
     require_complete(owner, coord)
-    if find_member(owner, 'operator()')[0] is None and not _declared(owner):
+    if owner.definition is None or find_member(owner, 'operator()')[0] is not None:
+        return None
+    targets = function_pointers(function.dtype)
+    if not targets:
         raise CppDiagnostic('cpp.not-callable', "class '" + owner.name + "' has no operator()", coord)
+    if len(targets) > 1 or function_type(targets[0]):
+        raise CppDiagnostic('cpp.unsupported.class-operators',
+                            'a call through a conversion to a function reference, or one of several conversions, is not '
+                            'implemented', coord)
+    return converted(parser, function, targets[0], coord)
 
 
 def reject_without_candidate(parser, operator, operands, coord):
@@ -405,14 +416,21 @@ def _prefers_builtin(parser, operator, operands, group, functions, coord):
 def builtin_operands(parser, operator, operands):
     """The types that a built-in operator would take these operands as, or None without one."""
     from pcc.frontends.cpp.classes import is_class_type
-    from pcc.frontends.cpp.conversion_functions import builtin_operand
-    from pcc.frontends.cpp.types import unqualified
+    from pcc.frontends.cpp.conversion_functions import builtin_operand, select
+    from pcc.frontends.cpp.types import is_enum_type, unqualified
     owners = [unqualified(operand.dtype) for operand in operands if is_class_type(operand.dtype)]
     if operator in ('=', '()', '->', '[]', '++', '--', ',') or operator in COMPOUND_ASSIGNMENTS and is_class_type(
             operands[0].dtype) or not any(owner.definition is not None and owner.definition.conversion_functions
                                           or owner.definition is not None and owner.definition.bases
                                           for owner in owners):
         return None
+    if operator in ('!', '&&', '||'):
+        # [over.built]/25, [conv]/4: the parameters are bool, to which explicit conversion functions convert, too.
+        dtypes = [unqualified(operand.dtype) for operand in operands]
+        if any([select(dtype, 'bool', parser.types, direct=True) is None if is_class_type(dtype)
+                else is_enum_type(dtype) and dtype.scoped for dtype in dtypes]):
+            return None
+        return ['bool'] * len(operands)
     builtin = [builtin_operand(operand.dtype, parser.types) for operand in operands]
     return None if any(dtype is None for dtype in builtin) else builtin
 
@@ -458,10 +476,12 @@ def _right_operand_first(parser, argument, coord, use):
     from pcc.frontends.cpp.classes import is_class_type
     from pcc.frontends.cpp.parser import Expression
     from pcc.frontends.cpp.references import xvalue
-    from pcc.frontends.cpp.types import PointerType, array_type, contains_function, unqualified
+    from pcc.frontends.cpp.types import PointerType, array_type, function_type, unqualified
     if pending_node(argument.node):
         return through_object(parser, argument, coord, lambda held: use(xvalue(held, coord)))
-    if getattr(argument.dtype, 'cpp_braced_list', False) or contains_function(argument.dtype):
+    if function_type(argument.dtype):
+        return use(argument)  # The name of a function has no side effect.
+    if getattr(argument.dtype, 'cpp_braced_list', False):
         raise CppDiagnostic('cpp.unsupported.class-operators',
                             'the right operand of this assignment must be evaluated before the left one', coord)
     denoted = argument if argument.xvalue_object is None else argument.xvalue_object

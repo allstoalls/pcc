@@ -40,7 +40,7 @@ class Passed:
 
 
 # What overload resolution reads of a template and does not depend on its class.
-_TEMPLATE_RULES = ("template_parameters", "bind_signature_type", "bind_default", "retained_body", "parameter_symbols",
+_TEMPLATE_RULES = ("template_parameters", "alias_template_ids", "bind_signature_type", "bind_default", "retained_body", "parameter_symbols",
                    "pack_position", "pack_elements", "pack_parameters", "pack_placeholder", "pack_gap")
 
 

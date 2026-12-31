@@ -247,14 +247,13 @@ def belongs(parser, pattern, partial):
         return True
     tokens, index = parser.cursor.tokens, parser.cursor.position
     names = {parameter.name for parameter in pattern.parameters if parameter.name}
-    dependent_base = False
-    while tokens[index].value != "{":
-        if tokens[index].kind == "EOF" or tokens[index].value == ";":
-            return False
-        dependent_base = dependent_base or tokens[index].value in names
-        index += 1
-    if dependent_base:
+    from pcc.frontends.cpp.parameter_packs import class_body
+    body = class_body(tokens, index)
+    if tokens[body].value != "{":
+        return False
+    if any(token.value in names for token in tokens[index:body]):
         return True
+    index = body
     from pcc.frontends.cpp.template_defaults import named_symbol
     end = index
     while end < len(tokens) and tokens[end].value != ";":
@@ -271,7 +270,8 @@ def belongs(parser, pattern, partial):
            and expression_argument_ahead(parser, at, pattern.parameters) for at in range(index, end - 1)):
         return True
     from pcc.frontends.cpp.condition_declarations import ahead as condition_declaration_ahead
-    if any(tokens[at].value == "friend" or _handles_exceptions(tokens, at) or condition_declaration_ahead(tokens, at)
+    if any(tokens[at].value == "[" and tokens[at - 1].value != "operator" and [token.value for token in tokens[at + 1:at + 3]] == ["]", ";"]  # a flexible array
+           or tokens[at].value == "friend" or _handles_exceptions(tokens, at) or condition_declaration_ahead(tokens, at)
            for at in range(index, end - 1)):
         return True
     for start in _member_starts(tokens, index):
@@ -300,9 +300,9 @@ def belongs(parser, pattern, partial):
 def retain(parser, pattern, primary):
     """Keep the definition ahead. `primary` names the template if `pattern` specializes it."""
     from pcc.frontends.cpp.inline_constructors import collect_body
+    from pcc.frontends.cpp.parameter_packs import class_body
     start = parser.cursor.position
-    while parser._peek().value != "{":
-        parser.cursor.take()
+    parser.cursor.position = class_body(parser.cursor.tokens, start)
     collect_body(parser)
     pattern.retained_body = tuple(parser.cursor.tokens[start:parser.cursor.position])
     from pcc.frontends.cpp.class_templates import definition_serial
@@ -403,11 +403,13 @@ class Instantiation:
         # The scope of the template parameters, and that which the class is declared in.
         self.scope, self.declaration_scope = scope, declaration_scope
         self.members = []
+        self.specializing = None  # Takes the member that an explicit specialization defines.
 
     def defer(self, parser, definition):
         """Give each in-class body to the request that first uses it."""
         for pending in definition.inline_constructors + definition.inline_methods:
-            self.add(parser, definition, pending)
+            if pending.symbol.class_template_instance is None:
+                self.add(parser, definition, pending)
         if not self.pattern.full_specialization:
             from pcc.frontends.cpp.outside_members import await_definitions
             await_definitions(definition)
@@ -437,6 +439,7 @@ class Instantiation:
         from pcc.frontends.cpp.classes import is_class_type, require_complete
         for symbol in tuple(dtype.definition.scope.names.values()):
             member = unqualified(symbol.dtype)
+            symbol.bind_constant()
             if symbol.kind == "value" and symbol.template_definition is not None:
                 symbol.template_definition()
             elif (symbol.kind == "type" and is_class_type(member) and getattr(member, "enclosing_class", None) is dtype
@@ -460,7 +463,9 @@ class DeferredMember:
 
     def bind(self, parser):
         if self.bound is None and self.outside is None:
-            self.bound = self._bind(parser, self.instantiation.pattern.definition_serial)
+            from pcc.frontends.cpp.outside_members import own_names
+            with own_names(self.instantiation.scope):
+                self.bound = self._bind(parser, self.instantiation.pattern.definition_serial)
         elif self.bound is None:
             with self.outside.names(self.instantiation):
                 self.bound = self._bind(parser, self.outside.serial)
@@ -513,9 +518,9 @@ _CONTEXT = (
     ("class_template_member_declaration", False), ("dependent_member_types", False),
     ("class_template_member_alias", False), ("class_template_default_pattern", False),
     ("function_template_type_patterns", False), ("class_template_signature", False), ("signature_parameters", None),
-    ("retained_signature", False), ("encoding_signature", False),
+    ("retained_signature", False), ("encoding_signature", False), ("alias_template_ids", None),
     ("free_scalar_reference_parameters", False), ("class_array_alias", False),
-    ("default_initializer_receivers", None),
+    ("default_initializer_receivers", None), ("default_initializer_requests", None),
     ("outside_member", None), ("kept_definition", None), ("last_class_definition", None), ("constant_skipped", 0), ("constant_manifest", 0),
 )
 
@@ -641,6 +646,7 @@ def instantiate(parser, dtype, pattern, arguments, coord):
     parser.retained_class_records = True
     if pattern.alignment:
         dtype.requested_alignment = _alignment(parser, pattern, scope, parameters)
+        dtype.gnu_alignment = parser.requested_gnu_alignment
     body = pattern.member_tokens if pattern.retained_body is None else pattern.retained_body
     tokens = bind_pack(parser, parameters, pattern, arguments, body, pattern.definition_serial, "class")
     saved = enter(parser, tokens, scope, parameters, pattern.definition_serial)

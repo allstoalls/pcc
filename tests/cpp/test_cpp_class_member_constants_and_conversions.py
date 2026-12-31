@@ -149,11 +149,6 @@ INVALID = (
      'struct S{static constexpr int k=3;};void f(){S::k=4;}'),
 )
 # Valid C++17 that must stay diagnosed, never miscompiled.
-GAPS = (
-    ('address-of-a-floating-static-constant',
-     'struct S{static constexpr double k=3;};const double*p(){return &S::k;}',
-     'cpp.unsupported.static-data-members'),
-)
 
 
 def units(source):
@@ -192,10 +187,3 @@ def test_invalid_programs_are_rejected(name, source):
 def test_reference_compiler_rejects_them_too(name, source, tmp_path):
     rejected, message = reference_rejects(units(source), tmp_path)
     assert rejected, message
-
-
-@pytest.mark.parametrize('name,source,code', GAPS, ids=[row[0] for row in GAPS])
-def test_unimplemented_forms_stay_diagnosed(name, source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(source)
-    assert error.value.code == code

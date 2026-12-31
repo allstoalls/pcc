@@ -42,9 +42,6 @@ INVALID = [
     ('int main(){alignas(2) int a;return 0;}', 'cpp.invalid-alignment'),
     ('int main(){alignas(3) int a;return 0;}', 'cpp.invalid-alignment'),
 ]
-GAPS = [
-    ('int f(){alignas(16) static int a=0;return a;}', 'cpp.unsupported.alignment'),
-]
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -72,14 +69,14 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 
-@pytest.mark.parametrize('source,code', INVALID + GAPS)
+@pytest.mark.parametrize('source,code', INVALID)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.parametrize('source,valid', [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

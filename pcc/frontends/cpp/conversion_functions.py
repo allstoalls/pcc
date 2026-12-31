@@ -23,7 +23,8 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.exception_specifications import parse_exception_specification
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.types import (
-    ConstType, PointerType, ReferenceType, RvalueReferenceType, _mangle_type, array_type, const_qualified, function_type, is_enum_type, pointer_type, unqualified,
+    ConstType, PointerType, ReferenceType, RvalueReferenceType, Substitutions, _mangle_type, array_type, const_qualified,
+    function_type, is_enum_type, pointer_type, unqualified,
     volatile_qualified,
 )
 
@@ -34,7 +35,7 @@ def _unsupported(message, coord):
 
 def name_for(dtype):
     """The scope's name of the function. A type that is no name gives its encoding."""
-    return "operator " + (dtype if isinstance(dtype, str) else _mangle_type(dtype, []))
+    return "operator " + (dtype if isinstance(dtype, str) else _mangle_type(dtype, Substitutions()))
 
 
 def result_type(dtype):
@@ -73,46 +74,54 @@ def _declaration(parser, symbol, coord):
     return declaration, this
 
 
-def parse(parser, definition, explicit, constexpr, inline=False):
+def parse(parser, definition, explicit, constexpr, inline=False, virtual=None):
     from pcc.frontends.cpp.inline_constructors import collect_body
-    from pcc.frontends.cpp.inline_methods import DeferredMethod, own_definition
+    from pcc.frontends.cpp.inline_methods import DeferredMethod, add_definition, own_definition
     from pcc.frontends.cpp.members import declare_member_function
+    from pcc.frontends.cpp.virtual_functions import declare_virtual, parse_member_specifiers
 
     dtype, const, nonthrowing, coord = _declarator(parser)
+    specifiers, pure = parse_member_specifiers(parser)
     if is_class_type(dtype):
         parser._complete_value_types((dtype,), definition)
     declared_only = parser._peek().value == ";"
     # The class itself is complete where one of its functions is defined or called.
     awaiting = is_class_type(dtype) and not dtype.complete and unqualified(dtype) is not definition.dtype
-    if awaiting and not declared_only:
+    from pcc.frontends.cpp.pending_signatures import DeferredDefinition, defer, later_member
+    if awaiting and not declared_only and not later_member(parser, unqualified(dtype), definition):
         _unsupported("a conversion function to a class that is incomplete here is not implemented", coord)
-    if parser._peek().value != "{" and not declared_only or declared_only and constexpr:
+    if parser._peek().value != "{" and not declared_only:
         _unsupported("this declaration of a conversion function is not implemented", parser._peek().coord)
     symbol = Symbol(name_for(dtype), "function", coord, arity=0, dtype=dtype, parameters=())
     symbol.conversion_type = dtype
     symbol.conversion_explicit = explicit
     symbol.constexpr = symbol.constexpr_function = constexpr
     symbol = declare_member_function(definition, symbol, const)
-    symbol.nonthrowing, symbol.explicit_inline = nonthrowing, inline
+    declare_virtual(definition, symbol, virtual, specifiers, pure, coord)
+    symbol.nonthrowing, symbol.explicit_inline = nonthrowing, inline or constexpr  # [dcl.constexpr]/1
     from pcc.frontends.cpp.exceptions import declare_nonthrowing
     declare_nonthrowing(parser, symbol)
     definition.conversion_functions.append(symbol)
     if declared_only:
         parser._expect(";")
         if awaiting:
-            from pcc.frontends.cpp.pending_signatures import defer
             defer(symbol)
             return None
-        return _declaration(parser, symbol, coord)[0]
+        symbol.virtual_prototype = _declaration(parser, symbol, coord)[0]
+        return symbol.virtual_prototype
+    if awaiting:
+        DeferredDefinition(parser, definition, symbol, Scope(parser.scope), [], [])
+        return None
     own_definition(symbol)
     declaration, this = _declaration(parser, symbol, coord)
-    definition.inline_methods.append(DeferredMethod(
+    symbol.virtual_prototype = declaration
+    add_definition(parser, definition, DeferredMethod(
         symbol, dtype, Scope(parser.scope), [], declaration, this, collect_body(parser), coord))
     return declaration
 
 
-def _owner(parser):
-    """The class that `C::` before `operator` names, or None."""
+def _owner(parser, accesses=None):
+    """The class that `C::` before `operator` names, or None. `accesses` receives what to check from that class."""
     from pcc.frontends.cpp.declarators import QualifiedName, _scope_separator
     cursor = parser.cursor
     global_scope = _scope_separator(cursor) is not None
@@ -123,9 +132,11 @@ def _owner(parser):
             return None
     if not parts or cursor.peek().value != "operator":
         return None
-    target = parser.scope.resolve_name(QualifiedName(parts, global_scope, parts[0].coord))
+    target, accessed = parser.scope.declarator_qualifier(QualifiedName(parts, global_scope, parts[0].coord))
     if target is None or target.kind != "type" or not is_class_type(target.dtype):
         return None
+    if accesses is not None:
+        accesses.extend(accessed)
     return unqualified(target.dtype)
 
 
@@ -134,24 +145,30 @@ def definition_ahead(parser):
         return _owner(parser) is not None
 
 
-def parse_definition(parser, inline=False):
+def parse_definition(parser, inline=False, constexpr=False):
     """`C::operator T() const {...}`, whose type is looked up in the class."""
     from pcc.frontends.cpp.inline_methods import define_outside
     from pcc.frontends.cpp.members import declare_member_function
     from pcc.frontends.cpp.classes import require_complete, require_enclosing_scope
     parent, coord = parser.scope, parser._peek().coord
-    owner = _owner(parser)
+    accesses = []
+    owner = _owner(parser, accesses)
     require_complete(owner, coord)
     require_enclosing_scope(parser, owner, parent, coord)
     definition = owner.definition
+    for access in accesses:
+        definition.scope.check_named_member_access(*access)
     parser.scope = Scope(definition.scope)
     try:
         dtype, const, nonthrowing, coord = _declarator(parser)
         if parser._peek().value != "{":
             raise CppDiagnostic("cpp.member-definition-required",
                                 "an out-of-class member declaration must be a definition", coord)
-        symbol = declare_member_function(definition, Symbol(
-            name_for(dtype), "function", coord, arity=0, dtype=dtype, parameters=()), const, outside=True)
+        from pcc.frontends.cpp.pending_signatures import await_class
+        await_class(parser, dtype, coord)
+        symbol = Symbol(name_for(dtype), "function", coord, arity=0, dtype=dtype, parameters=())
+        symbol.constexpr_function = constexpr
+        symbol = declare_member_function(definition, symbol, const, outside=True)
         if symbol.nonthrowing != nonthrowing:
             raise CppDiagnostic("cpp.conflicting-exception-specification",
                                 "the definition has a different exception specification", coord)
@@ -165,7 +182,9 @@ def parse_definition(parser, inline=False):
         from pcc.frontends.cpp.outside_members import keep_function
         return keep_function(parser, symbol, dtype, scope, [], declaration, this, coord)
     define_outside(parser, symbol, declaration, inline, coord)
-    return parser._bind_function_body(symbol, dtype, scope, [], declaration, this, definition, coord)
+    from pcc.frontends.cpp.constant_calls import bind_body
+    return bind_body(parser, symbol, scope.parent, [], lambda: parser._bind_function_body(
+        symbol, dtype, scope, [], declaration, this, definition, coord))
 
 
 def _declared(dtype):
@@ -192,6 +211,17 @@ def _callable(source):
     constant = const_qualified(source)
     return [(function, int(function.method_const and not constant)) for function in _declared(source)
             if function.method_const or not constant]
+
+
+def function_pointers(source):
+    """The types of functions and pointers to them that this object converts to without a template ([over.call.object]/2)."""
+    found = []
+    for function, _rank in _callable(source):
+        dtype = result_type(function.conversion_type)
+        if (not function.template_parameters and not function.conversion_explicit and dtype not in found
+                and function_type(unqualified(dtype.pointee) if pointer_type(dtype) else dtype)):
+            found.append(dtype)
+    return found
 
 
 def _specialized(source, needed):
@@ -278,7 +308,7 @@ def _known(parser, dtype):
     return owner.definition is not None and modeled(owner) and ordinary_class_result_context(parser)
 
 
-def _call(parser, expression, function, coord):
+def _call(parser, expression, function, coord, dispatch=True):
     from pcc.frontends.cpp.class_result_guards import pending_node
     from pcc.frontends.cpp.class_temporaries import through_object
     from pcc.frontends.cpp.class_values import available, through_temporary
@@ -289,7 +319,7 @@ def _call(parser, expression, function, coord):
     if held is not None:
         return held
     if pending_node(expression.node):
-        return through_object(parser, expression, coord, lambda held: _call(parser, held, function, coord))
+        return through_object(parser, expression, coord, lambda held: _call(parser, held, function, coord, dispatch))
     if expression.xvalue_object is not None:
         from pcc.frontends.cpp.references import object_of_xvalue
         expression = object_of_xvalue(expression)
@@ -297,9 +327,45 @@ def _call(parser, expression, function, coord):
         if not available(parser, expression.dtype) and not empty_value(unqualified(expression.dtype)):
             raise CppDiagnostic("cpp.unsupported.class-conversions",
                                 "a conversion of this class temporary is not implemented", coord)
-        return through_temporary(parser, expression, coord, lambda held: _call(parser, held, function, coord))
+        return through_temporary(parser, expression, coord, lambda held: _call(parser, held, function, coord, dispatch))
     return call_member(parser, single_overload(function, function, coord),
-                       parser._unary_expression("&", expression, coord), [], coord)
+                       parser._unary_expression("&", expression, coord), [], coord, virtual_dispatch=dispatch)
+
+
+def named_ahead(parser, index=None):
+    """Whether `operator T` with a type, the name of a conversion function, starts here or at `index`."""
+    from pcc.frontends.cpp.operators import OPERATOR_CODES
+    from pcc.frontends.cpp.user_literals import name_length
+    tokens, index = parser.cursor.tokens, parser.cursor.position if index is None else index
+    following = tokens[index + 1].value
+    return (tokens[index].value == "operator" and following not in ("[", "(", "new", "delete")
+            and "operator" + following not in OPERATOR_CODES and not name_length(tokens, index))
+
+
+def named(parser, expression, coord, qualified=False):
+    """The call `object.operator T()`, [class.conv.fct]/1, with the cursor at `operator`.
+
+    With `qualified`, a class before it names the function, which is then no virtual call.
+    """
+    from pcc.frontends.cpp.templates import same_type
+    if not _known(parser, expression.dtype):
+        raise CppDiagnostic("cpp.unsupported.class-conversions",
+                            "a call of this conversion function by name is not implemented", coord)
+    parser._expect("operator")
+    dtype = unqualified(parser._abstract_pointer_type(parser._type(check_lowering=False)))
+    found = [(rank, function) for function, rank in _specialized(expression.dtype, result_type(dtype))
+             if same_type(function.conversion_type, dtype)]
+    if not found:
+        raise CppDiagnostic("cpp.no-member", "the class has no conversion function to this type", coord)
+    parser._expect("(")
+    if parser._peek().value != ")":
+        raise CppDiagnostic("cpp.no-viable-overload", "a conversion function takes no argument", coord)
+    parser._expect(")")
+    nearest = min([rank for rank, _ in found])
+    functions = _preferred([function for rank, function in found if rank == nearest])
+    if len(functions) > 1:
+        raise CppDiagnostic("cpp.ambiguous-overload", "several conversion functions have this name", coord)
+    return _call(parser, expression, functions[0], coord, dispatch=not qualified)
 
 
 def _constructed(parser, expression, owner, function, coord, direct):
@@ -361,8 +427,15 @@ def _converted_class(parser, expression, owner, coord, direct):
     return _call(parser, expression, functions[0], coord)
 
 
-def argument(parser, owner, arguments, coord, *, direct):
-    """The arguments that initialize an object of the class `owner`, after the conversion of a single one."""
+def argument(parser, owner, arguments, coord, *, direct, braces=False):
+    """The arguments that initialize an object of the class `owner`, after the conversion of a single one.
+
+    With `braces` they are the clauses of a list, and constructors that take the whole list come first.
+    """
+    from pcc.frontends.cpp.braced_lists import braced
+    if direct and not braces and len(arguments) == 1 and braced(arguments[0].dtype) and arguments[0].dtype.excluded is None:
+        from pcc.frontends.cpp.implicit_members import listed_object
+        return [listed_object(parser, owner, arguments[0], coord)]
     if len(arguments) != 1 or not is_class_type(arguments[0].dtype):
         return arguments
     return [converted(parser, arguments[0], owner, coord, direct=direct)]

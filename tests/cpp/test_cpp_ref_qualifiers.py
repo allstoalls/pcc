@@ -65,7 +65,6 @@ GAPS = (
     ('struct S{operator int()&{return 4;}};', 'cpp.unsupported.classes'),
     ('struct S{int f()&;};int(S::*p)()& =&S::f;', 'cpp.unsupported.function-declarators'),
     ('struct S{int f()&{return 1;}};auto p=&S::f;', 'cpp.unsupported.member-pointers'),
-    ('using F=int()&;', 'cpp.unsupported.function-declarators'),
     ('struct S{int f()volatile&;};', 'cpp.unsupported.member-qualifiers'),
 )
 

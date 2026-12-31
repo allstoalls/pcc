@@ -104,6 +104,10 @@ ADMITTED = (
     'template<typename T> static int v[3]; int main(){ return v<int>[2]; }',
     'template<typename T> static int v=3; int main(){ return v<int> < 3; }',
     'template<typename T> static int v=3; int main(){ return (v<int> > 3); }',
+    'int n(); template<typename T> static int v=n(); int main(){ return v<int>; }',
+    'template<typename T> static int v[2]={1,2}; int *p=v<int>; int *q=&v<int>[0]; int main(){ return p==q?0:1; }',
+    'template<typename T> int v[2]={1,2}; int main(){ return v<int>[1]-2; }',
+    'template<typename T> static inline int v=3; int main(){ return v<int>-3; }',
 )
 INVALID = (
     ('template<typename T> static int v; int main(){ v<int>=3; v<char>=4; return v<int>-3+v<char>-4; }', 'cpp.unsupported.syntax'),
@@ -121,15 +125,11 @@ INVALID = (
 )
 GAPS = (
     ('template<typename T> static int v=3; template<typename T> static int v<T*> =4; int main(){ return v<int*>-4; }', 'cpp.unsupported.variable-templates'),
-    ('int n(); template<typename T> static int v=n(); int main(){ return v<int>; }', 'cpp.unsupported.dynamic-initialization'),
     ('template<typename T> static int v[]={&v<T>!=nullptr}; int main(){ return v<int>[0]; }', 'cpp.unsupported.variable-templates'),
     ('template<typename T> static void *v[]={(void*)&v<T>}; int main(){ return v<int>[0]==nullptr; }', 'cpp.unsupported.variable-templates'),
-    ('template<typename T> static int v[2]={1,2}; int *p=v<int>; int *q=&v<int>[0]; int main(){ return p==q?0:1; }', 'cpp.unsupported.static-initialization-analysis'),
-    ('template<typename T> int v[2]={1,2}; int main(){ return v<int>[1]-2; }', 'cpp.unsupported.array-templates'),
     ('struct S{ template<typename T> static int v; }; template<typename T> int S::v=3; int main(){ return S::v<int>-3; }', 'cpp.unsupported.static-data-members'),
     ('int g(int x){return x+1;} template<int (*f)(int)=nullptr> static int (*v)(int)=f; int main(){ return v<g>(1)-2+(v<> !=nullptr); }', 'cpp.unsupported.enum-templates'),
     ('static int later(int); template<typename T> static int (*v[])(T)={later}; static int later(int x){return x+1;} int main(){ return v<int>[0](1)-2; }', 'cpp.unsupported.function-pointers'),
-    ('template<typename T> static inline int v=3; int main(){ return v<int>-3; }', 'cpp.unsupported.inline-declarations'),
     ('template<typename T> static int v=3; template int v<int>; int main(){ return v<int>-3; }', 'cpp.unsupported.explicit-instantiation'),
     ('template<class T> struct K{ static int get(){ return 5; } }; template<class T> static int (*v)()=&K<T>::get; int main(){ return v<int>()-5; }', 'cpp.unsupported.function-pointers'),
 )

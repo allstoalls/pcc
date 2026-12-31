@@ -15,6 +15,7 @@ const, arrays, functions and class template-ids of them, and member types of the
 have expressions as arguments. Other shapes return None, which must
 preserve the caller's explicit unsupported boundary.
 """
+from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.templates import (
     VALUE_ARGUMENTS, ArrayBoundParameter, TemplateParameter, TypeParameter, ValueParameter, dependent, same_type,
     type_key,
@@ -48,7 +49,8 @@ def _shape(dtype, parameters, packed=()):
         return None if inner is None else ('reference', inner, dtype.rvalue)
     if type(dtype) is ArrayType:
         bound, element = dtype.bound, _shape(dtype.element, parameters, packed)
-        bound = (_shape(bound.parameter, parameters, packed) if isinstance(bound, ArrayBoundParameter) else ('bound', bound))
+        bound = (_shape(bound.parameter, parameters, packed) if isinstance(bound, ArrayBoundParameter)
+                 else ('expression', type_key(bound)) if getattr(bound, 'cpp_retained_argument', False) else ('bound', bound))
         if element is None or bound is None:
             return None
         # [basic.type.qualifier]/5: an array of const elements is a const array.
@@ -56,7 +58,7 @@ def _shape(dtype, parameters, packed=()):
         return ('const', shape) if element[0] == 'const' else shape
     if type(dtype) is FunctionType and dependent(dtype):
         inner = [_shape(part, parameters, packed) for part in (dtype.result, *dtype.parameters)]
-        return None if None in inner else ('template', ('type', FunctionType), *inner)  # Matched part by part as well.
+        return None if None in inner else ('template', ('type', FunctionType, dtype.form), *inner)  # Matched part by part as well.
     template, arguments = template_id(dtype)
     if template is not None:
         named = ('type', template) if template.template_parameter is None else _shape(
@@ -196,26 +198,29 @@ def compare_template_order(first, second, argument_count, reversed_parameters=(F
     """-1: first more specialized; +1: second; 0: no winner; None: unsupported.
 
     Pass declaration origins (survey.template_origin), not instantiated method
-    parameter lists. Both functions must have the same class owner, or none, and
-    identical object qualifiers, or both are static. The member templates of a class
+    parameter lists. Both functions must be members, or none, and have identical
+    object qualifiers, or both are static. A member of a base that a
+    using-declaration names counts as one of the derived class
+    ([over.match.funcs]/4). The member templates of a class
     template specialization that has its own declarations are such members too.
     Return types do not affect
     ordering. A 0 result is proved equality/incomparability, never permission to
-    pick one. `reversed_parameters` tells which one is a rewritten candidate with
+    pick one. An ellipsis has no parameter type, so only the arguments that parameters take are compared
+    ([temp.deduct.partial]/3). `reversed_parameters` tells which one is a rewritten candidate with
     its two parameters in reversed order ([temp.func.order] in C++20).
     """
-    owner = getattr(first, 'class_owner', None)
-    if (owner is not getattr(second, 'class_owner', None)
-            or getattr(owner, 'template_origin', None) is not None and getattr(owner, 'instantiation', None) is None
+    owner, other = getattr(first, 'class_owner', None), getattr(second, 'class_owner', None)
+    if ((owner is None) is not (other is None)
+            or any([getattr(item, 'template_origin', None) is not None and getattr(item, 'instantiation', None) is None
+                    for item in (owner, other)])
             or type(argument_count) is not int or argument_count < 0):
         return None
     if getattr(first, 'method_static', False) != getattr(second, 'method_static', False):
         return None
     for item in (first, second):
-        if (getattr(item, 'variadic', False)
-                or getattr(item, 'method_volatile', False)
+        if (getattr(item, 'method_volatile', False)
                 or not item.template_parameters
-                or argument_count > len(item.parameters)
+                or argument_count > len(item.parameters) and not getattr(item, 'variadic', False)
                 or any(reversed_parameters) and (owner is not None or item.pack_elements)):
             return None
     if (getattr(first, 'method_const', False) != getattr(second, 'method_const', False)
@@ -238,3 +243,18 @@ def compare_template_order(first, second, argument_count, reversed_parameters=(F
                     for item in (first, second)]
         return 0 if not first_at_least or trailing[0] == trailing[1] else 1 if trailing[0] else -1
     return -1 if first_at_least else 1
+
+
+def most_specialized(functions):
+    """[over.over]/4, [temp.deduct.decl]/2: the specialization whose template is more specialized than the others, or all."""
+    if len(functions) < 2:
+        return functions
+    for function in functions:
+        orders = [compare_template_order(function.template_origin, other.template_origin, len(function.parameters))
+                  for other in functions if other is not function]
+        if None in orders:
+            raise CppDiagnostic("cpp.unsupported.template-ordering",
+                                "partial ordering of these function templates is not implemented", function.coord)
+        if all([order == -1 for order in orders]):
+            return [function]
+    return functions

@@ -90,6 +90,13 @@ def encode_ratio(numerator: int, denominator: int, width: int,
     return _pack(sign, exponent + bias, significand, width)
 
 
+def is_finite_bits(bits: int, width: int) -> bool:
+    """Whether these bits are neither an infinity nor a NaN: their exponent is not the greatest one."""
+    precision, exponent_bits, _bias, explicit = _format(width)
+    highest = (1 << exponent_bits) - 1
+    return (bits >> (precision if explicit else precision - 1)) & highest != highest
+
+
 def decode_float_bits(bits: int, width: int) -> tuple[int, int, int, str]:
     """Return sign, nonnegative numerator, denominator, and ''/'inf'/'nan'."""
     precision, exponent_bits, bias, explicit = _format(width)

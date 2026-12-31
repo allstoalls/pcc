@@ -48,12 +48,19 @@ int cpp_test_entry() {
 using F = int (*)(int); struct P { template<class T> int call(F e, T v) const; }; template<class T> int P::call(F e, T v) const { return e(v); }
 int twice(int a) { return a * 2; } int cpp_test_entry() { return P().call(twice, 21L); }
 '''),
+    ('returned-callbacks', 718805, r'''
+int one(int a) { return a + 1; } int two(int a) { return a * 2; }
+template<class T> int (*pick(T v))(int) { return v > 2 ? one : two; }
+template<class T> T (*same(T (*f)(T)))(T) { return f; }
+struct P { template<class T> int (*at(T i) const)(int) { return i ? one : two; } };
+int cpp_test_entry() { return pick(3)(4) + pick(1L)(40) * 10 + same(two)(9) * 1000 + (*P().at(true))(6) * 100000; }
+'''),
 )
 INVALID = (
     'using F = int (*)(int); struct P { template<class T> int call(F e, T v) const { return e(v); } }; long g(long); int f() { P p; return p.call(g, 3); }',
 )
 GAPS = (
-    ('template<class T> int (*pick(T v))(int); int h() { return pick(3)(4); }', 'cpp.unsupported.function-pointers'),
+    ('int f(int, ...); template<class T> int (*pick(T v))(int, ...) { return f; } int h() { return pick(3)(4); }', 'cpp.unsupported.variadic-functions'),
 )
 
 

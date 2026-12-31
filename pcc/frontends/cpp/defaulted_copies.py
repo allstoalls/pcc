@@ -6,7 +6,7 @@ a structure copy, or a function that implicit_members makes. The declaration
 is recorded, because it suppresses others: a declared move deletes an implicit
 copy, and any declared constructor suppresses the implicit default constructor.
 
-A declaration that is not public is an explicit gap.
+One that is not public is always a function of implicit_members, so that each use checks its access.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import ConstType, ReferenceType, unqualified
@@ -97,11 +97,25 @@ def assignment(parser, definition, result, parameters, coord, *, plain, nonthrow
 def _record(definition, name, coord, nonthrowing):
     if name in definition.defaulted_copies:
         raise CppDiagnostic("cpp.redeclaration", "a " + name + " cannot be redeclared in its class", coord)
-    if definition.access != "public":
-        unsupported("a defaulted " + name + " that is not public is not implemented", coord)
     definition.defaulted_copies[name] = coord
+    if definition.access != "public":
+        definition.defaulted_copy_access[name] = definition.access
     if nonthrowing:
         definition.nonthrowing_copies.add(name)
+
+
+def restricted(definition, assignment):
+    """Whether a defaulted copy or move of this kind is not public."""
+    kind = "assignment" if assignment else "constructor"
+    return any([name.endswith(kind) for name in definition.defaulted_copy_access])
+
+
+def accessible(definition, owner, name, inherited):
+    """[class.copy.ctor]/10: whether the class can use this function of `owner`, the class of a base or of a member."""
+    from pcc.frontends.cpp.inheritance import member_accessible
+    access = owner.definition.defaulted_copy_access.get(name)
+    named = definition.dtype if inherited else owner
+    return access is None or member_accessible(definition.scope, owner, access, named, named)
 
 
 def copy_constructor_deleted(definition):

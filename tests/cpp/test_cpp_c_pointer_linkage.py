@@ -71,7 +71,6 @@ INVALID = (
 )
 
 UNSUPPORTED = (
-    'extern "C" int f(...);',
 )
 
 

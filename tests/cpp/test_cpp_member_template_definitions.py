@@ -145,7 +145,7 @@ INVALID = (
 GAPS = (
     ('template<class T>struct M{template<class U>int f(U);};template<>template<>int M<int>::f(long){return 1;}', 'cpp.unsupported.explicit-specialization'),
     ('struct M{template<class T>int f(T){return 1;}template<>int f(int){return 2;}};', 'cpp.unsupported.templates'),
-    ('struct M{template<class T>M(T);};template<>M::M(int){}', 'cpp.unsupported.member-templates'),
+    ('struct M{template<class T>M(T);};template<>M::M(int){}', 'cpp.unsupported.explicit-specialization'),
 )
 
 

@@ -79,6 +79,9 @@ ADMITTED = (
     'struct P{int a,b;};struct Q{P p[2];int c;};int f(){Q q={{1,2},3};return q.c;}',
     'struct P{int a,b;};struct Q{P p;int c;};int f(P p){Q q={p,3};return q.c;}',
     'struct P{int a,b;};int f(){P p[2]={1,2,3};return p[1].a;}',
+    'struct P{int a,b;};int f(){P p[]={1,2,3};static_assert(sizeof(p)==2*sizeof(P),"");return p[1].a;}',
+    'struct P{int a;};int f(){P p[]={1,2};return p[1].a;}',
+    'int f(){char a[][3]={"xy","z"};static_assert(sizeof(a)==6,"");return sizeof a;}',
     'int f(){int a[2][3]={{1,2},3,4};return a[1][0];}',
     'struct E{};struct S{E e;int x;};int f(){S s{{},42};return s.x;}',
     'int f(){char a[3]="xy";return a[2];}',
@@ -120,10 +123,7 @@ INVALID = (
     ('struct P{int a;};int f(){const P q[2];return 0;}', 'cpp.unsupported.class-array-lifetime'),
 )
 GAPS = (
-    ('struct P{int a,b;};int f(){P p[]={1,2,3,4};return p[1].a;}', 'cpp.unsupported.array-brace-elision'),
     ('int f(){char a[]=("xy");return 0;}', 'cpp.unsupported.array-bound-deduction'),
-    ('int f(){char a[][3]={"xy","z"};return sizeof a;}', 'cpp.unsupported.array-brace-elision'),
-    ('struct P{int a;};int f(){P p[]={1,2};return p[1].a;}', 'cpp.unsupported.array-brace-elision'),
 )
 
 

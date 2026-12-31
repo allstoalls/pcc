@@ -28,7 +28,8 @@ from pcc.frontends.cpp.lowered_unit import required_fact
 from pcc.frontends.cpp.objects import static_initializer, static_value, zero_initializer
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.types import (
-    ConstType, PointerType, ReferenceType, array_type, is_enum_type, pointer_type, qualify_const, unqualified,
+    ConstType, PointerType, ReferenceType, array_type, is_enum_type, member_pointer_type, pointer_type, qualify_const,
+    unqualified,
 )
 
 
@@ -39,14 +40,15 @@ def storage_first(parser):
     return parser._peek()
 
 
-def separate_declarators(parser, start):
+def separate_declarators(parser, start, first=None):
     """Read `static T a = x, b = y;` as `static T a = x; static T b = y;`.
 
     [dcl.decl]/3: each init-declarator is analyzed as if it was in a declaration by itself. The specifiers are
-    the tokens from `start` to the declarator ahead. One that defines a class has no such second reading.
+    the tokens from `start` to `first`, or to the declarator ahead. One that defines a class has no such second
+    reading.
     """
-    tokens, first = parser.cursor.tokens, parser.cursor.position
-    specifiers, depth, index = tokens[start:first], 0, first
+    tokens, index = parser.cursor.tokens, parser.cursor.position
+    specifiers, depth = tokens[start:index if first is None else first], 0
     if any([token.value in ('{', 'struct', 'class', 'union', 'enum') for token in specifiers]):
         return
     while tokens[index].kind != 'EOF':
@@ -63,10 +65,11 @@ def separate_declarators(parser, start):
     parser.cursor.tokens = [*tokens[:index], type(comma)(comma.kind, ';', comma.coord), *specifiers, *tokens[index + 1:]]
 
 
-def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=False):
+def declare(parser, keyword=None, *, for_init=False, constexpr=False, constant=False, start=None):
     if keyword is None:
         keyword = parser._expect('static')
-    start = parser.cursor.position - 1
+    if start is None:
+        start = parser.cursor.position - 1  # Otherwise where the specifiers that the caller took begin.
     # A constructor can be bound lazily while a calling function is active.
     # Its member owner, not the caller's current_function, owns this storage.
     owner = parser.member_function or parser.current_function
@@ -139,8 +142,7 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
         _check_shared(parser, owner, name, dtype, constexpr)
     if constexpr and array_type(dtype):
         from pcc.frontends.cpp.block_constexpr import array_object
-        declaration = array_object(parser, name, dtype, parser._fresh_projection_name('__pcc_cpp_static_'))
-        parser.scope.names[name.value].jump_entry = 'static'
+        declaration = array_object(parser, name, dtype, parser._fresh_projection_name('__pcc_cpp_static_'), 'static')
         parser._expect(';')
         declaration.storage = storage
         return _share(parser, owner, name, declaration) if shared else declaration
@@ -149,13 +151,18 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
         declaration = declare(parser, name, dtype, for_init=for_init)
         declaration.storage = storage
         return _share(parser, owner, name, declaration) if shared else declaration
+    if isinstance(dtype, ReferenceType) and constexpr and not thread:
+        from pcc.frontends.cpp.block_constexpr import reference
+        declaration = reference(parser, name, dtype)
+        parser.scope.names[name.value].jump_entry = 'static'
+        parser._expect(';')
+        return declaration
     if isinstance(dtype, ReferenceType):
         raise CppDiagnostic('cpp.unsupported.references',
                             'static reference initialization is not implemented', name.coord)
     if constexpr and is_class_type(dtype) and not thread:
         from pcc.frontends.cpp.block_constexpr import class_object
-        declaration = class_object(parser, name, dtype, parser._fresh_projection_name('__pcc_cpp_static_'))
-        parser.scope.names[name.value].jump_entry = 'static'
+        declaration = class_object(parser, name, dtype, parser._fresh_projection_name('__pcc_cpp_static_'), 'static')
         parser._expect(';')
         declaration.storage = storage
         return _share(parser, owner, name, declaration) if shared else declaration
@@ -168,7 +175,8 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
             raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
                                 'a thread_local class object is not implemented', name.coord)
         return _class_object(parser, name, dtype)
-    if not (parser.types.arithmetic_operand(dtype) or is_enum_type(dtype) or pointer_type(dtype)):
+    if not (parser.types.arithmetic_operand(dtype) or is_enum_type(dtype) or pointer_type(dtype)
+            or member_pointer_type(dtype)):
         raise CppDiagnostic('cpp.unsupported.static-initialization-analysis',
                             'local statics currently require scalar, array or trivial class objects', name.coord)
     parser._check_object_type(dtype, name.coord)
@@ -178,7 +186,7 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
         name.value, 'value', name.coord, dtype=dtype,
         c_name=parser._fresh_projection_name('__pcc_cpp_static_'),
     ))
-    symbol.thread_local = thread
+    symbol.thread_local, symbol.jump_entry = thread, 'static'
     proof = None
     if constexpr:
         from pcc.frontends.cpp.block_constexpr import initializer as constant_initializer
@@ -230,7 +238,6 @@ def _constant(parser, owner, dtype, storage, *, for_init, constexpr, thread):
         raise CppDiagnostic(code, 'multiple static init-declarators are not implemented', parser._peek().coord)
     parser._expect(';')
     symbol.initialization_complete = True
-    symbol.jump_entry = 'static'
     if isinstance(dtype, ConstType) and proof is not None:
         symbol.constant_fact = proof
     parser.lowered.publish(symbol, initializer)
@@ -257,7 +264,9 @@ def _share(parser, owner, name, declaration):
     """The object that every unit defining `owner` shares; its block declares nothing."""
     symbol = parser.scope.names[name.value]
     from pcc.frontends.cpp.local_static_objects import shared_name
-    symbol.c_name = '_Z' + shared_name(owner, name.value)
+    private, symbol.c_name = symbol.c_name, '_Z' + shared_name(owner, name.value)
+    if declaration.init is not None:
+        _SelfReferences(private, symbol.c_name).visit(declaration.init)
     parser.lowered.publish(symbol, declaration.init)
     parser.function_projection_names.add(symbol.c_name)
     announced = parser._decl(symbol.c_name, symbol.dtype, name.coord)
@@ -272,6 +281,17 @@ def _share(parser, owner, name, declaration):
         definition.storage = thread
     parser.inline_constant_objects.append(definition)
     return c_ast.EmptyStatement(name.coord)
+
+
+class _SelfReferences(c_ast.NodeVisitor):
+    """Give the object its shared name where its own initializer names it."""
+
+    def __init__(self, private, shared):
+        self.private, self.shared = private, shared
+
+    def visit_ID(self, node):
+        if node.name == self.private:
+            node.name = self.shared
 
 
 def _class_object(parser, name, dtype):

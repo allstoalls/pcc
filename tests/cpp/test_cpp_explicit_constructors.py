@@ -133,10 +133,6 @@ INVALID = (
      "int f(){int n=1;S s={&n};return 0;}", "cpp.narrowing-conversion"),
 )
 
-DEFERRED = (
-    ("constexpr-ctor-without-definition", "struct S{constexpr S(int);int n;};",
-     "cpp.unsupported.classes"),
-)
 
 
 @pytest.mark.parametrize("name,units", PROGRAMS, ids=[row[0] for row in PROGRAMS])
@@ -202,11 +198,4 @@ def test_invalid_explicit_constructor_stops_before_emission(name, source, code, 
     monkeypatch.setattr(owned_object_emit, "emit_owned_object", forbidden)
     with pytest.raises(CppDiagnostic) as error:
         compile_host_cpp(((name + ".cpp", source),))
-    assert error.value.code == code
-
-
-@pytest.mark.parametrize("name,source,code", DEFERRED, ids=[row[0] for row in DEFERRED])
-def test_explicit_constructor_unowned_domains_remain_explicit(name, source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(source)
     assert error.value.code == code

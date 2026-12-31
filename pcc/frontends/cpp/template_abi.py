@@ -6,8 +6,9 @@ into template declarations or erase their dependent parameter identity.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ArrayType, FunctionType, MemberPointerType, PointerType, ReferenceType, _mangle_type, _substitution,
-    qualifier_code, unqualified,
+    ArrayType, FunctionType, MemberPointerType, PlaceholderType, PointerType, ReferenceType, Substitutions, _mangle_type,
+    _substitution,
+    function_code, in_function, qualifier_code, unqualified,
 )
 
 
@@ -43,12 +44,16 @@ def mangle_function_arguments(parameters, arguments, substitutions, private=Fals
         opening(index)
         if isinstance(argument, VALUE_ARGUMENTS):
             parameter = parameters[index] if index < len(parameters) else None
-            if (overloadable and isinstance(parameter, ValueParameter) and dependent(parameter.dtype)
-                    and not ends):
+            if (overloadable and isinstance(parameter, ValueParameter)
+                    and (dependent(parameter.dtype) or parameter.names_alias) and not ends):
                 # The declaration's type can be substituted again in later
                 # arguments, the return type and the function parameters.
+                known = len(substitutions)
                 parts.append('Tn' + mangle_template_type(parameter.dtype, substitutions, private))
-            parts.append(mangle_argument(argument, substitutions))
+                if not dependent(parameter.dtype):
+                    del substitutions[known:]  # A type that is written with an alias is not the same component.
+            pack = next((dtype for first, count, dtype in packs if first <= index < first + count), None)
+            parts.append(mangle_argument(argument, substitutions, overloadable or _deduced(parameter, pack)))
         else:
             parts.append(_mangle_type(argument, substitutions))
         if ends and index == ends[-1]:
@@ -56,6 +61,55 @@ def mangle_function_arguments(parameters, arguments, substitutions, private=Fals
             parts.append('E')
     opening(len(arguments))
     return ''.join(parts)
+
+
+def _deduced(parameter, pack_type):
+    """Whether the type of a value parameter has a placeholder."""
+    from pcc.frontends.cpp.placeholder_parameters import placeholder
+    return placeholder(getattr(parameter, 'dtype', pack_type)) is not None
+
+
+def mangle_class_arguments(pattern, arguments, substitutions):
+    """The arguments of a specialization of the class template `pattern`."""
+    from pcc.frontends.cpp.templates import VALUE_ARGUMENTS, mangle_argument
+    fixed = len(pattern.parameters)
+    encoded = [mangle_argument(argument, substitutions, _deduced(
+        pattern.parameters[index] if index < fixed else None, getattr(pattern, 'pack_type', None)))
+               if isinstance(argument, VALUE_ARGUMENTS) else _mangle_type(argument, substitutions)
+               for index, argument in enumerate(arguments)]
+    if getattr(pattern, 'variadic', False):
+        return ''.join(encoded[:fixed]) + 'J' + ''.join(encoded[fixed:]) + 'E'
+    return ''.join(encoded)
+
+
+def mangle_address_argument(argument, substitutions, exact):
+    """The address of an object, function or member, or what a reference parameter names (Itanium 5.1.5.4).
+
+    An array that decays is the subobject `&array[0]`, so that it differs from the address of the array.
+    """
+    symbol, dtype = argument.symbol, argument.dtype
+    reference = isinstance(dtype, ReferenceType)
+
+    def named():
+        return 'L' + mangle_function_argument(symbol, substitutions) + 'E'
+    if isinstance(dtype, PointerType) and isinstance(unqualified(symbol.dtype), ArrayType) and symbol.kind == 'value' and (
+            not isinstance(unqualified(dtype.pointee), ArrayType)
+            or unqualified(symbol.dtype).element == unqualified(dtype.pointee)):
+        return 'Xadso' + _mangle_type(dtype.pointee, substitutions) + named() + 'EE'
+    if exact and _converted(symbol, dtype):
+        conversion = 'cv' + _mangle_type(dtype, substitutions)
+        return 'X' + conversion + ('' if reference else 'ad') + named() + 'E'
+    return named() if reference else 'Xad' + named() + 'E'
+
+
+def _converted(symbol, dtype):
+    """Whether the parameter's type is not exactly that of what it designates."""
+    if isinstance(dtype, MemberPointerType):
+        return (isinstance(dtype.function, FunctionType) and bool(symbol.nonthrowing) != bool(dtype.function.nothrow))
+    target = dtype.referent if isinstance(dtype, ReferenceType) else dtype.pointee
+    if isinstance(unqualified(target), FunctionType):
+        return bool(symbol.nonthrowing) != bool(unqualified(target).nothrow)
+    return target != symbol.dtype
 
 
 def mangle_function_argument(symbol, substitutions):
@@ -68,17 +122,25 @@ def mangle_function_argument(symbol, substitutions):
     from pcc.frontends.cpp.templates import mangle_instance
     from pcc.frontends.cpp.types import mangle_function
     owner = getattr(symbol, 'class_owner', None)
+    if symbol.kind == 'member':
+        from pcc.frontends.cpp.members import mangle_data_member
+        return mangle_data_member(owner, symbol.name, substitutions)
+    if symbol.kind == 'value':
+        from pcc.frontends.cpp.object_arguments import encoding
+        return encoding(symbol, substitutions)
     origin = getattr(symbol, 'template_origin', None)
     if symbol.language_linkage == 'C':
         return '_Z' + str(len(symbol.name)) + symbol.name
     if origin is not None and origin.template_parameters:
         encode = mangle_instance if owner is None else mangle_member_instance
-        return encode(origin, symbol.template_arguments, substitutions)
+        return in_function(substitutions, lambda: encode(origin, symbol.template_arguments, substitutions))
     if owner is not None:
-        return mangle_member(owner, symbol.name, symbol.parameters, symbol.method_const, symbol.variadic, substitutions,
-                             reference=symbol.method_ref_qualifier)
-    return mangle_function(symbol.name, symbol.parameters, symbol.owner.namespace_path(), symbol.variadic,
-                           symbol.internal_linkage, substitutions)
+        return in_function(substitutions, lambda: mangle_member(
+            owner, symbol.name, symbol.parameters, symbol.method_const, symbol.variadic, substitutions,
+            reference=symbol.method_ref_qualifier))
+    return in_function(substitutions, lambda: mangle_function(
+        symbol.name, symbol.parameters, symbol.owner.namespace_path(), symbol.variadic, symbol.internal_linkage,
+        substitutions))
 
 
 def mangle_template_type(dtype, substitutions, private=False):
@@ -92,15 +154,15 @@ def mangle_template_type(dtype, substitutions, private=False):
         ArrayBoundParameter, TypeParameter, ValueParameter, VALUE_ARGUMENTS, mangle_argument, type_key,
     )
     if isinstance(dtype, VALUE_ARGUMENTS):
-        return mangle_argument(dtype, [] if substitutions is None else substitutions)
+        return mangle_argument(dtype, Substitutions() if substitutions is None else substitutions)
     if isinstance(dtype, ValueParameter):
         return 'X' + ('T_' if dtype.index == 0 else 'T' + str(dtype.index - 1) + '_') + 'E'
     if getattr(dtype, 'cpp_pack_expansion', False) and (
             isinstance(dtype.pattern, ValueParameter) or getattr(dtype.pattern, 'cpp_retained_argument', False)):
         return 'Xsp' + mangle_template_type(dtype.pattern, substitutions, private)[1:]
     from pcc.frontends.cpp.templates import dependent, Pattern
-    if not dependent(dtype) and not isinstance(dtype, Pattern):
-        return _mangle_type(dtype, [] if substitutions is None else substitutions)
+    if not dependent(dtype) and not isinstance(dtype, Pattern) or isinstance(dtype, PlaceholderType):
+        return _mangle_type(dtype, Substitutions() if substitutions is None else substitutions)
     kept_type = getattr(dtype, 'cpp_retained_type', False)
     if private:
         if (kept_type or getattr(dtype, 'cpp_retained_argument', False)
@@ -117,12 +179,24 @@ def mangle_template_type(dtype, substitutions, private=False):
         key = None if substitutions is None else ('template-encoding', mangle_template_type(dtype, None))
     complete = substitutions is None
     if complete:
-        substitutions = []
+        substitutions = Substitutions()
     elif key in substitutions:
         return _substitution(substitutions.index(key))
 
     def encode(part):
         return mangle_template_type(part, None if complete else substitutions, private)
+
+    def member_prefix(part):
+        """The class `part` before `::name`. As the reference compiler does, `T::a` here is no repetition of the type `T::a`."""
+        if not getattr(part, 'cpp_template_member_type_pattern', False) or part.arguments is not None:
+            encoded = encode(part)
+            return encoded[1:-1] if encoded.startswith('N') else encoded  # One nested-name holds the whole prefix.
+        key = ('member-prefix', mangle_template_type(part, None, private))
+        if key in substitutions:
+            return _substitution(substitutions.index(key))
+        encoded = member_prefix(part.owner) + str(len(part.name)) + part.name
+        substitutions.append(key)
+        return encoded
     if getattr(dtype, 'cpp_pack_expansion', False):
         encoded = 'Dp' + encode(dtype.pattern)
     elif kept_type:
@@ -134,31 +208,35 @@ def mangle_template_type(dtype, substitutions, private=False):
     elif not isinstance(dtype, ArrayType) and qualifier_code(dtype):
         encoded = qualifier_code(dtype) + encode(unqualified(dtype))
     elif isinstance(dtype, FunctionType):
-        encoded = ('F' + encode(dtype.result)
-                   + (''.join(encode(p) for p in dtype.parameters) or 'v') + 'E')
+        encoded = function_code(dtype, encode, None if complete else substitutions)
     elif isinstance(dtype, MemberPointerType):
-        encoded = 'M' + encode(dtype.owner)
-        function, member_key = dtype.function, ('const-member-function', dtype.function)
-        if not dtype.const:
-            encoded += encode(function)
-        elif not complete and member_key in substitutions:
-            encoded += _substitution(substitutions.index(member_key))
-        else:  # Itanium 5.1.5.3: the qualifiers belong to the function type.
-            encoded += 'KF' + encode(function.result) + (''.join(encode(p) for p in function.parameters) or 'v') + 'E'
-            substitutions.append(member_key)
+        encoded = 'M' + encode(dtype.owner) + encode(dtype.member)
     elif isinstance(dtype, PointerType):
         encoded = 'P' + encode(dtype.pointee)
     elif isinstance(dtype, ArrayType) and isinstance(dtype.bound, ArrayBoundParameter):
         # The dimension is an expression, which is no substitution candidate.
         index = dtype.bound.parameter.index
         encoded = 'A' + ('T_' if index == 0 else 'T' + str(index - 1) + '_') + '_' + encode(dtype.element)
+    elif isinstance(dtype, ArrayType) and getattr(dtype.bound, 'cpp_retained_argument', False):
+        if private:
+            bound = encode(dtype.bound)
+        else:
+            from pcc.frontends.cpp.expression_abi import encode_bound
+            bound = encode_bound(dtype.bound, None if complete else substitutions)
+        encoded = 'A' + bound + '_' + encode(dtype.element)
     elif isinstance(dtype, ArrayType) and (dtype.bound is None or isinstance(dtype.bound, int)):
         encoded = 'A' + ('' if dtype.bound is None else str(dtype.bound)) + '_' + encode(dtype.element)
     elif getattr(dtype, 'cpp_template_member_type_pattern', False):
-        owner = encode(dtype.owner)
-        if owner.startswith('N'):  # one nested-name holds the whole prefix
-            owner = owner[1:-1]
-        encoded = 'N' + owner + str(len(dtype.name)) + dtype.name + 'E'
+        prefix_key = ('member-template-prefix', mangle_template_type(dtype.owner, None, private), dtype.name)
+        if dtype.arguments is not None and prefix_key in substitutions:
+            encoded = _substitution(substitutions.index(prefix_key))
+        else:
+            encoded = member_prefix(dtype.owner) + str(len(dtype.name)) + dtype.name
+            if dtype.arguments is not None:
+                substitutions.append(prefix_key)
+        if dtype.arguments is not None:
+            encoded += expression_abi.encode_arguments(dtype.arguments, Substitutions() if complete else substitutions)
+        encoded = 'N' + encoded + 'E'
     elif getattr(dtype, 'cpp_template_id_pattern', False):
         parts = dtype.symbol.dtype.qualified_name
         namespaces = parts[:-1]

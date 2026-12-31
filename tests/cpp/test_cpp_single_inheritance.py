@@ -104,6 +104,11 @@ PROGRAMS = {
     "base-copy-from-derived":
         "struct B{int x;B(int v){x=v;}B(const B&o){x=o.x+1;}};struct D:B{D(int v):B(v){}D(const D&o):B(o){}};"
         "int main(){D a(41);D b(a);return b.x;}",
+    "empty-base-and-first-member-of-one-type":
+        "struct E{};struct D:E{E e;int y;};int main(){D d;E*b=&d;d.y=34;return sizeof(D)==8&&b!=&d.e?d.y+8:1;}",
+    "two-empty-bases-of-one-type":
+        "struct A{};struct B:A{};struct C:A{};struct D:B,C{int x;};"
+        "int main(){D d;B*b=&d;C*c=&d;A*p=b;A*q=c;d.x=38;return p!=q?d.x+sizeof(D):1;}",
 }
 EXPECTED = {
     "empty-base-optimization": 41,
@@ -120,10 +125,6 @@ INVALID = {
     "incomplete-base": ("struct B;struct D:B{};", "cpp.incomplete-class"),
     "private-base-constructor": ("class B{B(){}};struct D:B{D(){}};", "cpp.member-access"),
     "duplicate-base-initializer": ("struct B{B(int){}};struct D:B{D():B(1),B(2){}};", "cpp.duplicate-member-initializer"),
-}
-GAPS = {
-    "empty-base-at-member-address": "struct E{};struct D:E{E e;int y;};",
-    "two-empty-bases-at-one-address": "struct A{};struct B:A{};struct C:A{};struct D:B,C{int x;};",
 }
 
 
@@ -180,13 +181,6 @@ def test_failure_of_the_first_base_destroys_nothing():
     assert "_ZN1DC1Ev" in lower("#include <new>\n" + source + "void f(){ long long raw[4]; new(raw) D(); }")
 
 
-@pytest.mark.parametrize("name", GAPS)
-def test_unmodeled_inheritance_keeps_an_explicit_capability_code(name):
-    with pytest.raises(CppDiagnostic) as caught:
-        lower(GAPS[name])
-    assert caught.value.code == "cpp.unsupported.base-classes"
-
-
 def oracle():
     compiler = shutil.which(os.environ.get("PCC_CPP_ORACLE", "clang++"))
     assert compiler, "explicit C++17 oracle unavailable; set PCC_CPP_ORACLE"
@@ -216,11 +210,11 @@ def test_inheritance_originals_execute_against_explicit_cpp17_reference(name, tm
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("name", [*INVALID, *GAPS])
-def test_explicit_reference_rejects_invalid_and_accepts_gap_originals(name, tmp_path):
-    source = INVALID[name][0] if name in INVALID else GAPS[name]
+@pytest.mark.parametrize("name", INVALID)
+def test_explicit_reference_rejects_invalid_originals(name, tmp_path):
+    source = INVALID[name][0]
     unit = tmp_path / "original.cpp"
     unit.write_text(source)
     result = subprocess.run([oracle(), "-std=c++17", "-pedantic-errors", "-fsyntax-only", str(unit)],
                             capture_output=True, timeout=30)
-    assert (result.returncode != 0) == (name in INVALID), result.stderr
+    assert result.returncode != 0, result.stderr

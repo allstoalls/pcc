@@ -315,6 +315,17 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('projections-to-members', 875123, r'''
+#include <algorithm>
+struct P { int a, b; };
+int cpp_test_entry() {
+  P p[3] = {{2, 7}, {1, 8}, {3, 5}};
+  std::ranges::sort(p, {}, &P::a);
+  int r = p[0].b * 100 + p[1].b * 10 + p[2].b;
+  std::ranges::sort(p, std::ranges::greater{}, &P::b);
+  return r * 1000 + p[0].a * 100 + p[1].a * 10 + p[2].a;
+}
+'''),
     ('iterators-and-function-objects', 285330932, r'''
 #include <iterator>
 #include <string>
@@ -387,7 +398,6 @@ INVALID = (
 )
 GAPS = (
     ('#include <ranges>\nint main() { int n = 0; for (int x : std::views::iota(1, 3)) n += x; return n; }', 'cpp.not-a-namespace'),
-    ('#include <algorithm>\nstruct P { int a; };\nint main() { P p[2] = {{2}, {1}}; std::ranges::sort(p, {}, &P::a); return p[0].a; }', 'cpp.unsupported.member-pointers'),
 )
 
 

@@ -364,14 +364,14 @@ def _declared_nonthrowing(parser, callee):
         return True  # Every overrider makes the promise of the function that it overrides.
     return isinstance(callee, c_ast.ID) and (
         callee.name in parser.nonthrowing_functions or callee.name in ("memcpy", "memmove", "memset", "memcmp", "strlen")
-        or callee.name.startswith(("__builtin_", "__atomic_")))
+        or callee.name.startswith(("__builtin_", "__atomic_", "__sync_")))
 
 
 def _nonthrowing_callee(parser, callee):
     if not isinstance(callee, c_ast.ID):
         return False
     return (callee.name in parser.nonthrowing_functions or callee.name in NONTHROWING
-            or callee.name.startswith(("__builtin_", "__atomic_")))
+            or callee.name.startswith(("__builtin_", "__atomic_", "__sync_")))
 
 
 def calls_nonthrowing(parser, body):

@@ -101,7 +101,6 @@ INVALID = (
 )
 GAPS = (
     ('struct S { union { int a; union { int b = 2; char c; }; }; };', 'cpp.unsupported.classes'),
-    ('struct S { union { int a = 5; long b; } u; };', 'cpp.unsupported.classes'),
     ('int f() { union { int a = 5; long b; }; return a; }', 'cpp.unsupported.classes'),
 )
 

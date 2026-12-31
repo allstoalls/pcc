@@ -148,7 +148,7 @@ def rank(initializer, destination, types, *, user_conversions=True, excluded=Non
     if dtype.definition.aggregate:
         return USER_CONVERSION if _aggregate_accepts(dtype, clauses, types, initializer.coord) else None
     constructors = dtype.definition.constructors.overloads
-    if not clauses and (not constructors or dtype.definition.standard_aggregate
+    if not clauses and (not constructors or dtype.definition.aggregate
                         or any(not candidate.parameters for candidate in constructors)):
         return USER_CONVERSION  # Without a declared constructor, the implicit one.
     try:
@@ -185,18 +185,43 @@ def _string_for(clause, dtype):
 
 def _aggregate_accepts(dtype, clauses, types, coord):
     """[over.ics.list]/7: whether aggregate initialization from these clauses is possible."""
-    members = dtype.definition.members[:1] if dtype.is_union else dtype.definition.members
-    if len(clauses) > len(members):
-        if any(array_type(member.dtype) or is_class_type(member.dtype) for member in members):
-            unsupported(coord, "an argument list that leaves out the braces of a subaggregate is not implemented")
-        return False
-    for clause, member in zip(clauses, members):
-        if array_type(member.dtype) or is_class_type(member.dtype) and not isinstance(clause, ListInitializer) and (
-                _clause_rank(clause, member.dtype, types) is None):
-            unsupported(coord, "an argument list that initializes this subaggregate is not implemented")
-        if _clause_rank(clause, member.dtype, types) is None:
-            return False
-    return True
+    return clauses_after(dtype, clauses, 0, types, coord) == len(clauses)
+
+
+def clauses_after(dtype, clauses, index, types, coord):
+    """The index after the clauses that the elements of this aggregate take, or None ([dcl.init.aggr]/12-16)."""
+    if array_type(dtype):
+        if type(dtype.bound) is not int:
+            unsupported(coord, "a list for an array of unknown bound is not implemented")
+        elements = [dtype.element] * min(dtype.bound, len(clauses) - index)
+    else:
+        members = dtype.definition.members[:1] if dtype.is_union else dtype.definition.elements
+        elements = [member.dtype for member in members]
+    for element in elements:
+        if index == len(clauses):
+            break
+        clause, plain = clauses[index], unqualified(element)
+        if element_accepts(clause, element, types, coord):
+            index += 1
+        elif isinstance(clause, ListInitializer) or not (
+                array_type(plain) or is_class_type(plain) and _complete(plain, coord) and plain.definition.aggregate):
+            return None
+        else:  # The braces of a subaggregate can be left out.
+            index = clauses_after(plain, clauses, index, types, coord)
+            if index is None:
+                return None
+    return index
+
+
+def element_accepts(clause, dtype, types, coord):
+    """Whether this one clause can initialize the whole element."""
+    if not array_type(dtype):
+        return _clause_rank(clause, dtype, types) is not None
+    if isinstance(clause, ListInitializer):
+        if len(clause.clauses) != 1 or not _string_for(clause.clauses[0], dtype):
+            return _aggregate_accepts(dtype, clause.clauses, types, coord)
+        clause = clause.clauses[0]
+    return _string_for(clause, dtype) and clause.dtype.bound <= dtype.bound
 
 
 def deduction_pairs(parameter, source):

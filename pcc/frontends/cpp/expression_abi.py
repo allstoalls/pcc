@@ -14,12 +14,16 @@ arguments keep their tokens. This module reads those tokens, and the operand of
 depend on a parameter are encoded as they are written.
 
 An expression without a dependent operand has another encoding, which names the
-function or object that it finds. Only literals, sizes, enumerators and constants
-have it here. Other forms are diagnosed. The caller gives functions that no other
+function or object that it finds. Only literals, sizes, enumerators, constants
+and a call of a function that is not overloaded have it here. Other forms are
+diagnosed. The caller gives functions that no other
 unit can refer to a private name instead.
 """
+from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import TYPE_WORDS, encode_scoped_name, is_enum_type, qualifier_code, unqualified
+from pcc.frontends.cpp.types import (
+    TYPE_WORDS, ReferenceType, Substitutions, encode_scoped_name, is_enum_type, qualifier_code, unqualified,
+)
 
 _BINARY = (
     (("||", "oo"),), (("&&", "aa"),), (("|", "or"),), (("^", "eo"),), (("&", "an"),),
@@ -50,6 +54,26 @@ class _Node:
         self.kind, self.coord, self.value, self.operands = kind, coord, value, tuple(operands)
         self.dependent, self.typed = dependent, typed
         self.parenthesized = False
+        self.functions = None  # The overload set that this name finds in the template.
+        self.dtype = None  # The type of the value where the tokens before a member need not be read for it.
+        self.tokens = None  # The indices of the first token of this name and of the one after it.
+        self.arity = 2  # The number of arguments in the call of this name, which selects the code of an operator.
+
+
+def _names_parameter(node):
+    """Whether the type or the value of the expression depends on a template parameter, not only on function parameters."""
+    if node.typed or node.kind == "member":
+        return node.typed or _names_parameter(node.value[0])
+    if node.kind in ("operator", "list", "conversion"):
+        return any(map(_names_parameter, node.operands))
+    return node.dependent and node.kind not in ("operand", "this")
+
+
+class _ConversionName:
+    """The name `operator T` of a conversion function."""
+
+    def __init__(self, dtype):
+        self.dtype = dtype
 
 
 def _operator(code, coord, operands, typed=None):
@@ -83,12 +107,19 @@ def _type_node(dtype, coord):
     return _Node("type", coord, dtype, (), named, named)
 
 
+def _value_type_node(dtype, coord):
+    """The type of the value of a cast, as in the names of the reference compiler: no reference, and `int` for `const int`."""
+    dtype = dtype.referent if isinstance(dtype, ReferenceType) else dtype
+    return _type_node(dtype if is_dependent(dtype) or is_class_type(dtype) else unqualified(dtype), coord)
+
+
 def signature_scope(kept):
     """The scope in which each name of these tokens stands for what it means in the signature."""
     from pcc.frontends.cpp.retained_class_templates import parameter_scope
     from pcc.frontends.cpp.sema import Symbol
     if kept.encoding_scope is None:
         scope = parameter_scope(kept.scope, kept.parameters, kept.parameters)
+        scope.unchecked_access = True  # The declaration has checked it.
         for position, operand in enumerate(kept.operands):
             if operand is not None:
                 symbol = Symbol(operand.name, "value", operand.coord, dtype=operand.dtype, c_name=operand.name)
@@ -98,12 +129,12 @@ def signature_scope(kept):
     return kept.encoding_scope
 
 
-def _read(parser, tokens, scope, parameters, serial, parse):
+def _read(parser, tokens, scope, parameters, serial, parse, operands=()):
     from pcc.frontends.cpp.retained_class_templates import enter, leave
     saved = enter(parser, tokens, scope, scope, serial)
     try:
         parser.encoding_signature = True
-        parser.signature_parameters = tuple(parameters), scope
+        parser.signature_parameters = tuple(parameters), scope, *operands
         parser.dependent_member_types = parser.function_template_type_patterns = True
         parser.class_array_alias = True
         result = parse(parser)
@@ -124,7 +155,7 @@ def expanded_type(kept):
         return kept
     if kept.encoding is None:
         kept.encoding = _read(kept.parser, kept.tokens, signature_scope(kept), kept.parameters, kept.serial,
-                              lambda parser: parser._type(check_lowering=False))
+                              lambda parser: parser._type(check_lowering=False), kept.operands)
     return kept.encoding
 
 
@@ -137,19 +168,35 @@ def _expression_of(kept):
             if attribute_end(kept.tokens, 0) != len(kept.tokens):
                 _unsupported(kept.coord, "the symbol name of a member type of this decltype is not implemented")
         kept.encoding = _read(kept.parser, tokens, signature_scope(kept), kept.parameters, kept.serial,
-                              lambda parser: getattr(_Reader(parser), "comma" if is_decltype(kept) else "conditional")())
+                              lambda parser: getattr(_Reader(parser), "comma" if is_decltype(kept) else "conditional")(),
+                              kept.operands)
     return kept.encoding
 
 
 def encode_decltype(kept, substitutions):
     node = _expression_of(kept)
-    code = "Dt" if not node.parenthesized and node.kind in ("name", "member", "operand") else "DT"
+    code = "Dt" if not node.parenthesized and node.kind in ("name", "member", "operand", "parameter") else "DT"
     return code + _encode(node, substitutions) + "E"
+
+
+def template_level(parser):
+    """`name<arguments>` at the cursor, of a member template that is unknown here, as in `typename T::template name<int>`."""
+    return _Reader(parser)._level(template=True)
+
+
+def encode_arguments(arguments, substitutions):
+    """The arguments of such a member template."""
+    return "I" + "".join([_encode_as_argument(argument, substitutions) for argument in arguments]) + "E"
 
 
 def encode_argument(kept, substitutions):
     """A value argument of a template-id."""
     return _encode_as_argument(_expression_of(kept), substitutions)
+
+
+def encode_bound(kept, substitutions):
+    """An array bound, which is an expression without the marks of an argument."""
+    return _encode(_expression_of(kept), substitutions)
 
 
 def omitted_argument(omitted, arguments):
@@ -190,8 +237,10 @@ def _dependent_parameters(parameters, arguments):
 
 def enter_alias(parser, pattern, arguments, scope):
     """Go on in the type-id of an alias template, whose parameters now stand for `arguments`."""
+    from pcc.frontends.cpp.variadic_templates import element_parameters
     parser.encoding_signature = True
-    parser.signature_parameters = tuple(_dependent_parameters(pattern.parameters, arguments)), scope
+    parser.signature_parameters = tuple(
+        _dependent_parameters(element_parameters(pattern, len(arguments)), arguments)), scope
 
 
 def _encode(node, substitutions):
@@ -212,18 +261,21 @@ def _encode(node, substitutions):
         return "T_" if node.value == 0 else "T" + str(node.value - 1) + "_"
     if kind == "operand":
         position, qualifiers = node.value
-        return "fp" + qualifiers + ("" if position == 0 else str(position - 1)) + "_"
+        nesting = 0 if substitutions is None else substitutions.nesting
+        return ("fp" if nesting < 1 else "fL" + str(nesting - 1) + "p") + qualifiers + ("" if position == 0 else str(position - 1)) + "_"
     if kind == "this":
         return "fpT"
     if kind == "object":
-        return "L_Z" + encode_scoped_name(*node.value, [] if substitutions is None else substitutions) + "E"
+        return "L_Z" + encode_scoped_name(*node.value, Substitutions() if substitutions is None else substitutions) + "E"
+    if kind == "function":
+        from pcc.frontends.cpp.template_abi import mangle_function_argument
+        return "L" + mangle_function_argument(node.value, substitutions) + "E"
     if kind == "static-member":
-        from pcc.frontends.cpp.members import mangle_member
-        owner, name = node.value
-        return "L" + mangle_member(owner, name, (), substitutions=substitutions)[:-1] + "E"
+        from pcc.frontends.cpp.members import mangle_data_member
+        return "L" + mangle_data_member(*node.value, Substitutions() if substitutions is None else substitutions) + "E"
     if kind == "member":
         owner, arrow, name = node.value
-        return ("pt" if arrow else "dt") + _encode(owner, substitutions) + _encode_level(name, substitutions)
+        return ("pt" if arrow else "dt") + _encode(owner, substitutions) + _encode_level(name, substitutions, node.arity)
     if kind == "name":
         return _encode_name(node, substitutions)
     raise AssertionError(kind)
@@ -234,18 +286,23 @@ def _encode_as_argument(node, substitutions):
     return encoded if node.kind in ("type", "literal", "object", "static-member") else "X" + encoded + "E"
 
 
-def _encode_level(level, substitutions):
+def _encode_level(level, substitutions, arity=2):
+    from pcc.frontends.cpp.template_abi import mangle_template_type
+    from pcc.frontends.cpp.types import encoded_operator
     name, arguments = level
+    if isinstance(name, _ConversionName):
+        return "oncv" + mangle_template_type(name.dtype, substitutions)
+    code = None if name.isidentifier() else encoded_operator(name, 1 if arity == 1 else 2)
+    name = str(len(name)) + name if code is None else "on" + code
     if arguments is None:
-        return str(len(name)) + name
-    return (str(len(name)) + name + "I"
-            + "".join([_encode_as_argument(argument, substitutions) for argument in arguments]) + "E")
+        return name
+    return name + encode_arguments(arguments, substitutions)
 
 
 def _encode_name(node, substitutions):
     """<unresolved-name>: the qualifiers as they are written, without a substitution of their own."""
     start, owner, levels = node.value
-    last = _encode_level(levels[-1], substitutions)
+    last = _encode_level(levels[-1], substitutions, node.arity)
     if owner is not None:
         prefix = _encode(owner, substitutions)
         if len(levels) == 1:
@@ -325,7 +382,8 @@ class _Reader:
             dtype = self._parenthesized_type()
             if dtype is not None:
                 return self._conversion(dtype, self.unary(), token.coord)
-        return self.postfix(self.primary())
+        first = parser.cursor.position
+        return self.postfix(self.primary(), first)
 
     def _parentheses(self, read):
         self.parser._expect("(")
@@ -360,7 +418,7 @@ class _Reader:
 
     @staticmethod
     def _conversion(dtype, operand, coord):
-        target = _type_node(dtype, coord)
+        target = _value_type_node(dtype, coord)
         return _operator("cv", coord, (target, operand), target.typed)
 
     def _size(self, token):
@@ -405,7 +463,7 @@ class _Reader:
         if token.value in _CASTS:
             parser.cursor.take()
             parser._expect("<")
-            target = _type_node(self._type_id(), token.coord)
+            target = _value_type_node(self._type_id(), token.coord)
             parser._expect(">")
             return _operator(_CASTS[token.value], token.coord, (target, self._parentheses(self.comma)),
                              target.typed)
@@ -450,9 +508,24 @@ class _Reader:
                 scope, symbol = symbol.namespace_scope, None
             else:
                 return False
+            if symbol.kind == "type" and self._names_member_template(symbol.dtype):
+                return False
         if symbol.kind != "type" or is_dependent(symbol.dtype):
             return False
         return parser._is_type(token)
+
+    def _names_member_template(self, dtype):
+        """Whether `C<T>::name` with a member template C of the class `dtype` is ahead, which names a value."""
+        from pcc.frontends.cpp.inheritance import find_member
+        while is_class_type(unqualified(dtype)) and self.parser._peek().kind == "ID":
+            symbol = find_member(unqualified(dtype), self.parser._peek().value)[0]
+            self._skip_level()
+            if symbol is None or not self._separator():
+                return False
+            if symbol.kind != "type":
+                return symbol.kind in ("class-template", "alias-template")
+            dtype = symbol.dtype
+        return False
 
     def _skip_level(self):
         from pcc.frontends.cpp.retained_types import arguments_end
@@ -466,14 +539,12 @@ class _Reader:
         braces = parser._peek().value == "{"
         operands = self._operands("{" if braces else "(", "}" if braces else ")")
         if not braces and len(operands) == 1:
-            return self._conversion(target.value, operands[0], coord)
-        if not braces and not operands:
-            return _Node("conversion", coord, None, (target,), target.dependent, target.dependent)
-        if not target.dependent:
-            _unsupported(coord, "the symbol name of a signature with this conversion is not implemented")
-        if braces:
-            return _Node("list", coord, "tl", (target, *operands), True, True)
-        return _Node("conversion", coord, None, (target, *operands), True, True)
+            node = self._conversion(target.value, operands[0], coord)
+        else:
+            node = _Node("list" if braces else "conversion", coord, "tl" if braces else None, (target, *operands),
+                         any([item.dependent for item in (target, *operands)]), target.dependent)
+        node.dtype = target.value
+        return node
 
     def _operands(self, opening, closing):
         parser, operands = self.parser, []
@@ -488,18 +559,16 @@ class _Reader:
         parser._expect(closing)
         return operands
 
-    def postfix(self, node):
+    def postfix(self, node, first):
+        """The calls, members and elements of `node`, which starts at the token `first`."""
         from pcc.frontends.cpp.member_pointers import operator_ahead
         while True:
             token = self.parser._peek()
             if token.value == "(":
                 node = self._call(node, token.coord)
             elif token.value in (".", "->") and not operator_ahead(self.parser):
-                self.parser.cursor.take()
-                self._next("template")
-                if not node.typed:
-                    _unsupported(token.coord, "the symbol name of a signature with this member is not implemented")
-                node = _Node("member", token.coord, (node, token.value == "->", self._level()), (), True, True)
+                owner = None if node.typed else self._class_before(node, first, token)
+                node = self._member(node, owner, self.parser.cursor.take())
             elif token.value == "[":
                 self.parser.cursor.take()
                 angle, self.angle = self.angle, False
@@ -508,18 +577,117 @@ class _Reader:
                 self.parser._expect("]")
                 node = _operator("ix", token.coord, (node, index))
             else:
-                if node.kind == "name" and not node.dependent:
+                if node.kind == "name" and not node.dependent and not (  # `(name)(arguments)`
+                        token.value == ")" and self.parser.cursor.tokens[self.parser.cursor.position + 1].value == "("):
                     _unsupported(node.coord, "the symbol name of a signature with this name is not implemented")
                 return node
 
+    def _member(self, node, owner, token):
+        """A member of `node`, whose class is `owner` unless it depends on a template parameter."""
+        from pcc.frontends.cpp.inheritance import find_member
+        self._next("template")
+        if owner is None:
+            return _Node("member", token.coord, (node, token.value == "->", self._level()), (), True, True)
+        symbol = find_member(owner, self.parser._peek().value)[0]
+        functions = symbol if symbol is not None and symbol.kind == "function" else None
+        level = self._level(functions is not None and any([
+            function.template_parameters for function in functions.overloads]))
+        named = any([argument.dependent for argument in level[1] or ()])
+        found = _Node("member", token.coord, (node, token.value == "->", level), (), node.dependent or named, named)
+        found.functions = functions
+        if functions is None and symbol is not None and node.dtype is not None:
+            found.dtype = symbol.dtype
+        return found
+
+    def _class_before(self, node, first, token):
+        """The class whose member `token` selects in the value of `node`, which starts at the token `first`."""
+        from pcc.frontends.cpp.classes import require_complete
+        from pcc.frontends.cpp.retained_class_templates import enter, leave
+        if token.value == "." and node.dtype is not None and is_class_type(unqualified(node.dtype)):
+            require_complete(unqualified(node.dtype), token.coord)
+            return unqualified(node.dtype)
+        if _names_parameter(node):
+            _unsupported(token.coord, "the symbol name of a signature with this member is not implemented")
+        parser, scope = self.parser, self.parser.scope
+        end = parser.cursor.position
+        tokens, member = parser.cursor.tokens[first:end], parser.cursor.tokens[end + 1:end + 2]
+        saved = enter(parser, tokens, scope, scope, scope.global_scope().definition_horizon)
+        parser.unevaluated_depth += 1
+        try:
+            expression = parser._expression()
+            if token.value == "->" and is_class_type(expression.dtype):
+                from pcc.frontends.cpp.operators import arrow_receiver
+                expression = arrow_receiver(parser, expression, token.coord)
+            owner = unqualified(expression.dtype)
+            if token.value == "->":
+                owner = unqualified(getattr(owner, "pointee", owner))
+        finally:
+            parser.unevaluated_depth -= 1
+            leave(parser, saved)
+        if not is_class_type(owner):
+            _unsupported(member[0].coord, "the symbol name of a signature with this member is not implemented")
+        return owner
+
     def _call(self, node, coord):
         operands = self._operands("(", ")")
+        found = self._resolved(node, operands)
+        if found is not None:
+            return _Node("list", coord, "cl", (found, *operands), any(operand.dependent for operand in operands))
         bound = node.dependent and node.value in ("ds", "pm")  # `(object.*pointer)(arguments)`
-        if not bound and (node.parenthesized or not (node.dependent or node.kind in ("name", "object")
-                                                     and any(operand.typed for operand in operands))):
-            # Overload resolution has already found the function in the template.
+        qualified = node.kind == "name" and (bool(node.value[0]) or len(node.value[2]) > 1)
+        typed = any([operand.typed for operand in operands])
+        known = node.kind == "member" and not node.typed and not typed
+        if known:  # Overload resolution has found the function, whose default arguments belong to the call.
+            known = node.functions is not None and not any([
+                len(function.parameters) > len(operands) for function in node.functions.overloads])
+        if not bound and (node.kind == "name" and node.parenthesized and not qualified
+                          or not (known or node.dependent and node.kind != "member" or node.typed or typed)):
             _unsupported(coord, "the symbol name of a signature with this call is not implemented")
+        node.arity = len(operands)
+        if known:
+            return _Node("list", coord, "cl", (node, *operands), any([item.dependent for item in (node, *operands)]))
         return _Node("list", coord, "cl", (node, *operands), True, True)
+
+    def _resolved(self, node, operands):
+        """The function that a call has already found in the template, or None.
+
+        A call with operands of known types has selected it. A name that no
+        argument-dependent lookup completes finds the only function of the set.
+        """
+        group = node.functions
+        if group is None or node.dependent or node.kind == "member":
+            return None
+        unknown = any([operand.typed for operand in operands])
+        completed = node.parenthesized or bool(node.value[0]) or len(node.value[2]) > 1
+        if len(group.overloads) == 1 and (completed or not unknown):
+            function = group.overloads[0]
+            if not function.template_parameters:
+                member = getattr(function, "class_owner", None) is not None
+                return None if member and not getattr(function, "method_static", False) else (
+                    _Node("function", node.coord, function))
+        if any(map(_names_parameter, operands)):
+            return None
+        selected = self._selected(node)
+        return None if selected is None else _Node("function", node.coord, selected)
+
+    def _selected(self, node):
+        """The function that overload resolution selects for the call before the cursor, which names no parameter."""
+        from pcc.frontends.cpp.retained_class_templates import enter, leave
+        parser = self.parser
+        first, last = node.tokens
+        tokens = parser.cursor.tokens[first:parser.cursor.position]
+        name = [token.coord for token in tokens[:last - first]]
+        scope, calls = parser.scope, []
+        saved = enter(parser, tokens, scope, scope, scope.global_scope().definition_horizon)
+        parser.unevaluated_depth += 1
+        recorded, parser.selected_calls = parser.selected_calls, calls
+        try:
+            parser._expression()
+        finally:
+            parser.selected_calls = recorded
+            parser.unevaluated_depth -= 1
+            leave(parser, saved)
+        return next((function for coord, function in reversed(calls) if coord in name), None)
 
     def _separator(self):
         parser = self.parser
@@ -531,12 +699,23 @@ class _Reader:
             return True
         return False
 
-    def _level(self):
-        """An identifier and its template arguments, if it has any."""
+    def _level(self, template=False):
+        """An identifier or an operator function name, and its template arguments, if it has any.
+
+        `template`: this is known to be the name of a member template.
+        """
+        from pcc.frontends.cpp.conversion_functions import named_ahead
+        from pcc.frontends.cpp.operators import declaration_name
         from pcc.frontends.cpp.template_defaults import names_template
         parser = self.parser
-        name = parser._identifier()
-        if parser._peek().value != "<" or not names_template(parser, parser.cursor.position - 1):
+        if named_ahead(parser):
+            parser.cursor.take()
+            return _ConversionName(parser._abstract_pointer_type(parser._type(check_lowering=False))), None
+        name = declaration_name(parser)
+        if name.value.startswith("operator "):
+            _unsupported(name.coord, "the symbol name of a signature with an allocation function is not implemented")
+        if parser._peek().value != "<" or (
+                name.kind == "ID" and not template and not names_template(parser, parser.cursor.position - 1)):
             return name.value, None
         parser.cursor.take()
         arguments = []
@@ -568,7 +747,7 @@ class _Reader:
         symbols, levels = [], []
         while True:
             self._next("template")
-            if parser._peek().kind != "ID":
+            if parser._peek().kind != "ID" and parser._peek().value != "operator":
                 _unsupported(token.coord, "the symbol name of a signature with this name is not implemented")
             levels.append(self._level())
             if len(levels) == 1 and not start:
@@ -583,10 +762,16 @@ class _Reader:
             node = self._unqualified(symbols[0], levels[0], token.coord) if not start else None
             if node is not None:
                 return node
-            return self._function_name(symbols[0], start, levels, token.coord)
+            node = self._function_name(symbols[0], start, levels, token.coord)
+            node.tokens = first, last
+            return node
         if any(symbol is not None and symbol.kind not in ("namespace", "namespace-alias") for symbol in symbols[:-1]):
-            return self._member_of_type(symbols, start, levels, owner, token.coord)
-        return self._function_name(symbols[-1], start, levels, token.coord)
+            node = self._member_of_type(symbols, start, levels, owner, token.coord)
+            node.tokens = first, last
+            return node
+        node = self._function_name(symbols[-1], start, levels, token.coord)
+        node.tokens = first, last
+        return node
 
     def _qualified_symbol(self, name, symbols, coord):
         """What a name after `::` finds in a namespace. Only an enumeration's other members are looked up."""
@@ -634,13 +819,16 @@ class _Reader:
             return self._constant(symbol, coord)
         arguments = levels[-1][1] or ()
         named = any(argument.dependent for argument in arguments)
-        return _Node("name", coord, (start, None, levels), (), named, named)
+        node = _Node("name", coord, (start, None, levels), (), named, named)
+        if symbol is not None and symbol.kind == "function":
+            node.functions = symbol
+        return node
 
-    def _static_member(self, owner, name, coord):
-        """The constant that `C::name` finds in the class that the tokens `owner` name."""
-        from pcc.frontends.cpp.classes import is_class_type, require_complete
+    def _static_member(self, owner, start, levels, coord):
+        """The constant or the functions that `C::name` finds in the class that the tokens `owner` name."""
+        from pcc.frontends.cpp.classes import require_complete
         from pcc.frontends.cpp.inheritance import find_member
-        parser = self.parser
+        parser, name = self.parser, levels[-1][0]
         dtype = unqualified(_read(parser, owner, parser.scope, parser.signature_parameters[0],
                                   parser.scope.global_scope().definition_horizon,
                                   lambda reader: reader._type(check_lowering=False)))
@@ -652,6 +840,8 @@ class _Reader:
             if symbol is not None and (getattr(symbol, "static_data_member", False)
                                        or getattr(symbol, "template_static_constant", False)):
                 return _Node("static-member", coord, (declaring, name))
+            if symbol is not None and symbol.kind == "function":
+                return self._function_name(symbol, start, levels, coord)
         _unsupported(coord, "the symbol name of a signature with a member of this class is not implemented")
 
     def _member_of_type(self, symbols, start, levels, owner, coord):
@@ -669,5 +859,5 @@ class _Reader:
         if symbols[-1] is not None and symbols[-1].kind == "enumerator":
             return self._constant(symbols[-1], coord)
         if not any(argument.dependent for _, arguments in levels[:-1] for argument in arguments or ()):
-            return self._static_member(owner, levels[-1][0], coord)
+            return self._static_member(owner, start, levels, coord)
         return _Node("name", coord, (start, None, levels), (), True, True)

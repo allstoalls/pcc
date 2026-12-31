@@ -50,7 +50,6 @@ INVALID = (
 )
 GAPS = (
     ('struct S { int n; }; volatile S s;', 'cpp.unsupported.volatile'),
-    ('struct S { int n; }; int f(volatile S *s) { return s->n; }', 'cpp.unsupported.volatile'),
 )
 
 

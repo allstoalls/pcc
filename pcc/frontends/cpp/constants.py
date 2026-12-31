@@ -34,6 +34,10 @@ UNMODELED = "UNMODELED"
 POINTER = "POINTER"
 NOT_CONSTEXPR_CALL = "call to a non-constexpr function"
 NON_CONST_READ = "read of a non-const object"
+MEMBER_POINTER = "a member pointer value"
+POINTER_CALL = "a call through a pointer"
+# What a constant expression can have, although the fact of the expression alone does not describe it.
+EVALUATED = (NON_CONST_READ, MEMBER_POINTER, POINTER_CALL)
 
 
 class ConstantFact:
@@ -136,12 +140,15 @@ def _pointer_operand(fact, dtype, coord):
 
 def _range(dtype, types):
     dtype = unqualified(dtype)
-    if dtype == "bool":
-        return 0, 1
-    width = types.width(dtype)
-    if types.unsigned(dtype):
-        return 0, (1 << width) - 1
-    return -(1 << (width - 1)), (1 << (width - 1)) - 1
+    named = isinstance(dtype, str)
+    found = types.ranges.get(dtype) if named else None
+    if found is None:
+        width = types.width(dtype)
+        found = (0, 1) if dtype == "bool" else (0, (1 << width) - 1) if types.unsigned(dtype) else (
+            -(1 << (width - 1)), (1 << (width - 1)) - 1)
+        if named:
+            types.ranges[dtype] = found
+    return found
 
 
 def _propagate(fact, dtype, coord):
@@ -174,6 +181,8 @@ def converted_fact(fact, destination, types, coord=None, allow_scoped=False):
         return unmodeled(destination, "constant facts are unavailable", coord)
     if coord is None:
         coord = fact.coord
+    if fact.status == FLOATING and isinstance(destination, str) and fact.dtype == destination:
+        return floating(destination, fact.value, coord)
     if is_enum_type(fact.dtype):
         source = unqualified(fact.dtype)
         if not source.complete:

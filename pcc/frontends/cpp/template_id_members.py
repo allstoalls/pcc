@@ -13,7 +13,7 @@ member access ([class.access]), and so is its static constexpr data member.
 ``S<1>(args)`` and ``S<1>{}`` create an object. The specialization owner itself
 rejects dependent template-ids.
 """
-from pcc.frontends.cpp.classes import is_class_type, require_complete
+from pcc.frontends.cpp.classes import being_completed, is_class_type, require_complete
 from pcc.frontends.cpp.declarators import _scope_separator
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.types import is_enum_type, unqualified
@@ -39,8 +39,8 @@ def class_expression(parser, owner, coord):
     if member.value == "operator=":
         return named_assignment(parser, owner, None, member.coord)
     require_complete(owner, member.coord)
-    from pcc.frontends.cpp.inheritance import find_member, require_member_access
-    group, declaring = find_member(owner, member.value)
+    from pcc.frontends.cpp.inheritance import find_member, find_qualified, require_member_access
+    group, declaring = find_qualified(owner, member.value, member.coord)
     while group is not None and group.kind == "type" and is_class_type(group.dtype) and (
             _scope_separator(parser.cursor) is not None):
         # [basic.lookup.qual]/1: a member class, or an alias of a class, is a further qualifier.
@@ -140,13 +140,17 @@ class TemplateMemberTypePattern:
     """One definition-bound dependent qualified type.
 
     Its owner is a dependent template-id in a class alias, or a template type
-    parameter in a data member, an alias or a function template signature.
+    parameter in a data member, an alias or a function template signature, or
+    such a type itself. `arguments` are those of a member template, which only
+    the symbol name of a signature needs. `parser` names the class
+    specializations of the owner where nothing else does.
     """
     cpp_dependent_type = True
     cpp_template_member_type_pattern = True
 
-    def __init__(self, owner, name, scope, coord):
+    def __init__(self, owner, name, scope, coord, arguments=None, parser=None):
         self.owner, self.name, self.scope, self.coord = owner, name, scope, coord
+        self.arguments, self.parser = arguments, parser
 
 
 def require_template_name(parser, name):
@@ -175,21 +179,59 @@ def parameter_member_type(parser):
     """The dependent type `T::name`."""
     first = parser.scope.lookup(parser.cursor.take().value)
     _scope_separator(parser.cursor)
-    member = parser._identifier()
-    if parser._peek().value in (':', '::', '<'):
+    result = _dependent_member(parser, first.dtype)
+    if parser._peek().value == '<':
         raise CppDiagnostic('cpp.unsupported.templates',
-                            'only a direct member type of a template parameter is implemented', member.coord)
-    return TemplateMemberTypePattern(first.dtype, member.value, parser.scope, member.coord)
+                            'a member template of a template parameter is not implemented here', result.coord)
+    return result
+
+
+def _dependent_member(parser, owner):
+    """The member at the cursor of the unknown class `owner`, or a member of that one ([temp.dep.type])."""
+    while True:
+        coord, arguments = parser._peek().coord, None
+        if parser.encoding_signature and parser._accept('template') is not None:
+            from pcc.frontends.cpp.expression_abi import template_level
+            name, arguments = template_level(parser)
+        else:
+            name = parser._identifier().value
+        owner = TemplateMemberTypePattern(owner, name, parser.scope, coord, arguments, parser)
+        if not member_follows(parser):
+            return owner
+        _scope_separator(parser.cursor)
 
 
 def names_member_type(owner, name, coord):
     """Whether lookup finds an accessible-or-not member type `name` in `owner`."""
     if not is_class_type(owner):
         return False
-    require_complete(owner, coord)
+    if not being_read(owner):
+        require_complete(owner, coord)
     from pcc.frontends.cpp.inheritance import find_member
     symbol, _declaring = find_member(owner, name)
     return symbol is not None and symbol.kind == 'type'
+
+
+def _require_definition(owner, coord):
+    """[temp.deduct]/8: a class that is only declared has no members, which makes a substitution fail."""
+    dtype = unqualified(owner)
+    if being_read(dtype):
+        return
+    if getattr(dtype, 'layout_state', None) == 'incomplete' and dtype.selected_pattern().members is None:
+        raise SubstitutionFailure('cpp.incomplete-class', 'class template definition is unavailable', coord)
+    if dtype.definition is None and getattr(dtype, 'layout_state', None) is None:
+        raise SubstitutionFailure('cpp.incomplete-class', "incomplete class '" + dtype.name + "'", coord)
+    require_complete(dtype, coord)
+
+
+def being_read(owner):
+    """Whether the definition of the class `owner` is being read.
+
+    [temp.dep.type]/1, [basic.lookup.qual]/3: lookup, in that class and in any
+    class instantiated on the way, finds the members declared so far.
+    """
+    dtype = unqualified(owner)
+    return being_completed(dtype) and dtype.definition is not None
 
 
 def names_member(owner, name, coord):
@@ -198,9 +240,9 @@ def names_member(owner, name, coord):
         return name in owner.scope.names
     if not is_class_type(owner):
         return False
-    require_complete(owner, coord)
-    from pcc.frontends.cpp.inheritance import find_member
-    return find_member(owner, name)[0] is not None
+    _require_definition(owner, coord)
+    from pcc.frontends.cpp.inheritance import find_qualified
+    return find_qualified(owner, name, coord)[0] is not None
 
 
 def select_member_type(owner, name, scope, coord):
@@ -216,11 +258,9 @@ def _select_member(owner, name, scope, coord):
     if not is_class_type(owner):
         raise SubstitutionFailure('cpp.not-a-class', "'" + name + "' is looked up in a type that is not a class",
                                   coord)
-    if getattr(owner, 'layout_state', None) == 'incomplete' and owner.layout_pattern.members is None:
-        raise SubstitutionFailure('cpp.incomplete-class', 'class template definition is unavailable', coord)
-    require_complete(owner, coord)
-    from pcc.frontends.cpp.inheritance import find_member, require_member_access
-    symbol, declaring = find_member(owner, name)
+    _require_definition(owner, coord)
+    from pcc.frontends.cpp.inheritance import find_qualified, require_member_access
+    symbol, declaring = find_qualified(owner, name, coord)
     if symbol is None:
         raise SubstitutionFailure('cpp.no-member', 'class template specialization has no member ' + name, coord)
     if symbol.kind not in ('type', 'alias-template', 'class-template'):
@@ -234,7 +274,7 @@ def _select_member(owner, name, scope, coord):
 
 
 def require_named_member(parser):
-    """Report the member that `typename C::name` ahead does not find in a complete class."""
+    """Report the member that `typename C::name` ahead does not find in a class with a definition."""
     from pcc.frontends.cpp.declarators import QualifiedName
     if parser._peek().kind != 'ID':
         return
@@ -243,7 +283,8 @@ def require_named_member(parser):
     if len(name.parts) > 1:
         owner = parser.scope.resolve_name(QualifiedName(name.tokens[:-1], name.global_scope, name.coord),
                                           qualifier_only=True)
-        if owner is not None and owner.kind == 'type' and is_class_type(owner.dtype) and owner.dtype.complete:
+        if owner is not None and owner.kind == 'type' and is_class_type(owner.dtype) and (
+                owner.dtype.complete or being_read(owner.dtype)):
             _select_member(owner.dtype, name.parts[-1], parser.scope, name.coord)
 
 
@@ -300,6 +341,5 @@ def member_type_if_present(parser, owner, coord, *, requires_typename=False):
                                           or parser.function_template_type_patterns)
                 or not getattr(owner, 'cpp_template_id_pattern', False)):
             raise CppDiagnostic('cpp.unsupported.class-templates', 'dependent qualified template member types require typed alias substitution', coord)
-        member = parser._identifier()
-        return TemplateMemberTypePattern(owner, member.value, parser.scope, member.coord)
+        return _dependent_member(parser, owner)
     return nested_type(parser, _member_type(parser, owner))

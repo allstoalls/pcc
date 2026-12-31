@@ -115,14 +115,19 @@ def laid_out(fields):
     """The natural record of `fields`, with bit-fields: the first bit and the end of each, and the end of all."""
     position, starts, ends = 0, [], []
     for field in fields:
-        count = field.width if isinstance(field, Storage) else field.size * 8
-        step = field.unit * 8 if isinstance(field, Storage) else field.alignment * 8
-        if not isinstance(field, Storage) or not count or position // step != (position + count - 1) // step:
-            position = -(-position // step) * step
-        starts.append(position)
-        position += count
+        start, position = placed(field, position)
+        starts.append(start)
         ends.append(position)
     return starts, ends, position
+
+
+def placed(field, position):
+    """The first bit of a field that follows the bit `position`, and its end."""
+    count = field.width if isinstance(field, Storage) else field.size * 8
+    step = field.unit * 8 if isinstance(field, Storage) else field.alignment * 8
+    if not isinstance(field, Storage) or not count or position // step != (position + count - 1) // step:
+        position = -(-position // step) * step
+    return position, position + count
 
 
 def promoted(parser, expression, coord):

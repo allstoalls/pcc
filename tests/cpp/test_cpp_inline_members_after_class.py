@@ -70,7 +70,6 @@ def test_only_a_unit_that_uses_them_has_weak_definitions(owned_only):
 
 
 @pytest.mark.parametrize("source,code", (
-    ("struct S { constexpr int f() const; };", "cpp.unsupported.inline-member-declarations"),
     ("struct S { inline int f(); }; inline int S::f() { return 1; } inline int S::f() { return 1; }", None),
 ))
 def test_remaining_boundaries_are_diagnosed(source, code):

@@ -153,10 +153,8 @@ INVALID = (
     ('template<class T>struct S{struct B;int k;};template<class T>struct S<T>::B{int f(){return k;}};int g(){return S<int>::B().f();}', 'cpp.nonstatic-member-without-object'),
 )
 GAPS = (
-    ('template<class...T>struct S{struct B;};template<class...T>struct S<T...>::B{int t;};', 'cpp.unsupported.class-templates'),
     ('template<class T>struct S{struct B;};template<>struct S<int>::B{int t;};', 'cpp.unsupported.syntax'),
     ('template<class T>struct S{struct B{struct C;};};template<class T>struct S<T>::B::C{T t;};', 'cpp.unsupported.class-templates'),
-    ('template<class T>struct S{struct B;};template<class T>struct S<T>::B{T f();};template<class T>T S<T>::B::f(){return 1;}', 'cpp.unsupported.template-id-declarators'),
     ('template<class T>struct S{struct B;};int T;template<class U>struct S<U>::B{U t;int f(){return T;}};', 'cpp.unsupported.class-templates'),
     ('template<class>struct S{struct B;};template<class U>struct S<U>::B{U t;};', 'cpp.unsupported.class-templates'),
     ('template<class T>struct S{template<class U>struct B;};template<class T>template<class U>struct S<T>::B{U t;};', 'cpp.unsupported.templates'),

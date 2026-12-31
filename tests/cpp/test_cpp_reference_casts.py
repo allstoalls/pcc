@@ -43,9 +43,6 @@ INVALID = (
     'int &f() { return (int &)5; }',
     'void f(const int (*p)[2]) { reinterpret_cast<unsigned (*)[2]>(p); }',
 )
-GAPS = (
-    ('double f(int a) { return (const double &)a; }', 'cpp.unsupported.c-style-cast'),
-)
 
 
 def units(source, target='arm64-apple-darwin', standard='c++20'):
@@ -87,10 +84,3 @@ def test_invalid_programs_are_rejected(source):
 def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path, 'c++20')
     assert rejected, message
-
-
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_parts_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code

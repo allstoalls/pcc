@@ -3,8 +3,7 @@
 N4659 [basic.start.static], [dcl.init.aggr], [expr.const]. NumPy's casts.cpp
 describes each cast by an array of slots that hold function addresses as
 `void *`. The element class has trivial special members, so its elements need no
-constructor call. GAPS are valid C++17 that stays diagnosed; INVALID must be
-rejected by both compilers.
+constructor call. INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -105,6 +104,8 @@ ADMITTED = (
     'struct S{int a;};S s[]={{1},{2}}; int main(){return s[1].a-2;}',
     'char**f(int**p){return reinterpret_cast<char**>(p);} int main(){int x=3;int*p=&x;return *(int*)*f(&p)-3;}',
     'struct P { int f() { return 5; } }; struct H { int (P::*m)(); int k; }; static H hs[] = {{&P::f, 1}, {nullptr, 2}}; int main() { P p; return (p.*hs[0].m)()-5 + (hs[1].m != nullptr) + hs[1].k-2; }',
+    'struct S{int k;}; S a[]={1,2}; int main(){ return a[1].k-2; }',
+    'struct P { virtual int f() { return 5; } int g(){return 1;} }; struct H { int (P::*m)(); int k; }; static H hs[] = {{&P::f, 1}, {&P::g, 2}}; int main() { P p; return (p.*hs[0].m)()-5 + (p.*hs[1].m)()-1; }',
 )
 INVALID = (
     ('struct S{int k;}; const S a[2]; int main(){ return a[1].k; }', 'cpp.const-initializer'),
@@ -116,11 +117,6 @@ INVALID = (
     ('struct S{int k;}; S a[1]={{1},{2}}; int main(){ return 0; }', 'cpp.too-many-initializers'),
     ('struct S{char k;}; S a[1]={{300}}; int main(){ return 0; }', 'cpp.narrowing-conversion'),
 )
-GAPS = (
-    ('struct S{int k;}; S a[]={1,2}; int main(){ return a[1].k-2; }', 'cpp.unsupported.array-brace-elision'),
-    ('struct P { virtual int f() { return 5; } int g(){return 1;} }; struct H { int (P::*m)(); int k; }; static H hs[] = {{&P::f, 1}, {&P::g, 2}}; int main() { P p; return (p.*hs[0].m)()-5 + (p.*hs[1].m)()-1; }', 'cpp.unsupported.member-pointers'),
-)
-
 
 def units(source, target='arm64-apple-darwin'):
     return (('unit.cpp', preprocess_cpp(source, target_triple=target, source_name='unit.cpp')),)
@@ -160,15 +156,8 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

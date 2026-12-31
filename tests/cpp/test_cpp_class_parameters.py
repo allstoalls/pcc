@@ -223,7 +223,7 @@ INVALID = (
 )
 # Valid programs that are not implemented.
 GAPS = (
-    ('struct T{int v;T(int a):v(a){}T(const T&o):v(o.v){}~T(){}};int f(int,...);int g(T&t){return f(1,t);}', 'cpp.unsupported.class-value-abi'),
+    ('struct T{int v;T(int a):v(a){}T(const T&o):v(o.v){}~T(){}};int f(int,...);int g(T&t){return f(1,t);}', 'cpp.unsupported.variadic-argument'),
 )
 
 

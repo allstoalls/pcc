@@ -6344,6 +6344,9 @@ class CCodeGenerator(
                 return self._codegen_builtin_trap(node)
             if callee == "__builtin_assume":
                 return ir.Constant(int64_t, 0), None
+            if callee == "__builtin_constant_p":
+                # The operand is not evaluated. The passes, and the C++ frontend, have answered for a constant.
+                return ir.Constant(int32_t, 0), None
             if callee == "__builtin_prefetch":
                 return self._codegen_builtin_prefetch(node)
             if callee == "__builtin_unreachable":

@@ -34,7 +34,9 @@ class DefaultArgument:
         self.declaration_index = None
         self.template_parameters = None  # Of the declaration that this default belongs to.
         self.serial = self.retained_parameters = None
+        self.owns_objects = False  # Whether the expression makes temporary objects.
         self.at_call = False  # Bound for one call, whose full-expression owns the temporaries.
+        self.owner = self  # What has the types of the lambda-expressions: this, or a specialization.
 
 
 def collect(parser, dtype):
@@ -113,18 +115,13 @@ def bind(parser, record):
             _check_object(parser, record)
             record.expression = Expression(None, unqualified(record.dtype))
             return record.expression
-        expression = _whole_expression(parser)
         if makes_object:
-            return expression
-        from pcc.frontends.cpp.braced_lists import braced, initialized
-        from pcc.frontends.cpp.conversion_functions import converted
-        if braced(expression.dtype):
-            expression = initialized(parser, expression.dtype.initializer, record.dtype, record.coord)
-        expression = converted(parser, expression, unqualified(record.dtype), record.coord)
+            return _whole_expression(parser)
+        expression = _scalar(parser, record) if record.at_call else _declared_scalar(parser, record)
         parser._require_value(expression)
         node = parser._convert(expression, record.dtype, record.coord)
         dtype = unqualified(record.dtype)
-        if parser.position_used and not record.at_call:
+        if (parser.position_used or record.owns_objects) and not record.at_call:
             record.expression = Expression(None, dtype)
             return record.expression
         fact = None
@@ -153,6 +150,26 @@ def _whole_expression(parser):
         raise CppDiagnostic('cpp.unsupported.default-argument-context',
                             'default expression requires unimplemented grammar', parser._peek().coord)
     return expression
+
+
+def _scalar(parser, record):
+    from pcc.frontends.cpp.braced_lists import braced, initialized
+    from pcc.frontends.cpp.conversion_functions import converted
+    expression = _whole_expression(parser)
+    if braced(expression.dtype):
+        expression = initialized(parser, expression.dtype.initializer, record.dtype, record.coord)
+    return converted(parser, expression, unqualified(record.dtype), record.coord)
+
+
+def _declared_scalar(parser, record):
+    """The value bound where it is declared. If it makes temporary objects, no call uses these nodes."""
+    from pcc.frontends.cpp.class_temporaries import FullExpression
+    previous = parser.full_expression, parser.temporary_storage, parser.open_temporaries
+    parser.full_expression, parser.temporary_storage, parser.open_temporaries = FullExpression(), [], {}
+    try:
+        return _scalar(parser, record)
+    finally:
+        parser.full_expression, parser.temporary_storage, parser.open_temporaries = previous
 
 
 def _check_object(parser, record):
@@ -188,6 +205,7 @@ def _bind_call(parser, record, selected, index):
     bound = DefaultArgument(record.tokens, selected.parameters[index], scope, parameters, record.coord)
     bound.function = record.function
     bound.at_call = True
+    bound.owner = record.owner if record.template_parameters is None else selected
     root.definition_horizon, parser.instantiating_template = record.serial, False
     try:
         return bind(parser, bound)
@@ -259,8 +277,10 @@ def _bind_used(parser, record):
     active = parser.default_argument_binding
     saved = enter(parser, record.tokens, record.scope, record.retained_parameters, record.serial)
     parser.default_argument_binding = active
+    from pcc.frontends.cpp.outside_members import own_names
     try:
-        return bind(parser, record)
+        with own_names(record.retained_parameters):
+            return bind(parser, record)
     except CppDiagnostic as error:
         raise noted(error, 'in a default argument of ' + record.function.c_name)
     finally:

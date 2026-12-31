@@ -114,7 +114,7 @@ POTENTIALLY_THROWING = (
 DEFERRED = (
     ('placement-array-lifetimes',
      'struct M{M(){}~M(){}};struct O{M member;O(){}~O(){}};void f(void*p){new(p)O[2];}',
-     'cpp.unsupported.array-new'),
+     'cpp.undeclared-allocation-function'),
 )
 
 INVALID = (

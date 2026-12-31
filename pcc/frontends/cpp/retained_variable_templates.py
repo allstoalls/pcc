@@ -4,13 +4,12 @@ N4659 [temp]/1, [temp.inst]/6, [basic.start.static]. The tokens of the
 definition are kept and bound for each specialization, as function template
 bodies are (retained_templates.py), so its type and its initializer can depend
 on types, constants, enumerators and functions. A use gives the specialization
-its type and its static initializer, which follow the rules of an object at
-namespace scope (objects.py). Dynamic initialization stays diagnosed.
+its type and its initializer, which follow the rules of an object at namespace
+scope (objects.py, inline_variables.py). The dynamic initialization of an
+implicit specialization is unordered ([basic.start.dynamic]/1).
 
-Templates at namespace scope that are `static` or in an unnamed namespace belong
-here, `template<typename T> static S v[] = {...};`. So does one with external
-linkage that is `constexpr`, unless variable_templates.py implements it. A
-`constexpr` one is a constant arithmetic or enumeration object, whose
+All templates at namespace scope that variable_templates.py does not implement
+belong here, `template<typename T> static S v[] = {...};`. A `constexpr` one is a constant arithmetic or enumeration object, whose
 initializer must have a constant value, or a constant class object
 (inline_variables.py). One with external linkage is used by
 value, like a constexpr member (static_data_members.py), and has an object only
@@ -28,8 +27,11 @@ from pcc.frontends.cpp import floating_constants
 from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.constants import KNOWN
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
+from pcc.frontends.cpp.parameter_packs import balanced_end
 from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
-from pcc.frontends.cpp.types import ConstType, ReferenceType, array_type, is_enum_type, qualify_const, unqualified
+from pcc.frontends.cpp.types import (
+    ConstType, ReferenceType, array_type, is_enum_type, member_pointer_type, pointer_type, qualify_const, unqualified,
+)
 
 
 def _unsupported(coord, message):
@@ -99,20 +101,36 @@ def _constant_ahead(parser, scope, parameters):
 
 
 def _name_ahead(parser, scope):
-    """The index of the declared name, or None when this is no variable with internal linkage."""
+    """The index of the declared name and whether it has internal linkage. None if this is no variable.
+
+    _constant_name_ahead() has the constexpr ones with external linkage.
+    """
     from pcc.frontends.cpp.retained_templates import attribute_end
-    tokens, index, static = parser.cursor.tokens, parser.cursor.position, False
-    while tokens[index].value not in (";", "=", "{", "["):
+    tokens, start = parser.cursor.tokens, parser.cursor.position
+    index, static, constexpr = start, False, False
+    while tokens[index].value not in (";", "=", "{"):
         value = tokens[index].value
+        if value == "[":
+            end = index
+            while tokens[end].value == "[":
+                end = balanced_end(tokens, end)
+            if tokens[end].value in (";", "=", "{"):
+                break  # The bounds of the declared array. Others belong to a type-id.
+            index = end
+            continue
         if value == "__attribute__":
             index = attribute_end(tokens, index)
             continue
-        if tokens[index].kind == "EOF" or value in ("(", "operator", "inline", "extern"):
+        if tokens[index].kind == "EOF" or value in ("(", "operator", "extern", "struct", "class", "union", "enum"):
             return None
-        static = static or value == "static"
+        static, constexpr = static or value == "static", constexpr or value == "constexpr"
         index += 1
-    internal = scope.kind == "namespace" and scope.internal_linkage and tokens[index - 2].value not in (":", "::")
-    return index - 1 if static or internal else None
+    if static or scope.kind == "namespace" and scope.internal_linkage and tokens[index - 2].value not in (":", "::"):
+        return index - 1, True
+    if (constexpr or scope.kind != "namespace" or index < start + 2 or tokens[index - 1].kind != "ID"
+            or tokens[index - 2].value in (":", "::")):
+        return None
+    return index - 1, False
 
 
 def definition_ahead(parser, member_definition, scope, parameters):
@@ -147,10 +165,7 @@ def check_definition(parser, parameters, scope, define):
 
 def parse_definition(parser, parameters, scope, pack=None):
     """Keep the definition; the cursor is after `template <...>`. `pack` is the name and type of its pack."""
-    index = _name_ahead(parser, scope)
-    internal = index is not None
-    if not internal:
-        index = _constant_name_ahead(parser, scope)
+    index, internal = _name_ahead(parser, scope) or (_constant_name_ahead(parser, scope), False)
     name = parser.cursor.tokens[index]
     if name.kind != "ID":
         _unsupported(name.coord, "this variable template declaration is not implemented")
@@ -204,7 +219,8 @@ def parse_use(parser, origin, coord):
     from pcc.frontends.cpp.variable_templates import explicit_arguments
     symbol = _specialization(parser, origin, explicit_arguments(parser, origin), coord)
     from pcc.frontends.cpp.static_data_members import constant_value, object_expression
-    if not symbol.internal_linkage and not is_class_type(symbol.dtype):
+    if symbol.constant_referent is not None or not symbol.internal_linkage and (
+            symbol.constant_node is not None or symbol.constant_fact is not None and not is_class_type(symbol.dtype)):
         return constant_value(parser, symbol, coord)
     return object_expression(parser, symbol, coord)
 
@@ -239,14 +255,20 @@ def _specialization(parser, origin, explicit, coord):
         from pcc.frontends.cpp import variable_template_partials
         found = variable_template_partials.value(parser, origin, arguments, coord)
         symbol = _request(parser, origin, arguments, coord)
-        if found is None:
-            _define(parser, origin, symbol, arguments, coord)
-        else:
-            declaration = variable_template_partials.define(parser, symbol, found, coord)
-            if declaration is not None:
-                parser.variable_definitions.append(declaration)
+        try:
+            if found is None:
+                _define(parser, origin, symbol, arguments, coord)
+            else:
+                declaration = variable_template_partials.define(parser, symbol, found, coord)
+                if declaration is not None:
+                    parser.variable_definitions.append(declaration)
+        except CppDiagnostic as error:
+            symbol.definition_error = error
+            raise
     else:
         symbol = entry.value
+        if symbol.definition_error is not None:
+            raise symbol.definition_error
     if not symbol.defined:
         _unsupported(coord, "a variable template specialization that its own definition names is not implemented")
     return symbol
@@ -259,8 +281,11 @@ def specialize(parser, origin, name, dtype, constexpr):
     if parser._peek().value != "<":
         raise CppDiagnostic("cpp.template-argument-count",
                             "an explicit specialization of a variable template names its arguments", name.coord)
+    from pcc.frontends.cpp.explicit_specializations import unchecked_access
     from pcc.frontends.cpp.variable_templates import explicit_arguments
-    arguments = _arguments(parser, origin, explicit_arguments(parser, origin), name.coord)
+    with unchecked_access(parser):
+        explicit = explicit_arguments(parser, origin)
+    arguments = _arguments(parser, origin, explicit, name.coord)
     if parser._peek().value not in ("=", "{", ";"):
         _unsupported(parser._peek().coord, "this explicit specialization is not implemented")
     entry = parser.instance_registry.get((origin, arguments))
@@ -274,7 +299,6 @@ def specialize(parser, origin, name, dtype, constexpr):
     parsing, parser.parsing_template = parser.parsing_template, False
     try:
         declaration = _object(parser, symbol, dtype, constexpr, name.coord)
-        parser._expect(";")
     finally:
         parser.parsing_template = parsing
     return declaration
@@ -319,58 +343,70 @@ def _bind(parser, symbol):
     storage = []
     dtype = parser._type(check_lowering=False, storage_specifiers=storage)
     name, dtype = parser._declarator(dtype, allow_class_element=True)
+    dynamic = len(parser.dynamic_initializers)
     declaration = _object(parser, symbol, dtype, constexpr, name.coord)
-    if parser._peek().value != ";":
+    if parser._peek().kind != "EOF":
         _unsupported(parser._peek().coord, "this variable template declaration is not implemented")
+    # [basic.start.dynamic]/1: no order. The use here can stand in the middle of another initializer.
+    parser.unordered_initializers += parser.dynamic_initializers[dynamic:]
+    del parser.dynamic_initializers[dynamic:]
     return declaration
 
 
 def _object(parser, symbol, dtype, constexpr, coord):
-    """The definition of one specialization, with the cursor at its initializer.
+    """The definition of one specialization, whose initializer and end are ahead.
 
-    A constant with external linkage has none here: its uses decide whether it needs an object.
+    There is none here for a constant with external linkage and for an object
+    that is not constexpr: their uses decide whether the unit needs the object.
     """
-    from pcc.frontends.cpp.objects import array_initializer, check_static_array, static_initializer, zero_initializer
+    if not constexpr:
+        from pcc.frontends.cpp.inline_variables import initialize
+        symbol.dtype, symbol.object_declaration = dtype, None
+        initialize(parser, symbol, coord, ("=", "{", "("))
+        symbol.defined = True
+        return None
+    declaration = _constant(parser, symbol, dtype, coord)
+    parser._expect(";")
+    return declaration
+
+
+def _constant(parser, symbol, dtype, coord):
+    from pcc.frontends.cpp.objects import array_initializer, check_static_array, static_initializer
     if isinstance(dtype, ReferenceType):
-        raise CppDiagnostic("cpp.unsupported.references",
-                            "namespace reference objects require lifetime semantics", coord)
+        from pcc.frontends.cpp.static_references import bind_constant
+        symbol.dtype, symbol.object_declaration, symbol.defined = dtype, None, True
+        bind_constant(parser, symbol)
+        return None
     if is_class_type(dtype):
-        if not constexpr:
-            raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
-                                "namespace class objects require lifetime/static initialization semantics", coord)
         from pcc.frontends.cpp.inline_variables import constant_object
         symbol.dtype, symbol.object_declaration = qualify_const(dtype), None
         symbol.inline_object = constant_object(parser, symbol, symbol.dtype, coord)
         symbol.constexpr_object = symbol.defined = symbol.initialization_complete = True
         return None
-    has_initializer = parser._peek().value in ("=", "{")
-    if constexpr:
-        # [dcl.constexpr]/1,9: implicitly const, with a constant value.
-        if not has_initializer:
-            raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
-        dtype = qualify_const(dtype)
-        if (not parser.types.integral(unqualified(dtype)) and not is_enum_type(dtype)
-                and floating_constants.width(dtype, parser.types) is None):
-            raise CppDiagnostic("cpp.unsupported.constexpr-objects",
-                                "constexpr objects are implemented for arithmetic and enumeration types only", coord)
-    proof = None
+    # [dcl.constexpr]/1,9: implicitly const, with a constant value.
+    if parser._peek().value not in ("=", "{"):
+        raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
+    dtype = qualify_const(dtype)
+    if pointer_type(dtype) or member_pointer_type(dtype):
+        from pcc.frontends.cpp.inline_variables import pointer_object
+        symbol.dtype, symbol.object_declaration = dtype, None
+        symbol.inline_object = pointer_object(parser, symbol, dtype, coord)
+        symbol.constexpr_object = symbol.defined = symbol.initialization_complete = True
+        return None
+    if (not parser.types.integral(unqualified(dtype)) and not is_enum_type(dtype)
+            and floating_constants.width(dtype, parser.types) is None):
+        raise CppDiagnostic("cpp.unsupported.constexpr-objects",
+                            "constexpr variable templates are implemented for arithmetic, enumeration, pointer and "
+                            "class types only", coord)
     if array_type(dtype):
-        check_static_array(parser, dtype, has_initializer, coord)
-        initializer, dtype = array_initializer(parser, dtype, has_initializer, coord)
+        check_static_array(parser, dtype, True, coord)
+        initializer, dtype = array_initializer(parser, dtype, True, coord)
     else:
         parser._check_object_type(dtype, coord)
-        if has_initializer:
-            initializer, proof = static_initializer(parser, dtype, coord)
-        else:
-            initializer = zero_initializer(parser, dtype, coord)
+        initializer, symbol.constant_fact = static_initializer(parser, dtype, coord)
     symbol.dtype = dtype
-    if isinstance(dtype, ConstType) and proof is not None:
-        symbol.constant_fact = proof
-    symbol.constexpr_object = constexpr
-    symbol.defined = symbol.initialization_complete = True
+    symbol.constexpr_object = symbol.defined = symbol.initialization_complete = True
     if not symbol.internal_linkage:
-        if not constexpr:
-            _unsupported(coord, "a specialization with external linkage must be constexpr here")
         if symbol.constant_fact is None or symbol.constant_fact.status not in (KNOWN, floating_constants.FLOATING):
             _unsupported(coord, "the value of this constexpr variable is not computed here")
         symbol.constexpr_variable, symbol.object_declaration = True, None

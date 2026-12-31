@@ -108,6 +108,32 @@ def _selected_copy(parser, candidates, expression, coord):
     return select(True), expression
 
 
+def as_rvalue(parser, expression, dtype, coord):
+    """The operand of a `return` that converts to the class `dtype`.
+
+    A local object is an rvalue if a constructor then takes it by rvalue reference.
+    """
+    from pcc.frontends.cpp.implicit_members import copy_candidates
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.constructor_lists import converting_candidates
+    from pcc.frontends.cpp.references import xvalue
+    from pcc.frontends.cpp.sema import resolve_overload
+    if not _names_local_object(parser, expression) or isinstance(expression.symbol.dtype, ReferenceType) or (
+            not is_class_type(dtype) or not is_class_type(expression.dtype)):
+        return expression
+    group = copy_candidates(parser, dtype) if unqualified(dtype) is unqualified(expression.dtype) else (
+        unqualified(dtype).definition.constructors)
+    if group is None:
+        return expression  # The copy is a C structure copy.
+    try:
+        selected = resolve_overload(converting_candidates(group),
+                                    [expression.dtype], parser.types, coord, [False], [False])
+    except CppDiagnostic:
+        return expression
+    first = selected.parameters[0] if selected.parameters else None
+    return xvalue(expression, coord) if isinstance(first, ReferenceType) and first.rvalue else expression
+
+
 def require_copy(parser, expression, coord):
     """The constructor that copies or moves this object, and its operand.
 

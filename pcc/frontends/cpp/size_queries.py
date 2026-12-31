@@ -12,15 +12,15 @@ from pcc.frontends.c.c_abi_layout import (
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ArrayType, PointerType, ReferenceType, VectorType, c_type_names, function_type, is_enum_type, member_pointer_type,
-    unqualified,
+    ArrayType, FlexibleBound, PointerType, ReferenceType, VectorType, array_type, c_type_names, function_type, is_enum_type,
+    member_pointer_type, unqualified,
 )
 
 
 def _record_layout(dtype, size, alignment):
     requested = dtype.requested_alignment
     alignment = max(alignment, dtype.empty_base_alignment)
-    if requested:
+    if requested and not (dtype.gnu_alignment and requested < alignment):  # The GNU attribute only raises it.
         if requested < alignment:
             raise CppDiagnostic("cpp.invalid-alignment",
                                 "alignas cannot weaken a class's natural alignment", dtype.coord)
@@ -72,7 +72,7 @@ def object_layout(dtype, types, coord):
         return pointer_scalar_layout()
     elif member_pointer_type(plain):
         pointer = pointer_scalar_layout()  # Itanium C++ ABI 2.3
-        return CAbiScalarLayout(pointer.size * 2, pointer.alignment)
+        return CAbiScalarLayout(pointer.size * (2 if function_type(plain.function) else 1), pointer.alignment)
     elif is_enum_type(plain):
         if not plain.complete:
             raise CppDiagnostic("cpp.incomplete-enum", "sizeof requires a complete enum type", coord)
@@ -86,6 +86,8 @@ def object_layout(dtype, types, coord):
 
 
 def sizeof_type(dtype, types, coord):
+    if array_type(dtype) and isinstance(dtype.bound, FlexibleBound):
+        raise CppDiagnostic("cpp.invalid-sizeof", "sizeof cannot apply to a flexible array member", coord)
     size = object_layout(dtype, types, coord).size
     size_type = c_size_type_name(types.target_triple)
     if not 0 < size < (1 << types.width(size_type)):
@@ -96,7 +98,6 @@ def sizeof_type(dtype, types, coord):
 def alignment(parser, token):
     """The constant `alignof(type-id)` with the keyword consumed ([expr.alignof])."""
     from pcc.frontends.cpp.templates import dependent
-    from pcc.frontends.cpp.types import array_type
     if parser._peek().value != "(" or not parser._sizeof_type_id_ahead():
         raise CppDiagnostic("cpp.unsupported.alignof", "alignof is implemented for a type-id only", token.coord)
     parser._expect("(")

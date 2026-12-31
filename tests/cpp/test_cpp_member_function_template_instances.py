@@ -5,7 +5,7 @@ parameters and in the result, default arguments, conversion of the arguments,
 operators, and alias templates as members, also of a base class or of a
 specialization that a dependent name selects. An alias template-id names the
 class whose static members, constants and enumerators it qualifies
-([temp.alias]/2). GAPS are valid C++17 that is not implemented.
+([temp.alias]/2).
 """
 import pytest
 
@@ -24,6 +24,9 @@ UNUSED = ('struct C{template<class T>void bad(T a){a.nothing();}'
 
 
 PROGRAMS = [
+    ('variadic-overload-chosen-last', 0, '''struct C{template<class T>typename T::type f(T a){return a.v;}template<class T>int f(T*a){return *a+1;}int f(...){return 7;}};struct H{typedef int type;int v;};
+int cpp_test_entry(){C c;H h={5};int x=2;return c.f(h)+c.f(&x)+c.f(1)-15;}
+'''),
     ('adl-only-member-call', 42, ADL_CALL + '''
 namespace N {struct Tag{}; int choose(Tag*,Tag*){return 42;}}
 int cpp_test_entry(){C c;N::Tag x;return c.f(&x);}
@@ -187,9 +190,6 @@ INVALID = [
     ('struct S{int v;};template<class T>using A=T;int main(){return A<S>+1;}', 'cpp.unsupported.class-initialization'),
     ('template<class T>struct M{int f(){return 1;}};template<class T>using A=M<T>;int main(){return A<int>::f();}', 'cpp.nonstatic-member-without-object'),
 ]
-GAPS = [
-    ('struct C{template<class T>typename T::type f(T a){return a.v;}template<class T>int f(T*a){return *a+1;}int f(...){return 7;}};struct H{typedef int type;int v;};int main(){C c;H h={5};int x=2;return c.f(h)+c.f(&x)+c.f(1)-15;}', 'cpp.unsupported.variadic-functions'),
-]
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -221,14 +221,14 @@ def test_adl_only_calls_in_unused_members_wait_for_instantiation():
     CppParser(target_triple='arm64-apple-darwin').parse(units(UNUSED)[0][1], 'unit.cpp')
 
 
-@pytest.mark.parametrize('source,code', INVALID + GAPS)
+@pytest.mark.parametrize('source,code', INVALID)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(UNUSED, True)] + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.parametrize('source,valid', [(UNUSED, True)] + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

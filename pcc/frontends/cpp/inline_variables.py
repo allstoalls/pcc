@@ -25,7 +25,9 @@ from pcc.frontends.cpp.constants import KNOWN, POINTER, converted_fact
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.static_data_members import has_inline_definitions
-from pcc.frontends.cpp.types import array_type, const_qualified, pointer_type, qualify_const, unqualified
+from pcc.frontends.cpp.types import (
+    array_type, const_qualified, member_pointer_type, pointer_type, qualify_const, unqualified,
+)
 
 
 def _gap(message, coord):
@@ -34,7 +36,7 @@ def _gap(message, coord):
 
 def owns(parser, dtype, storage, inline, constexpr):
     """Whether this module defines the variable; objects.py defines the others."""
-    if constexpr and (is_class_type(dtype) or array_type(dtype) or pointer_type(dtype)):
+    if constexpr and (is_class_type(dtype) or array_type(dtype) or pointer_type(dtype) or member_pointer_type(dtype)):
         return True
     return inline and not (storage is not None and storage.value == "static" or parser.scope.internal_linkage)
 
@@ -74,9 +76,18 @@ def define_variable(parser, name, dtype, storage, implicit_extern=False, *, inli
 
 def _initializer(parser, symbol, dtype, coord):
     from pcc.frontends.cpp.block_constexpr import constant_array
-    from pcc.frontends.cpp.objects import define
     if is_class_type(dtype) or array_type(dtype):
         return (constant_array(parser, symbol) if array_type(dtype) else constant_object(parser, symbol, dtype)), None
+    return _scalar(parser, symbol, dtype, coord)
+
+
+def pointer_object(parser, symbol, dtype, coord):
+    """The C initializer of the constant pointer `symbol`, whose initializer is ahead."""
+    return _scalar(parser, symbol, dtype, coord)[0]
+
+
+def _scalar(parser, symbol, dtype, coord):
+    from pcc.frontends.cpp.objects import define
     dynamic = len(parser.dynamic_initializers)
     if parser._peek().value not in ("=", "{", "("):
         raise CppDiagnostic("cpp.invalid-constexpr-object", "a constexpr object requires an initializer", coord)
@@ -173,6 +184,7 @@ def constant_object(parser, symbol, dtype, coord=None):
         return initializer
     cursor = parser.cursor
     start, halved = cursor.position, cursor.halved
+    uninitialized = parser._peek().value not in ("=", "{", "(")
     try:
         return _modeled_object(parser, dtype, coord)
     except CppDiagnostic as error:
@@ -185,7 +197,8 @@ def constant_object(parser, symbol, dtype, coord=None):
     except CppDiagnostic as error:
         if _gap_in(first) and _gap_in(error):
             raise CppDiagnostic(first.code, first.message + " (" + error.message + ")", first.coord)
-        raise error if _gap_in(first) else first
+        constructed = uninitialized and unqualified(dtype).definition.constructors.overloads
+        raise error if _gap_in(first) or constructed else first
 
 
 def _gap_in(error):

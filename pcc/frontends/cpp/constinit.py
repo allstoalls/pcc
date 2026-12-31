@@ -5,9 +5,12 @@ with static or thread storage duration. `take` moves the specifier before the
 others, so the parsers of declarations do not see it. The declaration of a
 variable claims it. The initialization of that variable then has to be a
 constant, also if the definition does not repeat the specifier.
+
+The GNU `__thread` is `thread_local` with the same requirement.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 
+GNU_THREAD = "GNU_THREAD"  # The kind of a `thread_local` token that is spelled `__thread`.
 _SPECIFIERS = ("static", "extern", "thread_local", "inline", "const", "volatile", "constexpr")
 
 
@@ -17,10 +20,13 @@ def take(parser):
     tokens, start = parser.cursor.tokens, parser.cursor.position
     index = start
     while tokens[index].value in _SPECIFIERS:
+        if tokens[index].kind == GNU_THREAD:
+            parser.constinit = tokens[index]
         index += 1
     token = tokens[index]
     if token.value != "constinit" or token.kind == "STRING_LITERAL":
         return False
+    parser.constinit = None
     if tokens[index + 1].value == "constexpr" or any(tokens[at].value == "constexpr" for at in range(start, index)):
         raise CppDiagnostic("cpp.invalid-constinit", "constinit and constexpr exclude each other", token.coord)
     if index > start:  # Every other token keeps its position.

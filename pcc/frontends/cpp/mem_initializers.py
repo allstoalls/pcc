@@ -106,6 +106,9 @@ def _named(parser, definition, name):
     tokens = tuple(parser.cursor.tokens[start:parser.cursor.position])
     if _names_constructor(tokens):
         tokens = tokens[:-3]
+    parameters = parser.retained_parameters
+    if parameters is not None and parameters.names.get(name.value) is not None and len(tokens) > 1:
+        tokens = (CppToken("TYPENAME", "typename", name.coord), *tokens)  # [temp.res]/5: this name is taken as a type.
     enclosing, parser.cursor = parser.cursor, TokenCursor(tokens + (CppToken("EOF", "", name.coord),))
     try:
         dtype = unqualified(parser._type(check_lowering=False))

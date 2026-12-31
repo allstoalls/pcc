@@ -1,8 +1,7 @@
 """Casts to enumerations, alignof and inline functions with external linkage.
 
 N4659 [expr.static.cast]/10, [expr.alignof], [dcl.inline]. An inline function
-that nothing reaches is not emitted. GAPS are valid C++17 that stays
-diagnosed; INVALID must be rejected by both compilers.
+that nothing reaches is not emitted. INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -84,9 +83,6 @@ INVALID = (
     ('int f(int a){return alignof(a);}', 'cpp.unsupported.alignof'),
     ('enum E{A};E e;void f(){e=(E)1;e|=A;}', 'cpp.invalid-conversion'),
 )
-GAPS = (
-    ('alignas(8) int x;', 'cpp.unsupported.syntax'),
-)
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -127,15 +123,8 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

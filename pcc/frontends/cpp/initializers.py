@@ -24,7 +24,8 @@ from pcc.frontends.cpp.floating_constants import (
     FLOATING, converted as floating_converted, width as floating_width,
 )
 from pcc.frontends.cpp.types import (
-    FLOAT_RANKS, PointerType, ReferenceType, array_type, function_type, is_enum_type, unqualified, vector_type,
+    FLOAT_RANKS, PointerType, ReferenceType, array_type, function_type, is_enum_type, member_pointer_type, unqualified,
+    vector_type,
 )
 from pcc.frontends.cpp.vector_types import elements as vector_elements
 
@@ -143,7 +144,7 @@ def check_list_conversion(expression, dtype, types, coord):
         return check_list_conversion(call_result(None, result, coord, selected=functions[0]), dtype, types, coord)
     from pcc.frontends.cpp.function_pointers import overloaded, pointer_to_function
     if overloaded(expression):
-        if pointer_to_function(destination):
+        if pointer_to_function(destination) or member_pointer_type(destination):
             return  # [over.over]: the conversion itself selects the function
         raise CppDiagnostic("cpp.invalid-conversion", "an overloaded function name has no conversion to this type", coord)
     if is_class_type(source) or is_class_type(destination):
@@ -224,6 +225,9 @@ def _zero_initializer(dtype, coord):
             "cpp.unsupported.class-initialization",
             "class value-initialization requires the scoped aggregate owner", coord,
         )
+    from pcc.frontends.cpp.data_member_pointers import data_pointer, null
+    if data_pointer(dtype):
+        return null(coord)
     # This is value-initialization, not a narrowing conversion from a user
     # clause. The existing C initializer owner performs target scalar zeroing.
     return c_ast.Constant("int", "0", coord)
@@ -346,7 +350,8 @@ class InitializerClauses:
 
 def _aggregate_members(dtype, clauses, types, convert, scope):
     """Initialize the members from the next clauses, then the rest from `{}`."""
-    members = unqualified(dtype).definition.members
+    definition = unqualified(dtype).definition
+    members = definition.members
     if unqualified(dtype).is_union:
         # [dcl.init.aggr]/16: a union's list initializes its first member.
         chosen, clauses.union_member = clauses.union_member, None
@@ -356,24 +361,53 @@ def _aggregate_members(dtype, clauses, types, convert, scope):
                                   clauses.coord)
         members = members[:1]
     from pcc.frontends.cpp.default_member_initializers import has_initializers, omitted
-    values = []
-    for member in members:
+
+    def element(member):
         without = clauses.skip_omitted()
         if without and getattr(member, "default_initializer_tokens", None) is not None:
-            values.append(omitted(member, clauses.coord))
-        elif without and is_class_type(member.dtype) and has_initializers(
-                unqualified(member.dtype).definition):
-            values.append(lower_aggregate_initializer(member.dtype, ListInitializer([], clauses.coord), types, convert,
-                                                      scope=scope))
-        elif without:
-            values.append(empty_list_initialize(member.dtype, clauses.coord, scope=scope)
-                          if is_class_type(member.dtype)
-                          else _zero_initializer(member.dtype, clauses.coord))
-        else:
-            values.append(initialize_element(member.dtype, clauses, types, convert, scope))
+            return omitted(member, clauses.coord)
+        if without and is_class_type(member.dtype) and has_initializers(unqualified(member.dtype).definition):
+            return lower_aggregate_initializer(member.dtype, ListInitializer([], clauses.coord), types, convert,
+                                               scope=scope)
+        if without:
+            return (empty_list_initialize(member.dtype, clauses.coord, scope=scope) if is_class_type(member.dtype)
+                    else _zero_initializer(member.dtype, clauses.coord))
+        return initialize_element(member.dtype, clauses, types, convert, scope)
+    values = []
+    for base in definition.elements[:len(definition.bases)]:
+        values += _base_value(definition, base, clauses, element)
+    values += [element(member) for member in members]
+    if definition.bases:  # The record can have fields in between that no element initializes.
+        names = [None] * (len(values) - len(members)) + [member.c_name for member in members]
+        values = [value if name is None else c_ast.NamedInitializer([c_ast.ID(name, clauses.coord)], value)
+                  for name, value in zip(names, values)]
     if not values:
         values.append(c_ast.Constant("int", "0", clauses.coord))
     return c_ast.InitList(values, clauses.coord)
+
+
+def _base_value(definition, base, clauses, element):
+    """The initializers of the C field of this base from the next clause: one, or none for an empty base."""
+    from pcc.frontends.cpp.base_layout import storage
+    from pcc.frontends.cpp.operators import _observable
+    field, clause = storage(definition, base.dtype), clauses.peek()
+    if field is not None and field.opaque:
+        raise CppDiagnostic("cpp.unsupported.class-initialization",
+                            "a list for a base whose padding holds members is not implemented here", clauses.coord)
+    value = element(base)
+    if field is not None and field.name is not None:
+        return [c_ast.NamedInitializer([c_ast.ID(field.name, clauses.coord)], value)]
+    if not (clause is None or isinstance(clause, ListInitializer)) and _observable(clause.node, None):
+        raise CppDiagnostic("cpp.unsupported.class-initialization",
+                            "an expression that initializes an empty base is not implemented here", clauses.coord)
+    return []
+
+
+def elides(clause, dtype, types):
+    """[dcl.init.aggr]/15: whether this clause of a list cannot initialize the whole subaggregate `dtype`."""
+    from pcc.frontends.cpp.braced_lists import _clause_rank
+    return unqualified(dtype).definition.aggregate and (
+        not is_class_type(clause.dtype) or _clause_rank(clause, unqualified(dtype), types) is None)
 
 
 def initialize_element(dtype, clauses, types, convert, scope):
@@ -411,14 +445,14 @@ def initialize_element(dtype, clauses, types, convert, scope):
         return array_elements(dtype, clauses, types, convert, scope)
     if not is_class_type(dtype):
         return _lower_scalar(dtype, clauses.take(), types, convert, clauses.coord)
-    if is_class_type(clause.dtype):
+    if is_class_type(clause.dtype) and not elides(clause, dtype, types):
         clauses.take()
         if clause.list_value is not None and unqualified(clause.dtype) is unqualified(dtype):
             # [dcl.init]/17.6.1: the list of the prvalue initializes the element.
             return lower_aggregate_initializer(dtype, clause.list_value, types, convert, scope=scope)
         return convert(clause, dtype, clause.node.coord)
     definition = unqualified(dtype).definition
-    if definition.aggregate and not definition.members:
+    if definition.aggregate and not definition.elements:
         raise CppDiagnostic("cpp.unsupported.aggregate-brace-elision",
                             "an empty class requires its own braces here", clause.node.coord)
     if not definition.aggregate:

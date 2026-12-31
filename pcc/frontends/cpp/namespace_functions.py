@@ -1,4 +1,4 @@
-"""Qualified non-member function declarations retain their namespace entity.
+"""Qualified non-member function and object declarations retain their namespace entity.
 
 N4659 [namespace.memdef]/2, [namespace.qual]/6-7 and [basic.lookup.qual]/3.
 Using-directives may find the qualifier, but cannot manufacture a member of
@@ -46,14 +46,39 @@ def declaration_scope(nominated, lexical, name, coord):
     if len(locations) != 1:
         raise CppDiagnostic("cpp.unsupported.qualified-names",
                             "qualified overload sets spanning inline namespaces require additional declarator lookup", coord)
-    owner = locations[0]
+    return _enclosed(locations[0], lexical, "function", coord)
+
+
+def _enclosed(owner, lexical, entity, coord):
     enclosing = owner
     while enclosing is not None and enclosing is not lexical:
         enclosing = enclosing.parent
     if enclosing is None:
         raise CppDiagnostic("cpp.namespace-definition-scope",
-                            "definition is not in a namespace enclosing the declared function", coord)
+                            "definition is not in a namespace enclosing the declared " + entity, coord)
     return owner
+
+
+def object_scope(nominated, lexical, name, coord):
+    """The namespace of the object that `T n::name` declares again, or None if `name` is no object there.
+
+    Its initializer sees the names of that namespace ([basic.lookup.unqual]/13 for a member of a namespace).
+    """
+    resolved = nominated.lookup_qualified(name, coord)
+    if resolved is None:
+        raise CppDiagnostic("cpp.namespace-member-not-found",
+                            "a qualified name must already be declared in the nominated namespace", coord)
+    if not getattr(resolved, "namespace_object", False):
+        return None
+    if lexical.kind != "namespace":
+        raise CppDiagnostic("cpp.namespace-definition-scope",
+                            "qualified namespace objects require an enclosing namespace scope", coord)
+    owner = next((scope for scope in nominated._inline_set()
+                  if scope is resolved.owner or scope in resolved.declaration_scopes), None)
+    if owner is None:
+        raise CppDiagnostic("cpp.using-declaration-conflict",
+                            "object declaration conflicts with an imported entity", coord)
+    return _enclosed(owner, lexical, "object", coord)
 
 
 def declare_function(scope, symbol, definition):

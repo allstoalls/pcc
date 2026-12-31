@@ -51,7 +51,7 @@ INVALID = (
     'int f(int (*p)[]) { return p[1][0]; }',
 )
 GAPS = (
-    ('struct S { S() {} }; void f(int n) { new S[n][2]; }', 'cpp.unsupported.array-new'),
+    ('struct S { S() {} int k; }; void f(int n) { new S[n][2]{{}, {}}; }', 'cpp.unsupported.allocation'),
 )
 
 

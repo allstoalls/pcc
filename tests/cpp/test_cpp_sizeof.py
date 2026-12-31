@@ -67,15 +67,16 @@ CASES = (
     ('const-member-address-keeps-cv', 'int pick(int*);long long pick(const int*);struct S{int x;int f()const;};int S::f()const{return int(sizeof(pick(&x))+sizeof(pick(&(S::x))))+26;}int cpp_test_entry(){const S s{0};const S*p=&s;return p->f();}'),
     ('member-call-not-odr-used', 'struct S{int f()const;};int cpp_test_entry(){const S*p=nullptr;return int(sizeof(p->f()))+38;}'),
     ('template-call-body-not-instantiated', 'template<class T>T invalid_when_instantiated(T x){return x%2;}int cpp_test_entry(){return int(sizeof(invalid_when_instantiated(1.0)))+34;}'),
+    ('data-member-pointer', 'struct S{int x;};int cpp_test_entry(){return int(sizeof(&S::x))+34;}'),
+    ('function-pointer-type-id', 'int cpp_test_entry(){return int(sizeof(int(*)()))+34;}'),
     ('long-double-storage-only', f'int cpp_test_entry(){{return int(sizeof(long double))+{42-LONG_DOUBLE_SIZE};}}'),
     ('tinyxml-size-of-error-expression', 'enum Error{OK=0};int cpp_test_entry(){Error error=OK;if(sizeof(error)>sizeof(int))return 1;return int(sizeof(char))+41;}'),
 )
 
 INVALID = (
-    # These originals are ill-formed; PCC stops at the earlier explicit
-    # pointer-to-member boundary rather than erasing it to an ordinary T*.
-    ('struct S{int x;};int f(){return sizeof(&S::x + 1);}', 'cpp.unsupported.member-pointers'),
-    ('struct S{int x;};int f(){return sizeof(*&S::x);}', 'cpp.unsupported.member-pointers'),
+    # A pointer to a member is never an ordinary T*.
+    ('struct S{int x;};int f(){return sizeof(&S::x + 1);}', 'cpp.invalid-operands'),
+    ('struct S{int x;};int f(){return sizeof(*&S::x);}', 'cpp.invalid-dereference'),
     ('struct S{int x;int f()const;};int S::f()const{return sizeof(x=1);}', 'cpp.const-assignment'),
     ('struct S{int x;int f()const;};int S::f()const{return sizeof(++x);}', 'cpp.const-assignment'),
     ('struct S{int x;int f()const;};int S::f()const{return sizeof(S::x=1);}', 'cpp.const-assignment'),
@@ -100,12 +101,6 @@ INVALID = (
     ('int f(){return sizeof...(T);}', 'cpp.invalid-pack'),
 )
 
-DEFERRED = (
-    ('struct S{int x;};int f(){return sizeof(&S::x);}', 'cpp.unsupported.member-pointers'),
-    ('int f(){return sizeof(int(*)());}', 'cpp.unsupported.function-pointers'),
-)
-
-
 @pytest.mark.parametrize('name,source', CASES, ids=[row[0] for row in CASES])
 def test_sizeof_owned_object_is_stable(name, source, monkeypatch):
     with monkeypatch.context() as guard:
@@ -117,11 +112,11 @@ def test_sizeof_owned_object_is_stable(name, source, monkeypatch):
     assert first == second
 
 
-@pytest.mark.parametrize('source,code', INVALID + DEFERRED)
+@pytest.mark.parametrize('source,code', INVALID)
 def test_sizeof_invalid_and_explicit_gaps_before_emission(source, code, monkeypatch):
     from pcc.backend import owned_object_emit
     def forbidden(*args, **kwargs):
-        raise AssertionError('invalid/deferred sizeof reached emission')
+        raise AssertionError('invalid sizeof reached emission')
     monkeypatch.setattr(owned_object_emit, 'emit_owned_object', forbidden)
     with pytest.raises(CppDiagnostic) as error:
         compile_host_cpp((('sizeof-negative.cpp', source),))
@@ -313,9 +308,9 @@ def test_sizeof_public_full_width_raw_observer(name, source, value, opt, tmp_pat
     'struct S{int a[3];};int cpp_test_entry(){return int(sizeof(S::a))+30;}',
 ])
 def test_sizeof_valid_member_gaps_original_reference_only(source, tmp_path):
-    # Member pointers remain a gap. The exact original array-member program
-    # also has new owned-native/reference obligations in the scalar-array corpus.
-    # This observer remains reference acceptance only, not a PCC runtime record.
+    # Both programs were gaps and have native and reference records now: the
+    # first in CASES, the array member in the scalar-array corpus. This
+    # observer remains reference acceptance only, not a PCC runtime record.
     compiler = shutil.which(os.environ.get('PCC_CPP_ORACLE', 'clang++'))
     assert compiler, 'explicit C++17 reference is required'
     original = tmp_path / 'member-pointer.cpp'

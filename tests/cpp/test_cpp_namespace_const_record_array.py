@@ -45,7 +45,8 @@ def test_namespace_record_array_matches_explicit_cpp17(tmp_path):
 
 
 @pytest.mark.parametrize(("source", "code"), [
-    ('struct E{int v;};static const E a[]={1};', "cpp.unsupported.array-brace-elision"),
+    ('struct E{int v;};static const E a[1]={1,2};', "cpp.too-many-initializers"),
+    ('struct E{int v;};static const E a[]={1.5};', "cpp.narrowing-conversion"),
 ])
 def test_namespace_record_array_does_not_weaken_source_rules(source, code):
     with pytest.raises(CppDiagnostic) as error:

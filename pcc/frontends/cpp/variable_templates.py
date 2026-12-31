@@ -13,7 +13,7 @@ from pcc.frontends.cpp.lowered_unit import required_fact
 from pcc.frontends.cpp.sema import Symbol
 from pcc.frontends.cpp.static_data_members import constant_value, has_inline_definitions
 from pcc.frontends.cpp.templates import Pattern, TypeParameter, dependent, value_dependent
-from pcc.frontends.cpp.types import qualify_const, unqualified
+from pcc.frontends.cpp.types import Substitutions, qualify_const, unqualified
 
 
 def unsupported(coord, message):
@@ -69,8 +69,8 @@ def parse_definition(parser, scope, parameters, name, dtype):
 
 def mangle_variable(origin, arguments):
     path = origin.owner.namespace_path()
-    substitutions = [("namespace-prefix", path[:i + 1])
-                     for i in range(len(path)) if path[:i + 1] != ("std",)]
+    substitutions = Substitutions()
+    substitutions.extend([("namespace-prefix", path[:i + 1]) for i in range(len(path)) if path[:i + 1] != ("std",)])
     substitutions.append(("variable-template-prefix", origin))
     from pcc.frontends.cpp.template_abi import mangle_function_arguments
     fixed = len(origin.template_parameters)

@@ -585,6 +585,391 @@
       "id": "csetjmp.syn",
       "title": "Header <csetjmp> synopsis",
       "url": "https://timsong-cpp.github.io/cppwp/n4659/csetjmp.syn"
+    },
+    {
+      "id": "dcl.name",
+      "title": "Type names",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/dcl.name"
+    },
+    {
+      "id": "conv.mem",
+      "title": "Pointer to member conversions",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/conv.mem"
+    },
+    {
+      "id": "expr.mptr.oper",
+      "title": "Pointer-to-member operators",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/expr.mptr.oper"
+    },
+    {
+      "id": "expr.unary.op",
+      "title": "Unary operators",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/expr.unary.op"
+    },
+    {
+      "id": "itanium.layout",
+      "title": "Itanium C++ ABI: Data Layout",
+      "url": "https://itanium-cxx-abi.github.io/cxx-abi/abi.html#layout"
+    },
+    {
+      "id": "temp.res",
+      "title": "Name resolution",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.res"
+    },
+    {
+      "id": "class.static",
+      "title": "Static members",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/class.static"
+    },
+    {
+      "id": "over.match.copy",
+      "title": "Copy-initialization of class by user-defined conversion",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/over.match.copy"
+    },
+    {
+      "id": "class.copy.elision",
+      "title": "Copy/move elision",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/class.copy.elision"
+    },
+    {
+      "id": "stmt.ranged",
+      "title": "The range-based for statement",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/stmt.ranged"
+    },
+    {
+      "id": "dcl.fct.default",
+      "title": "Default arguments",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/dcl.fct.default"
+    },
+    {
+      "id": "expr.sub",
+      "title": "Subscripting",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/expr.sub"
+    },
+    {
+      "id": "expr.comma",
+      "title": "Comma operator",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/expr.comma"
+    },
+    {
+      "id": "expr.const",
+      "title": "Constant expressions",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/expr.const"
+    },
+    {
+      "id": "class.static.data",
+      "title": "Static data members",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/class.static.data"
+    },
+    {
+      "id": "conv.fctptr",
+      "title": "Function pointer conversions",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/conv.fctptr"
+    },
+    {
+      "id": "temp.deduct.type",
+      "title": "Deducing template arguments from a type",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.deduct.type"
+    },
+    {
+      "id": "temp.param",
+      "title": "Template parameters",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.param"
+    },
+    {
+      "id": "dcl.align",
+      "title": "Alignment specifier",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/dcl.align"
+    },
+    {
+      "id": "class.free",
+      "title": "Free store",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/class.free"
+    },
+    {
+      "id": "new.delete",
+      "title": "Storage allocation and deallocation",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/new.delete"
+    },
+    {
+      "id": "temp.mem.func",
+      "title": "Member functions of class templates",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.mem.func"
+    },
+    {
+      "id": "temp.static",
+      "title": "Static data members of class templates",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.static"
+    },
+    {
+      "id": "temp.explicit",
+      "title": "Explicit instantiation",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.explicit"
+    },
+    {
+      "id": "temp.mem",
+      "title": "Member templates",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.mem"
+    },
+    {
+      "id": "class.conv.fct",
+      "title": "Conversion functions",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/class.conv.fct"
+    },
+    {
+      "id": "temp.expl.spec",
+      "title": "Explicit specialization",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.expl.spec"
+    },
+    {
+      "id": "temp.func.order",
+      "title": "Partial ordering of function templates",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.func.order"
+    },
+    {
+      "id": "temp.over.link",
+      "title": "Function template overloading",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.over.link"
+    },
+    {
+      "id": "dcl.type.cv",
+      "title": "The cv-qualifiers",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/dcl.type.cv"
+    },
+    {
+      "id": "class.copy",
+      "title": "Copying and moving class objects",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/class.copy"
+    },
+    {
+      "id": "namespace.udecl",
+      "title": "The using declaration",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/namespace.udecl"
+    },
+    {
+      "id": "class.inhctor.init",
+      "title": "Initialization by inherited constructor",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/class.inhctor.init"
+    },
+    {
+      "id": "temp.variadic",
+      "title": "Variadic templates",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.variadic"
+    },
+    {
+      "id": "expr.prim.fold",
+      "title": "Fold expressions",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/expr.prim.fold"
+    },
+    {
+      "id": "class.qual",
+      "title": "Class members",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/class.qual"
+    },
+    {
+      "id": "temp.alias",
+      "title": "Alias templates",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.alias"
+    },
+    {
+      "id": "over.match.class.deduct",
+      "title": "Class template argument deduction",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/over.match.class.deduct"
+    },
+    {
+      "id": "array.cons",
+      "title": "Class template array constructors",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/array.cons"
+    },
+    {
+      "id": "tuple.cnstr",
+      "title": "Construction",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/tuple.cnstr"
+    },
+    {
+      "id": "temp.class.spec",
+      "title": "Class template partial specializations",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.class.spec"
+    },
+    {
+      "id": "expr.prim.lambda.capture",
+      "title": "Captures",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/expr.prim.lambda.capture"
+    },
+    {
+      "id": "basic.stc.thread",
+      "title": "Thread storage duration",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/basic.stc.thread"
+    },
+    {
+      "id": "basic.scope.class",
+      "title": "Class scope",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/basic.scope.class"
+    },
+    {
+      "id": "temp.friend",
+      "title": "Friends",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.friend"
+    },
+    {
+      "id": "class.friend",
+      "title": "Friends",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/class.friend"
+    },
+    {
+      "id": "meta.unary.prop",
+      "title": "Type properties",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/meta.unary.prop"
+    },
+    {
+      "id": "basic.stc.static",
+      "title": "Static storage duration",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/basic.stc.static"
+    },
+    {
+      "id": "temp.class.order",
+      "title": "Partial ordering of class template specializations",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.class.order"
+    },
+    {
+      "id": "temp.deduct.partial",
+      "title": "Deducing template arguments during partial ordering",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.deduct.partial"
+    },
+    {
+      "id": "temp.names",
+      "title": "Names of template specializations",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.names"
+    },
+    {
+      "id": "over.call.object",
+      "title": "Call to object of class type",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/over.call.object"
+    },
+    {
+      "id": "expr.prim.lambda",
+      "title": "Lambda expressions",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/expr.prim.lambda"
+    },
+    {
+      "id": "dcl.struct.bind",
+      "title": "Structured binding declarations",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/dcl.struct.bind"
+    },
+    {
+      "id": "over.match.best",
+      "title": "Best viable function",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/over.match.best"
+    },
+    {
+      "id": "over.built",
+      "title": "Built-in operators",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/over.built"
+    },
+    {
+      "id": "expr.cast",
+      "title": "Explicit type conversion (cast notation)",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/expr.cast"
+    },
+    {
+      "id": "dcl.spec",
+      "title": "Specifiers",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/dcl.spec"
+    },
+    {
+      "id": "dcl.ref",
+      "title": "References",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/dcl.ref"
+    },
+    {
+      "id": "basic.stc.dynamic.deallocation",
+      "title": "Deallocation functions",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/basic.stc.dynamic.deallocation"
+    },
+    {
+      "id": "stmt.jump",
+      "title": "Jump statements",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/stmt.jump"
+    },
+    {
+      "id": "over.over",
+      "title": "Address of overloaded function",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/over.over"
+    },
+    {
+      "id": "dcl.spec.auto",
+      "title": "The auto specifier",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/dcl.spec.auto"
+    },
+    {
+      "id": "expr.ass",
+      "title": "Assignment and compound assignment operators",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/expr.ass"
+    },
+    {
+      "id": "over.ass",
+      "title": "Assignment",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/over.ass"
+    },
+    {
+      "id": "gnu.c-extensions",
+      "title": "Extensions to the C Language Family",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/C-Extensions.html"
+    },
+    {
+      "id": "over.surrogate",
+      "title": "Surrogate call functions",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/over.surrogate"
+    },
+    {
+      "id": "basic.start.dynamic",
+      "title": "Dynamic initialization of non-local variables",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/basic.start.dynamic"
+    },
+    {
+      "id": "class.copy.assign",
+      "title": "Copy/move assignment operator",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/class.copy.assign"
+    },
+    {
+      "id": "over.match.funcs",
+      "title": "Candidate functions and argument lists",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/over.match.funcs"
+    },
+    {
+      "id": "temp.deduct",
+      "title": "Template argument deduction",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.deduct"
+    },
+    {
+      "id": "stmt.ambig",
+      "title": "Ambiguity resolution",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/stmt.ambig"
+    },
+    {
+      "id": "dcl.ambig.res",
+      "title": "Ambiguity resolution of declarators",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/dcl.ambig.res"
+    },
+    {
+      "id": "dcl.ptr",
+      "title": "Pointers",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/dcl.ptr"
+    },
+    {
+      "id": "itanium.mangling",
+      "title": "Itanium C++ ABI: External Names",
+      "url": "https://itanium-cxx-abi.github.io/cxx-abi/abi.html#mangling"
+    },
+    {
+      "id": "basic.lookup.argdep",
+      "title": "Argument-dependent name lookup",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/basic.lookup.argdep"
+    },
+    {
+      "id": "gnu.alternate-keywords",
+      "title": "Alternate Keywords",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Alternate-Keywords.html"
     }
   ],
   "features": [
@@ -920,17 +1305,35 @@
     },
     {
       "id": "cpp.array-brace-elision",
-      "title": "Array brace elision \u2014 remaining capability boundary",
+      "title": "Array brace elision",
       "chapter_ids": [
         "dcl.decl"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.array-brace-elision in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
-      "status": "explicitly_unimplemented",
-      "tests": [],
-      "diagnostics": [
-        "cpp.unsupported.array-brace-elision"
+      "scope": "The braces of the elements of an array can be left out, also where the elements are aggregates and the bound is deduced. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_aggregates_with_bases.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_aggregates_with_bases.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_aggregates_with_bases.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_aggregates_with_bases.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_aggregates_with_bases.py::test_invalid_programs_are_rejected"
       ],
-      "evidence": []
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d0e0f711950f953d3d478fb373781ef049e65d2a8d96fef4e0f461d654f4c1d4",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/aggregate_construction.py",
+            "sha256": "4da49d6d9f7c4a9d54b3937d56859f13ae7a6e28db9c93c0a6780af36c99f98d"
+          },
+          {
+            "path": "pcc/frontends/cpp/initializers.py",
+            "sha256": "f531159c6fee9e41d8e0442b1cf2cc6c4bf895556376bb3970bb8c0d8927c4e4"
+          }
+        ]
+      },
+      "acceptance": []
     },
     {
       "id": "cpp.array-templates",
@@ -1426,20 +1829,21 @@
       "chapter_ids": [
         "basic.start.static"
       ],
-      "scope": "Arithmetic, enumeration and pointer objects with internal linkage, with a constant initializer or none. static, thread_local and C++20 constinit stand in any order. Not external linkage, arrays, dynamic initialization, or class objects without constinit. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "Scalars and arrays of scalars with internal or external linkage, and static data members. static, thread_local and C++20 constinit stand in any order. A constant gives the value, or code that runs at the first use of a thread. Another unit reaches an external object through the wrapper function of the Itanium C++ ABI. Not inline variables. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_thread_local_scalars.py",
-        "tests/cpp/test_cpp_constinit_thread_local.py"
+        "tests/cpp/test_cpp_constinit_thread_local.py",
+        "tests/cpp/test_cpp_definitions_in_other_units.py::test_reference_compiler_returns_the_same_value"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:39e7d1eab879349725c0d15b012f07718ebc6df05152d2ae5e984aa0df3c0d2e",
+        "source_revision": "sha256:e7fefe355dc20397283a93f3c2fffae0a1493b0ec7fddc86f1f7300e09540303",
         "sources": [
           {
             "path": "pcc/frontends/cpp/objects.py",
-            "sha256": "5dca1fbf24dfc9e8587eeb4222fd9036e8ae696b4555565cc3e367957c78b528"
+            "sha256": "73aea40bf06526f518aa8a9e1acd2016e3f4e19d46f8ed1696477c73081ee643"
           }
         ]
       }
@@ -1977,19 +2381,35 @@
     },
     {
       "id": "cpp.c-style-cast",
-      "title": "C style cast \u2014 remaining capability boundary",
+      "title": "C style cast",
       "chapter_ids": [
         "expr"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.c-style-cast in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
-      "status": "explicitly_unimplemented",
+      "scope": "A cast in parentheses performs the first of the conversions of [expr.cast]/4 that is possible, for classes, pointers, references and scalars. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
       "tests": [
-        "tests/cpp/test_cpp_arithmetic_casts.py"
+        "tests/cpp/test_cpp_class_conversions.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_class_conversions.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_class_conversions.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_class_conversions.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_class_conversions.py::test_invalid_programs_are_rejected"
       ],
-      "diagnostics": [
-        "cpp.unsupported.c-style-cast"
-      ],
-      "evidence": []
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:5794975ebefd238ec5e8b3bed4331b38e0cd27f46e794dc8db0145dde4e1e257",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/cstyle_casts.py",
+            "sha256": "f16275d8152b8383e0e4d26695e6933ec60f7d84ffdedd3df20a595e69a1eefb"
+          },
+          {
+            "path": "pcc/frontends/cpp/static_casts.py",
+            "sha256": "a80cba6f42a11ff7988be5bd8fe2165f0033a14284c71bd2084c5a32ad175aae"
+          }
+        ]
+      },
+      "acceptance": []
     },
     {
       "id": "cpp.case-constant-evaluation",
@@ -3079,7 +3499,8 @@
       "scope": "Only inputs routed to cpp.unsupported.virtual-functions in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
       "status": "explicitly_unimplemented",
       "tests": [
-        "tests/cpp/test_cpp_virtual_functions.py"
+        "tests/cpp/test_cpp_deleted_functions.py::test_unimplemented_forms_stay_diagnosed",
+        "tests/cpp/test_cpp_incomplete_class_signatures.py::test_unimplemented_forms_stay_diagnosed"
       ],
       "diagnostics": [
         "cpp.unsupported.virtual-functions"
@@ -3098,14 +3519,13 @@
         "dcl.init.ref",
         "over.ics.rank"
       ],
-      "scope": "One direct non-virtual base per class (public, protected or private), at offset 0 as a leading C field or, when empty, with no storage (Itanium empty-base optimization). Member lookup, unqualified names in member functions and C::m qualified lookup follow the base chain; access follows [class.access.base]/5 and [class.protected]. Derived-to-base pointer conversion and direct reference binding to the base subobject are admitted, ranked by [over.ics.rank]/4.4. sizeof includes the base field. A declared derived constructor constructs the base first (a Base(args) mem-initializer or default construction through a declared base constructor); that base constructor is access-checked as a member named through *this ([class.access.base]/5, [class.protected]), so a protected constructor, or one inherited through a private base, is accessible there while a separate base object in a derived member still is not (TinyXML2's XMLText : XMLNode(doc); five programs run natively on the Mac with owned arm64 compile/assemble/link and match Apple clang, which also rejects the three inaccessible uses; Linux execution unrun). a declared derived destructor destroys it after the members. Only layouts the natural C record reproduces exactly are admitted (a POD base, a base without tail padding, or a derived class without data members). Source revision is sha256 of the sorted compact JSON source list. A member-owning constructor called before its out-of-line definition in the same unit (TinyXML2's XMLText : XMLNode(doc)) needs no body: the caller destroys the complete parts if the call throws. Three programs run natively on the Mac with owned arm64 compile/assemble/link and match Apple clang (Linux execution unrun), moving tinyxml2.cpp from tinyxml2.h:993:25 to 1695:17.",
+      "scope": "One direct non-virtual base per class (public, protected or private), at offset 0 as a leading C field or, when empty, with no storage (Itanium empty-base optimization). Member lookup, unqualified names in member functions and C::m qualified lookup follow the base chain; access follows [class.access.base]/5 and [class.protected]. Derived-to-base pointer conversion and direct reference binding to the base subobject are admitted, ranked by [over.ics.rank]/4.4. sizeof includes the base field. A declared derived constructor constructs the base first (a Base(args) mem-initializer or default construction through a declared base constructor); that base constructor is access-checked as a member named through *this ([class.access.base]/5, [class.protected]), so a protected constructor, or one inherited through a private base, is accessible there while a separate base object in a derived member still is not (TinyXML2's XMLText : XMLNode(doc); five programs run natively on the Mac with owned arm64 compile/assemble/link and match Apple clang, which also rejects the three inaccessible uses; Linux execution unrun). a declared derived destructor destroys it after the members. The layout is that of the Itanium C++ ABI: members can use the tail padding of a base, and empty subobjects of one type have different addresses. Source revision is sha256 of the sorted compact JSON source list. A member-owning constructor called before its out-of-line definition in the same unit (TinyXML2's XMLText : XMLNode(doc)) needs no body: the caller destroys the complete parts if the call throws. Three programs run natively on the Mac with owned arm64 compile/assemble/link and match Apple clang (Linux execution unrun), moving tinyxml2.cpp from tinyxml2.h:993:25 to 1695:17.",
       "tests": [
         "tests/cpp/test_cpp_single_inheritance.py::test_inheritance_originals_lower_to_ir",
         "tests/cpp/test_cpp_single_inheritance.py::test_nonempty_base_is_the_leading_field_and_empty_base_has_no_storage",
         "tests/cpp/test_cpp_single_inheritance.py::test_invalid_inheritance_originals_are_ordinary_errors",
-        "tests/cpp/test_cpp_single_inheritance.py::test_unmodeled_inheritance_keeps_an_explicit_capability_code",
         "tests/cpp/test_cpp_single_inheritance.py::test_inheritance_originals_execute_against_explicit_cpp17_reference",
-        "tests/cpp/test_cpp_single_inheritance.py::test_explicit_reference_rejects_invalid_and_accepts_gap_originals",
+        "tests/cpp/test_cpp_single_inheritance.py::test_explicit_reference_rejects_invalid_originals",
         "tests/cpp/test_cpp_protected_base_constructors.py::test_programs_compile_to_stable_linux_artifacts",
         "tests/cpp/test_cpp_protected_base_constructors.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
         "tests/cpp/test_cpp_protected_base_constructors.py::test_reference_compiler_returns_the_same_value",
@@ -3122,55 +3542,55 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:c9107bb61b53f6314662541ce9a87630e4fc16290713c0c8a435826392a0d309",
+        "source_revision": "sha256:90cfd43b5baaf5ffe3b5ab5653feb0235b4a51c7d15c63fbcf033dccc66af4ce",
         "sources": [
           {
             "path": "pcc/frontends/cpp/classes.py",
-            "sha256": "4c7ee0c41d0797953054867a93059de2bee35573b676b8540cbfe7e59e6eca6d"
+            "sha256": "635f4e8f886c8615aa0682a89e4aee8047f1fc2ef061fa4232da780f7a12a176"
           },
           {
             "path": "pcc/frontends/cpp/constructors.py",
-            "sha256": "3879b680112d5218d31bce0b68ed783b977d8d1d66c67855c7b5d5a9ac71623b"
+            "sha256": "6148b8bcd3c3a257a046e474ae2d6ba1a44a565c798257fa276b894d74a3fd01"
           },
           {
             "path": "pcc/frontends/cpp/default_constructors.py",
-            "sha256": "b4f71d5f4881bcc3a51819081fe57542600af429dbd90123e136813b97b3bece"
+            "sha256": "7d8d2f81902ca8df4b501b68a844125956953dab202885418c5fbd8b80cb37c6"
           },
           {
             "path": "pcc/frontends/cpp/destructors.py",
-            "sha256": "9343b51ecc8546cdcbd79cf85058d6ac2e4e1c72fb733b3320b8c75f5953c0de"
+            "sha256": "c76655a9bd1f3272133885638f5223de7866ff0b53a09b37a895b03c3392b09f"
           },
           {
             "path": "pcc/frontends/cpp/inheritance.py",
-            "sha256": "cebe51920aa70404e35e5cf83b79c8a925e06fee05a1d2f081a00b2733dd646f"
+            "sha256": "e1725ea58e12aaab205b4d4a8ac676600e84bb3e50267fe74f4cb9f1a6ada27e"
           },
           {
             "path": "pcc/frontends/cpp/lifetimes.py",
-            "sha256": "a5db3b348e44b98f43032e25ff89d2d12dcb118871f387a54735f8444e41d46c"
+            "sha256": "51bf31cf065a5c9070eb4bbcbffb34ea002e793d8c85ef6fc51867195771f4ec"
           },
           {
             "path": "pcc/frontends/cpp/member_initialization.py",
-            "sha256": "373c2ffee9c77d68463c57075e4afd6b5255e0121bf35843982e911553cac9de"
+            "sha256": "978e2c429cf9f80e5438d455c87994a65d638e4114844bba27f1e39c927364b4"
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "3149871c91816edcd39a764dd266a102f664bf995a51c488f395d19319aa8ef2"
+            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
           },
           {
             "path": "pcc/frontends/cpp/references.py",
-            "sha256": "95f1509c1376289a40a02834d684e783cda77fcecf2130e84824d9f11e86277f"
+            "sha256": "7f59fc7756f5a236ae481a394fff80efca608b4ebc12fd563b2d22c536937799"
           },
           {
             "path": "pcc/frontends/cpp/sema.py",
-            "sha256": "15fff23d5791ced5380057d60085ca35629e6cf5da390e0bf83784e5a2f52d86"
+            "sha256": "10ecdd7dd80588cf0e5a9d0a5736dffe8df8bfb7e76c0f8674f7e1a2da366de4"
           },
           {
             "path": "pcc/frontends/cpp/size_queries.py",
-            "sha256": "a5f78c00f0212ce48462d0058bd3fb6eb6787f414850c97eae176af13cc5063f"
+            "sha256": "68c8c2433c102e1cce48c5c396d7fd0168594daf239062daa7659b85f68caf3b"
           },
           {
             "path": "pcc/frontends/cpp/types.py",
-            "sha256": "0e21a11578815a492d06efb277004cf662da18bdb35f43244d0b78ff78f8061b"
+            "sha256": "80b829416182c05ab0a82d355857843c806f4631c92fdff148f91c9f8ad4c382"
           }
         ]
       }
@@ -3309,32 +3729,31 @@
         "class.base.init",
         "class.dtor"
       ],
-      "scope": "Class template members may be declared virtual, override or final (including destructors and pure members) and may implicitly override a virtual member of a nondependent polymorphic base. A nondependent signature's override rules (target, final, return type, static) are checked at the definition, a dependent one by each specialization. Each specialization declares its overriders, owns its own table of final overriders (all of which are ODR-used) and stores it in its constructors and destructors; unqualified calls dispatch through it. Specialization constructors destroy the base when a later part throws. Defaulted and implicit virtual destructors, virtual operators and base members named inside member bodies remain explicit gaps. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "Class template members may be declared virtual, override or final (including destructors and pure members) and may implicitly override a virtual member of a nondependent polymorphic base. A nondependent signature's override rules (target, final, return type, static) are checked at the definition, a dependent one by each specialization. Each specialization declares its overriders, owns its own table of final overriders (all of which are ODR-used) and stores it in its constructors and destructors; unqualified calls dispatch through it. Specialization constructors destroy the base when a later part throws. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_class_template_virtuals.py::test_virtual_class_template_originals_lower_to_ir",
         "tests/cpp/test_cpp_class_template_virtuals.py::test_each_specialization_owns_a_table_of_its_final_overriders",
         "tests/cpp/test_cpp_class_template_virtuals.py::test_invalid_virtual_class_template_originals_are_ordinary_errors",
-        "tests/cpp/test_cpp_class_template_virtuals.py::test_unmodeled_virtual_class_template_shapes_keep_an_explicit_capability_code",
         "tests/cpp/test_cpp_class_template_virtuals.py::test_virtual_class_template_originals_execute_against_explicit_cpp17_reference",
-        "tests/cpp/test_cpp_class_template_virtuals.py::test_explicit_reference_rejects_invalid_and_accepts_gap_originals"
+        "tests/cpp/test_cpp_class_template_virtuals.py::test_explicit_reference_rejects_invalid_originals"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:5b3512791ac4811986aefb74d6718b830db07ca7d9673a70f76003efaab55017",
+        "source_revision": "sha256:e7629c733b6941c07de383478b4ef8da2e1474b5fc7cf6c794dfee6adde3385a",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_template_members.py",
-            "sha256": "3f50e29d4f7292c5bd34f76f33140c2340a99a1d9bc06b3f0635e318fd15fed8"
+            "sha256": "514a2c2392a4bffbc03277d41a49b1ceac7b7e815e57a0ba2f3a71af1bd7af1f"
           },
           {
             "path": "pcc/frontends/cpp/class_templates.py",
-            "sha256": "765d744a690f2a2158ffb679faad7ad65a7f3e37c84b4f8f651e6c776dd9fcf2"
+            "sha256": "cc50ccaa36432d33afcc1e989cf7d3e7ae032279991032d287c90ba106302622"
           },
           {
             "path": "pcc/frontends/cpp/virtual_functions.py",
-            "sha256": "cbff05e7219e9ccd85da579948c822c4fa42b60396987224b2eb2382ca28ac7b"
+            "sha256": "fc59fb28148ba91c53853c6a5a7e685c7a2d74b53971f4661e4416daed8f605f"
           }
         ]
       }
@@ -3398,10 +3817,11 @@
         "class.derived",
         "class.member.lookup"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.base-classes: virtual and multiple bases, a nonempty non-polymorphic base of a polymorphic class, implicit synthesis of derived special members, value-initialization of a constructor-less base, a base with default member initializers, tail-padding reuse of a non-POD base, an empty base at a same-typed member's address, and x.C::m qualified member access.",
+      "scope": "Only inputs routed to cpp.unsupported.base-classes: a class that inherits the constructors of two bases, class using-declarations of other forms, a name that a base type and a member that is no type share, and patterns of member templates that are inherited.",
       "status": "explicitly_unimplemented",
       "tests": [
-        "tests/cpp/test_cpp_single_inheritance.py::test_unmodeled_inheritance_keeps_an_explicit_capability_code"
+        "tests/cpp/test_cpp_multiple_inheritance.py::test_unimplemented_parts_stay_diagnosed",
+        "tests/cpp/test_cpp_qualified_member_lookup.py::test_non_type_collision_keeps_explicit_unsupported"
       ],
       "diagnostics": [
         "cpp.unsupported.base-classes"
@@ -4226,17 +4646,35 @@
     },
     {
       "id": "cpp.namespace-object-initialization",
-      "title": "Namespace object initialization \u2014 remaining capability boundary",
+      "title": "Namespace object initialization",
       "chapter_ids": [
         "dcl.dcl"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.namespace-object-initialization in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
-      "status": "explicitly_unimplemented",
-      "tests": [],
-      "diagnostics": [
-        "cpp.unsupported.namespace-object-initialization"
+      "scope": "Objects of a namespace that a function call or a constructor initializes, in the order of the unit. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_internal_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_internal_objects.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_internal_objects.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_internal_objects.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_internal_objects.py::test_invalid_programs_are_rejected"
       ],
-      "evidence": []
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:1e0e1a41f47f58081bbbe27d6008bb1e0c15705eb3a3935d571134296e8063ee",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/dynamic_initialization.py",
+            "sha256": "1029e2cb9c7d38a4895b028e32afc91535cddaa62379d0640aeb8df06fa12364"
+          },
+          {
+            "path": "pcc/frontends/cpp/objects.py",
+            "sha256": "73aea40bf06526f518aa8a9e1acd2016e3f4e19d46f8ed1696477c73081ee643"
+          }
+        ]
+      },
+      "acceptance": []
     },
     {
       "id": "cpp.namespace-object-templates",
@@ -4303,19 +4741,39 @@
     },
     {
       "id": "cpp.nonlocal-case-label",
-      "title": "Nonlocal case label \u2014 remaining capability boundary",
+      "title": "Nonlocal case label",
       "chapter_ids": [
         "stmt"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.nonlocal-case-label in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
-      "status": "explicitly_unimplemented",
+      "scope": "case and default labels in any nested statement of the switch, with the lifetimes of the objects that the jump passes. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
       "tests": [
-        "tests/cpp/test_cpp_switch.py"
+        "tests/cpp/test_cpp_jumps_and_lifetimes.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_jumps_and_lifetimes.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_jumps_and_lifetimes.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_jumps_and_lifetimes.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_jumps_and_lifetimes.py::test_invalid_programs_are_rejected"
       ],
-      "diagnostics": [
-        "cpp.unsupported.nonlocal-case-label"
-      ],
-      "evidence": []
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:2be6b437b7e97bf44437ce29203c323ba3977351fdc45c0c7a4f4584cd990aed",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/jumps.py",
+            "sha256": "23acf53b81ea7a2c7fe268284c91c5784d49bfdc6811c9b115b4814ea313d5b9"
+          },
+          {
+            "path": "pcc/frontends/cpp/lifetimes.py",
+            "sha256": "51bf31cf065a5c9070eb4bbcbffb34ea002e793d8c85ef6fc51867195771f4ec"
+          },
+          {
+            "path": "pcc/frontends/cpp/switches.py",
+            "sha256": "9ad9cfbd528ba074c38e046396422415e41f6a63a3c031cc35a522aaa25f839e"
+          }
+        ]
+      },
+      "acceptance": []
     },
     {
       "id": "cpp.overload",
@@ -5353,13 +5811,25 @@
       "chapter_ids": [
         "dcl.type.simple"
       ],
-      "scope": "Explicit remaining capability boundary; not an implemented feature.",
-      "status": "explicitly_unimplemented",
-      "tests": [],
-      "diagnostics": [
-        "cpp.unsupported.decltype-functions"
+      "scope": "decltype of a function name is its type. A set of overloaded functions is an error, and a failed substitution in a template. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_types_of_overloaded_functions.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_types_of_overloaded_functions.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_types_of_overloaded_functions.py::test_invalid_programs_are_rejected"
       ],
-      "evidence": []
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:4470ac383acd4e247cfc27fcf553c2ba6e2aff290c03bc7b74db4ebe8677d180",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/type_queries.py",
+            "sha256": "34f822d22580c4ef3b791edd0028496515ad725f87ed8bddfd94fa4cc16f5b2f"
+          }
+        ]
+      },
+      "acceptance": []
     },
     {
       "id": "cpp.decltype-templates",
@@ -5496,17 +5966,35 @@
     },
     {
       "id": "cpp.class-allocation-functions",
-      "title": "Class allocation functions \u2014 remaining capability boundary",
+      "title": "Class allocation functions",
       "chapter_ids": [
         "expr.new"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.class-allocation-functions in the pinned frontend; not a claim that the entire corresponding language feature is absent or complete.",
-      "status": "explicitly_unimplemented",
-      "tests": [],
-      "diagnostics": [
-        "cpp.unsupported.class-allocation-functions"
+      "scope": "operator new and operator delete that a class or its base declares, for objects and arrays, with placement arguments and alignment. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_allocation_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_allocation_functions.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_allocation_functions.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_allocation_functions.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_allocation_functions.py::test_invalid_programs_are_rejected"
       ],
-      "evidence": []
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a60841f0a23b23d309ca95e1f9501680ea9e34ecb16b43957b722dbcb23d007f",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_allocation.py",
+            "sha256": "9c57c91c812473d70fbf347ec66af4ab40f4ac102abddbd07fea4a7b423c71d5"
+          },
+          {
+            "path": "pcc/frontends/cpp/heap_allocation.py",
+            "sha256": "1cbfdc12bb09a032c634fb2b47118c32df971ab8c1cf0cb590fae0bd8793f700"
+          }
+        ]
+      },
+      "acceptance": []
     },
     {
       "id": "cpp.class-array-initialization",
@@ -5566,17 +6054,31 @@
     },
     {
       "id": "cpp.destructor-alias-lookup",
-      "title": "Destructor alias lookup \u2014 remaining capability boundary",
+      "title": "Destructor alias lookup",
       "chapter_ids": [
         "basic.lookup.classref"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.destructor-alias-lookup in the pinned frontend; not a claim that the entire corresponding language feature is absent or complete.",
-      "status": "explicitly_unimplemented",
-      "tests": [],
-      "diagnostics": [
-        "cpp.unsupported.destructor-alias-lookup"
+      "scope": "The name after ~ in an explicit destructor call is looked up in the class and in the context, and can be an alias, a template-id or qualified. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_explicit_destructor_names.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_explicit_destructor_names.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_explicit_destructor_names.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_explicit_destructor_names.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_explicit_destructor_names.py::test_invalid_programs_are_rejected"
       ],
-      "evidence": []
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:f7c52f09311120589a2486e8060df93a0924e8b864bcac3aacc286976d42d843",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/destructors.py",
+            "sha256": "c76655a9bd1f3272133885638f5223de7866ff0b53a09b37a895b03c3392b09f"
+          }
+        ]
+      },
+      "acceptance": []
     },
     {
       "id": "cpp.destructor-hidden-name",
@@ -5608,17 +6110,35 @@
     },
     {
       "id": "cpp.placement-allocation-overload",
-      "title": "Placement allocation overload \u2014 remaining capability boundary",
+      "title": "Placement allocation overload",
       "chapter_ids": [
         "expr.new"
       ],
-      "scope": "Only inputs routed to cpp.unsupported.placement-allocation-overload in the pinned frontend; not a claim that the entire corresponding language feature is absent or complete.",
-      "status": "explicitly_unimplemented",
-      "tests": [],
-      "diagnostics": [
-        "cpp.unsupported.placement-allocation-overload"
+      "scope": "A new-expression with placement arguments selects the allocation function by overload resolution. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_allocation_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_allocation_functions.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_allocation_functions.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_allocation_functions.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_allocation_functions.py::test_invalid_programs_are_rejected"
       ],
-      "evidence": []
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a60841f0a23b23d309ca95e1f9501680ea9e34ecb16b43957b722dbcb23d007f",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_allocation.py",
+            "sha256": "9c57c91c812473d70fbf347ec66af4ab40f4ac102abddbd07fea4a7b423c71d5"
+          },
+          {
+            "path": "pcc/frontends/cpp/heap_allocation.py",
+            "sha256": "1cbfdc12bb09a032c634fb2b47118c32df971ab8c1cf0cb590fae0bd8793f700"
+          }
+        ]
+      },
+      "acceptance": []
     },
     {
       "id": "cpp.placement-implicit-construction",
@@ -7352,6 +7872,2638 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "cpp.forms.incomplete-class-signatures",
+      "title": "Signatures that name a class which is not complete yet",
+      "chapter_ids": [
+        "dcl.fct",
+        "temp.inst",
+        "class.mem"
+      ],
+      "scope": "Signatures that name a class which is not complete yet. N4659 [dcl.fct]/9, [temp.inst]/2, [class.mem]/6: a class passed or returned by value has to be complete only where the function is defined or called, and inside a class its member functions wait for the end of the outermost class. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_incomplete_class_signatures.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_incomplete_class_signatures.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_incomplete_class_signatures.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_incomplete_class_signatures.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_incomplete_class_signatures.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:4278cb58f382989ec8c220166253c66b788be9b11f98b150597f2250f161d737",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_result_declarations.py",
+            "sha256": "f4d1ad626f4abfa57ef709bf55b0870e8075a1e15b5fe4f00b9b058f2a7503f4"
+          },
+          {
+            "path": "pcc/frontends/cpp/function_pointers.py",
+            "sha256": "850ce0042de75e698e102079f166528a83f1d97278d6905fd0954b6302da0525"
+          },
+          {
+            "path": "pcc/frontends/cpp/pending_signatures.py",
+            "sha256": "bd2334911658e410de5abcee19bffbe721b7ca7aafa4ebe0e0e6c19b954e959d"
+          },
+          {
+            "path": "pcc/frontends/cpp/virtual_functions.py",
+            "sha256": "fc59fb28148ba91c53853c6a5a7e685c7a2d74b53971f4661e4416daed8f605f"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.declarator-forms",
+      "title": "Declarators with parentheses, unnamed parameters and classes defined in the same declaration",
+      "chapter_ids": [
+        "dcl.meaning",
+        "dcl.name",
+        "dcl.type.elab",
+        "class.mem"
+      ],
+      "scope": "Declarators with parentheses, unnamed parameters and classes defined in the same declaration. N4659 [dcl.meaning], [dcl.name], [dcl.type.elab], [class.mem]/19-22. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_declarator_forms.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_declarator_forms.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_declarator_forms.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_declarator_forms.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_declarator_forms.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0d4acab43d8fe8615671a24eb8831df1341373353ce0819aaafaeca2298c6538",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "635f4e8f886c8615aa0682a89e4aee8047f1fc2ef061fa4232da780f7a12a176"
+          },
+          {
+            "path": "pcc/frontends/cpp/noreturn.py",
+            "sha256": "e4298d14ad8eee65e273a4fb5b4a37f2a466f71dfe7ecc08058dca7917db0d13"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.data-member-pointers",
+      "title": "Pointers to data members",
+      "chapter_ids": [
+        "conv.mem",
+        "expr.mptr.oper",
+        "expr.unary.op",
+        "temp.arg.nontype"
+      ],
+      "scope": "Pointers to data members. N4659 [conv.mem], [expr.mptr.oper], [expr.unary.op]/3, [temp.arg.nontype]. The Itanium ABI stores the offset, and -1 for null. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_data_member_pointers.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_data_member_pointers.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_data_member_pointers.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_data_member_pointers.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_data_member_pointers.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d0a2c83240f3d6f28ef5029d38909a9aeebabf2cad3adfaef071ade174bdb6ba",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/data_member_pointers.py",
+            "sha256": "7572b5761d454e1b8ba53c34d917073d4e20a442f2cce447a9b4e2e5a9213f56"
+          },
+          {
+            "path": "pcc/frontends/cpp/member_offsets.py",
+            "sha256": "86632b6c4c6be6e504bc05c7012491791b5bfa39b5a648181dc36b9c7deb4bbb"
+          },
+          {
+            "path": "pcc/frontends/cpp/member_pointers.py",
+            "sha256": "e51a85503ecdebd5329f25df5d28fb31bc6a2de5c386e54ccae2be4b757e0ccd"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.class-layouts",
+      "title": "Layouts and implicit copies of class hierarchies",
+      "chapter_ids": [
+        "itanium.layout"
+      ],
+      "scope": "Layouts and implicit copies of class hierarchies. Itanium C++ ABI 2.4: empty bases, tail padding and bit-fields. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_class_layouts.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_class_layouts.py::test_reference_compiler_returns_the_same_value"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:84837df90fe977b897d64d335b298050515b7fcbef0c4455b8ccfb90bd831b21",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/base_layout.py",
+            "sha256": "df677a668f7a77aeffedaecaacc95269d8253c2214804c234c0b11cccc6b749c"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "70fd67ff0f52cf4864fd1e39b67714de492c931534ab429e4b74ea41da82c99a"
+          },
+          {
+            "path": "pcc/frontends/cpp/inheritance.py",
+            "sha256": "e1725ea58e12aaab205b4d4a8ac676600e84bb3e50267fe74f4cb9f1a6ada27e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.static-members-in-templates",
+      "title": "Function templates that name static members and aliases of their body",
+      "chapter_ids": [
+        "temp.res",
+        "class.static"
+      ],
+      "scope": "Function templates that name static members and aliases of their body. N4659 [temp.res], [class.static]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_static_members_in_templates.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_static_members_in_templates.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_static_members_in_templates.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_static_members_in_templates.py::test_reference_compiler_accepts_the_same_forms"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:532bcd0f79ad96291f0c33b79dd417175b55390a1b2181b6fa515a68c858e888",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/retained_templates.py",
+            "sha256": "892249d1ba8d803e29ac221d73b40455e29d7dee9f4d3a36cbebf2c668bc3b4d"
+          },
+          {
+            "path": "pcc/frontends/cpp/templates.py",
+            "sha256": "6bd5a65f8c83c1cec8c1a484c934d54934e10ccaff71436fc0262f40d7591e6e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.class-conversions",
+      "title": "Conversions to classes and the choice of constructors",
+      "chapter_ids": [
+        "dcl.init",
+        "over.match.copy",
+        "class.copy.elision",
+        "stmt.ranged",
+        "dcl.fct.default"
+      ],
+      "scope": "Conversions to classes and the choice of constructors. N4659 [dcl.init]/17, [over.match.copy], [class.copy.elision]/3, [stmt.ranged], [dcl.fct.default]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_class_conversions.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_class_conversions.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_class_conversions.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_class_conversions.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_class_conversions.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:43cca570736179ef7ff168249fa90c9ee8bc5ac9ee8b013472ac9873175a9559",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/constructors.py",
+            "sha256": "6148b8bcd3c3a257a046e474ae2d6ba1a44a565c798257fa276b894d74a3fd01"
+          },
+          {
+            "path": "pcc/frontends/cpp/conversion_functions.py",
+            "sha256": "cb184b55d6aad22f2eacb5bc42ba810cc59587a3e2c18c544b424a97c7f8064b"
+          },
+          {
+            "path": "pcc/frontends/cpp/function_arguments.py",
+            "sha256": "501753feaed80b53ebed750dcd2fa985ec20365561143f8765ee355457d17feb"
+          },
+          {
+            "path": "pcc/frontends/cpp/overload_sets.py",
+            "sha256": "ca91fcebab7b4f1f1eacf80ee2fe39269a8b3d3b9152e3207551161311551a77"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.temporary-lifetimes",
+      "title": "Temporaries that live as long as the reference bound to a part of them",
+      "chapter_ids": [
+        "class.temporary",
+        "expr.ref",
+        "expr.sub",
+        "expr.mptr.oper",
+        "expr.comma"
+      ],
+      "scope": "Temporaries that live as long as the reference bound to a part of them. N4659 [class.temporary]/6, [expr.ref], [expr.sub], [expr.mptr.oper], [expr.comma]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_temporary_lifetimes.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_temporary_lifetimes.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_temporary_lifetimes.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_temporary_lifetimes.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_temporary_lifetimes.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ee6750adbb635e24dde98a462fde22509997972f61672bbe8d5cbfb8d4f04cf9",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_temporaries.py",
+            "sha256": "59c8d4a4216a624b491d774f59dcd1c2acae5ca83a64e75d2d081cf4b7e9dac8"
+          },
+          {
+            "path": "pcc/frontends/cpp/conditional_expressions.py",
+            "sha256": "e144238452f004efa2a17e53dafa24129508e05f1010b3d04c4d7ba7717bcaf4"
+          },
+          {
+            "path": "pcc/frontends/cpp/references.py",
+            "sha256": "7f59fc7756f5a236ae481a394fff80efca608b4ebc12fd563b2d22c536937799"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.union-lists",
+      "title": "Braced lists for unions whose members have constructors",
+      "chapter_ids": [
+        "dcl.init.aggr",
+        "class.union"
+      ],
+      "scope": "Braced lists for unions whose members have constructors. N4659 [dcl.init.aggr]/16, [class.union]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_union_lists.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_union_lists.py::test_reference_compiler_returns_the_same_value"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0df3ef7d9bf8a9a09adedfe6ca2b3b329990baa155ae81d350dcfa093088e821",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/aggregate_construction.py",
+            "sha256": "4da49d6d9f7c4a9d54b3937d56859f13ae7a6e28db9c93c0a6780af36c99f98d"
+          },
+          {
+            "path": "pcc/frontends/cpp/braced_lists.py",
+            "sha256": "2e1f5e3490ae0f5d806333b84073c61110a059d663462458333f3c320c075b2e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.constexpr-objects",
+      "title": "Constant references, objects with addresses and functions declared before their definition",
+      "chapter_ids": [
+        "dcl.constexpr",
+        "expr.const",
+        "class.static.data"
+      ],
+      "scope": "Constant references, objects with addresses and functions declared before their definition. N4659 [dcl.constexpr], [expr.const], [class.static.data]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_constexpr_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_constexpr_objects.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_constexpr_objects.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_constexpr_objects.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_constexpr_objects.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d8e2b0f31ee45e1f4c050a4ca01226d346e76da6abd5ca12e9b9c5f3785cd55b",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/constant_evaluation.py",
+            "sha256": "5fc686fe88dacba1588075131e9137cb95f2a84444c03554d250bf377a39b990"
+          },
+          {
+            "path": "pcc/frontends/cpp/constant_objects.py",
+            "sha256": "c7031ffd9e7d87871e3e3b6947aa3196495c32755ab9fa8b5fe421ce7ea4228e"
+          },
+          {
+            "path": "pcc/frontends/cpp/static_data_members.py",
+            "sha256": "db108539cf0637b15c8b4195b3d14062351614264faacefb25812faf4241a628"
+          },
+          {
+            "path": "pcc/frontends/cpp/static_references.py",
+            "sha256": "d8b92752e43ba150be8d85b838947eda49c774ef6058589359c11adb27a8f34d"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.function-type-qualifiers",
+      "title": "noexcept, cv- and ref-qualifiers as parts of function types",
+      "chapter_ids": [
+        "dcl.fct",
+        "conv.fctptr",
+        "except.spec"
+      ],
+      "scope": "noexcept, cv- and ref-qualifiers as parts of function types. N4659 [dcl.fct]/6-8, [conv.fctptr], [except.spec]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_function_type_qualifiers.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_function_type_qualifiers.py::test_reference_compiler_returns_the_same_value"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:2121bf6d54525a545a50198ea504573044bbf4ec0634110ab1c5df59adb30886",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/function_pointers.py",
+            "sha256": "850ce0042de75e698e102079f166528a83f1d97278d6905fd0954b6302da0525"
+          },
+          {
+            "path": "pcc/frontends/cpp/member_pointers.py",
+            "sha256": "e51a85503ecdebd5329f25df5d28fb31bc6a2de5c386e54ccae2be4b757e0ccd"
+          },
+          {
+            "path": "pcc/frontends/cpp/types.py",
+            "sha256": "80b829416182c05ab0a82d355857843c806f4631c92fdff148f91c9f8ad4c382"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.object-template-arguments",
+      "title": "Template parameters that are references or pointers to objects",
+      "chapter_ids": [
+        "temp.arg.nontype",
+        "temp.deduct.type"
+      ],
+      "scope": "Template parameters that are references or pointers to objects. N4659 [temp.arg.nontype], [temp.deduct.type]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_object_template_arguments.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_object_template_arguments.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_object_template_arguments.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_object_template_arguments.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_object_template_arguments.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:e375839e3eadf8e71dc0a152995390f69e1b7e931b203c207509771e100121f3",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/object_arguments.py",
+            "sha256": "40ac1ad589c4d7f67c6e3d977b7efcbffb4612fc0ebab7d00428977a9503fc00"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_abi.py",
+            "sha256": "99f942be63c0a2f2030e6140dc2e1953c0b84029cd188ca03d1a4eaf79cc266a"
+          },
+          {
+            "path": "pcc/frontends/cpp/templates.py",
+            "sha256": "6bd5a65f8c83c1cec8c1a484c934d54934e10ccaff71436fc0262f40d7591e6e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.placeholder-parameters",
+      "title": "template <auto N>",
+      "chapter_ids": [
+        "temp.param",
+        "temp.arg.nontype",
+        "temp.deduct.type"
+      ],
+      "scope": "template <auto N>. N4659 [temp.param]/4, [temp.arg.nontype], [temp.deduct.type]/18. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_placeholder_parameters.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_placeholder_parameters.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_placeholder_parameters.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_placeholder_parameters.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_placeholder_parameters.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ac3865be4a99162e27a2a6850a556171740270ed733bd081f1714c637fac28c9",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/placeholder_parameters.py",
+            "sha256": "c04893a6abef8230838ee67fe8b17d31f2b9d30333b188a97845736846882c05"
+          },
+          {
+            "path": "pcc/frontends/cpp/templates.py",
+            "sha256": "6bd5a65f8c83c1cec8c1a484c934d54934e10ccaff71436fc0262f40d7591e6e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.object-alignment",
+      "title": "alignas on objects of a namespace and on static objects",
+      "chapter_ids": [
+        "dcl.align"
+      ],
+      "scope": "alignas on objects of a namespace and on static objects. N4659 [dcl.align]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_object_alignment.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_object_alignment.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_object_alignment.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_object_alignment.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_object_alignment.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:6b4f4ee52826be802f41f3a000c60522beb87cce51746c4ca67c176a1376e881",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/block_alignment.py",
+            "sha256": "ff19210eaf6b8407788f802be3453ff1eae261877c97e988f73ee7704249901b"
+          },
+          {
+            "path": "pcc/frontends/cpp/local_statics.py",
+            "sha256": "77f53e9a60eabfe73ad4790499b2e03695921cb724c61ebe04336efeaeb9f9e2"
+          },
+          {
+            "path": "pcc/frontends/cpp/objects.py",
+            "sha256": "73aea40bf06526f518aa8a9e1acd2016e3f4e19d46f8ed1696477c73081ee643"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.allocation-functions",
+      "title": "Allocation functions of classes, placement arguments and aligned storage",
+      "chapter_ids": [
+        "class.free",
+        "expr.new",
+        "expr.delete",
+        "new.delete"
+      ],
+      "scope": "Allocation functions of classes, placement arguments and aligned storage. N4659 [class.free], [expr.new], [expr.delete], [new.delete]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_allocation_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_allocation_functions.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_allocation_functions.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_allocation_functions.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_allocation_functions.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:af340f8444e5316ea3f60a34d533206645725e187f201035b4926a2710373ccf",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/allocation.py",
+            "sha256": "d861f3921428104ac1db7a82ff92c5931f3ceda58c9e4ab2475241aca7b6bd01"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_allocation.py",
+            "sha256": "9c57c91c812473d70fbf347ec66af4ab40f4ac102abddbd07fea4a7b423c71d5"
+          },
+          {
+            "path": "pcc/frontends/cpp/heap_allocation.py",
+            "sha256": "1cbfdc12bb09a032c634fb2b47118c32df971ab8c1cf0cb590fae0bd8793f700"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.outside-template-members",
+      "title": "Members of class templates that are defined outside",
+      "chapter_ids": [
+        "temp.mem.func",
+        "temp.static",
+        "temp.mem.class",
+        "temp.explicit"
+      ],
+      "scope": "Members of class templates that are defined outside their class. N4659 [temp.mem.func], [temp.static], [temp.mem.class], [temp.explicit]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_outside_template_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_outside_template_members.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_outside_template_members.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_outside_template_members.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_outside_template_members.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:85c303f82604cfa9eb0bbda3004e37034c139335a1ef534fcffb100179d1001b",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_template_members.py",
+            "sha256": "514a2c2392a4bffbc03277d41a49b1ceac7b7e815e57a0ba2f3a71af1bd7af1f"
+          },
+          {
+            "path": "pcc/frontends/cpp/explicit_instantiations.py",
+            "sha256": "dc1cbfbd3ddb895dc9db1c875067592b02a7722018b1fa096073226a8d92ac22"
+          },
+          {
+            "path": "pcc/frontends/cpp/outside_members.py",
+            "sha256": "2387813508c8381e3d5af4ed9e6ba483694b6325329dd835ad255697bd19fa61"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.constructor-template-definitions",
+      "title": "Constructor and conversion templates that are declared first",
+      "chapter_ids": [
+        "temp.mem",
+        "class.ctor",
+        "class.conv.fct"
+      ],
+      "scope": "Constructor and conversion templates that are declared first. N4659 [temp.mem], [class.ctor], [class.conv.fct]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_constructor_template_definitions.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_constructor_template_definitions.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_constructor_template_definitions.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_constructor_template_definitions.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_constructor_template_definitions.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b7ac580465ad5080ebfc289f00186d267bc54cf1786c5adb52a2da0adb49b54f",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/constructor_templates.py",
+            "sha256": "f4c9bed55b2583fe8e32259a7f1348f1c11faf79a8df0095e327a457bb8eb8b9"
+          },
+          {
+            "path": "pcc/frontends/cpp/conversion_functions.py",
+            "sha256": "cb184b55d6aad22f2eacb5bc42ba810cc59587a3e2c18c544b424a97c7f8064b"
+          },
+          {
+            "path": "pcc/frontends/cpp/conversion_templates.py",
+            "sha256": "993ce39ee9a87f785b80d144f941a9bc9939d4a90eebab0cc942a854647a94a6"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.explicit-template-declarations",
+      "title": "Explicit instantiations and specializations, their access and their choice of a template",
+      "chapter_ids": [
+        "temp.explicit",
+        "temp.expl.spec",
+        "temp.func.order"
+      ],
+      "scope": "Explicit instantiations and specializations, their access and their choice of a template. N4659 [temp.explicit], [temp.expl.spec], [temp.func.order]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_explicit_template_declarations.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_explicit_template_declarations.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_explicit_template_declarations.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_explicit_template_declarations.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_explicit_template_declarations.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a5963c44a1b205542bbccd65d7e91e7f6d3e80ee03c518c8516352fd7cb39fff",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/explicit_instantiations.py",
+            "sha256": "dc1cbfbd3ddb895dc9db1c875067592b02a7722018b1fa096073226a8d92ac22"
+          },
+          {
+            "path": "pcc/frontends/cpp/explicit_specializations.py",
+            "sha256": "e2ead645e89ba76069c528bbe8bfae26af956a077cf4def9262224137ba58541"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_ordering.py",
+            "sha256": "db6c25f5c79b5ed48471b17394270b5f33115f32912ed8a0dfabf361b7bd26df"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.template-redeclarations",
+      "title": "Declarations of one function template in several ways",
+      "chapter_ids": [
+        "temp.over.link",
+        "temp.param"
+      ],
+      "scope": "Declarations of one function template in several ways. N4659 [temp.over.link], [temp.param]/9-12. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_template_redeclarations.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_template_redeclarations.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_template_redeclarations.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_template_redeclarations.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_template_redeclarations.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:aa46fb8fa761c587762a8d86d9a2030575b83e6277242e4b1bd1193aef5f42e7",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/template_defaults.py",
+            "sha256": "ca33658d6cb5f9ed11a080cdd86159eeed4ebb8db45a97db7fdac36e385d9d6a"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_ordering.py",
+            "sha256": "db6c25f5c79b5ed48471b17394270b5f33115f32912ed8a0dfabf361b7bd26df"
+          },
+          {
+            "path": "pcc/frontends/cpp/templates.py",
+            "sha256": "6bd5a65f8c83c1cec8c1a484c934d54934e10ccaff71436fc0262f40d7591e6e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.volatile-classes",
+      "title": "Pointers and references to volatile classes",
+      "chapter_ids": [
+        "expr.ref",
+        "dcl.type.cv"
+      ],
+      "scope": "Pointers and references to volatile classes. N4659 [expr.ref]/4, [dcl.type.cv]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_volatile_classes.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_volatile_classes.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_volatile_classes.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_volatile_classes.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_volatile_classes.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d4dbbeb2709d55dfc3f3a92247ff221a2f0e5e11f4cc062218a2b1502a325453",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "70fd67ff0f52cf4864fd1e39b67714de492c931534ab429e4b74ea41da82c99a"
+          },
+          {
+            "path": "pcc/frontends/cpp/const_casts.py",
+            "sha256": "244e7cbb63bccd04d1fea81b6d82f4edec000512169b5bd37c66a7a8298cf059"
+          },
+          {
+            "path": "pcc/frontends/cpp/members.py",
+            "sha256": "f07f072877eecba9bd8edf79f3057fee9d6f9ae39656cb8bc3e1aa96b74939ae"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.copy-members",
+      "title": "Defaulted, inherited and named copy functions",
+      "chapter_ids": [
+        "class.copy",
+        "namespace.udecl",
+        "class.inhctor.init"
+      ],
+      "scope": "Defaulted, inherited and named copy functions. N4659 [class.copy], [namespace.udecl]/15, [class.inhctor.init]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_copy_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_copy_members.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_copy_members.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_copy_members.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_copy_members.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:599b495963bdc062fe8c593753eabd0816f476d9b64cf52bca1979d0c4caa73a",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/defaulted_copies.py",
+            "sha256": "bdc1ffb401a3becb94521e9d60092d8e1454921f21b91c98dd3553bf0977001d"
+          },
+          {
+            "path": "pcc/frontends/cpp/implicit_members.py",
+            "sha256": "9ef38708d9de8e6db5e270f486812a92e1428dfa24a09773de32cd69eab2d839"
+          },
+          {
+            "path": "pcc/frontends/cpp/member_using.py",
+            "sha256": "cb8ee30a6827cbc80572079b809102df11fa0e7ead6400442f8b1a00e81e5f55"
+          },
+          {
+            "path": "pcc/frontends/cpp/reference_members.py",
+            "sha256": "f98ad6768a37c83e95fc05596b3033c10975091f8a8db835127d3987c6e98797"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.pack-scopes",
+      "title": "Pack expansions and the names that hide a pack",
+      "chapter_ids": [
+        "temp.variadic",
+        "expr.prim.fold",
+        "class.base.init"
+      ],
+      "scope": "Where a pack is expanded and which names hide it. N4659 [temp.variadic], [expr.prim.fold], [class.base.init]/17. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_pack_scopes.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_pack_scopes.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_pack_scopes.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_pack_scopes.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_pack_scopes.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a1faacc0dcdfbaa9bdf15631647123932e7049294b82afb37b10ef0e73141d5a",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/pack_expansion.py",
+            "sha256": "d257ca9975a0df345a99407291d87e43c725d83a2f1eeaf012b2c0f7a95136ef"
+          },
+          {
+            "path": "pcc/frontends/cpp/parameter_packs.py",
+            "sha256": "b86a89fb473aad7153527fb9d812280ea6cf195688773720735f36a540f26c7e"
+          },
+          {
+            "path": "pcc/frontends/cpp/partial_packs.py",
+            "sha256": "a9461d42591a1cda7a4ce1ebee649309623a27d124b62babbbb2b75a394a4fee"
+          },
+          {
+            "path": "pcc/frontends/cpp/variadic_templates.py",
+            "sha256": "5206029dacacbb6861dbc662f072947a9b9ad93df8fe4384d4b88aad506eb0ab"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.injected-base-names",
+      "title": "Names of base classes found through a derived class",
+      "chapter_ids": [
+        "class",
+        "class.qual",
+        "basic.lookup.classref"
+      ],
+      "scope": "Names of base classes found through a derived class. N4659 [class]/2, [class.qual], [basic.lookup.classref]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_injected_base_names.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_injected_base_names.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_injected_base_names.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a9cf3d368c0f0cac4dfe3f3b4e50dda4a358b75c7ddb9a34a91c7c817f2ea30a",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "635f4e8f886c8615aa0682a89e4aee8047f1fc2ef061fa4232da780f7a12a176"
+          },
+          {
+            "path": "pcc/frontends/cpp/member_using.py",
+            "sha256": "cb8ee30a6827cbc80572079b809102df11fa0e7ead6400442f8b1a00e81e5f55"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_id_members.py",
+            "sha256": "200c9b85ce5b7d1aa64af38b689d24bb945bd7fb50cd30ae4b1d0b4306d4dd4b"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.alias-substitution",
+      "title": "Alias templates in signatures and the names in their type-ids",
+      "chapter_ids": [
+        "temp.alias"
+      ],
+      "scope": "Alias templates in signatures and the names in their type-ids. N4659 [temp.alias], CWG 1558. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_alias_substitution.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_alias_substitution.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_alias_substitution.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:34f347ea3a75d622fa565bb13289a68350b1c24cebeafc0dc50fdb8e26bea87f",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/alias_templates.py",
+            "sha256": "6d8f4ed1d7bf6585bf5b792cd1e11ba899b6d51b021177a33d5a83a35bd25b2d"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_template_partials.py",
+            "sha256": "366765b4d6a43d47d94c77ad6c65fdca3109eee0eb8944d945668b4d18fc4e59"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_types.py",
+            "sha256": "80c2451d3a5db9a5589d3ce36052f370efe0f888b6d902326a620d5716c458ac"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.deduction-from-lists",
+      "title": "Deduction guides of the standard containers and value-dependent defaults",
+      "chapter_ids": [
+        "over.match.class.deduct",
+        "array.cons",
+        "tuple.cnstr"
+      ],
+      "scope": "Deduction guides of the standard containers and value-dependent defaults. N4659 [over.match.class.deduct], [array.cons], [tuple.cnstr]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_deduction_from_lists.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_deduction_from_lists.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_deduction_from_lists.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_deduction_from_lists.py::test_reference_compiler_accepts_the_same_forms"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:92ed1ffc633dff377e45b3b2ea2bf6ebf7963a1ea3327942f5c404ea9276fab5",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/braced_lists.py",
+            "sha256": "2e1f5e3490ae0f5d806333b84073c61110a059d663462458333f3c320c075b2e"
+          },
+          {
+            "path": "pcc/frontends/cpp/templates.py",
+            "sha256": "6bd5a65f8c83c1cec8c1a484c934d54934e10ccaff71436fc0262f40d7591e6e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.variable-template-objects",
+      "title": "Pointer constants and partial specializations of variable templates",
+      "chapter_ids": [
+        "temp",
+        "temp.class.spec"
+      ],
+      "scope": "Pointer constants and partial specializations of variable templates. N4659 [temp]/1, [temp.class.spec]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_variable_template_objects.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_variable_template_objects.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_variable_template_objects.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:979eac8304af41103f8f3590f04c3683c766608e937df9d6bbc6746f93b98e22",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/retained_variable_templates.py",
+            "sha256": "55b243d02154dc3fc8cbc9c5dab8d1ec454606cffda6bfa9841ca1dc37d0ccc7"
+          },
+          {
+            "path": "pcc/frontends/cpp/variable_template_partials.py",
+            "sha256": "2b28f5b2dd5b1a466c069b414403a1ce9e79bc6eea8a74118b379a8ea9d6ea3a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.default-lambdas",
+      "title": "Lambda-expressions in default arguments and the objects they name",
+      "chapter_ids": [
+        "expr.prim.lambda.capture",
+        "dcl.fct.default",
+        "class.mem"
+      ],
+      "scope": "Lambda-expressions in default arguments and the objects they name. N4659 [expr.prim.lambda.capture], [dcl.fct.default], [class.mem]/6. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_default_lambdas.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_default_lambdas.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_default_lambdas.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_default_lambdas.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_default_lambdas.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b018e3f4d74ee138d81ea04055d31be03b123840665be61e8ada86857e2a359c",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/closures.py",
+            "sha256": "40b6ce5efc92137d2861f88c7b82a457c4be8e9aab72219eecc2d110697e6f9b"
+          },
+          {
+            "path": "pcc/frontends/cpp/default_arguments.py",
+            "sha256": "49c0938facce84793ca45fb2e86702dc9669458a48d809a9ad5c74e1e4157ae7"
+          },
+          {
+            "path": "pcc/frontends/cpp/default_member_initializers.py",
+            "sha256": "4334fcb2dc129c2f14645aaf4f2f2578efad8c0d529d7b6bf8a6ec69fccdecc9"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.internal-objects",
+      "title": "Objects declared before their definition and members of thread storage",
+      "chapter_ids": [
+        "basic.link",
+        "basic.stc.thread",
+        "class.static.data"
+      ],
+      "scope": "Objects declared before their definition and members of thread storage. N4659 [basic.link], [basic.stc.thread], [class.static.data]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_internal_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_internal_objects.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_internal_objects.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_internal_objects.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_internal_objects.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:40e1f4ef848e5aca2ce671a8256c55e2612647384a742f8370897c6fb48443d8",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/dynamic_initialization.py",
+            "sha256": "1029e2cb9c7d38a4895b028e32afc91535cddaa62379d0640aeb8df06fa12364"
+          },
+          {
+            "path": "pcc/frontends/cpp/objects.py",
+            "sha256": "73aea40bf06526f518aa8a9e1acd2016e3f4e19d46f8ed1696477c73081ee643"
+          },
+          {
+            "path": "pcc/frontends/cpp/static_data_members.py",
+            "sha256": "db108539cf0637b15c8b4195b3d14062351614264faacefb25812faf4241a628"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.admitted-forms",
+      "title": "Forms that earlier entries recorded as unimplemented",
+      "chapter_ids": [
+        "dcl.dcl",
+        "class",
+        "over",
+        "temp"
+      ],
+      "scope": "Valid forms that other test files recorded as unimplemented until pcc learned them. N4659 [dcl.dcl], [class], [over], [temp]. The reference compiler accepts each of them. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_admitted_forms.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_admitted_forms.py::test_reference_compiler_accepts_the_same_forms"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:910c6b5f51494d3726aab04241bec2974ba42c94ec9084b7b9ea04c1f100c640",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.names-in-open-classes",
+      "title": "Members that a class names while its own definition is being read",
+      "chapter_ids": [
+        "class.mem",
+        "basic.scope.class",
+        "temp.inst",
+        "temp.friend",
+        "expr.const"
+      ],
+      "scope": "Members that a class names while its own definition is being read. N4659 [class.mem]/6, [basic.scope.class], [temp.inst]/2, [temp.friend], [expr.const]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_names_in_open_classes.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_names_in_open_classes.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_names_in_open_classes.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_names_in_open_classes.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_names_in_open_classes.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:21703f3ccf143f348df94b69be2d7d3d66832f6fe4c8aae3cb3d84d9a274f58a",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "635f4e8f886c8615aa0682a89e4aee8047f1fc2ef061fa4232da780f7a12a176"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_class_templates.py",
+            "sha256": "7f877f0f95ab8a643435e3b90a1f1f9f6c0ed1f3bff871470bf5123712f1ef0f"
+          },
+          {
+            "path": "pcc/frontends/cpp/templates.py",
+            "sha256": "6bd5a65f8c83c1cec8c1a484c934d54934e10ccaff71436fc0262f40d7591e6e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.friend-functions-in-parentheses",
+      "title": "Friend functions whose declarator has parentheses",
+      "chapter_ids": [
+        "class.friend",
+        "dcl.meaning",
+        "meta.unary.prop"
+      ],
+      "scope": "Friend functions whose declarator has parentheses. N4659 [class.friend], [dcl.meaning]/1, [meta.unary.prop]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_friend_functions_in_parentheses.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_friend_functions_in_parentheses.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_friend_functions_in_parentheses.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:f9f7f456b1bd19b4b113d07309537f67c4103f4c45d684eec1ccc0de1a848be6",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/friend_functions.py",
+            "sha256": "c8319e314519a9cac0c37db44d85bffe2a4db49558cbe0009b71db24d3b3f853"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.empty-class-conversions",
+      "title": "Values of empty classes that are converted, moved and copied",
+      "chapter_ids": [
+        "class.copy",
+        "dcl.init",
+        "expr.static.cast"
+      ],
+      "scope": "Values of empty classes that are converted, moved and copied. N4659 [class.copy], [dcl.init]/17, [expr.static.cast]/4. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_empty_class_conversions.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_empty_class_conversions.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_empty_class_conversions.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_empty_class_conversions.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_empty_class_conversions.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:2d71eec8bf78f9c7f07ef5910dceafa1e8ecabf95199954bd2cad3b42431f4bf",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "70fd67ff0f52cf4864fd1e39b67714de492c931534ab429e4b74ea41da82c99a"
+          },
+          {
+            "path": "pcc/frontends/cpp/empty_values.py",
+            "sha256": "02612e57a7764a9809ed0f3e8952f68a596f6dc92d35ef75aa715ae03afa863c"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.constant-block-objects",
+      "title": "Constant objects without an initializer and static constants of a block",
+      "chapter_ids": [
+        "dcl.constexpr",
+        "dcl.init",
+        "stmt.dcl",
+        "basic.stc.static"
+      ],
+      "scope": "Constant objects without an initializer and static constants of a block. N4659 [dcl.constexpr]/9, [dcl.init]/7, [stmt.dcl]/4, [basic.stc.static]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_constant_block_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_constant_block_objects.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_constant_block_objects.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_constant_block_objects.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_constant_block_objects.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:e1f06910fed3a669b50a1c71807e2dffbe0e2a54f95646ababfd0c72de32693a",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/block_constexpr.py",
+            "sha256": "62d9647b3763708c6a913430665eed94c3e92678cbfb3f41059dfd6fa7d74535"
+          },
+          {
+            "path": "pcc/frontends/cpp/local_statics.py",
+            "sha256": "77f53e9a60eabfe73ad4790499b2e03695921cb724c61ebe04336efeaeb9f9e2"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.inherited-reference-members",
+      "title": "Calls through a function that a using-declaration takes from a base",
+      "chapter_ids": [
+        "namespace.udecl",
+        "class.temporary"
+      ],
+      "scope": "Calls through a function that a using-declaration takes from a base. N4659 [namespace.udecl], [class.temporary]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_inherited_reference_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_inherited_reference_members.py::test_reference_compiler_returns_the_same_value"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:92b1eff59e7ef14a009bb96e23188d19bde24ac7f34fc97fbac908cab0035922",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/member_pointers.py",
+            "sha256": "e51a85503ecdebd5329f25df5d28fb31bc6a2de5c386e54ccae2be4b757e0ccd"
+          },
+          {
+            "path": "pcc/frontends/cpp/member_using.py",
+            "sha256": "cb8ee30a6827cbc80572079b809102df11fa0e7ead6400442f8b1a00e81e5f55"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.specialization-order",
+      "title": "Partial ordering of specializations with formed arguments, and parameters without a source",
+      "chapter_ids": [
+        "temp.class.order",
+        "temp.deduct.partial",
+        "temp.deduct.type"
+      ],
+      "scope": "Partial ordering of specializations with formed arguments, and parameters without a source. N4659 [temp.class.order], [temp.deduct.partial], [temp.deduct.type]/4. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_specialization_order.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_specialization_order.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_specialization_order.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:2b8839e29902fceb102c6c45466d260e023f508992c33137c1b7223bfdcc8105",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_template_partials.py",
+            "sha256": "366765b4d6a43d47d94c77ad6c65fdca3109eee0eb8944d945668b4d18fc4e59"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_ordering.py",
+            "sha256": "db6c25f5c79b5ed48471b17394270b5f33115f32912ed8a0dfabf361b7bd26df"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.dependent-member-types",
+      "title": "Member types of dependent member types in signatures",
+      "chapter_ids": [
+        "temp.res",
+        "temp.names",
+        "temp.dep.type"
+      ],
+      "scope": "Member types of dependent member types in signatures. N4659 [temp.res]/3, [temp.names]/4, [temp.dep.type]. Their symbol names follow the Itanium C++ ABI 5.1. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_dependent_member_types.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_dependent_member_types.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_dependent_member_types.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_dependent_member_types.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_dependent_member_types.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:5b6b3db1e3ba62413473f61a603c47d8b8b87a76038ebec8a6920b6350220deb",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/retained_types.py",
+            "sha256": "80c2451d3a5db9a5589d3ce36052f370efe0f888b6d902326a620d5716c458ac"
+          },
+          {
+            "path": "pcc/frontends/cpp/templates.py",
+            "sha256": "6bd5a65f8c83c1cec8c1a484c934d54934e10ccaff71436fc0262f40d7591e6e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.calls-of-dependent-objects",
+      "title": "Calls of objects with a dependent type, and lambda-expressions in declarations that deduce a type",
+      "chapter_ids": [
+        "temp.dep.expr",
+        "over.call.object",
+        "expr.prim.lambda",
+        "dcl.struct.bind",
+        "over.match.best"
+      ],
+      "scope": "Calls of objects with a dependent type, and lambda-expressions in declarations that deduce a type. N4659 [temp.dep.expr], [over.call.object], [expr.prim.lambda]/2, [dcl.struct.bind], [over.match.best]/1. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_calls_of_dependent_objects.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_calls_of_dependent_objects.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_calls_of_dependent_objects.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:505c9c7fa4a7a83d948353555f2fe27d7dabe8e2dc15c36925b9cae6b0c4799e",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/closures.py",
+            "sha256": "40b6ce5efc92137d2861f88c7b82a457c4be8e9aab72219eecc2d110697e6f9b"
+          },
+          {
+            "path": "pcc/frontends/cpp/operators.py",
+            "sha256": "f3db42c7e6d462144e01cc9ab3ebcfcfb7e968148482db663556b1b389d03b6f"
+          },
+          {
+            "path": "pcc/frontends/cpp/structured_bindings.py",
+            "sha256": "5aa0353a7b54b1aa83030d58863c53021e8ed8e43cd08b8ae413a1e3a28bd4d6"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.logical-operator-candidates",
+      "title": "Built-in logical operators beside visible operator functions, and constructors beside inherited ones",
+      "chapter_ids": [
+        "over.match.oper",
+        "over.built",
+        "conv",
+        "over.match.best"
+      ],
+      "scope": "Built-in logical operators beside visible operator functions, and constructors beside inherited ones. N4659 [over.match.oper]/3, [over.built]/25, [conv]/4, [over.match.best]/1.8. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_logical_operator_candidates.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_logical_operator_candidates.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_logical_operator_candidates.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_logical_operator_candidates.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_logical_operator_candidates.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:6b554b4ac0df6517f6d5a962647e166dd36e8f8733c47e48dc4d119b2399e3fc",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/inherited_constructors.py",
+            "sha256": "81a460d2d743e2e68731df4408784561a320bdfd55b7ad803233018ce5cca63c"
+          },
+          {
+            "path": "pcc/frontends/cpp/operators.py",
+            "sha256": "f3db42c7e6d462144e01cc9ab3ebcfcfb7e968148482db663556b1b389d03b6f"
+          },
+          {
+            "path": "pcc/frontends/cpp/overload_sets.py",
+            "sha256": "ca91fcebab7b4f1f1eacf80ee2fe39269a8b3d3b9152e3207551161311551a77"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.bound-reference-members",
+      "title": "Reference members with default initializers, references to functions and static references",
+      "chapter_ids": [
+        "class.mem",
+        "class.base.init",
+        "dcl.init.ref",
+        "class.static.data"
+      ],
+      "scope": "Reference members with default initializers, references to functions and static references. N4659 [class.mem], [class.base.init]/9, [dcl.init.ref], [class.static.data]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_bound_reference_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_bound_reference_members.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_bound_reference_members.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_bound_reference_members.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_bound_reference_members.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:4fa7741149252462084e6ee883257742d3f4906653b18305608cd5a9462238ef",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/default_member_initializers.py",
+            "sha256": "4334fcb2dc129c2f14645aaf4f2f2578efad8c0d529d7b6bf8a6ec69fccdecc9"
+          },
+          {
+            "path": "pcc/frontends/cpp/reference_members.py",
+            "sha256": "f98ad6768a37c83e95fc05596b3033c10975091f8a8db835127d3987c6e98797"
+          },
+          {
+            "path": "pcc/frontends/cpp/static_references.py",
+            "sha256": "d8b92752e43ba150be8d85b838947eda49c774ef6058589359c11adb27a8f34d"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.formerly-unimplemented-forms",
+      "title": "Valid forms that other test files recorded as unimplemented",
+      "chapter_ids": [
+        "dcl.link",
+        "dcl.fct",
+        "class.free",
+        "class.static.data",
+        "expr.cast"
+      ],
+      "scope": "Valid forms that other test files recorded as unimplemented. N4659 [dcl.link], [dcl.fct]/6, [class.free], [class.static.data], [expr.cast]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_formerly_unimplemented_forms.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_formerly_unimplemented_forms.py::test_reference_compiler_accepts_the_same_forms"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b1bef90b53877d52a715a71e9001546e1fce80285a4071af0c40812aacda3f72",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
+          },
+          {
+            "path": "pcc/frontends/cpp/templates.py",
+            "sha256": "6bd5a65f8c83c1cec8c1a484c934d54934e10ccaff71436fc0262f40d7591e6e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.explicit-destructor-names",
+      "title": "Names of a class in an explicit destructor call",
+      "chapter_ids": [
+        "basic.lookup.classref",
+        "class.dtor",
+        "class.access"
+      ],
+      "scope": "Names of a class in an explicit destructor call. N4659 [basic.lookup.classref]/3, [class.dtor]/12, [class.access]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_explicit_destructor_names.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_explicit_destructor_names.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_explicit_destructor_names.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_explicit_destructor_names.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_explicit_destructor_names.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:f7c52f09311120589a2486e8060df93a0924e8b864bcac3aacc286976d42d843",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/destructors.py",
+            "sha256": "c76655a9bd1f3272133885638f5223de7866ff0b53a09b37a895b03c3392b09f"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.gnu-declaration-words",
+      "title": "`__restrict`, `__thread`, the order of specifiers and array new of arrays",
+      "chapter_ids": [
+        "dcl.spec",
+        "dcl.ref",
+        "expr.new",
+        "basic.stc.dynamic.deallocation"
+      ],
+      "scope": "`__restrict`, `__thread`, the order of specifiers and array new of arrays. N4659 [dcl.spec]/1, [dcl.ref], [expr.new]/6, [basic.stc.dynamic.deallocation]. GCC manual, \"Restricted Pointers\" and \"Thread-Local\". The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_gnu_declaration_words.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_gnu_declaration_words.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_gnu_declaration_words.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_gnu_declaration_words.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_gnu_declaration_words.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:824a150c0624149c9c284994a437cf239f97d84a4a3dc094b8f10d002e623656",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/constinit.py",
+            "sha256": "e63467244d8171d4b7f37b0b2baf1dfeda9b6e493dc7dbbb46b8d9ffb410fe6b"
+          },
+          {
+            "path": "pcc/frontends/cpp/heap_allocation.py",
+            "sha256": "1cbfdc12bb09a032c634fb2b47118c32df971ab8c1cf0cb590fae0bd8793f700"
+          },
+          {
+            "path": "pcc/frontends/cpp/specifier_order.py",
+            "sha256": "4ec3c793445bde0c6413513cd940e2b0670e6ce934aada2eb2fd63842f896da8"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.jumps-and-lifetimes",
+      "title": "`goto` and `switch` past objects, and out of the scopes of objects with destructors",
+      "chapter_ids": [
+        "stmt.dcl",
+        "stmt.jump",
+        "class.dtor"
+      ],
+      "scope": "`goto` and `switch` past objects, and out of the scopes of objects with destructors. N4659 [stmt.dcl]/3, [stmt.jump]/2, [class.dtor]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_jumps_and_lifetimes.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_jumps_and_lifetimes.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_jumps_and_lifetimes.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_jumps_and_lifetimes.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_jumps_and_lifetimes.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:2be6b437b7e97bf44437ce29203c323ba3977351fdc45c0c7a4f4584cd990aed",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/jumps.py",
+            "sha256": "23acf53b81ea7a2c7fe268284c91c5784d49bfdc6811c9b115b4814ea313d5b9"
+          },
+          {
+            "path": "pcc/frontends/cpp/lifetimes.py",
+            "sha256": "51bf31cf065a5c9070eb4bbcbffb34ea002e793d8c85ef6fc51867195771f4ec"
+          },
+          {
+            "path": "pcc/frontends/cpp/switches.py",
+            "sha256": "9ad9cfbd528ba074c38e046396422415e41f6a63a3c031cc35a522aaa25f839e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.addresses-of-overloaded-members",
+      "title": "The address of an overloaded member function, chosen by its target",
+      "chapter_ids": [
+        "over.over",
+        "expr.unary.op"
+      ],
+      "scope": "The address of an overloaded member function, chosen by its target. N4659 [over.over], [expr.unary.op]/4. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_addresses_of_overloaded_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_addresses_of_overloaded_members.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_addresses_of_overloaded_members.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_addresses_of_overloaded_members.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_addresses_of_overloaded_members.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a92b45630300375e3d572dc8d9dae3629318d7297192f28131ec12b9d82d086c",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/member_pointers.py",
+            "sha256": "e51a85503ecdebd5329f25df5d28fb31bc6a2de5c386e54ccae2be4b757e0ccd"
+          },
+          {
+            "path": "pcc/frontends/cpp/overload_sets.py",
+            "sha256": "ca91fcebab7b4f1f1eacf80ee2fe39269a8b3d3b9152e3207551161311551a77"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.volatile-placeholders",
+      "title": "`volatile auto`",
+      "chapter_ids": [
+        "dcl.spec.auto",
+        "dcl.type.cv"
+      ],
+      "scope": "`volatile auto`. N4659 [dcl.spec.auto], [dcl.type.cv]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_volatile_placeholders.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_volatile_placeholders.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_volatile_placeholders.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:67f59f64e7038aa3ad54b4f038e6f9b310f1a9ac7083ffe63fb152a9388e915c",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/placeholder_types.py",
+            "sha256": "4201991826e1f3a61ff0456973c358737762b53500686b3c88f2812b0bdd613e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.virtual-function-instantiation",
+      "title": "Virtual functions that no code calls while their classes are incomplete",
+      "chapter_ids": [
+        "temp.inst",
+        "class.virtual",
+        "class.dtor"
+      ],
+      "scope": "Virtual functions that no code calls while their classes are incomplete. N4659 [temp.inst]/9, [class.virtual], [class.dtor]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_virtual_function_instantiation.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_virtual_function_instantiation.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_virtual_function_instantiation.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_virtual_function_instantiation.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_virtual_function_instantiation.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a5a12a4a559b74408b288548dfb3dfa278c7bd3b1fac43ce402c62f8a4dd8557",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_template_members.py",
+            "sha256": "514a2c2392a4bffbc03277d41a49b1ceac7b7e815e57a0ba2f3a71af1bd7af1f"
+          },
+          {
+            "path": "pcc/frontends/cpp/virtual_tables.py",
+            "sha256": "5b70bc59cb6caa403ae93ae2e21989d056b758cd8eb214c6ef9d26c84381a57f"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.member-template-results",
+      "title": "Member templates with class results, and private types in their definitions",
+      "chapter_ids": [
+        "temp.mem",
+        "class.access",
+        "class.copy"
+      ],
+      "scope": "Member templates with class results, and private types in their definitions. N4659 [temp.mem], [class.access]/6, [class.copy]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_member_template_results.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_member_template_results.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_member_template_results.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_member_template_results.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_member_template_results.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:806ea1930d731375303c3bf78ff5d29b473077a4c92afc4104050a9ab6371b68",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/member_template_instances.py",
+            "sha256": "1d872be4ebe2719ab61364162dec87a0750393074ae259dc948018d1618233bb"
+          },
+          {
+            "path": "pcc/frontends/cpp/member_templates.py",
+            "sha256": "e8ed1796879011f91da82142f7c7956fbd983f014785cc6d9efd597b1de059de"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.dependent-named-types",
+      "title": "Types that a dependent class names, in alias templates, bases and arguments",
+      "chapter_ids": [
+        "temp.alias",
+        "temp.dep.type",
+        "temp.arg.nontype"
+      ],
+      "scope": "Types that a dependent class names, in alias templates, bases and arguments. N4659 [temp.alias], [temp.dep.type], [temp.arg.nontype]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_dependent_named_types.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_dependent_named_types.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_dependent_named_types.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:34f347ea3a75d622fa565bb13289a68350b1c24cebeafc0dc50fdb8e26bea87f",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/alias_templates.py",
+            "sha256": "6d8f4ed1d7bf6585bf5b792cd1e11ba899b6d51b021177a33d5a83a35bd25b2d"
+          },
+          {
+            "path": "pcc/frontends/cpp/class_template_partials.py",
+            "sha256": "366765b4d6a43d47d94c77ad6c65fdca3109eee0eb8944d945668b4d18fc4e59"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_types.py",
+            "sha256": "80c2451d3a5db9a5589d3ce36052f370efe0f888b6d902326a620d5716c458ac"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.class-assignment-operands",
+      "title": "Assignment of class objects from other classes and braced lists",
+      "chapter_ids": [
+        "expr.ass",
+        "over.ass",
+        "class.copy"
+      ],
+      "scope": "Assignment of class objects from other classes and braced lists. N4659 [expr.ass], [over.ass], [class.copy]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_class_assignment_operands.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_class_assignment_operands.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_class_assignment_operands.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_class_assignment_operands.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_class_assignment_operands.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:fcefe258be895ce259e167e050ac823576c7b173ed35ff33578e33ac4318fc26",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_values.py",
+            "sha256": "70fd67ff0f52cf4864fd1e39b67714de492c931534ab429e4b74ea41da82c99a"
+          },
+          {
+            "path": "pcc/frontends/cpp/members.py",
+            "sha256": "f07f072877eecba9bd8edf79f3057fee9d6f9ae39656cb8bc3e1aa96b74939ae"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.aggregates-with-bases",
+      "title": "Aggregate initialization of classes with public bases, and brace elision",
+      "chapter_ids": [
+        "dcl.init.aggr"
+      ],
+      "scope": "Aggregate initialization of classes with public bases, and brace elision. N4659 [dcl.init.aggr]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_aggregates_with_bases.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_aggregates_with_bases.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_aggregates_with_bases.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_aggregates_with_bases.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_aggregates_with_bases.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:077801d6bb87f3076e4da325fc91a04f6c638588d22504953e88be39678dea8c",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/aggregate_construction.py",
+            "sha256": "4da49d6d9f7c4a9d54b3937d56859f13ae7a6e28db9c93c0a6780af36c99f98d"
+          },
+          {
+            "path": "pcc/frontends/cpp/braced_lists.py",
+            "sha256": "2e1f5e3490ae0f5d806333b84073c61110a059d663462458333f3c320c075b2e"
+          },
+          {
+            "path": "pcc/frontends/cpp/initializers.py",
+            "sha256": "f531159c6fee9e41d8e0442b1cf2cc6c4bf895556376bb3970bb8c0d8927c4e4"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.gnu-sync-builtins",
+      "title": "The `__sync_` functions",
+      "chapter_ids": [
+        "gnu.c-extensions"
+      ],
+      "scope": "The `__sync_` functions. GCC manual, \"Legacy __sync Built-in Functions for Atomic Memory Access\". The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_gnu_sync_builtins.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_gnu_sync_builtins.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_gnu_sync_builtins.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_gnu_sync_builtins.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_gnu_sync_builtins.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a31072885098345f19fbdb7ad8c228ff19e2db95f72c6e0198c0cffce64083d6",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/builtins.py",
+            "sha256": "1f79f19ff1f734edfc8001484c0934c9efb610f42174590b6c0e6cb28111572b"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.gnu-attributes-in-declarations",
+      "title": "GNU attributes between the parts of a declaration",
+      "chapter_ids": [
+        "gnu.c-extensions"
+      ],
+      "scope": "GNU attributes between the parts of a declaration. GCC manual, \"Attribute Syntax\". The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_gnu_attributes_in_declarations.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_gnu_attributes_in_declarations.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_gnu_attributes_in_declarations.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0ad7343f0b866e13430c9f7b974a26eb565ee6c66b45025dfa4d53fa7a257f91",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/attributes.py",
+            "sha256": "b09eb521f0681749ee62f8b2f0da2bf4e8efd0dc28e482a0925f7e9f9b76764f"
+          },
+          {
+            "path": "pcc/frontends/cpp/gnu_alignment.py",
+            "sha256": "db2cf9cbf2ca6ba92c9bc089039b61fb8ae7dc68af7ddd815bbc74a67fe9b556"
+          },
+          {
+            "path": "pcc/frontends/cpp/specifier_order.py",
+            "sha256": "4ec3c793445bde0c6413513cd940e2b0670e6ce934aada2eb2fd63842f896da8"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.virtual-operators-and-member-pointers",
+      "title": "Pointers to virtual functions, virtual operators, deduced results of members and calls through conversions",
+      "chapter_ids": [
+        "expr.mptr.oper",
+        "over.call.object",
+        "over.surrogate",
+        "dcl.spec.auto",
+        "class.conv.fct"
+      ],
+      "scope": "Pointers to virtual functions, virtual operators, deduced results of members and calls through conversions. N4659 [expr.mptr.oper], [over.call.object], [over.surrogate], [dcl.spec.auto]/9, [class.conv.fct]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_virtual_operators_and_member_pointers.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_virtual_operators_and_member_pointers.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_virtual_operators_and_member_pointers.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_virtual_operators_and_member_pointers.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_virtual_operators_and_member_pointers.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:3864c36693481b0f00bf7d11fc1857c25251be0ab144b4ac6c51534725f5db73",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/deduced_results.py",
+            "sha256": "517cae8b4fcd139cf052d2971c01b2478310318e6d19bff18b246b906c433da7"
+          },
+          {
+            "path": "pcc/frontends/cpp/member_pointers.py",
+            "sha256": "e51a85503ecdebd5329f25df5d28fb31bc6a2de5c386e54ccae2be4b757e0ccd"
+          },
+          {
+            "path": "pcc/frontends/cpp/operators.py",
+            "sha256": "f3db42c7e6d462144e01cc9ab3ebcfcfb7e968148482db663556b1b389d03b6f"
+          },
+          {
+            "path": "pcc/frontends/cpp/virtual_functions.py",
+            "sha256": "fc59fb28148ba91c53853c6a5a7e685c7a2d74b53971f4661e4416daed8f605f"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.variable-template-objects-and-symbols",
+      "title": "Variable templates that are not constexpr, and the symbol names of member templates",
+      "chapter_ids": [
+        "temp",
+        "basic.start.dynamic"
+      ],
+      "scope": "Variable templates that are not constexpr, and the symbol names of member templates. N4659 [temp], [basic.start.dynamic]/1. Itanium C++ ABI 5.1. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_variable_template_objects_and_symbols.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_variable_template_objects_and_symbols.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_variable_template_objects_and_symbols.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_variable_template_objects_and_symbols.py::test_reference_compiler_accepts_the_same_forms"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b20949478e539d91361d471fd8e57efb4749134c40c70a98be97b246c7efee99",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/retained_variable_templates.py",
+            "sha256": "55b243d02154dc3fc8cbc9c5dab8d1ec454606cffda6bfa9841ca1dc37d0ccc7"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_abi.py",
+            "sha256": "99f942be63c0a2f2030e6140dc2e1953c0b84029cd188ca03d1a4eaf79cc266a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.gnu-weak-functions",
+      "title": "Functions with the GNU attribute `weak`",
+      "chapter_ids": [
+        "gnu.c-extensions"
+      ],
+      "scope": "Functions with the GNU attribute `weak`. GCC manual, \"Common Function Attributes\". The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_gnu_weak_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_gnu_weak_functions.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_gnu_weak_functions.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_gnu_weak_functions.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_gnu_weak_functions.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:e448d82d89f93abc3968d1198d5ab2a8e4e50f80ae24a993ece56f6c26adcafa",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/gnu_alignment.py",
+            "sha256": "db2cf9cbf2ca6ba92c9bc089039b61fb8ae7dc68af7ddd815bbc74a67fe9b556"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
+          },
+          {
+            "path": "pcc/frontends/cpp/sema.py",
+            "sha256": "10ecdd7dd80588cf0e5a9d0a5736dffe8df8bfb7e76c0f8674f7e1a2da366de4"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.injected-class-names",
+      "title": "The name of a class inside it, also when a base has the same name",
+      "chapter_ids": [
+        "class",
+        "class.member.lookup",
+        "class.qual"
+      ],
+      "scope": "The name of a class inside it, also when a base has the same name. N4659 [class]/2, [class.member.lookup], [class.qual]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_injected_class_names.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_injected_class_names.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_injected_class_names.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_injected_class_names.py::test_reference_compiler_accepts_the_same_forms"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:bc2e08a837552e01840d75f4aa7edbd297f74afc53b3f84ec027d70847a6a05c",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "635f4e8f886c8615aa0682a89e4aee8047f1fc2ef061fa4232da780f7a12a176"
+          },
+          {
+            "path": "pcc/frontends/cpp/inheritance.py",
+            "sha256": "e1725ea58e12aaab205b4d4a8ac676600e84bb3e50267fe74f4cb9f1a6ada27e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.gnu-constant-p",
+      "title": "`__builtin_constant_p`, and GNU attributes of lambda-expressions",
+      "chapter_ids": [
+        "gnu.c-extensions"
+      ],
+      "scope": "`__builtin_constant_p`, and GNU attributes of lambda-expressions. GCC manual, \"Other Built-in Functions Provided by GCC\". The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_gnu_constant_p.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_gnu_constant_p.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_gnu_constant_p.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_gnu_constant_p.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_gnu_constant_p.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:9a253a579bfbb013f643a0073d584e388e5008406a745400e36d93f040c8e581",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/builtins.py",
+            "sha256": "1f79f19ff1f734edfc8001484c0934c9efb610f42174590b6c0e6cb28111572b"
+          },
+          {
+            "path": "pcc/frontends/cpp/closures.py",
+            "sha256": "40b6ce5efc92137d2861f88c7b82a457c4be8e9aab72219eecc2d110697e6f9b"
+          },
+          {
+            "path": "pcc/frontends/cpp/constant_evaluation.py",
+            "sha256": "5fc686fe88dacba1588075131e9137cb95f2a84444c03554d250bf377a39b990"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.undefined-templates",
+      "title": "Function templates without a definition in the unit, which another unit can instantiate, and neighbours",
+      "chapter_ids": [
+        "temp",
+        "temp.explicit",
+        "over.over",
+        "expr.pseudo",
+        "dcl.fct.default",
+        "expr.new"
+      ],
+      "scope": "Function templates without a definition in the unit, which another unit can instantiate, and neighbours. N4659 [temp]/6, [temp.explicit], [over.over], [expr.pseudo], [dcl.fct.default]/4, [expr.new]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_undefined_templates.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_undefined_templates.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_undefined_templates.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:c7fffa0298ff85f9f7f2dccb435c04cf5e524e037f9f75bbf6dab517dc1d7ec8",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/function_pointers.py",
+            "sha256": "850ce0042de75e698e102079f166528a83f1d97278d6905fd0954b6302da0525"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.specialized-special-members",
+      "title": "Explicit specializations of constructors, destructors, operators and conversion functions",
+      "chapter_ids": [
+        "temp.expl.spec",
+        "class.copy.assign"
+      ],
+      "scope": "Explicit specializations of constructors, destructors, operators and conversion functions. N4659 [temp.expl.spec]/5, 14, [class.copy.assign]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_specialized_special_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_specialized_special_members.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_specialized_special_members.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_specialized_special_members.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_specialized_special_members.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:5b9066e50178ff0fedbb2676572f6c90d599e8441d50eac6b2030769f7009c70",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/explicit_specializations.py",
+            "sha256": "e2ead645e89ba76069c528bbe8bfae26af956a077cf4def9262224137ba58541"
+          },
+          {
+            "path": "pcc/frontends/cpp/members.py",
+            "sha256": "f07f072877eecba9bd8edf79f3057fee9d6f9ae39656cb8bc3e1aa96b74939ae"
+          },
+          {
+            "path": "pcc/frontends/cpp/outside_members.py",
+            "sha256": "2387813508c8381e3d5af4ed9e6ba483694b6325329dd835ad255697bd19fa61"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.member-templates-by-target",
+      "title": "Member templates that a target type selects, and members of private member class templates",
+      "chapter_ids": [
+        "over.over",
+        "temp.mem",
+        "class.access"
+      ],
+      "scope": "Member templates that a target type selects, and members of private member class templates. N4659 [over.over], [temp.mem], [class.access]/6. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_member_templates_by_target.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_member_templates_by_target.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_member_templates_by_target.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a92b45630300375e3d572dc8d9dae3629318d7297192f28131ec12b9d82d086c",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/member_pointers.py",
+            "sha256": "e51a85503ecdebd5329f25df5d28fb31bc6a2de5c386e54ccae2be4b757e0ccd"
+          },
+          {
+            "path": "pcc/frontends/cpp/overload_sets.py",
+            "sha256": "ca91fcebab7b4f1f1eacf80ee2fe39269a8b3d3b9152e3207551161311551a77"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.gnu-aligned-classes",
+      "title": "The GNU attribute `aligned` on classes",
+      "chapter_ids": [
+        "gnu.c-extensions"
+      ],
+      "scope": "The GNU attribute `aligned` on classes. GCC manual, \"Common Type Attributes\". The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_gnu_aligned_classes.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_gnu_aligned_classes.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_gnu_aligned_classes.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_gnu_aligned_classes.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_gnu_aligned_classes.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0379870e5139a43b087fc13cac7e003ee68f291b0a1e0760ed8a5a6e592130ed",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "635f4e8f886c8615aa0682a89e4aee8047f1fc2ef061fa4232da780f7a12a176"
+          },
+          {
+            "path": "pcc/frontends/cpp/gnu_alignment.py",
+            "sha256": "db2cf9cbf2ca6ba92c9bc089039b61fb8ae7dc68af7ddd815bbc74a67fe9b556"
+          },
+          {
+            "path": "pcc/frontends/cpp/size_queries.py",
+            "sha256": "68c8c2433c102e1cce48c5c396d7fd0168594daf239062daa7659b85f68caf3b"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.members-from-braced-lists",
+      "title": "Bases and class array members that braced lists initialize",
+      "chapter_ids": [
+        "dcl.init",
+        "class.base.init",
+        "dcl.init.aggr"
+      ],
+      "scope": "Bases and class array members that braced lists initialize. N4659 [dcl.init]/17.6, [class.base.init], [dcl.init.aggr]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_members_from_braced_lists.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_members_from_braced_lists.py::test_reference_compiler_returns_the_same_value"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:8281de99c3311db4704eb4dd0a0221e702f13390a022dfb2fe6c96bcb7057b2d",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_arrays.py",
+            "sha256": "11f1d0c6d6dfaf25b0e30278814072872b1ec709e25a39a02aed1adebeec72fe"
+          },
+          {
+            "path": "pcc/frontends/cpp/constructors.py",
+            "sha256": "6148b8bcd3c3a257a046e474ae2d6ba1a44a565c798257fa276b894d74a3fd01"
+          },
+          {
+            "path": "pcc/frontends/cpp/default_member_initializers.py",
+            "sha256": "4334fcb2dc129c2f14645aaf4f2f2578efad8c0d529d7b6bf8a6ec69fccdecc9"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.ordering-of-member-templates",
+      "title": "Partial ordering of templates that a using-declaration names, and of templates with an ellipsis",
+      "chapter_ids": [
+        "temp.func.order",
+        "temp.deduct.partial",
+        "over.match.funcs"
+      ],
+      "scope": "Partial ordering of templates that a using-declaration names, and of templates with an ellipsis. N4659 [temp.func.order], [temp.deduct.partial]/3, [over.match.funcs]/4. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_ordering_of_member_templates.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_ordering_of_member_templates.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_ordering_of_member_templates.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_ordering_of_member_templates.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_ordering_of_member_templates.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:1574f367d87c9d312311f2ce60dd94f465d2f53f13c7c224093b9072ccc4da58",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/template_ordering.py",
+            "sha256": "db6c25f5c79b5ed48471b17394270b5f33115f32912ed8a0dfabf361b7bd26df"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.array-types-in-template-headers",
+      "title": "Array types in the arguments of a declared template, and `__extension__`",
+      "chapter_ids": [
+        "temp",
+        "dcl.array"
+      ],
+      "scope": "Array types in the arguments of a declared template, and `__extension__`. N4659 [temp], [dcl.array]. GCC manual, \"Alternate Keywords\". The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_array_types_in_template_headers.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_array_types_in_template_headers.py::test_reference_compiler_accepts_the_same_forms"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:5ea32f86a39dbd43f05361fa4c6bce5ace0926fe719b66ce67288b8fff7a2b4a",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/attributes.py",
+            "sha256": "b09eb521f0681749ee62f8b2f0da2bf4e8efd0dc28e482a0925f7e9f9b76764f"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_variable_templates.py",
+            "sha256": "55b243d02154dc3fc8cbc9c5dab8d1ec454606cffda6bfa9841ca1dc37d0ccc7"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.names-in-specializations",
+      "title": "Private names in the arguments of explicit specializations and instantiations",
+      "chapter_ids": [
+        "temp.expl.spec",
+        "temp.explicit",
+        "class.access"
+      ],
+      "scope": "Private names in the arguments of explicit specializations and instantiations. N4659 [temp.expl.spec], [temp.explicit]/12, [class.access]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_names_in_specializations.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_names_in_specializations.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_names_in_specializations.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:6b8050b2274abe9cc0443c15091c3d69564253422e46e820f20c3aed2d6e4c7d",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/explicit_specializations.py",
+            "sha256": "e2ead645e89ba76069c528bbe8bfae26af956a077cf4def9262224137ba58541"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_variable_templates.py",
+            "sha256": "55b243d02154dc3fc8cbc9c5dab8d1ec454606cffda6bfa9841ca1dc37d0ccc7"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.types-of-overloaded-functions",
+      "title": "`decltype` of functions, reference members and array new-expressions",
+      "chapter_ids": [
+        "dcl.type.simple",
+        "over.over",
+        "temp.deduct",
+        "expr.new"
+      ],
+      "scope": "`decltype` of functions, reference members and array new-expressions. N4659 [dcl.type.simple]/4, [over.over], [temp.deduct]/8, [expr.new]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_types_of_overloaded_functions.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_types_of_overloaded_functions.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_types_of_overloaded_functions.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:66219903a810230fd2b82de288e1afdecc2fc0d9e6d52ae6dbcb77f6150133c1",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/heap_allocation.py",
+            "sha256": "1cbfdc12bb09a032c634fb2b47118c32df971ab8c1cf0cb590fae0bd8793f700"
+          },
+          {
+            "path": "pcc/frontends/cpp/reference_members.py",
+            "sha256": "f98ad6768a37c83e95fc05596b3033c10975091f8a8db835127d3987c6e98797"
+          },
+          {
+            "path": "pcc/frontends/cpp/type_queries.py",
+            "sha256": "34f822d22580c4ef3b791edd0028496515ad725f87ed8bddfd94fa4cc16f5b2f"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.order-of-formed-arguments",
+      "title": "Partial ordering of class templates whose arguments nothing is deduced from",
+      "chapter_ids": [
+        "temp.class.order",
+        "temp.deduct.type",
+        "temp.res"
+      ],
+      "scope": "Partial ordering of class templates whose arguments nothing is deduced from. N4659 [temp.class.order], [temp.deduct.type]/5, [temp.res]/3. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_order_of_formed_arguments.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_order_of_formed_arguments.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_order_of_formed_arguments.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_order_of_formed_arguments.py::test_reference_compiler_accepts_the_same_forms"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:460c83231d04c61974b05e7c1abfeb9a09afcdb0c5df37566e895cdfe5f32600",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_template_partials.py",
+            "sha256": "366765b4d6a43d47d94c77ad6c65fdca3109eee0eb8944d945668b4d18fc4e59"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_types.py",
+            "sha256": "80c2451d3a5db9a5589d3ce36052f370efe0f888b6d902326a620d5716c458ac"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.names-after-class-keys",
+      "title": "A class-key before a name with template arguments, and entities with the name `final`",
+      "chapter_ids": [
+        "dcl.type.elab",
+        "class"
+      ],
+      "scope": "A class-key before a name with template arguments, and entities with the name `final`. N4659 [dcl.type.elab], [class]/2. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_names_after_class_keys.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_names_after_class_keys.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_names_after_class_keys.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_names_after_class_keys.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_names_after_class_keys.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:158c24565de0970afab7922f9936b32ba22ecb2c0be58cddb7b184c4367d6d2b",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "635f4e8f886c8615aa0682a89e4aee8047f1fc2ef061fa4232da780f7a12a176"
+          },
+          {
+            "path": "pcc/frontends/cpp/elaborated_types.py",
+            "sha256": "330a129bae24c292ad4470918f4a74b40b48bd318864ceeb27fa749266875529"
+          },
+          {
+            "path": "pcc/frontends/cpp/outside_members.py",
+            "sha256": "2387813508c8381e3d5af4ed9e6ba483694b6325329dd835ad255697bd19fa61"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.members-with-only-a-destructor",
+      "title": "Members whose class has a destructor and implicit constructors that do nothing",
+      "chapter_ids": [
+        "class.base.init",
+        "class.ctor",
+        "dcl.init"
+      ],
+      "scope": "Members whose class has a destructor and implicit constructors that do nothing. N4659 [class.base.init]/9, [class.ctor]/6, [dcl.init]/7. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_members_with_only_a_destructor.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_members_with_only_a_destructor.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_members_with_only_a_destructor.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_members_with_only_a_destructor.py::test_reference_compiler_accepts_the_same_forms"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:791788af526fc33e8bbce7256bdf7190e83c217d474f4ae2d484b956e395d75a",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/member_initialization.py",
+            "sha256": "978e2c429cf9f80e5438d455c87994a65d638e4114844bba27f1e39c927364b4"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.local-pointer-arrays",
+      "title": "Statements that declare arrays of pointers to functions and to arrays",
+      "chapter_ids": [
+        "stmt.ambig",
+        "dcl.ambig.res",
+        "dcl.ptr"
+      ],
+      "scope": "Statements that declare arrays of pointers to functions and to arrays. N4659 [stmt.ambig], [dcl.ambig.res], [dcl.ptr]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_local_pointer_arrays.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_local_pointer_arrays.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_local_pointer_arrays.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_local_pointer_arrays.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_local_pointer_arrays.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:910c6b5f51494d3726aab04241bec2974ba42c94ec9084b7b9ea04c1f100c640",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.abi.signature-symbols",
+      "title": "Symbol names of signatures with expressions",
+      "chapter_ids": [
+        "itanium.mangling"
+      ],
+      "scope": "The names of function templates whose signature contains calls, member accesses, casts, literals and value parameters are those of the Itanium C++ ABI and of the reference compiler. An expression without a rule here is diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_signature_symbols.py::test_names_are_those_of_the_abi",
+        "tests/cpp/test_cpp_signature_symbols.py::test_reference_compiler_uses_the_same_names"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:c9078dedc1f04434ad3aba61adf5118a4136821bccf2fa59417e5e7819ca20d7",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/expression_abi.py",
+            "sha256": "59e3cda3b12f82e8b101c91c66eec6a08c0d3911e05f2d8ff7b9c8adf534c8ca"
+          },
+          {
+            "path": "pcc/frontends/cpp/template_abi.py",
+            "sha256": "99f942be63c0a2f2030e6140dc2e1953c0b84029cd188ca03d1a4eaf79cc266a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.classes.member-class-definitions",
+      "title": "Member classes that are private or whose enclosing class is not complete",
+      "chapter_ids": [
+        "class.access",
+        "class.ctor",
+        "class.nest"
+      ],
+      "scope": "The names in a declarator outside the class are checked from the member that it declares. The implicit constructor of a member class is trivial or not as soon as that class is complete. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_member_class_definitions.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_member_class_definitions.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_member_class_definitions.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:fc27f06d0822cd793876a495bc35ea4823c76921ff385254287700d3c865d00e",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/default_constructors.py",
+            "sha256": "7d8d2f81902ca8df4b501b68a844125956953dab202885418c5fbd8b80cb37c6"
+          },
+          {
+            "path": "pcc/frontends/cpp/implicit_members.py",
+            "sha256": "9ef38708d9de8e6db5e270f486812a92e1428dfa24a09773de32cd69eab2d839"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
+          },
+          {
+            "path": "pcc/frontends/cpp/sema.py",
+            "sha256": "10ecdd7dd80588cf0e5a9d0a5736dffe8df8bfb7e76c0f8674f7e1a2da366de4"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.calls.enclosed-callees",
+      "title": "Calls whose function name stands in parentheses",
+      "chapter_ids": [
+        "expr.call",
+        "basic.lookup.argdep"
+      ],
+      "scope": "One or more pairs of parentheses around a function name, a qualified name, a template-id or a member access that is called. A name alone gets no argument-dependent lookup. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_enclosed_callees.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_enclosed_callees.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_enclosed_callees.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b3f289a1e82ce9abcae987870ff87873b48bb8d2a9d69aa2b4d3f8131b80dfbf",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/enclosed_callees.py",
+            "sha256": "1639525c478dbff2dcdd7c8c575748810519aeafc37d1b7b3b4c100468c4addb"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.functions.array-results",
+      "title": "Functions that return references and pointers to arrays",
+      "chapter_ids": [
+        "dcl.fct",
+        "dcl.array",
+        "temp"
+      ],
+      "scope": "Ordinary functions, member functions and function templates whose result refers or points to an array, in the declarator or after ->. A bound can be an integral template parameter. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_array_results.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_array_results.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_array_results.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:9454a4554c6d5ef8a9305c3d706f5ad905cc727474c33d57f730b3e8c46b1711",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/array_references.py",
+            "sha256": "0ac67a3ab12cbe75b808610a1a8421c4155b7a4ad214f3d7ca7f0a609922d813"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_templates.py",
+            "sha256": "892249d1ba8d803e29ac221d73b40455e29d7dee9f4d3a36cbebf2c668bc3b4d"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.gnu.alternate-keywords",
+      "title": "GNU's alternate spellings of keywords",
+      "chapter_ids": [
+        "gnu.alternate-keywords"
+      ],
+      "scope": "__const, __inline, __signed and __volatile, also with two underscores at the end, are the keywords const, inline, signed and volatile. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_gnu_attributes.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_gnu_attributes.py::test_reference_compiler_returns_the_same_value"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:910c6b5f51494d3726aab04241bec2974ba42c94ec9084b7b9ea04c1f100c640",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.templates.definitions-in-other-units",
+      "title": "Template specializations that another unit defines",
+      "chapter_ids": [
+        "temp.explicit",
+        "temp.expl.spec",
+        "basic.start.dynamic"
+      ],
+      "scope": "A function template without a definition, a declared explicit specialization of any member of a class template, and an external thread_local object with dynamic initialization, each defined in another unit. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_definitions_in_other_units.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_definitions_in_other_units.py::test_units_run_natively_with_owned_compile_assemble_and_link"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:505f0c1c01c1a6312bf2f0eee03b2621afb080fb86b25644a3f625a25fb744c1",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/outside_members.py",
+            "sha256": "2387813508c8381e3d5af4ed9e6ba483694b6325329dd835ad255697bd19fa61"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
+          },
+          {
+            "path": "pcc/frontends/cpp/thread_objects.py",
+            "sha256": "9e0595701af74ca914a0a0a476ba965a9f798c5189141e5e3f283a9def54c1c1"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {
@@ -7430,14 +10582,6 @@
         }
       },
       {
-        "code": "cpp.unsupported.array-brace-elision",
-        "feature_id": "cpp.array-brace-elision",
-        "source": {
-          "path": "pcc/frontends/cpp/arrays.py",
-          "sha256": "366ce51c503eddbcfe092ad16f78242a0465f5fc998e17431a9dd3b4b28cbbc2"
-        }
-      },
-      {
         "code": "cpp.unsupported.array-new",
         "feature_id": "cpp.array-new",
         "source": {
@@ -7510,27 +10654,11 @@
         }
       },
       {
-        "code": "cpp.unsupported.c-style-cast",
-        "feature_id": "cpp.c-style-cast",
-        "source": {
-          "path": "pcc/frontends/cpp/parser.py",
-          "sha256": "4d0e8318d38c0cffd915adfd91b53b6f7459320c9f682cd5b886352b14bb9126"
-        }
-      },
-      {
         "code": "cpp.unsupported.case-constant-evaluation",
         "feature_id": "cpp.case-constant-evaluation",
         "source": {
           "path": "pcc/frontends/cpp/switches.py",
           "sha256": "d7ac5265dad925e33d8f5ab49a662486762cf04beeea7d77e0047e09048f2616"
-        }
-      },
-      {
-        "code": "cpp.unsupported.class-allocation-functions",
-        "feature_id": "cpp.class-allocation-functions",
-        "source": {
-          "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -7686,14 +10814,6 @@
         }
       },
       {
-        "code": "cpp.unsupported.decltype-functions",
-        "feature_id": "cpp.decltype-functions",
-        "source": {
-          "path": "pcc/frontends/cpp/type_queries.py",
-          "sha256": "15eda625516391dce3df7e9ea06daf08b207373a6622f1184e816e33914ce3b3"
-        }
-      },
-      {
         "code": "cpp.unsupported.decltype-templates",
         "feature_id": "cpp.decltype-templates",
         "source": {
@@ -7739,14 +10859,6 @@
         "source": {
           "path": "pcc/frontends/cpp/declarators.py",
           "sha256": "8a956012afda00081ce499cb7fce34f9bcca874cd08e14fd772d949c8ac5246b"
-        }
-      },
-      {
-        "code": "cpp.unsupported.destructor-alias-lookup",
-        "feature_id": "cpp.destructor-alias-lookup",
-        "source": {
-          "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {
@@ -8054,14 +11166,6 @@
         }
       },
       {
-        "code": "cpp.unsupported.namespace-object-initialization",
-        "feature_id": "cpp.namespace-object-initialization",
-        "source": {
-          "path": "pcc/frontends/cpp/objects.py",
-          "sha256": "61c09ae4073c9926e1fbe15f3cca207361fdd1e4cc0d25fa7b12dfd18c70e4c3"
-        }
-      },
-      {
         "code": "cpp.unsupported.namespace-object-templates",
         "feature_id": "cpp.namespace-object-templates",
         "source": {
@@ -8102,14 +11206,6 @@
         }
       },
       {
-        "code": "cpp.unsupported.nonlocal-case-label",
-        "feature_id": "cpp.nonlocal-case-label",
-        "source": {
-          "path": "pcc/frontends/cpp/switches.py",
-          "sha256": "d7ac5265dad925e33d8f5ab49a662486762cf04beeea7d77e0047e09048f2616"
-        }
-      },
-      {
         "code": "cpp.unsupported.nullptr-glvalue-evaluation",
         "feature_id": "cpp.nullptr-glvalue-evaluation",
         "source": {
@@ -8123,14 +11219,6 @@
         "source": {
           "path": "pcc/frontends/cpp/parser.py",
           "sha256": "4d0e8318d38c0cffd915adfd91b53b6f7459320c9f682cd5b886352b14bb9126"
-        }
-      },
-      {
-        "code": "cpp.unsupported.placement-allocation-overload",
-        "feature_id": "cpp.placement-allocation-overload",
-        "source": {
-          "path": "pcc/frontends/cpp/allocation.py",
-          "sha256": "9e91732d5f69a652d2edad4acc48ff1ebeca271f43314d8a518fcef5784cba7b"
         }
       },
       {

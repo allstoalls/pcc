@@ -7,12 +7,13 @@ follow the rules of the ordinary ones. A prvalue R initializes the range
 object itself, which is the object that `auto &&` would keep.
 
 A class needs members `begin` and `end`, or functions of these names that
-argument-dependent lookup finds.
+argument-dependent lookup finds. A pointer or a value of an enumeration can only
+have such functions.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import array_type, unqualified
+from pcc.frontends.cpp.types import FlexibleBound, array_type, is_enum_type, pointer_type, unqualified
 
 
 def ahead(tokens, index):
@@ -76,11 +77,11 @@ def _position_calls(parser, dtype, coord):
     """Bind both member calls or use only ADL for both ([stmt.ranged]/1.3)."""
     from pcc.frontends.cpp.inheritance import find_member
     from pcc.frontends.cpp.sema import argument_dependent_lookup
-    require_complete(dtype, coord)
     owner = unqualified(dtype)
-    found = [find_member(owner, name)[0] is not None for name in ("begin", "end")]
-    if all(found):
-        return ("__range.begin()", "__range.end()")
+    if is_class_type(owner):
+        require_complete(dtype, coord)
+        if all([find_member(owner, name)[0] is not None for name in ("begin", "end")]):
+            return ("__range.begin()", "__range.end()")
     calls = []
     for name in ("begin", "end"):
         associated = argument_dependent_lookup(name, [dtype], None, coord)
@@ -116,11 +117,11 @@ def _positions(parser, tokens, coord):
         parser.unevaluated_depth -= 1
     dtype = expression.dtype
     if array_type(dtype):
-        if dtype.bound is None:
+        if dtype.bound is None or isinstance(dtype.bound, FlexibleBound):
             raise CppDiagnostic("cpp.invalid-range", "an array of unknown bound has no end", coord)
         return _declared(parser, scaffold("auto __begin = (") + tokens + scaffold(") + 0;"), coord) + _declared(
             parser, scaffold("auto __end = __begin + " + str(dtype.bound) + ";"), coord)
-    if not is_class_type(dtype):
+    if not (is_class_type(dtype) or pointer_type(unqualified(dtype)) or is_enum_type(unqualified(dtype))):
         raise CppDiagnostic("cpp.invalid-range", "a range must be an array or an object of a class", coord)
     held = "auto &&" if expression.lvalue or expression.assignment_result or expression.xvalue_object else "auto"
     items = _declared(parser, scaffold(held + " __range =") + tokens + scaffold(";"), coord)

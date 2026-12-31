@@ -74,9 +74,6 @@ INVALID = (
     'struct A{~A(){}};struct B:A{using A::~A;};',
     'struct A{};struct B:A{};struct C:B{using A::A;};',
 )
-GAPS = (
-    ('struct A{int v;};struct B:A{using A::operator=;};', 'cpp.unsupported.base-classes'),
-)
 
 
 def units(source, target='arm64-apple-darwin', standard='c++20'):
@@ -118,10 +115,3 @@ def test_invalid_programs_are_rejected(source):
 def test_reference_compiler_rejects_the_same_programs(source, tmp_path):
     rejected, message = reference_rejects((('unit.cpp', source),), tmp_path, 'c++20')
     assert rejected, message
-
-
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_parts_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code

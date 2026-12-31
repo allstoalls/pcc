@@ -11,15 +11,19 @@ Every other attribute stays in the token stream for the parser, which implements
 `noreturn` and rejects the rest. An attribute that could change a layout or a
 symbol, such as `no_unique_address` or `gnu::packed`, is therefore never lost.
 
-A GNU attribute list can stand after a class-key and after the name of a namespace. It is
-dropped there if the C frontend can ignore all its attributes, such as `visibility`.
+A GNU attribute list can stand after a class-key, after the name of a namespace, after a type
+and beside a declarator. It is dropped there if the C frontend can ignore all its attributes,
+such as `visibility` and `unused`. GNU's `__extension__` only silences warnings and is dropped as well.
 """
 from pcc.frontends.c.codegen.c_gnu_attributes import INERT
+from pcc.frontends.cpp.specifier_order import CV, WORDS
 
 HINTS = frozenset((
     "carries_dependency", "deprecated", "fallthrough", "likely", "maybe_unused", "nodiscard", "unlikely",
     "clang::lifetimebound",
 ))
+# What a GNU list can follow inside a declaration. The rest is before a declaration or a statement.
+_BEFORE_A_LIST = frozenset(("class", "struct", "union", "enum", "*", "&", "&&", "(", ",", ">", ">>", "]")) | WORDS | CV
 _NESTING = {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}
 
 
@@ -27,9 +31,11 @@ def without_hints(tokens):
     """The tokens without the attributes named in HINTS."""
     result, index = [], 0
     while index < len(tokens):
+        if tokens[index].value == "__extension__":
+            index += 1
+            continue
         if tokens[index].value == "__attribute__" and result and (
-                result[-1].value in ("class", "struct", "union", "enum")
-                or result[-1].kind == "ID" and len(result) > 1 and result[-2].value == "namespace"):
+                result[-1].kind == "ID" or result[-1].value in _BEFORE_A_LIST):
             after = _inert_end(tokens, index)
             if after > index:
                 index = after

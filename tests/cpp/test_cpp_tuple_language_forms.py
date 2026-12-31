@@ -1,8 +1,7 @@
 """Language forms that a library tuple is written with, executed and compared with a reference compiler.
 
 N4659 [temp.deduct.call]/3,4, [temp.deduct.partial]/9, [dcl.ref]/6, [temp.variadic],
-[over.ass], [over.match.copy], [dcl.fct]. GAPS are valid C++17 that is not implemented;
-INVALID must be rejected by both compilers.
+[over.ass], [over.match.copy], [dcl.fct]. INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -152,9 +151,6 @@ INVALID = (
     ('template<class... T, class... U> int f(T..., U... u); template<class... A> struct L {}; template<class... A> int g(L<A...>, L<A...>); int h() { return g(L<int>(), L<char>()); }', 'cpp.no-viable-overload'),
     ('int f(int &&); int g(int &); template<class T> int k(T &&t) { return f(t); } int h(int i) { return k(i); }', 'cpp.no-viable-overload'),
 )
-GAPS = (
-    ('struct S { int &&r; };', 'cpp.unsupported.references'),
-)
 
 
 def units(name, target):
@@ -204,15 +200,8 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        parse(source)
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, False) for source, _ in INVALID] + [(source, True) for source, _ in GAPS])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

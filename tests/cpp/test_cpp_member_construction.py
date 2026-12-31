@@ -150,11 +150,6 @@ INVALID = (
      'struct O{M m;O(const O&other):m(other.m){}};', 'cpp.member-access'),
 )
 
-DEFERRED = (
-    ('transitive-member-destruction', 'struct Leaf{~Leaf(){}};struct M{Leaf leaf;};'
-     'struct O{M m;O(){}};', 'cpp.unsupported.constructor-subobjects'),
-)
-
 
 @pytest.mark.parametrize('name,units', PROGRAMS, ids=[row[0] for row in PROGRAMS])
 def test_member_constructor_original_artifacts_are_stable(owned_only, name, units):
@@ -205,11 +200,4 @@ def test_invalid_member_constructor_stops_before_emission(name, source, code, mo
     monkeypatch.setattr(owned_object_emit, 'emit_owned_object', forbidden)
     with pytest.raises(CppDiagnostic) as error:
         compile_host_cpp(((name+'.cpp', source),))
-    assert error.value.code == code
-
-
-@pytest.mark.parametrize('name,source,code', DEFERRED, ids=[row[0] for row in DEFERRED])
-def test_unowned_member_lifetime_domains_remain_explicit(name, source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser().parse(source)
     assert error.value.code == code

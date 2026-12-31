@@ -17,7 +17,7 @@ the C function sets is one that every call can change, and no caller uses it.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import ReferenceType, unqualified
+from pcc.frontends.cpp.types import ConstType, ReferenceType, unqualified
 
 
 def _only_trivial_default(definition):
@@ -33,25 +33,17 @@ def _default_only(owner):
     return all(_only_trivial_default(step.definition) for step in [owner, *base_chain(owner)])
 
 
-def _copied_trivially(definition):
-    from pcc.frontends.cpp.constructors import is_copy_constructor
-    return not any(is_copy_constructor(constructor, definition.dtype)
-                   for constructor in definition.constructors.overloads)
-
-
 def empty_value(dtype):
     """A complete empty class whose copies and destruction are trivial."""
+    from pcc.frontends.cpp.class_values import passed_by_value
     from pcc.frontends.cpp.classes import ClassType
     from pcc.frontends.cpp.inheritance import base_chain
     owner = unqualified(dtype)
     if not isinstance(owner, ClassType) or not owner.complete or owner.is_union:
         return False
-    for step in [owner, *base_chain(owner)]:
-        definition = step.definition
-        if (definition.members or definition.dynamic or not _copied_trivially(definition)
-                or definition.calls_destructor()):
-            return False
-    return True
+    if any([step.definition.members or step.definition.dynamic for step in [owner, *base_chain(owner)]]):
+        return False
+    return passed_by_value(owner.definition)
 
 
 def assigns_nothing(dtype):
@@ -169,13 +161,33 @@ def accepts(parser, argument, target, coord):
         return False
     if unqualified(argument.dtype) is unqualified(target):
         from pcc.frontends.cpp.implicit_members import copying_constructors
+        _require_copy(parser, argument, unqualified(target), coord)
         return (not any(constructor.template_parameters
                         for constructor in unqualified(target).definition.constructors.overloads)
                 or copying_constructors(parser, target, argument, coord) is None)
     if not derived_to_base(argument.dtype, target):
         return False
     require_accessible_base(parser.scope, unqualified(argument.dtype), unqualified(target), coord)
+    _require_copy(parser, argument, unqualified(target), coord)
     return True
+
+
+def _require_copy(parser, argument, owner, coord):
+    """Check the copy or move of this empty class from an object, although it does nothing."""
+    from pcc.frontends.cpp.class_result_objects import require_copy
+    from pcc.frontends.cpp.implicit_members import copies_memory
+    from pcc.frontends.cpp.parser import Expression
+    same = unqualified(argument.dtype) is owner
+    if (copies_memory(owner.definition, False) or owner.definition.constructors.overloads and any(
+            [constructor.template_parameters for constructor in owner.definition.constructors.overloads])
+            or same and not argument.lvalue and argument.xvalue_object is None and not argument.assignment_result):
+        return  # [dcl.init]/17.6.1: a prvalue of the class is the object itself.
+    source = Expression(c_ast.Constant("int", "0", coord),
+                        ConstType(owner) if isinstance(argument.dtype, ConstType) else owner,
+                        argument.lvalue or argument.assignment_result)
+    if not source.lvalue:  # An xvalue, or the base subobject of a prvalue, which is one as well.
+        source.xvalue_object = Expression(source.node, source.dtype, True)
+    require_copy(parser, source, coord)
 
 
 def assign(parser, lhs, rhs, coord):
@@ -232,14 +244,11 @@ def temporary(parser, dtype, coord):
     if parser._peek().value == "{":
         from pcc.frontends.cpp.initializers import parse_initializer_list
         return listed(parser, owner, parse_initializer_list(parser), coord)
-    if not _default_only(owner):
-        from pcc.frontends.cpp.class_values import from_arguments, parse_call_arguments
-        from pcc.frontends.cpp.constructors import parse_constructor_argument
-        return from_arguments(parser, owner, parse_call_arguments(parser, parse_constructor_argument), coord)
-    parser._expect("(")
-    if not parser._accept(")"):
-        raise CppDiagnostic("cpp.unsupported.class-initialization",
-                            "a temporary of an empty class is implemented only with an empty initializer", coord)
+    from pcc.frontends.cpp.class_values import from_arguments, parse_call_arguments
+    from pcc.frontends.cpp.constructors import parse_constructor_argument
+    arguments = parse_call_arguments(parser, parse_constructor_argument)
+    if arguments or not _default_only(owner):
+        return from_arguments(parser, owner, arguments, coord)
     return empty_object(parser, owner, coord)
 
 
@@ -256,7 +265,11 @@ def listed(parser, dtype, clauses, coord, *, copy_initialization=False):
         only = clauses.clauses[0]
         if len(clauses.clauses) == 1 and not isinstance(only, ListInitializer) and unqualified(only.dtype) is owner:
             return only
-    if not _default_only(owner):
+    if len(clauses.clauses) == 1 and not isinstance(clauses.clauses[0], ListInitializer):  # [dcl.init.list]/3.1
+        made = copied(parser, clauses.clauses[0], owner, coord)
+        if made is not None:
+            return made
+    if not _default_only(owner) or clauses.clauses and owner.definition.aggregate and owner.definition.bases:
         from pcc.frontends.cpp.class_values import constructed_from_list
         return constructed_from_list(parser, owner, clauses, coord, copy_initialization=copy_initialization)
     if clauses.clauses:
@@ -267,6 +280,19 @@ def listed(parser, dtype, clauses, coord, *, copy_initialization=False):
         # [over.match.list]
         raise CppDiagnostic("cpp.explicit-copy-list", "copy-list-initialization selected an explicit constructor", coord)
     return empty_object(parser, owner, coord)
+
+
+def copied(parser, argument, owner, coord):
+    """`owner(argument)` where an object of the class or of a derived class gives the value, or None."""
+    from pcc.frontends.cpp.class_values import value
+    if not accepts(parser, argument, owner, coord):
+        return None
+    if unqualified(argument.dtype) is owner and not argument.lvalue and argument.xvalue_object is None:
+        return argument  # [dcl.init]/17.6.1
+    name, evaluated = parser._fresh_projection_name("__pcc_cpp_temporary_"), evaluation(argument, coord)
+    body = [parser._decl(name, owner, coord, c_ast.InitList([], coord)), c_ast.ID(name, coord)]
+    return value(c_ast.StmtExpr(c_ast.Compound(
+        body if evaluated is None else [evaluated, *body], coord), coord), owner, coord)
 
 
 def empty_object(parser, owner, coord):

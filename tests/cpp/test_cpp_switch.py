@@ -54,6 +54,10 @@ CASES = (
     ('unbraced-switch-body', 'int cpp_test_entry(){switch(42)case 42:return 42;return 1;}'),
     ('no-label-body-is-unreachable', 'int cpp_test_entry(){int x=0;switch(++x){int y=++x;}'
      'if(x!=1)return 1;return 42;}'),
+    ('case-label-in-a-nested-block', 'int cpp_test_entry(){int x=1;switch(1){{case 1:x=42;}}return x;}'),
+    ('case-label-under-a-false-condition', 'int cpp_test_entry(){switch(1){if(false)case 1:return 42;}return 1;}'),
+    ('trivial-class-object-can-be-entered',
+     'struct R{int v;};int cpp_test_entry(){switch(1){R r;case 1:r.v=42;return r.v;}return 0;}'),
     ('switch-body-binding-does-not-leak', 'int cpp_test_entry(){int value=42;switch(1){case 1:{int value=1;break;}}return value;}'),
 )
 
@@ -75,15 +79,15 @@ INVALID = (
     ('int f(){switch(1){int x=0;case 1:return x;}return 0;}', 'cpp.switch-jump-initialization'),
     ('int f(){switch(2){case 1:int x=0;break;case 2:return x;}return 0;}', 'cpp.switch-jump-initialization'),
     ('int f(){switch(2){case 1:int a[2]={};break;default:return 0;}return 0;}', 'cpp.switch-jump-initialization'),
+    ('int f(){switch(1){{int x=0;case 1:return x;}}return 0;}', 'cpp.switch-jump-initialization'),
+    ('int f(){switch(1){try{case 1:return 1;}catch(...){}}return 0;}', 'cpp.jump-into-try'),
+    ('int f(){switch(1){if constexpr(true){case 1:return 1;}}return 0;}', 'cpp.constexpr-if-case-label'),
     ('int f(){switch(1){case 1:}return 0;}', 'cpp.case-statement-required'),
     ('int f(){switch(1){case 1:continue;}return 0;}', 'cpp.jump-outside-loop'),
 )
 
 DEFERRED = (
     ('struct R{};int f(){R r;switch(r){default:return 0;}}', 'cpp.unsupported.switch-class-conversion'),
-    ('int f(){switch(1){{case 1:return 1;}}return 0;}', 'cpp.unsupported.nonlocal-case-label'),
-    ('int f(){switch(1){if(false)case 1:return 1;}return 0;}', 'cpp.unsupported.nonlocal-case-label'),
-    ('struct R{};int f(){switch(1){R r;case 1:return 1;}return 0;}', 'cpp.unsupported.switch-class-lifetime'),
 )
 
 

@@ -34,7 +34,6 @@ def parse(parser, token):
 
 def _member(parser, dtype):
     """The offset of the member at the cursor in an object of this class, and its type."""
-    from pcc.frontends.cpp.anonymous_unions import unnamed_path
     from pcc.frontends.cpp.base_graph import route
     from pcc.frontends.cpp.inheritance import find_member, require_member_access
     from pcc.frontends.cpp.virtual_tables import static_offset
@@ -60,17 +59,25 @@ def _member(parser, dtype):
             raise CppDiagnostic("cpp.invalid-offsetof", "a member of a virtual base class has no constant offset",
                                 name.coord)
         position = static_offset(owner, path)
+    return position + offset_in_class(unqualified(declaring), symbol, parser.types, name.coord), symbol.dtype
+
+
+def offset_in_class(owner, symbol, types, coord):
+    """The offset of the data member in the class that declares it, or whose anonymous union does."""
+    from pcc.frontends.cpp.anonymous_unions import unnamed_path
+    position = 0
     for member in (*unnamed_path(symbol), symbol):
-        position += _field_offset(unqualified(declaring), member, parser.types, name.coord)
-        declaring = member.dtype
-    return position, symbol.dtype
+        position += _field_offset(unqualified(owner), member, types, coord)
+        owner = member.dtype
+    return position
 
 
 def _field_offset(owner, member, types, coord):
     from pcc.frontends.cpp.base_layout import record
     if owner.is_union:
         return 0
-    index = [item is member for item in owner.definition.members].index(True)
+    # The name that an unnamed structure gives to its class is another symbol for the same C field.
+    index = [item.c_name == member.c_name for item in owner.definition.members].index(True)
     return record(owner, types, coord).members[index]
 
 

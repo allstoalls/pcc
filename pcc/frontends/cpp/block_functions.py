@@ -14,7 +14,7 @@ from pcc.frontends.cpp.classes import is_class_type
 from pcc.frontends.cpp.declarators import groups_function
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol, next_declaration_serial
-from pcc.frontends.cpp.templates import signature_key
+from pcc.frontends.cpp.templates import same_signature
 
 
 def _name_ahead(parser):
@@ -57,6 +57,10 @@ def ahead(parser):
 def _check_tokens(parser):
     tokens, index = parser.cursor.tokens, parser.cursor.position
     while tokens[index].value != ";" and tokens[index].kind != "EOF":
+        if tokens[index].value == "(":  # A default argument can hold a list or a lambda-expression.
+            from pcc.frontends.cpp.parameter_packs import balanced_end
+            index = balanced_end(tokens, index)
+            continue
         if tokens[index].value == "{":
             raise CppDiagnostic("cpp.invalid-function-definition",
                                 "a function definition is not allowed in a block", tokens[index].coord)
@@ -112,7 +116,7 @@ def hide(namespace, symbol):
 def redeclares(symbol, previous):
     """Whether two declarations with one name in one namespace are of one function ([over.dcl])."""
     if symbol.template_parameters and previous.template_parameters:
-        return signature_key(symbol) == signature_key(previous)
+        return same_signature(symbol, previous)
     return (not symbol.template_parameters and not previous.template_parameters
             and symbol.parameters == previous.parameters and symbol.variadic == previous.variadic)
 

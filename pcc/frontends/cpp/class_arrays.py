@@ -63,15 +63,25 @@ def zero_elements(pointer, count, size, coord):
 
 
 def cookie(parser, element, coord):
-    """The bytes before the elements of a `new` array, and whether they have the element size."""
+    """The bytes before the elements of a `new` array, and whether they have the element size.
+
+    Itanium C++ ABI 2.7: the number of elements stands right before the first one. In the
+    ARM form the element size and the number stand at the start of the storage.
+    """
     from pcc.frontends.cpp.member_initialization import requires_destruction
     from pcc.frontends.cpp.size_queries import object_layout
-    if not requires_destruction(element):
+    from pcc.frontends.cpp.class_allocation import takes_size
+    if not requires_destruction(element) and not takes_size(parser, element):
         return 0, False
-    target = parser.types.target_triple
+    target, alignment = parser.types.target_triple, object_layout(unqualified(element), parser.types, coord).alignment
     if "apple" in target and target.startswith(("arm64", "aarch64")):
-        return 16, True
-    return max(8, object_layout(unqualified(element), parser.types, coord).alignment), False
+        return max(16, alignment), True
+    return max(8, alignment), False
+
+
+def count_place(reserved, sized):
+    """How many bytes before the elements their number stands."""
+    return reserved - 8 if sized else 8
 
 
 class Construction:
@@ -302,7 +312,7 @@ def initialize_local(parser, symbol, deducing):
         statements = initialize(parser, symbol.dtype, c_ast.ID(symbol.c_name, coord),
                                 "default" if initializer is None else "list", initializer, coord)
     symbol.initialization_complete = True
-    symbol.jump_entry = "initialized"
+    symbol.jump_entry = "class-default" if initializer is None else "initialized"
     return [parser._decl(symbol.c_name, symbol.dtype, coord),
             end_statement(parser, c_ast.Compound(statements, coord), coord)]
 

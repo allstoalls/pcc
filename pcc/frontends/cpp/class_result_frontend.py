@@ -8,9 +8,9 @@ def finish_return(parser, expression, coord):
     """Construct the result, end the full-expression, destroy the locals, return."""
     from pcc.frontends.cpp.class_result_copy import copy_into, eligible
     from pcc.frontends.cpp.class_result_lifetimes import construct, require_usable_destructor
-    from pcc.frontends.cpp.class_result_objects import require_copy
+    from pcc.frontends.cpp.class_result_objects import as_rvalue, require_copy
     from pcc.frontends.cpp.class_result_prvalues import converted
-    from pcc.frontends.cpp.class_temporaries import converts, end_statement
+    from pcc.frontends.cpp.class_temporaries import end_statement, takes
     from pcc.frontends.cpp.parser import Expression
     abi, hidden = parser.class_result_projection
     if expression is None:
@@ -19,7 +19,8 @@ def finish_return(parser, expression, coord):
     from pcc.frontends.cpp.conversion_functions import converted as converted_class
     expression = converted_class(parser, expression, dtype, coord)
     if unqualified(expression.dtype) is not dtype:
-        if not converts(expression.dtype, dtype, expression.lvalue, parser.types, expression.null_pointer):
+        expression = as_rvalue(parser, expression, dtype, coord)
+        if not takes(expression, dtype, parser.types):
             raise CppDiagnostic('cpp.unsupported.class-result-prvalue',
                                 'a converted class result needs separate ownership', coord)
         expression = converted(parser, dtype, [parser._decay_array(expression)], coord, copy_initialization=True)

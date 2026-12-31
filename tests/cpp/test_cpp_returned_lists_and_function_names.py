@@ -241,7 +241,6 @@ GAPS = (
     ('const char*p=__func__;', 'cpp.unsupported.function-names'),
     ('int&f(int&x){return {x};}', 'cpp.unsupported.returned-lists'),
     ('const int&f(){return {1};}', 'cpp.unsupported.returned-lists'),
-    ('struct C{int a;};template<class T>int f(T a[]){return a[0].a;}int g(C*c){return f(c);}', 'cpp.unsupported.array-templates'),
     ('struct S{const char*p=__func__;};', 'cpp.unsupported.function-names'),
     ('void f(const char*p=__func__){}', 'cpp.unsupported.function-names'),
 )

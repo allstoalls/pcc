@@ -2,8 +2,8 @@
 value-initialization by an empty list and the classification functions.
 
 N4659 [expr.const.cast]/7, [expr.reinterpret.cast]/2, [dcl.fct]/5,
-[dcl.init.list]/3.4, [c.math.fpclass]. GAPS are valid C++17 that stays
-diagnosed; INVALID must be rejected by both compilers.
+[dcl.init.list]/3.4, [c.math.fpclass]. INVALID must be rejected by
+both compilers.
 """
 import pytest
 
@@ -81,6 +81,21 @@ int cpp_test_entry() {
     return (int)(result & 0x7fffffff);
 }
 '''),
+    ('dependent-array-parameters', 2512066, r'''
+template<typename T> static T f(T a[2][3]) { return a[1][2]; }
+template<typename T, int N> T g(T a[][N], int i) { return a[i][N - 1] + N; }
+template<typename T, int N> int h(const T (*a)[N]) { return sizeof(*a) + a[1][0]; }
+int cpp_test_entry() { int a[2][3] = {{1, 2, 3}, {4, 5, 6}}; long b[2][2] = {{7, 8}, {9, 10}};
+ return f(a) + g(a, 0) * 10 + int(g(b, 1)) * 1000 + h(b) * 100000; }
+'''),
+    ('array-parameters-in-every-template', 9709053, r'''
+template<typename T> T first(T a, int b[2]) { return a + b[1]; }
+template<typename T> T attributed([[maybe_unused]] T a, T b) { return b; }
+template<typename T> int rows(T (*a)[3], int n) { int s = 0; while (n--) s += a[n][2]; return s; }
+template<typename T, typename U = int> U named(const T a[], U (&b)[2]) { return a[1] - b[0]; }
+int cpp_test_entry() { int b[2] = {1, 2}; int c[2][3] = {{1, 2, 3}, {4, 5, 6}}; const char *t = "ab";
+ return first(1, b) + attributed(1, 5) * 10 + rows(c, 2) * 1000 + named(t, b) * 100000; }
+'''),
 )
 ADMITTED = (
     'struct A{int x;}; struct B; void *g(); A **f(){ return reinterpret_cast<A **>((int *)g()); }',
@@ -115,11 +130,6 @@ INVALID = (
     ('int n=3; template<typename T> static T f(T a[n]){ return a[3]; } int g(){ int a[4]={1,2,3,4}; return f(a); }', 'cpp.nonconstant-array-bound'),
     ('struct G{ int s; explicit G():s(3){} G(const G&)=delete; }; int f(){ G g={}; return g.s; }', 'cpp.explicit-copy-list'),
     ('struct G{ int s; G(int x):s(x){} G(const G&)=delete; }; int f(){ G g{}; return g.s; }', 'cpp.no-viable-overload'),
-)
-GAPS = (
-    ('template<typename T> static T f(T a[sizeof(T)]){ return a[3]; } int g(){ int a[4]={1,2,3,4}; return f(a); }', 'cpp.unsupported.sizeof-types'),
-    ('template<typename T> static T f(T a[2][3]){ return a[1][2]; } int g(){ int a[2][3]={{1,2,3},{4,5,6}}; return f(a); }', 'cpp.unsupported.array-templates'),
-    ('template<typename T> T f(T a, int b[2]){ return a; } int g(){ int b[2]={1,2}; return f(1,b); }', 'cpp.unsupported.array-templates'),
 )
 
 
@@ -161,15 +171,8 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

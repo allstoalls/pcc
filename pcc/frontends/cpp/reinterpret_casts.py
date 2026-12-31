@@ -9,7 +9,6 @@ those of function pointers, are the ones that a C-style cast makes
 
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import not_constant
-from pcc.frontends.cpp.declarators import DeclaratorParser
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
     PointerType,
@@ -106,11 +105,7 @@ def converted_object(source, address, dtype, coord):
 def parse(parser, token):
     parser._expect('<')
     dtype = parser._type(check_lowering=False)
-    declaration = DeclaratorParser(
-        parser.cursor, parser._identifier,
-        parse_parameters=parser._sizeof_parameter_syntax,
-        parse_array_bound=parser._array_bound,
-    ).parse_abstract()
+    declaration = parser._type_declarator().parse_abstract()
     dtype = parser._alias_declarator_type(declaration, dtype)
     parser._expect('>')
     parser._expect('(')

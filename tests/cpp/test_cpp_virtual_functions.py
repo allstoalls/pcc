@@ -62,6 +62,9 @@ CASES = (
     # [dcl.fct.default]/10: defaults come from the static type's declaration.
     ('default-argument-of-virtual-call',
      'struct G{G(){} virtual int f(int x=42){return x;}};int cpp_test_entry(){G g;G*p=&g;return p->f();}'),
+    ('virtual-assignment-operator', 'struct S{int v;S(){v=1;} virtual S&operator=(const S&o){v=o.v+10;return *this;}};'
+     'struct D:S{D(){} D&operator=(const S&o)override{v=o.v+20;return *this;}};'
+     'int cpp_test_entry(){S a;D d;S&r=d;a.v=22;r=a;return d.v;}'),
     # 16 + 16 + 8 + 2: the pointer precedes and aligns every member.
     ('table-pointer-layout',
      'struct A{A(){} virtual int f(){return 1;} char c;};'
@@ -94,9 +97,6 @@ INVALID = (
 )
 # The implicit and defaulted default-constructor rows moved verbatim to
 # tests/cpp/test_cpp_implicit_polymorphic_constructors.py (now positive).
-DEFERRED = (
-    ('virtual-operator-member', 'struct S{S(){} virtual S& operator=(const S&);};'),
-)
 
 
 def _calls(node):
@@ -178,9 +178,7 @@ def test_virtual_function_original_artifacts_are_stable(owned_only, name, units)
     assert compile_host_cpp(units) == compile_host_cpp(units)
 
 
-@pytest.mark.parametrize('name,source,code', INVALID + tuple(
-    (name, source, 'cpp.unsupported.virtual-functions') for name, source in DEFERRED),
-    ids=[row[0] for row in INVALID + DEFERRED])
+@pytest.mark.parametrize('name,source,code', INVALID, ids=[row[0] for row in INVALID])
 def test_virtual_function_boundaries_precede_ir(owned_only, name, source, code, monkeypatch):
     from pcc.frontends.c.codegen.c_codegen import CCodeGenerator
     def forbidden(*args, **kwargs):

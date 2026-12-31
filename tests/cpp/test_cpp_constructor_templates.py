@@ -217,9 +217,6 @@ INVALID = [
     ('struct A{template<class T>A(T x){x.none();}};int main(){A a(1);return 0;}', 'cpp.invalid-member-access'),
 ]
 # Valid C++17 that stays diagnosed.
-GAPS = [
-    ('struct A{int v;template<class T>A(T x);};template<class T>A::A(T x):v(x){}int main(){A a(3);return a.v-3;}', 'cpp.unsupported.member-templates'),
-]
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -248,14 +245,14 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 
-@pytest.mark.parametrize('source,code', INVALID + GAPS)
+@pytest.mark.parametrize('source,code', INVALID)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.parametrize('source,valid', [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

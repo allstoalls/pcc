@@ -9,6 +9,18 @@ from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 
 
+def skip_before_destructor(parser):
+    """Take the `[[noreturn]]` of a destructor ahead. A caller can keep the code after the call."""
+    tokens, start = parser.cursor.tokens, parser.cursor.position
+    end = index = start + 5
+    while tokens[index].value in ("virtual", "inline"):
+        index += 1
+    if [token.value for token in tokens[start:end]] != ["[", "[", "noreturn", "]", "]"] or tokens[index].value != "~":
+        return False
+    parser.cursor.position = end
+    return True
+
+
 def trap(coord):
     return c_ast.FuncCall(c_ast.ID("__builtin_trap", coord), c_ast.ExprList([], coord), coord)
 

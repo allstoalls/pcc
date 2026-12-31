@@ -64,6 +64,7 @@ CASES = (
     ('out-of-class-destructor-owner', 'int total=0;struct S{~S();};'
      'S::~S(){static int count=0;total+=++count;}'
      'int cpp_test_entry(){{S a;S b;}return total+39;}'),
+    ('static-after-the-type', 'int f(){int static n=20;return ++n;}int cpp_test_entry(){return f()+f()-1;}'),
     ('conditional-static-block', 'int next(bool choose){if(choose){static int n=17;return ++n;}return 0;}'
      'int cpp_test_entry(){if(next(false)!=0||next(true)!=18)return 1;return next(true)+23;}'),
 )
@@ -102,7 +103,6 @@ STATIC_GAP = 'cpp.unsupported.static-initialization-analysis'
 DEFERRED = (
     ('inline-constructor', 'struct S{S(){static int n=0;}};int f(){S s;return 0;}', STATIC_GAP),
     ('inline-destructor', 'struct S{~S(){static int n=0;}};int f(){S s;return 0;}', STATIC_GAP),
-    ('reordered-storage', 'void f(){int static n=42;}', 'cpp.unsupported.syntax'),
 )
 
 

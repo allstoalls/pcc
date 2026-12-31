@@ -15,12 +15,12 @@ reports. So does a call beyond the limits below.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import (
-    KNOWN, NOT_CONSTANT, NOT_CONSTEXPR_CALL, POINTER, converted_fact, known, not_constant, operands_fact, unmodeled,
+    KNOWN, NOT_CONSTANT, NOT_CONSTEXPR_CALL, POINTER, POINTER_CALL, converted_fact, known, not_constant, operands_fact, unmodeled,
 )
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.empty_values import empty_value
 from pcc.frontends.cpp.floating_constants import FLOATING
-from pcc.frontends.cpp.lowered_unit import constexpr
+from pcc.frontends.cpp.lowered_unit import bodies_usable, constexpr
 from pcc.frontends.cpp.sema import Scope, Symbol, declaration_serial
 from pcc.frontends.cpp.types import is_enum_type, pointer_type, unqualified
 
@@ -78,17 +78,21 @@ def bind_body(parser, symbol, scope, parameters, bind):
 
 
 def publish_members(definition):
-    """[class.mem]/6: a completed class makes the functions that it defines available."""
+    """A completed class makes the functions that it defines available."""
     for nested in definition.nested_definitions:
         publish_members(nested)
-    instantiation = getattr(definition.dtype, "instantiation", None)
+    for pending in definition.inline_methods:
+        publish_member(definition, pending)
+
+
+def publish_member(definition, pending):
+    symbol, instantiation = pending.symbol, getattr(definition.dtype, "instantiation", None)
+    if not symbol.constexpr_function or symbol.constant_body is not None:
+        return
     serial, names = ((declaration_serial(), None) if instantiation is None
                      else (instantiation.pattern.definition_serial, instantiation.scope))
-    for pending in definition.inline_methods:
-        symbol = pending.symbol
-        if symbol.constexpr_function:
-            symbol.constant_body = ConstantBody(pending.tokens, pending.parameter_scope.parent, serial,
-                                                pending.parameter_symbols, names)
+    symbol.constant_body = ConstantBody(pending.tokens, pending.parameter_scope.parent, serial,
+                                        pending.parameter_symbols, names)
 
 
 def names_object(parser, pointer):
@@ -158,6 +162,8 @@ def call_fact(parser, selected, arguments, coord):
     if not getattr(function, "constexpr_function", False):
         if constexpr(selected):
             return unmodeled(dtype, "this call is not evaluated here", coord)
+        if selected.called_through_pointer:
+            return not_constant(dtype, POINTER_CALL, coord)
         parser.lowered.excluded[selected.c_name] = NOT_CONSTEXPR_CALL
         return not_constant(dtype, NOT_CONSTEXPR_CALL, coord)
     state = parser.constant_calls
@@ -202,7 +208,7 @@ def _evaluate(parser, function, selected, facts, dtype, coord):
     from pcc.frontends.cpp.retained_templates import bind_type
     if function.template_parameters and function.constant_body is None:
         owner = getattr(function, "class_definition", None)
-        if function.retained_body is None or owner is not None and not owner.complete:
+        if function.retained_body is None or owner is not None and not bodies_usable(owner.dtype):
             return not_constant(dtype, "call to the undefined constexpr function '" + selected.name + "'", coord)
         arguments = selected.template_arguments
         scope = names = parameter_scope(function.definition_scope, function.body_parameters, arguments)

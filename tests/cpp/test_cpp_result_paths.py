@@ -5,7 +5,6 @@ not return can end a path. A body whose end control can reach traps there.
 """
 import pytest
 
-from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
     RECORDER, REFERENCE_UNAVAILABLE, UNAVAILABLE, run_owned_cpp, run_reference_cpp,
@@ -37,9 +36,16 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
-)
-GAPS = (
-    ('struct S { int v; S(int); ~S(); }; S f() { goto e; e: return S(1); }', 'cpp.unsupported.class-result-control-flow'),
+    ('return-after-a-label', 42, r'''
+int alive;
+struct S { int v; S(int v) : v(v) { ++alive; } S(const S &o) : v(o.v) { ++alive; } ~S() { --alive; } };
+S direct() { goto end; end: return S(1); }
+S chosen(int n) { if (n < 0) goto low; { S other(n); if (n > 9) goto high; return other; } low: return S(0); high: return S(9); }
+int cpp_test_entry() {
+  int sum = direct().v + chosen(-1).v + chosen(4).v * 5 + chosen(10).v * 2;
+  return alive == 0 ? sum + 3 : 1;
+}
+'''),
 )
 
 
@@ -68,10 +74,3 @@ def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expect
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
     assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++20') == expected
-
-
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_parts_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as caught:
-        CppParser('arm64-apple-darwin').parse(units(source)[0][1])
-    assert caught.value.code == code

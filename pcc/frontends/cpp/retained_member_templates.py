@@ -28,6 +28,10 @@ def ahead(parser, definition, parameters):
     tokens = parser.cursor.tokens
     if specifiers is not None and [token.value for token in tokens[index - 2:index + 1]] == ["=", "delete", ";"]:
         return True
+    start = parser.cursor.position
+    if any([first.value == "operator" and second.value in ("new", "delete")
+            for first, second in zip(tokens[start:index], tokens[start + 1:index])]):
+        return True
     return _of_this_lane(parser, parameters, index, specifiers, definition)
 
 
@@ -59,7 +63,7 @@ def _qualifier(parser, tokens, name):
             break
         first -= length + 1
         path.insert(0, tokens[first])
-    symbol = parser.scope.resolve_name(QualifiedName(path, False, tokens[first].coord)) if path else None
+    symbol, _ = parser.scope.declarator_qualifier(QualifiedName(path, False, tokens[first].coord)) if path else (None, ())
     return getattr(unqualified(symbol.dtype), "definition", None) if symbol is not None and symbol.kind == "type" else None
 
 

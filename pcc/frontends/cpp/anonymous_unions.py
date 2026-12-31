@@ -62,7 +62,7 @@ def declare(parser, definition, union, keyword):
                                 "members is not implemented", symbol.coord)
         member = Symbol(symbol.name, "member", symbol.coord, dtype=symbol.dtype, c_name=symbol.c_name)
         member.access, member.mutable, member.class_owner = definition.access, symbol.mutable, owner
-        member.unnamed_path = (storage,) + unnamed_path(symbol)
+        member.unnamed_path, member.bit_width = (storage,) + unnamed_path(symbol), symbol.bit_width
         definition.scope.declare(member)
         tokens = getattr(symbol, "variant_initializer_tokens", None)
         if tokens is not None:

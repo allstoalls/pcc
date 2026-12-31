@@ -141,6 +141,36 @@ def names_retained_variable(parser, index):
     return symbol is not None and getattr(symbol, "retained_variable", None) is not None
 
 
+def _names_static_member(parser, tokens, index):
+    """Whether the name at `index` is that of a static data member, which a replayed Pattern only reads as a constant."""
+    if tokens[index].kind != "ID" or tokens[index - 1].value in (".", "->"):
+        return False
+    from pcc.frontends.cpp.template_defaults import named_symbol
+    qualified = tokens[index - 1].value in (":", "::")
+    if not qualified and parser.scope.lookup(tokens[index].value) is None:
+        return False
+    try:
+        symbol = named_symbol(parser, index)
+    except CppDiagnostic:  # A dependent qualifier names nothing yet.
+        return False
+    return (getattr(symbol, "static_data_member", False) and symbol.constant_fact is None
+            and symbol.kind == "value")
+
+
+def _qualifies_with_alias(tokens, index):
+    """Whether the body qualifies a name with the alias that it declares at `index`."""
+    from pcc.frontends.cpp.pack_expansion import alias_declaration
+    alias, _dtype = alias_declaration(tokens, index)
+    depth = 0
+    while alias is not None and depth >= 0 and tokens[index].kind != "EOF":
+        depth += {"{": 1, "}": -1}.get(tokens[index].value, 0)
+        if tokens[index].value == alias and tokens[index + 1].value in (":", "::") and (
+                tokens[index + 1].value == "::" or tokens[index + 2].value == ":"):
+            return True
+        index += 1
+    return False
+
+
 def _body_needs_instantiation(parser, tokens, index, names):
     """Whether the body at `index` uses a form that only this lane binds."""
     from pcc.frontends.cpp.condition_declarations import ahead as condition_declaration_ahead
@@ -156,6 +186,9 @@ def _body_needs_instantiation(parser, tokens, index, names):
                 or value == "constexpr" and tokens[index - 1].value != "if"):
             return True
         if condition_declaration_ahead(tokens, index) or deduces_class(parser, tokens, index):
+            return True
+        if value in ("using", "typedef") and _qualifies_with_alias(tokens, index) or _names_static_member(
+                parser, tokens, index):
             return True
         if (value == "for" and following == "(" and range_ahead(tokens, index + 2) is not None
                 or value == "[" and introducer_ahead(tokens, index)):
@@ -253,9 +286,15 @@ def _named_type(parser, index):
         first = parser.scope.lookup(token.value)
         if first is not None and first.kind in ("template-type", "template-value"):
             return None
-    with parser.cursor.tentative():
-        parser.cursor.position = index
-        return parser._type_symbol()
+    scope = parser.scope
+    deferred = getattr(scope, "deferred_member_access", None)
+    scope.deferred_member_access = []  # Only the declaration itself tells which class or function names the member.
+    try:
+        with parser.cursor.tentative():
+            parser.cursor.position = index
+            return parser._type_symbol()
+    finally:
+        scope.deferred_member_access = deferred
 
 
 def _type_end(tokens, index):
@@ -298,7 +337,7 @@ def declarator_ahead(parser, parameters):
     from pcc.frontends.cpp.template_defaults import named_symbol, names_template
     names = _type_names(parameters)
     tokens, index = parser.cursor.tokens, parser.cursor.position
-    specifiers, depth, opening, closed, grouped = set(), 0, None, False, False
+    specifiers, depth, opening, closed, grouped, named_at = set(), 0, None, False, False, None
     if class_result_ahead(parser, index):
         specifiers.update(("class value", "class result"))
     result = index
@@ -327,13 +366,15 @@ def declarator_ahead(parser, parameters):
             list_end = arguments_end(parser, index, parameters)
             named = named_symbol(parser, index - 1)
             if tokens[list_end].kind == "ID" and named is not None and named.kind == "class-template":
-                specifiers.add("class value")
-        if value == "[" and (index < list_end or depth and tokens[index - 1].value in names):
+                specifiers.update(("class value", "class result"))
+        if value == "[" and (index < list_end or depth and not closed
+                             and "[" not in (tokens[index - 1].value, tokens[index + 1].value)):  # no attribute
             specifiers.add("array argument")
         elif index < list_end:
             specifiers.add(value)
         elif value == "(":
             if not depth and opening is None:
+                named_at, index = _parenthesized_name(tokens, index)
                 if groups_function(tokens, index):  # `(*name(A))(B)`: the group is not the clause.
                     specifiers.add("callback")
                     while tokens[index + 1].value != "(" or tokens[index].kind != "ID":
@@ -355,6 +396,8 @@ def declarator_ahead(parser, parameters):
                 return index, None, None  # an allocation or conversion function
             specifiers.add(value)
             opening, depth = index, 1
+        elif opening is None and value == "=" and not depth:
+            return index, None, None  # the initializer of a variable
         elif opening is None:
             specifiers.add(value)
         elif value == "&" and tokens[index - 1].value in names and tokens[index - 2].value != "const":
@@ -392,12 +435,26 @@ def declarator_ahead(parser, parameters):
         if depth > 1 and value == "(" and tokens[index + 1].value == "*" and not closed:
             specifiers.add("callback")
         index += 1
-    if (opening is None or "[" in specifiers
-            or "operator" not in specifiers and tokens[opening - 1].kind != "ID"):
+    if opening is None or "[" in specifiers or "operator" not in specifiers and tokens[
+            opening - 1 if named_at is None else named_at].kind != "ID":
         return index, None, None
-    if _declared_here(parser, tokens[opening - 1].value, parameters):
+    if _declared_here(parser, tokens[opening - 1 if named_at is None else named_at].value, parameters):
         specifiers.add("redeclaration")
     return index, specifiers, opening
+
+
+def _parenthesized_name(tokens, index):
+    """Where the name of `(name)(A)` is, and the `(` of its parameters; (None, index) for any other declarator."""
+    end = index
+    while tokens[end].value == "(":
+        end += 1
+    opened = end - index
+    while tokens[end].kind == "ID" or tokens[end].value in (":", "::"):
+        end += 1
+    name = end - 1
+    while tokens[end].value == ")" and opened:
+        end, opened = end + 1, opened - 1
+    return (None, index) if opened or tokens[name].kind != "ID" or tokens[end].value != "(" else (name, end)
 
 
 def _unnamed(tokens, end, names):
@@ -469,15 +526,16 @@ def declaration_ahead(parser, parameters):
     """Whether this is a declaration that only this lane can define."""
     index, specifiers = _signature_ahead(parser, parameters)
     return (specifiers is not None and parser.cursor.tokens[index].value == ";"
-            and (bool(specifiers & (_SIGNATURES | {"parameter reference", "parameter result"}))
-                 or any(map(lane_parameter, parameters)))
-            and "constexpr" not in specifiers)
+            and (bool(specifiers & (_SIGNATURES | {"constexpr", "parameter reference", "parameter result"}))
+                 or any(map(has_default, parameters)) or any(map(lane_parameter, parameters))))
 
 
 def require_parameter_lane(parser, parameters, member_definition, coord):
     """Only this lane binds a parameter of enumeration, pointer or dependent type."""
+    from pcc.frontends.cpp.retained_member_templates import outside_ahead
     if member_definition is None and any(map(lane_parameter, parameters)) and not (
-            definition_ahead(parser, parameters) or declaration_ahead(parser, parameters)):
+            definition_ahead(parser, parameters) or declaration_ahead(parser, parameters)
+            or outside_ahead(parser, parameters)):
         raise CppDiagnostic("cpp.unsupported.enum-templates",
                             "this non-type template parameter is not implemented in this declaration", coord)
 
@@ -571,13 +629,27 @@ def selects_lanes(parser):
             and getattr(parser, "class_template_method", None) is None)
 
 
+def _beyond_overloads(parser, templates, argument):
+    """Whether Patterns have no rules for this argument of a call that can choose between templates.
+
+    They bind a pointer only to one `T`, and a reference parameter only to a mutable arithmetic object.
+    """
+    dtype = argument.dtype
+    if any([candidate.scalar_reference_template for candidate in templates]) and (
+            len(templates) > 1 or dtype != unqualified(dtype) or is_enum_type(dtype)
+            or not parser.types.arithmetic_operand(dtype)):
+        return True
+    return dtype == "nullptr" or pointer_type(dtype) and (len(templates) > 1 or any(
+        [not isinstance(formal, TypeParameter) for formal in templates[0].parameters]))
+
+
 def select_lane(parser, templates, arguments, explicit_arguments):
     """Move the templates that a call with these arguments needs in this lane."""
     from pcc.frontends.cpp.member_templates import beyond_patterns
     if not selects_lanes(parser):
         return
     explicit = [argument.value for argument in explicit_arguments or () if argument.kind == "type"]
-    if (any([beyond_patterns(argument.dtype) for argument in arguments])
+    if (any([beyond_patterns(argument.dtype) or _beyond_overloads(parser, templates, argument) for argument in arguments])
             or any([not parser.types.arithmetic_operand(argument) or argument != unqualified(argument)
                     or beyond_patterns(argument) for argument in explicit if argument != "void"])):
         for candidate in templates:

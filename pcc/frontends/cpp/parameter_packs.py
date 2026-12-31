@@ -13,6 +13,8 @@ in each pack, whose types say that they are expansions (PackExpansion). It ident
 template ([temp.over.link]) and gives the symbol names of the variants. Overload
 resolution replaces it with the variant for the call.
 """
+from contextlib import contextmanager, nullcontext
+
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.elaborated_types import class_ahead
 from pcc.frontends.cpp.pack_expansion import Expansion, Group, clauses, ellipsis, read, unsupported
@@ -45,6 +47,28 @@ def balanced_end(tokens, index):
             closing.pop()
             if not closing:
                 return index + 1
+        index += 1
+    return index
+
+
+def class_body(tokens, index):
+    """The `{` of the class body after the head at `index`, or the `;` or the end of the tokens before one.
+
+    A base clause has its own braces in parentheses and in template arguments: `: A<decltype(T{})>, B<T{}>`.
+    """
+    angles = 0
+    while index < len(tokens) and tokens[index].kind != "EOF" and tokens[index].value != ";":
+        value = tokens[index].value
+        if value in ("(", "["):
+            index = balanced_end(tokens, index)
+            continue
+        if value == "{":
+            end = balanced_end(tokens, index)
+            if not angles or end >= len(tokens) or tokens[end].value == ";" or tokens[end].kind in ("ID", "EOF"):
+                return index  # `A<a < b> {};` opens two lists and closes one.
+            index = end
+            continue
+        angles = max(0, angles + {"<": 1, ">": -1, ">>": -2}.get(value, 0))
         index += 1
     return index
 
@@ -97,7 +121,8 @@ def _declaration_end(tokens, index):
             return index + 1
         if value == "{" and not (initializers and (tokens[index - 1].kind == "ID" or tokens[index - 1].value == ">")):
             return balanced_end(tokens, index)
-        initializers = initializers or value == ":"
+        # The colon of a constructor, and not one of the two in `E<T>::type`.
+        initializers = initializers or value == ":" and ":" not in (tokens[index - 1].value, tokens[index + 1].value)
         index = balanced_end(tokens, index) if value in _CLOSING else index + 1
     return index
 
@@ -127,39 +152,38 @@ class Declaration:
         self.parser, self.definition = parser, definition
         self.scope, self.retained = parser.scope, parser.retained_parameters
         self.serial = retained_serial(self.scope)
+        # The specialization of a class template whose member this defines (outside_members.py).
+        self.instantiation, self.outside = parser.outside_member, parser.kept_definition
         self.name = next(token for token, after in zip(tokens, tokens[1:]) if after is opening)
         self.defines = tokens[-1].value != ";"
-        saved = self._enter(tokens)
-        try:
+        with self._reading(tokens):
             items = read(parser, tokens)
-        finally:
-            self._leave(saved)
         self.keyword, self.header, self.rest = items[0], items[1], items[2:]
         self.packs = len([clause for clause, _ in clauses(self.header.items)
                           if ellipsis(clause) and ellipsis(clause)[0] + 2 >= len(clause)])
         self.parameters = next(item for item in self.rest if isinstance(item, Group) and item.opening is opening)
 
-    def _enter(self, tokens):
-        from pcc.frontends.cpp.retained_class_templates import enter
-        return enter(self.parser, tokens, self.scope, self.retained, self.serial)
-
-    def _leave(self, saved):
-        from pcc.frontends.cpp.retained_class_templates import leave
-        leave(self.parser, saved)
+    @contextmanager
+    def _reading(self, tokens):
+        from pcc.frontends.cpp.retained_class_templates import enter, leave
+        saved = enter(self.parser, tokens, self.scope, self.retained, self.serial)
+        self.parser.outside_member, self.parser.kept_definition = self.instantiation, self.outside
+        try:
+            with nullcontext() if self.outside is None else self.outside.names(self.instantiation):
+                yield
+        finally:
+            leave(self.parser, saved)
 
     def bind(self, counts, encoding=False):
         """Declare the template with these numbers of elements in its packs."""
         expansion = Expansion(self.parser, counts, encoding)
         variant = Variant(self, expansion, encoding)
         tokens = [self.keyword, *expansion.write(self.header, self.parameters, self.rest)]
-        saved = self._enter(tokens)
-        try:
+        with self._reading(tokens):
             self.parser.pack_variant = variant
             self.parser._template(self.definition)
             if self.parser._peek().kind != "EOF":
                 unsupported(self.parser._peek().coord, "this function template with a parameter pack is not implemented")
-        finally:
-            self._leave(saved)
         return variant
 
     def declare(self):
@@ -248,7 +272,8 @@ class PackTemplate:
             templates = len(definition.member_templates)
         befriending = declaration.scope.kind == "friend"
         if getattr(origin, "constructor", False):
-            overloads, definition.constructors.overloads = definition.constructors.overloads, []
+            overloads = definition.constructors.overloads
+            definition.constructors.overloads = [] if previous is None else [previous]
         else:
             names = (definition.scope if definition is not None
                      else declaration.scope.home if befriending else declaration.scope).names
@@ -276,6 +301,8 @@ class PackTemplate:
         symbol.pack_variant = (self, counts)
         symbol.pack_placeholder = variant.expansion.placeholder
         symbol.pack_parameters = frozenset(variant.expansion.elements)
+        if hasattr(origin, "deduction_rank"):  # A guide of deduction_guides.py.
+            symbol.deduction_rank, symbol.constructor_explicit = origin.deduction_rank, origin.constructor_explicit
         if declaration.defines:
             symbol.definition_serial = origin.definition_serial
         return symbol

@@ -78,7 +78,6 @@ INVALID = (
     ('extern "C" int f(int);int main(){long f(int);return 0;}', 'cpp.return-type-overload'),
 )
 GAPS = (
-    ('int main(){int f(int),g;return 0;}', 'cpp.unsupported.syntax'),
     ('int main(){typedef int T;T f(T);return f(0);}int f(int x){return x;}', 'cpp.unsupported.block-function-declarations'),
     ('struct S{typedef int T;int m(){T f(int);return f(0);}};int f(int x){return x;}int main(){S s;return s.m();}', 'cpp.unsupported.block-function-declarations'),
     ('int main(){for(int f(int);;){}return 0;}', 'cpp.unsupported.syntax'),

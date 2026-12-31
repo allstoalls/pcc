@@ -10,7 +10,9 @@ becomes a template without a pack, whose tokens this module produces:
     { return T(std::forward<A0>(a0), std::forward<A1>(a1)); }
 
 The names of the elements are reserved ones, so no declaration can hide them.
-Every other token stays the same, with its position in the source.
+Every other token stays the same, with its position in the source. The captures,
+parameters and variables that hide a function parameter pack ([basic.scope.hiding])
+are not its elements: their tokens are marked.
 
 The symbol name of a specialization holds the signature with its expansions, not
 with their elements. The tokens that expression_abi.py encodes come from a
@@ -24,6 +26,8 @@ the number of elements, and the expansion is written out with the member templat
 """
 import re
 
+from copy import copy
+
 from pcc.frontends.c.c_abi_layout import c_size_type_name
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 
@@ -31,6 +35,8 @@ _OPENING = {"(": ")", "[": "]", "{": "}"}
 _CASTS = frozenset(("static_cast", "const_cast", "reinterpret_cast", "dynamic_cast", "template"))
 _FOLDS = frozenset("+ - * / % ^ & | = < > << >> += -= *= /= %= ^= &= |= <<= >>= == != <= >= && || , .* ->*".split())
 _ATTRIBUTES = frozenset(("alignas", "decltype", "__attribute__"))
+_BEFORE_EXPRESSION = frozenset(("return", "sizeof", "throw", "case", "else", "do", "delete", "co_return", "co_yield",
+                                "co_await", "not", "and", "or", "xor", "bitand", "bitor", "compl"))
 _NO_DECLARATION = frozenset(("return", "throw", "new", "else", "do", "case", "goto", "delete", "co_return", "co_yield"))
 
 
@@ -62,6 +68,44 @@ class Group:
         return self.opening.value
 
 
+def alias_declaration(tokens, index):
+    """The name and the type's tokens of `using name = type;` or `typedef type name;` at `index`, or (None, ())."""
+    start = index + 1
+    end = next((at for at in range(start, len(tokens)) if tokens[at].value in (";", "{", "}", "(")), None)
+    if end is None or tokens[end].value != ";" or end < start + 2:
+        return None, ()
+    if tokens[index].value == "typedef":
+        name, dtype = tokens[end - 1], tokens[start:end - 1]
+    elif tokens[start + 1].value == "=":
+        name, dtype = tokens[start], tokens[start + 2:end]
+    else:
+        return None, ()
+    return (name.value, tuple(dtype)) if name.kind == "ID" else (None, ())
+
+
+def _declared_templates(tokens):
+    """The names that the template declarations in these tokens declare, which no scope has yet."""
+    names, index = set(), 0
+    while index + 1 < len(tokens):
+        index += 1
+        if tokens[index - 1].value != "template" or tokens[index].value != "<":
+            continue
+        angles = nested = 0
+        for at in range(index, len(tokens)):
+            value, before = tokens[at].value, tokens[at - 1]
+            if not nested and value == "<" and (angles or before.kind == "ID" or at == index):
+                angles += 1
+            elif not nested and angles and value in (">", ">>"):
+                angles -= len(value)
+            elif not angles and value in ("(", "=", "{", ";", ":", "operator", "template"):
+                if before.kind == "ID":
+                    names.add(before.value)
+                break
+            else:
+                nested += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(value, 0)
+    return names
+
+
 class _Reader:
     """Groups the tokens of a declaration by their brackets."""
 
@@ -69,6 +113,8 @@ class _Reader:
         from pcc.frontends.cpp.parser import CppToken
         self.parser, self.tokens, self.make = parser, tokens, CppToken
         self.index, self.half = 0, False
+        self.aliases = {}  # The names that the read tokens declare for types, with the tokens of the types.
+        self.templates = _declared_templates(tokens)
 
     def read(self, closing=None):
         items, tokens = [], self.tokens
@@ -79,6 +125,8 @@ class _Reader:
                 self.index += self.half
                 self.half = not self.half
                 return items, self.make(">", ">", token.coord)
+            if token.value in ("using", "typedef"):
+                self._declare_alias()
             self.index += 1
             if self.half and token.value == ">>":
                 token, self.half = self.make(">", ">", token.coord), False
@@ -97,12 +145,38 @@ class _Reader:
                 items.append(token)
         return items, None
 
+    def _declare_alias(self):
+        """Note the alias that a body declares, since the body has no scope yet."""
+        name, dtype = alias_declaration(self.tokens, self.index)
+        if name is not None:
+            self.aliases[name] = dtype
+
+    def _resolved(self, index, question):
+        """The answer about the qualified name that ends at `index`. An alias of a body stands for its type."""
+        from pcc.frontends.cpp.parser import TokenCursor
+        tokens, start = self.tokens, index
+        while tokens[start - 1].value in (":", "::"):
+            while tokens[start - 1].value in (":", "::"):
+                start -= 1
+            if tokens[start - 1].kind != "ID":
+                return question(self.parser, index)
+            start -= 1
+        dtype = self.aliases.get(tokens[start].value) if start < index else None
+        if dtype is None:
+            return question(self.parser, index)
+        cursor, name = self.parser.cursor, (tokens[0],) + dtype + tuple(tokens[start + 1:index + 1])
+        self.parser.cursor = TokenCursor(name + (self.make("EOF", "", tokens[index].coord),))
+        try:
+            return question(self.parser, len(name) - 1)
+        finally:
+            self.parser.cursor = cursor
+
     def _arguments(self, token):
         from pcc.frontends.cpp.template_defaults import named_symbol
         start = self.index
         nested, end = self.read(">")
         if end is not None:
-            symbol = named_symbol(self.parser, start - 2) if self.tokens[start - 2].kind == "ID" else None
+            symbol = self._resolved(start - 2, named_symbol) if self.tokens[start - 2].kind == "ID" else None
             return Group(token, nested, end, symbol is not None and symbol.kind == "alias-template")
         self.index, self.half = start, False
         return token
@@ -114,10 +188,10 @@ class _Reader:
             return True
         if before.kind != "ID":
             return False
-        if names_template(self.parser, index - 1):
+        if before.value in self.templates or self._resolved(index - 1, names_template):
             return True
         # A name that is not declared here, such as a member of a dependent type.
-        return named_symbol(self.parser, index - 1) is None and self._expands(index)
+        return self._resolved(index - 1, named_symbol) is None and self._expands(index)
 
     def _expands(self, index):
         """Whether an expansion ends directly before the `>` that could match the `<` at `index`."""
@@ -166,6 +240,39 @@ def _value(item):
     return None if isinstance(item, Group) else item.value
 
 
+def _other(items, names):
+    """The items, in which `names` are no packs but what a nested scope declares."""
+    if not names:
+        return items
+    written = []
+    for item in items:
+        if isinstance(item, Group):
+            item = Group(item.opening, _other(item.items, names), item.closing, item.alias)
+        elif item.kind == "ID" and item.value in names:
+            item = copy(item)
+            item.hides_pack = True
+        written.append(item)
+    return written
+
+
+def _declared_name(clause, names):
+    """The one of `names` that this parameter or simple declaration declares, or None."""
+    for index, item in enumerate(clause):
+        value = _value(item)
+        if value in ("=", "...") or value in _NO_DECLARATION:
+            return None
+        if not index or value not in names or item.hides_pack:
+            continue
+        before, after = clause[index - 1], clause[index + 1] if index + 1 < len(clause) else None
+        if not (after is None or isinstance(after, Group) or after.value in ("=", ":")):
+            return None
+        # `a * v` can only be a declaration: a pack in an expression has to be expanded.
+        declares = before.kind == "<" if isinstance(before, Group) else (
+            before.value in ("*", "&", "&&") and index > 1 or before.value.isidentifier())
+        return value if declares else None
+    return None
+
+
 def ellipsis(items):
     return [index for index, item in enumerate(items)
             if _value(item) == "..." and (not index or _value(items[index - 1]) != "sizeof")]
@@ -189,12 +296,13 @@ class Expansion:
         self.others = 0  # The number of function parameters that are no pack.
         self.position, self.length = None, 0  # Those of the function parameter pack.
         self.parameters = None  # The group of the function's parameters.
+        self.blocks = 0  # The braces around the items. Only a nested block can declare the name of a parameter again.
         self.placeholder = False  # Whether the one template parameter stands for an empty list.
 
     def write(self, header, parameters, rest):
         """The tokens of the declaration, with every expansion written out."""
         self.parameters = parameters
-        tokens = self._header(header) + self._list(rest, "{", False)
+        tokens = self._header(header) + self._member(rest, "{")
         self.require_expanded(tokens)
         return tokens
 
@@ -250,7 +358,7 @@ class Expansion:
     def _names(self, tokens, packs=None):
         """The packs that these tokens name, and where."""
         for index, token in enumerate(tokens):
-            if token.kind != "ID" or token.value not in (self.packs if packs is None else packs) and (
+            if token.kind != "ID" or token.hides_pack or token.value not in (self.packs if packs is None else packs) and (
                     packs is not None or self._outer(token.value) is None):
                 continue
             before = tokens[index - 1].value if index else ""
@@ -303,8 +411,19 @@ class Expansion:
             folded = self._fold(items, typed)
             if folded is not None:
                 return folded
-        written = []
+        for body, item in enumerate(items):
+            colon = _expanded_bases(items, body) if isinstance(item, Group) and item.kind == "{" else None
+            if colon is not None:  # [class.derived]/1: the base clause of a class that is defined here.
+                return (self._list(items[:colon], kind, typed) + self.class_definition(items[colon:body + 1])
+                        + self._list(items[body + 1:], kind, typed))
+        written, hidden = [], set()
         for clause, separator in clauses(items, (",", ";")):
+            clause = _other(clause, hidden)
+            if kind == "{" and self.blocks > 1:
+                name = _declared_name(clause, self._values())
+                if name is not None:
+                    hidden.add(name)
+                    clause = _other(clause, hidden)
             copies = self._clause(clause, kind, typed)
             if kind == "parameters" and clause:
                 self._place(copies, clause)
@@ -373,7 +492,8 @@ class Expansion:
             item = items[index]
             if _value(item) == "sizeof" and index + 2 < len(items) and _value(items[index + 1]) == "...":
                 operand = items[index + 2]
-                name = operand.items[0].value if isinstance(operand, Group) and len(operand.items) == 1 else None
+                name = operand.items[0].value if isinstance(operand, Group) and len(operand.items) == 1 and not (
+                    operand.items[0].hides_pack) else None
                 if name in self.packs:
                     if self.encoding:
                         written += [item, items[index + 1], operand.opening, *self._renamed(operand.items, 0),
@@ -391,7 +511,22 @@ class Expansion:
                 continue
             elif isinstance(item, Group):
                 inner = "parameters" if item is self.parameters else item.kind
+                if inner == "(" and index and not _primary(items[index - 1]):
+                    if _is_fold(item.items):
+                        raise CppDiagnostic("cpp.invalid-fold", "a fold-expression needs parentheses of its own",
+                                            item.opening.coord)
+                    inner = "arguments"  # Or parameters: `void(T &...)` is a type.
+                if (item.kind == "(" and index and self.blocks
+                        and _value(items[index - 1]) in ("for", "if", "while", "switch", "catch")):
+                    name = _declared_name(clauses(item.items, (";",))[0][0], self._values())
+                    if name is not None:  # In the statement that follows as well.
+                        following = index + 2 if index + 1 < len(items) and isinstance(
+                            items[index + 1], Group) else len(items)
+                        items = [*items[:index], *_other(items[index:following], {name}), *items[following:]]
+                        item = items[index]
+                self.blocks += item.kind == "{"
                 nested = self._list(item.items, inner, item is self.parameters or item.kind == "<" and typed)
+                self.blocks -= item.kind == "{"
                 if (item.items and not nested and item.kind == "(" and kind == "{" and item is not self.parameters
                         and _declares(items, index)):
                     # [dcl.init]/11: `T x(a...)` without elements is an object, not a function.
@@ -412,12 +547,38 @@ class Expansion:
         while end < len(items) and not (isinstance(items[end], Group) and items[end].kind == "{"):
             end += 1
         packs, sizes, kept = dict(self.packs), dict(self.sizes), set(self.kept)
-        written = []
+        written, hidden = [], set()
         for item in items[index:end + 1]:
-            written += [item.opening, *self._list(item.items, item.kind, item.kind == "<"), item.closing] if isinstance(
-                item, Group) else [item]
+            if not isinstance(item, Group):
+                written += _other([item], hidden)
+                continue
+            if item is items[index]:
+                item, hidden = self._captures(item)
+            else:
+                if item.kind == "(" and _value(items[index]) is None:
+                    hidden |= {_declared_name(clause, self._values()) for clause, _ in clauses(item.items)} - {None}
+                item = _other([item], hidden)[0]
+            blocks, self.blocks = self.blocks, 2 if item.kind == "{" else self.blocks
+            written += [item.opening, *self._list(item.items, item.kind, item.kind == "<"), item.closing]
+            self.blocks = blocks
         self.packs, self.sizes, self.kept = packs, sizes, kept
         return written, end + 1
+
+    def _values(self):
+        """The packs that a nested scope can hide."""
+        return {name for name, types in self.packs.items() if not types} | self.kept
+
+    def _captures(self, introducer):
+        """The introducer, and the names of its init-captures, which the initializers do not see ([expr.prim.lambda.capture]/6)."""
+        written, hidden = [], set()
+        for clause, separator in clauses(introducer.items):
+            at = 1 if clause and _value(clause[0]) == "&" else 0
+            if len(clause) > at + 1 and _value(clause[at]) in self._values() and (
+                    isinstance(clause[at + 1], Group) or clause[at + 1].value == "="):
+                hidden.add(clause[at].value)
+                clause = [*clause[:at], *_other(clause[at:at + 1], hidden), *clause[at + 1:]]
+            written += clause if separator is None else [*clause, separator]
+        return Group(introducer.opening, written, introducer.closing), hidden
 
     def _size(self, count, coord):
         """`sizeof...(A)`, a constant of type std::size_t."""
@@ -438,11 +599,22 @@ class Expansion:
                 self._keep_header(member)
                 # [namespace.udecl]/1: `using` is not a part of the declarators that an expansion repeats.
                 using = _value(member[0]) == "using"
-                declared = self._list(member[using:], "members", False)
+                declared = self._member(member[using:], "members")
                 if not using or _value(declared[0]) != ";":
                     written += [*member[:using], *declared]
                 self.packs, self.sizes, self.kept, member = packs, sizes, kept, []
         return [group.opening, *written, group.closing]
+
+    def _member(self, member, kind):
+        """A declaration. [class.base.init]/15: a mem-initializer can be an expansion, and none is left of an empty one."""
+        colon = _initializers(member)
+        if colon is None:
+            return self._list(member, kind, False)
+        written = self._list(member[:colon], kind, False)
+        initializers = self._list(member[colon + 1:-1], "", False)
+        if initializers:
+            written += [member[colon], *initializers]
+        return written + self._list(member[-1:], kind, False)
 
     def _keep_header(self, member):
         """Record the packs that a member template declares."""
@@ -455,7 +627,9 @@ class Expansion:
 
     def class_definition(self, items):
         """The base clause and the body of a class."""
-        body = next(index for index, item in enumerate(items) if isinstance(item, Group) and item.kind == "{")
+        body = next((index for index, item in enumerate(items) if isinstance(item, Group) and item.kind == "{"), None)
+        if body is None:
+            return list(tokens_of(items))  # `;`
         bases = self._list(items[1:body], "bases", True)
         return ([items[0], *bases] if bases else []) + self._class_body(items[body]) + list(tokens_of(items[body + 1:]))
 
@@ -514,6 +688,21 @@ class Expansion:
                 if token.kind != "EOF"]
 
 
+def _is_fold(items):
+    """Whether the items between two parentheses are those of a fold-expression, for any pack."""
+    at = ellipsis(items)
+    ambiguous = ("&", "&&", "*", ",", "<", ">", ">>")  # They can belong to a type or separate the arguments.
+    return len(at) == 1 and any([_value(side) in _FOLDS and _value(side) not in ambiguous
+                                 for side in items[max(0, at[0] - 1):at[0] + 2]])
+
+
+def _primary(before):
+    """Whether parentheses after this item can be an expression, and no arguments or operand of a keyword."""
+    if isinstance(before, Group):
+        return before.kind != "<"
+    return before.value in _BEFORE_EXPRESSION or not before.value[0].isalnum() and before.value[0] != "_"
+
+
 def _introduces(items, index):
     """Whether the brackets at `index` introduce a lambda-expression, and are no subscript, bound or attribute."""
     group, before = items[index], items[index - 1] if index else None
@@ -522,8 +711,8 @@ def _introduces(items, index):
         return False
     if isinstance(before, Group):
         return False
-    if before is not None and (before.value in ("this", "delete", "operator", "auto") or before.kind != "ID"
-                               and before.value[0].isalnum() or before.kind == "ID" and before.value != "return"):
+    if before is not None and (before.kind == "ID" or before.value[0].isalnum()) and (
+            before.value not in _BEFORE_EXPRESSION or before.value in ("delete", "sizeof")):
         return False
     return isinstance(items[index + 1], Group) and items[index + 1].kind in ("(", "{", "<")
 
@@ -542,9 +731,38 @@ def _class_head(items):
     return False
 
 
+def _expanded_bases(items, body):
+    """The index of the `:` before the bases of the class with this body, if they expand a pack, or None."""
+    if not _class_head(items[:body]):
+        return None
+    start = max(index for index in range(body) if _value(items[index]) in ("class", "struct", "union"))
+    for index in range(start + 1, body):
+        if _value(items[index]) == ":" and _value(items[index - 1]) != ":":
+            colons = next(count for count in range(1, body) if _value(items[index + count]) != ":")
+            if colons % 2:  # `::` is two tokens.
+                return index if ellipsis(items[index:body]) else None
+    return None
+
+
+def _initializers(member):
+    """The index of the `:` before the mem-initializers of a constructor definition, or None."""
+    if not isinstance(member[-1], Group) or member[-1].kind != "{":
+        return None
+    for index, item in enumerate(member):
+        if _value(item) == "::" or _value(item) != ":":
+            continue
+        colons = 1
+        while _value(member[index + colons]) == ":":
+            colons += 1
+        if _value(member[index - 1]) != ":" and colons != 2 and any(
+                [isinstance(before, Group) and before.kind == "(" for before in member[:index]]):
+            return index
+    return None
+
+
 def _ends_function(member, following):
     """Whether the last item of `member` is a function body. `following` is the item after it."""
-    return (isinstance(member[-1], Group) and member[-1].kind == "{" and _value(following) not in (",", ";")
+    return (isinstance(member[-1], Group) and member[-1].kind == "{" and _value(following) not in (",", ";", "...")
             and not (isinstance(following, Group) and following.kind == "{") and not _class_head(member[:-1])
             and any([isinstance(item, Group) and item.kind == "(" for item in member]))
 
@@ -564,7 +782,7 @@ def _declares(items, index):
     name, before = items[index - 1], items[index - 2]
     if isinstance(name, Group) or name.kind != "ID":
         return False
-    return (before.kind == "<" if isinstance(before, Group)
+    return (before.kind == "<" or before.kind == "{" and _class_head(items[:index - 2]) if isinstance(before, Group)
             else before.value in ("*", "&", "&&") and index > 2
             or (before.kind == "ID" or before.value.isidentifier()) and before.value not in _NO_DECLARATION)
 
@@ -578,6 +796,14 @@ def written(parser, tokens, packs, form, expanding=frozenset()):
     items = read(parser, tokens)
     if form == "class":
         result = expansion.class_definition(items)
+    elif form == "member class":  # `struct C<T...>::Inner : bases { ... };`
+        values = [_value(item) for item in items]
+        head = next((index for index, item in enumerate(items) if isinstance(item, Group) and item.kind == "{"
+                     or values[index] == ":" and ":" not in values[index - 1:index] + values[index + 1:index + 2]))
+        result = [*tokens_of(items[:head]), *expansion.class_definition(items[head:])]
+    elif form == "member":  # A definition after the class.
+        expansion._keep_header(items)
+        result = expansion._member(items, "members")
     else:
         result = expansion._list(items, "<" if form == "type" else "", form == "type")
     expansion.require_expanded(result, expansion.packs)

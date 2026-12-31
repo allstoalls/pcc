@@ -17,9 +17,12 @@ is no class's base, and D must be complete when the two classes differ.
 """
 from pcc.frontends.cpp import initialization_queries as initialization
 from pcc.frontends.cpp.classes import ClassType, require_complete
+from pcc.frontends.cpp.data_member_pointers import data_pointer
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.templates import Pattern, dependent
-from pcc.frontends.cpp.types import array_type, function_type, is_enum_type, reference_type, unqualified
+from pcc.frontends.cpp.types import (
+    array_type, function_type, is_enum_type, member_pointer_type, reference_type, unqualified,
+)
 
 
 def unsupported(coord, message):
@@ -71,6 +74,13 @@ def _definition(dtype, coord):
     return initialization._complete(dtype, coord)
 
 
+def _virtual_destructor(parser, dtype, coord):
+    from pcc.frontends.cpp.virtual_functions import overridden_destructor
+    definition = _definition(dtype, coord)
+    # An implicitly declared destructor is virtual if that of a base is ([class.dtor]/10).
+    return getattr(definition.destructor, "method_virtual", False) or overridden_destructor(definition) is not None
+
+
 def _empty(parser, dtype, coord):
     from pcc.frontends.cpp.inheritance import is_empty_class
     return not dtype.is_union and _definition(dtype, coord) and is_empty_class(dtype)
@@ -80,7 +90,7 @@ def _aggregate(parser, dtype, coord):
     if array_type(dtype):
         return True
     plain = unqualified(dtype)
-    return isinstance(plain, ClassType) and _definition(plain, coord).standard_aggregate
+    return isinstance(plain, ClassType) and _definition(plain, coord).aggregate
 
 
 def _trivial(parser, dtype, coord):
@@ -122,11 +132,16 @@ QUERIES = {
     "__is_trivial": (_trivial, 1), "__is_aggregate": (_aggregate, 1),
     "__is_enum": (lambda parser, dtype, coord: is_enum_type(dtype), 1),
     "__is_function": (lambda parser, dtype, coord: function_type(dtype), 1),
+    "__is_member_pointer": (lambda parser, dtype, coord: member_pointer_type(dtype), 1),
+    "__is_member_object_pointer": (lambda parser, dtype, coord: data_pointer(dtype), 1),
+    "__is_member_function_pointer": (
+        lambda parser, dtype, coord: member_pointer_type(dtype) and not data_pointer(dtype), 1),
     "__is_union": (_class_fact(lambda parser, dtype, coord: dtype.is_union), 1),
     "__is_class": (_class_fact(lambda parser, dtype, coord: not dtype.is_union), 1),
     "__is_empty": (_class_fact(_empty), 1),
     "__is_final": (_class_fact(lambda parser, dtype, coord: _definition(dtype, coord) and dtype.is_final), 1),
     "__is_polymorphic": (_class_fact(lambda parser, dtype, coord: _definition(dtype, coord).polymorphic), 1),
+    "__has_virtual_destructor": (_class_fact(_virtual_destructor), 1),
     "__is_abstract": (_class_fact(lambda parser, dtype, coord: _definition(dtype, coord).abstract), 1),
     "__is_destructible": (_DESTRUCTIBLE[0], 1), "__is_nothrow_destructible": (_DESTRUCTIBLE[1], 1),
     "__is_trivially_destructible": (_DESTRUCTIBLE[2], 1),

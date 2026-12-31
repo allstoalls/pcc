@@ -7,14 +7,13 @@ members such as `template <typename... Args> T &emplace(Args &&...args)`.
 GAPS are valid C++17 that is not implemented; INVALID must be rejected by both compilers. The symbol
 names are those of the reference compiler, which another unit uses for the same specialization.
 """
-import subprocess
 
 import pytest
 
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
-    REFERENCE, REFERENCE_UNAVAILABLE, TARGET, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
+    REFERENCE_UNAVAILABLE, TARGET, UNAVAILABLE, reference_rejects, reference_symbols, run_owned_cpp, run_reference_cpp,
 )
 from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
@@ -318,8 +317,4 @@ def test_names_are_those_of_the_abi(declaration, call, name):
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_uses_the_same_name(declaration, call, name, tmp_path):
-    (tmp_path / 'unit.cpp').write_text(named_unit(declaration, call))
-    subprocess.run([REFERENCE, '-std=c++17', '-w', '-c', str(tmp_path / 'unit.cpp'), '-o', str(tmp_path / 'unit.o')],
-                   check=True, capture_output=True, timeout=120)
-    symbols = subprocess.run(['nm', str(tmp_path / 'unit.o')], check=True, capture_output=True, text=True, timeout=30).stdout
-    assert {name, '_' + name} & {line.split()[-1] for line in symbols.splitlines()}
+    assert {name, '_' + name} & reference_symbols(named_unit(declaration, call), tmp_path)

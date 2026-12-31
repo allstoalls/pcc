@@ -105,7 +105,6 @@ INVALID = (
 )
 GAP = 'cpp.unsupported.static-initialization-analysis'
 DEFERRED = (
-    ('brace-elision', 'void f(){static int a[][2]={1,2,3,4};}', 'cpp.unsupported.array-brace-elision'),
     ('inline-constructor', 'struct S{S(){static int a[]={42};}};int f(){S s;return 42;}', GAP),
 )
 

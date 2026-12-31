@@ -17,6 +17,7 @@ constructors stay explicit gaps.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.explicit_instantiations import matching_specializations, member_qualifiers
+from pcc.frontends.cpp.inheritance import unchecked_access
 from pcc.frontends.cpp.sema import Scope, Symbol
 
 
@@ -76,11 +77,16 @@ def parse(parser):
     if member_ahead(parser):
         return define_function(parser, explicit=True)
     inline, constexpr = _specifiers(parser)
-    result = parser._abstract_pointer_type(parser._type(check_lowering=False))
-    name = parser._name()
+    from pcc.frontends.cpp.constructors import constructor_ahead
+    if constructor_ahead(parser):
+        _unsupported(parser._peek().coord, "an explicit specialization of a constructor is not implemented")
+    with unchecked_access(parser):
+        result = parser._abstract_pointer_type(parser._type(check_lowering=False))
+        name = parser._name()
     if parser._peek().value in (":", "::"):
         _unsupported(name.coord, "explicit specializations of members are not implemented")
-    group = parser.scope.resolve_name(name)
+    with unchecked_access(parser):
+        group = parser.scope.resolve_name(name)
     if group is not None and group.kind in ("class-template", "type"):
         _unsupported(name.coord, "explicit specializations of members are not implemented")
     if group is not None and group.kind == "variable-template":
@@ -94,18 +100,24 @@ def parse(parser):
         raise CppDiagnostic("cpp.invalid-explicit-specialization",
                             "'" + str(name.parts[-1]) + "' does not name a function template", name.coord)
     owner = getattr(group, "class_owner", None)
-    if owner is not None and (getattr(owner, "instantiation", None) is not None or not str(name.parts[-1]).isidentifier()):
+    from pcc.frontends.cpp.operators import OPERATOR_CODES
+    if owner is not None and (getattr(owner, "instantiation", None) is not None or not (
+            str(name.parts[-1]).isidentifier() or str(name.parts[-1]) in OPERATOR_CODES)):
         _unsupported(name.coord, "an explicit specialization of this member is not implemented")
-    explicit = parser._explicit_template_arguments(allow_class_types=True) if parser._peek().value == "<" else None
+    explicit = None
+    if parser._peek().value == "<":
+        with unchecked_access(parser):
+            explicit = parser._explicit_template_arguments(allow_class_types=True)
     if parser._peek().value != "(":
         _unsupported(parser._peek().coord, "only explicit specializations of function templates are implemented")
     parser._expect("(")
     parameters, symbols, parent = [], [], parser.scope
     parameter_scope = parser.scope = Scope(parent if owner is None else owner.definition.scope)
+    parameter_scope.unchecked_access = True
     try:
         parser._parameter_clause(parameters, symbols, check_lowering=False)
     finally:
-        parser.scope = parent
+        parser.scope, parameter_scope.unchecked_access = parent, False
     parser._expect(")")
     qualifiers = None if owner is None else member_qualifiers(parser)
     from pcc.frontends.cpp.deleted_functions import ahead as deleted_ahead
@@ -118,7 +130,8 @@ def parse(parser):
         raise CppDiagnostic("cpp.no-matching-function",
                             "no specialization of '" + group.name + "' has the declared type", name.coord)
     if len(found) > 1:
-        _unsupported(name.coord, "partial ordering of explicitly specialized templates is not implemented")
+        raise CppDiagnostic("cpp.ambiguous-overload",
+                            "several specializations of '" + group.name + "' have the declared type", name.coord)
     return _declare(parser, found[0], name, inline, constexpr, nonthrowing, parameters, symbols, parameter_scope)
 
 

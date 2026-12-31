@@ -31,6 +31,7 @@ class AliasTemplatePattern:
         # Whether an expression over the parameters forms the type.
         self.names_expression = False
         self.types = {}  # The type for each list of arguments without a template parameter.
+        self.hidden = None  # An outer declaration of the same name that the type-id names.
         # An unnamed pack still requires binding and checking each argument.
         self.variadic = pack is not None
         if self.variadic:
@@ -38,8 +39,19 @@ class AliasTemplatePattern:
             self.expansions = {}  # The type-id for each number of elements.
 
 
+_TYPE_KEYS = frozenset(("class", "struct", "union", "enum"))
+
+
 def unsupported(coord, message):
     raise CppDiagnostic("cpp.unsupported.alias-templates", message, coord)
+
+
+def _defines_type(tokens, opening):
+    """Whether the `{` at `opening` starts the members of a class or an enumeration."""
+    index = opening - 1
+    while tokens[index].value not in _TYPE_KEYS and tokens[index].value not in "()[]{}<>;=":
+        index -= 1
+    return tokens[index].value in _TYPE_KEYS
 
 
 def parse_declaration(parser, parameters, parent, member_definition, pack=None):
@@ -58,16 +70,22 @@ def parse_declaration(parser, parameters, parent, member_definition, pack=None):
         token = parser.cursor.take()
         if token.kind == "EOF":
             parser._expect(";")
-        if token.value in ("{", "}"):
+        if token.value == "{" and _defines_type(parser.cursor.tokens, parser.cursor.position - 1):
             # [temp.alias]/3: the type-id shall not define a class or an enumeration.
             raise CppDiagnostic("cpp.invalid-alias", "an alias template cannot define a type", token.coord)
-        depth += {"(": 1, "[": 1, ")": -1, "]": -1}.get(token.value, 0)
+        depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(token.value, 0)
     pattern.type_id = tuple(parser.cursor.tokens[start:parser.cursor.position])
     from pcc.frontends.cpp.retained_types import type_id_names_expression
     pattern.names_expression = type_id_names_expression(parser, start, pattern)
     if not pattern.type_id:
         raise CppDiagnostic("cpp.invalid-alias", "an alias template requires a type-id", name.coord)
     parser._expect(";")
+    for index, token in enumerate(pattern.type_id):
+        if token.value == name.value and pattern.hidden is None:
+            pattern.hidden = parent.lookup(name.value)  # [basic.scope.pdecl]/3: what the name means in the type-id.
+            if pattern.hidden is None and (not index or pattern.type_id[index - 1].value not in (
+                    ":", "::", ".", "->", "template")):
+                raise CppDiagnostic("cpp.undeclared", "undeclared name '" + name.value + "'", token.coord)
     if member_definition is not None:
         # A specialization is bound at a use, and sees what its template saw.
         instantiation = getattr(member_definition.dtype, "instantiation", None)
@@ -141,7 +159,8 @@ def _named_by_position(pattern):
 
 def named_type(parser, template, coord):
     """The type that the template-id at `<` names, as the symbol of a typedef-name."""
-    from pcc.frontends.cpp.class_templates import bind_arguments
+    from pcc.frontends.cpp.class_templates import TemplateIdPattern, bind_arguments
+    from pcc.frontends.cpp.templates import TypeParameter, ValueParameter
     pattern = template.dtype
     if parser._peek().value != "<":
         raise CppDiagnostic("cpp.invalid-template-name",
@@ -151,6 +170,10 @@ def named_type(parser, template, coord):
     dependent = signature and any(_dependent(argument) for argument in arguments)
     if dependent or parser.encoding_signature:
         dtype = _type_id(parser, pattern, arguments, dependent)
+        if dependent and parser.alias_template_ids is not None and any([
+                _dependent(argument) and not isinstance(argument, (TypeParameter, ValueParameter))
+                and not _shows(dtype, argument) for argument in arguments]):
+            parser.alias_template_ids.append(TemplateIdPattern(template, arguments, coord))
     else:
         dtype = pattern.types.get(arguments)
         if dtype is None:
@@ -163,6 +186,19 @@ def _dependent(argument):
     return isinstance(argument, ValueParameter) or not isinstance(argument, VALUE_ARGUMENTS) and dependent(argument)
 
 
+def _shows(dtype, argument):
+    """Whether a substitution into `dtype` also forms this template argument."""
+    from pcc.frontends.cpp.templates import _innermost
+    if dtype is argument:
+        return True
+    if getattr(dtype, "cpp_template_id_pattern", False):
+        return any([_shows(part, argument) for part in dtype.arguments])
+    if getattr(dtype, "cpp_template_member_type_pattern", False):
+        return _shows(dtype.owner, argument)
+    inner = _innermost(dtype)
+    return inner is not dtype and _shows(inner, argument)
+
+
 def names_alias(parser, token):
     symbol = parser.scope.lookup(token.value) if token.kind == "ID" else None
     return symbol is not None and symbol.kind == "alias-template"
@@ -172,12 +208,15 @@ def _type_id(parser, pattern, arguments, dependent):
     from pcc.frontends.cpp.retained_class_templates import enter, leave, parameter_scope
     from pcc.frontends.cpp.variadic_templates import bind_pack
     scope = parameter_scope(pattern.scope, pattern.parameters, arguments)
+    if pattern.hidden is not None:
+        scope.names.setdefault(pattern.name, pattern.hidden)
     tokens = bind_pack(parser, scope, pattern, arguments, pattern.type_id, pattern.definition_serial, "type")
-    encoding = parser.encoding_signature
+    encoding, named = parser.encoding_signature, parser.alias_template_ids
     saved = enter(parser, tokens, scope, scope, pattern.definition_serial)
     try:
         parser.class_array_alias = True
         parser.dependent_member_types = parser.function_template_type_patterns = dependent
+        parser.alias_template_ids = named
         if encoding and dependent:
             from pcc.frontends.cpp.expression_abi import enter_alias
             enter_alias(parser, pattern, arguments, scope)

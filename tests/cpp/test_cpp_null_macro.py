@@ -2,8 +2,7 @@
 
 N4659 [support.types.nullptr]/2 allows any null pointer constant. GCC and Clang
 define `__null`, which a variadic call passes as a whole pointer; `0` passed
-four bytes of the eight. GAPS are valid C++17 that stays diagnosed; INVALID must be
-rejected by both compilers.
+four bytes of the eight. INVALID must be rejected by both compilers.
 """
 import pytest
 
@@ -57,11 +56,8 @@ ADMITTED = (
 )
 INVALID = (
     ('void f(int*);void f(int);void g(){f(0L);}', 'cpp.ambiguous-overload'),
-    ('int S;int S::*p=0L;', 'cpp.unsupported.member-pointers'),
+    ('int S;int S::*p=0L;', 'cpp.not-a-type'),
     ('#include <cstddef>\nint&f(){return NULL;}', 'cpp.invalid-reference-binding'),
-)
-GAPS = (
-    ('struct S{int a;};int S::*p=0L;', 'cpp.unsupported.member-pointers'),
 )
 
 
@@ -103,15 +99,8 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1])
-    assert error.value.code == code
-
-
 @pytest.mark.parametrize('source,valid', [(source, True) for source in ADMITTED]
-                         + [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+                         + [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

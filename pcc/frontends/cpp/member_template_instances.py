@@ -7,7 +7,9 @@ only the final C projection prepends the real this pointer.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
-from pcc.frontends.cpp.types import ReferenceType, _mangle_type, _substitution, encoded_operator
+from pcc.frontends.cpp.types import (
+    ReferenceType, Substitutions, _mangle_type, _substitution, encoded_operator, in_result,
+)
 
 
 def mangle_member_instance(origin, arguments, substitutions=None):
@@ -26,7 +28,7 @@ def mangle_member_instance(origin, arguments, substitutions=None):
     if getattr(owner, 'template_origin', None) is not None and getattr(owner, 'instantiation', None) is None:
         raise CppDiagnostic('cpp.unsupported.member-templates',
                             'member templates of class templates require two template levels', origin.coord)
-    substitutions = [] if substitutions is None else substitutions
+    substitutions = Substitutions(1) if substitutions is None else substitutions
     key = ('member-function-template-prefix', origin)
     if key in substitutions:
         prefix, name = _substitution(substitutions.index(key)), ''
@@ -41,7 +43,7 @@ def mangle_member_instance(origin, arguments, substitutions=None):
     from pcc.frontends.cpp.members import encoded_qualifiers
     result = '_ZN' + ('' if constructor else encoded_qualifiers(origin)) + prefix + name + 'I' + args + 'EE'
     if not constructor and conversion is None:  # 5.1.5.1: these have no return type in their names.
-        result += mangle_template_type(origin.dtype, substitutions, private)
+        result += in_result(substitutions, lambda: mangle_template_type(origin.dtype, substitutions, private))
     result += ''.join(mangle_template_type(t, substitutions, private) for t in origin.parameters) or 'v'
     if origin.variadic:
         result += 'z'

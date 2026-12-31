@@ -32,7 +32,7 @@ def width(dtype, types):
 
 
 def finite(value):
-    return "inf" not in str(value) and "nan" not in str(value)
+    return not isinstance(value, ConstFloatValue) or value.finite()
 
 
 def literal(text, dtype, types):

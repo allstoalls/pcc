@@ -109,10 +109,6 @@ INVALID = (
     ('int f(){return __builtin_expect(1);}', 'cpp.no-matching-function'),
 )
 GAPS = (
-    ('struct S{int a;};S s[]={1,2};', 'cpp.unsupported.array-brace-elision'),
-    ('struct S{struct{int f(){return 1;}} a;};', 'cpp.unsupported.classes'),
-    ('struct S{struct{int a=1;} a;};', 'cpp.unsupported.classes'),
-    ('inline __attribute__((weak)) int f(){return 1;}', 'cpp.unsupported.attributes'),
 )
 
 

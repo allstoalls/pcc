@@ -86,7 +86,6 @@ INVALID = (
     'struct I; I to(int); struct I { int v; I(const I &) = delete; }; I to(int); int to(int);',
 )
 GAPS = (
-    ('struct I; struct B { virtual I to() const; };', 'cpp.unsupported.virtual-functions'),
     ('struct I; I to(int); I (*p)(int) = to;', 'cpp.unsupported.function-pointers'),
 )
 

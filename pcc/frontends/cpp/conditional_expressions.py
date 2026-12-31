@@ -157,7 +157,7 @@ def _class_value(parser, condition, consequent, alternative, coord):
 
 def _to_class(parser, consequent, alternative, coord):
     """[expr.cond]/4: the operand that converts to the class type of the other one, converted."""
-    from pcc.frontends.cpp.class_temporaries import converts
+    from pcc.frontends.cpp.class_temporaries import takes
     from pcc.frontends.cpp.conversion_functions import select
     from pcc.frontends.cpp.inheritance import derived_to_base
 
@@ -169,7 +169,7 @@ def _to_class(parser, consequent, alternative, coord):
             return not const_qualified(source.dtype) or const_qualified(target.dtype)
         source = parser._decay_array(source)
         return bool(is_class_type(source.dtype) and select(source.dtype, wanted, parser.types)
-                    or converts(source.dtype, wanted, source.lvalue, parser.types, source.null_pointer))
+                    or takes(source, wanted, parser.types))
     first, second = possible(consequent, alternative), possible(alternative, consequent)
     if first and second:
         raise CppDiagnostic('cpp.invalid-operands', 'each conditional operand converts to the type of the other', coord)
@@ -198,6 +198,17 @@ def _to_scalar(parser, consequent, alternative, coord):
 
 
 def conditional_expression(parser, condition, consequent, alternative, coord):
+    result = _conditional(parser, condition, consequent, alternative, coord)
+    operands = consequent, alternative
+    if (any([operand.temporary_object is not None for operand in operands])
+            and all([operand.temporary_object is not None or operand.xvalue_object is not None for operand in operands])
+            and unqualified(consequent.dtype) == unqualified(alternative.dtype)):
+        from pcc.frontends.cpp.class_temporaries import SelectedObject
+        result.temporary_object = SelectedObject
+    return result
+
+
+def _conditional(parser, condition, consequent, alternative, coord):
     reject_pending('conditional expression', coord, condition)
     from pcc.frontends.cpp.parser import Expression
 
@@ -205,8 +216,7 @@ def conditional_expression(parser, condition, consequent, alternative, coord):
             and _lvalue_type(consequent.xvalue_object, alternative.xvalue_object) is not None):
         # [expr.cond]/5: an xvalue, which refers to the selected object.
         from pcc.frontends.cpp.references import xvalue
-        return xvalue(conditional_expression(parser, condition, consequent.xvalue_object, alternative.xvalue_object,
-                                             coord), coord)
+        return xvalue(_conditional(parser, condition, consequent.xvalue_object, alternative.xvalue_object, coord), coord)
     condition_node = parser._convert(condition, 'bool', coord, contextual=True)
     parser._require_value(consequent, allow_void=True, allow_class=True)
     parser._require_value(alternative, allow_void=True, allow_class=True)
@@ -335,9 +345,8 @@ def comma_expression(parser, first, second, coord):
     if pending_node(first.node):
         from pcc.frontends.cpp.class_temporaries import through_object
         return through_object(parser, first, coord, lambda held: comma_expression(parser, held, second, coord))
-    if second.xvalue_object is not None:
-        raise CppDiagnostic('cpp.unsupported.references', 'a comma expression with an xvalue result is not implemented',
-                            coord)
+    if second.xvalue_object is not None or second.temporary_object is not None:
+        return _comma_with_object(parser, first, second, coord)
     parser._require_value(first, allow_void=True, allow_class=True)
     parser._require_value(second, allow_void=True, allow_class=True)
     fact = _sequence_fact(parser, first, parser._constant_fact(second), second.dtype, coord)
@@ -356,6 +365,24 @@ def comma_expression(parser, first, second, coord):
                           discarded_node=discard_plan, discarded_fact=discard_fact)
     return Expression(c_ast.ExprList([discarded, second.node], coord), second.dtype,
                       assignment_result=second.assignment_result, constant_fact=fact)
+
+
+def _comma_with_object(parser, first, second, coord):
+    """An xvalue result, or one whose temporary object a reference can extend. `first` comes before that object."""
+    from copy import copy
+    from pcc.frontends.cpp.references import object_of_xvalue, xvalue
+    kept = second.temporary_object
+    if second.xvalue_object is not None:
+        result = xvalue(comma_expression(parser, first, object_of_xvalue(second), coord), coord)
+    else:
+        plain = copy(second)
+        plain.temporary_object = None
+        result = comma_expression(parser, first, plain, coord)
+    if kept is not None:
+        from pcc.frontends.cpp.class_temporaries import kept_object
+        operand, inner, use = kept_object(second, coord)
+        result.temporary_object = comma_expression(parser, first, operand, coord), inner, use
+    return result
 
 
 def expression_sequence(parser, template_argument=False):

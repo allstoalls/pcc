@@ -41,9 +41,6 @@ INVALID = (
 # a side effect of accepting pure external declarations. Specific old contracts
 # are retained; broader parser boundaries are separately explicit below.
 UNSUPPORTED = (
-    ('extern_copy_initializer', 'struct S{int x;};extern S origin;extern S target=origin;',
-     'cpp.unsupported.static-class-lifetime'),
-    ('internal_namespace', 'struct S{};namespace{extern S value;}', 'cpp.unsupported.static-class-lifetime'),
     ('volatile', 'struct S{};extern volatile S value;', 'cpp.unsupported.volatile'),
 )
 OTHER_BOUNDARIES = (

@@ -2,30 +2,30 @@
 
 The condition of a function template keeps its tokens. Each specialization that
 needs the answer binds them ([except.spec]/13). So does the condition of a
-member function: its class is complete there ([class.mem]/6), and the member of
-a class template binds it when an expression needs it. The condition of a
-constructor, a destructor or a conversion function that is no template is bound
-where it is written.
+member function or a constructor: its class is complete there ([class.mem]/6),
+and the member of a class template binds it when an expression needs it. The
+condition of a destructor, a conversion function or a defaulted constructor that
+is no template is bound where it is written.
 """
 
 from pcc.frontends.cpp.constants import KNOWN
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 
 
-def parse_exception_specification(parser, *, template=False):
+def parse_exception_specification(parser, *, template=False, member=None):
     """N4659 [except.spec]/1-3: None leaves the declaration's default rule.
 
     Inert GNU attributes can follow it. A condition of a function `template`
-    is kept.
+    is kept, and one of a constructor of the class with the definition `member`.
     """
-    specification = _specification(parser, template)
+    specification = _specification(parser, template, member)
     parser._inert_attributes()
     return specification
 
 
-def _specification(parser, template):
+def _specification(parser, template, member):
     if parser._peek().value == "noexcept":
-        return parser._declaration_noexcept(template)
+        return parser._declaration_noexcept(template, None if _defaulted(parser) else member)
     if parser._peek().value == "throw":
         token = parser.cursor.take()
         parser._expect("(")
@@ -36,6 +36,15 @@ def _specification(parser, template):
     return None
 
 
+def _defaulted(parser):
+    """Whether `noexcept(...) = default` is ahead."""
+    from pcc.frontends.cpp.parameter_packs import balanced_end
+    tokens, end = parser.cursor.tokens, parser.cursor.position + 1
+    if tokens[end].value == "(":
+        end = balanced_end(tokens, end)
+    return tokens[end].value == "=" and tokens[end + 1].value == "default"
+
+
 def parse_noexcept(parser, template, member=None):
     """`noexcept` or `noexcept ( constant-expression )`: a bool, or a RetainedCondition.
 
@@ -44,7 +53,8 @@ def parse_noexcept(parser, template, member=None):
     token = parser._expect("noexcept")
     if parser._accept("(") is None:
         return True
-    if parser.cursor.tokens[parser.cursor.position + 1].value != ")":
+    following = parser.cursor.tokens[parser.cursor.position:][:2]
+    if following[0].kind == "ID" and following[0].value not in ("true", "false") or following[1].value != ")":
         if template:
             return TemplateCondition(parser)
         if member is not None:
@@ -87,6 +97,7 @@ class RetainedCondition:
 
     def _bind(self, parser, symbol, scope, retained, serial):
         from pcc.frontends.cpp.members import object_pointer_type
+        from pcc.frontends.cpp.outside_members import own_names
         from pcc.frontends.cpp.retained_class_templates import enter, leave
         from pcc.frontends.cpp.sema import Symbol
         saved = enter(parser, self.tokens, scope, retained, serial)
@@ -94,7 +105,8 @@ class RetainedCondition:
             if getattr(symbol, "class_owner", None) is not None and not getattr(symbol, "method_static", False):
                 parser.member_function = symbol
                 parser.this_symbol = Symbol("this", "value", self.coord, dtype=object_pointer_type(symbol))
-            value = _condition(parser, self.coord)
+            with own_names(retained):
+                value = _condition(parser, self.coord)
             if parser._peek().kind != "EOF":
                 raise CppDiagnostic("cpp.unsupported.syntax", "unexpected token in a noexcept condition",
                                     parser._peek().coord)

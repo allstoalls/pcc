@@ -19,6 +19,8 @@ class Cleanup:
         self.symbol = symbol
         self.node = node  # Builds the statement for a coordinate.
         self.region = region
+        # The caller destroys the object, unless a jump goes back before its declaration.
+        self.returned = getattr(symbol, "result_object", False)
 
 
 class AutomaticLifetimes:
@@ -49,7 +51,7 @@ class AutomaticLifetimes:
     def register(self, parser, symbol, initializer=None, *, aggregate_initialization=False):
         """The declaration of `symbol` has just constructed it."""
         destructor = selected_destructor(parser, symbol, initializer, aggregate_initialization)
-        if destructor is None:
+        if destructor is None or getattr(destructor, "destructor_trivial", False):
             return
 
         def destroy(coord):
@@ -57,8 +59,7 @@ class AutomaticLifetimes:
         region = c_ast.UnwindRegion(destroy(symbol.coord), True, symbol.coord)
         self.marks.append(region)
         symbol.jump_entry = "initialized"
-        if not getattr(symbol, "result_object", False):  # The caller destroys that one.
-            self.frames[-1].append(Cleanup(symbol, destroy, region))
+        self.frames[-1].append(Cleanup(symbol, destroy, region))
 
     def register_call(self, name, coord):
         """The end of the scope calls this runtime function; returns the mark."""
@@ -80,8 +81,12 @@ class AutomaticLifetimes:
         return regions
 
     def cleanup(self, boundary, coord):
-        return [c_ast.UnwindLeave(entry.region, entry.node(coord), coord)
-                for frame in reversed(self.frames[boundary:]) for entry in reversed(frame)]
+        return self.leave_objects([entry for frame in self.frames[boundary:] for entry in frame if not entry.returned], coord)
+
+    @staticmethod
+    def leave_objects(entries, coord):
+        """The statements that destroy these objects, the last one first."""
+        return [c_ast.UnwindLeave(entry.region, entry.node(coord), coord) for entry in reversed(entries)]
 
     def current_cleanup(self, coord):
         return self.cleanup(len(self.frames) - 1, coord)

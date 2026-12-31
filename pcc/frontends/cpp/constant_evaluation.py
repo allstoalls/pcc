@@ -27,14 +27,16 @@ from pcc.frontends.cpp.constants import (
 )
 from pcc.frontends.cpp.floating_constants import FLOATING
 from pcc.frontends.cpp.types import (
-    ArrayType, FunctionType, PointerType, VolatileType, array_type, c_type_names, function_type, pointer_type,
+    ArrayType, FunctionType, MemberPointerType, PointerType, VolatileType, array_type, c_type_names, function_type, pointer_type,
     unqualified, volatile_qualified,
 )
 
-# [implimits] recommends 512 nested calls and 1048576 steps. The evaluator uses the host stack.
+# [implimits] recommends 512 nested calls and 1048576 evaluated subexpressions. The evaluator uses the host stack.
+# A step is a statement of the lowered code, which has up to three for one of the source: Clang's limit of
+# 1048576 source statements has to fit.
 MAX_DEPTH = 512  # Annex B.
 FRAMES = 16  # The Python calls that one nested call and its expressions take.
-MAX_STEPS = 1 << 20
+MAX_STEPS = 1 << 22
 
 _BREAK, _CONTINUE, _RETURN = "break", "continue", "return"
 _CHARACTERS = ("char", "signed char", "unsigned char")
@@ -45,6 +47,13 @@ class NotConstant(Exception):
 
     def __init__(self, reason, coord=None):
         self.reason, self.coord = reason, coord
+
+
+def _holds_label(node):
+    """Whether a label of the switch around this statement is in it."""
+    if isinstance(node, (c_ast.Case, c_ast.Default)):
+        return True
+    return not isinstance(node, (c_ast.Switch, c_ast.Decl)) and any(_holds_label(child) for _, child in node.children())
 
 
 class Unmodeled(Exception):
@@ -97,12 +106,24 @@ class FunctionPlace:
         self.name = name
 
 
+class TablePlace:
+    """The address of a virtual table, which only the C expression `node` names."""
+
+    def __init__(self, node):
+        self.node = node
+
+
+# The records of virtual tables (virtual_tables.py). No constant expression of C++17 reads one.
+_TABLE = "virtual table"
+
+
 class Field:
     """A member of a lowered record."""
 
-    def __init__(self, dtype, offset, bit=None):
+    def __init__(self, dtype, offset, bit=None, storage=None):
         self.dtype, self.offset = dtype, offset
         self.bit = bit  # (first bit, width) of a bit-field in the unit at `offset`.
+        self.storage = storage  # The length of the array of bytes that the record has for a base.
 
 
 class Aggregate:
@@ -118,6 +139,24 @@ def _same_storage(first, second):
     if isinstance(first, PointerType) or isinstance(second, PointerType):
         return isinstance(first, PointerType) and isinstance(second, PointerType)
     return first == second
+
+
+# The record of each pointer to a member function (member_pointers.py). Its class makes no difference here.
+_MEMBER_FUNCTION = MemberPointerType(None, FunctionType("void", ()))
+
+
+def _is_record(dtype):
+    from pcc.frontends.cpp.classes import is_class_type
+    return is_class_type(dtype) or dtype is _MEMBER_FUNCTION
+
+
+# The method of the evaluator for each kind of expression.
+_VALUES = {
+    c_ast.Constant: "_literal", c_ast.ID: "_read", c_ast.StructRef: "_read", c_ast.ArrayRef: "_read",
+    c_ast.CompoundLiteral: "_read", c_ast.Cast: "_cast", c_ast.BinaryOp: "_binary", c_ast.UnaryOp: "_unary",
+    c_ast.FuncCall: "_call", c_ast.StmtExpr: "_statement_expression", c_ast.Assignment: "_assign",
+    c_ast.TernaryOp: "_selected", c_ast.ExprList: "_sequence",
+}
 
 
 class Evaluator:
@@ -163,7 +202,11 @@ class Evaluator:
                 return ArrayType(element, None)
             return ArrayType(element, self._integer(self.value(node.dim), node.coord))
         if isinstance(node, (c_ast.Struct, c_ast.Union)):
-            dtype = self.unit.records.get(node.name)
+            from pcc.frontends.cpp.member_pointers import RECORD
+            from pcc.frontends.cpp.virtual_functions import TABLE_TAG
+            if (node.name or "").startswith(TABLE_TAG):
+                return _TABLE
+            dtype = _MEMBER_FUNCTION if node.name == RECORD else self.unit.records.get(node.name)
             if dtype is None:
                 raise Unmodeled("this record has no modeled layout", node.coord)
             return dtype
@@ -187,12 +230,19 @@ class Evaluator:
         found = self.unit.fields.get(dtype)
         if found is not None:
             return found
+        if dtype is _MEMBER_FUNCTION:
+            size = self._size(PointerType("void"), coord)
+            self.unit.fields[dtype] = {"function": Field(PointerType("void"), 0), "adjustment": Field("long", size)}
+            return self.unit.fields[dtype]
         from pcc.frontends.cpp.base_layout import record
         from pcc.frontends.cpp.classes import is_class_type
         from pcc.frontends.cpp.types import ReferenceType
+        from pcc.frontends.cpp.virtual_functions import VPTR_FIELD, owns_vptr
         if not is_class_type(dtype) or dtype.definition is None:
             raise Unmodeled("a member of this type is not modeled", coord)
         definition, fields = dtype.definition, {}
+        if owns_vptr(definition):
+            fields[VPTR_FIELD] = Field(PointerType(_TABLE), 0)
         if dtype.is_union:
             offsets = [0] * len(definition.members)
             bits = [(0, member.bit_width) if member.bit_width else None for member in definition.members]
@@ -200,8 +250,8 @@ class Evaluator:
             laid_out = record(dtype, self.types, coord)
             offsets, bits = laid_out.members, laid_out.bits
             for item in laid_out.bases:
-                if not item.opaque and not item.virtual:
-                    fields[item.name] = Field(item.dtype, item.offset)
+                if not item.virtual and item.name is not None:
+                    fields[item.name] = Field(item.dtype, item.offset, storage=item.size if item.opaque else None)
         for member, offset, bit in zip(definition.members, offsets, bits):
             declared = member.dtype
             if isinstance(unqualified(declared), ReferenceType):
@@ -220,6 +270,8 @@ class Evaluator:
         if not (is_class_type(dtype) or isinstance(dtype, (PointerType, FunctionType))):
             if dtype == "nullptr":
                 dtype = PointerType("void")
+            elif isinstance(dtype, MemberPointerType):
+                dtype = _MEMBER_FUNCTION if function_type(dtype.function) else "long"
             elif getattr(dtype, "underlying", None) is not None or isinstance(dtype, str):
                 name = " ".join(c_type_names(dtype))
                 dtype = "bool" if name == "_Bool" else "__fp16" if name == "_Float16" else name
@@ -240,6 +292,8 @@ class Evaluator:
             raise NotConstant("access through a null pointer", coord)
         if isinstance(place, FunctionPlace):
             raise NotConstant("access to a function as an object", coord)
+        if isinstance(place, TablePlace):
+            raise NotConstant("a virtual call", coord)
         if not place.memory.alive:
             raise NotConstant("access to an object after its lifetime", coord)
         if place.offset < place.low or place.offset + size > place.high:
@@ -247,16 +301,20 @@ class Evaluator:
 
     def load(self, place, dtype, coord, bit=None):
         """[conv.lval]: the value of the object at `place`."""
+        if isinstance(dtype, str) and isinstance(place, Place) and place.memory.readable:
+            self._check(place, self._size(dtype, coord), coord)
+            cell = place.memory.cells.get((place.offset, bit))
+            if cell is not None and cell.dtype == dtype:
+                return cell
         if volatile_qualified(dtype):
             raise NotConstant("read of a volatile object", coord)
         plain = unqualified(dtype)
-        from pcc.frontends.cpp.classes import is_class_type
         size = self._size(plain, coord)
         self._check(place, size, coord)
         memory = place.memory
         if not memory.readable:
             self.unit.fill(self, memory, coord)
-        if is_class_type(plain):
+        if _is_record(plain):
             start, end = place.offset, place.offset + size
             cells = {(key[0] - start, key[1]): cell for key, cell in memory.cells.items() if start <= key[0] < end}
             zeros = [(max(low, start) - start, min(high, end) - start)
@@ -297,7 +355,9 @@ class Evaluator:
             memory.zeros.extend([(low + place.offset, high + place.offset) for low, high in value.zeros])
             return value
         value = self.converted(value, plain, coord)
-        if bit is None:
+        if bit is None and size == memory.size:
+            memory.cells.clear()
+        elif bit is None:
             for key in [key for key in memory.cells
                         if place.offset <= key[0] + (key[1][0] // 8 if key[1] else 0) < place.offset + size]:
                 del memory.cells[key]
@@ -334,7 +394,7 @@ class Evaluator:
             raise Unmodeled("a conversion of a class value is not modeled", coord)
         if value is None:
             raise Unmodeled("a void expression has no value", coord)
-        if value.status == KNOWN and isinstance(plain, str) and value.dtype == plain:
+        if value.status in (KNOWN, FLOATING) and isinstance(plain, str) and value.dtype == plain:
             return value
         if value.status == POINTER:
             if plain == "bool":
@@ -367,31 +427,25 @@ class Evaluator:
 
     def value(self, node):
         """The value of an expression: a fact, an Aggregate, or None for void."""
-        if isinstance(node, c_ast.Constant):
-            return self._literal(node)
-        if isinstance(node, (c_ast.ID, c_ast.StructRef, c_ast.ArrayRef, c_ast.CompoundLiteral)):
-            return self._read(node)
-        if isinstance(node, c_ast.Cast):
-            dtype = self._type(node.to_type)
-            return self.converted(self.value(node.expr), dtype, node.coord)
-        if isinstance(node, c_ast.BinaryOp):
-            return self._binary(node)
-        if isinstance(node, c_ast.UnaryOp):
-            return self._unary(node)
-        if isinstance(node, c_ast.FuncCall):
-            return self._call(node)
-        if isinstance(node, c_ast.StmtExpr):
-            return self._statement_expression(node)
-        if isinstance(node, c_ast.Assignment):
-            return self._assign(node)
-        if isinstance(node, c_ast.TernaryOp):
-            return self.value(node.iftrue if self.truth(node.cond) else node.iffalse)
-        if isinstance(node, c_ast.ExprList):
-            result = None
-            for item in node.exprs:
-                result = self.value(item)
-            return result
-        raise Unmodeled("this expression is not modeled in constant expressions", getattr(node, "coord", None))
+        method = _VALUES.get(type(node))
+        if method is None:
+            raise Unmodeled("this expression is not modeled in constant expressions", getattr(node, "coord", None))
+        return getattr(self, method)(node)
+
+    def _cast(self, node):
+        dtype = self._type(node.to_type)
+        if isinstance(dtype, PointerType) and dtype.pointee == _TABLE:
+            return ConstantFact(POINTER, dtype, TablePlace(node), coord=node.coord)
+        return self.converted(self.value(node.expr), dtype, node.coord)
+
+    def _selected(self, node):
+        return self.value(node.iftrue if self.truth(node.cond) else node.iffalse)
+
+    def _sequence(self, node):
+        result = None
+        for item in node.exprs:
+            result = self.value(item)
+        return result
 
     def _literal(self, node):
         coord = node.coord
@@ -448,10 +502,10 @@ class Evaluator:
         """(place, type, bit) of an lvalue."""
         coord = getattr(node, "coord", None)
         if isinstance(node, c_ast.ID):
-            for scope in reversed(self.scopes):
-                found = scope.get(node.name)
+            for index in range(len(self.scopes) - 1, -1, -1):
+                found = self.scopes[index].get(node.name)
                 if found is not None:
-                    return self.whole(found[0]), found[1], None
+                    return Place(found[0], 0, 0, found[0].size), found[1], None
             if node.name in self.storage:
                 dtype = self._type(self.storage.pop(node.name).type)
                 memory = self._new("a temporary object", dtype, coord)
@@ -464,6 +518,8 @@ class Evaluator:
             if node.type == "->":
                 value = self.value(node.name)
                 place, dtype = self._target(value, coord)
+                if isinstance(place, TablePlace):
+                    raise NotConstant("a virtual call", coord)
             else:
                 place, dtype, _bit = self.place(node.name)
             field = self._fields(dtype, coord).get(node.field.name)
@@ -573,7 +629,11 @@ class Evaluator:
             first, second = types.promote(left.dtype), types.promote(right.dtype)
             result = first
         else:
-            first = second = result = types.common(left.dtype, right.dtype)
+            pair = left.dtype, right.dtype
+            result = self.unit.common.get(pair)
+            if result is None:
+                result = self.unit.common[pair] = types.common(left.dtype, right.dtype)
+            first = second = result
             if operator in ("==", "!=", "<", "<=", ">", ">="):
                 result = "int"
         return self._proved(binary_fact(operator, left, right, first, second, result, types, coord), coord)
@@ -653,6 +713,7 @@ class Evaluator:
             if not isinstance(place, FunctionPlace):
                 raise Unmodeled("this call is not modeled in constant expressions", coord)
             name = place.name
+        self.unit.require_constexpr(name, coord)  # Also where an argument has no model here.
         values = [self.value(argument) for argument in arguments]
         return self.call(name, values, coord)
 
@@ -700,6 +761,8 @@ class Evaluator:
             value = self.value(arguments[0])
             self.value(arguments[1])
             return value
+        if name == "constant_p":
+            return known("int", int(self._is_constant(arguments[0])), coord)
         if name in ("unreachable", "trap"):
             raise NotConstant("control reaches code that must not run", coord)
         if name == "is_constant_evaluated":
@@ -722,6 +785,22 @@ class Evaluator:
                 return known("int", self.types.width(dtype) - operand.bit_length(), coord)
             return known("int", (operand & -operand).bit_length() - 1, coord)
         raise Unmodeled("__builtin_" + name + " is not modeled in constant expressions", coord)
+
+    def _is_constant(self, node):
+        """Whether the operand has a value here and no side effect."""
+        pending = [node]
+        while pending:
+            item = pending.pop()
+            if isinstance(item, c_ast.Assignment) or isinstance(item, c_ast.UnaryOp) and item.op in ("++", "--", "p++", "p--"):
+                return False
+            pending += [child for _, child in item.children()]
+        try:
+            place = self.value(node).value
+        except NotConstant:
+            return False
+        if isinstance(place, Place):  # Of all addresses, only that of a string literal counts, as in GCC.
+            return place.memory.text is not None and place.offset == 0
+        return not isinstance(place, (FunctionPlace, TablePlace))
 
     def _range(self, value, count, coord):
         place, dtype = self._target(value, coord)
@@ -884,8 +963,7 @@ class Evaluator:
 
     def initialize(self, place, dtype, init, coord):
         """The initializer of a C declaration."""
-        plain = unqualified(dtype)
-        from pcc.frontends.cpp.classes import is_class_type
+        plain, init = unqualified(dtype), self.unit.bases.get(init, init)
         if array_type(plain):
             if isinstance(init, c_ast.InitList) and len(init.exprs or ()) == 1 and self._is_string(init.exprs[0]):
                 init = init.exprs[0]
@@ -897,7 +975,7 @@ class Evaluator:
             self.store(place, dtype, self.value(init), coord)
             return None
         clauses = init.exprs or []
-        if not array_type(plain) and not is_class_type(plain):
+        if not array_type(plain) and not _is_record(plain):
             value = self.value(clauses[0]) if clauses else self.zero(plain, coord)
             self.store(place, dtype, value, coord)
             return None
@@ -914,7 +992,7 @@ class Evaluator:
                 clauses = [clause.expr for clause in clauses]
             else:
                 parts = list(fields.values())
-                if plain.is_union:
+                if getattr(plain, "is_union", False):
                     parts = parts[:1]
             if not parts and len(clauses) == 1:
                 return None  # The byte of an empty class.
@@ -975,6 +1053,8 @@ class Evaluator:
                 found.append((item, None))
                 self._labeled(item.stmts, found)
             else:
+                if _holds_label(item):
+                    raise Unmodeled("a case label inside a statement of the switch body is not modeled", item.coord)
                 found.append((None, item))
         return found
 

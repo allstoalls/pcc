@@ -106,6 +106,12 @@ template <class T> struct Open {
 };
 int cpp_test_entry() { Box<int> b(3); Open<long> o{34}; return b.get() + Box<int>::same(5) + o.get(1.5); }
 '''),
+    ('alternate-keywords', 246, '''
+static __inline int one(__const int a) { return a + 1; }
+static __inline__ int two(__const__ int a) { return a + 2; }
+__inline int three(__volatile__ __signed__ char &a) { __volatile int b = 3; return a + b; }
+int cpp_test_entry() { __signed char v = 3; return one(1) * 100 + two(2) * 10 + three(v); }
+'''),
     ('fallthrough', 42, '''
 int cpp_test_entry() {
     int x = 1;
@@ -116,6 +122,12 @@ int cpp_test_entry() {
     }
     return x;
 }
+'''),
+    ('aligned-object-and-weak-function', 42, r'''
+char before; int object __attribute__((aligned(16))); char after;
+int weak(int x) __attribute__((weak));
+int weak(int x) { return x + 2; }
+int cpp_test_entry() { return weak(40) + reinterpret_cast<unsigned long>(&object) % 16; }
 '''),
     ('class-heads', 42, r'''
 #define API __attribute__((__visibility__("default")))
@@ -135,9 +147,7 @@ INVALID = (
 )
 GAPS = (
     ('int f(int a __attribute__((aligned(16)))){return a;}', 'cpp.unsupported.attributes'),
-    ('int a __attribute__((aligned(16)));', 'cpp.unsupported.attributes'),
     ('struct __attribute__((packed)) S{int a;};', 'cpp.unsupported.syntax'),
-    ('int f() __attribute__((weak));', 'cpp.unsupported.attributes'),
 )
 
 

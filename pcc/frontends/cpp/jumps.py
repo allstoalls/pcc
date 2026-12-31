@@ -3,8 +3,8 @@
 N4659 [stmt.goto], [stmt.label], [stmt.dcl]/3. A label has function scope, so
 a jump is checked when the body ends. The jump may leave and enter blocks, but
 it must not pass a declaration that initializes a variable still in scope at
-the label. Both ends must also see the same automatic objects with a
-destructor: destroying the difference on the jump is not implemented.
+the label. [stmt.jump]/2: it destroys the automatic objects that are in scope
+at the jump and not at the label, so their destructors run before it.
 
 Labels under `if constexpr` stay diagnosed, because [stmt.if]/2 restricts the
 jumps that reach them and a discarded substatement emits no label.
@@ -23,7 +23,7 @@ class Point:
             self.bindings.extend(symbol for symbol in scope.names.values()
                                  if symbol.kind == "value" and symbol.owner is scope)
             scope = scope.parent
-        self.objects = [entry.region for frame in parser.lifetimes.frames for entry in frame]
+        self.objects = [entry for frame in parser.lifetimes.frames for entry in frame]
         self.protected = list(parser.lifetimes.protected)
 
 
@@ -32,8 +32,8 @@ class FunctionJumps:
         self.labels = {}
         self.jumps = []
 
-    def finish(self):
-        for name, source in self.jumps:
+    def finish(self, parser):
+        for name, source, statement in self.jumps:
             target = self.labels.get(name)
             if target is None:
                 raise CppDiagnostic("cpp.undeclared-label", "use of undeclared label '" + name + "'", source.coord)
@@ -41,22 +41,32 @@ class FunctionJumps:
             for symbol in target.bindings:
                 if symbol in present:
                     continue
-                entry = getattr(symbol, "jump_entry", None)
-                if entry == "initialized":
+                passes = passable(parser, symbol, source.coord)
+                if passes is False:
                     raise CppDiagnostic("cpp.jump-bypasses-initialization",
                                         "goto '" + name + "' bypasses initialization of '" + symbol.name + "'",
                                         source.coord)
-                if entry != "uninitialized":
+                if passes is None:
                     raise CppDiagnostic("cpp.unsupported.goto-lifetime",
                                         "a jump past the declaration of '" + symbol.name + "' is not implemented",
                                         source.coord)
             if source.protected[:len(target.protected)] != target.protected:
                 raise CppDiagnostic("cpp.jump-into-try",
                                     "goto '" + name + "' enters a try block or a handler", source.coord)
-            if source.objects != target.objects:
+            if source.objects[:len(target.objects)] != target.objects:
                 raise CppDiagnostic("cpp.unsupported.goto-lifetime",
-                                    "a jump that leaves the scope of an object with a destructor is not implemented",
-                                    source.coord)
+                                    "a jump into the scope of an object with a destructor is not implemented", source.coord)
+            statement.block_items[:0] = parser.lifetimes.leave_objects(source.objects[len(target.objects):], source.coord)
+
+
+def passable(parser, symbol, coord):
+    """[stmt.dcl]/3: whether a jump can pass the declaration of `symbol`, or None if that is not known."""
+    entry = getattr(symbol, "jump_entry", None)
+    if entry == "class-default":  # Without an initializer.
+        from pcc.frontends.cpp.type_traits_queries import QUERIES
+        return all(QUERIES[name][0](parser, symbol.dtype, coord)
+                   for name in ("__is_trivially_constructible", "__is_trivially_destructible"))
+    return {"uninitialized": True, "static": True, "initialized": False}.get(entry)
 
 
 def label_ahead(parser):
@@ -84,8 +94,9 @@ def parse_goto(parser):
         raise CppDiagnostic("cpp.unsupported.goto", "computed goto is not implemented", token.coord)
     name = parser._identifier()
     parser._expect(";")
-    jumps.jumps.append((name.value, Point(parser, token.coord)))
-    return c_ast.Goto(name.value, token.coord)
+    statement = c_ast.Compound([c_ast.Goto(name.value, token.coord)], token.coord)
+    jumps.jumps.append((name.value, Point(parser, token.coord), statement))
+    return statement
 
 
 def parse_label(parser):

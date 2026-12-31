@@ -13,7 +13,8 @@ one that the unit emits. Overload resolution alone does not need it
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
-    ConstType, PlaceholderType, PointerType, ReferenceType, qualify_const, unqualified,
+    ConstType, PlaceholderType, PointerType, ReferenceType, VolatileType, const_qualified, qualify_const, qualify_volatile,
+    unqualified, volatile_qualified,
 )
 
 AUTO, DECLTYPE_AUTO = PlaceholderType(False), PlaceholderType(True)
@@ -23,13 +24,13 @@ def ahead(parser, *specifiers):
     """Whether `auto name(` or `decltype(auto) name(` follows, with a trailing result type or without one."""
     from pcc.frontends.cpp.operators import name_end
     tokens, index = parser.cursor.tokens, parser.cursor.position
-    while tokens[index].value in ("const", *specifiers):
+    while tokens[index].value in ("const", "volatile", *specifiers):
         index += 1
     if [token.value for token in tokens[index:index + 4]] == ["decltype", "(", "auto", ")"]:
         index += 4
     elif tokens[index].value == "auto":
         index += 1
-        while tokens[index].value in ("const", "*", "&", "&&"):
+        while tokens[index].value in ("const", "volatile", "*", "&", "&&"):
             index += 1
     else:
         return False
@@ -41,15 +42,17 @@ def ahead(parser, *specifiers):
 
 
 def take(parser):
-    """`[const] auto [const]` or `decltype(auto)`."""
+    """`auto` with the qualifiers around it, or `decltype(auto)`."""
     if parser._accept("decltype"):
         for value in ("(", "auto", ")"):
             parser._expect(value)
         return DECLTYPE_AUTO
-    constant = parser._accept("const")
+    from pcc.frontends.cpp.declarators import parse_cv_qualifiers
+    qualifiers = parse_cv_qualifiers(parser.cursor)
     parser._expect("auto")
-    constant = parser._accept("const") or constant
-    return qualify_const(AUTO) if constant else AUTO
+    qualifiers = {*qualifiers, *parse_cv_qualifiers(parser.cursor)}
+    dtype = qualify_volatile(AUTO) if "volatile" in qualifiers else AUTO
+    return qualify_const(dtype) if "const" in qualifiers else dtype
 
 
 def _placeholder(dtype):
@@ -58,7 +61,7 @@ def _placeholder(dtype):
             dtype = dtype.referent
         elif isinstance(dtype, PointerType):
             dtype = dtype.pointee
-        elif isinstance(dtype, ConstType):
+        elif isinstance(dtype, (ConstType, VolatileType)):
             dtype = dtype.base
         else:
             return None
@@ -76,6 +79,8 @@ def _replaced(pattern, dtype):
         return dtype
     if isinstance(pattern, ConstType):
         return qualify_const(_replaced(pattern.base, dtype))
+    if isinstance(pattern, VolatileType):
+        return qualify_volatile(_replaced(pattern.base, dtype))
     if isinstance(pattern, PointerType):
         return PointerType(_replaced(pattern.pointee, dtype))
     referent = _replaced(pattern.referent, dtype)
@@ -97,7 +102,8 @@ def _of_return(parser, pattern, expression, coord):
         operators, leaf = ["&&" if leaf.rvalue else "&"], leaf.referent
     while isinstance(unqualified(leaf), PointerType):
         operators[:0], leaf = ["*", "const"] if isinstance(leaf, ConstType) else ["*"], unqualified(leaf).pointee
-    return unqualified_result(_replaced(pattern, deduce(parser, operators, expression, isinstance(leaf, ConstType), coord)))
+    qualifiers = [name for name, held in (("const", const_qualified(leaf)), ("volatile", volatile_qualified(leaf))) if held]
+    return unqualified_result(_replaced(pattern, deduce(parser, operators, expression, qualifiers, coord)))
 
 
 def unqualified_result(dtype):
@@ -146,11 +152,14 @@ def use(selected, coord):
         selected.dtype = member.dtype
         return
     declared = getattr(selected, "template_origin", None) or selected
-    if declared.deduced_result is None or not pending(selected.dtype):
+    if declared.deduced_result is None:
+        return
+    if declared.require_order is not None:
+        declared.require_order(coord)
+    if not pending(selected.dtype):
         return
     if declared.result_binder is None:
-        raise CppDiagnostic("cpp.undeduced-result", "'" + selected.name
-                            + "' is used before its result type is deduced", coord)
+        _undeduced(selected, coord)
     declared.result_binder(selected, coord)
 
 
@@ -179,19 +188,39 @@ def bind_template(parser, origin):
     origin.result_binder = bind
 
 
+def _undeduced(symbol, coord):
+    raise CppDiagnostic("cpp.undeduced-result", "'" + symbol.name + "' is used before its result type is deduced", coord)
+
+
 def _once(symbol, coord):
     if symbol.binding_result:
-        raise CppDiagnostic("cpp.undeduced-result", "'" + symbol.name
-                            + "' is used before its result type is deduced", coord)
+        _undeduced(symbol, coord)
     symbol.binding_result = True
 
 
-def bind_member(parser, member):
-    """Let uses of a member function of a class template specialization bind the body.
+def bind_method(parser, definition, pending, body):
+    """Let uses in the bodies that follow bind the body of a member function of an ordinary class."""
+    symbol, names, horizon = pending.symbol, parser.retained_parameters, parser.scope.global_scope().definition_horizon
 
-    The bodies of an ordinary class are bound in their order when it is
-    complete, and one can only use the results of those before it.
-    """
+    def require_order(coord):
+        user = parser.member_function
+        if user is not None and user.serial <= symbol.serial:
+            _undeduced(symbol, coord)
+
+    def bind(selected, coord):
+        from pcc.frontends.cpp.retained_class_templates import enter, leave
+        _once(symbol, coord)
+        saved = enter(parser, pending.tokens, pending.parameter_scope.parent, names, horizon)
+        try:
+            body(parser, definition, pending)
+        finally:
+            leave(parser, saved)
+        selected.dtype = symbol.dtype
+    symbol.result_binder, symbol.require_order = bind, require_order
+
+
+def bind_member(parser, member):
+    """Let uses of a member function of a class template specialization bind the body."""
     symbol = member.pending.symbol
     if symbol.deduced_result is None:
         return

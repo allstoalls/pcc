@@ -128,7 +128,7 @@ INVALID = (
     ('pointer-count', 'template<class T>struct S{T*f(int*n){return new T[n];}};int run(){S<int>s;s.f(nullptr);return 0;}', 'cpp.invalid-new-array-bound'),
 )
 SYNTAX_GAPS = (
-    ('multidimensional-array-new', 'template<class T>struct S{void f(int n){new T[n][2];}};void run(S<int>*p){p->f(2);}', 'cpp.unsupported.array-new'),
+    ('multidimensional-array-new', 'template<class T>struct S{void f(int n){new T[n][2]{{1},{2}};}};void run(S<int>*p){p->f(2);}', 'cpp.unsupported.allocation'),
 )
 
 

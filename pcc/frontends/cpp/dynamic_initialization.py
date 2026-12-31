@@ -19,8 +19,9 @@ the destruction with `atexit`, so the destructors run in the reverse order
 Explicit gaps: a constexpr constructor, whose call could be a constant
 initializer, arrays of classes with constructors or destructors, character
 arrays that a string literal initializes among such elements, and objects of
-inline variables and of variable templates, which have no such
-order.
+variable templates. The static data members of class templates have no order
+with other objects; their code runs first, once in the program, with the guard
+variable that inline variables have.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type
@@ -81,12 +82,13 @@ def _store(parser, target, dtype, value, coord, statements):
                    unqualified(dtype).element, element, coord, statements)
         return
     if is_class_type(dtype) and isinstance(value, c_ast.InitList):
+        from pcc.frontends.cpp.base_layout import base_fields_of
         definition = unqualified(dtype).definition
-        if definition.bases:
-            raise CppDiagnostic("cpp.unsupported.dynamic-initialization",
-                                "dynamic initialization of a base class is not implemented", coord)
-        for member, element in zip(definition.members, value.exprs):
-            _store(parser, c_ast.StructRef(target, ".", c_ast.ID(member.c_name, coord), coord), member.dtype,
+        types = {**base_fields_of(definition), **{member.c_name: member.dtype for member in definition.members}}
+        for name, element in zip(types, value.exprs):
+            if isinstance(element, c_ast.NamedInitializer):
+                name, element = element.name[0].name, element.expr
+            _store(parser, c_ast.StructRef(target, ".", c_ast.ID(name, coord), coord), types[name],
                    element, coord, statements)
         return
     # A const object is written once, here.
@@ -108,7 +110,7 @@ def initialize(parser, name, dtype, value, coord):
     _store(parser, c_ast.ID(name, coord), dtype, value, coord, parser.dynamic_initializers)
 
 
-def define_object(parser, symbol, dtype):
+def define_object(parser, symbol, dtype, *, strict=False):
     """Construct the namespace object or array `symbol` from the initializer ahead.
 
     Returns its C initializer where the construction is a constant expression.
@@ -145,6 +147,9 @@ def define_object(parser, symbol, dtype):
             statements.append(item)
         elif item.init is not None:
             _store(parser, c_ast.ID(symbol.c_name, coord), dtype, item.init, coord, statements)
+    if not proven and strict and statements:
+        raise CppDiagnostic("cpp.unsupported.static-initialization-analysis",
+                            "whether the initializer of this object is a constant expression is not known", coord)
     if not proven:
         _reject_constant_construction(unqualified(element_type(dtype)).definition, statements, coord)
     require_constant(symbol, bool(statements), coord)

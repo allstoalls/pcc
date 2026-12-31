@@ -24,6 +24,8 @@ def check_array_element(element, coord, allow_class_element=False):
     """Share element legality at definition time and after substitution."""
     if isinstance(element, ReferenceType):
         raise CppDiagnostic("cpp.invalid-array-element", "an array cannot have reference elements", coord)
+    from pcc.frontends.cpp.data_member_pointers import require_storage
+    require_storage(element, coord)
     if unqualified(element) == "void" or function_type(element):
         raise CppDiagnostic("cpp.invalid-array-element", "an array cannot have void or function elements", coord)
     if is_class_type(element):
@@ -72,13 +74,21 @@ def array_type_argument(parser, dtype, partial_pattern):
     bounds = []
     while parser._peek().value == "[":
         coord = parser.cursor.take().coord
-        bound = None if parser._peek().value == "]" else parser._expression()
+        kept = None
+        if partial_pattern and parser._peek().value != "]":
+            from pcc.frontends.cpp.retained_types import bound_here
+            kept = bound_here(parser)
+        bound = kept if kept is not None or parser._peek().value == "]" else parser._expression()
         parser._expect("]")
         bounds.append((bound, coord))
     for bound, coord in reversed(bounds):
         if dependent(dtype) and not partial_pattern and not parser.function_template_type_patterns:
             raise CppDiagnostic("cpp.unsupported.template-type-arguments",
                                 "dependent array template type arguments are not implemented", coord)
+        if getattr(bound, "cpp_retained_argument", False):
+            check_array_element(dtype, coord, True)
+            dtype = ArrayType(dtype, bound)
+            continue
         if bound is None or not value_dependent(bound):
             if isinstance(unqualified(dtype), TypeParameter):
                 dtype = ArrayType(dtype, make_array_type("int", bound, parser.types, coord).bound)
@@ -106,25 +116,40 @@ def require_complete_array(dtype, coord):
 def deduce_list_bound(dtype, initializer, types):
     """Complete only this object's outer bound, without mutating a type alias.
 
-    Each explicit top-level clause initializes one element. Nested arrays keep
-    their declared bounds and the existing initializer owner rejects elision.
+    A clause initializes one element, or the elements of a subaggregate take
+    as many clauses as they need ([dcl.init.aggr]/12, /15).
     Called after parsing, so the name remains incomplete in its initializer.
     """
     element = dtype.element
     if _braced_string(dtype, initializer):
         return ArrayType(element, initializer.clauses[0].dtype.bound)
-    if (array_type(element) or is_class_type(element) and unqualified(element).definition.aggregate) and any(
-            not isinstance(clause, ListInitializer) and not is_class_type(clause.dtype)
-            for clause in initializer.clauses):
-        raise CppDiagnostic("cpp.unsupported.array-brace-elision",
-                            "a bound deduced with brace elision is not implemented", initializer.coord)
     count = len(initializer.clauses)
+    if array_type(element) or is_class_type(element) and unqualified(element).definition.aggregate:
+        count = _elided_count(element, initializer, types)
     size_type = c_size_type_name(types.target_triple)
     if not 0 < count < (1 << types.width(size_type)):
         raise CppDiagnostic('cpp.invalid-array-bound',
                             'a deduced array bound must be positive and representable in target size_t',
                             initializer.coord)
     return ArrayType(dtype.element, count)
+
+
+def _elided_count(element, initializer, types):
+    """The number of the elements that these clauses initialize."""
+    from pcc.frontends.cpp.braced_lists import clauses_after, element_accepts
+    clauses, index, count = initializer.clauses, 0, 0
+    while index < len(clauses):
+        if isinstance(clauses[index], ListInitializer) or element_accepts(clauses[index], element, types,
+                                                                          initializer.coord):
+            index += 1
+        else:
+            following = clauses_after(unqualified(element), clauses, index, types, initializer.coord)
+            if following is None or following == index:
+                raise CppDiagnostic("cpp.invalid-array-initializer",
+                                    "this clause cannot initialize an element of the array", initializer.coord)
+            index = following
+        count += 1
+    return count
 
 
 def string_initializer(dtype, expression, coord):

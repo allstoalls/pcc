@@ -52,12 +52,19 @@ def convert_reference(parser, dtype, expression, coord):
     from pcc.frontends.cpp.reinterpret_casts import converted_object
     from pcc.frontends.cpp.types import PointerType, const_qualified
     expression = referent(parser, expression, dtype, coord, direct=True)
-    source = expression.xvalue_object if dtype.rvalue and expression.xvalue_object is not None else expression
+    from pcc.frontends.cpp.references import binds_temporary
+    names_object = expression.xvalue_object is not None and (dtype.rvalue or binds_temporary(dtype.referent))
+    source = expression.xvalue_object if names_object else expression
     before, after = unqualified(source.dtype), unqualified(dtype.referent)
     related = before == after or derived_to_base(before, after) or derived_to_base(after, before)
-    if not source.lvalue or source.bit_field or not related and (dtype.rvalue or const_qualified(dtype.referent)):
-        # A static_cast can make a temporary object here.
-        raise CppDiagnostic("cpp.unsupported.c-style-cast", "this cast to a reference is not implemented", coord)
+    direct = source.lvalue and not source.bit_field
+    if not direct or not related and (dtype.rvalue or const_qualified(dtype.referent)):
+        from pcc.frontends.cpp.static_casts import temporary_reference
+        result = temporary_reference(parser, dtype, expression, coord)
+        if result is not None:
+            return result  # The static_cast comes before the reinterpret_cast.
+        if not direct:
+            raise CppDiagnostic("cpp.invalid-reference-binding", "this reference cannot refer to the expression", coord)
     address = parser._unary_expression("&", source, coord)
     return converted_object(source, convert(parser, PointerType(dtype.referent), address, coord), dtype, coord)
 

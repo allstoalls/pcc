@@ -26,10 +26,11 @@ def parse_declaration(parser, parameters, parent, member_definition=None, pack_t
     if pack is not None and any(parameter.name == pack for parameter in parameters):
         raise CppDiagnostic("cpp.redeclaration", "duplicate template parameter", ellipsis.coord)
     if pack_type is not None:
+        from pcc.frontends.cpp.placeholder_parameters import placeholder
         from pcc.frontends.cpp.templates import TypeParameter
         from pcc.frontends.cpp.types import is_enum_type
         if (not isinstance(pack_type, TypeParameter) and not is_enum_type(pack_type)
-                and not parser.types.integral(pack_type)):
+                and placeholder(pack_type) is None and not parser.types.integral(pack_type)):
             unsupported(ellipsis.coord, "only packs of integral or enumeration constants are implemented")
     if parser._peek().value == "using":
         from pcc.frontends.cpp.alias_templates import parse_declaration as parse_alias
@@ -76,9 +77,9 @@ def _parse_class(parser, parameters, pack, pack_type, parent, coord, member_defi
             raise CppDiagnostic("cpp.class-redefinition", "class template is already defined", name.coord)
         pattern.parameters = pattern.body_parameters = parameters
         pattern.pack_name = pack
+        from pcc.frontends.cpp.parameter_packs import class_body
         start = parser.cursor.position
-        while parser._peek().value != "{":  # `final` and the base clause.
-            parser.cursor.take()
+        parser.cursor.position = class_body(parser.cursor.tokens, start)  # After `final` and the base clause.
         collect_body(parser)
         pattern.retained_body = tuple(parser.cursor.tokens[start:parser.cursor.position])
         pattern.definition_serial = definition_serial(pattern)
@@ -96,6 +97,19 @@ def bind_arguments(pattern, explicit, bind):
         TypeParameter(index, "", argument.coord) if dtype is None else ValueParameter(index, "", dtype, argument.coord)
         for index, argument in enumerate(explicit[count:]))
     return fixed + bind(elements, explicit[count:])
+
+
+def element_parameters(pattern, count):
+    """The parameters of a template for `count` arguments, one for each element of its pack."""
+    from pcc.frontends.cpp.pack_expansion import element_name
+    from pcc.frontends.cpp.templates import TypeParameter, ValueParameter
+    fixed = len(pattern.parameters)
+    if not pattern.variadic or pattern.pack_name is None:
+        return pattern.parameters
+    names = [element_name(pattern.pack_name, index) for index in range(count - fixed)]
+    return (*pattern.parameters, *[
+        TypeParameter(index, name, pattern.coord) if pattern.pack_type is None
+        else ValueParameter(index, name, pattern.pack_type, pattern.coord) for index, name in enumerate(names, fixed)])
 
 
 def bind_pack(parser, scope, pattern, arguments, tokens, serial, form):
@@ -121,6 +135,26 @@ def bind_pack(parser, scope, pattern, arguments, tokens, serial, form):
         finally:
             leave(parser, saved)
     return pattern.expansions[key]
+
+
+def written_member(parser, instantiation, tokens, serial, expansions, form):
+    """The definition of a member that follows the class template, for the elements of this specialization's pack.
+
+    bind_pack() has declared them.
+    """
+    pattern, scope = instantiation.pattern, instantiation.scope
+    if not getattr(pattern, "variadic", False) or pattern.pack_name is None:
+        return tokens
+    from pcc.frontends.cpp.pack_expansion import written
+    from pcc.frontends.cpp.retained_class_templates import enter, leave
+    count = len(instantiation.arguments) - len(pattern.parameters)
+    if count not in expansions:
+        saved = enter(parser, tokens, scope, scope, serial)
+        try:
+            expansions[count] = tuple(written(parser, tokens, {pattern.pack_name: (pattern.pack_type is None, count)}, form))
+        finally:
+            leave(parser, saved)
+    return expansions[count]
 
 
 def reject_expansion(parser):

@@ -157,12 +157,14 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
     outside = definition is None
     if outside:
         qualifier, name = _qualified_name(parser)
-        target = parent.resolve_name(qualifier, qualifier_only=True)
+        target, accessed = parent.declarator_qualifier(qualifier)
         if target is None or target.kind != "type" or not is_class_type(target.dtype):
             raise CppDiagnostic("cpp.invalid-destructor", "destructor owner must name a class", name.coord)
         owner = unqualified(target.dtype)
         require_complete(owner, name.coord)
         definition = owner.definition
+        for access in accessed:
+            definition.scope.check_named_member_access(*access)
         require_enclosing_scope(parser, owner, parent, name.coord)
     else:
         parser._expect("~")
@@ -200,6 +202,8 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
     if outside:
         if previous is None:
             raise CppDiagnostic("cpp.no-matching-member", "destructor definition has no matching declaration", name.coord)
+        from pcc.frontends.cpp.members import take_definition
+        take_definition(definition, previous, name.coord)
         if previous.defined:
             raise CppDiagnostic("cpp.redefinition", "destructor is already defined", name.coord)
         # A definition that omits the specifier uses the same implicit
@@ -215,7 +219,11 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
         symbol = declare_destructor(definition, name, exception_specification=exception_specification)
         symbol.explicit_inline = inline
     if deleted:
-        if virtual_token is not None or specifiers or definition.bases:
+        overridden = overridden_destructor(definition)
+        if overridden is not None and not getattr(overridden, "destructor_deleted", False):  # [class.virtual]/16
+            raise CppDiagnostic("cpp.invalid-override",
+                                "a deleted destructor cannot override one that is not deleted", name.coord)
+        if virtual_token is not None or specifiers or overridden is not None:
             raise CppDiagnostic("cpp.unsupported.inline-member-functions",
                                 "a deleted destructor of this class is not implemented", name.coord)
         finish(parser, symbol, name.coord, redeclaration=outside)
@@ -232,16 +240,17 @@ def parse_destructor(parser, definition=None, *, virtual_token=None, inline=Fals
         defer_definition(definition, symbol, parameter_scope, function_declaration, this)
         return function_declaration
     if inline_definition:
-        from pcc.frontends.cpp.inline_methods import DeferredMethod, own_definition
+        from pcc.frontends.cpp.inline_methods import DeferredMethod, add_definition, own_definition
         from pcc.frontends.cpp.inline_constructors import collect_body
         own_definition(symbol)
-        definition.inline_methods.append(DeferredMethod(
+        add_definition(parser, definition, DeferredMethod(
             symbol, "void", parameter_scope, [], function_declaration, this,
             collect_body(parser), name.coord,
         ))
         return function_declaration
     if not outside:
         parser._expect(";")
+        symbol.defined_elsewhere = True  # Until a definition outside the class follows.
         return function_declaration
     if parser.kept_definition is not None:
         from pcc.frontends.cpp.outside_members import keep_function
@@ -315,6 +324,9 @@ def complete_body(parser, definition, symbol, scope, this, coord, bind_body):
     from pcc.frontends.cpp.exceptions import declare_nonthrowing
     selected = member_destructors(definition, scope, parser=parser)
     declare_nonthrowing(parser, symbol)
+    if getattr(symbol, "method_virtual", False):  # [class.dtor]/13, as if for `delete this`.
+        from pcc.frontends.cpp.heap_allocation import deallocator
+        deallocator(parser, definition.dtype, False, False, coord, definition.scope)
     parser.lifetimes.enter()
     try:
         regions = parser.lifetimes.register_members(parser, this, selected, coord)

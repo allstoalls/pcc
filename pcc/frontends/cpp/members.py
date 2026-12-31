@@ -19,7 +19,7 @@ from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol, resolve_overload
 from pcc.frontends.cpp.templates import same_type
 from pcc.frontends.cpp.types import (
-    ConstType, PointerType, ReferenceType, _mangle_type, encoded_operator, local_entity, unqualified,
+    ConstType, PointerType, ReferenceType, Substitutions, _mangle_type, encoded_operator, local_entity, unqualified,
 )
 
 
@@ -38,23 +38,44 @@ def encoded_qualifiers(method):
 def mangle_member(owner, name, parameters, const=False, variadic=False, substitutions=None, conversion=None,
                   reference=None, special=None):
     """The symbol of a member. `special` is the code of a constructor or destructor."""
-    substitutions = [] if substitutions is None else substitutions
+    substitutions = Substitutions(1) if substitutions is None else substitutions
+    encoded = _nested_name(owner, lambda: special or encoded_member_name(name, parameters) if conversion is None
+                           else "cv" + _mangle_type(conversion, substitutions), substitutions,
+                           ("K" if const else "") + {None: "", "&": "R", "&&": "O"}[reference])
+    return encoded + ("".join(_mangle_type(unqualified(t), substitutions)
+                              for t in parameters) + ("z" if variadic else "") or "v")
+
+
+def mangle_data_member(owner, name, substitutions):
+    """The encoding of a data member whose address is a template argument."""
+    return _nested_name(owner, lambda: encoded_member_name(name, ()), substitutions, "")
+
+
+def _nested_name(owner, member_name, substitutions, qualifiers):
     local = local_entity(unqualified(owner))
     prefix = _mangle_type(unqualified(owner), substitutions)
     # Use the type owner's real namespace/template-prefix substitution order.
     # Only nested-name framing is removed; template-argument E remains intact.
     if prefix.startswith("N") and prefix.endswith("E"):
         prefix = prefix[1:-1]
-    encoded_name = (special or encoded_member_name(name, parameters) if conversion is None
-                    else "cv" + _mangle_type(conversion, substitutions))
-    qualifiers = ("K" if const else "") + {None: "", "&": "R", "&&": "O"}[reference]
+    encoded_name = member_name()
     if local is None:
-        encoded = "_ZN" + qualifiers + prefix + encoded_name + "E"
-    else:  # Itanium 5.1.6: the function comes first, and the discriminator last.
-        function, names, discriminator = local
-        encoded = "_ZZ" + function + "EN" + qualifiers + "".join(names) + encoded_name + "E" + discriminator
-    return encoded + ("".join(_mangle_type(unqualified(t), substitutions)
-                              for t in parameters) + ("z" if variadic else "") or "v")
+        return "_ZN" + qualifiers + prefix + encoded_name + "E"
+    function, names, discriminator = local  # Itanium 5.1.6: the function comes first, and the discriminator last.
+    return "_ZZ" + function + "EN" + qualifiers + "".join(names) + encoded_name + "E" + discriminator
+
+
+class SpecializedMember(CppDiagnostic):
+    """A definition of a member of a class template specialization that an explicit specialization replaces."""
+
+
+def take_definition(definition, declared, coord):
+    """Prepare a declared member for the definition of it that is read ([temp.expl.spec]/5, 14)."""
+    specializing = getattr(getattr(definition.dtype, "instantiation", None), "specializing", None)
+    if declared.explicitly_specialized and (specializing is None or declared.defined):
+        raise SpecializedMember("cpp.redefinition", "this member already has an explicit specialization", coord)
+    if specializing is not None:
+        specializing(declared)
 
 
 def declare_member_function(definition, symbol, const=False, outside=False, static=False, encode_name=True):
@@ -92,8 +113,12 @@ def declare_member_function(definition, symbol, const=False, outside=False, stat
                 raise CppDiagnostic("cpp.conflicting-return-type", "member return type differs", symbol.coord)
             if not outside:
                 raise CppDiagnostic("cpp.redeclaration", "a member cannot be declared twice in its class", symbol.coord)
+            take_definition(definition, previous, symbol.coord)
             if previous.defined:
                 raise CppDiagnostic("cpp.redefinition", "member function already defined", symbol.coord)
+            if previous.constexpr_function != symbol.constexpr_function:
+                raise CppDiagnostic("cpp.conflicting-constexpr", "function declarations must agree on constexpr",
+                                    symbol.coord)
             previous.defined = True
             return previous
     if outside:
@@ -240,6 +265,7 @@ def call_member(parser, group, object_expression, arguments, coord, address_avai
                 virtual_dispatch=True, object_class=None, naming_class=None, check_access=True):
     reject_pending('member receiver', coord, object_expression)
     require_nontemplate_mixed_call(parser, group, coord)
+    virtual_dispatch = virtual_dispatch and not object_expression.exact_object
     if is_mixed_group(group):
         # x.f(args) / p->f(args): rank with the real object; a selected static
         # member evaluates and discards the object expression ([expr.ref]).
@@ -370,6 +396,8 @@ def call_static_member(parser, group, arguments, coord, discarded_base=None, che
     parser._check_call_value_abi(selected, coord)
     if check_access:
         check_static_access(parser.scope, selected, naming, coord)
+    if parser.selected_calls is not None:
+        parser.selected_calls.append((coord, selected))
     selected = selected.used_member or selected
     from pcc.frontends.cpp.class_template_members import request_body
     request_body(parser, selected, coord)

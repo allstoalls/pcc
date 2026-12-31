@@ -1,6 +1,6 @@
 """The placeholder type `auto` ([dcl.spec.auto]).
 
-`[const] auto` starts the declaration of block-scope objects, and of
+`auto` with its cv-qualifiers starts the declaration of block-scope objects, and of
 `static constexpr` data members. Pointer and reference operators may follow
 it. The deduced type is the one that a function template would deduce for a
 parameter declared that way ([temp.deduct.call]): without a reference, arrays
@@ -21,7 +21,12 @@ stay explicit gaps.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
-from pcc.frontends.cpp.types import ConstType, ReferenceType, pointer_type, qualify_const, unqualified
+from pcc.frontends.cpp.types import (
+    ConstType, ReferenceType, array_type, const_qualified, pointer_type, qualify_const, qualify_volatile, unqualified,
+    volatile_qualified,
+)
+
+_QUALIFIERS = ("const", "volatile")
 
 
 def unsupported(coord, message):
@@ -29,32 +34,33 @@ def unsupported(coord, message):
 
 
 def ahead(parser):
-    """Whether the declaration here starts with `[const] auto`."""
+    """Whether the declaration here starts with `auto` or a cv-qualified one."""
     tokens, index = parser.cursor.tokens, parser.cursor.position
-    while tokens[index].value == "const":
+    while tokens[index].value in _QUALIFIERS:
         index += 1
     return tokens[index].value == "auto"
 
 
 def deduced_type(parser):
-    """Take `[const] auto [const]` and return the type that it stands for."""
-    constant = False
+    """Take `auto` with the qualifiers around it, and return the type that it stands for."""
+    qualifiers = set()
     token = None
-    while parser._peek().value in ("const", "auto"):
+    while parser._peek().value in ("auto", *_QUALIFIERS):
         specifier = parser.cursor.take()
-        if specifier.value == "const":
-            constant = True
+        if specifier.value in _QUALIFIERS:
+            qualifiers.add(specifier.value)
         elif token is not None:
             raise CppDiagnostic("cpp.duplicate-specifier", "duplicate 'auto'", specifier.coord)
         else:
             token = specifier
     if parser.parsing_template or parser.template_function is not None or parser.instantiating_template:
         unsupported(token.coord, "a placeholder type is not implemented in this template definition")
-    dtype = _of_declarators(parser, constant, token.coord)
-    return qualify_const(dtype) if constant else dtype
+    dtype = _of_declarators(parser, qualifiers, token.coord)
+    dtype = qualify_volatile(dtype) if "volatile" in qualifiers else dtype
+    return qualify_const(dtype) if "const" in qualifiers else dtype
 
 
-def _of_declarators(parser, constant, coord):
+def _of_declarators(parser, qualifiers, coord):
     """The type that every declarator here deduces. Nothing is consumed."""
     position, parent = parser.cursor.position, parser.scope
     parser.scope = Scope(parent)
@@ -64,14 +70,14 @@ def _of_declarators(parser, constant, coord):
     try:
         while True:
             operators = []
-            while parser._peek().value in ("*", "&", "&&", "const"):
+            while parser._peek().value in ("*", "&", "&&", *_QUALIFIERS):
                 operators.append(parser.cursor.take().value)
             if parser._peek().kind != "ID":
                 unsupported(parser._peek().coord, "a placeholder type requires a named object here")
             name = parser._identifier()
             parser.scope.declare(Symbol(name.value, "placeholder", name.coord))
             expression = _initializer(parser, name.coord)
-            dtype = deduce(parser, operators, expression, constant, name.coord)
+            dtype = deduce(parser, operators, expression, qualifiers, name.coord)
             if deduced is not None and deduced != dtype:
                 raise CppDiagnostic("cpp.invalid-placeholder",
                                     "the declarators of a placeholder type deduce different types", name.coord)
@@ -115,8 +121,8 @@ def _initializer(parser, coord):
     raise CppDiagnostic("cpp.invalid-placeholder", "a placeholder type requires an initializer", coord)
 
 
-def deduce(parser, operators, expression, constant, coord):
-    """The type of `auto` in `[const] auto operators name = expression`."""
+def deduce(parser, operators, expression, qualifiers, coord):
+    """The type of `auto` in `qualifiers auto operators name = expression`."""
     reference = operators[-1] if operators and operators[-1] in ("&", "&&") else None
     pointers = operators[:-1] if reference else operators
     if any(operator in ("&", "&&") for operator in pointers):
@@ -128,17 +134,27 @@ def deduce(parser, operators, expression, constant, coord):
         from pcc.frontends.cpp.function_pointers import overloaded
         if overloaded(expression) or dtype == "void":
             raise CppDiagnostic("cpp.invalid-placeholder", "this initializer has no type to deduce", coord)
-        if constant and not pointers and isinstance(dtype, ConstType):
-            dtype = dtype.base
+        if not pointers:
+            dtype = _without(dtype, qualifiers)
     for operator in reversed(pointers):
-        if operator == "const":
+        if operator in _QUALIFIERS:
             continue
         if not pointer_type(unqualified(dtype)):
             raise CppDiagnostic("cpp.invalid-placeholder", "'auto *' requires a pointer", coord)
         dtype = unqualified(dtype).pointee
-    if reference == "&&" and not pointers and not constant and (expression.lvalue or expression.assignment_result):
+    if reference == "&&" and not pointers and not qualifiers and (expression.lvalue or expression.assignment_result):
         return ReferenceType(dtype)
     return dtype
+
+
+def _without(dtype, qualifiers):
+    """[temp.deduct.type]: the type that these qualifiers make `dtype`, as far as it has them."""
+    if not qualifiers or array_type(dtype):
+        return dtype.base if "const" in qualifiers and isinstance(dtype, ConstType) else dtype
+    plain = unqualified(dtype)
+    if volatile_qualified(dtype) and "volatile" not in qualifiers:
+        plain = qualify_volatile(plain)
+    return qualify_const(plain) if const_qualified(dtype) and "const" not in qualifiers else plain
 
 
 def initializer_type(parser, expression, coord):

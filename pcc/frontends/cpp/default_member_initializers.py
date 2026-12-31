@@ -4,11 +4,13 @@ Original tokens are parsed after class completion, before leaving its declaratio
 point. Lowered receiver nodes retain identity; substitution is never by spelling.
 No implicit constructor symbol, inline ownership or exception machinery is added.
 
-A scalar member takes `= value` or a braced list, and an array a braced list.
+A scalar member takes `= value` or a braced list, and an array a braced list. A
+reference takes an object that is no temporary, and its value is the address.
 The tree of a scalar is copied into each constructor. One that makes
 class temporaries, and that of a class member, is bound for each constructor.
 The bodies of a class template's members that the tree calls are requested by
-the constructors that use it ([temp.inst]/3).
+the constructors that use it. In a specialization of a class template the first
+use binds the initializer, and none without one ([temp.inst]/3).
 """
 from copy import deepcopy
 
@@ -17,6 +19,7 @@ from pcc.frontends.cpp.anonymous_unions import default_variant, field as member_
 from pcc.frontends.cpp.classes import element_class, is_class_type
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Symbol
+from pcc.frontends.cpp.reference_members import reference
 from pcc.frontends.cpp.types import PointerType, array_type, unqualified
 
 
@@ -28,7 +31,8 @@ def unsupported(coord):
 def has_initializers(definition):
     return any(getattr(member, 'default_initializer_tokens', None) is not None
                or (element_class(member.dtype) is not None and has_initializers(element_class(member.dtype).definition))
-               for member in definition.members)
+               for member in definition.members) or any(
+        [has_initializers(unqualified(specifier.dtype).definition) for specifier in definition.bases])
 
 
 def collect(parser):
@@ -54,6 +58,15 @@ def _next_declarator(parser, tokens):
         return False
     if all(token.value != '<' for token in tokens):
         return True
+    from pcc.frontends.cpp.template_defaults import opens_arguments
+    opened, start = 0, parser.cursor.position - len(tokens)  # Lists of template arguments.
+    for index, token in enumerate(tokens):
+        if token.value == '<' and opens_arguments(parser, start + index):  # `a < b` compares unless a names a template.
+            opened += 1
+        elif token.value in ('>', '>>'):
+            opened = max(0, opened - len(token.value))
+    if opened:
+        return False
     ahead, index = parser.cursor.tokens, parser.cursor.position + 1
     while ahead[index].value in ('*', '&', 'const'):
         index += 1
@@ -62,11 +75,46 @@ def _next_declarator(parser, tokens):
 
 def bind(parser, definition):
     """Bind in completed class scope, not the scope of any consuming constructor."""
-    from pcc.frontends.cpp.class_arrays import constructed as constructed_array
+    owner = definition.dtype
+    members = [default_variant(member) for member in definition.members
+               if getattr(member, 'default_initializer_tokens', None) is not None]
+    instantiation = getattr(owner, 'instantiation', None)
+    if instantiation is not None and not instantiation.pattern.full_specialization:
+        for member in members:
+            member.awaited_initializer = lambda member=member: _instantiate(parser, definition, instantiation, member)
+    elif members:
+        _bind_members(parser, definition, members)
+
+
+def _instantiate(parser, definition, instantiation, member):
+    from pcc.frontends.cpp.outside_members import own_names
+    from pcc.frontends.cpp.retained_class_templates import enter, leave
+    saved = enter(parser, member.default_initializer_tokens, definition.scope, instantiation.scope,
+                  instantiation.pattern.definition_serial)
+    try:
+        with own_names(instantiation.scope):
+            _bind_members(parser, definition, [member])
+    finally:
+        leave(parser, saved)
+
+
+def _ready(member):
+    """Bind the initializer of `member` if it is one that waits for its first use."""
+    member = default_variant(member)
+    awaited = getattr(member, 'awaited_initializer', None)
+    if awaited is not None:
+        member.awaited_initializer = None
+        try:
+            awaited()
+        except CppDiagnostic:
+            member.awaited_initializer = awaited  # The next use has the same error.
+            raise
+
+
+def _bind_members(parser, definition, members):
+    from pcc.frontends.cpp.arrays import element_type
     from pcc.frontends.cpp.parser import CppToken, TokenCursor
     owner = definition.dtype
-    if not any(getattr(member, 'default_initializer_tokens', None) is not None for member in definition.members):
-        return
     previous = (parser.cursor, parser.scope, parser.member_function, parser.this_symbol,
                 getattr(parser, 'default_initializer_receivers', None), parser.default_initializer_requests)
     context = Symbol('<default-member-initializer>', 'function', owner.coord, dtype='void')
@@ -76,15 +124,12 @@ def bind(parser, definition):
                   c_name=parser._local_projection_name('dmi_this'))
     try:
         parser.scope, parser.member_function, parser.this_symbol = definition.scope, context, this
-        for member in definition.members:
-            tokens = getattr(member, 'default_initializer_tokens', None)
-            if tokens is None:
-                continue
-            member = default_variant(member)
+        for member in members:
+            tokens = member.default_initializer_tokens
             parser.cursor = TokenCursor(tokens + (CppToken('EOF', '', member.coord),))
             parser.default_initializer_receivers, parser.default_initializer_requests = [], []
-            if is_class_type(member.dtype) or constructed_array(member.dtype) or (
-                    array_type(member.dtype) and [token.value for token in tokens if token.value != '='] != ['{', '}']):
+            if is_class_type(element_type(member.dtype)) or array_type(member.dtype) and (
+                    [token.value for token in tokens if token.value != '='] != ['{', '}']):
                 _check_anew(parser, member)
                 continue
             try:
@@ -106,6 +151,8 @@ def _bind_shared(parser, member):
         from pcc.frontends.cpp.arrays import require_trivial_member_array
         require_trivial_member_array(member.dtype, member.coord)
         _array_list(parser)
+    elif reference(member.dtype):
+        member.default_initializer_node = _referent(parser, member)
     elif parser._peek().value == '{':
         from pcc.frontends.cpp.initializers import _lower_scalar, parse_initializer_list
         clauses = parse_initializer_list(parser)
@@ -184,7 +231,7 @@ def _bound_anew(parser, member, this):
     from pcc.frontends.cpp.parser import CppToken, TokenCursor
     owner = member.class_owner
     context = Symbol('<default-member-initializer>', 'function', owner.coord, dtype='void')
-    context.class_owner = owner
+    context.class_owner, context.default_initializer_of = owner, member
     context.method_static = context.method_const = False
     previous = (parser.cursor, parser.scope, parser.member_function, parser.this_symbol,
                 parser.default_initializer_receivers)
@@ -231,6 +278,8 @@ def _scalar_value(parser, member):
     from pcc.frontends.cpp.conversion_functions import converted
     dtype = unqualified(member.dtype)
     parser._accept('=')
+    if reference(dtype):
+        return _referent(parser, member)
     if parser._peek().value == '{':
         from pcc.frontends.cpp.initializers import _lower_scalar, parse_initializer_list
         return _lower_scalar(dtype, parse_initializer_list(parser), parser.types, parser._convert, member.coord)
@@ -239,9 +288,30 @@ def _scalar_value(parser, member):
     return parser._convert(expression, dtype, member.coord)
 
 
+def _referent(parser, member):
+    """The address that `expression` or `{expression}` ahead gives a reference member."""
+    from pcc.frontends.cpp.initializers import parse_initializer_list
+    from pcc.frontends.cpp.reference_members import bound
+    if parser._peek().value == '{':
+        clauses = parse_initializer_list(parser).clauses
+        if len(clauses) > 1 or clauses and not hasattr(clauses[0], 'dtype'):
+            unsupported(member.coord)
+        expression = clauses[0] if clauses else None
+    else:
+        expression = parser._expression()
+    try:
+        return bound(parser, member, expression, member.coord)
+    except CppDiagnostic as error:
+        if error.code == 'cpp.invalid-reference-binding' and expression is not None and not expression.lvalue:
+            # [class.temporary]/6: valid in the list of an aggregate only, which extends its lifetime.
+            unsupported(member.coord)
+        raise
+
+
 def nonthrowing(parser, member):
     """[except.spec]/7: whether no call of this initializer can throw."""
     from pcc.frontends.cpp.exceptions import calls_nonthrowing
+    _ready(member)
     node = getattr(default_variant(member), 'default_initializer_node', None)
     return node is None or calls_nonthrowing(parser, node)
 
@@ -267,6 +337,9 @@ def omitted(member, coord):
 
 def bound_anew(member):
     """Whether each constructor binds the tokens again, because of temporaries that it owns."""
+    if getattr(member, 'awaited_initializer', None) is not None and is_class_type(member.dtype):
+        return True
+    _ready(member)
     return getattr(member, 'default_initializer_anew', False)
 
 

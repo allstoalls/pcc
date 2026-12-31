@@ -31,7 +31,7 @@ tokens form the actual argument, and does not if they form no type.
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure, noted
 from pcc.frontends.cpp.sema import Symbol, retained_serial
 from pcc.frontends.cpp.template_defaults import named_symbol, names_template
-from pcc.frontends.cpp.types import ReferenceType, array_type, pointer_type, unqualified
+from pcc.frontends.cpp.types import ConstType, PointerType, ReferenceType, array_type, pointer_type, unqualified
 
 _OPERATORS = frozenset(("!", "~", "+", "-", "/", "%", "==", "!=", "<=", ">=", "<=>", "||", "?", "|", "^", "<<", ".", "->",
                         "sizeof", "alignof", "noexcept", "decltype", "static_cast", "const_cast",
@@ -42,10 +42,11 @@ _VALUES = ("value", "enumerator", "template-value", "template-constant", "functi
 # What an expression reports when it is not valid for the types of its operands.
 _INVALID_OPERANDS = frozenset("cpp." + name for name in (
     "abstract-class", "ambiguous-conversion", "ambiguous-overload", "const-assignment", "deleted-default-constructor",
-    "deleted-function", "explicit-constructor", "explicit-copy-list", "incomplete-class", "invalid-array-conversion",
+    "deleted-function", "explicit-constructor", "explicit-copy-list", "incomplete-class", "invalid-array-bound",
+    "invalid-array-conversion",
     "invalid-conversion", "invalid-dereference", "invalid-member-access", "invalid-operands",
     "invalid-reference-binding", "invalid-scalar-initializer", "invalid-subscript", "member-access",
-    "narrowing-conversion", "no-matching-function", "no-member", "no-viable-overload", "not-a-class", "not-callable",
+    "member-function-use", "narrowing-conversion", "no-matching-function", "no-member", "no-viable-overload", "not-a-class", "not-callable",
     "not-lvalue", "too-many-initializers", "use-of-deleted-function", "void-value"))
 
 
@@ -63,9 +64,40 @@ def _named(dtype):
     return set(getattr(dtype, "named", ()))
 
 
+def _written_argument(argument, scope):
+    """The tokens of a type argument as a program in `scope` writes it, with the numbers of its parameters, or None."""
+    if isinstance(getattr(argument, "index", None), int):
+        return argument.index,
+    if isinstance(argument, str):
+        return tuple(argument.split())
+    if getattr(argument, "cpp_template_id_pattern", False):
+        name = argument.symbol.name
+        items = [_written_argument(item, scope) for item in argument.arguments]
+        if None in items or scope.lookup(name) is not argument.symbol:
+            return None
+        written = [name, "<"]
+        for index, item in enumerate(items):
+            written += (",", *item) if index else item
+        return (*written, ">")
+    if isinstance(argument, PointerType) and not argument.restricted or (
+            isinstance(argument, ReferenceType) and not argument.rvalue):
+        inner = _written_argument(argument.pointee if isinstance(argument, PointerType) else argument.referent, scope)
+        return None if inner is None else (*inner, "*" if isinstance(argument, PointerType) else "&")
+    if isinstance(argument, ConstType):
+        inner = _written_argument(argument.base, scope)
+        return None if inner is None else (*inner, "const") if isinstance(argument.base, PointerType) else ("const", *inner)
+    return None
+
+
+def _single_brackets(key):
+    return [part for item in key for part in ((">", ">") if item == ">>" else (item,))]
+
+
 def invalid_expression(error):
     """[temp.deduct]/8: whether the tokens form no valid expression, and not a definition instantiated on the way."""
-    return error.code in _INVALID_OPERANDS and "while instantiating" not in error.message
+    # [temp.dep.candidate]: lookup at the instantiation can also find no function for the name of a call.
+    return ((error.code in _INVALID_OPERANDS or getattr(error, "unfound_call", False))
+            and "while instantiating" not in error.message)
 
 
 class _Retained:
@@ -98,6 +130,22 @@ class _Retained:
                 key.append(index)
                 named.add(index)
         self.key, self.named = tuple(key), frozenset(named)
+
+    def stands_for(self, arguments, other):
+        """Whether the tokens with these arguments, which name parameters of `other`, are its tokens (partial ordering)."""
+        key = []
+        for position, part in enumerate(self.key):
+            if not isinstance(part, int):
+                key.append(part)
+                continue
+            before, after = ((self.key[index] if 0 <= index < len(self.key) else "") for index in (position - 1, position + 1))
+            written = _written_argument(arguments[part], other.scope)
+            # Only a whole operand keeps its meaning: `const T` for a pointer T is not `const U *`.
+            if written is None or len(written) > 1 and written[-1] != ">" and (
+                    before not in ("<", ",", "(") or after not in (">", ">>", ",", ")", "*") or written[-1] == after == "&"):
+                return False
+            key.extend(written)
+        return _single_brackets(key) == _single_brackets(other.key)
 
     def private_name(self):
         """A type name for the symbol of an internal function, unique to the tokens.
@@ -202,7 +250,9 @@ class NonDeducedArgument(_Retained):
             self._require_members(arguments)
             return self._parse(arguments, lambda parser: parser._template_type_argument(
                 partial_pattern=False, class_argument=True, function_type_allowed=True))
-        except SubstitutionFailure:
+        except SubstitutionFailure as error:
+            if error.code == "cpp.incomplete-class":
+                self.parser.undefined_in_substitution += 1
             return None
 
     def _require_members(self, arguments):
@@ -234,20 +284,63 @@ class RetainedArgument(_Retained):
     def value(self, arguments, dtype):
         """The argument for a parameter of type `dtype`."""
         from pcc.frontends.cpp.function_arguments import converted_argument
+        from pcc.frontends.cpp.object_arguments import require_operand
 
         def parse(parser):
             parser.constant_manifest = 1
             from pcc.frontends.cpp.lowered_unit import constant_argument
             expression = constant_argument(parser, parser._expression, self.coord)
-            parser._require_value(expression)
+            require_operand(parser, expression)
             return converted_argument(expression, dtype, parser.types, self.coord)
         value = self._parse(arguments, parse)
         return self if value is None else value
 
 
+class RetainedBound(RetainedArgument):
+    """The bound of an array in a signature."""
+
+    note = "in an array bound of a signature"
+
+    def extent(self, arguments):
+        """The number of elements, or this bound while a parameter that it names is unknown. [temp.deduct]/8: positive."""
+        from pcc.frontends.cpp.arrays import make_array_type
+        from pcc.frontends.cpp.lowered_unit import constant_argument
+
+        def parse(parser):
+            parser.constant_manifest = 1
+            bound = constant_argument(parser, parser._expression, self.coord)
+            return make_array_type("char", bound, parser.types, self.coord).bound
+        extent = self._parse(arguments, parse)
+        return self if extent is None else extent
+
+
+class ConvertedParameter(RetainedArgument):
+    """A value parameter as the argument for a parameter of another type.
+
+    [temp.deduct.type]/17: nothing is deduced from it.
+    """
+    cpp_converted_parameter = True
+
+    def __init__(self, parser, parameter, coord):
+        from pcc.frontends.cpp.parser import CppToken
+        # The parameters are declared again, outside the scope that declares them here.
+        scope = around = parser.scope
+        while around is not None:
+            if getattr(around.names.get(parameter.name), "template_parameter", None) is parameter:
+                scope = around.parent
+            around = around.parent
+        super().__init__(parser, (CppToken("ID", parameter.name, coord), CppToken("EOF", "", coord)), (parameter,), scope)
+
+    def _parse(self, arguments, parse):
+        index = self.parameters[0].index
+        return super()._parse(arguments[index:index + 1], parse)
+
+
 def holds_tokens(dtype):
     """The part of this signature type that has no encoding in a symbol name, or None."""
-    from pcc.frontends.cpp.templates import _innermost
+    from pcc.frontends.cpp.templates import _innermost, retained_bound
+    if retained_bound(dtype) is not None:
+        return retained_bound(dtype)
     dtype = _innermost(dtype)
     if (getattr(dtype, "cpp_retained_type", False) or getattr(dtype, "cpp_retained_argument", False)
             or getattr(dtype, "cpp_omitted_default", False)):
@@ -275,12 +368,18 @@ def here(parser):
 
 
 def _decltype_names(parser, parameters):
-    """Whether the `decltype` at the cursor names one of these parameters."""
+    """Whether the `decltype` at the cursor names one of these parameters, or a function parameter with their types."""
     from pcc.frontends.cpp.retained_templates import attribute_end
+    from pcc.frontends.cpp.templates import dependent
     names = {parameter.name for parameter in parameters}
     start = parser.cursor.position
-    return any(token.kind == "ID" and token.value in names
-               for token in parser.cursor.tokens[start:attribute_end(parser.cursor.tokens, start)])
+    for token in parser.cursor.tokens[start:attribute_end(parser.cursor.tokens, start)]:
+        if token.kind != "ID":
+            continue
+        symbol = parser.scope.lookup(token.value)
+        if token.value in names or getattr(symbol, "signature_operand", None) is not None and dependent(symbol.dtype):
+            return True
+    return False
 
 
 def argument_here(parser):
@@ -291,9 +390,9 @@ def argument_here(parser):
         if bound is not None and bound.kind == "retained-argument" and following in (",", ">", ">>"):
             parser.cursor.take()
             return bound.retained_argument
-    if parser.signature_parameters is None:
+    if parser.signature_parameters is None and not parser.partial_template_patterns:
         return None
-    parameters, scope = parser.signature_parameters[:2]
+    parameters, scope = (parser.signature_parameters or parser.partial_template_patterns)[:2]
     reader = _Reader(parser, parameters)
     start = parser.cursor.position
     (after, half), _, _ = reader._argument((start, 0))
@@ -305,11 +404,30 @@ def argument_here(parser):
     return _in_encoding(parser, kept, scope)
 
 
+def bound_here(parser):
+    """The array bound at the cursor that is an expression over the parameters, or None. `N` alone can be deduced."""
+    parameters, scope, *operands = parser.signature_parameters or parser.partial_template_patterns
+    reader = _Reader(parser, parameters)
+    start, tokens = parser.cursor.position, parser.cursor.tokens
+    end, depth = start, 0
+    while tokens[end].kind != "EOF" and (depth or tokens[end].value != "]"):
+        depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(tokens[end].value, 0)
+        end += 1
+    if end - start < 2 or not any([
+            reader._parameter(index) is not None or tokens[index].value in reader.operands
+            and tokens[index - 1].value not in (".", "->", ":", "::") for index in range(start, end)]):
+        return None
+    parser.cursor.position = end
+    return _in_encoding(parser, RetainedBound(parser, tokens[start:end], parameters, scope, operands), scope)
+
+
 def partial_argument_here(parser):
     """The non-deduced type argument at the cursor of a partial specialization, or None.
 
     [temp.deduct.type]/5: nothing is deduced from `typename T::name` or a
-    `decltype`. An alias template names its type-id, which can hold either.
+    `decltype`. An alias template names its type-id, which can hold either. A
+    class template-id with such an argument is read again argument by argument
+    if the others do not give all parameters: `K<typename T::type, n>` gives n.
     """
     patterns = parser.partial_template_patterns
     if not patterns:
@@ -321,7 +439,7 @@ def partial_argument_here(parser):
     # The token that ends the argument, which can be a half of `>>`.
     end = after[0] - (0 if after[1] else 1)
     argument = tokens[start:end]
-    if not named or not any(
+    if not named or parser.partial_template_ids and reader.is_class_template_id(start, after) or not any(
             token.value in ("typename", "decltype") or token.kind == "ID" and tokens[index + 1].value == "<"
             and (_hides_parameters(named_symbol(parser, index))
                  or reader.parameter_id and _drops_argument(named_symbol(parser, index)))
@@ -408,16 +526,20 @@ class _Reader:
     def __init__(self, parser, parameters):
         self.parser, self.tokens = parser, parser.cursor.tokens
         self.names = {parameter.name: parameter for parameter in parameters if parameter.name}
+        # The function parameters that a trailing result type can name.
+        self.operands = {operand.name for operand in (parser.signature_parameters or ())[2:]
+                         if operand is not None and _named(operand.dtype)}
         self.needs_arguments = False
         # Whether an argument is a template-id of a template template parameter.
         self.parameter_id = False
         # Whether the last specifier is `C<...>` for a class template C.
         self.class_template_id = False
+        self.named_template = None  # The template that the last specifier `C<...>` names.
 
     def specifier(self, index):
         from pcc.frontends.cpp.parser import _KEYWORDS
         tokens = self.tokens
-        self.class_template_id = False
+        self.class_template_id, self.named_template = False, None
         if tokens[index].value == "decltype":
             from pcc.frontends.cpp.retained_templates import attribute_end
             end = attribute_end(tokens, index)
@@ -427,9 +549,12 @@ class _Reader:
                 return end, 0
         typename = tokens[index].value == "typename"
         index += typename
-        parameter, depth, position = None, 0, (self._separator(index), 0)
+        parameter, depth, position, unknown = None, 0, (self._separator(index), 0), False
         while True:
-            index = position[0] + (tokens[position[0]].value == "template")
+            member_template = tokens[position[0]].value == "template"
+            index = position[0] + member_template
+            if member_template and unknown:
+                self.needs_arguments = True  # `C<T>::template X<int>` is a member template of an unknown class.
             token = tokens[index]
             if position[1] or token.kind != "ID" or token.value in _KEYWORDS:
                 return None
@@ -438,6 +563,7 @@ class _Reader:
             position, depth = (index + 1, 0), depth + 1
             if tokens[index + 1].value == "<" and names_template(self.parser, index):
                 position, named = self._list(index + 1)
+                unknown = unknown or named
                 if parameter is not None or named and self._alias_of_expression(index):
                     self.needs_arguments = True
             following = position[0] if position[1] else self._separator(position[0])
@@ -447,10 +573,17 @@ class _Reader:
         if parameter is not None and depth > 2:
             self.needs_arguments = True
         if parameter is None and not typename and position[0] != index + 1:
-            symbol = named_symbol(self.parser, index)
+            symbol = self.named_template = named_symbol(self.parser, index)
             self.class_template_id = (symbol is not None and symbol.kind == "class-template"
                                       and not symbol.dtype.variadic)
         return position
+
+    def is_class_template_id(self, start, after):
+        """Whether the argument from `start` to `after` is `C<...>` for a class template C."""
+        position = self.specifier(start)
+        symbol = None if position is None else self.named_template
+        return symbol is not None and symbol.kind == "class-template" and after == (
+            (position[0], 1) if self.tokens[position[0]].value == ">>" and not position[1] else (position[0] + 1, 0))
 
     def _separator(self, index):
         """The index after the `::` at `index`, or `index`."""
@@ -476,11 +609,13 @@ class _Reader:
 
     def _argument(self, position):
         tokens, first = self.tokens, position[0]
-        depth, expression, named = 0, False, False
+        depth, expression, named, type_name = 0, False, False, False
         while True:
             index, half = position
             token = tokens[index]
             value = ">" if half else token.value
+            after_type, type_name = type_name, value == "typename" or type_name and (
+                token.kind == "ID" or value in (":", "::", "<"))  # [temp.res]/3: the name after `typename` is a type.
             if token.kind == "EOF" or not depth and value in (",", ">", ">>"):
                 if expression and named:
                     self.needs_arguments = True
@@ -499,12 +634,12 @@ class _Reader:
                 expression = expression or self._value_of_list(index - 1, position, tokens[first].value)
                 continue
             if value in ("(", "["):
-                expression = expression or value == "(" and self._parenthesized_value(first, index)
+                expression = expression or value == "(" and self._parenthesized_value(first, index, after_type)
                 depth += 1
             elif value in (")", "]", "}"):
                 depth -= 1
             elif value in ("*", "&", "&&"):
-                expression = expression or self._operand(index - 1, first)
+                expression = expression or not after_type and self._operand(index - 1, first)
             elif value in _OPERATORS or value in ("<", ">", ">>"):
                 expression = True
                 depth += value == "{"
@@ -513,6 +648,9 @@ class _Reader:
                 self.parameter_id = self.parameter_id or tokens[index + 1].value == "<"
                 if self._separator(index + 1) != index + 1 and tokens[index - 1].value != "typename":
                     expression = True  # [temp.res]/3: `T::name` is a value.
+            elif token.kind == "ID" and token.value in self.operands and tokens[index - 1].value not in (
+                    ".", "->", ":", "::"):
+                named = True
 
     def _alias_of_expression(self, index):
         """Whether the alias template at `index` gives a type that is formed from an expression."""
@@ -527,11 +665,11 @@ class _Reader:
         symbol = named_symbol(self.parser, name)
         return symbol is None or symbol.kind not in ("class-template", "alias-template", "type")
 
-    def _parenthesized_value(self, first, index):
+    def _parenthesized_value(self, first, index, after_type):
         tokens = self.tokens
         if index == first:
             return tokens[index + 2].value != ")"  # `(N)` is the parameter itself.
-        if tokens[index - 1].kind == "ID" and self._operand(index - 1, first):
+        if tokens[index - 1].kind == "ID" and not after_type and self._operand(index - 1, first):
             return True
         from pcc.frontends.cpp.member_pointers import ahead as member_pointer_ahead
         if tokens[index + 1].value in (")", "*", "&", "&&") or member_pointer_ahead(self.parser, index + 1):
@@ -559,4 +697,10 @@ def type_id_names_expression(parser, index, pattern):
         return True
     while parser.cursor.tokens[index].value in ("const", "volatile"):
         index += 1
-    return ahead(parser, index, pattern.parameters)
+    parameters = pattern.parameters
+    if pattern.variadic and pattern.pack_name:
+        from pcc.frontends.cpp.templates import TypeParameter, ValueParameter
+        position = len(parameters)
+        parameters = (*parameters, TypeParameter(position, pattern.pack_name, pattern.coord) if pattern.pack_type is None
+                      else ValueParameter(position, pattern.pack_name, pattern.pack_type, pattern.coord))
+    return ahead(parser, index, parameters)

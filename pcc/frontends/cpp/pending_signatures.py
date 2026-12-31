@@ -12,15 +12,20 @@ same class defines later. Its body is bound when the whole class is complete.
 [temp.inst]/2,3: completing a specialization declares its functions and does not
 define them. A base class can so define members and friends with values of the
 class that derives from it, whose definition is being read. They are declared
-when that class is complete.
+when that class is complete. The definition of a member outside its class
+template, for one specialization, is also read then.
+
+A specialization such as `optional<S>` in the signature of a function that S
+itself declares can have a member of S. It is so completed after S, where the
+bodies are bound, or by a call.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.types import unqualified
+from pcc.frontends.cpp.types import ArrayType, function_type, unqualified
 
 
 class AwaitedClass(CppDiagnostic):
-    """A friend definition uses a class whose definition is being read."""
+    """A definition uses a class that is not complete, and can be read again when it is."""
 
     def __init__(self, awaited, coord):
         super().__init__("cpp.incomplete-class", "incomplete class '" + awaited.name + "'", coord)
@@ -28,6 +33,7 @@ class AwaitedClass(CppDiagnostic):
 
 
 def _incomplete(symbol):
+    """The first class in the signature of a function that is not complete, or None."""
     from pcc.frontends.cpp.classes import is_class_type
     for dtype in (symbol.dtype, *symbol.parameters):
         dtype = unqualified(dtype)
@@ -36,23 +42,88 @@ def _incomplete(symbol):
     return None
 
 
+def await_class(parser, dtype, coord):
+    """Postpone the definition ahead, of a member outside its class template, until this class is complete."""
+    from pcc.frontends.cpp.classes import being_completed, is_class_type
+    dtype = unqualified(dtype)
+    if (parser.kept_definition is not None and is_class_type(dtype) and not dtype.complete
+            and (being_completed(dtype) or getattr(dtype, "complete_layout", None) is None)):
+        raise AwaitedClass(dtype, coord)
+
+
+def awaited_argument(dtype, *, declared=False):
+    """A class whose definition is being read and that an object of this incomplete specialization can hold, or None.
+
+    A function that is only `declared` can also await the definition of any other class.
+    """
+    from pcc.frontends.cpp.classes import is_class_type
+    dtype, seen = unqualified(dtype), []
+    pending = list(dtype.template_arguments) if is_class_type(dtype) and _instantiable(dtype) else []
+    while pending:
+        argument = unqualified(pending.pop())
+        if isinstance(argument, ArrayType):
+            pending.append(argument.element)
+        elif function_type(argument):
+            pending.extend((argument.result, *argument.parameters))
+        if not is_class_type(argument) or argument.complete or any([other is argument for other in seen]):
+            continue
+        seen.append(argument)
+        if _instantiable(argument):
+            pending.extend(argument.template_arguments)
+        elif declared or _being_read(argument):
+            return argument
+    return None
+
+
+def _being_read(dtype):
+    """Whether the definition of the class, or of a class around it that can still define it, is being read."""
+    from pcc.frontends.cpp.classes import being_completed
+    while dtype is not None:
+        if being_completed(dtype):
+            return True
+        dtype = getattr(dtype.declaration_scope, "class_type", None)
+    return False
+
+
+def require_template_operand(dtype, coord):
+    """[dcl.fct.def.general]/2 for the definition of a member template: the class of its result or of a parameter.
+
+    A class that depends on a template parameter, a specialization that a use can
+    complete and a class whose definition is being read can still be complete later.
+    """
+    from pcc.frontends.cpp.classes import is_class_type
+    dtype = unqualified(dtype)
+    if (is_class_type(dtype) and not dtype.complete and getattr(dtype, "template_arguments", None) is None
+            and getattr(dtype, "complete_layout", None) is None and not _being_read(dtype)):
+        raise CppDiagnostic("cpp.incomplete-class", "incomplete class '" + dtype.name + "'", coord)
+
+
+def _instantiable(dtype):
+    """Whether this is a specialization that a use can complete."""
+    from pcc.frontends.cpp.classes import being_completed
+    return (not dtype.complete and getattr(dtype, "complete_layout", None) is not None and not being_completed(dtype)
+            and getattr(dtype, "template_arguments", None) is not None)
+
+
 def later_member(parser, dtype, member_definition):
     """Whether the member function that is defined ahead can await this incomplete class."""
     from pcc.frontends.cpp.classes import being_completed
     return (member_definition is not None and parser._peek().value == "{"
-            and (dtype.declaration_scope is member_definition.scope or being_completed(dtype)))
+            and (dtype.declaration_scope is member_definition.scope or being_completed(dtype)
+                 or awaited_argument(dtype) is not None))
 
 
 class DeferredDefinition:
     """The rest of an in-class function definition that awaits a member class."""
 
     def __init__(self, parser, definition, symbol, scope, parameter_symbols, parameters):
-        from pcc.frontends.cpp.inline_constructors import collect_body
+        from pcc.frontends.cpp.inline_constructors import collect_body, collect_definition
         from pcc.frontends.cpp.inline_methods import own_definition
         own_definition(symbol)
         self.definition, self.symbol, self.scope = definition, symbol, scope
         self.parameter_symbols, self.parameters = parameter_symbols, parameters
-        self.body = collect_body(parser)
+        self.constructor = getattr(symbol, "constructor", False)
+        self.body = collect_definition(parser) if self.constructor else collect_body(parser)
         self.late = False  # Whether the class that defines the function is complete already.
         symbol.awaiting_definition = self
         definition.awaiting_definitions.append(symbol)
@@ -64,6 +135,8 @@ class DeferredDefinition:
         from pcc.frontends.cpp.sema import Symbol
         from pcc.frontends.cpp.members import object_pointer_type
         symbol, coord = self.symbol, self.symbol.coord
+        if self.constructor:
+            return self._constructor(parser)
         names = ["__pcc_cpp_unnamed_" + str(index) if parameter is None else parameter.c_name
                  for index, parameter in enumerate(self.parameter_symbols)]
         this = None if getattr(symbol, "method_static", False) else Symbol(
@@ -71,9 +144,30 @@ class DeferredDefinition:
         declaration = _declaration(parser, symbol, names, self.parameter_symbols, this)
         method = DeferredMethod(symbol, symbol.dtype, self.scope, self.parameter_symbols, declaration, this, self.body, coord)
         self.definition.inline_methods.append(method)
+        self._add(parser, method)
         if self.late:
-            self.definition.dtype.instantiation.add(parser, self.definition, method)
-        symbol.awaiting_definition = None
+            if getattr(symbol, "method_virtual", False):
+                from pcc.frontends.cpp.class_template_members import request_body
+                request_body(parser, symbol, coord, table_use=True)
+        return declaration
+
+    def _add(self, parser, pending):
+        self.symbol.awaiting_definition = None
+        if self.late:
+            self.definition.dtype.instantiation.add(parser, self.definition, pending)
+
+    def _constructor(self, parser):
+        from pcc.frontends.cpp.constructors import _declaration as declare_constructor, _require_value_parameter
+        from pcc.frontends.cpp.classes import is_class_type
+        from pcc.frontends.cpp.inline_constructors import DeferredConstructor
+        symbol = self.symbol
+        for dtype in filter(is_class_type, self.parameters):
+            _require_value_parameter(parser, symbol.class_owner, dtype, symbol.coord, used=True)
+        declaration, this = declare_constructor(
+            parser, symbol, list(zip(self.parameter_symbols, self.parameters)), self.parameter_symbols, True)
+        pending = DeferredConstructor(symbol, self.scope, declaration, this, self.body, symbol.coord)
+        self.definition.inline_constructors.append(pending)
+        self._add(parser, pending)
         return declaration
 
 
@@ -84,7 +178,12 @@ def require_definitions(definition):
         if symbol.awaiting_definition is not None:
             awaited = _incomplete(symbol)
             instantiated = getattr(definition.dtype, "instantiation", None) is not None
-            if instantiated and (awaited is None or being_completed(awaited)):
+            while not instantiated and awaited is not None and _instantiable(awaited) and awaited_argument(awaited) is None:
+                awaited.complete_layout(symbol.coord)
+                awaited = _incomplete(symbol)
+            if awaited is None and symbol.awaiting_definition is None:
+                continue
+            if instantiated and (awaited is None or being_completed(awaited) or _instantiable(awaited)):
                 symbol.awaiting_definition.late = True  # The class that is read now, or the one around this one.
                 continue
             if awaited is None:
@@ -104,6 +203,16 @@ def defer(symbol):
         awaited.append(symbol)
 
 
+def when_complete(symbol, action):
+    """Run `action` when the classes of the signature are complete, which can be now. Returns whether it ran."""
+    awaited = _incomplete(symbol)
+    if awaited is None:
+        action()
+    else:
+        awaited.awaiting_prototypes.append((symbol, action))
+    return awaited is None
+
+
 def declarations(parser, dtype):
     """The C declarations of the functions that awaited this class, which is complete now."""
     functions, dtype.awaiting_functions = dtype.awaiting_functions, []
@@ -111,15 +220,24 @@ def declarations(parser, dtype):
     for symbol in functions:
         if _incomplete(symbol) is not None:
             defer(symbol)
-        elif symbol.awaiting_definition is not None:
-            found.append(symbol.awaiting_definition.declaration(parser))
-        else:
-            found.append(_declaration(parser, symbol))
+            continue
+        found.append(_declaration(parser, symbol) if symbol.awaiting_definition is None
+                     else symbol.awaiting_definition.declaration(parser))
+        if getattr(symbol, "method_virtual", False):
+            symbol.virtual_prototype = found[-1]
+    prototypes, dtype.awaiting_prototypes = dtype.awaiting_prototypes, []
+    for symbol, action in prototypes:
+        when_complete(symbol, action)
     friends, dtype.awaiting_friends = dtype.awaiting_friends, []
     if friends:
         from pcc.frontends.cpp.friend_functions import declare_one
         for definition, item in friends:
             declare_one(parser, definition, item, found)
+    outside, dtype.awaiting_outside = dtype.awaiting_outside, []
+    if outside:
+        from pcc.frontends.cpp.outside_members import define
+        for instantiation, definition in outside:
+            define(parser, instantiation, definition)
     return found
 
 
@@ -132,6 +250,12 @@ def _declaration(parser, symbol, names=None, parameter_symbols=None, this=None):
     from pcc.frontends.cpp.empty_values import split_parameters
     from pcc.frontends.cpp.members import object_pointer_type
     coord, owner = symbol.coord, getattr(symbol, "class_owner", None)
+    if getattr(symbol, "constructor", False):
+        from pcc.frontends.cpp.constructors import _declaration as declare_constructor, _require_value_parameter
+        for dtype in filter(is_class_type, symbol.parameters):
+            _require_value_parameter(parser, owner, dtype, coord, used=True)
+        return declare_constructor(parser, symbol, [(None, dtype) for dtype in symbol.parameters],
+                                   [None] * len(symbol.parameters), False)[0]
     indirect = is_class_type(symbol.dtype) and classify_result(parser, symbol.dtype, coord) == "indirect"
     for index, dtype in enumerate((symbol.dtype, *symbol.parameters)):
         if is_class_type(dtype) and not (indirect and not index) and not available(

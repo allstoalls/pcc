@@ -107,8 +107,6 @@ INVALID = (
 )
 GAPS = (
     ('#include <functional>\nint f(int, int); auto g = std::bind(f, std::placeholders::_1, 2);', 'cpp.not-a-namespace'),
-    ('#include <functional>\nstruct S { int f(); }; int g(S &s) { return std::invoke(&S::f, std::ref(s)); }', 'cpp.no-viable-overload'),
-    ('#include <functional>\nstruct S { int n; }; int g(S &s) { return std::invoke(&S::n, s); }', 'cpp.unsupported.member-pointers'),
 )
 
 

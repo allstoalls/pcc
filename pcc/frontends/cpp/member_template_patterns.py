@@ -20,6 +20,9 @@ def _lookup(expression, operator, token):
                                 'a member of an array element is not implemented in a Pattern', token.coord)
         if dependent(pointer) and not isinstance(pointer, PointerType):
             return None, None
+        if isinstance(pointer, ClassType):
+            raise CppDiagnostic('cpp.unsupported.member-templates',
+                                'a call of operator-> is not implemented in a Pattern', token.coord)
         if not isinstance(pointer, PointerType):
             raise CppDiagnostic('cpp.invalid-member-access', 'arrow requires a class pointer', token.coord)
         dtype = pointer.pointee

@@ -14,7 +14,7 @@ from itertools import product
 
 from pcc.frontends.cpp.diagnostics import CppDiagnostic, SubstitutionFailure
 from pcc.frontends.cpp.pack_expansion import Expansion, Group, clauses, ellipsis, read, tokens_of, unsupported
-from pcc.frontends.cpp.parameter_packs import balanced_end, header_end
+from pcc.frontends.cpp.parameter_packs import balanced_end, class_body, header_end
 from pcc.frontends.cpp.template_ordering import template_id
 from pcc.frontends.cpp.types import (
     ArrayType, ConstType, FunctionType, MemberPointerType, PointerType, ReferenceType, VolatileType,
@@ -43,17 +43,14 @@ def parse(parser, member_definition=None):
     parser.cursor.position = end + 1
     path = parse_qualified_name(parser.cursor, parser._identifier, reject_template_ids=False)
     name = path.identifier
-    while tokens[end].value not in ("{", ";") and tokens[end].kind != "EOF":
-        end += 1
-    if tokens[end].value != "{":
-        unsupported(name.coord, "a partial specialization without a definition is not implemented")
+    end = class_body(tokens, end)
     primary = (named_template(parser, parser.scope, path)
                if path.global_scope or len(path.parts) > 1 or name.value not in parser.scope.names
                else parser.scope.names[name.value])
     if primary is None or primary.kind != "class-template":
         raise CppDiagnostic("cpp.unsupported.class-templates",
                             "partial class template requires its primary declaration in this namespace", name.coord)
-    parser.cursor.position = balanced_end(tokens, end)
+    parser.cursor.position = balanced_end(tokens, end) if tokens[end].value == "{" else end
     parser._expect(";")
     PartialPack(parser, primary, tokens[start - 1:parser.cursor.position], member_definition).declare()
 
@@ -125,12 +122,23 @@ class PartialPack:
         from pcc.frontends.cpp.templates import type_key
         self.identity = tuple(map(type_key, self.canonical.partial_arguments)), self.canonical.pack_elements
         partials = self.primary.dtype.partial_patterns
-        if any([getattr(other, "identity", None) == self.identity for other in partials]):
-            raise CppDiagnostic("cpp.redeclaration", "duplicate class template partial specialization", self.name.coord)
+        for index, other in enumerate(partials):
+            if getattr(other, "identity", None) == self.identity:
+                if self.defines and other.defines:
+                    raise CppDiagnostic("cpp.redeclaration", "duplicate class template partial specialization",
+                                        self.name.coord)
+                if not self.defines:
+                    return
+                partials[index] = self
         from pcc.frontends.cpp.class_template_partials import declared, match, require_unused
         require_unused(self.parser, self.primary, lambda arguments: any([
             match(variant, arguments) is not None for variant in self.variants(arguments)]), self.name.coord)
         declared(self.parser, self.primary, self, self.name.coord)
+
+    @property
+    def defines(self):
+        """Whether a class body follows the arguments."""
+        return any([isinstance(item, Group) and item.kind == "{" for item in self.rest])
 
     def _bind(self, lengths):
         """The partial specialization with these numbers of elements."""
@@ -149,6 +157,21 @@ class PartialPack:
         variant.definition_serial, variant.pack_elements = self.serial, frozenset(expansion.elements)
         return variant
 
+    def _matches(self, lengths, arguments):
+        """Whether the arguments are of the partial specialization with these lengths, whatever its body is."""
+        from pcc.frontends.cpp.class_template_partials import match
+        rest = self.rest
+        for body, item in enumerate(rest):
+            if isinstance(item, Group) and item.kind == "{":
+                self.rest = [Group(item.opening, [], item.closing), *rest[body + 1:]]
+                break
+        try:
+            return match(self._bind(lengths), arguments) is not None
+        except SubstitutionFailure:
+            return False
+        finally:
+            self.rest = rest
+
     def variants(self, arguments):
         """The variants that can match these arguments."""
         found = {"<": set(), "(": set()}
@@ -160,7 +183,7 @@ class PartialPack:
                 if others is None:
                     lengths.update(range(max(found["<"] | found["("], default=-1) + 1))
                 else:
-                    lengths.update([length - others for length in ([len(arguments)] if top else found[bracket])])
+                    lengths.update([length - others for length in ([len(arguments)] if top else found.get(bracket, ()))])
             candidates.append(sorted([length for length in lengths if length >= 0]))
         for lengths in product(*candidates):
             if lengths not in self.variants_by_length:
@@ -170,6 +193,10 @@ class PartialPack:
                     # An argument that names no parameter with these lengths
                     # is no type, so nothing matches (`void_t<typename C<P...>::type>`).
                     self.variants_by_length[lengths] = None
+                except CppDiagnostic as error:
+                    if error.code != "cpp.invalid-pack" or self._matches(lengths, arguments):
+                        raise
+                    continue  # An expansion in the class takes two packs whose lengths differ.
             if self.variants_by_length[lengths] is not None:
                 yield self.variants_by_length[lengths]
 

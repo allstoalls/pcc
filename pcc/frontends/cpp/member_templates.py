@@ -7,7 +7,7 @@ only specialization and emission are deferred to the shared instance owner.
 """
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.sema import Scope, Symbol
-from pcc.frontends.cpp.templates import signature_key
+from pcc.frontends.cpp.templates import same_signature
 
 
 def declare_member_template(definition, symbol, const=False, outside=False, static=False):
@@ -23,7 +23,8 @@ def declare_member_template(definition, symbol, const=False, outside=False, stat
         raise CppDiagnostic('cpp.redeclaration', 'member template conflicts with a member', symbol.coord)
     if group is not None:
         for previous in group.overloads:
-            if previous.used_member is not None or not previous.template_parameters or signature_key(previous) != signature_key(symbol):
+            if previous.used_member is not None or not previous.template_parameters or not same_signature(
+                    previous, symbol):
                 continue
             if previous.variadic != symbol.variadic:
                 continue

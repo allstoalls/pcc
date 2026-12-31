@@ -83,7 +83,6 @@ INVALID = (
     'struct L; struct S { L get() { return *p; } L *p; }; struct L { int v; };',
 )
 GAPS = (
-    ('struct S { struct L; virtual L get(int a) { return {a}; } struct L { int v; }; };', 'cpp.unsupported.virtual-functions'),
     ('struct S { struct L; int k; S(L a) : k(a.v) {} struct L { int v; }; };', 'cpp.unsupported.class-value-abi'),
     ('struct O { struct L; struct M { L get(int a) { return {a}; } }; struct L { int v; }; };', 'cpp.unsupported.class-value-abi'),
 )

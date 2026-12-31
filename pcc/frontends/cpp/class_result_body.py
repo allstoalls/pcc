@@ -37,19 +37,21 @@ def finish_body(body, constructed_returns, coord):
         if in_statement_expression and isinstance(node, c_ast.Return):
             raise CppDiagnostic('cpp.unsupported.class-result-control-flow',
                                 'return from a statement expression has no completion proof', node.coord)
-        if isinstance(node, (c_ast.Goto, c_ast.Label)):
-            raise CppDiagnostic('cpp.unsupported.class-result-control-flow',
-                                'class result goto/label completion is not proven', node.coord)
         if isinstance(node, c_ast.Return) and id(node) not in allowed:
             raise CppDiagnostic('cpp.unsupported.class-result-construction',
                                 'a class result return lacks successful destination construction', node.coord)
         for _, child in node.children():
             check(child, in_statement_expression)
+    def labeled(node):
+        return isinstance(node, c_ast.Label) or any(labeled(child) for _, child in node.children())
     def terminates(node):
         if isinstance(node, c_ast.Return):
             return id(node) in allowed
         if isinstance(node, c_ast.Compound):
-            return any(terminates(item) for item in (node.block_items or ()))
+            items = list(node.block_items or ())
+            # A jump can reach what follows a label, whatever is before it.
+            start = max((index for index, item in enumerate(items) if labeled(item)), default=0)
+            return any(terminates(item) for item in items[start:])
         if isinstance(node, c_ast.If):
             return node.iffalse is not None and terminates(node.iftrue) and terminates(node.iffalse)
         return False

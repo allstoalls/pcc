@@ -124,6 +124,9 @@ CASES = (
     ('outer-alias-despite-different-class-alias',
      'struct S{using Alias=int;int n;S(int);};S::S(int n):n(n){}using Alias=S;'
      'int cpp_test_entry(){long long raw[4];S*p=new(raw)S(42);int n=p->n;p->~Alias();return n;}'),
+    ('outer-alias-despite-private-class-alias',
+     'class S{using Alias=S;public:int n;S(int);};S::S(int n):n(n){}using Alias=S;'
+     'int cpp_test_entry(){long long raw[4];S*p=new(raw)S(42);int n=p->n;p->~Alias();return n;}'),
     ('outer-type-despite-same-named-data-member',
      'struct S{int S;};int cpp_test_entry(){S object;object.~S();return 42;}'),
     ('injected-class-name-outside-owner-namespace',
@@ -184,19 +187,15 @@ def test_user_provided_default_placement_does_not_invent_zero_initialization():
 
 @pytest.mark.parametrize('body,code', (
     # The allocating `new S` original moved verbatim to test_cpp_heap_allocation's MOVED_ORIGINALS.
-    ('struct S{int n;S();};S::S(){}int f(){long long raw[4];new(raw)S[2];return 0;}', 'cpp.unsupported.array-new'),
+    ('struct S{int n;S();};S::S(){}int f(){long long raw[4];new(raw)S[2];return 0;}', 'cpp.undeclared-allocation-function'),
     ('struct S;int f(){long long raw[4];new(raw)S();return 0;}', 'cpp.incomplete-class'),
     ('class S{S();};S::S(){}int f(){long long raw[4];new(raw)S();return 0;}', 'cpp.member-access'),
     ('struct S{int n;S();};S::S(){}int f(){const long long raw[4]={};new(raw)S();return 0;}', 'cpp.no-viable-overload'),
-    ('void* operator new(size_type,int*) noexcept;struct S{int n;S();};S::S(){}'
-     'int f(){int raw[4];new(raw)S();return 0;}', 'cpp.unsupported.placement-allocation-overload'),
     ('struct S{int n;S();};S::S(){}struct T{int n;};int f(S*p){p->~T();return 0;}', 'cpp.destructor-type-mismatch'),
     ('class S{~S();public:int n;};S::~S(){}int f(S*p){p->~S();return 0;}', 'cpp.member-access'),
     ('struct S{int n;};int f(S*p){p->~::S();return 0;}', 'cpp.invalid-destructor-name'),
     ('namespace N{struct S{int n;};}int f(N::S*p){p->~N::S();return 0;}', 'cpp.invalid-destructor-name'),
     ('class S{using Alias=S;public:int n;};int f(S*p){p->~Alias();return 0;}', 'cpp.member-access'),
-    ('class S{using Alias=S;public:int n;};using Alias=S;int f(S*p){p->~Alias();return 0;}',
-     'cpp.unsupported.destructor-alias-lookup'),
     ('void* operator new(size_type,void*,...)noexcept;struct S{S();};S::S(){}'
      'int f(void*p){new(p)S();return 0;}', 'cpp.ambiguous-overload'),
     ('namespace N{struct S{int n;};using Alias=S;}int f(N::S*p){p->~Alias();return 0;}',
@@ -253,8 +252,8 @@ def test_full_new_header_keeps_original_declaration_contracts():
     assert not nothrow.initialization_complete
     assert nothrow.object_declaration.storage == ['extern'] and nothrow.object_declaration.init is None
     std = parser.scope.lookup("std").namespace_scope
-    launder, = std.lookup("launder").overloads
-    assert launder.constexpr and launder.nonthrowing and not launder.defined
+    launder = std.lookup("launder").overloads[0]  # The deleted overloads for functions and void follow.
+    assert launder.constexpr_function and launder.nonthrowing and launder.defined
     assert launder.dtype == PointerType(launder.template_parameters[0])
     assert launder.parameters == (launder.dtype,)
 
@@ -332,7 +331,7 @@ def test_constexpr_template_pointer_declaration_preserves_the_contract():
     overloads = namespace.lookup("inspect").overloads
     assert len(overloads) == 1
     symbol = overloads[0]
-    assert symbol.constexpr and symbol.nonthrowing and not symbol.defined
+    assert symbol.constexpr_function and symbol.nonthrowing and not symbol.defined
     assert not ast.ext
 
 
@@ -341,7 +340,7 @@ def test_constexpr_template_pointer_declaration_preserves_the_contract():
     ("template<class T> constexpr T* check(T*) noexcept;"
      "template<class T> T* check(T*);", "cpp.conflicting-constexpr"),
     ("template<class T> constexpr T* check(T*) noexcept;"
-     "int f(){ int x=1; return *check(&x); }", "cpp.unsupported.pointer-templates"),
+     "constexpr int *f(){ return check<int>(nullptr); } static_assert(!f());", "cpp.nonconstant-static-assert"),
 ))
 def test_constexpr_template_declaration_does_not_admit_unsupported_uses(source, code):
     with pytest.raises(CppDiagnostic) as error:

@@ -87,6 +87,8 @@ def function_type(parameters, result, dtype, coord):
 def _copied_by_call(plain):
     """Whether a copy of the class runs a constructor, or no copy is possible."""
     definition = plain.definition
+    if definition.dynamic:  # [class.copy.ctor]/11: a virtual function or a virtual base.
+        return True
     copies = [ctor for ctor in definition.constructors.overloads if is_copy_constructor(ctor, plain)]
     if copies:
         usable = [ctor for ctor in copies if not getattr(ctor, 'constructor_deleted', False)]
@@ -139,8 +141,9 @@ class IndirectResult:
         if classify_result(parser, symbol.dtype, coord) != 'indirect':
             _unsupported(coord, 'indirect result requires a proven nontrivial class')
         origin = getattr(symbol, 'template_origin', None)
+        from pcc.frontends.cpp.class_result_declarations import bound_from_tokens
         if (getattr(symbol, 'template_parameters', ())
-                or origin is not None and getattr(origin, 'bind_signature_type', None) is None):
+                or origin is not None and not bound_from_tokens(origin, symbol.template_arguments)):
             _unsupported(coord, 'template class result ABI is not owned')
         from pcc.frontends.cpp.class_values import trivially_copied
         from pcc.frontends.cpp.class_parameters import indirect

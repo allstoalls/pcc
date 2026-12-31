@@ -31,7 +31,54 @@ def ordinary_qualifier(parser, name, object_class, coord):
     return parser.scope.resolve_name(qualifier, qualifier_only=True)
 
 
+def _subobject(parser, expression, operator, object_class, end):
+    """The object of the class that `C::` ahead names, whose special member follows. The cursor goes there."""
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.declarators import QualifiedName
+    from pcc.frontends.cpp.inheritance import (
+        base_pointer, base_subobject, is_proper_base, require_accessible_base,
+    )
+    from pcc.frontends.cpp.member_pointers import naming_type
+    first = parser._peek()
+    if parser.cursor.position + 1 == end[0]:
+        name = QualifiedName([first, parser.cursor.tokens[end[1] + 1]], False, first.coord)
+        symbol = ordinary_qualifier(parser, name, object_class, first.coord)
+        naming = None if symbol is None or symbol.kind != 'type' else unqualified(symbol.dtype)
+    else:
+        naming = naming_type(parser, end[0])
+    parser.cursor.position = end[1]
+    if naming is None or not is_class_type(naming):
+        raise CppDiagnostic('cpp.not-a-class', 'the qualifier of a member names no class', first.coord)
+    if naming is not object_class:
+        if not is_proper_base(naming, object_class):
+            raise CppDiagnostic('cpp.invalid-member-access', 'qualifying class is not the object class or its base',
+                                first.coord)
+        require_accessible_base(parser.scope, object_class, naming, first.coord)
+        expression = (base_pointer(parser, expression, naming, first.coord) if operator == '->'
+                      else base_subobject(parser, expression, naming, first.coord))
+    return expression
+
+
+def _destruction(parser, expression, operator, object_class, end):
+    """`object.C::~C()`: the destructor of that class, also when it is virtual ([class.dtor]/14)."""
+    from pcc.frontends.cpp.allocation import explicit_destructor
+    first = parser._peek()
+    expression = _subobject(parser, expression, operator, object_class, end)
+    return explicit_destructor(parser, expression, type(first)(operator, operator, first.coord), qualified=True)
+
+
+def _conversion(parser, expression, operator, object_class, end):
+    """`object.C::operator T()`: the conversion function of that class, also when it is virtual ([class.virtual]/15)."""
+    from pcc.frontends.cpp.conversion_functions import named
+    coord = parser._peek().coord
+    expression = _subobject(parser, expression, operator, object_class, end)
+    if operator == '->':
+        expression = parser._unary_expression('*', expression, coord)
+    return named(parser, expression, coord, qualified=True)
+
+
 def call(parser, expression, operator, first, object_class):
+    from pcc.frontends.cpp.conversion_functions import named_ahead
     from pcc.frontends.cpp.declarators import parse_qualified_name
     from pcc.frontends.cpp.classes import is_class_type, require_complete
     from pcc.frontends.cpp.inheritance import (
@@ -52,6 +99,10 @@ def call(parser, expression, operator, first, object_class):
     start = parser.cursor.position
     from pcc.frontends.cpp.member_pointers import naming_type, nested_name_end
     end = nested_name_end(parser.cursor.tokens, start)
+    if end is not None and parser.cursor.tokens[end[1]].value == '~':
+        return _destruction(parser, expression, operator, object_class, end)
+    if end is not None and named_ahead(parser, end[1]):
+        return _conversion(parser, expression, operator, object_class, end)
     if end is not None and any([token.value == '<' for token in parser.cursor.tokens[start:end[0]]]):
         naming = naming_type(parser, end[0])
         parser.cursor.position = end[1]

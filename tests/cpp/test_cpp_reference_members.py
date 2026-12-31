@@ -146,10 +146,6 @@ INVALID = [
     ('template<class T>struct B{private:T x;public:B():x(1){}};template<class T>struct D:B<T>{T f()const{return B<T>::x;}};int main(){D<int> d;return d.f();}', 'cpp.member-access'),
     ('template<class T>struct B{int x;B():x(1){}};struct D{int f()const{return B<int>::x;}};int main(){D d;return d.f();}', 'cpp.nonstatic-member-without-object'),
 ]
-GAPS = [
-    ('struct S{int&&r;S(int&&x):r(static_cast<int&&>(x)){}};int main(){int a=1;S s(static_cast<int&&>(a));s.r=3;return a-3;}', 'cpp.unsupported.references'),
-    ('int g;struct S{int&r=g;};int main(){S s;return s.r;}', 'cpp.unsupported.default-member-initializers'),
-]
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -178,14 +174,14 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 
-@pytest.mark.parametrize('source,code', INVALID + GAPS)
+@pytest.mark.parametrize('source,code', INVALID)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.parametrize('source,valid', [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

@@ -18,8 +18,8 @@ from pcc.frontends.cpp.constants import not_constant
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.exception_runtime import RECORDS, available
 from pcc.frontends.cpp.types import (
-    ConstType, PointerType, ReferenceType, VolatileType, array_type, const_qualified, function_type, is_enum_type,
-    unqualified,
+    ConstType, PointerType, ReferenceType, Substitutions, VolatileType, array_type, const_qualified, function_type,
+    is_enum_type, unqualified,
 )
 from pcc.ir.unwinding import words
 
@@ -98,6 +98,8 @@ class TypeRecords:
             while isinstance(inner, (ConstType, VolatileType)):
                 qualifiers |= 1 if isinstance(inner, ConstType) else 2
                 inner = inner.base
+            if function_type(inner) and inner.nothrow:
+                qualifiers, inner = qualifiers | 4, inner.formed(nothrow=False)
             used.append(self.name(parser, inner))
             pointee = "&" + used[-1]
         elif dtype == "void":
@@ -106,7 +108,7 @@ class TypeRecords:
             kind = 4
         elif function_type(dtype):
             kind = 5
-        encoded = "Dn" if kind == 4 else mangle_template_type(dtype, [])
+        encoded = "Dn" if kind == 4 else mangle_template_type(dtype, Substitutions())
         self.text[name] = used, '%sstatic const struct __pcc_cxx_type %s = {"%s%s", %d, %d, %s, %s};\n' % (
             before, name, "*" if internal(dtype) else "", encoded, kind, qualifiers, pointee, bases)
         return name
@@ -163,13 +165,10 @@ def _polymorphic(dtype):
 
 def parse_dynamic_cast(parser, token):
     """[expr.dynamic.cast]: `dynamic_cast<T>(v)`."""
-    from pcc.frontends.cpp.declarators import DeclaratorParser
     coord = token.coord
     parser._expect("<")
     dtype = parser._type(check_lowering=False)
-    declaration = DeclaratorParser(
-        parser.cursor, parser._identifier, parse_parameters=parser._sizeof_parameter_syntax,
-        parse_array_bound=parser._array_bound).parse_abstract()
+    declaration = parser._type_declarator().parse_abstract()
     dtype = parser._alias_declarator_type(declaration, dtype)
     parser._expect(">")
     parser._expect("(")
@@ -211,6 +210,14 @@ def _cast(parser, target, expression, coord, function):
     typename = c_ast.Typename(None, [], parser._scalar_type(None, target, coord), coord)
     return Expression(c_ast.Cast(typename, node, coord), target, constant_fact=not_constant(
         target, "a dynamic_cast", coord))
+
+
+def complete_object(parser, expression, coord):
+    """The C node of the address of the most derived object that the pointer `expression` designates."""
+    _require(parser, coord, "a global delete-expression")
+    target = PointerType(ConstType("void") if const_qualified(unqualified(expression.dtype).pointee) else "void")
+    node = _cast(parser, target, expression, coord, "__pcc_cxx_dynamic_cast").node
+    return c_ast.Cast(c_ast.Typename(None, [], parser._scalar_type(None, PointerType("void"), coord), coord), node, coord)
 
 
 def _cast_reference(parser, dtype, expression, coord):

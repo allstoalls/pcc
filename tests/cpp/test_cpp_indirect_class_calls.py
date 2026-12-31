@@ -78,8 +78,7 @@ INVALID = (
     'struct A { private: template<class T> int get(T t); }; struct B : A { int f() { return get(1); } };',
 )
 GAPS = (
-    ('struct S; using F = S (*)(S);', 'cpp.unsupported.function-pointers'),
-    ('struct S { ~S(); }; struct A { virtual S f(); }; auto p = &A::f;', 'cpp.unsupported.member-pointers'),
+    ('struct S { ~S(); }; struct A { virtual S f(...); }; auto p = &A::f;', 'cpp.unsupported.member-pointers'),
 )
 
 

@@ -3,8 +3,8 @@
 N4659 [expr.static.cast]: the cast performs any implicit conversion and
 converts a pointer or lvalue of a base class to its derived class. It cannot
 remove const. `static_cast<T &&>(x)` is an xvalue: it gives the object x to a
-`const T &`, its value to everything else, and is no lvalue. GAPS are valid
-C++17 that is not implemented; INVALID must be rejected by both compilers.
+`const T &`, its value to everything else, and is no lvalue. INVALID must
+be rejected by both compilers.
 """
 import pytest
 
@@ -111,10 +111,6 @@ INVALID = [
     ('int main(){int x=3;int&r=static_cast<int&&>(x);return r;}', 'cpp.invalid-reference-binding'),
     ('int main(){const int x=3;int&r=static_cast<int&>(x);return r;}', 'cpp.invalid-reference-binding'),
 ]
-GAPS = [
-    ('int main(){const long&r=static_cast<const long&>(1);return r-1;}', 'cpp.unsupported.static-cast'),
-    ('int main(){int x=3,y=4;return (x,static_cast<int&&>(y));}', 'cpp.unsupported.references'),
-]
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -142,14 +138,14 @@ def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_p
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
 
 
-@pytest.mark.parametrize('source,code', INVALID + GAPS)
+@pytest.mark.parametrize('source,code', INVALID)
 def test_rejected_programs_name_their_diagnostic(source, code):
     with pytest.raises(CppDiagnostic) as error:
         CppParser(target_triple='arm64-apple-darwin').parse(units(source)[0][1], 'unit.cpp')
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,valid', [(source, True) for source, _ in GAPS] + [(source, False) for source, _ in INVALID])
+@pytest.mark.parametrize('source,valid', [(source, False) for source, _ in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

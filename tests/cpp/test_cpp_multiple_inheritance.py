@@ -237,7 +237,6 @@ INVALID = (
     'struct A{A(int){}};struct M:virtual A{M():A(1){}};struct D:A,M{D():A(2){}};D d;',
 )
 GAPS = (
-    ('struct A{};struct B:A{};struct C:A{};struct D:B,C{int x;};', 'cpp.unsupported.base-classes'),
     ('struct A{int a;virtual~A(){}};struct B{int b;virtual~B(){}};struct D:A,B{};struct X{virtual B*f(){return 0;}};struct Y:X{D*f()override{return 0;}};', 'cpp.unsupported.virtual-functions'),
     ('struct A{A(int){}};struct B{B(long){}};struct D:A,B{using A::A;using B::B;};', 'cpp.unsupported.base-classes'),
 )

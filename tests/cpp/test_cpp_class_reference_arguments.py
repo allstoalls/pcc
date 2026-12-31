@@ -100,16 +100,9 @@ INVALID = (
     ('reference-value-overload-ambiguous', 'struct S{int n;};int f(S);int f(const S&);'
      'int g(){S s{1};return ::f(s);}', 'cpp.ambiguous-overload'),
 )
-DEFERRED = (
-    ('class-ellipsis-call', 'struct S{int n;};int f(int,...);int g(){S s{42};return ::f(0,s);}', 'cpp.unsupported.class-value-abi'),
-    # The original now reaches the unchanged class-value ellipsis boundary.
-    ('static-member-class-ellipsis', 'struct S{int n;};struct H{static int f(int,...);};'
-     'int g(){S s{42};return H::f(0,s);}', 'cpp.unsupported.class-value-abi'),
-    # Exact former assignment original: test_cpp_explicit_assignment.PROGRAMS.
-)
 
 
-@pytest.mark.parametrize('name,source,code', INVALID + DEFERRED, ids=[row[0] for row in INVALID + DEFERRED])
+@pytest.mark.parametrize('name,source,code', INVALID, ids=[row[0] for row in INVALID])
 def test_class_reference_argument_boundaries(name, source, code):
     with pytest.raises(CppDiagnostic) as caught:
         CppParser().parse(source)

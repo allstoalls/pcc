@@ -185,7 +185,6 @@ INVALID = [
 ]
 # Valid C++17 that stays diagnosed.
 GAPS = [
-    ('struct S{S();}s;', 'cpp.unsupported.syntax'),
     ('struct S{S();};const S&s=S();', 'cpp.unsupported.references'),
 ]
 

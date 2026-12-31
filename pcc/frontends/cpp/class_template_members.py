@@ -296,28 +296,18 @@ def has_tu_local_type(types):
     return False
 
 
-def request_table_bodies(parser, definition):
-    """Every non-null slot projected into the concrete table names a function."""
-    for table in definition.virtual_tables:
-        for entry in table.entries:
-            if not entry.deleting and not entry.overrider.method_pure:
-                request_body(parser, entry.overrider, definition.dtype.coord, table_use=True)
-
-
 def request_body(parser, symbol, coord, *, table_use=False):
     context = getattr(symbol, 'class_template_instance', None)
     if parser.unevaluated_depth and not table_use:
         return
-    if context is None:
-        if parser.default_initializer_requests is not None:
-            # The class is not complete yet, so its functions have no bodies to ask for.
-            parser.default_initializer_requests.append((symbol, coord))
-        return
-    if parser.constant_manifest and symbol.constant_body is not None:
+    if context is not None and parser.constant_manifest and symbol.constant_body is not None:
         # The call is evaluated, and nothing emits it.
         parser.lowered.select(symbol, lambda at: context.request(parser, at))
-        return
-    context.request(parser, coord)
+    elif parser.default_initializer_requests is not None:
+        # A constructor that uses the initializer asks for it. The class can still be incomplete here.
+        parser.default_initializer_requests.append((symbol, coord))
+    elif context is not None:
+        context.request(parser, coord)
 
 
 def pattern_member_access(parser, expression, operator, token):

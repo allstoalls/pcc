@@ -122,7 +122,7 @@ def test_reference_program(case, tmp_path):
 
 
 @pytest.mark.parametrize("source,code", (
-    ("double n = __builtin_nan(\"1\");", "cpp.unsupported.nan-payload"),
+    ("long double n = __builtin_nanl(\"1\");", None),
     ("constexpr int n = __builtin_inf();", None),
     ("constexpr double n = __builtin_inf() - __builtin_inf();", None),
     (HEADERS + "float n = std::numeric_limits<float>::signaling_NaN();", None),

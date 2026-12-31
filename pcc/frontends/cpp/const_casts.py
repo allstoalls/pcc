@@ -7,7 +7,6 @@ the object of its operand, which must exist.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.constants import unmodeled
-from pcc.frontends.cpp.declarators import DeclaratorParser
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.types import (
     ArrayType, ConstType, PointerType, ReferenceType, VolatileType, function_type,
@@ -56,6 +55,21 @@ def convert(parser, dtype, expression, coord):
 
 def _convert_reference(parser, dtype, expression, coord):
     """/4: an lvalue for `T &`, an xvalue for `T &&`."""
+    from pcc.frontends.cpp.classes import is_class_type
+    from pcc.frontends.cpp.types import RvalueReferenceType
+    held = expression
+    if (dtype.rvalue and is_class_type(expression.dtype) and not expression.lvalue and expression.xvalue_object is None
+            and unqualified(expression.dtype) == unqualified(dtype.referent)):
+        from pcc.frontends.cpp.static_casts import temporary_reference
+        held = temporary_reference(parser, RvalueReferenceType(expression.dtype), expression, coord)
+    result = _object_reference(parser, dtype, held, coord)
+    if held.temporary_object is not None:
+        from pcc.frontends.cpp.class_temporaries import keep_object
+        keep_object(result, held, lambda whole: _object_reference(parser, dtype, whole, coord), coord)
+    return result
+
+
+def _object_reference(parser, dtype, expression, coord):
     from pcc.frontends.cpp.parser import Expression
     from pcc.frontends.cpp.references import xvalue
     source = expression.xvalue_object if dtype.rvalue and expression.xvalue_object is not None else expression
@@ -63,8 +77,6 @@ def _convert_reference(parser, dtype, expression, coord):
         raise CppDiagnostic('cpp.invalid-const-cast',
                             'const_cast may change cv qualifications, not the type of the object', coord)
     if not source.lvalue:
-        if dtype.rvalue and unqualified(source.dtype) not in ('void', 'nullptr'):
-            raise CppDiagnostic('cpp.unsupported.references', 'const_cast of a prvalue requires a temporary object', coord)
         raise CppDiagnostic('cpp.invalid-const-cast', 'const_cast to a reference requires an object', coord)
     address = parser._unary_expression('&', source, coord).node
     typename = c_ast.Typename(None, [], parser._scalar_type(None, PointerType(dtype.referent), coord), coord)
@@ -77,11 +89,7 @@ def _convert_reference(parser, dtype, expression, coord):
 def parse(parser, token):
     parser._expect('<')
     dtype = parser._type(check_lowering=False)
-    declaration = DeclaratorParser(
-        parser.cursor, parser._identifier,
-        parse_parameters=parser._sizeof_parameter_syntax,
-        parse_array_bound=parser._array_bound,
-    ).parse_abstract()
+    declaration = parser._type_declarator().parse_abstract()
     dtype = parser._alias_declarator_type(declaration, dtype)
     parser._expect('>')
     parser._expect('(')

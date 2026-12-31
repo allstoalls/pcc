@@ -116,9 +116,12 @@ class FunctionTemplateTests(unittest.TestCase):
         self.assertEqual(len(self.parser.scope.lookup("id").overloads), 1)
         self.assertIn("_Z2idIiET_S0_", self.bodies(ast))
 
-    def test_missing_selected_definition_is_explicit(self):
-        self.diagnostic("template<class T> void id(T); void run(){id(4);}",
-                        "cpp.template-definition")
+    def test_a_template_without_a_definition_is_only_declared(self):
+        # [temp]/6: an explicit instantiation in another unit can define it.
+        ast = self.parse("template<class T> void id(T); void run(){id(4);}")
+        self.assertNotIn("_Z2idIiEvT_", self.bodies(ast))
+        self.assertIn("_Z2idIiEvT_", [node.name for node in ast.ext if isinstance(node, c_ast.Decl)])
+        self.diagnostic("namespace { template<class T> void id(T); } void run(){id(4);}", "cpp.template-definition")
 
     def test_self_recursion_uses_cached_signature_not_recursive_instantiation(self):
         ast = self.parse("template<class T> T recurse(T x){return recurse(x);} "

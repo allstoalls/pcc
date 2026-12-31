@@ -58,6 +58,8 @@ def declare_local(parser, symbol):
     from pcc.frontends.cpp.class_values import copy_initialize, trivially_copied
     coord, dtype, stored = symbol.coord, symbol.dtype, unqualified(list_element(symbol.dtype))
     _complete(dtype, coord)
+    if is_class_type(stored):
+        _complete(stored, coord)
     equals, start = parser._accept("="), parser._peek()
     initializer = parse_initializer_list(parser)
     if copies(initializer.clauses, unqualified(dtype)):
@@ -210,7 +212,7 @@ def holds_temporaries(owner):
     """Whether a list can give an object of this aggregate class a list whose elements have to be destroyed."""
     from pcc.frontends.cpp.arrays import element_type
     from pcc.frontends.cpp.class_values import trivially_copied
-    for symbol in owner.definition.members:
+    for symbol in owner.definition.elements:
         dtype = unqualified(element_type(symbol.dtype))
         stored = list_element(dtype)
         if stored is not None and is_class_type(unqualified(stored)) and not trivially_copied(unqualified(stored)) or (

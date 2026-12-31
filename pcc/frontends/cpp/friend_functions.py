@@ -6,11 +6,11 @@ the innermost enclosing namespace. The namespace does not show its name before
 it declares the function itself, but argument-dependent lookup finds it through
 the class.
 
-A declaration in a class is kept as tokens and parsed when the outermost class
-is complete, so its signature can pass the class by value. FriendScope is the
+A declaration in a class is kept as tokens and parsed when the class is
+complete, so its signature can pass the class by value. FriendScope is the
 scope of such a declaration: names are looked up in the class, and the function
 is one of the namespace. The body of a function that the class defines is bound
-after all friends are declared. A specialization of a class template binds it
+when the outermost class is complete, after all friends are declared. A specialization of a class template binds it
 when an expression uses the function ([temp.inst]/1).
 
 `friend void n::f(X);`, `friend void f<int>(X);` and `friend int Y::f();` name a
@@ -94,6 +94,19 @@ class FriendDeclaration:
         return self.name > 0 and self.tokens[self.name - 1].value in (':', '::')
 
 
+def _enclosed_name(tokens, index):
+    """The name and the `(` after it of `(name)(` or `(n::name)(`, which starts at `index`, or None ([dcl.meaning]/6)."""
+    end = index
+    while tokens[end].value == '(':
+        end += 1
+    depth, name = end - index, None
+    while tokens[end].kind == 'ID' or tokens[end].value in (':', '::'):
+        name = end if tokens[end].kind == 'ID' else None
+        end += 1
+    closing = [token.value for token in tokens[end:end + depth + 1]]
+    return (name, end + depth) if name is not None and closing == [')'] * depth + ['('] else None
+
+
 def _parameters(tokens, index):
     """The declarator-id and the `(` of the function declared at `index`, or None for a type."""
     from pcc.frontends.cpp.operators import name_end
@@ -108,6 +121,9 @@ def _parameters(tokens, index):
                 end += 1  # The type of a conversion function.
             return name, end
         if value == '(' and not depth and tokens[index - 1].value not in _OPERANDS:
+            enclosed = _enclosed_name(tokens, index)
+            if enclosed is not None:
+                return enclosed
             return (index - 1 if templated is None or tokens[index - 1].kind == 'ID' else templated), index
         if value in (';', '{', '}') and not depth:
             return None
@@ -251,9 +267,7 @@ class FriendScope(Scope):
 
 
 def declare(parser, definition):
-    """Declare the friend functions of a complete class and of its member classes."""
-    for nested in definition.nested_definitions:
-        declare(parser, nested)
+    """Declare the friend functions of a complete class."""
     for item in definition.friend_declarations:
         declare_one(parser, definition, item, definition.method_declarations)
 
@@ -359,7 +373,12 @@ def _declare_named(parser, scope, item):
     if item.qualified:
         _qualifier_start(item.tokens, item.name)
     result = parser._abstract_pointer_type(parser._type(check_lowering=False))
+    enclosed = 0
+    while parser._accept('('):
+        enclosed += 1
     path = parse_qualified_name(parser.cursor, lambda: declaration_name(parser), reject_template_ids=False)
+    for _ in range(enclosed):
+        parser._expect(')')
     name = path.identifier
     group = scope.resolve_name(path) if item.qualified else scope.home.lookup(name.value, name.coord)
     _require_functions(group, name)

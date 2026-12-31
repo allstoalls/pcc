@@ -113,7 +113,6 @@ INVALID = (
 GAPS = (
     ('void f(){int(*p)(int)=[](auto v){return int(v);};}', 'cpp.unsupported.class-values'),
     ('void f(bool b){int(*p)()=b?[]{return 1;}:nullptr;}', 'cpp.invalid-operands'),
-    ('void f(){int(*p)()noexcept=[]()noexcept{return 1;};}', 'cpp.unsupported.exceptions'),
 )
 
 

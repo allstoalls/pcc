@@ -32,6 +32,46 @@ __attribute__((weak)) void _ZdlPvm(void *p, unsigned long size) { (void)size; _Z
 __attribute__((weak)) void _ZdlPvRKSt9nothrow_t(void *p, void *tag) { (void)tag; _ZdlPv(p); }
 __attribute__((weak)) void _ZdaPv(void *p) { _ZdlPv(p); }
 __attribute__((weak)) void _ZdaPvm(void *p, unsigned long size) { (void)size; _ZdaPv(p); }
+__attribute__((weak)) void _ZdaPvRKSt9nothrow_t(void *p, void *tag) { (void)tag; _ZdaPv(p); }
+"""
+
+# The same functions with a std::align_val_t, for types whose alignment is greater than that of malloc's storage.
+_ALIGNED_ALLOCATION = """
+void *aligned_alloc(unsigned long, unsigned long);
+static void *__pcc_cxx_aligned(unsigned long size, unsigned long alignment) {
+    unsigned long whole;
+    if (alignment < sizeof(void *)) alignment = sizeof(void *);
+    whole = ((size ? size : 1) + alignment - 1) & ~(alignment - 1);
+    return whole < size ? 0 : aligned_alloc(alignment, whole);
+}
+__attribute__((weak)) void *_ZnwmSt11align_val_t(unsigned long size, unsigned long alignment) {
+    void *p = __pcc_cxx_aligned(size, alignment);
+    if (!p) __pcc_cxx_allocation_failed();
+    return p;
+}
+__attribute__((weak)) void *_ZnamSt11align_val_t(unsigned long size, unsigned long alignment) {
+    return _ZnwmSt11align_val_t(size, alignment);
+}
+__attribute__((weak)) void *_ZnwmSt11align_val_tRKSt9nothrow_t(unsigned long size, unsigned long alignment, void *tag) {
+    (void)tag; return __pcc_cxx_aligned(size, alignment);
+}
+__attribute__((weak)) void *_ZnamSt11align_val_tRKSt9nothrow_t(unsigned long size, unsigned long alignment, void *tag) {
+    return _ZnwmSt11align_val_tRKSt9nothrow_t(size, alignment, tag);
+}
+__attribute__((weak)) void _ZdlPvSt11align_val_t(void *p, unsigned long alignment) { (void)alignment; free(p); }
+__attribute__((weak)) void _ZdlPvmSt11align_val_t(void *p, unsigned long size, unsigned long alignment) {
+    (void)size; _ZdlPvSt11align_val_t(p, alignment);
+}
+__attribute__((weak)) void _ZdlPvSt11align_val_tRKSt9nothrow_t(void *p, unsigned long alignment, void *tag) {
+    (void)tag; _ZdlPvSt11align_val_t(p, alignment);
+}
+__attribute__((weak)) void _ZdaPvSt11align_val_t(void *p, unsigned long alignment) { _ZdlPvSt11align_val_t(p, alignment); }
+__attribute__((weak)) void _ZdaPvmSt11align_val_t(void *p, unsigned long size, unsigned long alignment) {
+    (void)size; _ZdaPvSt11align_val_t(p, alignment);
+}
+__attribute__((weak)) void _ZdaPvSt11align_val_tRKSt9nothrow_t(void *p, unsigned long alignment, void *tag) {
+    (void)tag; _ZdaPvSt11align_val_t(p, alignment);
+}
 """
 
 # Itanium C++ ABI 3.3.3. The first byte of a guard variable tells that the object is initialized. The second,
@@ -74,7 +114,7 @@ struct __pcc_cxx_base;
 struct __pcc_cxx_type {
     const char *name;  // A name that starts with '*' belongs to one unit.
     int kind;          // 0 other, 1 class, 2 pointer, 3 void, 4 std::nullptr_t, 5 function.
-    int qualifiers;    // Of the type that a pointer points to: 1 const, 2 volatile.
+    int qualifiers;    // Of the type that a pointer points to: 1 const, 2 volatile, 4 noexcept.
     const struct __pcc_cxx_type *pointee;
     const struct __pcc_cxx_base *bases;  // The direct bases of a class; the last one has no type.
 };
@@ -237,13 +277,15 @@ static void *base_of(const struct __pcc_cxx_type *type, char *object, int none, 
     return s.found && !s.many && s.open ? s.found : 0;
 }
 
-/* [except.handle]/3 for pointers: [conv.qual], then [conv.ptr] at the first level. */
+/* [except.handle]/3 for pointers: [conv.qual], then [conv.ptr] or [conv.fctptr] at the first level. */
 static int converts(const struct __pcc_cxx_type *from, const struct __pcc_cxx_type *to, void **pointer) {
     int outer_const = 1;
     for (int level = 0;; ++level) {
-        if (from->qualifiers & ~to->qualifiers) return 0;
-        if (from->qualifiers != to->qualifiers && !outer_const) return 0;
-        outer_const &= to->qualifiers & 1;
+        int held = from->qualifiers, wanted = to->qualifiers;
+        if (level == 0 && !(wanted & 4)) held &= 3;
+        if ((held & 4) != (wanted & 4) || held & ~wanted) return 0;
+        if (held != wanted && !outer_const) return 0;
+        outer_const &= wanted & 1;
         from = from->pointee;
         to = to->pointee;
         if (same(from, to)) return 1;
@@ -321,6 +363,8 @@ def support_units(target_triple):
     if "windows" in target.lower():
         # The Itanium names end with the letter of std::size_t there.
         allocation = re.sub(r"(_Zn[wa]|_Zd[la]Pv)m\b|(_Zn[wa])m(?=RK)", r"\1\2y", allocation)
+    else:
+        allocation += _ALIGNED_ALLOCATION
     if not available(target):
         text = words(_LIBRARY + "static void __pcc_cxx_allocation_failed(void) { abort(); }\n" + allocation, target)
         return (compile_support_unit("__pcc_cxx_allocation.c", text, target),)

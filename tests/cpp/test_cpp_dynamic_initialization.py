@@ -133,6 +133,9 @@ ADMITTED = (
     'int v=sizeof(double)*1.5;',
     'struct S{const int a;};S s[2]={{1}};',
     'struct E{};struct S{E e;};const S s;',
+    'struct A{int a;};struct S:A{int b;};S s={{1},2};',
+    'template<class T>T v=T(1.5);double g(){return v<double>+v<int>;}',
+    'int f();template<class T>T v=f();int g(){return v<int>;}',
 )
 INVALID = (
     ('int f();const int n=f();int a[n];', 'cpp.nonconstant-array-bound'),
@@ -173,12 +176,6 @@ GAPS = (
     ('int f();inline thread_local int v=f();', 'cpp.unsupported.thread-local-objects'),
     ('extern double v;inline double v=1.5;', 'cpp.unsupported.inline-variables'),
     ('constexpr double z=1e308;constexpr double q=z*10;', 'cpp.unsupported.static-initialization-analysis'),
-    ('struct S{int a;};S f();S s=f();', 'cpp.unsupported.static-class-lifetime'),
-    ('struct S{int a;};S f();S s{f()};', 'cpp.unsupported.class-initialization'),
-    ('struct S{int a;};S s={1};S t=s;', 'cpp.unsupported.static-class-lifetime'),
-    ('struct A{int a;};struct S:A{int b;};S s={{1},2};', 'cpp.unsupported.class-constructors'),
-    ('template<class T>T v=T(1.5);double g(){return v<double>+v<int>;}', 'cpp.unsupported.variable-templates'),
-    ('int f();template<class T>T v=f();int g(){return v<int>;}', 'cpp.unsupported.variable-templates'),
     ('struct S{};const S s[2];', 'cpp.unsupported.class-array-lifetime'),
 )
 

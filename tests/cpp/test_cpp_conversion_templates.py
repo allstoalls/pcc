@@ -120,7 +120,7 @@ INVALID = (
     'struct S { template <class T> operator T(int) const { return T(1); } };',
 )
 GAPS = (
-    ('struct S { template <class T> operator T() const; }; template <class T> S::operator T() const { return T(1); }', 'cpp.unsupported.member-templates'),
+    ('struct S { template <class T> operator T() const; }; template <class T> S::operator T() const { return T(1); }', 'cpp.unsupported.overload'),
     ('struct S { template <class T> operator T() const { return T(1); } }; int f() { S s; return s << 1; }', 'cpp.unsupported.class-operators'),
 )
 

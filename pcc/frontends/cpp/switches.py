@@ -2,8 +2,11 @@
 
 N4659 [stmt.switch], [stmt.dcl]/3, [expr.const]. Integral promotions and enum
 identity belong to ArithmeticTypes; case constants use the C++ proof owner,
-never the C evaluator or token rewriting. Classes, dependent templates and
-nonlocal case-label jumps retain explicit dependency diagnostics.
+never the C evaluator or token rewriting. Classes and dependent templates
+retain explicit dependency diagnostics.
+
+A label can stand in a statement inside the body. The dispatch then enters the
+blocks around it, so the rules of a jump apply to each of them.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.bit_fields import promoted
@@ -16,9 +19,10 @@ from pcc.frontends.cpp.types import is_enum_type, unqualified
 
 
 class SwitchContext:
-    def __init__(self, dtype, body_scope):
+    def __init__(self, parser, dtype, body_scope):
         self.dtype = dtype
         self.body_scope = body_scope
+        self.constexpr_if_depth, self.protected = parser.constexpr_if_depth, list(parser.lifetimes.protected)
         self.values = set()
         self.has_default = False
         self.labels = 0
@@ -64,7 +68,7 @@ def _switch(parser, token, condition):
     condition_node = end_value(parser, parser._convert(condition, dtype, token.coord), dtype, token.coord)
     parent = parser.scope
     body_scope = Scope(parent)
-    context = SwitchContext(dtype, body_scope)
+    context = SwitchContext(parser, dtype, body_scope)
     parser.scope = body_scope
     parser.switch_contexts.append(context)
     parser.lifetimes.push_control("switch")
@@ -94,19 +98,24 @@ def parse_case(parser):
     if not parser.switch_contexts:
         raise CppDiagnostic("cpp.case-outside-switch", "case/default requires an enclosing switch", token.coord)
     context = parser.switch_contexts[-1]
-    if parser.scope is not context.body_scope:
-        raise CppDiagnostic("cpp.unsupported.nonlocal-case-label",
-                            "case labels nested inside other substatements require nonlocal jump analysis", token.coord)
-    # Dispatch enters the label from outside the body's automatic bindings.
+    if parser.constexpr_if_depth != context.constexpr_if_depth:
+        raise CppDiagnostic("cpp.constexpr-if-case-label",  # [stmt.if]/2
+                            "a label in a constexpr if substatement belongs to a switch around it", token.coord)
+    if parser.lifetimes.protected != context.protected:
+        raise CppDiagnostic("cpp.jump-into-try", "case dispatch enters a try block or a handler", token.coord)
+    # Dispatch enters the label from outside the automatic bindings of the body and of each block around the label.
     # Do not invent a new scope per label to evade [stmt.dcl]/3.
-    for symbol in parser.scope.names.values():
-        if symbol.kind != "value" or symbol.owner is not parser.scope:
-            continue
-        entry = getattr(symbol, "jump_entry", None)
-        if entry == "initialized":
+    from pcc.frontends.cpp.jumps import passable
+    bindings, scope = [], parser.scope
+    while scope is not context.body_scope.parent:
+        bindings += [symbol for symbol in scope.names.values() if symbol.kind == "value" and symbol.owner is scope]
+        scope = scope.parent
+    for symbol in bindings:
+        passes = passable(parser, symbol, token.coord)
+        if passes is False:
             raise CppDiagnostic("cpp.switch-jump-initialization",
                                 "case dispatch bypasses initialization of '" + symbol.name + "'", token.coord)
-        if entry not in ("uninitialized", "static"):
+        if passes is None:
             raise CppDiagnostic("cpp.unsupported.switch-class-lifetime",
                                 "case entry requires proven trivial default construction and destruction", token.coord)
     if token.value == "default":

@@ -126,12 +126,14 @@ def _source(parser, names, tokens, coord):
     parent = parser.scope
     parser.scope = Scope(parent)
     parser.unevaluated_depth += 1
+    depth, parser.placeholder_depth = parser.placeholder_depth, parser.unevaluated_depth
     try:
         for name in names:
             parser.scope.declare(Symbol(name.value, "placeholder", name.coord))
         return _parse(parser, tokens, coord, whole)
     finally:
         parser.unevaluated_depth -= 1
+        parser.placeholder_depth = depth
         parser.scope = parent
 
 

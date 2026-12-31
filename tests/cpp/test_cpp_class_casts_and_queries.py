@@ -96,11 +96,11 @@ def test_reference_result(name, tmp_path):
 
 
 ERRORS = {
-    "no-constructor": ("struct S { int v; }; S f() { return static_cast<S>(1); }", "cpp.unsupported.class-initialization"),
-    "empty-class": ("struct S {}; S f() { return static_cast<S>(1); }", "cpp.invalid-conversion"),
+    "no-constructor": ("struct S { int v; }; S f() { return static_cast<S>(1); }", "cpp.no-viable-overload"),
+    "empty-class": ("struct S {}; S f() { return static_cast<S>(1); }", "cpp.no-viable-overload"),
     "missing-operator": ("namespace a { struct S {}; } using a::operator+;", "cpp.undeclared"),
 }
-# The base would share its address with the subobject of the same type that starts the first member.
+# [intro.object]/8: the subobject of the base's type that would start the first member gets another address.
 CONFLICTS = {
     "member-of-the-first-member": "struct E {}; struct M { E e; int k; }; struct N : E { M m; };",
     "union": "struct E {}; union M { E e; int k; }; struct N : E { M m; };",
@@ -118,7 +118,6 @@ def test_errors(name):
 
 
 @pytest.mark.parametrize("name", CONFLICTS)
-def test_empty_base_at_the_address_of_its_own_type_is_diagnosed(name):
-    with pytest.raises(CppDiagnostic) as error:
-        CppParser(TARGET).parse(CONFLICTS[name])
-    assert error.value.code == "cpp.unsupported.base-classes"
+def test_empty_base_moves_a_member_of_its_own_type(name):
+    source = CONFLICTS[name] + ' static_assert(sizeof(N) > sizeof(M), "");' * ("struct M" in CONFLICTS[name] or "union M" in CONFLICTS[name])
+    CppParser(TARGET).parse(source)

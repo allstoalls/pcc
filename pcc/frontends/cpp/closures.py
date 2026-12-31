@@ -44,7 +44,9 @@ class Closure:
     def __init__(self, dtype, scope, captures, this, mutable):
         self.dtype, self.scope, self.captures, self.this = dtype, scope, captures, this
         self.mutable = mutable
-        self.end = None
+        self.length = None  # The number of tokens after the `[`.
+        self.default_argument = None  # The DefaultArgument that has the lambda-expression.
+        self.enclosing_this = None  # The type of `this` around the lambda-expression.
 
     def capture_of(self, symbol):
         for capture in self.captures:
@@ -78,20 +80,23 @@ def expression(parser, coord):
     if (parser.parsing_template or parser.instantiating_template or parser.template_function is not None
             or getattr(parser, "class_template_method", None) is not None):
         unsupported(coord, "a lambda-expression is not implemented in this template definition")
-    if (parser.default_argument_binding is not None
-            or getattr(parser, "default_initializer_receivers", None) is not None):
+    if getattr(parser, "default_initializer_receivers", None) is not None:
         unsupported(coord, "a lambda-expression in this default value is not implemented")
-    # The initializer of a placeholder type is read twice and has one type.
+    # The initializer of a placeholder type is read twice and has one type, and so has a default value, which is
+    # bound where it is declared and where it is used.
     first = parser.cursor.tokens[parser.cursor.position - 1]
+    default = parser.default_argument_binding
     # An instance of a variable template has the parameters of its own.
-    function = parser.current_function or parser.member_function or parser.retained_parameters
+    function = (default.owner if default is not None else getattr(parser.member_function, "default_initializer_of", None)
+                or parser.current_function or parser.member_function or parser.retained_parameters)
+    start = parser.cursor.position
     entry = parser.closures.get(id(first))
     if entry is not None and entry[0] is first and entry[1] is function:
         closure = entry[2]
-        parser.cursor.position = closure.end
+        parser.cursor.position += closure.length
     else:
         closure = _define(parser, coord)
-        closure.end = parser.cursor.position
+        closure.length = parser.cursor.position - start
         parser.closures[id(first)] = (first, function, closure)
     return _object(parser, closure, coord)
 
@@ -99,14 +104,17 @@ def expression(parser, coord):
 def _define(parser, coord):
     from pcc.frontends.cpp.inline_constructors import _balanced, collect_body
     default, captures, this = _introducer(parser, coord)
-    if default is not None and parser.current_function is None and parser.member_function is None:
+    if default is not None and not _in_function(parser):
         _invalid(coord, "a lambda-expression outside a function has no capture default")
     start = parser.cursor.position
     if parser._peek().value == "(":
         _balanced(parser, "(")
     parameters, header = _generic(parser, tuple(parser.cursor.tokens[start:parser.cursor.position]))
     mutable, specifiers, result = False, (), None
-    while parameters and parser._peek().value in ("mutable", "constexpr", "noexcept"):
+    while parser._peek().value == "__attribute__" or parameters and parser._peek().value in (
+            "mutable", "constexpr", "noexcept"):
+        if parser._inert_attributes() or parser._peek().value not in ("mutable", "constexpr", "noexcept"):
+            continue
         token = parser.cursor.take()
         if token.value == "mutable":
             mutable = True
@@ -141,6 +149,23 @@ def _define(parser, coord):
         this = None
 
     return _class(parser, coord, captures, this, mutable, header, parameters, specifiers, result, body)
+
+
+def _in_function(parser):
+    """[expr.prim.lambda.capture]/3: whether the innermost scope is a block or a default member initializer."""
+    default = parser.default_argument_binding
+    if default is None:
+        return parser.current_function is not None or parser.member_function is not None
+    scope = default.scope.parent
+    while scope is not None and scope.kind not in ("block", "class", "namespace"):
+        scope = scope.parent
+    return scope is not None and scope.kind == "block"
+
+
+def _check_default(parser, symbol, coord):
+    """[expr.prim.lambda.capture]/9: a default argument captures no local entity."""
+    if parser.default_argument_binding is not None:
+        _invalid(coord, "a lambda-expression in a default argument cannot capture '" + symbol.name + "'")
 
 
 def _generic(parser, parameters):
@@ -222,6 +247,7 @@ def _introducer(parser, coord):
             raise CppDiagnostic("cpp.undeclared", "undeclared name '" + token.value + "'", token.coord)
         if not _automatic(symbol):
             _invalid(token.coord, "'" + token.value + "' is not an automatic object of the enclosing function")
+        _check_default(parser, symbol, token.coord)
         _check_binding(parser, symbol, token.coord)
         captures.append(Capture(token.value, (token,), token.coord, by_reference, symbol))
     return default, captures, this
@@ -231,11 +257,18 @@ def _init_capture(parser, token, by_reference):
     """`name = expression` declares a new object, or a reference, for the body."""
     if not parser._accept("="):
         unsupported(token.coord, "this initializer of a capture is not implemented")
-    start, depth = parser.cursor.position, 0
-    while depth or parser._peek().value not in (",", "]"):
+    from pcc.frontends.cpp.template_defaults import opens_arguments
+    start, depth, lists = parser.cursor.position, 0, []
+    while depth or lists or parser._peek().value not in (",", "]"):
         value = parser._peek().value
         if parser._peek().kind == "EOF":
             parser._expect("]")
+        if value == "<" and opens_arguments(parser, parser.cursor.position):
+            lists.append(depth)
+        elif value in (">", ">>"):
+            for _ in value:
+                if lists and lists[-1] == depth:
+                    lists.pop()
         depth += {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}.get(value, 0)
         parser.cursor.take()
     tokens = tuple(parser.cursor.tokens[start:parser.cursor.position])
@@ -271,6 +304,7 @@ def _implicit_captures(parser, default, captures, tokens):
             this = this or symbol.kind in ("member", "function")
         elif _automatic(symbol) and symbol.dtype is not None and not getattr(symbol, "value_only_constant", False):
             known.append(symbol)
+            _check_default(parser, symbol, token.coord)
             _check_binding(parser, symbol, token.coord)
             captures.append(Capture(token.value, (token,), token.coord, default == "&", symbol, written=False))
     return this and parser.this_symbol is not None and (
@@ -335,6 +369,10 @@ def _class(parser, coord, captures, this, mutable, header, parameters, specifier
         members.append(member)
     closure = dtype.closure = Closure(dtype, parser.scope, members if this is None else members[:-1],
                                       None if this is None else members[-1], mutable)
+    closure.default_argument = parser.default_argument_binding
+    around = active(parser)
+    closure.enclosing_this = around.enclosing_this if around is not None else (
+        None if parser.this_symbol is None else parser.this_symbol.dtype)
     scope = Scope(parser.scope)
     tokens = scaffold("{")
     for member in members:
@@ -405,8 +443,9 @@ def _object(parser, closure, coord):
 
 def _copied(parser, expression, dtype, coord):
     from pcc.frontends.cpp.class_values import same_class_value
+    from pcc.frontends.cpp.empty_values import element_conversion
     copied = same_class_value(parser, expression, dtype)
-    return parser._convert(expression, dtype, coord) if copied is None else copied
+    return element_conversion(parser)(expression, dtype, coord) if copied is None else copied
 
 
 def _check_binding(parser, symbol, coord):
@@ -418,6 +457,11 @@ def _check_binding(parser, symbol, coord):
 
 def captured(parser, closure, symbol, coord):
     """What a name of the enclosing function denotes in the body of a closure, or None for another name."""
+    default = closure.default_argument
+    if default is not None and not parser.unevaluated_depth and any(
+            [parameter is symbol and symbol.kind == "value" for parameter in default.parameters]):
+        raise CppDiagnostic("cpp.default-argument-parameter-use",
+                            "a parameter cannot be potentially evaluated in a default argument", coord)
     if symbol.kind != "value" or symbol.owner is None or not _enclosing(closure, symbol):
         return None
     if getattr(symbol, "value_only_constant", False) or getattr(symbol, "inline_object", None) is not None:
@@ -431,6 +475,8 @@ def captured(parser, closure, symbol, coord):
         if known:
             from pcc.frontends.cpp.static_data_members import outer_value
             return outer_value(parser, symbol, "cpp.lambda-uncaptured", coord)
+        if parser.unevaluated_depth:
+            return None  # [basic.def.odr]/4: this use needs no object, so the name has its declared type.
         raise CppDiagnostic("cpp.lambda-uncaptured",
                             "a closure cannot use the object '" + symbol.name + "' that it does not capture", coord)
     result = _member(parser, closure, capture, coord)
@@ -468,6 +514,10 @@ def _member(parser, closure, capture, coord):
 def captured_this(parser, closure, coord):
     """The value of `this` in the body of a closure."""
     from pcc.frontends.cpp.parser import Expression
+    if closure.this is None and closure.enclosing_this is not None and parser.unevaluated_depth:
+        dtype = closure.enclosing_this  # [basic.def.odr]/4: this use needs no object.
+        return Expression(c_ast.ID(parser.this_symbol.c_name, coord), dtype,
+                          constant_fact=not_constant(dtype, "implicit object parameter", coord))
     if closure.this is None:
         raise CppDiagnostic("cpp.lambda-uncaptured", "a closure cannot use the object that it does not capture", coord)
     node = _member(parser, closure, closure.this, coord).node

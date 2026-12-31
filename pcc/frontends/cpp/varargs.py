@@ -43,11 +43,16 @@ def require_varargs_target(parser, coord):
 def convert_ellipsis_arguments(parser, arguments, coord):
     """One default-promotion owner for ordinary free and member ellipses.
 
-    The call owner checks fixed formals and rejects class-value tails before
-    reaching this conversion. Object parameters never enter the ellipsis.
+    The call owner checks fixed formals. [expr.call]/9: a class with only trivial
+    copies and a trivial destructor is passed as in C, and any class can be an
+    argument that is not evaluated, as where `f(...)` is the last choice of a call.
     """
+    from pcc.frontends.cpp.classes import is_class_type
     converted = []
     for argument in arguments:
+        if is_class_type(argument.dtype):
+            converted.append(_class_argument(parser, argument, coord))
+            continue
         argument = promoted(parser, argument, coord)
         source = unqualified(argument.dtype)
         if is_enum_type(source) and source.scoped:
@@ -61,6 +66,19 @@ def convert_ellipsis_arguments(parser, arguments, coord):
                        parser.types.promote(source) if parser.types.integral_operand(source) else source)
         converted.append(parser._convert(argument, destination, coord))
     return converted
+
+
+def _class_argument(parser, argument, coord):
+    from pcc.frontends.cpp.class_values import same_class_value
+    from pcc.frontends.cpp.classes import require_complete
+    require_complete(argument.dtype, coord)
+    if parser.unevaluated_depth:
+        return argument.node
+    value = same_class_value(parser, argument, unqualified(argument.dtype))
+    if value is None:
+        raise CppDiagnostic("cpp.unsupported.variadic-argument",
+                            "an object of this class cannot be passed through an ellipsis", coord)
+    return value
 
 
 def _char_pointer_cursor(parser, expression, coord):

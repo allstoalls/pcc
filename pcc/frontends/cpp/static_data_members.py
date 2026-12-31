@@ -49,13 +49,14 @@ from pcc.frontends.cpp.classes import is_class_type, require_complete
 from pcc.frontends.cpp import constinit, floating_constants
 from pcc.frontends.cpp.constants import KNOWN, converted_fact, unmodeled
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
-from pcc.frontends.cpp.function_pointers import pointer_to_function
-from pcc.frontends.cpp.lowered_unit import required_fact
+from pcc.frontends.cpp.lowered_unit import full_expression, required_fact
 from pcc.frontends.cpp.members import mangle_member
 from pcc.frontends.cpp.objects import define, static_initializer
 from pcc.frontends.cpp.sema import Scope, Symbol
 from pcc.frontends.cpp.templates import same_type
-from pcc.frontends.cpp.types import ConstType, array_type, is_enum_type, qualify_const, unqualified
+from pcc.frontends.cpp.types import (
+    ConstType, ReferenceType, array_type, is_enum_type, member_pointer_type, pointer_type, qualify_const, unqualified,
+)
 
 
 def _gap(message, coord):
@@ -85,12 +86,22 @@ def constant_value(parser, symbol, coord):
     records the node, so a use of its address is found before C projection.
     """
     from pcc.frontends.cpp.parser import Expression
+    if symbol.constant_referent is not None:
+        from pcc.frontends.cpp.static_references import named
+        return named(parser, symbol, coord)
+    if symbol.constant_node is not None and member_pointer_type(symbol.dtype):
+        from pcc.frontends.cpp.member_pointers import constant_member
+        result = constant_member(parser, symbol.constant_node, symbol.dtype, coord)
+        result.dtype, result.lvalue, result.symbol = symbol.dtype, True, symbol
+        result.decltype_entity, result.discarded_known = symbol.dtype, True
+        result.constant_fact = symbol.constant_fact or result.constant_fact
+        return used_by_value(parser, result)
     if symbol.constant_node is not None:
         typename = c_ast.Typename(None, [], parser._scalar_type(None, unqualified(symbol.dtype), coord), coord)
         node = c_ast.Cast(typename, symbol.constant_node, coord)
         return used_by_value(parser, Expression(
             node, symbol.dtype, True, symbol, decltype_entity=symbol.dtype, discarded_known=True,
-            constant_fact=unmodeled(symbol.dtype, "function address constant", coord)))
+            constant_fact=symbol.constant_fact or unmodeled(symbol.dtype, "address constant", coord)))
     fact = symbol.constant_fact
     if fact.status == floating_constants.FLOATING:
         typename = c_ast.Typename(None, [], parser._scalar_type(None, unqualified(symbol.dtype), coord), coord)
@@ -132,14 +143,14 @@ def _constant_object(parser, symbol, declarations):
     if getattr(symbol, "in_class_constant", False):
         return _constant_reference(parser, symbol, declarations)
     if not (getattr(symbol, "constexpr_member", False) or getattr(symbol, "constexpr_variable", False)) or (
-            symbol.constant_node is not None) or (
-            not has_inline_definitions(parser) or symbol.constant_fact.status == floating_constants.FLOATING):
+            not has_inline_definitions(parser)):
         return False
     if symbol.object_declaration is None:
         declaration = parser._decl(symbol.c_name, symbol.dtype, symbol.coord)
         declaration.storage = ["static" if symbol.internal_linkage else "extern"]
-        definition = parser._decl(symbol.c_name, symbol.dtype, symbol.coord,
-                                  constant_value(parser, symbol, symbol.coord).node)
+        value = (symbol.constant_node if member_pointer_type(symbol.dtype)
+                 else constant_value(parser, symbol, symbol.coord).node)
+        definition = parser._decl(symbol.c_name, symbol.dtype, symbol.coord, value)
         if symbol.internal_linkage:
             definition.storage = ["static"]
         else:
@@ -216,14 +227,19 @@ def _declare_constant(parser, name, dtype, definition):
     """`static constexpr T m = value;` ([class.static.data]/3, [dcl.constexpr]/9)."""
     coord = name.coord
     dtype = qualify_const(dtype)
-    if pointer_to_function(dtype):
+    if pointer_type(dtype) or member_pointer_type(dtype):
         if parser._peek().value not in ("=", "{"):
             _gap("a constexpr static data member requires an equals or braced initializer here", parser._peek().coord)
-        return dtype, None, static_initializer(parser, dtype, coord)[0]
+        node, proof = static_initializer(parser, dtype, coord)
+        return dtype, proof, node
     floating = floating_constants.width(dtype, parser.types) is not None
     if not floating and not parser.types.integral(unqualified(dtype)) and not is_enum_type(dtype):
-        _gap("constexpr static data members are implemented for arithmetic, enumeration, function pointer and "
+        _gap("constexpr static data members are implemented for arithmetic, enumeration, pointer and "
              "aggregate class types only", coord)
+    return dtype, full_expression(parser, lambda: _constant_proof(parser, dtype, floating, coord)), None
+
+
+def _constant_proof(parser, dtype, floating, coord):
     equals = parser._accept("=")
     if parser._peek().value == "{":
         from pcc.frontends.cpp.braced_lists import scalar_element
@@ -238,7 +254,17 @@ def _declare_constant(parser, name, dtype, definition):
     proof = converted_fact(required_fact(parser, expression), unqualified(dtype), parser.types, coord)
     if proof.status != (floating_constants.FLOATING if floating else KNOWN):
         _gap("this initializer has no modeled constant value", coord)
-    return dtype, proof, None
+    return proof
+
+
+def _declare_reference(parser, dtype, coord):
+    """What `static constexpr T &m = lvalue;` is bound to. Its name denotes that, so it has no storage."""
+    from pcc.frontends.cpp.static_references import bind_constant
+    if parser._peek().value not in ("=", "{"):
+        _gap("a constexpr static data member requires an equals or braced initializer here", parser._peek().coord)
+    symbol = Symbol("", "value", coord, dtype=dtype)
+    bind_constant(parser, symbol)
+    return symbol.constant_referent
 
 
 def _declare_object(parser, name, dtype, definition, internal):
@@ -287,12 +313,20 @@ def emit_object(parser, symbol, init, dtype, coord):
     parser.retained_class_records = True
 
 
+def _object_node(parser, symbol, coord):
+    """The object, which a thread that names it first initializes."""
+    from pcc.frontends.cpp.thread_objects import used
+    return (used(parser, symbol, coord) if getattr(symbol, "thread_local", False) else None) or c_ast.ID(symbol.c_name, coord)
+
+
 def object_expression(parser, symbol, coord):
     """The lvalue of a static data member that is an object."""
     from pcc.frontends.cpp.parser import Expression
     require_object(parser, symbol, coord)
+    if isinstance(symbol.dtype, ReferenceType):
+        return parser._referent_of(symbol, _object_node(parser, symbol, coord), coord)
     fact = parser._symbol_constant_fact(symbol, coord)
-    return Expression(c_ast.ID(symbol.c_name, coord), symbol.dtype, True, symbol, constant_fact=fact,
+    return Expression(_object_node(parser, symbol, coord), symbol.dtype, True, symbol, constant_fact=fact,
                       discarded_known=is_class_type(symbol.dtype) or unqualified(symbol.dtype) == "nullptr",
                       discarded_fact=fact, decltype_entity=symbol.dtype)
 
@@ -317,13 +351,15 @@ def _declare(parser, name, dtype, storage, definition, constexpr, thread=None, i
     if thread is not None and constexpr is not None:
         _gap("a constexpr thread_local data member is not implemented", thread.coord)
     _check_type(parser, dtype, coord, constexpr is not None)
-    proof = node = inline_object = None
+    proof = node = inline_object = referent = postponed = None
     in_class = False
-    if constexpr is not None and (is_class_type(dtype) or array_type(dtype)):
-        dtype = qualify_const(dtype)
-        inline_object, dtype = _declare_object(parser, name, dtype, definition, internal)
-    elif constexpr is not None:
-        dtype, proof, node = _declare_constant(parser, name, dtype, definition)
+    if constexpr is not None:
+        if not isinstance(dtype, ReferenceType):
+            dtype = qualify_const(dtype)
+        if _awaits_use(parser, dtype, definition, coord):
+            postponed = _Postponed(parser, definition)
+        else:
+            dtype, proof, node, inline_object, referent = _constant(parser, name, dtype, definition)
     elif inline:
         if thread is not None:
             _gap("an inline thread_local data member is not implemented", thread.coord)
@@ -348,7 +384,7 @@ def _declare(parser, name, dtype, storage, definition, constexpr, thread=None, i
     symbol.defined, symbol.constinit = False, required
     symbol.internal_linkage = internal
     definition.scope.declare(symbol)
-    symbol.inline_object, symbol.constant_node = inline_object, node
+    symbol.inline_object, symbol.constant_node, symbol.constant_referent = inline_object, node, referent
     symbol.object_declaration = None
     symbol.in_class_constant = in_class
     symbol.thread_local = thread is not None
@@ -357,9 +393,11 @@ def _declare(parser, name, dtype, storage, definition, constexpr, thread=None, i
         return _initialize_inline(parser, symbol, definition)
     if constexpr is not None or in_class:
         symbol.constexpr_member = not in_class
-        symbol.value_only_constant = inline_object is None
+        symbol.value_only_constant = not (is_class_type(dtype) or array_type(dtype))
         symbol.constant_fact = proof
         symbol.initialization_complete = True
+        if postponed is not None:
+            symbol.awaited_constant = lambda: postponed.evaluate(parser, symbol, name)
         return None
     # A member with internal linkage becomes static with its definition. A use without one stays undefined.
     declaration = parser._decl(symbol.c_name, dtype, coord)
@@ -367,6 +405,59 @@ def _declare(parser, name, dtype, storage, definition, constexpr, thread=None, i
     symbol.object_declaration = declaration
     parser.namespace_objects.append(symbol)
     return declaration
+
+
+def _constant(parser, name, dtype, definition):
+    """The type of `static constexpr T m`, whose initializer is ahead, and the one of four descriptions that it has."""
+    if is_class_type(dtype) or array_type(dtype):
+        initializer, dtype = _declare_object(parser, name, dtype, definition, definition.dtype.internal_linkage)
+        return dtype, None, None, initializer, None
+    if isinstance(dtype, ReferenceType):
+        return dtype, None, None, None, _declare_reference(parser, dtype, name.coord)
+    return (*_declare_constant(parser, name, dtype, definition), None, None)
+
+
+def _awaits_use(parser, dtype, definition, coord):
+    """[temp.inst]/3: whether a use of the constexpr member instantiates its initializer."""
+    instantiation = getattr(definition.dtype, "instantiation", None)
+    if (instantiation is None or instantiation.pattern.full_specialization or parser._peek().value not in ("=", "{")
+            or array_type(dtype) and dtype.bound is None):
+        return False
+    if is_class_type(dtype):
+        require_complete(dtype, coord)
+    return True
+
+
+class _Postponed:
+    """The initializer in the class of a static member, for its first use."""
+
+    def __init__(self, parser, definition):
+        from pcc.frontends.cpp.default_member_initializers import collect
+        self.definition, self.horizon = definition, parser.scope.global_scope().definition_horizon
+        self.tokens = [*collect(parser), parser._peek()]
+        # A member that is declared later is not visible to the initializer.
+        self.unknown = [token for before, token in zip([None, *self.tokens], self.tokens)
+                        if token.kind == "ID" and (before is None or before.value not in (".", "->", ":", "::"))
+                        and parser.scope.lookup(token.value) is None]
+
+    def evaluate(self, parser, symbol, name):
+        from pcc.frontends.cpp.outside_members import own_names
+        from pcc.frontends.cpp.retained_class_templates import enter, leave
+        instantiation = self.definition.dtype.instantiation
+        for token in self.unknown:
+            if token.value in self.definition.scope.names:
+                raise CppDiagnostic("cpp.undeclared", "undeclared name '" + token.value + "'", token.coord)
+        saved = enter(parser, self.tokens, Scope(self.definition.scope), instantiation.scope, self.horizon)
+        try:
+            with own_names(instantiation.scope):
+                _dtype, proof, node, inline_object, referent = _constant(parser, name, symbol.dtype, self.definition)
+                _end(parser)
+        except CppDiagnostic as error:
+            raise CppDiagnostic(error.code, error.message + " (while instantiating " + symbol.c_name + ")", error.coord)
+        finally:
+            leave(parser, saved)
+        symbol.constant_fact, symbol.constant_node = proof, node
+        symbol.inline_object, symbol.constant_referent = inline_object, referent
 
 
 def _end(parser):
@@ -403,9 +494,11 @@ def _initialize_inline(parser, symbol, definition):
 
     def instantiate():
         symbol.template_definition = None
+        from pcc.frontends.cpp.outside_members import own_names
         saved = enter(parser, tokens, definition.scope, instantiation.scope, horizon)
         try:
-            read()
+            with own_names(instantiation.scope):
+                read()
         finally:
             leave(parser, saved)
 
@@ -464,7 +557,7 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread
     symbol.constinit = constinit.claim(parser) is not None or symbol.constinit
     # [basic.lookup.unqual]/13: names after the declarator are looked up, and
     # access-checked, as in a member function of the class.
-    previous, dynamic = parser.scope, len(parser.dynamic_initializers)
+    previous = parser.scope
     parser.scope = Scope(owner.scope)
     try:
         if getattr(symbol, "in_class_constant", False) and constexpr is None:
@@ -474,18 +567,28 @@ def _define(parser, name, dtype, storage, owner, constexpr, inline=False, thread
             return define_member(parser, symbol, dtype, inline, coord)
         elif inline:
             return _define_inline(parser, symbol, dtype, thread, coord)
+        elif isinstance(dtype, ReferenceType):
+            from pcc.frontends.cpp.static_references import initializer
+            init, proof = initializer(parser, symbol, dtype, coord), None
         elif static_construction(dtype, coord):
             return _construct(parser, symbol, dtype, coord)
         else:
             starts = ("=", "{") if array_type(dtype) or is_class_type(dtype) else ("=", "{", "(")
-            init, dtype, proof = define(parser, symbol.c_name, dtype, parser._peek().value in starts, False, coord)
-            constinit.require_constant(symbol, len(parser.dynamic_initializers) != dynamic, coord)
+
+            def value():
+                dynamic = len(parser.dynamic_initializers)
+                found = define(parser, symbol.c_name, dtype, parser._peek().value in starts, False, coord)
+                constinit.require_constant(symbol, len(parser.dynamic_initializers) != dynamic, coord)
+                return found
+
+            if thread is None:
+                init, dtype, proof = value()
+            else:
+                from pcc.frontends.cpp.thread_objects import define as define_thread_object
+                init, dtype, proof = define_thread_object(parser, symbol, value, thread.kind == constinit.GNU_THREAD)
     finally:
         parser.scope = previous
     _end(parser)
-    if thread is not None and len(parser.dynamic_initializers) != dynamic:
-        raise CppDiagnostic("cpp.unsupported.dynamic-initialization",
-                            "dynamic initialization of a thread_local object is not implemented", coord)
     symbol.defined, symbol.dtype = True, dtype
     symbol.initialization_complete = True
     if proof is not None and dtype != unqualified(dtype):
@@ -523,15 +626,14 @@ def _define_inline(parser, symbol, dtype, thread, coord):
 def _construct(parser, symbol, dtype, coord):
     """The definition of a member whose class has constructors or a destructor, as at namespace scope."""
     from pcc.frontends.cpp.objects import construct_static, defined, mutable
-    if symbol.thread_local:
-        raise CppDiagnostic("cpp.unsupported.static-class-lifetime",
-                            "a thread_local member of a class with special members is not implemented", coord)
+    from pcc.frontends.cpp.thread_objects import define as define_thread_object
     symbol.defined = True
     definition = parser._decl(symbol.c_name, dtype, coord)
-    definition.init = construct_static(parser, symbol, dtype)
+    construct = lambda: construct_static(parser, symbol, dtype)
+    definition.init = define_thread_object(parser, symbol, construct) if symbol.thread_local else construct()
     symbol.initialization_complete = True
     if symbol.internal_linkage:
-        symbol.object_declaration.storage = ["static"]
+        symbol.object_declaration.storage = ["static", *(["thread_local"] if symbol.thread_local else [])]
     symbol.object_declaration.type = parser._scalar_type(symbol.c_name, mutable(symbol.dtype), coord)
     return defined(parser, symbol, definition, symbol.dtype)
 
@@ -564,7 +666,10 @@ def object_member_access(parser, expression, operator, symbol, member):
             value.constant_fact = unmodeled(value.dtype, "evaluated object expression", member.coord)
         return value
     require_object(parser, symbol, member.coord)
-    node = c_ast.ID(symbol.c_name, member.coord)
+    node = _object_node(parser, symbol, member.coord)
+    if isinstance(symbol.dtype, ReferenceType):
+        return parser._referent_of(
+            symbol, node if discarded is None else c_ast.ExprList([discarded, node], member.coord), member.coord)
     if discarded is not None:
         address = c_ast.UnaryOp("&", node, member.coord)
         node = c_ast.UnaryOp("*", c_ast.ExprList([discarded, address], member.coord), member.coord)

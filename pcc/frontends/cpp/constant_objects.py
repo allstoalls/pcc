@@ -5,11 +5,15 @@ expression has its value before any code runs. The initializer is lowered as
 the one of a local object, constant_evaluation.py runs that code, and what the
 object then holds becomes a C initializer list.
 """
+from copy import deepcopy
+
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp import floating_constants
 from pcc.frontends.cpp.class_arrays import construct
 from pcc.frontends.cpp.classes import is_class_type
-from pcc.frontends.cpp.constant_evaluation import Evaluator, FunctionPlace, Memory, NotConstant, Place, Unmodeled
+from pcc.frontends.cpp.constant_evaluation import (
+    POINTER, Evaluator, FunctionPlace, Memory, NotConstant, Place, TablePlace, Unmodeled,
+)
 from pcc.frontends.cpp.constants import KNOWN
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
 from pcc.frontends.cpp.lowered_unit import temporaries
@@ -119,17 +123,60 @@ class _Projection:
             self._require_whole(dtype, coord)
         elif fields:
             fields = self._active(place, fields, coord)
-        return c_ast.InitList([
-            c_ast.NamedInitializer([c_ast.ID(name, coord)], self.value(
-                self._part(place, field.offset, evaluator._size(field.dtype, coord)), field.dtype, coord, field.bit))
-            for name, field in fields.items()], coord)
+        result = []
+        for name, field in fields.items():
+            part = self._part(place, field.offset, evaluator._size(field.dtype, coord))
+            value = (self.value(part, field.dtype, coord, field.bit) if field.storage is None
+                     else self._bytes(part, field, coord))
+            result.append(c_ast.NamedInitializer([c_ast.ID(name, coord)], value))
+        return c_ast.InitList(result, coord)
+
+    def _bytes(self, place, field, coord):
+        """The bytes of a base whose tail padding holds members of the derived class (base_layout.py)."""
+        data = bytearray(self.evaluator._size(field.dtype, coord))
+        self._write(data, 0, place, field.dtype, None, coord)
+        result = c_ast.InitList([c_ast.Constant("int", str(byte), coord) for byte in data[:field.storage]], coord)
+        self.evaluator.unit.bases[result] = self.value(place, field.dtype, coord)
+        return result
+
+    def _write(self, data, start, place, dtype, bit, coord):
+        plain, evaluator = unqualified(dtype), self.evaluator
+        if array_type(plain):
+            step = evaluator._size(plain.element, coord)
+            for index in range(plain.bound):
+                self._write(data, start + index * step, self._part(place, index * step, step), plain.element, None, coord)
+            return
+        if is_class_type(plain):
+            fields = evaluator._fields(plain, coord)
+            if not plain.is_union:
+                self._require_whole(plain, coord)
+            elif fields:
+                fields = self._active(place, fields, coord)
+            for item in fields.values():
+                self._write(data, start + item.offset, self._part(
+                    place, item.offset, evaluator._size(item.dtype, coord)), item.dtype, item.bit, coord)
+            return
+        absent = (place.offset, bit) not in place.memory.cells and not self.complete
+        fact = evaluator.zero(plain, coord) if absent else evaluator.load(place, plain, coord, bit)
+        size = evaluator._size(plain, coord)
+        if fact.status == KNOWN:
+            value = fact.value
+        elif fact.status == floating_constants.FLOATING and plain in ("float", "double"):
+            value = fact.value.bits
+        elif fact.status == POINTER and fact.value is None:
+            value = 0
+        else:
+            raise Unmodeled("a constant base with this member in reused storage is not modeled", coord)
+        first, width = bit or (0, size * 8)
+        value = (int(value) & (1 << width) - 1) << first
+        held = int.from_bytes(data[start:start + size], "little") | value
+        data[start:start + size] = held.to_bytes(size, "little")
 
     def _require_whole(self, dtype, coord):
         """Each part of the record must have a field, or its value would be lost."""
         from pcc.frontends.cpp.base_layout import record
-        from pcc.frontends.cpp.virtual_functions import owns_vptr
         laid_out = record(dtype, self.evaluator.types, coord)
-        if owns_vptr(dtype.definition) or any([base.opaque or base.virtual for base in laid_out.bases]):
+        if any([base.virtual for base in laid_out.bases]):
             raise Unmodeled("a constant object of this class layout is not modeled", coord)
 
     def _active(self, place, fields, coord):
@@ -179,6 +226,8 @@ class _Projection:
             return self._cast(dtype, c_ast.Constant("int", "0", coord), coord)
         if isinstance(place, FunctionPlace):
             return self._cast(dtype, c_ast.ID(place.name, coord), coord)
+        if isinstance(place, TablePlace):
+            return deepcopy(place.node)
         memory = place.memory
         if memory.text is not None:
             node = memory.text

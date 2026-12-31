@@ -265,13 +265,26 @@ int cpp_test_entry() {
 # The mixed grammar, error-category, and flag rows have different exact
 # results in libstdc++ and the Darwin reference library. The unchanged source
 # was independently replayed on GCC 14/libstdc++ and the Linux ARM64 reference
-# compiler produced these same four values. Do not modify the PCC oracle or
+# compiler produced these same four values. Releases of libc++ differ as well:
+# in the kind of error for a wrong pattern and, for Apple's version 13000, in
+# the matches of an empty alternative. Do not modify the PCC oracle or
 # accept either result interchangeably: bind the reference to its own headers.
-_LIBSTDCXX_REFERENCE = {
-    'patterns': 286109,
-    'wrong-patterns': 66293181,
-    'error-codes': 288567,
-    'flags': 844240350,
+_REFERENCE_VALUES = {
+    'libstdc++': {
+        'patterns': 286109,
+        'wrong-patterns': 66293181,
+        'error-codes': 288567,
+        'flags': 844240350,
+    },
+    'libc++ 200100': {
+        'wrong-patterns': 81918681,
+        'error-codes': 108047,
+    },
+    'libc++ 13000': {
+        'patterns': 20229409,
+        'wrong-patterns': 19645081,
+        'error-codes': 108047,
+    },
 }
 
 
@@ -280,12 +293,12 @@ def reference_regex_library():
     macros = subprocess.run([REFERENCE, '-std=c++20', '-dM', '-E', '-x', 'c++', '-'],
                             input='#include <regex>\n', capture_output=True, text=True, timeout=60)
     assert macros.returncode == 0, macros.stderr
-    names = {line.split()[1] for line in macros.stdout.splitlines()
+    names = {line.split()[1]: line.split()[-1] for line in macros.stdout.splitlines()
              if line.startswith('#define ')}
     if '__GLIBCXX__' in names and '_LIBCPP_VERSION' not in names:
         return 'libstdc++'
     if '_LIBCPP_VERSION' in names and '__GLIBCXX__' not in names:
-        return 'libc++'
+        return 'libc++ ' + names['_LIBCPP_VERSION']
     raise AssertionError("unrecognized C++ regex reference library")
 
 
@@ -293,8 +306,7 @@ def reference_regex_library():
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_matches_its_library_profile(name, expected, source, tmp_path):
-    library = reference_regex_library()
-    reference_expected = _LIBSTDCXX_REFERENCE.get(name, expected) if library == 'libstdc++' else expected
+    reference_expected = _REFERENCE_VALUES.get(reference_regex_library(), {}).get(name, expected)
     assert run_reference_cpp((('unit.cpp', source),), tmp_path, 'c++20') == reference_expected
 
 

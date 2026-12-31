@@ -163,10 +163,8 @@ INVALID = (
     ('ellipsis-is-not-final', 'struct S{int f(int,...,int);};', 'cpp.invalid-parameter'),
 )
 DEFERRED = (
-    ('class-ellipsis', 'struct A{int n;};struct S{int f(int,...);};int g(S*p){A a{42};return p->f(0,a);}', 'cpp.unsupported.class-value-abi'),
     ('scoped-enum-ellipsis', 'enum class E{A};struct S{int f(int,...);};int g(S*p){return p->f(0,E::A);}', 'cpp.unsupported.variadic-argument'),
     ('default-fixed-argument', 'struct S{int f(int n=0,...);};', 'cpp.unsupported.default-argument-context'),
-    ('ellipsis-only', 'struct S{int f(...);};', 'cpp.unsupported.variadic-functions'),
 )
 
 

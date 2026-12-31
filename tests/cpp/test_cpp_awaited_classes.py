@@ -102,9 +102,6 @@ INVALID = (
     ('template<class T>struct S;template<class T>struct B{static_assert(sizeof(S<T>)>0,"");};template<class T>struct S:B<T>{T*p;};int f(){S<int>s;return 0;}', 'cpp.incomplete-class'),
     ('struct S;struct B{int f(S s){return 0;}};', 'cpp.unsupported.class-value-abi'),
 )
-GAPS = (
-    ('template<class T>struct S;template<class T>struct B{virtual int f(S<T>s){return 0;}};template<class T>struct S:B<T>{T*p;};int f(){S<int>s;return 0;}', 'cpp.unsupported.virtual-functions'),
-)
 
 
 def units(source, target='arm64-apple-darwin'):
@@ -144,14 +141,7 @@ def test_invalid_programs_are_rejected(source, code):
     assert error.value.code == code
 
 
-@pytest.mark.parametrize('source,code', GAPS)
-def test_unimplemented_forms_stay_diagnosed(source, code):
-    with pytest.raises(CppDiagnostic) as error:
-        parse(source)
-    assert error.value.code == code
-
-
-@pytest.mark.parametrize('source,valid', [(row[0], False) for row in INVALID] + [(row[0], True) for row in GAPS])
+@pytest.mark.parametrize('source,valid', [(row[0], False) for row in INVALID])
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_agrees_on_validity(source, valid, tmp_path):

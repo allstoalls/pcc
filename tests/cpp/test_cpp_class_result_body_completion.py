@@ -46,9 +46,13 @@ def test_a_body_whose_paths_all_return_keeps_its_statements():
     assert body.block_items==[result]
 
 
-def test_goto_or_label_has_no_structured_construction_proof():
+def test_only_what_follows_the_last_label_proves_that_a_jump_reaches_no_end():
     result=C.Return(C.ID('destination'))
     for jump in (C.Goto('label'), C.Label('label',result)):
-        with pytest.raises(CppDiagnostic) as error:
-            finish_body(C.Compound([jump,result]),[result],None)
-        assert error.value.code=='cpp.unsupported.class-result-control-flow'
+        body=C.Compound([jump,result])
+        finish_body(body,[result],None)
+        assert body.block_items==[jump,result]
+    label=C.Label('label',C.EmptyStatement())
+    body=C.Compound([result,label])
+    finish_body(body,[result],None)
+    assert body.block_items[:2]==[result,label] and len(body.block_items)==3  # The last statement is a trap.
