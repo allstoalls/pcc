@@ -19,12 +19,22 @@ These maintainer decisions settle questions that older wording left open. They w
 - **Push.** Once a finished change is merged into `main`, push it to `origin/main` in the same step, then fix
   what still fails and push each fix. Fetch and integrate what arrived first. An unrun check belongs in the
   report and is no reason to hold the push. Other repositories and release uploads need their own authorization.
-- **Tests.** Run the small tests of the changed parts once, on the final code, and say what was not run. Wider
-  checks belong to CI or the coordinating session. Full suites and bootstrap need explicit approval.
+- **Speed.** Most of a round goes into writing code. Do not add a build, test run, benchmark or repeated check
+  that cannot change the next step. Before one that takes minutes, say what it decides, and go on with other
+  work while it runs.
+- **Tests.** Choose the test files by the functions that changed, about ten to twenty, run them once on the
+  final code and say what was not run. No name patterns over a whole area. Wider checks belong to CI or the
+  coordinating session. Full suites and bootstrap need explicit approval.
 - **Builds.** When several sessions work on pcc, one coordinates. Only it and the agents it starts run archive
   builds, native test batches and benchmarks. The others commit locally, hand over the branch, SHA and tests to
   run, and never queue for the performance lock. A session working alone coordinates itself. An archive is built
   with `scripts/build_runtime_archive.py --out DIR`, which does nothing when the current one matches.
+- **No build from nothing without approval.** `pcc/runtime/build_owned` keeps a record of every module, and the
+  next build compiles only what changed. Keep that folder until the worktree itself goes, also when you clean
+  up a round. Analyse with an existing archive first. Collect the edits and build once at the end. Ask before
+  a build that compiles every module: without the folder, or after a change of the compiler that reaches them.
+- **Stopped stays stopped.** When the maintainer stops a build, test or session, do not start it again, also
+  not when a notice about its end arrives. Go on with what does not need it.
 - **Keep going.** Work an agreed plan through to its end. Choose the sensible option and say which. Do not ask
   whether to continue. Stop where the maintainer said to stop, or for a decision reserved to the maintainer,
   and carry on with the other items meanwhile. A named single action ends when it is done.
