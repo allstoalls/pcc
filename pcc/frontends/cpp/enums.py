@@ -17,7 +17,7 @@ ordinals; no synthetic identifier is inserted into source name lookup.
 """
 
 from pcc.backend.self_backend_target_match import (
-    is_aarch64_darwin_triple,
+    is_aarch64_apple_triple,
     is_aarch64_linux_triple,
     is_wasm64_triple,
     is_x86_64_linux_triple,
@@ -48,7 +48,7 @@ def _target_policy(types, coord):
     # All of these owned scalar ABIs use two's-complement signed integers.
     # This is an explicit target policy, not an observation about Python ints.
     if not any(match(triple) for match in (
-            is_aarch64_darwin_triple, is_aarch64_linux_triple,
+            is_aarch64_apple_triple, is_aarch64_linux_triple,
             is_x86_64_linux_triple, is_x86_64_windows_triple, is_wasm64_triple)):
         raise CppDiagnostic("cpp.unsupported.enum-abi-policy", "unknown target enum representation policy", coord)
 

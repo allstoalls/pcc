@@ -747,7 +747,7 @@ class Preprocessor:
         from pcc.frontends.c.c_abi_layout import c_target_predefines, c_target_triple
         target_triple = c_target_triple(target_triple)
         self.target_triple = target_triple
-        from pcc.backend.self_backend_target_match import target_os_name
+        from pcc.backend.self_backend_target_match import ios_deployment_version, target_os_name
         target_os = target_os_name(target_triple)
         self.system_include_dirs = (list(default_system_dirs) if default_system_dirs is not None
                                     else owned_header_directories(__file__, "c", target_os))
@@ -757,17 +757,25 @@ class Preprocessor:
             # Both supported AArch64 ABIs use little-endian A64 execution.
             predefines["__AARCH64EL__"] = "1"
             predefines["__ARM_64BIT_STATE"] = "1"
-            if target_os == "darwin":
+            if target_os in ("darwin", "ios"):
                 predefines["__arm64__"] = "1"
         elif machine in ("x86_64", "amd64"):
             predefines["__x86_64__"] = "1"
         elif machine == "wasm64":
             for name in ("__wasm__", "__wasm64__"):
                 predefines[name] = "1"
-        if target_os == "darwin":
+        if target_os in ("darwin", "ios"):
             predefines["__APPLE__"] = "1"
             predefines["__MACH__"] = "1"
-            predefines["__PCC_HOST_DARWIN__"] = "1"
+            if target_os == "ios":
+                major, minor, patch = ios_deployment_version(target_triple)
+                minimum = str(major * 10000 + minor * 100 + patch)
+                predefines["__ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__"] = minimum
+                predefines["__ENVIRONMENT_OS_VERSION_MIN_REQUIRED__"] = minimum
+                if target_triple.lower().endswith("-simulator"):
+                    predefines["__APPLE_EMBEDDED_SIMULATOR__"] = "1"
+            else:
+                predefines["__PCC_HOST_DARWIN__"] = "1"
             # Apple's 64-bit exact, least and fast types are long long. The
             # pointer-width and greatest-width types stay long. C++ names and
             # _Generic distinguish the two.

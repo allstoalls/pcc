@@ -175,7 +175,7 @@ from .self_backend_target_passes import (
     require_closed_aarch64_memory_pair_barrier,
     run_self_target_memory_pass_pipeline,
 )
-from .self_backend_target_match import is_aarch64_darwin_triple, is_aarch64_linux_triple
+from .self_backend_target_match import is_aarch64_apple_triple, is_aarch64_linux_triple
 from .self_backend_terminator_dispatch import emit_terminator_dispatch
 from .self_backend_value_arena import (
     CompilerInt2,
@@ -1485,9 +1485,9 @@ def _emit_prepared_aarch64_darwin_lines_active(
     global _MODULE_SYMBOLS
     direct_instruction_capture = encoded_line_records is not None and not optimize
     triple = prepared.triple
-    if triple != "unknown-unknown-unknown" and not (is_aarch64_darwin_triple(triple) or is_aarch64_linux_triple(triple)):
+    if triple != "unknown-unknown-unknown" and not (is_aarch64_apple_triple(triple) or is_aarch64_linux_triple(triple)):
         raise BackendUnavailable(
-            f"self backend asm MVP only supports AArch64 Darwin, got {triple!r}"
+            f"unsupported AArch64 assembly target {triple!r}"
         )
     if (
         str(os.environ.get("PCC_SELF_TARGET_PASS_TRANSPORT", "") or "").strip().lower()

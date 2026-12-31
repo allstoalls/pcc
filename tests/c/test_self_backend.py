@@ -1954,6 +1954,8 @@ def test_self_backend_target_registry_lists_current_target_identities():
         "self-aarch64-linux-v0",
         "self-x86_64-windows-v0",
         "self-wasm64-v0",
+        "self-aarch64-ios-v0",
+        "self-aarch64-ios-simulator-v0",
     }
 
 

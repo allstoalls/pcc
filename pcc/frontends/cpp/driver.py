@@ -25,7 +25,7 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
 
     from pcc.backend.definition_linkage import supports_external_odr_function_definitions
     from pcc.backend.self_backend_target_match import (
-        is_aarch64_darwin_triple,
+        is_aarch64_apple_triple,
         is_aarch64_linux_triple,
         is_wasm64_triple,
         is_x86_64_linux_triple,
@@ -61,7 +61,7 @@ def preprocess_cpp(source, base_dir=None, include_dirs=None, cpp_args=None,
     arguments.append("-D__PCC_CXX__=1")
     if not is_x86_64_windows_triple(target) and not is_wasm64_triple(target):
         arguments += ["-D__SIZEOF_INT128__=16", "-U__int128_t", "-U__uint128_t"]
-    if (is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target) or is_aarch64_darwin_triple(target)
+    if (is_x86_64_linux_triple(target) or is_aarch64_linux_triple(target) or is_aarch64_apple_triple(target)
             or is_wasm64_triple(target) or is_x86_64_windows_triple(target)):
         arguments.extend((
             "-D__GNUG__=4", "-D__GNUC__=4", "-D__GNUC_MINOR__=2", "-D__GNUC_PATCHLEVEL__=0",

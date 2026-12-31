@@ -714,6 +714,11 @@ def _populate_static_native_exports_1(out):
         ),
     }
     out["pcc.backend.self_backend_target_match"] = {
+        "is_aarch64_apple_triple": _function_export(
+            ("bool",),
+            (("str",),),
+            (_export_arg("triple", ("str",)),),
+        ),
         "is_aarch64_darwin_triple": _function_export(
             ("bool",),
             (("str",),),

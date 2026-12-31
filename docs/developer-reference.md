@@ -179,6 +179,41 @@ NumPy compatibility; see their separate validation boundaries below.
   that all Python behavior is supported. Capability gaps should produce an
   explanatory diagnostic; silent fallback is outside the intended contract.
 
+### iOS arm64 library objects
+
+The self backend accepts an explicit iOS deployment version for a device
+or an Apple silicon simulator. The two use different Mach-O platforms even
+on the same CPU ([#401](https://github.com/allstoalls/pcc/issues/401)).
+For a minimal C-callable library, save the following code as `add.py`.
+
+```python
+from pcc import i64
+from pcc.extern import c_abi_typed_export
+
+__pcc_freestanding__ = True
+
+@c_abi_typed_export("pcc_ios_add", "i64", ("i64", "i64"))
+def add(a: i64, b: i64) -> i64:
+    return a + b
+```
+
+```sh
+python -m pcc --python-library --target arm64-apple-ios17.0 --emit-obj device.o add.py
+python -m pcc --python-library --target arm64-apple-ios17.0-simulator --emit-obj simulator.o add.py
+```
+
+| Boundary | Status | Check |
+| --- | --- | --- |
+| Single Python library module or C translation unit to arm64 Mach-O | supported | Inspect the exported symbol and the platform and minimum OS in `LC_BUILD_VERSION`. For C omit `--python-library`. |
+| C host calling the freestanding Python function | supported on the simulator with an external Xcode host | [Simulator test](../tests/python/test_ios_objects.py) calls `long long pcc_ios_add(long long, long long)`. |
+| PCC iOS executable and runtime link | explicitly_unimplemented | The CLI rejects iOS linking. Code using Python objects still needs an iOS runtime that provides its imports. |
+| Device execution, UIKit application packaging and signing | missing | Require separate on-device and app checks. |
+
+The deployment version is part of the triple, for example `17.2.1`.
+Object emission uses PCC's assembler and writer. The external host test uses
+Xcode to link the object and `simctl` to run the result. It exercises no
+device, app lifecycle or self-hosting stage.
+
 ### Runtime archive
 
 The first native Python compilation builds pcc's runtime library and caches it

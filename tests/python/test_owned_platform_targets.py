@@ -49,6 +49,7 @@ entry:
 
 @pytest.mark.parametrize("triple", [
     "arm64-apple-darwin", "arm64-apple-macosx15.0", "aarch64-linux-gnu", "aarch64-unknown-linux-musl",
+    "arm64-apple-ios17.0", "aarch64-apple-ios17.0-simulator", "arm64-apple-ios17.0-invalid",
     "x86_64-unknown-linux-gnu", "amd64-linux", "x86_64-pc-windows-msvc", "x86_64-apple-darwin",
     "aarch64-pc-windows-msvc", "riscv64-unknown-linux-gnu", "x86_64-unknown-freebsd", "", "x", "a b-linux",
 ])

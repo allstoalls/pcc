@@ -90,6 +90,10 @@ _WORKER_VARIABLE = "PCC_PROVIDER_PLATFORM"
 def platform_of_target(target_triple: Optional[str]) -> str:
     """The ``sys.platform`` of a target triple; "" when it names none."""
     triple = target_triple or ""
+    if "-ios" in triple.lower():
+        from pcc.backend.self_backend_target_match import ios_deployment_version
+        if ios_deployment_version(triple) is not None:
+            return "ios"
     if "apple" in triple or "darwin" in triple:
         return "darwin"
     # A wasm64 program has Linux's library and system calls, which its host serves.

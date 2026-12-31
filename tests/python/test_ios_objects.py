@@ -1,0 +1,184 @@
+"""Apple mach-o/loader.h, build_version_command and ARM64 C ABI boundaries.
+
+The simulator test uses Xcode as an external consumer of an already emitted
+object. The object tests need neither an installed Apple SDK nor a runtime.
+"""
+
+import json
+import shutil
+import subprocess
+
+import pytest
+
+from pcc.backend import BackendUnavailable, macho_exec, macho_spec as spec
+from pcc.backend.macho_link import LinkError, link_relocatable
+from pcc.backend.self_backend_target_match import target_os_name
+from pcc.driver.cli_core import cli_main
+from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
+from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
+from pcc.frontends.python.provider_platform import platform_of_target
+from pcc.tools.ir_to_obj import ObjectEmissionContractError, emit_object
+
+
+DEVICE = "arm64-apple-ios17.2.1"
+SIMULATOR = DEVICE + "-simulator"
+ADD = """from pcc import i64
+from pcc.extern import c_abi_typed_export
+
+__pcc_freestanding__ = True
+
+@c_abi_typed_export("pcc_ios_add", "i64", ("i64", "i64"))
+def add(a: i64, b: i64) -> i64:
+    return a + b
+"""
+
+
+def _object(tmp_path, target, source, suffix, *flags):
+    src = tmp_path / ("add" + suffix)
+    output = src.with_suffix(".o")
+    src.write_text(source)
+    assert cli_main(["--backend", "self", "--target", target, *flags,
+                     "--emit-obj", str(output), str(src)]) == 0
+    return output
+
+
+def _check(data, platform, version):
+    obj = spec.parse_object(data)
+    assert obj.header["filetype"] == spec.MH_OBJECT
+    assert obj.header["cputype"] == spec.CPU_TYPE_ARM64
+    build, = [cmd.body for cmd in obj.commands if cmd.cmd == spec.LC_BUILD_VERSION]
+    assert (build["platform"], build["minos"], build["sdk"]) == (platform, version, 0)
+    return obj
+
+
+@pytest.mark.parametrize("target,platform,version", [
+    (DEVICE, spec.PLATFORM_IOS, 0x110201),
+    (SIMULATOR, spec.PLATFORM_IOSSIMULATOR, 0x110201),
+    ("arm64-apple-darwin", spec.PLATFORM_MACOS, 0x0C0000),
+])
+def test_python_library_uses_the_requested_apple_abi(tmp_path, monkeypatch, target, platform, version):
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(tmp_path / "absent.a"))
+    path = _object(tmp_path, target, ADD, ".py", "--python-library")
+    obj = _check(path.read_bytes(), platform, version)
+    assert [s["name"] for s in obj.symbols() if s["n_type"] & spec.N_EXT] == ["_pcc_ios_add"]
+    text, = [s for s in obj.sections() if s["sectname_str"] == "__text"]
+    # ADD X0, X0, X1 followed by RET.
+    assert obj.data[text["offset"]:text["offset"] + text["size"]] == bytes.fromhex("0000018b c0035fd6")
+
+
+def test_regular_module_keeps_its_runtime_imports(tmp_path):
+    path = _object(tmp_path, SIMULATOR, "def total(values):\n    return sum(values)\n",
+                   ".py", "--python-library")
+    obj = _check(path.read_bytes(), spec.PLATFORM_IOSSIMULATOR, 0x110201)
+    undefined = {s["name"] for s in obj.symbols() if not s["n_sect"]}
+    assert any(name.startswith("_pcc_gc_") for name in undefined)
+    assert not any(name.startswith("_Py") for name in undefined)
+
+
+@pytest.mark.parametrize("target,platform", [(DEVICE, 2), (SIMULATOR, 7)])
+def test_c_platform_facts_and_external_call(tmp_path, target, platform):
+    assert target_os_name(target) == platform_of_target(target) == "ios"
+    simulator = int(platform == 7)
+    source = f"""
+#include <TargetConditionals.h>
+#if !defined(__APPLE__) || !defined(__MACH__) || !defined(__arm64__)
+#error missing Apple arm64 ABI
+#endif
+#if !TARGET_OS_IOS || !TARGET_OS_IPHONE || TARGET_OS_OSX || TARGET_OS_MACCATALYST
+#error wrong system
+#endif
+#if TARGET_OS_SIMULATOR != {simulator} || TARGET_OS_EMBEDDED == {simulator}
+#error wrong iOS environment
+#endif
+#if __ENVIRONMENT_IPHONE_OS_VERSION_MIN_REQUIRED__ != 170201
+#error wrong deployment target
+#endif
+extern long long pcc_ios_add(long long, long long);
+long long compute(void) {{ return pcc_ios_add(20, 22); }}
+"""
+    path = _object(tmp_path, target, source, ".c", "--no-cache")
+    obj = _check(path.read_bytes(), platform, 0x110201)
+    assert any(s["name"] == "_pcc_ios_add" and not s["n_sect"] for s in obj.symbols())
+    assert any(s["name"] == "_compute" and s["n_sect"] for s in obj.symbols())
+    assert any(s["nreloc"] for s in obj.sections())
+    with pytest.raises(LinkError, match="platform"):
+        macho_exec.prepare_executable_object([obj])
+    with pytest.raises(LinkError, match="platform"):
+        link_relocatable([obj.data])
+    with pytest.raises(ValueError, match="runtime builder target is unsupported"):
+        ensure_target_runtime(str(tmp_path), target)
+
+
+def test_no_implicit_retarget_or_host_assembler(tmp_path, monkeypatch):
+    ir = f'target triple = "{DEVICE}"\n'
+    _check(emit_object(ir), 2, 0x110201)
+    for other in (SIMULATOR, "arm64-apple-ios17.2", "arm64-apple-darwin"):
+        with pytest.raises(ObjectEmissionContractError, match="target triple mismatch"):
+            emit_object(ir, target_triple=other)
+    output = tmp_path / "existing.o"
+    output.write_bytes(b"keep")
+    evaluator = CEvaluator(target_triple=DEVICE, backend="self")
+    unit = ("device", ir, None, ())
+    for target, error in ((SIMULATOR, "target identities"), ("arm64-apple-ios16.0", "deployment versions")):
+        with pytest.raises(BackendUnavailable, match=error):
+            evaluator.emit_compiled_units([unit, ("other", f'target triple = "{target}"\n', None, ())],
+                                         emit_obj=str(output), optimize=False)
+    monkeypatch.setenv("PCC_SELF_OBJ", "system-as")
+    with pytest.raises(BackendUnavailable, match="owned Mach-O"):
+        evaluator.emit_compiled_units([unit], emit_obj=str(output), optimize=False)
+    assert output.read_bytes() == b"keep"
+
+
+def test_ios_output_must_be_unlinked(tmp_path, capsys):
+    src = tmp_path / "add.py"
+    src.write_text(ADD)
+    out = tmp_path / "existing"
+    out.write_bytes(b"keep")
+    c_src = tmp_path / "program.c"
+    c_src.write_text("int main(void) { return 0; }")
+    for source in (src, c_src):
+        assert cli_main(["--target", SIMULATOR, "-o", str(out), str(source)]) != 0
+        assert "iOS linking" in capsys.readouterr().err
+    flags = ["--target", SIMULATOR, "--python-library", "--emit-obj", str(out)]
+    for extra in (["-o", str(out)], ["--link-arg", "other.o"], ["--emit-llvm=" + str(out)]):
+        assert cli_main([*flags, *extra, str(src)]) != 0
+        assert "--emit-obj" in capsys.readouterr().err
+    assert out.read_bytes() == b"keep"
+
+
+def _simulator():
+    if not shutil.which("xcrun"):
+        return None
+    result = subprocess.run(["xcrun", "simctl", "list", "devices", "available", "--json"],
+                            capture_output=True, text=True, timeout=30)
+    if result.returncode == 0:
+        for runtime, devices in json.loads(result.stdout)["devices"].items():
+            if ".iOS-" in runtime and int(runtime.split(".iOS-")[1].split("-")[0]) >= 17 and devices:
+                return devices[0]["udid"]
+    return None
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",), probe=lambda: bool(_simulator()))
+def test_xcode_host_calls_pcc_function_on_simulator(tmp_path):
+    target = "arm64-apple-ios17.0-simulator"
+    obj = _object(tmp_path, target, ADD, ".py", "--python-library")
+    host = tmp_path / "host.c"
+    host.write_text("""
+#include <stdio.h>
+#include <TargetConditionals.h>
+#if !TARGET_OS_IOS || !TARGET_OS_SIMULATOR
+#error wrong host
+#endif
+extern long long pcc_ios_add(long long, long long);
+int main(void) {
+    printf("%lld\\n", pcc_ios_add(20, 22));
+    return pcc_ios_add(-142, 100) != -42;
+}
+""")
+    exe = tmp_path / "host"
+    subprocess.run(["xcrun", "--sdk", "iphonesimulator", "clang", "-target", target,
+                    str(host), str(obj), "-o", str(exe)], check=True, timeout=30)
+    result = subprocess.run(["xcrun", "simctl", "spawn", "--standalone", _simulator(), str(exe)],
+                            check=True, capture_output=True, text=True, timeout=30)
+    assert result.stdout == "42\n"

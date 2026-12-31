@@ -49,7 +49,7 @@ def emit_owned_object(ir_text: str, triple: str, *, x86_runtime_module: str = ""
     from .target_objects import emit_indexed_assembly, encode_assembly_object
     from .self_backend_dispatch import emit_self_asm, self_backend_target_identity
     from .self_backend_target_passes import resolve_self_target_pass_names, resolve_self_target_pass_transport
-    from .self_backend_target_match import is_aarch64_darwin_triple, is_wasm64_triple
+    from .self_backend_target_match import ios_deployment_version, is_aarch64_apple_triple, is_wasm64_triple
 
     if _contains_module_asm(ir_text):
         raise ValueError("module-level assembly is unsupported by the pcc object emitter")
@@ -57,7 +57,8 @@ def emit_owned_object(ir_text: str, triple: str, *, x86_runtime_module: str = ""
     target_line = 'target triple = "' + triple + '"'
     declared = re.search(r'^\s*target\s+triple\s*=\s*"([^"\n]*)"', ir_text, re.MULTILINE)
     if declared and declared.group(1) not in ("", "unknown-unknown-unknown"):
-        if self_backend_target_identity(declared.group(1)) != self_backend_target_identity(triple):
+        if (self_backend_target_identity(declared.group(1)) != self_backend_target_identity(triple)
+                or ios_deployment_version(declared.group(1)) != ios_deployment_version(triple)):
             raise ValueError("target triple mismatch: module declares " + declared.group(1) + ", requested " + triple)
     if declared:
         ir_text = re.sub(r'^\s*target\s+triple\s*=\s*"[^"\n]*"', target_line, ir_text, count=1, flags=re.MULTILINE)
@@ -72,24 +73,24 @@ def emit_owned_object(ir_text: str, triple: str, *, x86_runtime_module: str = ""
     if transport_kind == "text" and passes:
         # Explicit text passes retain their established dispatch and order.
         assembly = emit_self_asm(ir_text, triple, x86_runtime_module=x86_runtime_module)
-        if is_aarch64_darwin_triple(triple):
+        if is_aarch64_apple_triple(triple):
             from .arm64_asm_driver import assemble_file
             from .native_object import NativeObject
 
             sections, undefined = assemble_file(assembly)
-            return NativeObject.from_sections(sections, undefined=undefined).to_macho()
+            return NativeObject.from_sections(sections, undefined=undefined).to_macho(target_triple=triple)
         return encode_assembly_object(assembly, triple)
     module = parse_self_backend_module(ir_text)
     # Keep instruction records through assembly/object encoding. This avoids
     # rendering and reparsing an assembly file for every runtime member.
-    if is_aarch64_darwin_triple(triple):
+    if is_aarch64_apple_triple(triple):
         from .self_backend_aarch64_darwin import emit_aarch64_darwin_indexed_transport
         from .native_object import NativeObject
 
         transport = emit_aarch64_darwin_indexed_transport(module, optimize=True, structured_instructions=True)
         try:
             sections, undefined = transport.assemble_sections()
-            return NativeObject.from_sections(sections, undefined=undefined).to_macho()
+            return NativeObject.from_sections(sections, undefined=undefined).to_macho(target_triple=triple)
         finally:
             if transport.encoded_line_records is not None:
                 transport.encoded_line_records.close()

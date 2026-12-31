@@ -2379,6 +2379,7 @@ def compile_python(
     *,
     verbose: bool = False,
     emit_llvm_only: bool = False,
+    emit_object_only: bool = False,
     ir_scaffold_mode: Optional[str] = None,
     backend: Optional[str] = None,
     gpu_backend: Optional[str] = None,
@@ -2391,24 +2392,22 @@ def compile_python(
     freestanding_unit=None,
     profile: Optional[dict] = None,
 ) -> None:
-    """Compile a single ``.py`` file to a native executable.
+    """Compile a single ``.py`` file to a native executable, object or IR.
 
     Parameters
     ----------
     src_path:
         Path to the input ``.py`` source file.
     out_path:
-        Output path. When ``emit_llvm_only`` is False this is the
-        native executable; when True it is the ``.ll`` file.
+        Output path for the selected artifact.
     verbose:
         If True, print each pipeline step and timing info to stderr.
     emit_llvm_only:
         If True, stop after writing LLVM IR (used by ``--emit-llvm``).
+    emit_object_only:
+        Emit one relocatable library object without linking a runtime.
     backend:
-        Native emission backend for executable output. Defaults to ``self``.
-        Explicit ``llvm`` keeps
-        the historical clang ``.ll`` path; ``self`` lowers ``.ll``
-        through the in-repo asm backend before linking.
+        The ``self`` backend emits machine code with the owned toolchain.
     target_triple:
         Optional explicit target written into frontend-emitted IR.  This is
         required for cross-target self-backend emission because the backend
@@ -2417,8 +2416,8 @@ def compile_python(
         Emit a library module object shape: no program ``@main`` is
         synthesized, but module init/top-init functions remain available
         for an embedding entrypoint to call. This is intended for
-        pcc-Python runtime archives and must be paired with
-        ``emit_llvm_only``.
+        pcc-Python runtime archives and embedding. Pair with
+        ``emit_llvm_only`` or ``emit_object_only``.
     runtime_archive:
         Optional explicit native runtime archive for isolated builds/tests.
         When omitted, the configured repository runtime is located or built.
@@ -2431,6 +2430,14 @@ def compile_python(
         Raw arguments appended only to the final native linker invocation.
         They are ignored when ``emit_llvm_only`` stops before linking.
     """
+    if emit_object_only:
+        if not python_library or emit_llvm_only or recursive_stdlib:
+            raise PyPipelineError("--emit-obj requires a single --python-library module")
+        if link_args or object_inputs or runtime_archive is not None:
+            raise PyPipelineError("--emit-obj cannot be combined with link inputs")
+        if os.path.realpath(src_path) == os.path.realpath(out_path):
+            raise PyPipelineError("--emit-obj output aliases the Python source")
+        target_triple = target_triple or _pipeline_targets.host_target_triple()
     route = _select_direct_indexed_route(
         backend=backend,
         emit_llvm_only=emit_llvm_only,
@@ -2447,6 +2454,7 @@ def compile_python(
             out_path,
             verbose=verbose,
             emit_llvm_only=emit_llvm_only,
+            emit_object_only=emit_object_only,
             ir_scaffold_mode=ir_scaffold_mode,
             backend=backend,
             gpu_backend=gpu_backend,
@@ -2472,6 +2480,7 @@ def _compile_python_routed(
     *,
     verbose: bool = False,
     emit_llvm_only: bool = False,
+    emit_object_only: bool = False,
     ir_scaffold_mode: Optional[str] = None,
     backend: Optional[str] = None,
     gpu_backend: Optional[str] = None,
@@ -2488,8 +2497,8 @@ def _compile_python_routed(
     object_inputs = _admit_python_object_inputs(
         object_inputs, out_path, target_triple, backend, emit_llvm_only,
     )
-    if python_library and not emit_llvm_only:
-        raise PyPipelineError("python_library mode requires emit_llvm_only=True")
+    if python_library and not (emit_llvm_only or emit_object_only):
+        raise PyPipelineError("python_library mode requires --emit-llvm or --emit-obj")
     total_start = _profile_begin(profile)
     ir_scaffold_mode = _resolve_ir_scaffold_mode(ir_scaffold_mode)
     gpu_backend_kind = _resolve_gpu_backend_kind(gpu_backend)
@@ -2521,7 +2530,7 @@ def _compile_python_routed(
     ) = _prepare_single_source_compile_closure(
         src_path,
         module_name,
-        emit_llvm_only=emit_llvm_only,
+        emit_llvm_only=emit_llvm_only or emit_object_only,
         ir_scaffold_mode=ir_scaffold_mode,
         recursive_stdlib=recursive_stdlib,
         python_library=python_library,
@@ -2801,6 +2810,16 @@ def _compile_python_routed(
     t = _profile_begin(profile)
     _reject_cpython_bridge_calls(ir_text, str(src_path))
     _profile_end(profile, "native_capability_gate", t)
+    if emit_object_only:
+        from pcc.backend.owned_object_emit import emit_owned_object
+
+        t = _profile_begin(profile)
+        payload = emit_owned_object(ir_text, target_triple)
+        with open(out_path, "wb") as stream:
+            stream.write(payload)
+        _profile_end(profile, "emit_object", t)
+        _profile_end(profile, "compile_python_total", total_start)
+        return
     if native_backend is None:
         native_backend = _resolve_native_backend(backend)
     if verbose:

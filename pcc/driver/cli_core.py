@@ -61,7 +61,7 @@ Options:
   --ensure-make-goal SPEC   Repeat to run `make -C PATH GOAL`.
   -O0..-O3                  Set optimization level (default: -O2).
   --target TRIPLE           LLVM target triple for cross-compilation.
-  --emit-obj PATH           Emit object file instead of running.
+  --emit-obj PATH           Emit a C/C++ object or a --python-library object.
   --emit-asm PATH           Emit assembly instead of running.
   --emit-shared PATH        Link C/C++ sources or owned objects into a shared library.
   --emit-llvm[=PATH]        Emit LLVM IR instead of running.
@@ -948,6 +948,18 @@ def _normalize_cli_text_seq(values):
     return out
 
 
+def _ios_output_error(target, linking):
+    if not target or "-ios" not in target.lower():
+        return ""
+    from pcc.backend.self_backend_target_match import ios_deployment_version
+
+    if ios_deployment_version(target) is None:
+        return "unsupported iOS target, expected arm64-apple-iosVERSION[-simulator]"
+    if linking:
+        return "iOS linking is unavailable, use --emit-obj"
+    return ""
+
+
 def _execute_python_path(
     *,
     path,
@@ -971,7 +983,7 @@ def _execute_python_path(
     unsupported = ""
     if freestanding_libc:
         unsupported = "--freestanding-libc"
-    elif emit_obj is not None:
+    elif emit_obj is not None and not python_library:
         unsupported = "--emit-obj"
     elif emit_asm is not None:
         unsupported = "--emit-asm"
@@ -981,13 +993,20 @@ def _execute_python_path(
         detail = " is only valid for C inputs" if freestanding_libc else " is unsupported for Python inputs"
         _write_text("Error: " + unsupported + detail, err=True)
         return 1
+    if emit_obj is not None and (not emit_obj or emit_llvm is not None or output_path is not None):
+        _write_text("Error: --python-library --emit-obj requires a single object output", err=True)
+        return 1
+    error = _ios_output_error(target_triple, emit_obj is None and emit_llvm is None)
+    if error:
+        _write_text("Error: " + error, err=True)
+        return 1
     if not os.path.isfile(path):
         _write_text("Error: input file not found: " + path, err=True)
         return 1
     from pcc.frontends.python.pipeline import PyPipelineError, compile_python
     from pcc.diagnostics.compile_observability import ObservabilityOptions, ObservedCompileError, observed_compile
 
-    if emit_llvm is None and output_path is None:
+    if emit_llvm is None and emit_obj is None and output_path is None:
         # A script cache hit never enters compile_python. Resolve its
         # optional modes before checking for a built image and pass those
         # same values through to compilation on a miss.
@@ -1028,6 +1047,7 @@ def _execute_python_path(
                 _python_pipeline=True,
                 verbose=compile_verbose,
                 emit_llvm_only=compile_emit_llvm_only,
+                emit_object_only=emit_obj is not None,
                 python_library=compile_python_library,
                 ir_scaffold_mode=compile_ir_scaffold_mode,
                 gpu_backend=compile_gpu_backend,
@@ -1063,11 +1083,11 @@ def _execute_python_path(
             return 1
         return 0
 
-    if output_path:
+    if emit_obj is not None or output_path:
         try:
             _observed_compile(
                 src_path,
-                output_path,
+                emit_obj if emit_obj is not None else output_path,
                 verbose,
                 False,
                 python_library,
@@ -1200,6 +1220,12 @@ def execute_cli(
             emit_shared=emit_shared,
         )
 
+    error = _ios_output_error(
+        target_triple, system_link or emit_shared or freestanding_libc or not (emit_obj or emit_asm or emit_llvm),
+    )
+    if error:
+        _write_text("Error: " + error, err=True)
+        return 1
     if emit_llvm == _DEFAULT_EMIT_LL:
         _write_text(
             "Error: --emit-llvm requires a PATH argument for C inputs",

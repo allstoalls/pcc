@@ -9,6 +9,8 @@ import re
 import sys
 import tempfile
 
+from pcc.backend.self_backend_target_match import IOS_DEVICE_ID, IOS_SIMULATOR_ID
+
 # NOT ``PCC_IR_TO_OBJ``: pcc/runtime/Makefile:24 already uses that name
 # for the *command* that runs this tool
 # (``PCC_IR_TO_OBJ ?= $(PYTHON) -m pcc.tools.ir_to_obj``), and
@@ -16,7 +18,10 @@ import tempfile
 # Reading it here would compare a path against "pcc"/"llvmlite".
 _EMITTER_ENV = "PCC_IR_TO_OBJ_EMITTER"
 _EMITTER_PCC = "pcc"
-_PCC_OWNED_TARGET_IDENTITIES = frozenset({"self-aarch64-darwin-v0", "self-x86_64-linux-v0", "self-aarch64-linux-v0", "self-x86_64-windows-v0"})
+_PCC_OWNED_TARGET_IDENTITIES = frozenset({
+    "self-aarch64-darwin-v0", "self-x86_64-linux-v0", "self-aarch64-linux-v0",
+    "self-x86_64-windows-v0", IOS_DEVICE_ID, IOS_SIMULATOR_ID,
+})
 
 
 

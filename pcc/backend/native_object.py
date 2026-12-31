@@ -410,12 +410,13 @@ class NativeObject:
             ))
         return sections, undefined
 
-    def to_macho(self) -> bytes:
+    def to_macho(self, *, target_triple: str = "") -> bytes:
         """Materialise a standard MH_OBJECT at an explicit external boundary."""
         sections, undefined = self.to_sections()
         return emit_object(
             sections, undefined=undefined,
             weak_undefined=tuple(s.name for s in self.symbols if s.weak_reference),
+            target_triple=target_triple,
         )
 
     def link_view(self) -> "NativeObjectView":

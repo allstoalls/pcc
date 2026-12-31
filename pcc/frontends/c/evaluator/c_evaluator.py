@@ -16,6 +16,9 @@ from itertools import repeat
 from pcc.frontends.python.pipeline_targets import host_target_triple
 from pcc.backend import BackendUnavailable, backend_request_allows_unimplemented, backend_signature, resolve_backend
 from pcc.backend.self_backend_dispatch import emit_self_asm, self_backend_target_identity
+from pcc.backend.self_backend_target_match import (
+    IOS_DEVICE_ID, IOS_SIMULATOR_ID, IOS_TARGET_IDS, ios_deployment_version,
+)
 from pcc.backend.self_backend_parse import parse_self_backend_target_triple
 from pcc.frontends.c.codegen.c_codegen import CCodeGenerator, postprocess_ir_text
 from pcc.frontends.c.preprocessor import preprocess
@@ -83,6 +86,8 @@ _SELF_OBJECT_EMITTER_PCC = "pcc"
 _SELF_OBJECT_EMITTER_SYSTEM_AS = "system-as"
 _SELF_OBJECT_EMITTER_DIRECT_TARGETS = frozenset(
     {
+        IOS_DEVICE_ID,
+        IOS_SIMULATOR_ID,
         "self-aarch64-darwin-v0",
         "self-aarch64-linux-v0",
         "self-x86_64-windows-v0",
@@ -154,6 +159,8 @@ def _select_self_object_emitter(requested, target_identity):
     they have a native object writer of their own.  An explicit selection is always
     validated so a misspelling cannot silently cross the system-tool boundary.
     """
+    if requested == _SELF_OBJECT_EMITTER_SYSTEM_AS and target_identity in IOS_TARGET_IDS:
+        raise BackendUnavailable("iOS object emission requires the owned Mach-O writer")
     if requested is None or requested == "":
         if target_identity in _SELF_OBJECT_EMITTER_DIRECT_TARGETS:
             return _SELF_OBJECT_EMITTER_PCC
@@ -1508,6 +1515,8 @@ class CEvaluator(object):
         """Admit the real production runtime before a public C compilation."""
         self._validate_freestanding_link_args(link_args or (), enabled=True)
         triple = str(self.target_triple or "").lower()
+        if ios_deployment_version(triple) is not None:
+            raise BackendUnavailable("iOS runtime linking is not available for --freestanding-libc")
         if not any(name in triple for name in ("linux", "darwin", "apple", "wasm64")):
             raise BackendUnavailable("owned --freestanding-libc supports Linux, Darwin and wasm64")
         explicit = str(os.environ.get("PCC_RUNTIME_ARCHIVE", "") or "").strip()
@@ -1608,6 +1617,8 @@ class CEvaluator(object):
         compiled_units = list(compiled_units) + self._cxx_allocation_support_units(compiled_units)
         prepared = self._prepare_self_backend_units(compiled_units, optimize=optimize) if self._normalize_opt_level(optimize) > 0 else compiled_units
         target_id = self._self_link_target_identity(prepared)
+        if target_id in IOS_TARGET_IDS:
+            raise BackendUnavailable("iOS executable linking is not available, use --emit-obj")
         if target_id == "self-wasm64-v0":
             self._emit_wasm64_program(prepared, output, runtime, external_objects, external_archives)
             return
@@ -1719,16 +1730,18 @@ class CEvaluator(object):
         if emit_obj:
             if not ir_texts:
                 raise ValueError("No translation units to emit")
-            target_identities = [
-                self_backend_target_identity(parse_self_backend_target_triple(ir_text))
-                for ir_text in ir_texts
-            ]
+            triples = [parse_self_backend_target_triple(text) for text in ir_texts]
+            target_identities = [self_backend_target_identity(triple) for triple in triples]
             target_identity = target_identities[0]
             if any(item != target_identity for item in target_identities[1:]):
                 raise BackendUnavailable(
                     "self backend object emission cannot combine target identities: "
                     + ", ".join(sorted(set(target_identities)))
                 )
+            if target_identity in IOS_TARGET_IDS:
+                deployment = ios_deployment_version(triples[0])
+                if any(ios_deployment_version(t) != deployment for t in triples[1:]):
+                    raise BackendUnavailable("cannot combine different iOS deployment versions")
             object_emitter = _select_self_object_emitter(
                 os.environ.get(_SELF_OBJECT_EMITTER_ENV),
                 target_identity,
@@ -1766,7 +1779,7 @@ class CEvaluator(object):
             # differential oracle.  Selection is fail-closed above: an
             # unknown value never becomes an accidental system-tool fallback.
             if object_emitter == _SELF_OBJECT_EMITTER_PCC:
-                if target_identity == "self-aarch64-darwin-v0":
+                if target_identity == "self-aarch64-darwin-v0" or target_identity in IOS_TARGET_IDS:
                     from pcc.backend.arm64_asm_driver import assemble_file
                     from pcc.backend.macho_link import link_relocatable_native
                     from pcc.backend.native_object import NativeObject
@@ -1808,14 +1821,14 @@ class CEvaluator(object):
                     if not native_objects:
                         # Every unit was empty: write as(1)'s object for an
                         # empty module, one empty __TEXT,__text section.
-                        object_bytes = emit_macho_object(empty_module_sections)
+                        object_bytes = emit_macho_object(empty_module_sections, target_triple=triples[0])
                     else:
                         native_object = (
                             native_objects[0]
                             if len(native_objects) == 1
                             else link_relocatable_native(native_objects)
                         )
-                        object_bytes = native_object.to_macho()
+                        object_bytes = native_object.to_macho(target_triple=triples[0])
                 elif target_identity in ("self-x86_64-linux-v0", "self-aarch64-linux-v0"):
                     from pcc.backend.elf_x86_64 import emit_relocatable
                     from pcc.backend.owned_elf_link import assemble
@@ -1912,7 +1925,7 @@ class CEvaluator(object):
             asm_lines = emit_self_asm(ir_text).splitlines()
             if asm_lines and asm_lines[-1] == ".subsections_via_symbols":
                 asm_lines = asm_lines[:-1]
-            if target_id == "self-aarch64-darwin-v0":
+            if target_id == "self-aarch64-darwin-v0" or target_id in IOS_TARGET_IDS:
                 needs_subsections_via_symbols = True
             asm_modules.append("\n".join(asm_lines).strip())
         asm_text = "\n\n".join(fragment for fragment in asm_modules if fragment)

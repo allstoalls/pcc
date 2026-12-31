@@ -231,6 +231,7 @@ def _compile_metadata(args: tuple[Any, ...], kwargs: dict[str, Any]) -> dict[str
         meta["input"] = str(args[0])
     for key in (
         "emit_llvm_only",
+        "emit_object_only",
         "ir_scaffold_mode",
         "backend",
         "python_library",

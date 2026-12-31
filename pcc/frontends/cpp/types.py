@@ -699,8 +699,8 @@ class ArithmeticTypes:
     def value_lowering_supported(self, name):
         name = unqualified(name)
         if name == "__fp16":
-            from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_aarch64_linux_triple
-            return is_aarch64_darwin_triple(self.target_triple) or is_aarch64_linux_triple(self.target_triple)
+            from pcc.backend.self_backend_target_match import is_aarch64_apple_triple, is_aarch64_linux_triple
+            return is_aarch64_apple_triple(self.target_triple) or is_aarch64_linux_triple(self.target_triple)
         if name != "long double":
             return True
         from pcc.backend.self_backend_target_match import is_x86_64_linux_triple

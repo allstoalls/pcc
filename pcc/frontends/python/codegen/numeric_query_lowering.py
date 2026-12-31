@@ -8,7 +8,7 @@ exception handling of the general path.
 from __future__ import annotations
 
 from pcc.ir.compat import ir
-from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_aarch64_linux_triple
+from pcc.backend.self_backend_target_match import is_aarch64_apple_triple, is_aarch64_linux_triple
 from pcc.frontends.python.codegen.call_object_lowering import name_keeps_operand
 from pcc.frontends.python.codegen.definite_assignment import load_key
 from pcc.frontends.python.codegen.local_bound_lowering import local_bound_flag
@@ -22,7 +22,7 @@ _PTR = ir.IntType(8).as_pointer()
 def native_bit_queries(host):
     """AArch64 lowers these to CLZ and vector CNT. x86 still uses loops."""
     triple = host._target_triple
-    return is_aarch64_darwin_triple(triple) or is_aarch64_linux_triple(triple)
+    return is_aarch64_apple_triple(triple) or is_aarch64_linux_triple(triple)
 
 
 def _tagged_parts(host, slot, slow):

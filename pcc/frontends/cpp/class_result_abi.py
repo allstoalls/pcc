@@ -12,7 +12,7 @@ This module does not grant admission to class expressions or skip construction.
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.c_abi_layout import AARCH64_RESULT_ADDRESS_TAG
 from pcc.backend.self_backend_target_match import (
-    is_aarch64_darwin_triple, is_aarch64_linux_triple, is_wasm64_triple, is_x86_64_linux_triple,
+    is_aarch64_apple_triple, is_aarch64_linux_triple, is_wasm64_triple, is_x86_64_linux_triple,
     is_x86_64_windows_triple,
 )
 from pcc.frontends.cpp.classes import is_class_type, trivial_special_members
@@ -114,7 +114,7 @@ def _result_register(parser):
 
 
 def _in_x8(triple):
-    return is_aarch64_darwin_triple(triple) or is_aarch64_linux_triple(triple)
+    return is_aarch64_apple_triple(triple) or is_aarch64_linux_triple(triple)
 
 
 def _record(name, coord):

@@ -1684,7 +1684,7 @@ class CCodeGenerator(
         The owned stdio header performs the usual Apple macro expansion first.
         """
         if (
-            target_os_name(str(self.module.triple)) == "darwin"
+            target_os_name(str(self.module.triple)) in ("darwin", "ios")
             and isinstance(ir_type, ir.PointerType)
             and not is_thread_local_storage(storage)
             and name not in self._defined_file_scope_object_names

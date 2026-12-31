@@ -33,7 +33,7 @@ an argument on the stack, which takes two bytes where a ``float`` takes four.
 
 from . import BackendUnavailable
 from .wide_float import decode_float_bits, encode_float_bits, encode_ratio, infinity_bits, nan_bits
-from .self_backend_target_match import is_aarch64_darwin_triple, is_aarch64_linux_triple
+from .self_backend_target_match import is_aarch64_apple_triple, is_aarch64_linux_triple
 from .self_backend_wide_int import (
     _derived_local,
     _matching_close,
@@ -153,7 +153,7 @@ class _HalfModule:
                 self.named_types[stripped[:name_end]] = stripped[name_end:].strip()[len("= type "):]
             elif stripped.startswith("target triple = "):
                 triple = stripped[len("target triple = "):].strip().strip('"')
-                self.packed_stack = is_aarch64_darwin_triple(triple)
+                self.packed_stack = is_aarch64_apple_triple(triple)
                 self.aarch64 = self.packed_stack or is_aarch64_linux_triple(triple)
             elif stripped.startswith("define internal ") or stripped.startswith("define private "):
                 at = stripped.find("@")

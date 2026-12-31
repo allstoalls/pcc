@@ -83,8 +83,8 @@ def prepare_parsed_module_for_target(
     if (module.type_context is not None
             and module.type_context.debug_info is not None
             and module.type_context.debug_info.functions):
-        from .self_backend_target_match import is_aarch64_darwin_triple
-        if not source_debug or not is_aarch64_darwin_triple(module.triple):
+        from .self_backend_target_match import is_aarch64_apple_triple
+        if not source_debug or not is_aarch64_apple_triple(module.triple):
             raise BackendUnavailable(
                 "owned source debug native DWARF emission is not connected for this target"
             )

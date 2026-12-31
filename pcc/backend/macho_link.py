@@ -128,17 +128,24 @@ def _coerce_link_object(value: LinkInput, input_index: int):
             # NativeObject records at the output boundary.
             return value
         if isinstance(value, spec.MachOObject):
-            return value
-        if not isinstance(value, bytes):
+            obj = value
+        elif not isinstance(value, bytes):
             raise LinkError(
                 f"input {input_index} is neither Mach-O nor a pcc-native object"
             )
-        if is_native_object_bytes(value):
+        elif is_native_object_bytes(value):
             raise LinkError(
                 f"input {input_index} contains encoded pcc-native bytes; "
                 "decode it explicitly before linking"
             )
-        return spec.parse_object(value)
+        else:
+            obj = spec.parse_object(value)
+        # The internal merged object has no platform field. Reject foreign
+        # inputs before both final and relocatable links can lose that fact.
+        for command in obj.commands:
+            if command.cmd == spec.LC_BUILD_VERSION and command.body["platform"] != spec.PLATFORM_MACOS:
+                raise LinkError(f"input {input_index} targets a different platform than the macOS linker")
+        return obj
     except (NativeObjectError, spec.MachOFormatError) as exc:
         raise LinkError(f"input {input_index} is not a valid object: {exc}") from exc
 

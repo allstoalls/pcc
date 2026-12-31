@@ -2,7 +2,7 @@
 
 from . import BackendUnavailable
 from .self_backend_target_match import (
-    is_aarch64_darwin_triple, is_aarch64_linux_triple,
+    is_aarch64_apple_triple, is_aarch64_darwin_triple, is_aarch64_linux_triple,
     is_x86_64_linux_triple, is_x86_64_windows_triple,
 )
 
@@ -10,7 +10,7 @@ from .self_backend_target_match import (
 def emit_indexed_assembly(
     module, optimize=False, *, stack_map_plans_out=None, phase_timing=None, x86_runtime_module="",
 ):
-    if is_aarch64_darwin_triple(module.triple) or is_aarch64_linux_triple(module.triple):
+    if is_aarch64_apple_triple(module.triple) or is_aarch64_linux_triple(module.triple):
         from .self_backend_aarch64_darwin import emit_aarch64_darwin_indexed_module
         return emit_aarch64_darwin_indexed_module(
             module, optimize=optimize, phase_timing=phase_timing,

@@ -19,7 +19,7 @@ Explicit gaps: data members, arrays of classes, inline variables, and
 an external variable without such a class whose initializer is not constant:
 another unit would read it without a call.
 """
-from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple
+from pcc.backend.self_backend_target_match import is_aarch64_apple_triple
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.cpp.classes import is_class_type, require_complete, trivial_special_members
 from pcc.frontends.cpp.diagnostics import CppDiagnostic
@@ -101,7 +101,7 @@ def destroy_at_exit(parser, statements, coord):
     declaration.storage = ["static"]
     parser.destroying_functions.append(c_ast.FuncDef(declaration, None, c_ast.Compound(statements, coord), coord))
     pointer = PointerType("void")
-    darwin = is_aarch64_darwin_triple(parser.types.target_triple)
+    darwin = is_aarch64_apple_triple(parser.types.target_triple)
     # The third argument, an address in this image, tells whose unloading must wait.
     register = "_tlv_atexit" if darwin else "__cxa_thread_atexit_impl"
     address = _cast(parser, c_ast.ID(handler, coord), pointer, coord)

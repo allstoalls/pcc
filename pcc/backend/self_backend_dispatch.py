@@ -3,6 +3,7 @@ from __future__ import annotations
 """Dispatch layer for self-backend target emitters."""
 
 from .self_backend_parse import parse_self_backend_target_triple
+from .self_backend_target_match import IOS_TARGET_IDS
 from .self_backend_targets import (
     SelfAsmEmitter,
     resolve_self_backend_target,
@@ -52,7 +53,7 @@ def emit_self_asm(
         from .self_backend_aarch64_linux import emit_aarch64_linux_asm
 
         asm_text = emit_aarch64_linux_asm(ir_text, optimize=aarch64_optimize)
-    elif target_id == "self-aarch64-darwin-v0":
+    elif target_id == "self-aarch64-darwin-v0" or target_id in IOS_TARGET_IDS:
         from .self_backend_aarch64_darwin import emit_aarch64_darwin_asm
 
         asm_text = emit_aarch64_darwin_asm(ir_text, optimize=aarch64_optimize)

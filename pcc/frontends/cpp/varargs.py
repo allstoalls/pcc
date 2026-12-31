@@ -9,7 +9,7 @@ nontrivial argument/array lifetime semantics remain explicit capabilities.
 """
 from pcc.frontends.c.ast import c_ast
 from pcc.backend.self_backend_target_match import (
-    is_aarch64_darwin_triple, is_aarch64_linux_triple, is_wasm64_triple, is_x86_64_linux_triple,
+    is_aarch64_apple_triple, is_aarch64_linux_triple, is_wasm64_triple, is_x86_64_linux_triple,
     is_x86_64_windows_triple,
 )
 from pcc.frontends.cpp.bit_fields import promoted
@@ -31,7 +31,7 @@ def supports_varargs(triple):
 
 
 def _char_cursor(triple):
-    return is_aarch64_darwin_triple(triple) or is_x86_64_windows_triple(triple) or is_wasm64_triple(triple)
+    return is_aarch64_apple_triple(triple) or is_x86_64_windows_triple(triple) or is_wasm64_triple(triple)
 
 
 def require_varargs_target(parser, coord):

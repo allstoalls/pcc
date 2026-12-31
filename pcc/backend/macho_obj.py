@@ -10,7 +10,7 @@ field-level comparable:
 
     mach_header_64
     LC_SEGMENT_64  (one unnamed segment, N sections)
-    LC_BUILD_VERSION (platform macos)
+    LC_BUILD_VERSION (macOS, iOS device or iOS Simulator)
     LC_DATA_IN_CODE (only when an instruction section has inline data)
     LC_SYMTAB
     LC_DYSYMTAB
@@ -889,14 +889,30 @@ def _validate_relocation(
         )
 
 
+def _build_version(target_triple: str, minos: tuple[int, int]) -> tuple[int, int]:
+    from .self_backend_target_match import ios_deployment_version, is_aarch64_darwin_triple
+
+    if not target_triple or is_aarch64_darwin_triple(target_triple):
+        return spec.PLATFORM_MACOS, (minos[0] << 16) | (minos[1] << 8)
+    version = ios_deployment_version(target_triple)
+    if version is None:
+        raise MachOEmitError("unsupported Mach-O target: " + target_triple)
+    major, minor, patch = version
+    simulator = target_triple.lower().endswith("-simulator")
+    platform = spec.PLATFORM_IOSSIMULATOR if simulator else spec.PLATFORM_IOS
+    return platform, (major << 16) | (minor << 8) | patch
+
+
 def emit_object(
     sections: list[Section],
     *,
     undefined: list[str] | tuple[str, ...] = (),
     weak_undefined: tuple[str, ...] = (),
     minos: tuple[int, int] = (12, 0),
+    target_triple: str = "",
 ) -> bytes:
     """Emit an arm64 MH_OBJECT with the given sections."""
+    platform, minimum_version = _build_version(target_triple, minos)
     if not sections:
         raise MachOEmitError("at least one section is required")
     if len({(s.segname, s.sectname) for s in sections}) != len(sections):
@@ -1150,8 +1166,8 @@ def emit_object(
     build_version = spec.BUILD_VERSION_COMMAND.pack({
         "cmd": spec.LC_BUILD_VERSION,
         "cmdsize": spec.BUILD_VERSION_COMMAND.size,
-        "platform": spec.PLATFORM_MACOS,
-        "minos": (minos[0] << 16) | (minos[1] << 8),
+        "platform": platform,
+        "minos": minimum_version,
         "sdk": 0,
         "ntools": 0,
     })

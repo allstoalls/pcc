@@ -13,7 +13,11 @@ from dataclasses import dataclass
 from . import BackendUnavailable
 from .self_backend_aarch64_darwin import emit_aarch64_darwin_asm
 from .self_backend_target_match import (
+    IOS_DEVICE_ID,
+    IOS_SIMULATOR_ID,
     is_aarch64_darwin_triple,
+    is_aarch64_ios_device_triple,
+    is_aarch64_ios_simulator_triple,
     is_aarch64_linux_triple,
     is_wasm64_triple,
     is_x86_64_windows_triple,
@@ -86,6 +90,8 @@ SELF_BACKEND_TARGETS: tuple[SelfBackendTargetSpec, ...] = (
         emit_asm=emit_x86_64_linux_asm,
     ),
     SelfBackendTargetSpec("self-wasm64-v0", is_wasm64_triple, _no_wasm64_assembly),
+    SelfBackendTargetSpec(IOS_DEVICE_ID, is_aarch64_ios_device_triple, emit_aarch64_darwin_asm),
+    SelfBackendTargetSpec(IOS_SIMULATOR_ID, is_aarch64_ios_simulator_triple, emit_aarch64_darwin_asm),
 )
 
 

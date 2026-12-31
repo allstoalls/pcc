@@ -129,6 +129,7 @@ VM_PROT_EXECUTE = 0x4
 
 PLATFORM_MACOS = 1
 PLATFORM_IOS = 2
+PLATFORM_IOSSIMULATOR = 7
 
 # --- symbol table (nlist n_type bits) --------------------------------------
 

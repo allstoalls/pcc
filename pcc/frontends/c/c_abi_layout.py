@@ -11,7 +11,7 @@ import sys
 from dataclasses import dataclass
 
 from pcc.backend.self_backend_target_match import (
-    is_aarch64_darwin_triple, is_aarch64_linux_triple,
+    is_aarch64_apple_triple, is_aarch64_linux_triple,
     is_wasm64_triple, is_x86_64_linux_triple, is_x86_64_windows_triple,
 )
 
@@ -25,7 +25,7 @@ def c_target_triple(target_triple=None) -> str:
         target_triple = host_target_triple()
     triple = str(target_triple)
     if not (
-        is_aarch64_darwin_triple(triple) or is_aarch64_linux_triple(triple)
+        is_aarch64_apple_triple(triple) or is_aarch64_linux_triple(triple)
         or is_x86_64_linux_triple(triple) or is_x86_64_windows_triple(triple)
         or is_wasm64_triple(triple)
     ):
@@ -76,7 +76,7 @@ def c_target_predefines(target_triple=None) -> dict[str, str]:
     width = long_double_width(triple)
     result = {
         # Raw C assembler symbols have a leading underscore only on Mach-O.
-        "__USER_LABEL_PREFIX__": "_" if is_aarch64_darwin_triple(triple) else "",
+        "__USER_LABEL_PREFIX__": "_" if is_aarch64_apple_triple(triple) else "",
         "__SIZEOF_LONG__": str(long_size),
         "__SIZEOF_WCHAR_T__": str(wchar_size),
         "__SIZEOF_LONG_DOUBLE__": str(floating_scalar_layout(width).size),
@@ -97,7 +97,7 @@ def c_target_predefines(target_triple=None) -> dict[str, str]:
     wint_type, wint_max = "int", "2147483647"
     if is_x86_64_windows_triple(triple):
         wint_type, wint_max = "unsigned short", "65535"
-    elif not is_aarch64_darwin_triple(triple):
+    elif not is_aarch64_apple_triple(triple):
         wint_type, wint_max = "unsigned int", "4294967295U"
     result["__WINT_TYPE__"] = wint_type
     result["__WINT_MAX__"] = wint_max
@@ -181,9 +181,9 @@ def floating_scalar_layout(bit_width: int) -> CAbiScalarLayout:
 
 def vector_alignment(size: int, target_triple=None) -> int:
     """The alignment of a GNU vector of `size` bytes. AAPCS64 gives no vector more than 16."""
-    from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple, is_aarch64_linux_triple
+    from pcc.backend.self_backend_target_match import is_aarch64_apple_triple, is_aarch64_linux_triple
     triple = c_target_triple(target_triple)
-    return min(size, 16) if is_aarch64_linux_triple(triple) or is_aarch64_darwin_triple(triple) else size
+    return min(size, 16) if is_aarch64_linux_triple(triple) or is_aarch64_apple_triple(triple) else size
 
 
 def pointer_scalar_layout() -> CAbiScalarLayout:
