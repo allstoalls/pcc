@@ -87,6 +87,9 @@ class GenericAlias:
 E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,)."""
 
     __module__ = "types"
+    # Keep the argument tuple and lazy parameter cache on the alias itself.
+    # Its origin supplies other attributes, including the origin's __dict__.
+    __slots__ = ("__origin__", "__args__", "_parameters", "__unpacked__", "__weakref__")
     __parameters__ = property(_parameters)
 
     def __init__(self, origin, args):

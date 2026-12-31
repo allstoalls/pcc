@@ -113,6 +113,23 @@ def aliases(monkeypatch):
     return types.SimpleNamespace(**module)
 
 
+def test_alias_fields_and_weak_reference(aliases):
+    import weakref
+
+    assert aliases.GenericAlias.__slots__ == (
+        "__origin__", "__args__", "_parameters", "__unpacked__", "__weakref__",
+    )
+    for ctor in (types.GenericAlias, aliases.GenericAlias):
+        args = (list, list)
+        alias = ctor(list, args)
+        assert alias.__origin__ is list and alias.__args__ is args
+        assert weakref.ref(alias)() is alias
+        assert alias is not ctor(list, args)
+        with pytest.raises(AttributeError):
+            alias.extra = 3
+        assert alias.__dict__["append"] is list.append
+
+
 def test_alias_parameter_discovery_is_lazy_retriable_and_identity_based(aliases):
     class Argument:
         reads = 0
@@ -264,3 +281,37 @@ def test_a_union_of_types_brings_in_its_class(line, needed):
     from pcc.frontends.python.pipeline_import_scan import _iter_source_import_specs
 
     assert ("_pcc_type_alias" in _iter_source_import_specs(line + "\n", top_level_only=True)) is needed
+
+
+def test_subscripted_base_keeps_live_alias(tmp_path, pcc_runtime_archive, python_program_compiler):
+    source = tmp_path / "base_alias.py"
+    source.write_text('''import weakref
+
+def check():
+    args = (list, list)
+    alias = tuple[args]
+    link = weakref.ref(alias)
+    class Batch(alias):
+        pass
+    print(link() is alias, Batch.__orig_bases__[0] is alias, Batch.__bases__[0] is tuple)
+    print(alias.__args__ is args, alias.__origin__ is tuple, alias == tuple[list, list])
+    print(alias is not tuple[args], alias.__unpacked__, next(iter(alias)).__unpacked__)
+    print(list[list].__args__[0] is list)
+    for n in range(3):
+        class Row(list[int]):
+            pass
+        row = Row([n])
+        row.append(n + 2)
+        print(Row.__bases__[0] is list, Row.__orig_bases__[0] == list[int], row[1])
+    print((int | str) == (str | int))
+
+check()
+''')
+    binary = tmp_path / "base_alias"
+    expected = subprocess.run([sys.executable, "-I", str(source)], check=True,
+                              capture_output=True, timeout=15)
+    python_program_compiler(str(source), str(binary), backend="self",
+                            runtime_archive=str(pcc_runtime_archive))
+    actual = subprocess.run([str(binary)], capture_output=True, timeout=20,
+                            env={**os.environ, "PATH": "/nonexistent"})
+    assert (actual.returncode, actual.stdout, actual.stderr) == (0, expected.stdout, expected.stderr)

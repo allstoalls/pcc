@@ -601,6 +601,9 @@ py_bytearray_del_slice = extern(
     "py_bytearray_del_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64
 )
 py_obj_call_sync = extern("py_obj_call_sync", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_obj_call_vector_borrowed_roots = extern(
+    "py_obj_call_vector_borrowed_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_int64
+)
 py_obj_call_default_sync = extern("py_obj_call_default_sync", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_call_context_is_deferred = extern("py_obj_call_context_is_deferred", (), c_int64)
 
@@ -2191,7 +2194,39 @@ def _func_closure(func, name, fallback):
     return cells
 
 
+define_global_i32("pcc_type_ctor_inputs_map", -3)
+define_global_i32("pcc_type_ctor_result_map", 1)
+
+
 def _type_ctor_call(ctor, a, b):
+    """Apply the registered alias or union constructor to the two live inputs.
+
+    The registration and caller keep all three values alive. Register their
+    positions across the call. The vector binder owns its fallback, including
+    any private tuple it needs. Only the result transfers to this caller.
+    """
+    if py_obj_call_context_is_deferred() != 0 or py_err_occurred() != 0:
+        return _type_ctor_packed(ctor, a, b)
+    inputs = stack_alloc(3 * C_POINTER_SIZE)
+    store_ptr(inputs, 0, ctor)
+    store_ptr(inputs, C_POINTER_SIZE, a)
+    store_ptr(inputs, 2 * C_POINTER_SIZE, b)
+    pcc_gc_frame_enter(global_addr("pcc_type_ctor_inputs_map"), inputs)
+    sources = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(sources, 0, ptr_add(inputs, C_POINTER_SIZE))
+    store_ptr(sources, C_POINTER_SIZE, ptr_add(inputs, 2 * C_POINTER_SIZE))
+    result = stack_alloc(C_POINTER_SIZE)
+    store_ptr(result, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_type_ctor_result_map"), result)
+    status: int = py_obj_call_vector_borrowed_roots(inputs, null(), sources, 2, result, 0)
+    if status != 0:
+        pcc_gc_store_root(result, null())
+    pcc_gc_frame_leave(result)
+    pcc_gc_frame_leave(inputs)
+    return pcc_gc_take_slot(result)
+
+
+def _type_ctor_packed(ctor, a, b):
     args = py_tuple_new(2)
     if ptr_is_null(args) != 0:
         return null()
