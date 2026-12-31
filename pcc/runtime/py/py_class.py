@@ -79,6 +79,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_CLASSMETHOD,
     PY_TYPE_DICT,
     PY_TYPE_EXC,
+    PY_TYPE_COMPLEX,
     PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
     PY_TYPE_INSTANCE,
@@ -2684,14 +2685,13 @@ def py_class_takes_no_arguments(cls) -> int:
 
 @c_abi_export("py_class_number_base")
 def py_class_number_base(cls) -> int:
-    """PY_TYPE_INT or PY_TYPE_FLOAT when ``cls`` is int or float or derives
-    from one (bool through int), else 0."""
+    """The int, float or complex payload owner in the MRO, or zero."""
     if not _ptr_is_class(cls):
         return 0
-    # Classify just the two possible payload owners. Resolve them once per
-    # query and walk the current MRO, including int as bool's base.
+    # Resolve the owners once per query, including int as bool's base.
     integer = global_load_ptr("pcc_type_cls_int")
     floating = global_load_ptr("pcc_type_cls_float")
+    imaginary = global_load_ptr("pcc_type_cls_complex")
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     index: int = 0
@@ -2702,6 +2702,8 @@ def py_class_number_base(cls) -> int:
                 return PY_TYPE_INT
             if ptr_eq(owner, floating) != 0:
                 return PY_TYPE_FLOAT
+            if ptr_eq(owner, imaginary) != 0:
+                return PY_TYPE_COMPLEX
         index = index + 1
     return 0
 
@@ -2836,6 +2838,24 @@ def py_str_payload(value):
     return payload
 
 
+@c_abi_export("py_complex_payload")
+def py_complex_payload(value):
+    """Borrow the exact complex value. Keep real-only conversions separate."""
+    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
+        return null()
+    if _ptr_is_instance(value):
+        cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
+        slot = _instance_builtin_payload_slot(value, cls)
+        if ptr_is_null(slot) != 0:
+            return null()
+        value = pcc_gc_load_ptr(value, slot)
+        if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
+            return null()
+    if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_COMPLEX:
+        return value
+    return null()
+
+
 @c_abi_export("py_number_payload")
 def py_number_payload(value):
     """The exact int, bool or float ``value`` stands for, borrowed: the value
@@ -2939,7 +2959,7 @@ def py_tuple_check(value) -> int:
 
 @c_abi_export("py_instance_copy_builtin_payload")
 def py_instance_copy_builtin_payload(source, destination) -> None:
-    """Give a copy the immutable value a str, tuple, int, float or bytes
+    """Give a copy the immutable value a str, tuple, int, float, complex or bytes
     subclass instance holds. The items of a dict, list or set subclass are
     copied one by one (py_pickle_copy_runtime)."""
     if not _ptr_is_instance(source) or not _ptr_is_instance(destination):
@@ -7596,7 +7616,8 @@ def _builtin_value_class(cls):
         if tag != -1 and tag != -2:
             if (tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_SET
                     or tag == _FROZENSET_CLASS_TAG or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES
-                    or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT):
+                    or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
+                    or tag == PY_TYPE_COMPLEX):
                 return owner
             return null()
         index = index + 1

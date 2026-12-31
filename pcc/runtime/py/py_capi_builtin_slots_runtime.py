@@ -65,6 +65,7 @@ py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_float_from_f64 = extern("py_float_from_f64", (c_double,), c_ptr)
 py_float_to_f64 = extern("py_float_to_f64", (c_ptr,), c_double)
+py_complex_payload = extern("py_complex_payload", (c_ptr,), c_ptr)
 py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
@@ -182,6 +183,8 @@ def pcc_capi_builtin_value(o) -> c_ptr:
     type_obj = pcc_capi_cext_type_for_object(o)
     if ptr_is_null(type_obj):
         payload = py_number_payload(o)
+        if ptr_is_null(payload):
+            payload = py_complex_payload(o)
         if ptr_is_null(payload):
             payload = py_str_payload(o)
         if ptr_is_null(payload):

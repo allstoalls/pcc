@@ -46,6 +46,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_CLASS,
     PY_TYPE_CLASSMETHOD,
     PY_TYPE_DICT,
+    PY_TYPE_COMPLEX,
     PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
     PY_TYPE_INT,
@@ -1896,7 +1897,8 @@ def _builtin_part_answers_locked(cls, name, slot) -> int:
     index: int = 0
     while index < count:
         tag: int = py_builtin_type_class_tag(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)))
-        if (tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES
+        if (tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX
+                or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES
                 or tag == PY_TYPE_TUPLE or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
                 or tag == _FROZENSET_CLASS_TAG or tag == PY_TYPE_BYTEARRAY):
             if ptr_eq(_special_lookup_locked(cls, name, record, index), slot) == 0:
@@ -2389,6 +2391,7 @@ def _instance_hashed_part(o, cls, entry):
         return part
     tag: int = load_i32(part, PYOBJECTHEADER_TYPE_TAG_OFFSET)
     if (tag == PY_TYPE_STR or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT
+            or tag == PY_TYPE_COMPLEX
             or tag == PY_TYPE_BYTES):
         return part
     return null()
@@ -2549,7 +2552,7 @@ def _binary_operand_kind(value) -> int:
     if is_tagged_int(value) != 0:
         return _OPERAND_NUMBER
     tag: int = load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    if tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_BOOL:
+    if tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX or tag == PY_TYPE_BOOL:
         return _OPERAND_NUMBER
     if _special_native_instance(value):
         return _OPERAND_INSTANCE
@@ -3874,7 +3877,7 @@ def _special_resolve_type(slots, tokens, receiver_index: int, class_index: int) 
             builtin_tag = load_i32(receiver, PYOBJECTHEADER_TYPE_TAG_OFFSET)
         if (builtin_tag == PY_TYPE_TUPLE or builtin_tag == PY_TYPE_INT
                 or builtin_tag == PY_TYPE_BOOL or builtin_tag == PY_TYPE_FLOAT
-                or builtin_tag == PY_TYPE_DICT):
+                or builtin_tag == PY_TYPE_COMPLEX or builtin_tag == PY_TYPE_DICT):
             # Canonical builtin initialization can allocate. The receiver has
             # its own counted lease before this class owner is requested.
             store_ptr(slots, class_index * C_POINTER_SIZE,
@@ -4793,7 +4796,7 @@ _BASES_OPEN = 4096  # py_class_create and py_class_bases
 def _super_new_eager_parent(actual, origin) -> int:
     """Whether the first owner after origin already publishes __new__.
 
-    int, float and bytes install both the descriptor and native allocator
+    int, float, complex and bytes install both the descriptor and native allocator
     before publishing their class. Their immediate subclasses cannot need
     a later allocator such as object.__new__. The locked lookup below still
     selects and retains the actual descriptor before evaluating arguments.
@@ -4813,6 +4816,8 @@ def _super_new_eager_parent(actual, origin) -> int:
     if ptr_eq(parent, global_load_ptr("pcc_type_cls_int")) != 0:
         return 1
     if ptr_eq(parent, global_load_ptr("pcc_type_cls_float")) != 0:
+        return 1
+    if ptr_eq(parent, global_load_ptr("pcc_type_cls_complex")) != 0:
         return 1
     return ptr_eq(parent, global_load_ptr("pcc_type_cls_bytes"))
 

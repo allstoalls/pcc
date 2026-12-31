@@ -69,6 +69,7 @@ from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BYTES,
     PY_TYPE_CLASS,
     PY_TYPE_CLASSMETHOD,
+    PY_TYPE_COMPLEX,
     PY_TYPE_FLOAT,
     PY_TYPE_INT,
     PY_TYPE_DICT,
@@ -2091,7 +2092,7 @@ _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["staticmethod"] = (
     _CONTAINER_SUBCLASS_RUNTIME_MEMBERS["classmethod"] | frozenset(("__call__",)))
 _CONTAINER_RUNTIME_MEMBER_NAMES = frozenset().union(*_CONTAINER_SUBCLASS_RUNTIME_MEMBERS.values())
 # Builtin classes that accept a subclass which pcc cannot make.
-_UNSUPPORTED_BUILTIN_BASES = ("complex", "enumerate", "filter", "map", "reversed", "super", "zip")
+_UNSUPPORTED_BUILTIN_BASES = ("enumerate", "filter", "map", "reversed", "super", "zip")
 
 
 def _classgen_owned_module_base_error(class_name: str, qualified: str) -> ClassLoweringError:
@@ -6935,7 +6936,7 @@ class ClassLowering:
                 ))
                 continue
             if b.ident in ("str", "tuple") or (
-                    b.ident in ("int", "float", "bytes", "bytearray", "bool", "memoryview")
+                    b.ident in ("int", "float", "complex", "bytes", "bytearray", "bool", "memoryview")
                     and not self.parent._iterator_builtin_is_shadowed(b.ident)):
                 # Canonical builtin bases participate in native C3 and layout;
                 # an instance keeps its number, text, tuple or binary data
@@ -6944,7 +6945,7 @@ class ClassLowering:
                 # TypeError for bool and memoryview, which accept no subclass.
                 base_tag = {
                     "str": PY_TYPE_STR, "tuple": PY_TYPE_TUPLE,
-                    "int": PY_TYPE_INT, "float": PY_TYPE_FLOAT,
+                    "int": PY_TYPE_INT, "float": PY_TYPE_FLOAT, "complex": PY_TYPE_COMPLEX,
                     "bytes": PY_TYPE_BYTES, "bytearray": PY_TYPE_BYTEARRAY, "bool": PY_TYPE_BOOL,
                     "memoryview": PY_TYPE_MEMORYVIEW,
                 }[b.ident]
@@ -9372,11 +9373,12 @@ class ClassLowering:
         return ""
 
     def class_holds_builtin_value(self, info) -> bool:
-        """Whether ``info`` (transitively) derives from int, float, str,
+        """Whether ``info`` (transitively) derives from int, float, complex, str,
         tuple, bytes, bytearray or frozenset. The builtin's ``__new__`` gives such an instance its
         value, also when the call has no arguments."""
         for name in self._class_ancestor_names(info):
-            if name in ("int", "float", "str", "tuple", "bytes", "bytearray", "frozenset") and name not in self.classes:
+            if (name in ("int", "float", "complex", "str", "tuple", "bytes", "bytearray", "frozenset")
+                    and name not in self.classes):
                 return True
         return False
 

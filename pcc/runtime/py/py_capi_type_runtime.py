@@ -1358,6 +1358,7 @@ def _type_error(message) -> None:
 # header, real at offset 16, imag at offset 24 (py_internal.h).  Complex
 # values are built through the pcc-Python py_complex_new owner.
 
+py_complex_payload = extern("py_complex_payload", (c_ptr,), c_ptr)
 py_complex_new = extern("py_complex_new", (c_double, c_double), c_ptr)
 PyFloat_AsDouble = extern("PyFloat_AsDouble", (c_ptr,), c_double)
 
@@ -1389,9 +1390,10 @@ def _complex_parts(obj, parts) -> int:
     if ptr_is_null(obj):
         _type_error(cstr("bad argument type for built-in operation"))
         return -1
-    if _is_complex(obj) != 0:
-        store_f64(parts, 0, load_f64(obj, 16))
-        store_f64(parts, 8, load_f64(obj, 24))
+    payload = py_complex_payload(obj)
+    if not ptr_is_null(payload):
+        store_f64(parts, 0, load_f64(payload, 16))
+        store_f64(parts, 8, load_f64(payload, 24))
         return 0
     if _is_c_complex(obj) != 0:
         store_f64(parts, 0, load_f64(obj, 24))
@@ -1435,7 +1437,7 @@ def PyComplex_ImagAsDouble(obj) -> float:
 
 @c_abi_typed_export("PyComplex_Check", "i32", ("ptr",))
 def PyComplex_Check(obj) -> int:
-    if _is_complex(obj) != 0:
+    if not ptr_is_null(py_complex_payload(obj)):
         return 1
     return _is_c_complex(obj)
 

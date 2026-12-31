@@ -6,9 +6,12 @@ import pytest
 
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
+    PYCOMPLEXOBJECT_IMAG_OFFSET,
+    PYCOMPLEXOBJECT_REAL_OFFSET,
     PYTUPLEOBJECT_ITEMS_OFFSET,
     PY_FLAG_IMMORTAL,
     PY_TYPE_BYTES,
+    PY_TYPE_COMPLEX,
     PY_TYPE_DICT,
     PY_TYPE_FLOAT,
     PY_TYPE_INT,
@@ -152,7 +155,10 @@ def test_borrowed_allocator_guard_and_ownership():
 
 
 def test_payload_base_queries_use_actual_mro_identities():
-    roots = {"pcc_type_cls_int": int, "pcc_type_cls_float": float, "pcc_type_cls_bytes": bytes}
+    roots = {
+        "pcc_type_cls_int": int, "pcc_type_cls_float": float,
+        "pcc_type_cls_complex": complex, "pcc_type_cls_bytes": bytes,
+    }
     names = ["py_class_number_base", "py_class_is_bytes_subclass"]
     runtime = load_functions(RUNTIME / "py_class.py", names, {
         "_ptr_is_class": lambda cls: isinstance(cls, type),
@@ -167,7 +173,7 @@ def test_payload_base_queries_use_actual_mro_identities():
     number, binary = (runtime[name] for name in names)
     assert number(bool) == PY_TYPE_INT
     assert number(type("int", (), {})) == binary(type("bytes", (), {})) == 0
-    for base, tag in [(int, PY_TYPE_INT), (float, PY_TYPE_FLOAT), (bytes, 0)]:
+    for base, tag in [(int, PY_TYPE_INT), (float, PY_TYPE_FLOAT), (complex, PY_TYPE_COMPLEX), (bytes, 0)]:
         class Derived(base):
             pass
 
@@ -178,7 +184,7 @@ def test_payload_base_queries_use_actual_mro_identities():
         assert binary(Child) == (base is bytes)
     # Unpublished builtin roots are NULL, never a positive match.
     roots.update({name: None for name in roots})
-    assert number(int) == number(float) == binary(bytes) == 0
+    assert number(int) == number(float) == number(complex) == binary(bytes) == 0
 
 
 def test_numeric_conversion_identity_matches_cpython():
@@ -188,6 +194,13 @@ def test_numeric_conversion_identity_matches_cpython():
 
     class Real(float):
         pass
+
+    class Imaginary(complex):
+        pass
+
+    def component(value, offset):
+        assert offset in (PYCOMPLEXOBJECT_REAL_OFFSET, PYCOMPLEXOBJECT_IMAG_OFFSET)
+        return value.real if offset == PYCOMPLEXOBJECT_REAL_OFFSET else value.imag
 
     def unbox(value, overflow):
         if not -(1 << 63) <= value < 1 << 63:
@@ -214,6 +227,8 @@ def test_numeric_conversion_identity_matches_cpython():
         "is_tagged_int": lambda value: -(1 << 62) <= value < 1 << 62,
         "stack_alloc": lambda size: [None] * size,
         "load_i32": load,
+        "load_f64": component,
+        "py_complex_new": complex,
         "py_int_to_i64": unbox,
         "py_int_from_i64": int,
         "py_int_new_heap": copy_int,
@@ -233,6 +248,13 @@ def test_numeric_conversion_identity_matches_cpython():
         assert type(left) is int and left == value
         assert (left is right) == (int.__int__(child) is int.__int__(child))
         assert (left is value) == (int.__int__(child) is value)
+    for op in (runtime["_NUMBER_POS"], runtime["_NUMBER_COMPLEX"]):
+        value = complex(-0.0, 4.0)
+        args = (Imaginary(value),)
+        assert unary(op, PY_TYPE_COMPLEX, value, (value,)) is value
+        result = unary(op, PY_TYPE_COMPLEX, value, args)
+        assert type(result) is complex and result == value and result.real.hex() == "-0x0.0p+0"
+        assert result is not value and result is not unary(op, PY_TYPE_COMPLEX, value, args)
     real = runtime["_NUMBER_FLOAT"]
     for value in (-0.0, float("inf"), float("nan")):
         args = (Real(value),)

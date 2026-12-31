@@ -1,4 +1,4 @@
-"""Subclasses of int and float behave as ints and floats.
+"""Subclasses of int, float and complex inherit numeric behavior.
 
 A class deriving from ``int`` or ``float`` makes instances that carry an
 int or float value (Language Reference 3.2, the standard type hierarchy:
@@ -469,7 +469,7 @@ def test_codegen_number_member_tables_match_the_runtime_namespaces():
     int_names, float_names, complex_names = _runtime_number_members()
     assert int_names == NATIVE_INT_TYPE_MEMBERS | {"__new__"}
     assert float_names == NATIVE_FLOAT_TYPE_MEMBERS | {"__new__"}
-    assert complex_names == NATIVE_COMPLEX_TYPE_MEMBERS
+    assert complex_names == NATIVE_COMPLEX_TYPE_MEMBERS | {"__new__"}
 
 
 @pytest.mark.pcc_gate(probe="self_backend")
@@ -493,6 +493,66 @@ def test_int_and_float_subclasses_match_cpython(tmp_path: Path, python_program_c
     binary = tmp_path / "number_subclasses.exe"
     python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
     actual = subprocess.run([str(binary)], cwd=tmp_path, timeout=120, text=True, capture_output=True)
+    assert (actual.returncode, actual.stdout, actual.stderr) == (0, expected, "")
+
+
+# Data model 3.3.1 and 3.3.8, Library Reference "Numeric Types".
+COMPLEX_PROGRAM = '''\
+class Plain(complex):
+    pass
+
+
+class Scalar:
+    def parts(self):
+        return self.real, self.imag
+
+
+class Sample(Scalar, complex):
+    def __new__(cls, value=0):
+        result = complex.__new__(cls, value)
+        result.label = "sample"
+        return result
+
+
+class Child(Plain):
+    def __new__(cls, x, y):
+        return super().__new__(cls, x, y)
+
+
+def main():
+    print(Plain(), Plain(real=3, imag=4), Plain("1-2j"))
+    z = Sample(3+4j)
+    print(type(z).__name__, isinstance(z, complex), issubclass(Sample, Scalar), z.label, z.parts())
+    print(Child(4, -1), z, repr(z), z.conjugate(), abs(z), bool(z), bool(Plain()))
+    print(z + 1, 2 * z, z - Plain(1, 2), (2+1j) + z, z == 3+4j, hash(z) == hash(3+4j))
+    print(type(+z).__name__, +z is +z, type(complex(z)).__name__, complex(z) is z)
+    allocate = complex.__new__
+    print(type(allocate(Sample, 2)).__name__, complex.__new__(complex, 2, 1), complex.__add__(z, 1))
+    try:
+        complex.__new__(float, 1)
+    except TypeError:
+        print("wrong owner")
+    try:
+        class Conflict(complex, float):
+            pass
+    except TypeError:
+        print("layout conflict")
+
+
+main()
+'''
+
+
+@pytest.mark.pcc_gate(probe="self_backend")
+def test_complex_subclasses_match_cpython(tmp_path: Path, python_program_compiler, pcc_runtime_archive):
+    source = tmp_path / "complex_subclasses.py"
+    source.write_text(COMPLEX_PROGRAM, encoding="utf-8")
+    expected = _run_cpython(source)
+    assert "Sample True True sample (3.0, 4.0)" in expected
+    assert "wrong owner" in expected and "layout conflict" in expected
+    binary = tmp_path / "complex_subclasses.exe"
+    python_program_compiler(str(source), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
+    actual = subprocess.run([str(binary)], cwd=tmp_path, timeout=30, text=True, capture_output=True)
     assert (actual.returncode, actual.stdout, actual.stderr) == (0, expected, "")
 
 

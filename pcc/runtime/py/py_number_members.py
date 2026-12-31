@@ -41,6 +41,8 @@ __pcc_runtime_port__ = True
 from pcc.extern import extern, c_abi_export, c_double, c_ptr, c_int32, c_int64, c_void
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE,
+    PYCOMPLEXOBJECT_IMAG_OFFSET,
+    PYCOMPLEXOBJECT_REAL_OFFSET,
     PYFLOATOBJECT_VALUE_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PY_TYPE_BOOL,
@@ -52,6 +54,7 @@ from pcc.unsafe import (
     cstr,
     global_load_ptr,
     is_tagged_int,
+    load_f64,
     load_i8,
     load_i32,
     load_i64,
@@ -89,6 +92,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 pcc_capi_builtin_value = extern("pcc_capi_builtin_value", (c_ptr,), c_ptr)
+py_complex_new = extern("py_complex_new", (c_double, c_double), c_ptr)
 py_complex_real = extern("py_complex_real", (c_ptr,), c_ptr)
 py_complex_imag = extern("py_complex_imag", (c_ptr,), c_ptr)
 py_complex_conjugate = extern("py_complex_conjugate", (c_ptr,), c_ptr)
@@ -447,7 +451,7 @@ def _argument(args, index: int):
 
 
 def _number_result(value, owner: int, args, copy: int):
-    """NEW public int or float, distinct from a subclass's private payload.
+    """NEW public number, distinct from a subclass's private payload.
 
     The bound receiver in args is the object whose method was called. Only
     an exact receiver can be its own result. __getnewargs__ always copies.
@@ -457,6 +461,8 @@ def _number_result(value, owner: int, args, copy: int):
             return _exact_int(value)
         py_incref(value)
         return value
+    if owner == PY_TYPE_COMPLEX:
+        return py_complex_new(load_f64(value, PYCOMPLEXOBJECT_REAL_OFFSET), load_f64(value, PYCOMPLEXOBJECT_IMAG_OFFSET))
     if owner == PY_TYPE_FLOAT:
         return py_float_from_f64(py_float_to_f64(value))
     overflow = stack_alloc(4)
@@ -762,9 +768,6 @@ def _unary(operation: int, owner: int, value, args):
     if operation == _NUMBER_NEG:
         return py_obj_neg(value)
     if operation == _NUMBER_POS or operation == _NUMBER_COMPLEX:
-        if owner == PY_TYPE_COMPLEX:
-            py_incref(value)
-            return value
         return _number_result(value, owner, args, 0)
     if operation == _NUMBER_ABS:
         return py_obj_abs(value)

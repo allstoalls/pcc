@@ -853,8 +853,8 @@ class UnaryCallLoweringMixin:
         if attr.name == "__new__":
             if (
                 builtin_name in (
-                    "object", "str", "int", "float", "tuple", "bytes", "bytearray", "dict", "list", "set",
-                    "frozenset",
+                    "object", "str", "int", "float", "complex", "tuple", "bytes", "bytearray",
+                    "dict", "list", "set", "frozenset",
                 )
                 or builtin_exc_tag_or_missing(builtin_name) >= 0
             ):

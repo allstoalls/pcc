@@ -3906,12 +3906,92 @@
       "evidence": []
     },
     {
+      "id": "python.classes.complex-subclasses",
+      "title": "Classes derived from complex",
+      "chapter_ids": [
+        "stdtypes.numeric-types",
+        "datamodel.object-new",
+        "datamodel.emulating-numeric-types",
+        "datamodel.special-method-lookup"
+      ],
+      "scope": "Complex subclasses retain the builtin in their MRO and own an immutable complex value alongside their Python state. Direct and inherited allocators, mixed bases, numeric methods and layout conflicts follow the builtin value protocol.",
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:e73f6ccf8b0e39ea90c99a9a1d039e52b207c58f20b37b7f6bee1cf95cf86d7b",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/attr_load_lowering.py",
+            "sha256": "5767307185ad3ef7f2bb081dc6fe1336ff6393247e902f608c42fcbaf8cedc3c"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/class_gen.py",
+            "sha256": "421b48aa911d110bc778633add41078f0e709f5a28753abf2716afc1102a6535"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/method_call_expression_lowering.py",
+            "sha256": "9484bb49d5205859072902fbe256518a20696c0e6caa1ae15c615f25c8d7596d"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/unary_call_lowering.py",
+            "sha256": "f5573c7cd998f7e3d5e8af90ce52504803b30a18df46e9efb2fba89aa3d9e64f"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_builtin_slots_runtime.py",
+            "sha256": "37a46047a9be33bcecacccac984b726c234f7553376cef76698c69e1a6b62e2b"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "a958679fb000ba12895bfd07448e75fe443889845c5cbc0ab10b10cbdaa8053f"
+          },
+          {
+            "path": "pcc/runtime/py/py_class.py",
+            "sha256": "111cbb7e273d3167fe24c5c6af27300bbfa3abcd825ebddc2b114c332bd93b05"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_builtin_types.py",
+            "sha256": "3bc915e927b525170335d45ac51fcc4741df007e812b472c3d37312293460f4f"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_create.py",
+            "sha256": "4d2b9f33083781e6d7a00e8aa881ac744948ae4099ebb0616313e9989b2048f3"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_members.py",
+            "sha256": "7ef27fa525e1a06781dbcafe62df0e079debd9d39c4f59f1adb4f5b3e45dfc0d"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_special.py",
+            "sha256": "67cd0b4033151b22ebb0f3a3da6abf8eb5bc40f152f5e9ac0269ca30204bc4aa"
+          },
+          {
+            "path": "pcc/runtime/py/py_number_members.py",
+            "sha256": "1be1d490af4ac661d1965bf719bdcb629c805abf07b67ef4fbd759fc07a26be7"
+          },
+          {
+            "path": "pcc/runtime/py/py_protocol_runtime.py",
+            "sha256": "b28b42f2aa5dfea553f99eb1775c952dda283cd3f64a9871c5011e5227c92897"
+          }
+        ]
+      },
+      "acceptance": [],
+      "tests": [
+        "tests/python/test_builtin_container_bases.py::test_complex_base_keeps_the_builtin_unless_shadowed",
+        "tests/python/test_builtin_container_bases.py::test_complex_allocator_keeps_its_class_argument",
+        "tests/python/test_builtin_payload_construction.py::test_payload_base_queries_use_actual_mro_identities",
+        "tests/python/test_builtin_payload_construction.py::test_numeric_conversion_identity_matches_cpython",
+        "tests/python/test_number_subclasses.py::test_complex_subclasses_match_cpython",
+        "tests/python/test_number_subclasses.py::test_codegen_number_member_tables_match_the_runtime_namespaces"
+      ],
+      "diagnostics": [],
+      "evidence": []
+    },
+    {
       "id": "python.classes.other-builtin-bases",
       "title": "Other builtin instance layouts",
       "chapter_ids": [
         "compound.class-definitions"
       ],
-      "scope": "The ordinary class layout cannot yet represent subclasses of complex, enumerate, filter, map, reversed, super or zip.",
+      "scope": "The ordinary class layout cannot yet represent subclasses of enumerate, filter, map, reversed, super or zip.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/python/test_builtin_container_bases.py::test_other_missing_builtin_layouts_keep_an_explicit_diagnostic"

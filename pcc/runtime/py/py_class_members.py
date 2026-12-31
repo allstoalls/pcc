@@ -58,6 +58,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_EXC,
     PY_TYPE_FUNC,
     PY_TYPE_INSTANCE,
+    PY_TYPE_COMPLEX,
     PY_TYPE_FLOAT,
     PY_TYPE_INT,
     PY_TYPE_LIST,
@@ -3934,7 +3935,8 @@ def _inherits_container_method(cls, name) -> int:
 def _tag_has_value(tag: int) -> int:
     """Whether instances of the builtin class with ``tag`` have a value or
     items of their own."""
-    return 1 if (tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES
+    return 1 if (tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX
+                 or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES
                  or tag == PY_TYPE_TUPLE or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
                  or tag == _FROZENSET_CLASS_TAG or tag == PY_TYPE_BYTEARRAY) else 0
 
@@ -4692,11 +4694,11 @@ def py_super_getattr(start_cls, from_cls, receiver, name):
 
 
 def _keeps_builtin_value(cls) -> int:
-    """Whether ``cls`` is str, bytes, bytearray, tuple, int or float itself:
+    """Whether ``cls`` is str, bytes, bytearray, tuple, int, float or complex itself:
     an instance of a subclass keeps a value of the type."""
     tag: int = py_builtin_type_class_tag(cls)
     return 1 if (tag == PY_TYPE_STR or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY
-                 or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT) else 0
+                 or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_COMPLEX) else 0
 
 
 def _super_lookup(start_cls, from_cls, receiver, name, out_self):

@@ -236,6 +236,7 @@ py_obj_call_context_is_deferred = extern("py_obj_call_context_is_deferred", (), 
 pcc_gc_publish_owned_root = extern("pcc_gc_publish_owned_root", (c_ptr,), c_int64)
 _instance_builtin_payload_slot = extern("pcc_class_instance_builtin_payload_slot", (c_ptr, c_ptr), c_ptr)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
+py_complex_payload = extern("py_complex_payload", (c_ptr,), c_ptr)
 py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 _object_new_cache_mutex = extern("pcc_class_object_new_cache_mutex", (), c_ptr)
@@ -1016,9 +1017,9 @@ _NUMBER_TYPE_DESCRIPTOR = 6
 
 
 def _number_type_member_names(tag: int):
-    """Every attribute the int (or float) type answers for an exact receiver."""
+    """Every attribute the numeric type answers for an exact receiver."""
     if tag == PY_TYPE_COMPLEX:
-        return cstr(' real imag conjugate __add__ __sub__ __mul__ __truediv__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rpow__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __hash__ __repr__ __getnewargs__ __format__ __complex__ from_number ')
+        return cstr(' real imag conjugate __add__ __sub__ __mul__ __truediv__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rpow__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __hash__ __repr__ __getnewargs__ __format__ __complex__ from_number __new__ ')
     if tag == PY_TYPE_FLOAT:
         return cstr(' real imag conjugate as_integer_ratio is_integer hex fromhex from_number __add__ __sub__ __mul__ __truediv__ __floordiv__ __mod__ __divmod__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rdivmod__ __rpow__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __int__ __float__ __trunc__ __floor__ __ceil__ __hash__ __repr__ __getnewargs__ __round__ __format__ __new__ ')
     return cstr(' real imag numerator denominator conjugate bit_length bit_count to_bytes from_bytes as_integer_ratio is_integer __add__ __sub__ __mul__ __truediv__ __floordiv__ __mod__ __divmod__ __pow__ __radd__ __rsub__ __rmul__ __rtruediv__ __rfloordiv__ __rmod__ __rdivmod__ __rpow__ __and__ __or__ __xor__ __lshift__ __rshift__ __rand__ __ror__ __rxor__ __rlshift__ __rrshift__ __eq__ __ne__ __lt__ __le__ __gt__ __ge__ __neg__ __pos__ __abs__ __bool__ __int__ __float__ __trunc__ __floor__ __ceil__ __hash__ __repr__ __getnewargs__ __invert__ __index__ __round__ __format__ __sizeof__ __new__ ')
@@ -1047,7 +1048,7 @@ def _number_type_name(tag: int):
 def _number_member_receiver(receiver, owner: int) -> int:
     """Whether ``receiver`` belongs to the type ``owner`` (int: an int, a
     tagged int, a bool or an int subclass instance; float: a float or a
-    float subclass instance; complex: a complex). An instance of a C type
+    float subclass instance; complex: a complex or a subclass instance). An instance of a C type
     below float or complex belongs to it too."""
     if is_tagged_int(receiver) != 0:
         return 1 if owner == PY_TYPE_INT else 0
@@ -1059,6 +1060,8 @@ def _number_member_receiver(receiver, owner: int) -> int:
         if py_class_number_base(cls) != owner:
             return 0
         # An instance made without int.__new__ (object.__new__(cls)) has no value.
+        if owner == PY_TYPE_COMPLEX:
+            return 0 if ptr_is_null(py_complex_payload(receiver)) != 0 else 1
         return 0 if ptr_is_null(py_number_payload(receiver)) != 0 else 1
     if owner != PY_TYPE_INT:
         return 1 if tag == owner else 0
@@ -1147,6 +1150,11 @@ def _int_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 @c_abi_export("pcc_float_new_entry")
 def _float_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _number_new(PY_TYPE_FLOAT, args)
+
+
+@c_abi_export("pcc_complex_new_entry")
+def _complex_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _number_new(PY_TYPE_COMPLEX, args)
 
 
 @c_abi_export("pcc_bytes_new_entry")
@@ -1434,7 +1442,7 @@ def _number_new_value(tag: int, positional, keywords, exact: int):
 
 
 def _number_new(tag: int, args: c_ptr) -> c_ptr:
-    """``int.__new__(cls, *args, **kwargs)`` (or float's or bytes's): the
+    """``int.__new__(cls, *args, **kwargs)`` (also float, complex and bytes): the
     value ``int(*args, **kwargs)`` computes, held by a new ``cls`` instance
     when ``cls`` is a subclass. NEW, or NULL with the exception set."""
     cls = py_tuple_get(args, 0)
@@ -1698,6 +1706,8 @@ def _number_type_install_new(slots, tokens, tag: int) -> int:
     entry = function_addr("pcc_int_new_entry")
     if tag == PY_TYPE_FLOAT:
         entry = function_addr("pcc_float_new_entry")
+    elif tag == PY_TYPE_COMPLEX:
+        entry = function_addr("pcc_complex_new_entry")
     elif tag == PY_TYPE_BYTES:
         entry = function_addr("pcc_bytes_new_entry")
     elif tag == PY_TYPE_BYTEARRAY:
@@ -1754,7 +1764,7 @@ def _number_type_fill(slots, tokens, tag: int) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_TYPE_CLASS * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("number type allocation failed"))
-    if tag != PY_TYPE_COMPLEX and _number_type_install_new(slots, tokens, tag) != 0:
+    if _number_type_install_new(slots, tokens, tag) != 0:
         return -1
     operation: int = _NUMBER_MEMBER_FIRST
     last: int = _VIEW_MEMBER_LAST if tag == PY_TYPE_MEMORYVIEW else _NUMBER_MEMBER_LAST

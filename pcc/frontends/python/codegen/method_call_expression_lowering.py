@@ -102,7 +102,7 @@ _I64 = ir.IntType(64)
 _CSTR = ir.IntType(8).as_pointer()
 _PYOBJ = ir.IntType(8).as_pointer()
 # Builtin bases whose __new__ the run-time super() allocator lookup reaches.
-_RUNTIME_NEW_BASES = frozenset(("builtins.tuple", "builtins.int", "builtins.float", "builtins.bytes"))
+_RUNTIME_NEW_BASES = frozenset(("builtins.tuple", "builtins.int", "builtins.float", "builtins.complex", "builtins.bytes"))
 _DYN_LIST_METHOD_NATIVE = frozenset(
     {
         "append",

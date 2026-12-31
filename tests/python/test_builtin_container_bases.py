@@ -1,4 +1,4 @@
-"""A bytearray subclass owns mutable storage and its Python instance state.
+"""Builtin bases keep their own values alongside Python instance state.
 
 Python Language Reference 8.8 and the Data Model on classes and the buffer
 protocol. A class shadowing bytearray keeps its own behavior.
@@ -38,7 +38,27 @@ def test_user_class_named_like_a_container_and_dict_bases_still_lower():
     assert f"@py_builtin_type_for_tag(i64 {PY_TYPE_BYTEARRAY})" not in text
 
 
-@pytest.mark.parametrize("name", ["complex", "enumerate", "filter", "map", "reversed", "super", "zip"])
+def test_complex_base_keeps_the_builtin_unless_shadowed():
+    from pcc.runtime.py.py_abi_constants import PY_TYPE_COMPLEX
+
+    call = f"@py_builtin_type_for_tag(i64 {PY_TYPE_COMPLEX})"
+    source = "class Scalar:\n    pass\nclass Derived(Scalar, complex):\n    pass\n"
+    assert call in _generate(source)
+    assert call not in _generate("class complex:\n    pass\n" + source)
+
+
+def test_complex_allocator_keeps_its_class_argument():
+    text = _generate(
+        "class Sample(complex):\n"
+        "    def __new__(cls, value):\n"
+        "        return complex.__new__(cls, value)\n"
+        "allocate = complex.__new__\n"
+    )
+    assert "complex.__new__.invoke" in text
+    assert "__pcc_builtin_type_complex_dunder_new" not in text
+
+
+@pytest.mark.parametrize("name", ["enumerate", "filter", "map", "reversed", "super", "zip"])
 def test_other_missing_builtin_layouts_keep_an_explicit_diagnostic(name):
     from pcc.frontends.python.codegen.class_gen import ClassLoweringError
 

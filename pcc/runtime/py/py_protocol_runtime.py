@@ -1312,7 +1312,10 @@ def _py_obj_unary(value, op: int):
         elif op == 43:
             name = cstr("__pos__")
         selected = stack_alloc(8)
-        result = _special_dispatch(value, name, null(), null(), 0, 0, null(), selected, 1)
+        # Unary plus can return its exact receiver. Preserve the subclass
+        # receiver so the numeric slot copies its private value instead.
+        parts: int = 0 if op == 43 else 1
+        result = _special_dispatch(value, name, null(), null(), 0, 0, null(), selected, parts)
         if load_i64(selected, 0) == _BY_BUILTIN_PART:
             return _py_obj_unary(result, op)
         if load_i64(selected, 0) != 0:
