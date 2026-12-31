@@ -21,7 +21,7 @@ from posix import (
 __name__ = "posix"
 __pcc_builtin_functions__ = True
 
-if _sys.platform == "darwin":
+if _sys.platform in ("darwin", "ios"):
     from _posix_programs_darwin import *
     from _posix_programs_darwin import _prepare_pseudo_terminal, _pseudo_terminal_name
 else:

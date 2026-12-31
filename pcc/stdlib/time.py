@@ -441,7 +441,7 @@ def gmtime(seconds=None, /):
     if status != 0:
         # Calendar status -75 is an owned overflow code; errno numbers are
         # platform ABI values (Darwin EOVERFLOW is 84, Linux is 75).
-        if status == -75 and _native_sys.platform == "darwin":
+        if status == -75 and _native_sys.platform in ("darwin", "ios"):
             _time_error(84)
         _time_error(-status)
     return _record_from_tm(buffer)

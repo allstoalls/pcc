@@ -244,6 +244,28 @@ def _simulator():
     return None
 
 
+@pytest.mark.parametrize("target", [DEVICE, SIMULATOR])
+def test_dynamic_script_can_import_declared_providers_on_ios(tmp_path, target):
+    from pcc.frontends.python import pipeline, provider_platform
+
+    src = tmp_path / "mobile.py"
+    src.write_text("import gc, threading, sys\n"
+                   "worker = threading.Thread(target=print)\n"
+                   "exec(sys.argv[1], {})\n")
+    previous = provider_platform.select_provider_platform(target)
+    try:
+        assert provider_platform.provider_platform() == "ios"
+        paths, names, recursive = pipeline._prepare_single_source_compile_closure(
+            str(src), "mobile", emit_llvm_only=False, ir_scaffold_mode="on",
+            recursive_stdlib=False, python_library=False)
+        modules = set(pipeline._prepare_multi_source_compile_closure(
+            paths, names, recursive_stdlib=recursive, ir_scaffold_mode="on")[1])
+        assert {"_pcc_eval", "threading", "gc", "os", "posix", "_posix_darwin"} <= modules
+        assert not {"nt", "_posix_linux", "_posixsubprocess", "_scproxy"} & modules
+    finally:
+        provider_platform.restore_provider_platform(previous)
+
+
 def _simulator_runtime_available():
     archive = os.environ.get("PCC_RUNTIME_ARCHIVE", "")
     receipt = Path(archive + ".provenance.json")

@@ -33,7 +33,7 @@ _index_value = extern("py_obj_index", (c_obj,), c_obj)
 _int_to_i64 = extern("py_int_to_i64", (c_obj, c_rawptr), c_int64)
 monotonic_ns = extern("py_time_monotonic_ns", (), c_obj)
 
-DARWIN = _sys.platform == "darwin"
+DARWIN = _sys.platform in ("darwin", "ios")
 _WINDOWS = _sys.platform == "win32"
 AT_FDCWD = -2 if DARWIN else -100
 AT_SYMLINK_NOFOLLOW = 32 if DARWIN else 256

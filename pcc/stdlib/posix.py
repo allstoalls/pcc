@@ -23,7 +23,7 @@ try:
 except ImportError:
     _GenericAlias = None
 
-if _sys.platform == "darwin":
+if _sys.platform in ("darwin", "ios"):
     from _posix_darwin import *
     from _posix_darwin import (
         _COPYFILE_DATA, _close_range,
@@ -62,7 +62,7 @@ F_OK = 0
 R_OK = 4
 W_OK = 2
 X_OK = 1
-TMP_MAX = 238328 if _sys.platform != "darwin" else 308915776
+TMP_MAX = 238328 if _sys.platform not in ("darwin", "ios") else 308915776
 
 _WITH_FD = "string, bytes, os.PathLike or integer"
 _WITH_FD_OR_NONE = "string, bytes, os.PathLike, integer or None"

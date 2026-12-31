@@ -2,7 +2,7 @@
 # CPython 3.15.3's Modules/syslogmodule.c in Python.
 import sys as _sys
 
-if _sys.platform == "darwin":
+if _sys.platform in ("darwin", "ios"):
     import _syslog_darwin as _system
 else:
     import _syslog_linux as _system
@@ -44,7 +44,7 @@ LOG_UUCP = 64
 LOG_NEWS = 56
 LOG_AUTHPRIV = 80
 LOG_FTP = 88
-if _sys.platform == "darwin":
+if _sys.platform in ("darwin", "ios"):
     LOG_NETINFO = 96
     LOG_REMOTEAUTH = 104
     LOG_INSTALL = 112

@@ -12,7 +12,7 @@ from pcc.unsafe import (
 __name__ = "select"
 __pcc_builtin_functions__ = True
 
-if _sys.platform == "darwin":
+if _sys.platform in ("darwin", "ios"):
     from _select_darwin import *
 else:
     from _select_linux import *

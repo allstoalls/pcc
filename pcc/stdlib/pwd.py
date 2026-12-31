@@ -15,7 +15,7 @@ from pcc.stdlib import _structseq
 # CPython has these functions in C.
 __pcc_builtin_functions__ = True
 
-if _sys.platform == "darwin":
+if _sys.platform in ("darwin", "ios"):
     import _users_darwin as _users
 else:
     import _users_linux as _users

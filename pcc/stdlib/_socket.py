@@ -16,7 +16,7 @@ from pcc.unsafe import (
 # CPython has these functions in C.
 __pcc_builtin_functions__ = True
 
-if _sys.platform == "darwin":
+if _sys.platform in ("darwin", "ios"):
     from _socket_darwin import *
     import _socket_darwin as _system
 elif _sys.platform == "win32":

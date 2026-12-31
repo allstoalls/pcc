@@ -19,7 +19,7 @@ LOCK_SH = 1
 LOCK_EX = 2
 LOCK_NB = 4
 LOCK_UN = 8
-if _sys.platform == "darwin":
+if _sys.platform in ("darwin", "ios"):
     FASYNC = 64
     F_DUPFD_CLOEXEC = 67
     F_FULLFSYNC = 51

@@ -11,43 +11,44 @@ import os
 import sys
 from typing import Optional
 
-_POSIX = ("darwin", "linux")
+_APPLE = ("darwin", "ios")
+_POSIX = ("darwin", "ios", "linux")
 
 _PROVIDER_PLATFORMS = {
     "_dbm": ("darwin",),
-    "_locale_darwin": ("darwin",),
+    "_locale_darwin": _APPLE,
     "_locale_linux": ("linux",),
     "_locale_windows": ("win32",),
     "_os_fwalk": _POSIX,
-    "_posix_darwin": ("darwin",),
+    "_posix_darwin": _APPLE,
     "_posix_linux": ("linux",),
     "_posix_programs": _POSIX,
-    "_posix_programs_darwin": ("darwin",),
+    "_posix_programs_darwin": _APPLE,
     "_posix_programs_linux": ("linux",),
     "_posix_system": _POSIX,
-    "_posix_system_darwin": ("darwin",),
+    "_posix_system_darwin": _APPLE,
     "_posix_system_linux": ("linux",),
-    "_posixsubprocess": _POSIX,
+    "_posixsubprocess": ("darwin", "linux"),
     "_scproxy": ("darwin",),
-    "_select_darwin": ("darwin",),
+    "_select_darwin": _APPLE,
     "_select_linux": ("linux",),
     "_select_posix": _POSIX,
     "_select_windows": ("win32",),
-    "_socket_darwin": ("darwin",),
+    "_socket_darwin": _APPLE,
     "_socket_linux": ("linux",),
     "_socket_windows": ("win32",),
     "_subprocess_windows": ("win32",),
     "_sys_windows": ("win32",),
-    "_termios_darwin": ("darwin",),
+    "_termios_darwin": _APPLE,
     "_termios_linux": ("linux",),
-    "_syslog_darwin": ("darwin",),
+    "_syslog_darwin": _APPLE,
     "_syslog_linux": ("linux",),
-    "_time_darwin": ("darwin",),
+    "_time_darwin": _APPLE,
     "_time_linux": ("linux",),
     "_time_posix": _POSIX,
     "_time_windows": ("win32",),
     "_winreg_windows": ("win32",),
-    "_users_darwin": ("darwin",),
+    "_users_darwin": _APPLE,
     "_users_linux": ("linux",),
     "_uuid": ("darwin",),
     "fcntl": _POSIX,
@@ -161,6 +162,8 @@ def _platform_guard(code: str, imported: bool) -> Optional[bool]:
         running = "pcc"
     else:
         return None
+    if rest == 'in ("darwin", "ios")':
+        return running in _APPLE
     if rest.startswith("=="):
         same = True
     elif rest.startswith("!="):

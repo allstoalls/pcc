@@ -8,7 +8,7 @@ from pcc.unsafe import load_i64 as _load_i64, stack_alloc as _stack_alloc, store
 __name__ = "time"
 __pcc_builtin_functions__ = True
 
-if _sys.platform == "darwin":
+if _sys.platform in ("darwin", "ios"):
     from _time_darwin import *
     from _time_darwin import _mktime, _monotonic_clock, _read_zone
 else:

@@ -18,7 +18,7 @@ from posix import _WITH_FD, _hidden, _owned, isatty
 __name__ = "posix"
 __pcc_builtin_functions__ = True
 
-if _sys.platform == "darwin":
+if _sys.platform in ("darwin", "ios"):
     from _posix_system_darwin import *
     from _posix_system_darwin import (
         _add_nice, _confstr_value, _group_list, _initialize_groups, _load_averages, _lock_range,

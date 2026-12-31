@@ -63,7 +63,7 @@ def set_name(name):
     if type(name) is not str:
         raise TypeError(f"set_name() argument 'name' must be str, not {type(name).__name__}")
     # The longest names that the systems take, without the end byte.
-    data = name.encode(errors="replace")[:63 if _sys.platform == "darwin" else 15]
+    data = name.encode(errors="replace")[:63 if _sys.platform in ("darwin", "ios") else 15]
     data = data.split(b"\0")[0]
     error = _system_set_name(data.decode(errors="ignore"))
     if error < 0:

@@ -3155,11 +3155,16 @@ def _library_source(module_name):
         return None
 
 
-def _admit_program_parts(os_links, rare_links, seen, admit) -> bool:
+def _admit_program_parts(os_links, rare_links, seen, admit, dispatched=()) -> bool:
     """Add the parts of os and the rare imports that the program needs;
     whether there was a new one."""
     before = len(seen)
     names = os_links.modules() if "os" in seen or "posix" in seen else []
+    # A compiled caller may need only the intrinsic. A later exec can
+    # import the same explicitly requested module as a first-class value.
+    # Decide after discovery so an imported runner can appear in any order.
+    if "_pcc_eval" in seen:
+        names = list(names) + sorted(dispatched)
     for module_name in names + rare_links.modules(seen):
         path = _locate_native_stdlib_module_source(module_name)
         if path is not None:
@@ -3197,7 +3202,8 @@ def _expand_recursive_stdlib(
 
     os_links = _pipeline_os_links.OsLinks(_library_source)
     rare_links = _pipeline_rare_links.RareLinks()
-    while queue or _admit_program_parts(os_links, rare_links, seen, admit_provider):
+    dispatched = set()
+    while queue or _admit_program_parts(os_links, rare_links, seen, admit_provider, dispatched):
         cur_mod = queue.pop(0)
         cur_src = seen.get(cur_mod)
         if cur_src is None:
@@ -3263,6 +3269,8 @@ def _expand_recursive_stdlib(
                 continue
             if (import_name in ("threading", "gc") and import_name not in seen
                     and current.uses_only_native_dispatch(ordered_srcs, cur_src, import_name)):
+                if not current.library:
+                    dispatched.add(import_name)
                 continue
             if top == "pcc" and _pipeline_import_policy.is_pcc_owned_component(import_name):
                 component_source = _locate_pcc_owned_component_source(import_name)
@@ -3329,7 +3337,8 @@ def _expand_required_native_builtin_providers(
     queue_i = 0
     os_links = _pipeline_os_links.OsLinks(_library_source)
     rare_links = _pipeline_rare_links.RareLinks()
-    while queue_i < len(queue) or _admit_program_parts(os_links, rare_links, seen, admit):
+    dispatched = set()
+    while queue_i < len(queue) or _admit_program_parts(os_links, rare_links, seen, admit, dispatched):
         src_path, mod_name = queue[queue_i]
         queue_i += 1
         try:
@@ -3380,6 +3389,8 @@ def _expand_required_native_builtin_providers(
                     continue
             if (provider_name in ("threading", "gc")
                     and current.uses_only_native_dispatch(ordered_srcs, src_path, provider_name)):
+                if not current.library:
+                    dispatched.add(provider_name)
                 continue
             provider = component
             if provider is None:

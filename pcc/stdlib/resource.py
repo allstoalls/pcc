@@ -20,7 +20,7 @@ RLIMIT_FSIZE = 1
 RLIMIT_DATA = 2
 RLIMIT_STACK = 3
 RLIMIT_CORE = 4
-if _sys.platform == "darwin":
+if _sys.platform in ("darwin", "ios"):
     RLIMIT_AS = 5
     RLIMIT_RSS = 5
     RLIMIT_MEMLOCK = 6

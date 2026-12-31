@@ -105,7 +105,7 @@ else:
     SIGVTALRM = 26
     SIGPROF = 27
     SIGWINCH = 28
-    if _sys.platform == "darwin":
+    if _sys.platform in ("darwin", "ios"):
         SIGEMT = 7
         SIGBUS = 10
         SIGSYS = 12
@@ -172,8 +172,8 @@ else:
     _DESCRIPTIONS.update({
         SIGHUP: "Hangup",
         SIGQUIT: "Quit",
-        SIGTRAP: "Trace/BPT trap" if _sys.platform == "darwin" else "Trace/breakpoint trap",
-        SIGABRT: "Abort trap" if _sys.platform == "darwin" else "Aborted",
+        SIGTRAP: "Trace/BPT trap" if _sys.platform in ("darwin", "ios") else "Trace/breakpoint trap",
+        SIGABRT: "Abort trap" if _sys.platform in ("darwin", "ios") else "Aborted",
         SIGBUS: "Bus error",
         SIGKILL: "Killed",
         SIGUSR1: "User defined signal 1",
@@ -182,20 +182,20 @@ else:
         SIGALRM: "Alarm clock",
         SIGCHLD: "Child exited",
         SIGCONT: "Continued",
-        SIGSTOP: "Suspended (signal)" if _sys.platform == "darwin" else "Stopped (signal)",
-        SIGTSTP: "Suspended" if _sys.platform == "darwin" else "Stopped",
+        SIGSTOP: "Suspended (signal)" if _sys.platform in ("darwin", "ios") else "Stopped (signal)",
+        SIGTSTP: "Suspended" if _sys.platform in ("darwin", "ios") else "Stopped",
         SIGTTIN: "Stopped (tty input)",
         SIGTTOU: "Stopped (tty output)",
         SIGURG: "Urgent I/O condition",
-        SIGXCPU: "Cputime limit exceeded" if _sys.platform == "darwin" else "CPU time limit exceeded",
-        SIGXFSZ: "Filesize limit exceeded" if _sys.platform == "darwin" else "File size limit exceeded",
+        SIGXCPU: "Cputime limit exceeded" if _sys.platform in ("darwin", "ios") else "CPU time limit exceeded",
+        SIGXFSZ: "Filesize limit exceeded" if _sys.platform in ("darwin", "ios") else "File size limit exceeded",
         SIGVTALRM: "Virtual timer expired",
         SIGPROF: "Profiling timer expired",
-        SIGWINCH: "Window size changes" if _sys.platform == "darwin" else "Window changed",
+        SIGWINCH: "Window size changes" if _sys.platform in ("darwin", "ios") else "Window changed",
         SIGIO: "I/O possible",
         SIGSYS: "Bad system call",
     })
-    if _sys.platform == "darwin":
+    if _sys.platform in ("darwin", "ios"):
         _DESCRIPTIONS[SIGEMT] = "EMT trap"
         _DESCRIPTIONS[SIGINFO] = "Information request"
     else:
@@ -336,7 +336,7 @@ description. Raises :exc:`ValueError` if *signalnum* is invalid."""
     if number >= 34:
         return "Real-time signal " + str(number - 34)
     text = _DESCRIPTIONS.get(number)
-    if _sys.platform == "darwin" and text is not None:
+    if _sys.platform in ("darwin", "ios") and text is not None:
         return text + ": " + str(number)
     return text
 
@@ -477,7 +477,7 @@ signal and returns the signal number."""
         try:
             store_i64(sets, 0, chosen)
             store_i64(sets, 8, 0)
-            if _sys.platform == "darwin":
+            if _sys.platform in ("darwin", "ios"):
                 _k.check(_k.call_blocking(1051, ptr_to_int(sets), ptr_to_int(sets) + 8, 0, 0, 0, 0))
                 return load_i32(sets, 8)
             while True:
@@ -488,7 +488,7 @@ signal and returns the signal number."""
             free(sets)
 
 
-if _sys.platform != "win32" and _sys.platform != "darwin":
+if _sys.platform != "win32" and _sys.platform not in ("darwin", "ios"):
     from pcc.stdlib import _structseq
 
     _FIELDS = ("si_signo", "si_code", "si_errno", "si_pid", "si_uid", "si_status", "si_band")

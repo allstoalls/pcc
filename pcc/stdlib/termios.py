@@ -14,7 +14,7 @@ from pcc.unsafe import load_i32, load_i64, load_i8, stack_alloc, store_i32, stor
 # CPython has these functions in C.
 __pcc_builtin_functions__ = True
 
-if _sys.platform == "darwin":
+if _sys.platform in ("darwin", "ios"):
     from _termios_darwin import *
     _POSIX_VDISABLE = 255
 else:
