@@ -106,6 +106,11 @@
       "id": "gnu.structure-packing",
       "title": "Structure-Layout Pragmas",
       "url": "https://gcc.gnu.org/onlinedocs/gcc/Structure-Layout-Pragmas.html"
+    },
+    {
+      "id": "c17.switch",
+      "title": "C17 6.8.4.2: The switch statement",
+      "url": "https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2176.pdf"
     }
   ],
   "features": [
@@ -837,6 +842,35 @@
           {
             "path": "pcc/frontends/c/preprocessor.py",
             "sha256": "4872c2b8408871091d83db6b602eb9b79671202e7363a5f778a05113aed127f4"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.switch.label-constraints",
+      "title": "Constraints on the labels of a switch",
+      "chapter_ids": [
+        "c17.switch"
+      ],
+      "scope": "A case label must be an integer constant expression, or lower to a constant as a call of a builtin function does. Two equal case values after conversion, a second default label, a label outside a switch and a condition of a floating or pointer type are errors. A const object as a case label is refused, as GCC does; Clang accepts it as an extension.",
+      "tests": [
+        "tests/c/test_switch.py::test_constraints_of_labels",
+        "tests/c/test_switch.py::test_labels_that_are_constant_expressions"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:27d1905de6970e321fe7a89e81c8487a56d8e212e963bce61be6673600f262dc",
+        "sources": [
+          {
+            "path": "pcc/frontends/c/codegen/c_switch_flow.py",
+            "sha256": "72014d331e6f1023d027b0f86830754158c6cdd36e55b694bfe78ba0bb1be4df"
+          },
+          {
+            "path": "pcc/frontends/c/ssa/builder.py",
+            "sha256": "e7fa3eb04168b6bed74d5da1a8e4f6830e313dff7e60ed5323f4c7b4239e8ffc"
           }
         ]
       },

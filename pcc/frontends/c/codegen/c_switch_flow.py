@@ -7,21 +7,18 @@ from pcc.ir.compat import ir_c as ir
 from pcc.frontends.c.ast import c_ast
 from pcc.frontends.c.codegen.c_declaration_state import CodegenError
 from pcc.frontends.c.codegen.c_layout import is_complex_ir_type
-from pcc.frontends.c.codegen.c_types import int32_t, int64_t
+from pcc.frontends.c.codegen.c_types import int32_t
 
 
 class CSwitchFlowMixin:
     def codegen_Switch(self, node):
+        from pcc.frontends.c.codegen.c_codegen import SemanticError
 
         cond_val, _ = self.codegen(node.cond)
-        # Switch requires integer condition
-        if is_complex_ir_type(cond_val.type):
+        # C17 6.8.4.2p1.
+        if is_complex_ir_type(cond_val.type) or not isinstance(cond_val.type, ir.IntType):
             raise CodegenError("switch requires an integer condition")
-        if isinstance(cond_val.type, ir.PointerType):
-            cond_val = self.builder.ptrtoint(cond_val, int64_t)
-        elif self._is_floating_ir_type(cond_val.type):
-            cond_val = self.builder.fptosi(cond_val, int64_t)
-        elif isinstance(cond_val.type, ir.IntType) and cond_val.type.width < int32_t.width:
+        if cond_val.type.width < int32_t.width:
             cond_val = self._integer_promotion(cond_val)
 
         after_bb = self.builder.function.append_basic_block("switch_end")
@@ -36,31 +33,23 @@ class CSwitchFlowMixin:
             bb = self.builder.function.append_basic_block(bb_name)
             label_blocks[id(item)] = bb
             if isinstance(item, c_ast.Default):
+                if default_bb is not after_bb:  # 6.8.4.2p3
+                    raise SemanticError("multiple default labels in one switch")
                 default_bb = bb
 
         with self.new_scope():
             self.define("break", after_bb)
             switch_inst = self.builder.switch(cond_val, default_bb)
 
+            used = set()
             for item in labels:
                 if not isinstance(item, c_ast.Case):
                     continue
-                # Case values must be compile-time constants
-                try:
-                    const_int = self._eval_const_numeric(item.expr)
-                    case_val = ir.Constant(cond_val.type, const_int)
-                except Exception:
-                    case_val, _ = self.codegen(item.expr)
-                    if case_val is None:
-                        continue
-                    if not isinstance(case_val, ir.Constant):
-                        # Non-constant case: skip (LLVM requires constants)
-                        continue
-                    if case_val.type != cond_val.type:
-                        case_val = ir.Constant(
-                            cond_val.type, self._constant_raw_value(case_val)
-                        )
-                switch_inst.add_case(case_val, label_blocks[id(item)])
+                value = self._case_value(item.expr) & ((1 << cond_val.type.width) - 1)
+                if value in used:  # 6.8.4.2p3
+                    raise SemanticError("duplicate case value")
+                used.add(value)
+                switch_inst.add_case(ir.Constant(cond_val.type, value), label_blocks[id(item)])
 
             # C11 6.8.4.2p7: the labels do not alter the flow of control. The
             # body is a statement that only jumps enter, here or at a label.
@@ -76,6 +65,19 @@ class CSwitchFlowMixin:
         self.builder.position_at_end(after_bb)
         return None, None
 
+    def _case_value(self, expr):
+        """The value of an integer constant expression (6.8.4.2p3), or of an
+        expression that lowers to one, such as a call of a builtin function."""
+        from pcc.frontends.c.codegen.c_codegen import SemanticError
+        try:
+            value = self._eval_const_numeric(expr)
+        except Exception:
+            lowered, _ = self.codegen(expr)
+            value = self._constant_raw_value(lowered) if isinstance(lowered, ir.Constant) else None
+        if not isinstance(value, int):
+            raise SemanticError("case label does not reduce to an integer constant")
+        return int(value)
+
     def _switch_labels(self, node):
         """The case and default labels of the switch with this body, in the order of the source."""
         if node is None or isinstance(node, c_ast.Switch):
@@ -87,8 +89,9 @@ class CSwitchFlowMixin:
         return found
 
     def codegen_Case(self, node):
-        if not self._switch_contexts:
-            return None, None
+        if not self._switch_contexts:  # 6.8.1p2
+            from pcc.frontends.c.codegen.c_codegen import SemanticError
+            raise SemanticError("case or default label outside a switch")
         context = self._switch_contexts[-1]
         label_bb = context["blocks"].get(id(node))
         if label_bb is None:

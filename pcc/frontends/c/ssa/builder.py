@@ -1199,6 +1199,11 @@ class SSABuilder:
                 default_target = b.name
                 group_blocks.append(b)
 
+        if len({value & 0xFFFFFFFF for value, _name in case_pairs}) != len(case_pairs):
+            raise SSAConstructionError(
+                f"{self._state.function_name}: case labels that may have one value"
+            )
+
         block.terminator = SSASwitch(
             value=switch_value,
             default_target=default_target or exit_block.name,

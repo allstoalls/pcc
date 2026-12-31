@@ -6,8 +6,12 @@ this_dir = os.path.dirname(os.path.abspath(__file__))
 # rely on tests/conftest.py's global Path.resolve/dirname shim.
 parent_dir = os.path.dirname(os.path.dirname(this_dir))
 sys.path.insert(0, parent_dir)
-from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
 import unittest
+
+import pytest
+
+from pcc.driver.project import TranslationUnit
+from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
 
 
 class TestSwitch(unittest.TestCase):
@@ -361,6 +365,52 @@ class TestSwitch(unittest.TestCase):
             llvmdump=True,
         )
         assert ret == 0
+
+
+@pytest.mark.parametrize("statement,message", [
+    ("switch (x) { case g: return 1; }", "case label does not reduce to an integer constant"),
+    ("switch (x) { case x: return 1; }", "case label does not reduce to an integer constant"),
+    ("switch (x) { case 1.5: return 1; }", "case label does not reduce to an integer constant"),
+    ("switch (x) { case 1: return 1; case 2 - 1: return 2; }", "duplicate case value"),
+    ("switch (x) { case 1: x = 2; case 0x100000001: return 2; }", "duplicate case value"),
+    ("switch (x) { default: return 1; default: return 2; }", "multiple default labels"),
+    ("switch (x) { default: x = 1; case 3: default: x = 2; }", "multiple default labels"),
+    ("switch (1.5) { case 1: return 1; }", "switch requires an integer condition"),
+    ("switch (&g) { case 1: return 1; }", "switch requires an integer condition"),
+    ("case 1: return 1;", "label outside a switch"),
+    ("default: return 1;", "label outside a switch"),
+])
+def test_constraints_of_labels(statement, message):
+    """C17 6.8.1p2, 6.8.4.2p1 and p3. A label that is not a constant was dropped silently."""
+    source = f"int g; int f(int x) {{ {statement} return 0; }} int main(void) {{ return 0; }}"
+    with pytest.raises(Exception, match=message):
+        CEvaluator(backend="self", target_triple="arm64-apple-darwin").compile_translation_units(
+            [TranslationUnit("unit.c", None, source)], use_compile_cache=False, use_system_cpp=False)
+
+
+def test_labels_that_are_constant_expressions():
+    source = """
+enum { E = 9 };
+static int f(unsigned long x) {
+    switch (x) {
+        case 1 + 2: return 1;
+        case 'a': return 2;
+        case E: return 3;
+        case sizeof(int): return 4;
+        case (int)1.5: return 5;
+        case 0x100000001: return 6;
+        case 1 ? 20 : 30: return 7;
+        case __builtin_constant_p(3) + 40: return 8;
+        case -1: return 9;
+        default: return 0;
+    }
+}
+int main(void) {
+    return !(f(3) == 1 && f('a') == 2 && f(9) == 3 && f(4) == 4 && f(1) == 5 && f(0x100000001) == 6 && f(20) == 7
+             && f(41) == 8 && f(-1UL) == 9 && f(0) == 0);
+}
+"""
+    assert CEvaluator().evaluate(source, optimize=False) == 0
 
 
 if __name__ == "__main__":
