@@ -5,8 +5,10 @@
 Native test and probe runs need an archive that matches the compiler and runtime
 sources of their checkout. This does nothing when the archive is current. Otherwise it
 checks the host's vnodes, waits for the lock that heavy jobs share, and runs the
-ordinary owned build inside the process-tree watchdog. ``DIR`` receives the logs and
-the time and memory samples; it belongs outside the repository.
+ordinary owned build inside the process-tree watchdog. Modules that another checkout
+compiled from the same sources with the same compiler are copied from the shared store
+(``runtime_step_store``). ``DIR`` receives the logs and the time and memory samples; it
+belongs outside the repository.
 
 The last line names the archive. Pass it on as ``PCC_RUNTIME_ARCHIVE``.
 """
@@ -24,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from pcc.frontends.python.runtime_step_store import DIRECTORY_ENV, default_directory  # noqa: E402
 from scripts.file_lock import exclusive_file_lock, performance_lock_path  # noqa: E402
 
 LOGS = ("result.json", "samples.tsv", "stdout.log", "stderr.log", "result.json.worker-rss.tsv")
@@ -53,6 +56,9 @@ def build_environment(environ=None, *, allow_build: bool) -> dict[str, str]:
     env["PYTHONPATH"] = str(ROOT)
     if not allow_build:
         env["PCC_TEST_NO_NATIVE_PROVISIONING"] = "1"
+    elif default_directory():
+        # The watchdog's processes share finished modules only when told where.
+        env.setdefault(DIRECTORY_ENV, default_directory())
     return env
 
 

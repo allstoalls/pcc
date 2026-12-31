@@ -172,7 +172,9 @@ RUNTIME_OUTSIDE = (
     # The table of the compiler's own IR-builder classes, for self-hosting.
     "pcc.frontends.c.codegen.c_codegen",
     # What compiles of programs keep for the next compile. A runtime build has
-    # records of its own (runtime_step_records).
+    # records of its own (runtime_step_records), and the builder, not a worker,
+    # shares the finished steps.
+    _PYTHON_FRONTEND + "runtime_step_store",
     _PYTHON_FRONTEND + "compile_cache",
     _PYTHON_FRONTEND + "direct_object_cache",
     _PYTHON_FRONTEND + "kernel_objects",

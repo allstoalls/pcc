@@ -278,6 +278,9 @@ class Layer1InitMixin:
         # constructor state because an empty package has no statement span from
         # which module/resource ``__file__`` could otherwise be recovered.
         self._module_source_path: str = ""
+        # What the module records as its file instead of that path: a runtime
+        # module's place in the source tree, the same in every checkout.
+        self._recorded_source_path: str = ""
         # Set by the pipeline before lowering.  Target-sensitive unsafe
         # intrinsics must not consult the host platform during cross-target
         # codegen; the IR triple is only serialized after generation.

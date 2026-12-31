@@ -536,7 +536,8 @@ two commands at the baseline commit, then the third at the candidate commit
 after its checks. Omit `--archive` to build a runtime in the sealed source.
 The control needs its own build. Build both baseline arms under the same
 PCC_PERF_HOME. Tune uses one staging pathname for the independent builds
-because runtime objects contain source filenames. Use unique arm names.
+because program objects contain source filenames, and never takes runtime
+modules from the store that checkouts share. Use unique arm names.
 For another round, `freeze trial2 --reuse-steps trial1` copies only the
 previous IR, objects and step records. The archive builder checks input
 and output hashes, rebuilds stale steps and writes a new archive. Keep two

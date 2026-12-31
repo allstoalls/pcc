@@ -2,6 +2,38 @@
 
 from __future__ import annotations
 
+import re
+
+_SYMBOL = re.compile(r'@(?:"[^"]*"|[-\w.$]+)')
+
+
+def without_unused_declarations(text: str) -> str:
+    """``text`` without the function declarations that nothing in it names.
+
+    Code generation declares the whole runtime interface in every module, over
+    a thousand functions of which a runtime module calls about fifty. A new
+    function in that table then changed the text of every module, and every
+    object was emitted again from IR that meant the same. A name inside
+    a string counts as a use: keeping a declaration is always correct.
+
+    Every declaration also comes with a blank line, which the passes collect
+    at the head of the module. Runs of them become one, or the text would
+    still tell how many declarations there were.
+    """
+    lines = text.split("\n")
+    body = [line for line in lines if not line.startswith("declare ")]
+    used = set(_SYMBOL.findall("\n".join(body)))
+    kept = []
+    for line in lines:
+        if line.startswith("declare "):
+            name = _SYMBOL.search(line)
+            if name is not None and name.group(0) not in used:
+                continue
+        if line == "" and kept and kept[-1] == "":
+            continue
+        kept.append(line)
+    return "\n".join(kept)
+
 
 def substring_at(text: str, needle: str, index: int) -> bool:
     if index < 0:

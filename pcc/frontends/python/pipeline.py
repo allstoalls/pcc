@@ -486,12 +486,16 @@ def _runtime_archive_compiler_sources_newer_than(
 
 
 def _is_py_runtime_library_source(src_path: str) -> bool:
+    return _py_runtime_source_name(src_path) != ""
+
+
+def _py_runtime_source_name(src_path: str) -> str:
+    """The name a runtime module records as its file, else ""."""
     configured_runtime = str(os.environ.get(_PY_RUNTIME_DIR_ENV, "") or "").strip()
-    if configured_runtime and _pipeline_runtime_archive.is_library_source(
-        configured_runtime, src_path,
-    ):
-        return True
-    return _pipeline_runtime_archive.is_library_source(_PY_RUNTIME_DIR, src_path)
+    name = ""
+    if configured_runtime:
+        name = _pipeline_runtime_archive.library_source_name(configured_runtime, src_path)
+    return name or _pipeline_runtime_archive.library_source_name(_PY_RUNTIME_DIR, src_path)
 
 
 def _runtime_archive_target_stamp(archive: str) -> str:
@@ -2710,12 +2714,15 @@ def _compile_python_routed(
     except ImportError as e:
         raise PyPipelineError(f"Python frontend module not available: {e}.") from e
 
+    runtime_library = python_library and _is_py_runtime_library_source(src_path)
+    recorded_path = _py_runtime_source_name(src_path) if runtime_library else ""
+
     _log(verbose, "parse")
     t = _profile_begin(profile)
     if freestanding_unit is None:
         ast_mod = _parse_and_lift(
             source,
-            src_path,
+            recorded_path or src_path,
             module_name,
         )
     else:
@@ -2732,7 +2739,6 @@ def _compile_python_routed(
     _profile_end(profile, "detect_native_extension_exports", t)
 
     runtime_port_abi_exports = None
-    runtime_library = python_library and _is_py_runtime_library_source(src_path)
     if runtime_library:
         runtime_port_abi_exports = _copy_native_module_exports(
             PORT_ABI_NATIVE_EXPORTS
@@ -2751,6 +2757,7 @@ def _compile_python_routed(
     codegen = _L1CodeGen(typed_mod, False, ir_scaffold_mode)
     codegen._prefer_native_callable_values = True
     codegen._module_source_path = os.path.abspath(src_path)
+    codegen._recorded_source_path = recorded_path
     codegen._target_triple = target_triple or ""
     if target_triple:
         codegen.module.triple = target_triple

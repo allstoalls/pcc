@@ -185,6 +185,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_module_globals",
     "_module_global_init_flags",
     "_module_source_path",
+    "_recorded_source_path",
     "_target_triple",
     "_method_mro_cache",
     "_method_truth_wanted",
@@ -887,6 +888,7 @@ L1_CODEGEN_HOST_METHODS = (
     "_fn_err_exit_empty_operand",
     "_call_is_int_builtin",
     "_stands_for_c_code",
+    "_module_source_filename",
 )
 
 

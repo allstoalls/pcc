@@ -26,7 +26,7 @@ def _symlinks_available() -> bool:
 
 @pytest.mark.pcc_gate(probe=_symlinks_available)
 def test_runtime_library_source_checks_physical_owner(tmp_path):
-    from pcc.frontends.python.pipeline_runtime_archive import is_library_source
+    from pcc.frontends.python.pipeline_runtime_archive import is_library_source, library_source_name
 
     runtime = tmp_path / "runtime"
     py = runtime / "py"
@@ -44,6 +44,11 @@ def test_runtime_library_source_checks_physical_owner(tmp_path):
     assert is_library_source(str(alias), str(module))
     assert not is_library_source(str(runtime), str(foreign))
     assert not is_library_source(str(runtime), str(py / "outside.py"))
+    # What the module records as its file does not say where the runtime is.
+    assert library_source_name(str(runtime), str(alias / "py" / "unit.py")) == "pcc/runtime/py/unit.py"
+    copied = tmp_path / "py_runtime_gc_pressure" / "py" / "unit.py"
+    assert library_source_name(str(runtime), str(copied)) == "pcc/runtime/py/unit.py"
+    assert library_source_name(str(runtime), str(foreign)) == ""
 
 
 @pytest.fixture

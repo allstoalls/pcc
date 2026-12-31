@@ -830,6 +830,7 @@ def _part_71(out):
     _append_method(out, '_fn_err_exit_empty_operand', (('self', 'pos', False), ('slot', 'pos', False)))
     _append_method(out, '_call_is_int_builtin', (('self', 'pos', False), ('expr', 'pos', False)))
     _append_method(out, '_stands_for_c_code', (('self', 'pos', False),))
+    _append_method(out, '_module_source_filename', (('self', 'pos', False),))
 
 
 def _build_static_methods():

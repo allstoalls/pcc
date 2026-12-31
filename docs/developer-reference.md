@@ -297,6 +297,7 @@ optimized IR, its object and a record of the inputs of both steps
 | One runtime module | Its IR. If that changed, its object and the objects of modules that inline one of its changed functions or use a global whose defining archive member appeared or disappeared |
 | `py_abi_constants.py` | The IR of the modules that import it, then every changed object |
 | A compiler file that no runtime compile can load, such as the compile caches | Nothing |
+| `runtime_abi.py`, to declare another runtime function | The IR of every module, then the objects of modules that call it |
 | A Python frontend file | The IR of every module, then every changed object |
 | A backend, IR or optimizer file | Everything it can reach: normally both steps of every module |
 
@@ -308,9 +309,19 @@ on a difference. If a build reports that a runtime module `used compiler files
 outside its build identity`, remove that module from `RUNTIME_OUTSIDE` in
 [`bootstrap_cache_identity.py`](../pcc/driver/bootstrap_cache_identity.py).
 
+Checkouts share finished steps
+([`runtime_step_store.py`](../pcc/frontends/python/runtime_step_store.py)). A
+runtime module records `pcc/runtime/py/<module>.py` as its file, not the path of
+the checkout, so equal inputs give equal bytes anywhere. A new worktree copies
+from `~/.cache/pcc/runtime-steps` what another one compiled and compiles the rest.
+The directory holds at most 6 GiB and loses what was unused for longest.
+`PCC_RUNTIME_STEP_CACHE_DIR` names another one, and `off` turns sharing off.
+Under the memory guard only a named directory is used:
+`scripts/build_runtime_archive.py` names it. PCC Tune and pytest turn it off.
+
 A missing or changed record, output or `PCC_*` setting also compiles the
-module again. Deleting `<archive>.objects` forces a complete build, and
-`PCC_RUNTIME_BUILD_JOBS=1` always does one, in a single process. Do not edit
+module again. Deleting `<archive>.objects` with sharing off forces a complete
+build, and `PCC_RUNTIME_BUILD_JOBS=1` always does one, in a single process. Do not edit
 sources during a build: it stops with an error instead of recording objects
 of mixed sources.
 

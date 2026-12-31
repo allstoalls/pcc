@@ -6,10 +6,15 @@ with everything the step read and the hashes of what it wrote. The next
 build into the same directory compares the record with the inputs it would
 use now, and runs the step only when something differs.
 
-IR step inputs: the module's source and its path (``__file__`` is in the
+IR step inputs: the module's source and its name (``__file__`` is in the
 IR), the files the module imports at compile time, the compiler sources that
 can reach the step, the program that runs them, the target, the passes, the
 build configuration and the ``PCC_*`` environment.
+
+The name of a module of the compiler's own runtime is its place in the source
+tree. Nothing else in the inputs says where the checkout is, so checkouts
+share their finished steps (``runtime_step_store``). A runtime elsewhere, such
+as a test's copy, keeps its path as the name and shares nothing.
 
 Object step inputs: the optimized IR, the two facts about the other modules
 that the step uses (the image-local names this module declares, the small
@@ -38,7 +43,7 @@ from pcc.frontends.python.runtime_object_step import (
     read_ir,
 )
 
-SCHEMA = "pcc.runtime-step.v1"
+SCHEMA = "pcc.runtime-step.v2"
 _RECORD_SUFFIX = ".step.json"
 # Files of each step, by module name. The first is the step's result.
 _OUTPUTS = {"ir": (".opt.ll",), "object": (".o", ".ll")}
@@ -54,7 +59,7 @@ _IGNORED_ENVIRONMENT = frozenset({
     "PCC_RUNTIME_ARCHIVE", "PCC_THREADED_RUNTIME_ARCHIVE", "PCC_RUNTIME_DIR",
     "PCC_PY_FRONTEND_IR_CACHE", "PCC_PY_FRONTEND_IR_CACHE_DIR", "PCC_PY_FRONTEND_IR_CACHE_IDENTITY",
     "PCC_SELF_BACKEND_OBJECT_CACHE", "PCC_SELF_BACKEND_OBJECT_CACHE_DIR",
-    "PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY",
+    "PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY", "PCC_RUNTIME_STEP_CACHE_DIR",
 })
 _IGNORED_ENVIRONMENT_PREFIXES = (
     "PCC_TEST_", "PCC_WORKER_", "PCC_COMPILER_CACHE_",
@@ -70,6 +75,11 @@ def _file_sha256(path: str) -> str:
             if not block:
                 return digest.hexdigest()
             digest.update(block)
+
+
+def _file_bytes(path: str) -> bytes:
+    with open(path, "rb") as stream:
+        return stream.read()
 
 
 def _canonical(value: object) -> str:
@@ -124,7 +134,7 @@ class RuntimeSteps:
 
     def __init__(self, runtime_dir: str, names: list[str], target: str, output_dir: str,
                  passes: str, config: dict, compiler_root: str, worker_prefix: list[str],
-                 output_modes=()):
+                 output_modes=(), store=None):
         from pcc.driver.bootstrap_cache_identity import runtime_compiler_files
 
         self.names = names
@@ -142,6 +152,9 @@ class RuntimeSteps:
         }
         self.identities = {step: self.compiler.framed_sha256(self.covered[step]) for step in _OUTPUTS}
         self.reuse = not _runs_other_sources(compiler_root, worker_prefix)
+        self.own_runtime = (os.path.realpath(runtime_dir)
+                            == os.path.realpath(os.path.join(compiler_root, "pcc", "runtime")))
+        self.store = store if self.reuse and self.own_runtime else None
         self.passes = passes
         self.facts: dict = {}
         self.inputs: dict = {"ir": {}, "object": {}}
@@ -163,7 +176,7 @@ class RuntimeSteps:
         inputs = dict(self.common)
         inputs.update({
             "step": "ir", "module": name, "compiler": self.identities["ir"], "passes": self.passes,
-            "source": source, "source_path": os.path.abspath(source),
+            "source": relative if self.own_runtime else os.path.abspath(source),
             "source_sha256": self.sources.sha256(relative),
             "imports": {path: self.sources.sha256(path) for path in imports},
         })
@@ -193,11 +206,34 @@ class RuntimeSteps:
         return True
 
     def stale(self, step: str) -> list[str]:
-        """Modules whose ``step`` must run. Their old results are removed."""
+        """Modules whose ``step`` must run here. Their old results are removed."""
         names = [name for name in self.names if not self.reuse or not self._is_current(step, name)]
         for name in names:
             self.discard(step, name)
-        return names
+        if self.store is None:
+            return names
+        return [name for name in names if not self._take_shared(step, name)]
+
+    def _take_shared(self, step: str, name: str) -> bool:
+        """Copy a step that another checkout finished with the same inputs."""
+        outputs = self.store.take(step, _canonical(self.inputs[step][name]))
+        if sorted(outputs) != sorted(_OUTPUTS[step]):
+            return False
+        for suffix in _OUTPUTS[step]:
+            with open(self.path(name, suffix), "wb") as stream:
+                stream.write(outputs[suffix])
+        self._write_record(step, name, outputs)
+        return True
+
+    def _write_record(self, step: str, name: str, outputs: dict) -> None:
+        record = {
+            "inputs": self.inputs[step][name],
+            "outputs": {suffix: hashlib.sha256(outputs[suffix]).hexdigest() for suffix in _OUTPUTS[step]},
+        }
+        path = self._record_path(step, name)
+        with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as stream:
+            stream.write(_canonical(record))
+        os.replace(path + ".tmp", path)
 
     def discard(self, step: str, name: str) -> None:
         for path in [self._record_path(step, name)] + [self.path(name, suffix) for suffix in _OUTPUTS[step]]:
@@ -212,14 +248,10 @@ class RuntimeSteps:
         if not self.reuse:
             return
         for name in names:
-            record = {
-                "inputs": self.inputs[step][name],
-                "outputs": {suffix: _file_sha256(self.path(name, suffix)) for suffix in _OUTPUTS[step]},
-            }
-            path = self._record_path(step, name)
-            with open(path + ".tmp", "w", encoding="utf-8", newline="\n") as stream:
-                stream.write(_canonical(record))
-            os.replace(path + ".tmp", path)
+            outputs = {suffix: _file_bytes(self.path(name, suffix)) for suffix in _OUTPUTS[step]}
+            self._write_record(step, name, outputs)
+            if self.store is not None:
+                self.store.keep(step, _canonical(self.inputs[step][name]), outputs)
 
     def set_archive_facts(self, ir_texts: dict, image_local, inline_table) -> None:
         """Derive the object inputs from every module's optimized IR."""

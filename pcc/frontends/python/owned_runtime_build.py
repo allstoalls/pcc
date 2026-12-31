@@ -315,6 +315,7 @@ def _build_runtime_module(runtime_dir, name, target, output_dir, passes, config,
     ``image_local_globals`` (from ``runtime_image_local_globals``) marks
     their declarations ``dso_local`` before emission.
     """
+    from pcc.frontends.python.pipeline_ir_text import without_unused_declarations
     from pcc.ir.optimization.driver import optimize_ir
 
     source = os.path.join(runtime_dir, "py", name + ".py")
@@ -371,6 +372,9 @@ def _build_runtime_module(runtime_dir, name, target, output_dir, passes, config,
         remaining_passes = importable_passes(name, target, remaining_passes)
     if remaining_passes:
         ir_text = optimize_ir(ir_text, remaining_passes)
+    # The object step's input: without this a new runtime function anywhere
+    # changes the text of every module, and every object is emitted again.
+    ir_text = without_unused_declarations(ir_text)
     with open(ir_path, "w", encoding="utf-8") as stream:
         stream.write(ir_text)
     if phase == "ir":
@@ -518,16 +522,19 @@ def _build_objects_in_process(runtime_dir, names, target, output_dir, passes, co
 
 def _build_objects_in_workers(runtime_dir, names, target, output_dir, passes, config, jobs) -> None:
     """Run the steps whose inputs changed since the last build into
-    ``output_dir`` (runtime_step_records), then write every receipt."""
+    ``output_dir`` (runtime_step_records) and that no other checkout has
+    finished (runtime_step_store), then write every receipt."""
     from pcc.frontends.python.pipeline import _python_frontend_worker_command_prefix
     from pcc.frontends.python.runtime_step_records import RuntimeSteps
+    from pcc.frontends.python.runtime_step_store import open_store
     from pcc.tools.runtime_archive_provenance import _codegen_source_root
 
     prefix = _python_frontend_worker_command_prefix()
     if not prefix:
         raise ValueError("runtime build workers have no compiler executable")
+    store = open_store()
     steps = RuntimeSteps(runtime_dir, names, target, output_dir, passes, config,
-                         str(_codegen_source_root()), prefix, _RUNTIME_IR_OUTPUT_ENV)
+                         str(_codegen_source_root()), prefix, _RUNTIME_IR_OUTPUT_ENV, store)
     manifest = {
         "phase": "ir", "runtime_dir": runtime_dir, "target": target, "output_dir": output_dir,
         "passes": passes, "config": config,
@@ -557,6 +564,8 @@ def _build_objects_in_workers(runtime_dir, names, target, output_dir, passes, co
                          "inline_table_path": inline_table_path})
         _build_runtime_modules_in_workers(prefix, stale, jobs, manifest)
         steps.finish("object", stale)
+    if store is not None:
+        store.sweep()
     # A reused object keeps its bytes and gets the receipt a rebuild would
     # write: its source and compiler can have changed without changing it.
     for name in names:

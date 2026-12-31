@@ -24,6 +24,10 @@ from tests.uv_process_tree import install as _install_uv_process_tree
 
 _install_uv_process_tree()
 
+# Tests build runtimes with replaced compile steps. None of what they make may
+# reach the finished modules that the user's checkouts share.
+os.environ.setdefault("PCC_RUNTIME_STEP_CACHE_DIR", "off")
+
 if os.environ.get("PCC_TEST_COMPILER"):
     # Installed before any test module binds ``compile_python``; see
     # tests/pcc1_route.py.

@@ -993,21 +993,7 @@ class NameLoweringMixin:
                 # Source spans retain the parser input path. Use the same
                 # value published on the compiled module object so code inside
                 # a module and ``module.__file__`` agree.
-                source_filename = getattr(self, "_module_source_path", "") or ""
-                if source_filename:
-                    source_filename = os.path.abspath(source_filename)
-                else:
-                    for stmt in self.ast_module.body:
-                        span = getattr(stmt, "span", None)
-                        filename = getattr(span, "file", "")
-                        if filename and not filename.startswith("<"):
-                            source_filename = os.path.abspath(filename)
-                            break
-                if source_filename == "":
-                    source_filename = (
-                        (self.ast_module.name or "pcc_py_module") + ".py"
-                    )
-                return self._emit_str_literal(source_filename)
+                return self._emit_str_literal(self._module_source_filename())
             if expr.ident == "__package__" and not self._skip_program_main:
                 return self._emit_owned_namespace_runtime_value("py_main_module_package", (), expr)
             if expr.ident in ("__spec__", "__loader__"):

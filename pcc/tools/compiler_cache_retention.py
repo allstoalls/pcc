@@ -125,6 +125,7 @@ USER_CACHE_TREES: tuple[tuple[str, int], ...] = (
     ("compile-cache", 2),
     ("runtime-link", 1),
     ("library-link", 1),
+    ("runtime-steps", 2),
     ("installations", 1),
     ("test-artifacts/runtime-builds", 1),
     ("test-artifacts/self-host-oracle", 1),

@@ -115,7 +115,8 @@ class Tree:
 
     def run(self, archive: Path, jobs: int, before_workers: str = "", **environment):
         env = {name: value for name, value in os.environ.items() if not name.startswith("PCC_")}
-        env.update(PYTHONPATH=str(self.root), PCC_RUNTIME_BUILD_JOBS=str(jobs), **environment)
+        env.update(PYTHONPATH=str(self.root), PCC_RUNTIME_BUILD_JOBS=str(jobs), PCC_RUNTIME_STEP_CACHE_DIR="off")
+        env.update(environment)
         return subprocess.run(
             [sys.executable, "-P", "-c", DRIVER, str(self.runtime), str(archive), before_workers],
             cwd=ROOT, env=env, capture_output=True, text=True, timeout=300,
@@ -226,6 +227,43 @@ def test_compiler_edits_rebuild_the_steps_that_can_load_the_file(tree):
     tree.edit("pcc/runtime/py/py_abi_constants.py")
     assert tree.build()[0] == every
     tree.assert_equals_clean_build()
+
+
+def test_a_new_runtime_function_leaves_the_other_objects_alone(tree):
+    """Every module declares the whole runtime interface. The declarations a
+    module does not use are no input of its object."""
+    every = tree.build()[0]
+    tree.edit("pcc/frontends/python/codegen/runtime_abi.py", '    "py_incref": (',
+              '    "py_probe_added": (_I64, [_PYOBJ], False),\n    "py_incref": (')
+    assert tree.build() == (every, [])
+    tree.assert_equals_clean_build()
+
+
+def test_checkouts_share_what_one_of_them_compiled(tmp_path):
+    first = Tree(tmp_path / "one")
+    second = Tree(tmp_path / "another checkout")
+    store = {"PCC_RUNTIME_STEP_CACHE_DIR": str(tmp_path / "store")}
+    every = first.build(**store)[0]
+    assert set(MODULES) | {KERNEL} <= set(every)
+    assert second.build(**store) == ([], [])
+    assert second.archive.read_bytes() == first.archive.read_bytes()
+    assert str(tmp_path).encode() not in second.archive.read_bytes()
+    second.assert_equals_clean_build()
+
+    # Only the edited module is compiled, and the first checkout gets it back.
+    for tree in (second, first):
+        tree.edit("pcc/runtime/py/probe_neighbour.py", "value - 1", "value - 2")
+    assert second.build(**store) == (["probe_neighbour"], ["probe_neighbour"])
+    assert first.build(**store) == ([], [])
+
+    # Another compiler finds nothing, and a damaged file costs a compile.
+    first.edit("pcc/frontends/python/codegen/unsafe_lowering.py")
+    assert first.build(**store) == (every, [])
+    for path in (tmp_path / "store").rglob("object"):
+        path.write_bytes(path.read_bytes()[:-1])
+    shutil.rmtree(str(second.archive) + ".objects")
+    assert second.build(**store) == ([], every)
+    second.assert_equals_clean_build()
 
 
 def test_missing_or_damaged_results_are_built_again(tree):

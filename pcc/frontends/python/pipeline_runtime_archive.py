@@ -96,22 +96,33 @@ def compiler_sources_newer_than(
     return False
 
 
-def is_library_source(runtime_dir: str, src_path: str) -> bool:
+def library_source_name(runtime_dir: str, src_path: str) -> str:
+    """``pcc/runtime/py/py_dict.py`` for a source of the runtime, else "".
+
+    The name does not say where the checkout is. A module records it as its
+    file, so one object serves every checkout with the same sources
+    (runtime_step_store). Provenance receipts use the same name.
+    """
     # A runtime port receives ABI constants and owns its own root protocol.
     # Resolve both sides, including aliases such as /tmp on Darwin. A link
     # under runtime/py pointing at an ordinary module must not grant that ABI.
     runtime_py_dir = os.path.realpath(os.path.join(runtime_dir, "py"))
     source_path = os.path.realpath(src_path)
     if source_path.startswith(runtime_py_dir + os.sep):
-        return True
+        inside = source_path[len(runtime_py_dir) + 1:].split(os.sep)
+        return "pcc/runtime/py/" + "/".join(inside)
     parts = source_path.split(os.sep)
     for index, part in enumerate(parts):
         if part != "py" or index == 0:
             continue
         parent = parts[index - 1]
         if parent == "py_runtime" or parent.startswith("py_runtime_"):
-            return True
-    return False
+            return "pcc/runtime/py/" + "/".join(parts[index + 1:])
+    return ""
+
+
+def is_library_source(runtime_dir: str, src_path: str) -> bool:
+    return library_source_name(runtime_dir, src_path) != ""
 
 
 def target_stamp(archive: str) -> str:

@@ -66,6 +66,8 @@ _UNKEYED = frozenset((
     "PCC_RUNTIME_ARCHIVE", "PCC_THREADED_RUNTIME_ARCHIVE",
     # Where the linker keeps what programs share.
     "PCC_LIBRARY_LINK_CACHE_DIR", "PCC_RUNTIME_LINK_CACHE_DIR",
+    # Where checkouts share the modules of the runtime.
+    "PCC_RUNTIME_STEP_CACHE_DIR",
     # The tools of a runtime build. A routed test compile names a false one.
     "PCC_RUNTIME_BUILD", "PCC_RUNTIME_CC", "PCC_RUNTIME_HIGH",
     # A failed worker prints its traceback as well.

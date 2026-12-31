@@ -119,6 +119,9 @@ class ModuleLifecycleLoweringMixin:
             self.ast_module.name or "__main__", getattr(self, "_module_source_path", ""))
 
     def _module_source_filename(self) -> str:
+        recorded = getattr(self, "_recorded_source_path", "") or ""
+        if recorded:
+            return recorded
         source_filename = getattr(self, "_module_source_path", "") or ""
         if source_filename:
             source_filename = os.path.abspath(source_filename)
