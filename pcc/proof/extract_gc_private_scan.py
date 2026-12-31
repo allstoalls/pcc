@@ -113,7 +113,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
  'py_capi_collections_runtime.py': {'PyTuple_New': '729e791cd130bc908e9ae00443479ee04996b1c75757576c4238ef5bb73136c5',
                                   'PyTuple_SetItem': 'e09df645ef6cc14bfbe27f8f3488eadf048363b064791a47fa0476e70878ec2d'},
  'py_obj.py': {'pcc_gc_store_field_ptr': '96dffc62aca59ec8499f702be81c03898055aeff2d1a675e3ecda70468046978',
-               'pcc_gc_alloc': '2bdc192445d2677b70a9759a246a656b8d8e93667a00548c0e5f9f9fa54d19df',
+               'pcc_gc_alloc': 'a8672d602bdee45b85f5506d9c82f6db95cdce69480b06a5bafa23abd231eb82',
                'pcc_gc_store_ptr': '6acb125c44804a62ed807fc328596e7ed6545c92c005d666433e7db02fd5bb7b'},
  'freestanding_allocator.py': {'pcc_allocator_alloc_live_alone': '2a9217189ef93714eec6f3560184b95fcb2686d562809db7aa74e2cbbc7e37d1'},
  'freestanding_gc_tracking.py': {'py_gc_track': 'b1910cf03239fef210f28dafa25e00e7f394cb6e7a748d41aabdc596253ad159',

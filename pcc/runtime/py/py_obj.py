@@ -373,10 +373,6 @@ def pcc_gc_alloc(size: int, type_tag: int, flags: int):
     store_i64(obj, PYOBJECTHEADER_REFCOUNT_OFFSET, 1)
     store_i32(obj, PYOBJECTHEADER_TYPE_TAG_OFFSET, type_tag)
     store_i32(obj, PYOBJECTHEADER_FLAGS_OFFSET, flags)
-    # The size note runs only with PCC_DEBUG_RUNTIME (cache 1) or before
-    # its cache is filled (-1).
-    if load_i32(global_addr("pcc_debug_runtime_enabled_cache"), 0) != 0:
-        pcc_debug_note_alloc_size(obj, size)
     # Exact provenance is visible before the tracking layer can publish the
     # object.  Backend-0 objects and graph leaves intentionally stay here.
     # A cell the allocator just handed out publishes without the radix
@@ -387,7 +383,12 @@ def pcc_gc_alloc(size: int, type_tag: int, flags: int):
         return null()
     if published == 0:
         if pcc_gc_pointer_register(obj) < 0:
+            # Fresh non-cell allocation: the failed insertion published no key.
+            free(obj)
             return null()
+    # Record diagnostics only after exact publication succeeds.
+    if load_i32(global_addr("pcc_debug_runtime_enabled_cache"), 0) != 0:
+        pcc_debug_note_alloc_size(obj, size)
     # Tracking may rehash the object index, which is read without the lock;
     # with one thread the replaced table can go now.
     if ptr_is_null(global_load_ptr("pcc_py_gc_index_retired_tables")) == 0:

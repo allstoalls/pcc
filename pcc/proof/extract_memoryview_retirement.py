@@ -37,7 +37,7 @@ PINS = {'py_memoryview_runtime.py': {'_export_storage': '7940d62289a45152b03dff9
  'py_obj_stubs.py': {'py_bytearray_view_export': '4adb581786fe444d0fbd639922e291b561d51e4c0c13bc0d1ece720da213d8a6'},
  'py_obj.py': {'pcc_gc_store_ptr': '6acb125c44804a62ed807fc328596e7ed6545c92c005d666433e7db02fd5bb7b',
                'pcc_gc_store_field_ptr': '96dffc62aca59ec8499f702be81c03898055aeff2d1a675e3ecda70468046978',
-               'pcc_gc_alloc': '2bdc192445d2677b70a9759a246a656b8d8e93667a00548c0e5f9f9fa54d19df'},
+               'pcc_gc_alloc': 'a8672d602bdee45b85f5506d9c82f6db95cdce69480b06a5bafa23abd231eb82'},
  'freestanding_gc_cycle_collector.py': {'_collect': '8e804b69b2c7d7ee9c52a3138eb42d2fea6df9b16d591fc69f3f74cdf7634bf8',
                                            '_retain_external_buffer_views': '072d600a9ba13d0c964f7356e621f91b5576ff67a46d05c2c17be461e2e152ea',
                                '_retain_exported_views': '71bff8a99358d80904d19d60a61acbbe6b86ae77fa6b7b0b9268e11bf138ee3a',

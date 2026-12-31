@@ -7,7 +7,7 @@ zero; fresh cell, preallocation gate and payload-preserving publication
 premises are those of the already checked allocation. No other full-word
 or tracking path is admitted by the selected theorem.
 Actual source AST fingerprints:
-pcc_gc_alloc: 2bdc192445d2677b70a9759a246a656b8d8e93667a00548c0e5f9f9fa54d19df
+pcc_gc_alloc: a8672d602bdee45b85f5506d9c82f6db95cdce69480b06a5bafa23abd231eb82
 _func_new: 08052225466118a28d18b7c63405580913101d7c6f9cafe525f15b8d2762314e
 Global(0) is pcc_gc_cycle_subset_active.
 Global(1) is pcc_gc_full_marking.
@@ -57,7 +57,7 @@ def corresponding_header_store_count() -> Nat:
 
 
 def pcc_gc_alloc_full_numeric(w: World, h: Host, m: Memory, size: Int, type_tag: Int, flags: Int) -> Out[Ptr]:
-    return (Done(m, Null()) if ((size < nonneg(16)) or (type_tag == nonneg(35))) else bind(gate(h, m), lambda m: lambda _: bind(load_number(m, Global(14), 0), lambda m: lambda t1: bind((Fault() if (not (t1 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(15), 0), lambda m: lambda t2: bind((Fault() if (t2 == nonneg(0)) else Done(m, Tt())), lambda m: lambda _: bind(malloc(w, m, size), lambda m: lambda t3: bind(Done(m, t3), lambda m: lambda obj: (Done(m, obj) if is_null(obj) else bind(zero(m, obj, size), lambda m: lambda _: bind(store(m, obj, 0, Count(nonneg(1))), lambda m: lambda _: bind(store(m, obj, 8, Count(type_tag)), lambda m: lambda _: bind(store(m, obj, 12, Count(flags)), lambda m: lambda _: bind(load_number(m, Global(16), 0), lambda m: lambda t4: bind((Fault() if (not (t4 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(Done(m, h.publish(obj)), lambda m: lambda published: (Done(m, Null()) if (published < nonneg(0)) else (Fault() if (published == nonneg(0)) else bind(load_ptr(m, Global(17), 0), lambda m: lambda t5: bind((Fault() if (not is_null(t5)) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(14), 0), lambda m: lambda t6: bind((Fault() if (not (t6 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, obj)))))))))))))))))))))))
+    return (Done(m, Null()) if ((size < nonneg(16)) or (type_tag == nonneg(35))) else bind(gate(h, m), lambda m: lambda _: bind(load_number(m, Global(14), 0), lambda m: lambda t1: bind((Fault() if (not (t1 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(15), 0), lambda m: lambda t2: bind((Fault() if (t2 == nonneg(0)) else Done(m, Tt())), lambda m: lambda _: bind(malloc(w, m, size), lambda m: lambda t3: bind(Done(m, t3), lambda m: lambda obj: (Done(m, obj) if is_null(obj) else bind(zero(m, obj, size), lambda m: lambda _: bind(store(m, obj, 0, Count(nonneg(1))), lambda m: lambda _: bind(store(m, obj, 8, Count(type_tag)), lambda m: lambda _: bind(store(m, obj, 12, Count(flags)), lambda m: lambda _: bind(Done(m, h.publish(obj)), lambda m: lambda published: (Done(m, Null()) if (published < nonneg(0)) else (Fault() if (published == nonneg(0)) else bind(load_number(m, Global(16), 0), lambda m: lambda t4: bind((Fault() if (not (t4 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: bind(load_ptr(m, Global(17), 0), lambda m: lambda t5: bind((Fault() if (not is_null(t5)) else Done(m, Tt())), lambda m: lambda _: bind(load_number(m, Global(14), 0), lambda m: lambda t6: bind((Fault() if (not (t6 == nonneg(0))) else Done(m, Tt())), lambda m: lambda _: Done(m, obj)))))))))))))))))))))))
 
 
 def ordinary_full_func_alloc(w: World,h: Host,m: Memory) -> Out[Ptr]:
