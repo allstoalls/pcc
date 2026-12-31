@@ -152,6 +152,7 @@ class Context:
     def __init__(self):
         self._data = {}
         self._entered = False
+        self._previous = None
 
     def run(self, callable, /, *args, **kwargs):
         previous = self._enter()
@@ -169,17 +170,27 @@ class Context:
         key = _thread_key()
         previous = _current.get(key)
         self._entered = True
+        self._previous = previous
         _current[key] = self
         _changed(previous)
         return previous
 
     def _leave(self, previous):
         self._entered = False
+        self._previous = None
         if previous is None:
             _current.pop(_thread_key(), None)
         else:
             _current[_thread_key()] = previous
         _changed(self)
+
+    def _exit(self):
+        """PyContext_Exit()."""
+        if not self._entered:
+            raise RuntimeError(f"cannot exit context: {self!r} has not been entered")
+        if _current.get(_thread_key()) is not self:
+            raise RuntimeError("cannot exit context: thread state references a different context object")
+        self._leave(self._previous)
 
     def copy(self):
         context = Context()

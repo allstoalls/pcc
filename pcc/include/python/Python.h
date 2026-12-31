@@ -963,6 +963,11 @@ PyObject *PySeqIter_New(PyObject *seq);
 int PyContextVar_Get(PyObject *var, PyObject *default_value, PyObject **value);
 PyObject *PyContextVar_Set(PyObject *var, PyObject *value);
 int PyContextVar_Reset(PyObject *var, PyObject *token);
+PyObject *PyContext_New(void);
+PyObject *PyContext_Copy(PyObject *context);
+PyObject *PyContext_CopyCurrent(void);
+int PyContext_Enter(PyObject *context);
+int PyContext_Exit(PyObject *context);
 PyObject *PyBytes_FromFormat(const char *format, ...);
 PyObject *PyBytes_FromFormatV(const char *format, va_list vargs);
 long PyOS_strtol(const char *str, char **ptr, int base);
@@ -1250,6 +1255,12 @@ PyObject *PyUnicode_Decode(
     const char *errors
 );
 PyObject *PyUnicode_AsEncodedString(PyObject *obj, const char *encoding, const char *errors);
+PyObject *PyUnicode_EncodeFSDefault(PyObject *unicode);
+PyObject *PyUnicode_DecodeFSDefault(const char *str);
+PyObject *PyUnicode_DecodeFSDefaultAndSize(const char *str, Py_ssize_t size);
+int PyUnicode_FSConverter(PyObject *obj, void *result);
+int PyUnicode_FSDecoder(PyObject *obj, void *result);
+PyObject *PyOS_FSPath(PyObject *path);
 const char *PyUnicode_AsUTF8(PyObject *obj);
 const char *PyUnicode_AsUTF8AndSize(PyObject *obj, Py_ssize_t *size);
 PyObject *PyUnicode_AsUTF8String(PyObject *obj);
@@ -1452,6 +1463,8 @@ Py_ssize_t PyList_Size(PyObject *obj);
 int PyList_Append(PyObject *obj, PyObject *value);
 int PyList_Insert(PyObject *obj, Py_ssize_t index, PyObject *value);
 PyObject *PyList_AsTuple(PyObject *obj);
+int PyList_Sort(PyObject *obj);
+int PyList_Reverse(PyObject *obj);
 int PyList_Check(PyObject *obj);
 int PyList_CheckExact(PyObject *obj);
 

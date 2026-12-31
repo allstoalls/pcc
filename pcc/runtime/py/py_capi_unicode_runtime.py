@@ -41,7 +41,13 @@ from pcc.unsafe import (
     store_i8,
     store_ptr,
     strlen,
+    target_sys_platform,
 )
+
+PyBytes_AsString = extern("PyBytes_AsString", (c_ptr,), c_ptr)
+PyBytes_Check = extern("PyBytes_Check", (c_ptr,), c_int32)
+PyBytes_Size = extern("PyBytes_Size", (c_ptr,), c_int64)
+py_file_fspath = extern("py_file_fspath", (c_ptr,), c_ptr)
 
 # A str subclass instance holds its exact str in a payload slot:
 # py_str_check accepts it, and py_str_payload borrows that str (the str
@@ -233,6 +239,83 @@ def PyUnicode_AsUTF8String(obj) -> c_ptr:
 @c_abi_typed_export("PyUnicode_AsASCIIString", "ptr", ("ptr",))
 def PyUnicode_AsASCIIString(obj) -> c_ptr:
     return _encode(obj, cstr("ascii"), cstr("strict"))
+
+
+def _file_system_errors() -> c_ptr:
+    """What sys.getfilesystemencodeerrors() names."""
+    if load_i8(target_sys_platform(), 0) == 119:
+        return cstr("surrogatepass")
+    return cstr("surrogateescape")
+
+
+@c_abi_typed_export("PyUnicode_EncodeFSDefault", "ptr", ("ptr",))
+def PyUnicode_EncodeFSDefault(unicode) -> c_ptr:
+    """os.fsencode() of a str."""
+    return _encode(unicode, cstr("utf-8"), _file_system_errors())
+
+
+@c_abi_typed_export("PyUnicode_DecodeFSDefaultAndSize", "ptr", ("ptr", "i64"))
+def PyUnicode_DecodeFSDefaultAndSize(text, size: int) -> c_ptr:
+    return _decode(text, size, cstr("utf-8"), _file_system_errors())
+
+
+@c_abi_typed_export("PyUnicode_DecodeFSDefault", "ptr", ("ptr",))
+def PyUnicode_DecodeFSDefault(text) -> c_ptr:
+    """os.fsdecode() of the bytes of a C string."""
+    return _decode(text, strlen(text), cstr("utf-8"), _file_system_errors())
+
+
+@c_abi_typed_export("PyOS_FSPath", "ptr", ("ptr",))
+def PyOS_FSPath(path) -> c_ptr:
+    """os.fspath()."""
+    return py_file_fspath(path)
+
+
+def _converted_path(value, output, as_bytes: int) -> int:
+    """The body of the two "O&" converters: store the bytes or the str of a path."""
+    if ptr_is_null(value):
+        # The parsing of a later argument failed.
+        previous = load_ptr(output, 0)
+        store_ptr(output, 0, null())
+        py_decref(previous)
+        return 1
+    path = py_file_fspath(value)
+    if ptr_is_null(path):
+        return 0
+    result = path
+    if as_bytes != (1 if PyBytes_Check(path) != 0 else 0):
+        if as_bytes != 0:
+            result = PyUnicode_EncodeFSDefault(path)
+        else:
+            result = PyUnicode_DecodeFSDefaultAndSize(PyBytes_AsString(path), PyBytes_Size(path))
+        py_decref(path)
+        if ptr_is_null(result):
+            return 0
+    text = null()
+    size: int = 0
+    if as_bytes != 0:
+        text = PyBytes_AsString(result)
+        size = PyBytes_Size(result)
+    else:
+        payload = py_str_payload(result)
+        text = py_str_utf8(payload)
+        size = py_str_byte_len(payload)
+    if strlen(text) != size:
+        py_decref(result)
+        _value_error(cstr("embedded null byte") if as_bytes != 0 else cstr("embedded null character"))
+        return 0
+    store_ptr(output, 0, result)
+    return 0x20000  # Py_CLEANUP_SUPPORTED
+
+
+@c_abi_typed_export("PyUnicode_FSConverter", "i32", ("ptr", "ptr"))
+def PyUnicode_FSConverter(value, output) -> int:
+    return _converted_path(value, output, 1)
+
+
+@c_abi_typed_export("PyUnicode_FSDecoder", "i32", ("ptr", "ptr"))
+def PyUnicode_FSDecoder(value, output) -> int:
+    return _converted_path(value, output, 0)
 
 
 @c_abi_typed_export("PyUnicode_GetLength", "i64", ("ptr",))

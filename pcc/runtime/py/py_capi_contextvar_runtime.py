@@ -1,6 +1,7 @@
 """pcc-Python owners of the C API of context variables.
 
   PyContextVar_New, PyContextVar_Get, PyContextVar_Set, PyContextVar_Reset
+  PyContext_New, PyContext_Copy, PyContext_CopyCurrent, PyContext_Enter, PyContext_Exit
 
 A variable is the ``contextvars.ContextVar`` that Python code uses, so an
 extension and Python code read one value, which belongs to the current context.
@@ -74,19 +75,25 @@ def _type_error(message) -> None:
     py_raise_owned(py_exc_new(3, message))  # PY_EXC_TYPEERROR
 
 
-def _contextvar_class() -> c_ptr:
-    """contextvars.ContextVar, BORROWED, or NULL with an exception."""
-    cls = global_load_ptr("pcc_capi_contextvar_class")
-    if not ptr_is_null(cls):
-        return cls
+def _module_value(name) -> c_ptr:
+    """A NEW reference to a value of _contextvars, or NULL with an exception."""
     module = py_linked_module_import(cstr("_contextvars"))
     if ptr_is_null(module):
         if py_err_occurred() == 0:
             py_raise_owned(py_exc_new(64, cstr(  # PY_EXC_SYSTEMERROR
                 "PyContextVar functions need _contextvars, which this program does not contain")))
         return null()
-    cls = PyObject_GetAttrString(module, cstr("ContextVar"))
+    value = PyObject_GetAttrString(module, name)
     py_decref(module)
+    return value
+
+
+def _contextvar_class() -> c_ptr:
+    """contextvars.ContextVar, BORROWED, or NULL with an exception."""
+    cls = global_load_ptr("pcc_capi_contextvar_class")
+    if not ptr_is_null(cls):
+        return cls
+    cls = _module_value(cstr("ContextVar"))
     if not ptr_is_null(cls):
         global_store_ptr("pcc_capi_contextvar_class", cls)
     return cls
@@ -215,3 +222,68 @@ def PyContextVar_Reset(var, token) -> int:
         return -1
     py_decref(result)
     return 0
+
+
+def _call_module_value(name) -> c_ptr:
+    function = _module_value(name)
+    if ptr_is_null(function):
+        return null()
+    result = PyObject_CallNoArgs(function)
+    py_decref(function)
+    return result
+
+
+def _context_call(context, name) -> c_ptr:
+    """context.name(), a NEW reference, or NULL with an exception."""
+    cls = _module_value(cstr("Context"))
+    if ptr_is_null(cls):
+        return null()
+    matches: int = 0
+    if not ptr_is_null(context):
+        matches = PyObject_IsInstance(context, cls)
+    py_decref(cls)
+    if matches != 1:
+        if py_err_occurred() == 0:
+            _type_error(cstr("an instance of Context was expected"))
+        return null()
+    method = PyObject_GetAttrString(context, name)
+    if ptr_is_null(method):
+        return null()
+    result = PyObject_CallNoArgs(method)
+    py_decref(method)
+    return result
+
+
+def _context_status(context, name) -> int:
+    result = _context_call(context, name)
+    if ptr_is_null(result):
+        return -1
+    py_decref(result)
+    return 0
+
+
+@c_abi_typed_export("PyContext_New", "ptr", ())
+def PyContext_New() -> c_ptr:
+    return _call_module_value(cstr("Context"))
+
+
+@c_abi_typed_export("PyContext_CopyCurrent", "ptr", ())
+def PyContext_CopyCurrent() -> c_ptr:
+    return _call_module_value(cstr("copy_context"))
+
+
+@c_abi_typed_export("PyContext_Copy", "ptr", ("ptr",))
+def PyContext_Copy(context) -> c_ptr:
+    return _context_call(context, cstr("copy"))
+
+
+@c_abi_typed_export("PyContext_Enter", "i32", ("ptr",))
+def PyContext_Enter(context) -> int:
+    """Make ``context`` the thread's context until PyContext_Exit: 0, or -1
+    with an exception."""
+    return _context_status(context, cstr("_enter"))
+
+
+@c_abi_typed_export("PyContext_Exit", "i32", ("ptr",))
+def PyContext_Exit(context) -> int:
+    return _context_status(context, cstr("_exit"))

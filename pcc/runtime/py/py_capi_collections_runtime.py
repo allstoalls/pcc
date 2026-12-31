@@ -73,6 +73,8 @@ py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
 # itself for an exact one), which every PyList_* call below acts on.
 py_list_check = extern("py_list_check", (c_ptr,), c_int64)
 py_list_payload = extern("py_list_payload", (c_ptr,), c_ptr)
+py_list_reverse = extern("py_list_reverse", (c_ptr,), c_void)
+py_list_sort_keyed = extern("py_list_sort_keyed", (c_ptr, c_ptr, c_int64), c_int64)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_list_insert = extern("py_list_insert", (c_ptr, c_int64, c_ptr), c_void)
 py_list_append = extern("py_list_append", (c_ptr, c_ptr), c_void)
@@ -339,6 +341,34 @@ def PyList_AsTuple(obj):
         py_decref(item)
         index = index + 1
     return result
+
+
+def _list_or_null(obj) -> c_ptr:
+    """The list of ``obj``, or NULL with SystemError."""
+    values = null()
+    if not ptr_is_null(obj):
+        values = py_list_payload(obj)
+    if ptr_is_null(values):
+        py_raise_owned(py_exc_new(64, cstr("bad argument to internal function")))
+    return values
+
+
+@c_abi_typed_export("PyList_Sort", "i32", ("ptr",))
+def PyList_Sort(obj) -> int:
+    """obj.sort(): 0, or -1 with an exception."""
+    values = _list_or_null(obj)
+    if ptr_is_null(values):
+        return -1
+    return py_list_sort_keyed(values, null(), 0)
+
+
+@c_abi_typed_export("PyList_Reverse", "i32", ("ptr",))
+def PyList_Reverse(obj) -> int:
+    values = _list_or_null(obj)
+    if ptr_is_null(values):
+        return -1
+    py_list_reverse(values)
+    return 0
 
 
 @c_abi_typed_export("PyList_Check", "i32", ("ptr",))

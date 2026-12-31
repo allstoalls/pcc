@@ -541,6 +541,21 @@
       "id": "capi.sys",
       "title": "C API: System Functions",
       "url": "https://docs.python.org/3.15/c-api/sys.html#c.PySys_GetObject"
+    },
+    {
+      "id": "capi.contextvars",
+      "title": "C API: Context variables",
+      "url": "https://docs.python.org/3.15/c-api/contextvars.html"
+    },
+    {
+      "id": "capi.list",
+      "title": "C API: List objects",
+      "url": "https://docs.python.org/3.15/c-api/list.html"
+    },
+    {
+      "id": "capi.fs-names",
+      "title": "C API: File system encoding",
+      "url": "https://docs.python.org/3.15/c-api/unicode.html#file-system-encoding"
     }
   ],
   "features": [
@@ -5081,6 +5096,45 @@
           {
             "path": "pcc/frontends/python/typing_values.py",
             "sha256": "2b95b5a1f1f15cd60cfae5565ea100ea45e3b3fdafface27b4ea613a59f98b22"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-contexts-and-names",
+      "title": "Contexts, list order and file names for extensions",
+      "chapter_ids": [
+        "capi.contextvars",
+        "capi.list",
+        "capi.fs-names"
+      ],
+      "scope": "PyContext_New, _Copy, _CopyCurrent, _Enter and _Exit, PyList_Sort, PyList_Reverse, PyOS_FSPath, PyUnicode_EncodeFSDefault, PyUnicode_DecodeFSDefault(AndSize), PyUnicode_FSConverter and PyUnicode_FSDecoder. Results and errors match CPython on macOS arm64. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/python/test_capi_names_and_contexts.py::test_capi_names_and_contexts_reference",
+        "tests/python/test_capi_names_and_contexts.py::test_capi_names_and_contexts_pcc"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:41606931a14bdafa08cdd146c6fbebc700b365ab829b8729912b94c2766180a2",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_collections_runtime.py",
+            "sha256": "7e2f8650c737dd4b15b2308fe6ff14b93a71892ecec52a1d41654d9311c2f8dc"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_contextvar_runtime.py",
+            "sha256": "4b36cb0c0e85f8dd7f0c2f17022a86fcb96f2fe258f3da66fbfa8a4315f82f6f"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_unicode_runtime.py",
+            "sha256": "22a1de26df5bbc35f3dbd1659c71b50ea276759b98086f80b6cf47985a0d1181"
+          },
+          {
+            "path": "pcc/stdlib/_contextvars.py",
+            "sha256": "88c3f22e9be2be5652c37a4ea254133c89eacc20c63bd7302cc4cc49199c31c6"
           }
         ]
       },
