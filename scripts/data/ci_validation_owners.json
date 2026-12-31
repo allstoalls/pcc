@@ -8783,6 +8783,13 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_local_constant_tables.py::test_programs_run_natively_with_owned_compile_assemble_and_link[converted-literals]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_local_pointer_arrays.py::test_programs_run_natively_with_owned_compile_assemble_and_link[tables-of-functions-and-rows]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
@@ -10275,6 +10282,20 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_posix_headers.py::test_programs_run_natively_with_owned_compile_assemble_and_link[thread-data]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_pragma_pack.py::test_programs_run_natively_with_owned_compile_assemble_and_link[classes]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_pragma_pack.py::test_programs_run_natively_with_owned_compile_assemble_and_link[templates]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
@@ -13271,6 +13292,27 @@
       "domain": "cpp",
       "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_union_lists.py::test_programs_run_natively_with_owned_compile_assemble_and_link[nested-unions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_unions_with_derived_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[members]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_unions_with_derived_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[nested]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_unions_with_derived_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link[traits]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },
