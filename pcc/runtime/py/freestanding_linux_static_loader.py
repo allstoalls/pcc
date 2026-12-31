@@ -29,6 +29,7 @@ munmap = extern("munmap", (c_int64, c_int64), c_int32)
 mprotect = extern("mprotect", (c_int64, c_int64, c_int32), c_int32)
 pcc_platform_getenv = extern("pcc_platform_getenv", (c_ptr,), c_ptr)
 atexit = extern("atexit", (c_ptr,), c_int32)
+atfork_forget = extern("pcc_c_atfork_forget", (c_int64, c_int64), c_void)
 
 # Whether a message waits for dlerror, then its text.
 define_thread_local_i64_block("pcc_library_error", 32)
@@ -625,6 +626,7 @@ def _link(library: c_ptr, head: c_ptr, path: c_ptr, lazy: i64) -> i64:
 @c_abi_export("pcc_linux_library__discard")
 def _discard(library: c_ptr) -> None:
     if load_i64(library, _MAPPING_SIZE):
+        atfork_forget(load_i64(library, _MAPPING), load_i64(library, _MAPPING_SIZE))
         munmap(load_i64(library, _MAPPING), load_i64(library, _MAPPING_SIZE))
     if load_i64(library, _STUB_BYTES):
         munmap(load_i64(library, _STUBS), load_i64(library, _STUB_BYTES))

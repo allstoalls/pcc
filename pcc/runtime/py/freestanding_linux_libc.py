@@ -20,8 +20,8 @@ from pcc.unsafe import (
     va_start, va_end,
     atomic_cas_i32, atomic_store_i32, call_void_ptr0, call_void_ptr1,
     define_global_i32, define_global_i64, define_global_ptr_null,
-    define_global_null_ptr_array, free, global_addr, load_ptr, malloc,
-    ptr_diff, store_ptr, open_file_flags, seek_file, cstr,
+    define_global_null_ptr_array, free, global_addr, global_load_ptr, global_store_ptr, load_ptr, malloc,
+    ptr_diff, ptr_to_int, store_ptr, open_file_flags, seek_file, cstr,
     unsigned_div_i64,
 )
 
@@ -47,6 +47,13 @@ define_global_ptr_null("pcc_c_atexit_head")
 define_global_i32("pcc_c_atexit_lock", 0)
 define_global_i32("pcc_c_exit_started", 0)
 define_global_ptr_null("pcc_c_exit_first")
+
+# The handlers of pthread_atfork: three functions, the record before and the
+# record after. A fork reads the list without the lock, so it never waits for a
+# thread that is stopped or, in the new process, absent.
+define_global_ptr_null("pcc_c_atfork_oldest")
+define_global_ptr_null("pcc_c_atfork_newest")
+define_global_i32("pcc_c_atfork_lock", 0)
 
 
 @c_abi_typed_export("__errno_location", "ptr", ())
@@ -500,20 +507,75 @@ def pipe_c(output: c_ptr) -> i64:
     return result
 
 
+@c_abi_typed_export("pthread_atfork", "i32", ("ptr", "ptr", "ptr"))
+def pthread_atfork_c(prepare: c_ptr, parent: c_ptr, child: c_ptr) -> i64:
+    """fork() calls ``prepare`` before it makes the process, the newest first, and
+    then ``parent`` and ``child`` in their processes, the oldest first."""
+    record = malloc(40)
+    if ptr_is_null(record):
+        return 12  # ENOMEM
+    store_ptr(record, 0, prepare)
+    store_ptr(record, 8, parent)
+    store_ptr(record, 16, child)
+    store_ptr(record, 32, null())
+    while atomic_cas_i32(global_addr("pcc_c_atfork_lock"), 0, 0, 1, "acquire", "relaxed") != 0:
+        pass
+    newest = global_load_ptr("pcc_c_atfork_newest")
+    store_ptr(record, 24, newest)
+    if ptr_is_null(newest):
+        global_store_ptr("pcc_c_atfork_oldest", record)
+    else:
+        store_ptr(newest, 32, record)
+    global_store_ptr("pcc_c_atfork_newest", record)
+    atomic_store_i32(global_addr("pcc_c_atfork_lock"), 0, 0, "release")
+    return 0
+
+
+@c_abi_export("pcc_c_atfork_forget")
+def pcc_c_atfork_forget(first: i64, size: i64) -> None:
+    """The library mapped at ``first`` goes away, and its handlers with it."""
+    record = global_load_ptr("pcc_c_atfork_oldest")
+    while not ptr_is_null(record):
+        handler: i64 = 0
+        while handler < 24:
+            function: i64 = ptr_to_int(load_ptr(record, handler))
+            if function >= first and function < first + size:
+                store_ptr(record, handler, null())
+            handler = handler + 8
+        record = load_ptr(record, 32)
+
+
+@c_abi_export("pcc_c_run_atfork")
+def _run_atfork(record: c_ptr, last: c_ptr, handler: i64, following: i64) -> None:
+    while not ptr_is_null(record):
+        function = load_ptr(record, handler)
+        if not ptr_is_null(function):
+            call_void_ptr0(function)
+        if ptr_eq(record, last):
+            return
+        record = load_ptr(record, following)
+
+
 @c_abi_typed_export("fork", "i32", ())
 def fork_c() -> i64:
     # Copy the calling process address space and signal SIGCHLD to the parent.
     # AArch64 has clone, not fork. No CLONE_VM/CLONE_THREAD/CLONE_SETTLS flags:
     # its NULL stack keeps the copied user stack and inherited TLS.
-    # This is the kernel process boundary, not a pthread_atfork/GC repair
-    # protocol. A multi-threaded parent's locks/thread registry are inherited;
-    # pcc_posix_fork makes the managed runtime usable in the new process.
+    # A multi-threaded parent's locks/thread registry are inherited; the
+    # handlers of pthread_atfork, the managed runtime's among them, make the
+    # new process usable.
     machine = target_platform_machine()
     result: i64 = 0
+    newest = global_load_ptr("pcc_c_atfork_newest")
+    oldest = null() if ptr_is_null(newest) else global_load_ptr("pcc_c_atfork_oldest")
+    _run_atfork(newest, oldest, 0, 24)
     if load_i8(machine, 0) == 97:
         result = syscall6(220, 17, 0, 0, 0, 0, 0)
     else:
         result = syscall6(57, 0, 0, 0, 0, 0, 0)
+    if result == 0:
+        atomic_store_i32(global_addr("pcc_c_atfork_lock"), 0, 0, "release")
+    _run_atfork(oldest, newest, 16 if result == 0 else 8, 32)
     if result < 0:
         pcc_errno_set(0 - result)
         return -1

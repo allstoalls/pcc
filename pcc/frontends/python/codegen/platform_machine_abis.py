@@ -11,6 +11,10 @@ PLATFORM_MACHINE_ABIS = {
     # Owned C startup/lifecycle: exact finite raw-pointer and i32 boundaries.
     "exit": ("(c_int32,)", "c_void"),
     "atexit": ("(c_ptr,)", "c_int32"),
+    # The loader forgets the pthread_atfork handlers of a library it unmaps.
+    "pcc_c_atfork_forget": ("(c_int64,c_int64)", "c_void"),
+    "pcc_linux_file_call_number": ("(c_int64,c_int64)", "c_int64"),
+    "pcc_linux_file_call_result": ("(c_int64,)", "c_int64"),
     # The owned formatter: buffer, capacity, stream, format, argument cursor.
     "pcc_stdio_format_core": ("(c_ptr,c_int64,c_ptr,c_ptr,c_ptr)", "c_int64"),
     # Descriptor, mode, whether the stream owns it, buffer size.
@@ -421,6 +425,12 @@ C_LIBRARY_ABIS = {
     "clearerr": ("(c_ptr,)", "c_void"),
     "pcc_stdio_scan_tokens": ("(c_ptr,c_ptr,c_ptr)", "c_int64"),
     "vfscanf": ("(c_ptr,c_ptr,c_ptr)", "c_int32"),
+    # realpath and scandir, over the C functions that each system has.
+    "access": ("(c_ptr,c_int32)", "c_int32"),
+    "opendir": ("(c_ptr,)", "c_ptr"),
+    "pcc_platform_realpath": ("(c_ptr,c_ptr,c_int64)", "c_ptr"),
+    "qsort": ("(c_ptr,c_int64,c_int64,c_ptr)", "c_void"),
+    "strcmp": ("(c_ptr,c_ptr)", "c_int32"),
     "pcc_linux_directory_open": ("(c_ptr,)", "c_ptr"),
     "pcc_linux_directory_next": ("(c_ptr,)", "c_ptr"),
     "pcc_linux_directory_close": ("(c_ptr,)", "c_int64"),

@@ -262,6 +262,17 @@ def cfsetispeed(attributes: c_ptr, speed: i64) -> i64:
     return 0
 
 
+@c_abi_export("cfmakeraw")
+def cfmakeraw(attributes: c_ptr) -> None:
+    """Every byte as it comes: no signals, echo, lines or conversions, eight bits, one byte a read."""
+    store_i32(attributes, 0, load_i32(attributes, 0) & ~0x5EB)
+    store_i32(attributes, 4, load_i32(attributes, 4) & ~0x1)
+    store_i32(attributes, 8, (load_i32(attributes, 8) & ~0x130) | 0x30)
+    store_i32(attributes, 12, load_i32(attributes, 12) & ~0x804B)
+    store_i8(attributes, 17 + 6, 1)  # VMIN
+    store_i8(attributes, 17 + 5, 0)  # VTIME
+
+
 @c_abi_typed_export("tcsendbreak", "i32", ("i32", "i32"))
 def tcsendbreak(descriptor: i64, duration: i64) -> i64:
     return status(kernel(16, descriptor, 21513, 0, 0, 0, 0))

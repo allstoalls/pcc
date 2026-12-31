@@ -26,8 +26,8 @@ _mbstowcs _mbtowc _memalign _memchr _memcmp _memcpy _memmem _memmove _mempcpy _m
 _mkdtemp _mkstemp _mktime _modf _modff _nan _nanf _nearbyint _nearbyintf _nextafter _nextafterf
 _nl_langinfo _ntohl _ntohs _pclose _perror _popen _posix_memalign _pow _powf _printf _putc _putchar
 _puts _putwc _putwchar _qsort _quick_exit _rand _realloc _remainder _remainderf _remove _remquo
-_remquof _rewind _rindex _rint _rintf _round _roundf _scalbln _scalblnf _scalbn _scalbnf _scanf
-_setbuf _setenv _setlocale _setvbuf _sin _sinf _sinh _sinhf _sleep _snprintf _sprintf _sqrt _sqrtf
+_remquof _realpath _rewind _rindex _rint _rintf _round _roundf _scalbln _scalblnf _scalbn _scalbnf _scanf
+_alphasort _scandir _setbuf _setenv _setlocale _setvbuf _sin _sinf _sinh _sinhf _sleep _snprintf _sprintf _sqrt _sqrtf
 _srand _sscanf _stderr _stdin _stdout _stpcpy _stpncpy _strcasecmp _strcasestr _strcat _strchr
 _strchrnul _strcmp _strcoll _strcpy _strcspn _strdup _strerror _strerror_r _strftime _strlcat
 _strlcpy _strlen _strncasecmp _strncat _strncmp _strncpy _strndup _strnlen _strpbrk _strptime _strrchr _strsep

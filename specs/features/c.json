@@ -121,6 +121,21 @@
       "id": "darwin.kqueue",
       "title": "macOS: kernel events, mounted file systems and link addresses",
       "url": "https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/kqueue.2.html"
+    },
+    {
+      "id": "posix.realpath",
+      "title": "POSIX: realpath",
+      "url": "https://pubs.opengroup.org/onlinepubs/9799919799/functions/realpath.html"
+    },
+    {
+      "id": "posix.alphasort",
+      "title": "POSIX: scandir and alphasort",
+      "url": "https://pubs.opengroup.org/onlinepubs/9799919799/functions/alphasort.html"
+    },
+    {
+      "id": "posix.pthread-atfork",
+      "title": "POSIX: pthread_atfork",
+      "url": "https://pubs.opengroup.org/onlinepubs/9799919799/functions/pthread_atfork.html"
     }
   ],
   "features": [
@@ -984,6 +999,49 @@
           {
             "path": "pcc/include/darwin/sys/sysctl.h",
             "sha256": "9326f4b485141c860cf4f261fa4d091e2dce4b078f5a96c05ea13e380af7e04f"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.posix.paths-and-fork-handlers",
+      "title": "realpath, scandir, links and the handlers of fork",
+      "chapter_ids": [
+        "posix.realpath",
+        "posix.alphasort",
+        "posix.pthread-atfork"
+      ],
+      "scope": "realpath and scandir with alphasort on macOS and Linux. link, linkat, symlink, symlinkat, cfmakeraw and pthread_atfork on Linux, where macOS has them in libSystem. fork calls the prepare handlers from the newest to the oldest and the others in the order of their registration, and the static loader drops the handlers of a library that it unmaps.",
+      "tests": [
+        "tests/c/test_path_and_fork_functions.py::test_reference",
+        "tests/c/test_path_and_fork_functions.py::test_pcc"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ac1cfa22e99d2059bde2ee670aef3a51b3904c4f91ff9c762095fd654ecf61c2",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/freestanding_linux_c_system.py",
+            "sha256": "4a5786ec8b3c0a39cfac37a3de092a76ed11cdb184d29b68ecb231c78c64981a"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_linux_libc.py",
+            "sha256": "c5528d8253efc443791775c26bfa274bc32e59c22c0891adfbe5f63b01879a91"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_linux_links.py",
+            "sha256": "ed58d7b5f089582b6c15b92f897fc8ba6fd997b17c941c9b3bbcb9d8550dc6b8"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_linux_static_loader.py",
+            "sha256": "5dbe60201695fd91c02831619a647b95a4b7422d30d963d44e4329d0935e54c7"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_posix_files.py",
+            "sha256": "7e97b73fed92b988af08a45d36c5127e772835ae6a5deb1abd0bcaa61c9121f9"
           }
         ]
       },

@@ -3,6 +3,7 @@
 
 char *getenv(const char *name);
 char *mkdtemp(char *template);
+char *realpath(const char *path, char *resolved);
 int system(const char *command);
 
 int atoi(const char *text);

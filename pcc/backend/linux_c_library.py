@@ -15,9 +15,9 @@ _NAMES = """
     _Exit __assert_fail __cxa_atexit __cxa_finalize __cxa_thread_atexit_impl __errno_location
     __fprintf_chk __memcpy_chk __memmove_chk __memset_chk __snprintf_chk __stack_chk_fail
     __stack_chk_guard __strcpy_chk __vsnprintf_chk _exit abort abs accept access acos acosf acosh
-    acoshf alarm aligned_alloc arc4random_buf asctime asin asinf asinh asinhf at_quick_exit atan
+    acoshf alarm aligned_alloc alphasort arc4random_buf asctime asin asinf asinh asinhf at_quick_exit atan
     atan2 atan2f atanf atanh atanhf atexit atof atoi atol atoll bcmp bcopy bind bsearch btowc bzero
-    calloc cbrt cbrtf ccos ccosf ccosh ccoshf ceil ceilf cfgetispeed cfgetospeed cfsetispeed
+    calloc cbrt cbrtf ccos ccosf ccosh ccoshf ceil ceilf cfgetispeed cfgetospeed cfmakeraw cfsetispeed
     cfsetospeed chdir chmod chown cimag cimagf clearerr clock clock_getres clock_gettime close
     closedir conj conjf connect copysign copysignf cos cosf cosh coshf creal crealf csin csinf csinh
     csinhf ctan ctanf ctanh ctanhf ctime difftime dirfd dlclose dlerror dlopen dlsym dprintf dup
@@ -32,13 +32,13 @@ _NAMES = """
     imaxabs in6addr_any in6addr_loopback index inet_addr inet_aton inet_ntoa inet_ntop inet_pton
     ioctl isalnum isalpha isatty isblank iscntrl isdigit isgraph islower isprint ispunct isspace
     isupper iswalnum iswalpha iswblank iswcntrl iswctype iswdigit iswgraph iswlower iswprint
-    iswpunct iswspace iswupper iswxdigit isxdigit kill labs ldexp ldexpf listen llabs llrint llrintf
+    iswpunct iswspace iswupper iswxdigit isxdigit kill labs ldexp ldexpf link linkat listen llabs llrint llrintf
     llround llroundf localeconv localtime localtime_r log log10 log10f log1p log1pf log2 log2f logb
     logbf logf lrint lrintf lround lroundf lseek lstat madvise malloc malloc_usable_size mblen
     mbrlen mbrtowc mbsinit mbsrtowcs mbstowcs mbtowc memalign memchr memcmp memcpy memmem memmove
     mempcpy memrchr memset mkdir mkdtemp mkstemp mktime mmap modf modff mprotect munmap nan nanf
     nanosleep nearbyint nearbyintf nextafter nextafterf ntohl ntohs open opendir pclose perror pipe
-    poll popen posix_memalign pow powf pread printf pthread_cond_broadcast pthread_cond_destroy
+    poll popen posix_memalign pow powf pread printf pthread_atfork pthread_cond_broadcast pthread_cond_destroy
     pthread_cond_init pthread_cond_signal pthread_cond_timedwait pthread_cond_wait pthread_create
     pthread_detach pthread_equal pthread_getspecific pthread_join pthread_key_create pthread_kill
     pthread_key_delete pthread_mutex_destroy pthread_mutex_init pthread_mutex_lock
@@ -46,8 +46,8 @@ _NAMES = """
     pthread_rwlock_init pthread_rwlock_rdlock pthread_rwlock_tryrdlock pthread_rwlock_trywrlock
     pthread_rwlock_unlock pthread_rwlock_wrlock pthread_self pthread_setspecific pthread_sigmask
     putc putchar puts putwc putwchar pwrite qsort quick_exit raise rand read readdir readlink
-    realloc recv remainder remainderf remove remquo remquof rename rewind rewinddir rindex rint
-    rintf rmdir round roundf scalbln scalblnf scalbn scalbnf scanf sched_yield select sem_close
+    realloc realpath recv remainder remainderf remove remquo remquof rename rewind rewinddir rindex rint
+    rintf rmdir round roundf scalbln scalblnf scalbn scalbnf scandir scanf sched_yield select sem_close
     sem_destroy sem_getvalue sem_init sem_open sem_post sem_timedwait sem_trywait sem_unlink
     sem_wait send setbuf setenv setitimer setlocale setpgid setrlimit setsockopt setvbuf shm_open
     shm_unlink shutdown sigaction sigaddset sigdelset sigemptyset sigfillset sigismember signal
@@ -56,7 +56,7 @@ _NAMES = """
     strchrnul strcmp strcoll strcpy strcspn strdup strerror strerror_r strftime strlcat strlcpy
     strlen strncasecmp strncat strncmp strncpy strndup strnlen strpbrk strptime strrchr strsep strspn strstr
     strtod strtof strtoimax strtok strtok_r strtol strtoll strtoul strtoull strtoumax strxfrm
-    sysconf system tan tanf tanh tanhf tcdrain tcflow tcflush tcgetattr tcsendbreak tcsetattr time
+    symlink symlinkat sysconf system tan tanf tanh tanhf tcdrain tcflow tcflush tcgetattr tcsendbreak tcsetattr time
     timegm tmpfile tmpnam tolower toupper towlower towupper trunc truncf umask uname ungetc unlink
     unsetenv usleep utime utimes vfprintf vfscanf vprintf vscanf vsnprintf vsprintf vsscanf waitpid
     wcrtomb wcscat wcschr wcscmp wcscoll wcscpy wcscspn wcslen wcsncat wcsncmp wcsncpy wcspbrk

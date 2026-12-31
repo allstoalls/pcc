@@ -39,5 +39,8 @@ struct dirent *readdir(DIR *);
 void rewinddir(DIR *);
 int closedir(DIR *);
 int dirfd(DIR *);
+int scandir(const char *, struct dirent ***, int (*)(const struct dirent *),
+            int (*)(const struct dirent **, const struct dirent **));
+int alphasort(const struct dirent **, const struct dirent **);
 __PCC_END_C
 #endif
