@@ -30,6 +30,9 @@ def _emit_global_read(host, expr):
     missing = object()
     env = host.env
     saved = env.pop(ident, missing)
+    # Nor is it asked whether that binding has a value yet.
+    flags, flag_name = host._owned_local_flag_slots, ".bound." + ident
+    saved_flag = flags.pop(flag_name, missing)
     context = getattr(host, "_class_namespace_context", None)
     if expr.args[1].value:
         host._class_namespace_context = None
@@ -60,6 +63,8 @@ def _emit_global_read(host, expr):
         host._class_namespace_context = context
         if saved is not missing:
             env[ident] = saved
+        if saved_flag is not missing:
+            flags[flag_name] = saved_flag
 
 
 def emit_closure_cell_expr(host, expr):
