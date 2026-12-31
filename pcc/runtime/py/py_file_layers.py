@@ -86,7 +86,7 @@ py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 
 # The body of a file object and its bits at offset 32: see py_file.
-_FILE_SIZE = 80
+_FILE_SIZE = 96
 _STREAM = 16
 _CLOSED = 24
 _BINARY = 28
@@ -95,6 +95,7 @@ _STATE = 40
 _OPENED = 48
 _LOWER = 56
 _DICT = 64
+_IO_CLOSE_PENDING = 84
 _STANDARD = 255
 _READABLE = 256
 _WRITABLE = 512
@@ -252,6 +253,7 @@ def pcc_file_layer(file):
     pcc_py_gc_minor_graph_lock()
     lower = pcc_gc_load_ptr(file, slot)
     detached: int = 1 if (load_i64(file, _METADATA) & _DETACHED) != 0 else 0
+    pending: int = load_i32(file, _IO_CLOSE_PENDING)
     py_incref(lower)
     pcc_py_gc_minor_graph_unlock()
     if detached != 0:
@@ -259,14 +261,20 @@ def pcc_file_layer(file):
         return _fail(_VALUE_ERROR, cstr("underlying buffer has been detached"))
     if ptr_is_null(lower) == 0:
         return lower
+    if pending != 0:
+        return _fail(_VALUE_ERROR, cstr("file close already pending"))
     made = _new_lower(file)
     if ptr_is_null(made) != 0:
         return null()
     pcc_py_gc_minor_graph_lock()
     lower = pcc_gc_load_ptr(file, slot)
     detached = 1 if (load_i64(file, _METADATA) & _DETACHED) != 0 else 0
+    pending = load_i32(file, _IO_CLOSE_PENDING)
     if detached != 0:
         lower = null()
+    elif ptr_is_null(lower) != 0 and pending != 0:
+        # Do not attach a new unreserved resource to a linked retirement.
+        pass
     elif ptr_is_null(lower) != 0:
         # Close and detach use the same graph lease to surrender custody.
         # Read the stream now, never reuse a pre-allocation sample.
@@ -285,6 +293,8 @@ def pcc_file_layer(file):
         py_decref(made)
     if detached != 0:
         return _fail(_VALUE_ERROR, cstr("underlying buffer has been detached"))
+    if ptr_is_null(lower) != 0 and pending != 0:
+        return _fail(_VALUE_ERROR, cstr("file close already pending"))
     return lower
 
 
@@ -427,7 +437,8 @@ def _native_layer_open_locked(lower) -> int:
     # excluded by the graph lease. No I/O or user lookup here.
     current = lower
     while ptr_is_null(current) == 0:
-        if _tag(current) != PY_TYPE_FILE or load_i32(current, _CLOSED) != 0:
+        if (_tag(current) != PY_TYPE_FILE or load_i32(current, _CLOSED) != 0
+                or load_i32(current, _IO_CLOSE_PENDING) != 0):
             return 0
         if (load_i64(current, _METADATA) & (_DETACHED | _LIBRARY_TEXT)) != 0:
             return 0

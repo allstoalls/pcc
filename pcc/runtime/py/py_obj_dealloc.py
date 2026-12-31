@@ -678,6 +678,8 @@ def py_dealloc_file(o) -> None:
     py_decref(pcc_gc_load_ptr(o, ptr_add(o, 56)))
     # The attributes a program gave it (py_file._FILE_DICT).
     py_decref(pcc_gc_load_ptr(o, ptr_add(o, 64)))
+    # Deferred linked text close custody, if present.
+    py_decref(pcc_gc_load_ptr(o, ptr_add(o, 72)))
     pcc_gc_free_object_memory(o)
 
 

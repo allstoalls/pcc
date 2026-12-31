@@ -9,7 +9,9 @@ object is no file of the runtime; ``library``: another object does the work of
 the file; ``detached``: the file has given its lower file away; ``closed``: its
 own word says so; ``lower``: there is a file below; ``stream``: it names a C stream.
 
-Left out: the decoder that a closed file frees, the count of finalizers that
+This projection is for inactive retirement; linked reservation and active
+operation exclusion have separate proofs. Left out: the decoder that a
+closed file frees, the count of finalizers that
 ran, and that the exception's place starts empty.
 """
 from __future__ import annotations
@@ -121,6 +123,11 @@ class ReleaseDict(Event):
 
 
 @dataclass(frozen=True)
+class ReleaseLinked(Event):
+    """The pending linked wrapper owner is given back."""
+
+
+@dataclass(frozen=True)
 class Free(Event):
     """The memory of the object is freed."""
 
@@ -173,7 +180,7 @@ def close_file(other: Bool, library: Bool, detached: Bool, closed: Bool, lower: 
 
 def dealloc(finalized: Bool, detached: Bool, closed: Bool) -> And[Bool, list[Event]]:
     """``py_dealloc_file``."""
-    return Both(True, append([] if finalized else [] if closed else [] if detached else [Alive(), One(), Finalize(), Zero(), Dying()], [FreeTexts(), ReleaseLower(), ReleaseDict(), Free()]))
+    return Both(True, append([] if finalized else [] if closed else [] if detached else [Alive(), One(), Finalize(), Zero(), Dying()], [FreeTexts(), ReleaseLower(), ReleaseDict(), ReleaseLinked(), Free()]))
 
 
 def collector_asks(finalized: Bool, detached: Bool, closed: Bool) -> And[Bool, list[Event]]:

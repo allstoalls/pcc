@@ -68,6 +68,7 @@ class FileRuntime(Runtime):
             'unsigned_div_i64':lambda a,b:a//b,'wrapping_mul_i64':lambda a,b:a*b,
             'mul_overflow_i64':lambda a,b:int(a*b>2**63-1),
             'pcc_platform_abort':lambda:pytest.fail('owned runtime aborted'),
+            'pcc_current_thread_id':lambda:1,'py_virtual_thread_current_identity':lambda:0,
             'pcc_gc_alloc':self.alloc_object,
             'py_gc_track':self.tracked.append,
             'pcc_gc_root_copy_borrowed_lease':self.copy_lease,

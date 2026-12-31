@@ -39,7 +39,7 @@ PINS={
  "py_substrate.py":{"py_subs_object_root":"31e8f172752f51392cee8bd337d93994d39361bee3c691382c28c846d177fd46"},
  "freestanding_gc_object_slots.py":{
     "_visit_instance_slots":"c9167759c5ba5a551444ce698921bc2257593c6bd7180f181e9be85caad11c3a",
-    "pcc_gc_visit_object_slots_slice":"3e44b6721a0d0343f9cb55d59aa913ef76207f81fa34f7d965a410507fd1267f",
+    "pcc_gc_visit_object_slots_slice":"deafba0b66a9e880bb11c7b09f512830d5de8f1bee6f3d5479736b7b0fb221b5",
  },
 }
 

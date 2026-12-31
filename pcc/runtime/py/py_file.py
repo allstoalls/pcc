@@ -239,12 +239,17 @@ _FILE_RESULT = 6
 _FILE_ERROR = 7
 _FILE_COUNT = 8
 _FILE_BYTES = 8
-_FILE_SIZE = 80
-# Graph-lease protected, not traced pointer slots.
-_FILE_IO_ACTIVE = 72
-_FILE_IO_CLOSE_PENDING = 76
+_FILE_SIZE = 96
+# The deferred linked wrapper is an owning slot. The scalar admission/claim
+# words and logical close owner are protected by the graph lease.
+_FILE_IO_LINKED = 72
+_FILE_IO_ACTIVE = 80
+_FILE_IO_CLOSE_PENDING = 84
+_FILE_IO_CLOSE_OWNER = 88
 _FILE_IO_LAYERS = 3
 _FILE_GC_CLOSE = 2
+_FILE_LINKED_PENDING = 2
+_FILE_LINKED_CLOSING = 3
 _FILE_STATE_SIZE = 96
 # Offset 32 keeps the original descriptor name after the FILE has closed.
 _FILE_DESCRIPTOR_NAME = 1073741824
@@ -339,6 +344,9 @@ _FILE_COOKIE_SKIP_SHIFT = 56
 _FILE_COOKIE_OFFSET_MASK = 72057594037927935
 
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
+pcc_current_thread_id = extern("pcc_current_thread_id", (), c_int64)
+py_virtual_thread_current_identity = extern("py_virtual_thread_current_identity", (), c_int64)
+pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 pcc_gc_root_copy_borrowed = extern("pcc_gc_root_copy_borrowed", (c_ptr, c_ptr), c_int64)
@@ -2260,12 +2268,18 @@ def _file_writelines_body(slots) -> int:
         _file_drop(slots, _FILE_SECOND)
 
 
+def _file_io_owner() -> int:
+    current: int = py_virtual_thread_current_identity()
+    return 0 - current if current != 0 else pcc_current_thread_id()
+
+
 def _file_io_enter(file, leases) -> int:
     # The caller registers the zeroed three-slot owner frame before entry.
     # A native text -> buffer -> raw chain has at most three layers. Reject
     # unexpected native chains instead of proceeding with unprotected slots.
     # Each admitted identity is retained, so even a callback changing a lower
     # edge cannot turn retirement into a release of a different object.
+    identity: int = _file_io_owner()
     pcc_py_gc_minor_graph_lock()
     current = file
     count: int = 0
@@ -2274,7 +2288,9 @@ def _file_io_enter(file, leases) -> int:
         if count == _FILE_IO_LAYERS or _type_of(current) != PY_TYPE_FILE:
             status = 2
             break
-        if load_i32(current, _FILE_IO_CLOSE_PENDING) != 0:
+        mode: int = load_i32(current, _FILE_IO_CLOSE_PENDING)
+        if mode != 0 and (mode != _FILE_LINKED_CLOSING or identity == 0
+                or load_i64(current, _FILE_IO_CLOSE_OWNER) != identity):
             status = 1
             break
         active: int = load_i32(current, _FILE_IO_ACTIVE)
@@ -2293,6 +2309,118 @@ def _file_io_enter(file, leases) -> int:
     return 0
 
 
+@c_abi_export("pcc_file_gc_linked_close")
+def pcc_file_gc_linked_close(file, wrapper):
+    """Reserve the actual native chain for the private linked close owner.
+
+    Each layer retains the same wrapper while pending. This also covers a
+    raw borrower which does not hold the wrapper or its upper buffer.
+    """
+    result = stack_alloc(8)
+    store_ptr(result, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_file_io_one_map"), result)
+    held = stack_alloc(8)
+    store_ptr(held, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_file_io_one_map"), held)
+    pcc_gc_store_root(held, wrapper)
+    layers = stack_alloc(24)
+    memset(layers, 0, 24)
+    pcc_gc_frame_enter(global_addr("pcc_file_io_map"), layers)
+    identity: int = _file_io_owner()
+    pcc_py_gc_minor_graph_lock()
+    current = file
+    count: int = 0
+    status: int = 0
+    busy: int = 0
+    running: int = 0
+    while ptr_is_null(current) == 0:
+        if count == _FILE_IO_LAYERS or _type_of(current) != PY_TYPE_FILE or _file_foreign(current) != 0:
+            status = 2
+            break
+        pcc_gc_store_root(ptr_add(layers, count * _FILE_BYTES), current)
+        count = count + 1
+        mode: int = load_i32(current, _FILE_IO_CLOSE_PENDING)
+        linked = load_ptr(current, _FILE_IO_LINKED)
+        if mode == _FILE_LINKED_PENDING or mode == _FILE_LINKED_CLOSING:
+            if ptr_eq(linked, wrapper) == 0:
+                status = 2
+                break
+            if mode == _FILE_LINKED_CLOSING:
+                running = 1
+        elif mode != 0 or ptr_is_null(linked) == 0:
+            status = 2
+            break
+        elif load_i32(current, 24) != 0 or (load_i64(current, 32) & _FILE_DETACHED) != 0:
+            status = 1
+            break
+        if load_i32(current, _FILE_IO_ACTIVE) != 0:
+            busy = 1
+        current = _file_lower(current)
+    if count == 0 or identity == 0:
+        status = 2
+    claimed: int = 0
+    if status == 0 and running == 0:
+        next_mode: int = _FILE_LINKED_PENDING if busy != 0 else _FILE_LINKED_CLOSING
+        index: int = 0
+        while index < count:
+            current = load_ptr(layers, index * _FILE_BYTES)
+            # Empty or the exact same existing wrapper. Retaining into an
+            # empty owning slot cannot run a destructor under this lease.
+            pcc_gc_store_ptr(current, ptr_add(current, _FILE_IO_LINKED), wrapper)
+            store_i64(current, _FILE_IO_CLOSE_OWNER, identity if busy == 0 else 0)
+            store_i32(current, _FILE_IO_CLOSE_PENDING, next_mode)
+            index = index + 1
+        if busy == 0:
+            claimed = 1
+    pcc_py_gc_minor_graph_unlock()
+    if status == 2:
+        _file_error(2, cstr("invalid linked native file close owner"))
+    elif claimed != 0:
+        # Exclusive logical close owner may flush/write the retained chain.
+        # Other operations cannot enter it, including a different virtual
+        # thread running on this carrier. Call outside the graph lease.
+        store_ptr(result, 0, _file_foreign_call(wrapper, cstr("close"), 0, null(), null()))
+        pcc_py_gc_minor_graph_lock()
+        index: int = 0
+        while index < count:
+            current = load_ptr(layers, index * _FILE_BYTES)
+            if (load_i32(current, _FILE_IO_CLOSE_PENDING) != _FILE_LINKED_CLOSING
+                    or load_i64(current, _FILE_IO_CLOSE_OWNER) != identity
+                    or load_i32(current, _FILE_IO_ACTIVE) != 0
+                    or ptr_eq(load_ptr(current, _FILE_IO_LINKED), wrapper) == 0):
+                pcc_platform_abort()
+            # Transfer the layer's wrapper owner to the local cleanup count.
+            # The registered wrapper hold stays live until every drop.
+            store_ptr(current, _FILE_IO_LINKED, null())
+            store_i64(current, _FILE_IO_CLOSE_OWNER, 0)
+            store_i32(current, _FILE_IO_CLOSE_PENDING, 0)
+            index = index + 1
+        pcc_py_gc_minor_graph_unlock()
+        index = 0
+        while index < count:
+            py_decref(wrapper)
+            index = index + 1
+    else:
+        none = global_load_ptr("py_None")
+        py_incref(none)
+        store_ptr(result, 0, none)
+    pending = stack_alloc(8)
+    store_ptr(pending, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_file_io_one_map"), pending)
+    py_tls_exc_swap_slot(pending)
+    while count > 0:
+        count = count - 1
+        pcc_gc_store_root(ptr_add(layers, count * _FILE_BYTES), null())
+    pcc_gc_store_root(held, null())
+    py_clear_exception()
+    py_tls_exc_swap_slot(pending)
+    pcc_gc_frame_leave(pending)
+    pcc_gc_frame_leave(layers)
+    pcc_gc_frame_leave(held)
+    pcc_gc_frame_leave(result)
+    return pcc_gc_take_slot(result)
+
+
 def _file_io_leave(leases) -> None:
     # Release the exact admitted owners as a batch. The final operation
     # claims any pending retirement without waiting for another thread.
@@ -2307,7 +2435,8 @@ def _file_io_leave(leases) -> None:
             break
         active: int = load_i32(file, _FILE_IO_ACTIVE) - 1
         store_i32(file, _FILE_IO_ACTIVE, active)
-        if active == 0 and load_i32(file, _FILE_IO_CLOSE_PENDING) != 0:
+        mode: int = load_i32(file, _FILE_IO_CLOSE_PENDING)
+        if active == 0 and (mode == 1 or mode == _FILE_LINKED_PENDING):
             ready = ready | (1 << count)
         count = count + 1
     pcc_py_gc_minor_graph_unlock()
@@ -2316,13 +2445,31 @@ def _file_io_leave(leases) -> None:
     pcc_gc_frame_enter(global_addr("pcc_file_io_one_map"), pending)
     py_tls_exc_swap_slot(pending)
     if ready != 0:
+        linked = stack_alloc(8)
+        store_ptr(linked, 0, null())
+        pcc_gc_frame_enter(global_addr("pcc_file_io_one_map"), linked)
         index: int = 0
         while index < count:
             if (ready & (1 << index)) != 0:
                 file = load_ptr(leases, index * _FILE_BYTES)
-                _file_close(file, _FILE_GC_CLOSE)
-                py_err_report_unraisable(cstr("Exception ignored while finalizing file"), file)
+                pcc_py_gc_minor_graph_lock()
+                mode = load_i32(file, _FILE_IO_CLOSE_PENDING)
+                if mode == _FILE_LINKED_PENDING:
+                    wrapper = load_ptr(file, _FILE_IO_LINKED)
+                    if ptr_is_null(wrapper):
+                        pcc_platform_abort()
+                    pcc_gc_store_root(linked, wrapper)
+                pcc_py_gc_minor_graph_unlock()
+                if mode == 1:
+                    _file_close(file, _FILE_GC_CLOSE)
+                    py_err_report_unraisable(cstr("Exception ignored while finalizing file"), file)
+                elif mode == _FILE_LINKED_PENDING and ptr_is_null(load_ptr(linked, 0)) == 0:
+                    wrapper = load_ptr(linked, 0)
+                    py_decref(_file_foreign_call(wrapper, cstr("_native_gc_close"), 0, null(), null()))
+                    py_err_report_unraisable(cstr("Exception ignored while finalizing file"), wrapper)
+                    pcc_gc_store_root(linked, null())
             index = index + 1
+        pcc_gc_frame_leave(linked)
     # No heap release or close callback occurs under the admission lease.
     while count > 0:
         count = count - 1
@@ -2936,6 +3083,7 @@ def _file_close(file, report: int) -> None:
         if report != 0:
             py_decref(_file_foreign_call(file, cstr("close"), 0, null(), null()))
         return
+    identity: int = _file_io_owner()
     # Claim retirement against the publication/detach graph lease. Keep a
     # counted owner of the lower layer before the graph edge can be removed.
     # Decoder cleanup, stream I/O and recursive/foreign close run afterwards.
@@ -2952,11 +3100,20 @@ def _file_close(file, report: int) -> None:
     # file while its operation still has the raw stream or decoder in use.
     # Leaving the lower owner to finish is nonblocking even when the GC
     # thread itself must supply the bytes for a blocked reader.
+    mode: int = load_i32(file, _FILE_IO_CLOSE_PENDING)
+    if mode == _FILE_LINKED_PENDING or (mode == _FILE_LINKED_CLOSING
+            and load_i64(file, _FILE_IO_CLOSE_OWNER) != identity):
+        pcc_py_gc_minor_graph_unlock()
+        if report != _FILE_GC_CLOSE and report != 0:
+            _file_error(2, cstr("file close already pending"))
+        return
     if report == _FILE_GC_CLOSE and load_i32(file, _FILE_IO_ACTIVE) != 0:
-        store_i32(file, _FILE_IO_CLOSE_PENDING, 1)
+        if mode != _FILE_LINKED_CLOSING:
+            store_i32(file, _FILE_IO_CLOSE_PENDING, 1)
         pcc_py_gc_minor_graph_unlock()
         return
-    store_i32(file, _FILE_IO_CLOSE_PENDING, 0)
+    if mode != _FILE_LINKED_CLOSING:
+        store_i32(file, _FILE_IO_CLOSE_PENDING, 0)
     fp = load_ptr(file, 16)
     lower = _file_lower(file)
     py_incref(lower)
@@ -2972,7 +3129,10 @@ def _file_close(file, report: int) -> None:
         # the same claim as the native close. Call through the retained
         # object, never re-read the parent's now-reconfigurable edge.
         if ptr_is_null(lower) == 0:
-            py_decref(_file_foreign_call(lower, cstr("close"), 0, null(), null()))
+            if report == _FILE_GC_CLOSE:
+                py_decref(_file_foreign_call(lower, cstr("_native_gc_close"), 0, null(), null()))
+            else:
+                py_decref(_file_foreign_call(lower, cstr("close"), 0, null(), null()))
             py_decref(lower)
         return
     if ptr_is_null(lower) == 0:

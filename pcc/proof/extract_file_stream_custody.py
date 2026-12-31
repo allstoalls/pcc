@@ -9,11 +9,11 @@ from pcc.proof.extract_root_transfer import normalized,validate_bindings
 ROOT=Path(extract.RUNTIME)
 PINS={
  'py_file_layers.py':{'_new_lower':'549eb8618b99737c721e1a4bd0cac5cacbb5ce289544697cde9003b2b95131f8',
-                      'pcc_file_layer':'2656038493dcf22827fa57ee277344ee84fa4989d940733f6559cf8d21680b97',
+                      'pcc_file_layer':'0fca2f97496cf41e795b92e1f90644b6f314de778a68cc40b10643e05bb0110b',
                       '_detach':'011aef31d5ee7a44ef34f60996a05daeeb392570dbedeb81500052bdc0147311',
-                      '_native_layer_open_locked':'5feebcce0ece7cc80473bc322f251621c676677de914e519bda0d280ff48a857',
+                      '_native_layer_open_locked':'6f50dd902763eb97a9bc6e8bb75de99956d56c4770291bdae02ecc514d88e23b',
                       '_lower_slot':'2934f2817befbef1449ec3c2e45cdce86eab53bd48dbdb67a34d2a9a61c0d8f1'},
- 'py_file.py':{'_file_close':'26a859c6b75875ece40c77e0b5c21f37b7dd520cdc39b215168e6dec8eab25f5',
+ 'py_file.py':{'_file_close':'854e9cbf7d763c04b0b180f883e4e9c2ce4b3d9b1bd80c0455b41befbd59a5f5',
                '_file_lower':'a003180b16c81d7c1585ff67f81ae6c9363f212765d35cb183792dc219442037',
                '_file_clear_decoder':'7e28148153471a650fdd76ab1c2bc63aa90a927fa3fd6f95ceb926429ee2a5d3',
                'py_file_finalize':'2ae498678ae12958ed8177ef81d8151ac272c3d9ff7928d3d099c6feaff76081',
@@ -23,7 +23,7 @@ PINS={
  'py_obj.py':{'pcc_gc_store_ptr':'6acb125c44804a62ed807fc328596e7ed6545c92c005d666433e7db02fd5bb7b',
               'py_incref':'2535c166a24d6df7ec18d36498a689a9aa0f26f2b647ef7b6bd2e130d30e2842',
               'py_decref':'51f7a205d81ec3ebca91800cead175b4bb50f75bc4cde0456036b5372c0f9e91'},
- 'py_obj_dealloc.py':{'py_dealloc_file':'22062ceb9defc50fb0b6d55da4b246e9bd495f5d93b2ad66a4e725321d78778e'},
+ 'py_obj_dealloc.py':{'py_dealloc_file':'80af9b9de56d95c9a2d44094a3a5e7c95705418f9da5d7a40fc003644798fc0f'},
  'freestanding_runtime_high_substrate.py':{'pcc_py_gc_minor_graph_lock':'e9ad513627885e7b5f052cf08e4fb24c3c264d3b5281f4d7ae196175dec00fc8',
                                          'pcc_py_gc_minor_graph_unlock':'7982b49cd6b55ca67fe077ab5613f84103673fc73dc798a7f68ae028c5035f16'},
 }

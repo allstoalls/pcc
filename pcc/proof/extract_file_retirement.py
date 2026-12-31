@@ -42,7 +42,7 @@ return out
 }
 #: The words that the questions are about.
 CONSTANTS = {
-    FILE: {"_FILE_DETACHED": 1048576, "_FILE_LIBRARY_TEXT": 8388608, "_FILE_LOWER": 56, "_FILE_DICT": 64, "_FILE_OPENED": 48, "_FILE_IO_ACTIVE": 72, "_FILE_IO_CLOSE_PENDING": 76, "_FILE_GC_CLOSE": 2},
+    FILE: {"_FILE_DETACHED": 1048576, "_FILE_LIBRARY_TEXT": 8388608, "_FILE_LOWER": 56, "_FILE_DICT": 64, "_FILE_OPENED": 48, "_FILE_IO_ACTIVE": 80, "_FILE_IO_CLOSE_PENDING": 84, "_FILE_GC_CLOSE": 2, "_FILE_LINKED_PENDING": 2, "_FILE_LINKED_CLOSING": 3},
     LAYERS: {"_STREAM": 16, "_CLOSED": 24, "_METADATA": 32, "_DETACHED": 1048576, "_LIBRARY_TEXT": 8388608, "_LOWER": 56, "_DICT": 64},
     "py_abi_constants.py": {"PYOBJECTHEADER_FLAGS_OFFSET": 12, "PY_FLAG_FINALIZED": 4, "PY_FLAG_GC_DEALLOCATING": 524288},
 }
@@ -75,18 +75,22 @@ def parts(functions):
         "ptr_is_null(file)": False, "report": True, "_type_of(file) != PY_TYPE_FILE": "other",
         "foreign": "library", "load_i64(file, 32) & _FILE_DETACHED": "detached",
         "load_i32(file, 24)": "closed",
+        "report == _FILE_GC_CLOSE": True,
+        "mode == _FILE_LINKED_PENDING or (mode == _FILE_LINKED_CLOSING and load_i64(file, _FILE_IO_CLOSE_OWNER) != identity)": False,
+        "mode != _FILE_LINKED_CLOSING": True,
         "report == _FILE_GC_CLOSE and load_i32(file, _FILE_IO_ACTIVE) != 0": False,
         "ptr_is_null(lower)": "(not lower)", "ptr_is_null(fp)": "(not stream)",
         "standard == 0": True, "standard != 0": False,
     }, {
         "py_decref(_file_foreign_call(file, cstr('close'), 0, null(), null()))": "CloseOther()",
-        "py_decref(_file_foreign_call(lower, cstr('close'), 0, null(), null()))": "CloseOther()",
+        "py_decref(_file_foreign_call(lower, cstr('_native_gc_close'), 0, null(), null()))": "CloseOther()",
         "_file_detached_error(file)": "SayDetached()", "store_i32(file, 24, 1)": "Shut()",
         "store_ptr(file, 16, null())": "DropStream()", "_file_close(lower, report)": "CloseLower()",
         "_stream_flush(fp)": "Flush()", "if fclose(fp) != 0 and report != 0:\n    _file_write_failed()": "CloseStream()",
     }, quiet=(
         "_file_clear_decoder(file)", "fp = load_ptr(file, 16)", "lower = _file_lower(file)", "pcc_errno_set(0)",
         "pcc_py_gc_minor_graph_lock()", "pcc_py_gc_minor_graph_unlock()",
+        "identity: int = _file_io_owner()", "mode: int = load_i32(file, _FILE_IO_CLOSE_PENDING)",
         "store_i32(file, _FILE_IO_CLOSE_PENDING, 0)",
         "py_incref(lower)", "py_decref(lower)", "standard: int = _file_std_fd_plus1(file)",
         "foreign: int = _file_foreign(file)",
@@ -100,7 +104,8 @@ def parts(functions):
         "cstr('pcc/runtime/py/py_obj_dealloc.py'), 699)": "Zero()",
         "store_i32(o, PYOBJECTHEADER_FLAGS_OFFSET, load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) | PY_FLAG_GC_DEALLOCATING)": "Dying()",
         "free(load_ptr(o, 48))": "FreeTexts()", "py_decref(pcc_gc_load_ptr(o, ptr_add(o, 56)))": "ReleaseLower()",
-        "py_decref(pcc_gc_load_ptr(o, ptr_add(o, 64)))": "ReleaseDict()", "pcc_gc_free_object_memory(o)": "Free()",
+        "py_decref(pcc_gc_load_ptr(o, ptr_add(o, 64)))": "ReleaseDict()",
+        "py_decref(pcc_gc_load_ptr(o, ptr_add(o, 72)))": "ReleaseLinked()", "pcc_gc_free_object_memory(o)": "Free()",
     }, into=("py_file_finalize_pending",))
     yield "dealloc", "``py_dealloc_file``.", "py_dealloc_file", {"None": "True"}, dealloc, None
 
@@ -202,7 +207,9 @@ object is no file of the runtime; ``library``: another object does the work of
 the file; ``detached``: the file has given its lower file away; ``closed``: its
 own word says so; ``lower``: there is a file below; ``stream``: it names a C stream.
 
-Left out: the decoder that a closed file frees, the count of finalizers that
+This projection is for inactive retirement; linked reservation and active
+operation exclusion have separate proofs. Left out: the decoder that a
+closed file frees, the count of finalizers that
 ran, and that the exception's place starts empty.
 """
 from __future__ import annotations
@@ -222,6 +229,7 @@ from pcc.proof.runtime import Bool, Data
     ("Finalize", "``py_file_finalize``."), ("Zero", "The count goes down, or the process stops if that is not to 0."),
     ("Dying", "The header says that the object is being freed."), ("FreeTexts", "The texts that open was given are freed."),
     ("ReleaseLower", "The reference to the file below is given back."), ("ReleaseDict", "That to the attributes is."),
+    ("ReleaseLinked", "The pending linked wrapper owner is given back."),
     ("Free", "The memory of the object is freed."), ("Dispatch", "``py_user_del_dispatch``."), ("Dealloc", "``py_dealloc_file``."),
 ))
 

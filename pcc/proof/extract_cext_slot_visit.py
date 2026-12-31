@@ -16,7 +16,7 @@ PINS={'py_capi_visit_runtime.py': {'_visit_cext': 'e73f8fc9fccc0c78098334c1963e1
                               'pcc_capi_visit_cext_object_slot_i64_adapter': '0e7d59feffa91aeb3fc0dab1ae1d26a0950797f2aeecd5ac4c33438a8f586271',
                               'pcc_capi_visit_cext_object_slots_i64': '25aee20f411e5b29df75e5854eba9d02ee78bef5eb360464ebfc8fd49d071b93'},
  'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots': '876dcf9671289a38d5cdc38468a68b570254e8e1115e01f4846008d0ff4d8af7',
-                                     'pcc_gc_visit_object_slots_slice': '3e44b6721a0d0343f9cb55d59aa913ef76207f81fa34f7d965a410507fd1267f'},
+                                     'pcc_gc_visit_object_slots_slice': 'deafba0b66a9e880bb11c7b09f512830d5de8f1bee6f3d5479736b7b0fb221b5'},
  'freestanding_gc_sweep_slots.py': {'pcc_gc_cycle_clear_slot': '236d6d7346065a18417de128a3b6c9ec7cfaafb8f83d5fd745d642c2369c8f81',
                                     'pcc_gc_cycle_clear_referents': 'cc6a9859e67b681b2e48769ea56736f0896439a96435943304e7c373808c386e'}}
 

@@ -122,10 +122,10 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                              '_stop': 'c4f79411f619abf9a4bb981ec7948c9d967d1faa238df7de3a764ced104cb991',
                                              '_concurrent_batch': 'b36a7193dcc00302fd72851956bc310fe27e586a5c3ab25dbebdc29b522795d2',
                                              '_demote': '10ec559c5b6d411df06f241d0a2144f8ec537dab2e0fc5ddfcbb228996c5d794'},
- 'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': '3e44b6721a0d0343f9cb55d59aa913ef76207f81fa34f7d965a410507fd1267f'}}
+ 'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': 'deafba0b66a9e880bb11c7b09f512830d5de8f1bee6f3d5479736b7b0fb221b5'}}
 
 # What writes the owning slots of a file that is registered.
-PINS['py_file_layers.py'] = {'pcc_file_layer': '2656038493dcf22827fa57ee277344ee84fa4989d940733f6559cf8d21680b97',
+PINS['py_file_layers.py'] = {'pcc_file_layer': '0fca2f97496cf41e795b92e1f90644b6f314de778a68cc40b10643e05bb0110b',
                         'pcc_file_dict': '2ea9c36df5d89f53fc51cebfd47e358edc9c613f706b47f55b1fe3d498e1e12c',
                         '_detach': '011aef31d5ee7a44ef34f60996a05daeeb392570dbedeb81500052bdc0147311',
                         '_use_library_text': '0ed0d62c440f05483e324edfe7a507701b29f2511e09c08ef942f92a54b41734'}

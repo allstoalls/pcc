@@ -31,6 +31,7 @@ open = open
 
 # Files raise it in programs that never import io, so the runtime makes it.
 _file_unsupported_class = extern("py_file_unsupported_class", (), c_obj)
+_native_linked_close = extern("pcc_file_gc_linked_close", (c_obj, c_obj), c_obj)
 UnsupportedOperation = _file_unsupported_class()
 
 
@@ -1759,6 +1760,15 @@ After the underlying buffer has been detached, the TextIO is in an unusable stat
         self._telling = self._seekable
         self._write_out()
         return self._buffer.flush()
+
+    def _native_gc_close(self):
+        # The native parent may be unreachable while a lower operation is
+        # active. The runtime reserves the chain, retaining this exact
+        # wrapper, and calls ordinary close only after the borrowers leave.
+        self._check()
+        if self._buffer.closed or self._detached:
+            return None
+        return _native_linked_close(self._buffer, self)
 
     def close(self):
         self._check()

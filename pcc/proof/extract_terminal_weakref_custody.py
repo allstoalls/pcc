@@ -34,7 +34,7 @@ PINS = {'py_weakref.py': {'_stands_for': '5472676139edaf78c13493c6c5899762792863
                                           '_subtract': 'cc280dde1ddb4f6c656cec693972113e184886c7688ec64e2d814c12273537af',
                                           '_mark': '0a1320775daf947ccfcea37f1b3f0edc64414f18c5f7b59e584ea82a1caf35a5',
                                           '_group': 'bb81ec4335dca018509b886c92cf3cb6442ea6cba46c550590b79eba0373dce4'},
- 'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': '3e44b6721a0d0343f9cb55d59aa913ef76207f81fa34f7d965a410507fd1267f'},
+ 'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_slots_slice': 'deafba0b66a9e880bb11c7b09f512830d5de8f1bee6f3d5479736b7b0fb221b5'},
  'freestanding_gc_root_operations.py': {'pcc_gc_take_slot': '3fe3b0b0e8ed4bc8a3447f4746826b56cdaed67f511ee8124756b1ef3809ca29'},
  'py_obj.py': {'pcc_gc_load_ptr': 'b1761e545ba93cce39b8bf47cf1234fd5cbf8e67521da42678adbb16fb40ad27',
                'pcc_gc_store_ptr': '6acb125c44804a62ed807fc328596e7ed6545c92c005d666433e7db02fd5bb7b'},

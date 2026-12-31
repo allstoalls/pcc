@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from pcc.proof.arithmetic import band_left, band_right, both
 from pcc.proof.file_retirement_source import (
     Alive, Close, CloseLower, CloseOther, CloseStream, Dealloc, Dispatch, DropStream, Dying, Event, Finalize, Free, FreeTexts, Mark, One,
-    ReleaseDict, ReleaseLower, Report, Shut, Swap, Zero, close_file, collector_asks, dealloc, dispatch, dispose, finalize, finalize_round,
+    ReleaseDict, ReleaseLinked, ReleaseLower, Report, Shut, Swap, Zero, close_file, collector_asks, dealloc, dispatch, dispose, finalize, finalize_round,
     new_lower, pending,
 )
 from pcc.proof.lists import length
@@ -475,7 +475,7 @@ def the_finalizer_settles(detached: Bool, closed: Bool) -> Eq[answer(collector_a
 
 
 def freeing_closes_nothing(ended: Bool, detached: Bool, closed: Bool, settled: Eq[answer(collector_asks(ended, detached, closed)), False]) -> Eq[
-        done(dealloc(ended, detached, closed)), [FreeTexts(), ReleaseLower(), ReleaseDict(), Free()]]:
+        done(dealloc(ended, detached, closed)), [FreeTexts(), ReleaseLower(), ReleaseDict(), ReleaseLinked(), Free()]]:
     match ended, closed, detached:
         case (True, _, _):
             return Refl()
@@ -488,7 +488,7 @@ def freeing_closes_nothing(ended: Bool, detached: Bool, closed: Bool, settled: E
 
 
 def the_last_release_closes_first() -> Eq[done(dealloc(False, False, False)), [
-        Alive(), One(), Finalize(), Zero(), Dying(), FreeTexts(), ReleaseLower(), ReleaseDict(), Free()]]:
+        Alive(), One(), Finalize(), Zero(), Dying(), FreeTexts(), ReleaseLower(), ReleaseDict(), ReleaseLinked(), Free()]]:
     """Without the collector the deallocator finalizes the file, which counts one meanwhile."""
     return Refl()
 

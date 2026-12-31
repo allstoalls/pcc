@@ -143,6 +143,7 @@ QUIET = {
     "pcc_thread_world_stop_epoch_held", "pcc_errno_set", "pcc_gc_cycle_is_unreachable",
     # The last release counts a file once while it closes it.
     "pcc_refcount_incref", "pcc_refcount_decref",
+    "pcc_current_thread_id", "py_virtual_thread_current_identity",
     # No layout is a generator with something left to run: the last release
     # finalizes one before its deallocator, which is what this module compares.
     "py_gen_finalize_pending",
@@ -352,9 +353,11 @@ def _file_over_its_buffer(machine):
     machine.store(lower, 16, machine.load(SELF, 16))
     # The sequential disposal layout has no in-flight operation on either
     # layer. These are scalar lease words, not synthetic pointer children.
+    machine.store(lower,72,0)
     for file in (SELF,lower):
-        machine.store(file,72,0)
-        machine.store(file,76,0)
+        machine.store(file,80,0)
+        machine.store(file,84,0)
+        machine.store(file,88,0)
 
 
 LAYOUTS = [

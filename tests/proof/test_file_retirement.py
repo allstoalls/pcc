@@ -24,7 +24,7 @@ from pcc.proof.file_retirement import (
     the_error_is_reported, the_exception_stays,
 )
 from pcc.proof.file_retirement_source import (
-    Dealloc, Dispatch, Finalize, Free, FreeTexts, ReleaseDict, ReleaseLower, collector_asks, dealloc, dispatch, dispose, finalize,
+    Dealloc, Dispatch, Finalize, Free, FreeTexts, ReleaseDict, ReleaseLinked, ReleaseLower, collector_asks, dealloc, dispatch, dispose, finalize,
     finalize_round, pending,
 )
 from pcc.proof.lists import length
@@ -56,7 +56,7 @@ def one_for_any_chain(files: list[Layer], first: Nat, more: list[Nat], inside: E
 
 
 def nothing_left(ended: Bool, detached: Bool, closed: Bool, settled: Eq[answer(collector_asks(ended, detached, closed)), False]) -> Eq[
-        done(dealloc(ended, detached, closed)), [FreeTexts(), ReleaseLower(), ReleaseDict(), Free()]]:
+        done(dealloc(ended, detached, closed)), [FreeTexts(), ReleaseLower(), ReleaseDict(), ReleaseLinked(), Free()]]:
     return freeing_closes_nothing(ended, detached, closed, settled)
 
 

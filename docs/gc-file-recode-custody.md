@@ -63,3 +63,8 @@ usable returned lower with intact bytes. It also exercises close during
 the callback, a nested successful recode that must retain its winning wrapper
 when the outer construction loses, and ordinary successful linked encoding
 and closure.
+
+The [linked active-I/O retirement contract](gc-file-linked-active-io.md)
+extends the GC-only path to defer the private linked wrapper's flush and
+close when its native lower has an admitted operation. It does not
+replace the inactive/explicit custody contract documented here.

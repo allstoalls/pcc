@@ -127,3 +127,10 @@ idle disposal. Its negative controls still reject forgotten graph-slot
 release, registration and late finalization, now also missing the
 temporary lower drop and the valuebox's registered allocator. All 20 matrix tests now pass. No class
 runtime was changed by that test correction.
+
+## Follow-up
+
+[Linked native parent retirement](gc-file-linked-active-io.md) extends
+this contract to the private linked text wrapper and moves the scalar
+lease fields to offsets 80/84, adding the traced wrapper field at 72.
+The offsets and archive above describe the earlier 80-byte layout.

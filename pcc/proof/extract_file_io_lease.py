@@ -18,11 +18,11 @@ PINS={'py_file.py': {'_file_seek_body': '4be91654f7428b485cd1a6c84f1e085107767a8
                     '_file_readlines_body': 'ba77c01f0f5a3645bda277caa83e1d68c519e430f1cbe9830e831edb173bfb4f',
                     '_file_writelines_body': 'f46c4814bd75df294fb0f9c86bb118e54b736feeee54b9b65624a03d6760b027',
                     '_file_attribute': '08e363afdd72fbbe81902c49cae44be62d5fab2ea942f9639aa3b7b05533f099',
-                    '_file_io_enter': '77e7b6f926f440ce22d8dfb7e318f8685e873af69b42cb630c25ee692338fe50',
-                '_file_io_leave': '0f3ec858f6c351364013205785cedbc7765af7d823ce9ed584bf366d643faed7',
+                    '_file_io_enter': '1ffea7176395d0a717daf948f59aa64b085032f4415cc4efbc8a009e0177e08a',
+                '_file_io_leave': '11cab947083b8de4d9304ebea991ae110cb3239edaeeb431b5dfed2da29d7f44',
                 '_file_aux_guarded': '1862037e016f3249af2bf3c532d60c7f38ba9504df01562b52caeea4c807d746',
                 '_file_guarded': '4cc2e2cfbc938905ed75e01164fd44f06549e5f26568deca4cb4d01a26212096',
-                '_file_close': '26a859c6b75875ece40c77e0b5c21f37b7dd520cdc39b215168e6dec8eab25f5',
+                '_file_close': '854e9cbf7d763c04b0b180f883e4e9c2ce4b3d9b1bd80c0455b41befbd59a5f5',
                 'py_file_finalize': '2ae498678ae12958ed8177ef81d8151ac272c3d9ff7928d3d099c6feaff76081',
                 'py_file_finalize_pending': 'dc9b0fbe76e8d7880adc9680f5a7a016f29a76fda384d9298976ea48e13258c5',
                 '_file_open_body': '6d4c46ea0c182f21701598f89c858d1d6f0264f333957b0da5ae72faf8776651',
@@ -47,14 +47,14 @@ PINS={'py_file.py': {'_file_seek_body': '4be91654f7428b485cd1a6c84f1e085107767a8
                 '_file_truncate': '405692f34e791ee38962593d3911574bea4538f8183316fef1f4e7bd6fb72963',
                 '_file_method_body': '676a8e69fd43cd709e5240db0eccfc70478f51d73509ee1e478c10d670e9e658'},
  'py_file_layers.py': {'_new_lower': '549eb8618b99737c721e1a4bd0cac5cacbb5ce289544697cde9003b2b95131f8',
-                       'pcc_file_layer': '2656038493dcf22827fa57ee277344ee84fa4989d940733f6559cf8d21680b97',
+                       'pcc_file_layer': '0fca2f97496cf41e795b92e1f90644b6f314de778a68cc40b10643e05bb0110b',
                        'pcc_file_lower_operation': '08a56be03d5644a4f8b2d8e2484ffa59e7f6907251dcba36f7490218e2d6bf55',
                        '_detach': '011aef31d5ee7a44ef34f60996a05daeeb392570dbedeb81500052bdc0147311',
-                       '_native_layer_open_locked': '5feebcce0ece7cc80473bc322f251621c676677de914e519bda0d280ff48a857'},
+                       '_native_layer_open_locked': '6f50dd902763eb97a9bc6e8bb75de99956d56c4770291bdae02ecc514d88e23b'},
  'py_obj.py': {'pcc_gc_store_root': 'ce5d1fca4d51121bc65c304d8c96f1a16b2d8d8739c4ae449dc26c13cbc876df',
                'pcc_gc_frame_enter': '2dfe8f4f4caf1a34044d20609373eee7c454c71fe4137d8fbf6f1c342eca377d',
                'pcc_gc_frame_leave': 'd6921bda7521951e7b21d37afc648f2954687fca67ee3db0e415c5ad77d7a629'},
- 'py_obj_dealloc.py': {'py_dealloc_file': '22062ceb9defc50fb0b6d55da4b246e9bd495f5d93b2ad66a4e725321d78778e'},
+ 'py_obj_dealloc.py': {'py_dealloc_file': '80af9b9de56d95c9a2d44094a3a5e7c95705418f9da5d7a40fc003644798fc0f'},
  'freestanding_runtime_high_substrate.py': {'pcc_py_gc_minor_graph_lock': 'e9ad513627885e7b5f052cf08e4fb24c3c264d3b5281f4d7ae196175dec00fc8',
                                             'pcc_py_gc_minor_graph_unlock': '7982b49cd6b55ca67fe077ab5613f84103673fc73dc798a7f68ae028c5035f16'}}
 
@@ -68,10 +68,10 @@ def translate(root=ROOT):
             if hashlib.sha256(normalized(function(tree,n)).encode()).hexdigest()!=digest:
                 raise ValueError("unsupported FILE I/O lease: "+n)
     for f,constants in {
-        "py_file.py":{"_FILE_SIZE":80,"_FILE_IO_ACTIVE":72,"_FILE_IO_CLOSE_PENDING":76,
+        "py_file.py":{"_FILE_SIZE":96,"_FILE_IO_ACTIVE":80,"_FILE_IO_CLOSE_PENDING":84,
                      "_FILE_IO_LAYERS":3,"_FILE_GC_CLOSE":2,"_FILE_BYTES":8,
                      "_FILE_LOWER":56,"_FILE_DICT":64},
-        "py_file_layers.py":{"_FILE_SIZE":80,"_LOWER":56,"_DICT":64},
+        "py_file_layers.py":{"_FILE_SIZE":96,"_LOWER":56,"_DICT":64},
     }.items():
         for n,v in constants.items():
             want=normalized(ast.parse(f"{n} = {v}").body[0])

@@ -59,7 +59,7 @@ def func_whole(owner: Nat) -> List[Slot]:
 
 
 def file_total() -> Nat:
-    return 2
+    return 3
 
 
 def file_offset(cursor: Nat) -> Nat:
@@ -71,12 +71,12 @@ def file_role() -> Nat:
 
 
 def file_fixed(owner: Nat) -> List[Slot]:
-    return Cons(Field(At(owner, 56), nonneg(1)), Cons(Field(At(owner, 64), nonneg(1)), Nil()))
+    return Cons(Field(At(owner, 56), nonneg(1)), Cons(Field(At(owner, 64), nonneg(1)), Cons(Field(At(owner, 72), nonneg(1)), Nil())))
 
 
 def file_released() -> List[Nat]:
-    return Cons(56, Cons(64, Nil()))
+    return Cons(56, Cons(64, Cons(72, Nil())))
 
 
 def file_whole(owner: Nat) -> List[Slot]:
-    return visits(file_offset, file_role(), owner, file_total(), 0, 2)
+    return visits(file_offset, file_role(), owner, file_total(), 0, 3)

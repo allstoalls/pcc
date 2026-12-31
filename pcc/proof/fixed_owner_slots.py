@@ -98,7 +98,7 @@ def func_expected_ownership() -> List[Nat]:
 
 
 def file_expected_ownership() -> List[Nat]:
-    return Cons(56, Cons(64, Nil()))
+    return Cons(56, Cons(64, Cons(72, Nil())))
 
 
 def owned_fields(owner: Nat, offsets: List[Nat]) -> List[Slot]:
@@ -150,22 +150,22 @@ def func_slice_contract(owner: Nat, cursor: Nat, budget: Nat) -> Eq[
 
 def file_slice_contract(owner: Nat, cursor: Nat, budget: Nat) -> Eq[
     visits(file_offset, file_role(), owner, file_total(), cursor, budget),
-    mapped_slots(file_expected_offset, owner, ordinals(2, cursor, budget))
+    mapped_slots(file_expected_offset, owner, ordinals(3, cursor, budget))
 ]:
-    return exact_trace(file_offset, file_expected_offset, owner, 2, cursor, budget, file_offset_contract)
+    return exact_trace(file_offset, file_expected_offset, owner, 3, cursor, budget, file_offset_contract)
 
 
 def func_progress(cursor: Nat, budget: Nat) -> Eq[examined(func_total(), cursor, budget), count(ordinals(5, cursor, budget))]:
     return exact_examined(5, cursor, budget)
 
 
-def file_progress(cursor: Nat, budget: Nat) -> Eq[examined(file_total(), cursor, budget), count(ordinals(2, cursor, budget))]:
-    return exact_examined(2, cursor, budget)
+def file_progress(cursor: Nat, budget: Nat) -> Eq[examined(file_total(), cursor, budget), count(ordinals(3, cursor, budget))]:
+    return exact_examined(3, cursor, budget)
 
 
 def func_resume(cursor: Nat, budget: Nat) -> Eq[next_cursor(func_total(), cursor, budget), expected_resume(5, cursor, ordinals(5, cursor, budget))]:
     return exact_resume(5, cursor, budget)
 
 
-def file_resume(cursor: Nat, budget: Nat) -> Eq[next_cursor(file_total(), cursor, budget), expected_resume(2, cursor, ordinals(2, cursor, budget))]:
-    return exact_resume(2, cursor, budget)
+def file_resume(cursor: Nat, budget: Nat) -> Eq[next_cursor(file_total(), cursor, budget), expected_resume(3, cursor, ordinals(3, cursor, budget))]:
+    return exact_resume(3, cursor, budget)

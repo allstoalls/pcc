@@ -35,7 +35,7 @@ PINS = {
     },
     "freestanding_gc_object_slots.py": {
         "_has_no_pointer_slots": "3d3f8b4f7190daf3e0aa656de04aabe21a4f7a18bcaed649e7f1898776cea7ca",
-        "pcc_gc_visit_object_slots_slice": "3e44b6721a0d0343f9cb55d59aa913ef76207f81fa34f7d965a410507fd1267f",
+        "pcc_gc_visit_object_slots_slice": "deafba0b66a9e880bb11c7b09f512830d5de8f1bee6f3d5479736b7b0fb221b5",
     },
     "py_capi_type_runtime.py": {
         "pcc_capi_is_cext_type_tag": "72729bbc8a38a38e34081b8b45a5c1f59b09228ed257a13e81d157fd2d7dfe7b",

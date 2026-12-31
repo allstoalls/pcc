@@ -228,6 +228,7 @@ def _visit_fixed_owner_slots(o, visitor, context) -> i64:
     if tag == abi_constant("object.type.file"):
         _visit_slot(o, 56, 1, visitor, context)
         _visit_slot(o, 64, 1, visitor, context)
+        _visit_slot(o, 72, 1, visitor, context)
         return 1
     if tag == abi_constant("object.type.iter"):
         _visit_slot(o, 16, 1, visitor, context)
@@ -606,7 +607,7 @@ def pcc_gc_visit_object_slots_slice(
         total = 5
         family = 7
     elif tag == abi_constant("object.type.file"):
-        total = 2
+        total = 3
         family = 23
     elif tag == abi_constant("object.type.iter"):
         total = 1
