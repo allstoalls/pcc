@@ -22,6 +22,16 @@ from pcc.frontends.c.ast import c_ast as c_ast
 UNINITIALIZED = c_ast.InitList([])
 
 
+_ARITHMETIC_NAMES = frozenset(("char", "short", "int", "long", "signed", "unsigned", "float", "double", "_Bool"))
+
+
+def _names_basic_type(typename):
+    """Whether a type-id is spelled with the keywords of an arithmetic type, and not as a pointer or a typedef."""
+    named = typename.type
+    return (isinstance(named, c_ast.TypeDecl) and isinstance(named.type, c_ast.IdentifierType)
+            and _ARITHMETIC_NAMES.issuperset(named.type.names))
+
+
 class DesignatorError(CodegenError):
     """An initializer list pcc cannot place; never a silent zero."""
 
@@ -1444,7 +1454,8 @@ class CInitializerLoweringMixin:
 
     def _is_constant_table(self, init_node):
         """Whether a local array's initializer is a list of at least 16
-        elements, all of them number or character literals."""
+        elements, all of them number or character literals. C++ writes the
+        conversion of a literal to the element type as a cast."""
         if not isinstance(init_node, c_ast.InitList) or len(init_node.exprs or ()) < 16:
             return False
         pending = list(init_node.exprs)
@@ -1453,8 +1464,13 @@ class CInitializerLoweringMixin:
             if isinstance(expr, c_ast.InitList):
                 pending.extend(expr.exprs or ())
                 continue
-            if isinstance(expr, c_ast.UnaryOp) and expr.op == "-":
-                expr = expr.expr
+            while True:
+                if isinstance(expr, c_ast.UnaryOp) and expr.op == "-":
+                    expr = expr.expr
+                elif isinstance(expr, c_ast.Cast) and _names_basic_type(expr.to_type):
+                    expr = expr.expr
+                else:
+                    break
             if not isinstance(expr, c_ast.Constant) or expr.type == "string":
                 return False
         return True

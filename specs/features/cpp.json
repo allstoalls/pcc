@@ -10897,6 +10897,32 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "cpp.local-constant-tables",
+      "title": "Local arrays of converted literals",
+      "chapter_ids": [
+        "dcl.init.aggr"
+      ],
+      "scope": "A local array whose initializer is a list of at least 16 number or character literals starts as a copy of read-only data, also when the element type converts the literals. Volatile arrays, shorter lists, pointers and lists with a computed element are filled element by element. Programs run natively on macOS arm64 with owned compile, assemble and link and match a reference compiler. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_local_constant_tables.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_local_constant_tables.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_local_constant_tables.py::test_lists_of_converted_literals_become_tables"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:fc9cb32f31833874bd17f1e91588422999adcb9f088f4ff1d848064321167be6",
+        "sources": [
+          {
+            "path": "pcc/frontends/c/codegen/c_initializer_lowering.py",
+            "sha256": "20e1ab08c29870b8d4f26a64b1d2befb28546a60b81d8e199aa69376e3f440df"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {
