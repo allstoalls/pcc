@@ -173,6 +173,8 @@ class CDeclarationLoweringMixin:
         binding = self.env.get(node.name)
         storage = binding[1] if isinstance(binding, tuple) and len(binding) > 1 else None
         ir_type = binding[0] if isinstance(binding, tuple) else None
+        if node.init is not None and isinstance(storage, ir.GlobalVariable):
+            self._record_constant_object(node, storage)
         if odr_data:
             aggregate = writable or isinstance(node.type, c_ast.ArrayDecl) or isinstance(node.type.type, c_ast.Struct)
             aggregate = aggregate or isinstance(ir_type, (ir.FloatType, ir.DoubleType))

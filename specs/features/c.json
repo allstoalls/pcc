@@ -111,6 +111,11 @@
       "id": "c17.switch",
       "title": "C17 6.8.4.2: The switch statement",
       "url": "https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2176.pdf"
+    },
+    {
+      "id": "c17.constant-expressions",
+      "title": "C17 6.6: Constant expressions",
+      "url": "https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2176.pdf"
     }
   ],
   "features": [
@@ -871,6 +876,40 @@
           {
             "path": "pcc/frontends/c/ssa/builder.py",
             "sha256": "e7fa3eb04168b6bed74d5da1a8e4f6830e313dff7e60ed5323f4c7b4239e8ffc"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.initializers.const-objects",
+      "title": "Const objects in constant initializers",
+      "chapter_ids": [
+        "c17.constant-expressions"
+      ],
+      "scope": "The initializer of an object with static storage can use the value of an earlier const arithmetic object with static storage and an initializer, as GCC and Clang allow under 6.6p10. Enumerators, bit-field widths, case labels and static assertions still refuse it, and so do objects that are volatile, weak, thread-local or without a value.",
+      "tests": [
+        "tests/c/test_static_initializer_objects.py::test_accepted_on_every_target",
+        "tests/c/test_static_initializer_objects.py::test_values",
+        "tests/c/test_static_initializer_objects.py::test_refused"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:3922e48e53515d0ee5a321a05ecfa75364fdbe6be0427dd110f0b284aa9a5898",
+        "sources": [
+          {
+            "path": "pcc/frontends/c/codegen/c_codegen.py",
+            "sha256": "7f3789eac5be57154cc2d329b737aa3d6c54682479b6389bb92ffd75f2cef405"
+          },
+          {
+            "path": "pcc/frontends/c/codegen/c_declaration_lowering.py",
+            "sha256": "bb2aefab650756eac392226b14f9ee716daddc556984232822b787cc162a6c44"
+          },
+          {
+            "path": "pcc/frontends/c/codegen/c_initializer_lowering.py",
+            "sha256": "caeb3b65c081f597d90e6b528ab2def649dc3100c99f0dcdb6361a70301ccdb2"
           }
         ]
       },

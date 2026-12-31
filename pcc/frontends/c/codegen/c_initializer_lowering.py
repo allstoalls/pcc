@@ -1185,6 +1185,14 @@ class CInitializerLoweringMixin:
         return ir.Value(ir_type, "ptrtoint (" + str(address.type) + " " + str(address) + " to i64)")
 
     def _build_const_init(self, init_node, ir_type, storage=None, path=()):
+        """The constant that initializes static storage, where the name of a const object has its value."""
+        self._initializer_depth += 1
+        try:
+            return self._const_init_value(init_node, ir_type, storage, path)
+        finally:
+            self._initializer_depth -= 1
+
+    def _const_init_value(self, init_node, ir_type, storage, path):
         if init_node is None:
             return self._zero_initializer(ir_type)
 

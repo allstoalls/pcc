@@ -301,6 +301,8 @@ class CCodeGenerator(
         # The function definition being lowered, how it bounds its arrays, the
         # stack pointer with the arrays in scope, and the one before any array.
         self._vla_definition = self._vla_plan = self._vla_stack_base = self._vla_entry_stack = None
+        self._constant_objects = {}
+        self._initializer_depth = 0
         self._expr_ir_types = {}
         self._integer_precisions = {}
         self._decl_ast_types = ChainMap()
@@ -9358,6 +9360,32 @@ class CCodeGenerator(
                 return
         raise CodegenError("invalid operand in integer constant expression: " + type(node).__name__)
 
+    def _record_constant_object(self, node, storage):
+        """Remember the value of a const arithmetic object with static storage.
+
+        C17 6.6p10 lets an implementation accept other forms of constant
+        expressions. GCC and Clang accept the name of such an object in the
+        initializer of an object with static storage, and only there.
+        """
+        from pcc.frontends.c.codegen.c_gnu_attributes import attributes_named
+        declared = node.type
+        if (not isinstance(declared, c_ast.TypeDecl) or "const" not in (declared.quals or ())
+                or self._unaliased_type(declared)[1] or attributes_named(node.attributes, "weak")
+                or is_thread_local_storage(node.storage)):
+            return
+        initializer, value_type = storage.initializer, storage.value_type
+        if not isinstance(initializer, ir.Constant) or _is_complex_ir_type(value_type):
+            return
+        if isinstance(value_type, ir.IntType):
+            width, unsigned = value_type.width, self._is_unsigned_scalar_decl_type(declared)
+            value = int(self._constant_raw_value(initializer) or 0) & (1 << width) - 1  # As the object stores it.
+            if not unsigned and width > 1 and value >> width - 1:
+                value -= 1 << width
+            self._constant_objects[id(storage)] = ConstIntValue(value, width, unsigned)
+        elif isinstance(value_type, (ir.FloatType, ir.DoubleType)):
+            self._constant_objects[id(storage)] = self._round_complex_part(
+                float(self._constant_raw_value(initializer) or 0.0), value_type)
+
     def _eval_const_numeric(self, node, *, integer_constant=False):
         """Strip C integer metadata only at a consumer's numeric boundary."""
         value = self._eval_const_expr(node, integer_constant=integer_constant)
@@ -9498,6 +9526,8 @@ class CCodeGenerator(
                 _, binding = self.env[expr.name]
                 if isinstance(binding, ir.Constant) and isinstance(binding.type, ir.IntType):
                     return make_int(0, binding.type.width, self._is_unsigned_val(binding))
+                if self._initializer_depth and id(binding) in self._constant_objects:
+                    return self._constant_objects[id(binding)]
             if isinstance(expr, c_ast.FuncCall) and isinstance(expr.name, c_ast.ID):
                 if self._is_offsetof_callee(expr.name.name):
                     return make_int(0, 64, True)
@@ -9668,6 +9698,8 @@ class CCodeGenerator(
                         val.type.width,
                         self._is_unsigned_val(val),
                     )
+                if self._initializer_depth and not integer_constant and id(val) in self._constant_objects:
+                    return self._constant_objects[id(val)]
             raise CodegenError(f"Not a constant expression: identifier '{node.name}'")
         elif isinstance(node, c_ast.Cast):
             target_type = self._resolve_ast_type(node.to_type.type)
