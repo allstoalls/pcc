@@ -60,7 +60,7 @@ CPP_DARWIN_FEATURES = {
     "function_template_definitions": 22, "function_template_ordering": 4, "function_template_specializations": 1,
     "function_try_blocks": 4, "function_type_qualifiers": 4, "functional_header": 5, "gnu_aligned_classes": 1,
     "gnu_attributes": 9, "gnu_attributes_in_declarations": 0, "gnu_constant_p": 2, "gnu_declaration_words": 2,
-    "gnu_sync_builtins": 1, "gnu_weak_functions": 1, "goto": 2, "half_storage": 8, "hidden_class_names": 17,
+    "gnu_sync_builtins": 1, "gnu_weak_functions": 4, "goto": 2, "half_storage": 8, "hidden_class_names": 17,
     "hint_attributes": 1, "implicit_members": 21, "incomplete_class_signatures": 12, "indirect_class_calls": 2,
     "inherited_constructor_templates": 1, "inherited_constructors": 2, "inherited_reference_members": 3,
     "injected_base_names": 0, "injected_class_names": 11, "inline_functions_across_units": 2,
@@ -468,9 +468,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 1674 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 1727 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 662
+    assert len(grouped_native) == 1677 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 1730 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 663
     assert sum(entry["lane"] == "reference" for entry in reference) == 20
     # These independently reviewed external syntax-only functions add one
     # model row each; their original parametrizations and gates stay intact.

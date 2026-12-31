@@ -10,20 +10,26 @@ the meaning of a program, so their tokens are dropped before parsing.
 Every other attribute stays in the token stream for the parser, which implements
 `noreturn` and rejects the rest. An attribute that could change a layout or a
 symbol, such as `no_unique_address` or `gnu::packed`, is therefore never lost.
+`[[gnu::name]]` is `__attribute__((name))`, so it is a hint if the C frontend can
+ignore that one. `gnu::noreturn` is not: it is the standard attribute.
 
 A GNU attribute list can stand after a class-key, after the name of a namespace, after a type
 and beside a declarator. It is dropped there if the C frontend can ignore all its attributes,
 such as `visibility` and `unused`. GNU's `__extension__` only silences warnings and is dropped as well.
+
+`constexpr int x asm("y") = 1;` names the symbol of `x` for the assembler. No other unit can see an object that is
+declared `constexpr` alone, in a namespace or in a block, so the name is dropped there.
 """
 from pcc.frontends.c.codegen.c_gnu_attributes import INERT
 from pcc.frontends.cpp.specifier_order import CV, WORDS
 
 HINTS = frozenset((
     "carries_dependency", "deprecated", "fallthrough", "likely", "maybe_unused", "nodiscard", "unlikely",
-    "clang::lifetimebound",
+    "clang::fallthrough", "clang::lifetimebound",
 ))
 # What a GNU list can follow inside a declaration. The rest is before a declaration or a statement.
 _BEFORE_A_LIST = frozenset(("class", "struct", "union", "enum", "*", "&", "&&", "(", ",", ">", ">>", "]")) | WORDS | CV
+_ASM = frozenset(("asm", "__asm__", "__asm"))
 _NESTING = {"(": 1, "[": 1, "{": 1, ")": -1, "]": -1, "}": -1}
 
 
@@ -33,6 +39,9 @@ def without_hints(tokens):
     while index < len(tokens):
         if tokens[index].value == "__extension__":
             index += 1
+            continue
+        if tokens[index].value in _ASM and _names_internal_object(tokens, index):
+            index = _group_end(tokens, index + 1)
             continue
         if tokens[index].value == "__attribute__" and result and (
                 result[-1].kind == "ID" or result[-1].value in _BEFORE_A_LIST):
@@ -50,6 +59,30 @@ def without_hints(tokens):
             result += tokens[index:index + 2] + kept + tokens[end - 2:end]
         index = end
     return result
+
+
+def _names_internal_object(tokens, index):
+    """Whether the `asm("name")` at `index` belongs to an object that is declared `constexpr` without a linkage."""
+    if not index or tokens[index - 1].kind != "ID" and tokens[index - 1].value != "]" or (
+            [token.value for token in tokens[index + 1:index + 2]] != ["("]):
+        return False
+    start = index
+    while start and tokens[start - 1].value not in (";", "{", "}"):
+        start -= 1
+        if tokens[start].value in ("static", "inline", "extern"):
+            return False
+    return tokens[start].value == "constexpr"
+
+
+def _group_end(tokens, index):
+    """The token after the group that opens at `index`."""
+    depth = 0
+    while index < len(tokens):
+        depth += _NESTING.get(tokens[index].value, 0)
+        index += 1
+        if not depth:
+            break
+    return index
 
 
 def _inert_end(tokens, index):
@@ -89,10 +122,20 @@ def _kept(tokens):
             if depth or tokens[index].value != ",":
                 continue
         attribute = tokens[first:index]
-        if attribute and _name(attribute) not in HINTS:
+        if attribute and _name(attribute) == "gnu::noreturn":
+            attribute = attribute[-1:]
+        if attribute and not _is_hint(_name(attribute)):
             kept += ([tokens[first - 1]] if kept else []) + attribute
         first = index + 1
     return kept or None
+
+
+def _is_hint(name):
+    if not name.startswith("gnu::"):
+        return name in HINTS
+    name = name[5:]
+    name = name[2:-2] if name.startswith("__") and name.endswith("__") else name
+    return name in INERT
 
 
 def _name(attribute):

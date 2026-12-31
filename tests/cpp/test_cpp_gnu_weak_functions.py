@@ -1,4 +1,4 @@
-"""Functions with the GNU attribute `weak`.
+"""Functions and objects with the GNU attribute `weak`.
 
 GCC manual, "Common Function Attributes".
 """
@@ -44,11 +44,49 @@ int cpp_test_entry() {
          (hook != nullptr) * 1000000 + strong(0);
 }
 '''),
+    ('objects', 5423, r'''
+typedef int (*Hook)(int);
+struct Pair {
+  int a, b;
+};
+static int twice(int x) { return 2 * x; }
+namespace n {
+Hook hook __attribute__((weak)) = twice;
+int __attribute__((__weak__)) count = 3;
+} // namespace n
+__attribute__((weak, unused)) const char *text = "abc";
+Pair pair __attribute__((weak)) = {4, 5};
+extern "C" int table[2] __attribute__((weak)) = {100, 200};
+int cpp_test_entry() {
+  n::count++;
+  int before = table[1] + n::hook(n::count) + text[2] - 'a' + pair.b;
+  table[0] = 5000;
+  return table[0] + before + pair.a * 50 + 8;
+}
+'''),
 )
+# The definition without the attribute wins, whatever the order of the units.
+WEAK_UNIT = r'''
+int one(int x) { return x; }
+int other(int x);
+typedef int (*Hook)(int);
+Hook hook __attribute__((weak)) = one;
+__attribute__((weak)) int kept = 7;
+int weak_hook() { return hook(3) + kept; }
+'''
+STRONG_UNIT = r'''
+int other(int x) { return x * 100; }
+extern int (*hook)(int);
+int (*hook)(int) = other;
+__attribute__((weak)) int kept = 7;
+int weak_hook();
+int cpp_test_entry() { return weak_hook() + hook(4) * 10 + kept; }
+'''
 VALID = (
     '__attribute__((weak)) int f(); int f() { return 1; } int g() { return f(); }',
     'extern "C" __attribute__((weak)) void f(int); extern "C" { __attribute__((weak)) void g() {} void h() '
     '__attribute__((weak, cold)); } void (*p)() = g;',
+    '__attribute__((weak)) int v = 3, w = 4; int *p = &v; static int s; int *q __attribute__((weak)) = &s;',
 )
 INVALID = (
     ('static __attribute__((weak)) int f() { return 1; }',
@@ -57,9 +95,21 @@ INVALID = (
      'cpp.invalid-attribute'),
     ('__attribute__((weak)) int f() { return 1; } __attribute__((weak)) int f() { return 2; }',
      'cpp.redefinition'),
+    ('__attribute__((weak)) int v = 1; int v = 2;',
+     'cpp.redefinition'),
 )
 GAPS = (
-    ('__attribute__((weak)) int v = 3;',
+    ('extern const int v; __attribute__((weak)) const int v = 3;',
+     'cpp.unsupported.attributes'),
+    ('int v __attribute__((weak)) = 3, w = 4;',
+     'cpp.unsupported.attributes'),
+    ('int (*p)(int) __attribute__((weak)) = nullptr;',
+     'cpp.unsupported.attributes'),
+    ('extern __attribute__((weak)) int v; int *p = &v;',
+     'cpp.unsupported.attributes'),
+    ('int f(); __attribute__((weak)) int v = f();',
+     'cpp.unsupported.attributes'),
+    ('__attribute__((weak)) thread_local int v = 3;',
      'cpp.unsupported.attributes'),
     ('int f(); int f() { return 1; } __attribute__((weak)) int f();',
      'cpp.unsupported.attributes'),
@@ -97,6 +147,23 @@ def test_programs_run_natively_with_owned_compile_assemble_and_link(name, expect
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(name, expected, source, tmp_path):
     assert run_reference_cpp((('unit.cpp', source),), tmp_path) == expected
+
+
+TWO_UNITS = (('weak.cpp', WEAK_UNIT), ('strong.cpp', STRONG_UNIT))
+
+
+@pytest.mark.parametrize('order', (1, -1), ids=('weak-first', 'strong-first'))
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
+@pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
+def test_an_ordinary_definition_replaces_a_weak_one(order, tmp_path, monkeypatch):
+    assert run_owned_cpp(TWO_UNITS[::order], tmp_path, monkeypatch) == 4314
+
+
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_reference_compiler_replaces_the_weak_definition(tmp_path):
+    assert run_reference_cpp(TWO_UNITS, tmp_path) == 4314
 
 
 def test_valid_forms_are_accepted():

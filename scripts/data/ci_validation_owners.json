@@ -7327,7 +7327,28 @@
     {
       "domain": "cpp",
       "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_gnu_weak_functions.py::test_an_ordinary_definition_replaces_a_weak_one[strong-first]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_gnu_weak_functions.py::test_an_ordinary_definition_replaces_a_weak_one[weak-first]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
       "nodeid": "tests/cpp/test_cpp_gnu_weak_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[declarations-and-definitions]",
+      "platforms": ["macos-arm64"],
+      "tools": {"macos-arm64": []}
+    },
+    {
+      "domain": "cpp",
+      "lane": "ordinary",
+      "nodeid": "tests/cpp/test_cpp_gnu_weak_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link[objects]",
       "platforms": ["macos-arm64"],
       "tools": {"macos-arm64": []}
     },

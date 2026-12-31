@@ -2338,11 +2338,11 @@ class CppParser:
             self._check_value_type(result_type, name)
             if noreturn:
                 raise CppDiagnostic("cpp.invalid-noreturn", "noreturn applies to a function declaration", name.coord)
-            if attributes:
+            if attributes and (attributes[0] == "internal_linkage" or member_owner is not None or template_parameters):
                 raise CppDiagnostic("cpp.unsupported.attributes",
                                     "the GNU attribute '" + attributes[0] + "' is implemented for "
-                                    + ("member functions" if attributes[0] == "internal_linkage" else "functions")
-                                    + " only", name.coord)
+                                    + ("member functions" if attributes[0] == "internal_linkage"
+                                       else "functions and for objects of a namespace") + " only", name.coord)
             if member_owner is not None:
                 from pcc.frontends.cpp.static_data_members import parse_static_data_member
                 if member_constexpr is not None and storage is None and member_definition is not None:
@@ -2358,10 +2358,15 @@ class CppParser:
             while True:
                 if namespace_owner is not None:
                     self.scope = namespace_owner
+                declare = lambda: self._namespace_objects(name, result_type, storage, implicit_extern,
+                                                          bool(inline_specifiers), member_constexpr is not None,
+                                                          thread_specifier)
                 try:
-                    objects.extend(self._namespace_objects(
-                        name, result_type, storage, implicit_extern, bool(inline_specifiers),
-                        member_constexpr is not None, thread_specifier))
+                    if attributes:
+                        from pcc.frontends.cpp.weak_objects import define as define_weak_object
+                        objects.extend(define_weak_object(self, name, result_type, declare))
+                    else:
+                        objects.extend(declare())
                 finally:
                     self.scope, namespace_owner = enclosing, None
                 if not self._accept(","):

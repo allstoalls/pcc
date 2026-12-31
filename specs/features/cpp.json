@@ -1798,7 +1798,7 @@
         "dcl.dcl",
         "stmt"
       ],
-      "scope": "nodiscard, maybe_unused, deprecated, fallthrough, carries_dependency, C++20 likely and unlikely, and clang::lifetimebound, wherever an attribute list can stand. They are accepted without the diagnostics that they recommend. Every other attribute keeps its own rule. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "nodiscard, maybe_unused, deprecated, fallthrough, carries_dependency, C++20 likely and unlikely, clang::lifetimebound, clang::fallthrough, and every gnu:: attribute that the C frontend can ignore, wherever an attribute list can stand. An assembler name of an object that is declared constexpr alone is dropped too, because no other unit can see that object. They are accepted without the diagnostics that they recommend. Every other attribute keeps its own rule. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_hint_attributes.py"
       ],
@@ -1806,15 +1806,15 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:11ce9f12706e8beab6550a6055481b797adadc617cee4939346a9309a8c51a5a",
+        "source_revision": "sha256:c0ed09d25aff0c3b03675a1a88ecdc5f5b2460fc53b21e28705417aedb26059c",
         "sources": [
           {
             "path": "pcc/frontends/cpp/attributes.py",
-            "sha256": "7cf60ab0580fddf6437b28c565141f9a854aec86a797af8279474aa5b918b34b"
+            "sha256": "76b28059bf86e839422ca3a395862f05cdf744cf700578e0e73575f75b5ee561"
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "8e8a0dcd54ff6773e3b14702365e05162cd5999f79c2be81a0ee6b65f83582a7"
+            "sha256": "0949abba2e9e51e1013a73ce24869a7954be1b812dd5a0775f786594a971055c"
           }
         ]
       }
@@ -9852,14 +9852,16 @@
     },
     {
       "id": "cpp.forms.gnu-weak-functions",
-      "title": "Functions with the GNU attribute `weak`",
+      "title": "Functions and objects with the GNU attribute `weak`",
       "chapter_ids": [
         "gnu.c-extensions"
       ],
-      "scope": "Functions with the GNU attribute `weak`. GCC manual, \"Common Function Attributes\". The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "scope": "Functions and mutable objects of a namespace with the GNU attribute `weak`. An object needs a constant initializer. A const object, one that code initializes, a declaration without a definition and an attribute on one of several declarators stay diagnosed. GCC manual, \"Common Function Attributes\". The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
       "tests": [
         "tests/cpp/test_cpp_gnu_weak_functions.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
         "tests/cpp/test_cpp_gnu_weak_functions.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_gnu_weak_functions.py::test_an_ordinary_definition_replaces_a_weak_one",
+        "tests/cpp/test_cpp_gnu_weak_functions.py::test_reference_compiler_replaces_the_weak_definition",
         "tests/cpp/test_cpp_gnu_weak_functions.py::test_valid_forms_are_accepted",
         "tests/cpp/test_cpp_gnu_weak_functions.py::test_reference_compiler_accepts_the_same_forms",
         "tests/cpp/test_cpp_gnu_weak_functions.py::test_invalid_programs_are_rejected"
@@ -9868,19 +9870,23 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e448d82d89f93abc3968d1198d5ab2a8e4e50f80ae24a993ece56f6c26adcafa",
+        "source_revision": "sha256:19dee227a30409f477eda87dfd06db6e6d97b85f9bc302c2f58559d402640496",
         "sources": [
           {
             "path": "pcc/frontends/cpp/gnu_alignment.py",
-            "sha256": "db2cf9cbf2ca6ba92c9bc089039b61fb8ae7dc68af7ddd815bbc74a67fe9b556"
+            "sha256": "e18a198ae843bf1c90682a4b7ba642c5b49dc6e80e5d3fc0d5bc9c6d1f0e33bf"
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "f9552d02435a8dc1347109a4a1a05029facf8cca8103fbe2c99d46cca241d4cb"
+            "sha256": "0949abba2e9e51e1013a73ce24869a7954be1b812dd5a0775f786594a971055c"
           },
           {
             "path": "pcc/frontends/cpp/sema.py",
             "sha256": "10ecdd7dd80588cf0e5a9d0a5736dffe8df8bfb7e76c0f8674f7e1a2da366de4"
+          },
+          {
+            "path": "pcc/frontends/cpp/weak_objects.py",
+            "sha256": "0df7d79f091b02d3c454b57c4fcc74dd646623844277003ad7b84a501c2b08e6"
           }
         ]
       },

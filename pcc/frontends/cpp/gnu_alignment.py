@@ -1,4 +1,4 @@
-"""The GNU attributes that move to the start of a declaration: `aligned` of an object and `weak` of a function.
+"""The GNU attributes that move to the start of a declaration: `aligned` of an object and `weak` of a function or object.
 
 GCC manual, "Common Variable Attributes": `int __attribute__((aligned(16))) x;`
 requests an alignment as `alignas(16) int x;` does, and so does the attribute at
@@ -16,7 +16,7 @@ parser diagnoses it.
 are `struct alignas(16) S {...};`, and the parser reads them so.
 
 `extern "C" void f() __attribute__((weak));` declares what the same attribute at
-the start does. The parser reads it there.
+the start does, and so does `int x __attribute__((weak)) = 1;`. The parser reads it there.
 """
 from pcc.frontends.c.codegen.c_gnu_attributes import INERT
 from pcc.frontends.cpp.specifier_order import CV, WORDS, opening_of, type_start
@@ -53,6 +53,8 @@ def aligned_first(tokens, keywords, make):
                 index += len(specifiers) - 1
             elif _only_weak(result[index:end]):
                 start = _function_start(result, index, end, names)
+                if start is None:
+                    start = _start(result, index, end, names)
                 if start is not None:
                     result[start:end] = [*result[index:end], *result[start:index]]
                     index = end - 1
