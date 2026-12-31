@@ -8,7 +8,8 @@ barrier. A function answers yes or no, with the list of what it did. The questio
 the one of instances; ``below`` and ``beyond``: its tag is below those of the
 program's classes, above them; ``instance``: _ptr_is_instance takes it;
 ``negative`` and ``outside``: the place is before the fields, after them;
-``elsewhere``: the class has another field there than the named one;
+``unlike``: the class has another address there than the method that names a
+field; ``elsewhere``: it has another field there, which only such an address can be;
 ``some_hook`` and ``hooked``: a field of some class, of this one, may have a
 descriptor; ``small``: the value is an immediate; ``some``: it is not NULL;
 ``counted``: it has one more reference. ``recorded``: a method of this name is
@@ -48,7 +49,7 @@ class Other(Event):
     """Something else decides."""
 
 
-def field_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, elsewhere: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool, counted: Bool) -> And[Bool, list[Event]]:
+def field_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, unlike: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool, counted: Bool) -> And[Bool, list[Event]]:
     """``_field_alone``."""
     return (
         (
@@ -57,7 +58,7 @@ def field_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, negative:
                 (
                     Both(False, []) if outside
                     else (
-                        Both(False, []) if elsewhere
+                        Both(False, []) if unlike
                         else (
                             (
                                 Both(False, []) if hooked
@@ -77,7 +78,7 @@ def field_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, negative:
                         else (
                             Both(False, []) if outside
                             else (
-                                Both(False, []) if elsewhere
+                                Both(False, []) if unlike
                                 else (
                                     (
                                         Both(False, []) if hooked
@@ -101,7 +102,7 @@ def field_alone(address: Bool, plain: Bool, below: Bool, beyond: Bool, negative:
     )
 
 
-def field(address: Bool, plain: Bool, below: Bool, negative: Bool, outside: Bool, elsewhere: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool, counted: Bool) -> And[Bool, list[Event]]:
+def field(address: Bool, plain: Bool, below: Bool, negative: Bool, outside: Bool, unlike: Bool, elsewhere: Bool, some_hook: Bool, hooked: Bool, small: Bool, some: Bool, counted: Bool) -> And[Bool, list[Event]]:
     """The read of a field: ``_field_read`` from there."""
     return (
         (
@@ -110,7 +111,7 @@ def field(address: Bool, plain: Bool, below: Bool, negative: Bool, outside: Bool
                 else (
                     Both(False, [Other()]) if outside
                     else (
-                        Both(False, [Other()]) if elsewhere
+                        Both(False, [Other()]) if unlike and elsewhere
                         else (
                             (
                                 Both(False, [Other()]) if hooked
@@ -134,7 +135,7 @@ def field(address: Bool, plain: Bool, below: Bool, negative: Bool, outside: Bool
                     else (
                         Both(False, [Other()]) if outside
                         else (
-                            Both(False, [Other()]) if elsewhere
+                            Both(False, [Other()]) if unlike and elsewhere
                             else (
                                 (
                                     Both(False, [Other()]) if hooked

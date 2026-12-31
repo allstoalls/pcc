@@ -2343,6 +2343,7 @@ class ClassLowering:
         self._field_arr_pool: dict[tuple[str, ...], ir.GlobalVariable] = {}
         # Pool of interned const-char* globals for class/attr names.
         self._cname_pool: dict[str, ir.GlobalVariable] = {}
+        self._field_name_tables: dict[tuple, ir.GlobalVariable] = {}
         # Pool for bases pointer arrays keyed by the tuple of global
         # variable names.
         self._base_arr_pool: dict[tuple[str, ...], ir.GlobalVariable] = {}
@@ -6838,7 +6839,13 @@ class ClassLowering:
         if n_fields == 0:
             field_arr = ir.Constant(_PTR, None)
         else:
-            field_arr = self._field_names_global(tuple(field_names))
+            if self.slots_need_a_name(info):
+                zero = ir.Constant(_I32, 0)
+                field_arr = builder.gep(
+                    self._field_name_table(info, field_names), [zero, zero], inbounds=True, name=self._fresh(".fnames"),
+                )
+            else:
+                field_arr = self._field_names_global(tuple(field_names))
 
         # 3. Base classes array.
         base_values: list[ir.Value] = []
@@ -8398,6 +8405,10 @@ class ClassLowering:
 
         Interned in ``_cname_pool``.
         """
+        zero = ir.Constant(_I32, 0)
+        return self.parent.builder.gep(self._cname_global(s), [zero, zero], inbounds=True)
+
+    def _cname_global(self, s: str) -> ir.GlobalVariable:
         existing = self._cname_pool.get(s)
         if existing is None:
             data = self.parent._utf8_byte_values(s) + [0]
@@ -8412,8 +8423,7 @@ class ClassLowering:
             gv.initializer = ir.Constant(arr_ty, data)
             self._cname_pool[s] = gv
             existing = gv
-        zero = ir.Constant(_I32, 0)
-        return self.parent.builder.gep(existing, [zero, zero], inbounds=True)
+        return existing
 
     def _field_names_global(self, names: tuple[str, ...]) -> ir.Value:
         """Return an i8** pointing at field-name C string pointers.
@@ -8975,10 +8985,40 @@ class ClassLowering:
         return (info is not None and not info.valueclass
                 and not parent._freestanding_module and not parent._runtime_port_module)
 
-    def field_name_ptr(self, attr_name: str) -> ir.Value:
-        """The constant that the class statement gives the runtime for the
-        field too, so the runtime mostly compares two addresses."""
-        return self._cname_ptr(self.private_field_key(attr_name))
+    def field_name_ptr(self, info: ClassInfo, attr_name: str, idx: int) -> ir.Value:
+        """The name of the field in slot ``idx`` of ``info``, at the address
+        that the runtime has for it in the class, so that it mostly compares
+        two addresses."""
+        key = self.private_field_key(attr_name)
+        names = _classgen_effective_field_names(info)
+        if info is not self.parent.current_class or idx >= len(names) or names[idx] != key:
+            return self._cname_ptr(key)
+        builder = self.parent.builder
+        word = builder.gep(
+            self._field_name_table(info, names), [ir.Constant(_I32, 0), ir.Constant(_I32, idx)],
+            inbounds=True, name=self._fresh(".fname.word"),
+        )
+        return builder.load(word, name=self._fresh(".fname"))
+
+    def _field_name_table(self, info: ClassInfo, names: tuple[str, ...]) -> ir.GlobalVariable:
+        """The addresses of the names of the fields of ``info``.
+
+        The class statement gives it to py_class_new, which puts the
+        addresses there that a base has for the same fields: the class may
+        have its base from another module, with constants of its own.
+        """
+        key = (info.name, names)
+        table = self._field_name_tables.get(key)
+        if table is None:
+            arr_ty = ir.ArrayType(_PTR, len(names))
+            table = ir.GlobalVariable(self.parent.module, arr_ty, name=self._fresh(".field_names." + info.name))
+            table.linkage = "internal"
+            words = []
+            for name in names:
+                words.append(self._cname_global(name).bitcast(_PTR))
+            table.initializer = ir.Constant(arr_ty, words)
+            self._field_name_tables[key] = table
+        return table
 
     def _finds_moved_fields(self, info: ClassInfo) -> bool:
         """Whether no method of ``info`` depends on the slots of its fields."""
@@ -9010,7 +9050,7 @@ class ClassLowering:
         if proven and self.slots_need_a_name(info):
             return builder.call(
                 runtime["py_instance_get_field_named"],
-                [receiver, ir.Constant(_I32, idx), self.field_name_ptr(attr_name)],
+                [receiver, ir.Constant(_I32, idx), self.field_name_ptr(info, attr_name, idx)],
                 name=self._fresh(name),
             )
         if proven:
@@ -9099,7 +9139,7 @@ class ClassLowering:
             store = "py_instance_set_field_named" if skips_setattr else "py_instance_assign_field_named"
             return builder.call(
                 runtime[store],
-                [self_val, ir.Constant(_I32, idx), value, self.field_name_ptr(attr_name)],
+                [self_val, ir.Constant(_I32, idx), value, self.field_name_ptr(info, attr_name, idx)],
                 name=self._fresh(f"self.assign.{attr_name}"),
             ), True
         if skips_setattr:

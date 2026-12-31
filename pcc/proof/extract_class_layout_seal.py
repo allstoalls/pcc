@@ -23,7 +23,7 @@ PINS={
     "_instance_storage_slot_count":"b3ac224b09ee9c0b05882d7ff613652276313b86cd2c92191e7c9f49e854f5aa",
  },
  "py_class_create.py":{
-    "py_class_new":"7b145c954e89aa2db0e93c6f2c6998d70ac6a47c3f403cd42cedec8c6ce59119",
+    "py_class_new":"54f6a571a813d0749b2249e64b599630dc9f0d9a565604627604b8c6d03f0291",
     "py_class_mark_valueclass":"02bb766337929766682d5207561a4911c8416b5d65ce0be32e9176c4b387ed8e",
     "py_class_mark_dict_subclass":"00a246c4c77755467dfc932ce269138c054eb1bff4fabecaa4747344d2afa064",
     "_class_mark_builtin_roles":"4c1fd1b5eb2cbd8fb5669e3aef4462a2c24af2d00c14c4b556ef0bb8f3bd162e",

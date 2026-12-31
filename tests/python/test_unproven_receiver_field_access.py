@@ -414,12 +414,15 @@ def test_unproven_receivers_never_use_a_bare_slot(tmp_path, layout):
 
 
 def test_self_keeps_the_slot(tmp_path):
-    body = _functions(tmp_path, _write(tmp_path, "same", ""))["user_main_Box_own"]
+    functions = _functions(tmp_path, _write(tmp_path, "same", ""))
+    body = functions["user_main_Box_own"]
     assert "@py_instance_get_field_named(" in body
     assert "@py_instance_assign_field_named(" in body
     assert "_declared_field(" not in body
-    # The class statement and the method give the runtime one constant for a name.
-    assert "@.class_name." in body and "@.pyattr." not in body
+    # The method loads the names from the table that the class statement gives
+    # the runtime, which puts the addresses of a base there.
+    assert "@.field_names.Box." in body and "@.pyattr." not in body
+    assert any("@.field_names.Box." in text and "@py_class_new(" in text for text in functions.values())
 
 
 def test_private_name_is_the_lexical_one(tmp_path):

@@ -1325,6 +1325,8 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
             _class_construct_input_leave(handles, n_bases)
             return _class_construct_finish(roots, borrowed, 0)
         base_index = base_index + 1
+    if n_fields > 0 and ptr_is_null(field_names) == 0:
+        _share_field_names(bases, n_bases, field_names, n_fields)
     # The class keeps its own copies of its name, bases and field names for
     # its life. type(name, bases, namespace) passes a str's bytes, which die
     # or move with the str.
@@ -3802,6 +3804,30 @@ def _special_open(slots, tokens, handles) -> int:
         return 0
     store_ptr(handles, C_POINTER_SIZE, node)
     return 14
+
+
+def _share_field_names(bases, n_bases: int, field_names, n_fields: int) -> None:
+    """Take the address that a base has for the name of a field into the table
+    of the class statement, whose methods name their fields with it. Those of
+    the base, perhaps of another module, find the same address then in the
+    class of their object (py_class.py: _field_alone). No name is ever freed."""
+    base_index: int = n_bases - 1
+    while base_index >= 0:
+        # The first base last: the methods of the others are the fewer ones.
+        base = pcc_gc_load_ptr(null(), ptr_add(bases, base_index * C_POINTER_SIZE))
+        names = null()
+        count: int = 0
+        if _ptr_is_class(base):
+            names = load_ptr(base, PYCLASSOBJECT_FIELD_NAMES_OFFSET)
+            count = load_i32(base, PYCLASSOBJECT_N_FIELDS_OFFSET)
+        position: int = 0
+        while position < count and position < n_fields:
+            name = load_ptr(names, position * C_POINTER_SIZE)
+            if ptr_eq(name, load_ptr(field_names, position * C_POINTER_SIZE)) == 0:
+                if _strs_eq(name, load_ptr(field_names, position * C_POINTER_SIZE)) != 0:
+                    store_ptr(field_names, position * C_POINTER_SIZE, name)
+            position = position + 1
+        base_index = base_index - 1
 
 
 def _allocate_indexed_field_names(field_names, n_fields: int):

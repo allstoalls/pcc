@@ -3894,7 +3894,7 @@ class CallObjectLoweringMixin:
                         and self.class_lowering.slots_need_a_name(self.current_class)):
                     getter = "py_instance_get_field_named"
                     field = (ir.Constant(_I32, field_index),
-                             self.class_lowering.field_name_ptr(expr.name))
+                             self.class_lowering.field_name_ptr(self.current_class, expr.name, field_index))
                 elif proven:
                     getter = "py_instance_get_field"
                     field = (ir.Constant(_I32, field_index),)

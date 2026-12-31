@@ -2414,7 +2414,7 @@ def _field_store_alone(inst, idx: int, value, name) -> int:
     cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
     if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
         return 0
-    if ptr_is_null(name) == 0 and ptr_eq(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE), name) == 0 and _other_field(cls, idx, name) != 0:
+    if ptr_is_null(name) == 0 and ptr_eq(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE), name) == 0:
         return 0
     seen: int = load_i32(global_addr("pcc_class_store_hooks"), 0)
     # _STORES_MAY_HOOK | _FIELD_MAY_BE_DESCRIPTOR in _class_store_flags(cls)
@@ -6376,14 +6376,15 @@ def _field_alone(inst, idx: int, name):
     if tag != PY_TYPE_INSTANCE and (tag < PY_TYPE_USER_CLASS_START or tag >= PY_TYPE_CEXT_TAG_BASE):
         return null()
     cls = load_ptr(inst, PYINSTANCEOBJECT_CLS_OFFSET)
-    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):
-        return null()
-    if ptr_is_null(name) == 0 and ptr_eq(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), idx * C_POINTER_SIZE), name) == 0 and _other_field(cls, idx, name) != 0:
+    place: int = idx * C_POINTER_SIZE
+    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET) or (
+            ptr_to_int(name) != 0
+            and ptr_to_int(load_ptr(load_ptr(cls, PYCLASSOBJECT_FIELD_NAMES_OFFSET), place)) != ptr_to_int(name)):
         return null()
     # _FIELD_MAY_BE_DESCRIPTOR of some class, early or late
     if (load_i32(global_addr("pcc_class_store_hooks"), 0) & 0x404) != 0 and (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:
         return null()
-    field = load_ptr(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + idx * C_POINTER_SIZE)
+    field = load_ptr(inst, PYINSTANCEOBJECT_FIELDS_OFFSET + place)
     if is_tagged_int(field) != 0 or (ptr_is_null(field) == 0 and pcc_gc_retain_alone(field) != 0):
         return field
     return null()
@@ -6391,20 +6392,18 @@ def _field_alone(inst, idx: int, name):
 
 @c_abi_export("py_instance_get_field")
 def py_instance_get_field(inst, idx: int):
-    alone = _field_alone(inst, idx, null())
-    if ptr_is_null(alone) == 0:
-        return alone
-    # The rest is a function of its own: it has a frame.
-    return _field_read(inst, idx, null())
+    return py_instance_get_field_named(inst, idx, null())
 
 
 @c_abi_export("py_instance_get_field_named")
 def py_instance_get_field_named(inst, idx: int, name):
     """``self.<name>`` in a method of a class that keeps the field in slot
     ``idx``, whatever object ``self`` is."""
+    # _field_alone has one caller, so that it is inlined there.
     alone = _field_alone(inst, idx, name)
     if ptr_is_null(alone) == 0:
         return alone
+    # The rest is a function of its own: it has a frame.
     return _field_read(inst, idx, name)
 
 
@@ -6821,9 +6820,7 @@ def py_instance_assign_field(inst, idx: int, value) -> int:
     """``self.<field idx> = value`` in a method: the class's own
     ``__setattr__``, else a property or other data descriptor of that name,
     else the slot. Negative with an exception."""
-    if _field_store_alone(inst, idx, value, null()) != 0:
-        return 0
-    return _field_assign(inst, idx, value, null())
+    return py_instance_assign_field_named(inst, idx, value, null())
 
 
 @c_abi_export("py_instance_assign_field_named")
@@ -6842,7 +6839,9 @@ def _assign_elsewhere(inst, value, name) -> int:
 
 
 def _field_assign(inst, idx: int, value, name) -> int:
-    if idx < 0 or not _ptr_is_instance(inst):
+    # Asked first: a call. An exit from here without one would make the
+    # outliner take the short way of the caller for a slow path.
+    if not _ptr_is_instance(inst) or idx < 0:
         return _assign_elsewhere(inst, value, name)
     cls = pcc_gc_load_ptr(inst, ptr_add(inst, PYINSTANCEOBJECT_CLS_OFFSET))
     if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):

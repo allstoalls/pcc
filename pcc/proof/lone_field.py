@@ -3,8 +3,9 @@
 ``_field_alone`` leaves out the test that its object is one of the collector's,
 the lock and the atomic counts. ``field_as_before``: when it has the field, it
 has done what ``_field_read`` does, and when it has none, it has done nothing,
-so that goes on. ``only_the_named``: a slot with another field than the one that
-the method named gives no answer on either way. ``entry_as_before``: an answer of
+so that goes on. It does not read the names: the class has the very address of the
+method for the field, or the ordinary way compares the texts. ``only_the_named``: a
+slot with another field than the one that the method named gives no answer on either way. ``entry_as_before``: an answer of
 ``pcc_class_has_native_entry_alone`` is the one of ``py_obj_method_has_native_entry``,
 with the same counts, unless it leaves the question to that.
 
@@ -31,15 +32,15 @@ def right(said: And[Bool, list[Event]], whole: And[Bool, list[Event]]) -> Type:
 
 
 def field_as_before(
-    address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, elsewhere: Bool, some_hook: Bool, hooked: Bool,
-    small: Bool, some: Bool, counted: Bool,
+    address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, unlike: Bool, elsewhere: Bool, some_hook: Bool,
+    hooked: Bool, small: Bool, some: Bool, counted: Bool,
 ) -> right(
-    field_alone(address, plain, below, beyond, negative, outside, elsewhere, some_hook, hooked, small, some, counted),
-    field(address, plain, below, negative, outside, elsewhere, some_hook, hooked, small, some, counted),
+    field_alone(address, plain, below, beyond, negative, outside, unlike, some_hook, hooked, small, some, counted),
+    field(address, plain, below, negative, outside, unlike, elsewhere, some_hook, hooked, small, some, counted),
 ):
     match address, negative, plain, below, beyond, outside:
         case (True, False, True, _, _, False):
-            match elsewhere, some_hook, hooked, small, some, counted:
+            match unlike, some_hook, hooked, small, some, counted:
                 case (True, _, _, _, _, _):
                     return Refl()
                 case (False, True, True, _, _, _):
@@ -61,7 +62,7 @@ def field_as_before(
                 case (False, False, _, False, False, _):
                     return Refl()
         case (True, False, False, False, False, False):
-            match elsewhere, some_hook, hooked, small, some, counted:
+            match unlike, some_hook, hooked, small, some, counted:
                 case (True, _, _, _, _, _):
                     return Refl()
                 case (False, True, True, _, _, _):
@@ -101,7 +102,7 @@ def only_the_named(
     counted: Bool,
 ) -> And[
     Eq[field_alone(address, plain, below, beyond, negative, outside, True, some_hook, hooked, small, some, counted), Both(False, [])],
-    Eq[field(address, plain, below, negative, outside, True, some_hook, hooked, small, some, counted), Both(False, [Other()])],
+    Eq[field(address, plain, below, negative, outside, True, True, some_hook, hooked, small, some, counted), Both(False, [Other()])],
 ]:
     match address, negative, plain, below, beyond, outside:
         case (False, _, _, _, _, _):

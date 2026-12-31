@@ -155,13 +155,13 @@ def counted_as_before(header: Bool, ordinary: Bool, lasting: Bool, dead: Bool) -
 
 
 def assigned_as_before(
-    header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, negative: Bool, declared: Bool, elsewhere: Bool, hooks: Bool,
-    asked: Bool, moved: Bool,
+    header: Bool, plain: Bool, of_a_class: Bool, foreign: Bool, negative: Bool, declared: Bool, unlike: Bool, elsewhere: Bool,
+    hooks: Bool, asked: Bool, moved: Bool,
 ) -> right(
-    assign_alone(header, plain, of_a_class, foreign, negative, declared, elsewhere, hooks, asked, moved),
-    assign(header, plain, of_a_class, negative, declared, elsewhere, hooks, asked, moved),
+    assign_alone(header, plain, of_a_class, foreign, negative, declared, unlike, hooks, asked, moved),
+    assign(header, plain, of_a_class, negative, declared, unlike, elsewhere, hooks, asked, moved),
 ):
-    match header, negative, declared, elsewhere, moved:
+    match header, negative, declared, unlike, moved:
         case (True, False, True, True, _):
             match plain, of_a_class, foreign:
                 case (True, _, _):

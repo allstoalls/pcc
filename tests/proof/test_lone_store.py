@@ -70,7 +70,7 @@ def test_the_proof_checks_with_the_translation():
     (OBJ, "py_incref", "    if pcc_gc_retain_alone(o) != 0:\n        return\n", "    if pcc_gc_retain_alone(o) == 0:\n        return\n"),
     # A hook, a descriptor, a dict with the fields or another class would be passed over.
     (CLASS, "_field_store_alone", "    if ptr_is_null(_instance_fields_dict(inst, cls)) == 0:\n        return 0\n", ""),
-    (CLASS, "_field_store_alone", " and _other_field(cls, idx, name) != 0:\n        return 0", " and idx < 0:\n        return 0"),
+    (CLASS, "_field_store_alone", "idx * C_POINTER_SIZE), name) == 0:\n        return 0", "idx * C_POINTER_SIZE), name) != 0:\n        return 0"),
     (CLASS, "_field_assign", " and _other_field(cls, idx, name) != 0:\n        return _assign_elsewhere(inst, value, name)", " and idx < 0:\n        return _assign_elsewhere(inst, value, name)"),
     (CLASS, "py_instance_assign_field_named", "_field_store_alone(inst, idx, value, name)", "_field_store_alone(inst, idx, value, null())"),
     (CLASS, "_field_store_alone", "if seen != 0 and (", "if seen == 0 and ("),
@@ -85,7 +85,7 @@ def test_the_proof_checks_with_the_translation():
     (OPERATIONS, "_instance_store", "    if refused <= 0:\n        return refused\n", ""),
     (OPERATIONS, "_instance_store", "    if stored <= 0:\n        return stored\n", ""),
     # The ordinary way does more.
-    (CLASS, "_field_assign", "    if idx < 0 or not _ptr", "    pcc_thread_safepoint()\n    if idx < 0 or not _ptr"),
+    (CLASS, "_field_assign", "    if not _ptr", "    pcc_thread_safepoint()\n    if not _ptr"),
 ])
 def test_another_way_is_refused(tmp_path, name, function, old, new):
     with pytest.raises((CheckError, Unsupported)):

@@ -48,13 +48,13 @@ from pcc.proof.runtime import Bool
 
 
 def a_field(
-    address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, elsewhere: Bool, some_hook: Bool, hooked: Bool,
-    small: Bool, some: Bool, counted: Bool,
+    address: Bool, plain: Bool, below: Bool, beyond: Bool, negative: Bool, outside: Bool, unlike: Bool, elsewhere: Bool, some_hook: Bool,
+    hooked: Bool, small: Bool, some: Bool, counted: Bool,
 ) -> right(
-    field_alone(address, plain, below, beyond, negative, outside, elsewhere, some_hook, hooked, small, some, counted),
-    field(address, plain, below, negative, outside, elsewhere, some_hook, hooked, small, some, counted),
+    field_alone(address, plain, below, beyond, negative, outside, unlike, some_hook, hooked, small, some, counted),
+    field(address, plain, below, negative, outside, unlike, elsewhere, some_hook, hooked, small, some, counted),
 ):
-    return field_as_before(address, plain, below, beyond, negative, outside, elsewhere, some_hook, hooked, small, some, counted)
+    return field_as_before(address, plain, below, beyond, negative, outside, unlike, elsewhere, some_hook, hooked, small, some, counted)
 
 
 def another_field(
@@ -62,7 +62,7 @@ def another_field(
     counted: Bool,
 ) -> And[
     Eq[field_alone(address, plain, below, beyond, negative, outside, True, some_hook, hooked, small, some, counted), Both(False, [])],
-    Eq[field(address, plain, below, negative, outside, True, some_hook, hooked, small, some, counted), Both(False, [Other()])],
+    Eq[field(address, plain, below, negative, outside, True, True, some_hook, hooked, small, some, counted), Both(False, [Other()])],
 ]:
     return only_the_named(address, plain, below, beyond, negative, outside, some_hook, hooked, small, some, counted)
 
@@ -92,11 +92,14 @@ def test_the_theorems_say_that_both_ways_do_the_same():
 @pytest.mark.parametrize(("name", "function", "old", "new"), [
     # A value without a reference of its own.
     (CLASSES, "_field_alone", " and pcc_gc_retain_alone(field) != 0", ""),
-    (CLASSES, "_field_alone", "    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET):\n        return null()\n", ""),
+    (CLASSES, "_field_alone", "    if idx >= load_i32(cls, PYCLASSOBJECT_N_FIELDS_OFFSET) or (", "    if ("),
     # A method that another class borrows would take what that class has there.
-    (CLASSES, "_field_alone", " and _other_field(cls, idx, name) != 0:\n        return null()", " and idx < 0:\n        return null()"),
+    (CLASSES, "_field_alone", "FIELD_NAMES_OFFSET), place)) != ptr_to_int(name)", "FIELD_NAMES_OFFSET), place)) == ptr_to_int(name)"),
+    (CLASSES, "_field_alone", "            ptr_to_int(name) != 0\n            and", "            ptr_to_int(name) == 0\n            and"),
     (CLASSES, "_field_read", " and _other_field(cls, idx, name) != 0:\n        return _field_elsewhere(inst, name)", " and idx < 0:\n        return _field_elsewhere(inst, name)"),
     (CLASSES, "py_instance_get_field_named", "_field_alone(inst, idx, name)", "_field_alone(inst, idx, null())"),
+    (CLASSES, "py_instance_get_field_named", "return _field_read(inst, idx, name)", "return _field_read(inst, idx, null())"),
+    (CLASSES, "py_instance_get_field", "py_instance_get_field_named(inst, idx, null())", "py_instance_get_field_named(inst, 0, null())"),
     # A descriptor of a class that the program changed answers for the name.
     (CLASSES, "_field_alone", " and (_class_store_flags(cls) & _FIELD_MAY_BE_DESCRIPTOR) != 0:\n        return null()", " and idx < 0:\n        return null()"),
     # Another thread can take the last reference between the load and the count.
