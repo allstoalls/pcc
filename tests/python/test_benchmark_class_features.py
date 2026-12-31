@@ -32,6 +32,7 @@ ROUND = {
     "python.classes.namespace-special-methods": lambda i: (i + 1 + i % 2) + (i + 3) + (i + 4),
     "python.classes.int-float-subclasses": lambda i: (i + 6) + (2 * i + 1),
     "python.classes.bytes-subclasses": lambda i: i + 2 + (3 + i % 2),
+    "python.classes.complex-subclasses": lambda i: 2 * i + 3 + 2 + 5,
     "python.super.unpack": lambda i: (i + 6) + (i + 8) + 2,
     "python.calls.keyword-only-methods": lambda i: i + 2 + 2 * i + 3 * i,
     "python.calls.new-owner": lambda i: i + 1,

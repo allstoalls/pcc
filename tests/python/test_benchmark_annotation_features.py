@@ -20,6 +20,10 @@ CONTRIBUTIONS = {
     "python.typing.cast-operands": (1, 2),
     "python.typing.generic-runtime": (1, 2),
     "python.typing.namedtuple-fields": (3, 5),
+    "python.typing.bare-container-aliases": (1, 9),
+    "python.typing.structural-imports": (3, 1),
+    "python.typing.class-values-and-container-aliases": (1, 11),
+    "python.typing.private-names": (1, 4),
 }
 
 

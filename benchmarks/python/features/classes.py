@@ -412,6 +412,22 @@ def bytes_subclasses(count: int) -> int:
     return total
 
 
+class Phasor(complex):
+    def turned(self):
+        return self * 1j
+
+
+def complex_subclasses(count: int) -> int:
+    total = 0
+    for i in range(count):
+        value = Phasor(i, 2)
+        value.label = 3
+        total += int(value.real) + int(value.turned().imag) + value.label
+        total += isinstance(value, complex) + (type(value.conjugate()) is complex)
+        total += int(abs(Phasor(3, 4)))
+    return total
+
+
 class Calculator:
     def __init__(self):
         self.calls = 0
@@ -502,6 +518,7 @@ CASES = {
     "python.classes.namespace-special-methods": (namespace_methods, 6592),
     "python.classes.int-float-subclasses": (number_subclasses, 6496),
     "python.classes.bytes-subclasses": (bytes_subclasses, 2368),
+    "python.classes.complex-subclasses": (complex_subclasses, 4672),
     "python.super.unpack": (super_unpack, 5056),
     "python.calls.keyword-only-methods": (keyword_methods, 12224),
     "python.calls.new-owner": (new_owner, 2080),

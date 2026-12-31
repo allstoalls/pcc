@@ -140,6 +140,127 @@ _OPERATIONS = {
         cls = desckinds.Position
         position = cls()
     """),
+    "object-helpers": _loop(24, """
+        items = [i, 1, 2, 3]
+        total += len(objprobe.get_slice(items, 1, 3))
+        objprobe.del_slice(items, 1, 3)
+        total += len(items)
+        numbers = {i}
+        total += objprobe.set_pop(numbers) == i
+        data = bytearray(b"abc")
+        objprobe.resize(data, 2)
+        total += len(data)
+        total += len(objprobe.decode(b"h\\0i\\0", None, -1)[0])
+        total += objprobe.contiguous(data, 0x100, "C")[0] == 97
+        total += len(objprobe.bad_text("%5d")) + len(repr(objprobe.Number(7)))
+    """),
+    "send": _loop(15, """
+        source = steps(5)
+        total += objprobe.send_value(source, None)[1]
+        total += objprobe.send_value(source, 3)[1]
+        status, result = objprobe.send_value(source, None)
+        total += result + (status == "return")
+        source = steps(4)
+        total += objprobe.next_slot(source)[1]
+        objprobe.next_slot(source)
+        total += objprobe.next_slot(source)[1]
+    """, """
+        def steps(result):
+            got = yield 1
+            yield got
+            return result
+    """),
+    "type-tuples": _loop(5, """
+        bases, mro = objprobe.replace_base(Derived, Standard)
+        total += Derived.__bases__ is bases
+        total += Derived.__mro__ is mro
+        total += isinstance(made, Standard)
+        objprobe.replace_base(Derived, objprobe.Stand)
+        total += isinstance(made, objprobe.Stand)
+        total += not isinstance(made, Standard)
+    """, """
+        class Standard:
+            pass
+
+        Derived = objprobe.Derived
+        made = Derived()
+    """),
+    "datetime-layout": _loop(5629, """
+        total += sum(dateprobe.sizes())
+        total += dateprobe.fields(stamp)[0] + dateprobe.fields(moment)[4]
+        total += dateprobe.fields(delta)[1]
+    """, """
+        import datetime  # the extension asks for the module that the program holds
+
+        made = dateprobe.make()
+        stamp, moment, delta = made[1], made[6], made[7]
+    """),
+    "exception-subtypes": _loop(14, """
+        try:
+            statusexc.fail(3, "lost")
+        except Status as error:
+            total += error.code() + len(error.args)
+        try:
+            raise Status(4)
+        except Exception as error:
+            total += error.code()
+        total += statusexc.caught(thrower)
+    """, """
+        Status = statusexc.Status
+
+        def thrower():
+            raise Status(5)
+    """),
+    "spec-bases": _loop(7, """
+        joined = bases.join((bases.Mixin, bases.Left))
+        both = joined()
+        total += both.left() + both.left() + len(joined.__mro__)
+        total += both.who() == "mixin"
+        total += joined.__base__ is bases.Left
+    """),
+    "heap-type-cycles": _loop(4, """
+        first = nodes.Node()
+        second = nodes.Node()
+        first.link(second)
+        second.link(first)
+        del first, second
+        gc.collect()
+        total += sum(nodes.counts())
+    """, "import gc"),
+    "special-methods": _loop(14, """
+        source = counts.count(4)
+        total += aiter(source) is source
+        total += finish(drain(source))
+        total += len("%(a)s" % keyed)
+    """, """
+        async def drain(source):
+            total = 0
+            async for value in source:
+                total += value
+            return total + await anext(source, 4)
+
+        def finish(step):
+            try:
+                step.send(None)
+            except StopIteration as stop:
+                return stop.value
+
+        keyed = counts.Keyed()
+    """),
+    "sys-attributes": _loop(7, """
+        total += sysvalues.value("version_info")[0]
+        total += sysvalues.value("modules")["sysvalues"] is sysvalues
+        total += sysvalues.value("no_such_name") is NotImplemented
+        total += sysvalues.pending()
+    """),
+}
+
+# Test modules with a table of extensions. These features use the named row.
+_ROWS = {
+    "object-helpers": "object_helpers",
+    "send": "object_helpers",
+    "type-tuples": "object_helpers",
+    "exception-subtypes": "statusexc",
 }
 
 _SEPARATE = {
@@ -150,27 +271,32 @@ _SEPARATE = {
 }
 
 
-def _producer(source_file):
-    """Read the C source and the ABI expectations from their existing owner."""
+def _producer(source_file, feature):
+    """Read (module, symbols, digest, C source, program, output) from their existing owner."""
     path = ROOT / source_file
     owner = importlib.import_module(source_file[:-3].replace("/", "."))
     if Path(owner.__file__).resolve() != path or owner.run_native is not probe.run_native:
         raise ValueError(f"unexpected C API producer for {source_file}")
-    calls = [node for node in ast.walk(ast.parse(path.read_bytes()))
-             if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "run_native"]
-    call, = calls
-    name = ast.literal_eval(call.args[1])
-    symbols = tuple(sorted(ast.literal_eval(call.args[5])))
-    if (ast.unparse(call.args[2]) != "EXTENSION" or not symbols
-            or owner.EXTENSION.count("PyInit_" + name + "(") != 1):
+    row = _ROWS.get(feature.removeprefix("python.capi-"))
+    if row is None:
+        calls = [node for node in ast.walk(ast.parse(path.read_bytes()))
+                 if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "run_native"]
+        call, = calls
+        name, source, program, expected, symbols = (
+            getattr(owner, node.id) if isinstance(node, ast.Name) else ast.literal_eval(node)
+            for node in call.args[1:6])
+    elif isinstance(owner.CASES, dict):
+        _, name, symbols = owner.CASES[row]
+        source, program, expected = owner.sources(row)
+    else:
+        (name, source, program, expected, symbols), = [case for case in owner.CASES if case[0] == row]
+    if not symbols or source.count("PyInit_" + name + "(") != 1:
         raise ValueError(f"unrecognized C API probe for {source_file}")
-    expected = (ast.literal_eval(call.args[4]) if isinstance(call.args[4], ast.Constant)
-                else owner.EXPECTED)
-    return owner, name, symbols, hashlib.sha256(owner.EXTENSION.encode()).hexdigest(), expected
+    return name, tuple(sorted(symbols)), hashlib.sha256(source.encode()).hexdigest(), source, program, expected
 
 
 def _extension(feature, source_file, operation, phase="runtime", reason=None):
-    _, module, symbols, digest, _ = _producer(source_file)
+    module, symbols, digest, *_ = _producer(source_file, feature)
     program = expected = None
     if operation is not None:
         body, expected = operation
@@ -217,13 +343,13 @@ def capsule_case() -> Case:
 def _inputs(case):
     if not case.module:
         raise ValueError(case.reason)
-    owner, module, symbols, digest, expected = _producer(case.source_file)
+    module, symbols, digest, source, program, expected = _producer(case.source_file, case.feature)
     if (module, symbols, digest) != (case.module, case.symbols, case.source_sha256):
         raise ValueError(f"changed extension producer for {case.feature}")
     if case.program is None:
-        return owner.EXTENSION, owner.PROGRAM, expected
+        return source, program, expected
     # Exercise reuse, including the cumulative buffer release counter.
-    return owner.EXTENSION, case.program + "\nprint(op(64))\nprint(op(64))\n", f"{case.expected_64}\n" * 2
+    return source, case.program + "\nprint(op(64))\nprint(op(64))\n", f"{case.expected_64}\n" * 2
 
 
 def _site(out):

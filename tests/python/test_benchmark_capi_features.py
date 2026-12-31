@@ -31,8 +31,10 @@ def test_capi_feature_coverage_and_counted_calls():
         if case.module is None:
             continue
         owner = importlib.import_module(case.source_file[:-3].replace("/", "."))
-        assert case.source_sha256 == hashlib.sha256(owner.EXTENSION.encode()).hexdigest()
-        assert f"PyInit_{case.module}(" in owner.EXTENSION
+        texts = {text for text in vars(owner).values() if isinstance(text, str)}
+        texts.update(path.read_text() for path in (capi.ROOT / "tests/python").glob("capi_*_probe.c"))
+        source, = [text for text in texts if f"PyInit_{case.module}(" in text]
+        assert case.source_sha256 == hashlib.sha256(source.encode()).hexdigest()
         assert case.symbols and all(s.startswith("_") for s in case.symbols)
         if case.program is None:
             continue
@@ -47,6 +49,8 @@ def test_capi_feature_coverage_and_counted_calls():
     assert "_PyBuffer_Release" in cases["python.capi-buffer-slots"].symbols
     assert "_PyNumber_MatrixMultiply" in cases["python.capi-matrix-slots"].symbols
     assert "_PyFloat_AsDouble" in cases["python.capi-extension-scalars"].symbols
+    assert "_PySequence_GetSlice" in cases["python.capi-object-helpers"].symbols
+    assert "_PyType_GetSlot" in cases["python.capi-exception-subtypes"].symbols
     assert "_PyCapsule_GetDestructor" in capsule.symbols
 
 

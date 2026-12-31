@@ -6,7 +6,9 @@ mapping. It excludes parsing, type checking and evaluating annotations.
 """
 
 import typing
-from typing import TYPE_CHECKING, Generic, NamedTuple, Protocol, Sequence, TypeVar, cast
+from typing import (
+    TYPE_CHECKING, Callable, Dict, FrozenSet, Generic, List, NamedTuple, Protocol, Sequence, Set, Tuple, TypeVar, cast,
+)
 
 
 if TYPE_CHECKING:
@@ -181,6 +183,87 @@ def namedtuple_fields(count: int) -> int:
     return total
 
 
+def container_sizes(rows: List, names: Dict, tags: Set, fixed: FrozenSet, pair: Tuple) -> int:
+    rows.append(names["a"])
+    tags.add(-1)
+    return rows[-1] + len(rows) + len(tags) + len(fixed) + pair[1]
+
+
+def bare_containers(count: int) -> int:
+    total = 0
+    for i in range(count):
+        total += container_sizes([i], {"a": i}, {i}, frozenset((1, 2)), (0, 3))
+    return total
+
+
+class Window:
+    def __init__(self, start):
+        self.start = start
+
+    def __getitem__(self, index):
+        return self.start + index
+
+
+def add_first(step: Callable, rows: Sequence, record: "Payload") -> int:
+    return step(rows[1], record["value"])
+
+
+def structural_imports(count: int) -> int:
+    """Pass a list, a tuple and an own class where the hint is a bare Sequence."""
+    total = 0
+    for i in range(count):
+        record = {"value": i}
+        total += add_first(lambda a, b: a + b, [0, 1], record)
+        total += add_first(max, (0, i), record)
+        total += add_first(min, Window(i), record)
+    return total
+
+
+Words = set[str]
+converters: tuple[type, ...] = (int, str)
+
+
+def convert(kind: type, value):
+    return kind(value)
+
+
+def distinct(values: Words) -> int:
+    return len(values)
+
+
+def class_values(count: int) -> int:
+    total = 0
+    for i in range(count):
+        number, text = converters
+        total += convert(number, "3") + len(convert(text, 1234)) + number(i)
+        total += number is int
+        total += isinstance(i, converters)
+        total += distinct({"a", text(5), "5"})
+    return total
+
+
+class Form(typing._Final, _root=True):
+    def __init__(self, name):
+        self._name = name
+
+    @typing._tp_cache
+    def __getitem__(self, parameters):
+        return typing._GenericAlias(self, parameters)
+
+
+Both = Form("Both")
+
+
+def private_names(count: int) -> int:
+    total = 0
+    for i in range(count):
+        alias = Both[int, str]
+        total += Both[int, str] is alias
+        total += isinstance(alias, typing._GenericAlias) + isinstance(typing.Optional, typing._SpecialForm)
+        total += alias.__args__[0](i) + (typing._type_check(int, "one type") is int)
+    return total
+
+
 CASES = {
     "python.typing.static-declarations": (static_declarations, 6176),
     "python.typing.protocol-annotations": (protocol_annotations, 6368),
@@ -189,4 +272,8 @@ CASES = {
     "python.typing.cast-operands": (cast_operands, 2144),
     "python.typing.generic-runtime": (generic_runtime, 2144),
     "python.typing.namedtuple-fields": (namedtuple_fields, 6368),
+    "python.typing.bare-container-aliases": (bare_containers, 2592),
+    "python.typing.structural-imports": (structural_imports, 6112),
+    "python.typing.class-values-and-container-aliases": (class_values, 2720),
+    "python.typing.private-names": (private_names, 2272),
 }
