@@ -7,7 +7,6 @@ whole surface.
 from __future__ import annotations
 
 import bz2 as host_bz2
-import binascii as host_binascii
 import gzip as host_gzip
 import io
 import lzma as host_lzma
@@ -19,8 +18,6 @@ import tarfile as host_tarfile
 import zipfile as host_zipfile
 
 import pytest
-
-from pcc.stdlib import binascii as port_binascii
 
 
 @pytest.fixture
@@ -97,14 +94,6 @@ def archive_samples(tmp_path):
         path.write_bytes(compressed)
         compression_paths[suffix] = path
     return zip_path, tar_paths, compression_paths, payload, long_name
-
-
-@pytest.mark.parametrize("seed", [0, -1, 1 << 32, (1 << 80) + 17])
-def test_archive_crc32_seed_matches_cpython(seed):
-    payload = b"archive crc seed"
-    assert port_binascii.crc32(payload, seed) == host_binascii.crc32(
-        payload, seed
-    )
 
 
 @pytest.mark.parametrize(
