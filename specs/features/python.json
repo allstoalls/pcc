@@ -516,6 +516,11 @@
       "id": "capi.spec-bases",
       "title": "Bases of a type made from a PyType_Spec",
       "url": "https://docs.python.org/3.15/c-api/type.html#c.PyType_FromMetaclass"
+    },
+    {
+      "id": "statements.raise",
+      "title": "The raise statement",
+      "url": "https://docs.python.org/3.15/reference/simple_stmts.html#the-raise-statement"
     }
   ],
   "features": [
@@ -4718,6 +4723,34 @@
           {
             "path": "pcc/runtime/py/py_capi_type_runtime.py",
             "sha256": "b9a344ad2ba2e0a03c03e28f17c19018faaf69fa3b93c35a3a12f8c970e02b11"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.statements.raise-class",
+      "title": "Raising a class",
+      "chapter_ids": [
+        "statements.raise"
+      ],
+      "scope": "raise with a class calls the class without arguments, so its __init__ runs, also after from. A call in a raise statement constructs the instance as any other call of the class does. A class that does not derive from BaseException is a TypeError and is not called.",
+      "tests": [
+        "tests/python/test_native_user_exception_attrs.py::test_raising_a_class_calls_it"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:53401deff46e15f9c5a72f08122aeb7c41b6993db100e6d71b49d3a427b7fbb1",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/exception_lowering.py",
+            "sha256": "f145ef105fafa135d9f52b867c17bd2cb89b9ca454ebb129b7dcd8113b6d4081"
+          },
+          {
+            "path": "pcc/runtime/py/py_exc_tls.py",
+            "sha256": "c91cdd02f51190fa5203a3754a43760e93d5b316e3c8f417fec13dfd4a335423"
           }
         ]
       },

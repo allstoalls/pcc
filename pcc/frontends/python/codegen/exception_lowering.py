@@ -1430,23 +1430,12 @@ class ExceptionLoweringMixin:
                     self._try_err_block = previous
                     self._cpy_operand_cleanup_block = saved_cpy
             info = self.class_lowering.classes.get(cls_name)
-            if info is not None and self.class_lowering._class_subclasses_exception(info):
+            if info is not None:
                 # The runtime class call keeps the positional arguments as
                 # ``args`` before __init__ runs (BaseException.__new__) and
                 # binds keywords to __init__, as constructing it anywhere else.
-                return self._emit_slot_call_object(exc_expr, "raise.construct")
-            if info is not None:
-                # Construct the instance properly so the user __init__ runs
-                # (sets instance attrs, and super().__init__ stores the
-                # message/args), then raise that instance. The old
-                # py_exc_new_with_class(cls, args[0]) captured only args[0] as a
-                # message and skipped __init__, losing attributes and
-                # mis-taking a non-message first arg as the message. Keywords
-                # bind to __init__ through the runtime class call.
-                if not exc_expr.kwargs:
-                    return self.class_lowering.emit_instantiate(
-                        cls_name, exc_expr.args, self
-                    )
+                # A base that this program does not define may be a C type,
+                # whose own tp_new has to make the instance.
                 return self._emit_slot_call_object(exc_expr, "raise.construct")
         # ``raise NotImplementedError`` (bare builtin exception name, no
         # call). Instantiate the exception with an empty message.
@@ -1466,21 +1455,8 @@ class ExceptionLoweringMixin:
                     [ir.Constant(_I64, tag), _message_cstr(())],
                     name=self._fresh(f"exc.{cls_name}"),
                 )
-        if isinstance(exc_expr, Name) and exc_expr.ident not in self.env:
-            cls_name = exc_expr.ident
-            info = self.class_lowering.classes.get(cls_name)
-            if info is None:
-                return self._emit_as_object(exc_expr)
-            cls_val = self.builder.load(
-                info.global_var,
-                name=self._fresh(f"exc.ucls.{cls_name}"),
-            )
-            return self.builder.call(
-                self.runtime["py_exc_new_with_class"],
-                [cls_val, _message_cstr(())],
-                name=self._fresh(f"exc.{cls_name}"),
-            )
-        # Fallback: evaluate as an object (e.g. re-raising a bound var).
+        # Any other expression is an exception or a class. The runtime calls a
+        # class that derives from BaseException, so its __init__ runs.
         return self._emit_as_object(exc_expr)
 
     def _raise_value_expr_returns_owned_object(self, exc_expr: Expr) -> bool:
@@ -1498,10 +1474,7 @@ class ExceptionLoweringMixin:
             if self.class_lowering.classes.get(cls_name) is not None:
                 return True
         if isinstance(exc_expr, Name) and exc_expr.ident not in self.env:
-            cls_name = exc_expr.ident
-            if _builtin_exc_tag_or_missing(cls_name) >= 0:
-                return True
-            if self.class_lowering.classes.get(cls_name) is not None:
+            if _builtin_exc_tag_or_missing(exc_expr.ident) >= 0:
                 return True
         return self._expr_returns_owned_object(exc_expr)
 
