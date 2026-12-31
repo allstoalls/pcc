@@ -291,6 +291,8 @@ class TupleViewMemory(TupleMemory):
             'py_obj_hash':lambda a:self.scalar_callback(a,None,'hash'),
             'py_obj_repr':lambda a:self.wrap(self.scalar_callback(a,None,'repr')),
             'py_bool_from_bit':lambda n:bool(n), 'py_int_from_i64':lambda n:n,
+            'py_raise_type_named_error':lambda prefix,obj,suffix:self.raise_error(
+                (3,f'{prefix}{type(self.value(obj)).__name__}{suffix}')),
         })
         names={'_tuple_copy_payload','_tuple_view_not_implemented','_tuple_view_body',
                '_tuple_view_rooted','py_tuple_iter_next','_special_native_instance',
