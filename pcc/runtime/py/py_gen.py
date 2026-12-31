@@ -1176,8 +1176,9 @@ def _gen_resume(gen, value):
     On delegation, a resumed body would only take its
     cells back, step the iterator and save the cells again. While the iterator
     yields it is stepped from here, under a frame record that shows the body
-    where it is suspended. The iterator's end and its error are for the body:
-    it continues at the state after its suspension, with the exception set.
+    where it is suspended; a body without a line stands for C code and has none.
+    The iterator's end and its error are for the body: it continues at the state
+    after its suspension, with the exception set.
 
     The iterator stays in its cell: only a running body changes the cells, and
     the running bit keeps everyone else from running it.
@@ -1186,12 +1187,17 @@ def _gen_resume(gen, value):
     if (state >> 62) != 1 or ((state >> 22) & 0xFFFFF) == 0:
         _set_send_value(gen, value)
         return _gen_run(gen)
-    record = stack_alloc(32)
-    store_ptr(record, 24, gen)
+    line: int = (state >> 42) & 0xFFFFF
+    words = stack_alloc(32)
+    record = null()
+    if line != 0:
+        record = words
+        store_ptr(record, 24, gen)
     entered: int = py_recursion_enter(record, load_ptr(gen, PYGENOBJECT_CODE_OFFSET))
     if entered == 0:
         return null()
-    store_i64(record, 0, (state >> 42) & 0xFFFFF)
+    if line != 0:
+        store_i64(record, 0, line)
     cell: int = ((state >> 22) & 0xFFFFF) - 1
     iterator = load_ptr(gen, PYINLINEGENOBJECT_ITEMS_OFFSET + cell * C_POINTER_SIZE)
     if ptr_is_null(value) != 0 and is_tagged_int(iterator) == 0 and load_i32(iterator, 8) == PY_TYPE_GEN:

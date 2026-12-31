@@ -531,11 +531,12 @@ _PASSES = 1 << (_DELEGATE_SHIFT + _DELEGATE_BITS + _LINE_BITS)
 def _state_word(host, state_id: int, delegate: int = -1, waits: bool = False, yield_layout=None) -> int:
     """What the generator keeps while it is suspended at ``state_id``: the
     state, whether it ``waits`` there, the frame index ``delegate`` of the
-    iterator it waits for, if any, and the line that its frame object shows."""
+    iterator it waits for, if any, and the line that its frame object shows, or
+    0 if it stands for C code, which has no frame."""
     if state_id >> _STATE_BITS or (delegate + 1) >> _DELEGATE_BITS:
         raise L1CodegenError("a generator function suspends in too many places")
     span = host.module.source_span
-    line = int(span.line) if span is not None else 0
+    line = int(span.line) if span is not None and not host._stands_for_c_code() else 0
     line = min(max(line, 0), (1 << _LINE_BITS) - 1)
     if yield_layout is not None:
         from pcc.proof.eqsat_yield import emit
