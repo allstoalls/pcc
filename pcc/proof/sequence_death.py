@@ -1,6 +1,6 @@
 """A tuple or list gives up its items on the short way as it does on the long one.
 
-``_sequence_ends_alone`` takes the last reference to a tuple or a list in a
+``_end_sequence_alone`` takes the last reference to a tuple or a list in a
 process with one thread. From the last item on it gives up an item that
 somebody else has, by its count, and a leaf, whose cell it frees. At another
 item, or wherever it stops, it makes the object as long as what is left and
@@ -81,7 +81,7 @@ def long_way(items: list[Item]) -> list[Event]:
 
 
 def short_way(steps: Nat, items: list[Item]) -> list[Event]:
-    """_sequence_ends_alone, which stops after ``steps`` items or before."""
+    """_end_sequence_alone, which stops after ``steps`` items or before."""
     match steps:
         case 0:
             return long_way(items)

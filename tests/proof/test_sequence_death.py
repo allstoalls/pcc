@@ -33,7 +33,7 @@ def _text(name, file="py_obj.py"):
 
 def test_the_short_way_is_as_modelled():
     """The loop leaves an item as it is or gives it up, and what it leaves has the new length."""
-    assert _text("_sequence_ends_alone")[2:] == [
+    assert _text("_end_sequence_alone")[2:] == [
         "if flags & PY_FLAG_GC_TRACKED != 0:\n    py_gc_untrack(o)",
         "length_at: int = PYTUPLEOBJECT_LEN_OFFSET",
         "items = ptr_add(o, PYTUPLEOBJECT_ITEMS_OFFSET)",
@@ -47,11 +47,11 @@ def test_the_short_way_is_as_modelled():
         "        break\n"
         "    left = pcc_gc_release_nonterminal_alone(items, left - 1)",
         "store_i64(o, length_at, left)",
-        "if left != 0:\n    return 0",
+        "if left != 0:\n    _py_decref_checked_tail(o)\n    return",
         "if tag == PY_TYPE_LIST and ptr_eq(items, ptr_add(o, PYLISTOBJECT_SIZE)) == 0:\n"
         "    store_ptr(o, PYLISTOBJECT_ITEMS_OFFSET, null())\n"
         "    free(items)",
-        "return pcc_allocator_free_live_alone(o)",
+        "if pcc_allocator_free_live_alone(o) == 0:\n    _py_decref_checked_tail(o)",
     ]
 
 
@@ -90,7 +90,7 @@ def test_the_long_way_of_a_tuple_is_as_modelled():
 
 def test_what_the_short_way_asks_first():
     """Somebody who has to hear of the death, or the collector at work, gets the long way."""
-    assert _text("_sequence_ends_alone")[:2] == ["flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)", (
+    assert _text("_end_sequence_alone")[:2] == ["flags: int = load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET)", (
         "if load_i64(o, PYOBJECTHEADER_REFCOUNT_OFFSET) != 1 or flags & (PY_FLAG_IMMORTAL | PY_FLAG_WEAK_REFERENCED | 65536) != 0"
-        " or pcc_gc_frees_unnoted() == 0 or (pcc_gc_defers_last_drops() != 0):\n    return 0"
+        " or pcc_gc_frees_unnoted() == 0 or (pcc_gc_defers_last_drops() != 0):\n    _py_decref_checked_tail(o)\n    return"
     )]

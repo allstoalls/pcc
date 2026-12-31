@@ -2439,11 +2439,17 @@ def _end_alone(o) -> None:
     """_py_decref_checked_tail for the only thread. The last reference to a str,
     an int, a float, a complex or bytes frees its cell at once: the count and the flag of a dead
     object would be on words that the free cell uses for itself.
-    pcc/proof/lone_death.py."""
+    pcc/proof/lone_death.py.
+
+    This is in every function that lets go of a reference. Only the leaf is a
+    call that comes back: with a second one, pcc_gc_store_root_take had more
+    slow paths than outline_slow_paths.py moves out of a function, and each
+    store made a frame."""
     if _leaf_ends_alone(o) != 0:
         return
     tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    if (tag == PY_TYPE_TUPLE or tag == PY_TYPE_LIST) and _sequence_ends_alone(o, tag) != 0:
+    if tag == PY_TYPE_TUPLE or tag == PY_TYPE_LIST:
+        _end_sequence_alone(o, tag)
         return
     _py_decref_checked_tail(o)
 
@@ -2465,9 +2471,9 @@ def _leaf_ends_alone(o) -> int:
     return 0
 
 
-def _sequence_ends_alone(o, tag: int) -> int:
-    """The end of a tuple or a list whose items stay or are leaves, for
-    _end_alone: 1, or 0 where the long way takes it from here.
+def _end_sequence_alone(o, tag: int) -> None:
+    """The end of a tuple or a list, for _end_alone: at once if its items stay
+    or are leaves, or else the long way takes it from here.
 
     From the last item on, the object gives up each that somebody else has or
     that has no end of its own to run. No item can come back or make more
@@ -2482,7 +2488,8 @@ def _sequence_ends_alone(o, tag: int) -> int:
         or pcc_gc_frees_unnoted() == 0
         or pcc_gc_defers_last_drops() != 0
     ):
-        return 0
+        _py_decref_checked_tail(o)
+        return
     if (flags & PY_FLAG_GC_TRACKED) != 0:
         py_gc_untrack(o)
     length_at: int = PYTUPLEOBJECT_LEN_OFFSET
@@ -2499,11 +2506,13 @@ def _sequence_ends_alone(o, tag: int) -> int:
         left = pcc_gc_release_nonterminal_alone(items, left - 1)
     store_i64(o, length_at, left)
     if left != 0:
-        return 0
+        _py_decref_checked_tail(o)
+        return
     if tag == PY_TYPE_LIST and ptr_eq(items, ptr_add(o, PYLISTOBJECT_SIZE)) == 0:
         store_ptr(o, PYLISTOBJECT_ITEMS_OFFSET, null())
         free(items)
-    return pcc_allocator_free_live_alone(o)
+    if pcc_allocator_free_live_alone(o) == 0:
+        _py_decref_checked_tail(o)
 
 
 def _py_incref_checked_tail(o) -> None:

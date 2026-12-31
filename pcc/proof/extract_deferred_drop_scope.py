@@ -27,9 +27,9 @@ FILES = {
         "_py_decref_prepare": "f0459709428cbd9969cfbcbdb2b0dcccda310b39c8262aa359542233756cbc69",
         "_py_decref_checked_tail": "6afe39b6c654ad9c1891595678130e5b2456ad0836165293a45e7ba0980ec700",
         "_release_known_counted": "549c1e1ec6ea1992bf60e74fa375911f6105bb2aab524531c925326cd922edc4",
-        "_end_alone": "24a109a5d5fc96e39c2d95cf7e720416600f98685422c29db6824b9523a127c2",
+        "_end_alone": "c34aac6dc2bc3a78a28593f3f542fd7f2db6c504d05a8e27ca330683e6739166",
         "_leaf_ends_alone": "6c0cd099f83d1293fc58126d38bf8ff599191bac77d1665374f405998fd775c2",
-        "_sequence_ends_alone": "127152c455a0331e2b545d64e8611701cce6486e94205794e434b17bc53842f4",
+        "_end_sequence_alone": "f3c3f85a6e80b8ac5ef16f03eff5674365f5d8bc82d9d9d8f89e7df2c7153c08",
         "_gc_maybe_auto_collect": "0a233ebea4f054e447ceb858feeb8dcd13e7df63d2cac86666450e9c0b477a96",
     },
 }

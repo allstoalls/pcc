@@ -255,7 +255,7 @@ def last(immortal: Bool, taken: Bool) -> And[Bool, list[Event]]:
 
 
 def ends_alone(immortal: Bool, weak: Bool, tracked: Bool, special: Bool, switching: Bool, near: Bool, legacy: Bool, bound: Bool, live: Bool, magazine: Bool, traced: Bool, poisoned: Bool, tag: Tag) -> And[Bool, list[Event]]:
-    """``_end_alone`` for the last reference to an object with such a tag, a tuple or list where ``_sequence_ends_alone`` declines."""
+    """``_end_alone`` for the last reference to an object with such a tag, a tuple or list where ``_end_sequence_alone`` leaves it to the long way."""
     return (
         (
             Both(True, [Whole()]) if immortal or weak or tracked or special

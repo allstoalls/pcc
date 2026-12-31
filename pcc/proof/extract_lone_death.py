@@ -139,9 +139,10 @@ def at_once(functions):
         ast.unparse(ast.parse(f"load_i32(o, PYOBJECTHEADER_FLAGS_OFFSET) & ({kept})")): "(immortal or weak or tracked or special)",
         # The short way of a tuple or list is sequence_death.py; here it declines.
         "tag == PY_TYPE_TUPLE": "is_tuple(tag)", "tag == PY_TYPE_LIST": "is_list(tag)",
-        "_sequence_ends_alone(o, tag)": False,
         **NOTHING_NOTED, **ALONE, **IN_THE_CELL,
-    }, {**GIVES_BACK, "_py_decref_checked_tail(o)": "Whole()"}, quiet=(
+    }, {
+        **GIVES_BACK, "_py_decref_checked_tail(o)": "Whole()", "_end_sequence_alone(o, tag)": "Whole()",
+    }, quiet=(
         "tag: int = load_i32(o, PYOBJECTHEADER_TYPE_TAG_OFFSET)", *CELL_QUIET,
     ), into=("_leaf_ends_alone", "pcc_gc_frees_unnoted", "pcc_allocator_free_live_alone"))
 
@@ -339,7 +340,7 @@ def translate(root=RUNTIME):
          {"None": "True", "'declined'": "False"}),
         ("last", "``_py_decref_checked_tail`` for the last reference to an object with such a tag, as if it had no short way.", still,
          "_py_decref_checked_tail", {"None": "True"}),
-        ("ends_alone", "``_end_alone`` for the last reference to an object with such a tag, a tuple or list where ``_sequence_ends_alone`` declines.", leaf, "_end_alone", {"None": "True"}),
+        ("ends_alone", "``_end_alone`` for the last reference to an object with such a tag, a tuple or list where ``_end_sequence_alone`` leaves it to the long way.", leaf, "_end_alone", {"None": "True"}),
         ("dies_alone", "``pcc_dealloc_alone``.", short, "pcc_dealloc_alone", answers),
         ("dies", "``_finish_dead``, which follows where ``pcc_dealloc_alone`` declines.", whole, "_finish_dead", {"None": "True"}),
         ("item_alone", "One round of ``_release_nonterminal_alone``. No: this item is left to the caller.", alone, "_release_nonterminal_alone",

@@ -3433,6 +3433,15 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
             direct = py_instance_call_borrowed_roots(load_ptr(callable_slot, 0), sources, count, result_slot)
             if direct <= 0:
                 return i64(direct)
+    # The rest is a function of its own: its loop took the registers that
+    # keep the slots above over their calls.
+    return _call_with_tuple_of_roots(callable_slot, receiver_slot, sources, count, result_slot, loaded_method, has_receiver)
+
+
+def _call_with_tuple_of_roots(callable_slot, receiver_slot, sources, count: i64, result_slot, loaded_method: i64,
+                              has_receiver: i64) -> i64:
+    """py_obj_call_vector_borrowed_roots for a callable that takes its
+    arguments in a tuple."""
     args = stack_alloc(2 * C_POINTER_SIZE)
     memset(args, 0, 2 * C_POINTER_SIZE)
     pcc_gc_frame_enter(global_addr("pcc_call_value_roots_map"), args)
