@@ -382,7 +382,8 @@ class BinaryOpLoweringMixin:
             left, right = operands
             first, second, second_expr = (right, left, expr.lhs) if turned else (left, right, expr.rhs)
             if isinstance(expr.lhs, IntLit) and first is left:
-                self.builder.store(*words.pop(0))
+                value, word = words.pop(0)
+                self.builder.store(value, word)
             slow = self._block_for_other_operands("binary.inplace.slow", expr)
             join = self.current_function.append_basic_block(name=self._fresh("binary.inplace.join"))
             fast_result = self._emit_tagged_int_fast_path(

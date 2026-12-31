@@ -48,6 +48,19 @@ def test_compiler_source_literal_calls_fit_the_defined_arities():
     assert widest == []
 
 
+def test_compiler_source_names_each_operand_of_an_instruction():
+    """The number of operands of a builder method is known where the compiler
+    compiles itself: ``self.builder.store(*pair)`` stopped Stage1."""
+    starred = []
+    for path in sorted((repo_root() / "pcc/frontends/python").rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                    and isinstance(node.func.value, ast.Attribute) and node.func.value.attr == "builder"
+                    and any(isinstance(value, ast.Starred) for value in node.args)):
+                starred.append(f"{path.relative_to(repo_root())}:{node.lineno}")
+    assert starred == []
+
+
 def _source_ir(tmp_path, monkeypatch, code):
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_EMIT", "0")
     monkeypatch.setenv("PCC_DIRECT_INDEXED_KERNEL_CAPTURE", "0")
