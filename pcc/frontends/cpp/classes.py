@@ -1861,9 +1861,12 @@ def default_initialize(dtype, coord):
     owner = unqualified(dtype)
     if not isinstance(owner, ClassType):
         raise TypeError("default_initialize requires a class type")
+    from pcc.frontends.cpp.variant_members import constructs_trivially
     pending = [owner.definition]
     while pending:
         current = pending.pop()
+        if constructs_trivially(current):
+            continue
         if current.constructors.overloads:
             raise CppDiagnostic("cpp.unsupported.constructor-subobjects",
                                 "implicit subobject construction requires lifetime integration", coord)

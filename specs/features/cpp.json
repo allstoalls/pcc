@@ -10989,6 +10989,45 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "cpp.forms.union-derived-members",
+      "title": "Unions whose member class has a base",
+      "chapter_ids": [
+        "class.union",
+        "class.ctor"
+      ],
+      "scope": "A union with a member whose class has a base, a member array of such a class, or an anonymous structure around one keeps its implicit default constructor, copies and assignment when the special members of the class are trivial. A member with a constructor that is not trivial still deletes them. Programs run natively on macOS arm64 with owned compile, assemble and link and match a reference compiler. Linux has compile artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_unions_with_derived_members.py::test_programs_compile_to_stable_linux_artifacts",
+        "tests/cpp/test_cpp_unions_with_derived_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_unions_with_derived_members.py::test_reference_compiler_returns_the_same_value"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:5cb867fc938b49f68d77bea44cac691fff82a5043a3b48c6d4a78aeaefe31bb9",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/anonymous_unions.py",
+            "sha256": "ef1726f920b65c85b1aa30a86d138e3d55c4fbda33cf0af2a360b59282fcd12e"
+          },
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "f0191a324b5e693357417bfffd3470d4546debf48a40716b988eb8dc7c36ccb6"
+          },
+          {
+            "path": "pcc/frontends/cpp/implicit_construction.py",
+            "sha256": "6a4d0f05893f10df174a429d9a444f223a533ead6d12be9071a11fd0af7d740e"
+          },
+          {
+            "path": "pcc/frontends/cpp/variant_members.py",
+            "sha256": "d6793b5cd09cdbbc71d727b173274f8e80b0281f53e4593b6d931ef09b86cfbf"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

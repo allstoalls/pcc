@@ -57,7 +57,7 @@ def declare(parser, definition, union, keyword):
         if symbol.name == owner.name:
             raise CppDiagnostic("cpp.class-name-member",
                                 "a member of " + _what(union) + " cannot have the name of the class", symbol.coord)
-        if not union.dtype.is_union and is_class_type(element) and not trivial_special_members(element):
+        if not union.dtype.is_union and is_class_type(element) and not trivial_special_members(element, True):
             raise CppDiagnostic("cpp.unsupported.classes", "a member of an anonymous structure whose class has special "
                                 "members is not implemented", symbol.coord)
         member = Symbol(symbol.name, "member", symbol.coord, dtype=symbol.dtype, c_name=symbol.c_name)

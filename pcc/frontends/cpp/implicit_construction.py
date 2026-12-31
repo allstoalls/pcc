@@ -21,9 +21,10 @@ def _unsupported(coord, message):
 
 
 def needed(dtype):
-    """Whether a member, at any depth, of this class without constructors has one."""
+    """Whether a member, at any depth, of this class without constructors has one that does anything."""
+    from pcc.frontends.cpp.variant_members import constructs_trivially
     definition = unqualified(dtype).definition
-    return not definition.constructors.overloads and any(
+    return not definition.constructors.overloads and not constructs_trivially(definition) and any(
         unqualified(member.dtype).definition.constructors.overloads or needed(member.dtype)
         for member in definition.members if is_class_type(member.dtype))
 

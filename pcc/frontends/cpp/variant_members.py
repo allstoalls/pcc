@@ -64,13 +64,36 @@ def destructor_deleted(definition):
     return definition.dtype.is_union and any([requires_destruction(member.dtype) for member in definition.members])
 
 
+def constructs_trivially(definition):
+    """Whether the default constructor of a complete class is trivial ([class.ctor]/6)."""
+    from pcc.frontends.cpp.classes import element_class
+    if definition.dynamic:
+        return False
+    for constructor in definition.constructors.overloads:
+        defaults = getattr(constructor, "default_arguments", ()) or ()
+        if len(constructor.parameters) != len([default for default in defaults if default is not None]):
+            continue
+        trivial = getattr(constructor, "constructor_trivial", False)
+        if trivial is not None:
+            return trivial and not constructor.constructor_deleted
+        break  # A defaulted one, planned when the class around this one is complete.
+    else:
+        if definition.constructors.overloads:
+            return False
+    if definition.default_constructor_deleted:
+        return False
+    owners = [element_class(part.dtype) for part in [*definition.bases, *definition.members]]
+    return (all([getattr(member, "default_initializer_tokens", None) is None for member in definition.members])
+            and all([owner is None or constructs_trivially(owner.definition) for owner in owners]))
+
+
 def default_constructor_deleted(definition):
     """[class.ctor]/5 for a union without a constructor of its own."""
-    from pcc.frontends.cpp.classes import element_class, trivial_special_members
+    from pcc.frontends.cpp.classes import element_class
     from pcc.frontends.cpp.types import ConstType
     if default_member(definition) is not None:
         return False
     if definition.members and all([isinstance(member.dtype, ConstType) for member in definition.members]):
         return True
-    return any([element_class(member.dtype) is not None and not trivial_special_members(member.dtype)
-                for member in definition.members])
+    owners = [element_class(member.dtype) for member in definition.members]
+    return any([owner is not None and not constructs_trivially(owner.definition) for owner in owners])
