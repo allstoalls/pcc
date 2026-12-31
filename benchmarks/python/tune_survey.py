@@ -112,7 +112,34 @@ def _build(arm):
         staging.rename(source)
 
 
-def freeze(name, archive=None):
+def _inherit_origin(arm, previous):
+    parent = previous / "step-origin"
+    origin = parent.read_text().strip() if parent.exists() else str(previous.resolve())
+    (arm / "step-origin").write_text(origin + "\n")
+
+
+def _seed_steps(arm, previous):
+    """Give the archive builder private copies of its checkable step records."""
+    old = previous / "source/pcc/runtime/build_owned"
+    new = arm / "source/pcc/runtime/build_owned"
+    copied = 0
+    for directory in old.glob("*/*/libpy_runtime_pcc_py.a.objects"):
+        target = new / directory.relative_to(old)
+        target.mkdir(parents=True)
+        for path in directory.iterdir():
+            if path.name.endswith((".step.json", ".o", ".ll")) and path.is_file():
+                if not path.resolve().is_relative_to(previous.resolve()):
+                    raise ValueError("step outside previous arm")
+                shutil.copyfile(path, target / path.name)
+                copied += path.name.endswith(".step.json")
+    if not copied:
+        raise ValueError("no runtime step records in previous arm")
+    # Track common ancestry even through multiple rounds. An incremental
+    # build cannot serve as an independent control for its own ancestor.
+    _inherit_origin(arm, previous)
+
+
+def freeze(name, archive=None, *, reuse_steps=None):
     """Seal HEAD into PCC_PERF_HOME. An omitted archive builds a fresh control.
 
     Invoke under the main checkout's process-tree guard. The isolated build
@@ -120,7 +147,10 @@ def freeze(name, archive=None):
     """
     from scripts import pcc_perf
 
-    if not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]*", name):
+    if archive is not None and reuse_steps is not None:
+        raise ValueError("cannot seed a prebuilt archive")
+    if any(not re.fullmatch("[a-zA-Z0-9][a-zA-Z0-9_.-]*", value)
+           for value in (name, reuse_steps) if value is not None):
         raise ValueError("invalid arm name")
     destination = pcc_perf.arm_dir(name)
     if destination.exists() or destination.is_relative_to(trials.ROOT):
@@ -129,7 +159,11 @@ def freeze(name, archive=None):
     source = arm / "source"
     revision = json.loads((arm / "source.json").read_text())["revision"]
     if archive is None:
+        if reuse_steps is not None:
+            _seed_steps(arm, pcc_perf.arm_dir(reuse_steps))
         archive = _build(arm)
+    elif archive.parent.name == "runtime" and (archive.parent.parent / "source.json").exists():
+        _inherit_origin(arm, archive.parent.parent)
     from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
     from pcc.frontends.python.pipeline_targets import host_target_triple
 

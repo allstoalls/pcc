@@ -372,6 +372,8 @@ def test_seal_binds_runtime_to_frozen_source(tmp_path, monkeypatch):
     arm = tune.tune_survey.freeze("base", runtime)
     assert checked == [(str(arm/"source/pcc/runtime"), str(arm/"runtime/libpy_runtime_pcc_py.a"))]
     assert (arm/"revision").read_text().strip() == "d"*40
+    other = tune.tune_survey.freeze("copy", arm / "runtime/libpy_runtime_pcc_py.a")
+    assert (other / "step-origin").read_text().strip() == str(arm.resolve())
     with pytest.raises(ValueError, match="new arm"):
         tune.tune_survey.freeze("base", runtime)
 
@@ -400,3 +402,24 @@ def test_builds_embed_the_same_path_without_reusing_outputs(monkeypatch, tmp_pat
         else:
             assert tune.tune_survey._build(arm).read_text() == str(tmp_path / ".feature-build")
     assert not (tmp_path / "base/source/new.a").samefile(tmp_path / "control/source/new.a")
+
+
+def test_incremental_arms_copy_only_revalidated_steps(tmp_path):
+    from benchmarks.python.feature_trials import check_independent_steps
+
+    folder = "source/pcc/runtime/build_owned/test/threads/libpy_runtime_pcc_py.a.objects"
+    base, first, second = (tmp_path / name for name in ("base", "first", "second"))
+    (base / folder).mkdir(parents=True)
+    for name in ("a.o", "a.opt.ll", "a.ll", "a.ir.step.json", "a.o.provenance.json", "stale.a"):
+        (base / folder / name).write_text(name)
+    tune.tune_survey._seed_steps(first, base)
+    tune.tune_survey._seed_steps(second, first)
+    assert sorted(p.name for p in (first / folder).iterdir()) == ["a.ir.step.json", "a.ll", "a.o", "a.opt.ll"]
+    (first / folder / "a.o").write_bytes(b"changed")
+    assert (base / folder / "a.o").read_text() == (second / folder / "a.o").read_text() == "a.o"
+    check_independent_steps(dict(base=second, control=tmp_path / "independent"))
+    for other in (base, first):
+        with pytest.raises(ValueError, match="share a runtime step origin"):
+            check_independent_steps(dict(base=second, control=other))
+    with pytest.raises(ValueError, match="invalid arm"):
+        tune.tune_survey.freeze("trial", reuse_steps="../base")

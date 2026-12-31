@@ -26,6 +26,15 @@ def check_controls(paths):
     return digests
 
 
+def check_independent_steps(roots):
+    def origin(arm):
+        path = roots[arm] / "step-origin"
+        return path.read_text().strip() if path.exists() else str(roots[arm].resolve())
+
+    if origin("base") == origin("control"):
+        raise ValueError("base and control share a runtime step origin")
+
+
 def score(samples, batches):
     """Check all answers, including warmups, before calculating any gain."""
     if len(samples) < 6 or any(set(row) != {"cpython", *ARMS} for row in samples):
@@ -163,6 +172,7 @@ def compare(roots, out, group, *, native=False, pairs=5, size=64, batches=128, t
     revisions = {arm: (root / "revision").read_text().strip() for arm, root in roots.items()}
     if revisions["base"] != revisions["control"] or revisions["base"] == revisions["trial"]:
         raise ValueError("need two base builds and a distinct candidate revision")
+    check_independent_steps(roots)
     check_controls(archives)
     compilers = {arm: root / "images/pcc1" for arm, root in roots.items()} if native else {}
     if native:

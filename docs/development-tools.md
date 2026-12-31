@@ -537,6 +537,12 @@ after its checks. Omit `--archive` to build a runtime in the sealed source.
 The control needs its own build. Build both baseline arms under the same
 PCC_PERF_HOME. Tune uses one staging pathname for the independent builds
 because runtime objects contain source filenames. Use unique arm names.
+For another round, `freeze trial2 --reuse-steps trial1` copies only the
+previous IR, objects and step records. The archive builder checks input
+and output hashes, rebuilds stale steps and writes a new archive. Keep two
+independent histories by seeding each control from the preceding control.
+The comparison refuses a base and control with a common step origin.
+Leave the compiler checkout unchanged until the freeze finishes.
 
 ```sh
 uv run --frozen python -m scripts.pcc_tune freeze base

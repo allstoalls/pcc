@@ -378,8 +378,11 @@ def main(argv=None):
     review.set_defaults(action=lambda args: show(_read(args.directory)))
     arm = commands.add_parser("freeze", help="seal HEAD for a feature trial under PCC_PERF_HOME")
     arm.add_argument("name")
-    arm.add_argument("--archive", type=Path, help="use a verified runtime, omit for an independent build")
-    arm.set_defaults(action=lambda args: print(tune_survey.freeze(args.name, args.archive)))
+    source = arm.add_mutually_exclusive_group()
+    source.add_argument("--archive", type=Path, help="use a verified runtime")
+    source.add_argument("--reuse-steps", metavar="ARM", help="revalidate prior object and IR steps in a new build")
+    arm.set_defaults(action=lambda args: print(tune_survey.freeze(
+        args.name, args.archive, reuse_steps=args.reuse_steps)))
     check = commands.add_parser("verify", help="replay an execution report against the 20%% target")
     check.add_argument("report", type=Path)
     check.add_argument("--target", required=True)
