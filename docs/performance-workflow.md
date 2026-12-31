@@ -9,6 +9,12 @@ Start with a [real workload and a reference](design/pcc-self-optimization.md#fin
 Use size and scheduling experiments to choose a hypothesis. Check the
 actual consumer and measure it before claiming a performance change.
 
+When the Python queue is empty, [start a survey](development-tools.md#find-and-revisit-python-bottlenecks).
+After each decision, advance the same campaign on the updated main branch.
+Check the first and previous observations, look into regression alerts and
+select one untried operation. Confirm cumulative gains on sealed programs.
+A framework change, profiling run or wait for the host counts as no optimization round.
+
 ## Decide whether to measure
 
 - Start with the smallest case that can contradict the proposed mechanism.

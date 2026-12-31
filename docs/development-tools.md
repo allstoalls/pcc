@@ -108,6 +108,7 @@ qualified:
 | `scripts/pcc_optimization_calibration.py` | [Check an emit cost estimate](#check-an-emit-cost-estimate) against held-out modules using existing fixed-input replay receipts. |
 | `scripts/pcc_optimization_schedule.py` | [Model a Stage2 priority order](#model-a-stage2-priority-order) and check it against a separate chain without launching workers. |
 | `scripts/pcc_optimization_plan.py` | [Search and replay a mem2reg size plan](#search-and-replay-a-mem2reg-size-plan) or [refine a pass sequence](#refine-a-compiler-policy-over-several-rounds) on trusted Darwin arm64 input. |
+| `scripts/pcc_tune.py` | [Find and revisit Python bottlenecks](#find-and-revisit-python-bottlenecks), track shared costs and regressions, seal feature arms and recheck paired results. |
 | `scripts/pcc_optimization_trials.py` | [Compare and replay performance trials](#compare-and-replay-performance-trials) for sealed handlers, HTTP servers and indexed emission. Check the full cold pair separately. |
 | `scripts/pcc_explain_cache.py` | Why a cache entry missed. First stop for "it rebuilt everything again". |
 | `scripts/pcc_explain_fallback.py` | Why a module needed the libpython fallback. |
@@ -488,6 +489,78 @@ Keep the same option and round limit during replay. Read `history` in
 refers to a row in `trials`. Row zero is the reference. Only a strictly
 smaller code section with matching program behavior can replace it.
 Omitting both round options keeps the original single-budget experiment.
+
+## Find and revisit Python bottlenecks
+
+Start [PCC Tune](../scripts/pcc_tune.py) with a fresh campaign directory.
+The first survey needs no proposed changes. Run `advance`, `scan`, `freeze`
+and feature comparisons under the [shared process-tree guard](validation-workflow.md#heavy-builds-timing-and-bootstrap).
+Only the coordinating session measures. Use a clean checkout, a matching
+runtime archive and a separate output directory on each invocation.
+
+```sh
+uv run --frozen python -m scripts.pcc_tune advance --campaign "$CAMPAIGN" --archive "$ARCHIVE"
+uv run --frozen python -m scripts.pcc_tune review "$CAMPAIGN/$REVISION"
+```
+
+The default panel covers containers, numbers, object protocols, operations
+and library calls. Use repeated `--group` arguments to set the panel at the
+start. Keep the same workload sources, interpreter, machine and settings.
+`scan --out DIR` produces a standalone survey. `advance` records each new
+HEAD in `history.json` only after checking answers, build identities and
+profiles. A repeat of the same HEAD reads the existing observation. A failed
+attempt leaves its files in place. The next attempt uses a fresh directory.
+
+- `costs.json` contains the raw feature observations at 64, 256 and 1,024.
+  `survey.json` ranks excess ns per operation at the largest size among
+  cases slower than CPython at two or more sizes. Its `next` is the first
+  untried operation. Review the linked `history` before proposing a change.
+  Search by mechanism and path as well. Similar work can have other names.
+- On macOS the top three untried operations get an exact-process sample.
+  Set `--profiles N` to change this, or use zero for timing diagnostics alone.
+  `shared.families` classifies each self sample once by leaf name.
+  `shared.symbols` shows the same weights by function. Inspect caller paths
+  in the folded stacks and verify the cause in source. Never sum the views.
+  The ceilings assume all the sampled work could be removed, with equal
+  iteration counts for each feature. They cannot predict application speed.
+- `previous` and `cumulative` compare with the preceding revision and the
+  first revision. A rise in both native time and time relative to CPython
+  above 5% and the combined sample spreads flags a possible regression.
+  The report lists commits, files and related ideas. The highest ranked
+  flagged operation also gets a sample when profiling is enabled.
+  `sampled_edits` matches edited function names to observed frames.
+  The paths suggest checks. Confirm causality with a separate paired trial.
+
+For a paired test set `PCC_PERF_HOME` outside the checkout. Run the first
+two commands at the baseline commit, then the third at the candidate commit
+after its checks. Omit `--archive` to build a runtime in the sealed source.
+The control needs its own build. Use unique names for every arm.
+
+```sh
+uv run --frozen python -m scripts.pcc_tune freeze base --archive "$ARCHIVE"
+uv run --frozen python -m scripts.pcc_tune freeze control
+uv run --frozen python -m scripts.pcc_tune freeze trial --archive "$TRIAL_ARCHIVE"
+arms="$PCC_PERF_HOME/arms"
+uv run --frozen python -m benchmarks.python.feature_trials \\
+    --base "$arms/base" --control "$arms/control" --trial "$arms/trial" \\
+    --out "$RUN" --group "$GROUP" --feature "$FEATURE" --target "$FEATURE" --pairs 5
+uv run --frozen python -m scripts.pcc_tune verify "$RUN/report.json" --target "$FEATURE"
+```
+
+`verify` recalculates the order, eligible samples, wins, control noise and
+results from the report. It executes no recorded commands. It returns 0 for
+a target gain of at least 20% at the largest size with no resolved losses,
+2 for a completed comparison below that bar. Invalid evidence raises an error.
+The printed `attempt` fits the [candidate record](#record-a-performance-idea).
+Review semantics, proof, instruction checks and input identities separately.
+Keep partial results out of selection. To verify the cumulative effect,
+repeat with the original base and independent control against the latest
+arm, using the same workload. Give all the resulting `report.json` paths to
+`uv run --frozen python -m scripts.pcc_tune cumulative FILE ...`.
+It checks each series and requires common end points, compiler and runtime
+identities. It reports per-operation regressions and unresolved cases.
+The sum prices one iteration of each operation. It is a descriptive total
+for that mix. Do not add percentage changes across rounds.
 
 ## Record a performance idea
 
