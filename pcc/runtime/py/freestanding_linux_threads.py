@@ -12,7 +12,8 @@ from pcc.unsafe import (
     global_addr, load_i8, load_i32, load_i64, load_ptr, store_i32, store_i64, store_ptr,
     atomic_load_i32, atomic_store_i32, atomic_cas_i32, atomic_rmw_i32,
     atomic_rmw_i64, function_addr, call_ptr1, syscall6, target_platform_machine,
-    stack_alloc, clock_gettime, define_thread_local_ptr_null, ptr_to_int,
+    stack_alloc, clock_gettime, define_global_ptr_null, define_thread_local_ptr_null,
+    ptr_to_int,
 )
 
 __pcc_freestanding__ = True
@@ -51,6 +52,10 @@ def dispose(record: c_ptr) -> None:
 define_thread_local_ptr_null("pcc_linux_thread_record")
 
 
+# What pthread_self returns in the program's first thread, once there is another one.
+define_global_ptr_null("pcc_linux_first_thread")
+
+
 @c_abi_typed_export("pthread_self", "ptr", ())
 def pthread_self() -> c_ptr:
     record = load_ptr(global_addr("pcc_linux_thread_record"), 0)
@@ -66,6 +71,23 @@ def pthread_equal(left: c_ptr, right: c_ptr) -> i64:
 @c_abi_export("pcc_linux_thread_is_created")
 def is_created() -> i64:
     return 0 if ptr_is_null(load_ptr(global_addr("pcc_linux_thread_record"), 0)) else 1
+
+
+@c_abi_typed_export("pthread_kill", "i32", ("ptr", "i32"))
+def pthread_kill(thread: c_ptr, number: i64) -> i64:
+    """0 or an errno. A signal to a thread that has ended and is not yet joined does nothing."""
+    if number < 0 or number > 64:
+        return 22
+    process: i64 = syscall6(172 if arm64() else 39, 0, 0, 0, 0, 0, 0)
+    if ptr_to_int(thread) == ptr_to_int(pthread_self()):
+        tid: i64 = syscall6(178 if arm64() else 186, 0, 0, 0, 0, 0, 0)
+    elif ptr_to_int(thread) == ptr_to_int(load_ptr(global_addr("pcc_linux_first_thread"), 0)):
+        tid = process
+    else:
+        tid = atomic_load_i32(thread, 0, "acquire")
+        if tid == 0:
+            return 0
+    return 0 - syscall6(131 if arm64() else 234, process, tid, number, 0, 0, 0)
 
 
 @c_abi_export("pcc_linux_thread_entry")
@@ -117,6 +139,8 @@ def pthread_create(output: c_ptr, attrs: c_ptr, function: c_ptr, argument: c_ptr
     store_ptr(record, 56, function)
     store_ptr(record, 64, argument)
     store_i64(record, 72, 2)
+    if is_created() == 0 and ptr_is_null(load_ptr(global_addr("pcc_linux_first_thread"), 0)):
+        store_ptr(global_addr("pcc_linux_first_thread"), 0, pthread_self())
     # Before a second thread can exist (freestanding_process_threads.py).
     store_i32(global_addr("pcc_counts_alone"), 0, 0)
     store_i32(global_addr("pcc_sole_thread"), 0, -1)

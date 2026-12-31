@@ -239,6 +239,10 @@ int sigaction(int signum, const struct sigaction *act, struct sigaction *oldact)
 int sigsuspend(const sigset_t *sigmask);
 int kill(pid_t pid, int sig);
 int raise(int sig);
+#if !defined(_WIN32)
+int pthread_kill(pthread_t thread, int sig);
+int pthread_sigmask(int how, const sigset_t *set, sigset_t *oldset);
+#endif
 void (*signal(int sig, void (*func)(int)))(int);
 
 #endif

@@ -7863,23 +7863,24 @@
         "csetjmp.syn",
         "posix.headers"
       ],
-      "scope": "<setjmp.h>, <csetjmp> and <sys/select.h>, the types of <ucontext.h> and <sys/ucontext.h>, and the DNS constants of <arpa/nameser.h>, with the layouts of macOS arm64 and of glibc on x86-64 and arm64. C and C++ share the files. The owned Mach-O linker takes setjmp, longjmp and pselect from the platform. getcontext and its relatives, and sigaltstack on Linux, are not declared. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "scope": "<setjmp.h>, <csetjmp> and <sys/select.h>, the types of <ucontext.h> and <sys/ucontext.h>, and the DNS constants of <arpa/nameser.h>, with the layouts of macOS arm64 and of glibc on x86-64 and arm64. C and C++ share the files. <signal.h> declares pthread_kill, which is part of pcc's own library on Linux. The owned Mach-O linker takes setjmp, longjmp and pselect from the platform. getcontext and its relatives, and sigaltstack on Linux, are not declared. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
       "tests": [
         "tests/cpp/test_cpp_jump_and_context_headers.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
         "tests/cpp/test_cpp_jump_and_context_headers.py::test_reference_compiler_returns_the_same_value",
         "tests/cpp/test_cpp_jump_and_context_headers.py::test_invalid_programs_are_rejected",
         "tests/cpp/test_cpp_jump_and_context_headers.py::test_layouts_in_both_languages",
-        "tests/cpp/test_cpp_jump_and_context_headers.py::test_the_platform_has_the_same_layouts"
+        "tests/cpp/test_cpp_jump_and_context_headers.py::test_the_platform_has_the_same_layouts",
+        "tests/cpp/test_cpp_thread_and_system_headers.py::test_programs_run_natively_with_owned_compile_assemble_and_link"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:fe20cd527822f193de1e1a1193cd9ed71472fbfab11e5508cb1bf1742e6e7e3f",
+        "source_revision": "sha256:ba85ce5e63b6f9db38f3acb3d165f6d9dde36b499d0c1a5bc82852ad3ebcb052",
         "sources": [
           {
             "path": "pcc/backend/darwin_platform_abi.py",
-            "sha256": "6ddbd3fbd64e32430ba0d964dfd6f8f6914c34d6e6b11481a36de78b7cd55fd5"
+            "sha256": "093b753c6e3c6f7684ad32cd5742e6554d54b66157b8e7f1b5448e29570e4533"
           },
           {
             "path": "pcc/include/common/__pcc_fd_set.h",
@@ -7906,12 +7907,16 @@
             "sha256": "6b058034db96818f03ed2fb6dbbf94d1890a7a08ef16740caea9cc1bb7c44a72"
           },
           {
+            "path": "pcc/include/cpp/__pcc_pthread_t.h",
+            "sha256": "260e30dd2658110a890907a2668b205032788818e85da9a9651e771a507e5807"
+          },
+          {
             "path": "pcc/include/cpp/csetjmp",
             "sha256": "42d5adbf09ea70b3e9f12a87c90916c0da203606d4bfdacb199e691e6435d086"
           },
           {
             "path": "pcc/include/cpp/signal.h",
-            "sha256": "5ac853ecff410c93d6477f8cf7b7e57375846a5e7eda8623de3bab5d9b6a1f0b"
+            "sha256": "5e2daec9339751f76e2840a73cc4a793705049617a31bf57e9ffed5fae01bab9"
           }
         ]
       },

@@ -9,17 +9,15 @@
 
 #include <__pcc_clock.h>
 #include <__pcc_pthread.h>
+#include <__pcc_pthread_t.h>
 
 #if defined(__APPLE__)
-typedef struct _opaque_pthread_t *pthread_t;
 #define _PCC_COND_SIGNATURE 0x3CB0B1BB
 #define _PCC_ONLINE_PROCESSORS 58
 #elif defined(_WIN32)
-typedef void *pthread_t;
 #define _PCC_COND_SIGNATURE 0
 #define _PCC_ONLINE_PROCESSORS 84
 #else
-typedef unsigned long pthread_t;
 #define _PCC_COND_SIGNATURE 0
 #define _PCC_ONLINE_PROCESSORS 84
 #endif

@@ -13,7 +13,8 @@ from tests.cpp.darwin_execution import (
 from tests.cpp.owned_execution import TRAPPING_LIBRARY, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
-LIBRARY = TRAPPING_LIBRARY
+LIBRARY = TRAPPING_LIBRARY + ''.join('.globl %s\n%s:\n  ud2\n' % (name, name) for name in (
+    'gethostname', 'pthread_equal', 'pthread_kill', 'strlen', 'usleep'))
 PROGRAMS = (
     ('first-look', 741552866, r'''
 #include <csignal>
@@ -129,6 +130,26 @@ void last() { std::_Exit(0); } void f() noexcept { throw 1; }
 int cpp_test_entry() { std::terminate_handler old = std::set_terminate(last); int r = std::get_terminate() == last;
   std::set_terminate(old); r += std::get_terminate() == old; r += 10 * (std::set_terminate(nullptr) == old);
   return r; }
+'''),
+    ('signals-to-threads', 935714436, r'''
+#include <signal.h>
+#include <unistd.h>
+#include <pthread.h>
+#include <csignal>
+#include <cstring>
+#include <cerrno>
+''' + RECORDER + r'''
+static volatile sig_atomic_t hits; static pthread_t seen; static volatile int go;
+static void on(int) { hits = hits + 1; seen = pthread_self(); }
+static void *wait(void *main) { int r = pthread_kill(*static_cast<pthread_t *>(main), SIGUSR2); while (!go) usleep(1000); return reinterpret_cast<void *>(static_cast<long>(r)); }
+int cpp_test_entry() {
+  struct sigaction a; memset(&a, 0, sizeof a); a.sa_handler = on; sigaction(SIGUSR1, &a, nullptr); sigaction(SIGUSR2, &a, nullptr);
+  pthread_t self = pthread_self(), other; int own = pthread_kill(self, SIGUSR1); bool here = hits == 1 && pthread_equal(seen, self);
+  pthread_create(&other, nullptr, wait, &self); while (hits < 2) usleep(1000); bool main = pthread_equal(seen, self);
+  int sent = pthread_kill(other, SIGUSR1); while (hits < 3) usleep(1000); bool there = pthread_equal(seen, other);
+  int bad = pthread_kill(self, 1000) == EINVAL, probe = pthread_kill(other, 0); go = 1; void *result; pthread_join(other, &result);
+  char name[256], cut[2]; int got = gethostname(name, sizeof name); bool filled = strlen(name) > 0;
+  printf("%d %d %d %d %d %d %d %d %d %d\n", own, here, main, sent, there, bad, probe, result == nullptr, got, filled); return recorded(); }
 '''),
 )
 

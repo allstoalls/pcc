@@ -406,13 +406,14 @@
       "tests": [
         "tests/c/test_system_header_layouts.py",
         "tests/c/test_linux_header_abi.py",
-        "tests/c/test_errno_numbers.py"
+        "tests/c/test_errno_numbers.py",
+        "tests/c/test_common_c_library_functions.py::test_signals_reach_one_thread_and_the_host_has_a_name"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:827ad97603543349c715dcd5bc8de591efcee833c4373063e6953f662b36a255",
+        "source_revision": "sha256:1c31e8c468c20af9a90685c45a55154aa56b167675c1e3c9280a6c281a0b1237",
         "sources": [
           {
             "path": "pcc/include/common/__pcc_declarations.h",
@@ -552,7 +553,7 @@
           },
           {
             "path": "pcc/include/common/unistd.h",
-            "sha256": "c9a88e1e6094975d4062b27f58263a88dd866045b8404070a32cc2910031b272"
+            "sha256": "e10d28fa7158989216a610aa6025296addd1e02a44ece74373fbd38bf7fc7f21"
           }
         ]
       },

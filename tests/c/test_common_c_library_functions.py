@@ -89,6 +89,54 @@ int main(void) {
 
 
 @pytest.mark.pcc_gate(platforms=("linux", "darwin"))
+def test_signals_reach_one_thread_and_the_host_has_a_name():
+    program = """
+#include <errno.h>
+#include <pthread.h>
+#include <signal.h>
+#include <string.h>
+#include <unistd.h>
+static volatile int hits, go;
+static pthread_t seen, first;
+static void on(int number) { seen = pthread_self(); hits++; }
+static void *other(void *unused) {
+    long sent = pthread_kill(first, SIGUSR2);
+    while (!go) usleep(1000);
+    return (void *)sent;
+}
+int main(void) {
+    char name[256], cut[2];
+    struct sigaction action;
+    sigset_t blocked, before;
+    pthread_t thread;
+    void *result;
+    memset(&action, 0, sizeof action);
+    action.sa_handler = on;
+    sigaction(SIGUSR1, &action, 0);
+    sigaction(SIGUSR2, &action, 0);
+    first = pthread_self();
+    if (pthread_kill(first, SIGUSR1) != 0 || hits != 1 || !pthread_equal(seen, first)) return 1;
+    if (pthread_create(&thread, 0, other, 0) != 0) return 2;
+    while (hits < 2) usleep(1000);
+    if (!pthread_equal(seen, first)) return 3;
+    if (pthread_kill(thread, SIGUSR1) != 0) return 4;
+    while (hits < 3) usleep(1000);
+    if (!pthread_equal(seen, thread)) return 5;
+    if (pthread_kill(first, 1000) != EINVAL || pthread_kill(thread, 0) != 0) return 6;
+    go = 1;
+    if (pthread_join(thread, &result) != 0 || result != 0) return 7;
+    sigemptyset(&blocked);
+    sigaddset(&blocked, SIGUSR1);
+    if (pthread_sigmask(SIG_BLOCK, &blocked, &before) != 0 || pthread_kill(first, SIGUSR1) != 0 || hits != 3) return 8;
+    if (pthread_sigmask(SIG_SETMASK, &before, 0) != 0 || hits != 4) return 9;
+    if (gethostname(name, sizeof name) != 0 || strlen(name) == 0) return 10;
+    return 42;
+}
+"""
+    assert CEvaluator().evaluate(program, optimize=False) == 42
+
+
+@pytest.mark.pcc_gate(platforms=("linux", "darwin"))
 def test_file_calls_report_the_same_file(tmp_path):
     program = """
 #include <errno.h>

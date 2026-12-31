@@ -26,7 +26,7 @@ _NAMES = """
     fgets fileno flock floor floorf fma fmaf fmax fmaxf fmin fminf fmod fmodf fnmatch fopen fork
     fprintf fputc fputs fputwc fputws fread free freopen frexp frexpf fscanf fseek fseeko fsetpos
     fstat fsync ftell ftello ftruncate fwrite getauxval getc getchar getcwd getdelim getentropy
-    getenv geteuid getgid getline getpagesize getpeername getpid getpwuid getrlimit getrusage
+    getenv geteuid getgid gethostname getline getpagesize getpeername getpid getpwuid getrlimit getrusage
     getsockname getsockopt gettimeofday getuid gmtime gmtime_r htonl htons hypot hypotf if_indextoname
     if_nametoindex ilogb ilogbf
     imaxabs in6addr_any in6addr_loopback index inet_addr inet_aton inet_ntoa inet_ntop inet_pton
@@ -40,7 +40,7 @@ _NAMES = """
     nanosleep nearbyint nearbyintf nextafter nextafterf ntohl ntohs open opendir pclose perror pipe
     poll popen posix_memalign pow powf pread printf pthread_cond_broadcast pthread_cond_destroy
     pthread_cond_init pthread_cond_signal pthread_cond_timedwait pthread_cond_wait pthread_create
-    pthread_detach pthread_equal pthread_getspecific pthread_join pthread_key_create
+    pthread_detach pthread_equal pthread_getspecific pthread_join pthread_key_create pthread_kill
     pthread_key_delete pthread_mutex_destroy pthread_mutex_init pthread_mutex_lock
     pthread_mutex_trylock pthread_mutex_unlock pthread_once pthread_rwlock_destroy
     pthread_rwlock_init pthread_rwlock_rdlock pthread_rwlock_tryrdlock pthread_rwlock_trywrlock

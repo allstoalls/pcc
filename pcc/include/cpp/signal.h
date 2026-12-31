@@ -5,6 +5,7 @@
 #ifndef _PCC_CXX_SIGNAL_H
 #define _PCC_CXX_SIGNAL_H
 #include <sys/types.h>
+#include <__pcc_pthread_t.h>
 using sig_atomic_t = int;
 using __pcc_signal_handler = void (*)(int);
 #define SIG_DFL ((__pcc_signal_handler)0)
@@ -173,6 +174,9 @@ int sigdelset(sigset_t *, int) _PCC_SIGNAL_NOEXCEPT;
 int sigismember(const sigset_t *, int) _PCC_SIGNAL_NOEXCEPT;
 int sigprocmask(int, const sigset_t *, sigset_t *) _PCC_SIGNAL_NOEXCEPT;
 int pthread_sigmask(int, const sigset_t *, sigset_t *) _PCC_SIGNAL_NOEXCEPT;
+#ifndef _WIN32
+int pthread_kill(pthread_t, int) _PCC_SIGNAL_NOEXCEPT;
+#endif
 int sigpending(sigset_t *) _PCC_SIGNAL_NOEXCEPT;
 #ifdef __APPLE__
 int sigaltstack(const stack_t *, stack_t *);

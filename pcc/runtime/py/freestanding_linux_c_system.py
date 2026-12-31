@@ -81,6 +81,22 @@ def uname(names: c_ptr) -> i64:
     return status(kernel(63, ptr_to_int(names), 0, 0, 0, 0, 0))
 
 
+@c_abi_typed_export("gethostname", "i32", ("ptr", "u64"))
+def gethostname(name: c_ptr, size: i64) -> i64:
+    """uname's node name. A name that does not fit is cut, and reported, as glibc does."""
+    names = stack_alloc(390)
+    if uname(names) != 0:
+        return -1
+    node = ptr_add(names, 65)
+    needed: i64 = strlen(node) + 1
+    fits: bool = size < 0 or needed <= size
+    memcpy(name, node, needed if fits else size)
+    if fits:
+        return 0
+    set_errno(36)
+    return -1
+
+
 @c_abi_typed_export("ioctl", "i32", ("i32", "i64"))
 @c_abi_variadic_export("ioctl")
 def ioctl(descriptor: i64, request: i64) -> i64:
