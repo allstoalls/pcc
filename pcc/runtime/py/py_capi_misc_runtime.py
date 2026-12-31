@@ -470,6 +470,7 @@ py_class_new_builtin = extern("py_class_new_builtin", (c_ptr, c_ptr, c_int64, c_
 PyLong_FromLong = extern("PyLong_FromLong", (c_int64,), c_ptr)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_int64)
+py_module_attr_get = extern("py_module_attr_get", (c_ptr, c_ptr), c_ptr)
 
 
 @c_abi_typed_export("PyUnicode_Format", "ptr", ("ptr", "ptr"))
@@ -493,28 +494,45 @@ def _sys_flags_class() -> c_ptr:
     return cls
 
 
+def _borrowed_module_value(module_name, name) -> c_ptr:
+    """The BORROWED value of an attribute of a module of this program, or
+    NULL without an exception. A pending exception stays."""
+    slots = stack_alloc(_EVAL_COUNT * C_POINTER_SIZE)
+    memset(slots, 0, _EVAL_COUNT * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_capi_eval_owned_map"), slots)
+    error = ptr_add(slots, _EVAL_ERROR * C_POINTER_SIZE)
+    py_tls_exc_swap_slot(error)
+    module = ptr_add(slots, _EVAL_MODULE * C_POINTER_SIZE)
+    found = ptr_add(slots, _EVAL_FUNCTION * C_POINTER_SIZE)
+    store_ptr(module, 0, py_linked_module_import(module_name))
+    if not ptr_is_null(load_ptr(module, 0)):
+        if load_i8(name, 0) == 95 and load_i8(name, 1) == 95:
+            # A module object has __class__ and __doc__ of its own.
+            store_ptr(found, 0, py_module_attr_get(module_name, name))
+        else:
+            store_ptr(found, 0, py_obj_getattr(load_ptr(module, 0), name))
+    # The module's own cell keeps the value. Drop the reference from the
+    # lookup while the module and the error are rooted.
+    value = load_ptr(found, 0)
+    pcc_gc_store_root(found, null())
+    pcc_gc_store_root(module, null())
+    py_clear_exception()
+    py_tls_exc_swap_slot(error)
+    pcc_gc_frame_leave(slots)
+    return value
+
+
 @c_abi_typed_export("PySys_GetObject", "ptr", ("ptr",))
 def PySys_GetObject(name) -> c_ptr:
     if ptr_is_null(name):
         return null()
     if _cstr_eq(name, cstr("_getframe")) != 0:
-        # PySys_GetObject borrows the module's reference and preserves any
-        # raised exception, even if the module is unavailable.
-        slots = stack_alloc(_EVAL_COUNT * C_POINTER_SIZE)
-        memset(slots, 0, _EVAL_COUNT * C_POINTER_SIZE)
-        pcc_gc_frame_enter(global_addr("pcc_capi_eval_owned_map"), slots)
-        error = ptr_add(slots, _EVAL_ERROR * C_POINTER_SIZE)
-        py_tls_exc_swap_slot(error)
-        _eval_lookup(slots, cstr("getframe"))
-        # A compiled module attribute is a stable cell. Drop the new
-        # reference from getattr while the module and error are rooted.
-        reader = load_ptr(slots, _EVAL_FUNCTION * C_POINTER_SIZE)
-        pcc_gc_store_root(ptr_add(slots, _EVAL_FUNCTION * C_POINTER_SIZE), null())
-        pcc_gc_store_root(ptr_add(slots, _EVAL_MODULE * C_POINTER_SIZE), null())
-        py_clear_exception()
-        py_tls_exc_swap_slot(error)
-        pcc_gc_frame_leave(slots)
-        return reader
+        return _borrowed_module_value(cstr("_pcc_eval"), cstr("getframe"))
+    # The closure links sys.py for an extension that writes one of its names
+    # (pipeline_dependency_closure.py).
+    value = _borrowed_module_value(cstr("sys"), name)
+    if not ptr_is_null(value):
+        return value
     if _cstr_eq(name, cstr("flags")) != 0:
         flags = global_addr("pcc_capi_sys_flags")
         current = load_ptr(flags, 0)

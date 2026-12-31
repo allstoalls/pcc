@@ -536,6 +536,11 @@
       "id": "capi.async-structs",
       "title": "Async object structures",
       "url": "https://docs.python.org/3.15/c-api/typeobj.html#async-object-structures"
+    },
+    {
+      "id": "capi.sys",
+      "title": "C API: System Functions",
+      "url": "https://docs.python.org/3.15/c-api/sys.html#c.PySys_GetObject"
     }
   ],
   "features": [
@@ -5022,6 +5027,36 @@
           {
             "path": "pcc/runtime/py/py_format_runtime.py",
             "sha256": "cc467d189b8dc60e55ffb1d8e512b463ab7af57a49528f3edd1d677d4f503e20"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-sys-attributes",
+      "title": "PySys_GetObject",
+      "chapter_ids": [
+        "capi.sys"
+      ],
+      "scope": "PySys_GetObject gives a C extension a borrowed reference to any attribute that the owned sys module has, and NULL without an exception for other names. A pending exception stays. An extension that writes the name of a sys attribute links the module and the parts that hold the rare names, also when the Python source does not import sys. PySys_SetObject and PySys_GetAttr are not provided. A C extension and its program match CPython on macOS arm64. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/python/test_capi_sys_object.py::test_an_extension_that_names_a_sys_attribute_links_it",
+        "tests/python/test_capi_sys_object.py::test_cpython_reference",
+        "tests/python/test_capi_sys_object.py::test_native_program"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a7b3c092a1799ad7aeda9f8c4f0ab6857e271df9e0912ac4745c089ea0adafb1",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_dependency_closure.py",
+            "sha256": "e9165f8e9843fd061a1c22c8dfb4bcefa2787169eee78ac0352f3dedb67488fa"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_misc_runtime.py",
+            "sha256": "f58b7cc6d4b930acab90c7d5aa47e4326afacf30cb69abf72a5c3dd74bc4eb8e"
           }
         ]
       },

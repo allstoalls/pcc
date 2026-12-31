@@ -2345,6 +2345,53 @@ def _admit_native_extension_stdlib_port(
     return True
 
 
+def _admit_builtin_module_port(
+    module_name: str,
+    ordered_srcs: list[str],
+    ordered_mods: list[str],
+    seen: dict[str, str],
+) -> None:
+    """Add the port of a module that the compiler otherwise lowers by name."""
+    provider = _locate_native_stdlib_module_source(module_name)
+    if provider is None:
+        return
+    provider = str(os.path.abspath(provider))
+    seen[module_name] = provider
+    ordered_srcs.append(provider)
+    ordered_mods.append(module_name)
+
+
+def _sys_providers_of_names(names: set[str]) -> list[str]:
+    """The modules that hold the ``sys`` attributes among ``names``, which an
+    extension passes to PySys_GetObject: ``sys`` itself, and those that its
+    ``__getattr__`` reads."""
+    provider = _locate_native_stdlib_module_source("sys")
+    if provider is None:
+        return []
+    targets: list[str] = []
+    for owner, name, target in _NAMED_PROVIDER_EDGES:
+        if owner == "sys" and name.lstrip(".") in names and target not in targets:
+            targets.append(target)
+    if targets or not names.isdisjoint(_module_lookup.look("bound names", provider, _names_bound_at_the_margin)):
+        return ["sys"] + targets
+    return []
+
+
+def _names_bound_at_the_margin(path: str) -> frozenset[str]:
+    """What the unindented statements of a source file define or assign."""
+    names: list[str] = []
+    with open(path, "r", encoding="utf-8") as f:
+        for line in f:
+            words = line.split()
+            if len(words) < 2 or line[0].isspace():
+                continue
+            if words[0] in ("def", "class"):
+                names.append(words[1].split("(")[0].rstrip(":"))
+            elif words[1] == "=" or words[0].endswith(":"):
+                names.append(words[0].rstrip(":"))
+    return frozenset(names)
+
+
 def _expand_native_extension_module_object_ports(
     ordered_srcs: list[str],
     ordered_mods: list[str],
@@ -2402,12 +2449,7 @@ def _expand_native_extension_module_object_ports(
                             c_string_names = _native_extension_c_string_names(extension_path)
                         if module_name not in c_string_names:
                             continue
-                    provider = _locate_native_stdlib_module_source("builtins")
-                    if provider is not None:
-                        provider = str(os.path.abspath(provider))
-                        seen["builtins"] = provider
-                        ordered_srcs.append(provider)
-                        ordered_mods.append("builtins")
+                    _admit_builtin_module_port("builtins", ordered_srcs, ordered_mods, seen)
                 continue
             # An extension can compile source without a Python eval/exec
             # expression in its importer. Include the same owned parser.
@@ -2417,6 +2459,9 @@ def _expand_native_extension_module_object_ports(
                 if module_name in ("PySys_GetObject", "_PySys_GetObject"):
                     if c_string_names is None:
                         c_string_names = _native_extension_c_string_names(extension_path)
+                    for provider_name in _sys_providers_of_names(c_string_names):
+                        if provider_name not in seen:
+                            _admit_builtin_module_port(provider_name, ordered_srcs, ordered_mods, seen)
                     if "_getframe" not in c_string_names:
                         continue
                 if "_pcc_eval" not in seen:
