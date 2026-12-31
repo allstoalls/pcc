@@ -297,7 +297,7 @@ def _is_kind(o, tag: int) -> int:
 @c_abi_typed_export("pcc_capi_exception_str", "ptr", ("ptr",))
 def pcc_capi_exception_str(o) -> c_ptr:
     family: int = py_exc_member_family(o)
-    if family != 14 and family != 20 and family != 49:
+    if family != 14 and family != 20 and family != 49 and family < 58:
         family = 4 if _is_kind(o, 4) != 0 else 0  # KeyError shows the repr of its key
     return py_exc_family_str(o, family)
 

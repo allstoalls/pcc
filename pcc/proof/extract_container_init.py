@@ -37,6 +37,8 @@ def quick(functions):
     return Ways(functions, {
         "_tag_of(method) != PY_TYPE_FUNC": "(not initializer)",
         "ptr_is_null(descriptor) != 0 or load_i64(descriptor, _DESCRIPTOR_FORMALS) != _MEMBER_FORMALS": "(not initializer)",
+        # The __init__ of an exception class has a proof of its own, exception_init.py.
+        "number >= _OF_EXCEPTION": False,
         "number >= _OF_FROZENSET or number % _OWNER_BLOCK != _INIT": "(not initializer)",
         "ptr_is_null(args)": False, "ptr_is_null(receiver)": "within", f"{QUICK}: count == 0": "empty", "count > 1": "(not few)",
         "_tag_of(keywords) != PY_TYPE_DICT or py_dict_len(keywords) == 0": "(not named)",

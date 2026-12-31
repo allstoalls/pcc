@@ -1325,7 +1325,7 @@ class ExceptionLoweringMixin:
                 # The ordinary slot-call route preserves every operand and
                 # shares construction with aliases and first-class classes.
                 return self._emit_slot_call_object(exc_expr, "exc.os")
-            if tag == 58 or tag == 59:  # Decode/encode errors have five-field constructors.
+            if 58 <= tag <= 60:  # The unicode errors check their arguments.
                 cls = self.builder.call(
                     self.runtime["py_exc_builtin_class"], [ir.Constant(_I64, tag)],
                     name=self._fresh("exc.unicode.class"),
@@ -1442,7 +1442,7 @@ class ExceptionLoweringMixin:
         if isinstance(exc_expr, Name) and exc_expr.ident not in self.env:
             cls_name = exc_expr.ident
             tag = _builtin_exc_tag_or_missing(cls_name)
-            if tag == 59:
+            if 58 <= tag <= 60:
                 # A bare class raise must still validate its constructor,
                 # then propagate the resulting TypeError before py_raise.
                 return self._build_exception_value(Call(

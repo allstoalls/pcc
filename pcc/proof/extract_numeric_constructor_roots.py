@@ -9,8 +9,8 @@ the lookup, with the instance in its root (_direct_assigned_init).
 py_obj_call_vector_borrowed_roots also asks pcc_inherited_member_call_roots, which
 leaves a constructor and an initializer of the program alone: neither has a member
 descriptor of list, dict, set, frozenset, tuple or str. It then answers 1 and has done
-nothing. The __init__ of list, dict and set has one, and container_init.py says what
-that call does.
+nothing. The __init__ of list, dict, set and the builtin exception classes has one, and
+container_init.py and exception_init.py say what that call does.
 _direct_allocator_call makes the same events for the __new__ of a container's class:
 its last step is the initializer of the program, or no event of a root when the
 container's own runs. _direct_container_call has the events from Value on, with the
@@ -44,7 +44,7 @@ PINS={
  'py_obj_ops_dispatch.py':{'_constructed_class':'e1ca6c74f098265619727078c50171aa3c35fe66e066d26fd60c82ed7e0d5125'},
  'py_class_create.py':{'py_obj_call_vector_borrowed_roots':'3f1fc2cf31cdf51f95170e8fde0212ca65046392daf051b7b2e333ae68186ed5',
                        '_call_with_tuple_of_roots':'f0a108c8ba36bc89cf048ea1088f8999015f89d6228ab6fb4a1fe39aaa8e6269'},
- 'py_inherited_members.py':{'pcc_inherited_member_call_roots':'6f81b9c363aa6b6f3d016ce21a0fbb4304d2e3db0cafeacb096b6c4303e08e36'},
+ 'py_inherited_members.py':{'pcc_inherited_member_call_roots':'48e046f41c271c4692a86c9b37c1e5e70fb282feaf756d0e2bc4a4c27153f6eb'},
  'py_func.py':{'py_func_try_vector_call_method_roots':'c5a1772a24b3e8f774944db579ab260ada227cd604cc0cb51872a055d71d0b8c',
                '_vector_call_bound':'ab08c90b438a42547c5b083b4fd6081d423f771d0f2e5c16975415a1398d40eb'},
  'py_obj.py':{'pcc_gc_store_root':'ce5d1fca4d51121bc65c304d8c96f1a16b2d8d8739c4ae449dc26c13cbc876df',

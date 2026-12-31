@@ -365,6 +365,10 @@ py_file_getattr = extern("py_file_getattr", (c_ptr, c_ptr), c_ptr)
 py_file_store = extern("py_file_store", (c_ptr, c_ptr, c_ptr), c_int64)
 py_unicode_decode_error_new = extern("py_unicode_decode_error_new", (c_ptr,), c_ptr)
 py_unicode_encode_error_new = extern("py_unicode_encode_error_new", (c_ptr,), c_ptr)
+py_unicode_translate_error_new = extern("py_unicode_translate_error_new", (c_ptr,), c_ptr)
+py_unicode_error_ensure_record = extern("py_unicode_error_ensure_record", (c_ptr, c_int64), c_int64)
+py_unicode_error_init = extern("py_unicode_error_init", (c_ptr, c_int64, c_ptr), c_int64)
+py_unicode_error_member = extern("py_unicode_error_member", (c_ptr,), c_int64)
 py_unicode_error_get_field = extern("py_unicode_error_get_field", (c_ptr, c_int64), c_ptr)
 py_unicode_error_set_field = extern("py_unicode_error_set_field", (c_ptr, c_int64, c_ptr), c_int64)
 py_os_error_get_field = extern("py_os_error_get_field", (c_ptr, c_int64), c_ptr)
@@ -7219,7 +7223,7 @@ def _py_obj_getattr_impl(o, name, fallback):
         elif os_field > 0 and _is_os_error(o) != 0:
             return _os_error_field(o, os_field, fallback)
         if (load_i32(o, 12) & PY_FLAG_EXC_UNICODE_PAYLOAD) != 0:
-            field: int = _unicode_error_attribute_index(name)
+            field: int = py_unicode_error_member(name)
             if field >= 0:
                 return py_unicode_error_get_field(o, field)
         result = null()
@@ -7309,6 +7313,8 @@ def py_exc_state_attr(exc, name):
         if family == 14 and py_os_error_member(name) == 5:
             py_raise_owned(py_exc_new(6, name))
             return null()
+        if family >= 58 and (py_unicode_error_member(name) == 3 or py_unicode_error_member(name) == 4):
+            return py_int_from_i64(0)
         result = global_load_ptr("py_None")
         py_incref(result)
         return result
@@ -7652,22 +7658,6 @@ def _probe_attribute(o, text) -> int:
     return -1
 
 
-def _unicode_error_attribute_index(name) -> int:
-    if strcmp(name, cstr("args")) == 0:
-        return 0
-    if strcmp(name, cstr("encoding")) == 0:
-        return 1
-    if strcmp(name, cstr("object")) == 0:
-        return 2
-    if strcmp(name, cstr("start")) == 0:
-        return 3
-    if strcmp(name, cstr("end")) == 0:
-        return 4
-    if strcmp(name, cstr("reason")) == 0:
-        return 5
-    return -1
-
-
 def _is_os_error(o) -> int:
     # A live OSError subclass guarantees its canonical base class was cached.
     # Read it without lazy class construction while operands are borrowed.
@@ -7787,6 +7777,8 @@ def _exc_member_get(o, name, family: int, from_arguments: int):
     ``from_arguments`` one not set is what the class's __init__ makes of the
     arguments: ImportError's msg, StopIteration's value, SystemExit's code
     and SyntaxError's members."""
+    if family >= 58:
+        return py_unicode_error_get_field(o, py_unicode_error_member(name))
     if family == 8 or family == 53:
         value = pcc_gc_load_ptr(o, ptr_add(o, 72))
         if ptr_is_null(value) == 0:
@@ -7967,6 +7959,8 @@ def _exc_init_slots(slots, family: int) -> int:
     if family == 14:
         # The state holds the fields, args among them.
         return py_os_error_init(_exc_init_state(slots), load_ptr(slots, _EXC_INIT_ARGS * C_POINTER_SIZE))
+    if family >= 58:
+        return py_unicode_error_init(_exc_init_state(slots), family, load_ptr(slots, _EXC_INIT_ARGS * C_POINTER_SIZE))
     rc = py_exc_state_setattr(load_ptr(slots, _EXC_INIT_RECEIVER * C_POINTER_SIZE), cstr("args"),
                               load_ptr(slots, _EXC_INIT_ARGS * C_POINTER_SIZE))
     if rc == 0 and (family == 20 or family == 6 or family == 10):
@@ -8007,6 +8001,10 @@ def _exc_member_store(o, name, v, family: int) -> int:
             v = global_load_ptr("py_None")
         pcc_gc_store_ptr(o, ptr_add(o, 72), v)
         return 0
+    if family >= 58:
+        if py_unicode_error_ensure_record(o, family) != 0:
+            return -1
+        return py_unicode_error_set_field(o, py_unicode_error_member(name), v)
     members = py_exc_members(o, 1)
     if ptr_is_null(members) != 0:
         return -1
@@ -8135,11 +8133,6 @@ def pcc_obj_setattr_by_record(o, name, v, site) -> int:
         os_field: int = _os_error_attribute_index(name)
         if os_field >= 0 and _is_os_error(o) != 0:
             return py_os_error_set_field(o, os_field, v)
-
-    if tag == PY_TYPE_EXC and (load_i32(o, 12) & PY_FLAG_EXC_UNICODE_PAYLOAD) != 0:
-        field: int = _unicode_error_attribute_index(name)
-        if field >= 0:
-            return py_unicode_error_set_field(o, field, v)
 
     if tag == PY_TYPE_EXC:
         state_rc: int = py_exc_state_setattr(o, name, v)
@@ -8500,6 +8493,8 @@ def _builtin_exception_call(cls, args, nargs: int):
         return py_unicode_decode_error_new(args)
     if exception_tag == 59:
         return py_unicode_encode_error_new(args)
+    if exception_tag == 60:
+        return py_unicode_translate_error_new(args)
     if nargs == 0:
         return py_exc_new_with_class(cls, null())
     e = py_exc_new_with_class(cls, null())

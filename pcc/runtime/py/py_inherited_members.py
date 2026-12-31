@@ -35,6 +35,7 @@ pcc_container_subclass_init = extern(
     "pcc_container_subclass_init", (c_int64, c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 pcc_class_instance_builtin_payload_slot = extern(
     "pcc_class_instance_builtin_payload_slot", (c_ptr, c_ptr), c_ptr)
+pcc_exception_keep = extern("pcc_exception_keep", (c_ptr, c_ptr, c_int64), c_int64)
 pcc_dict_copy_of_receiver = extern("pcc_dict_copy_of_receiver", (c_ptr, c_ptr), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
@@ -61,7 +62,10 @@ py_dict_take = extern("py_dict_take", (c_ptr, c_ptr), c_ptr)
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
 py_dict_view_new = extern("py_dict_view_new", (c_ptr, c_int64), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_exc_init = extern("py_exc_init", (c_ptr, c_int64, c_ptr, c_ptr), c_int64)
+py_exc_member_family = extern("py_exc_member_family", (c_ptr,), c_int64)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
+py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
 py_func_set_vector_entry = extern("py_func_set_vector_entry", (c_ptr, c_ptr), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
@@ -106,6 +110,7 @@ py_tuple_index_range = extern("py_tuple_index_range", (c_ptr, c_ptr, c_ptr, c_pt
 py_tuple_iter_new = extern("py_tuple_iter_new", (c_ptr,), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
+py_tuple_of_values = extern("py_tuple_of_values", (c_ptr, c_int64, c_int64), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 
 # As in py_func: a function's words, and those of its vector descriptor.
@@ -131,7 +136,10 @@ _OF_SET = 96
 _OF_FROZENSET = 128
 _OF_TUPLE = 160
 _OF_STR = 192
-define_global_null_ptr_array("pcc_inherited_member_descriptors", 448)
+# The last block has the __init__ of the builtin exception classes with one of
+# their own, by the tag of the class.
+_OF_EXCEPTION = 224
+define_global_null_ptr_array("pcc_inherited_member_descriptors", 576)
 
 _LEN = 1
 _ITER = 2
@@ -203,7 +211,10 @@ def _owner_block(tag: int) -> int:
 @c_abi_export("pcc_inherited_member_note")
 def pcc_inherited_member_note(function, tag: int, operation: int) -> None:
     """``function`` is ``operation`` of the builtin type with ``tag``."""
-    number: int = _owner_block(tag) + operation
+    _note_number(function, _owner_block(tag) + operation)
+
+
+def _note_number(function, number: int) -> None:
     descriptor = ptr_add(global_addr("pcc_inherited_member_descriptors"), number * 2 * C_POINTER_SIZE)
     store_i64(descriptor, _DESCRIPTOR_OPERATION, number)
     store_i64(descriptor, _DESCRIPTOR_FORMALS, _MEMBER_FORMALS)
@@ -300,7 +311,7 @@ def _set_operation_name(operation: int):
     return null()
 
 
-def _note_operation(namespace, tag: int, operation: int, name) -> int:
+def _note_operation(namespace, number: int, name) -> int:
     key = py_str_new(name, strlen(name))
     if ptr_is_null(key) != 0:
         return -1
@@ -309,9 +320,16 @@ def _note_operation(namespace, tag: int, operation: int, name) -> int:
     if ptr_is_null(member) != 0:
         # A set has no __getitem__, a frozenset nothing that changes it.
         return -1 if py_err_occurred() != 0 else 0
-    pcc_inherited_member_note(member, tag, operation)
+    _note_number(member, number)
     py_decref(member)
     return 0
+
+
+@c_abi_export("pcc_inherited_initializer_note")
+def pcc_inherited_initializer_note(namespace, tag: int) -> int:
+    """Note the ``__init__``, if there is one, in the native ``namespace`` of
+    the builtin exception class with ``tag``. 0, or -1 with the exception."""
+    return _note_operation(namespace, _OF_EXCEPTION + tag, cstr("__init__"))
 
 
 @c_abi_export("pcc_inherited_members_note")
@@ -329,8 +347,8 @@ def pcc_inherited_members_note(namespace, tag: int) -> int:
         else:
             name = _set_operation_name(operation)
         if ptr_is_null(name) != 0:
-            return _note_operation(namespace, tag, _INIT, cstr("__init__"))
-        if _note_operation(namespace, tag, operation, name) != 0:
+            return _note_operation(namespace, _owner_block(tag) + _INIT, cstr("__init__"))
+        if _note_operation(namespace, _owner_block(tag) + operation, name) != 0:
             return -1
         operation = operation + 1
     return 0
@@ -637,10 +655,82 @@ def _init_call(number: int, receiver, argument, keywords, result_slot) -> int:
     return _answer_none(result_slot)
 
 
+# More arguments take the ordinary call.
+_EXCEPTION_VALUES = 8
+
+
+def _exception_init_call(family: int, receiver, values, count: int, args, keywords, result_slot) -> int:
+    """The ``__init__`` of the builtin exception class with the tag
+    ``family``, with the ``count`` arguments at ``values``. ``args`` is their
+    tuple, which the exception then keeps, or NULL, and ``keywords`` a dict
+    that is not empty or NULL. pcc/proof/exception_init.py."""
+    if count > _EXCEPTION_VALUES or ptr_is_null(py_exc_state(receiver)) != 0:
+        return 1
+    if family == 0:
+        if ptr_is_null(keywords) == 0:
+            return 1
+        if count < 2:
+            if pcc_exception_keep(receiver, load_ptr(values, 0) if count != 0 else null(), 0) != 0:
+                return 1
+            return _answer_none(result_slot)
+    elif py_exc_member_family(receiver) != family:
+        return 1
+    made = null()
+    if ptr_is_null(args) != 0:
+        made = py_tuple_new(0) if count == 0 else py_tuple_of_values(values, count, 0)
+        if ptr_is_null(made) != 0:
+            return -1
+        args = made
+    if family == 0:
+        status: int = pcc_exception_keep(receiver, args, 1)
+    else:
+        status = py_exc_init(receiver, family, args, keywords)
+    if ptr_is_null(made) == 0:
+        py_decref(made)
+    if status != 0:
+        return status
+    return _answer_none(result_slot)
+
+
+def _exception_init_given(family: int, receiver, args, keywords, result_slot) -> int:
+    """_exception_init_call with the operands of pcc_inherited_init_call."""
+    count: int = 0
+    values = null()
+    if ptr_is_null(args) == 0:
+        count = py_tuple_len(args)
+        values = ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET)
+    if ptr_is_null(receiver) != 0:
+        if count == 0:
+            return 1
+        receiver = load_ptr(values, 0)
+        values = ptr_add(values, C_POINTER_SIZE)
+        count = count - 1
+        args = null()
+    if _tag_of(keywords) != PY_TYPE_DICT or py_dict_len(keywords) == 0:
+        keywords = null()
+    return _exception_init_call(family, receiver, values, count, args, keywords, result_slot)
+
+
+def _exception_init_roots(family: int, receiver, sources, count: int, result_slot) -> int:
+    """_exception_init_call with the roots of the arguments."""
+    if count > _EXCEPTION_VALUES:
+        return 1
+    values = stack_alloc(_EXCEPTION_VALUES * C_POINTER_SIZE)
+    index: int = 0
+    while index < count:
+        value = load_ptr(load_ptr(sources, index * C_POINTER_SIZE), 0)
+        if ptr_is_null(value) != 0:
+            return 1
+        store_ptr(values, index * C_POINTER_SIZE, value)
+        index = index + 1
+    return _exception_init_call(family, receiver, values, count, null(), null(), result_slot)
+
+
 @c_abi_export("pcc_inherited_init_call")
 def pcc_inherited_init_call(method, receiver, args, keywords, result_slot) -> int:
     """``method(receiver, *args, **keywords)`` when ``method`` is the
-    ``__init__`` of list, dict or set, with the answers of the calls above.
+    ``__init__`` of list, dict, set or a builtin exception class, with the
+    answers of the calls above.
 
     ``args`` is a tuple or NULL, and has the receiver too when ``receiver``
     is NULL. ``keywords`` is a dict, None or NULL. The caller owns them all.
@@ -651,6 +741,8 @@ def pcc_inherited_init_call(method, receiver, args, keywords, result_slot) -> in
     if ptr_is_null(descriptor) != 0 or load_i64(descriptor, _DESCRIPTOR_FORMALS) != _MEMBER_FORMALS:
         return 1
     number: int = load_i64(descriptor, _DESCRIPTOR_OPERATION)
+    if number >= _OF_EXCEPTION:
+        return _exception_init_given(number - _OF_EXCEPTION, receiver, args, keywords, result_slot)
     if number >= _OF_FROZENSET or number % _OWNER_BLOCK != _INIT:
         return 1
     count: int = 0
@@ -726,9 +818,14 @@ def pcc_inherited_member_call_roots(method, receiver_slot, sources, count: i64, 
         receiver_slot = load_ptr(sources, 0)
         sources = ptr_add(sources, C_POINTER_SIZE)
         given = given - 1
-    if (given > 2 or ptr_is_null(load_ptr(method, _FUNC_SELF_OFFSET)) == 0
+    if (ptr_is_null(load_ptr(method, _FUNC_SELF_OFFSET)) == 0
             or (load_i32(method, PYOBJECTHEADER_FLAGS_OFFSET)
                 & (PY_FLAG_FUNC_AUTO_PARK | PY_FLAG_FUNC_CONTINUATION_FACTORY)) != 0):
+        return 1
+    number: int = load_i64(descriptor, _DESCRIPTOR_OPERATION)
+    if number >= _OF_EXCEPTION:
+        return i64(_exception_init_roots(number - _OF_EXCEPTION, load_ptr(receiver_slot, 0), sources, given, result_slot))
+    if given > 2:
         return 1
     first = null()
     second = null()
@@ -740,7 +837,6 @@ def pcc_inherited_member_call_roots(method, receiver_slot, sources, count: i64, 
         second = load_ptr(load_ptr(sources, C_POINTER_SIZE), 0)
         if ptr_is_null(second) != 0:
             return 1
-    number: int = load_i64(descriptor, _DESCRIPTOR_OPERATION)
     if number < _OF_FROZENSET and number % _OWNER_BLOCK == _INIT:
         if given > 1:
             return 1

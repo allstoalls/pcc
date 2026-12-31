@@ -463,6 +463,46 @@ def _exception_new_kept(cls, value, several: int):
     return pcc_gc_take_slot(slots)
 
 
+@c_abi_export("pcc_exception_keep")
+def _exception_keep(exc, value, several: int) -> int:
+    """BaseException.__init__ of ``exc``, an instance of a program's class,
+    with ``value`` and ``several`` as in _exception_new_kept: 0, or 1 with
+    nothing done when ``exc`` has no such state or a record in it keeps the
+    arguments. The caller keeps both operands. The cell and the bit change
+    together, as in py_exc_set_args."""
+    state = py_exc_state(exc)
+    if ptr_is_null(state) != 0 or ptr_eq(state, exc) != 0:
+        return 1
+    kept: int = PY_FLAG_EXC_ARGS_TUPLE if several != 0 else 0
+    if pcc_gc_counts_alone() != 0:
+        flags: int = load_i32(state, 12)
+        if (flags & (PY_FLAG_EXC_UNICODE_PAYLOAD | PY_FLAG_EXC_OS_PAYLOAD)) != 0:
+            return 1
+        old = load_ptr(state, 24)
+        if ptr_eq(old, value) != 0 and (flags & PY_FLAG_EXC_ARGS_TUPLE) == kept:
+            return 0
+        py_incref(value)
+        store_ptr(state, 24, value)
+        store_i32(state, 12, (flags & ~PY_FLAG_EXC_ARGS_TUPLE) | kept)
+        # Its finalizer sees the new arguments.
+        py_decref(old)
+        return 0
+    plan = stack_alloc(128)
+    pcc_gc_store_ptr_plan_init(plan, null(), pcc_gc_backend())
+    status: int = 1
+    pcc_py_gc_minor_graph_lock()
+    if (load_i32(state, 12) & (PY_FLAG_EXC_UNICODE_PAYLOAD | PY_FLAG_EXC_OS_PAYLOAD)) == 0:
+        pcc_gc_store_ptr_plan_commit_locked(plan, state, ptr_add(state, 24), value)
+        if kept != 0:
+            atomic_rmw_i32("or", state, 12, PY_FLAG_EXC_ARGS_TUPLE, "relaxed")
+        else:
+            atomic_rmw_i32("and", state, 12, ~PY_FLAG_EXC_ARGS_TUPLE, "relaxed")
+        status = 0
+    pcc_py_gc_minor_graph_unlock()
+    pcc_gc_store_ptr_plan_finish(plan)
+    return status
+
+
 @c_abi_export("py_exc_dict")
 def py_exc_dict(exc, create: int):
     """The instance dict of builtin exception object ``exc``, a NEW
@@ -772,7 +812,7 @@ def py_dealloc_exc(o) -> None:
     pcc_gc_free_object_memory(o)
 
 
-# UnicodeEncodeError and UnicodeDecodeError use the owned/traced message slot.
+# The unicode errors use the owned/traced message slot.
 # Record[0] is .args, initially the constructor tuple; [1:6] are independently
 # mutable attributes; [6] is the immutable builtin tag. The explicit flag
 # distinguishes this record from a legacy message or user-supplied tuple.
@@ -934,6 +974,10 @@ def _next_exc_family(family: int) -> int:
         return 8  # PY_EXC_STOPITERATION
     if family == 8:
         return 53  # PY_EXC_SYSTEMEXIT
+    if family == 53:
+        return 58  # PY_EXC_UNICODEDECODEERROR, then the encode and translate errors
+    if family == 58 or family == 59:
+        return family + 1
     return 0
 
 
@@ -944,8 +988,9 @@ def py_exc_member_family(exc) -> int:
     belongs to: 14 for OSError and its subclasses, 20 for ImportError
     (ModuleNotFoundError included), 6 for AttributeError, 10 for NameError
     (UnboundLocalError included), 49 for SyntaxError (IndentationError and
-    TabError included), 8 for StopIteration, 53 for SystemExit; 0 for any
-    other. A class that was never made has no instances, so the probe never
+    TabError included), 8 for StopIteration, 53 for SystemExit, 58, 59 and 60
+    for UnicodeDecodeError, UnicodeEncodeError and UnicodeTranslateError; 0
+    for any other. A class that was never made has no instances, so the probe never
     builds one."""
     family: int = _next_exc_family(0)
     while family != 0:
@@ -967,13 +1012,23 @@ def py_exc_layout_count(cls) -> int:
         if ptr_is_null(base) == 0 and py_exc_matches(cls, base) != 0:
             count = count + 1
         family = _next_exc_family(family)
-    family = 58  # PY_EXC_UNICODEDECODEERROR, then the encode and translate errors
-    while family <= 60:
-        base = py_exc_builtin_class_if_made(family)
-        if ptr_is_null(base) == 0 and py_exc_matches(cls, base) != 0:
-            count = count + 1
-        family = family + 1
     return count
+
+
+@c_abi_export("py_unicode_error_member")
+def py_unicode_error_member(name) -> int:
+    """The field of a unicode error's record with member ``name``, or -1."""
+    if strcmp(name, cstr("encoding")) == 0:
+        return 1
+    if strcmp(name, cstr("object")) == 0:
+        return 2
+    if strcmp(name, cstr("start")) == 0:
+        return 3
+    if strcmp(name, cstr("end")) == 0:
+        return 4
+    if strcmp(name, cstr("reason")) == 0:
+        return 5
+    return -1
 
 
 @c_abi_export("py_os_error_member")
@@ -1055,15 +1110,17 @@ def py_exc_has_member(exc, name) -> int:
     NameError's name, StopIteration's value, SystemExit's code, OSError's
     errno, strerror, filename, filename2 and characters_written (and winerror
     on Windows), SyntaxError's msg, filename, lineno, offset, text, end_lineno,
-    end_offset and print_file_and_line. CPython keeps them outside the
-    instance dict."""
+    end_offset and print_file_and_line, the unicode errors' encoding, object,
+    start, end and reason. CPython keeps them outside the instance dict."""
     first: int = load_i8(name, 0)
     # n(ame, name_from), p(ath, print_file_and_line), o(bj, offset), m(sg),
-    # e(rrno, end_lineno, end_offset), f(ilename, filename2), l(ineno),
-    # t(ext), c(ode, characters_written), s(trerror), v(alue), w(inerror)
+    # e(rrno, end, end_lineno, end_offset, encoding), f(ilename, filename2),
+    # l(ineno), t(ext), c(ode, characters_written), s(trerror, start),
+    # v(alue), w(inerror), r(eason)
     if (first != 110 and first != 112 and first != 111 and first != 109
             and first != 101 and first != 102 and first != 108 and first != 116
-            and first != 99 and first != 115 and first != 118 and first != 119):
+            and first != 99 and first != 115 and first != 118 and first != 119
+            and first != 114):
         return 0
     family: int = py_exc_member_family(exc)
     if family == 0:
@@ -1072,6 +1129,8 @@ def py_exc_has_member(exc, name) -> int:
         return 1 if _syntax_error_member(name) >= 0 else 0
     if family == 14:
         return 1 if py_os_error_member(name) >= 0 else 0
+    if family >= 58:
+        return 1 if py_unicode_error_member(name) >= 0 else 0
     if family == 8:
         return 1 if strcmp(name, cstr("value")) == 0 else 0
     if family == 53:
@@ -1142,9 +1201,10 @@ def _unicode_copy_cstr(out, offset: int, text) -> int:
     return offset
 
 
-def _unicode_arity_error(count: int) -> None:
+def _unicode_arity_error(wanted: int, count: int) -> None:
     out = stack_alloc(96)
-    offset: int = _unicode_copy_cstr(out, 0, cstr("function takes exactly 5 arguments ("))
+    offset: int = _unicode_copy_cstr(
+        out, 0, cstr("function takes exactly 4 arguments (") if wanted == 4 else cstr("function takes exactly 5 arguments ("))
     digits = stack_alloc(24)
     size: int = 0
     while count > 9:
@@ -1210,44 +1270,48 @@ def _unicode_constructor_index(owned, offset: int) -> int:
     return 1
 
 
-def _unicode_constructor_body(borrowed, owned, type_tag: int) -> int:
+def _unicode_record(borrowed, owned, type_tag: int) -> int:
+    """Make the record of the unicode error with tag ``type_tag`` from the
+    argument tuple in ``borrowed``, in the second slot of ``owned``. 0 with
+    the exception. The arguments of a translate error have no encoding."""
+    first: int = 1 if type_tag == 60 else 0
     args = pcc_gc_load_ptr(null(), borrowed)
     count: int = py_tuple_len(args)
-    if count != 5:
-        _unicode_arity_error(count)
+    if count != 5 - first:
+        _unicode_arity_error(5 - first, count)
         return 0
     # Snapshot constructor arguments before invoking any __index__ method.
-    i: int = 0
+    i: int = first
     while i < 5:
-        store_ptr(owned, 24 + i * 8, py_tuple_get(load_ptr(borrowed, 0), i))
+        store_ptr(owned, 24 + i * 8, py_tuple_get(load_ptr(borrowed, 0), i - first))
         i = i + 1
-    if _type_of(pcc_gc_load_ptr(null(), ptr_add(owned, 24))) != PY_TYPE_STR:
+    if first == 0 and _type_of(pcc_gc_load_ptr(null(), ptr_add(owned, 24))) != PY_TYPE_STR:
         _unicode_type_error(owned, 24, 1)
         return 0
     source_tag: int = _type_of(pcc_gc_load_ptr(null(), ptr_add(owned, 32)))
-    if type_tag == 58:
-        if source_tag != PY_TYPE_BYTES:
-            if source_tag != PY_TYPE_BYTEARRAY and source_tag != PY_TYPE_MEMORYVIEW:
-                _unicode_type_error(owned, 32, 0)
-                return 0
-            # Buffer conversion owns and leases the actual payload leaf, so
-            # a memoryview's base may move independently of the outer view.
-            source_slot = ptr_add(owned, 32)
-            store_ptr(owned, 16, py_bytes_from_obj(load_ptr(source_slot, 0)))
-            if ptr_is_null(load_ptr(owned, 16)):
-                return 0
-            pcc_gc_store_root(source_slot, load_ptr(owned, 16))
-            pcc_gc_store_root(ptr_add(owned, 16), null())
-    elif source_tag != PY_TYPE_STR:
-        _unicode_type_error(owned, 32, 2)
+    if type_tag != 58 and source_tag != PY_TYPE_STR:
+        _unicode_type_error(owned, 32, 2 - first)
         return 0
     if _unicode_constructor_index(owned, 40) == 0:
         return 0
     if _unicode_constructor_index(owned, 48) == 0:
         return 0
     if _type_of(pcc_gc_load_ptr(null(), ptr_add(owned, 56))) != PY_TYPE_STR:
-        _unicode_type_error(owned, 56, 5)
+        _unicode_type_error(owned, 56, 5 - first)
         return 0
+    if type_tag == 58 and source_tag != PY_TYPE_BYTES:
+        # The other arguments are checked before this one is converted.
+        if source_tag != PY_TYPE_BYTEARRAY and source_tag != PY_TYPE_MEMORYVIEW:
+            _unicode_type_error(owned, 32, 0)
+            return 0
+        # Buffer conversion owns and leases the actual payload leaf, so
+        # a memoryview's base may move independently of the outer view.
+        source_slot = ptr_add(owned, 32)
+        store_ptr(owned, 16, py_bytes_from_obj(load_ptr(source_slot, 0)))
+        if ptr_is_null(load_ptr(owned, 16)):
+            return 0
+        pcc_gc_store_root(source_slot, load_ptr(owned, 16))
+        pcc_gc_store_root(ptr_add(owned, 16), null())
     store_ptr(owned, 8, py_tuple_new(7))
     if ptr_is_null(load_ptr(owned, 8)):
         return 0
@@ -1255,13 +1319,19 @@ def _unicode_constructor_body(borrowed, owned, type_tag: int) -> int:
     py_incref(args)
     store_ptr(owned, 16, args)
     _unicode_tuple_put(owned, 8, 0, 16)
-    i = 0
+    i = first
     while i < 5:
         _unicode_tuple_put(owned, 8, i + 1, 24 + i * 8)
         i = i + 1
     pcc_gc_store_root(ptr_add(owned, 16), null())
     store_ptr(owned, 16, py_int_from_i64(type_tag))
     _unicode_tuple_put(owned, 8, 6, 16)
+    return 1
+
+
+def _unicode_constructor_body(borrowed, owned, type_tag: int) -> int:
+    if _unicode_record(borrowed, owned, type_tag) == 0:
+        return 0
     store_ptr(owned, 0, py_exc_new(type_tag, null()))
     if ptr_is_null(load_ptr(owned, 0)):
         return 0
@@ -1293,6 +1363,11 @@ def py_unicode_encode_error_new(args):
 @c_abi_export("py_unicode_decode_error_new")
 def py_unicode_decode_error_new(args):
     return _unicode_error_new(args, 58)
+
+
+@c_abi_export("py_unicode_translate_error_new")
+def py_unicode_translate_error_new(args):
+    return _unicode_error_new(args, 60)
 
 
 def _unicode_error_normalize(value, type_tag: int):
@@ -1447,7 +1522,14 @@ def _exc_primary_argument(error):
 
 @c_abi_export("py_unicode_error_get_field")
 def py_unicode_error_get_field(error, index: int):
-    # The flag must be checked by dispatch before reaching this accessor.
+    """Field ``index`` of ``error``'s record, NEW: None for one not set. An
+    error without a record, which __init__ makes, has 0 for the numbers."""
+    if (load_i32(error, 12) & (PY_FLAG_EXC_UNICODE_PAYLOAD | PY_FLAG_EXC_OS_PAYLOAD)) == 0:
+        if index == 3 or index == 4:
+            return py_int_from_i64(0)
+        value = global_load_ptr("py_None")
+        py_incref(value)
+        return value
     borrowed = stack_alloc(16)
     store_ptr(borrowed, 0, error)
     store_ptr(borrowed, 8, null())
@@ -1467,6 +1549,7 @@ def py_unicode_error_get_field(error, index: int):
 
 @c_abi_export("py_unicode_error_set_field")
 def py_unicode_error_set_field(error, index: int, value) -> int:
+    """Set field ``index`` of ``error``'s record; NULL ``value`` unsets it."""
     borrowed = stack_alloc(16)
     store_ptr(borrowed, 0, error)
     store_ptr(borrowed, 8, value)
@@ -1487,6 +1570,9 @@ def py_unicode_error_set_field(error, index: int, value) -> int:
             store_ptr(owned, 8, py_tuple_from_splat(load_ptr(source_slot, 0)))
             if ptr_is_null(load_ptr(owned, 8)):
                 ok = 0
+    elif (index == 3 or index == 4) and ptr_is_null(value) != 0:
+        py_raise_owned(py_exc_new(3, cstr("can't delete numeric/char attribute")))
+        ok = 0
     elif index == 3 or index == 4:
         tag: int = _type_of(pcc_gc_load_ptr(null(), ptr_add(borrowed, 8)))
         if tag != PY_TYPE_INT and tag != PY_TYPE_BOOL:
@@ -1519,6 +1605,44 @@ def py_unicode_error_set_field(error, index: int, value) -> int:
         # Release the displaced object outside the graph lease. It may run
         # arbitrary finalizers, reenter this setter, or resurrect itself.
         pcc_gc_store_ptr_plan_finish(plan)
+    _unicode_finish(borrowed, owned, 0)
+    return 0 if ok != 0 else -1
+
+
+@c_abi_export("py_unicode_error_ensure_record")
+def py_unicode_error_ensure_record(error, family: int) -> int:
+    """Give ``error``, the native object of an exception of the unicode error
+    ``family``, a record with no field set when it has none. 0, or -1 with
+    the exception."""
+    borrowed = stack_alloc(16)
+    store_ptr(borrowed, 0, error)
+    store_ptr(borrowed, 8, null())
+    pcc_gc_frame_enter(global_addr("pcc_unicode_borrowed_map"), borrowed)
+    owned = stack_alloc(64)
+    memset(owned, 0, 64)
+    pcc_gc_frame_enter(global_addr("pcc_unicode_owned_map"), owned)
+    ok: int = _exc_ensure_record(borrowed, owned, family)
+    _unicode_finish(borrowed, owned, 0)
+    return 0 if ok != 0 else -1
+
+
+@c_abi_export("py_unicode_error_init")
+def py_unicode_error_init(error, family: int, args) -> int:
+    """The __init__ of the unicode error ``family`` on ``error``, a native
+    exception object: it keeps the tuple ``args``, and then sets the fields.
+    0, or -1 with the exception and the earlier fields."""
+    if py_exc_set_args(error, args) != 0:
+        return -1
+    borrowed = stack_alloc(16)
+    store_ptr(borrowed, 0, args)
+    store_ptr(borrowed, 8, error)
+    pcc_gc_frame_enter(global_addr("pcc_unicode_borrowed_map"), borrowed)
+    owned = stack_alloc(64)
+    memset(owned, 0, 64)
+    pcc_gc_frame_enter(global_addr("pcc_unicode_owned_map"), owned)
+    ok: int = _unicode_record(borrowed, owned, family)
+    if ok != 0:
+        _exc_publish_record(ptr_add(borrowed, 8), owned, PY_FLAG_EXC_UNICODE_PAYLOAD, 1)
     _unicode_finish(borrowed, owned, 0)
     return 0 if ok != 0 else -1
 
@@ -1714,9 +1838,32 @@ def py_os_error_new(exception_tag: int, args):
     return _unicode_finish(borrowed, owned, success)
 
 
-def _os_error_prepare_payload(borrowed, owned) -> int:
+def _exc_publish_record(error_slot, owned, flag: int, replace: int) -> None:
+    """Let the exception in ``error_slot`` keep the record in the second slot
+    of ``owned``, instead of its arguments or an earlier record; without
+    ``replace`` one that has a record already keeps that."""
+    # Allocating it let other threads run; one may have made a record.
+    pcc_gc_publish_initialized(pcc_gc_load_ptr(null(), ptr_add(owned, 8)))
+    plan = stack_alloc(128)
+    pcc_gc_store_ptr_plan_init(plan, null(), pcc_gc_backend())
+    py_gc_track(pcc_gc_load_ptr(null(), ptr_add(owned, 8)))
+    pcc_py_gc_minor_graph_lock()
+    error = pcc_gc_load_ptr(null(), error_slot)
+    if replace != 0 or (load_i32(error, 12) & flag) == 0:
+        payload = pcc_gc_load_ptr(null(), ptr_add(owned, 8))
+        pcc_gc_store_ptr_plan_commit_locked(plan, error, ptr_add(error, 24), payload)
+        atomic_rmw_i32("and", error, 12, ~PY_FLAG_EXC_ARGS_TUPLE, "relaxed")
+        atomic_rmw_i32("or", error, 12, flag, "relaxed")
+    pcc_py_gc_minor_graph_unlock()
+    pcc_gc_store_ptr_plan_finish(plan)
+
+
+def _exc_ensure_record(borrowed, owned, family: int) -> int:
+    """Give the exception in ``borrowed`` a record when it has none: OSError's
+    for ``family`` 14, else that of the unicode error. 0 with the exception."""
+    flag: int = PY_FLAG_EXC_OS_PAYLOAD if family == 14 else PY_FLAG_EXC_UNICODE_PAYLOAD
     error = pcc_gc_load_ptr(null(), borrowed)
-    if (load_i32(error, 12) & PY_FLAG_EXC_OS_PAYLOAD) != 0:
+    if (load_i32(error, 12) & flag) != 0:
         return 1
     pcc_py_gc_minor_graph_lock()
     error = pcc_gc_load_ptr(null(), borrowed)
@@ -1737,21 +1884,16 @@ def _os_error_prepare_payload(borrowed, owned) -> int:
         return 0
     _unicode_tuple_put(owned, 8, 0, 16)
     # NULL optional fields are initialized absence, distinct from assigning
-    # the Python None singleton (which OSError.__str__ must render).
-    pcc_gc_publish_initialized(pcc_gc_load_ptr(null(), ptr_add(owned, 8)))
-    plan = stack_alloc(128)
-    pcc_gc_store_ptr_plan_init(plan, null(), pcc_gc_backend())
-    py_gc_track(pcc_gc_load_ptr(null(), ptr_add(owned, 8)))
-    pcc_py_gc_minor_graph_lock()
-    error = pcc_gc_load_ptr(null(), borrowed)
-    # A competing setter can have installed the record while we allocated.
-    if (load_i32(error, 12) & PY_FLAG_EXC_OS_PAYLOAD) == 0:
-        payload = pcc_gc_load_ptr(null(), ptr_add(owned, 8))
-        pcc_gc_store_ptr_plan_commit_locked(plan, error, ptr_add(error, 24), payload)
-        atomic_rmw_i32("and", error, 12, ~PY_FLAG_EXC_ARGS_TUPLE, "relaxed")
-        atomic_rmw_i32("or", error, 12, PY_FLAG_EXC_OS_PAYLOAD, "relaxed")
-    pcc_py_gc_minor_graph_unlock()
-    pcc_gc_store_ptr_plan_finish(plan)
+    # the Python None singleton (which __str__ must render).
+    if family != 14:
+        pcc_gc_store_root(ptr_add(owned, 24), null())
+        store_ptr(owned, 24, py_int_from_i64(0))
+        _unicode_tuple_put(owned, 8, 3, 24)
+        _unicode_tuple_put(owned, 8, 4, 24)
+        pcc_gc_store_root(ptr_add(owned, 24), null())
+        store_ptr(owned, 24, py_int_from_i64(family))
+        _unicode_tuple_put(owned, 8, 6, 24)
+    _exc_publish_record(borrowed, owned, flag, 0)
     pcc_gc_store_root(ptr_add(owned, 8), null())
     pcc_gc_store_root(ptr_add(owned, 16), null())
     pcc_gc_store_root(ptr_add(owned, 24), null())
@@ -1791,7 +1933,7 @@ def py_os_error_set_field(error, index: int, value) -> int:
     owned = stack_alloc(64)
     memset(owned, 0, 64)
     pcc_gc_frame_enter(global_addr("pcc_unicode_owned_map"), owned)
-    ok: int = _os_error_prepare_payload(borrowed, owned)
+    ok: int = _exc_ensure_record(borrowed, owned, 14)
     if ok != 0 and index == 0:
         source = ptr_add(borrowed, 8)
         if _type_of(pcc_gc_load_ptr(null(), source)) == PY_TYPE_TUPLE:
@@ -1855,6 +1997,8 @@ def py_os_error_init(error, args) -> int:
 
 @c_abi_export("py_os_error_fields_present")
 def py_os_error_fields_present(error) -> int:
+    """A bit for each field that the record of ``error`` has set, a unicode
+    error's as well."""
     borrowed = stack_alloc(16)
     store_ptr(borrowed, 0, error)
     store_ptr(borrowed, 8, null())

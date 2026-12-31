@@ -873,6 +873,7 @@ _OS_ERROR_MEMBERS = ("errno", "strerror", "filename", "filename2", "characters_w
 _IMPORT_ERROR_MEMBERS = ("name", "path", "name_from", "msg")
 _SYNTAX_ERROR_MEMBERS = ("msg", "filename", "lineno", "offset", "text", "end_lineno", "end_offset",
                          "print_file_and_line")
+_UNICODE_ERROR_MEMBERS = ("encoding", "object", "start", "end", "reason")
 
 
 def _builtin_exception_own_members(tag: int):
@@ -890,6 +891,8 @@ def _builtin_exception_own_members(tag: int):
         return ("value",)
     if tag == 53:  # SystemExit
         return ("code",)
+    if 58 <= tag <= 60:  # UnicodeDecodeError, UnicodeEncodeError, UnicodeTranslateError
+        return _UNICODE_ERROR_MEMBERS
     return ()
 
 
@@ -898,7 +901,8 @@ def _is_exception_state_member(classgen, info, name: str) -> bool:
     if name in _EXCEPTION_STATE_MEMBERS:
         return classgen._class_subclasses_exception(info)
     if (name not in _OS_ERROR_MEMBERS and name not in _IMPORT_ERROR_MEMBERS
-            and name not in _SYNTAX_ERROR_MEMBERS and name not in ("obj", "value", "code")):
+            and name not in _SYNTAX_ERROR_MEMBERS and name not in _UNICODE_ERROR_MEMBERS
+            and name not in ("obj", "value", "code")):
         return False
     for ancestor in classgen._class_ancestor_names(info):
         tag = _builtin_exception_tag_for_base_name(ancestor)

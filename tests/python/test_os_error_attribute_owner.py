@@ -99,7 +99,7 @@ class ErrorMemory(DecodeMemory):
         self.maps.update(pcc_raise_borrowed_frame_map=-2, pcc_raise_owned_frame_map=1,
                          pcc_exc_state_owned_frame_map=1,
                          pcc_file_open_frame_map=24)
-        names = {1: 'Exception', 2: 'ValueError', 3: 'TypeError', 6: 'AttributeError',
+        names = {1: 'Exception', 2: 'ValueError', 3: 'TypeError', 4: 'KeyError', 6: 'AttributeError',
                  14: 'OSError', 19: 'MemoryError', 34: 'FileNotFoundError',
                  35: 'FileExistsError', 36: 'PermissionError', 37: 'IsADirectoryError',
                  38: 'NotADirectoryError', 39: 'ProcessLookupError', 40: 'ChildProcessError',

@@ -1531,13 +1531,6 @@ int64_t py_obj_call_slots(PyObject **callable_slot, PyObject **args_slot,
     PyObject **kwargs_slot, PyObject **result_slot);
 int64_t py_obj_call_slots_sync(PyObject **callable_slot, PyObject **args_slot,
     PyObject **kwargs_slot, PyObject **result_slot);
-/* Foreign-base initializers consume authoritative owning root addresses.
- * from_class_slot records super(From, receiver), including implicit super.
- * Return 0 on success, negative on failure; initialization returns None. */
-int64_t py_builtin_super_validate_slots(PyObject **receiver_slot,
-                                       PyObject **from_class_slot);
-int64_t py_exception_subclass_init_slots(PyObject **receiver_slot,
-    PyObject **from_class_slot, PyObject **args_slot, PyObject **kwargs_slot);
 int64_t py_dict_set_slots(PyObject **dict_slot, PyObject **key_slot,
     PyObject **value_slot);
 int64_t py_dict_update_slots(PyObject **dict_slot, PyObject **source_slot);
@@ -2151,7 +2144,7 @@ PyObject *py_exc_new_with_value(int64_t type_tag, PyObject *value);
  * a NEW exception; exact OSError may select an errno-derived builtin class. */
 PyObject *py_os_error_new(int64_t type_tag, PyObject *args);
 
-/* Owned UnicodeEncodeError/UnicodeDecodeError with independent args/fields. */
+/* Owned unicode errors with independent args/fields. */
 PyObject *py_unicode_decode_error_new(PyObject *args);
 PyObject *py_unicode_decode_error_normalize(PyObject *value);
 /* Copies caller-stable native bytes before publishing the exception in TLS. */
@@ -2162,6 +2155,7 @@ PyObject *py_unicode_encode_error_new(PyObject *args);
 PyObject *py_unicode_encode_error_normalize(PyObject *value);
 void py_unicode_encode_error(PyObject *object, const char *encoding,
                              int64_t start, int64_t end, const char *reason);
+PyObject *py_unicode_translate_error_new(PyObject *args);
 PyObject *py_unicode_error_get_field(PyObject *error, int64_t index);
 int64_t py_unicode_error_set_field(PyObject *error, int64_t index, PyObject *value);
 PyObject *py_unicode_error_format(PyObject *error, int64_t repr_mode);

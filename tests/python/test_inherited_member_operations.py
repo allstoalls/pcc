@@ -30,11 +30,11 @@ def _model(namespace):
         "_FROZENSET_CLASS_TAG": FROZENSET, "null": lambda: None, "ptr_is_null": lambda value: value is None,
         "cstr": lambda text: text, "strlen": len, "py_str_new": lambda text, size: text[:size],
         "py_dict_get": lambda table, key: table.get(key), "py_decref": lambda value: None, "py_err_occurred": lambda: 0,
-        "pcc_inherited_member_note": lambda member, tag, operation: noted.append((member, tag, operation)),
+        "_note_number": lambda member, number: noted.append((member, number)),
     })
     load_functions(MEMBERS, {
         "_container_operation_name", "_list_operation_name", "_dict_operation_name", "_set_operation_name",
-        "_note_operation", "pcc_inherited_members_note",
+        "_owner_block", "_note_operation", "pcc_inherited_members_note", "pcc_inherited_initializer_note",
     }, values, local_helpers=False)
     return values, noted
 
@@ -44,12 +44,32 @@ def test_each_operation_is_one_method_of_its_type(kind, tag):
     namespace = {name: name for name in vars(kind)}
     values, noted = _model(namespace)
     assert values["pcc_inherited_members_note"](namespace, tag) == 0
-    names = [name for name, _, _ in noted]
-    numbers = [number for _, _, number in noted]
+    names = [name for name, _ in noted]
+    block = values["_owner_block"](tag)
+    numbers = [number - block for _, number in noted]
     assert len(set(names)) == len(names) == len(set(numbers)) and all(0 < number < values["_OWNER_BLOCK"] for number in numbers)
-    assert (("__init__", tag, values["_INIT"]) in noted) == ("__init__" in vars(kind)) == (kind is not frozenset)
+    assert (("__init__", block + values["_INIT"]) in noted) == ("__init__" in vars(kind)) == (kind is not frozenset)
     ordinary = {name for name in vars(kind) if not name.startswith("_") and callable(getattr(kind, name))}
     assert ordinary - set(names) == ({"fromkeys"} if kind is dict else set())
+
+
+def test_each_exception_initializer_has_the_number_of_its_class():
+    members = {
+        "py_exc_builtin_class_if_made": lambda tag: tag, "global_load_ptr": lambda name: name, "global_addr": lambda name: name,
+        **dict(vars(abi)), "null": lambda: None, "ptr_is_null": lambda value: value is None,
+        **_numbers(RUNTIME / "py_class_members.py"),
+    }
+    load_functions(RUNTIME / "py_class_members.py", {"_exception_namespace_tag"}, members, local_helpers=False)
+    tags = [tag for index in range(members["_UNICODE_ERROR_NAMESPACE"] + 3) if (tag := members["_exception_namespace_tag"](index)) >= 0]
+    # BaseException, and the classes with members of their own or a __str__.
+    assert sorted(tags) == [0, 4, 6, 8, 10, 14, 20, 49, 53, 58, 59, 60]
+    for tag in tags:
+        for namespace in ({"__init__": "found"}, {}):
+            values, noted = _model(namespace)
+            assert values["pcc_inherited_initializer_note"](namespace, tag) == 0
+            number = values["_OF_EXCEPTION"] + tag
+            assert noted == ([("found", number)] if namespace else [])
+            assert values["_OF_STR"] + values["_OWNER_BLOCK"] <= number < values["_OF_EXCEPTION"] + 2 * values["_OWNER_BLOCK"]
 
 
 def test_tuple_and_str_keep_the_numbers_of_their_own_modules():
@@ -67,7 +87,9 @@ def test_the_table_has_a_descriptor_for_every_number():
     own = _numbers(MEMBERS)
     words = re.search(r'define_global_null_ptr_array\("pcc_inherited_member_descriptors", (\d+)\)', MEMBERS.read_text(encoding="utf-8"))
     blocks = [number for name, number in own.items() if name.startswith("_OF_")]
-    assert len(set(blocks)) == 6 and int(words[1]) == 2 * (max(blocks) + own["_OWNER_BLOCK"])
+    # The exceptions, the last, have two blocks.
+    assert len(set(blocks)) == 7 and max(blocks) == own["_OF_EXCEPTION"]
+    assert int(words[1]) == 2 * (own["_OF_EXCEPTION"] + 2 * own["_OWNER_BLOCK"])
     # No vector call takes as many arguments, so it leaves such a function alone.
     calls = _numbers(RUNTIME / "py_class_create.py") | _numbers(RUNTIME / "py_func.py")
     assert own["_MEMBER_FORMALS"] == 255 > calls["_VECTOR_FRAME_MAX_ARGS"]

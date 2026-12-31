@@ -2308,8 +2308,6 @@ class MethodCallExpressionLoweringMixin:
             if attr.name in ("__init__", "__new__"):
                 if attr.name == "__init__":
                     base = self._foreign_super_initializer_base(from_class)
-                    if base == "BaseException":
-                        return self._emit_foreign_super_init_slots(expr, from_class, super_args)
                     if (base == "type" and len(expr.args) in (1, 3) and not expr.kwargs
                             and not self._has_starred_unpack(expr.args)):
                         # type.__init__(cls, name, bases, ns) only checks
@@ -2318,7 +2316,8 @@ class MethodCallExpressionLoweringMixin:
                             value = self._emit_as_object(argument)
                             self._gc_release_if_owned(value, argument)
                         return self._emit_none_literal()
-                    if base in ("object", "type", "dict") or self._super_mro_is_runtime_complete(from_class):
+                    if (base in ("object", "type", "dict", "BaseException")
+                            or self._super_mro_is_runtime_complete(from_class)):
                         # Even a class with no explicit bases can precede a
                         # mixin in the receiver's MRO. Resolve zero-argument
                         # initializers there too, including object.__init__.
@@ -3520,69 +3519,6 @@ class MethodCallExpressionLoweringMixin:
         borrowed = self._alloca_in_entry(_CSTR, name=self._fresh("super.class.cell"), init_null=True)
         self.builder.store(defining, borrowed)
         self._slot_call_copy_source(origin, borrowed, borrowed=True, span=span)
-
-    def _emit_foreign_super_init_slots(self, expr, from_class, super_args):
-        """Expand an exception's initializer into authoritative caller roots."""
-        fd = getattr(self, "current_func_def", None)
-        if not super_args and (fd is None or not fd.args):
-            raise L1CodegenError("super() initializer has no receiver parameter")
-        method_kind = getattr(self, "current_method_kind", None) or "instance"
-        if self.current_class is not None and fd is not None:
-            method_kind = self.current_class.method_kinds.get(fd.name, method_kind)
-        if not super_args and method_kind == "static":
-            self._emit_builtin_exception_and_branch("RuntimeError", "super(): no arguments", expr.span)
-            return self._emit_none_literal()
-        receiver_expr = (super_args[1] if super_args else Name(
-            span=expr.span, ty=DynType(name="dyn"), ident=fd.args[0].name or "self",
-        ))
-        previous = self._current_try_err_block()
-        target = previous if previous is not None else self._ensure_fn_err_exit()
-        saved_cpy = self._cpy_operand_cleanup_block
-        roots = []
-        try:
-            if super_args:
-                origin = self._emit_slot_call_operand(super_args[0], "super.init.from")
-            else:
-                origin = self._new_slot_call_root("super.init.from")
-            roots.append(origin)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            if not super_args:
-                self._emit_defining_class_into(origin, from_class, expr.span)
-            receiver = self._emit_slot_call_operand(receiver_expr, "super.init.receiver")
-            roots.append(receiver)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            checked = self.builder.call(
-                self.runtime["py_builtin_super_validate_slots"],
-                [self._as_gc_ptr(receiver), self._as_gc_ptr(origin)],
-                name=self._fresh("super.init.validate"),
-            )
-            self._slot_call_check_status(checked, "super binding", expr.span)
-            self._emit_post_call_err_check(expr.span)
-            positional, keywords = self._slot_call_split_operands(expr)
-            args = self._emit_slot_call_args_tuple(positional, "super.init.args")
-            roots.append(args)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            kwargs = self._emit_slot_call_kwargs_object(keywords, None, expr.span, "super.init.kwargs")
-            roots.append(kwargs)
-            self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
-            self._cpy_operand_cleanup_block = self._try_err_block
-            status = self.builder.call(
-                self.runtime["py_exception_subclass_init_slots"],
-                [self._as_gc_ptr(receiver), self._as_gc_ptr(origin),
-                 self._as_gc_ptr(args), self._as_gc_ptr(kwargs)],
-                name=self._fresh("super.init.invoke"),
-            )
-            self._slot_call_check_status(status, "builtin-base initialization", expr.span)
-            self._emit_post_call_err_check(expr.span)
-            self._release_slot_call_roots(tuple(roots))
-        finally:
-            self._try_err_block = previous
-            self._cpy_operand_cleanup_block = saved_cpy
-        return self._emit_none_literal()
-
 
     def _class_has_runtime_new_base(self, info):
         """Whether ``info`` derives from builtin tuple, int, float, bytes or

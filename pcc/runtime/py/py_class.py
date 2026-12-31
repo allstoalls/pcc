@@ -260,6 +260,9 @@ py_exc_state_attr = extern("py_exc_state_attr", (c_ptr, c_ptr), c_ptr)
 py_exc_dict = extern("py_exc_dict", (c_ptr, c_int64), c_ptr)
 py_exc_state_setattr = extern("py_exc_state_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_exc_member_family = extern("py_exc_member_family", (c_ptr,), c_int64)
+py_exc_new_with_class = extern("py_exc_new_with_class", (c_ptr, c_ptr), c_ptr)
+py_exc_set_args = extern("py_exc_set_args", (c_ptr, c_ptr), c_int64)
 pcc_gc_store_ptr = extern("pcc_gc_store_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_store_field_ptr = extern("pcc_gc_store_field_ptr", (c_ptr, c_ptr, c_ptr), c_void)
 pcc_gc_store_field_ptr_if_empty = extern(
@@ -453,6 +456,7 @@ define_global_ptr_null("pcc_stopiteration_namespace")
 define_global_ptr_null("pcc_systemexit_namespace")
 define_global_ptr_null("pcc_frozenset_namespace")
 define_global_null_ptr_array("pcc_descriptor_namespaces", 3)
+define_global_null_ptr_array("pcc_unicode_error_namespaces", 3)
 define_global_i32("pcc_builtin_namespaces_registered", 0)
 define_global_i32("pcc_class_construct_owned_frame_map", 5)
 define_global_i32("pcc_class_construct_borrowed_frame_map", -2)
@@ -4615,6 +4619,12 @@ def _exception_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
             other = _exception_other_new(cls, owner)
             if ptr_is_null(other) == 0:
                 _new_unsafe_error(owner, cls, other)
+            elif _is_builtin_exception_class(cls) != 0 and py_exc_member_family(cls) >= 58:
+                # A unicode error's __init__ checks the arguments.
+                result = py_exc_new_with_class(cls, null())
+                if ptr_is_null(result) == 0 and py_exc_set_args(result, positional) != 0:
+                    py_decref(result)
+                    result = null()
             elif _is_builtin_exception_class(cls) != 0:
                 result = py_obj_call(cls, positional, null())
             else:

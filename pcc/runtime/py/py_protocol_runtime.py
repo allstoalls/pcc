@@ -128,10 +128,6 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
-py_exc_init = extern("py_exc_init", (c_ptr, c_int64, c_ptr, c_ptr), c_int64)
-py_class_builtin_definer = extern("py_class_builtin_definer", (c_ptr, c_ptr, c_ptr), c_int64)
-py_super_getattr = extern("py_super_getattr", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
-py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_raise_binary_type_error = extern("py_raise_binary_type_error", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -228,7 +224,6 @@ py_set_symmetric_difference_update = extern(
     "py_set_symmetric_difference_update", (c_ptr, c_ptr), c_void
 )
 py_dict_update = extern("py_dict_update", (c_ptr, c_ptr), c_void)
-py_obj_issubclass = extern("py_obj_issubclass", (c_ptr, c_ptr), c_int64)
 py_dict_new = extern("py_dict_new", (), c_ptr)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_contains = extern("py_dict_contains", (c_ptr, c_ptr), c_int64)
@@ -1953,29 +1948,26 @@ py_dict_set_slots = extern("py_dict_set_slots", (c_ptr, c_ptr, c_ptr), c_int64)
 
 # Scratch indices shared by the root, lease-token and registration arrays.
 # Slot zero saves entry TLS; the final slot preserves an error during cleanup.
-_BUILTIN_INIT_OLD_EXCEPTION_SLOT = 0
-_BUILTIN_INIT_RECEIVER_SLOT = 1
-_BUILTIN_INIT_FROM_CLASS_SLOT = 2
-_BUILTIN_INIT_ARGS_SLOT = 3
-_BUILTIN_INIT_KWARGS_SLOT = 4
-_BUILTIN_INIT_CLASS_SLOT = 5
-_BUILTIN_INIT_DICT_SLOT = 6
-_BUILTIN_INIT_TEMP_SLOT = 7
-_BUILTIN_INIT_ERROR_SLOT = 8
-_BUILTIN_INIT_SLOT_COUNT = 9
+_DICT_STORAGE_OLD_EXCEPTION_SLOT = 0
+_DICT_STORAGE_RECEIVER_SLOT = 1
+_DICT_STORAGE_CLASS_SLOT = 2
+_DICT_STORAGE_DICT_SLOT = 3
+_DICT_STORAGE_TEMP_SLOT = 4
+_DICT_STORAGE_ERROR_SLOT = 5
+_DICT_STORAGE_SLOT_COUNT = 6
 
 
-def _builtin_init_error(message) -> int:
-    py_runtime_error_if_unset(cstr("builtin-base initializer"), message)
+def _dict_storage_error(message) -> int:
+    py_runtime_error_if_unset(cstr("dictionary storage"), message)
     return -1
 
 
-def _builtin_init_open(slots, tokens, handles) -> int:
-    memset(slots, 0, _BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(tokens, 0, _BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
-    memset(handles, 0, _BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
+def _dict_storage_open(slots, tokens, handles) -> int:
+    memset(slots, 0, _DICT_STORAGE_SLOT_COUNT * C_POINTER_SIZE)
+    memset(tokens, 0, _DICT_STORAGE_SLOT_COUNT * C_POINTER_SIZE)
+    memset(handles, 0, _DICT_STORAGE_SLOT_COUNT * C_POINTER_SIZE)
     count: int = 0
-    while count < _BUILTIN_INIT_SLOT_COUNT:
+    while count < _DICT_STORAGE_SLOT_COUNT:
         handle = pcc_gc_scheduler_root_register_handle(ptr_add(slots, count * C_POINTER_SIZE))
         if ptr_is_null(handle) != 0:
             return count
@@ -1984,32 +1976,32 @@ def _builtin_init_open(slots, tokens, handles) -> int:
     return count
 
 
-def _builtin_init_copy(slots, tokens, index: int, source, borrowed: int) -> int:
+def _dict_storage_copy(slots, tokens, index: int, source, borrowed: int) -> int:
     if ptr_is_null(source) != 0:
-        return _builtin_init_error(cstr("initializer requires authoritative source slots"))
+        return _dict_storage_error(cstr("a source has no root"))
     token: int = 0
     if borrowed != 0:
         token = pcc_gc_root_copy_borrowed_lease(ptr_add(slots, index * C_POINTER_SIZE), source)
     else:
         token = pcc_gc_root_copy_lease(ptr_add(slots, index * C_POINTER_SIZE), source)
     if token < 0:
-        return _builtin_init_error(cstr("initializer source transfer failed"))
+        return _dict_storage_error(cstr("a source was not copied"))
     store_i64(tokens, index * C_POINTER_SIZE, token)
     return 0
 
 
-def _builtin_init_adopt(slots, tokens, index: int) -> int:
+def _dict_storage_adopt(slots, tokens, index: int) -> int:
     slot = ptr_add(slots, index * C_POINTER_SIZE)
     if ptr_is_null(load_ptr(slot, 0)) != 0:
-        return _builtin_init_error(cstr("initializer allocation returned NULL without an exception"))
+        return _dict_storage_error(cstr("an allocation failed without an exception"))
     token: int = pcc_gc_foreign_lease_acquire(slot)
     if token < 0:
-        return _builtin_init_error(cstr("initializer result lease failed"))
+        return _dict_storage_error(cstr("a result was not leased"))
     store_i64(tokens, index * C_POINTER_SIZE, token)
     return -1 if py_err_occurred() != 0 else 0
 
 
-def _builtin_init_drop(slots, tokens, index: int) -> None:
+def _dict_storage_drop(slots, tokens, index: int) -> None:
     slot = ptr_add(slots, index * C_POINTER_SIZE)
     if pcc_gc_foreign_lease_release(slot, load_i64(tokens, index * C_POINTER_SIZE)) != 0:
         pcc_platform_abort()
@@ -2018,19 +2010,19 @@ def _builtin_init_drop(slots, tokens, index: int) -> None:
     pcc_gc_store_root(slot, null())
 
 
-def _builtin_init_close(slots, tokens, handles, count: int, suspended: int) -> None:
+def _dict_storage_close(slots, tokens, handles, count: int, suspended: int) -> None:
     if suspended != 0:
-        py_tls_exc_swap_slot(ptr_add(slots, _BUILTIN_INIT_ERROR_SLOT * C_POINTER_SIZE))
-    index: int = _BUILTIN_INIT_TEMP_SLOT
+        py_tls_exc_swap_slot(ptr_add(slots, _DICT_STORAGE_ERROR_SLOT * C_POINTER_SIZE))
+    index: int = _DICT_STORAGE_TEMP_SLOT
     while index > 0:
-        _builtin_init_drop(slots, tokens, index)
+        _dict_storage_drop(slots, tokens, index)
         index = index - 1
     if suspended != 0:
         py_clear_exception()
-        if ptr_is_null(load_ptr(slots, _BUILTIN_INIT_ERROR_SLOT * C_POINTER_SIZE)) == 0:
+        if ptr_is_null(load_ptr(slots, _DICT_STORAGE_ERROR_SLOT * C_POINTER_SIZE)) == 0:
             pcc_gc_store_root(slots, null())
             py_clear_exception()
-            py_tls_exc_swap_slot(ptr_add(slots, _BUILTIN_INIT_ERROR_SLOT * C_POINTER_SIZE))
+            py_tls_exc_swap_slot(ptr_add(slots, _DICT_STORAGE_ERROR_SLOT * C_POINTER_SIZE))
         else:
             py_tls_exc_swap_slot(slots)
     index = 0
@@ -2039,147 +2031,37 @@ def _builtin_init_close(slots, tokens, handles, count: int, suspended: int) -> N
         index = index + 1
 
 
-def _builtin_init_dict_storage(slots, tokens) -> int:
+def _dict_storage_acquire(slots, tokens) -> int:
     """Acquire the receiver's item dictionary, made on first use."""
-    count: int = load_i32(load_ptr(slots, _BUILTIN_INIT_CLASS_SLOT * C_POINTER_SIZE), PYCLASSOBJECT_N_FIELDS_OFFSET)
+    count: int = load_i32(load_ptr(slots, _DICT_STORAGE_CLASS_SLOT * C_POINTER_SIZE), PYCLASSOBJECT_N_FIELDS_OFFSET)
     if count < 0:
         count = 0
     offset: int = PYINSTANCEOBJECT_FIELDS_OFFSET + (count + 1) * C_POINTER_SIZE
-    if _builtin_init_copy(slots, tokens, _BUILTIN_INIT_DICT_SLOT,
-            ptr_add(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), offset), 0) != 0:
+    if _dict_storage_copy(slots, tokens, _DICT_STORAGE_DICT_SLOT,
+            ptr_add(load_ptr(slots, _DICT_STORAGE_RECEIVER_SLOT * C_POINTER_SIZE), offset), 0) != 0:
         return -1
-    if ptr_is_null(load_ptr(slots, _BUILTIN_INIT_DICT_SLOT * C_POINTER_SIZE)) == 0:
+    if ptr_is_null(load_ptr(slots, _DICT_STORAGE_DICT_SLOT * C_POINTER_SIZE)) == 0:
         return 0
-    store_ptr(slots, _BUILTIN_INIT_TEMP_SLOT * C_POINTER_SIZE, py_dict_new())
-    if _builtin_init_adopt(slots, tokens, _BUILTIN_INIT_TEMP_SLOT) != 0:
+    store_ptr(slots, _DICT_STORAGE_TEMP_SLOT * C_POINTER_SIZE, py_dict_new())
+    if _dict_storage_adopt(slots, tokens, _DICT_STORAGE_TEMP_SLOT) != 0:
         return -1
     plan = stack_alloc(128)
-    pcc_gc_store_ptr_plan_init(plan, load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), pcc_gc_backend())
+    pcc_gc_store_ptr_plan_init(plan, load_ptr(slots, _DICT_STORAGE_RECEIVER_SLOT * C_POINTER_SIZE), pcc_gc_backend())
     committed: int = 1
     pcc_py_gc_minor_graph_lock()
-    receiver = load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE)
+    receiver = load_ptr(slots, _DICT_STORAGE_RECEIVER_SLOT * C_POINTER_SIZE)
     field = ptr_add(receiver, offset)
     # Allocation may reenter and store items. Never replace their dictionary.
     if ptr_is_null(pcc_gc_resolve_root_slot_unlocked(field, 0)) != 0:
         committed = pcc_gc_store_ptr_plan_commit_locked(plan, receiver, field,
-            load_ptr(slots, _BUILTIN_INIT_TEMP_SLOT * C_POINTER_SIZE))
+            load_ptr(slots, _DICT_STORAGE_TEMP_SLOT * C_POINTER_SIZE))
     pcc_py_gc_minor_graph_unlock()
     pcc_gc_store_ptr_plan_finish(plan)
-    _builtin_init_drop(slots, tokens, _BUILTIN_INIT_TEMP_SLOT)
+    _dict_storage_drop(slots, tokens, _DICT_STORAGE_TEMP_SLOT)
     if committed == 0:
-        return _builtin_init_error(cstr("item dictionary publication failed"))
-    return _builtin_init_copy(slots, tokens, _BUILTIN_INIT_DICT_SLOT,
-        ptr_add(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), offset), 0)
-
-
-def _builtin_init_exception(slots, family: int) -> int:
-    rc: int = py_exc_init(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), family,
-                          load_ptr(slots, _BUILTIN_INIT_ARGS_SLOT * C_POINTER_SIZE),
-                          load_ptr(slots, _BUILTIN_INIT_KWARGS_SLOT * C_POINTER_SIZE))
-    if rc == 0:
-        return 0
-    if py_err_occurred() == 0:
-        py_raise_owned(py_exc_new(3, cstr("BaseException.__init__ requires an exception")))
-    return -1
-
-
-def _builtin_init_next(slots) -> int:
-    """Call the __init__ that super() finds in a class of the program."""
-    method = py_super_getattr(null(), load_ptr(slots, _BUILTIN_INIT_FROM_CLASS_SLOT * C_POINTER_SIZE),
-                              load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), cstr("__init__"))
-    if ptr_is_null(method) != 0:
-        return -1
-    kwargs = load_ptr(slots, _BUILTIN_INIT_KWARGS_SLOT * C_POINTER_SIZE)
-    if ptr_is_null(kwargs) == 0 and _type_of(kwargs) == PY_TYPE_NONE:
-        kwargs = null()
-    result = py_obj_call(method, load_ptr(slots, _BUILTIN_INIT_ARGS_SLOT * C_POINTER_SIZE), kwargs)
-    py_decref(method)
-    if ptr_is_null(result) != 0:
-        return -1
-    py_decref(result)
-    return 0
-
-
-def _builtin_init_validate(slots, tokens) -> int:
-    if _is_user_instance(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE)) == 0:
-        py_raise_owned(py_exc_new(3, cstr("builtin-base initializer requires an instance")))
-        return -1
-    if _builtin_init_copy(slots, tokens, _BUILTIN_INIT_CLASS_SLOT,
-            ptr_add(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), PYINSTANCEOBJECT_CLS_OFFSET), 1) != 0:
-        return -1
-    matches: int = py_obj_issubclass(load_ptr(slots, _BUILTIN_INIT_CLASS_SLOT * C_POINTER_SIZE), load_ptr(slots, _BUILTIN_INIT_FROM_CLASS_SLOT * C_POINTER_SIZE))
-    if matches < 0 or py_err_occurred() != 0:
-        return -1
-    if matches == 0:
-        py_raise_owned(py_exc_new(3, cstr("super(type, obj): obj must be an instance or subtype of type")))
-        return -1
-    return 0
-
-
-@c_abi_export("py_builtin_super_validate_slots")
-def py_builtin_super_validate_slots(receiver_slot, from_class_slot) -> int:
-    # Attribute-call evaluation binds super before evaluating call operands.
-    slots = stack_alloc(_BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
-    handles = stack_alloc(_BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
-    count: int = _builtin_init_open(slots, tokens, handles)
-    suspended: int = 0
-    status: int = -1
-    if count == _BUILTIN_INIT_SLOT_COUNT:
-        py_tls_exc_swap_slot(slots)
-        suspended = 1
-        status = _builtin_init_copy(slots, tokens, _BUILTIN_INIT_RECEIVER_SLOT, receiver_slot, 0)
-        if status == 0:
-            status = _builtin_init_copy(slots, tokens, _BUILTIN_INIT_FROM_CLASS_SLOT, from_class_slot, 0)
-        if status == 0:
-            status = _builtin_init_validate(slots, tokens)
-    if status != 0:
-        _builtin_init_error(cstr("super binding failed without an exception"))
-    _builtin_init_close(slots, tokens, handles, count, suspended)
-    return status
-
-
-@c_abi_export("py_exception_subclass_init_slots")
-def py_exception_subclass_init_slots(receiver_slot, from_slot, args_slot, kwargs_slot) -> int:
-    slots = stack_alloc(_BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
-    handles = stack_alloc(_BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
-    count: int = _builtin_init_open(slots, tokens, handles)
-    suspended: int = 0
-    status: int = -1
-    if count == _BUILTIN_INIT_SLOT_COUNT:
-        py_tls_exc_swap_slot(slots)
-        suspended = 1
-        status = _builtin_init_copy(slots, tokens, _BUILTIN_INIT_RECEIVER_SLOT, receiver_slot, 0)
-        if status == 0:
-            status = _builtin_init_copy(slots, tokens, _BUILTIN_INIT_FROM_CLASS_SLOT, from_slot, 0)
-        if status == 0:
-            status = _builtin_init_copy(slots, tokens, _BUILTIN_INIT_ARGS_SLOT, args_slot, 0)
-        if status == 0:
-            status = _builtin_init_copy(slots, tokens, _BUILTIN_INIT_KWARGS_SLOT, kwargs_slot, 0)
-        if status == 0:
-            status = _builtin_init_validate(slots, tokens)
-        if status == 0:
-            args = load_ptr(slots, _BUILTIN_INIT_ARGS_SLOT * C_POINTER_SIZE)
-            kwargs = load_ptr(slots, _BUILTIN_INIT_KWARGS_SLOT * C_POINTER_SIZE)
-            if ptr_is_null(args) != 0 or _type_of(args) != PY_TYPE_TUPLE:
-                status = _builtin_init_error(cstr("initializer args must be a tuple"))
-            elif ptr_is_null(kwargs) == 0 and _type_of(kwargs) != PY_TYPE_NONE and _type_of(kwargs) != PY_TYPE_DICT:
-                status = _builtin_init_error(cstr("initializer keywords must be a dict"))
-        if status == 0:
-            # The next __init__ in the receiver's MRO: a subclass with more
-            # bases can put one ahead of the builtin this class derives from.
-            definer: int = py_class_builtin_definer(
-                load_ptr(slots, _BUILTIN_INIT_CLASS_SLOT * C_POINTER_SIZE),
-                load_ptr(slots, _BUILTIN_INIT_FROM_CLASS_SLOT * C_POINTER_SIZE), cstr("__init__"))
-            if definer < 0:
-                status = _builtin_init_next(slots)
-            else:
-                status = _builtin_init_exception(slots, definer)
-    if status != 0:
-        _builtin_init_error(cstr("builtin-base initialization failed without an exception"))
-    _builtin_init_close(slots, tokens, handles, count, suspended)
-    return status
+        return _dict_storage_error(cstr("item dictionary publication failed"))
+    return _dict_storage_copy(slots, tokens, _DICT_STORAGE_DICT_SLOT,
+        ptr_add(load_ptr(slots, _DICT_STORAGE_RECEIVER_SLOT * C_POINTER_SIZE), offset), 0)
 
 
 @c_abi_export("py_dict_storage_slots")
@@ -2190,47 +2072,47 @@ def py_dict_storage_slots(receiver_slot, result_slot) -> int:
     user mapping protocols, including keys/getitem overrides and __missing__.
     The caller owns both slots; no borrowed backing pointer escapes.
     """
-    slots = stack_alloc(_BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
-    tokens = stack_alloc(_BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
-    handles = stack_alloc(_BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
-    count: int = _builtin_init_open(slots, tokens, handles)
+    slots = stack_alloc(_DICT_STORAGE_SLOT_COUNT * C_POINTER_SIZE)
+    tokens = stack_alloc(_DICT_STORAGE_SLOT_COUNT * C_POINTER_SIZE)
+    handles = stack_alloc(_DICT_STORAGE_SLOT_COUNT * C_POINTER_SIZE)
+    count: int = _dict_storage_open(slots, tokens, handles)
     suspended: int = 0
     status: int = -1
-    if count == _BUILTIN_INIT_SLOT_COUNT:
+    if count == _DICT_STORAGE_SLOT_COUNT:
         py_tls_exc_swap_slot(slots)
         suspended = 1
-        status = _builtin_init_copy(slots, tokens, _BUILTIN_INIT_RECEIVER_SLOT, receiver_slot, 0)
+        status = _dict_storage_copy(slots, tokens, _DICT_STORAGE_RECEIVER_SLOT, receiver_slot, 0)
         if status == 0:
-            receiver = load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE)
+            receiver = load_ptr(slots, _DICT_STORAGE_RECEIVER_SLOT * C_POINTER_SIZE)
             if ptr_is_null(receiver) == 0 and _type_of(receiver) == PY_TYPE_DICT:
-                status = _builtin_init_copy(slots, tokens, _BUILTIN_INIT_DICT_SLOT,
-                    ptr_add(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), 0)
+                status = _dict_storage_copy(slots, tokens, _DICT_STORAGE_DICT_SLOT,
+                    ptr_add(slots, _DICT_STORAGE_RECEIVER_SLOT * C_POINTER_SIZE), 0)
             elif _is_user_instance(receiver) != 0:
-                status = _builtin_init_copy(slots, tokens, _BUILTIN_INIT_CLASS_SLOT,
-                    ptr_add(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), PYINSTANCEOBJECT_CLS_OFFSET), 1)
+                status = _dict_storage_copy(slots, tokens, _DICT_STORAGE_CLASS_SLOT,
+                    ptr_add(load_ptr(slots, _DICT_STORAGE_RECEIVER_SLOT * C_POINTER_SIZE), PYINSTANCEOBJECT_CLS_OFFSET), 1)
                 if status == 0:
-                    cls = load_ptr(slots, _BUILTIN_INIT_CLASS_SLOT * C_POINTER_SIZE)
+                    cls = load_ptr(slots, _DICT_STORAGE_CLASS_SLOT * C_POINTER_SIZE)
                     if ptr_is_null(cls) != 0 or (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS) == 0:
                         status = 1
                     else:
-                        status = _builtin_init_dict_storage(slots, tokens)
+                        status = _dict_storage_acquire(slots, tokens)
             else:
                 status = 1
         if status == 1:
             py_raise_owned(py_exc_new(3, cstr("type.__new__() argument 3 must be dict")))
             status = -1
         if status == 0:
-            storage_slot = ptr_add(slots, _BUILTIN_INIT_DICT_SLOT * C_POINTER_SIZE)
+            storage_slot = ptr_add(slots, _DICT_STORAGE_DICT_SLOT * C_POINTER_SIZE)
             status = pcc_gc_root_move(result_slot, storage_slot)
             if status == 0:
-                token: int = load_i64(tokens, _BUILTIN_INIT_DICT_SLOT * C_POINTER_SIZE)
-                store_i64(tokens, _BUILTIN_INIT_DICT_SLOT * C_POINTER_SIZE, 0)
+                token: int = load_i64(tokens, _DICT_STORAGE_DICT_SLOT * C_POINTER_SIZE)
+                store_i64(tokens, _DICT_STORAGE_DICT_SLOT * C_POINTER_SIZE, 0)
                 if pcc_gc_foreign_lease_release(result_slot, token) != 0:
                     pcc_platform_abort()
                     status = -1
     if status != 0:
-        _builtin_init_error(cstr("dictionary storage acquisition failed without an exception"))
-    _builtin_init_close(slots, tokens, handles, count, suspended)
+        _dict_storage_error(cstr("dictionary storage acquisition failed without an exception"))
+    _dict_storage_close(slots, tokens, handles, count, suspended)
     return status
 
 

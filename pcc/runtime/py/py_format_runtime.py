@@ -4351,6 +4351,13 @@ def _unicode_format_append(state, slots, index: int, repr_mode: int) -> int:
     return rc
 
 
+def _unicode_format_field(state, slots, index: int) -> int:
+    if ptr_is_null(load_ptr(slots, index * 8)):
+        _buffer_cstr(state, cstr("<NULL>"))
+        return 0
+    return _unicode_format_append(state, slots, index, 0)
+
+
 def _unicode_format_decimal(state, number: int) -> None:
     if number == -9223372036854775807 - 1:
         _buffer_cstr(state, cstr("-9223372036854775808"))
@@ -4359,7 +4366,10 @@ def _unicode_format_decimal(state, number: int) -> None:
 
 
 def _unicode_format_repr(state, slots, type_tag: int) -> int:
-    _buffer_cstr(state, cstr("UnicodeDecodeError") if type_tag == 58 else cstr("UnicodeEncodeError"))
+    if type_tag == 60:
+        _buffer_cstr(state, cstr("UnicodeTranslateError"))
+    else:
+        _buffer_cstr(state, cstr("UnicodeDecodeError") if type_tag == 58 else cstr("UnicodeEncodeError"))
     _buffer_char(state, 40)
     args_slot = ptr_add(slots, 56)
     count: int = py_tuple_len(pcc_gc_load_ptr(null(), args_slot))
@@ -4380,6 +4390,8 @@ def _unicode_format_body(state, slots, repr_mode: int, type_tag: int) -> int:
     if repr_mode != 0:
         return _unicode_format_repr(state, slots, type_tag)
     source = pcc_gc_load_ptr(null(), ptr_add(slots, 8))
+    if ptr_is_null(source):
+        return 0  # The object is not set.
     if type_tag == 58:
         if _type_of(source) != PY_TYPE_BYTES:
             py_raise_owned(py_exc_new(3, cstr("UnicodeError 'object' attribute must be a bytes")))
@@ -4401,13 +4413,16 @@ def _unicode_format_body(state, slots, repr_mode: int, type_tag: int) -> int:
             code = load_i8(py_bytes_data_ptr(load_ptr(source_slot, 0)), start) & 255
         else:
             code = py_str_ord_at_i64(load_ptr(source_slot, 0), start)
-    _buffer_char(state, 39)
-    if _unicode_format_append(state, slots, 0, 0) != 0:
-        return -1
+    if type_tag != 60:
+        _buffer_char(state, 39)
+        if _unicode_format_field(state, slots, 0) != 0:
+            return -1
     if code >= 0:
         width: int = 2
         if type_tag == 58:
             _buffer_cstr(state, cstr("' codec can't decode byte 0x"))
+        elif type_tag == 60:
+            _buffer_cstr(state, cstr("can't translate character '\\"))
         else:
             _buffer_cstr(state, cstr("' codec can't encode character '\\"))
         if type_tag == 58:
@@ -4430,6 +4445,8 @@ def _unicode_format_body(state, slots, repr_mode: int, type_tag: int) -> int:
     else:
         if type_tag == 58:
             _buffer_cstr(state, cstr("' codec can't decode bytes in position "))
+        elif type_tag == 60:
+            _buffer_cstr(state, cstr("can't translate characters in position "))
         else:
             _buffer_cstr(state, cstr("' codec can't encode characters in position "))
         _unicode_format_decimal(state, start)
@@ -4441,7 +4458,7 @@ def _unicode_format_body(state, slots, repr_mode: int, type_tag: int) -> int:
         else:
             _unicode_format_decimal(state, end - 1)
     _buffer_cstr(state, cstr(": "))
-    return _unicode_format_append(state, slots, 4, 0)
+    return _unicode_format_field(state, slots, 4)
 
 
 @c_abi_export("py_unicode_error_format")
@@ -4458,9 +4475,11 @@ def py_unicode_error_format(value, repr_mode: int):
     if repr_mode != 0:
         store_ptr(slots, 56, py_unicode_error_get_field(pcc_gc_load_ptr(null(), borrowed), 0))
     else:
+        present: int = py_os_error_fields_present(pcc_gc_load_ptr(null(), borrowed))
         i: int = 0
         while i < 5:
-            store_ptr(slots, i * 8, py_unicode_error_get_field(pcc_gc_load_ptr(null(), borrowed), i + 1))
+            if (present >> (i + 1)) & 1 != 0:
+                store_ptr(slots, i * 8, py_unicode_error_get_field(pcc_gc_load_ptr(null(), borrowed), i + 1))
             i = i + 1
     state = _buffer_new(128)
     if ptr_is_null(state) == 0:

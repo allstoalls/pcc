@@ -815,7 +815,6 @@ L1_CODEGEN_HOST_METHODS = (
     "_emit_class_cell_root",
     "_emit_defining_class_into",
     "_foreign_super_initializer_base",
-    "_emit_foreign_super_init_slots",
     "_slot_call_literal_integer_kind",
     "_emit_slot_call_literal_integer",
     "_emit_rooted_native_callable",

@@ -222,6 +222,33 @@ def own_initializers(count: int) -> int:
     return total
 
 
+class _Refused(ValueError):
+    def __init__(self, name, message):
+        super().__init__(message)
+        self.name = name
+
+
+class _Several(Exception):
+    def __init__(self, *args):
+        super().__init__(*args)
+
+
+class _Missing(KeyError):
+    def __init__(self, key):
+        KeyError.__init__(self, key)
+
+
+def exception_initializers(count: int) -> int:
+    total = 0
+    for i in range(count):
+        total += len(_Refused("row", i).args) + len(_Several(i, 2).args) + _Missing(i % 4).args[0]
+        try:
+            raise _Refused("row", i)
+        except ValueError as error:
+            total += len(error.name)
+    return total
+
+
 CASES = {
     "core.classes.inherited-subscript": (subscripts, 1440),
     "core.classes.inherited-store": (stores, 304),
@@ -236,6 +263,7 @@ CASES = {
     "core.classes.inherited-creation": (creation, 632),
     "core.classes.own-creation": (own_creation, 352),
     "core.classes.own-initializers": (own_initializers, 536),
+    "core.classes.exception-initializers": (exception_initializers, 480),
     "core.classes.extended-inherited-methods": (extended_methods, 768),
     "core.classes.methods-of-the-builtin-type": (methods_of_the_type, 768),
 }

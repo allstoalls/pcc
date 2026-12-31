@@ -538,6 +538,9 @@ def _attribute_names(cls, kind: int):
         return cstr("name obj ")
     if strcmp(name, cstr("NameError")) == 0:
         return cstr("name ")
+    if (strcmp(name, cstr("UnicodeDecodeError")) == 0 or strcmp(name, cstr("UnicodeEncodeError")) == 0
+            or strcmp(name, cstr("UnicodeTranslateError")) == 0):
+        return cstr("encoding end object reason start ")
     return null()
 
 

@@ -60,9 +60,11 @@ class UnicodeMemory(_Memory):
                  pcc_gc_store_ptr_plan_init=self.plan_init,
                  pcc_gc_store_ptr_plan_commit_locked=self.plan_commit,
                  pcc_gc_store_ptr_plan_finish=self.plan_finish)
+        n['_OS_PAYLOAD_FIELDS'] = 7
         self.format_namespace = n.copy()
         f = self.format_namespace
         f.update(py_unicode_error_get_field=n['py_unicode_error_get_field'],
+                 py_os_error_fields_present=n['py_os_error_fields_present'],
                  py_exc_new=n['py_exc_new'], _type_of=n['_type_of'],
                  py_int_value_i64=lambda x: x,
                  py_str_len=lambda x: len(self.read(x, 'text')),

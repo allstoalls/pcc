@@ -247,6 +247,7 @@ py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
 _class_mro_holds = extern("pcc_class_mro_holds", (c_ptr, c_ptr), c_int64)
 py_set_clear = extern("py_set_clear", (c_ptr,), c_void)
 
+pcc_inherited_initializer_note = extern("pcc_inherited_initializer_note", (c_ptr, c_int64), c_int64)
 pcc_inherited_members_note = extern("pcc_inherited_members_note", (c_ptr, c_int64), c_int64)
 # list.sort through a method object (defined below), called with raw slots.
 _list_sort_call_abi = extern("py_list_sort_call", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -319,6 +320,8 @@ _SLOT_FIELDS_CLASS_FLAG = 134217728
 _FROZENSET_CLASS_TAG = -6
 # property's native namespace; staticmethod's and classmethod's follow it.
 _DESCRIPTOR_NAMESPACE = 14
+# Those of UnicodeDecodeError, UnicodeEncodeError and UnicodeTranslateError.
+_UNICODE_ERROR_NAMESPACE = 18
 _SPECIAL_SETATTR = 13
 _SPECIAL_DELATTR = 14
 _DIR_SOURCE = 1
@@ -2161,11 +2164,14 @@ def _super_raise_builtin_gap(base_name, name):
 # user overrides. Index 0 is BaseException, 1 KeyError, 2 dict, 3 list, 4 set;
 # 5 to 11 are the exceptions with members of their own
 # (_exception_namespace_tag), 12 frozenset; 14 property, 15 staticmethod and
-# 16 classmethod (py_descriptor_members). A name the CPython namespace defines and these
-# lack stays an explicit gap.
+# 16 classmethod (py_descriptor_members); 18 to 20 UnicodeDecodeError,
+# UnicodeEncodeError and UnicodeTranslateError. A name the CPython namespace
+# defines and these lack stays an explicit gap.
 @c_abi_export("pcc_class_builtin_namespace_names")
 def _builtin_namespace_names(index: int):
     """The member names of native namespace ``index`` (space-delimited)."""
+    if index >= _UNICODE_ERROR_NAMESPACE:
+        return cstr(' __init__ __str__ ')
     if index >= _DESCRIPTOR_NAMESPACE:
         return pcc_descriptor_namespace_names(_descriptor_namespace_tag(index))
     if index == 0:
@@ -2203,6 +2209,8 @@ def _descriptor_namespace_tag(index: int) -> int:
 
 @c_abi_export("pcc_class_builtin_namespace_slot")
 def _builtin_namespace_slot(index: int):
+    if index >= _UNICODE_ERROR_NAMESPACE:
+        return ptr_add(global_addr("pcc_unicode_error_namespaces"), (index - _UNICODE_ERROR_NAMESPACE) * C_POINTER_SIZE)
     if index >= _DESCRIPTOR_NAMESPACE:
         return ptr_add(global_addr("pcc_descriptor_namespaces"), (index - _DESCRIPTOR_NAMESPACE) * C_POINTER_SIZE)
     if index == 0:
@@ -2255,6 +2263,8 @@ def _exception_namespace_tag(index: int) -> int:
         return 8  # PY_EXC_STOPITERATION
     if index == 11:
         return 53  # PY_EXC_SYSTEMEXIT
+    if index >= _UNICODE_ERROR_NAMESPACE:
+        return 58 + index - _UNICODE_ERROR_NAMESPACE  # PY_EXC_UNICODEDECODEERROR
     return -1
 
 
@@ -2264,12 +2274,12 @@ def _builtin_namespace_index(m) -> int:
     if ptr_is_null(m) != 0:
         return -1
     index: int = 0
-    while index < 12:
+    while index <= _UNICODE_ERROR_NAMESPACE + 2:
         exception_tag: int = _exception_namespace_tag(index)
         # A class never made is no entry of any MRO.
         if exception_tag >= 0 and ptr_eq(m, py_exc_builtin_class_if_made(exception_tag)) != 0:
             return index
-        index = index + 1
+        index = _UNICODE_ERROR_NAMESPACE if index == 11 else index + 1
     if ptr_eq(m, global_load_ptr("pcc_type_cls_dict")) != 0:
         return 2
     return _container_namespace_index(m)
@@ -2287,7 +2297,7 @@ def py_member_owner_class(function):
         return null()
     owner = null()
     index: int = 0
-    while index <= 17 and ptr_is_null(owner) != 0:
+    while index <= _UNICODE_ERROR_NAMESPACE + 2 and ptr_is_null(owner) != 0:
         namespace = null()
         if index == 17:
             namespace = pcc_gc_load_ptr(null(), global_addr("pcc_type_namespace"))
@@ -2349,15 +2359,13 @@ def _namespace_class(index: int):
 
 
 @c_abi_export("py_class_builtin_definer")
-def py_class_builtin_definer(cls, from_class, name) -> int:
+def py_class_builtin_definer(cls, name) -> int:
     """Who answers ``name`` along the MRO of ``cls``, a subclass of dict or of
-    an exception, after ``from_class`` unless that is NULL: -1 for a class of
-    the program, the tag of a builtin exception class, 0 for dict."""
+    an exception: -1 for a class of the program, the tag of a builtin
+    exception class, 0 for dict."""
     n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     index: int = 0
-    if ptr_is_null(from_class) == 0:
-        index = _super_mro_index(cls, from_class) + 1
     while index < n_mro:
         m = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
         if _exception_answers(m, name) != 0:
@@ -2374,7 +2382,7 @@ def py_class_builtin_definer(cls, from_class, name) -> int:
 def py_class_exception_override(cls, name) -> int:
     """Whether a class of the program defines ``name`` for exception class
     ``cls``, ahead of the builtin exception classes that have it."""
-    return 1 if py_class_builtin_definer(cls, null(), name) < 0 else 0
+    return 1 if py_class_builtin_definer(cls, name) < 0 else 0
 
 
 @c_abi_export("pcc_class_container_namespace_index")
@@ -2693,6 +2701,30 @@ def _stopiteration_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
 
 def _systemexit_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     return _exception_init_call(args, 53)
+
+
+def _decodeerror_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_init_call(args, 58)
+
+
+def _decodeerror_str_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_text_call(args, 58, 0)
+
+
+def _encodeerror_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_init_call(args, 59)
+
+
+def _encodeerror_str_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_text_call(args, 59, 0)
+
+
+def _translateerror_init_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_init_call(args, 60)
+
+
+def _translateerror_str_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
+    return _exception_text_call(args, 60, 0)
 
 
 @c_abi_export("pcc_class_exception_add_note_entry")
@@ -3296,7 +3328,16 @@ def _exception_namespace_fill(namespace, index: int, captures) -> int:
                 | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_syntaxerror_str_entry, captures, cstr("__str__"), null()), 0))
     if index == 10:
         return _object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_stopiteration_init_entry, captures, cstr("__init__"), null()), 0)
-    return _object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_systemexit_init_entry, captures, cstr("__init__"), null()), 0)
+    if index == 11:
+        return _object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_systemexit_init_entry, captures, cstr("__init__"), null()), 0)
+    if index == _UNICODE_ERROR_NAMESPACE:
+        return (_object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_decodeerror_init_entry, captures, cstr("__init__"), null()), 0)
+                | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_decodeerror_str_entry, captures, cstr("__str__"), null()), 0))
+    if index == _UNICODE_ERROR_NAMESPACE + 1:
+        return (_object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_encodeerror_init_entry, captures, cstr("__init__"), null()), 0)
+                | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_encodeerror_str_entry, captures, cstr("__str__"), null()), 0))
+    return (_object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_translateerror_init_entry, captures, cstr("__init__"), null()), 0)
+            | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_translateerror_str_entry, captures, cstr("__str__"), null()), 0))
 
 
 def _builtin_namespace_build(index: int):
@@ -3323,10 +3364,10 @@ def _builtin_namespace_build(index: int):
             status = status | _object_namespace_add(namespace, cstr("__str__"), py_func_new_bound(_keyerror_str_entry, captures, cstr("__str__"), null()), 0)
         elif index == 3 or index == 4 or index == 12:
             status = status | _container_namespace_fill(namespace, index, captures)
-        elif index >= _DESCRIPTOR_NAMESPACE:
-            status = pcc_descriptor_namespace_fill(namespace, _descriptor_namespace_tag(index), captures)
         elif _exception_namespace_tag(index) >= 0:
             status = status | _exception_namespace_fill(namespace, index, captures)
+        elif index >= _DESCRIPTOR_NAMESPACE:
+            status = pcc_descriptor_namespace_fill(namespace, _descriptor_namespace_tag(index), captures)
         else:
             status = status | _object_namespace_add(namespace, cstr("__init__"), py_func_new_bound(_dict_init_entry, captures, cstr("__init__"), null()), 0)
             status = status | _object_namespace_add(namespace, cstr("__getitem__"), py_func_new_bound(_dict_getitem_entry, captures, cstr("__getitem__"), null()), 0)
@@ -3372,6 +3413,8 @@ def _builtin_namespace_build(index: int):
         status = pcc_inherited_members_note(namespace, PY_TYPE_SET)
     elif status == 0 and index == 12:
         status = pcc_inherited_members_note(namespace, _FROZENSET_CLASS_TAG)
+    elif status == 0 and _exception_namespace_tag(index) >= 0:
+        status = pcc_inherited_initializer_note(namespace, _exception_namespace_tag(index))
     if status != 0:
         py_decref(namespace)
         return _class_require_result(null(), cstr("builtin namespace"),
@@ -3431,7 +3474,8 @@ def _builtin_namespace_get(index: int, name):
                 return load_ptr(found, 0)
     if _names_contain(_builtin_namespace_names(index), name) == 0:
         return null()
-    if index >= _DESCRIPTOR_NAMESPACE and pcc_descriptor_is_attribute(name) != 0:
+    if (index >= _DESCRIPTOR_NAMESPACE and index < _UNICODE_ERROR_NAMESPACE
+            and pcc_descriptor_is_attribute(name) != 0):
         return pcc_class_slot_member(_namespace_class(index), name)
     namespace = _builtin_namespace(index)
     if ptr_is_null(namespace) != 0:
@@ -4805,7 +4849,8 @@ def _super_lookup(start_cls, from_cls, receiver, name, out_self):
                         # A method in any earlier class takes precedence.
                         if (ptr_is_null(found) == 0 and
                                 (namespace_index == 2 or namespace_index == 3
-                                 or namespace_index == 4 or namespace_index == 12)):
+                                 or namespace_index == 4 or namespace_index == 12
+                                 or _exception_namespace_tag(namespace_index) >= 0)):
                             takes_receiver = 1
                     if ptr_is_null(found) != 0 and py_err_occurred() == 0:
                         blocked = m
@@ -4831,8 +4876,9 @@ def _super_lookup(start_cls, from_cls, receiver, name, out_self):
         if ptr_is_null(instance) != 0 or _function_binds_instance(found) == 0:
             return found
         if takes_receiver != 0 and ptr_is_null(out_self) == 0:
-            # The members of dict, list, set, frozenset, str, tuple and the
-            # numbers take the receiver before the arguments, and check both.
+            # The members of dict, list, set, frozenset, str, tuple, the
+            # numbers and the exceptions take the receiver before the
+            # arguments, and check both.
             # Other builtins may require a bound signature.
             if _special_native_instance(instance):
                 _attr_res_store(

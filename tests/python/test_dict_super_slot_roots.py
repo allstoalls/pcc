@@ -1,4 +1,4 @@
-"""Execute production bodies that initialize a builtin base, with relocation at boundary events.
+"""Execute production bodies that acquire a dict subclass's storage, with relocation at boundary events.
 
 This deterministic model is not a native GC qualification. It rejects stale
 pointers, nonempty root registration, missing leases and finish-under-lock.
@@ -19,16 +19,13 @@ ITEMS_OFFSET = abi.PYINSTANCEOBJECT_FIELDS_OFFSET + abi.C_POINTER_SIZE
 
 
 EXPECTED_SCRATCH_LAYOUT = {
-    '_BUILTIN_INIT_OLD_EXCEPTION_SLOT': 0,
-    '_BUILTIN_INIT_RECEIVER_SLOT': 1,
-    '_BUILTIN_INIT_FROM_CLASS_SLOT': 2,
-    '_BUILTIN_INIT_ARGS_SLOT': 3,
-    '_BUILTIN_INIT_KWARGS_SLOT': 4,
-    '_BUILTIN_INIT_CLASS_SLOT': 5,
-    '_BUILTIN_INIT_DICT_SLOT': 6,
-    '_BUILTIN_INIT_TEMP_SLOT': 7,
-    '_BUILTIN_INIT_ERROR_SLOT': 8,
-    '_BUILTIN_INIT_SLOT_COUNT': 9,
+    '_DICT_STORAGE_OLD_EXCEPTION_SLOT': 0,
+    '_DICT_STORAGE_RECEIVER_SLOT': 1,
+    '_DICT_STORAGE_CLASS_SLOT': 2,
+    '_DICT_STORAGE_DICT_SLOT': 3,
+    '_DICT_STORAGE_TEMP_SLOT': 4,
+    '_DICT_STORAGE_ERROR_SLOT': 5,
+    '_DICT_STORAGE_SLOT_COUNT': 6,
 }
 
 
@@ -50,7 +47,6 @@ class DictMemory(Memory):
         super().__init__(phase, **kwargs)
         self.env_reentry = None
         self.global_cells = {}
-        self.exception_state = Exception()
         self.ns.update({name: getattr(abi, name) for name in dir(abi) if name.isupper()})
         self.ns.update({
             "i64": int,
@@ -78,10 +74,7 @@ class DictMemory(Memory):
             "store_i8": self.write,
             "unsigned_div_i64": lambda value, divisor: (value & ((1 << 64) - 1)) // divisor,
             "py_exc_new": self.exception,
-            "py_class_builtin_definer": self.builtin_definer,
-            "py_exc_init": self.init_exception,
             "py_hash_key_error": self.hash_key_error,
-            "py_obj_issubclass": lambda cls, base: int(cls is base),
             "py_obj_getattr": self.getattr, "py_obj_getitem": self.getitem,
             "py_obj_call_slots": self.call_slots,
             "_maybe_grow": lambda _: 0,
@@ -101,7 +94,7 @@ class DictMemory(Memory):
         })
         for filename, prefix, additional in (
             ("py_dict.py", "_dict_slot_", {"_ptr_is_dict", "_ptr_can_have_header", "_dict_insert_rooted_slot", "_dict_same_tables_locked", "_dict_table_lock", "_dict_table_unlock", "_dict_graph_table_lock", "_dict_graph_table_unlock", "_dict_read_lock", "_dict_read_unlock", "_perturb_shift5", "_dict_source_has_no_keys", "_dict_note_sequence_element", "_dict_raise_sequence_element", "_dict_decimal_append", "_dict_text_append", "py_dict_set_slots", "py_dict_setdefault_slots", "py_dict_update_slots", "py_dict_merge_mapping_slots"}),
-            ("py_protocol_runtime.py", "_builtin_init_", {"_type_of", "_is_user_instance", "_cstr_equal", "py_dict_storage_slots", "py_exception_subclass_init_slots", "py_builtin_super_validate_slots"}),
+            ("py_protocol_runtime.py", "_dict_storage_", {"_type_of", "_is_user_instance", "py_dict_storage_slots"}),
         ):
             path = ROOT / filename
             tree = ast.parse(path.read_text())
@@ -118,23 +111,6 @@ class DictMemory(Memory):
             for node in body:
                 node.decorator_list = []
             exec(compile(ast.Module(body=body, type_ignores=[]), str(path), "exec"), self.ns)
-
-    def builtin_definer(self, cls, origin, name):
-        # No class of the program comes between the receiver's class and the
-        # builtin base here.
-        assert all(obj.alive and obj.leases > 0 for obj in (cls, origin)) and name == "__init__"
-        return 0
-
-    def init_exception(self, receiver, family, args, kwargs):
-        self.collect("callback")
-        assert all(obj.alive and obj.leases > 0 for obj in (receiver, args, kwargs))
-        assert family == 0 and args.tag == abi.PY_TYPE_TUPLE
-        try:
-            Exception.__init__(self.exception_state, *self.unwrap(args), **self.unwrap(kwargs))
-        except TypeError as exc:
-            self.error = (3, str(exc))
-            return -1
-        return 0
 
     def read_byte(self, value, offset):
         if isinstance(value, str):
@@ -375,9 +351,9 @@ class DictMemory(Memory):
         self.roots = {key: slot for key, slot in self.roots.items() if slot.block is not own}
         return status
 
-    def init(self, arguments=(), keywords=None, flags=abi.PY_FLAG_CLASS_DICT_SUBCLASS, exception=False, reenter=False):
-        """An exception's initializer, or the storage of a dict subclass
-        instance and then an update from each argument and the keywords."""
+    def init(self, arguments=(), keywords=None, flags=abi.PY_FLAG_CLASS_DICT_SUBCLASS, reenter=False):
+        """The storage of a dict subclass instance and then an update from
+        each argument and the keywords."""
         cls = self.make(None, abi.PY_TYPE_CLASS)
         cls.fields.update({abi.PYOBJECTHEADER_FLAGS_OFFSET: flags,
                           abi.PYCLASSOBJECT_N_FIELDS_OFFSET: 0,
@@ -390,11 +366,7 @@ class DictMemory(Memory):
                 receiver = self.read(caller, 0)
                 self.store_field(receiver, self.add(receiver, ITEMS_OFFSET), self.wrap({"reentered": 9}))
             self.env_reentry = publish_existing_items
-        if exception:
-            status = self.ns["py_exception_subclass_init_slots"](
-                caller, self.add(caller, 8), self.add(caller, 16), self.add(caller, 24))
-        else:
-            status = self.fill(caller)
+        status = self.fill(caller)
         assert len(self.roots) == 4 and self.depth == 0
         assert all(obj.leases == (1000 if obj is self.none else 0) for obj in self.objects if obj.alive)
         receiver = self.read(caller, 0)
@@ -439,16 +411,6 @@ def test_partial_pair_failure_omits_the_keywords():
     assert items == {"first": 1}
 
 
-def test_exception_initializer_expands_only_exception_args():
-    memory = DictMemory("release")
-    status, items, _ = memory.init((1, "two"), {}, exception=True, flags=0)
-    assert status == 0 and items is None and memory.exception_state.args == (1, "two")
-    memory = DictMemory("release")
-    status, items, _ = memory.init((1,), {"bad": 2}, exception=True, flags=0)
-    assert status == -1 and memory.error[0] == 3 and items is None
-    assert memory.exception_state.args == ()
-
-
 @pytest.mark.parametrize("phase", ("register", "callback", "release"))
 def test_storage_keeps_items_stored_by_an_allocation_callback(phase):
     memory = DictMemory(phase)
@@ -473,19 +435,17 @@ def test_exact_dict_update_reuses_cached_hashes():
     assert memory.unwrap(memory.read(caller, 0))[key] == 7
 
 
-@pytest.mark.parametrize("exception, failure", [(True, 1), (True, 2), (True, 3), (True, 4), (True, 5),
-                                                (False, 1), (False, 2), (False, 3)])
-def test_partial_source_copy_failure_keeps_original_error(exception, failure):
+@pytest.mark.parametrize("failure", (1, 2, 3))
+def test_partial_source_copy_failure_keeps_original_error(failure):
     memory = DictMemory("release", fail_copy=failure)
-    status, env, _ = memory.init(exception=exception)
+    status, env, _ = memory.init()
     assert status == -1 and memory.error[0] == 15
 
 
-@pytest.mark.parametrize("exception", (False, True))
-def test_initializer_restores_preexisting_exception_on_success(exception):
+def test_storage_restores_preexisting_exception_on_success():
     memory = DictMemory("release")
     memory.error = (7, "outer")
-    status, env, _ = memory.init(keywords={} if exception else None, exception=exception)
+    status, env, _ = memory.init()
     assert status == 0 and memory.error == (7, "outer")
 
 
@@ -595,8 +555,7 @@ def test_full_entry_storage_growth_failure_does_not_retry_forever():
     assert growths == [target] and memory.error[0] == 19
 
 
-def test_builtin_initializer_scratch_layout_preserves_slot_numbers():
+def test_storage_scratch_layout_ends_with_the_error():
     tree = ast.parse((ROOT / "py_protocol_runtime.py").read_text())
     layout = _scratch_layout(tree)
-    assert layout["_BUILTIN_INIT_SLOT_COUNT"] * abi.C_POINTER_SIZE == 9 * abi.C_POINTER_SIZE
-    assert layout["_BUILTIN_INIT_ERROR_SLOT"] == layout["_BUILTIN_INIT_SLOT_COUNT"] - 1
+    assert layout["_DICT_STORAGE_ERROR_SLOT"] == layout["_DICT_STORAGE_SLOT_COUNT"] - 1

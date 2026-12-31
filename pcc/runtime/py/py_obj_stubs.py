@@ -137,7 +137,7 @@ py_exc_repr_members = extern("py_exc_repr_members", (c_ptr, c_ptr), c_ptr)
 py_exc_plain_repr = extern("py_exc_plain_repr", (c_ptr,), c_ptr)
 py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
 pcc_capi_exception_type = extern("pcc_capi_exception_type", (c_ptr,), c_ptr)
-py_class_builtin_definer = extern("py_class_builtin_definer", (c_ptr, c_ptr, c_ptr), c_int64)
+py_class_builtin_definer = extern("py_class_builtin_definer", (c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_add = extern("py_int_add", (c_ptr, c_ptr), c_ptr)
 py_int_mul = extern("py_int_mul", (c_ptr, c_ptr), c_ptr)
@@ -187,6 +187,7 @@ py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+py_exc_member_family = extern("py_exc_member_family", (c_ptr,), c_int64)
 py_unicode_error_format = extern("py_unicode_error_format", (c_ptr, c_int64), c_ptr)
 py_os_error_format = extern("py_os_error_format", (c_ptr, c_int64), c_ptr)
 py_threading_class_of = extern("py_threading_class_of", (c_ptr,), c_ptr)
@@ -5766,8 +5767,8 @@ def py_exc_base_str(o, key_error: int):
 @c_abi_export("py_exc_family_str")
 def py_exc_family_str(o, exception_family: int):
     """``E.__str__(o)`` of the builtin exception class with tag ``exception_family`` that
-    defines one: 0 BaseException, 4 KeyError, 14 OSError, 20 ImportError or
-    49 SyntaxError. No __str__ of the program is consulted."""
+    defines one: 0 BaseException, 4 KeyError, 14 OSError, 20 ImportError,
+    49 SyntaxError or 58 to 60 the unicode errors. No __str__ of the program is consulted."""
     if exception_family == 14:
         state = py_exc_state(o)
         if ptr_is_null(state) == 0 and (load_i32(state, 12) & PY_FLAG_EXC_OS_PAYLOAD) != 0:
@@ -5780,7 +5781,21 @@ def py_exc_family_str(o, exception_family: int):
             py_decref(message)
     elif exception_family == 49:
         return _syntax_error_str(o)
+    elif exception_family >= 58:
+        state = py_exc_state(o)
+        if ptr_is_null(state) != 0 or (load_i32(state, 12) & PY_FLAG_EXC_UNICODE_PAYLOAD) == 0:
+            return py_str_new(cstr(""), 0)
+        return py_unicode_error_format(state, 0)
     return py_exc_base_str(o, 1 if exception_family == 4 else 0)
+
+
+def _is_unicode_error_with_fields(o) -> int:
+    """Whether builtin exception object ``o`` is a unicode error whose
+    __init__ sets fields."""
+    base = py_exc_builtin_class_if_made(57)  # PY_EXC_UNICODEERROR
+    if ptr_is_null(base) != 0 or py_exc_matches(o, base) == 0:
+        return 0
+    return 1 if py_exc_member_family(o) >= 58 else 0
 
 
 @c_abi_export("py_exc_family_repr")
@@ -6014,6 +6029,8 @@ def py_obj_str(o):
             return null()
         if (load_i32(o, 12) & PY_FLAG_EXC_UNICODE_PAYLOAD) != 0:
             return py_unicode_error_format(o, 0)
+        if _is_unicode_error_with_fields(o) != 0:
+            return py_str_new(cstr(""), 0)  # its __init__ has not run
         # ImportError.__str__: its msg member when that is a str (it is the
         # one argument until set, which reads the same below).
         import_msg = py_exc_member_value(o, cstr("msg"), 20)
@@ -6074,6 +6091,6 @@ def py_obj_str(o):
     if not ptr_is_null(exc_base):
         if py_isinstance(o, exc_base) != 0:
             cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
-            return py_exc_family_str(o, py_class_builtin_definer(cls, null(), cstr("__str__")))
+            return py_exc_family_str(o, py_class_builtin_definer(cls, cstr("__str__")))
     # No user __str__: object.__str__ falls back to __repr__.
     return py_obj_repr(o)

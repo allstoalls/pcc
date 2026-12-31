@@ -197,6 +197,14 @@ checker and keeps the ordinary route on rejection.
   covers arguments, second calls and errors, and
   [another](../../tests/fixtures/native/builtin_subclass_given_itself.py) an
   object that is given to itself.
+  In a class over an exception the same calls give the arguments to the
+  exception, up to eight of them. `Exception` and the classes that inherit its
+  initializer keep one argument without a tuple. A class with members of its
+  own, as `OSError`, gets the tuple and the keywords, without the binding.
+  [The proof](../../pcc/proof/exception_init.py) compares both with the
+  ordinary call, and the [regression](../../tests/fixtures/native/exception_subclass_initializers.py)
+  has a [part](../../tests/fixtures/native/unicode_error_subclasses.py) for the
+  Unicode errors, which check their arguments.
   For a leading `**mapping`, `same_first_merge` checks that no earlier
   keywords exist and that the mapping and optional diagnostic target
   retain their order. The [runtime merge](../../pcc/runtime/py/py_call_splat_runtime.py)
