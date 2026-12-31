@@ -8823,11 +8823,11 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:979eac8304af41103f8f3590f04c3683c766608e937df9d6bbc6746f93b98e22",
+        "source_revision": "sha256:653aa4b309c16f9069c901175a8869c98007340eb7ed41c44bdb7856850d827f",
         "sources": [
           {
             "path": "pcc/frontends/cpp/retained_variable_templates.py",
-            "sha256": "55b243d02154dc3fc8cbc9c5dab8d1ec454606cffda6bfa9841ca1dc37d0ccc7"
+            "sha256": "619c8465ef2152cc428db6ab9c2e7f266c3c343f2db67a89077aaae4deae6085"
           },
           {
             "path": "pcc/frontends/cpp/variable_template_partials.py",
@@ -10779,6 +10779,40 @@
           {
             "path": "pcc/frontends/cpp/parser.py",
             "sha256": "9aba94e15996b331eb658cf3968bca5acbe962d5008f88dfe1e94bef007fe772"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.templates.unit-local-variables",
+      "title": "Variable template specializations for types that other units cannot name",
+      "chapter_ids": [
+        "basic.link",
+        "temp"
+      ],
+      "scope": "A specialization of a variable template whose arguments name a closure type, a type of an unnamed namespace or a pointer to one has internal linkage, whatever the template says. Two units with closure types of the same internal name keep their own objects. A program of two units runs natively on macOS arm64.",
+      "tests": [
+        "tests/cpp/test_cpp_unit_local_specializations.py::test_each_unit_has_its_own_specialization",
+        "tests/cpp/test_cpp_unit_local_specializations.py::test_the_reference_compiler_agrees"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a30259cc193acb8afe153fce7b165603eb06affc5e2bb691e5da18b01bcb3557",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_template_members.py",
+            "sha256": "514a2c2392a4bffbc03277d41a49b1ceac7b7e815e57a0ba2f3a71af1bd7af1f"
+          },
+          {
+            "path": "pcc/frontends/cpp/retained_variable_templates.py",
+            "sha256": "619c8465ef2152cc428db6ab9c2e7f266c3c343f2db67a89077aaae4deae6085"
+          },
+          {
+            "path": "pcc/frontends/cpp/variable_templates.py",
+            "sha256": "c8b604924746cd27ac3ff4bbcab49580ba0d48578135d5e1166ee72fd35fd09e"
           }
         ]
       },

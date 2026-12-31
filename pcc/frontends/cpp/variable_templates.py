@@ -116,13 +116,14 @@ def parse_use(parser, origin, coord):
 
 
 def specialization(parser, origin, arguments, coord):
+    from pcc.frontends.cpp.class_template_members import has_tu_local_type
     if any(dependent(a) for a in arguments):
         unsupported(coord, "variable template arguments remain dependent")
     key = (origin, arguments)
     entry = parser.instance_registry.get(key)
     if entry is None:
         symbol = Symbol(origin.name, "value", coord, c_name=mangle_variable(origin, arguments), dtype=origin.dtype)
-        symbol.namespace_object = True
+        symbol.namespace_object, symbol.internal_linkage = True, has_tu_local_type(arguments)
         symbol.template_origin, symbol.template_arguments = origin, arguments
         context = VariableTemplateInstance(origin.variable_template_pattern, symbol, arguments)
         from pcc.frontends.cpp.variable_template_partials import value
@@ -166,7 +167,10 @@ def value_expression(parser, origin, arguments, coord):
             if has_inline_definitions(parser):
                 init = parser._enum_constant_projection(unqualified(symbol.dtype), proof.value, coord).node
                 declaration = parser._decl(symbol.c_name, symbol.dtype, coord, init)
-                declaration.definition_linkage = "external_odr_data"
+                if symbol.internal_linkage:  # Another unit can use the same name for its own closure type.
+                    declaration.storage = ["static"]
+                else:
+                    declaration.definition_linkage = "external_odr_data"
                 parser.class_template_declarations.append(declaration)
             symbol.constant_fact = proof
             symbol.initialization_complete = True

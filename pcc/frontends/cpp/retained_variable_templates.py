@@ -306,9 +306,11 @@ def specialize(parser, origin, name, dtype, constexpr):
 
 def _request(parser, origin, arguments, coord):
     """The registered, still undefined, specialization for these arguments."""
+    from pcc.frontends.cpp.class_template_members import has_tu_local_type
     from pcc.frontends.cpp.variable_templates import VariableTemplateInstance, mangle_variable
     symbol = Symbol(origin.name, "value", coord, c_name=mangle_variable(origin, arguments), dtype=None)
-    symbol.namespace_object, symbol.internal_linkage = True, origin.internal_linkage
+    symbol.namespace_object = True
+    symbol.internal_linkage = origin.internal_linkage or has_tu_local_type(arguments)
     symbol.owner = origin.owner
     symbol.template_origin, symbol.template_arguments = origin, arguments
     parser.instance_registry.request((origin, arguments), symbol, VariableTemplateInstance(None, symbol, arguments))

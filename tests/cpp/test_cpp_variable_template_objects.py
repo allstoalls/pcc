@@ -46,6 +46,9 @@ VALID = (
     'operator==(T a, C *b) { return true; }',
     'template<class T> constexpr int g(T t) { return 3; } template<class T> constexpr int v=g(T()); int b '
     '= v<int>; template <class T, class = int> T &operator+=(T &a, const T *b);',
+    'template <class T, class = void> const bool constexpr k = false; template <class T> bool const '
+    'constexpr k<T *, void> = true; static_assert(k<int *> && !k<int>, "");',
+    'template <class T> int x; template <class T> constexpr int *p = &x<T>; int f() { return *p<int>; }',
 )
 INVALID = (
     ('extern int e[]; template <class T> static constexpr int *p = e + sizeof(T); int *g() { return p<int>; }',
@@ -64,11 +67,6 @@ INVALID = (
      'cpp.incomplete-class'),
 )
 GAPS = (
-    ('template <class T, class = void> const bool constexpr k = false; template <class T> bool const '
-     'constexpr k<T *, void> = true; static_assert(k<int *> && !k<int>, "");',
-     'cpp.unsupported.syntax'),
-    ('template <class T> int x; template <class T> constexpr int *p = &x<T>; int f() { return *p<int>; }',
-     'cpp.unsupported.variable-templates'),
     ('template <class T> int g(T); template <class T> constexpr int (*p)(T) = g<T>; int f() { return '
      'p<char>(3); }',
      'cpp.unsupported.function-pointers'),
