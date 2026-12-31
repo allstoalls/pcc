@@ -38,4 +38,7 @@ using ssize_t = __PTRDIFF_TYPE__;
 using pid_t = int;
 using uid_t = unsigned int;
 using gid_t = unsigned int;
+#ifndef _WIN32
+#include <__pcc_fd_set.h>
+#endif
 #endif

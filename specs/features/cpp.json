@@ -580,6 +580,11 @@
       "id": "temp.arg.nontype",
       "title": "Template non-type arguments",
       "url": "https://timsong-cpp.github.io/cppwp/n4659/temp.arg.nontype"
+    },
+    {
+      "id": "csetjmp.syn",
+      "title": "Header <csetjmp> synopsis",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/csetjmp.syn"
     }
   ],
   "features": [
@@ -7282,6 +7287,67 @@
           {
             "path": "pcc/include/cpp/pthread.h",
             "sha256": "6b73313c029eb8afcf631fe5ce67f185c01e9c75ba25ce16a1cf10ff466067ac"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.posix.jumps-and-contexts",
+      "title": "Nonlocal jumps, descriptor sets and signal contexts in C++",
+      "chapter_ids": [
+        "csetjmp.syn",
+        "posix.headers"
+      ],
+      "scope": "<setjmp.h>, <csetjmp> and <sys/select.h>, the types of <ucontext.h> and <sys/ucontext.h>, and the DNS constants of <arpa/nameser.h>, with the layouts of macOS arm64 and of glibc on x86-64 and arm64. C and C++ share the files. The owned Mach-O linker takes setjmp, longjmp and pselect from the platform. getcontext and its relatives, and sigaltstack on Linux, are not declared. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_jump_and_context_headers.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_jump_and_context_headers.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_jump_and_context_headers.py::test_invalid_programs_are_rejected",
+        "tests/cpp/test_cpp_jump_and_context_headers.py::test_layouts_in_both_languages",
+        "tests/cpp/test_cpp_jump_and_context_headers.py::test_the_platform_has_the_same_layouts"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:fe20cd527822f193de1e1a1193cd9ed71472fbfab11e5508cb1bf1742e6e7e3f",
+        "sources": [
+          {
+            "path": "pcc/backend/darwin_platform_abi.py",
+            "sha256": "6ddbd3fbd64e32430ba0d964dfd6f8f6914c34d6e6b11481a36de78b7cd55fd5"
+          },
+          {
+            "path": "pcc/include/common/__pcc_fd_set.h",
+            "sha256": "454f32372e28f10e68866248dd573e4b6118223cc5cbc8ec78c78b7afdc3a0b5"
+          },
+          {
+            "path": "pcc/include/common/arpa/nameser.h",
+            "sha256": "4bf135bbaf53127ccb3b5f198987a4725760f14d03e43b887aed585790a3ee50"
+          },
+          {
+            "path": "pcc/include/common/setjmp.h",
+            "sha256": "8f04642b89157800613cc0aa469a67cea1eab4a212a2065a5627f6a15050d646"
+          },
+          {
+            "path": "pcc/include/common/sys/select.h",
+            "sha256": "1c979926ef420fd5b02dc903dc4b98bd2cd63df080f6d3891506d76ff45fec15"
+          },
+          {
+            "path": "pcc/include/common/sys/ucontext.h",
+            "sha256": "8ec858244ad6d5cf28eaa080e4cf11816e665769edb1a5a6e8ffd7dd81eec5bd"
+          },
+          {
+            "path": "pcc/include/common/ucontext.h",
+            "sha256": "6b058034db96818f03ed2fb6dbbf94d1890a7a08ef16740caea9cc1bb7c44a72"
+          },
+          {
+            "path": "pcc/include/cpp/csetjmp",
+            "sha256": "42d5adbf09ea70b3e9f12a87c90916c0da203606d4bfdacb199e691e6435d086"
+          },
+          {
+            "path": "pcc/include/cpp/signal.h",
+            "sha256": "5ac853ecff410c93d6477f8cf7b7e57375846a5e7eda8623de3bab5d9b6a1f0b"
           }
         ]
       },

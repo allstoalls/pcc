@@ -113,12 +113,42 @@ ECONNRESET = 54 104; ETIMEDOUT = 60 110; EPROCLIM = 67 -; EUCLEAN = - 117; sizeo
 sizeof(struct flock) = 24 32; sizeof(struct timeval) = 16 16; sizeof(struct itimerval) = 32 32;
 sizeof(struct dirent) = 1048 280; sizeof(Dl_info) = 32 32; offsetof(struct flock, l_type) = 20 0;
 offsetof(struct dirent, d_type) = 20 18; offsetof(struct dirent, d_name) = 21 19;
+NS_PACKETSZ = 512 512; NS_MAXDNAME = 1025 1025; NS_MAXMSG = 65535 65535; NS_MAXCDNAME = 255 255;
+NS_MAXLABEL = 63 63; NS_HFIXEDSZ = 12 12; NS_QFIXEDSZ = 4 4; NS_RRFIXEDSZ = 10 10; NS_INT32SZ = 4 4;
+NS_INT16SZ = 2 2; NS_INADDRSZ = 4 4; NS_IN6ADDRSZ = 16 16; NS_CMPRSFLGS = 192 192; NS_DEFAULTPORT = 53 53;
+ns_s_qd = 0 0; ns_s_zn = 0 0; ns_s_an = 1 1; ns_s_pr = 1 1; ns_s_ns = 2 2; ns_s_ud = 2 2; ns_s_ar = 3 3;
+ns_s_max = 4 4; ns_f_qr = 0 0; ns_f_opcode = 1 1; ns_f_aa = 2 2; ns_f_tc = 3 3; ns_f_rd = 4 4; ns_f_ra = 5 5;
+ns_f_z = 6 6; ns_f_ad = 7 7; ns_f_cd = 8 8; ns_f_rcode = 9 9; ns_f_max = 10 10; ns_o_query = 0 0;
+ns_o_iquery = 1 1; ns_o_status = 2 2; ns_o_notify = 4 4; ns_o_update = 5 5; ns_o_max = 6 6; ns_r_noerror = 0 0;
+ns_r_formerr = 1 1; ns_r_servfail = 2 2; ns_r_nxdomain = 3 3; ns_r_notimpl = 4 4; ns_r_refused = 5 5;
+ns_r_yxdomain = 6 6; ns_r_yxrrset = 7 7; ns_r_nxrrset = 8 8; ns_r_notauth = 9 9; ns_r_notzone = 10 10;
+ns_r_max = 11 11; ns_r_badvers = 16 16; ns_r_badsig = 16 16; ns_r_badkey = 17 17; ns_r_badtime = 18 18;
+ns_t_invalid = 0 0; ns_t_a = 1 1; ns_t_ns = 2 2; ns_t_md = 3 3; ns_t_mf = 4 4; ns_t_cname = 5 5; ns_t_soa = 6 6;
+ns_t_mb = 7 7; ns_t_mg = 8 8; ns_t_mr = 9 9; ns_t_null = 10 10; ns_t_wks = 11 11; ns_t_ptr = 12 12;
+ns_t_hinfo = 13 13; ns_t_minfo = 14 14; ns_t_mx = 15 15; ns_t_txt = 16 16; ns_t_rp = 17 17; ns_t_afsdb = 18 18;
+ns_t_x25 = 19 19; ns_t_isdn = 20 20; ns_t_rt = 21 21; ns_t_nsap = 22 22; ns_t_nsap_ptr = 23 23; ns_t_sig = 24 24;
+ns_t_key = 25 25; ns_t_px = 26 26; ns_t_gpos = 27 27; ns_t_aaaa = 28 28; ns_t_loc = 29 29; ns_t_nxt = 30 30;
+ns_t_eid = 31 31; ns_t_nimloc = 32 32; ns_t_srv = 33 33; ns_t_atma = 34 34; ns_t_naptr = 35 35; ns_t_kx = 36 36;
+ns_t_cert = 37 37; ns_t_a6 = 38 38; ns_t_dname = 39 39; ns_t_sink = 40 40; ns_t_opt = 41 41; ns_t_apl = 42 42;
+ns_t_tkey = 249 249; ns_t_tsig = 250 250; ns_t_ixfr = 251 251; ns_t_axfr = 252 252; ns_t_mailb = 253 253;
+ns_t_maila = 254 254; ns_t_any = 255 255; ns_t_max = 65536 65536; ns_c_invalid = 0 0; ns_c_in = 1 1;
+ns_c_2 = 2 2; ns_c_chaos = 3 3; ns_c_hs = 4 4; ns_c_none = 254 254; ns_c_any = 255 255; ns_c_max = 65536 65536;
+QUERY = 0 0; IQUERY = 1 1; STATUS = 2 2; NS_NOTIFY_OP = 4 4; NS_UPDATE_OP = 5 5; NOERROR = 0 0; FORMERR = 1 1;
+SERVFAIL = 2 2; NXDOMAIN = 3 3; REFUSED = 5 5; YXDOMAIN = 6 6; YXRRSET = 7 7; NXRRSET = 8 8; NOTAUTH = 9 9;
+NOTZONE = 10 10; NOTIMP = 4 4; T_A = 1 1; T_NS = 2 2; T_MD = 3 3; T_MF = 4 4; T_CNAME = 5 5; T_SOA = 6 6;
+T_MB = 7 7; T_MG = 8 8; T_MR = 9 9; T_NULL = 10 10; T_WKS = 11 11; T_PTR = 12 12; T_HINFO = 13 13;
+T_MINFO = 14 14; T_MX = 15 15; T_TXT = 16 16; T_RP = 17 17; T_AFSDB = 18 18; T_X25 = 19 19; T_ISDN = 20 20;
+T_RT = 21 21; T_NSAP = 22 22; T_NSAP_PTR = 23 23; T_SIG = 24 24; T_KEY = 25 25; T_AAAA = 28 28; T_SRV = 33 33;
+T_NAPTR = 35 35; T_IXFR = 251 251; T_AXFR = 252 252; T_MAILB = 253 253; T_MAILA = 254 254; T_ANY = 255 255;
+T_PX = 26 26; T_GPOS = 27 27; T_LOC = 29 29; T_NXT = 30 30; T_EID = 31 31; T_NIMLOC = 32 32; T_ATMA = 34 34;
+T_OPT = 41 41; C_IN = 1 1; C_CHAOS = 3 3; C_HS = 4 4; C_NONE = 254 254; C_ANY = 255 255; INDIR_MASK = 192 192;
+NAMESERVER_PORT = 53 53; sizeof(HEADER) = 12 12;
 """
 FACT_HEADERS = ''.join(f'#include <{name}>\n' for name in (
     'stddef.h', 'sys/uio.h', 'sys/socket.h', 'sys/un.h', 'netinet/in.h', 'netinet/tcp.h', 'netdb.h', 'poll.h',
     'net/if.h', 'ifaddrs.h', 'sys/ioctl.h', 'sys/resource.h', 'sys/random.h', 'sys/utsname.h', 'semaphore.h',
     'arpa/inet.h', 'dirent.h', 'dlfcn.h', 'errno.h', 'fcntl.h', 'limits.h', 'strings.h', 'sys/file.h', 'sys/mman.h',
-    'sys/stat.h', 'sys/time.h', 'sys/wait.h', 'unistd.h'))
+    'sys/stat.h', 'sys/time.h', 'sys/wait.h', 'unistd.h', 'arpa/nameser.h', 'arpa/nameser_compat.h'))
 PROGRAMS = (
     ('loopback', 1428899955, r'''
 #include <arpa/inet.h>
@@ -317,11 +347,50 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('name-server-messages', 377111111, r'''
+#include <arpa/nameser.h>
+#include <arpa/nameser_compat.h>
+#include <arpa/inet.h>
+#include <string.h>
+static int question(unsigned char *message, const char *name, ns_type type) {
+    HEADER header;
+    memset(&header, 0, sizeof header);
+    header.id = htons(0x1234), header.rd = 1, header.opcode = QUERY, header.qdcount = htons(1);
+    memcpy(message, &header, NS_HFIXEDSZ);
+    unsigned char *at = message + HFIXEDSZ;
+    while (*name) {
+        const char *dot = strchr(name, '.');
+        int size = dot ? int(dot - name) : int(strlen(name));
+        *at++ = (unsigned char)size;
+        memcpy(at, name, size);
+        at += size, name += size + (dot != nullptr);
+    }
+    *at++ = 0;
+    NS_PUT16(type, at);
+    PUTSHORT(C_IN, at);
+    NS_PUT32(0xC0A80001u, at);
+    return int(at - message);
+}
+int cpp_test_entry() {
+    unsigned char message[NS_PACKETSZ];
+    int size = question(message, "pcc.example.org", ns_t_aaaa), type, kind, total = 0;
+    HEADER header;
+    memcpy(&header, message, sizeof header);
+    total = (ntohs(header.id) == 0x1234) + header.rd * 10 + ntohs(header.qdcount) * 100 + (message[2] == 1) * 1000;
+    const unsigned char *at = message + size - QFIXEDSZ - NS_INT32SZ;
+    unsigned int address;
+    GETSHORT(type, at);
+    NS_GET16(kind, at);
+    GETLONG(address, at);
+    return total + (type == T_AAAA) * 10000 + (kind == ns_c_in) * 100000 + (address == 0xC0A80001u) * 1000000 + size * 10000000
+        + (at == message + size) * 2000000 + (ns_r_nxdomain == NXDOMAIN) * 4000000;
+}
+'''),
 )
 CALLED = """accept bind close connect freeaddrinfo freeifaddrs gai_strerror getaddrinfo getentropy getifaddrs getnameinfo getpeername
 getpid getrlimit getrusage getsockname getsockopt if_indextoname if_nametoindex in6addr_any in6addr_loopback inet_ntoa inet_ntop
 inet_pton ioctl listen memcmp mkdtemp pipe poll read readv recv recvmsg rmdir sem_close sem_open sem_post sem_trywait sem_unlink sem_wait send
-sendmsg setrlimit setsockopt shutdown socket socketpair strcasecmp strcat strcmp strcpy strlen strncasecmp uname unlink
+sendmsg setrlimit setsockopt shutdown socket socketpair strcasecmp strcat strchr strcmp strcpy strlen strncasecmp uname unlink
 write writev""".split()
 LIBRARY = TRAPPING_LIBRARY + ''.join(f'.globl {name}\n{name}:\n  ud2\n' for name in CALLED)
 INVALID = (

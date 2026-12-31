@@ -50,7 +50,17 @@ using __pcc_signal_handler = void (*)(int);
 #define SIG_BLOCK 1
 #define SIG_UNBLOCK 2
 #define SIG_SETMASK 3
+#define SS_ONSTACK 0x1
+#define SS_DISABLE 0x4
+#define MINSIGSTKSZ 32768
+#define SIGSTKSZ 131072
 using sigset_t = unsigned int;
+struct __darwin_sigaltstack {
+    void *ss_sp;
+    size_t ss_size;
+    int ss_flags;
+};
+using stack_t = struct __darwin_sigaltstack;
 union sigval {
     int sival_int;
     void *sival_ptr;
@@ -99,6 +109,11 @@ struct sigaction {
 #define SIG_BLOCK 0
 #define SIG_UNBLOCK 1
 #define SIG_SETMASK 2
+struct stack_t {
+    void *ss_sp;
+    int ss_flags;
+    size_t ss_size;
+};
 struct sigset_t {
     unsigned long long __bits[16];
 };
@@ -159,6 +174,9 @@ int sigismember(const sigset_t *, int) _PCC_SIGNAL_NOEXCEPT;
 int sigprocmask(int, const sigset_t *, sigset_t *) _PCC_SIGNAL_NOEXCEPT;
 int pthread_sigmask(int, const sigset_t *, sigset_t *) _PCC_SIGNAL_NOEXCEPT;
 int sigpending(sigset_t *) _PCC_SIGNAL_NOEXCEPT;
+#ifdef __APPLE__
+int sigaltstack(const stack_t *, stack_t *);
+#endif
 }
 #undef _PCC_SIGNAL_NOEXCEPT
 #endif

@@ -1,0 +1,9 @@
+// PCC-owned <csetjmp>, [csetjmp.syn].
+#ifndef _PCC_CXX_CSETJMP
+#define _PCC_CXX_CSETJMP
+#include <setjmp.h>
+namespace std {
+using ::jmp_buf;
+using ::longjmp;
+}
+#endif

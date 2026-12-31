@@ -19,7 +19,7 @@ _backtrace _backtrace_symbols _backtrace_symbols_fd
 _newlocale _duplocale _freelocale _uselocale _strtod_l _strtof_l _strtold_l
 __Exit __exit _environ _atexit _exit _abort
 __NSGetArgc __NSGetArgv
-_sigsetjmp _siglongjmp
+_setjmp _longjmp _sigsetjmp _siglongjmp
 _dlclose _dlerror _dlopen _dlsym _dladdr
 _host_statistics64 _mach_host_self _mach_port_deallocate _mach_task_self_
 _mach_absolute_time _mach_timebase_info _malloc_zone_statistics _task_info _proc_pidinfo
@@ -49,7 +49,7 @@ _getprotobyname _getservbyname _getservbyport _hstrerror
 _if_freenameindex _if_indextoname _if_nameindex _if_nametoindex
 _getifaddrs _freeifaddrs _h_errno
 _getsockname _getsockopt _kevent _kqueue _listen _poll _recv _recvfrom
-_recvmsg _select _send _sendfile _sendmsg _sendto _sethostname _setsockopt
+_recvmsg _select _pselect _send _sendfile _sendmsg _sendto _sethostname _setsockopt
 _shutdown _socket _socketpair
 _closelog _openlog _setlogmask _syslog _uuid_generate_time
 _utimes _futimes _settimeofday _creat _mkfifo _mlock _munlock _syscall _getpwuid _getgrent _getgrgid_r _getgrnam_r _getpwent _getpwnam_r _getpwuid_r
