@@ -804,6 +804,32 @@ int cpp_test_entry() {
          a.lock.lock() + c.lock.lock();
 }
 '''),
+    ('calls-of-members-with-later-classes', 3751, r'''
+template <class T> struct Shared { T *at; Shared(T *p) : at(p) {} Shared(const Shared &o) : at(o.at) {} ~Shared() {} };
+template <class T> struct Weak { T *at; Weak() : at(0) {} Weak(const Shared<T> &s) : at(s.at) {} Weak(const Weak &o) : at(o.at) {} ~Weak() { } };
+struct View { const char *text; long size; };
+class Holder {
+ public:
+  struct Result {  int value; int tail[1]; };
+  struct Context; typedef Result (*Sign)(View data, int kind, void *user, Weak<Context> context);
+  typedef int (*Cancel)(Weak<Context>);
+  Holder(Sign s) : sign(s) {}
+  struct Context { int k; };
+  int run();
+ private:
+  Sign sign;
+};
+int Holder::run() {
+  Context c{5};
+  Shared<Context> shared(&c);
+  Result r = sign(View{"abc", 3}, 7, &c, shared);
+  return r.value;
+}
+Holder::Result real(View d, int k, void *u, Weak<Holder::Context> w) {
+  Holder::Result r{}; r.value = d.size * 1000 + k * 100 + w.at->k * 10 + (u == w.at); return r;
+}
+int cpp_test_entry() { return Holder(real).run(); }
+'''),
 )
 VALID = (
     'struct S; typedef S (*F)(S); struct H { F f; }; int g(H *h) { return h->f != nullptr; }',
@@ -1092,7 +1118,7 @@ GAPS = (
      'cpp.unsupported.virtual-functions'),
     ('struct S{int x;};bool f(){return &S::x < &S::x;}',
      'cpp.unsupported.member-pointers'),
-    ('struct S; template <class J> auto l = [](J j, S s) {};',
+    ('struct S; template <class J> auto l = [](J j, S s) {}; struct S {}; void g() { l<int>(1, S{}); }',
      'cpp.unsupported.placeholder-types'),
 )
 

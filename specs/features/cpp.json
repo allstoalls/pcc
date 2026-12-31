@@ -7928,7 +7928,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:4278cb58f382989ec8c220166253c66b788be9b11f98b150597f2250f161d737",
+        "source_revision": "sha256:dc6da6e7bbe40c827c61fd25ece000e6cf1ae9883dc2592cd30dbc2e0f0df26c",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_result_declarations.py",
@@ -7936,7 +7936,7 @@
           },
           {
             "path": "pcc/frontends/cpp/function_pointers.py",
-            "sha256": "850ce0042de75e698e102079f166528a83f1d97278d6905fd0954b6302da0525"
+            "sha256": "c2f433957cda7334613400ddc29fc37d5a845c7b37651caeb556daf7c661d899"
           },
           {
             "path": "pcc/frontends/cpp/pending_signatures.py",

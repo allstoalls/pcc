@@ -333,6 +333,8 @@ def call(parser, callee, coord):
     arguments = parser._call_arguments()
     callee = parser._decay_array(callee)
     target = unqualified(callee.dtype).pointee
+    for dtype in (target.result, *target.parameters):  # [expr.call]/7, [dcl.fct]/9
+        require_complete(dtype, coord)  # Before the C type of the callee, which depends on it.
     name, declaration = _named_function(callee), None
     if name is None:
         # [expr.call]/5: the callee is evaluated before every argument.
@@ -341,8 +343,6 @@ def call(parser, callee, coord):
     candidate = Symbol(name, "function", coord, dtype=target.result, parameters=target.parameters)
     candidate.language_linkage, candidate.nonthrowing = target.language_linkage, target.nothrow
     candidate.called_through_pointer = True
-    for dtype in (target.result, *target.parameters):  # [expr.call]/7, [dcl.fct]/9
-        require_complete(dtype, coord)
     require_class_operands(parser, (target.result, *target.parameters), coord)
     plan_result(parser, candidate, coord)
     group = Symbol(name, "function", coord)
