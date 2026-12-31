@@ -1,6 +1,6 @@
 """A missing *counted* edge makes the verdict conservative, not exact."""
 from __future__ import annotations
-from pcc.proof.cext_slot_visit_source import direct_value_dispatched, slot_dispatched
+from pcc.proof.cext_slot_visit_source import cleared, direct_value_dispatched, dispatched_role, slot_dispatched
 from pcc.proof.candidate_revalidation import counted, exact_residue, keep_external, residual, retain
 from pcc.proof.prelude import Eq, Refl, monus
 from pcc.proof.runtime import Bool, Nat, linear, suc
@@ -11,6 +11,14 @@ def supported_field_dispatched() -> Eq[slot_dispatched(True,True,True,True,True)
 
 
 def direct_value_omitted() -> Eq[direct_value_dispatched(),False]:
+    return Refl()
+
+
+def owned_field_cleared() -> Eq[cleared(dispatched_role(False)),True]:
+    return Refl()
+
+
+def own_type_kept() -> Eq[cleared(dispatched_role(True)),False]:
     return Refl()
 
 

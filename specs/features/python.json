@@ -521,6 +521,11 @@
       "id": "statements.raise",
       "title": "The raise statement",
       "url": "https://docs.python.org/3.15/reference/simple_stmts.html#the-raise-statement"
+    },
+    {
+      "id": "capi.gc-heap-types",
+      "title": "Cycle collection of heap type instances",
+      "url": "https://docs.python.org/3.15/howto/isolating-extensions.html#garbage-collection-protocol"
     }
   ],
   "features": [
@@ -4831,6 +4836,31 @@
           {
             "path": "pcc/runtime/py/py_exc_tls.py",
             "sha256": "c91cdd02f51190fa5203a3754a43760e93d5b316e3c8f417fec13dfd4a335423"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-heap-type-cycles",
+      "title": "Heap types whose instances form cycles",
+      "chapter_ids": [
+        "capi.gc-heap-types"
+      ],
+      "scope": "tp_traverse of a heap type visits Py_TYPE(self). The collector follows that field but does not clear it, so tp_dealloc still reads the type of an object that was in a cycle, and gc.get_referents reports it. A C extension and its program match CPython on macOS arm64. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/python/test_capi_heap_type_cycles.py::test_cpython_reference",
+        "tests/python/test_capi_heap_type_cycles.py::test_owned_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:473e15b14667466cacd00357dbdde5924e39a9c5e9c996a8ebbb648c7ac4f70b",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_visit_runtime.py",
+            "sha256": "14de0a08292956c7869d18d0497402578ec149ac0239f99c2ef0d89c80a68254"
           }
         ]
       },

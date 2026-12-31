@@ -11,10 +11,11 @@ def test_projection_current():
     assert extract.translate()==(PROOF/"cext_slot_visit_source.py").read_text()
 
 @pytest.mark.parametrize("file,old,new",[
-    ("py_capi_visit_runtime.py",'load_ptr(visit_ctx, 0), slot, (1), load_ptr(visit_ctx, 8)',
-     'load_ptr(visit_ctx, 0), obj, (1), load_ptr(visit_ctx, 8)'),
-    ("py_capi_visit_runtime.py",'slot, (1), load_ptr(visit_ctx, 8)',
-     'slot, (3), load_ptr(visit_ctx, 8)'),
+    ("py_capi_visit_runtime.py",'load_ptr(visit_ctx, 0), slot, role, load_ptr(visit_ctx, 8)',
+     'load_ptr(visit_ctx, 0), obj, role, load_ptr(visit_ctx, 8)'),
+    ("py_capi_visit_runtime.py",'role: int = 1','role: int = 2'),
+    ("py_capi_visit_runtime.py",'role = 2','role = 1'),
+    ("py_capi_visit_runtime.py",'store_ptr(visit_ctx, 24, o)','store_ptr(visit_ctx, 24, type_obj)'),
     ("freestanding_gc_sweep_slots.py","if role != 1:  # only owned references are cleared/decref'd",
      "if role == 3:  # only owned references are cleared/decref'd"),
 ])

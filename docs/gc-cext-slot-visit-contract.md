@@ -5,7 +5,10 @@
 The current supported address-bearing traversal is the PCC
 `Py_VISIT(field)` route: it supplies the real owning field address to
 the sentinel-aware adapter, which dispatches the original slot
-visitor with role 1 and its original context. The actual two
+visitor with role 1 and its original context. The address of the
+object's own type, which `tp_traverse` of a heap type visits, goes out
+with role 2 like the class of an ordinary instance: the collector
+follows it and leaves it to `tp_dealloc`. The actual two
 `Py_VISIT` macro definitions, bridge ABI, registry/visitor functions,
 and generic clear visitor are source-bound.
 

@@ -3,22 +3,26 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pcc.proof.cext_value_edges_source import Observation, EdgeSeen, NoneSeen, SlotSeen, direct_visit, slot_visit, visit_status
 from pcc.proof.prelude import Eq, Refl
-from pcc.proof.runtime import Data, Nat, rewrite
+from pcc.proof.runtime import Bool, Data, Nat, rewrite
 
 
 def direct_edge(child: Nat,live: Eq[child!=0,True]) -> Eq[
         direct_visit(True,child,True),EdgeSeen(child)]:
     return rewrite(live,Refl())
 
-def from_slot_edge(address: Nat,child: Nat,live: Eq[child!=0,True]) -> Eq[
-        slot_visit(True,address,child,True),direct_visit(True,child,True)]:
+def from_slot_edge(address: Nat,child: Nat,own_type: Bool,live: Eq[child!=0,True]) -> Eq[
+        slot_visit(True,address,child,True,own_type),direct_visit(True,child,True)]:
     return Refl()
 
 def direct_not_address(child: Nat) -> Eq[direct_visit(False,child,True),NoneSeen()]:
     return Refl()
 
 def writable_actual_slot(address: Nat,child: Nat) -> Eq[
-        slot_visit(False,address,child,True),SlotSeen(address,1)]:
+        slot_visit(False,address,child,True,False),SlotSeen(address,1)]:
+    return Refl()
+
+def own_type_left_to_deallocation(address: Nat,child: Nat) -> Eq[
+        slot_visit(False,address,child,True,True),SlotSeen(address,2)]:
     return Refl()
 
 def invalid_callback_no_edge(child: Nat) -> Eq[direct_visit(True,child,False),NoneSeen()]:
@@ -62,7 +66,7 @@ def actual_readonly_dispatch(report: Report) -> Observation:
     # Use the source-bound adapter definitions for the two physical ABI forms.
     match report:
         case AddressReport(address,child):
-            return slot_visit(True,address,child,True)
+            return slot_visit(True,address,child,True,False)
         case ValueReport(child):
             return direct_visit(True,child,True)
 

@@ -1,9 +1,10 @@
 """Actual context-selected C-extension callback mode.
 
-The same synchronous tp_traverse receives a 24-byte private context,
-containing a callback, context and direct-seen word. The slot sentinel
+The same synchronous tp_traverse receives a 32-byte private context,
+containing a callback, context, direct-seen word and the object. The slot sentinel
 retains the original first two words and ignores direct values. In slot mode only an actual
-address is dispatched with role 1; direct value visits are omitted.
+address is dispatched, with role 2 for the object's own type and with
+role 1 otherwise; direct value visits are omitted.
 In edge mode the address-bearing path reads the actual value and the
 direct path takes that value itself. Both dispatch the separately
 typed value callback. Neither fabricates a slot or invokes the
@@ -32,12 +33,12 @@ class EdgeSeen(Observation):
     child: Nat
 
 def slot_visit(edge_mode: Bool,address: Nat,child: Nat,
-        valid: Bool) -> Observation:
+        valid: Bool,own_type: Bool) -> Observation:
     if not valid:
         return NoneSeen()
     if edge_mode:
         return EdgeSeen(child) if child!=0 else NoneSeen()
-    return SlotSeen(address,1)
+    return SlotSeen(address,2 if own_type else 1)
 
 def direct_visit(edge_mode: Bool,child: Nat,valid: Bool) -> Observation:
     return EdgeSeen(child) if edge_mode and valid and child!=0 else NoneSeen()

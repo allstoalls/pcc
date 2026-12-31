@@ -10,8 +10,8 @@ from pcc.proof.extract_root_transfer import normalized,validate_bindings
 SOURCE=Path(extract.RUNTIME)/"py_capi_visit_runtime.py"
 PINS={'pcc_capi_visit_cext_object_edge_ref': '8d5175bad67815e69c6fce68c8d16beeb1120680b5ce4b886de6b224db4d3442',
 'pcc_capi_visit_cext_object_slot_ref': '427e9850cce1ef1e1c52d7d41b21900285a841a079e69d800c5d2f71572bb0a6',
- 'pcc_capi_visit_slot': '6bf1e20a1a745d5a7dd9122fc4ef61ded4d2592d2d824ffa1b8648f0e44d6960',
- '_visit_cext': 'e73f8fc9fccc0c78098334c1963e1d306be4f831ccac631ce5fb16a7c2261c2e',
+ 'pcc_capi_visit_slot': '5e31d8e6dba58a38554f083565e70eb86a4ba7a1cb0b271a1e20617b314ad943',
+ '_visit_cext': '7ada08caeaa41c48b808d0ff28ea7bf2ce6f532b1185cbdf293b91939d5f6b26',
  'pcc_capi_visit_cext_object_slots': '0c38e049fe9ed60064599abd7626d1bcdd0728d5f89b59c12df2dc40fae63bc1',
  'pcc_capi_visit_cext_object_edges': 'e132cccf1de3bfc81572d973354ceb1b82638fabd664608677f3f06507119979',
  'pcc_capi_visit_cext_object_slots_i64': '25aee20f411e5b29df75e5854eba9d02ee78bef5eb360464ebfc8fd49d071b93'}
@@ -30,10 +30,11 @@ def translate(source=SOURCE):
             raise ValueError("unsupported C-extension edge bridge: "+name)
     return '''"""Actual context-selected C-extension callback mode.
 
-The same synchronous tp_traverse receives a 24-byte private context,
-containing a callback, context and direct-seen word. The slot sentinel
+The same synchronous tp_traverse receives a 32-byte private context,
+containing a callback, context, direct-seen word and the object. The slot sentinel
 retains the original first two words and ignores direct values. In slot mode only an actual
-address is dispatched with role 1; direct value visits are omitted.
+address is dispatched, with role 2 for the object's own type and with
+role 1 otherwise; direct value visits are omitted.
 In edge mode the address-bearing path reads the actual value and the
 direct path takes that value itself. Both dispatch the separately
 typed value callback. Neither fabricates a slot or invokes the
@@ -62,12 +63,12 @@ class EdgeSeen(Observation):
     child: Nat
 
 def slot_visit(edge_mode: Bool,address: Nat,child: Nat,
-        valid: Bool) -> Observation:
+        valid: Bool,own_type: Bool) -> Observation:
     if not valid:
         return NoneSeen()
     if edge_mode:
         return EdgeSeen(child) if child!=0 else NoneSeen()
-    return SlotSeen(address,1)
+    return SlotSeen(address,2 if own_type else 1)
 
 def direct_visit(edge_mode: Bool,child: Nat,valid: Bool) -> Observation:
     return EdgeSeen(child) if edge_mode and valid and child!=0 else NoneSeen()

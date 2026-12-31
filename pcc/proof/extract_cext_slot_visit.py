@@ -9,9 +9,9 @@ from pcc.proof.extract_root_transfer import normalized,validate_bindings
 
 ROOT=Path(extract.RUNTIME)
 HEADER=ROOT.parents[2]/"pcc/include/python/Python.h"
-PINS={'py_capi_visit_runtime.py': {'_visit_cext': 'e73f8fc9fccc0c78098334c1963e1d306be4f831ccac631ce5fb16a7c2261c2e',
+PINS={'py_capi_visit_runtime.py': {'_visit_cext': '7ada08caeaa41c48b808d0ff28ea7bf2ce6f532b1185cbdf293b91939d5f6b26',
                               'pcc_capi_visit_cext_object_slot_ref': '427e9850cce1ef1e1c52d7d41b21900285a841a079e69d800c5d2f71572bb0a6',
-                              'pcc_capi_visit_slot': '6bf1e20a1a745d5a7dd9122fc4ef61ded4d2592d2d824ffa1b8648f0e44d6960',
+                              'pcc_capi_visit_slot': '5e31d8e6dba58a38554f083565e70eb86a4ba7a1cb0b271a1e20617b314ad943',
                               'pcc_capi_visit_cext_object_slots': '0c38e049fe9ed60064599abd7626d1bcdd0728d5f89b59c12df2dc40fae63bc1',
                               'pcc_capi_visit_cext_object_slot_i64_adapter': '0e7d59feffa91aeb3fc0dab1ae1d26a0950797f2aeecd5ac4c33438a8f586271',
                               'pcc_capi_visit_cext_object_slots_i64': '25aee20f411e5b29df75e5854eba9d02ee78bef5eb360464ebfc8fd49d071b93'},
@@ -45,7 +45,10 @@ def translate(root=ROOT,header=HEADER):
 Py_VISIT uses pcc_capi_visit_slot with the actual field address.
 When its visit pointer equals the extension sentinel and both
 context and callback are present, it invokes the original slot
-visitor on that address with role 1. The i64 adapter reuses that
+visitor on that address with role 1. The address of the object's own
+type goes out with role 2 instead, as the class of an ordinary
+instance does: it is an edge, and the clearing visitor leaves it to
+tp_dealloc. The i64 adapter reuses that
 role/address with the original context. A value-only direct
 sentinel invocation returns zero without dispatching a slot.
 The generic clearing visitor writes through role-1 addresses,
@@ -59,13 +62,19 @@ adapters and scoped clear callbacks have separate contracts. This
 is not full C-extension GC qualification.
 """
 from __future__ import annotations
-from pcc.proof.runtime import Bool
+from pcc.proof.runtime import Bool,Nat
 
 def slot_dispatched(slot: Bool,visitor: Bool,sentinel: Bool,context: Bool,callback: Bool) -> Bool:
     return slot and visitor and sentinel and context and callback
 
 def direct_value_dispatched() -> Bool:
     return False
+
+def dispatched_role(own_type: Bool) -> Nat:
+    return 2 if own_type else 1
+
+def cleared(role: Nat) -> Bool:
+    return role==1
 '''
 
 if __name__=="__main__":

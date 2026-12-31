@@ -5,8 +5,8 @@ visit_cext_object_slots_i64 + the PccCapiObjectSlotVisitCtx + the
 pcc_capi_visit_cext_object_slot_ref sentinel block of the removed py_capi_shim.c.
 The freestanding GC drives these to walk C-extension object slots.
 
-PccCapiObjectSlotVisitCtx: visit@0 (fn ptr), ctx@8.
-Read-only edge context: same initial words, plus direct_seen@16.
+PccCapiObjectSlotVisitCtx: visit@0 (fn ptr), ctx@8, direct_seen@16 (read-only
+edges), object@24 (whose tp_traverse runs).
 visitproc: int(*)(PyObject*, void*); traverseproc: int(*)(PyObject*, visitproc, void*);
 PyObjSlotVisitor: void(*)(PyObject**, int32_t, void*).
 
@@ -71,8 +71,14 @@ def pcc_capi_visit_slot(slot, visit, arg) -> int:
         visit_ctx = arg
         if ptr_is_null(visit_ctx) or ptr_is_null(load_ptr(visit_ctx, 0)):
             return 0
+        # A heap type's tp_traverse visits Py_TYPE(self). Like the class of
+        # an ordinary instance it is an edge that deallocation gives up (2).
+        # Clearing it as an owned field (1) left tp_dealloc without a type.
+        role: int = 1
+        if ptr_eq(slot, ptr_add(load_ptr(visit_ctx, 24), 16)):
+            role = 2
         call_void_ptr_i64_ptr(
-            load_ptr(visit_ctx, 0), slot, (1), load_ptr(visit_ctx, 8)
+            load_ptr(visit_ctx, 0), slot, role, load_ptr(visit_ctx, 8)
         )
         return 0
     if ptr_eq(visit, function_addr("pcc_capi_visit_cext_object_edge_ref")):
@@ -102,10 +108,11 @@ def _visit_cext(o, visit, ctx, edge_mode: int) -> int:
     traverse = load_ptr(type_obj, (192))
     if ptr_is_null(traverse):
         return 1
-    visit_ctx = stack_alloc(24)
+    visit_ctx = stack_alloc(32)
     store_ptr(visit_ctx, 0, visit)
     store_ptr(visit_ctx, 8, ctx)
     store_i64(visit_ctx, 16, 0)
+    store_ptr(visit_ctx, 24, o)
     sentinel = function_addr("pcc_capi_visit_cext_object_slot_ref")
     if edge_mode != 0:
         sentinel = function_addr("pcc_capi_visit_cext_object_edge_ref")
