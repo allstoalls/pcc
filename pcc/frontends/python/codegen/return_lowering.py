@@ -91,6 +91,25 @@ def emit_return_handoff(host, slot, name: str):
     return value
 
 
+def return_operand_at_once(host, source_slot) -> bool:
+    """Leave with the owner in the operand cell ``source_slot`` where no
+    finally clause runs first.
+
+    A result that waits for one has a cell of its own, and the one exit
+    empties that cell on every way out, also where it never held a result."""
+    if (host._finally_stack or not host._has_one_exit()
+            or not host._slot_call_root_is_registered(source_slot)
+            or not host._slot_call_root_record(source_slot)[2]):
+        return False
+    result = host.builder.load(source_slot, name=host._fresh("return.result"))
+    host.builder.store(ir.Constant(result.type, None), source_slot)
+    block = host.builder._block
+    host._emptied_operand = (source_slot, block, len(block._instrs))
+    host._release_slot_call_roots((source_slot,))
+    host._return_by_one_exit(result, None)
+    return True
+
+
 def _boxed_int_conversion_is_builtin(host, fd, value) -> bool:
     """Prove that a one-argument conversion can select the native builtin."""
     return (
@@ -864,6 +883,8 @@ class ReturnLoweringMixin:
         return current
 
     def _emit_owned_return_through_finally(self, value, stmt: Return, source_slot=None) -> None:
+        if source_slot is not None and return_operand_at_once(self, source_slot):
+            return
         # Only non-resumable activations use this path. Generator returns use
         # their preplanned managed heap-frame slots in generator_lowering.
         # Alternative returns never coexist at runtime. Reuse one function

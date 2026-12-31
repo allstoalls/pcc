@@ -32,7 +32,20 @@ def turns(items):
     return last
 
 
-print(many(0), many(1), turns([1]))
+def total(left, right):
+    if left is None:
+        return right
+    return left + right
+
+
+def total_then(left, right):
+    try:
+        return left + right
+    finally:
+        turns([])
+
+
+print(many(0), many(1), turns([1]), total(1, 2), total_then(1, 2))
 '''
 
 
@@ -70,6 +83,13 @@ def test_a_cell_has_no_flag(assembly):
         assert not re.search(r"\bmovb\s+\$[01],", text), name
 
 
+def test_a_result_that_leaves_at_once_has_no_cell(assembly):
+    """The exit empties a cell for the result only where a finally clause runs before it."""
+    assert "pcc_gc_clear_root" not in _calls(assembly, "user_edges_total")
+    called = _calls(assembly, "user_edges_total_then")
+    assert "pcc_gc_clear_root" in called[called.index("user_edges_turns"):]
+
+
 PROGRAM = '''
 import gc
 import weakref
@@ -88,6 +108,11 @@ class D:
 
     def __repr__(self):
         return "D(%r)" % (self.n,)
+
+    def __add__(self, other):
+        if other is None:
+            raise TypeError("nothing to add")
+        return D((self.n, other.n))
 
 
 def in_order():
@@ -146,6 +171,33 @@ def in_a_loop(n):
             return current
     print("end")
     return last
+
+
+def added(x, y):
+    k = D("kept")
+    return x + y
+
+
+def added_through_finally(x, y):
+    try:
+        return x + y
+    finally:
+        print("finally")
+
+
+def added_twice(x, y):
+    # The second result replaces the first, which ends.
+    try:
+        return x + y
+    finally:
+        return y + x
+
+
+def not_added(x):
+    try:
+        return x + None
+    except TypeError as error:
+        return str(error)
 
 
 def deleted(again):
@@ -243,6 +295,9 @@ for flag in (0, 1):
     print(through_finally(flag))
     print(deleted(flag))
     print(of_a_branch(flag))
+for way in (added, added_through_finally, added_twice):
+    print(way(D("l"), D("r")))
+print(not_added(D("n")))
 parameters(1, 2)
 print(in_a_loop(2), in_a_loop(9), in_a_loop(0))
 print(kept_error())

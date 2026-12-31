@@ -10,8 +10,8 @@ from pcc.proof.session import Session
 #: The theorems as they are to be read, so a weaker one fails here.
 CLAIMS = '''
 from pcc.proof.owned_cells import (
-    Cells, Program, bound_after, bound_is_not_null, cell_after, empty_all, has_value, one_exit, same_releases,
-    with_flag, with_value, without_flag,
+    Cell, Cells, Program, bound_after, bound_is_not_null, cell_after, empty_all, emptied_before, has_value,
+    one_exit, same_releases, with_flag, with_value, without_flag,
 )
 from pcc.proof.prelude import Eq
 from pcc.proof.runtime import Nat
@@ -29,6 +29,10 @@ def a_name_has_a_value_while_its_cell_is_not_null(program: Program, cell: Nat) -
 
 def one_way_out_serves_all(cells: Cells) -> Eq[empty_all(with_value(cells)), empty_all(cells)]:
     return one_exit(cells)
+
+
+def an_empty_cell_is_none(cells: Cells) -> Eq[empty_all(Cell(0, cells)), empty_all(cells)]:
+    return emptied_before(cells)
 '''
 
 

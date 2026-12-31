@@ -11,7 +11,9 @@ that asks the flag releases the same objects in the same order as one that
 releases what the cell holds. ``bound_is_not_null``: the flag that says that a
 name has a value is whether its cell is not null. ``one_exit``: a way out that
 empties the cells of all names releases what the way out for the names with a
-value does, so one serves every return and every error.
+value does, so one serves every return and every error. ``emptied_before``: a
+cell that is empty at the exit on every way there releases nothing, so a result
+that leaves at once goes to the caller without a cell of its own.
 """
 from __future__ import annotations
 
@@ -196,3 +198,7 @@ def one_exit(cells: Cells) -> Eq[empty_all(with_value(cells)), empty_all(cells)]
                     return one_exit(others)
                 case _:
                     return cong(lambda rest: Release(value, rest), one_exit(others))
+
+
+def emptied_before(cells: Cells) -> Eq[empty_all(Cell(0, cells)), empty_all(cells)]:
+    return Refl()
