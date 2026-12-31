@@ -40,7 +40,7 @@ missing from this page, or when an entry here no longer exists.
   C-API provider `pcc_numpy_capi_provider/`.
 - `docker/`: the Linux x86-64 self-backend image.
 - `.github/`: CI workflows.
-- Root files: `AGENTS.md`, `CONTEXT.md` (glossary), `README.md`,
+- Root files: `AGENTS.md`, `README.md`,
   `pyproject.toml`, `uv.lock`, `.python-version`, `conftest.py`,
   `hatch_build.py`, `run.py`.
 - Untracked outputs: `build/` (runtime archives, caches,

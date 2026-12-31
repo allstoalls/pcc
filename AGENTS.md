@@ -208,8 +208,8 @@ outside the noise floor. Measurements belong to the coordinating session.
 - Search by symbol or symptom in the [investigation index](docs/investigations/INDEX.md) or
   [knowledge base](docs/knowledge/README.md). Check the [tool index](docs/development-tools.md) before
   writing another probe. `scripts/compare_with_cpython.py` compiles small programs and compares them with
-  CPython. A helper needed a second time moves into `scripts/` with a test. Use the [debugging playbook](docs/debugging-playbook.md) and [glossary](CONTEXT.md)
-  as needed.
+  CPython. A helper needed a second time moves into `scripts/` with a test. Use the
+  [debugging playbook](docs/debugging-playbook.md) as needed.
 - Send independent lookups together, read a file range once, and cut output that may exceed about 150 lines at its
   source. Wait for the notification of a background command. Never poll it or sleep in the foreground.
 - Record experiment commands, identities, observations and corrections with the investigation. Regenerate its

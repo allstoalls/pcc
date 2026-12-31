@@ -142,7 +142,7 @@ def select(changes, *, scope="auto", before=None, after=None, full_chain=False, 
             domains.update((*LANGUAGES, "shared", "ci-contracts"))
             reasons.append({"path": path, "reason": "validation policy: original legacy gates, all bounded domains and CI contracts"})
         elif (path.startswith("docs/") and not path.startswith("docs/research/") and
-              Path(path).suffix.lower() in {".md", ".rst"}) or path in {"README.md", "AGENTS.md", "CONTEXT.md"}:
+              Path(path).suffix.lower() in {".md", ".rst"}) or path in {"README.md", "AGENTS.md"}:
             reasons.append({"path": path, "reason": "documentation only"})
         else:
             # In particular runtime/shared/backend/ABI and unknown test paths
