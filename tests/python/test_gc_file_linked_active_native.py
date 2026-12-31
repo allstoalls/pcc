@@ -13,17 +13,26 @@ import sys
 import time
 from threading import Thread, Event
 gc.disable()
-def make_reader(fd):
-    upper=os.fdopen(fd,'r',encoding='utf-8')
-    raw=upper.buffer.raw
-    upper.reconfigure(encoding='cp1252')
+def make_reader(fd,direct,drop):
+    if direct:
+        upper=os.fdopen(fd,'r',encoding='cp1252')
+        assert upper._native_gc_owner and not upper._native_close_owner
+        raw=upper.buffer.raw
+    else:
+        upper=os.fdopen(fd,'r',encoding='utf-8')
+        raw=upper.buffer.raw
+        upper.reconfigure(encoding='cp1252')
     assert upper.encoding=='cp1252'
+    if drop:
+        return raw,upper
     upper.cycle=upper
-    return raw
+    return raw,None
 
-def one():
+def one(direct,drop):
     r,w=os.pipe()
-    files=[make_reader(r)]
+    raw,upper=make_reader(r,direct,drop)
+    files=[raw]
+    raw=None
     ready=Event()
     done=Event()
     result=[]
@@ -47,10 +56,17 @@ def one():
     assert observed and not done.is_set()
     # The native parent's linked TextIOWrapper must not flush or close the
     # lower before the raw borrower stops; the collector supplies the data.
-    for _ in range(3):
-        gc.collect()
+    if drop:
+        # No cyclic owner, and automatic collection is disabled. Relinquish
+        # the last upper reference while the lower operation is admitted.
+        upper=None
         os.fstat(r)
         assert not done.is_set() and reader_exited()==1
+    else:
+        for _ in range(3):
+            gc.collect()
+            os.fstat(r)
+            assert not done.is_set() and reader_exited()==1
     os.write(w,b'ok')
     os.close(w)
     thread.join()
@@ -62,12 +78,17 @@ def one():
         pass
     gc.collect()
 
-def idle(i):
+def idle(i,direct):
     path=sys.argv[1]+'/idle'+str(i)
     def make():
-        upper=open(path,'w',encoding='utf-8')
-        lower=upper.buffer
-        upper.reconfigure(encoding='cp1252')
+        if direct:
+            upper=open(path,'w',encoding='cp1252')
+            assert upper._native_gc_owner and not upper._native_close_owner
+            lower=upper.buffer
+        else:
+            upper=open(path,'w',encoding='utf-8')
+            lower=upper.buffer
+            upper.reconfigure(encoding='cp1252')
         upper.write('kept-é')
         upper.cycle=upper
         return lower
@@ -83,10 +104,44 @@ def idle(i):
     with open(path,'rb') as inp:
         assert inp.read()==b'kept-\\xe9'
 
-for i in range(10):
-    one()
-    idle(i)
-print('FILE_LINKED_ACTIVE_IO_GC 10 IDLE 10')
+def ordinary():
+    binary=io.BytesIO(b'plain')
+    def make():
+        text=io.TextIOWrapper(binary,encoding='utf-8')
+        assert not text._native_gc_owner and not text._native_close_owner
+        text.cycle=text
+    make()
+    gc.collect()
+    assert binary.closed
+
+def reinitialize(i):
+    path=sys.argv[1]+'/reinit'+str(i)
+    def make():
+        text=open(path,'w',encoding='cp1252')
+        native=text.buffer
+        assert text._native_gc_owner
+        text.__init__(native,encoding='cp1252')
+        assert text._native_gc_owner
+        binary=io.BytesIO()
+        text.__init__(binary,encoding='utf-8')
+        assert not text._native_gc_owner
+        text.write('ordinary')
+        text.cycle=text
+        return native,binary
+    native,binary=make()
+    gc.collect()
+    assert binary.closed
+    native.close()
+
+for direct in (False,True):
+    for i in range(10):
+        one(direct,False)
+        one(direct,True)
+        idle(i,direct)
+        ordinary()
+        if direct:
+            reinitialize(i)
+print('FILE_LINKED_ACTIVE_IO_GC 20 EAGER 20 IDLE 20 ORDINARY 20 REINIT 10')
 '''
 
 @pytest.mark.pcc_gate(platforms=("linux",),machines=("x86_64","amd64"))
@@ -108,4 +163,4 @@ def test_gc_defers_linked_native_parent_close(
         monkeypatch.setenv("PCC_GC_REFCOUNT_PROVENANCE_PROBE",probe)
         for _ in range(3):
             ran=subprocess.run([str(binary),str(tmp_path)],capture_output=True,text=True,timeout=60)
-            assert (ran.returncode,ran.stdout,ran.stderr)==(0,"FILE_LINKED_ACTIVE_IO_GC 10 IDLE 10\n","")
+            assert (ran.returncode,ran.stdout,ran.stderr)==(0,"FILE_LINKED_ACTIVE_IO_GC 20 EAGER 20 IDLE 20 ORDINARY 20 REINIT 10\n","")

@@ -35,6 +35,11 @@ def test_independent(tmp_path):
     ("runtime/py/py_obj_dealloc.py","py_decref(pcc_gc_load_ptr(o, ptr_add(o, 72)))\n    pcc_gc_free_object_memory(o)",
                                   "pcc_gc_free_object_memory(o)"),
     ("stdlib/_io.py","return _native_linked_close(self._buffer, self)","return self.close()"),
+    ("stdlib/_io.py","text._native_gc_owner = True","text._native_gc_owner = False"),
+    ("stdlib/_io.py","self._native_gc_owner = False\n        self._buffer = buffer","self._native_gc_owner = True\n        self._buffer = buffer"),
+    ("stdlib/_io.py","_native_gc_owner = False","_native_gc_owner = True"),
+    ("stdlib/_io.py","if native_gc:\n                self._native_gc_close()","if False:\n                self._native_gc_close()"),
+    ("stdlib/_io.py","_IOBase._finalize_close(self, self._native_gc_owner)","_IOBase._finalize_close(self, False)"),
 ])
 def test_drift_rejected(tmp_path,file,old,new):
     for name in extract.PINS:

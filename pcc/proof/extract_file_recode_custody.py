@@ -39,10 +39,11 @@ PINS = {
 },
 'stdlib/_io.py': {
     '_recode_text': '4ed2a384d026e08eff09d2a3dc7b4276adc75898eaac2b45c4b01b7872a2d9ae',
-    'TextIOWrapper.__init__': '60ae8824dfc4c65d5af1d6bc17835d24d6cb675280d00097664511e8b514912e',
-    'TextIOWrapper.__del__': 'c46d784f6c6532c0840ca3b44a7fac74b1cc3fa8945462d32786ecd1621415d8',
+    'TextIOWrapper.__init__': '6f517e5434f0557cf8c4f9586e720e212923900a879ce1a14322246c7a71f1fe',
+    'TextIOWrapper.__del__': '171693e302d64cba998a1cc23d3cf6322ef76a947867c6b088cfebe76fe0519d',
     'TextIOWrapper.close': '242a585c9162a0fc5425116872874213a4b15124b381eaead53b778d1cc42a39',
-    '_IOBase.__del__': '1f18bb9c54569daae8688af1c87d36822f7a022cad2657bfea62c057e28b8ed0',
+    '_IOBase.__del__': '9e8093e2421c156a00ba80156a05db0b30bebf0393320e90cc914700ba21b69b',
+    '_IOBase._finalize_close': 'dc836fc911eaa2c8720217117e2a83b6678ed3e1ef56a60a0aa3a48e70107ed2',
 },
 }
 

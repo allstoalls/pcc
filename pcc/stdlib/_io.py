@@ -194,6 +194,9 @@ This method has no effect if the file is already closed."""
                 self.__closed = True
 
     def __del__(self):
+        _IOBase._finalize_close(self, False)
+
+    def _finalize_close(self, native_gc):
         # Without a usable ``closed`` there is nothing to finish.
         try:
             if self.closed:
@@ -205,7 +208,10 @@ This method has no effect if the file is already closed."""
         except BaseException:
             pass
         try:
-            self.close()
+            if native_gc:
+                self._native_gc_close()
+            else:
+                self.close()
         except BaseException as error:
             sys._report_unraisable(error, f"Exception ignored while finalizing file {self!r}", None)
 
@@ -1488,10 +1494,11 @@ write contains a newline character."""
     _buffer = None
     _ready = False
     _native_close_owner = False
+    _native_gc_owner = False
 
     def __del__(self):
         if not self._native_close_owner:
-            _IOBase.__del__(self)
+            _IOBase._finalize_close(self, self._native_gc_owner)
 
     def __init__(self, buffer, encoding=None, errors=None, newline=None,
                  line_buffering=False, write_through=False):
@@ -1514,6 +1521,10 @@ write contains a newline character."""
         if errors is not None:
             _c_text(errors)
         self._detached = False
+        if self._buffer is not buffer:
+            # Public reinitialization can replace the private open() buffer.
+            # Its GC reservation right belongs only to the original identity.
+            self._native_gc_owner = False
         self._buffer = buffer
         self._chunk_size = 8192
         self._line_buffering = bool(line_buffering)
@@ -2668,6 +2679,9 @@ def _open_text(binary, mode, line_buffering, encoding, errors, newline):
     this module has."""
     try:
         text = TextIOWrapper(binary, encoding, errors, newline, line_buffering)
+        # This private maker receives the native binary FILE constructed by
+        # open(). Unlike recode, this successful wrapper owns its GC close.
+        text._native_gc_owner = True
     except BaseException:
         binary.close()
         raise

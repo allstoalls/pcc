@@ -117,3 +117,28 @@ The [native FILE active I/O retirement cut](gc-file-active-io.md) and the
 [v1 described writer/scan exclusion](gc-described-writer.md) discharge those
 local synchronization cases; the linked FILE callback and global
 source-to-heap composition remain separate.
+
+### Local closure follow-ups
+
+The initial inventory above is historical. Subsequent source-bound
+proofs and native Linux regressions address the following particular
+writes and resource paths:
+
+- [Class geometry seal](gc-class-layout-seal.md), [instance payload
+  publication](gc-instance-payload-publication.md), and [descriptor
+  payload ownership](gc-descriptor-payload.md).
+- [Iterator state](gc-iterator-state.md), [module namespace](gc-module-namespace.md),
+  [module registry](gc-module-registry.md), and [module class cache](gc-module-class-cache.md).
+- [Native FILE retirement](gc-file-active-io.md), [native-parent linked
+  wrapper retirement](gc-file-linked-active-io.md), and [direct native-open
+  linked wrapper retirement](gc-file-open-linked.md).
+- [Managed C-buffer retirement](gc-managed-buffer-retirement.md) and
+  [authenticated internal/external leases](gc-internal-buffer-lease.md).
+
+These address specific source-to-heap and synchronization obligations.
+The general ownership of independently constructed layered wrappers,
+complete composition of C-buffer ownership and final revalidation,
+and any remaining source writer/resource rows still require a coverage
+argument at the latest revision. The global collector refinement and
+cost/measurement acceptance are separate; the number of accepted local
+declarations is not a percentage of that global proof.

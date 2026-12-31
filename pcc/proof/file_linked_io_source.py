@@ -103,3 +103,29 @@ def run(s:Action,moves:List[Move])->Action:
     match moves:
         case Nil(): return s
         case Cons(m,rest): return run(advance(s,m),rest)
+
+# The direct private open maker owns GC close; the recode maker gives it
+# to the native parent. Ordinary independently-created wrappers retain
+# the ordinary finalizer. Failed/closed property checks do not dispatch.
+class FinalizerRoute(Data): pass
+@dataclass(frozen=True)
+class SkipClose(FinalizerRoute): pass
+@dataclass(frozen=True)
+class OrdinaryClose(FinalizerRoute): pass
+@dataclass(frozen=True)
+class ReserveNative(FinalizerRoute): pass
+
+def finalizer_route(parent:Bool,direct:Bool,usable:Bool,closed:Bool)->FinalizerRoute:
+    if parent or not usable or closed: return SkipClose()
+    if direct: return ReserveNative()
+    return OrdinaryClose()
+
+def finalizer_request(s:Action,counts:List[Nat],wrapper:Nat,owner:Nat,
+                      parent:Bool,direct:Bool,usable:Bool,closed:Bool)->Action:
+    match finalizer_route(parent,direct,usable,closed):
+        case ReserveNative(): return schedule(s,counts,wrapper,owner)
+        case _: return s
+
+def marker_after_rebind(previous:Bool,same:Bool)->Bool:
+    if same: return previous
+    return False

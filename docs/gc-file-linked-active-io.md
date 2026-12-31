@@ -102,3 +102,9 @@ The combined kernel/export/recheck above includes linked I/O, native I/O
 lease, inactive FILE retirement, recode custody, and their dependencies.
 The linked-I/O standalone independent-certificate regression also
 passed in 172.20 seconds on this Linux environment.
+
+The subsequent [direct native-open fallback proof](gc-file-open-linked.md)
+covers the private TextIOWrapper returned directly from linked open/fdopen,
+including deferred finalization from both cyclic and last-reference
+paths. Arbitrary independently created wrappers over native FILEs remain
+a separate ownership question.

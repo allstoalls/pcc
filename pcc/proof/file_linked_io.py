@@ -141,3 +141,65 @@ def finish_owner_balance(s:Action)->Eq[owners(s),owners(finish(s))+dropped_owner
         case A(Pending(),w,o,r,n): return Refl()
         case A(Closing(),w,o,r,n): return linear()
         case A(Retired(),w,o,r,n): return Refl()
+
+# A direct open() fallback owns the wrapper's finalization, but shares the
+# exact same pending action as the separately-owned native parent route.
+from pcc.proof.file_linked_io_source import (
+    SkipClose,OrdinaryClose,ReserveNative,finalizer_route,finalizer_request,marker_after_rebind,
+)
+
+def native_parent_destructor_skips(direct:Bool,usable:Bool,closed:Bool)->Eq[
+        finalizer_route(True,direct,usable,closed),SkipClose()]:
+    return Refl()
+
+def direct_open_reservation()->Eq[
+        finalizer_route(False,True,True,False),ReserveNative()]:
+    return Refl()
+
+def ordinary_wrapper_close()->Eq[
+        finalizer_route(False,False,True,False),OrdinaryClose()]:
+    return Refl()
+
+def invalid_wrapper_skips(direct:Bool,closed:Bool)->Eq[
+        finalizer_route(False,direct,False,closed),SkipClose()]:
+    return Refl()
+
+def closed_wrapper_skips(direct:Bool)->Eq[
+        finalizer_route(False,direct,True,True),SkipClose()]:
+    return Refl()
+
+def direct_open_busy_defers(counts:List[Nat],wrapper:Nat,owner:Nat,
+        busy:Eq[any_busy(counts),True])->Eq[
+        finalizer_request(initial(),counts,wrapper,owner,False,True,True,False),
+        A(Pending(),wrapper,0,layers(counts),0)]:
+    return busy_defers(counts,wrapper,owner,busy)
+
+def direct_open_idle_claim(counts:List[Nat],wrapper:Nat,owner:Nat,
+        idle:Eq[any_busy(counts),False])->Eq[
+        finalizer_request(initial(),counts,wrapper,owner,False,True,True,False),
+        A(Closing(),wrapper,owner,layers(counts),1)]:
+    return rewrite(idle,Refl())
+
+def direct_open_no_second_claim(w:Nat,owner:Nat,r:Nat,n:Nat,counts:List[Nat],other:Nat)->Eq[
+        finalizer_request(A(Closing(),w,owner,r,n),counts,w,other,False,True,True,False),
+        A(Closing(),w,owner,r,n)]:
+    return Refl()
+
+def ordinary_wrapper_keeps_native_action(s:Action,counts:List[Nat],wrapper:Nat,owner:Nat)->Eq[
+        finalizer_request(s,counts,wrapper,owner,False,False,True,False),s]:
+    return Refl()
+
+def recode_destructor_keeps_native_action(s:Action,counts:List[Nat],wrapper:Nat,owner:Nat,direct:Bool,
+        usable:Bool,closed:Bool)->Eq[
+        finalizer_request(s,counts,wrapper,owner,True,direct,usable,closed),s]:
+    return Refl()
+
+def same_buffer_keeps_marker(previous:Bool)->Eq[marker_after_rebind(previous,True),previous]:
+    return Refl()
+
+def different_buffer_drops_marker(previous:Bool)->Eq[marker_after_rebind(previous,False),False]:
+    return Refl()
+
+def reinitialized_other_buffer_closes_normally(previous:Bool)->Eq[
+        finalizer_route(False,marker_after_rebind(previous,False),True,False),OrdinaryClose()]:
+    return Refl()
