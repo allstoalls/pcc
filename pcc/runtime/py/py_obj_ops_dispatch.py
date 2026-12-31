@@ -322,7 +322,6 @@ py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_class_new_override = extern("py_class_new_override", (c_ptr,), c_ptr)
 py_class_init_is_assigned = extern("py_class_init_is_assigned", (c_ptr,), c_int64)
 py_class_assigned_init = extern("py_class_assigned_init", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
-py_container_subclass_storage = extern("py_container_subclass_storage", (c_ptr, c_int64), c_ptr)
 py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
 py_class_metaclass_call = extern("py_class_metaclass_call", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -546,12 +545,10 @@ py_type_new_from_objects = extern("py_type_new_from_objects", (c_ptr, c_ptr, c_p
 py_user_ternary_dispatch = extern(
     "py_user_ternary_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
-py_user_special_dispatch = extern(
-    "py_user_special_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_ptr
-)
-py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
-py_inherited_sequence = extern("py_inherited_sequence", (c_ptr, c_ptr, c_ptr), c_ptr)
-py_inherited_operands = extern("py_inherited_operands", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+py_class_binary = extern("py_class_binary", (c_ptr, c_ptr, c_int64), c_ptr)
+py_inherited_operand = extern("py_inherited_operand", (c_ptr, c_ptr, c_int64), c_ptr)
+py_instance_kept_value = extern("py_instance_kept_value", (c_ptr,), c_ptr)
+py_sequence_repeat = extern("py_sequence_repeat", (c_ptr, c_int64), c_ptr)
 py_user_binop_dispatch = extern(
     "py_user_binop_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
@@ -576,8 +573,6 @@ py_int_pow_mod = extern("py_int_pow_mod", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_complex_mul = extern("py_complex_mul", (c_ptr, c_ptr), c_ptr)
 py_complex_div = extern("py_complex_div", (c_ptr, c_ptr), c_ptr)
 py_str_repeat = extern("py_str_repeat", (c_ptr, c_ptr), c_ptr)
-py_list_repeat = extern("py_list_repeat", (c_ptr, c_ptr), c_ptr)
-py_tuple_repeat = extern("py_tuple_repeat", (c_ptr, c_ptr), c_ptr)
 py_float_to_f64 = extern("py_float_to_f64", (c_ptr,), c_double)
 py_float_from_f64 = extern("py_float_from_f64", (c_double,), c_ptr)
 py_float_value_of = extern("py_float_value_of", (c_ptr,), c_double)
@@ -1175,38 +1170,8 @@ def py_obj_add(a, b):
     # A builtin numeric operand must not consume a user instance before
     # its forward/reflected protocol gets a chance to answer. The
     # numeric helpers below only implement builtin numeric pairs.
-    if (at == PY_TYPE_LIST and (bt == PY_TYPE_INSTANCE or bt >= PY_TYPE_USER_CLASS_START)
-            and pcc_capi_is_cext_type_tag(bt) == 0):
-        # list.__add__ takes a list subclass instance, unless its class
-        # answers the reflected operator itself.
-        right_cls = pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET))
-        if ptr_is_null(right_cls) == 0 and ptr_is_null(py_class_lookup(right_cls, cstr("__radd__"))) != 0:
-            right_items = py_container_subclass_storage(b, PY_TYPE_LIST)
-            if ptr_is_null(right_items) == 0:
-                return py_list_concat(a, right_items)
-            if py_err_occurred() != 0:
-                return null()
-    if (at == PY_TYPE_STR and (bt == PY_TYPE_INSTANCE or bt >= PY_TYPE_USER_CLASS_START)
-            and pcc_capi_is_cext_type_tag(bt) == 0):
-        # str's sq_concat takes a str subclass instance by its value,
-        # unless its class answers the reflected operator itself.
-        right_cls = pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET))
-        if ptr_is_null(right_cls) == 0 and ptr_is_null(py_class_lookup(right_cls, cstr("__radd__"))) != 0:
-            right_text = py_str_payload(b)
-            if ptr_is_null(right_text) == 0:
-                return py_str_concat(a, right_text)
-    if ((at == PY_TYPE_BYTES or at == PY_TYPE_BYTEARRAY)
-            and (bt == PY_TYPE_INSTANCE or bt >= PY_TYPE_USER_CLASS_START)
-            and pcc_capi_is_cext_type_tag(bt) == 0):
-        # bytes_concat takes a bytes subclass instance by its buffer,
-        # unless its class answers the reflected operator itself.
-        right_cls = pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET))
-        if ptr_is_null(right_cls) == 0 and ptr_is_null(py_class_lookup(right_cls, cstr("__radd__"))) != 0:
-            right_bytes = py_bytes_payload(b)
-            if ptr_is_null(right_bytes) == 0:
-                return py_bytes_concat(a, right_bytes)
     if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
-        return _add_by_class(a, b)
+        return py_class_binary(a, b, 0)
     if (at == PY_TYPE_INT or at == PY_TYPE_BOOL) and (bt == PY_TYPE_INT or bt == PY_TYPE_BOOL):
         return py_int_add(a, b)
     if _complex_numeric_pair(at, bt) != 0:
@@ -1220,56 +1185,7 @@ def py_obj_add(a, b):
     return _add_by_sequence(a, b)
 
 
-def _add_by_class(a, b):
-    """``a + b`` with an instance of a program's class on either side."""
-    parts = stack_alloc(2 * C_POINTER_SIZE)
-    if py_inherited_operands(a, b, cstr("__add__"), cstr("__radd__"), parts) != 0:
-        return py_obj_add(load_ptr(parts, 0), load_ptr(parts, C_POINTER_SIZE))
-    if ptr_is_null(py_inherited_sequence(a, cstr("__add__"), cstr("__radd__"))) != 0:
-        return py_user_binop_dispatch(
-            a, b, cstr("__add__"), cstr("__radd__"), cstr("unsupported operand type(s) for +"))
-    # A sequence joins after the number methods, and only ``b`` can have one.
-    if _has_class_operators(_type_of(b)) != 0:
-        selected = stack_alloc(8)
-        result = py_user_special_dispatch(b, cstr("__radd__"), a, null(), 1, 0, null(), selected)
-        if ptr_is_null(result) == 0:
-            if ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
-                return result
-            py_decref(result)
-        elif py_err_occurred() != 0:
-            return null()
-    # The method may have changed either operand.
-    left = py_inherited_sequence(a, cstr("__add__"), cstr("__radd__"))
-    if ptr_is_null(left) != 0:
-        return py_raise_binary_type_error(cstr("unsupported operand type(s) for +"), a, b)
-    tag: int = _type_of(left)
-    if tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY:
-        return py_bytes_concat_like(left, b, a)
-    right = _joined_sequence(tag, b)
-    if ptr_is_null(right) == 0:
-        return py_obj_add(left, right)
-    if py_err_occurred() != 0:
-        return null()
-    return _add_by_sequence(left, b)
-
-
-def _joined_sequence(tag: int, value):
-    """The str, list or tuple (borrowed), as ``tag`` says, that ``value`` is
-    or keeps; NULL for another value. bytes_concat asks for its own."""
-    if is_tagged_int(value) != 0:
-        return null()
-    if tag == PY_TYPE_STR:
-        return py_str_payload(value)
-    if tag == PY_TYPE_TUPLE:
-        return py_tuple_payload(value)
-    if tag == PY_TYPE_LIST:
-        if _type_of(value) == PY_TYPE_LIST:
-            return value
-        if _has_class_operators(_type_of(value)) != 0:
-            return py_container_subclass_storage(value, PY_TYPE_LIST)
-    return null()
-
-
+@c_abi_export("py_sequence_join")
 def _add_by_sequence(a, b):
     """The end of ``a + b`` once neither operand's number method answered: a
     builtin sequence ``a`` joins or refuses ``b``, and other types refuse."""
@@ -1323,13 +1239,7 @@ def py_obj_sub(a, b):
     ):
         return pcc_capi_cext_binary_number(a, b, 1)
     if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
-        return py_user_binop_dispatch(
-            a,
-            b,
-            cstr("__sub__"),
-            cstr("__rsub__"),
-            cstr("unsupported operand type(s) for -"),
-        )
+        return py_class_binary(a, b, 1)
     return py_raise_binary_type_error(cstr("unsupported operand type(s) for -"), a, b)
 
 
@@ -1480,10 +1390,7 @@ def py_obj_pow(a, b):
     if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
         return pcc_capi_cext_binary_number(a, b, 5)
     if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
-        return py_user_binop_dispatch(
-            a, b, cstr("__pow__"), cstr("__rpow__"),
-            cstr("unsupported operand type(s) for ** or pow()"),
-        )
+        return py_class_binary(a, b, 11)
     return _raise_unsupported_operands(cstr("** or pow()"), a, b)
 
 
@@ -1537,13 +1444,20 @@ def _complex_pow_operand(o) -> int:
     return 1
 
 
+def _three_ints(a, b, m) -> int:
+    if ptr_is_null(a) != 0 or ptr_is_null(b) != 0 or ptr_is_null(m) != 0:
+        return 0
+    if _pow_slot_kind(_type_of(a)) != 1 or _pow_slot_kind(_type_of(b)) != 1:
+        return 0
+    return 1 if _pow_slot_kind(_type_of(m)) == 1 else 0
+
+
 def _ternary_pow_slot(kind: int, a, b, m, outcome):
     """Run one nb_power slot; outcome 1 result, 0 NotImplemented, -1 raised."""
     store_i64(outcome, 0, 0)
     if kind == 1:
         # long_pow answers NotImplemented unless all three are ints.
-        if (_pow_slot_kind(_type_of(a)) == 1 and _pow_slot_kind(_type_of(b)) == 1
-                and _pow_slot_kind(_type_of(m)) == 1):
+        if _three_ints(a, b, m) != 0:
             result = py_int_pow_mod(a, b, m)
             store_i64(outcome, 0, -1 if ptr_is_null(result) != 0 else 1)
             return result
@@ -1620,6 +1534,11 @@ def py_obj_ternary_pow(a, b, m):
             return powered
         py_decref(powered)
         return _raise_unsupported_ternary(a, b, m)
+    base = py_inherited_operand(a, cstr("__pow__"), 0)
+    exponent = py_inherited_operand(b, cstr("__rpow__"), 0)
+    modulus = py_instance_kept_value(m)
+    if _three_ints(base, exponent, modulus) != 0:
+        return py_int_pow_mod(base, exponent, modulus)
     slot_v: int = _pow_slot_kind(at)
     slot_w: int = _pow_slot_kind(_type_of(b))
     if slot_w == slot_v:
@@ -1702,36 +1621,21 @@ def py_obj_mul(a, b):
         return py_float_mul(a, b)
     if _complex_numeric_pair(at, bt) != 0:
         return py_complex_mul(a, b)
-    if at == PY_TYPE_STR and bt == PY_TYPE_INT:
-        return py_str_repeat(a, b)
-    if bt == PY_TYPE_STR and at == PY_TYPE_INT:
-        return py_str_repeat(b, a)
-    if at == PY_TYPE_LIST and bt == PY_TYPE_INT:
-        return py_list_repeat(a, py_int_value_i64(b))
-    if bt == PY_TYPE_LIST and at == PY_TYPE_INT:
-        return py_list_repeat(b, py_int_value_i64(a))
-    if at == PY_TYPE_TUPLE and bt == PY_TYPE_INT:
-        return py_tuple_repeat(a, py_int_value_i64(b))
-    if bt == PY_TYPE_TUPLE and at == PY_TYPE_INT:
-        return py_tuple_repeat(b, py_int_value_i64(a))
+    if is_tagged_int(b) != 0 and _is_repeat_sequence(at) != 0 and at != PY_TYPE_BYTEARRAY:
+        return py_sequence_repeat(a, untag_int(b))
+    if is_tagged_int(a) != 0 and _is_repeat_sequence(bt) != 0 and bt != PY_TYPE_BYTEARRAY:
+        return py_sequence_repeat(b, untag_int(a))
     if (
         pcc_capi_is_cext_type_tag(at) != 0
         or pcc_capi_is_cext_type_tag(bt) != 0
     ):
         return pcc_capi_cext_binary_number(a, b, 2)
-    if _is_repeat_sequence(at) != 0 or _is_repeat_sequence(bt) != 0:
-        # Any other builtin sequence operand (a bool or __index__ count,
-        # bytes, a count that is no int) takes the sequence repetition
-        # protocol, which reaches py_obj_mul again only for no sequence.
-        return py_obj_mul_values(a, b)
     if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
-        return py_user_binop_dispatch(
-            a,
-            b,
-            cstr("__mul__"),
-            cstr("__rmul__"),
-            cstr("unsupported operand type(s) for *"),
-        )
+        return py_class_binary(a, b, 2)
+    if _is_repeat_sequence(at) != 0 or _is_repeat_sequence(bt) != 0:
+        # Any other count (a bool, a large int, no int at all) takes the
+        # rooted repetition, which reaches py_obj_mul again only for no sequence.
+        return py_obj_mul_values(a, b)
     return py_raise_binary_type_error(cstr("unsupported operand type(s) for *"), a, b)
 
 
@@ -1899,11 +1803,11 @@ def _bitwise_body(slots: c_ptr, tokens: c_ptr, op: int) -> int:
         return py_dict_update_slots(result, right)
     if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         if op == 0:
-            store_ptr(result, 0, py_user_binop_dispatch(a, b, cstr("__and__"), cstr("__rand__"), cstr("unsupported operand type(s) for &")))
+            store_ptr(result, 0, py_class_binary(a, b, 7))
         elif op == 1:
-            store_ptr(result, 0, py_user_binop_dispatch(a, b, cstr("__or__"), cstr("__ror__"), cstr("unsupported operand type(s) for |")))
+            store_ptr(result, 0, py_class_binary(a, b, 6))
         else:
-            store_ptr(result, 0, py_user_binop_dispatch(a, b, cstr("__xor__"), cstr("__rxor__"), cstr("unsupported operand type(s) for ^")))
+            store_ptr(result, 0, py_class_binary(a, b, 8))
         return _bitwise_adopt(slots, tokens, _BITWISE_RESULT)
     if op == 0:
         py_raise_binary_type_error(cstr("unsupported operand type(s) for &"), a, b)
@@ -2355,20 +2259,8 @@ def _py_obj_shift_dispatch(a, b, op: int):
         return py_int_shr(a, b)
     if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
         if op == 0:
-            return py_user_binop_dispatch(
-                a,
-                b,
-                cstr("__lshift__"),
-                cstr("__rlshift__"),
-                cstr("unsupported operand type(s) for <<"),
-            )
-        return py_user_binop_dispatch(
-            a,
-            b,
-            cstr("__rshift__"),
-            cstr("__rrshift__"),
-            cstr("unsupported operand type(s) for >>"),
-        )
+            return py_class_binary(a, b, 9)
+        return py_class_binary(a, b, 10)
     if op == 0:
         return py_raise_binary_type_error(cstr("unsupported operand type(s) for <<"), a, b)
     return py_raise_binary_type_error(cstr("unsupported operand type(s) for >>"), a, b)
@@ -2429,13 +2321,7 @@ def py_obj_truediv(a, b):
     # Non-numeric: full dunder protocol (__truediv__, NotImplemented,
     # reflected __rtruediv__) — the old call_method1 defer only tried
     # the LHS.
-    return py_user_binop_dispatch(
-        a,
-        b,
-        cstr("__truediv__"),
-        cstr("__rtruediv__"),
-        cstr("unsupported operand type(s) for /"),
-    )
+    return py_class_binary(a, b, 3)
 
 
 def _type_name_cstr_for_tag(tag: int):

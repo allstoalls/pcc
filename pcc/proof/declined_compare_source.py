@@ -4,7 +4,8 @@ Written by ``python -m pcc.proof.extract_declined_compare``. Do not edit:
 change the runtime and write it again. An answer is ``Nothing`` where the
 comparison asked returns NotImplemented. ``right_first`` says that the class of
 the right operand derives from that of the left one, ``same`` that both are one
-object.
+object, and ``direct`` that no class of the program has a method for it: each
+operand is a value of a builtin type or an instance that keeps one.
 """
 from __future__ import annotations
 
@@ -100,6 +101,17 @@ def at_once(side: Side) -> Maybe[Bool]:
     match side:
         case Method(_, _):
             return Nothing()
+        case Builtin(held):
+            return held
+        case Plain(_):
+            return Nothing()
+
+
+def type_says(side: Side) -> Maybe[Bool]:
+    """The comparison of the builtin type, where the class has no other."""
+    match side:
+        case Method(said, _):
+            return said
         case Builtin(held):
             return held
         case Plain(_):
@@ -209,8 +221,8 @@ def dispatched(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool, as
             return after(a, b, op, right_first, same, 2 if asked else chosen(a, b))
 
 
-def compared(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool) -> Answer:
-    """``py_obj_richcompare``."""
+def by_methods(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool) -> Answer:
+    """``py_obj_richcompare`` where ``py_class_compare`` does not decide."""
     match (Nothing() if right_first else at_once(a)):
         case Just(value):
             return Truth(value)
@@ -228,3 +240,20 @@ def compared(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool) -> A
                     return dispatched(a, b, op, right_first, same, False)
                 case Order():
                     return dispatched(a, b, op, right_first, same, False)
+
+
+def compared(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool, direct: Bool) -> Answer:
+    """``py_obj_richcompare``, which begins with ``py_class_compare``."""
+    if not direct:
+        return by_methods(a, b, op, right_first, same)
+    match first_of(type_says(a), type_says(b)):
+        case Just(value):
+            return Truth(value)
+        case Nothing():
+            match op:
+                case Equal():
+                    return Truth(False)
+                case Differs():
+                    return Truth(True)
+                case Order():
+                    return by_methods(a, b, op, right_first, same)

@@ -5564,7 +5564,8 @@ py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_obj_iter_next = extern("py_obj_iter_next", (c_ptr,), c_ptr)
 py_str_format_call = extern("py_str_format_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_format_map_call = extern("py_str_format_map_call", (c_ptr, c_ptr, c_ptr), c_ptr)
-py_str_mod = extern("py_str_mod", (c_ptr, c_ptr), c_ptr)
+py_sequence_times = extern("py_sequence_times", (c_ptr, c_ptr), c_ptr)
+py_text_format = extern("py_text_format", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int64)
 py_obj_lt = extern("py_obj_lt", (c_ptr, c_ptr), c_int64)
 py_obj_le = extern("py_obj_le", (c_ptr, c_ptr), c_int64)
@@ -6114,23 +6115,6 @@ def _str_member_compare(operation: int, text, value):
     return _member_bool(1 if bit != 0 else 0)
 
 
-def _str_member_repeat(text, value):
-    """str * n through wrap_indexargfunc: ``n`` converts by __index__."""
-    count: int = _member_index(value)
-    if py_err_occurred() != 0:
-        return null()
-    if count < 0:
-        count = 0
-    count_obj = py_int_from_i64(count)
-    if ptr_is_null(count_obj) != 0:
-        return null()
-    result = py_str_repeat(text, count_obj)
-    py_decref(count_obj)
-    if ptr_is_null(result) != 0 and py_err_occurred() == 0:
-        py_raise_owned(py_exc_new(15, cstr("repeated string is too long")))  # OverflowError
-    return result
-
-
 def _str_member_special(operation: int, text, args):
     """Str special method ``operation`` (47-65) on exact str ``text``, NEW."""
     if operation == _STR_MEMBER_HASH:
@@ -6159,16 +6143,16 @@ def _str_member_special(operation: int, text, args):
             return py_str_concat_error(value)
         return py_str_concat(text, other)
     if operation == _STR_MEMBER_MUL or operation == _STR_MEMBER_RMUL:
-        return _str_member_repeat(text, value)
+        return py_sequence_times(text, value)
     if operation == _STR_MEMBER_MOD:
-        return py_str_mod(text, value)
+        return py_text_format(_member_arg(args, 0), text, value)
     if operation == _STR_MEMBER_RMOD:
         # wrap_binaryfunc_r: value % self, for a str value only; the
         # receiver itself is the formatting argument.
         template = py_str_payload(value)
         if ptr_is_null(template) != 0:
             return _member_not_implemented()
-        return py_str_mod(template, _member_arg(args, 0))
+        return py_text_format(value, template, _member_arg(args, 0))
     if operation == _STR_MEMBER_CONTAINS:
         found: int = py_str_contains_item(text, value)
         if found < 0:

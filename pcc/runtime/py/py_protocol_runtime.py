@@ -109,7 +109,6 @@ py_instance_protocol_call = extern(
 py_instances_binary_function = extern(
     "py_instances_binary_function", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
-py_container_subclass_storage = extern("py_container_subclass_storage", (c_ptr, c_int64), c_ptr)
 py_builtin_generic_alias = extern("py_builtin_generic_alias", (c_ptr, c_ptr), c_ptr)
 py_class_getitem = extern("py_class_getitem", (c_ptr, c_ptr), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
@@ -202,6 +201,7 @@ pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 pcc_gc_scheduler_root_register_handle = extern("pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr)
 pcc_gc_scheduler_root_unregister_handle = extern("pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void)
 pcc_capi_cext_binary_number = extern("pcc_capi_cext_binary_number", (c_ptr, c_ptr, c_int64), c_ptr)
+py_obj_abs = extern("py_obj_abs", (c_ptr,), c_ptr)
 py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
 py_obj_sub = extern("py_obj_sub", (c_ptr, c_ptr), c_ptr)
 py_obj_mul = extern("py_obj_mul", (c_ptr, c_ptr), c_ptr)
@@ -213,9 +213,14 @@ py_obj_xor = extern("py_obj_xor", (c_ptr, c_ptr), c_ptr)
 py_obj_lshift = extern("py_obj_lshift", (c_ptr, c_ptr), c_ptr)
 py_obj_rshift = extern("py_obj_rshift", (c_ptr, c_ptr), c_ptr)
 py_obj_pow = extern("py_obj_pow", (c_ptr, c_ptr), c_ptr)
-py_obj_set_slice = extern("py_obj_set_slice", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
-py_bytearray_iconcat = extern("py_bytearray_iconcat", (c_ptr, c_ptr), c_ptr)
+py_bytearray_iconcat = extern("py_bytearray_iconcat", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_class_binary = extern("py_class_binary", (c_ptr, c_ptr, c_int64), c_ptr)
+py_class_has_method = extern("py_class_has_method", (c_ptr, c_ptr), c_int64)
+py_class_multiplies = extern("py_class_multiplies", (c_ptr,), c_int64)
+py_inherited_operand = extern("py_inherited_operand", (c_ptr, c_ptr, c_int64), c_ptr)
+py_instance_kept_value = extern("py_instance_kept_value", (c_ptr,), c_ptr)
+py_sequence_repeat_in_place = extern("py_sequence_repeat_in_place", (c_ptr, c_ptr, c_int64), c_int64)
 py_set_update = extern("py_set_update", (c_ptr, c_ptr), c_void)
 py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
 py_set_intersection_update = extern("py_set_intersection_update", (c_ptr, c_ptr), c_void)
@@ -718,7 +723,9 @@ def py_user_len_dispatch(obj, handled) -> int:
 
 @c_abi_export("py_user_abs_dispatch")
 def py_user_abs_dispatch(obj):
-    return py_user_special_dispatch(obj, cstr("__abs__"), null(), null(), 0, 0, null(), null())
+    selected = stack_alloc(8)
+    result = _special_dispatch(obj, cstr("__abs__"), null(), null(), 0, 0, null(), selected, 1)
+    return py_obj_abs(result) if load_i64(selected, 0) == _BY_BUILTIN_PART else result
 
 
 @c_abi_export("py_user_truth")
@@ -1314,7 +1321,9 @@ def _py_obj_unary(value, op: int):
         elif op == 43:
             name = cstr("__pos__")
         selected = stack_alloc(8)
-        result = py_user_special_dispatch(value, name, null(), null(), 0, 0, null(), selected)
+        result = _special_dispatch(value, name, null(), null(), 0, 0, null(), selected, 1)
+        if load_i64(selected, 0) == _BY_BUILTIN_PART:
+            return _py_obj_unary(result, op)
         if load_i64(selected, 0) != 0:
             return result
     return _unary_operand_error(value, op)
@@ -1387,13 +1396,7 @@ def py_obj_floordiv(a, b):
     if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
         return pcc_capi_cext_binary_number(a, b, 11)
     if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
-        return py_user_binop_dispatch(
-            a,
-            b,
-            cstr("__floordiv__"),
-            cstr("__rfloordiv__"),
-            cstr("unsupported operand type(s) for //"),
-        )
+        return py_class_binary(a, b, 4)
     return py_raise_binary_type_error(cstr("unsupported operand type(s) for //"), a, b)
 
 
@@ -1477,10 +1480,9 @@ def _divmod_impl(a, b) -> c_ptr:
         return _divmod_numeric(a, b, at, bt)
     if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
         return pcc_capi_cext_binary_number(a, b, 4)
-    return py_user_binop_dispatch(
-        a, b, cstr("__divmod__"), cstr("__rdivmod__"),
-        cstr("unsupported operand type(s) for divmod()"),
-    )
+    if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
+        return py_class_binary(a, b, 13)
+    return py_raise_binary_type_error(cstr("unsupported operand type(s) for divmod()"), a, b)
 
 
 @c_abi_export("py_obj_divmod")
@@ -1610,13 +1612,15 @@ def _inplace_operand_prefix(op_code: int):
 def _binary_for_inplace(a, b, op_code: int):
     """The binary operator an in-place operator falls back to; its operand
     TypeError names the in-place operator."""
-    result = _binary_operator_for_inplace(a, b, op_code)
+    result = py_binary_operator(a, b, op_code)
     if ptr_is_null(result) != 0:
         _inplace_operand_error(a, b, op_code)
     return result
 
 
-def _binary_operator_for_inplace(a, b, op_code: int):
+@c_abi_export("py_binary_operator")
+def py_binary_operator(a, b, op_code: int):
+    """``a <op> b`` by the number of the in-place operator, or divmod() by 13."""
     if op_code == 0:
         return py_obj_add(a, b)
     if op_code == 1:
@@ -1643,97 +1647,123 @@ def _binary_operator_for_inplace(a, b, op_code: int):
         return py_obj_pow(a, b)
     if op_code == 12:
         return py_user_matmul_dispatch(a, b)
+    if op_code == 13:
+        return py_obj_divmod(a, b)
     py_raise_owned(py_exc_new(3, cstr("unsupported in-place operand")))
     return null()
 
 
-def _same_object(a):
-    """NEW reference to ``a``, the result of an in-place mutation."""
-    py_incref(a)
-    return a
+def _changed_in_place(owner):
+    """NEW reference to ``owner``, the result of an in-place operator; NULL
+    when the operator failed."""
+    if py_err_occurred() != 0:
+        return null()
+    py_incref(owner)
+    return owner
 
 
-def _sequence_inplace(a, b, op_code: int, handled):
-    """List and bytearray augmented addition and repetition.
-
-    The right operand's reflected method runs first, as binary_op1 tries it
-    before PyNumber_InPlaceAdd/Multiply reach sq_inplace_concat/repeat.
-    """
+def _number_method_answer(owner, kept, b, op_code: int, selected):
+    """What a number method gives for ``owner + b`` or ``owner * b``, with 1
+    in ``selected``, or NULL with an exception. A sequence joins or repeats in
+    place only after them: binary_op1 runs before sq_inplace_concat and
+    sq_inplace_repeat. 0 in ``selected`` when none answers."""
+    store_i64(selected, 0, 0)
     right_tag: int = _type_of(b)
     if pcc_capi_is_cext_type_tag(right_tag) != 0:
         # + and * have the same codes here and there.
-        result = pcc_capi_cext_number_operands(a, b, op_code)
+        result = pcc_capi_cext_number_operands(owner, b, op_code)
         if ptr_is_null(result) != 0 or ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
-            store_i64(handled, 0, 1)
+            store_i64(selected, 0, 1)
             return result
         py_decref(result)
-    elif _has_class_operators(right_tag) != 0:
-        reflected = cstr("__radd__") if op_code == 0 else cstr("__rmul__")
+        return null()
+    if ptr_eq(owner, kept) == 0 and py_class_multiplies(owner) != 0:
+        if py_class_multiplies(b) == 0:  # The member __rmul__ of a sequence is no number method.
+            return py_user_special_dispatch(owner, cstr("__mul__"), b, null(), 1, 7, null(), selected)
+        return _named_binary(owner, b, cstr("__mul__"), cstr("__rmul__"), 0, 0, null(), selected)
+    if _has_class_operators(right_tag) == 0:
+        return null()
+    if op_code == 2 and py_class_multiplies(b) != 0:
+        return py_user_special_dispatch(b, cstr("__rmul__"), owner, null(), 1, 7, null(), selected)
+    if op_code == 0 and py_class_has_method(b, cstr("__radd__")) != 0:
+        return py_user_special_dispatch(b, cstr("__radd__"), owner, null(), 1, 7, null(), selected)
+    return null()
+
+
+def _sequence_inplace(owner, kept, b, op_code: int):
+    """``owner += b`` and ``owner *= b`` for a list or bytearray, or for an
+    instance that keeps one and inherits the method."""
+    if op_code == 2 or ptr_eq(owner, kept) != 0:
         selected = stack_alloc(8)
-        result = py_user_special_dispatch(b, reflected, a, null(), 1, 7, null(), selected)
+        result = _number_method_answer(owner, kept, b, op_code, selected)
         if load_i64(selected, 0) != 0:
-            store_i64(handled, 0, 1)
             return result
+    if ptr_eq(b, owner) != 0:
+        b = kept
     if op_code == 0:
-        if _type_of(a) == PY_TYPE_BYTEARRAY:
+        if _type_of(kept) == PY_TYPE_BYTEARRAY:
             # In-place concatenation accepts buffers. The extend method
             # additionally accepts arbitrary integer iterables.
-            store_i64(handled, 0, 1)
-            return py_bytearray_iconcat(a, b)
+            return py_bytearray_iconcat(kept, b, owner)
+        py_list_extend(kept, b)
+        return _changed_in_place(owner)
+    if py_sequence_repeat_in_place(kept, b, 0) != 0:
+        return null()
+    return _changed_in_place(owner)
+
+
+def _set_inplace(owner, kept, other, op_code: int):
+    if op_code == 6:
+        py_set_update(kept, other)
+    elif op_code == 7:
+        py_set_intersection_update(kept, other)
+    elif op_code == 1:
+        py_set_difference_update(kept, other)
+    else:
+        py_set_symmetric_difference_update(kept, other)
+    return _changed_in_place(owner)
+
+
+def _builtin_inplace(owner, kept, b, op_code: int, handled):
+    """``owner <op>= b`` by the in-place method of the type of ``kept``: the
+    exact value ``owner``, or the one that it keeps when its class leaves the
+    method to that type. NEW ``owner``, or NULL with an exception; 0 in
+    ``handled`` when the type has none, so that the binary operator answers."""
+    tag: int = _type_of(kept)
+    result = null()
+    if (tag == PY_TYPE_LIST or tag == PY_TYPE_BYTEARRAY) and (op_code == 0 or op_code == 2):
         store_i64(handled, 0, 1)
-        py_list_extend(a, b)
-        if py_err_occurred() != 0:
-            return null()
-        return _same_object(a)
-    # *= repeats in place: build the repetition with the binary operator's
-    # checks and replace the sequence's contents with it.
-    store_i64(handled, 0, 1)
-    repeated = py_obj_mul(a, b)
-    if ptr_is_null(repeated) != 0:
-        return null()
-    none = global_load_ptr("py_None")
-    status: int = py_obj_set_slice(a, none, none, none, repeated)
-    py_decref(repeated)
-    if status < 0 or py_err_occurred() != 0:
-        return null()
-    return _same_object(a)
-
-
-def _builtin_inplace(a, b, op_code: int, handled):
-    """In-place slots of builtin mutable types; ``handled`` set when applied."""
-    at: int = _type_of(a)
-    if (at == PY_TYPE_LIST or at == PY_TYPE_BYTEARRAY) and (op_code == 0 or op_code == 2):
-        return _sequence_inplace(a, b, op_code, handled)
-    if (at == PY_TYPE_SET and py_set_is_frozen(a) == 0
+        # The iterator of ``b`` can drop every other reference to the operands.
+        py_incref(owner)
+        py_incref(b)
+        result = _sequence_inplace(owner, kept, b, op_code)
+        py_decref(b)
+        py_decref(owner)
+    elif (tag == PY_TYPE_SET and py_set_is_frozen(kept) == 0
             and (op_code == 1 or op_code == 6 or op_code == 7 or op_code == 8)):
         # A frozenset has no in-place slot: ``f |= s`` binds f to f | s.
         # A set takes only another set (a set subclass instance through its
         # storage); anything else is NotImplemented and reaches the binary
         # operator, which raises or reflects.
-        if ptr_is_null(b) == 0 and is_tagged_int(b) == 0 and _type_of(b) != PY_TYPE_SET:
-            b = py_container_subclass_storage(b, PY_TYPE_SET)
-        if ptr_is_null(b) != 0 or is_tagged_int(b) != 0 or _type_of(b) != PY_TYPE_SET:
+        other = null() if ptr_is_null(b) != 0 else py_instance_kept_value(b)
+        if ptr_is_null(other) != 0 or _type_of(other) != PY_TYPE_SET:
             return null()
         store_i64(handled, 0, 1)
-        if op_code == 6:
-            py_set_update(a, b)
-        elif op_code == 7:
-            py_set_intersection_update(a, b)
-        elif op_code == 1:
-            py_set_difference_update(a, b)
-        else:
-            py_set_symmetric_difference_update(a, b)
-        if py_err_occurred() != 0:
-            return null()
-        return _same_object(a)
-    if at == PY_TYPE_DICT and op_code == 6:
+        py_incref(owner)
+        py_incref(b)
+        result = _set_inplace(owner, kept, other, op_code)
+        py_decref(b)
+        py_decref(owner)
+    elif tag == PY_TYPE_DICT and op_code == 6:
         # dict.__ior__ is update(): any mapping or iterable of pairs.
         store_i64(handled, 0, 1)
-        py_dict_update(a, b)
-        if py_err_occurred() != 0:
-            return null()
-        return _same_object(a)
-    return null()
+        py_incref(owner)
+        py_incref(b)
+        py_dict_update(kept, b)
+        result = _changed_in_place(owner)
+        py_decref(b)
+        py_decref(owner)
+    return result
 
 
 @c_abi_export("py_obj_inplace_op")
@@ -1755,24 +1785,14 @@ def py_obj_inplace_op(a, b, op_code: int):
             if ptr_eq(result, global_load_ptr("py_NotImplemented")) == 0:
                 return result
             py_decref(result)
-        elif _has_class_operators(at) != 0:
-            selected = stack_alloc(8)
-            result = py_user_special_dispatch(a, _inplace_dunder(op_code), b, null(), 1, 7, null(), selected)
-            if load_i64(selected, 0) != 0:
-                return result
-            if op_code == 6 and _class_is_dict_subclass(a) != 0:
-                # An inherited dict.__ior__ updates the instance's storage.
-                backing = _dict_subclass_backing(a, 1)
-                if ptr_is_null(backing) != 0:
-                    return null()
-                py_dict_update(backing, b)
-                if py_err_occurred() != 0:
-                    return null()
-                return _same_object(a)
         else:
             handled = stack_alloc(8)
             store_i64(handled, 0, 0)
-            result = _builtin_inplace(a, b, op_code, handled)
+            kept = py_inherited_operand(a, _inplace_dunder(op_code), 1)
+            if at == PY_TYPE_CLASS or ptr_is_null(kept) != 0:
+                result = py_user_special_dispatch(a, _inplace_dunder(op_code), b, null(), 1, 7, null(), handled)
+            else:
+                result = _builtin_inplace(a, kept, b, op_code, handled)
             if load_i64(handled, 0) != 0:
                 return result
     return _binary_for_inplace(a, b, op_code)

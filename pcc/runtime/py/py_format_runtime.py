@@ -146,6 +146,7 @@ py_bytes_len = extern("py_bytes_len", (c_ptr,), c_int64)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
+py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,), c_ptr)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
@@ -2970,7 +2971,7 @@ def _percent_takes_keys(arguments, bytes_mode: int) -> int:
         return 2 if bytes_mode == 0 else 0
     if tag == PY_TYPE_TUPLE or tag == PY_TYPE_STR or ptr_is_null(py_str_payload(arguments)) == 0:
         return 0
-    if bytes_mode != 0 and ptr_is_null(py_bytes_payload(arguments)) == 0:
+    if bytes_mode != 0 and (ptr_is_null(py_bytes_payload(arguments)) == 0 or ptr_is_null(py_bytearray_payload(arguments)) == 0):
         return 0
     return 2 if py_obj_special_present(arguments, cstr("__getitem__")) != 0 else 0
 
@@ -4290,12 +4291,24 @@ def _percent_plain(data, length: int, arguments):
 
 @c_abi_export("py_str_mod")
 def py_str_mod(format_obj, arguments):
-    if (ptr_is_null(format_obj) == 0 and ptr_is_null(arguments) == 0 and is_tagged_int(format_obj) == 0
-            and _type_of(format_obj) == PY_TYPE_STR):
-        result = _percent_plain(py_str_utf8(format_obj), py_str_byte_len(format_obj), arguments)
-        if ptr_is_null(result) == 0:
-            return result
-    return _percent_format_entry(format_obj, arguments, 0)
+    """``format % arguments`` (NEW) for an exact str; a format without a ``%``
+    is its own result."""
+    if (ptr_is_null(format_obj) != 0 or ptr_is_null(arguments) != 0 or is_tagged_int(format_obj) != 0
+            or _type_of(format_obj) != PY_TYPE_STR):
+        return _percent_format_entry(format_obj, arguments, 0)
+    data = py_str_utf8(format_obj)
+    length: int = py_str_byte_len(format_obj)
+    result = _percent_plain(data, length, arguments)
+    if ptr_is_null(result) != 0:
+        result = _percent_format_entry(format_obj, arguments, 0)
+    position: int = 0
+    while position < length and load_i8(data, position) != 37:
+        position = position + 1
+    if position == length and ptr_is_null(result) == 0:
+        py_decref(result)
+        py_incref(format_obj)
+        return format_obj
+    return result
 
 
 @c_abi_export("py_bytes_mod")

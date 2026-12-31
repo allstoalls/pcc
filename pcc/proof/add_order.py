@@ -1,11 +1,10 @@
 """``py_obj_add`` may join two strs, two lists or two tuples before it asks anything else.
 
-It has cases for a float with a number, for the types of an extension, for a
-sequence and an object of a class that inherits it, for objects of classes, for
-numbers and for bytes. ``texts``, ``lists`` and ``tuples``: none of them takes
-two of the same of these three, whatever types extensions have. Two of them
-come to the case that refuses every operand after a sequence of this sort, and
-to join them before that one is what the function did.
+It has cases for a float with a number, for the types of an extension, for
+objects of classes, for numbers and for bytes. ``texts``, ``lists`` and
+``tuples``: none of them takes two of the same of these three, whatever types
+extensions have. Two of them come to the case that refuses every operand after a
+sequence of this sort, and to join them before that one is what the function did.
 
 ``add_order_source.py`` has the cases as the runtime has them.
 """

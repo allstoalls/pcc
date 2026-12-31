@@ -181,6 +181,7 @@ py_tuple_payload     = extern("py_tuple_payload",     (c_ptr,),                 
 py_number_payload    = extern("py_number_payload",    (c_ptr,),                    c_ptr)
 py_bytes_payload     = extern("py_bytes_payload",     (c_ptr,),                    c_ptr)
 py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,),                    c_ptr)
+py_class_compare = extern("py_class_compare", (c_ptr, c_ptr, c_int64), c_int64)
 py_list_payload      = extern("py_list_payload",      (c_ptr,),                    c_ptr)
 py_dict_payload      = extern("py_dict_payload",      (c_ptr,),                    c_ptr)
 py_set_payload       = extern("py_set_payload",       (c_ptr,),                    c_ptr)
@@ -728,6 +729,9 @@ def py_obj_ne_value(a, b) -> int:
         ta: int = _type_of(a)
         tb: int = _type_of(b)
         if _class_has_methods(a, ta) != 0 or _class_has_methods(b, tb) != 0:
+            kept: int = py_class_compare(a, b, 3)
+            if kept != _ORDER_UNSUPPORTED:
+                return kept
             if (pcc_capi_is_cext_type_tag(ta) == 0
                     and pcc_capi_is_cext_type_tag(tb) == 0
                     and _slice_pair(a, b) == 0):
@@ -804,6 +808,10 @@ def _eq_value_asked(a, b) -> int:
     tb: int = _type_of(b)
     if (ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START) and _slice_pair(a, b) != 0:
         return _slice_compare_bit(a, b, 2)
+    if ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START or tb == PY_TYPE_INSTANCE or tb >= PY_TYPE_USER_CLASS_START:
+        kept: int = py_class_compare(a, b, 2)
+        if kept != _ORDER_UNSUPPORTED:
+            return kept
     if ptr_eq(a, b) != 0:
         # A live weakref delegates even self-comparison to its referent.
         if (ta != PY_TYPE_FLOAT and ta != PY_TYPE_COMPLEX and ta != PY_TYPE_INSTANCE
@@ -1560,6 +1568,9 @@ def _obj_order(a, b, op: int) -> int:
             return 0
         if _slice_pair(a, b) != 0:
             return _slice_compare_bit(a, b, op)
+        kept: int = py_class_compare(a, b, op)
+        if kept != _ORDER_UNSUPPORTED:
+            return kept
         user: int = _left_builtin_first(a, b, op)
         if user != _ORDER_UNSUPPORTED:
             return user
@@ -1666,7 +1677,9 @@ def py_obj_richcompare(a, b, op: int):
         if (ta == PY_TYPE_INSTANCE or ta >= PY_TYPE_USER_CLASS_START) and _slice_pair(a, b) != 0:
             return _slice_richcompare(a, b, op)
         if _class_has_methods(a, ta) != 0 or _class_has_methods(b, tb) != 0:
-            answer: int = _left_builtin_first(a, b, op)
+            answer: int = py_class_compare(a, b, op)
+            if answer == _ORDER_UNSUPPORTED:
+                answer = _left_builtin_first(a, b, op)
             asked: int = 0
             if op == 3 and answer == _ORDER_UNSUPPORTED:
                 asked = pcc_object_ne_comes_first(a, b)

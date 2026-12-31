@@ -24,9 +24,7 @@ SOURCE = ROOT / 'pcc/runtime/py/py_binary_repeat_runtime.py'
 
 class RepeatMemory(PercentMemory):
     def __init__(self, *, relocate=True, failure=None, copy_failure=None,
-                 lease_failure=None, method=None, index=None, mutation=None):
-        self.method = method
-        self.index_callback = index
+                 lease_failure=None, mutation=None):
         self.mutation = mutation
         self.frame_stack = []
         self.barriers = []
@@ -130,7 +128,7 @@ class RepeatMemory(PercentMemory):
         if obj['refs'] == 0:
             assert not any(isinstance(self.load(slot), Handle) and self.load(slot).identity == value.identity for slot in self.leases)
             self.disposed.append(obj['role'])
-            if obj['role'] in ('args', 'item', 'snapshot', 'result'):
+            if obj['role'] in ('item', 'snapshot', 'result'):
                 self.pending = 'disposal-error'
             for identity in obj['children']:
                 if identity is not None:
@@ -171,20 +169,6 @@ class RepeatMemory(PercentMemory):
                 self.leases[destination] = self.leases.pop(source)
             return 0
 
-        def tuple_new(count):
-            self.park()
-            result = self.new(ABI['PY_TYPE_TUPLE'], None, 'args' if count == 1 and self.method else 'snapshot', pending=True)
-            if result is not None:
-                self.object(result)['children'] = [None] * count
-            return result
-
-        def tuple_set(value, index, child):
-            self.park()
-            obj = self.object(value)
-            assert obj['children'][index] is None
-            self.object(child)['refs'] += 1
-            obj['children'][index] = child.identity
-
         def repeat(value, count):
             """py_list_repeat and py_tuple_repeat: one transaction on the
             source, whose own tests are test_whole_lists_match_cpython and
@@ -218,7 +202,7 @@ class RepeatMemory(PercentMemory):
             self.park()
             self.events.append('index')
             obj = self.object(self.load(slot))
-            result = self.index_callback(self) if self.index_callback else obj['data']
+            result = obj['data']
             if type(result) not in (int, bool):
                 self.pending = 'index-type-error'
                 return 0
@@ -239,10 +223,9 @@ class RepeatMemory(PercentMemory):
             self.object(value)['refs'] += 1
 
         def has_index(value):
-            # CPython's _PyIndex_Check: an int, a bool, or a modeled
-            # __index__ owner (index_callback).
-            data = self.object(value)['data']
-            return int(type(data) in (int, bool) or self.index_callback is not None)
+            # CPython's _PyIndex_Check. An instance does not come here.
+            assert self.object(value)['tag'] != ABI['PY_TYPE_INSTANCE']
+            return int(type(self.object(value)['data']) in (int, bool))
 
         def type_named_error(prefix, value, suffix):
             self.park()
@@ -252,29 +235,12 @@ class RepeatMemory(PercentMemory):
         def generic(left, right):
             self.park()
             self.events.append('generic')
+            if ABI['PY_TYPE_INSTANCE'] in (self.object(left)['tag'], self.object(right)['tag']):
+                self.pending = 'method-error'
+                return None
             result = self.object(left)['data'] * self.object(right)['data']
             tag = ABI['PY_TYPE_FLOAT'] if isinstance(result, float) else ABI['PY_TYPE_INT']
             return self.new(tag, result, 'result', pending=True)
-
-        def special(receiver, name, arguments, kwargs, output, handled):
-            self.park()
-            self.events.append(name)
-            self.store(handled, 0, int(self.method is not None))
-            if self.method is None:
-                return 0
-            result = self.method(self)
-            if result == 'error':
-                self.pending = 'method-error'
-                return -1
-            if result is NotImplemented:
-                result = self.not_implemented
-            if isinstance(result, Handle):
-                result = self.current(result.identity)
-                self.object(result)['refs'] += 1
-            else:
-                result = self.make(result, 'result')
-            self.store(output, 0, result)
-            return 0
 
         def mutable_copy(value):
             self.park()
@@ -314,10 +280,8 @@ class RepeatMemory(PercentMemory):
             store_i32=self.store_scalar, store_i64=self.store_scalar, store_i8=self.store_byte,
             memcpy=self.copy_bytes,
             global_addr=lambda name: 8, cstr=lambda value: value,
-            global_load_ptr=lambda name: self.current(self.not_implemented.identity),
             pcc_gc_root_copy=self.copy, pcc_gc_root_move=move,
             pcc_gc_store_root=self.drop,
-            py_tuple_new=tuple_new, py_tuple_set_item=tuple_set,
             py_list_repeat=repeat, py_tuple_repeat=repeat,
             py_str_new=lambda pointer, count: bytes_new(pointer, count, ABI['PY_TYPE_STR']),
             py_bytes_new=lambda pointer, count: bytes_new(pointer, count, ABI['PY_TYPE_BYTES']),
@@ -327,14 +291,12 @@ class RepeatMemory(PercentMemory):
             py_int_to_i64=int_to_i64, py_incref=increment, memset=self.fill,
             py_str_len=lambda value: len(self.object(value)['data'].decode()),
             py_obj_has_index=has_index, py_raise_type_named_error=type_named_error,
-            py_obj_mul=generic, py_obj_special_call_slots=special,
-            pcc_capi_is_cext_type_tag=lambda tag: 0,
+            py_obj_mul=generic,
             pcc_gc_frame_enter=enter, pcc_gc_frame_leave=leave,
             pcc_gc_publish_initialized=lambda value: self.park(),
             py_exc_new=error, py_raise_owned=raise_owned,
             pcc_platform_abort=lambda: pytest.fail('unexpected abort'),
         )
-        self.not_implemented = self.new(ABI['PY_TYPE_NONE'], None, 'NotImplemented')
         return env
 
     def run(self, left, right, *, alias=False):
@@ -370,7 +332,7 @@ class RepeatMemory(PercentMemory):
         for offset in (16, 8, 0):
             self.drop(self.caller + offset, None)
         live = {identity: obj['refs'] for identity, obj in self.objects.items() if obj['refs']}
-        assert live == {self.not_implemented.identity: 1}, live
+        assert not live, live
 
 
 @pytest.mark.parametrize('relocate', (False, True))
@@ -404,17 +366,13 @@ def test_a_repeated_list_keeps_its_items_when_the_source_loses_them():
 
 
 @pytest.mark.parametrize('reflected', (False, True))
-@pytest.mark.parametrize('answer', (NotImplemented, 17, 'error'))
-def test_user_operator_precedes_checked_index_and_preserves_error(answer, reflected):
-    model = RepeatMemory(method=lambda _: answer, index=lambda _: 2)
-    status, result = model.run(object(), 'ab') if reflected else model.run('ab', object())
-    assert ('__mul__' if reflected else '__rmul__') in model.events
-    if answer == 'error':
-        assert status == -1 and model.pending == 'method-error'
-        assert 'index' not in model.events
-    else:
-        assert status == 0 and model.value(result) == ('abab' if answer is NotImplemented else answer)
-        assert ('index' in model.events) == (answer is NotImplemented)
+@pytest.mark.parametrize('value', ('ab', b'ab', bytearray(b'ab'), [1, 2], (1, 2)))
+def test_the_methods_of_a_class_go_before_the_repetition(value, reflected):
+    # The general operator asks them, and the index of the count after them.
+    model = RepeatMemory()
+    status, _ = model.run(object(), value) if reflected else model.run(value, object())
+    assert model.events == ['generic']
+    assert status == -1 and model.pending == 'method-error'
     model.close()
 
 
@@ -426,7 +384,7 @@ def test_count_rejection_keeps_input_owners(count):
     # sequence_repeat checks the index protocol before converting the count.
     assert model.pending == (
         ('type-error', "can't multiply sequence by non-int of type 'float'")
-        if isinstance(count, float) else (15, 'Python int too large to convert to C ssize_t')
+        if isinstance(count, float) else (15, "cannot fit 'int' into an index-sized integer")
     )
     model.close()
 
@@ -468,47 +426,8 @@ def test_owned_map_matches_semantic_slot_layout():
     module = ast.parse(SOURCE.read_text())
     count = next(node.value.value for node in module.body if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == '_MUL_SLOT_COUNT' for t in node.targets))
     calls = [node for node in module.body if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) and isinstance(node.value.func, ast.Name) and node.value.func.id == 'define_global_i32']
-    assert count == 7 and len(calls) == 1
+    assert count == 6 and len(calls) == 1
     assert calls[0].value.args[1].id == '_MUL_SLOT_COUNT'
-
-
-@pytest.mark.parametrize('source_index', (0, 1))
-def test_custom_multiply_may_return_either_input_owner(source_index):
-    model = RepeatMemory(method=lambda m: m.load(m.caller + source_index * 8))
-    status, result = model.run('ab', object())
-    assert status == 0
-    assert result.identity == model.load(model.caller + source_index * 8).identity
-    assert 'index' not in model.events
-    model.close()
-
-
-def test_index_callback_replaces_and_releases_original_source_binding():
-    def index(model):
-        source = model.object(model.load(model.caller))
-        old = source['children']
-        child = model.make(41, 'item')
-        source['children'] = [child.identity]
-        for identity in old:
-            model.decref(model.current(identity))
-        model.drop(model.caller, None)
-        # A successful Python callback has no pending exception; finalizer
-        # exceptions from its replaced values have already been unraisable.
-        model.pending = None
-        return 2
-    model = RepeatMemory(index=index)
-    status, result = model.run([1, 2], object())
-    assert status == 0 and model.value(result) == [41, 41]
-    model.close()
-
-
-def test_index_callback_exception_is_not_replaced_by_cleanup():
-    def index(model):
-        model.pending = 'callback-index-error'
-        return 2
-    model = RepeatMemory(index=index)
-    status, _ = model.run([1, 2], object())
-    assert status == -1 and model.pending == 'callback-index-error'
-    model.close()
 
 
 @pytest.mark.parametrize('value', ('', b'', (), [], bytearray()))

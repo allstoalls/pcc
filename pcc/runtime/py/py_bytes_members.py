@@ -66,6 +66,7 @@ py_bytes_data_ptr = extern("py_bytes_data_ptr", (c_ptr,), c_ptr)
 py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 py_bytes_concat = extern("py_bytes_concat", (c_ptr, c_ptr), c_ptr)
 py_bytes_repeat = extern("py_bytes_repeat", (c_ptr, c_int64), c_ptr)
+py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,), c_ptr)
 py_bytes_mod = extern("py_bytes_mod", (c_ptr, c_ptr), c_ptr)
 py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
 py_obj_eq = extern("py_obj_eq", (c_ptr, c_ptr), c_int64)
@@ -1807,8 +1808,8 @@ def _special_member(operation: int, receiver, args):
         template = value
         if _tag(receiver) != PY_TYPE_BYTEARRAY:
             template = _exact_bytes(value)
-        elif _tag(value) != PY_TYPE_BYTEARRAY:
-            template = null()
+        else:
+            template = py_bytearray_payload(value)
         if ptr_is_null(template) != 0:
             return _not_implemented()
         return py_bytes_mod(template, _arg(args, 0))
@@ -1906,13 +1907,14 @@ def py_bytes_fromhex_member(cls, tag: int, args):
 
 
 @c_abi_export("py_bytearray_iconcat")
-def py_bytearray_iconcat(receiver, value):
-    """``receiver += value`` for an exact bytearray: any buffer extends it in
-    place. NEW ``receiver``, or NULL with CPython's exception."""
+def py_bytearray_iconcat(receiver, value, owner):
+    """``owner += value`` for an exact bytearray ``receiver``, or an instance
+    that keeps it: any buffer extends it in place. NEW ``owner``, or NULL with
+    CPython's exception."""
     if is_tagged_int(value) != 0 or _bytes_like(value) == 0:
         if py_err_occurred() != 0:
             return null()
-        return _concat_error(value, receiver)
+        return _concat_error(value, owner)
     if ptr_eq(receiver, value) != 0 and py_bytes_len(receiver) > 0:
         # bytearray_iconcat holds the operand's buffer while it resizes.
         return _raise(_EXC_BUFFER_ERROR, cstr("Existing exports of data: object cannot be re-sized"))
@@ -1920,7 +1922,7 @@ def py_bytearray_iconcat(receiver, value):
     if ptr_is_null(extended) != 0:
         return null()
     py_decref(extended)
-    return _same(receiver)
+    return _same(owner)
 
 
 def _replace_all(receiver, value) -> int:
@@ -2139,7 +2141,7 @@ def _bytearray_member(operation: int, receiver, args):
     if operation == _BYTES_MEMBER_DELITEM:
         return _none_unless(py_obj_delitem(receiver, value))
     if operation == _BYTES_MEMBER_IADD:
-        return py_bytearray_iconcat(receiver, value)
+        return py_bytearray_iconcat(receiver, value, receiver)
     if operation == _BYTES_MEMBER_IMUL:
         return _irepeat_member(receiver, value)
     if operation == _BYTES_MEMBER_RELEASE_BUFFER:

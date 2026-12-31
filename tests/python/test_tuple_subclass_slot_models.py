@@ -280,7 +280,7 @@ class TupleViewMemory(TupleMemory):
             'py_tuple_getitem':self.getitem,
             'py_tuple_slice':self.slice,
             'py_tuple_concat':lambda a,b:self.copy_items([a,b],1),
-            'py_tuple_repeat':lambda a,n:self.copy_items([a],max(n,0)),
+            'py_sequence_times':self.times,
             'py_tuple_count':lambda a,b:self.scalar_callback(a,b,'count'),
             'py_tuple_index_range':self.tuple_index,
             'py_obj_contains':lambda a,b:self.scalar_callback(a,b,'contains'),
@@ -334,6 +334,11 @@ class TupleViewMemory(TupleMemory):
         self.collect('callback')
         try:return operator.index(self.value(obj))
         except Exception as error:self.error=(3,str(error));return -1
+
+    def times(self,obj,count):
+        number=self.index(count)
+        assert obj.alive and obj.leases>0
+        return None if self.error is not None else self.copy_items([obj],max(number,0))
 
     def getitem(self,obj,index):
         assert obj.alive and obj.leases>0
@@ -441,7 +446,7 @@ class SelectionMemory(TupleViewMemory):
         names={'_special_prepend','_special_bind_and_call','_function_binds_instance','_special_resolve_type',
                '_special_select_owned','_special_invoke_selected','_selected_init',
                '_binary_function_slots','_binary_selected_attempt','_binary_selected_same','_binary_special_body','_binary_priority_value',
-               'py_obj_binary_special_call_slots','_tuple_sequence_default_operation','_tuple_method_operation_locked',
+               'py_obj_binary_special_call_slots','_tuple_method_operation_locked',
                '_tuple_method_entry','_super_new_eager_parent','_super_new_select','_super_new_bind',
                '_special_bind_attribute','py_tuple_getattr',
                'py_super_new_lookup_slots','py_obj_special_call_slots',
@@ -664,18 +669,6 @@ def test_binary_none_is_present_and_same_type_suppresses_arithmetic_reflection()
     memory.install(cls,'__radd__',memory.method('right',lambda self,other:pytest.fail('same-type reflection')))
     status,result,handled=memory.binary(memory.make_instance(cls),memory.make_instance(cls))
     assert status==0 and result is None and handled==0
-
-
-@pytest.mark.parametrize('operation,name,rname',((13,'__add__','__radd__'),(14,'__mul__','__rmul__')))
-def test_builtin_tuple_sequence_fallback_runs_foreign_reflection_first(operation,name,rname):
-    memory=SelectionMemory('callback')
-    foreign=memory.klass('Foreign',[])
-    default=memory.method('sequence',lambda self,other:pytest.fail('sequence ran before reflected'),operation=operation)
-    memory.install(memory.builtin,name,default)
-    memory.install(foreign,rname,memory.method('reflected',lambda self,other:'reflected'))
-    plain=memory.wrap((1,))
-    status,result,handled=memory.binary(plain,memory.make_instance(foreign),name,rname)
-    assert status==0 and handled==1 and memory.value(result)=='reflected'
 
 
 def test_super_owned_lookup_starts_after_origin_and_retains_selected_callable():

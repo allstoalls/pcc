@@ -120,6 +120,11 @@ class BitwiseMemory(PercentMemory):
             self.object(chosen)['refs'] += 1
             self.pending_new = chosen.identity
             return chosen
+        def of_classes(a, b, op):
+            """py_class_binary, which knows the operators by their numbers."""
+            name = {6: 'or', 7: 'and', 8: 'xor'}[op]
+            names = [type('Name', (), {'value': (prefix + name + '__').encode()})() for prefix in ('__', '__r')]
+            return protocol(a, b, *names, None)
         def binary_type_error(prefix, a, b):
             # CPython's binop_type_error: the message names both operand types.
             self.park()
@@ -150,7 +155,7 @@ class BitwiseMemory(PercentMemory):
             py_dict_new=lambda: (self.park(), self.new(ABI['PY_TYPE_DICT'], {}, 'result', pending=True))[1],
             py_dict_update_slots=update,
             py_tuple_new=tuple_new, py_tuple_get=tuple_get, py_tuple_set_item=tuple_set,
-            py_user_binop_dispatch=protocol,
+            py_class_binary=of_classes, py_user_binop_dispatch=protocol,
             py_raise_binary_type_error=binary_type_error)
         return env
 
@@ -282,12 +287,12 @@ def test_temporary_operand_disposal_preserves_result_or_callback_exception(failu
     a = model.new(ABI['PY_TYPE_INSTANCE'], 'left')
     b = model.new(ABI['PY_TYPE_INSTANCE'], 'right')
     baseline = {identity: obj['refs'] for identity, obj in model.objects.items()}
-    callback = model.env['py_user_binop_dispatch']
-    def drop_callers_then_call(left, right, *names):
+    callback = model.env['py_class_binary']
+    def drop_callers_then_call(left, right, op):
         model.decref(left)
         model.decref(right)
-        return callback(left, right, *names)
-    model.env['py_user_binop_dispatch'] = drop_callers_then_call
+        return callback(left, right, op)
+    model.env['py_class_binary'] = drop_callers_then_call
     baseline[a.identity] = baseline[b.identity] = 0
     result = model.env['_py_obj_bitwise_dispatch'](a, b, 0)
     assert model.pending == (None if failure is None else 'callback-error')

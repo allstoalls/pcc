@@ -23,6 +23,14 @@ class _Number(int):
     pass
 
 
+class _Real(float):
+    pass
+
+
+class _Text(str):
+    pass
+
+
 _NUMBERS = tuple(range(16))
 _TABLE = _Table(zip(_NUMBERS, _NUMBERS))
 _ITEMS = _Items(_NUMBERS)
@@ -121,11 +129,53 @@ def methods_of_the_type(count: int) -> int:
     return total + len(items)
 
 
+def arithmetic(count: int) -> int:
+    number, other = _Number(7), _Number(3)
+    real = _Real(2.0)
+    total = 0
+    for i in range(count):
+        total += (number - i % 16) * 2 + number // other + (number & i % 8) + int(real * 3)
+    return total
+
+
+def comparisons(count: int) -> int:
+    number, text = _Number(7), _Text("subclass")
+    pair = _Pair((7, 3))
+    total = 0
+    for i in range(count):
+        total += (number < i % 16) + (number == i % 8) + (text == "subclass") + (pair < (7, i % 8))
+    return total
+
+
+def set_operators(count: int) -> int:
+    evens = _Names((0, 2, 4, 6))
+    total = 0
+    for i in range(count):
+        some = {i % 8, 1, 2}
+        total += len(evens & some) + len(some - evens) + (evens <= some)
+    return total
+
+
+def in_place(count: int) -> int:
+    items = _Items()
+    table = _Table()
+    names = _Names()
+    for i in range(count):
+        items += (i % 16,)
+        table |= {i % 16: i}
+        names |= {i % 8}
+    return len(items) + sum(table.values()) + len(names)
+
+
 CASES = {
     "core.classes.inherited-subscript": (subscripts, 1440),
     "core.classes.inherited-store": (stores, 304),
     "core.classes.inherited-membership": (membership, 64),
     "core.classes.inherited-addition": (addition, 672),
+    "core.classes.inherited-arithmetic": (arithmetic, 672),
+    "core.classes.inherited-comparison": (comparisons, 136),
+    "core.classes.inherited-set-operators": (set_operators, 176),
+    "core.classes.inherited-in-place": (in_place, 960),
     "core.classes.inherited-counting": (counting, 128),
     "core.classes.inherited-methods": (methods, 1751),
     "core.classes.extended-inherited-methods": (extended_methods, 768),

@@ -23,20 +23,21 @@ from pcc.runtime.py.py_abi_constants import (
     PYSTROBJECT_BYTE_LEN_OFFSET,
     PYSTROBJECT_CP_LEN_OFFSET,
     PYSTROBJECT_DATA_OFFSET,
-    PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_CLASS,
     PY_TYPE_FLOAT,
+    PY_TYPE_INSTANCE,
     PY_TYPE_INT,
     PY_TYPE_LIST,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
+    PY_TYPE_USER_CLASS_START,
 )
 from pcc.unsafe import (
     cstr,
     define_global_i32,
     global_addr,
-    global_load_ptr,
     is_tagged_int,
     load_i8,
     load_i32,
@@ -70,16 +71,10 @@ py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_has_index = extern("py_obj_has_index", (c_ptr,), c_int64)
 py_obj_mul = extern("py_obj_mul", (c_ptr, c_ptr), c_ptr)
-py_obj_special_call_slots = extern(
-    "py_obj_special_call_slots", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64
-)
 py_index_i64_checked_slots = extern("py_index_i64_checked_slots", (c_ptr,), c_int64)
-pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_list_repeat = extern("py_list_repeat", (c_ptr, c_int64), c_ptr)
 py_tuple_repeat = extern("py_tuple_repeat", (c_ptr, c_int64), c_ptr)
-py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
-py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_str_len = extern("py_str_len", (c_ptr,), c_int64)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
@@ -90,11 +85,10 @@ py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
 _MUL_LEFT = 0
 _MUL_RIGHT = 1
 _MUL_SNAPSHOT = 2
-_MUL_ARGS = 3
-_MUL_RESULT = 4
-_MUL_TEMP = 5
-_MUL_ERROR = 6
-_MUL_SLOT_COUNT = 7
+_MUL_RESULT = 3
+_MUL_TEMP = 4
+_MUL_ERROR = 5
+_MUL_SLOT_COUNT = 6
 _MUL_MAX_INDEX = 9223372036854775807
 
 define_global_i32("pcc_binary_mul_owned_map", _MUL_SLOT_COUNT)
@@ -230,8 +224,24 @@ def _mul_at_once(output, source, tag: int, count: int) -> int:
     return 0
 
 
+@c_abi_export("py_sequence_repeat")
+def py_sequence_repeat(sequence, count: int):
+    """``count`` times the exact str, bytes, list or tuple ``sequence``, which
+    the caller keeps: NEW, or NULL with an exception."""
+    output = stack_alloc(C_POINTER_SIZE)
+    store_ptr(output, 0, null())
+    if _mul_at_once(output, sequence, _mul_type(sequence), count) != 0:
+        return null()
+    return load_ptr(output, 0)
+
+
 def _mul_is_sequence(tag: int) -> int:
     return 1 if tag == PY_TYPE_STR or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY or tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE else 0
+
+
+def _mul_has_class(tag: int) -> int:
+    """Whether the object may have a class of a program or of an extension."""
+    return 1 if tag == PY_TYPE_CLASS or tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START else 0
 
 
 def _mul_body(slots: c_ptr) -> int:
@@ -242,44 +252,22 @@ def _mul_body(slots: c_ptr) -> int:
         return _mul_error(3, cstr("unsupported operand type(s) for *"))
     left_tag: int = _mul_type(load_ptr(left, 0))
     right_tag: int = _mul_type(load_ptr(right, 0))
-    if pcc_capi_is_cext_type_tag(left_tag) != 0 or pcc_capi_is_cext_type_tag(right_tag) != 0:
+    if (_mul_has_class(left_tag) != 0 or _mul_has_class(right_tag) != 0
+            or (_mul_is_sequence(left_tag) == 0 and _mul_is_sequence(right_tag) == 0)):
+        # Numbers, and the methods of a class, which go before the repetition.
         store_ptr(result, 0, py_obj_mul(load_ptr(left, 0), load_ptr(right, 0)))
         return _mul_adopt(slots, _MUL_RESULT)
     source_index: int = _MUL_LEFT
     count_index: int = _MUL_RIGHT
     tag: int = left_tag
     count_tag: int = right_tag
-    method_name = cstr("__rmul__")
     if _mul_is_sequence(left_tag) == 0:
-        if _mul_is_sequence(right_tag) == 0:
-            store_ptr(result, 0, py_obj_mul(load_ptr(left, 0), load_ptr(right, 0)))
-            return _mul_adopt(slots, _MUL_RESULT)
         source_index = _MUL_RIGHT
         count_index = _MUL_LEFT
         tag = right_tag
         count_tag = left_tag
-        method_name = cstr("__mul__")
     source = ptr_add(slots, source_index * C_POINTER_SIZE)
     count_slot = ptr_add(slots, count_index * C_POINTER_SIZE)
-    if count_tag != PY_TYPE_INT and count_tag != PY_TYPE_BOOL:
-        arguments = ptr_add(slots, _MUL_ARGS * C_POINTER_SIZE)
-        store_ptr(arguments, 0, py_tuple_new(1))
-        if _mul_adopt(slots, _MUL_ARGS) != 0:
-            return -1
-        py_tuple_set_item(load_ptr(arguments, 0), 0, load_ptr(source, 0))
-        if py_err_occurred() != 0:
-            return -1
-        handled = stack_alloc(C_POINTER_SIZE)
-        store_i64(handled, 0, 0)
-        if py_obj_special_call_slots(count_slot, method_name, arguments, null(), result, handled) != 0:
-            return -1
-        if load_i64(handled, 0) != 0:
-            if _mul_adopt(slots, _MUL_RESULT) != 0:
-                return -1
-            if ptr_eq(load_ptr(result, 0), global_load_ptr("py_NotImplemented")) == 0:
-                return 0
-            _mul_drop(slots, _MUL_RESULT)
-        _mul_drop(slots, _MUL_ARGS)
     if py_obj_has_index(load_ptr(count_slot, 0)) == 0:
         # CPython's sequence_repeat checks the count's index protocol first.
         py_raise_type_named_error(cstr("can't multiply sequence by non-int of type '"),
@@ -291,8 +279,6 @@ def _mul_body(slots: c_ptr) -> int:
         store_i32(overflow, 0, 0)
         count = py_int_to_i64(load_ptr(count_slot, 0), overflow)
         if load_i32(overflow, 0) != 0:
-            if tag == PY_TYPE_STR and load_i64(load_ptr(source, 0), PYSTROBJECT_BYTE_LEN_OFFSET) > 0:
-                return _mul_error(15, cstr("Python int too large to convert to C ssize_t"))
             return _mul_error(15, cstr("cannot fit 'int' into an index-sized integer"))
     else:
         count = py_index_i64_checked_slots(count_slot)

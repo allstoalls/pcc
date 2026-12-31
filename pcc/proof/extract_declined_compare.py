@@ -3,14 +3,18 @@
 ``python -m pcc.proof.extract_declined_compare`` reads ``py_obj_richcompare``,
 ``_compare_after_methods``, ``_payloads_compare`` and ``_left_builtin_first``
 of ``pcc/runtime/py/py_obj_ops_compare.py``, and ``_object_ne_comes_first`` and
-what ``_binary_special_body`` answers of ``py_class_special.py``, and prints
+what ``_binary_special_body`` answers of ``py_class_special.py``, and
+``py_class_compare`` of ``py_class_operators.py``, and prints
 ``pcc/proof/declined_compare_source.py``. A test repeats this.
 
 This translator is trusted. It checks that they are the ones below, word for
 word. The dispatch asks the methods in their order, and a builtin type compares
 with what ``_type_compares`` lists for it. ``_object_ne`` is the inverted answer
 of ``__eq__``, and ``py_obj_eq_value`` for two operands without a builtin base
-is what their ``__eq__`` methods and then identity answer.
+is what their ``__eq__`` methods and then identity answer. ``py_inherited_operands``
+finds the two builtin values only where no class of the program has a method
+for the comparison, and ``py_obj_eq_value`` and ``py_obj_lt`` ... of two such
+values are the comparisons of their types, the first of them 0 where none has one.
 """
 from __future__ import annotations
 
@@ -21,6 +25,7 @@ import sys
 RUNTIME = Path(__file__).resolve().parents[1] / "runtime/py"
 SOURCE = RUNTIME / "py_obj_ops_compare.py"
 CHOICE = RUNTIME / "py_class_special.py"
+VALUES = RUNTIME / "py_class_operators.py"
 CHOSEN = """
 exhausted: int = 0
 if mode == 2 and load_i64(left_record, 0) != 0:
@@ -92,7 +97,9 @@ elif tag == PY_TYPE_BYTEARRAY or (tag == PY_TYPE_MEMORYVIEW and (op == 2 or op =
 return _ORDER_UNSUPPORTED
 """
 WHOLE = """
-answer: int = _left_builtin_first(a, b, op)
+answer: int = py_class_compare(a, b, op)
+if answer == _ORDER_UNSUPPORTED:
+    answer = _left_builtin_first(a, b, op)
 asked: int = 0
 if op == 3 and answer == _ORDER_UNSUPPORTED:
     asked = pcc_object_ne_comes_first(a, b)
@@ -114,6 +121,40 @@ if answer == _ORDER_UNSUPPORTED and asked >= 0 and (py_err_occurred() == 0):
 if py_err_occurred() != 0:
     return null()
 return _owned_bool(answer)
+"""
+DIRECT = """
+parts = stack_alloc(2 * C_POINTER_SIZE)
+if py_inherited_operands(a, b, _comparison_name(op), _comparison_reflection(op), 0, parts) == 0:
+    return _UNDECIDED
+left = load_ptr(parts, 0)
+right = load_ptr(parts, C_POINTER_SIZE)
+left_kind: int = _kind(left)
+right_kind: int = _kind(right)
+if left_kind == 0 or right_kind == 0 or (ptr_eq(left, a) != 0 and ptr_eq(right, b) != 0):
+    return _UNDECIDED
+if op != 2 and op != 3 and (left_kind | right_kind >= _COMPLEX):
+    if left_kind != right_kind or left_kind == _COMPLEX or left_kind > _SET:
+        return _UNDECIDED
+items: int = 1 if left_kind | right_kind >= _LIST else 0
+if items != 0:
+    py_incref(a)
+    py_incref(b)
+if op == 2 or op == 3:
+    answer: int = py_obj_eq_value(left, right)
+    if op == 3 and py_err_occurred() == 0:
+        answer = 1 - answer
+elif op == 0:
+    answer = py_obj_lt(left, right)
+elif op == 1:
+    answer = py_obj_le(left, right)
+elif op == 4:
+    answer = py_obj_gt(left, right)
+else:
+    answer = py_obj_ge(left, right)
+if items != 0:
+    py_decref(b)
+    py_decref(a)
+return answer
 """
 TURN = """
 left = _comparison_class(a)
@@ -146,13 +187,14 @@ def _body(tree: ast.Module, name: str) -> list[str]:
     return [ast.unparse(node) for node in function.body if not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))]
 
 
-def translate(source: str | None = None, choice: str | None = None) -> str:
+def translate(source: str | None = None, choice: str | None = None, values: str | None = None) -> str:
     source = SOURCE.read_text(encoding="utf-8") if source is None else source
     choice = CHOICE.read_text(encoding="utf-8") if choice is None else choice
+    values = VALUES.read_text(encoding="utf-8") if values is None else values
     compares, chooses = ast.parse(source), ast.parse(choice)
     for tree, name, text in (
         (compares, "_compare_after_methods", AFTER), (compares, "_payloads_compare", PAYLOADS), (compares, "_left_builtin_first", LEFT),
-        (chooses, "_object_ne_comes_first", TURN),
+        (chooses, "_object_ne_comes_first", TURN), (ast.parse(values), "py_class_compare", DIRECT),
     ):
         if _body(tree, name) != _said(text):
             raise Unsupported(name)
@@ -173,7 +215,8 @@ Written by ``python -m pcc.proof.extract_declined_compare``. Do not edit:
 change the runtime and write it again. An answer is ``Nothing`` where the
 comparison asked returns NotImplemented. ``right_first`` says that the class of
 the right operand derives from that of the left one, ``same`` that both are one
-object.
+object, and ``direct`` that no class of the program has a method for it: each
+operand is a value of a builtin type or an instance that keeps one.
 """
 from __future__ import annotations
 
@@ -269,6 +312,17 @@ def at_once(side: Side) -> Maybe[Bool]:
     match side:
         case Method(_, _):
             return Nothing()
+        case Builtin(held):
+            return held
+        case Plain(_):
+            return Nothing()
+
+
+def type_says(side: Side) -> Maybe[Bool]:
+    """The comparison of the builtin type, where the class has no other."""
+    match side:
+        case Method(said, _):
+            return said
         case Builtin(held):
             return held
         case Plain(_):
@@ -378,8 +432,8 @@ def dispatched(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool, as
             return after(a, b, op, right_first, same, 2 if asked else chosen(a, b))
 
 
-def compared(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool) -> Answer:
-    """``py_obj_richcompare``."""
+def by_methods(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool) -> Answer:
+    """``py_obj_richcompare`` where ``py_class_compare`` does not decide."""
     match (Nothing() if right_first else at_once(a)):
         case Just(value):
             return Truth(value)
@@ -397,6 +451,23 @@ def compared(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool) -> A
                     return dispatched(a, b, op, right_first, same, False)
                 case Order():
                     return dispatched(a, b, op, right_first, same, False)
+
+
+def compared(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool, direct: Bool) -> Answer:
+    """``py_obj_richcompare``, which begins with ``py_class_compare``."""
+    if not direct:
+        return by_methods(a, b, op, right_first, same)
+    match first_of(type_says(a), type_says(b)):
+        case Just(value):
+            return Truth(value)
+        case Nothing():
+            match op:
+                case Equal():
+                    return Truth(False)
+                case Differs():
+                    return Truth(True)
+                case Order():
+                    return by_methods(a, b, op, right_first, same)
 '''
 
 

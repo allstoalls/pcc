@@ -43,7 +43,6 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
-    PY_TYPE_COMPLEX,
     PY_TYPE_CLASS,
     PY_TYPE_CLASSMETHOD,
     PY_TYPE_DICT,
@@ -233,7 +232,6 @@ py_obj_iter_next = extern("py_obj_iter_next", (c_ptr,), c_ptr)
 py_tuple_from_list = extern("py_tuple_from_list", (c_ptr,), c_ptr)
 py_obj_issubclass = extern("py_obj_issubclass", (c_ptr, c_ptr), c_int64)
 py_tuple_iter_new = extern("py_tuple_iter_new", (c_ptr,), c_ptr)
-py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_sequence_index_i64 = extern("py_sequence_index_i64", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_is_slice = extern("py_obj_is_slice", (c_ptr,), c_int64)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
@@ -252,7 +250,7 @@ py_tuple_slice = extern("py_tuple_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_tuple_count = extern("py_tuple_count", (c_ptr, c_ptr), c_int64)
 py_tuple_index_range = extern("py_tuple_index_range", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_tuple_concat = extern("py_tuple_concat", (c_ptr, c_ptr), c_ptr)
-py_tuple_repeat = extern("py_tuple_repeat", (c_ptr, c_int64), c_ptr)
+py_sequence_times = extern("py_sequence_times", (c_ptr, c_ptr), c_ptr)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 
 # Helpers of the other py_class modules.
@@ -1581,7 +1579,7 @@ def _builtin_part_answers_locked(cls, name, slot) -> int:
         tag: int = py_builtin_type_class_tag(pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE)))
         if (tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES
                 or tag == PY_TYPE_TUPLE or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
-                or tag == _FROZENSET_CLASS_TAG):
+                or tag == _FROZENSET_CLASS_TAG or tag == PY_TYPE_BYTEARRAY):
             if ptr_eq(_special_lookup_locked(cls, name, record, index), slot) == 0:
                 return 0
             return 0 if ptr_eq(_special_lookup_locked(cls, name, record, index + 1), slot) != 0 else 1
@@ -2152,83 +2150,56 @@ def py_instance_protocol_call(o, name, arg0, arg1, nargs: int, handled, parts: i
     return result
 
 
-def _inherited_operand(value, name, rname):
-    """The builtin number or sequence (borrowed) that stands for ``value`` in
-    ``name``: ``value`` itself, or the one that an instance keeps when its
-    class leaves ``name`` and the reflected ``rname`` to the builtin base. A
-    sequence has no reflected method. NULL when the protocol must decide."""
-    if is_tagged_int(value) != 0:
+@c_abi_export("py_inherited_operand")
+def py_inherited_operand(value, name, may_lack: int):
+    """The builtin value (borrowed) on which the method ``name`` of ``value``
+    acts: the one that an instance keeps, when its class leaves the method to
+    the builtin base or, with ``may_lack``, when no class has such a method.
+    Another object is its own value. NULL when a class of the program decides,
+    and for an instance without a builtin value.
+
+    ``name`` is a constant string, as in py_instance_protocol_call."""
+    if not _special_native_instance(value):
         return value
-    part = value
-    if _special_native_instance(value):
-        cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
-        if ptr_is_null(cls) != 0:
-            return null()
-        entry = _class_special_selection(cls, ptr_to_int(name))
-        if ptr_is_null(entry) != 0 or load_i64(entry, 32) != _BUILTIN_PART:
-            return null()
-        entry = _class_special_selection(cls, ptr_to_int(rname))
-        if ptr_is_null(entry) != 0:
-            return null()
-        reflected: int = 1 if load_i64(entry, 32) == _BUILTIN_PART else 0
-        if reflected == 0 and load_i32(entry, 12) != _SELECTS_NOTHING:
-            return null()
-        part = _instance_builtin_part(value, cls)
-        if ptr_is_null(part) != 0:
-            return null()
-        number: int = 1 if _inherited_operand_kind(part) == PY_TYPE_INT else 0
-        if number != reflected:
-            return null()
-    return part if _inherited_operand_kind(part) != 0 else null()
-
-
-def _inherited_operand_kind(part) -> int:
-    """PY_TYPE_INT for every number, the tag of a sequence that only joins its
-    own kind, PY_TYPE_BYTES for a bytearray too, and 0 for any other value."""
-    if is_tagged_int(part) != 0:
-        return PY_TYPE_INT
-    tag: int = load_i32(part, PYOBJECTHEADER_TYPE_TAG_OFFSET)
-    if tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_BOOL or tag == PY_TYPE_COMPLEX:
-        return PY_TYPE_INT
-    if tag == PY_TYPE_BYTEARRAY:
-        return PY_TYPE_BYTES
-    if tag == PY_TYPE_STR or tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_BYTES:
-        return tag
-    return 0
+    cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
+    if ptr_is_null(cls) != 0 or ptr_is_null(_instance_builtin_payload_slot(value, cls)) != 0:
+        return null()
+    entry = _class_special_selection(cls, ptr_to_int(name))
+    if ptr_is_null(entry) != 0:
+        return null()
+    if load_i64(entry, 32) != _BUILTIN_PART and (may_lack == 0 or load_i32(entry, 12) != _SELECTS_NOTHING):
+        return null()
+    return _instance_builtin_part(value, cls)
 
 
 @c_abi_export("py_inherited_operands")
-def py_inherited_operands(a, b, name, rname, parts) -> int:
+def py_inherited_operands(a, b, name, rname, may_lack: int, parts) -> int:
     """1 with the builtin values (borrowed) of two operands in ``parts`` when
-    no class of the program takes part in ``a name b`` and the values are a
-    pair that the operation takes. 0 when the protocol must decide, which
-    also names the operands of an error.
-
-    ``name`` and ``rname`` are constant strings, as in py_instance_protocol_call."""
+    no class of the program takes part in ``a name b``: neither the one of
+    ``a`` by ``name`` nor the one of ``b`` by the reflected ``rname``, which
+    with ``may_lack`` it need not have. 0 when the protocol must decide."""
     if py_err_occurred() != 0:
         return 0
-    left = _inherited_operand(a, name, rname)
+    left = py_inherited_operand(a, name, 0)
     if ptr_is_null(left) != 0:
         return 0
-    right = _inherited_operand(b, name, rname)
-    if ptr_is_null(right) != 0 or _inherited_operand_kind(left) != _inherited_operand_kind(right):
+    right = py_inherited_operand(b, rname, may_lack)
+    if ptr_is_null(right) != 0:
         return 0
     store_ptr(parts, 0, left)
     store_ptr(parts, C_POINTER_SIZE, right)
     return 1
 
 
-@c_abi_export("py_inherited_sequence")
-def py_inherited_sequence(value, name, rname):
-    """The builtin sequence (borrowed) that ``value`` is, or that it keeps
-    when its class leaves ``name`` to the builtin base; NULL otherwise. Such
-    a value has no number method for ``name``."""
-    if py_err_occurred() != 0:
-        return null()
-    part = _inherited_operand(value, name, rname)
-    if ptr_is_null(part) != 0 or _inherited_operand_kind(part) == PY_TYPE_INT:
-        return null()
-    return part
+@c_abi_export("py_instance_kept_value")
+def py_instance_kept_value(value):
+    """The int, str, list, ... (borrowed) that an instance of a builtin's
+    subclass keeps, whatever its class defines, or an object that is no
+    instance itself; NULL for any other instance."""
+    if not _special_native_instance(value):
+        return value
+    cls = pcc_gc_load_ptr(value, ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET))
+    return null() if ptr_is_null(cls) != 0 else _instance_builtin_part(value, cls)
 
 
 _OPERAND_OTHER = 0
@@ -3795,15 +3766,6 @@ def _binary_special_body(slots, tokens, name, rname, mode: int, handled, extra_s
                 if same < 0:
                     return -1
                 right_first = 1 if same == 0 else 0
-    # Builtin tuple addition/repetition are sequence fallback operations.
-    # Give an unrelated/sibling type's numeric reflected method its chance
-    # before invoking the sequence descriptor (whose direct call raises on
-    # incompatible operands). Do not invent tuple.__radd__ or defer a user
-    # override of the left operation.
-    if mode == 0 and same_type == 0 and right_first == 0 and load_i64(right_record, 0) != 0:
-        operation: int = _tuple_sequence_default_operation(slots, left_record)
-        if operation == 13 or operation == 14:
-            right_first = 1
     result: int = 0
     if right_first != 0:
         result = _binary_selected_attempt(slots, tokens, _BINARY_RIGHT, _BINARY_RIGHT_CLASS,
@@ -4091,11 +4053,9 @@ def _tuple_view_body(slots, tokens, operation: int, iteration_index: int) -> int
             else:
                 scalar = py_obj_ge(left, right)
     elif operation == 14 or operation == 15:
-        scalar = py_obj_index_i64(load_ptr(slots, _TUPLE_VIEW_ARGUMENT * C_POINTER_SIZE))
-        if py_err_occurred() != 0:
-            return -1
         store_ptr(slots, _TUPLE_VIEW_RESULT * C_POINTER_SIZE,
-            py_tuple_repeat(load_ptr(slots, _TUPLE_VIEW_PAYLOAD * C_POINTER_SIZE), scalar))
+            py_sequence_times(load_ptr(slots, _TUPLE_VIEW_PAYLOAD * C_POINTER_SIZE),
+                load_ptr(slots, _TUPLE_VIEW_ARGUMENT * C_POINTER_SIZE)))
     elif operation == 16:
         scalar = py_tuple_count(load_ptr(slots, _TUPLE_VIEW_PAYLOAD * C_POINTER_SIZE),
             load_ptr(slots, _TUPLE_VIEW_ARGUMENT * C_POINTER_SIZE))
@@ -4690,15 +4650,6 @@ def _tuple_method_operation_locked(function) -> int:
                     code = pcc_gc_load_ptr(captures, ptr_add(captures, PYTUPLEOBJECT_ITEMS_OFFSET))
                     if is_tagged_int(code) != 0:
                         operation = untag_int(code)
-    return operation
-
-
-def _tuple_sequence_default_operation(slots, record) -> int:
-    if load_i64(record, 0) != 1 and load_i64(record, 0) != 2:
-        return 0
-    pcc_py_gc_minor_graph_lock()
-    operation: int = _tuple_method_operation_locked(load_ptr(slots, _BINARY_LEFT_METHOD * C_POINTER_SIZE))
-    pcc_py_gc_minor_graph_unlock()
     return operation
 
 

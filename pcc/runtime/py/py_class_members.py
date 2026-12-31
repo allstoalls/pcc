@@ -232,7 +232,8 @@ py_obj_le = extern("py_obj_le", (c_ptr, c_ptr), c_int64)
 py_obj_gt = extern("py_obj_gt", (c_ptr, c_ptr), c_int64)
 py_obj_ge = extern("py_obj_ge", (c_ptr, c_ptr), c_int64)
 py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
-py_obj_mul = extern("py_obj_mul", (c_ptr, c_ptr), c_ptr)
+py_sequence_repeat_in_place = extern("py_sequence_repeat_in_place", (c_ptr, c_ptr, c_int64), c_int64)
+py_sequence_times = extern("py_sequence_times", (c_ptr, c_ptr), c_ptr)
 py_obj_or = extern("py_obj_or", (c_ptr, c_ptr), c_ptr)
 py_obj_and = extern("py_obj_and", (c_ptr, c_ptr), c_ptr)
 py_obj_sub = extern("py_obj_sub", (c_ptr, c_ptr), c_ptr)
@@ -4164,15 +4165,16 @@ def _container_member_apply(slots, receiver, storage, tag: int, owner, name):
                     _super_raise_message(3, parts, 3)
                     py_decref(shown)
         elif _strs_eq(name, cstr("__mul__")) != 0 or _strs_eq(name, cstr("__rmul__")) != 0:
-            result = py_obj_mul(storage, first)
+            result = py_sequence_times(storage, first)
         else:
             # __iadd__ extends with any iterable, __imul__ repeats in place;
             # both answer the receiver itself.
             done = null()
             if _strs_eq(name, cstr("__iadd__")) != 0:
                 done = _container_delegate(storage, cstr("extend"), slots)
-            else:
-                done = py_obj_inplace_op(storage, first, 2)
+            elif py_sequence_repeat_in_place(storage, first, 1) == 0:
+                done = storage
+                py_incref(done)
             if ptr_is_null(done) == 0:
                 py_decref(done)
                 result = receiver

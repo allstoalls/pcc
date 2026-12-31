@@ -19,14 +19,14 @@ from pcc.proof.prelude import Eq
 from pcc.proof.runtime import Bool
 
 
-def left_then_right(a: Side, b: Side, op: Operator, same: Bool, may_be: Eq[possible(a, b, False, same), True]) -> Eq[
-        compared(a, b, op, False, same), asks(a, op, same, asks(b, op, same, identity(op, same)))]:
-    return as_cpython(a, b, op, False, same, may_be)
+def left_then_right(a: Side, b: Side, op: Operator, same: Bool, direct: Bool, may_be: Eq[possible(a, b, op, False, same, direct), True]) -> Eq[
+        compared(a, b, op, False, same, direct), asks(a, op, same, asks(b, op, same, identity(op, same)))]:
+    return as_cpython(a, b, op, False, same, direct, may_be)
 
 
-def right_then_left(a: Side, b: Side, op: Operator, same: Bool, may_be: Eq[possible(a, b, True, same), True]) -> Eq[
-        compared(a, b, op, True, same), asks(b, op, same, asks(a, op, same, identity(op, same)))]:
-    return as_cpython(a, b, op, True, same, may_be)
+def right_then_left(a: Side, b: Side, op: Operator, same: Bool, direct: Bool, may_be: Eq[possible(a, b, op, True, same, direct), True]) -> Eq[
+        compared(a, b, op, True, same, direct), asks(b, op, same, asks(a, op, same, identity(op, same)))]:
+    return as_cpython(a, b, op, True, same, direct, may_be)
 '''
 
 
@@ -51,6 +51,11 @@ def test_the_theorem_says_that_one_class_is_asked_after_the_other():
     ("match (Nothing() if right_first else at_once(a)):", "match (Nothing() if True else at_once(a)):"),
     ("if plain(a) and (selects(b) and not right_first):", "if plain(a) and (selects(b) and False):"),
     ("            return Truth(not same)\n", "            return Truth(same)\n"),
+    # Two builtin values that no type compares, equal or in order.
+    ("                    return Truth(False)\n", "                    return Truth(True)\n"),
+    ("                    return Truth(True)\n", "                    return Truth(False)\n"),
+    # The values of the operands although a class has a method.
+    ("    if not direct:\n        return by_methods(a, b, op, right_first, same)\n", ""),
 ])
 def test_another_rule_is_not_proved(old, new):
     source = (PROOF / "declined_compare_source.py").read_text("utf-8")
@@ -72,6 +77,15 @@ def test_another_runtime_is_not_read():
         assert source.count(old) == 1
         with pytest.raises(extract_declined_compare.Unsupported):
             extract_declined_compare.translate(source.replace(old, new), choice)
+    values = extract_declined_compare.VALUES.read_text("utf-8")
+    for old, new in (
+        ("            answer = 1 - answer\n", "            answer = answer\n"),
+        ("        answer = py_obj_ge(left, right)\n", "        answer = py_obj_gt(left, right)\n"),
+        ("if left_kind != right_kind or left_kind == _COMPLEX", "if left_kind == _COMPLEX"),
+    ):
+        assert values.count(old) == 1
+        with pytest.raises(extract_declined_compare.Unsupported):
+            extract_declined_compare.translate(source, choice, values.replace(old, new))
     for old, new in (("exhausted = 4", "exhausted = 2"), ("return 1 if derived == 0 else 0", "return 1")):
         assert choice.count(old) == 1
         with pytest.raises(extract_declined_compare.Unsupported):

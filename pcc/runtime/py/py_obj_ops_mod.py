@@ -50,7 +50,7 @@ py_str_mod = extern("py_str_mod", (c_ptr, c_ptr), c_ptr)
 py_bytes_mod = extern("py_bytes_mod", (c_ptr, c_ptr), c_ptr)
 pcc_capi_is_cext_type_tag = extern("pcc_capi_is_cext_type_tag", (c_int64,), c_int64)
 pcc_capi_cext_binary_number = extern("pcc_capi_cext_binary_number", (c_ptr, c_ptr, c_int64), c_ptr)
-py_user_binop_dispatch = extern("py_user_binop_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+py_class_binary = extern("py_class_binary", (c_ptr, c_ptr, c_int64), c_ptr)
 py_raise_binary_type_error = extern("py_raise_binary_type_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 
 
@@ -75,10 +75,9 @@ def py_obj_mod(a, b):
         return null()
     at: int = _type_of(a)
     bt: int = _type_of(b)
-    if at == PY_TYPE_STR:
-        return py_str_mod(a, b)
-    if at == PY_TYPE_BYTES or at == PY_TYPE_BYTEARRAY:            # PY_TYPE_BYTES / PY_TYPE_BYTEARRAY
-        return py_bytes_mod(a, b)
+    text: int = 1 if at == PY_TYPE_STR or at == PY_TYPE_BYTES or at == PY_TYPE_BYTEARRAY else 0
+    if text != 0 and (_has_class_operators(bt) == 0 or pcc_capi_is_cext_type_tag(bt) != 0):
+        return py_str_mod(a, b) if at == PY_TYPE_STR else py_bytes_mod(a, b)
     if (at == PY_TYPE_INT or at == PY_TYPE_BOOL) and (bt == PY_TYPE_INT or bt == PY_TYPE_BOOL):
         return py_int_mod(a, b)
     a_numeric: int = 1 if at == PY_TYPE_INT or at == PY_TYPE_BOOL or at == PY_TYPE_FLOAT else 0
@@ -113,11 +112,5 @@ def py_obj_mod(a, b):
     if pcc_capi_is_cext_type_tag(at) != 0 or pcc_capi_is_cext_type_tag(bt) != 0:
         return pcc_capi_cext_binary_number(a, b, 3)
     if _has_class_operators(at) != 0 or _has_class_operators(bt) != 0:
-        return py_user_binop_dispatch(
-            a,
-            b,
-            cstr("__mod__"),
-            cstr("__rmod__"),
-            cstr("unsupported operand type(s) for %"),
-        )
+        return py_class_binary(a, b, 5)
     return py_raise_binary_type_error(cstr("unsupported operand type(s) for %"), a, b)

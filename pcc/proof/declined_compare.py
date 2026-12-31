@@ -12,16 +12,22 @@ methods and looks at what remains afterwards. ``as_cpython``: the answer is the
 same for each two classes, each operator and either order, and ``alike``
 compares the two for all of them by computation.
 
+Where neither class has a method of its own, the runtime compares the builtin
+values that the operands keep, before it asks anything (``direct``). The left
+type is then asked first in either order.
+
 ``declined_compare_source.py`` has the function as the runtime has it.
 ``possible`` has the premises: a class that derives from one with a method has
 one, a builtin type declines a value that is of none, two builtin types that
-both compare two values agree, and one object has one class. The classes are
-looked at once, before any method runs.
+both compare two values agree, and one object has one class. Of two values that
+are compared directly, one that has the comparison of ``object`` has no
+``__eq__`` of a class, and a builtin type compares one value with itself. The
+classes are looked at once, before any method runs.
 """
 from __future__ import annotations
 
 from pcc.proof.declined_compare_source import (
-    Answer, Builtin, Differs, Equal, Method, NotSupported, Operator, Order, Plain, Side, Truth, compared, eq_of, held_by, plain, selects,
+    Answer, Builtin, Differs, Equal, Method, NotSupported, Operator, Order, Plain, Side, Truth, compared, eq_of, held_by, plain, selects, type_says,
 )
 from pcc.proof.prelude import Eq, Just, Maybe, Nothing, Refl, absurd, subst
 from pcc.proof.runtime import Bool, Fn, linear, rewrite
@@ -131,7 +137,28 @@ def one_class(a: Side, b: Side) -> Bool:
     return not selects(b) and not plain(b)
 
 
-def possible(a: Side, b: Side, right_first: Bool, same: Bool) -> Bool:
+def ordering(op: Operator) -> Bool:
+    match op:
+        case Equal():
+            return False
+        case Differs():
+            return False
+        case Order():
+            return True
+
+
+def values(a: Side, b: Side, op: Operator, same: Bool) -> Bool:
+    """Two operands that no class of the program compares."""
+    if is_there(eq_of(a)) or is_there(eq_of(b)):
+        return False
+    if is_there(type_says(a)) and (is_there(type_says(b)) and not alike_maybe(type_says(a), type_says(b))):
+        return False
+    return not same or (ordering(op) or is_there(type_says(a)))
+
+
+def possible(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool, direct: Bool) -> Bool:
+    if direct and not values(a, b, op, same):
+        return False
     if right_first and (selects(a) and not selects(b)):
         return False
     if plain(a) and is_there(held_by(b)):
@@ -143,8 +170,8 @@ def possible(a: Side, b: Side, right_first: Bool, same: Bool) -> Bool:
     return one_class(a, b) if same else True
 
 
-def right(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool) -> Bool:
-    return alike(compared(a, b, op, right_first, same), cpython(a, b, op, right_first, same)) if possible(a, b, right_first, same) else True
+def right(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool, direct: Bool) -> Bool:
+    return alike(compared(a, b, op, right_first, same, direct), cpython(a, b, op, right_first, same)) if possible(a, b, op, right_first, same, direct) else True
 
 
 def every_bool(p: Fn[Bool, Bool]) -> Bool:
@@ -222,23 +249,26 @@ def for_operator(p: Fn[Operator, Bool], every: Eq[every_operator(p), True], x: O
 
 
 def always(a: Side) -> Bool:
-    return every_side(lambda b: every_operator(lambda op: every_bool(lambda right_first: every_bool(lambda same: right(a, b, op, right_first, same)))))
+    return every_side(lambda b: every_operator(lambda op: every_bool(lambda right_first: every_bool(lambda same: every_bool(
+        lambda direct: right(a, b, op, right_first, same, direct))))))
 
 
 def computed() -> Eq[every_side(always), True]:
-    """Fifteen operands on either side, three operators, both orders, one object or two: 2700 comparisons."""
+    """Fifteen operands on either side, three operators, both orders, one object or two, direct or not: 5400 comparisons."""
     return Refl()
 
 
-def right_always(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool) -> Eq[right(a, b, op, right_first, same), True]:
+def right_always(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool, direct: Bool) -> Eq[right(a, b, op, right_first, same, direct), True]:
     one: Eq[always(a), True] = for_side(always, computed(), a)
-    two: Eq[every_operator(lambda o: every_bool(lambda r: every_bool(lambda s: right(a, b, o, r, s)))), True] = for_side(
-        lambda y: every_operator(lambda o: every_bool(lambda r: every_bool(lambda s: right(a, y, o, r, s)))), one, b)
-    three: Eq[every_bool(lambda r: every_bool(lambda s: right(a, b, op, r, s))), True] = for_operator(
-        lambda o: every_bool(lambda r: every_bool(lambda s: right(a, b, o, r, s))), two, op)
-    four: Eq[every_bool(lambda s: right(a, b, op, right_first, s)), True] = for_bool(
-        lambda r: every_bool(lambda s: right(a, b, op, r, s)), three, right_first)
-    return for_bool(lambda s: right(a, b, op, right_first, s), four, same)
+    two: Eq[every_operator(lambda o: every_bool(lambda r: every_bool(lambda s: every_bool(lambda d: right(a, b, o, r, s, d))))), True] = for_side(
+        lambda y: every_operator(lambda o: every_bool(lambda r: every_bool(lambda s: every_bool(lambda d: right(a, y, o, r, s, d))))), one, b)
+    three: Eq[every_bool(lambda r: every_bool(lambda s: every_bool(lambda d: right(a, b, op, r, s, d)))), True] = for_operator(
+        lambda o: every_bool(lambda r: every_bool(lambda s: every_bool(lambda d: right(a, b, o, r, s, d)))), two, op)
+    four: Eq[every_bool(lambda s: every_bool(lambda d: right(a, b, op, right_first, s, d))), True] = for_bool(
+        lambda r: every_bool(lambda s: every_bool(lambda d: right(a, b, op, r, s, d))), three, right_first)
+    five: Eq[every_bool(lambda d: right(a, b, op, right_first, same, d)), True] = for_bool(
+        lambda s: every_bool(lambda d: right(a, b, op, right_first, s, d)), four, same)
+    return for_bool(lambda d: right(a, b, op, right_first, same, d), five, direct)
 
 
 def equal_bool(a: Bool, b: Bool, e: Eq[alike_bool(a, b), True]) -> Eq[a, b]:
@@ -267,9 +297,10 @@ def equal(a: Answer, b: Answer, e: Eq[alike(a, b), True]) -> Eq[a, b]:
                     return Refl()
 
 
-def as_cpython(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool, may_be: Eq[possible(a, b, right_first, same), True]) -> Eq[
-        compared(a, b, op, right_first, same), cpython(a, b, op, right_first, same)]:
-    both: Eq[alike(compared(a, b, op, right_first, same), cpython(a, b, op, right_first, same)), True] = subst(
-        lambda known: Eq[alike(compared(a, b, op, right_first, same), cpython(a, b, op, right_first, same)) if known else True, True],
-        may_be, right_always(a, b, op, right_first, same))
-    return equal(compared(a, b, op, right_first, same), cpython(a, b, op, right_first, same), both)
+def as_cpython(a: Side, b: Side, op: Operator, right_first: Bool, same: Bool, direct: Bool,
+               may_be: Eq[possible(a, b, op, right_first, same, direct), True]) -> Eq[
+        compared(a, b, op, right_first, same, direct), cpython(a, b, op, right_first, same)]:
+    both: Eq[alike(compared(a, b, op, right_first, same, direct), cpython(a, b, op, right_first, same)), True] = subst(
+        lambda known: Eq[alike(compared(a, b, op, right_first, same, direct), cpython(a, b, op, right_first, same)) if known else True, True],
+        may_be, right_always(a, b, op, right_first, same, direct))
+    return equal(compared(a, b, op, right_first, same, direct), cpython(a, b, op, right_first, same), both)

@@ -193,10 +193,12 @@ class ModuloMemory(FloorMemory):
         # FloorMemory's old raw-method environment does not supply today's
         # named slot-dispatch owner closure. Execute that real closure in the
         # established slot model and retain the original callback assertions.
-        self.environment['py_user_binop_dispatch'] = self.user_binop
+        self.environment['py_class_binary'] = self.of_classes
 
-    def user_binop(self, left, right, name, reflected, message):
-        return ModuloProtocolMemory(self).dispatch(left, right, name, reflected, message)
+    def of_classes(self, left, right, op):
+        """py_class_binary for operands that keep no builtin value."""
+        assert op == 5
+        return ModuloProtocolMemory(self).dispatch(left, right, '__mod__', '__rmod__', 'unsupported operand type(s) for %')
 
     def modulo(self, left, right):
         def box(value):
@@ -328,11 +330,12 @@ class FloorDispatchMemory(FloorMemory):
     """
     def __init__(self):
         super().__init__()
-        self.environment['py_user_binop_dispatch'] = self.user_binop
+        self.environment['py_class_binary'] = self.of_classes
 
-    def user_binop(self, left, right, name, reflected, message):
+    def of_classes(self, left, right, op):
+        assert op == 4
         protocol = ModuloProtocolMemory(self, ('__floordiv__', '__rfloordiv__'))
-        return protocol.dispatch(left, right, name, reflected, message)
+        return protocol.dispatch(left, right, '__floordiv__', '__rfloordiv__', 'unsupported operand type(s) for //')
 
 
 @pytest.mark.parametrize('alias', ('left', 'right', 'new'))
