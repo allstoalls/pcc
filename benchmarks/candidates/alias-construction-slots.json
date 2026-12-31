@@ -12,9 +12,9 @@
   "probe": "Use the registered classes program at 64, 256 and 1024. Require distinct aliases, original argument identities, live __orig_bases__, weak references, substitution and the union protocol. Compare the original and candidate counts on the same source."
  },
  "commits": [
-  "22c5a6dba3254e694179e19f7c1f4c669e0354a4"
+  "354bb643082bcddc5ee7e4f2b6d637b3f48592bc"
  ],
- "status": "rejected",
+ "status": "adopted",
  "attempts": [
   {
    "date": "2026-12-31",
@@ -38,9 +38,7 @@
    "after": 10095.679809570312,
    "verdict": "gain",
    "evidence": "benchmarks/python/features/classes.py",
-   "note": "96 batches, 5/5 wins, -12.42% elapsed, 1.17% control noise. Independent control 11546.10 ns, CPython 3141.96 ns. Maximum admitted background CPU 9.36%. The observed gain misses the 20% campaign target. At 256 iterations the change was -12.77%. At 64 the 13.20% control floor covered the change. Report SHA-256 cab1e3a0b44735eb56fed5b2c9b0986f547a11b31f777f529cd5e26bda455056."
+   "note": "96 batches, 5/5 wins, -12.42% elapsed, 1.17% control noise. Independent control 11546.10 ns, CPython 3141.96 ns. Maximum admitted background CPU 9.36%. The original 20% target excluded the change. Replaying this report at the new 10% default qualifies it. At 256 iterations the change was -12.77%. At 64 the 13.20% control floor covered the change. Report SHA-256 cab1e3a0b44735eb56fed5b2c9b0986f547a11b31f777f529cd5e26bda455056. The integrated patch matches the measured change. All 29 focused checks passed on 354bb6430. Six instruction checks were unchanged and the objects and startup counts were unresolved. The timing above is from the original frozen pair."
   }
- ],
- "reason": "Constructing a class with a subscripted base took 12.42% less time. This is a resolved gain but below the 20% campaign target. The product change remains unmerged.",
- "reopen_when": "A profile of the remaining class construction, alias equality and instance operations identifies enough additional work to remove at least 20% of the original elapsed time."
+ ]
 }

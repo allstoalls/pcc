@@ -143,9 +143,10 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    A separate comparison with the same runtime and search disabled measured 28.36%.
    Both won nine of nine pairs. Of the [sixteen feature trials](../benchmarks/candidates)
    against `f2bc6bb32`, fifteen cleared the original 20% target at that size.
-   [PCC Tune now requires a 10% reduction](performance-workflow.md) by default. The
-   [subscripted base change](../benchmarks/candidates/alias-construction-slots.json)
-   saved 12.42% and remains unmerged. At `b6daef501`, pcc0/self compiled ten
+   The [subscripted base change](../benchmarks/candidates/alias-construction-slots.json)
+   saved 12.42% and passed when replayed against [PCC Tune's 10% default](performance-workflow.md).
+   All sixteen changes have landed. The earlier check at `b6daef501` covered
+   the first fifteen changes. There, pcc0/self compiled ten
    groups. All 51 answers across 17 operations at 64, 256 and 1,024 iterations
    matched CPython 3.15.3. The executables linked only libSystem.
    Measure the combined revision separately with a matching pcc1 before
