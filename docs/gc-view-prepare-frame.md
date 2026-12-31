@@ -67,3 +67,8 @@ existing retirement proof. Independent certificate recheck accepted
 `4c47c253a134f29546156c104f7ae465d241fcf2429639dcdf76079ec20a6c71`.
 The independent-certificate pytest case was not counted among the three
 source controls; the two proof checkers were run directly.
+
+The [final positive-export admission proof](gc-positive-export-admission.md)
+covers the actual candidate-array admission loop and its result,
+including the conservative treatment of positive counts. The physical
+mark overlay and final selected-row realization are still separate.
