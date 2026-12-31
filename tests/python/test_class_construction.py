@@ -147,3 +147,91 @@ print(shown(lambda: Bad(1)), shown(lambda: Worse("w")))
 
 def test_classes_make_the_instances_that_cpython_makes(tmp_path, pcc_runtime_archive):
     run_both(tmp_path, pcc_runtime_archive, PROGRAM)
+
+
+# A base first or last, every kind of metaclass, and abstract classes: object
+# alone refuses to make an instance of one.
+BASES = '''
+from abc import ABCMeta, ABC, abstractmethod
+class M(type): pass
+class Calls(type):
+    def __call__(cls, *args, **named):
+        made = super().__call__(*args, **named)
+        return ("called", type(made).__name__, args, named)
+class New:
+    def __new__(cls, *args, **named):
+        made = super().__new__(cls, *args)
+        made.new = args
+        return made
+class Init:
+    def __init__(self, *args, **named): self.init = (args, named)
+def shown(cls, *args, **named):
+    try:
+        made = cls(*args, **named)
+    except (TypeError, ValueError) as error:
+        return type(error).__name__, str(error)
+    if type(made) is tuple and made[:1] == ("called",): return made
+    what = [type(made).__name__, isinstance(made, cls)]
+    for name in ("new", "init"): what.append(getattr(made, name, None))
+    if isinstance(made, BaseException): what += [made.args, str(made)]
+    for kind in (list, tuple, dict, str):
+        if isinstance(made, kind): what.append(kind(made))
+    if isinstance(made, set): what.append(sorted(made))
+    return what
+CALLS = (((), {}), (("ab",), {}), ((("k", "v"),), {}), (("a", "b"), {}), ((), {"x": 1}), (("ab",), {"x": 1}), ((b"ab", "ascii"), {}))
+for base in (list, tuple, dict, set, str, Exception, KeyError, object):
+    for meta in (type, M, ABCMeta, Calls):
+        body = {}
+        class Abstract(metaclass=ABCMeta):
+            @abstractmethod
+            def f(self): pass
+        kinds = {"Bare": (base,), "NewFirst": (New, base) if base is not object else (New,), "BaseFirst": (base, New) if base is not object else (New,),
+                 "InitFirst": (Init, base) if base is not object else (Init,), "Both": (New, Init, base) if base is not object else (New, Init)}
+        for name, bases in kinds.items():
+            try: cls = meta(name, bases, {})
+            except TypeError as error: print(base.__name__, meta.__name__, name, "no class"); continue
+            for args, named in CALLS:
+                for _ in range(2): print(base.__name__, meta.__name__, name, args, named, shown(cls, *args, **named))
+                if len(args) == 1 and not named: print(shown(cls, args[0]))
+    if base is not object:
+        class Unmade(Abstract, base): pass
+        print(base.__name__, "abstract", shown(Unmade), shown(Unmade, "ab"))
+        class Made(Unmade):
+            def f(self): return 1
+        print(base.__name__, "made", shown(Made), shown(Made, "ab"), Made().f())
+class Later(Exception): pass
+print(shown(Later, 1), shown(Later, 1, 2))
+def init(self, *args): self.init = args
+Later.__init__ = init
+print(shown(Later, 1), shown(Later, 1, 2))
+Later.__new__ = lambda cls, *args: Exception.__new__(cls, "other")
+print(shown(Later, 1), shown(Later, 1, 2))
+del Later.__init__, Later.__new__
+print(shown(Later, 1), shown(Later, 1, 2))
+'''
+
+
+def test_a_class_over_a_builtin_is_made_as_in_cpython(tmp_path, pcc_runtime_archive):
+    run_both(tmp_path, pcc_runtime_archive, BASES)
+
+
+# str reads and refuses the arguments, whoever's class it is.
+TEXTS = '''
+class Answer:
+    def __init__(self, text): self.text = text
+    def __str__(self): return self.text
+class S(str): pass
+for made in (S(Answer(S("sub"))), S(Answer("exact")), S(S("twice")), S(None), S(b"x", "ascii"), str(S("s"))):
+    print(type(made).__name__, repr(made))
+for call in (lambda: S(Answer(3)), lambda: str.__new__(int, "x"), lambda: str.__new__(S, "x", foo=1)):
+    try: print(repr(call()))
+    except TypeError as error: print(error)
+for a,k in (((),{'x':1}),(('a',),{'object':1}),(('a',),{'x':1,'encoding':2}),((b'a','x'),{'encoding':2}),((1,2,3,4),{}),((b'a',2),{}),((b'a',),{'errors':3}),((1,2,3),{'x':3}),((),{'encoding':'ascii'}),((b'a',),{'encoding':'ascii','errors':'x'}),((),{'object':5}),((),{'errors':'x'}),((3,),{'encoding':'ascii'}),((),{'object':'a','y':1,'encoding':'b'})):
+    for c in (str,S):
+        try: print(c.__name__,a,k,repr(c(*a,**k)))
+        except Exception as e: print(c.__name__,a,k,type(e).__name__,e)
+'''
+
+
+def test_a_str_subclass_takes_the_arguments_of_str(tmp_path, pcc_runtime_archive):
+    run_both(tmp_path, pcc_runtime_archive, TEXTS)

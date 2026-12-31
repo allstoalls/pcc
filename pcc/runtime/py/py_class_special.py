@@ -163,6 +163,7 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_raise_not_a_str = extern("py_raise_not_a_str", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_class_new_receiver_error = extern("pcc_class_new_receiver_error", (c_ptr, c_ptr, c_int64), c_ptr)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
 )
@@ -230,8 +231,8 @@ py_dict_namespace_del_slots = extern(
     "py_dict_namespace_del_slots", (c_ptr, c_ptr, c_ptr), c_int64
 )
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
+py_str_type_new = extern("py_str_type_new", (), c_ptr)
 py_str_byte_len = extern("py_str_byte_len", (c_ptr,), c_int64)
-py_bytes_decode_with_encoding = extern("py_bytes_decode_with_encoding", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_sorted_slots = extern(
     "py_obj_sorted_slots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_int64
 )
@@ -3112,233 +3113,65 @@ def py_class_read_namespace_slots(class_slot: c_ptr, name: c_ptr, result_slot: c
     return status
 
 
-# The constructor reuses the fourteen-slot special-call frame. Slot zero and
-# thirteen retain its existing exception protocol; names make semantic owners
-# explicit while preserving the shared _special_publish result position.
-_STR_NEW_CLASS = 1
-_STR_NEW_ARGS = 2
-_STR_NEW_KWARGS = 3
-_STR_NEW_OBJECT = 4
-_STR_NEW_ENCODING = 5
-_STR_NEW_ERRORS = 6
-_STR_NEW_TEXT = 7
-_STR_NEW_KEY = 8
-_STR_NEW_KEY_VALUE = 9
-_STR_NEW_PAYLOAD_CLASS = 10
-_STR_NEW_RESULT = 12
-define_global_i32("pcc_str_new_borrowed_map", -3)
-define_global_i32("pcc_str_new_result_map", 1)
-
-
-def _str_new_exact_argument(slots, tokens, index: int) -> int:
-    value = load_ptr(slots, index * C_POINTER_SIZE)
-    if ptr_is_null(value) != 0:
-        return 0
-    if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
-        return 0
-    # Codec helpers use the exact-string raw view ABI. Snapshot a subtype
-    # under its backing-owner lease instead of passing the wrapper through.
-    store_ptr(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE, py_str_exact_copy(value))
-    if _special_adopt(slots, tokens, _STR_NEW_KEY_VALUE) != 0:
-        return -1
-    if ptr_is_null(load_ptr(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE)) != 0:
-        return -1
-    _special_drop(slots, tokens, index)
-    status: int = _special_copy(slots, tokens, index, ptr_add(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE), 0)
-    _special_drop(slots, tokens, _STR_NEW_KEY_VALUE)
-    return status
-
-
-def _str_new_body(slots, tokens) -> int:
-    cls = load_ptr(slots, _STR_NEW_CLASS * C_POINTER_SIZE)
-    if py_class_is_str_subclass(cls) == 0:
-        py_raise_owned(py_exc_new(3, cstr("str.__new__ requires a str subtype")))
-        return -1
-    if _special_validate_arguments(slots) != 0:
-        return -1
-    nargs: int = 0
-    args = load_ptr(slots, _STR_NEW_ARGS * C_POINTER_SIZE)
-    if ptr_is_null(args) == 0:
-        nargs = py_tuple_len(args)
-    if nargs > 3:
-        py_raise_owned(py_exc_new(3, cstr("str() takes at most 3 arguments")))
-        return -1
-    index: int = 0
-    while index < nargs:
-        if _special_tuple_item(slots, tokens, _STR_NEW_OBJECT + index, _STR_NEW_ARGS, index) != 0:
-            return -1
-        index = index + 1
-    kwargs = load_ptr(slots, _STR_NEW_KWARGS * C_POINTER_SIZE)
+def _exact_text(args, kwargs):
+    """A NEW exact str with what ``str(*args, **kwargs)`` says, or NULL."""
+    count: int = 0 if ptr_is_null(args) != 0 else py_tuple_len(args)
+    named: int = 0
     if ptr_is_null(kwargs) == 0 and ptr_eq(kwargs, global_load_ptr("py_None")) == 0:
-        matched: int = 0
-        index = 0
-        while index < 3:
-            name = cstr("object")
-            if index == 1:
-                name = cstr("encoding")
-            elif index == 2:
-                name = cstr("errors")
-            store_ptr(slots, _STR_NEW_KEY * C_POINTER_SIZE, py_str_new(name, strlen(name)))
-            if _special_adopt(slots, tokens, _STR_NEW_KEY) != 0:
-                return -1
-            store_ptr(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE, py_dict_get(kwargs, load_ptr(slots, _STR_NEW_KEY * C_POINTER_SIZE)))
-            if _special_adopt(slots, tokens, _STR_NEW_KEY_VALUE) != 0:
-                return -1
-            if ptr_is_null(load_ptr(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE)) == 0:
-                matched = matched + 1
-                if index < nargs:
-                    py_raise_owned(py_exc_new(3, cstr("str() argument supplied by name and position")))
-                    return -1
-                if _special_copy(slots, tokens, _STR_NEW_OBJECT + index, ptr_add(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE), 0) != 0:
-                    return -1
-            _special_drop(slots, tokens, _STR_NEW_KEY_VALUE)
-            _special_drop(slots, tokens, _STR_NEW_KEY)
-            index = index + 1
-        if matched != py_dict_len(kwargs):
-            py_raise_owned(py_exc_new(3, cstr("invalid keyword argument for str()")))
-            return -1
-    value = load_ptr(slots, _STR_NEW_OBJECT * C_POINTER_SIZE)
-    encoding = load_ptr(slots, _STR_NEW_ENCODING * C_POINTER_SIZE)
-    errors = load_ptr(slots, _STR_NEW_ERRORS * C_POINTER_SIZE)
-    if ptr_is_null(encoding) == 0 or ptr_is_null(errors) == 0:
-        if ptr_is_null(encoding) == 0:
-            if ptr_is_null(py_str_payload(encoding)) != 0:
-                py_raise_owned(py_exc_new(3, cstr("str() encoding must be str")))
-                return -1
-        if ptr_is_null(errors) == 0:
-            if ptr_is_null(py_str_payload(errors)) != 0:
-                py_raise_owned(py_exc_new(3, cstr("str() errors must be str")))
-                return -1
-        if _str_new_exact_argument(slots, tokens, _STR_NEW_ENCODING) != 0:
-            return -1
-        if _str_new_exact_argument(slots, tokens, _STR_NEW_ERRORS) != 0:
-            return -1
-        encoding = load_ptr(slots, _STR_NEW_ENCODING * C_POINTER_SIZE)
-        errors = load_ptr(slots, _STR_NEW_ERRORS * C_POINTER_SIZE)
-        if ptr_is_null(value) != 0:
-            store_ptr(slots, _STR_NEW_TEXT * C_POINTER_SIZE, py_str_new(cstr(""), 0))
-        else:
-            store_ptr(slots, _STR_NEW_TEXT * C_POINTER_SIZE, py_bytes_decode_with_encoding(value, encoding, errors))
-    elif ptr_is_null(value) != 0:
-        store_ptr(slots, _STR_NEW_TEXT * C_POINTER_SIZE, py_str_new(cstr(""), 0))
+        named = py_dict_len(kwargs)
+    if count + named == 0:
+        return py_str_new(cstr(""), 0)
+    if count + named > 3:
+        parts = stack_alloc(3 * C_POINTER_SIZE)
+        store_ptr(parts, 0, cstr("str() takes at most 3 arguments ("))
+        store_ptr(parts, C_POINTER_SIZE, _member_decimal(stack_alloc(24), count + named))
+        store_ptr(parts, 2 * C_POINTER_SIZE, cstr(" given)"))
+        return _super_raise_message(3, parts, 3)
+    if count == 1 and named == 0:
+        text = py_obj_str(load_ptr(args, PYTUPLEOBJECT_ITEMS_OFFSET))
     else:
-        store_ptr(slots, _STR_NEW_TEXT * C_POINTER_SIZE, py_obj_str(value))
-    if _special_adopt(slots, tokens, _STR_NEW_TEXT) != 0:
-        return -1
-    if py_err_occurred() != 0:
-        return -1
-    text = load_ptr(slots, _STR_NEW_TEXT * C_POINTER_SIZE)
-    payload = py_str_payload(text)
-    if ptr_is_null(payload) != 0:
-        py_raise_owned(py_exc_new(3, cstr("__str__ returned non-string")))
-        return -1
-    # A __str__ override can itself return a subclass. The immutable storage
-    # owner must be an exact native string, not a hidden second user object.
-    if ptr_eq(payload, text) == 0:
-        store_ptr(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE, py_str_exact_copy(text))
-        if _special_adopt(slots, tokens, _STR_NEW_KEY_VALUE) != 0:
-            return -1
-        _special_drop(slots, tokens, _STR_NEW_TEXT)
-        if _special_copy(slots, tokens, _STR_NEW_TEXT, ptr_add(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE), 0) != 0:
-            return -1
-        _special_drop(slots, tokens, _STR_NEW_KEY_VALUE)
-    if py_builtin_type_class_tag(cls) == PY_TYPE_STR:
-        return _special_copy(slots, tokens, _STR_NEW_RESULT, ptr_add(slots, _STR_NEW_TEXT * C_POINTER_SIZE), 0)
-    store_ptr(slots, _STR_NEW_RESULT * C_POINTER_SIZE, py_instance_new(cls))
-    if _special_adopt(slots, tokens, _STR_NEW_RESULT) != 0:
-        return -1
-    result = load_ptr(slots, _STR_NEW_RESULT * C_POINTER_SIZE)
-    if ptr_is_null(result) != 0:
-        return _special_error(cstr("str subtype allocation failed"))
-    store_ptr(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE,
-              py_str_instance_value(load_ptr(slots, _STR_NEW_TEXT * C_POINTER_SIZE)))
-    if _special_adopt(slots, tokens, _STR_NEW_KEY_VALUE) != 0:
-        return -1
-    if ptr_is_null(load_ptr(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE)) != 0:
-        return _special_error(cstr("str subtype allocation failed"))
-    pcc_gc_store_field_ptr(result, _instance_builtin_payload_slot(result, cls),
-                     load_ptr(slots, _STR_NEW_KEY_VALUE * C_POINTER_SIZE))
-    return -1 if py_err_occurred() != 0 else 0
-
-
-def _str_exact_copy_body(slots, tokens) -> int:
-    value = load_ptr(slots, _STR_NEW_CLASS * C_POINTER_SIZE)
-    if ptr_is_null(value) != 0 or is_tagged_int(value) != 0:
-        py_raise_owned(py_exc_new(3, cstr("string copy requires str")))
-        return -1
-    if load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
-        source = ptr_add(slots, _STR_NEW_CLASS * C_POINTER_SIZE)
-    else:
-        if not _ptr_is_instance(value):
-            py_raise_owned(py_exc_new(3, cstr("string copy requires str")))
-            return -1
-        if _special_copy(slots, tokens, _STR_NEW_PAYLOAD_CLASS,
-                ptr_add(value, PYINSTANCEOBJECT_CLS_OFFSET), 1) != 0:
-            return -1
-        cls = load_ptr(slots, _STR_NEW_PAYLOAD_CLASS * C_POINTER_SIZE)
-        if py_class_is_str_subclass(cls) == 0:
-            py_raise_owned(py_exc_new(3, cstr("string copy requires str")))
-            return -1
-        source = _instance_builtin_payload_slot(value, cls)
-    # The receiver is leased, so its payload slot remains addressable while
-    # the child acquires its own counted address lease. This child lease, not
-    # a receiver root, protects UTF-8 bytes across allocation and polls.
-    if _special_copy(slots, tokens, _STR_NEW_TEXT, source, 0) != 0:
-        return -1
-    payload = load_ptr(slots, _STR_NEW_TEXT * C_POINTER_SIZE)
-    if ptr_is_null(payload) != 0:
-        return _special_error(cstr("str subtype has no initialized payload"))
-    store_ptr(slots, _STR_NEW_RESULT * C_POINTER_SIZE,
-              py_str_new(py_str_utf8(payload), py_str_byte_len(payload)))
-    return _special_adopt(slots, tokens, _STR_NEW_RESULT)
-
-
-def _str_rooted_entry(cls, args, kwargs, copy_only: int):
-    borrowed = stack_alloc(3 * C_POINTER_SIZE)
-    store_ptr(borrowed, 0, cls)
-    store_ptr(borrowed, C_POINTER_SIZE, args)
-    store_ptr(borrowed, 2 * C_POINTER_SIZE, kwargs)
-    pcc_gc_frame_enter(global_addr("pcc_str_new_borrowed_map"), borrowed)
-    output = stack_alloc(C_POINTER_SIZE)
-    store_ptr(output, 0, null())
-    pcc_gc_frame_enter(global_addr("pcc_str_new_result_map"), output)
-    slots = stack_alloc(14 * C_POINTER_SIZE)
-    tokens = stack_alloc(14 * C_POINTER_SIZE)
-    handles = stack_alloc(14 * C_POINTER_SIZE)
-    count: int = _special_open(slots, tokens, handles)
-    status: int = -1
-    suspended: int = 0
-    if count == 14:
-        py_tls_exc_swap_slot(slots)
-        suspended = 1
-        status = _special_copy(slots, tokens, _STR_NEW_CLASS, borrowed, 1)
-        if status == 0:
-            status = _special_copy(slots, tokens, _STR_NEW_ARGS, ptr_add(borrowed, C_POINTER_SIZE), 1)
-        if status == 0:
-            status = _special_copy(slots, tokens, _STR_NEW_KWARGS, ptr_add(borrowed, 2 * C_POINTER_SIZE), 1)
-        if status == 0:
-            if copy_only != 0:
-                status = _str_exact_copy_body(slots, tokens)
-            else:
-                status = _str_new_body(slots, tokens)
-        if status == 0:
-            status = _special_publish(slots, tokens, output)
-    if status != 0:
-        _special_error(cstr("str subtype construction failed without an exception"))
-    _special_close(slots, tokens, handles, count, suspended)
-    pcc_gc_frame_leave(output)
-    pcc_gc_frame_leave(borrowed)
-    return pcc_gc_take_slot(output)
+        kind = py_str_type_new()
+        text = null() if ptr_is_null(kind) != 0 else py_obj_call(kind, args, kwargs)
+        py_decref(kind)
+    if ptr_is_null(text) != 0 or load_i32(text, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+        return text
+    # A __str__ of the program can return an instance of a subclass.
+    exact = py_str_exact_copy(text)
+    py_decref(text)
+    return exact
 
 
 @c_abi_export("py_str_subclass_new")
 def py_str_subclass_new(cls, args, kwargs):
-    return _str_rooted_entry(cls, args, kwargs, 0)
+    """``str.__new__(cls, *args, **kwargs)``: a NEW str or instance of a
+    subclass of it. The caller keeps the class and the arguments."""
+    if py_class_is_str_subclass(cls) == 0:
+        return pcc_class_new_receiver_error(cstr("str"), cls, 1 if _ptr_is_class(cls) else 0)
+    text = _exact_text(args, kwargs)
+    if ptr_is_null(text) != 0 or py_builtin_type_class_tag(cls) == PY_TYPE_STR:
+        return text
+    value = py_str_instance_value(text)
+    py_decref(text)
+    made = null() if ptr_is_null(value) != 0 else py_instance_new(cls)
+    if ptr_is_null(made) == 0:
+        pcc_gc_store_field_ptr(made, _instance_builtin_payload_slot(made, cls), value)
+    py_decref(value)
+    if ptr_is_null(made) != 0:
+        _special_error(cstr("str subtype allocation failed"))
+    return made
 
 
 @c_abi_export("py_str_exact_copy")
 def py_str_exact_copy(value):
-    return _str_rooted_entry(value, null(), null(), 1)
+    """A NEW exact str with the characters of a str or an instance of a
+    subclass, which the caller keeps, and with it the bytes."""
+    payload = null()
+    if ptr_is_null(value) == 0 and is_tagged_int(value) == 0:
+        payload = py_str_payload(value)
+    if ptr_is_null(payload) != 0:
+        py_raise_owned(py_exc_new(3, cstr("string copy requires str")))
+        return null()
+    return py_str_new(py_str_utf8(payload), py_str_byte_len(payload))
 
 
 # Reflection uses the existing special-call root frame and result transfer.

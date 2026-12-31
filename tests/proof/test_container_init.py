@@ -52,9 +52,9 @@ def left(done: list[Event], whole: And[Bool, list[Event]], same: right(Both(Fals
 
 def a_list_with_items(within: Bool, frozen: Bool, itself: Bool, failed: Bool) -> right(
     quick(True, within, False, True, False, True, False, True, frozen, True, True, itself, failed),
-    container_called(True, False, True, True, itself, failed),
+    container_called(True, False, False, True, True, itself, failed),
 ):
-    return as_called(True, within, False, True, False, True, False, True, frozen, True, True, itself, failed)
+    return as_called(True, within, False, True, False, False, True, False, True, frozen, True, True, itself, failed)
 
 
 def a_list_from_itself(within: Bool) -> Eq[
@@ -70,7 +70,13 @@ def a_list_from_itself(within: Bool) -> Eq[
 def a_dict(within: Bool, named: Bool, frozen: Bool, itself: Bool, failed: Bool) -> right(
     quick(True, within, False, True, named, False, True, True, frozen, True, True, itself, failed), dict_called(True, named, True, failed),
 ):
-    return as_called(True, within, False, True, named, False, True, True, frozen, True, True, itself, failed)
+    return as_called(True, within, False, True, named, False, False, True, True, frozen, True, True, itself, failed)
+
+
+def keywords_that_new_takes(few: Bool, listed: Bool, one: Bool, itself: Bool, failed: Bool) -> Eq[
+    container_called(few, True, True, listed, one, itself, failed), container_called(few, False, False, listed, one, itself, failed)
+]:
+    return Refl()
 
 
 def a_new_set(within: Bool) -> Eq[quick(True, within, False, True, False, False, False, True, False, False, True, False, False), Both(True, [Fill()])]:
@@ -139,6 +145,7 @@ def test_a_call_that_does_something_else_does_not_check(tmp_path, file, function
     (FILL, "_container_subclass_fill", "py_list_extend(value, load_ptr(argument, 0))", "py_list_extend(value, argument)"),
     (FILL, "_container_subclass_fill", "    return -1 if py_err_occurred() != 0 else 0", "    return 0"),
     (ORDINARY, "_container_init", "    if given > 1:\n", "    if given > 2:\n"),
+    (ORDINARY, "_container_init", "_new_takes_keywords(slots, tag) == 0", "_new_takes_keywords(slots, tag) != 0"),
     (ORDINARY, "_container_mutation", "            py_list_extend(storage, storage)\n", "            py_list_extend(storage, first)\n"),
     (ORDINARY, "_dict_update_call", "py_dict_update(storage, load_ptr(slots, 2 * C_POINTER_SIZE))", "py_dict_update(storage, storage)"),
 ])

@@ -267,6 +267,8 @@ _exception_answers = extern("pcc_class_exception_answers", (c_ptr, c_ptr), c_int
 _class_lookup_in_mro = extern("pcc_class_lookup_in_mro", (c_ptr, c_ptr), c_ptr)
 _lookup_field_index = extern("pcc_class_lookup_field_index", (c_ptr, c_ptr), c_ptr)
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
+py_class_new_override = extern("py_class_new_override", (c_ptr,), c_ptr)
+pcc_class_is_builtin_exception = extern("pcc_class_is_builtin_exception", (c_ptr,), c_int64)
 py_classmethod_new = extern("py_classmethod_new", (c_ptr,), c_ptr)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 _function_binds_instance = extern("pcc_class_function_binds_instance", (c_ptr,), c_int64)
@@ -3944,10 +3946,10 @@ def _tag_has_value(tag: int) -> int:
 
 @c_abi_export("pcc_class_builtin_allocates")
 def _class_builtin_allocates(cls) -> int:
-    """1 when a builtin base with a value or items of its own comes before
-    the program class whose ``__new__`` a lookup finds: that base's own is
-    used. A builtin class with ``__new__`` in its method table is found by a
-    lookup."""
+    """1 when a builtin base with a value or items of its own, or an
+    exception, comes before the program class whose ``__new__`` a lookup finds:
+    that base's own is used. A builtin class with ``__new__`` in its method
+    table is found by a lookup."""
     count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
     mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
     if (count > 0 and ptr_eq(pcc_gc_load_ptr(cls, ptr_add(mro, (count - 1) * C_POINTER_SIZE)),
@@ -3963,9 +3965,14 @@ def _class_builtin_allocates(cls) -> int:
     index: int = 0
     while index < count:
         owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
-        if _tag_has_value(py_builtin_type_class_tag(owner)) != 0:
+        if ptr_is_null(owner) != 0:
+            return 0
+        tag: int = py_builtin_type_class_tag(owner)
+        if (_tag_has_value(tag) != 0
+                or (tag == -2 and (load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0
+                    and pcc_class_is_builtin_exception(owner) != 0)):
             return 1 if _class_has_method_entry(owner, cstr("__new__")) == 0 else 0
-        if ptr_is_null(owner) != 0 or _inherits_container_method(owner, cstr("__new__")) == 0:
+        if _inherits_container_method(owner, cstr("__new__")) == 0:
             return 0
         index = index + 1
     return 0
@@ -4079,9 +4086,26 @@ def _container_clear(storage, tag: int) -> int:
     return -1 if py_err_occurred() != 0 else 0
 
 
+def _program_allocates(instance) -> int:
+    """Whether a ``__new__`` of the program made ``instance``."""
+    cls = _object_receiver_class(instance)
+    if ptr_is_null(cls) != 0:
+        return 0
+    assigned = py_class_new_override(cls)
+    if ptr_is_null(assigned) == 0:
+        py_decref(assigned)
+        return 1
+    return 1 if ptr_is_null(py_class_lookup(cls, cstr("__new__"))) == 0 and _class_builtin_allocates(cls) == 0 else 0
+
+
+def _new_takes_keywords(slots, tag: int) -> int:
+    """list.__init__ leaves its keywords to a ``__new__`` of the program."""
+    return _program_allocates(load_ptr(slots, 0)) if tag == PY_TYPE_LIST else 0
+
+
 def _container_init(storage, tag: int, owner, slots):
     """list.__init__ / set.__init__: clear, then take an optional iterable."""
-    if _member_call_keywords(slots) != 0:
+    if _member_call_keywords(slots) != 0 and _new_takes_keywords(slots, tag) == 0:
         parts = stack_alloc(2 * C_POINTER_SIZE)
         store_ptr(parts, 0, owner)
         store_ptr(parts, C_POINTER_SIZE, cstr("() takes no keyword arguments"))
@@ -4102,7 +4126,9 @@ def _container_init(storage, tag: int, owner, slots):
     if _container_clear(storage, tag) != 0:
         return null()
     if given == 1:
-        return _container_delegate(storage, cstr("extend") if tag == PY_TYPE_LIST else cstr("update"), slots)
+        if tag == PY_TYPE_LIST:
+            return _container_mutation(storage, slots, _MEMBER_LIST_EXTEND)
+        return _container_update(storage, load_ptr(slots, C_POINTER_SIZE))
     result = global_load_ptr("py_None")
     py_incref(result)
     return result

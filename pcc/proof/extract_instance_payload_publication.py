@@ -31,9 +31,8 @@ PINS={
  "py_class_special.py":{
   "_tuple_new_is_plain":"63fa2713ef63a0af74c43d3515edcf2f97dfad1076d2151461bace916d1e2f22",
   "_tuple_new_plain":"a9959a39fcf6d63c2f4eb004797392eb6b69a612abbbd76ece986ff78203a477",
-  "_str_new_body":"24148ebcdf94acdabb75312a119be30d67c584d79ada841698aa36ceebe883d2",
   "_tuple_new_body":"54a313aa2bedac61f5a1914d0e00e89419c1aa4e87778b0c9c800b1e8bb5cf36",
-  "py_str_subclass_new":"16e995b5d9b5fcfa45b661181357614535905ca4792a1e93e08e2e5efbba7d9c",
+  "py_str_subclass_new":"b2637ae7ed8f1211e31da3d957f1731e12e001db8618bbe897280bbb715d57e3",
   "py_tuple_subclass_new":"0725248f710addeee8f6950a7874f3aada429b214a198c3e1931f624f12f152e",
   "_special_adopt":"8d5c4f111071a5462fd15c1367ce90d9a2e175560749be82d5b5b0fa048dff14",
  },

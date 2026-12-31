@@ -36,9 +36,9 @@ the runtime and write it again.
 
 Of the class. ``metaclass``: it has one other than ``type``; ``calls``: that has a
 ``__call__``; ``has_new``, ``new_put``: a ``__new__`` stands in its body, or was
-assigned; ``first``: str comes before the class with that body; ``has_init``: it
-finds an ``__init__``; ``init_put``: one that is no method of a class body;
-``compiled``: it is a function; ``objects``: it is ``object``'s own;
+assigned; ``first``: str or an exception comes before the class with that body;
+``has_init``: it finds an ``__init__``; ``init_put``: one that is no method of a
+class body; ``compiled``: it is a function; ``objects``: it is ``object``'s own;
 ``retired``: another thread changed a class since the record was found.
 Of the call. ``some``: it has arguments; ``one``, ``several``: so many positional
 ones; ``many``: more than eight; ``named``: it has keywords; ``words``: the values
@@ -195,7 +195,7 @@ def new(functions, kind):
     raised = kind == "raised"
     ways = Ways(functions, {
         "ptr_is_null(assigned)": "(not new_put)", "ptr_is_null(new_method)": "(not has_new)", "ptr_is_null(null())": True,
-        "pcc_class_builtin_allocates(callable_obj)": "first" if kind == "text" else False, "py_class_is_str_subclass(callable_obj)": kind == "text",
+        "pcc_class_builtin_allocates(callable_obj)": "first" if kind != "plain" else False, "py_class_is_str_subclass(callable_obj)": kind == "text",
         "py_class_derives_type(callable_obj)": False, "ptr_is_null(frozen) == 0 or py_err_occurred() != 0": False,
         "ptr_is_null(wrapped) == 0 or py_err_occurred() != 0": False,
         "is_tagged_int(new_method)": False, "load_i32(new_method, 8) != PY_TYPE_FUNC": False, "ptr_is_null(created)": False,

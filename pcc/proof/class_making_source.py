@@ -5,9 +5,9 @@ the runtime and write it again.
 
 Of the class. ``metaclass``: it has one other than ``type``; ``calls``: that has a
 ``__call__``; ``has_new``, ``new_put``: a ``__new__`` stands in its body, or was
-assigned; ``first``: str comes before the class with that body; ``has_init``: it
-finds an ``__init__``; ``init_put``: one that is no method of a class body;
-``compiled``: it is a function; ``objects``: it is ``object``'s own;
+assigned; ``first``: str or an exception comes before the class with that body;
+``has_init``: it finds an ``__init__``; ``init_put``: one that is no method of a
+class body; ``compiled``: it is a function; ``objects``: it is ``object``'s own;
 ``retired``: another thread changed a class since the record was found.
 Of the call. ``some``: it has arguments; ``one``, ``several``: so many positional
 ones; ``many``: more than eight; ``named``: it has keywords; ``words``: the values
@@ -243,11 +243,14 @@ def allotted_plain(has_new: Bool, new_put: Bool) -> And[Bool, list[Event]]:
     return Both(True, [Other()]) if new_put else Both(True, [Other()]) if has_new else Both(True, [Instance()])
 
 
-def allotted_raised(has_new: Bool, new_put: Bool, one: Bool, several: Bool) -> And[Bool, list[Event]]:
+def allotted_raised(has_new: Bool, first: Bool, new_put: Bool, one: Bool, several: Bool) -> And[Bool, list[Event]]:
     """``_class_call_new``, which makes an exception."""
     return (
         Both(True, [Other()]) if new_put
-        else Both(True, [Other()]) if has_new else Both(True, [Keep(All() if several else First() if one else Nothing())])
+        else (
+            (Both(True, [Keep(All() if several else First() if one else Nothing())]) if first else Both(True, [Other()])) if has_new
+            else Both(True, [Keep(All() if several else First() if one else Nothing())])
+        )
     )
 
 

@@ -6,7 +6,8 @@ the runtime and write it again. ``initializer`` says that the method is such an
 the receiver is the first value of the tuple, ``empty`` that there is none,
 ``few`` that one argument or none is left, ``one`` that there is one, and
 ``itself`` that it is the receiver.
-``named`` says that there are keywords, ``own`` that the receiver is or keeps such a
+``named`` says that there are keywords, ``taken`` that list leaves them to a
+``__new__`` of the program, ``own`` that the receiver is or keeps such a
 container, ``frozen`` that it is a frozenset, ``holds`` that it has items, and
 ``failed`` that the items of the argument raise. Each function answers whether it
 has made the call, with what it did.
@@ -174,10 +175,25 @@ def quick(initializer: Bool, within: Bool, empty: Bool, few: Bool, named: Bool, 
     )
 
 
-def container_called(few: Bool, named: Bool, listed: Bool, one: Bool, itself: Bool, failed: Bool) -> And[Bool, list[Event]]:
+def container_called(few: Bool, named: Bool, taken: Bool, listed: Bool, one: Bool, itself: Bool, failed: Bool) -> And[Bool, list[Event]]:
     """``list.__init__`` or ``set.__init__`` with a tuple of its arguments."""
     return (
-        Both(True, [Raise()]) if named
+        (
+            (
+                (
+                    (
+                        (
+                            Both(True, append([Clear()], append([Twice()] if itself else [Fill()], [Raise()]))) if failed
+                            else Both(True, append([Clear()], [Twice()] if itself else [Fill()]))
+                        ) if listed
+                        else Both(True, append([Clear()], [Fill(), Raise()])) if failed else Both(True, append([Clear()], [Fill()]))
+                    ) if one
+                    else Both(True, [Clear()])
+                ) if few
+                else Both(True, [Raise()])
+            ) if taken
+            else Both(True, [Raise()])
+        ) if named
         else (
             (
                 (

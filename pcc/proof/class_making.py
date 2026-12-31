@@ -149,11 +149,11 @@ def plain_as_called(
 
 
 def exception_as_called(
-    metaclass: Bool, calls: Bool, has_new: Bool, new_put: Bool, init_put: Bool, has_init: Bool, compiled: Bool, objects: Bool, retired: Bool,
+    metaclass: Bool, calls: Bool, has_new: Bool, first: Bool, new_put: Bool, init_put: Bool, has_init: Bool, compiled: Bool, objects: Bool, retired: Bool,
     words: Bool, many: Bool, one: Bool, several: Bool, named: Bool, failed: Bool, odd: Bool,
 ) -> right(
     recorded_raised(metaclass, calls, has_new, new_put, init_put, has_init, compiled, objects), made_raised(has_init, retired, words, many, one, several, named, failed, odd),
-    whole(allotted_raised(has_new, new_put, one, several), called_raised(metaclass, calls, init_put, has_init, compiled, named, failed, odd)),
+    whole(allotted_raised(has_new, first, new_put, one, several), called_raised(metaclass, calls, init_put, has_init, compiled, named, failed, odd)),
 ):
     """A subclass of an exception without members of its own."""
     match metaclass, calls:

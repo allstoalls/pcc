@@ -29,7 +29,6 @@ FILES = "py_inherited_members.py", "py_class_members.py", "py_class_builtin_type
 #: The slot of the argument, which _init_call gets and gives to the fill.
 ARGUMENT = "items if count != 0 else null()"
 #: The name of the method that _container_init gives to _container_delegate, and the update of a set there.
-NAME = "cstr('extend') if tag == PY_TYPE_LIST else cstr('update')"
 UPDATE = "_container_update(storage, load_ptr(slots, C_POINTER_SIZE))"
 
 
@@ -88,14 +87,11 @@ def named(function, old, new):
 
 def filled(functions):
     """``_container_init`` for list and set."""
-    functions = {**functions, "_container_delegate": named(
-        functions["_container_delegate"], UPDATE, f"updated = {UPDATE}\nif ptr_is_null(updated) != 0:\n    return null()\nreturn updated")}
+    functions = {**functions, "_container_init": named(
+        functions["_container_init"], UPDATE, f"updated = {UPDATE}\nif ptr_is_null(updated) != 0:\n    return null()\nreturn updated")}
     return Ways(functions, {
-        "_member_call_keywords(slots)": "named", "given > 1": "(not few)", "given == 1": "one", "count == 1": "one",
-        "tag == PY_TYPE_LIST": "listed", "tag == PY_TYPE_SET": "(not listed)", "py_set_is_frozen(storage)": False,
-        f"_strs_eq({NAME}, cstr('sort'))": False, f"_strs_eq({NAME}, cstr('append'))": False, f"_strs_eq({NAME}, cstr('add'))": False,
-        f"_strs_eq({NAME}, cstr('extend'))": "listed", f"_strs_eq({NAME}, cstr('update'))": "(not listed)",
-        "ptr_is_null(load_ptr(slots, C_POINTER_SIZE))": "(not one)",
+        "_member_call_keywords(slots)": "named", "_new_takes_keywords(slots, tag)": "taken", "given > 1": "(not few)", "given == 1": "one",
+        "tag == PY_TYPE_LIST": "listed",
         "_MEMBER_LIST_EXTEND == _MEMBER_LIST_APPEND": False, "_MEMBER_LIST_EXTEND == _MEMBER_LIST_EXTEND": True,
         "ptr_eq(first, load_ptr(slots, 0))": "itself",
         "_container_clear: py_err_occurred()": False, "_container_mutation: py_err_occurred()": "failed", "ptr_is_null(updated)": "failed",
@@ -103,16 +99,16 @@ def filled(functions):
         "py_list_clear(storage)": "Clear()", "py_set_clear(storage)": "Clear()", "py_list_extend(storage, storage)": "Twice()",
         "py_list_extend(storage, first)": "Fill()", f"updated = {UPDATE}": "Fill()",
     }, quiet=(
-        "given: int = _member_call_given(slots)", "tag: int = _member_tag(storage)", "count: int = _member_call_given(slots)",
-        "first = _object_call_arg(slots, 0)", "py_decref(first)", "result = global_load_ptr('py_None')", "py_incref(result)",
-    ), into=("_container_clear", "_container_delegate", "_container_mutation"), stops={"return null()": (0, "Raise()")}, substitutions=(NAME,))
+        "given: int = _member_call_given(slots)", "first = _object_call_arg(slots, 0)", "py_decref(first)",
+        "result = global_load_ptr('py_None')", "py_incref(result)",
+    ), into=("_container_clear", "_container_mutation"), stops={"return null()": (0, "Raise()")})
 
 
 class Refusals(ast.NodeTransformer):
     """The two refusals of ``_container_init`` make their message in several statements; only that they raise matters."""
 
     def visit_If(self, node):
-        if ast.unparse(node.test) in ("_member_call_keywords(slots) != 0", "given > 1"):
+        if ast.unparse(node.test) in ("_member_call_keywords(slots) != 0 and _new_takes_keywords(slots, tag) == 0", "given > 1"):
             if not ast.unparse(node.body[-1]).startswith("return _super_raise_message(3, parts, "):
                 raise Unsupported(f"_container_init: {ast.unparse(node.test)}")
             node.body = ast.parse("return null()").body
@@ -142,7 +138,7 @@ EVENTS = (
     ("Clear", "The items of the list or set are taken out."), ("Fill", "The items of the argument go into the container."),
     ("Twice", "The items of the list go into it once more, without its __iter__."), ("Names", "The keywords go into the dict."), ("Raise", "The exception goes on. Without it the answer is None."),
 )
-ORDER = ("initializer", "within", "empty", "few", "named", "listed", "paired", "own", "frozen", "holds", "one", "itself", "failed")
+ORDER = ("initializer", "within", "empty", "few", "named", "taken", "listed", "paired", "own", "frozen", "holds", "one", "itself", "failed")
 
 
 def translate(root=RUNTIME):
@@ -150,7 +146,7 @@ def translate(root=RUNTIME):
     for file in FILES:
         wanted = {
             "py_inherited_members.py": (QUICK, "_init_call"), "py_class_builtin_types.py": ("_container_subclass_init", "_container_subclass_fill"),
-            "py_class_members.py": ("_container_init", "_container_clear", "_container_delegate", "_container_mutation", "_dict_update_call"),
+            "py_class_members.py": ("_container_init", "_container_clear", "_container_mutation", "_dict_update_call"),
         }[file]
         found = functions_of(root, file)
         functions.update({name: found[name] for name in wanted})
@@ -175,7 +171,8 @@ the runtime and write it again. ``initializer`` says that the method is such an
 the receiver is the first value of the tuple, ``empty`` that there is none,
 ``few`` that one argument or none is left, ``one`` that there is one, and
 ``itself`` that it is the receiver.
-``named`` says that there are keywords, ``own`` that the receiver is or keeps such a
+``named`` says that there are keywords, ``taken`` that list leaves them to a
+``__new__`` of the program, ``own`` that the receiver is or keeps such a
 container, ``frozen`` that it is a frozenset, ``holds`` that it has items, and
 ``failed`` that the items of the argument raise. Each function answers whether it
 has made the call, with what it did.

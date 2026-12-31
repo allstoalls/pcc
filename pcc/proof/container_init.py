@@ -56,17 +56,17 @@ def changes(holds: Bool, whole: And[Bool, list[Event]]) -> And[Bool, list[Event]
             return Both(made, done if holds else without_clear(done))
 
 
-def called(paired: Bool, few: Bool, named: Bool, listed: Bool, one: Bool, itself: Bool, failed: Bool) -> And[Bool, list[Event]]:
+def called(paired: Bool, few: Bool, named: Bool, taken: Bool, listed: Bool, one: Bool, itself: Bool, failed: Bool) -> And[Bool, list[Event]]:
     """The method with a tuple of its arguments."""
-    return dict_called(few, named, one, failed) if paired else container_called(few, named, listed, one, itself, failed)
+    return dict_called(few, named, one, failed) if paired else container_called(few, named, taken, listed, one, itself, failed)
 
 
 def with_receiver(
-    few: Bool, named: Bool, listed: Bool, paired: Bool, own: Bool, frozen: Bool, holds: Bool, one: Bool, itself: Bool,
+    few: Bool, named: Bool, taken: Bool, listed: Bool, paired: Bool, own: Bool, frozen: Bool, holds: Bool, one: Bool, itself: Bool,
     failed: Bool,
 ) -> right(
     quick(True, False, False, few, named, listed, paired, own, frozen, holds, one, itself, one and failed),
-    changes(holds, called(not listed and paired, few, named, listed, one, itself, one and failed)),
+    changes(holds, called(not listed and paired, few, named, taken, listed, one, itself, one and failed)),
 ):
     match few, named, listed, paired:
         case (False, _, _, _):
@@ -160,11 +160,11 @@ def with_receiver(
 
 
 def as_called(
-    initializer: Bool, within: Bool, empty: Bool, few: Bool, named: Bool, listed: Bool, paired: Bool, own: Bool, frozen: Bool, holds: Bool,
-    one: Bool, itself: Bool, failed: Bool,
+    initializer: Bool, within: Bool, empty: Bool, few: Bool, named: Bool, taken: Bool, listed: Bool, paired: Bool, own: Bool,
+    frozen: Bool, holds: Bool, one: Bool, itself: Bool, failed: Bool,
 ) -> right(
     quick(initializer, within, empty, few, named, listed, paired, own, frozen, holds, one, itself, one and failed),
-    changes(holds, called(not listed and paired, few, named, listed, one, itself, one and failed)),
+    changes(holds, called(not listed and paired, few, named, taken, listed, one, itself, one and failed)),
 ):
     match initializer, within, empty:
         case (False, _, _):
@@ -172,6 +172,6 @@ def as_called(
         case (True, True, True):
             return Refl()
         case (True, True, False):
-            return with_receiver(few, named, listed, paired, own, frozen, holds, one, itself, failed)
+            return with_receiver(few, named, taken, listed, paired, own, frozen, holds, one, itself, failed)
         case (True, False, _):
-            return with_receiver(few, named, listed, paired, own, frozen, holds, one, itself, failed)
+            return with_receiver(few, named, taken, listed, paired, own, frozen, holds, one, itself, failed)
