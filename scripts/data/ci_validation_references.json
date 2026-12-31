@@ -774,7 +774,7 @@
           "Direct C++17 reference compiler subprocess"
         ]
       },
-      "test_explicit_reference_rejects_invalid_and_accepts_gap_originals": {
+      "test_explicit_reference_rejects_invalid_originals": {
         "activity": "external-reference",
         "reason": [
           "Direct C++17 reference compiler -fsyntax-only subprocess"
@@ -818,7 +818,7 @@
           "Direct C++17 reference compiler subprocess"
         ]
       },
-      "test_explicit_reference_rejects_invalid_and_accepts_gap_originals": {
+      "test_explicit_reference_rejects_invalid_originals": {
         "activity": "external-reference",
         "reason": [
           "Direct C++17 reference compiler -fsyntax-only subprocess"
@@ -3013,12 +3013,6 @@
         "activity": "external-reference",
         "reason": [
           "Uses syntax_reference on each complete invalid original and requires an actual C++17 compiler rejection."
-        ]
-      },
-      "test_deferred_virtual_functions_remain_valid_cpp17": {
-        "activity": "external-reference",
-        "reason": [
-          "Uses syntax_reference for unchanged valid sources outside this bounded virtual-function slice."
         ]
       }
     },
