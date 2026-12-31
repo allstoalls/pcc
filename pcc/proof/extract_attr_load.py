@@ -235,9 +235,9 @@ if ptr_is_null(value) == 0:
     return 0
 return 1 if py_err_occurred() == 0 else 0
 '''
-#: Where the whole lookup asks each of them, after the field and the dict.
+#: Where the whole lookup asks each of them, after the field and the dict. dict's own members answer only below PY_FLAG_CLASS_DICT_SUBCLASS.
 BEHIND_ASKED = {
-    "_class_attr_lookup_in_mro", "_class_lookup_in_mro", "py_dict_subclass_getattr", "_builtin_mro_member", "_object_namespace_get", "py_weakref_first",
+    "_class_attr_lookup_in_mro", "_class_lookup_in_mro", "py_dict_namespace_member", "py_dict_subclass_getattr", "_builtin_mro_member", "_object_namespace_get", "py_weakref_first",
     "_module_getattr", "_lookup_field_index", "_instance_dynamic_dict", "_instance_materialize_dict", "_cstr_is_dunder_dict",
 }
 NOTE_CLASS = '''
@@ -305,6 +305,24 @@ if ptr_is_null(method) == 0:
         py_incref(method)
         store_i64(held, 0, 1)
     return method
+if py_err_occurred() == 0:
+    builtin_member = _builtin_mro_member(cls, name, 1)
+    if ptr_is_null(builtin_member) == 0:
+        if _member_tag(builtin_member) == PY_TYPE_FUNC:
+            store_i64(held, 0, 1)
+        return _object_member_value(builtin_member, null(), cls, name)
+'''
+#: A function that the namespace of a builtin type holds is the value of the read itself. That namespace never changes.
+MEMBER_VALUE = '''
+if ptr_is_null(member) != 0 or is_tagged_int(member) != 0:
+    return member
+tag: int = load_i32(member, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+if tag == PY_TYPE_FUNC:
+    if ptr_is_null(receiver) != 0:
+        return member
+    bound = py_instance_bind_method(member, receiver, name)
+    py_decref(member)
+    return bound
 '''
 #: The whole read, in ``py_obj_ops_dispatch.py``: of an instance, of a class object, and a miss.
 OF_INSTANCE = '''
@@ -526,6 +544,7 @@ def class_reads(functions, readers, numbers):
     return (
         lines(functions["py_class_getattr"].body)[:8] == texts(CLASS_GETATTR)
         and [line for line in found if "held" in line] == texts(HELD) and [line for line in found if "kept" in line and "held" not in line] == texts(KEPT)
+        and lines(functions["_object_member_value"].body)[:3] == texts(MEMBER_VALUE)
         and callers(functions, "_class_getattr_found") == {"py_class_getattr"}
         and {name for name, function in functions.items() if "_CLASS_OBJECT_KEY" in ast.unparse(function)}
         == {"py_class_getattr", "_class_read_alone", "pcc_class_attr_res_note_missing", "pcc_class_attr_res_note_class_read"}

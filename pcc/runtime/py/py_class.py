@@ -167,6 +167,7 @@ py_func_call_kwargs = extern("py_func_call_kwargs", (c_ptr, c_ptr, c_ptr), c_ptr
 py_func_try_vector_call_method = extern(
     "py_func_try_vector_call_method", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
+py_dict_namespace_member = extern("py_dict_namespace_member", (c_ptr,), c_ptr)
 py_dict_subclass_getattr = extern("py_dict_subclass_getattr", (c_ptr, c_ptr), c_ptr)
 py_weakref_first = extern("py_weakref_first", (c_ptr,), c_ptr)
 py_func_call_bound_forward = extern("py_func_call_bound_forward", (c_ptr, c_ptr), c_ptr)
@@ -3666,6 +3667,23 @@ def _slot_precedes(cls, mro, count: int, name) -> int:
     return 0
 
 
+def _slot_hides(cls, name) -> int:
+    """Whether a class of ``cls``'s MRO has the slot ``name`` before any class
+    has a method of that name. The method of a builtin base comes later."""
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < count:
+        m = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if ptr_is_null(m) == 0:
+            if _class_own_member(m, cstr("__slots__")) != 0 and _slots_declare(m, name) != 0:
+                return 1
+            if _class_method_alias_index(m, name) >= 0:
+                return 0
+        index = index + 1
+    return 0
+
+
 def _generated_doc(owner, absent):
     """The docstring of a class whose namespace has None for it: a builtin's
     text, the one that a dataclass generates when it is first read, or
@@ -5106,6 +5124,9 @@ def _class_getattr_found(cls, name, held):
     if py_err_occurred() == 0:
         builtin_member = _builtin_mro_member(cls, name, 1)
         if ptr_is_null(builtin_member) == 0:
+            if _member_tag(builtin_member) == PY_TYPE_FUNC:
+                # list.append: a builtin type's namespace does not change.
+                store_i64(held, 0, 1)
             return _object_member_value(builtin_member, null(), cls, name)
     if py_err_occurred() == 0 and _object_member_name(name) != 0 and _mro_builtin_defines(cls, name) == 0:
         member = _object_namespace_get(name)
@@ -7282,7 +7303,12 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self, gene
         return class_attr
     if ptr_is_null(cls) != 0:
         return null()
-    method = _instance_lookup_hold(slots, owned, 4, _class_lookup_in_mro(cls, name), 1)
+    hidden: int = 0
+    if idx >= 0:
+        hidden = _slot_hides(cls, name)
+    method = null()
+    if hidden == 0:
+        method = _instance_lookup_hold(slots, owned, 4, _class_lookup_in_mro(cls, name), 1)
     if py_err_occurred() != 0:
         return null()
     if ptr_is_null(method) == 0:
@@ -7311,13 +7337,27 @@ def _instance_getattr_default_body(inst, cls, name, slots, owned, out_self, gene
     # Returns a bound native callable, or NULL -> fall through to __getattr__
     # / AttributeError.
     ds_flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
-    if (ds_flags & PY_FLAG_CLASS_DICT_SUBCLASS) != 0:
+    if (ds_flags & PY_FLAG_CLASS_DICT_SUBCLASS) != 0 and hidden == 0:
+        dict_member = py_dict_namespace_member(name)
+        if ptr_is_null(dict_member) == 0:
+            if (load_i32(dict_member, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC
+                    and _function_binds_instance(dict_member) != 0):
+                # As a method that the class table above holds. dict's
+                # namespace does not change.
+                if method_cacheable != 0:
+                    _attr_res_store(
+                        cls, name, _ATTR_RES_METHOD, ptr_to_int(dict_member), outcome_epoch
+                    )
+                if ptr_is_null(out_self) == 0:
+                    store_ptr(out_self, 0, inst)
+                    return dict_member
+            py_decref(dict_member)
         dm = py_dict_subclass_getattr(inst, name)
         if ptr_is_null(dm) == 0:
             return dm
         if py_err_occurred() != 0:
             return null()
-    if (ds_flags & 16777216) != 0:
+    if (ds_flags & 16777216) != 0 and hidden == 0:
         # The builtin exception bases' members, in MRO order, before object's.
         exc_member = _builtin_mro_member(cls, name, 0)
         if ptr_is_null(exc_member) == 0:

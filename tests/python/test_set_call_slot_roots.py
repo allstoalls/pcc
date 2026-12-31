@@ -126,6 +126,9 @@ class Memory:
             "py_err_occurred": lambda: int(self.error is not None),
             "py_exc_new": lambda kind, message: (kind, message),
             "py_raise_owned": self.raise_error,
+            "pcc_bound_method_name": lambda operation: "method %d" % (operation - 50),
+            "pcc_class_member_arity": lambda owner, receiver, name, kind, expected, given, keywords: self.raise_error(
+                (3, "%s.%s() given %d, keywords %d" % (owner, name, given, keywords))),
             "py_current_exception": lambda: self.error,
             "py_exc_builtin_class": lambda kind: kind,
             "py_exc_matches": lambda error, kind: int(error[0] == kind),

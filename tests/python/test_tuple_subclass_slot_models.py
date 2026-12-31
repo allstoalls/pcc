@@ -274,6 +274,7 @@ class TupleViewMemory(TupleMemory):
         super().__init__(phase)
         self.ns.update({
             'py_obj_index_i64':self.index,
+            'py_sequence_index_i64':lambda value,before,after:self.index(value),
             'py_obj_is_slice':lambda obj:int(isinstance(self.value(obj),slice)),
             'py_obj_getattr':lambda obj,name:self.wrap(getattr(self.value(obj),name)),
             'py_tuple_getitem':self.getitem,
@@ -755,7 +756,7 @@ def test_tuple_new_keywords_belong_to_overridden_initializer():
 class CanonicalTupleMemory(SelectionMemory):
     def __init__(self,phase='copy',failure=None,warm=False):
         super().__init__(phase)
-        self.failure=failure;self.locked=False;self.installed=[]
+        self.failure=failure;self.locked=False;self.installed=[];self.noted=[]
         self.initializations=0
         if not warm:self.global_addr('pcc_type_cls_tuple').fields[0]=None
         self.ns.update({
@@ -766,6 +767,7 @@ class CanonicalTupleMemory(SelectionMemory):
             'py_func_new_bound':self.function_new,
             'py_staticmethod_new':self.staticmethod_new,
             '_allocator_describe':lambda function, root: 0,
+            'pcc_inherited_member_note':self.note,
             'py_class_write_namespace_slots':self.write_namespace,
             'py_class_add_method':self.add_method,
         })
@@ -795,6 +797,10 @@ class CanonicalTupleMemory(SelectionMemory):
         fn=self.allocate(name,abi.PY_TYPE_FUNC,'function')
         self.retain(captures);fn.fields[56]=entry;fn.fields[64]=captures
         return fn
+
+    def note(self,fn,tag,operation):
+        assert fn.alive and fn.leases>0 and tag==abi.PY_TYPE_TUPLE
+        self.noted.append((fn.value,operation))
 
     def staticmethod_new(self,fn):
         assert fn.alive and fn.leases>0
@@ -834,6 +840,9 @@ def test_canonical_tuple_class_publishes_only_completed_owned_descriptors(phase)
     assert result.alive and result is memory.global_value('pcc_type_cls_tuple')
     assert memory.initializations==1 and result.refs==2
     assert len(memory.installed)==19
+    # Every method but __new__, which has no receiver, is one of tuple's operations.
+    assert [name for name,_ in memory.noted]==[name for name in memory.installed if name!='__new__']
+    assert len({operation for _,operation in memory.noted})==18
     assert not {'__bool__','__str__','__radd__'} & set(memory.installed)
     assert result.fields[abi.PYCLASSOBJECT_N_METHODS_OFFSET]==19
     methods=result.fields[abi.PYCLASSOBJECT_METHODS_OFFSET]

@@ -32,7 +32,9 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_FLOAT,
     PY_TYPE_FUNC,
     PY_TYPE_INT,
+    PY_TYPE_LIST,
     PY_TYPE_NONE,
+    PY_TYPE_SET,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
 )
@@ -2021,6 +2023,48 @@ def _member_keywords_error(name, names, kinds, has_defaults, n: int, given: int,
     return _sig_raise_text(_sig_cat(text, _sig_lit(cstr("()"))))
 
 
+def _container_keywords_rejected(fn) -> int:
+    """1 with the TypeError for ``fn``, a method of the list, dict, set or
+    tuple that it is bound to: "list.append() takes no keyword arguments"."""
+    receiver = load_ptr(fn, 80)
+    name = load_ptr(fn, 72)
+    if ptr_is_null(receiver) or ptr_is_null(name) or is_tagged_int(receiver) != 0:
+        return 0
+    tag: int = load_i32(receiver, 8)
+    if tag != PY_TYPE_LIST and tag != PY_TYPE_DICT and tag != PY_TYPE_SET and tag != PY_TYPE_TUPLE:
+        return 0
+    # The names that CPython gives both a slot and a method.
+    both = cstr("__getitem__") if tag == PY_TYPE_LIST else cstr("__contains__")
+    if load_i8(name, 0) == 95 and tag != PY_TYPE_DICT and (tag == PY_TYPE_TUPLE or strcmp(name, both) != 0):
+        _slot_no_keywords(name)
+    else:
+        _member_no_keywords(py_obj_type_name(receiver), name)
+    return 1
+
+
+def _slot_no_keywords(name) -> None:
+    text = _sig_cat(_sig_lit(cstr("wrapper ")), _sig_lit(name))
+    _sig_raise_text(_sig_cat(text, _sig_lit(cstr("() takes no keyword arguments"))))
+
+
+def _described_keywords_rejected(fn, nargs: int) -> int:
+    """1 with the TypeError for ``fn``, a method that a builtin type describes
+    and py_native_member_owner does not name: tuple.count, str.__len__."""
+    kind: int = py_func_type_tag(fn)
+    if kind != -7 and kind != -9:
+        return 0
+    owner = py_member_owner(fn)
+    if ptr_is_null(owner) != 0:
+        return 0
+    if nargs < 1:
+        return _member_called_unbound(fn)
+    if kind == -7:
+        _slot_no_keywords(load_ptr(fn, 72))
+    else:
+        _member_no_keywords(_sig_lit(load_ptr(owner, PYCLASSOBJECT_NAME_OFFSET)), load_ptr(fn, 72))
+    return 1
+
+
 def _member_keywords_rejected(fn, nargs: int) -> int:
     """Raise "str.find() takes no keyword arguments" (or the unbound
     message) when ``fn``, or the method a bound wrapper ``fn`` holds, is a
@@ -2034,12 +2078,18 @@ def _member_keywords_rejected(fn, nargs: int) -> int:
         if ptr_is_null(owner) == 0 and ptr_is_null(name) == 0:
             _member_no_keywords(_member_owner_text(owner, fn), name)
             raised = 1
+        elif ptr_is_null(owner) != 0:
+            raised = _described_keywords_rejected(original, 1)
         py_decref(original)
         return raised
+    if _container_keywords_rejected(fn) != 0:
+        return 1
     owner = py_native_member_owner(fn)
     name = load_ptr(fn, 72)
-    if ptr_is_null(owner) or ptr_is_null(name):
+    if ptr_is_null(name):
         return 0
+    if ptr_is_null(owner):
+        return _described_keywords_rejected(fn, nargs)
     if nargs < 1 and py_native_member_is_static(fn) == 0:
         _member_unbound(owner, name)
     else:

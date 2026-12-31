@@ -1229,8 +1229,8 @@ def test_container_super_calls_preserve_bound_and_unbound_contracts(tmp_path):
         assert "@py_obj_call_vector_borrowed_roots(" in body.group()
 
 
-@pytest.mark.parametrize("index", [3, 4, 12])
-def test_super_only_splits_a_container_method_after_live_lookup(index):
+@pytest.mark.parametrize("index", [2, 3, 4, 12, -1])
+def test_super_only_splits_a_builtin_method_after_live_lookup(index):
     """Execute the real MRO search with recorded namespace and owner operations."""
     from pcc.runtime.py import py_abi_constants as abi
     from tests.python.runtime_body_model import load_functions
@@ -1238,8 +1238,11 @@ def test_super_only_splits_a_container_method_after_live_lookup(index):
     receiver, source, start, middle, builtin = (object() for _ in range(5))
     mro = (start, source, middle, builtin)
     member, wrapped, override = (object() for _ in range(3))
-    owned, bound, released = [], [], []
+    owned, bound, released, searched = [], [], [], []
     attrs = {}
+    records = {}
+    if index < 0:
+        attrs[builtin] = {"action": member}  # str's and the numbers' own attributes
 
     def read(obj, offset):
         if offset == abi.PYCLASSOBJECT_N_MRO_OFFSET:
@@ -1252,6 +1255,10 @@ def test_super_only_splits_a_container_method_after_live_lookup(index):
         bound.append((function, obj, name))
         return wrapped
 
+    def entries(owner, create):
+        searched.append(owner)
+        return attrs.get(owner)
+
     ns = {
         "null": lambda: None, "ptr_is_null": lambda x: x is None,
         "ptr_eq": lambda x, y: x is y, "cstr": lambda x: x,
@@ -1259,32 +1266,44 @@ def test_super_only_splits_a_container_method_after_live_lookup(index):
         "store_ptr": lambda slot, offset, value: slot.__setitem__(0, value),
         "_super_own_function": lambda *args: None, "_super_c_start": lambda *args: None,
         "_super_start_type": lambda obj, cls: start, "_ptr_is_class": lambda obj: obj in mro,
+        "_special_native_instance": lambda obj: obj is receiver, "_class_attr_cache_epoch": lambda: 1,
+        "_ATTR_RES_SUPER_MEMBER": 14, "ptr_to_int": lambda value: value, "_attr_res_hold": lambda found: found,
+        "_attr_res_find": lambda place, name, kind: records.get((place, name, kind)),
+        "_attr_res_store": lambda place, name, kind, value, epoch: records.__setitem__((place, name, kind), value),
         "load_i32": read, "load_ptr": lambda obj, offset: mro,
-        "ptr_add": lambda items, offset: items[offset // abi.C_POINTER_SIZE],
+        "ptr_add": lambda items, offset: start if items is receiver else items[offset // abi.C_POINTER_SIZE],
         "pcc_gc_load_ptr": lambda obj, value: value, "global_load_ptr": lambda name: None,
         "pcc_cached_name_key": lambda name: name, "py_err_occurred": lambda: False,
-        "py_class_attrs_dict": lambda owner, create: attrs.get(owner),
-        "py_dict_get": lambda mapping, key: mapping[key],
+        "py_class_attrs_dict": entries, "py_dict_get": lambda mapping, key: mapping.get(key),
         "_builtin_base_names": lambda cls: ("action",) if cls is builtin else None,
         "_names_contain": lambda table, name: name in table,
-        "py_builtin_type_class_tag": lambda cls: -1, "_builtin_namespace_index": lambda cls: index,
+        "py_builtin_type_class_tag": lambda cls: abi.PY_TYPE_STR if cls is builtin and index < 0 else -1,
+        "_builtin_namespace_index": lambda cls: index,
         "_builtin_namespace_get": lambda kind, name: member, "_function_binds_instance": lambda fn: True,
         "py_instance_bind_method": bind, "py_incref": owned.append, "py_decref": released.append,
     }
     module = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class_members.py"
-    load_functions(module, {"py_super_method", "py_super_getattr", "_super_lookup", "_super_mro_index"},
+    load_functions(module, {"py_super_method", "py_super_getattr", "_super_lookup", "_super_mro_index",
+                            "_super_known_member", "_super_place", "_keeps_builtin_value"},
                    ns, local_helpers=False)
     slot = [None]
     assert ns["py_super_method"](source, receiver, "action", None, slot) is member
     assert slot == [receiver] and owned == [receiver] and not bound and not released
+    # The next call from the same class answers without a search, for its own instance.
+    assert searched == [middle, builtin] and list(records.values()) == [member]
+    assert ns["py_super_method"](source, receiver, "action", None, slot) is member
+    assert slot == [receiver] and owned == [receiver, receiver] and searched == [middle, builtin]
+    owned.pop()
+    # super(source, cls) binds nothing and leaves no record.
     assert ns["py_super_method"](source, start, "action", None, slot) is member
-    assert slot == [None] and owned == [receiver] and not bound
+    assert slot == [None] and owned == [receiver] and not bound and len(records) == 1
     assert ns["py_super_getattr"](start, source, receiver, "action") is wrapped
     assert bound == [(member, receiver, "action")] and released == [member]
     attrs[middle] = {"action": override}
+    records.clear()  # a class changed
     assert ns["py_super_method"](source, receiver, "action", None, slot) is wrapped
     assert slot == [None] and owned == [receiver]
-    assert bound[-1] == (override, receiver, "action") and released == [member, override]
+    assert bound[-1] == (override, receiver, "action") and released == [member, override] and not records
 
 
 @pytest.mark.parametrize("name", sorted(_PROGRAMS))

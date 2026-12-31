@@ -159,6 +159,7 @@ pcc_str_member_direct = extern("pcc_str_member_direct", (c_int64, c_ptr, c_ptr, 
 py_str_member_receiver_call = extern("py_str_member_receiver_call", (c_int64, c_ptr, c_ptr), c_ptr)
 py_str_member_takes_receiver = extern("py_str_member_takes_receiver", (c_int64,), c_int64)
 py_func_set_vector_entry = extern("py_func_set_vector_entry", (c_ptr, c_ptr), c_void)
+pcc_inherited_member_note = extern("pcc_inherited_member_note", (c_ptr, c_int64, c_int64), c_void)
 py_str_member_name = extern("py_str_member_name", (c_int64,), c_ptr)
 py_str_member_signature = extern("py_str_member_signature", (c_int64,), c_ptr)
 py_str_member_is_slot = extern("py_str_member_is_slot", (c_int64,), c_int64)
@@ -237,6 +238,7 @@ py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_i
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 _super_append = extern("pcc_class_super_append", (c_ptr, c_int64, c_ptr), c_int64)
+_member_decimal = extern("pcc_class_member_decimal", (c_ptr, c_int64), c_ptr)
 _super_raise_message = extern("pcc_class_super_raise_message", (c_int64, c_ptr, c_int64), c_ptr)
 _object_decimal_append = extern("pcc_class_object_decimal_append", (c_ptr, c_int64, c_int64), c_int64)
 _object_call_args = extern("pcc_class_object_call_args", (c_ptr, c_ptr), c_void)
@@ -536,6 +538,7 @@ def _str_type_install_method(slots, tokens, operation: int) -> int:
         return -1
     if ptr_is_null(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("string descriptor allocation failed"))
+    pcc_inherited_member_note(load_ptr(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE), PY_TYPE_STR, operation)
     if py_class_write_namespace_slots(ptr_add(slots, _STR_TYPE_CLASS * C_POINTER_SIZE), name,
             ptr_add(slots, _STR_TYPE_FUNCTION * C_POINTER_SIZE), 0) != 0:
         return -1
@@ -1865,7 +1868,18 @@ def _list_sort_keywords(slots, tokens) -> int:
 def _list_sort_body(slots, tokens) -> int:
     args = load_ptr(slots, _LIST_SORT_ARGS * C_POINTER_SIZE)
     if ptr_is_null(args) == 0 and is_tagged_int(args) == 0:
-        if load_i32(args, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_TUPLE and py_tuple_len(args) != 0:
+        given: int = 0
+        if load_i32(args, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_TUPLE:
+            given = py_tuple_len(args)
+        if given > 2:
+            parts = stack_alloc(3 * C_POINTER_SIZE)
+            number = stack_alloc(24)
+            store_ptr(parts, 0, cstr("sort() takes at most 2 arguments ("))
+            store_ptr(parts, C_POINTER_SIZE, _member_decimal(number, given))
+            store_ptr(parts, 2 * C_POINTER_SIZE, cstr(" given)"))
+            _super_raise_message(3, parts, 3)
+            return -1
+        if given != 0:
             py_raise_owned(py_exc_new(3, cstr("sort() takes no positional arguments")))
             return -1
     reverse: int = _list_sort_keywords(slots, tokens)

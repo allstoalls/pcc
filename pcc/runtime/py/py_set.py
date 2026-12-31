@@ -78,6 +78,9 @@ from pcc.unsafe import (
 
 py_incref            = extern("py_incref",            (c_ptr,),                     c_void)
 py_decref            = extern("py_decref",            (c_ptr,),                     c_void)
+pcc_bound_method_name = extern("pcc_bound_method_name", (c_int64,), c_ptr)
+pcc_class_member_arity = extern(
+    "pcc_class_member_arity", (c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_int64, c_int64), c_int64)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
 pcc_gc_scheduler_root_register_handle = extern(
     "pcc_gc_scheduler_root_register_handle", (c_ptr,), c_ptr
@@ -1632,11 +1635,17 @@ def _set_call_apply(slots, tokens, target: int, source: int, mode: int, match: i
     return 1 if py_err_occurred() == 0 else 0
 
 
+def _set_call_arity_error(slots, method: int, given: int, keywords: int) -> None:
+    if py_err_occurred() == 0:
+        owner = cstr("frozenset") if _set_is_frozen(_set_call_load(slots, 0)) != 0 else cstr("set")
+        pcc_class_member_arity(owner, null(), pcc_bound_method_name(50 + method), 1, 1, given, keywords)
+
+
 def _set_call_algebra(slots, tokens, method: int) -> int:
     kwargs = _set_call_load(slots, 2)
     if ptr_is_null(kwargs) == 0 and ptr_eq(kwargs, global_load_ptr("py_None")) == 0:
         if py_dict_len(kwargs) != 0:
-            _set_call_error(3, cstr("set methods take no keyword arguments"))
+            _set_call_arity_error(slots, method, 1, 1)
             return 0
     args = _set_call_load(slots, 1)
     count: int = load_i64(args, PYTUPLEOBJECT_LEN_OFFSET)
@@ -1644,7 +1653,7 @@ def _set_call_algebra(slots, tokens, method: int) -> int:
         _set_call_error(7, cstr("unknown set algebra method"))
         return 0
     if method >= 6 and count != 1:
-        _set_call_error(3, cstr("set symmetric difference takes exactly one argument"))
+        _set_call_arity_error(slots, method, count, 0)
         return 0
     if not _ptr_is_set(_set_call_load(slots, 0)):
         _set_call_error(3, cstr("set method requires a set receiver"))

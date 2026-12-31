@@ -141,9 +141,13 @@ class MethodCallFallbackLoweringMixin:
 
                 self.builder.position_at_end(generic)
                 if descriptor is None:
-                    self._emit_slot_call_object(
-                        expr, "numeric.method.custom", receiver_slot=receiver, result_slot=output,
-                    )
+                    positional, keywords = self._slot_call_split_operands(expr)
+                    self._release_slot_call_roots(self._emit_slot_generic_method_call(
+                        receiver, attr.name, attr.span, positional, keywords, output,
+                        tuple(roots), target, "numeric.method.custom", expr.span,
+                    ))
+                    self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
+                    self._cpy_operand_cleanup_block = self._try_err_block
                 else:
                     # Only canonical, unshadowed builtin descriptors arrive here.
                     # The original receiver root also owns the fallback argument.

@@ -28,6 +28,19 @@ def test_changed_source_rejected(tmp_path,old,new):
     with pytest.raises(ValueError):source.translate(tmp_path)
 
 
+@pytest.mark.parametrize('name,old,new',[
+    ('py_class_create.py','load_ptr(callable_slot, 0), receiver_slot, sources, count, result_slot))\n            if direct <= 0:\n',
+     'load_ptr(callable_slot, 0), receiver_slot, sources, count, result_slot))\n            if direct < 0:\n'),
+    ('py_inherited_members.py','(given > 2 or ptr_is_null(load_ptr(method, _FUNC_SELF_OFFSET)) == 0',
+     '(given > 2'),
+])
+def test_changed_member_call_rejected(tmp_path,name,old,new):
+    for file in source.PINS:shutil.copy2(source.ROOT/file,tmp_path/file)
+    path=tmp_path/name;text=path.read_text();assert old in text
+    path.write_text(text.replace(old,new,1))
+    with pytest.raises(ValueError):source.translate(tmp_path)
+
+
 def test_independent(tmp_path):
     certificate=tmp_path/'numeric-roots.cert'
     subprocess.run([sys.executable,'-m','pcc.proof','export',str(certificate),

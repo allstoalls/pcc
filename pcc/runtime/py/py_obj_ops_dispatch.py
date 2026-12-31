@@ -438,6 +438,8 @@ PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr
 pcc_capi_cext_object_setattr = extern(
     "pcc_capi_cext_object_setattr", (c_ptr, c_ptr, c_ptr), c_int64
 )
+pcc_class_member_arity = extern(
+    "pcc_class_member_arity", (c_ptr, c_ptr, c_ptr, c_int64, c_int64, c_int64, c_int64), c_int64)
 pcc_class_super_raise_message = extern("pcc_class_super_raise_message", (c_int64, c_ptr, c_int64), c_ptr)
 pcc_capi_cext_object_getitem = extern(
     "pcc_capi_cext_object_getitem", (c_ptr, c_ptr), c_ptr
@@ -5272,8 +5274,7 @@ def _py_list_pop_bound_entry(captures, args):
                 nargs = py_tuple_len(args)
     if nargs > 1:
         py_decref(lst)
-        exc = py_exc_new(3, cstr("list.pop expected at most 1 argument"))
-        py_raise_owned(exc)
+        _bound_method_arity_error(32, 2, 0, 1, nargs)
         return null()
     idx: int = -1
     if nargs == 1:
@@ -5281,7 +5282,7 @@ def _py_list_pop_bound_entry(captures, args):
         if ptr_is_null(idx_obj) != 0:
             py_decref(lst)
             return null()
-        idx = py_int_value_i64(idx_obj)
+        idx = py_obj_index_i64(idx_obj)
         py_decref(idx_obj)
         if py_err_occurred() != 0:
             py_decref(lst)
@@ -5300,15 +5301,9 @@ def _py_dict_pop_bound_entry(captures, args):
         if is_tagged_int(args) == 0:
             if load_i32(args, 8) == PY_TYPE_TUPLE:  # PY_TYPE_TUPLE
                 nargs = py_tuple_len(args)
-    if nargs < 1:
+    if nargs < 1 or nargs > 2:
         py_decref(d)
-        exc = py_exc_new(3, cstr("dict.pop expected at least 1 argument"))
-        py_raise_owned(exc)
-        return null()
-    if nargs > 2:
-        py_decref(d)
-        exc = py_exc_new(3, cstr("dict.pop expected at most 2 arguments"))
-        py_raise_owned(exc)
+        _bound_method_arity_error(32, 2, 1, 2, nargs)
         return null()
     key = py_tuple_get(args, 0)
     if ptr_is_null(key) != 0:
@@ -5338,8 +5333,7 @@ def _py_set_pop_bound_entry(captures, args):
     if status == 0:
         actual = load_ptr(slots, _BOUND_LIST_INPUT1 * C_POINTER_SIZE)
         if ptr_is_null(actual) == 0 and is_tagged_int(actual) == 0 and load_i32(actual, 8) == PY_TYPE_TUPLE:
-            if py_tuple_len(actual) != 0:
-                py_raise_owned(py_exc_new(3, cstr("set.pop expected no arguments")))
+            if pcc_class_member_arity(cstr("set"), null(), cstr("pop"), 1, 0, py_tuple_len(actual), 0) != 0:
                 status = -1
     if status == 0:
         store_ptr(slots, _BOUND_LIST_VALUE * C_POINTER_SIZE,
@@ -5568,6 +5562,7 @@ def _bound_method_operation(tag: int, name) -> int:
     return 0
 
 
+@c_abi_export("pcc_bound_method_name")
 def _bound_method_name(operation: int):
     if operation == _BOUND_METHOD_FUNCTION_GET:
         return cstr("__get__")
@@ -6169,66 +6164,35 @@ def _py_bound_method(o, operation: int):
 
 
 def _unbound_type_name(tag: int):
-    if tag == PY_TYPE_LIST:
-        return cstr("list")
-    if tag == PY_TYPE_SET:
-        return cstr("set")
-    if tag == -6:
-        return cstr("frozenset")
-    if tag == PY_TYPE_BYTEARRAY:
-        return cstr("bytearray")
     if tag == PY_TYPE_FUNC:
         return cstr("function")
     if tag == -5:
         return cstr("method")
     if tag == -7:
         return cstr("wrapper_descriptor")
-    if tag == -9:
-        return cstr("method_descriptor")
-    return cstr("bytes")
+    return cstr("method_descriptor")
 
 
-def _raise_unbound_method_error(tag: int, operation: int, receiver) -> None:
-    """CPython's method-descriptor TypeErrors: no receiver, or a receiver of
-    another type ("descriptor 'intersection' for 'set' objects doesn't apply
-    to a 'list' object"). ``__get__`` is a slot wrapper, whose texts
-    differ."""
+def _raise_unbound_get_error(tag: int, receiver) -> None:
+    """CPython's TypeErrors of ``__get__`` read from a function type: no
+    receiver, or a receiver of another type."""
     type_name = _unbound_type_name(tag)
-    method_name = _bound_method_name(operation)
-    slot: int = 1 if operation == _BOUND_METHOD_FUNCTION_GET else 0
     other = cstr("")
     if ptr_is_null(receiver) == 0:
         other = _obj_type_name_cstr(receiver)
-    buf = malloc(strlen(type_name) + strlen(method_name) + strlen(other) + 80)
+    buf = malloc(strlen(type_name) + strlen(other) + 80)
     if ptr_is_null(buf) != 0:
         py_raise_owned(py_exc_new(3, cstr("unbound method called with a wrong receiver")))
         return
-    pos: int = 0
-    if slot != 0:
-        pos = _cstr_append(buf, pos, cstr("descriptor '"))
-        pos = _cstr_append(buf, pos, method_name)
-        pos = _cstr_append(buf, pos, cstr("' of '") if ptr_is_null(receiver) != 0 else cstr("' requires a '"))
-        pos = _cstr_append(buf, pos, type_name)
-        if ptr_is_null(receiver) != 0:
-            pos = _cstr_append(buf, pos, cstr("' object needs an argument"))
-        else:
-            pos = _cstr_append(buf, pos, cstr("' object but received a '"))
-            pos = _cstr_append(buf, pos, other)
-            pos = _cstr_append(buf, pos, cstr("'"))
-    elif ptr_is_null(receiver) != 0:
-        pos = _cstr_append(buf, pos, cstr("unbound method "))
-        pos = _cstr_append(buf, pos, type_name)
-        pos = _cstr_append(buf, pos, cstr("."))
-        pos = _cstr_append(buf, pos, method_name)
-        pos = _cstr_append(buf, pos, cstr("() needs an argument"))
+    pos: int = _cstr_append(buf, 0, cstr("descriptor '__get__'"))
+    pos = _cstr_append(buf, pos, cstr(" of '") if ptr_is_null(receiver) != 0 else cstr(" requires a '"))
+    pos = _cstr_append(buf, pos, type_name)
+    if ptr_is_null(receiver) != 0:
+        pos = _cstr_append(buf, pos, cstr("' object needs an argument"))
     else:
-        pos = _cstr_append(buf, pos, cstr("descriptor '"))
-        pos = _cstr_append(buf, pos, method_name)
-        pos = _cstr_append(buf, pos, cstr("' for '"))
-        pos = _cstr_append(buf, pos, type_name)
-        pos = _cstr_append(buf, pos, cstr("' objects doesn't apply to a '"))
+        pos = _cstr_append(buf, pos, cstr("' object but received a '"))
         pos = _cstr_append(buf, pos, other)
-        pos = _cstr_append(buf, pos, cstr("' object"))
+        pos = _cstr_append(buf, pos, cstr("'"))
     store_i8(buf, pos, 0)
     py_raise_owned(py_exc_new(3, buf))
     free(buf)
@@ -6236,41 +6200,25 @@ def _raise_unbound_method_error(tag: int, operation: int, receiver) -> None:
 
 @c_abi_export("pcc_unbound_method_entry")
 def _py_unbound_method_entry(captures, args):
-    # ``set.intersection(a, *rest)``: the builtin type's method descriptor.
-    # The first argument must be an instance of that builtin type; its bound
-    # method is then called with the remaining arguments.
+    # ``types.FunctionType.__get__(f, obj)``: the first argument must be of
+    # that function type; its bound method is then called with the rest.
     tag: int = py_int_value_i64(py_tuple_get(captures, 0))
     operation: int = py_int_value_i64(py_tuple_get(captures, 1))
     count: int = py_tuple_len(args)
     if count <= 0:
-        _raise_unbound_method_error(tag, operation, null())
+        _raise_unbound_get_error(tag, null())
         return null()
     receiver = py_tuple_get(args, 0)
     if ptr_is_null(receiver) != 0:
         return null()
     receiver_tag: int = -1
-    if is_tagged_int(receiver) == 0:
-        receiver_tag = load_i32(receiver, 8)  # the header type tag
-        if receiver_tag == PY_TYPE_SET and py_set_is_frozen(receiver) != 0:
-            receiver_tag = -6  # frozenset's descriptors take only frozensets
-        elif receiver_tag == PY_TYPE_FUNC:
-            receiver_tag = _func_type_tag(receiver)
-    if receiver_tag != tag and (tag == PY_TYPE_LIST or tag == PY_TYPE_SET or tag == -6):
-        # A subclass instance: act on the container it holds, past an override.
-        held = py_container_subclass_storage(receiver, tag)
-        if ptr_is_null(held) == 0:
-            py_incref(held)
-            py_decref(receiver)
-            receiver = held
-            receiver_tag = tag
+    if is_tagged_int(receiver) == 0 and load_i32(receiver, 8) == PY_TYPE_FUNC:
+        receiver_tag = _func_type_tag(receiver)
     if receiver_tag != tag:
-        _raise_unbound_method_error(tag, operation, receiver)
+        _raise_unbound_get_error(tag, receiver)
         py_decref(receiver)
         return null()
-    if operation == _BOUND_METHOD_FUNCTION_GET:
-        bound = py_obj_getattr(receiver, _bound_method_name(operation))
-    else:
-        bound = _py_bound_method(receiver, operation)
+    bound = py_obj_getattr(receiver, _bound_method_name(operation))
     py_decref(receiver)
     if ptr_is_null(bound) != 0:
         return null()
@@ -6291,33 +6239,19 @@ def _py_unbound_method_entry(captures, args):
 
 
 def _builtin_type_unbound_method(cls, name):
-    """A builtin container type's method is its unbound descriptor
-    (``set.intersection``), for the methods its instances bind; NULL
-    without an error otherwise."""
-    # dict and the descriptor types serve their methods from their own native
-    # namespaces (py_class_getattr).
+    """A function type's ``__call__`` or ``__get__`` as its own descriptor;
+    NULL without an error otherwise."""
+    # The other builtin types serve every method from their namespaces
+    # (py_class_getattr).
     builtin_tag: int = py_builtin_type_class_tag(cls)
-    descriptor_tag: int = builtin_tag
-    if builtin_tag == -6:
-        # frozenset's methods are set's read-only ones; the descriptor keeps
-        # -6, so it takes only frozenset receivers.
-        if _set_mutator_name(name) != 0:
-            return null()
-        builtin_tag = PY_TYPE_SET
-    operation: int = 0
     if ((builtin_tag == PY_TYPE_FUNC or builtin_tag == -4 or builtin_tag == -5
             or builtin_tag == -7 or builtin_tag == -8 or builtin_tag == -9)
             and strcmp(name, cstr("__call__")) == 0):
         return py_function_call_member()
-    if builtin_tag == PY_TYPE_FUNC or builtin_tag == -5 or builtin_tag == -7 or builtin_tag == -9:
-        if strcmp(name, cstr("__get__")) == 0:
-            operation = _BOUND_METHOD_FUNCTION_GET
-    elif builtin_tag == PY_TYPE_LIST or builtin_tag == PY_TYPE_SET:
-        # bytes and bytearray, too, keep every method in their namespaces.
-        operation = _bound_method_operation(builtin_tag, name)
-    if operation == 0:
-        return null()
-    return _py_unbound_method(descriptor_tag, operation)
+    if ((builtin_tag == PY_TYPE_FUNC or builtin_tag == -5 or builtin_tag == -7 or builtin_tag == -9)
+            and strcmp(name, cstr("__get__")) == 0):
+        return _py_unbound_method(builtin_tag, _BOUND_METHOD_FUNCTION_GET)
+    return null()
 
 
 def _py_unbound_method(tag: int, operation: int):
@@ -7659,8 +7593,8 @@ def py_obj_getattr_maybe(o, name):
     if _is_instance_tag(tag) != 0:
         return py_instance_getattr(o, name)
     if tag == PY_TYPE_CLASS:  # PY_TYPE_CLASS
-        # A builtin container type's method descriptors (set.union), as
-        # py_obj_getattr finds them: hasattr must agree with getattr.
+        # A function type's own descriptors, as py_obj_getattr finds them:
+        # hasattr must agree with getattr.
         unbound = _builtin_type_unbound_method(o, name)
         if ptr_is_null(unbound) == 0 or py_err_occurred() != 0:
             return unbound

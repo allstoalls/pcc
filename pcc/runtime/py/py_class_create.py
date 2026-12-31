@@ -217,6 +217,8 @@ py_func_try_vector_call_named_roots = extern(
 )
 py_class_call_borrowed_roots = extern("py_class_call_borrowed_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 pcc_container_method_call_roots = extern("pcc_container_method_call_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
+pcc_inherited_member_call_roots = extern(
+    "pcc_inherited_member_call_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 pcc_number_new_roots = extern("pcc_number_new_roots", (c_ptr, c_ptr, c_ptr), c_int64)
 py_instance_call_borrowed_roots = extern(
     "py_instance_call_borrowed_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64
@@ -3212,6 +3214,10 @@ def py_obj_call_method(method, self_obj, args):
     n: int = 0
     if ptr_is_null(args) == 0:
         n = py_tuple_len(args)
+    if n <= _INHERITED_MEMBER_ARGUMENTS and py_err_occurred() == 0:
+        result = _call_inherited_member(method, self_obj, args, n, handled)
+        if load_i64(handled, 0) != 0:
+            return result
     full_args = py_tuple_new(n + 1)
     if ptr_is_null(full_args) != 0:
         return _class_require_result(
@@ -3230,6 +3236,27 @@ def py_obj_call_method(method, self_obj, args):
     out = py_func_call_kwargs(method, full_args, null())
     py_decref(full_args)
     return out
+
+
+# More arguments than any member takes that pcc_inherited_member_call_roots calls.
+_INHERITED_MEMBER_ARGUMENTS = 2
+
+
+def _call_inherited_member(method, self_obj, args, n: int, handled):
+    """py_obj_call_method for a builtin type's member that the class of
+    ``self_obj`` inherits. ``handled`` stays 0 when nothing has happened."""
+    words = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(words, 0, self_obj)
+    store_ptr(words, C_POINTER_SIZE, null())
+    sources = stack_alloc(_INHERITED_MEMBER_ARGUMENTS * C_POINTER_SIZE)
+    index: int = 0
+    while index < n:
+        store_ptr(sources, index * C_POINTER_SIZE, ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET + index * C_POINTER_SIZE))
+        index = index + 1
+    status: int = int(pcc_inherited_member_call_roots(method, words, sources, i64(n), ptr_add(words, C_POINTER_SIZE)))
+    if status <= 0:
+        store_i64(handled, 0, 1)
+    return null() if status != 0 else load_ptr(words, C_POINTER_SIZE)
 
 
 @c_abi_export("py_obj_call_loaded_method")
@@ -3282,6 +3309,9 @@ def py_obj_call_value_roots(callable_slot, sources, count: i64, result_slot) -> 
                 return i64(direct)
         elif _is_function(load_ptr(callable_slot, 0)) != 0:
             direct = int(pcc_container_method_call_roots(load_ptr(callable_slot, 0), sources, count, result_slot))
+            if direct <= 0:
+                return i64(direct)
+            direct = int(pcc_inherited_member_call_roots(load_ptr(callable_slot, 0), null(), sources, count, result_slot))
             if direct <= 0:
                 return i64(direct)
         else:
@@ -3339,9 +3369,13 @@ def py_obj_call_loaded_method_owned_roots(method_slot, receiver_slot, sources, c
             if ptr_is_null(result) != 0 or pcc_gc_publish_owned_root(result_slot) != 0:
                 return i64(-1)
             return i64(0)
+        direct: int = int(pcc_inherited_member_call_roots(
+            load_ptr(method_slot, 0), null() if ptr_is_null(receiver) != 0 else receiver_slot, sources, count, result_slot))
+        if direct <= 0:
+            return i64(direct)
         # A class that a module or another class names, as `module.Class(...)`.
         if ptr_is_null(receiver) != 0 and _is_class_object(load_ptr(method_slot, 0)) != 0:
-            direct: int = py_class_call_borrowed_roots(load_ptr(method_slot, 0), sources, count, result_slot)
+            direct = py_class_call_borrowed_roots(load_ptr(method_slot, 0), sources, count, result_slot)
             if direct <= 0:
                 return i64(direct)
     args = stack_alloc(2 * C_POINTER_SIZE)
@@ -3416,11 +3450,17 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
             if ptr_is_null(result) != 0 or pcc_gc_publish_owned_root(result_slot) != 0:
                 return i64(-1)
             return i64(0)
-        if has_receiver == 0 and _is_class_object(load_ptr(callable_slot, 0)) != 0:
-            direct: int = py_class_call_borrowed_roots(load_ptr(callable_slot, 0), sources, count, result_slot)
+        direct: int = 1
+        if has_receiver != 0:
+            direct = int(pcc_inherited_member_call_roots(
+                load_ptr(callable_slot, 0), receiver_slot, sources, count, result_slot))
             if direct <= 0:
                 return i64(direct)
-        elif has_receiver == 0 and _is_function(load_ptr(callable_slot, 0)) != 0:
+        elif _is_class_object(load_ptr(callable_slot, 0)) != 0:
+            direct = py_class_call_borrowed_roots(load_ptr(callable_slot, 0), sources, count, result_slot)
+            if direct <= 0:
+                return i64(direct)
+        elif _is_function(load_ptr(callable_slot, 0)) != 0:
             method = load_ptr(callable_slot, 0)
             if count == 2 and (load_i32(method, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_FUNC_NATIVE_MEMBER) != 0:
                 direct = int(pcc_number_new_roots(method, sources, result_slot))
@@ -3429,7 +3469,10 @@ def py_obj_call_vector_borrowed_roots(callable_slot, receiver_slot, sources, cou
             direct = int(pcc_container_method_call_roots(load_ptr(callable_slot, 0), sources, count, result_slot))
             if direct <= 0:
                 return i64(direct)
-        elif has_receiver == 0:
+            direct = int(pcc_inherited_member_call_roots(load_ptr(callable_slot, 0), null(), sources, count, result_slot))
+            if direct <= 0:
+                return i64(direct)
+        else:
             direct = py_instance_call_borrowed_roots(load_ptr(callable_slot, 0), sources, count, result_slot)
             if direct <= 0:
                 return i64(direct)

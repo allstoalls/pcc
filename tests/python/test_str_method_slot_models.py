@@ -60,6 +60,7 @@ class StringMemory(Memory):
         self.primitive_calls = []
         self.vector_names = set()
         self.slot_names = set()
+        self.member_notes = []
         self.events = []
         self.ns.update(vars(abi))
         self.ns.update(c_ptr=object, c_int64=int, c_int32=int, c_void=object)
@@ -71,7 +72,7 @@ class StringMemory(Memory):
             "wrapping_mul_i64":lambda a,b:((a*b+(1<<63))&((1<<64)-1))-(1<<63),
             "load_i32":lambda ptr, offset:self.read(ptr,offset) or 0,
             "atomic_load_i64":lambda ptr, offset, order:self.read(ptr,offset) or 0,
-            "atomic_cas_i64":self.exchange, "i64":int, "py_func_set_vector_entry":self.vector_entry,
+            "atomic_cas_i64":self.exchange, "i64":int, "py_func_set_vector_entry":self.vector_entry, "pcc_inherited_member_note":self.member_note,
             "load_i8":self.byte, "_strs_eq":lambda a,b:int(a==b),
             "_memcmp":self.memcmp, "_memchr":self.memchr, "ptr_to_int":self.pointer_address,
             "global_addr":self.global_addr, "global_load_ptr":self.global_value,
@@ -157,6 +158,10 @@ class StringMemory(Memory):
                 table.fields[abi.PYTUPLEOBJECT_ITEMS_OFFSET + index * 8] = kind
             result.fields[abi.PYTUPLEOBJECT_ITEMS_OFFSET + 2 * 8] = table
         return result
+
+    def member_note(self, function, tag, operation):
+        assert function.alive and function.leases > 0 and tag == abi.PY_TYPE_STR
+        self.member_notes.append((str(function.fields[72]), operation))
 
     def vector_entry(self, function, descriptor):
         entry = self.read(descriptor,0)
@@ -612,6 +617,7 @@ def test_canonical_string_class_owns_supported_method_family(phase):
     assert mem.initializations == 1
     assert {"upper", "strip", "split", "splitlines", "istitle"} <= mem.vector_names
     assert not {"count", "replace", "join", "__len__"} & mem.vector_names
+    assert mem.member_notes == [("count",0),("startswith",1),("endswith",2),("find",3),("__len__",4)]
     # The first five have entries of their own, and a member with *args or
     # **kwargs keeps the tuple of its arguments.
     assert mem.slot_names == set(mem.installed[5:]) - {"format"}

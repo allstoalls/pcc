@@ -72,10 +72,62 @@ def counting(count: int) -> int:
     return sum(counts.values()) + sum(groups.values())
 
 
+def methods(count: int) -> int:
+    table = _Table(_TABLE)
+    items = _Items(_NUMBERS)
+    names = _Names()
+    total = 0
+    for i in range(count):
+        key = i % 32
+        total += table.get(key, 1) + _PAIR.index(key % 16) + items.pop()
+        items.append(key)
+        names.add(key % 7)
+    return total + len(names) + len(table.keys())
+
+
+class _Log(list):
+    def append(self, item):
+        super().append(item)
+
+    def pop(self):
+        return super().pop()
+
+
+class _Defaults(dict):
+    def get(self, key, default=5):
+        return super().get(key, default)
+
+    def __setitem__(self, key, value):
+        super().__setitem__(key, value)
+
+
+def extended_methods(count: int) -> int:
+    log = _Log()
+    defaults = _Defaults()
+    total = 0
+    for i in range(count):
+        log.append(i % 16)
+        defaults[i % 16] = i % 8
+        total += log.pop() + defaults.get(i % 32)
+    return total + len(log) + len(defaults)
+
+
+def methods_of_the_type(count: int) -> int:
+    items = _Items(_NUMBERS)
+    total = 0
+    for i in range(count):
+        list.append(items, i % 16)
+        total += list.pop(items) + dict.get(_TABLE, i % 32, 1)
+    return total + len(items)
+
+
 CASES = {
     "core.classes.inherited-subscript": (subscripts, 1440),
     "core.classes.inherited-store": (stores, 304),
     "core.classes.inherited-membership": (membership, 64),
     "core.classes.inherited-addition": (addition, 672),
     "core.classes.inherited-counting": (counting, 128),
+    "core.classes.inherited-methods": (methods, 1751),
+    "core.classes.extended-inherited-methods": (extended_methods, 768),
+    "core.classes.methods-of-the-builtin-type": (methods_of_the_type, 768),
 }

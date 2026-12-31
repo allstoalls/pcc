@@ -58,6 +58,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_EXC,
     PY_TYPE_FUNC,
     PY_TYPE_INSTANCE,
+    PY_TYPE_FLOAT,
     PY_TYPE_INT,
     PY_TYPE_LIST,
     PY_TYPE_PROPERTY,
@@ -242,6 +243,7 @@ py_set_is_frozen = extern("py_set_is_frozen", (c_ptr,), c_int64)
 _class_mro_holds = extern("pcc_class_mro_holds", (c_ptr, c_ptr), c_int64)
 py_set_clear = extern("py_set_clear", (c_ptr,), c_void)
 
+pcc_inherited_members_note = extern("pcc_inherited_members_note", (c_ptr, c_int64), c_int64)
 # list.sort through a method object (defined below), called with raw slots.
 _list_sort_call_abi = extern("py_list_sort_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
@@ -2412,6 +2414,7 @@ def _member_decimal(buf, value: int):
     return buf
 
 
+@c_abi_export("pcc_class_member_arity")
 def _member_arity(owner, receiver, name, kind: int, expected: int, given: int,
                   keywords: int) -> int:
     """0 when a member call fits; else raise CPython's TypeError and return -1.
@@ -3024,6 +3027,12 @@ def _dict_copy_of(storage):
     return fresh
 
 
+@c_abi_export("pcc_dict_copy_of_receiver")
+def _dict_copy_of_receiver(receiver, storage):
+    """dict.copy of ``receiver``, which is the dict ``storage`` or keeps it."""
+    return _dict_copy_of(_dict_merge_source(receiver, storage))
+
+
 def _dict_union(args, name, reflected: int):
     # dict_or / dict_ror: a new exact dict, the left operand's items first.
     slots = stack_alloc(3 * C_POINTER_SIZE)
@@ -3150,7 +3159,7 @@ def _dict_popitem_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     storage = _dict_member_storage(load_ptr(slots, 0), 1, cstr("popitem"))
     if ptr_is_null(storage) == 0 and _member_call_check(slots, cstr("dict"), cstr("popitem"), 1, 0) == 0:
         if py_dict_len(storage) == 0:
-            py_raise_owned(py_exc_new_with_value(4, py_str_new(cstr("popitem(): dictionary is empty"), 29)))
+            py_raise_owned(py_exc_new_with_value(4, py_str_new(cstr("popitem(): dictionary is empty"), 30)))
         else:
             result = py_dict_popitem(storage)
     _object_call_release(slots)
@@ -3201,7 +3210,7 @@ def _dict_copy_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     result = null()
     storage = _dict_member_storage(load_ptr(slots, 0), 1, cstr("copy"))
     if ptr_is_null(storage) == 0 and _member_call_check(slots, cstr("dict"), cstr("copy"), 1, 0) == 0:
-        result = _dict_copy_of(_dict_merge_source(load_ptr(slots, 0), storage))
+        result = _dict_copy_of_receiver(load_ptr(slots, 0), storage)
     _object_call_release(slots)
     return result
 
@@ -3347,6 +3356,14 @@ def _builtin_namespace_build(index: int):
         py_decref(captures)
     if ptr_is_null(cls_captures) == 0:
         py_decref(cls_captures)
+    if status == 0 and index == 2:
+        status = pcc_inherited_members_note(namespace, PY_TYPE_DICT)
+    elif status == 0 and index == 3:
+        status = pcc_inherited_members_note(namespace, PY_TYPE_LIST)
+    elif status == 0 and index == 4:
+        status = pcc_inherited_members_note(namespace, PY_TYPE_SET)
+    elif status == 0 and index == 12:
+        status = pcc_inherited_members_note(namespace, _FROZENSET_CLASS_TAG)
     if status != 0:
         py_decref(namespace)
         return _class_require_result(null(), cstr("builtin namespace"),
@@ -3657,7 +3674,9 @@ def _container_member_storage(receiver, tag: int, owner, name):
     """The container a member acts on (borrowed); NULL after CPython's
     descriptor TypeError for any other receiver."""
     storage = _container_like(receiver, tag)
-    if ptr_is_null(storage) == 0 or py_err_occurred() != 0:
+    if py_err_occurred() != 0:
+        return storage
+    if ptr_is_null(storage) == 0 and (tag != PY_TYPE_SET or py_set_is_frozen(storage) == 0):
         return storage
     _member_receiver_error(_container_member_kind(tag, name), owner, name, receiver)
     return null()
@@ -4504,7 +4523,11 @@ _FUNC_ENTRY_OFFSET: int = 56
 # ordinary thread-local class resolution table and its mutation epoch.
 # The payload is the compiled entry, never a function object or receiver.
 _ATTR_RES_SUPER_ENTRY = 10
+# The member of a builtin type that a search after one class of an MRO ends
+# at. The address of that class's own MRO slot stands for the search.
+_ATTR_RES_SUPER_MEMBER = 14
 _attr_res_find = extern("pcc_class_attr_res_find", (c_ptr, c_ptr, c_int64), c_ptr)
+_attr_res_hold = extern("pcc_class_attr_res_hold", (c_ptr,), c_ptr)
 _attr_res_store = extern("pcc_class_attr_res_store", (c_ptr, c_ptr, c_int64, c_int64, c_int64), c_void)
 _class_attr_cache_epoch = extern("pcc_class_attr_cache_epoch", (), c_int64)
 
@@ -4588,6 +4611,26 @@ def _super_own_function(from_cls, receiver, name, code, out_self):
     return method
 
 
+def _super_place(start_cls, start: int):
+    """Slot ``start`` of the MRO of ``start_cls``."""
+    return ptr_add(load_ptr(start_cls, PYCLASSOBJECT_MRO_OFFSET), start * C_POINTER_SIZE)
+
+
+def _super_known_member(from_cls, receiver, name):
+    """NEW member of a builtin type that _super_lookup recorded for this
+    search, or NULL. It binds ``receiver``, an instance."""
+    if not _ptr_is_class(from_cls) or not _special_native_instance(receiver):
+        return null()
+    start_cls = pcc_gc_load_ptr(receiver, ptr_add(receiver, PYINSTANCEOBJECT_CLS_OFFSET))
+    start: int = _super_mro_index(start_cls, from_cls)
+    if start < 0:
+        return null()
+    known = _attr_res_find(_super_place(start_cls, start), name, _ATTR_RES_SUPER_MEMBER)
+    if ptr_is_null(known) != 0:
+        return null()
+    return _attr_res_hold(known)
+
+
 @c_abi_export("py_super_method")
 def py_super_method(from_cls, receiver, name, code, out_self):
     """``super(from_cls, receiver).name`` for a call.
@@ -4602,6 +4645,12 @@ def py_super_method(from_cls, receiver, name, code, out_self):
     """
     store_ptr(out_self, 0, null())
     if ptr_is_null(name) == 0:
+        if ptr_is_null(code) != 0:
+            member = _super_known_member(from_cls, receiver, name)
+            if ptr_is_null(member) == 0:
+                py_incref(receiver)
+                store_ptr(out_self, 0, receiver)
+                return member
         function = _super_own_function(from_cls, receiver, name, code, out_self)
         if ptr_is_null(function) == 0:
             if ptr_eq(function, code) != 0:
@@ -4618,6 +4667,14 @@ def py_super_getattr(start_cls, from_cls, receiver, name):
     return _super_lookup(start_cls, from_cls, receiver, name, null())
 
 
+def _keeps_builtin_value(cls) -> int:
+    """Whether ``cls`` is str, bytes, bytearray, tuple, int or float itself:
+    an instance of a subclass keeps a value of the type."""
+    tag: int = py_builtin_type_class_tag(cls)
+    return 1 if (tag == PY_TYPE_STR or tag == PY_TYPE_BYTES or tag == PY_TYPE_BYTEARRAY
+                 or tag == PY_TYPE_TUPLE or tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT) else 0
+
+
 def _super_lookup(start_cls, from_cls, receiver, name, out_self):
     """``super(from_cls, receiver).name`` with CPython's descriptor binding.
 
@@ -4629,6 +4686,7 @@ def _super_lookup(start_cls, from_cls, receiver, name, out_self):
     the start type as owner. Returns a NEW reference. An immediate call may
     also receive a NEW self in out_self instead of a bound wrapper.
     """
+    epoch: int = _class_attr_cache_epoch()
     if ptr_is_null(name) == 0:
         c_start = _super_c_start(receiver, from_cls)
         if ptr_is_null(c_start) == 0:
@@ -4668,7 +4726,7 @@ def _super_lookup(start_cls, from_cls, receiver, name, out_self):
     found = null()
     blocked = null()
     blocked_name = null()
-    container_function: int = 0
+    takes_receiver: int = 0
     root = global_load_ptr("py_object_root_cache")
     j: int = start + 1
     while ptr_is_null(found) != 0 and ptr_is_null(blocked) != 0 and j < n_mro:
@@ -4677,6 +4735,8 @@ def _super_lookup(start_cls, from_cls, receiver, name, out_self):
             attrs = py_class_attrs_dict(m, 0)
             if ptr_is_null(attrs) == 0:
                 found = py_dict_get(attrs, key)
+                if ptr_is_null(found) == 0 and _keeps_builtin_value(m) != 0:
+                    takes_receiver = 1
             if ptr_is_null(found) != 0 and py_err_occurred() == 0:
                 # Builtin bases answer from CPython's namespace.
                 table = _builtin_base_names(m)
@@ -4684,11 +4744,11 @@ def _super_lookup(start_cls, from_cls, receiver, name, out_self):
                     namespace_index: int = _builtin_namespace_index(m)
                     if namespace_index >= 0:
                         found = _builtin_namespace_get(namespace_index, name)
-                        # Only these namespaces use _container_namespace_fill.
                         # A method in any earlier class takes precedence.
                         if (ptr_is_null(found) == 0 and
-                                (namespace_index == 3 or namespace_index == 4 or namespace_index == 12)):
-                            container_function = 1
+                                (namespace_index == 2 or namespace_index == 3
+                                 or namespace_index == 4 or namespace_index == 12)):
+                            takes_receiver = 1
                     if ptr_is_null(found) != 0 and py_err_occurred() == 0:
                         blocked = m
                         blocked_name = _super_class_name(m)
@@ -4712,10 +4772,13 @@ def _super_lookup(start_cls, from_cls, receiver, name, out_self):
     if is_tagged_int(found) == 0 and load_i32(found, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC:
         if ptr_is_null(instance) != 0 or _function_binds_instance(found) == 0:
             return found
-        if container_function != 0 and ptr_is_null(out_self) == 0:
-            # These descriptors uniformly take (self, *args, **kwargs).
-            # _container_member_entry still validates the receiver and
-            # arguments. Other builtins may require a bound signature.
+        if takes_receiver != 0 and ptr_is_null(out_self) == 0:
+            # The members of dict, list, set, frozenset, str, tuple and the
+            # numbers take the receiver before the arguments, and check both.
+            # Other builtins may require a bound signature.
+            if _special_native_instance(instance):
+                _attr_res_store(
+                    _super_place(start_cls, start), name, _ATTR_RES_SUPER_MEMBER, ptr_to_int(found), epoch)
             py_incref(instance)
             store_ptr(out_self, 0, instance)
             return found

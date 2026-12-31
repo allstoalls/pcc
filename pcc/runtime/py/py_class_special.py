@@ -234,6 +234,7 @@ py_tuple_from_list = extern("py_tuple_from_list", (c_ptr,), c_ptr)
 py_obj_issubclass = extern("py_obj_issubclass", (c_ptr, c_ptr), c_int64)
 py_tuple_iter_new = extern("py_tuple_iter_new", (c_ptr,), c_ptr)
 py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
+py_sequence_index_i64 = extern("py_sequence_index_i64", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_is_slice = extern("py_obj_is_slice", (c_ptr,), c_int64)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
 py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
@@ -277,6 +278,7 @@ _descriptor_is_data = extern("pcc_class_descriptor_is_data", (c_ptr,), c_bool)
 _metaclass = extern("pcc_class_metaclass", (c_ptr,), c_ptr)
 _object_new_cache_mutex = extern("pcc_class_object_new_cache_mutex", (), c_ptr)
 _object_new_captures = extern("pcc_class_object_new_captures", (), c_ptr)
+pcc_inherited_member_note = extern("pcc_inherited_member_note", (c_ptr, c_int64, c_int64), c_void)
 _allocator_describe = extern("pcc_class_allocator_describe", (c_ptr, c_ptr), c_int64)
 _has_cached_new = extern("pcc_class_has_cached_new", (c_ptr,), c_int64)
 _object_new_cached = extern("pcc_class_object_new_cached", (c_ptr,), c_ptr)
@@ -4045,7 +4047,7 @@ def _tuple_view_body(slots, tokens, operation: int, iteration_index: int) -> int
                     load_ptr(slots, _TUPLE_VIEW_STOP * C_POINTER_SIZE),
                     load_ptr(slots, _TUPLE_VIEW_STEP * C_POINTER_SIZE)))
         else:
-            scalar = py_obj_index_i64(key)
+            scalar = py_sequence_index_i64(key, cstr("tuple indices must be integers or slices, not "), cstr(""))
             if py_err_occurred() != 0:
                 return -1
             store_ptr(slots, _TUPLE_VIEW_RESULT * C_POINTER_SIZE,
@@ -4236,7 +4238,9 @@ def _tuple_type_install_method(slots, tokens, operation: int) -> int:
     if ptr_is_null(load_ptr(slots, _TUPLE_TYPE_FUNCTION * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("tuple descriptor allocation failed"))
     value_slot = ptr_add(slots, _TUPLE_TYPE_FUNCTION * C_POINTER_SIZE)
-    if operation == 0:
+    if operation != 0:
+        pcc_inherited_member_note(load_ptr(value_slot, 0), PY_TYPE_TUPLE, operation)
+    else:
         if _allocator_describe(load_ptr(value_slot, 0), load_ptr(slots, _TUPLE_TYPE_CLASS * C_POINTER_SIZE)) != 0:
             return -1
         store_ptr(slots, _TUPLE_TYPE_DESCRIPTOR * C_POINTER_SIZE,
