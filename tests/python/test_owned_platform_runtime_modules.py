@@ -107,3 +107,16 @@ def test_one_module_of_a_target_defines_a_c_name(target):
         for name in re.findall(r'^@c_abi_\w*export\(\s*"(\w+)"', text, re.MULTILINE):
             owners.setdefault(name, set()).add(module)
     assert {name: sorted(modules) for name, modules in owners.items() if len(modules) > 1} == {}
+
+
+def test_a_listed_module_defines_each_runtime_name_of_the_library():
+    """A module that is in no list of the Makefile is missing from every archive, and only linking a program shows it."""
+    listed = {module for target in PROGRAM_TARGETS for module in runtime_modules(str(ROOT / "pcc/runtime"), target)}
+    defined = set()
+    for module in listed:
+        text = (ROOT / "pcc/runtime/py" / (module + ".py")).read_text(encoding="utf-8")
+        defined.update(re.findall(r'^@c_abi_\w*export\(\s*"(\w+)"', text, re.MULTILINE))
+    wanted = {name for path in (ROOT / "pcc/stdlib").rglob("*.py")
+              for name in re.findall(r'\b_?extern\(\s*"((?:py|pcc)_\w+)"', path.read_text(encoding="utf-8"))}
+    assert {"py_crc32", "py_hash_blocks"} <= wanted
+    assert wanted - defined == set()

@@ -5,6 +5,8 @@ A port of Modules/binascii.c, with its results, error messages and limits.
 
 import sys as _sys
 
+from pcc.extern import c_int64 as _c_int64, c_obj as _c_obj, extern as _extern
+
 # CPython has these functions in C.
 __pcc_builtin_functions__ = True
 
@@ -45,6 +47,29 @@ _NOTHING = object()
 _DECODE_TABLES = {}
 _POWERS_OF_85 = (1, 85, 7225, 614125, 52200625)
 
+_crc32 = _extern("py_crc32", (_c_obj, _c_int64), _c_int64)
+_base64_encode = _extern("py_base64_encode", (_c_obj, _c_obj, _c_int64, _c_int64, _c_int64), _c_obj)
+_base64_decode = _extern("py_base64_decode", (_c_obj, _c_obj, _c_int64), _c_obj)
+
+# What py_base64_decode takes as rules, and marks a character in the table.
+_PADDED = 1
+_STRICT = 2
+_PAD_IGNORED = 4
+_CANONICAL = 8
+_IGNORED = 254
+_ONE_DIGIT = 7
+# Its other reasons for a failure.
+_BASE64_ERRORS = {
+    1: "Leading padding not allowed",
+    2: "Excess padding not allowed",
+    3: "Padding not allowed",
+    4: "Only base64 data is allowed",
+    5: "Excess data after padding",
+    6: "Discontinuous padding not allowed",
+    8: "Incorrect padding",
+    9: "Non-zero padding bits",
+}
+
 
 def _type_name(value):
     kind = type(value)
@@ -60,9 +85,12 @@ def _octets(data):
     if isinstance(data, str):
         raise TypeError("a bytes-like object is required, not 'str'")
     try:
-        return memoryview(data).tobytes()
+        view = memoryview(data)
     except TypeError as error:
         raise TypeError(str(error).removeprefix("memoryview: ")) from None
+    if not view.c_contiguous:
+        raise BufferError("memoryview: underlying buffer is not C-contiguous")
+    return view.tobytes()
 
 
 def _ascii(data):
@@ -74,10 +102,12 @@ def _ascii(data):
             raise ValueError("string argument should contain only ASCII characters")
         return data.encode("ascii")
     try:
-        return memoryview(data).tobytes()
+        view = memoryview(data)
     except TypeError:
-        raise TypeError(
-            "argument should be bytes, buffer or ASCII string, not '" + _type_name(data)[:100] + "'") from None
+        view = None
+    if view is None or not view.c_contiguous:
+        raise TypeError("argument should be bytes, buffer or ASCII string, not '" + _type_name(data)[:100] + "'")
+    return view.tobytes()
 
 
 def _reverse_table(alphabet, size, pad, function):
@@ -104,10 +134,14 @@ def _encode_table(alphabet, size):
     return alphabet
 
 
+def _integer(value):
+    if not hasattr(type(value), "__index__"):
+        raise TypeError("'" + _type_name(value) + "' object cannot be interpreted as an integer")
+    return value.__index__()
+
+
 def _width(wrapcol):
-    if not hasattr(type(wrapcol), "__index__"):
-        raise TypeError("'" + _type_name(wrapcol) + "' object cannot be interpreted as an integer")
-    wrapcol = wrapcol.__index__()
+    wrapcol = _integer(wrapcol)
     if wrapcol < 0:
         raise ValueError("Cannot convert negative int")
     if wrapcol > 2 * _sys.maxsize + 1:
@@ -201,77 +235,29 @@ def a2b_base64(data, /, *, strict_mode=_NOTHING, padded=True, alphabet=BASE64_AL
     strict = ignorechars is not _NOTHING if strict_mode is _NOTHING else bool(strict_mode)
     ignored = _octets(ignorechars) if ignorechars is not _NOTHING and strict else b""
     table = _reverse_table(alphabet, 64, True, "a2b_base64")
-    pad_ignored = not strict or _PAD in ignored
-    size: int = len(data)
-    out = bytearray()
-    position: int = 0
-    held: int = 0
-    pads: int = 0
-    at: int = 0
-    while at < size:
-        ch: int = data[at]
-        digit: int = table[ch]
-        if digit < 64 and pads == 0 and position == 0:
-            # Whole groups of four data characters.
-            while at + 3 < size:
-                second: int = table[data[at + 1]]
-                third: int = table[data[at + 2]]
-                fourth: int = table[data[at + 3]]
-                if digit > 63 or second > 63 or third > 63 or fourth > 63:
-                    break
-                out.append((digit << 2) | (second >> 4))
-                out.append(((second & 15) << 4) | (third >> 2))
-                out.append(((third & 3) << 6) | fourth)
-                at += 4
-                if at >= size:
-                    break
-                digit = table[data[at]]
-            if at >= size:
-                break
-            ch = data[at]
-            digit = table[ch]
-        at += 1
-        if ch == _PAD and padded:
-            pads += 1
-            if position >= 2 and position + pads <= 4:
-                continue
-            if pad_ignored:
-                continue
-            if position == 1:
-                break
-            raise Error("Leading padding not allowed" if position == 0 and not out
-                        else "Excess padding not allowed")
-        if digit >= 64:
-            if strict and ch not in ignored:
-                raise Error("Padding not allowed" if ch == _PAD else "Only base64 data is allowed")
-            continue
-        if pads and not pad_ignored:
-            raise Error("Excess data after padding" if position + pads == 4
-                        else "Discontinuous padding not allowed")
-        pads = 0
-        if position == 0:
-            held = digit
-            position = 1
-        elif position == 1:
-            out.append((held << 2) | (digit >> 4))
-            held = digit & 15
-            position = 2
-        elif position == 2:
-            out.append((held << 4) | (digit >> 2))
-            held = digit & 3
-            position = 3
-        else:
-            out.append((held << 6) | digit)
-            held = 0
-            position = 0
-    if position == 1:
-        raise Error("Invalid base64-encoded string: number of data characters (" + str(len(out) // 3 * 4 + 1)
+    rules: int = 0
+    if padded:
+        rules |= _PADDED
+    if strict:
+        rules |= _STRICT
+    if not strict or _PAD in ignored:
+        rules |= _PAD_IGNORED
+    if canonical:
+        rules |= _CANONICAL
+    if ignored:
+        marked = bytearray(table)
+        for ch in ignored:
+            if marked[ch] == 255:
+                marked[ch] = _IGNORED
+        table = bytes(marked)
+    result = _base64_decode(data, table, rules)
+    if type(result) is bytes:
+        return result
+    reason: int = result & 15
+    if reason == _ONE_DIGIT:
+        raise Error("Invalid base64-encoded string: number of data characters (" + str((result >> 4) // 3 * 4 + 1)
                     + ") cannot be 1 more than a multiple of 4")
-    if padded and position != 0 and position + pads < 4:
-        raise Error("Incorrect padding")
-    if canonical and held:
-        raise Error("Non-zero padding bits")
-    return bytes(out)
+    raise Error(_BASE64_ERRORS[reason])
 
 
 def b2a_base64(data, /, *, padded=True, wrapcol=0, newline=True, alphabet=BASE64_ALPHABET):
@@ -283,34 +269,9 @@ def b2a_base64(data, /, *, padded=True, wrapcol=0, newline=True, alphabet=BASE64
     data = _octets(data)
     wrapcol = _width(wrapcol)
     digits = _encode_table(alphabet, 64)
-    size: int = len(data)
-    out = bytearray()
-    at: int = 0
-    while at + 2 < size:
-        held: int = (data[at] << 16) | (data[at + 1] << 8) | data[at + 2]
-        out.append(digits[held >> 18])
-        out.append(digits[(held >> 12) & 63])
-        out.append(digits[(held >> 6) & 63])
-        out.append(digits[held & 63])
-        at += 3
-    if size - at == 1:
-        held = data[at]
-        out.append(digits[held >> 2])
-        out.append(digits[(held << 4) & 63])
-        if padded:
-            out += b"=="
-    elif size - at == 2:
-        held = (data[at] << 8) | data[at + 1]
-        out.append(digits[held >> 10])
-        out.append(digits[(held >> 4) & 63])
-        out.append(digits[(held << 2) & 63])
-        if padded:
-            out += b"="
-    if wrapcol and out:
-        out = _wrap(out, 4 if wrapcol < 4 else wrapcol // 4 * 4)
-    if newline:
-        out += b"\n"
-    return bytes(out)
+    if wrapcol:
+        wrapcol = 4 if wrapcol < 4 else min(wrapcol, _sys.maxsize) // 4 * 4
+    return _base64_encode(data, digits, wrapcol, 1 if padded else 0, 1 if newline else 0)
 
 
 def _group_of_85(out, held, size, canonical):
@@ -586,7 +547,7 @@ def b2a_base32(data, /, *, padded=True, wrapcol=0, alphabet=BASE32_ALPHABET):
 def crc_hqx(data, crc, /):
     """Compute CRC-CCITT incrementally."""
     data = _octets(data)
-    value: int = crc.__index__() & 0xFFFF
+    value: int = _integer(crc) & 0xFFFF
     for item in data:
         value ^= item << 8
         for _ in range(8):
@@ -595,27 +556,10 @@ def crc_hqx(data, crc, /):
     return value
 
 
-def _crc32_table():
-    table = []
-    for index in range(256):
-        value: int = index
-        for _ in range(8):
-            value = (value >> 1) ^ 0xEDB88320 if value & 1 else value >> 1
-        table.append(value)
-    return tuple(table)
-
-
-_CRC32 = _crc32_table()
-
-
 def crc32(data, crc=0, /):
     """Compute CRC-32 incrementally."""
     data = _octets(data)
-    value: int = (crc.__index__() & 0xFFFFFFFF) ^ 0xFFFFFFFF
-    table = _CRC32
-    for item in data:
-        value = (value >> 8) ^ table[(value ^ item) & 255]
-    return value ^ 0xFFFFFFFF
+    return _crc32(data, _integer(crc) & 0xFFFFFFFF)
 
 
 def b2a_hex(data, sep=_NOTHING, bytes_per_sep=1):

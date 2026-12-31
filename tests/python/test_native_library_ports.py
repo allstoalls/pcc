@@ -217,7 +217,7 @@ print(record.getMessage(), record.levelno, logging.Formatter(datefmt="%Y").forma
 }
 
 
-for _name in ("small_library_modules", "hash_modules", "text_codecs", "codecs_module", "cjk_codecs",
+for _name in ("small_library_modules", "hash_modules", "binascii_module", "text_codecs", "codecs_module", "cjk_codecs",
               "unicode_database", "weakref_references", "weakref_containers", "io_files", "io_streams",
               "io_file_codecs", "io_file_errors", "zlib_module", "gzip_module", "bz2_module", "lzma_module",
               "zstd_module", "buffer_exporters", "shutil_module", "tarfile_module", "zipfile_module",

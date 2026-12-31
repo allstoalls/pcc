@@ -2109,6 +2109,11 @@ PyObject   *py_hash_blocks(int64_t kind, PyObject *state, PyObject *data, int64_
 PyObject   *py_hash_hmac_iterations(int64_t kind, PyObject *inner, PyObject *outer,
                                     PyObject *value, int64_t count);
 PyObject   *py_hash_scrypt_mix(PyObject *block, int64_t n, int64_t r);
+/* CRC-32 and base64 of bytes objects, for binascii (py_binary_ascii.py). The
+ * decoder returns an int with the reason where the data has an error. */
+int64_t     py_crc32(PyObject *data, int64_t value);
+PyObject   *py_base64_encode(PyObject *data, PyObject *digits, int64_t width, int64_t padded, int64_t newline);
+PyObject   *py_base64_decode(PyObject *data, PyObject *table, int64_t rules);
 
 /* ---- Exceptions (Phase 3) --------------------------------------------- */
 

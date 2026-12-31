@@ -7,13 +7,15 @@ byte of its input or output: nothing is taken from the input before a whole
 field or code is there.
 """
 from pcc import i64
-from pcc.extern import c_abi_export, c_abi_typed_export, c_ptr
+from pcc.extern import c_abi_export, c_abi_typed_export, c_int64, c_ptr, extern
 from pcc.unsafe import (
     calloc, cstr, define_global_i64_array, free, function_addr, global_addr, load_i8, load_i32, load_i64, load_ptr, malloc,
-    memcpy, null, ptr_add, ptr_is_null, store_i8, store_i32, store_i64, store_ptr,
+    memcpy, null, ptr_add, ptr_is_null, stack_alloc, store_i8, store_i32, store_i64, store_ptr,
 )
 
 __pcc_freestanding__ = True
+
+crc32_update = extern("pcc_zlib_crc32_update", (c_int64, c_ptr, c_int64), c_int64)
 
 # The z_stream that zlib.py lays out, on every system.
 NEXT_IN = 0
@@ -84,11 +86,6 @@ M_DONE = 22
 M_BAD = 23
 
 define_global_i64_array(
-    "pcc_zlib_crc_nibbles",
-    0x00000000, 0x1DB71064, 0x3B6E20C8, 0x26D930AC, 0x76DC4190, 0x6B6B51F4, 0x4DB26158, 0x5005713C,
-    0xEDB88320, 0xF00F9344, 0xD6D6A3E8, 0xCB61B38C, 0x9B64C2B0, 0x86D3D2D4, 0xA00AE278, 0xBDBDF21C,
-)
-define_global_i64_array(
     "pcc_zlib_length_base", 3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115,
     131, 163, 195, 227, 258)
 define_global_i64_array(
@@ -105,19 +102,6 @@ define_global_i64_array("pcc_zlib_code_order", 16, 17, 18, 0, 8, 7, 9, 6, 10, 5,
 @c_abi_typed_export("pcc_zlib_version", "ptr", ())
 def version() -> c_ptr:
     return cstr("1.3.1")
-
-
-@c_abi_typed_export("pcc_zlib_crc32_update", "i64", ("i64", "ptr", "i64"))
-def crc32_update(value: i64, data: c_ptr, size: i64) -> i64:
-    table = global_addr("pcc_zlib_crc_nibbles")
-    crc: i64 = value ^ 0xFFFFFFFF
-    index: i64 = 0
-    while index < size:
-        crc = crc ^ (load_i8(data, index) & 255)
-        crc = (crc >> 4) ^ load_i64(table, (crc & 15) * 8)
-        crc = (crc >> 4) ^ load_i64(table, (crc & 15) * 8)
-        index += 1
-    return crc ^ 0xFFFFFFFF
 
 
 @c_abi_typed_export("pcc_zlib_adler32_update", "i64", ("i64", "ptr", "i64"))
@@ -292,11 +276,9 @@ def header_byte(stream: c_ptr, s: c_ptr) -> i64:
         return -1
     value: i64 = take(s, 8)
     if load_i64(s, FLAGS) & 0x0200:
-        mask: i64 = load_i64(s, HEADER_CRC) ^ 0xFFFFFFFF ^ value
-        table = global_addr("pcc_zlib_crc_nibbles")
-        mask = (mask >> 4) ^ load_i64(table, (mask & 15) * 8)
-        mask = (mask >> 4) ^ load_i64(table, (mask & 15) * 8)
-        store_i64(s, HEADER_CRC, mask ^ 0xFFFFFFFF)
+        byte = stack_alloc(8)
+        store_i8(byte, 0, value)
+        store_i64(s, HEADER_CRC, crc32_update(load_i64(s, HEADER_CRC), byte, 1))
     return value
 
 

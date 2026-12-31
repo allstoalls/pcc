@@ -38,7 +38,7 @@ def own(tmp_path_factory):
 
     folder = tmp_path_factory.mktemp("zlib")
     objects = []
-    for name in ("freestanding_inflate", "freestanding_deflate"):
+    for name in ("freestanding_inflate", "freestanding_deflate", "freestanding_crc32"):
         text = folder / f"{name}.ll"
         pipeline.compile_python(str(RUNTIME / f"{name}.py"), str(text), emit_llvm_only=True, python_library=True,
                                 target_triple=TARGET)
