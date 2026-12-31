@@ -29,6 +29,9 @@ REFERENCE = os.environ.get('PCC_CPP_REFERENCE') or shutil.which('clang++')
 REFERENCE_UNAVAILABLE = ('the Windows reference compiler has 32-bit long and the Microsoft C++ ABI'
                          if sys.platform == 'win32' else None if REFERENCE
                          else 'select a development C++17 compiler with PCC_CPP_REFERENCE or PATH')
+# Apple's <math.h> leaves INFINITY and NAN to the compiler's <float.h> in C++20. LLVM 20's defines them only without
+# __STRICT_ANSI__, so its own library does not compile with the strict option alone.
+STANDARD_OPTIONS = ('-U__STRICT_ANSI__',) if sys.platform == 'darwin' else ()
 
 OBSERVER = '''.section __TEXT,__text,regular,pure_instructions
 .globl _main
@@ -138,11 +141,11 @@ def run_reference_cpp(units, tmp_path, standard='c++17', *, export_executable_sy
     for name, text in (*units, ('observer_main.cpp', REFERENCE_MAIN)):
         (directory / name).write_text(text)
         paths.append(str(directory / name))
-    command = [REFERENCE, '-std=' + standard, '-w', '-o', str(directory / 'reference'), *paths]
+    # C++14 has sized deallocation. Apple's Clang and Clang with libstdc++ need the option.
+    command = [REFERENCE, '-std=' + standard, *STANDARD_OPTIONS, '-w', '-fsized-deallocation', '-o', str(directory / 'reference'), *paths]
     if sys.platform == 'linux':
-        # Clang with libstdc++ needs the sized delete declarations and
-        # libatomic for std::atomic<T>::is_lock_free().
-        command.extend(['-fsized-deallocation', '-latomic'])
+        # std::atomic<T>::is_lock_free() needs libatomic.
+        command.append('-latomic')
         if export_executable_symbols:
             # glibc's backtrace_symbols requires executable symbols in the
             # dynamic symbol table; ordinary ELF executable links omit them.
@@ -154,6 +157,18 @@ def run_reference_cpp(units, tmp_path, standard='c++17', *, export_executable_sy
     return int.from_bytes(run.stdout, 'little', signed=True)
 
 
+def reference_symbols(source, tmp_path):
+    """The symbols that the reference compiler gives this unit."""
+    unit, output = tmp_path / 'unit.cpp', tmp_path / 'unit.o'
+    unit.write_text(source)
+    command = [REFERENCE, '-std=c++17', '-w', '-c', str(unit), '-o', str(output)]
+    # Apple's clang keeps the names of an older LLVM release unless it is asked for the current ones. GCC refuses the option.
+    if subprocess.run([*command, '-fclang-abi-compat=latest'], capture_output=True, timeout=120).returncode:
+        subprocess.run(command, check=True, capture_output=True, timeout=120)
+    listing = subprocess.run(['nm', str(output)], check=True, capture_output=True, text=True, timeout=30).stdout
+    return {line.split()[-1] for line in listing.splitlines()}
+
+
 def reference_rejects(units, tmp_path, standard='c++17'):
     """Whether the reference compiler rejects the units (compile-only)."""
     directory = tmp_path / 'reference-reject'
@@ -161,7 +176,7 @@ def reference_rejects(units, tmp_path, standard='c++17'):
     for name, text in units:
         (directory / name).write_text(text)
     # ISO rules: extensions such as string-literal to char* are errors.
-    run = subprocess.run([REFERENCE, '-std=' + standard, '-pedantic-errors', '-fsyntax-only',
+    run = subprocess.run([REFERENCE, '-std=' + standard, *STANDARD_OPTIONS, '-pedantic-errors', '-fsyntax-only',
                           *[str(directory / name) for name, _ in units]],
                          capture_output=True, timeout=120)
     return run.returncode != 0, run.stderr.decode('utf-8', 'replace')

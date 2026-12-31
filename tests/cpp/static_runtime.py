@@ -17,6 +17,10 @@ __attribute__((weak)) void *malloc(unsigned long size) {
     used = start + size;
     return pool + start;
 }
+__attribute__((weak)) void *aligned_alloc(unsigned long alignment, unsigned long size) {
+    char *p = malloc(size + alignment);
+    return p ? p + (-(unsigned long)p & (alignment - 1)) : 0;
+}
 __attribute__((weak)) void free(void *p) { (void)p; }
 __attribute__((weak)) void abort(void) { __builtin_trap(); }
 __attribute__((weak)) int sched_yield(void) { return 0; }
