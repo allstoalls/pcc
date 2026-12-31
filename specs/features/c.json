@@ -96,6 +96,11 @@
       "id": "gnu.common-attributes",
       "title": "Common Attributes",
       "url": "https://gcc.gnu.org/onlinedocs/gcc/Common-Attributes.html"
+    },
+    {
+      "id": "c.stdatomic",
+      "title": "Atomics",
+      "url": "https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2310.pdf#section.7.17"
     }
   ],
   "features": [
@@ -407,7 +412,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:8b66d7fbcbe5e77529a88dff4b19419d2b7325523d81ddde05c284880f123651",
+        "source_revision": "sha256:827ad97603543349c715dcd5bc8de591efcee833c4373063e6953f662b36a255",
         "sources": [
           {
             "path": "pcc/include/common/__pcc_declarations.h",
@@ -463,7 +468,7 @@
           },
           {
             "path": "pcc/include/common/netinet/in.h",
-            "sha256": "7c77e63c5a19a10481f5ba11cdf0e3a1c3be57d89d9bca34098cecc5ef5309a8"
+            "sha256": "e6a1ad695191dfe9796a748f6019668bd56edff35fc04f6f93041287fa2240b3"
           },
           {
             "path": "pcc/include/common/netinet/tcp.h",
@@ -475,7 +480,7 @@
           },
           {
             "path": "pcc/include/common/sched.h",
-            "sha256": "26f66ae55c2d09d0b5146cba03ebc6d7a14680b3e264932eea04032fda8e9071"
+            "sha256": "beb9a2030c4a936aea0bc54ae444b8b99601031b1013ab22b92aa9d06499ce87"
           },
           {
             "path": "pcc/include/common/semaphore.h",
@@ -547,7 +552,7 @@
           },
           {
             "path": "pcc/include/common/unistd.h",
-            "sha256": "5a5f1bd61a3f87007abbc1b33e288599ae2144e64e09acdb573510d294aee14b"
+            "sha256": "c9a88e1e6094975d4062b27f58263a88dd866045b8404070a32cc2910031b272"
           }
         ]
       },
@@ -741,6 +746,35 @@
           {
             "path": "pcc/frontends/c/codegen/c_asm_blocks.py",
             "sha256": "b8a6587c2ef4f0a8d9d54558546872d7189696c74f5c72d28ad906e63fe9ce64"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.stdatomic.operations",
+      "title": "The operations and type names of <stdatomic.h>",
+      "chapter_ids": [
+        "c.stdatomic"
+      ],
+      "scope": "The generic functions of C17 7.17.7 for objects of at most eight bytes, also pointers, atomic_flag, the fences, atomic_is_lock_free, the lock-free macros of macOS and Linux and the type names of 7.17.6. A call has the type of the object's value in sizeof, _Generic, typeof and member access. `_Atomic(type)` names the plain type, so an assignment or `++` of such an object is not atomic, and `_Atomic` as a qualifier is refused.",
+      "tests": [
+        "tests/c/test_stdatomic_header.py::test_the_operations_and_the_types",
+        "tests/c/test_stdatomic_header.py::test_the_reference_compiler_agrees"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:29277692b521292090e85a5446a87a52d1015e550161ae6b09710257f05e6b34",
+        "sources": [
+          {
+            "path": "pcc/frontends/c/codegen/c_codegen.py",
+            "sha256": "6639913ede2400ccfdb9c7506b23b563993d920950160a3b2dd2c0c0c9a48fcf"
+          },
+          {
+            "path": "pcc/include/c/stdatomic.h",
+            "sha256": "817df7d886bde524077359eee305264a95754c86ba72296e6a8220a45cfdcf3c"
           }
         ]
       },

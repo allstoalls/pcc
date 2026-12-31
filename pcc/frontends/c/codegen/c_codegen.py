@@ -121,6 +121,11 @@ _SYNC_FETCH_OPERATIONS = {"__sync_lock_test_and_set": ("xchg", False, "acquire")
 for _operation in ("add", "sub", "or", "and", "xor"):
     _SYNC_FETCH_OPERATIONS["__sync_fetch_and_" + _operation] = (_operation, False, "seq_cst")
     _SYNC_FETCH_OPERATIONS["__sync_" + _operation + "_and_fetch"] = (_operation, True, "seq_cst")
+# The builtins whose result has the type of the object that the first argument points to.
+_ATOMIC_VALUE_BUILTINS = frozenset(
+    ("__atomic_load_n", "__atomic_exchange_n", "__sync_val_compare_and_swap", *_SYNC_FETCH_OPERATIONS,
+     *["__atomic_" + first + "_" + second for operation in ("add", "sub", "or", "and", "xor")
+       for first, second in ((operation, "fetch"), ("fetch", operation))]))
 
 
 class SemanticError(ValueError):
@@ -5147,6 +5152,9 @@ class CCodeGenerator(
             operands = self._slot_value_operands(node)
             if operands is not None:
                 return self._infer_sizeof_operand_ir_type(operands[0])
+            atomic = self._atomic_value_object(node)
+            if atomic is not None:
+                return self._infer_sizeof_operand_ir_type(atomic)
             if isinstance(node.name, c_ast.ID):
                 if node.name.name == "__builtin_types_compatible_p":
                     return int32_t
@@ -5164,6 +5172,14 @@ class CCodeGenerator(
                 return callee_type.return_type
 
         raise CodegenError(f"Cannot infer sizeof operand type: {type(node).__name__}")
+
+    @staticmethod
+    def _atomic_value_object(node):
+        """The object whose value an atomic builtin returns, as an expression that is not evaluated."""
+        if (isinstance(node.name, c_ast.ID) and node.name.name in _ATOMIC_VALUE_BUILTINS
+                and node.args is not None and node.args.exprs):
+            return c_ast.UnaryOp("*", node.args.exprs[0], node.coord)
+        return None
 
     @staticmethod
     def _make_identifier_type(names, quals=None, declname=None):
@@ -5654,6 +5670,9 @@ class CCodeGenerator(
                 element = self._complex_constructor_element(node)
                 spelling = "float" if isinstance(element, ir.FloatType) else "double"
                 return self._generic_type_key_from_type(self._make_identifier_type([spelling, "_Complex"]))
+            atomic = self._atomic_value_object(node)
+            if atomic is not None:
+                return self._generic_expr_type_key(atomic, value_context=True)
             callee_key = self._generic_expr_type_key(node.name)
             if (
                 isinstance(callee_key, tuple)

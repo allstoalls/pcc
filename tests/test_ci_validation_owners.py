@@ -77,7 +77,7 @@ CPP_DARWIN_FEATURES = {
     "memory_builtins": 1, "minmax": 6, "multiple_inheritance": 6, "mutex_and_vector_headers": 5,
     "named_class_specializations": 6, "names_after_class_keys": 1, "names_in_open_classes": 1,
     "names_in_specializations": 0, "namespace_class_objects": 7, "namespace_references": 1,
-    "nested_casts_and_array_parameters": 3, "network_headers": 5, "new_initializers": 6, "noexcept_operator": 3,
+    "nested_casts_and_array_parameters": 3, "network_headers": 6, "new_initializers": 6, "noexcept_operator": 3,
     "nondeduced_specializations": 1, "null_macro": 1, "numeric_header": 1, "object_alignment": 2,
     "object_template_arguments": 5, "optional_values": 1, "order_of_formed_arguments": 1, "ordered_containers": 14,
     "ordering_of_member_templates": 1, "outer_specializations": 1, "outside_definitions": 5,
@@ -468,8 +468,8 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 1658 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 1711 and all(entry["lane"] == "ordinary" for entry in native)
+    assert len(grouped_native) == 1659 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 1712 and all(entry["lane"] == "ordinary" for entry in native)
     assert sum(entry["lane"] == "ordinary" for entry in reference) == 657
     assert sum(entry["lane"] == "reference" for entry in reference) == 20
     # These independently reviewed external syntax-only functions add one

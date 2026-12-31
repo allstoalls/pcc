@@ -7373,7 +7373,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:58a0b86c6d6edf49734eaf6c97a43dc326ab935db8ce70746f7736e90aa204aa",
+        "source_revision": "sha256:420ac6b67a2de85be0a22e302588deaaa7fae8a683a7d46b248c98ce86c75de2",
         "sources": [
           {
             "path": "pcc/include/common/arpa/inet.h",
@@ -7393,7 +7393,7 @@
           },
           {
             "path": "pcc/include/common/netinet/in.h",
-            "sha256": "7c77e63c5a19a10481f5ba11cdf0e3a1c3be57d89d9bca34098cecc5ef5309a8"
+            "sha256": "e6a1ad695191dfe9796a748f6019668bd56edff35fc04f6f93041287fa2240b3"
           },
           {
             "path": "pcc/include/common/netinet/tcp.h",

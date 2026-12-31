@@ -300,6 +300,30 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('address-classes', 1830635284, r'''
+#include <arpa/inet.h>
+#include <netinet/in.h>
+''' + RECORDER + r'''
+int cpp_test_entry() {
+  static const char *texts[] = {"::", "::1", "::2", "::10.0.0.1", "::ffff:10.0.0.1", "fe80::1", "febf::1", "fec0::1",
+                                "feff::1", "2001:db8::1", "ff01::1", "ff02::1", "ff05::1", "ff08::1", "ff0e::1",
+                                "ff12::1", "ff32::1", "ff0f::1", "::1:0:0"};
+  for (const char *text : texts) {
+    in6_addr address;
+    printf("%d:", inet_pton(AF_INET6, text, &address));
+    const in6_addr *a = &address;
+    printf("%d%d%d%d%d%d%d", !!IN6_IS_ADDR_UNSPECIFIED(a), !!IN6_IS_ADDR_LOOPBACK(a), !!IN6_IS_ADDR_V4MAPPED(a),
+           !!IN6_IS_ADDR_V4COMPAT(a), !!IN6_IS_ADDR_LINKLOCAL(a), !!IN6_IS_ADDR_SITELOCAL(a), !!IN6_IS_ADDR_MULTICAST(a));
+    bool local = IN6_IS_ADDR_MC_LINKLOCAL(a);
+#ifdef __linux__  // macOS does not count the unicast-based ff32::/16.
+    if (a->s6_addr[1] == 0x32) local = false;
+#endif
+    printf("%d%d%d%d%d ", !!IN6_IS_ADDR_MC_NODELOCAL(a), local, !!IN6_IS_ADDR_MC_SITELOCAL(a),
+           !!IN6_IS_ADDR_MC_ORGLOCAL(a), !!IN6_IS_ADDR_MC_GLOBAL(a));
+  }
+  return recorded();
+}
+'''),
     ('system', 309874109, r'''
 #include <fcntl.h>
 #include <semaphore.h>

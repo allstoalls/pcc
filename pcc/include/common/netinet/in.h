@@ -150,6 +150,21 @@ __PCC_END_C
     && (a)->__u6_addr.__u6_addr32[2] == 0 && (a)->__u6_addr.__u6_addr32[3] == ntohl(1))
 #define IN6_IS_ADDR_V4MAPPED(a) ((a)->__u6_addr.__u6_addr32[0] == 0 && (a)->__u6_addr.__u6_addr32[1] == 0 \
     && (a)->__u6_addr.__u6_addr32[2] == ntohl(0xffff))
+/* The addresses :: and ::1 are not IPv4-compatible ones. */
+#define IN6_IS_ADDR_V4COMPAT(a) ((a)->__u6_addr.__u6_addr32[0] == 0 && (a)->__u6_addr.__u6_addr32[1] == 0 \
+    && (a)->__u6_addr.__u6_addr32[2] == 0 && ntohl((a)->__u6_addr.__u6_addr32[3]) > 1)
 #define IN6_IS_ADDR_LINKLOCAL(a) ((a)->s6_addr[0] == 0xfe && ((a)->s6_addr[1] & 0xc0) == 0x80)
+#define IN6_IS_ADDR_SITELOCAL(a) ((a)->s6_addr[0] == 0xfe && ((a)->s6_addr[1] & 0xc0) == 0xc0)
 #define IN6_IS_ADDR_MULTICAST(a) ((a)->s6_addr[0] == 0xff)
+#define __PCC_IN6_MC_SCOPE(a, scope) (IN6_IS_ADDR_MULTICAST(a) && ((a)->s6_addr[1] & 0x0f) == (scope))
+#define IN6_IS_ADDR_MC_NODELOCAL(a) __PCC_IN6_MC_SCOPE(a, 0x01)
+#ifdef __APPLE__
+/* macOS leaves out the unicast-based addresses of RFC 3306. */
+#define IN6_IS_ADDR_MC_LINKLOCAL(a) (__PCC_IN6_MC_SCOPE(a, 0x02) && ((a)->s6_addr[1] & 0xf0) != 0x30)
+#else
+#define IN6_IS_ADDR_MC_LINKLOCAL(a) __PCC_IN6_MC_SCOPE(a, 0x02)
+#endif
+#define IN6_IS_ADDR_MC_SITELOCAL(a) __PCC_IN6_MC_SCOPE(a, 0x05)
+#define IN6_IS_ADDR_MC_ORGLOCAL(a) __PCC_IN6_MC_SCOPE(a, 0x08)
+#define IN6_IS_ADDR_MC_GLOBAL(a) __PCC_IN6_MC_SCOPE(a, 0x0e)
 #endif
