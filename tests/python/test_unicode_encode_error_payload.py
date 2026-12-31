@@ -405,6 +405,28 @@ def test_unicode_normalize_preserves_instance_and_argument_tuple(phase):
     assert memory.pin_metric == 0 and memory.graph_depth == 0
 
 
+def _install_exception_exports(memory, namespace, tree, symbols):
+    """Give the model the module's own table of PyExc_* names and their tags."""
+    rows = {}
+    tables = 'pcc_capi_exception_exports', 'pcc_capi_exception_tags'
+    for node in tree.body:
+        call = node.value if isinstance(node, ast.Expr) and isinstance(node.value, ast.Call) else None
+        if call is not None and call.args and getattr(call.args[0], 'value', None) in tables:
+            rows[call.args[0].value] = [ast.literal_eval(value) for value in call.args[1:]]
+        elif isinstance(node, ast.Assign) and ast.unparse(node.targets[0]) == '_EXCEPTION_EXPORT_COUNT':
+            namespace['_EXCEPTION_EXPORT_COUNT'] = ast.literal_eval(node.value)
+    names, tags = (rows[table] for table in tables)
+    assert len(names) == len(tags) == namespace['_EXCEPTION_EXPORT_COUNT']
+    exports, numbers = _Slots(len(names) * 8), _Slots(len(tags) * 8)
+    for index, (name, tag) in enumerate(zip(names, tags)):
+        slot = _Slots(8)
+        slot.fields[0] = symbols.setdefault(name, object())
+        exports.fields[index * 8] = slot
+        numbers.fields[index * 8] = tag
+    memory.maps.update(zip(tables, (exports, numbers)))
+    namespace.update(load_i64=memory.read)
+
+
 def _unicode_capi_model():
     memory = UnicodeMemory('graph_unlock')
     namespace = memory.namespace.copy()
@@ -431,6 +453,7 @@ def _unicode_capi_model():
     tree = ast.parse((ROOT / 'pcc/runtime/py/py_capi_exc_runtime.py').read_text())
     functions = [node for node in tree.body if isinstance(node, ast.FunctionDef) and node.name in wanted]
     exec(compile(ast.Module(body=functions, type_ignores=[]), 'capi_unicode_model', 'exec'), namespace)
+    _install_exception_exports(memory, namespace, tree, symbols)
     return memory, namespace, symbols
 
 

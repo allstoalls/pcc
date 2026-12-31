@@ -8,7 +8,7 @@ import sys
 import pytest
 from pcc.runtime.py import py_abi_constants as abi
 from test_exception_constructor_roots import _Object, _Slots
-from test_unicode_encode_error_payload import UnicodeMemory, _unicode_capi_model
+from test_unicode_encode_error_payload import UnicodeMemory, _install_exception_exports, _unicode_capi_model
 ROOT=Path(__file__).resolve().parents[2]
 PHASES=['allocation','string','frame_enter','frame_leave','load_root','field_store','publish','graph_unlock','tuple_set','tuple_get','bytes','raise','bytes_data']
 
@@ -200,6 +200,7 @@ def test_decode_capi_sentinel_and_builtin_class_normalize_full_payload():
             tree=ast.parse((ROOT/'pcc/runtime/py/py_capi_exc_runtime.py').read_text())
             names={'pcc_capi_exception_tag','pcc_capi_exception_class','_exception_token','_program_class','_capi_is_unicode_encode_type','_capi_set_unicode_encode_value','_capi_is_unicode_decode_type','_capi_set_unicode_decode_value','PyErr_SetObject','PyErr_SetString','PyErr_SetNone'}
             exec(compile(ast.Module(body=[n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name in names],type_ignores=[]),'capi_decode','exec'),namespace)
+            _install_exception_exports(memory,namespace,tree,symbols)
             # A class without a PyExc_* name is called; for this one that builds
             # the same payload.
             namespace.update(pcc_capi_type_to_value=lambda value:value,_raise_made=lambda cls,value:namespace['_capi_set_unicode_decode_value'](value))
