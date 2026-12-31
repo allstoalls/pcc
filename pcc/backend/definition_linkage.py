@@ -70,7 +70,7 @@ def _checked_external_odr_thread_data(global_) -> bool:
     the definition that the linker keeps. The threads never share the object.
     """
     linkage = [word for word in global_.ir_prefix.split() if not word.startswith("thread_local")]
-    if global_.tls_model != "default" or linkage != ["weak_odr"] or global_.is_internal:
+    if global_.tls_model != "default" or linkage not in (["weak_odr"], ["weak"]) or global_.is_internal:
         raise BackendUnavailable("unsupported weak TLS definition: " + global_.name)
     init = global_.initializer
     if not init or any(word in init for word in ("undef", "poison", "@")):
@@ -80,22 +80,26 @@ def _checked_external_odr_thread_data(global_) -> bool:
 
 
 def checked_external_odr_data(global_, target_triple: str) -> bool:
-    """ODR storage with a complete initializer, not general weak data. A program can write what is no constant."""
+    """One object of all its definitions, or the object that C's ``weak`` lets another definition replace.
+
+    Its initializer is complete, and a program can write what is no constant.
+    """
     if not has_weak_data_linkage(global_.ir_prefix):
         return False
     if not supports_external_odr_data_definitions(target_triple):
         raise BackendUnavailable("external_odr data definitions unavailable for target: " + target_triple)
     if global_.tls_model:
         return _checked_external_odr_thread_data(global_)
-    if (global_.ir_prefix != "weak_odr" or global_.is_internal or
+    if (global_.ir_prefix not in ("weak_odr", "weak") or global_.is_internal or
             global_.tls_model or not (
                 global_.type.is_array or global_.type.is_struct or global_.type.is_ptr or global_.type.is_fp or
                 global_.type.is_int and global_.type.width in (1, 8, 16, 32, 64))):
         raise BackendUnavailable("unsupported external_odr data definition: " + global_.name)
     # Every definition of one object has the same alignment, which can be stricter than that of its type.
+    attributes = tuple([attribute for attribute in global_.trailing_attributes if not (
+        global_.ir_prefix == "weak" and attribute.startswith("section"))])  # Each target checks a section itself.
     if 0 < global_.alignment < global_.type.align or (
-            global_.trailing_attributes and
-            global_.trailing_attributes != ("align " + str(global_.alignment),)):
+            attributes and attributes != ("align " + str(global_.alignment),)):
         raise BackendUnavailable("unsupported external_odr data attributes: " + global_.name)
     init = global_.initializer
     if not global_.type.is_int:

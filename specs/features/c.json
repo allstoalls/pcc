@@ -91,6 +91,11 @@
       "id": "c.math.nan",
       "title": "The nan functions, C11 7.12.11.2",
       "url": "https://port70.net/~nsz/c/c11/n1570.html#7.12.11.2"
+    },
+    {
+      "id": "gnu.common-attributes",
+      "title": "Common Attributes",
+      "url": "https://gcc.gnu.org/onlinedocs/gcc/Common-Attributes.html"
     }
   ],
   "features": [
@@ -663,6 +668,40 @@
           {
             "path": "pcc/runtime/py/freestanding_c_math.py",
             "sha256": "bd49d9daec22676c78eee33b11ff8c60de53a95ec227bd2ac344e6a45803c04c"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.gnu.weak-objects",
+      "title": "Weak objects",
+      "chapter_ids": [
+        "gnu.common-attributes"
+      ],
+      "scope": "The GNU attribute weak on a file-scope object with a definition, also one with a section or in thread storage. A strong definition of another object file replaces it. Undefined weak references and Windows targets are rejected.",
+      "tests": [
+        "tests/c/test_c_weak_objects.py::test_strong_definitions_win_in_every_mix_of_objects",
+        "tests/c/test_c_weak_objects.py::test_weak_objects_are_weak_definitions_of_the_target",
+        "tests/c/test_c_weak_objects.py::test_other_uses_of_weak_on_an_object_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:90686a0a5068124171d6130e6e69958b88e2baac13ced3294761e530aca27e04",
+        "sources": [
+          {
+            "path": "pcc/backend/definition_linkage.py",
+            "sha256": "7af70277454bb6e2661ad8097843ff8eeb27e552f2bbf274552c18fa00c898e3"
+          },
+          {
+            "path": "pcc/frontends/c/codegen/c_declaration_lowering.py",
+            "sha256": "486fa309bc68351e4629535f040f717770a6a43a7335e03f7e55d36685637802"
+          },
+          {
+            "path": "pcc/frontends/c/codegen/c_gnu_attributes.py",
+            "sha256": "42aac7c77b9bdf3c33b4bf2bc7fa6a7f501c0b155415aff8024bc80631c94a50"
           }
         ]
       },

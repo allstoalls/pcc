@@ -35,8 +35,8 @@ from .macho_obj import (
     Section,
     TextSymbol,
     TEXT_SECTION_FLAGS,
-    is_user_data_section,
 )
+from .macho_spec import is_user_data_section
 from .self_backend_value_arena import CompilerIntArena
 
 _SECTION_FLAGS = {

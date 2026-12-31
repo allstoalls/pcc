@@ -180,19 +180,29 @@ def test_self_emitted_tls_initializers_and_thread_isolation(tmp_path, request, m
 
 @pytest.mark.parametrize("declaration", [
     "@value = thread_local(localexec) global i32 7",
-    "@other = global i32 1\n@value = thread_local global [1 x ptr] [ptr @other]",
-    "@value = thread_local global ptr inttoptr (i64 1 to ptr)",
+    "@other = thread_local global i32 1\n@value = thread_local global [1 x ptr] [ptr @other]",
     '@value = thread_local global i32 7, section "custom"',
-    "@value = weak thread_local global i32 7",
 ])
 def test_unsupported_tls_definitions_fail_explicitly(declaration):
     with pytest.raises(BackendUnavailable, match="TLS"):
         emit_aarch64_darwin_asm('target triple = "arm64-apple-darwin"\n' + declaration)
 
 
-def test_weak_odr_definitions_coalesce_by_their_descriptor():
+@pytest.mark.parametrize("declaration, word", [
+    ("@other = global i32 1\n@value = thread_local global [1 x ptr] [ptr @other]", "_other"),
+    ("@value = thread_local global ptr inttoptr (i64 1 to ptr)", "1"),
+])
+def test_an_address_is_part_of_the_template_that_every_thread_copies(declaration, word):
+    asm = emit_aarch64_darwin_asm('target triple = "arm64-apple-darwin"\n' + declaration)
+    assert ".section __DATA,__thread_data,thread_local_regular\n.p2align 3\n_value$tlv$init:\n  .quad %s\n" % word in asm
+    sections, undefined = assemble_file(asm)
+    assert emit_object(sections, undefined=undefined)
+
+
+@pytest.mark.parametrize("linkage", ("weak_odr", "weak"))
+def test_weak_definitions_coalesce_by_their_descriptor(linkage):
     asm = emit_aarch64_darwin_asm(
-        'target triple = "arm64-apple-darwin"\n@value = weak_odr thread_local global i32 7\n')
+        'target triple = "arm64-apple-darwin"\n@value = %s thread_local global i32 7\n' % linkage)
     template = asm.index("_value$tlv$init:")
     weak = asm.index(".weak_definition _value\n")
     assert template < asm.index(".section __DATA,__thread_vars") < weak < asm.index("_value:\n")

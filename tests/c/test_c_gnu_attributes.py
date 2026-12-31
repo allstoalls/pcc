@@ -198,7 +198,7 @@ PROGRAMS = {
 
 GAPS = {
     "cleanup": "void f(int *p) {} int main(void) { int x __attribute__((cleanup(f))) = 1; return x; }",
-    "weak": "int w __attribute__((weak)) = 1; int main(void) { return w; }",
+    "weak": "extern int w __attribute__((weak)); int main(void) { return w; }",
     "aligned-typedef-in-sizeof": "typedef int aint __attribute__((aligned(16))); int main(void) { return sizeof(aint); }",
     "aligned-typedef-in-cast": "typedef int aint __attribute__((aligned(16))); int main(void) { return (aint)1; }",
     "aligned-typedef-pointer": "typedef int aint __attribute__((aligned(16))); aint *p; int main(void) { return 0; }",

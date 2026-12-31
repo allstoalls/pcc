@@ -126,7 +126,7 @@ class CDeclarationLoweringMixin:
         A GNU ``section`` places the object's storage; an asm label on a
         file-scope extern object renames the symbol it refers to.
         """
-        from pcc.frontends.c.codegen.c_gnu_attributes import asm_label, gnu_section
+        from pcc.frontends.c.codegen.c_gnu_attributes import asm_label, attributes_named, gnu_section
         section = gnu_section(node.attributes)
         label = asm_label(node.attributes)
         if label is not None:
@@ -143,7 +143,7 @@ class CDeclarationLoweringMixin:
             pointer = isinstance(element, c_ast.PtrDecl)
             writable = pointer or odr_thread_data or element.quals != ["const"]
             if (not self.in_global or not node.name or node.storage and not odr_thread_data or node.funcspec or
-                    node.align or node.attributes or node.init is None or
+                    node.attributes or node.init is None or
                     not pointer and (
                         not isinstance(element, c_ast.TypeDecl) or
                         not isinstance(element.type, (c_ast.IdentifierType, c_ast.Struct, c_ast.Union)) or
@@ -185,6 +185,12 @@ class CDeclarationLoweringMixin:
                 raise CodegenError("external_odr data requires concrete integer storage or a constant aggregate")
             storage.linkage = "weak_odr"
             storage.global_constant = not writable
+        if attributes_named(node.attributes, "weak") and self.in_global and (
+                node.init is not None or "extern" not in (node.storage or ())):
+            from pcc.backend.definition_linkage import supports_external_odr_data_definitions
+            if not supports_external_odr_data_definitions(str(self.module.triple)):
+                raise CodegenError("weak object definitions are not implemented for target " + str(self.module.triple))
+            storage.linkage = "weak"  # Another definition may win, so no use can read this initializer.
         if section is not None:
             if (not isinstance(storage, ir.GlobalVariable) or isinstance(ir_type, ir.FunctionType)
                     or storage.linkage == "external"):

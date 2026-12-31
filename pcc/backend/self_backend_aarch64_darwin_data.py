@@ -9,7 +9,7 @@ from . import BackendUnavailable
 from .self_backend_aarch64_darwin_regs import align_pow2
 from .self_backend_aarch64_darwin_symbols import asm_symbol
 from .self_backend_ir import GlobalDef, TypeDesc, _align_to
-from .macho_obj import is_user_data_section
+from .macho_spec import ASM_BLOCK_SECTION, is_user_data_section
 from .self_backend_literals import (
     emit_byte_data,
     fp_bitcast_initializer_bits,
@@ -221,7 +221,7 @@ def _emit_thread_local_global(global_: GlobalDef, module_symbols: PreparedModule
     allowed_prefixes = {"thread_local", "internal", "private", "dso_local",
                         "unnamed_addr", "local_unnamed_addr"}
     if weak_odr:
-        allowed_prefixes.add("weak_odr")
+        allowed_prefixes.update(("weak_odr", "weak"))
     if any(word not in allowed_prefixes for word in global_.ir_prefix.split()):
         raise BackendUnavailable("self-aarch64-darwin TLS does not support this linkage prefix")
     ty = global_.type

@@ -28,7 +28,7 @@ from .x86_64_symbol_names import assembly_symbol_name
 _X86_TLS_DIAGNOSTIC_PREFIX = "self-x86_64-linux ELF TLS lowering"
 _SUPPORTED_TLS_MODELS = frozenset({"default", "initialexec"})
 _SUPPORTED_TLS_PREFIX_WORDS = frozenset(
-    {"external", "dso_local", "internal", "private", "local_unnamed_addr", "unnamed_addr", "weak_odr"}
+    {"external", "dso_local", "internal", "private", "local_unnamed_addr", "unnamed_addr", "weak_odr", "weak"}
 )
 _ARRAY_TYPE_RE = re.compile(r'(?:\[\d+ x )+(?:%"[^"]*"|[^"\]]+)\]+\s+')
 _NAMED_TYPE_RE = re.compile(r'%(?:"[^"]*"|\S+)\s+')

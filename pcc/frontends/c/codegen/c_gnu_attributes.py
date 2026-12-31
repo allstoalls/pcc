@@ -12,7 +12,8 @@ record. This owner decides, before code generation, what each one means:
   on records, members and bit-fields, integer ``mode`` and ``vector_size``
   (rewritten by the parser), ``transparent_union`` on a union or its typedef when every member
   is an 8-byte pointer or integer, ``weak``, ``constructor`` and ``destructor`` on file-scope
-  function definitions, ``section`` on object definitions, and an asm label
+  function definitions, ``weak`` on file-scope object definitions, ``section`` on object
+  definitions, and an asm label
   (``__asm("sym")``) on a file-scope extern object or external function declaration.
   ``aligned`` on a function is honored only up to its natural alignment.
 * every other attribute, or an honored one in a position this owner does not
@@ -225,6 +226,35 @@ def function_definition_attributes(ast):
     return allowed
 
 
+def weak_object_declarations(ast):
+    """Attach a file-scope object's ``weak`` to its definitions; returns the ids of the declarations that have it.
+
+    GCC "Common Variable Attributes": the object is a weak symbol that a strong
+    definition elsewhere overrides. A declaration without a definition in this
+    unit is a weak reference, which is a gap; a weak static object is an error.
+    """
+    found, declarations = {}, {}
+    for ext in getattr(ast, "ext", None) or ():
+        if not isinstance(ext, c_ast.Decl) or ext.name is None or isinstance(ext.type, c_ast.FuncDecl):
+            continue
+        declarations.setdefault(ext.name, []).append(ext)
+        for attribute in attributes_named(ext.attributes, "weak"):
+            found.setdefault(ext.name, attribute)
+    allowed = set()
+    for name, attribute in found.items():
+        if any("static" in (decl.storage or ()) for decl in declarations[name]):
+            raise CodegenError(f"weak declaration of '{name}' must be public")
+        definitions = [decl for decl in declarations[name]
+                       if decl.init is not None or "extern" not in (decl.storage or ())]
+        if not definitions:
+            _gap(attribute, f"the undefined object '{name}' (a weak reference)")
+        for decl in definitions:
+            if not attributes_named(decl.attributes, "weak"):
+                decl.attributes = tuple(decl.attributes or ()) + (attribute,)
+        allowed.update(id(decl) for decl in declarations[name])
+    return allowed
+
+
 def _check_function_asm_declarations(ast):
     """Check original declarations before an AST pass can remove a prototype."""
     seen = {}
@@ -266,6 +296,7 @@ def check_translation_unit(ast, target_triple=""):
     _check_function_asm_declarations(ast)
     propagate_typedef_alignment(ast)
     definition_declarations = function_definition_attributes(ast)
+    weak_objects = weak_object_declarations(ast)
     # An asm label names the external assembler symbol, not a C definition.
     # Only direct file-scope object and function declarations are admitted.
     extern_object_declarations = {
@@ -317,6 +348,8 @@ def check_translation_unit(ast, target_triple=""):
                     and not automatic):
                 # Codegen places only an object with static storage duration.
                 honored = honored | {"section"}
+            if id(node) in weak_objects:
+                honored = honored | {"weak"}
             _check(node.attributes, "a declaration", honored,
                    asm_label_allowed=id(node) in extern_object_declarations or id(node) in external_function_declarations)
         elif isinstance(node, c_ast.PtrDecl):

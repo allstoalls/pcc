@@ -383,14 +383,44 @@ RELOC_EXTERN_SHIFT = 27
 RELOC_TYPE_SHIFT = 28
 
 
+# The code of asm statements (c_asm_blocks.py): already encoded, without relocations.
+ASM_BLOCK_SECTION = ("__TEXT", "__pcc_asm")
+
+# __DATA section names that carry a section type, a dyld or linker meaning,
+# or pcc's own metadata: a GNU section("__DATA,name") object may not claim one.
+_RESERVED_DATA_SECTION_NAMES = frozenset({
+    "__bss", "__common", "__mod_init_func", "__mod_term_func", "__thread_data",
+    "__thread_vars", "__thread_bss", "__thread_ptrs", "__thread_init", "__got",
+    "__auth_got", "__auth_ptr", "__la_symbol_ptr", "__nl_symbol_ptr",
+    "__cfstring", "__interpose", "__pcc_stackmaps",
+})
+
+
+def is_user_data_section(segname: str, sectname: str) -> bool:
+    """A GNU section("__DATA,name") for an object: S_REGULAR, as as(1) makes it.
+
+    Linker arrays (upb's __DATA,__la_<name>) rely on ld64 synthesizing
+    section$start$/section$end$ symbols for such a section.
+    """
+    return (
+        segname == "__DATA"
+        and 1 <= len(sectname) <= 16
+        and sectname.isascii()
+        and all(char.isalnum() or char == "_" for char in sectname)
+        and sectname not in _RESERVED_DATA_SECTION_NAMES
+        and not sectname.startswith("__objc_")
+    )
+
+
 def holds_weak_definitions(segname: str, sectname: str, is_code: bool) -> bool:
     """Whether a section can define a coalesced symbol: code, data or thread descriptors.
 
-    The losing copy stays in the file, as a losing function body does.
-    Nothing can observe it, because no reference binds to it.
+    The losing copy stays in the file, as a losing function body does. No
+    reference binds to it. Only a program that walks a whole section that it
+    named itself sees the bytes of the copy, as it does in an ELF file.
     """
     return (is_code or sectname == "__const" and segname in ("__DATA", "__TEXT")
-            or segname == "__DATA" and sectname in ("__data", "__thread_vars"))
+            or segname == "__DATA" and sectname == "__thread_vars" or is_user_data_section(segname, sectname))
 
 
 def unpack_relocation(r_info: int, r_address: int | None = None) -> dict[str, int]:

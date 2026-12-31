@@ -45,7 +45,8 @@ from .macho_codesign import _CD_HEADER_SIZE as _CD_FIXED
 from .macho_codesign import _align8, build_signature
 from .macho_exports import build_exports_trie
 from .macho_archive import ArchiveError, RUNTIME_MAIN_ENTRY, read_archive, select_members, with_library_copies
-from .macho_obj import _build_string_table, is_user_data_section
+from .macho_obj import _build_string_table
+from .macho_spec import is_user_data_section
 from .macho_link import (
     LinkInput,
     LinkError,

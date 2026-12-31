@@ -204,33 +204,6 @@ TEXT_SECTION_FLAGS = (
     | spec.S_ATTR_SOME_INSTRUCTIONS
 )
 DATA_SECTION_FLAGS = spec.S_REGULAR
-
-# __DATA section names that carry a section type, a dyld or linker meaning,
-# or pcc's own metadata: a GNU section("__DATA,name") object may not claim one.
-_RESERVED_DATA_SECTION_NAMES = frozenset({
-    "__bss", "__common", "__mod_init_func", "__mod_term_func", "__thread_data",
-    "__thread_vars", "__thread_bss", "__thread_ptrs", "__thread_init", "__got",
-    "__auth_got", "__auth_ptr", "__la_symbol_ptr", "__nl_symbol_ptr",
-    "__cfstring", "__interpose", "__pcc_stackmaps",
-})
-
-
-def is_user_data_section(segname: str, sectname: str) -> bool:
-    """A GNU section("__DATA,name") for an object: S_REGULAR, as as(1) makes it.
-
-    Linker arrays (upb's __DATA,__la_<name>) rely on ld64 synthesizing
-    section$start$/section$end$ symbols for such a section.
-    """
-    return (
-        segname == "__DATA"
-        and 1 <= len(sectname) <= 16
-        and sectname.isascii()
-        and all(char.isalnum() or char == "_" for char in sectname)
-        and sectname not in _RESERVED_DATA_SECTION_NAMES
-        and not sectname.startswith("__objc_")
-    )
-
-
 CSTRING_SECTION_FLAGS = spec.S_CSTRING_LITERALS
 ZEROFILL_SECTION_FLAGS = spec.S_ZEROFILL
 MOD_INIT_SECTION_FLAGS = spec.S_MOD_INIT_FUNC_POINTERS

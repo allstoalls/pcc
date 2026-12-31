@@ -112,7 +112,12 @@ def test_every_program_target_has_the_linkage(target):
     assert _module("const int value=7;", target, marked=0).module.globals["value"].linkage == "weak_odr"
 
 
-@pytest.mark.parametrize("body", ["weak global i32 7",
+def test_a_gnu_weak_object_is_a_weak_symbol_without_the_one_definition_rule():
+    text = emit_x86_64_linux_asm(f'target triple = "{TARGET}"\n@value = weak global i32 7\n')
+    assert ".weak value\n" in text and "value:\n  .long 7\n" in text
+
+
+@pytest.mark.parametrize("body", [
     "weak_odr constant i32 poison", "weak_odr constant i32 4294967296",
     'weak_odr constant i32 7, section "foo"',
     "internal weak_odr constant i32 7", "external weak_odr constant i32 7",
