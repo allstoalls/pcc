@@ -479,11 +479,12 @@ class _Reader:
         parser = self.parser
         if not self._names_type():
             return None
-        with parser.cursor.tentative():
-            parser._type(check_lowering=False)
+        with parser.cursor.tentative() as attempt:
+            dtype = parser._type(check_lowering=False)
             if parser._peek().value not in ("(", "{"):
                 return None
-        return parser._type(check_lowering=False)
+            attempt.keep()
+        return dtype
 
     def _names_type(self):
         """Whether a type starts at the cursor. [temp.res]/3: `T::name` without `typename` is a value."""

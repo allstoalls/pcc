@@ -168,6 +168,13 @@ class TentativeParse:
         self.cursor.position, self.cursor.halved = self.position, self.halved
         return False
 
+    def keep(self):
+        """Stay at the token that the routine has reached, because the caller uses its result.
+
+        To read it again instead takes exponential time in the nesting of template arguments.
+        """
+        self.position, self.halved = self.cursor.position, self.cursor.halved
+
 
 class Expression:
     def __init__(self, node, dtype="int", lvalue=False, symbol=None, null_pointer=False,
@@ -857,7 +864,8 @@ class CppParser:
             from pcc.frontends.cpp.placeholder_types import ahead, unsupported
             if ahead(self):
                 unsupported(token.coord, "a placeholder type is not implemented in this declaration")
-        if not self._is_type(token) and token.value not in CLASS_KEYS and token.value != "enum":
+        type_position = self.cursor.position if self._is_type(token) else None
+        if type_position is None and token.value not in CLASS_KEYS and token.value != "enum":
             if token.value == "auto":
                 from pcc.frontends.cpp.placeholder_types import unsupported
                 unsupported(token.coord, "a placeholder type is not implemented in this declaration")
@@ -917,7 +925,8 @@ class CppParser:
             elif (requires_typename and self.dependent_member_types and not words and dtype is None
                   and names_parameter_member(self)):
                 dtype, requires_typename = parameter_member_type(self), False
-            elif not words and dtype is None and self._is_type(self._peek()):
+            elif not words and dtype is None and (
+                    self.cursor.position == type_position or self._is_type(self._peek())):
                 name = self._name()
                 symbol = self._template_named(self.scope.resolve_name(name))
                 if symbol.kind == "class-template":
@@ -5041,7 +5050,7 @@ class CppParser:
         while True:
             start = self.cursor.position
             coord = self._peek().coord
-            is_type_argument = False
+            is_type_argument, type_argument = False, None
             position = len(arguments)
             function_type_allowed = (isinstance(class_parameters[position], TypeParameter)
                                      if position < len(class_parameters)
@@ -5063,11 +5072,14 @@ class CppParser:
                 is_type_argument = True  # `struct X`, which can declare X.
             elif template is None and kept is None and nondeduced is None and self._is_type(self._peek()):
                 try:
-                    with self.cursor.tentative():
+                    with self.cursor.tentative() as attempt:
                         dtype = self._template_type_argument(
                             partial_pattern=partial_pattern, class_argument=class_argument,
                             function_type_allowed=function_type_allowed)
                         is_type_argument = self._peek().value in (",", ">", ">>")
+                        if is_type_argument:
+                            type_argument = dtype
+                            attempt.keep()
                         if self._peek().value == "[":
                             raise CppDiagnostic("cpp.unsupported.template-type-arguments",
                                                 "array template type arguments are not implemented", coord)
@@ -5098,8 +5110,11 @@ class CppParser:
             elif nondeduced is not None:
                 argument = TemplateArgument("type", nondeduced, coord)
             elif is_type_argument:
-                dtype = self._template_type_argument(partial_pattern=partial_pattern, class_argument=class_argument,
-                                                     function_type_allowed=function_type_allowed)
+                dtype = type_argument
+                if dtype is None:
+                    dtype = self._template_type_argument(
+                        partial_pattern=partial_pattern, class_argument=class_argument,
+                        function_type_allowed=function_type_allowed)
                 if (not allow_class_types and (
                         not isinstance(dtype, TypeParameter)
                         and not self.types.arithmetic_operand(dtype) and dtype != "void"

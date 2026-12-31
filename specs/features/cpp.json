@@ -10755,6 +10755,34 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "cpp.templates.nested-argument-work",
+      "title": "The work for nested template arguments",
+      "chapter_ids": [
+        "temp.names"
+      ],
+      "scope": "A type argument that is a template-id itself is parsed once for each level, in objects, aliases, parameters and the expressions of a signature. The tests count the parsed argument lists. The time of a declaration still grows with the number of class template instances that it needs.",
+      "tests": [
+        "tests/cpp/test_cpp_nested_template_arguments.py::test_the_work_grows_linearly_with_the_nesting"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:24936c75a727801485414428b83eee269cfa816cba5c4a296996ff437f9be8a0",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/expression_abi.py",
+            "sha256": "abfc1002f743be9a1e67b3b10eed45fad390a5b43d953c81a704962019074cd3"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "9aba94e15996b331eb658cf3968bca5acbe962d5008f88dfe1e94bef007fe772"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {
