@@ -68,7 +68,7 @@ def _raw_string(data, quote):
     if opening < 0:
         return None
     delimiter = data[quote + 1:opening]
-    if any(byte in b' )\\\t\v\f\n"' for byte in delimiter):
+    if any(byte in b' )\\\t\v\f\n' for byte in delimiter):
         return None
     closing = data.find(b")" + delimiter + b'"', opening + 1)
     if closing < 0:

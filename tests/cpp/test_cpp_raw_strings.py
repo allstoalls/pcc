@@ -77,6 +77,15 @@ int cpp_test_entry() {
   return recorded();
 }
 '''),
+    ('quotes-in-the-delimiter', 614327763, r'''
+''' + RECORDER + r'''
+constexpr const char *message = R"''(two '' quotes " here)''" " and" R"(\n)";
+constexpr const char *wrapped = R"""(Error converting %s to "binary" (expected %d bytes))""";
+int cpp_test_entry() {
+  printf("%s|%s|%d\n", message, wrapped, __LINE__ > 0);
+  return recorded();
+}
+'''),
 )
 INVALID = (
     'const char*s=R"abcdefghijklmnopq(a)abcdefghijklmnopq";',

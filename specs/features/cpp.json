@@ -10856,6 +10856,33 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "cpp.raw-string-literals",
+      "title": "Raw string literals",
+      "chapter_ids": [
+        "lex.string"
+      ],
+      "scope": "A raw string keeps the text between its parentheses with its line ends and backslashes. The delimiter has up to 16 characters, a quote among them, but no space, parenthesis, backslash or control character. Programs run natively on macOS arm64 with owned compile, assemble and link and match a reference compiler. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_raw_strings.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_raw_strings.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_raw_strings.py::test_invalid_programs_are_rejected",
+        "tests/cpp/test_cpp_raw_strings.py::test_a_raw_string_without_its_end_is_diagnosed"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:40659e9d825ac274abb1f14470370762c2be0990949491c4ff4231577de6c089",
+        "sources": [
+          {
+            "path": "pcc/frontends/c/cxx_literals.py",
+            "sha256": "3ffe58c4d86a341fe9873860bf13e051ca6a1bafdb6bcd3ddcb274093a153481"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {
