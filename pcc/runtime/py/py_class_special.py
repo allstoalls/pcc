@@ -279,6 +279,8 @@ _descriptor_is_data = extern("pcc_class_descriptor_is_data", (c_ptr,), c_bool)
 _metaclass = extern("pcc_class_metaclass", (c_ptr,), c_ptr)
 _object_new_cache_mutex = extern("pcc_class_object_new_cache_mutex", (), c_ptr)
 _object_new_captures = extern("pcc_class_object_new_captures", (), c_ptr)
+pcc_inherited_init_call = extern(
+    "pcc_inherited_init_call", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 pcc_inherited_member_note = extern("pcc_inherited_member_note", (c_ptr, c_int64, c_int64), c_void)
 _allocator_describe = extern("pcc_class_allocator_describe", (c_ptr, c_ptr), c_int64)
 _has_cached_new = extern("pcc_class_has_cached_new", (c_ptr,), c_int64)
@@ -293,12 +295,12 @@ _container_subclass_new = extern(
     "pcc_container_subclass_new", (c_int64, c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_int64)
 _container_subclass_fill = extern(
     "pcc_container_subclass_fill", (c_int64, c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_int64)
+_container_subclass_init = extern(
+    "pcc_container_subclass_init", (c_int64, c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 _object_overrides = extern("pcc_class_object_overrides", (c_ptr, c_ptr), c_int64)
 py_class_new_override = extern("py_class_new_override", (c_ptr,), c_ptr)
 py_container_subclass_storage = extern("py_container_subclass_storage", (c_ptr, c_int64), c_ptr)
 py_dict_payload = extern("py_dict_payload", (c_ptr,), c_ptr)
-py_list_clear = extern("py_list_clear", (c_ptr,), c_void)
-py_set_clear = extern("py_set_clear", (c_ptr,), c_void)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_builtin_type_init = extern("py_builtin_type_init", (c_ptr,), c_int64)
@@ -1244,13 +1246,17 @@ def _direct_container_arguments(roots, sources, counts: i64, container: int, fou
     return 1 if count != 0 or given != 0 else 0
 
 
-def _direct_container_fill(sources, container: int, value, found) -> int:
-    count: int = load_i64(found, _CONTAINER_COUNT * C_POINTER_SIZE)
+def _direct_container_fill(sources, container: int, receiver, value, found) -> int:
+    """``receiver`` is NULL for a new instance, whose value is empty."""
     named: int = load_i64(found, _CONTAINER_NAMED * C_POINTER_SIZE)
-    return _container_subclass_fill(
-        container, value, load_ptr(found, _CONTAINER_ARGUMENT * C_POINTER_SIZE),
-        ptr_add(sources, count * C_POINTER_SIZE) if named != 0 else null(), named,
-        load_ptr(found, _CONTAINER_KEYWORDS * C_POINTER_SIZE))
+    argument = load_ptr(found, _CONTAINER_ARGUMENT * C_POINTER_SIZE)
+    keywords = load_ptr(found, _CONTAINER_KEYWORDS * C_POINTER_SIZE)
+    named_sources = null()
+    if named != 0:
+        named_sources = ptr_add(sources, load_i64(found, _CONTAINER_COUNT * C_POINTER_SIZE) * C_POINTER_SIZE)
+    if ptr_is_null(receiver) != 0:
+        return _container_subclass_fill(container, value, argument, named_sources, named, keywords)
+    return _container_subclass_init(container, receiver, value, argument, named_sources, named, keywords)
 
 
 def _direct_container_call(roots, sources, counts: i64, container: int) -> int:
@@ -1278,7 +1284,7 @@ def _direct_container_call(roots, sources, counts: i64, container: int) -> int:
         return _direct_container_error(load_ptr(cls_slot, 0), container, found)
     if status == 0 or container == PY_TYPE_TUPLE:
         return 0
-    return _direct_container_fill(sources, container, load_ptr(value_slot, 0), found)
+    return _direct_container_fill(sources, container, null(), load_ptr(value_slot, 0), found)
 
 
 def _direct_container_init(roots, sources, counts: i64, container: int, owner) -> int:
@@ -1299,14 +1305,7 @@ def _direct_container_init(roots, sources, counts: i64, container: int, owner) -
     value = py_dict_payload(instance) if container == PY_TYPE_DICT else py_container_subclass_storage(instance, container)
     if ptr_is_null(value) != 0:
         return _special_error(cstr("builtin subclass instance has no value"))
-    # The instance keeps the value. A dict only adds to what it has.
-    if container == PY_TYPE_LIST:
-        py_list_clear(value)
-    elif container == PY_TYPE_SET:
-        py_set_clear(value)
-    if py_err_occurred() != 0:
-        return -1
-    return 0 if status == 0 else _direct_container_fill(sources, container, value, found)
+    return _direct_container_fill(sources, container, instance, value, found)
 
 
 def _direct_allocator_call(roots, sources, counts: i64, container: int, initializes: int) -> int:
@@ -1625,6 +1624,11 @@ def py_obj_call_slots(callable_slot, args_slot, kwargs_slot, result_slot) -> int
         shape: int = _direct_call_shape(load_ptr(callable_slot, 0), args, kwargs)
         if shape != 0:
             direct: int = _direct_call(load_ptr(callable_slot, 0), args, kwargs, result_slot, shape - 1, null(), 0)
+            if direct <= 0:
+                return direct
+        if shape == 1:
+            # ``dict.__init__(self, items, **more)``.
+            direct = int(pcc_inherited_init_call(load_ptr(callable_slot, 0), null(), args, kwargs, result_slot))
             if direct <= 0:
                 return direct
     if py_stack_exhausted(cstr(" while calling a Python object")) != 0:

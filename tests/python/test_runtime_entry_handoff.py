@@ -284,6 +284,8 @@ class SpecialCallModel(HandoffModel):
             global_addr=lambda name: name,
             pcc_gc_frame_enter=lambda frame_map, roots: self.frames.append(roots),
             pcc_gc_frame_leave=self.leave_frame,
+            # The modeled functions are no __init__ of list, dict or set.
+            pcc_inherited_init_call=lambda method, receiver, args, keywords, result_slot: 1,
             _object_typed_error=lambda before, value, after: setattr(
                 self, "error", self.exception(before + str(value) + after)),
         )

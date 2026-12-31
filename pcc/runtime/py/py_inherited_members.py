@@ -31,6 +31,8 @@ from pcc.unsafe import (
     load_i64, load_ptr, null, ptr_add, ptr_eq, ptr_is_null, stack_alloc, store_i64, store_ptr, strlen, untag_int,
 )
 
+pcc_container_subclass_init = extern(
+    "pcc_container_subclass_init", (c_int64, c_ptr, c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 pcc_class_instance_builtin_payload_slot = extern(
     "pcc_class_instance_builtin_payload_slot", (c_ptr, c_ptr), c_ptr)
 pcc_dict_copy_of_receiver = extern("pcc_dict_copy_of_receiver", (c_ptr, c_ptr), c_ptr)
@@ -49,6 +51,7 @@ py_dict_del = extern("py_dict_del", (c_ptr, c_ptr), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_dict_get_default_slots = extern("py_dict_get_default_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_dict_getitem = extern("py_dict_getitem", (c_ptr, c_ptr), c_ptr)
+py_dict_payload = extern("py_dict_payload", (c_ptr,), c_ptr)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_popitem = extern("py_dict_popitem", (c_ptr,), c_ptr)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
@@ -70,6 +73,7 @@ py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
 py_list_index_range = extern("py_list_index_range", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
 py_list_insert = extern("py_list_insert", (c_ptr, c_int64, c_ptr), c_void)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
+py_list_payload = extern("py_list_payload", (c_ptr,), c_ptr)
 py_list_pop = extern("py_list_pop", (c_ptr, c_int64), c_ptr)
 py_list_remove = extern("py_list_remove", (c_ptr, c_ptr), c_void)
 py_list_reverse = extern("py_list_reverse", (c_ptr,), c_void)
@@ -90,6 +94,7 @@ py_set_isdisjoint = extern("py_set_isdisjoint", (c_ptr, c_ptr), c_int64)
 py_set_issubset = extern("py_set_issubset", (c_ptr, c_ptr), c_int64)
 py_set_issuperset = extern("py_set_issuperset", (c_ptr, c_ptr), c_int64)
 py_set_len = extern("py_set_len", (c_ptr,), c_int64)
+py_set_payload = extern("py_set_payload", (c_ptr,), c_ptr)
 py_set_pop = extern("py_set_pop", (c_ptr,), c_ptr)
 py_set_remove = extern("py_set_remove", (c_ptr, c_ptr), c_int64)
 py_set_remove_key = extern("py_set_remove_key", (c_ptr, c_ptr), c_int64)
@@ -138,6 +143,9 @@ _CLEAR = 7
 _COPY = 8
 _POP = 9
 _FIRST_OWN = 10
+
+# After the numbers of list, dict and set.
+_INIT = 24
 
 _LIST_APPEND = 10
 _LIST_EXTEND = 11
@@ -292,6 +300,20 @@ def _set_operation_name(operation: int):
     return null()
 
 
+def _note_operation(namespace, tag: int, operation: int, name) -> int:
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return -1
+    member = py_dict_get(namespace, key)
+    py_decref(key)
+    if ptr_is_null(member) != 0:
+        # A set has no __getitem__, a frozenset nothing that changes it.
+        return -1 if py_err_occurred() != 0 else 0
+    pcc_inherited_member_note(member, tag, operation)
+    py_decref(member)
+    return 0
+
+
 @c_abi_export("pcc_inherited_members_note")
 def pcc_inherited_members_note(namespace, tag: int) -> int:
     """Note the members in the native ``namespace`` of list, dict, set or
@@ -307,17 +329,8 @@ def pcc_inherited_members_note(namespace, tag: int) -> int:
         else:
             name = _set_operation_name(operation)
         if ptr_is_null(name) != 0:
-            return 0
-        key = py_str_new(name, strlen(name))
-        if ptr_is_null(key) != 0:
-            return -1
-        member = py_dict_get(namespace, key)
-        py_decref(key)
-        if ptr_is_null(member) == 0:
-            # A set has no __getitem__, a frozenset nothing that changes it.
-            pcc_inherited_member_note(member, tag, operation)
-            py_decref(member)
-        elif py_err_occurred() != 0:
+            return _note_operation(namespace, tag, _INIT, cstr("__init__"))
+        if _note_operation(namespace, tag, operation, name) != 0:
             return -1
         operation = operation + 1
     return 0
@@ -602,6 +615,64 @@ def _kept_value_slot(receiver_slot, tag: int):
     return slot
 
 
+def _init_call(number: int, receiver, argument, keywords, result_slot) -> int:
+    """The ``__init__`` of list, dict or set, which has ``number``, with the
+    slot of one argument or NULL, and NULL or the dict of the keywords that
+    only dict takes. An instance without a value gets it now."""
+    if number < _OF_DICT:
+        tag: int = PY_TYPE_LIST
+        value = py_list_payload(receiver)
+    elif number < _OF_SET:
+        tag = PY_TYPE_DICT
+        value = py_dict_payload(receiver)
+    else:
+        tag = PY_TYPE_SET
+        value = py_set_payload(receiver)
+        if ptr_is_null(value) == 0 and py_set_is_frozen(value) != 0:
+            return 1
+    if ptr_is_null(value) != 0:
+        return -1 if py_err_occurred() != 0 else 1
+    if pcc_container_subclass_init(tag, receiver, value, argument, null(), 0, keywords) != 0:
+        return -1
+    return _answer_none(result_slot)
+
+
+@c_abi_export("pcc_inherited_init_call")
+def pcc_inherited_init_call(method, receiver, args, keywords, result_slot) -> int:
+    """``method(receiver, *args, **keywords)`` when ``method`` is the
+    ``__init__`` of list, dict or set, with the answers of the calls above.
+
+    ``args`` is a tuple or NULL, and has the receiver too when ``receiver``
+    is NULL. ``keywords`` is a dict, None or NULL. The caller owns them all.
+    """
+    if _tag_of(method) != PY_TYPE_FUNC:
+        return 1
+    descriptor = load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)
+    if ptr_is_null(descriptor) != 0 or load_i64(descriptor, _DESCRIPTOR_FORMALS) != _MEMBER_FORMALS:
+        return 1
+    number: int = load_i64(descriptor, _DESCRIPTOR_OPERATION)
+    if number >= _OF_FROZENSET or number % _OWNER_BLOCK != _INIT:
+        return 1
+    count: int = 0
+    items = null()
+    if ptr_is_null(args) == 0:
+        count = py_tuple_len(args)
+        items = ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET)
+    if ptr_is_null(receiver) != 0:
+        if count == 0:
+            return 1
+        receiver = load_ptr(items, 0)
+        items = ptr_add(items, C_POINTER_SIZE)
+        count = count - 1
+    if count > 1:
+        return 1
+    if _tag_of(keywords) != PY_TYPE_DICT or py_dict_len(keywords) == 0:
+        keywords = null()
+    elif number < _OF_DICT or number >= _OF_SET:
+        return 1
+    return _init_call(number, receiver, items if count != 0 else null(), keywords, result_slot)
+
+
 def _pair_of_bound_method(method):
     """The items of the pair of a function and its receiver that a method
     bound to an instance holds (borrowed), or NULL."""
@@ -670,6 +741,11 @@ def pcc_inherited_member_call_roots(method, receiver_slot, sources, count: i64, 
         if ptr_is_null(second) != 0:
             return 1
     number: int = load_i64(descriptor, _DESCRIPTOR_OPERATION)
+    if number < _OF_FROZENSET and number % _OWNER_BLOCK == _INIT:
+        if given > 1:
+            return 1
+        return i64(_init_call(number, load_ptr(receiver_slot, 0),
+                              load_ptr(sources, 0) if given != 0 else null(), null(), result_slot))
     if number < _OF_DICT:
         slot = _kept_value_slot(receiver_slot, PY_TYPE_LIST)
         if ptr_is_null(slot) != 0:

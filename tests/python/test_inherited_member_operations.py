@@ -34,7 +34,7 @@ def _model(namespace):
     })
     load_functions(MEMBERS, {
         "_container_operation_name", "_list_operation_name", "_dict_operation_name", "_set_operation_name",
-        "pcc_inherited_members_note",
+        "_note_operation", "pcc_inherited_members_note",
     }, values, local_helpers=False)
     return values, noted
 
@@ -47,6 +47,7 @@ def test_each_operation_is_one_method_of_its_type(kind, tag):
     names = [name for name, _, _ in noted]
     numbers = [number for _, _, number in noted]
     assert len(set(names)) == len(names) == len(set(numbers)) and all(0 < number < values["_OWNER_BLOCK"] for number in numbers)
+    assert (("__init__", tag, values["_INIT"]) in noted) == ("__init__" in vars(kind)) == (kind is not frozenset)
     ordinary = {name for name in vars(kind) if not name.startswith("_") and callable(getattr(kind, name))}
     assert ordinary - set(names) == ({"fromkeys"} if kind is dict else set())
 

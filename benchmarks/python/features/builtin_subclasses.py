@@ -193,6 +193,35 @@ def own_creation(count: int) -> int:
     return total
 
 
+class _Settings(dict):
+    def __init__(self, items):
+        super().__init__(items)
+
+
+class _Options(dict):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+
+
+class _Tags(set):
+    def __init__(self, items):
+        super().__init__(items)
+
+
+class _Rows(list):
+    def __init__(self, items):
+        list.__init__(self, items)
+
+
+def own_initializers(count: int) -> int:
+    source = {1: 2}
+    total = 0
+    for i in range(count):
+        row = (i % 8, 2)
+        total += len(_Batch(row)) + len(_Settings(source)) + _Options(source, a=i % 4)["a"] + len(_Tags(row)) + len(_Rows(row))
+    return total
+
+
 CASES = {
     "core.classes.inherited-subscript": (subscripts, 1440),
     "core.classes.inherited-store": (stores, 304),
@@ -206,6 +235,7 @@ CASES = {
     "core.classes.inherited-methods": (methods, 1751),
     "core.classes.inherited-creation": (creation, 632),
     "core.classes.own-creation": (own_creation, 352),
+    "core.classes.own-initializers": (own_initializers, 536),
     "core.classes.extended-inherited-methods": (extended_methods, 768),
     "core.classes.methods-of-the-builtin-type": (methods_of_the_type, 768),
 }

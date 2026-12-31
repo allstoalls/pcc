@@ -2308,10 +2308,8 @@ class MethodCallExpressionLoweringMixin:
             if attr.name in ("__init__", "__new__"):
                 if attr.name == "__init__":
                     base = self._foreign_super_initializer_base(from_class)
-                    if base == "dict" or base == "BaseException":
-                        return self._emit_foreign_super_init_slots(
-                            expr, from_class, super_args, base,
-                        )
+                    if base == "BaseException":
+                        return self._emit_foreign_super_init_slots(expr, from_class, super_args)
                     if (base == "type" and len(expr.args) in (1, 3) and not expr.kwargs
                             and not self._has_starred_unpack(expr.args)):
                         # type.__init__(cls, name, bases, ns) only checks
@@ -2320,7 +2318,7 @@ class MethodCallExpressionLoweringMixin:
                             value = self._emit_as_object(argument)
                             self._gc_release_if_owned(value, argument)
                         return self._emit_none_literal()
-                    if base in ("object", "type") or self._super_mro_is_runtime_complete(from_class):
+                    if base in ("object", "type", "dict") or self._super_mro_is_runtime_complete(from_class):
                         # Even a class with no explicit bases can precede a
                         # mixin in the receiver's MRO. Resolve zero-argument
                         # initializers there too, including object.__init__.
@@ -3028,9 +3026,10 @@ class MethodCallExpressionLoweringMixin:
     def _super_mro_is_runtime_complete(self, info):
         """Whether every base of ``info`` is an entry of its run-time MRO.
 
-        User classes, ``object``, ``str``, ``tuple``, ``list``, ``set``, the
-        three descriptor classes and the builtin exceptions are MRO entries
-        (list, set and the descriptors answer from their native namespaces);
+        User classes, ``object``, ``str``, ``tuple``, ``list``, ``dict``,
+        ``set``, the three descriptor classes and the builtin exceptions are
+        MRO entries (list, dict, set and the descriptors answer from their
+        native namespaces);
         another builtin base is not, so a super() lookup would skip its
         namespace. A base that only the class statement's
         execution knows is an entry too: the statement built the MRO from it.
@@ -3057,7 +3056,7 @@ class MethodCallExpressionLoweringMixin:
                 parent = self.class_lowering.classes.get(name)
                 if parent is not None:
                     pending.append(parent)
-                elif (name not in ("object", "str", "tuple", "list", "set",
+                elif (name not in ("object", "str", "tuple", "list", "dict", "set",
                                    "property", "staticmethod", "classmethod")
                         and builtin_exc_tag_or_missing(name) < 0):
                     return False
@@ -3275,7 +3274,16 @@ class MethodCallExpressionLoweringMixin:
                        for item in operands):
                     return None
                 return positional, keywords, None
-            return self._checked_keyword_sources(positional, keywords, allow_explicit=True)
+            planned = self._checked_keyword_sources(positional, keywords, allow_explicit=True)
+            if planned is not None:
+                return planned
+            # Several ** operands, or a * among other arguments.
+            operands = tuple(self._slot_call_deferred_star((item,)) or item for item in positional)
+            operands += tuple(value for _, value in keywords)
+            if any(self._expr_returns_unsafe_raw_pointer(item) or self._expr_looks_cpython(item)
+                   for item in operands):
+                return None
+            return positional, keywords, None
         if (self._has_unpacked_operands(expr.args, ())
                 or any(self._expr_returns_unsafe_raw_pointer(item) or self._expr_looks_cpython(item)
                        for item in expr.args)):
@@ -3459,7 +3467,7 @@ class MethodCallExpressionLoweringMixin:
         ``declared`` is the known parent's ``(function, FuncDef)``: its scalar
         result is unboxed as the direct call would return it.
         """
-        if declared is None or self._has_starred_unpack(expr.args):
+        if declared is None or self._has_unpacked_operands(expr.args, ()):
             operands = self._vector_super_operands(expr, super_args)
             if operands is not None:
                 result = self._emit_vector_super_call(expr, from_class, super_args, operands)
@@ -3513,8 +3521,8 @@ class MethodCallExpressionLoweringMixin:
         self.builder.store(defining, borrowed)
         self._slot_call_copy_source(origin, borrowed, borrowed=True, span=span)
 
-    def _emit_foreign_super_init_slots(self, expr, from_class, super_args, base):
-        """Expand a builtin-base initializer into authoritative caller roots."""
+    def _emit_foreign_super_init_slots(self, expr, from_class, super_args):
+        """Expand an exception's initializer into authoritative caller roots."""
         fd = getattr(self, "current_func_def", None)
         if not super_args and (fd is None or not fd.args):
             raise L1CodegenError("super() initializer has no receiver parameter")
@@ -3561,10 +3569,8 @@ class MethodCallExpressionLoweringMixin:
             roots.append(kwargs)
             self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
             self._cpy_operand_cleanup_block = self._try_err_block
-            helper = ("py_dict_subclass_init_slots" if base == "dict"
-                      else "py_exception_subclass_init_slots")
             status = self.builder.call(
-                self.runtime[helper],
+                self.runtime["py_exception_subclass_init_slots"],
                 [self._as_gc_ptr(receiver), self._as_gc_ptr(origin),
                  self._as_gc_ptr(args), self._as_gc_ptr(kwargs)],
                 name=self._fresh("super.init.invoke"),

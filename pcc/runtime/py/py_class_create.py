@@ -218,6 +218,8 @@ py_func_try_vector_call_named_roots = extern(
 )
 py_class_call_borrowed_roots = extern("py_class_call_borrowed_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 pcc_container_method_call_roots = extern("pcc_container_method_call_roots", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
+pcc_inherited_init_call = extern(
+    "pcc_inherited_init_call", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 pcc_inherited_member_call_roots = extern(
     "pcc_inherited_member_call_roots", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 pcc_number_new_roots = extern("pcc_number_new_roots", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -3545,6 +3547,11 @@ def py_obj_call_method_kwargs(method, self_obj, args, kwargs):
     result = py_func_try_vector_call_keywords(method, self_obj, args, kwargs, null(), handled)
     if load_i64(handled, 0) != 0:
         return result
+    made = stack_alloc(C_POINTER_SIZE)
+    store_ptr(made, 0, null())
+    status: int = int(pcc_inherited_init_call(method, self_obj, args, kwargs, made))
+    if status <= 0:
+        return null() if status != 0 else load_ptr(made, 0)
     n: int = 0
     if ptr_is_null(args) == 0:
         n = py_tuple_len(args)

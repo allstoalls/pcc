@@ -1536,8 +1536,6 @@ int64_t py_obj_call_slots_sync(PyObject **callable_slot, PyObject **args_slot,
  * Return 0 on success, negative on failure; initialization returns None. */
 int64_t py_builtin_super_validate_slots(PyObject **receiver_slot,
                                        PyObject **from_class_slot);
-int64_t py_dict_subclass_init_slots(PyObject **receiver_slot,
-    PyObject **from_class_slot, PyObject **args_slot, PyObject **kwargs_slot);
 int64_t py_exception_subclass_init_slots(PyObject **receiver_slot,
     PyObject **from_class_slot, PyObject **args_slot, PyObject **kwargs_slot);
 int64_t py_dict_set_slots(PyObject **dict_slot, PyObject **key_slot,

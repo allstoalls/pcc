@@ -186,6 +186,17 @@ checker and keeps the ordinary route on rejection.
   between. The [regression](../../tests/fixtures/native/builtin_subclass_construction.py)
   compares argument shapes, live replacements, finalizers and errors with
   CPython.
+  In a class with an `__init__` of its own, `super().__init__(items)` and
+  `list.__init__(self, items)` find the initializer of list, dict or set. It
+  [fills the value](../../pcc/runtime/py/py_inherited_members.py) of the
+  instance from the slot of the argument, without a tuple of the arguments
+  and a second binding. A second argument, and keywords for list or set, take
+  the ordinary call with its errors. [The two are proved equal](../../pcc/proof/container_init.py),
+  except that a list or set without items is not cleared. The
+  [regression](../../tests/fixtures/native/builtin_subclass_initializers.py)
+  covers arguments, second calls and errors, and
+  [another](../../tests/fixtures/native/builtin_subclass_given_itself.py) an
+  object that is given to itself.
   For a leading `**mapping`, `same_first_merge` checks that no earlier
   keywords exist and that the mapping and optional diagnostic target
   retain their order. The [runtime merge](../../pcc/runtime/py/py_call_splat_runtime.py)

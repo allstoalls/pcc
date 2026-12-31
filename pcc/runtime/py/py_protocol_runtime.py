@@ -113,7 +113,6 @@ py_class_getitem = extern("py_class_getitem", (c_ptr, c_ptr), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
-py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_func_call = extern("py_func_call", (c_ptr, c_ptr), c_ptr)
@@ -1949,7 +1948,6 @@ pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_dict_set_slots = extern("py_dict_set_slots", (c_ptr, c_ptr, c_ptr), c_int64)
-py_dict_update_slots = extern("py_dict_update_slots", (c_ptr, c_ptr), c_int64)
 
 
 # Scratch indices shared by the root, lease-token and registration arrays.
@@ -1961,10 +1959,9 @@ _BUILTIN_INIT_ARGS_SLOT = 3
 _BUILTIN_INIT_KWARGS_SLOT = 4
 _BUILTIN_INIT_CLASS_SLOT = 5
 _BUILTIN_INIT_DICT_SLOT = 6
-_BUILTIN_INIT_SOURCE_SLOT = 7
-_BUILTIN_INIT_TEMP_SLOT = 8
-_BUILTIN_INIT_ERROR_SLOT = 9
-_BUILTIN_INIT_SLOT_COUNT = 10
+_BUILTIN_INIT_TEMP_SLOT = 7
+_BUILTIN_INIT_ERROR_SLOT = 8
+_BUILTIN_INIT_SLOT_COUNT = 9
 
 
 def _builtin_init_error(message) -> int:
@@ -2074,31 +2071,6 @@ def _builtin_init_dict_storage(slots, tokens) -> int:
         ptr_add(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), offset), 0)
 
 
-def _builtin_init_dict(slots, tokens) -> int:
-    nargs: int = py_tuple_len(load_ptr(slots, _BUILTIN_INIT_ARGS_SLOT * C_POINTER_SIZE))
-    if nargs > 1:
-        py_raise_owned(py_exc_new(3, cstr("dict expected at most 1 argument")))
-        return -1
-    if (load_i32(load_ptr(slots, _BUILTIN_INIT_CLASS_SLOT * C_POINTER_SIZE), PYOBJECTHEADER_FLAGS_OFFSET)
-            & PY_FLAG_CLASS_DICT_SUBCLASS) == 0:
-        py_raise_owned(py_exc_new(3, cstr("dict.__init__ requires a dict instance")))
-        return -1
-    if _builtin_init_dict_storage(slots, tokens) != 0:
-        return -1
-    if nargs == 1:
-        if _builtin_init_copy(slots, tokens, _BUILTIN_INIT_SOURCE_SLOT,
-                ptr_add(load_ptr(slots, _BUILTIN_INIT_ARGS_SLOT * C_POINTER_SIZE), PYTUPLEOBJECT_ITEMS_OFFSET), 0) != 0:
-            return -1
-        if py_dict_update_slots(ptr_add(slots, _BUILTIN_INIT_DICT_SLOT * C_POINTER_SIZE),
-                                ptr_add(slots, _BUILTIN_INIT_SOURCE_SLOT * C_POINTER_SIZE)) != 0:
-            return -1
-    kwargs = load_ptr(slots, _BUILTIN_INIT_KWARGS_SLOT * C_POINTER_SIZE)
-    if ptr_is_null(kwargs) == 0 and _type_of(kwargs) != PY_TYPE_NONE:
-        return py_dict_update_slots(ptr_add(slots, _BUILTIN_INIT_DICT_SLOT * C_POINTER_SIZE),
-                                    ptr_add(slots, _BUILTIN_INIT_KWARGS_SLOT * C_POINTER_SIZE))
-    return 0
-
-
 def _builtin_init_exception(slots, family: int) -> int:
     rc: int = py_exc_init(load_ptr(slots, _BUILTIN_INIT_RECEIVER_SLOT * C_POINTER_SIZE), family,
                           load_ptr(slots, _BUILTIN_INIT_ARGS_SLOT * C_POINTER_SIZE),
@@ -2166,7 +2138,8 @@ def py_builtin_super_validate_slots(receiver_slot, from_class_slot) -> int:
     return status
 
 
-def _builtin_init_dispatch(receiver_slot, from_slot, args_slot, kwargs_slot, kind: int) -> int:
+@c_abi_export("py_exception_subclass_init_slots")
+def py_exception_subclass_init_slots(receiver_slot, from_slot, args_slot, kwargs_slot) -> int:
     slots = stack_alloc(_BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
     tokens = stack_alloc(_BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
     handles = stack_alloc(_BUILTIN_INIT_SLOT_COUNT * C_POINTER_SIZE)
@@ -2200,24 +2173,12 @@ def _builtin_init_dispatch(receiver_slot, from_slot, args_slot, kwargs_slot, kin
                 load_ptr(slots, _BUILTIN_INIT_FROM_CLASS_SLOT * C_POINTER_SIZE), cstr("__init__"))
             if definer < 0:
                 status = _builtin_init_next(slots)
-            elif kind == 1:
-                status = _builtin_init_dict(slots, tokens)
             else:
                 status = _builtin_init_exception(slots, definer)
     if status != 0:
         _builtin_init_error(cstr("builtin-base initialization failed without an exception"))
     _builtin_init_close(slots, tokens, handles, count, suspended)
     return status
-
-
-@c_abi_export("py_dict_subclass_init_slots")
-def py_dict_subclass_init_slots(receiver_slot, from_class_slot, args_slot, kwargs_slot) -> int:
-    return _builtin_init_dispatch(receiver_slot, from_class_slot, args_slot, kwargs_slot, 1)
-
-
-@c_abi_export("py_exception_subclass_init_slots")
-def py_exception_subclass_init_slots(receiver_slot, from_class_slot, args_slot, kwargs_slot) -> int:
-    return _builtin_init_dispatch(receiver_slot, from_class_slot, args_slot, kwargs_slot, 2)
 
 
 @c_abi_export("py_dict_storage_slots")

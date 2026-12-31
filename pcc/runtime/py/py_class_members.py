@@ -2801,7 +2801,8 @@ def _dict_update_call(slots, name, maximum_error_name) -> int:
     given: int = _member_call_given(slots)
     if given > 1:
         return _member_range_arity(cstr("dict"), maximum_error_name, 0, 1, given, 0)
-    storage = _dict_member_storage(load_ptr(slots, 0), 1, name)
+    # __init__ is a slot wrapper, update a method descriptor.
+    storage = _dict_member_storage(load_ptr(slots, 0), 0 if _strs_eq(name, cstr("__init__")) != 0 else 1, name)
     if ptr_is_null(storage) != 0:
         return -1
     status: int = 0
@@ -4618,6 +4619,11 @@ def _super_own_function(from_cls, receiver, name, code, out_self):
             # its namespace.
             if ptr_is_null(method) != 0 and _class_own_member(m, name) != 0:
                 return null()
+            if ptr_is_null(method) != 0 and (load_i32(m, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+                # A class after a builtin type does not hide what that has.
+                names = _builtin_base_names(m)
+                if ptr_is_null(names) == 0 and _names_contain(names, name) != 0:
+                    return null()
         j = j + 1
     if ptr_is_null(method) != 0 or ptr_eq(method, code) != 0:
         # A compiled staticmethod's or classmethod's table entry is its body.

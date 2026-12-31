@@ -1419,7 +1419,6 @@ def _runtime_signatures_part_31():
     "py_obj_call_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_obj_call_slots_sync": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_builtin_super_validate_slots": (_I64, [_PTR, _PTR], False),
-    "py_dict_subclass_init_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_exception_subclass_init_slots": (_I64, [_PTR, _PTR, _PTR, _PTR], False),
     "py_dict_set_slots": (_I64, [_PTR, _PTR, _PTR], False),
     "py_dict_update_slots": (_I64, [_PTR, _PTR], False),

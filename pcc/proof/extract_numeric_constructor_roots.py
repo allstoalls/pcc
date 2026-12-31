@@ -7,8 +7,10 @@ callee's return-owner contract and frame/root primitives remain premises.
 A class whose __init__ py_class_init_is_assigned names leaves this path before
 the lookup, with the instance in its root (_direct_assigned_init).
 py_obj_call_vector_borrowed_roots also asks pcc_inherited_member_call_roots, which
-leaves a constructor and an initializer alone: neither has a member descriptor of
-list, dict, set, frozenset, tuple or str. It then answers 1 and has done nothing.
+leaves a constructor and an initializer of the program alone: neither has a member
+descriptor of list, dict, set, frozenset, tuple or str. It then answers 1 and has done
+nothing. The __init__ of list, dict and set has one, and container_init.py says what
+that call does.
 _direct_allocator_call makes the same events for the __new__ of a container's class:
 its last step is the initializer of the program, or no event of a root when the
 container's own runs. _direct_container_call has the events from Value on, with the
@@ -31,17 +33,18 @@ PINS={
     '_direct_class_init':'b1c77c178a0e0670d0d711dfb9833fe950e53b9161909b909953cad8f611c6bd',
     '_hold_class_function':'3be03dae47c0b785cf062e14effb27a5e24d858537cc12b0404cbb2ba442ad5c',
     '_direct_allocator_call':'b23f98b9686015818a960c76cd82b9e01fbf77cf411b79c83f837a62edd399ae',
-    '_direct_container_call':'5fa54cff311316c9a7c519ccac2436eb5793b35d9a9ed5b33e5bef53376215c5',
-    '_direct_container_init':'a655c2139c76a59f0027f1f0176af1dc698aaeb22aa209ffa42d277658b86c6d',
+    '_direct_container_call':'8208c1136046ddae9b3603aaedaf984c800aadec62b65994d2ac0266ff0c3ab3',
+    '_direct_container_init':'37c71c8329d24dd7eb5f855eafc415872278c21b8fd7469e54b7ae5326b35c14',
     'py_class_call_borrowed_roots':'a26bd962cb9223c7b945918b687a207402e4a50a99291b8e8795cf92b91d70f6',
     '_direct_call_shape':'183dd34c8fdc93789550833e53d2bd7408769ec6c59e006aa85140ca47b80ecd'},
  'py_class_builtin_types.py':{'_container_subclass_new':'c71d29bf3ed090f5700c4520505a6c85f7deec09f37f3f28dda0e24f9dbc8fe9',
-                              '_container_subclass_fill':'710b85a0704126e7c7308ec2037692f0784429f68a0775c3563e74895ac5bc6e'},
+                              '_container_subclass_init':'46f0aeb222024ad0c819fca852974fd0bc01874b66ef717d7fe92c102234cf9e',
+                              '_container_subclass_fill':'ec7c6cd0d88ad140ec094b8c53eaa24dd17f3b05471c73953f7a04200295dea6'},
  'py_class_members.py':{'_number_constructor':'1efa3685425c42677f307bb24e4331f603d133f600a0119790cc16cf9a3be1cd'},
  'py_obj_ops_dispatch.py':{'_constructed_class':'e1ca6c74f098265619727078c50171aa3c35fe66e066d26fd60c82ed7e0d5125'},
  'py_class_create.py':{'py_obj_call_vector_borrowed_roots':'3f1fc2cf31cdf51f95170e8fde0212ca65046392daf051b7b2e333ae68186ed5',
                        '_call_with_tuple_of_roots':'f0a108c8ba36bc89cf048ea1088f8999015f89d6228ab6fb4a1fe39aaa8e6269'},
- 'py_inherited_members.py':{'pcc_inherited_member_call_roots':'9fd3d3b4c2c7a1c2bce51f0aecfb71c0f04e26327cfe191094bb07abc966163e'},
+ 'py_inherited_members.py':{'pcc_inherited_member_call_roots':'6f81b9c363aa6b6f3d016ce21a0fbb4304d2e3db0cafeacb096b6c4303e08e36'},
  'py_func.py':{'py_func_try_vector_call_method_roots':'c5a1772a24b3e8f774944db579ab260ada227cd604cc0cb51872a055d71d0b8c',
                '_vector_call_bound':'5fc4d3c7d6a05050f3a10c88a588469f15939647816ae477e70753829923330a'},
  'py_obj.py':{'pcc_gc_store_root':'ce5d1fca4d51121bc65c304d8c96f1a16b2d8d8739c4ae449dc26c13cbc876df',
@@ -84,6 +87,7 @@ def translate(root=ROOT):
         ('_constructed_class','pcc_constructed_class','(c_ptr,c_ptr)','c_ptr'),
         ('_container_subclass_new','pcc_container_subclass_new','(c_int64,c_ptr,c_ptr,c_int64,c_ptr,c_ptr)','c_int64'),
         ('_container_subclass_fill','pcc_container_subclass_fill','(c_int64,c_ptr,c_ptr,c_ptr,c_int64,c_ptr)','c_int64'),
+        ('_container_subclass_init','pcc_container_subclass_init','(c_int64,c_ptr,c_ptr,c_ptr,c_ptr,c_int64,c_ptr)','c_int64'),
         ('py_class_lookup','py_class_lookup','(c_ptr,c_ptr)','c_ptr'),
         ('pcc_gc_counts_alone','pcc_gc_counts_alone','()','c_int64'),
         ('pcc_py_gc_minor_graph_lock','pcc_py_gc_minor_graph_lock','()','c_void'),

@@ -196,6 +196,8 @@ py_list_clear = extern("py_list_clear", (c_ptr,), c_void)
 py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
 py_list_new = extern("py_list_new", (c_int64,), c_ptr)
 py_set_new = extern("py_set_new", (), c_ptr)
+py_set_clear = extern("py_set_clear", (c_ptr,), c_void)
+py_set_len = extern("py_set_len", (c_ptr,), c_int64)
 py_set_update = extern("py_set_update", (c_ptr, c_ptr), c_void)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 py_dict_update_object = extern("py_dict_update_object", (c_ptr, c_ptr), c_int64)
@@ -1227,8 +1229,8 @@ def _container_subclass_fill(container: int, value, argument, named_sources, nam
             py_list_extend(value, load_ptr(argument, 0))
         elif container == PY_TYPE_SET:
             py_set_update(value, load_ptr(argument, 0))
-        elif py_dict_update_object(value, load_ptr(argument, 0)) != 0:
-            return -1
+        else:
+            py_dict_update_object(value, load_ptr(argument, 0))
     index: int = 0
     while index < named and py_err_occurred() == 0:
         py_dict_set(value, load_ptr(named_sources, (named + index) * C_POINTER_SIZE),
@@ -1237,8 +1239,29 @@ def _container_subclass_fill(container: int, value, argument, named_sources, nam
     if ptr_is_null(keywords) == 0 and py_err_occurred() == 0:
         if py_call_validate_kwargs(keywords) != 0:
             return -1
-        return py_dict_update_object(value, keywords)
+        py_dict_update_object(value, keywords)
     return -1 if py_err_occurred() != 0 else 0
+
+
+@c_abi_export("pcc_container_subclass_init")
+def _container_subclass_init(container: int, receiver, value, argument, named_sources, named: int, keywords) -> int:
+    """The ``__init__`` of list, dict or set for ``receiver``, which is or
+    keeps ``value``: 0, or -1 with an exception. The other arguments are
+    those of _container_subclass_fill."""
+    # A dict only adds to what it has.
+    if container == PY_TYPE_LIST:
+        if py_list_len(value) != 0:
+            py_list_clear(value)
+    elif container == PY_TYPE_SET:
+        if py_set_len(value) != 0:
+            py_set_clear(value)
+    if py_err_occurred() != 0:
+        return -1
+    if container == PY_TYPE_LIST and ptr_is_null(argument) == 0 and ptr_eq(load_ptr(argument, 0), receiver) != 0:
+        # The list itself twice: its __iter__ is not asked.
+        py_list_extend(value, value)
+        return -1 if py_err_occurred() != 0 else 0
+    return _container_subclass_fill(container, value, argument, named_sources, named, keywords)
 
 
 @c_abi_export("py_namedtuple_wrap")

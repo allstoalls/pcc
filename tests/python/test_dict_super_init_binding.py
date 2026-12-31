@@ -304,9 +304,12 @@ def test_dict_super_reference(name):
 @pytest.mark.parametrize("name", [name for name in PROGRAMS if name != "defaultdict"])
 def test_dict_super_owned_ir(name):
     text = _emit(PROGRAMS[name])
-    expected = "py_exception_subclass_init_slots" if name == "exceptions" else "py_dict_subclass_init_slots"
-    assert re.search(r"call i64[^\n]*@" + expected + r"\(", text)
-    assert "super.init.args" in text and "super.init.from" in text
+    if name in ("exceptions", "slotted_owners"):
+        assert re.search(r"call i64[^\n]*@py_exception_subclass_init_slots\(", text)
+        assert "super.init.args" in text and "super.init.from" in text
+    if name != "exceptions":
+        # dict's own __init__ is found and called as any other method.
+        assert re.search(r"call ptr[^\n]*@py_super_(?:method|getattr)\(", text)
     assert "name '*' is not defined" not in text
     assert "name '**' is not defined" not in text
 
@@ -406,7 +409,7 @@ def test_super_initializer_helpers_have_native_exports():
     native = {entry["name"]: entry for entry in exports["pcc.frontends.python.codegen.layer1"]["L1CodeGen"]["methods"]}
     signatures = {
         "_foreign_super_initializer_base": ("self", "info"),
-        "_emit_foreign_super_init_slots": ("self", "expr", "from_class", "super_args", "base"),
+        "_emit_foreign_super_init_slots": ("self", "expr", "from_class", "super_args"),
     }
     for name, parameters in signatures.items():
         assert name in L1_CODEGEN_HOST_METHODS
