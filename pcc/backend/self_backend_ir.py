@@ -391,6 +391,36 @@ class TypeDesc:
     elem: "TypeDesc | None" = None
     name: str = ""
     fields: tuple["TypeDesc", ...] = ()
+    # (slot_size, align, contains_storage_only_float) of an array or a
+    # structure, once something asked. A type is often a member of many others,
+    # so walking the members each time would take as long as there are paths
+    # through them, which grows exponentially with the depth.
+    known_layout: tuple[int, ...] = field(default=(), init=False, repr=False, compare=False)
+
+    def aggregate_layout(self) -> tuple[int, ...]:
+        if len(self.known_layout) != 0:
+            return self.known_layout
+        size = 0
+        alignment = 1
+        extended = 0
+        if self.is_array:
+            elem: TypeDesc = self.elem
+            assert elem is not None
+            alignment = elem.align
+            size = _align_to(elem.slot_size, alignment) * self.count
+            extended = int(elem.contains_storage_only_float)
+        else:
+            for member in self.fields:
+                member_align = member.align
+                size = _align_to(size, member_align) + member.slot_size
+                if member_align > alignment:
+                    alignment = member_align
+                if member.contains_storage_only_float:
+                    extended = 1
+            size = _align_to(size, alignment)
+        layout = (size, alignment, extended)
+        object.__setattr__(self, "known_layout", layout)
+        return layout
 
     @property
     def is_void(self) -> bool:
@@ -435,9 +465,9 @@ class TypeDesc:
         if self.is_fp:
             return self.width == 80
         if self.is_array:
-            return self.elem is not None and self.elem.contains_storage_only_float
+            return self.elem is not None and self.aggregate_layout()[2] != 0
         if self.is_struct:
-            return any(member.contains_storage_only_float for member in self.fields)
+            return self.aggregate_layout()[2] != 0
         return False
 
     @property
@@ -461,19 +491,8 @@ class TypeDesc:
             return _wide_int_size(self.width)
         if self.is_ptr or self.width > 32:
             return 8
-        if self.is_array:
-            elem: TypeDesc = self.elem
-            assert elem is not None
-            stride = _align_to(elem.slot_size, elem.align)
-            return stride * self.count
-        if self.is_struct:
-            offset = 0
-            max_align = 1
-            for member in self.fields:
-                offset = _align_to(offset, member.align)
-                offset += member.slot_size
-                max_align = max(max_align, member.align)
-            return _align_to(offset, max_align)
+        if self.is_array or self.is_struct:
+            return self.aggregate_layout()[0]
         if self.width <= 8:
             return 1
         if self.width <= 16:
@@ -500,16 +519,8 @@ class TypeDesc:
     def align(self) -> int:
         if self.is_void:
             return 1
-        if self.is_array:
-            elem: TypeDesc = self.elem
-            assert elem is not None
-            return elem.align
-        if self.is_struct:
-            result = 1
-            for member in self.fields:
-                if member.align > result:
-                    result = member.align
-            return result
+        if self.is_array or self.is_struct:
+            return self.aggregate_layout()[1]
         if self.is_fp:
             if self.width == 80:
                 return 16

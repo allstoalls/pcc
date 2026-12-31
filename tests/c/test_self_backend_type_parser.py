@@ -654,3 +654,19 @@ def test_result_pointer_preserves_indexed_assembly_and_object_bytes(tmp_path, mo
         encoded = encode_native_object_from_sections(sections, undefined=undefined)
         outputs.append((path.read_bytes(), assembly, sections, undefined, encoded))
     assert outputs[0] == outputs[1]
+
+
+def test_layouts_of_nested_types_are_computed_once_per_type() -> None:
+    # Each level has the previous one twice: 2**200 paths lead to the innermost.
+    byte, double, extended = TypeDesc("int", 8), TypeDesc("fp", 64), TypeDesc("fp", 80)
+    nested = TypeDesc("struct", fields=(byte, double, byte))
+    for _ in range(200):
+        nested = TypeDesc("struct", fields=(nested, TypeDesc("array", count=1, elem=nested)))
+    assert (nested.slot_size, nested.align, nested.value_align) == (24 << 200, 8, 8)
+    assert not nested.contains_storage_only_float
+    assert TypeDesc("struct", fields=(byte, TypeDesc("array", count=2, elem=extended))).contains_storage_only_float
+    assert TypeDesc("struct", name="%opaque").slot_size == 0
+    # A computed layout is no part of the value of a type.
+    asked, fresh = (TypeDesc("struct", fields=(byte, double)) for _ in range(2))
+    assert asked.slot_size == 16
+    assert asked == fresh and hash(asked) == hash(fresh) and repr(asked) == repr(fresh)
