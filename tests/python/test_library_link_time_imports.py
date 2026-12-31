@@ -207,6 +207,28 @@ def test_a_library_module_looks_for_no_extension_named_like_a_library_module():
     assert asked == [[], ["inspect", "enum", "enum.Enum"]]
 
 
+@pytest.mark.parametrize("source,module_name,is_package,expected", [
+    ("from .loop import Loop\n", "pack", True, "pack.loop"),
+    ("from . import loop\n", "pack", True, "pack.loop"),
+    ("from .loop import Loop\n", "pack.user", False, "pack.loop"),
+    ("from .loop import Loop\n", "pack.inner", True, "pack.inner.loop"),
+    ("from ..loop import Loop\n", "pack.inner", True, "pack.loop"),
+    ("from ..loop import Loop\n", "pack.inner.user", False, "pack.loop"),
+    ("from ...loop import Loop\n", "pack.inner", True, None),
+])
+def test_relative_imports_find_the_extension_of_their_package(
+        source, module_name, is_package, expected, tmp_path, monkeypatch):
+    """The ``__init__.py`` of a package counts dots from the package itself."""
+    from pcc.frontends.python import pipeline_libpython
+    from pcc.frontends.python.py_lift import parse_and_lift
+
+    monkeypatch.setattr(pipeline_libpython, "resolve_pcc_native_extension_path",
+                        lambda name: "loop.so" if name == expected else None)
+    module = parse_and_lift(source, "m.py", module_name)
+    assert pipeline_libpython.module_imports_native_extension(
+        module, native_modules=["pack"], is_package=is_package) is (expected is not None)
+
+
 def _definitions(body):
     from pcc.frontends.python.py_parse import _Assign, _ClassDef, _FuncDef, _Name
     from pcc.frontends.python.star_import_names import _blocks

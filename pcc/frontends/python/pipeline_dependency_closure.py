@@ -2090,30 +2090,42 @@ _LZSS_MESSAGE = b"LZSS string data decompression failed"
 
 def _lzss_table_entries(data: bytes) -> list[bytes]:
     """The strings of a table that Cython 3.3 compressed. Nothing marks the
-    stream, but it starts with eight literals: a flag byte 0xFF and text."""
-    at = data.find(b"\xff")
-    while at >= 0:
-        first = data[at + 1:at + 9]
-        plain = len(first) == 8
-        for byte in first:
-            if (byte < 32 and byte not in (9, 10, 13)) or byte == 127 or byte == 255:
-                plain = False
-                break
-        if plain:
-            entries = _split_at_known_names(data, _lzss_text(data, at))
-            if entries:
-                return entries
-        at = data.find(b"\xff", at + 1)
+    stream, but a reference repeats at least three bytes of the text before
+    it: the flag byte at the start has as many literals first."""
+    at = 0
+    end = len(data) - 32
+    while at < end:
+        flags = data[at]
+        if flags & 7 == 7:
+            literals = 3
+            while literals < 8 and flags >> literals & 1:
+                literals += 1
+            # The first reference, 0 <= start of _lzss_text, cannot be long.
+            if (literals == 8 or data[at + literals + 1] + data[at + literals + 2] + 3 <= literals) and _is_text(
+                    data[at + 1:at + literals + 1]) and _is_text(_lzss_text(data, at, 32)[:32]):
+                entries = _split_at_known_names(data, _lzss_text(data, at))
+                if entries:
+                    return entries
+        at += 1
     return []
 
 
-def _lzss_text(data: bytes, at: int) -> bytes:
+def _is_text(data: bytes) -> bool:
+    """Whether at most one byte in eight is no character of an ASCII text."""
+    other = 0
+    for byte in data:
+        if (byte < 32 and byte not in (9, 10, 13)) or byte > 126:
+            other += 1
+    return other * 8 <= len(data) if len(data) > 8 else other <= 1
+
+
+def _lzss_text(data: bytes, at: int, limit: int = 4194304) -> bytes:
     """What Cython's ``__pyx_lzss_decompress`` makes of the bytes at ``at``,
     up to a reference before the start of the text. The size of the text is
     not known here, so other data can follow it."""
     out = bytearray()
     end = len(data) - 32
-    while at < end and len(out) < 4194304:
+    while at < end and len(out) < limit:
         flags = data[at]
         at += 1
         for _ in range(8):
@@ -2392,6 +2404,31 @@ def _names_bound_at_the_margin(path: str) -> frozenset[str]:
     return frozenset(names)
 
 
+def _sibling_of_extension(extension_path: str, name: str) -> Optional[tuple[str, str]]:
+    """The module ``name`` of the package that contains an extension, as its
+    dotted name and its source or artifact, or None.
+
+    The binary of ``from . import name`` has the undotted name alone."""
+    for site_root in _package_site_roots():
+        root = str(os.path.abspath(site_root))
+        if not extension_path.startswith(root + os.sep):
+            continue
+        folder = str(os.path.dirname(extension_path))
+        if folder == root:
+            return None
+        module_name = folder[len(root) + 1:].replace(os.sep, ".") + "." + name
+        path = _resolve_module_src(root, module_name) or _resolve_pcc_native_extension_path(module_name)
+        if path is None:
+            return None
+        path = str(os.path.abspath(path))
+        # The strings of an extension are mostly attribute names: ``Loop`` is
+        # not the module ``loop`` on a file system that ignores case.
+        if path == extension_path or not path.startswith(root + os.sep) or not _path_spelled_exactly(path, root):
+            return None
+        return module_name, path
+    return None
+
+
 def _expand_native_extension_module_object_ports(
     ordered_srcs: list[str],
     ordered_mods: list[str],
@@ -2425,6 +2462,8 @@ def _expand_native_extension_module_object_ports(
         scanned += 1
         c_string_names: Optional[set[str]] = None
         for module_name in _native_extension_literal_module_candidates(extension_path):
+            if module_name.split(".")[-1] in ("__init__", "__main__"):
+                continue
             # These C API entry points call the same compiled warnings
             # module as Python code, even without a literal module import.
             if module_name in ("PyErr_WarnEx", "_PyErr_WarnEx", "PyErr_WarnFormat", "_PyErr_WarnFormat"):
@@ -2477,12 +2516,25 @@ def _expand_native_extension_module_object_ports(
             # A pcc stdlib port qualifies the same way (``collections.abc``),
             # and so does an undotted port name that is a whole C string
             # (``PyImport_ImportModule("collections")``).
+            if "." not in module_name:
+                if c_string_names is None:
+                    c_string_names = _native_extension_c_string_names(extension_path)
+                sibling = _sibling_of_extension(extension_path, module_name) if module_name in c_string_names else None
+                if sibling is not None:
+                    sibling_name, sibling_path = sibling
+                    if not sibling_path.endswith(".py"):
+                        if sibling_path not in seen_extension_paths:
+                            seen_extension_paths.add(sibling_path)
+                            extension_paths.append(sibling_path)
+                    elif sibling_name not in seen:
+                        seen[sibling_name] = sibling_path
+                        ordered_srcs.append(sibling_path)
+                        ordered_mods.append(sibling_name)
+                        package_queue.append((sibling_path, sibling_name))
             # The runtime itself provides abc.
             if module_name in seen or module_name == "abc":
                 continue
             if "." not in module_name:
-                if c_string_names is None:
-                    c_string_names = _native_extension_c_string_names(extension_path)
                 if module_name in c_string_names:
                     _admit_native_extension_stdlib_port(
                         module_name, ordered_srcs, ordered_mods, seen

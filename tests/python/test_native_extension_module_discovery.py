@@ -86,6 +86,30 @@ def test_lzss_string_table_gives_its_names():
     assert closure._packed_string_table_names(data[:-10]) == []
 
 
+def test_lzss_string_table_can_start_with_a_reference_after_three_bytes():
+    """uvloop's table starts with NUL, a line feed and indented words."""
+    strings = [b"", b"\0", b"\n", b" ", b"        alive", b"        alive, closed", b"", b"__name__", b"__test__", b"_noop"]
+    data = b"\x07\xff\x17\0" * 9 + _lzss_table(strings, [b"", b"\x80\x01" * 90])
+    assert b"\x9f\0\n   \0\0" in data  # five literals, then a reference of three bytes
+    assert closure._packed_string_table_names(data) == ["__name__", "__test__", "_noop"]
+
+
+def test_modules_of_the_extension_s_own_package(site):
+    """``from . import helper`` in an extension leaves the undotted name alone in its binary."""
+    names = ("helper", "Helper", "other", "absent", "sub", "_native", "secrets", "__init__", "__main__")
+    (site / "pkg" / "_native.so").write_bytes(_packed_table(*names))
+    (site / "pkg" / "other.so").write_bytes(_packed_table("deeper"))
+    (site / "pkg" / "helper.py").write_text("from . import used_by_helper\n")
+    for name in ("used_by_helper", "deeper", "unnamed", "__main__"):
+        (site / "pkg" / (name + ".py")).write_text("")
+    source = site / "pkg" / "user.py"
+    source.write_text("import pkg._native\n")
+    found = _modules(source, "pkg.user")
+    assert "secrets" in found
+    assert sorted(name for name in found if name.startswith(("pkg", "helper", "__"))) == [
+        "pkg.deeper", "pkg.helper", "pkg.sub", "pkg.used_by_helper"]
+
+
 @pytest.mark.parametrize("table", (
     _packed_table("secrets", "ordered"),
     _lzss_table([b"", b"expected a number", b"__name__", b"__test__", b"ordered", b"secrets"], [b"", b"\x80"]),

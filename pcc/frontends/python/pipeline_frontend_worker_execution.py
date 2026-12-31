@@ -508,6 +508,7 @@ def run_codegen_worker(
                 ast_module,
                 native_modules=modules_without_extension(imports, program_names),
                 ir_scaffold_mode=ir_scaffold_mode,
+                is_package=os.path.basename(src_paths[index]) == "__init__.py",
             )
             external_for_this = {}
             for owner_name, exports in native_exports.items():

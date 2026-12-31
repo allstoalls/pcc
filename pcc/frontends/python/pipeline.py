@@ -1988,11 +1988,13 @@ def _module_imports_pcc_native_extension(
     ast_module,
     native_modules=None,
     ir_scaffold_mode: str = "off",
+    is_package: bool = False,
 ) -> bool:
     return _pipeline_libpython.module_imports_native_extension(
         ast_module,
         native_modules=native_modules,
         ir_scaffold_mode=ir_scaffold_mode,
+        is_package=is_package,
     )
 
 
@@ -2725,6 +2727,7 @@ def _compile_python_routed(
     ast_needs_native_extension_exports = _module_imports_pcc_native_extension(
         ast_mod,
         ir_scaffold_mode=ir_scaffold_mode,
+        is_package=os.path.basename(src_path) == "__init__.py",
     )
     _profile_end(profile, "detect_native_extension_exports", t)
 

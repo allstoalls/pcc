@@ -31,12 +31,15 @@ def module_import_is_scaffold(
     return module_name in import_policy.SCAFFOLD_IMPORT_MODULES
 
 
-def resolve_relative_import(module, level, cur_parts):
+def resolve_relative_import(module, level, cur_parts, is_package=False):
+    """The absolute name that ``from <level dots><module>`` means in the module
+    ``cur_parts``. One dot is the package itself in its ``__init__.py``."""
     if not level:
         return module or ""
-    if level > len(cur_parts):
+    dropped = level - 1 if is_package else level
+    if dropped > len(cur_parts):
         return module or ""
-    base = cur_parts[: len(cur_parts) - level]
+    base = cur_parts[: len(cur_parts) - dropped]
     if module:
         return ".".join(base + [module])
     return ".".join(base)
@@ -47,6 +50,7 @@ def module_imports_native_extension(
     *,
     native_modules=None,
     ir_scaffold_mode: str = "off",
+    is_package: bool = False,
 ) -> bool:
     from pcc.frontends.python.py_ast import Import, ImportFrom
 
@@ -68,7 +72,7 @@ def module_imports_native_extension(
                     current_module=cur_mod,
                 ):
                     continue
-                resolved = resolve_relative_import(stmt_module, stmt_level, cur_parts)
+                resolved = resolve_relative_import(stmt_module, stmt_level, cur_parts, is_package)
                 if (
                     resolved not in native_set
                     and resolve_pcc_native_extension_path(resolved) is not None

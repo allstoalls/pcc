@@ -561,6 +561,11 @@
       "id": "capi.fork",
       "title": "C API: PyOS_BeforeFork, PyOS_AfterFork_Parent and PyOS_AfterFork_Child",
       "url": "https://docs.python.org/3.15/c-api/sys.html#c.PyOS_BeforeFork"
+    },
+    {
+      "id": "import.relative",
+      "title": "Package Relative Imports",
+      "url": "https://docs.python.org/3.15/reference/import.html#package-relative-imports"
     }
   ],
   "features": [
@@ -5177,6 +5182,45 @@
           {
             "path": "pcc/stdlib/_posix_programs.py",
             "sha256": "62c6123333b7d18a06ddabc05fffb5899d66fa043340a89c671dcc7337bda57b"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.imports.extension-siblings",
+      "title": "Extensions of a package and the modules beside them",
+      "chapter_ids": [
+        "import.relative"
+      ],
+      "scope": "from .native import name in the __init__ module of a package finds the extension of that package. A module that only an extension of the same package imports, with from . import name, is part of the program. The strings that Cython 3.3 packs are read whatever their first bytes are. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/python/test_native_extension_module_discovery.py::test_lzss_string_table_can_start_with_a_reference_after_three_bytes",
+        "tests/python/test_native_extension_module_discovery.py::test_modules_of_the_extension_s_own_package",
+        "tests/python/test_native_extension_module_discovery.py::test_packed_names_bring_in_the_compiled_modules",
+        "tests/python/test_library_link_time_imports.py::test_relative_imports_find_the_extension_of_their_package"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:150a445b23c8dc699e79c4712964c24dabf5c0233a24c603218008636beb3a42",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline.py",
+            "sha256": "b88c553ab146e1f95e526392a05f1c7b2a75679e1bef4ef7895d2be855072d74"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_dependency_closure.py",
+            "sha256": "b52607da3abe1564af421e0138c71836e120122af0b3e19bebff49aa57293d07"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_frontend_worker_execution.py",
+            "sha256": "0e322f6c2b66e0b10160cfb564b438e526a5c358370d3e67a5ed8e709b85ab15"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_libpython.py",
+            "sha256": "1189c4ecb001ddb859a90389f4d13b6db2ded0c8b909c78011f76603bae9d173"
           }
         ]
       },
