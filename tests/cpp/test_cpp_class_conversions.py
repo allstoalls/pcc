@@ -1195,6 +1195,9 @@ VALID = (
     'int g(const R &r) { W w = {r, 3}; return w.k; }',
     'struct E { int a; }; struct R { R(int); ~R(); operator E() const; }; E e[2] = {R(3), {3}}; int g() { '
     'return e[1].a; }',
+    'template <class T, int N> struct C { static constexpr int v = 0; }; template <class T> struct C<T, '
+    'sizeof(T)> { static constexpr int v = 1; }; template <class T> struct C<T *, sizeof(T *)> { static '
+    'constexpr int v = 2; }; static_assert(C<int *, 8>::v == 2, "");',
 )
 INVALID = (
     ('struct A { int a, b; }; int g() { return A({1, 2}, 3).b; }',
@@ -1272,10 +1275,6 @@ GAPS = (
      'cpp.unsupported.array-templates'),
     ('template <int N> struct I {}; template <class V> struct C { static constexpr int v = 0; }; template '
      '<int N> struct C<I<N + 1>> { static constexpr int v = 1; };',
-     'cpp.unsupported.class-templates'),
-    ('template <class T, int N> struct C { static constexpr int v = 0; }; template <class T> struct C<T, '
-     'sizeof(T)> { static constexpr int v = 1; }; template <class T> struct C<T *, sizeof(T *)> { static '
-     'constexpr int v = 2; }; static_assert(C<int *, 8>::v == 2, "");',
      'cpp.unsupported.class-templates'),
     ('template <class T, int N> struct C { static constexpr int v = 0; }; template <class T> struct C<T *, '
      '8> { static constexpr int v = 2; }; template <class T> struct C<T *, sizeof(T) * 2> { static '
