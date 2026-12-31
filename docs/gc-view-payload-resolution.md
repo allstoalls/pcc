@@ -64,3 +64,8 @@ independent checker verified 1,629. Certificate SHA-256:
 `91ab32792f8744a797e8b00d95479c5cf31708d1fd20cb1af016c2671b4b1327`.
 The independent-certificate pytest case was not counted among the
 seven source controls; the checker and recheck ran directly.
+
+The [stable managed-provenance proof](gc-managed-provenance.md)
+supplies the actual managed-read result from the exact registry
+source-membership witness and verifies fast/complete query agreement.
+Full registration/lifetime and final-heap realization remain explicit.
