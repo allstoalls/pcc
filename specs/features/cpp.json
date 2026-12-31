@@ -1930,7 +1930,7 @@
       "chapter_ids": [
         "temp"
       ],
-      "scope": "A type argument of a class partial specialization that has `typename`, `decltype` or an alias template and names a parameter. The other arguments give the parameters. The specialization matches if the substituted type-id equals the actual argument, and does not if it is ill-formed ([temp.deduct]/8). Not a pack in such an argument, deduction through an alias template, or the ordering of two matching specializations of which one has such an argument. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "A type argument of a class partial specialization that has `typename`, `decltype` or an alias template and names a parameter. The other arguments give the parameters. The specialization matches if the substituted type-id equals the actual argument, and does not if it is ill-formed ([temp.deduct]/8). That a class has no constructor for the arguments of `decltype(S(x))` makes the substituted type-id ill-formed as well. Not a pack in such an argument, deduction through an alias template, or the ordering of two matching specializations of which one has such an argument. Programs run natively on macOS arm64 with owned compile, assemble and link and match a C++17 reference. Host pcc0/self; no native pcc1 qualification. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_nondeduced_specializations.py"
       ],
@@ -1938,26 +1938,31 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:d142683c7c37db0995b3a624af1b3ea03ef28502a203d4d1ca278542ea3b8219",
+        "source_revision": "sha256:41eaee17425a9ba02f78d492413f5688b421ae942418a63c8fcbdc3b42e44228",
         "sources": [
           {
+            "path": "pcc/frontends/cpp/class_result_prvalues.py",
+            "sha256": "03aa151f3c25710bf7d1400370e21cd62c2f2f0be7d40415b65ae87c5724b1df"
+          },
+          {
             "path": "pcc/frontends/cpp/class_template_partials.py",
-            "sha256": "c680a93abdf94a3e890b521aae23f8de1103b94e5d83528c2c8257ff186c8832"
+            "sha256": "366765b4d6a43d47d94c77ad6c65fdca3109eee0eb8944d945668b4d18fc4e59"
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "ff48f92bf3951eeeee646134aca7415372d08424e6050c0d15e43981556e2127"
+            "sha256": "e1356cd63c1cb4ba665809d85079ca0d0568287742cc2ed43ecab7b4e14664e3"
           },
           {
             "path": "pcc/frontends/cpp/retained_types.py",
-            "sha256": "8da5d038445f422b77c2f2ff962ebcec1f15c84c6cee9002ccecb4801cc604f0"
+            "sha256": "80c2451d3a5db9a5589d3ce36052f370efe0f888b6d902326a620d5716c458ac"
           },
           {
             "path": "pcc/frontends/cpp/template_id_members.py",
-            "sha256": "b2afbf174663ce874b4e6ad9f9a6d3aa768b7d34f1cf0e10a58f664c6c5eef63"
+            "sha256": "200c9b85ce5b7d1aa64af38b689d24bb945bd7fb50cd30ae4b1d0b4306d4dd4b"
           }
         ]
-      }
+      },
+      "acceptance": []
     },
     {
       "id": "cpp.array-references",

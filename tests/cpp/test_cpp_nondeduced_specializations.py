@@ -23,6 +23,21 @@ struct Both { typedef int a; typedef int b; static int f(); };
 struct One { typedef int a; int b; };
 enum class Color { a };
 """
+CONSTRUCTED = """
+template<class...> struct MakeVoid { typedef void type; };
+template<class... T> using Void = typename MakeVoid<T...>::type;
+template<class T> T &&declval();
+template<class T> struct D<T, Void<decltype(typename T::Call(declval<T *>()))>> { static constexpr int v = 1; };
+template<class T> struct D<T, Void<decltype(typename T::Call())>> { static constexpr int v = 2; };
+struct Owner { int *p; Owner() : p(nullptr) {} Owner(int *q) : p(q) {} Owner(const Owner &o) : p(o.p) {} ~Owner() {} };
+struct Virtual { virtual ~Virtual() {} int k; };
+struct Private { class Call { Owner x; bool b = false; }; };
+struct Table { class Call { Virtual x; }; };
+struct Taking { class Call { Owner x; public: explicit Call(const Taking *) {} }; };
+struct Hidden { class Call { Owner x; Call(Hidden *) {} public: Call() = default; }; };
+struct Number { class Call { public: Owner x; Call(int) {} }; };
+struct Optional { class Call { public: Owner x; Call(Optional *, int = 3) {} Call() = delete; }; };
+"""
 CASES = {
     "typename-member": (
         "template<class T> struct D<T, typename enable_if<is_int<T>::value>::type> { static constexpr int v = 1; };",
@@ -50,6 +65,10 @@ CASES = {
     "formed-type-is-compared": (
         "template<class T> struct D<T, typename T::a> { static constexpr int v = 1; };",
         "D<Both>::v == 0 && D<Both, int>::v == 1 && D<Both, char>::v == 0 && D<int, int>::v == 0"),
+    # The constructor of the class value is selected, although nothing evaluates the call.
+    "constructor-calls": (CONSTRUCTED,
+        "D<Private>::v == 2 && D<Table>::v == 2 && D<Taking>::v == 1 && D<Hidden>::v == 2 && D<Number>::v == 0"
+        " && D<Optional>::v == 1"),
 }
 PROGRAMS = {name: PRELUDE + text + "int cpp_test_entry() { return " + check + " ? 42 : 1; }"
             for name, (text, check) in CASES.items()}

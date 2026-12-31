@@ -102,5 +102,23 @@ def converted(parser, dtype, arguments, coord, *, copy_initialization=False, dir
     """The class prvalue that these arguments construct."""
     from pcc.frontends.cpp.parser import Expression
     parser.has_class_result_plans = True
-    return Expression(ClassResultPrvalue(unqualified(dtype), tuple(arguments), coord,
-                                         copy_initialization, direct_list), unqualified(dtype))
+    value = ClassResultPrvalue(unqualified(dtype), tuple(arguments), coord, copy_initialization, direct_list)
+    if parser.unevaluated_depth:
+        _check_constructor(parser, value, coord)
+    return Expression(value, unqualified(dtype))
+
+
+def _check_constructor(parser, value, coord):
+    """Select the constructor of an operand that is never evaluated: `decltype(S(x))` ([temp.deduct]/8).
+
+    Nothing asks for its call, so an error in it would stay unseen. What is not modeled in the call is no error here.
+    """
+    from pcc.frontends.c.ast import c_ast
+    from pcc.frontends.cpp.parser import Expression
+    if not value.arguments and not value.dtype.definition.constructors.overloads:
+        return
+    try:
+        value.emit_into(parser, Expression(c_ast.ID('__pcc_cpp_unevaluated', coord), PointerType(value.dtype)), coord)
+    except CppDiagnostic as error:
+        if not error.code.startswith('cpp.unsupported'):
+            raise
