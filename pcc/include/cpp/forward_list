@@ -243,6 +243,9 @@ public:
     }
 };
 
+template<class _Iter, class _Alloc = allocator<typename iterator_traits<_Iter>::value_type>, class = typename iterator_traits<_Iter>::iterator_category>
+forward_list(_Iter, _Iter, _Alloc = _Alloc()) -> forward_list<typename iterator_traits<_Iter>::value_type, _Alloc>;
+
 template<class T, class A> void swap(forward_list<T, A> &__x, forward_list<T, A> &__y) noexcept {
     __x.swap(__y);
 }

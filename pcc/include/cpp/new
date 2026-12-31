@@ -19,7 +19,14 @@ extern const nothrow_t nothrow;
 using new_handler = void (*)();
 new_handler get_new_handler() noexcept;
 new_handler set_new_handler(new_handler) noexcept;
-template<class T> constexpr T* launder(T*) noexcept;
+// [ptr.launder]: pcc assumes nothing about the object that a pointer points to, so its value stays as it is.
+template<class T> [[nodiscard]] constexpr T* launder(T* pointer) noexcept { return pointer; }
+template<class R, class... A> void launder(R (*)(A...)) = delete;
+template<class R, class... A> void launder(R (*)(A...) noexcept) = delete;
+void launder(void*) = delete;
+void launder(const void*) = delete;
+void launder(volatile void*) = delete;
+void launder(const volatile void*) = delete;
 }
 void* operator new(std::size_t);
 void* operator new(std::size_t, std::align_val_t);

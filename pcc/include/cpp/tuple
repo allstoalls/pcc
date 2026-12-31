@@ -1,7 +1,7 @@
 // C++17 [tuple]: tuple, make_tuple, tie, ignore, forward_as_tuple, get,
 // tuple_cat, apply, make_from_tuple, comparisons and swap. A use of the parts
-// that are not provided is diagnosed: allocators, deduction guides and an
-// apply() of a pointer to member.
+// that are not provided is diagnosed: allocators and an apply()
+// of a pointer to member.
 #ifndef _PCC_CXX_TUPLE
 #define _PCC_CXX_TUPLE
 
@@ -26,8 +26,6 @@ struct tuple_element<0, tuple<_Head, _Rest...>> {
   typedef _Head type;
 };
 
-template <size_t _Index, class... _Tp>
-constexpr typename tuple_element<_Index, tuple<_Tp...>>::type &get(tuple<_Tp...> &__t) noexcept;
 template <size_t _Index, class... _Tp>
 constexpr const typename tuple_element<_Index, tuple<_Tp...>>::type &get(const tuple<_Tp...> &__t) noexcept;
 template <size_t _Index, class... _Tp>
@@ -264,6 +262,11 @@ class tuple<> {
 public:
   void swap(tuple &) {}
 };
+
+template <class... _Up>
+tuple(_Up...) -> tuple<_Up...>;
+template <class _U1, class _U2>
+tuple(pair<_U1, _U2>) -> tuple<_U1, _U2>;
 
 template <size_t _Index, class... _Tp>
 constexpr typename tuple_element<_Index, tuple<_Tp...>>::type &get(tuple<_Tp...> &__t) noexcept {

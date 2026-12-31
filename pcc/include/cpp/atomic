@@ -1,18 +1,30 @@
 /* PCC-owned C++17 atomic operations ([atomics]).
  *
- * `atomic<T>` holds a T that is an integer, bool or pointer of at most eight
- * bytes, a float or a double. Every operation is one of the compiler's `__atomic_` builtins, which
- * become atomic instructions. An order that reaches an operation as a
- * parameter has no constant value there, so the operation is sequentially
- * consistent, which satisfies every weaker order.
+ * `atomic<T>` holds a T that is an integer, bool, enumeration, pointer, float,
+ * double or trivially copyable class of at most eight bytes. Every operation is
+ * one of the compiler's `__atomic_` builtins, which become atomic instructions.
+ * An order that reaches an operation as a parameter has no constant value
+ * there, so the operation is sequentially consistent, which satisfies every
+ * weaker order.
  *
- * The overloads for volatile objects, atomic_flag and the specializations for
- * other types are not provided, so a use of them is diagnosed.
+ * The overloads for volatile objects and larger types are not provided, so a
+ * use of them is diagnosed.
  */
 #ifndef PCC_OWNED_CPP_ATOMIC
 #define PCC_OWNED_CPP_ATOMIC
 #include <cstddef>
 #include <cstdint>
+
+#define ATOMIC_BOOL_LOCK_FREE 2
+#define ATOMIC_CHAR_LOCK_FREE 2
+#define ATOMIC_CHAR16_T_LOCK_FREE 2
+#define ATOMIC_CHAR32_T_LOCK_FREE 2
+#define ATOMIC_WCHAR_T_LOCK_FREE 2
+#define ATOMIC_SHORT_LOCK_FREE 2
+#define ATOMIC_INT_LOCK_FREE 2
+#define ATOMIC_LONG_LOCK_FREE 2
+#define ATOMIC_LLONG_LOCK_FREE 2
+#define ATOMIC_POINTER_LOCK_FREE 2
 
 namespace std {
 
@@ -21,17 +33,16 @@ typedef enum memory_order {
   memory_order_release, memory_order_acq_rel, memory_order_seq_cst
 } memory_order;
 
-template<class T>
-struct atomic {
+template<class T, bool _Class = __is_class(T) || __is_union(T)>
+struct __atomic_base {
   typedef T value_type;
   typedef T difference_type;
   static constexpr bool is_always_lock_free = true;
 
-  atomic() = default;
-  constexpr atomic(T __desired) noexcept : __value(__desired) {}
-  /* An atomic object cannot be copied. */
-  atomic(const atomic &) = delete;
-  atomic &operator=(const atomic &) = delete;
+  __atomic_base() = default;
+  constexpr __atomic_base(T __desired) noexcept : __value(__desired) {}
+  __atomic_base(const __atomic_base &) = delete;
+  __atomic_base &operator=(const __atomic_base &) = delete;
 
   bool is_lock_free() const noexcept { return true; }
   void store(T __desired, memory_order __order = memory_order_seq_cst) noexcept { __atomic_store_n(&__value, __desired, __order); }
@@ -58,7 +69,6 @@ struct atomic {
 
   /* An operator yields the value and not a reference. The arithmetic ones give the new value. */
   operator T() const noexcept { return load(); }
-  T operator=(T __desired) noexcept { store(__desired); return __desired; }
   T operator++() noexcept { return __atomic_add_fetch(&__value, T(1), __ATOMIC_SEQ_CST); }
   T operator--() noexcept { return __atomic_sub_fetch(&__value, T(1), __ATOMIC_SEQ_CST); }
   T operator++(int) noexcept { return fetch_add(T(1)); }
@@ -71,6 +81,77 @@ struct atomic {
 
  private:
   T __value;
+};
+
+/* The integer whose atomic instructions move an object of this many bytes. */
+template<size_t _Size> struct __atomic_bits { typedef uint64_t type; };
+template<> struct __atomic_bits<1> { typedef uint8_t type; };
+template<> struct __atomic_bits<2> { typedef uint16_t type; };
+template<> struct __atomic_bits<3> { typedef uint32_t type; };
+template<> struct __atomic_bits<4> { typedef uint32_t type; };
+
+/* [atomics.types.generic]: a trivially copyable class. An exchange compares all the bytes, also the unused ones. */
+template<class T>
+struct __atomic_base<T, true> {
+  static_assert(__is_trivially_copyable(T), "std::atomic requires a trivially copyable type");
+  static_assert(sizeof(T) <= 8, "atomic objects of more than eight bytes are not implemented");
+  typedef T value_type;
+  static constexpr bool is_always_lock_free = true;
+
+  __atomic_base() = default;
+  constexpr __atomic_base(T __desired) noexcept : __value(__desired) {}
+  __atomic_base(const __atomic_base &) = delete;
+  __atomic_base &operator=(const __atomic_base &) = delete;
+
+  bool is_lock_free() const noexcept { return true; }
+  void store(T __desired, memory_order __order = memory_order_seq_cst) noexcept { __atomic_store_n(__bits(), __as_bits(__desired), __order); }
+  T load(memory_order __order = memory_order_seq_cst) const noexcept {
+    return _Slot(__atomic_load_n(reinterpret_cast<const _Bits *>(&__value), __order)).__object;
+  }
+  T exchange(T __desired, memory_order __order = memory_order_seq_cst) noexcept {
+    return _Slot(__atomic_exchange_n(__bits(), __as_bits(__desired), __order)).__object;
+  }
+  bool compare_exchange_strong(T &__expected, T __desired, memory_order __order = memory_order_seq_cst) noexcept {
+    return compare_exchange_strong(__expected, __desired, __order, __order);
+  }
+  bool compare_exchange_strong(T &__expected, T __desired, memory_order __success, memory_order __failure) noexcept {
+    _Bits __found = __as_bits(__expected);
+    if (__atomic_compare_exchange_n(__bits(), &__found, __as_bits(__desired), false, __success, __failure)) return true;
+    __builtin_memcpy(&__expected, &__found, sizeof(T));
+    return false;
+  }
+  bool compare_exchange_weak(T &__expected, T __desired, memory_order __order = memory_order_seq_cst) noexcept {
+    return compare_exchange_strong(__expected, __desired, __order, __order);
+  }
+  bool compare_exchange_weak(T &__expected, T __desired, memory_order __success, memory_order __failure) noexcept {
+    return compare_exchange_strong(__expected, __desired, __success, __failure);
+  }
+  operator T() const noexcept { return load(); }
+
+ private:
+  typedef typename __atomic_bits<sizeof(T)>::type _Bits;
+  union _Slot {
+    _Bits __bits;
+    T __object;
+    _Slot(_Bits __b) noexcept : __bits(__b) {}
+  };
+  _Bits *__bits() noexcept { return reinterpret_cast<_Bits *>(&__value); }
+  static _Bits __as_bits(const T &__v) noexcept {
+    _Bits __b = 0;
+    __builtin_memcpy(&__b, &__v, sizeof(T));
+    return __b;
+  }
+  alignas(_Bits) alignas(T) T __value;
+};
+
+template<class T>
+struct atomic : __atomic_base<T> {
+  atomic() = default;
+  constexpr atomic(T __desired) noexcept : __atomic_base<T>(__desired) {}
+  /* An atomic object cannot be copied. */
+  atomic(const atomic &) = delete;
+  atomic &operator=(const atomic &) = delete;
+  T operator=(T __desired) noexcept { this->store(__desired); return __desired; }
 };
 
 /* [atomics.types.pointer]: the arithmetic counts objects. The builtins count bytes of the address. */
@@ -239,6 +320,43 @@ template<class T> inline bool atomic_compare_exchange_weak(atomic<T> *__object, 
 template<class T> inline bool atomic_compare_exchange_weak_explicit(atomic<T> *__object, typename atomic<T>::value_type *__expected, typename atomic<T>::value_type __desired, memory_order __success, memory_order __failure) { return __object->compare_exchange_weak(*__expected, __desired, __success, __failure); }
 template<class T> inline T atomic_fetch_add(atomic<T> *__object, typename atomic<T>::difference_type __operand) { return __object->fetch_add(__operand); }
 template<class T> inline T atomic_fetch_sub(atomic<T> *__object, typename atomic<T>::difference_type __operand) { return __object->fetch_sub(__operand); }
+
+template<class T> inline void atomic_init(atomic<T> *__object, typename atomic<T>::value_type __desired) { __object->store(__desired, memory_order_relaxed); }
+template<class T> inline bool atomic_is_lock_free(const atomic<T> *__object) { return __object->is_lock_free(); }
+template<class T> inline T atomic_exchange_explicit(atomic<T> *__object, typename atomic<T>::value_type __desired, memory_order __order) { return __object->exchange(__desired, __order); }
+template<class T> inline T atomic_fetch_add_explicit(atomic<T> *__object, typename atomic<T>::difference_type __operand, memory_order __order) { return __object->fetch_add(__operand, __order); }
+template<class T> inline T atomic_fetch_sub_explicit(atomic<T> *__object, typename atomic<T>::difference_type __operand, memory_order __order) { return __object->fetch_sub(__operand, __order); }
+template<class T> inline T atomic_fetch_and(atomic<T> *__object, typename atomic<T>::value_type __operand) { return __object->fetch_and(__operand); }
+template<class T> inline T atomic_fetch_and_explicit(atomic<T> *__object, typename atomic<T>::value_type __operand, memory_order __order) { return __object->fetch_and(__operand, __order); }
+template<class T> inline T atomic_fetch_or(atomic<T> *__object, typename atomic<T>::value_type __operand) { return __object->fetch_or(__operand); }
+template<class T> inline T atomic_fetch_or_explicit(atomic<T> *__object, typename atomic<T>::value_type __operand, memory_order __order) { return __object->fetch_or(__operand, __order); }
+template<class T> inline T atomic_fetch_xor(atomic<T> *__object, typename atomic<T>::value_type __operand) { return __object->fetch_xor(__operand); }
+template<class T> inline T atomic_fetch_xor_explicit(atomic<T> *__object, typename atomic<T>::value_type __operand, memory_order __order) { return __object->fetch_xor(__operand, __order); }
+
+/* [atomics.flag] */
+struct atomic_flag {
+  atomic_flag() noexcept = default;
+  constexpr atomic_flag(bool __set) noexcept : __value(__set) {}
+  atomic_flag(const atomic_flag &) = delete;
+  atomic_flag &operator=(const atomic_flag &) = delete;
+  bool test_and_set(memory_order __order = memory_order_seq_cst) noexcept { return __atomic_exchange_n(&__value, true, __order); }
+  void clear(memory_order __order = memory_order_seq_cst) noexcept { __atomic_store_n(&__value, false, __order); }
+#if __cplusplus >= 202002L
+  bool test(memory_order __order = memory_order_seq_cst) const noexcept { return __atomic_load_n(&__value, __order); }
+#endif
+
+ private:
+  bool __value;
+};
+#define ATOMIC_FLAG_INIT {false}
+#define ATOMIC_VAR_INIT(__value) {__value}
+
+inline bool atomic_flag_test_and_set(atomic_flag *__flag) noexcept { return __flag->test_and_set(); }
+inline bool atomic_flag_test_and_set_explicit(atomic_flag *__flag, memory_order __order) noexcept { return __flag->test_and_set(__order); }
+inline void atomic_flag_clear(atomic_flag *__flag) noexcept { __flag->clear(); }
+inline void atomic_flag_clear_explicit(atomic_flag *__flag, memory_order __order) noexcept { __flag->clear(__order); }
+
+template<class T> inline T kill_dependency(T __value) noexcept { return __value; }
 
 inline void atomic_thread_fence(memory_order __order) { __atomic_thread_fence(__order); }
 inline void atomic_signal_fence(memory_order __order) { __atomic_signal_fence(__order); }

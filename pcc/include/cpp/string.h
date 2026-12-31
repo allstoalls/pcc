@@ -5,4 +5,7 @@
 #ifndef _PCC_CXX_STRING_H
 #define _PCC_CXX_STRING_H
 #include "cstring"
+#if defined(__APPLE__) || defined(__linux__)
+#include <strings.h>
+#endif
 #endif

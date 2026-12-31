@@ -315,6 +315,9 @@ public:
     void clear() noexcept { __all.__cut(__all.__first); }
 };
 
+template<class _Iter, class _Alloc = allocator<typename iterator_traits<_Iter>::value_type>, class = typename iterator_traits<_Iter>::iterator_category>
+vector(_Iter, _Iter, _Alloc = _Alloc()) -> vector<typename iterator_traits<_Iter>::value_type, _Alloc>;
+
 template<class T, class A> inline bool operator==(const vector<T, A> &__a, const vector<T, A> &__b) {
     if (__a.size() != __b.size()) return false;
     const T *__q = __b.data();

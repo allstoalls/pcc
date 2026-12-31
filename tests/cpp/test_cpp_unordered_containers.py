@@ -331,6 +331,134 @@ struct H { int m = 7; std::size_t operator()(int v) const { return v % m; } }; s
   long k = *p; std::allocator<long>().deallocate(p, 1); std::swap(s, u);
   return f(m) * 1000000 + f(r) * 1000 + f(s) + f(u) * 100 + (m == n) + (n != r) + w.size() + t.size() + k; }
 '''),
+    ('multi-containers', 351222, r'''
+#include <iterator>
+#include <string>
+#include <typeinfo>
+#include <unordered_map>
+#include <unordered_set>
+static int trace;
+static void note(int value) { trace = (trace * 31 + value) % 1000003; }
+struct Bad {
+  size_t operator()(int v) const { return v % 3; }
+};
+template <class C>
+static bool grouped(const C &c) {
+  int groups = 0;
+  std::unordered_set<int> seen;
+  for (auto it = c.begin(); it != c.end();) {
+    auto r = c.equal_range(*it);
+    if (r.first != it || !seen.insert(*it).second) return false;
+    it = r.second;
+    groups++;
+  }
+  return groups == (int)seen.size();
+}
+struct Text {
+  typedef void is_transparent;
+  size_t operator()(const std::string &s) const { return s.size(); }
+  size_t operator()(const char *s) const {
+    size_t n = 0;
+    while (s[n]) n++;
+    return n;
+  }
+};
+struct Same {
+  typedef void is_transparent;
+  bool operator()(const std::string &a, const std::string &b) const { return a == b; }
+  bool operator()(const std::string &a, const char *b) const { return a == b; }
+  bool operator()(const char *a, const std::string &b) const { return b == a; }
+};
+int cpp_test_entry() {
+  std::unordered_multiset<int, Bad> s;
+  for (int i = 0; i < 300; i++) s.insert(i * 7 % 23);
+  note((int)s.size());
+  note((int)s.count(3));
+  note((int)s.count(99));
+  note(grouped(s));
+  note(*s.find(4));
+  note(s.find(77) == s.end());
+  auto r = s.equal_range(5);
+  note((int)std::distance(r.first, r.second));
+  note(*r.first);
+  s.erase(s.find(5));
+  note((int)s.count(5));
+  note((int)s.erase(6));
+  note((int)s.erase(6));
+  note((int)s.size());
+  note(grouped(s));
+  std::unordered_multiset<int, Bad> c(s), d{1, 2, 1, 3, 1}, e = {3, 1, 1, 2, 1}, f = {3, 1, 2, 2, 1};
+  note(c == s);
+  note(d == e);
+  note(d != f);
+  note(d == f);
+  d = {9, 9, 8};
+  note((int)d.count(9));
+  d.swap(e);
+  note((int)d.size());
+  swap(d, e);
+  note((int)d.size());
+  c.insert(d.begin(), d.end());
+  note((int)c.count(9));
+  note(*c.insert(c.begin(), 9));
+  note(*c.emplace_hint(c.end(), 12));
+  note((int)c.count(12));
+  c.rehash(1000);
+  note(grouped(c));
+  note((int)c.count(9));
+  auto all = c.equal_range(9);
+  auto after = c.erase(all.first, all.second);
+  note((int)c.count(9));
+  note(after == all.second);
+  c.clear();
+  note(c.empty());
+  std::unordered_multimap<int, std::string> m;
+  for (int i = 0; i < 60; i++) m.emplace(i % 7, std::string(i % 5, 'a'));
+  m.insert({3, "zz"});
+  m.insert(std::make_pair(4, "yy"));
+  std::pair<const int, std::string> one(5, "x");
+  m.insert(one);
+  note((int)m.size());
+  note((int)m.count(3));
+  int total = 0;
+  for (auto q = m.equal_range(4); q.first != q.second; ++q.first) total += (int)q.first->second.size();
+  note(total);
+  std::unordered_multimap<int, std::string> n(m.begin(), m.end()), o(std::move(m));
+  note(n == o);
+  note((int)m.size());
+  note((int)o.erase(2));
+  note(n != o);
+  o.find(0)->second = "changed";
+  note(o.find(0)->second == "changed");
+  const auto &k = o;
+  note((int)std::distance(k.equal_range(0).first, k.equal_range(0).second));
+  note(k.find(70) == k.end());
+  std::unordered_map<int, int> u = {{1, 2}, {3, 4}};
+  u = {{5, 6}, {7, 8}, {9, 1}};
+  note((int)u.size());
+  note(u.erase(u.begin(), u.end()) == u.end());
+  std::unordered_set<int> w{1, 2, 3};
+  w = {4};
+  note((int)w.size());
+  std::unordered_multiset<std::string, Text, Same> t{"ab", "cd", "ab"};
+  note((int)t.count("ab"));
+  note(typeid(std::iterator_traits<decltype(t.begin())>::iterator_category) == typeid(std::forward_iterator_tag));
+#if __cplusplus >= 202002L
+  const char *key = "ab";
+  note((int)t.count(key));
+  note(t.contains(key));
+  note(*t.find(key) == "ab");
+  auto tr = t.equal_range(key);
+  note((int)std::distance(tr.first, tr.second));
+  note((int)erase_if(s, [](int v) { return v % 2 == 0; }));
+  note((int)std::erase_if(n, [](const auto &p) { return p.first > 3; }));
+  std::unordered_map<int, int> x{{1, 1}, {2, 2}};
+  note((int)std::erase_if(x, [](const auto &p) { return p.second == 2; }));
+  note((int)std::erase_if(w, [](int) { return true; }));
+#endif
+  return trace;
+}
+'''),
 ]
 INVALID = [
     ('#include <unordered_map>\nint main(){const std::unordered_map<int,int> m;return m[1];}', 'cpp.no-viable-overload'),

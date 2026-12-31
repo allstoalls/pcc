@@ -132,6 +132,59 @@ int cpp_test_entry() { std::pair<std::string, long> p("ab", 3), q = std::make_pa
   static_assert(!std::is_convertible<std::pair<int, int>, std::pair<E, int>>::value);
   return int(p.first == "cd") + int(q.second) * 10 + *w.second * 100 + (u.second == nullptr) * 1000 + e.first.v * 10000 + g.first.v * 100000 + int(p > q) * 1000000 + int(p >= q) * 2000000 + int(p <= q) * 4000000 + (k.first == nullptr) * 8000000; }
 '''),
+    ('piecewise-pairs', 6503358, r'''
+#include <map>
+#include <memory>
+#include <string>
+#include <tuple>
+#include <utility>
+struct Pinned {
+  int a;
+  long b;
+  Pinned() : a(7), b(8) {}
+  Pinned(int x, long y) : a(x), b(y) {}
+  Pinned(const Pinned &) = delete;
+};
+struct Ref {
+  int &r;
+  std::unique_ptr<int> p;
+  Ref(int &x, std::unique_ptr<int> &&q) : r(x), p(std::move(q)) {}
+};
+struct Thrower {
+  int v;
+  Thrower(int x) : v(x) {}
+  Thrower(const Thrower &o) : v(o.v + 100) {}
+  Thrower(Thrower &&o) : v(o.v + 1) {}
+};
+struct Nothrow {
+  int v;
+  Nothrow(int x) : v(x) {}
+  Nothrow(const Nothrow &o) : v(o.v + 100) {}
+  Nothrow(Nothrow &&o) noexcept : v(o.v + 1) {}
+};
+struct OnlyMove {
+  int v;
+  OnlyMove(int x) : v(x) {}
+  OnlyMove(OnlyMove &&o) : v(o.v + 1) {}
+};
+int cpp_test_entry() {
+  int k = 5;
+  std::pair<Pinned, Pinned> p(std::piecewise_construct, std::forward_as_tuple(1, 2L), std::forward_as_tuple());
+  std::pair<const int, Ref> q(std::piecewise_construct, std::make_tuple(3),
+                              std::forward_as_tuple(k, std::unique_ptr<int>(new int(9))));
+  std::pair<std::string, Pinned> s(std::piecewise_construct, std::tuple<int, char>(4, 'x'),
+                                   std::tuple<char, int>('a', 6));
+  q.second.r += 10;
+  Thrower t(1);
+  Nothrow n(1);
+  OnlyMove o(1);
+  Thrower t2(std::move_if_noexcept(t));
+  Nothrow n2(std::move_if_noexcept(n));
+  OnlyMove o2(std::move_if_noexcept(o));
+  return p.first.a + p.first.b * 2 + p.second.a * 3 + p.second.b * 5 + k * 7 + *q.second.p * 11 + q.first * 13 +
+         (int)s.first.size() * 17 + s.second.a * 19 + s.second.b * 23 + t2.v * 1000 + n2.v * 200000 + o2.v * 3000000;
+}
+'''),
 ]
 INVALID = [
     ('struct V{int k;V(const int&x):k(x){}};int main(){V v{1.5};return v.k;}', 'cpp.narrowing-conversion'),

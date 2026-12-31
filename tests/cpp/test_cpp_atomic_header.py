@@ -110,6 +110,81 @@ struct T { int v; }; enum class E { a, b }; int cpp_test_entry() { std::atomic<T
 std::atomic<int> a{1}; int cpp_test_entry() { int e = 1, r = 0; r += std::atomic_compare_exchange_strong(&a, &e, 5);
   r = r * 10 + std::atomic_compare_exchange_strong_explicit(&a, &e, 6, std::memory_order_acq_rel, std::memory_order_acquire); r = r * 10 + e; while (!std::atomic_compare_exchange_weak(&a, &e, 9)) {} r = r * 10 + a.load(); while (!std::atomic_compare_exchange_weak_explicit(&a, &e, 3, std::memory_order_release, std::memory_order_relaxed)) {} return r * 10 + a + e * 1000000; }
 '''),
+    ('classes-and-flags', 3922892, r'''
+#include <atomic>
+struct P {
+  unsigned long bits;
+  constexpr explicit P(unsigned long b) : bits(b) {}
+  int low() const { return int(bits & 7); }
+};
+struct S3 {
+  unsigned char c[3];
+};
+struct S2 {
+  char a, b;
+};
+struct F {
+  float x, y;
+};
+union U {
+  int i;
+  float f;
+};
+enum class Kind : unsigned char { a, b };
+struct S5 {
+  int a;
+  char b;
+};
+std::atomic<P> gp{P(5)};
+std::atomic<Kind> gk{Kind::b};
+std::atomic<int> gi{41};
+std::atomic_flag flag = ATOMIC_FLAG_INIT;
+int early = gp.load().low() * 10 + gi;
+template <class T>
+struct Holder {
+  std::atomic<T> v;
+  constexpr Holder(T t) : v(t) {}
+};
+Holder<P> hold(P(6));
+int cpp_test_entry() {
+  int r = early * 3 + int(gk.load()) + hold.v.load(std::memory_order_acquire).low();
+  P e(5);
+  r = r * 3 + gp.compare_exchange_strong(e, P(9)) + gp.load().bits;
+  r = r * 3 + gp.compare_exchange_strong(e, P(1)) * 100 + int(e.bits);
+  r += int(gp.exchange(P(3)).bits);
+  gp = P(12);
+  r += int(P(gp).bits);
+  std::atomic<S3> s3{S3{{1, 2, 3}}};
+  S3 x = s3.load();
+  x.c[1] = 9;
+  s3.store(x, std::memory_order_release);
+  x = s3;
+  r = r * 3 + x.c[0] + x.c[1] * 2 + x.c[2] * 3;
+  std::atomic<S2> s2{S2{1, 2}};
+  S2 y = s2.exchange({3, 4});
+  r = r * 3 + y.a + y.b * 2 + s2.load().b;
+  std::atomic<F> f{F{1.5f, 2.5f}};
+  F g = f.load();
+  r += int(g.x * g.y * 4);
+  std::atomic<U> u{U{7}};
+  r += u.load().i;
+  std::atomic<S5> s5{S5{4, 5}};
+  r = r * 3 + s5.load().a + s5.load().b;
+  S5 z = s5.load();
+  r += s5.compare_exchange_weak(z, S5{6, 7}, std::memory_order_acq_rel, std::memory_order_relaxed) ? 0 : 1;
+  r = r * 2 + flag.test_and_set();
+  r = r * 2 + flag.test_and_set();
+  flag.clear();
+  r = r * 2 + std::atomic_flag_test_and_set(&flag);
+  gi += 3;
+  gi++;
+  r += gi.fetch_or(64) + gi;
+  r += std::atomic_fetch_and(&gi, 15) + std::atomic_exchange_explicit(&gi, 8, std::memory_order_relaxed);
+  r = r * 7 + sizeof(std::atomic<S3>) + sizeof(std::atomic<S2>) * 2 + sizeof(std::atomic<P>) * 3 +
+      alignof(std::atomic<F>) * 5 + sizeof(std::atomic<S5>) * 11;
+  return r + ATOMIC_INT_LOCK_FREE;
+}
+'''),
 )
 ADMITTED = (
     '#include <atomic>\nint f(){static std::atomic<int> g; return g.load();}',
@@ -145,7 +220,7 @@ INVALID = (
     ('int f(float a,int b,int *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.invalid-conversion'),
 )
 GAPS = (
-    ('#include <atomic>\nstruct P{int a,b;};int f(std::atomic<P> *p){return p->load().a;}', 'cpp.unsupported.atomic-objects'),
+    ('#include <atomic>\nstruct P{long a,b;};int f(std::atomic<P> *p){return p->load().a;}', 'cpp.static-assertion-failed'),
     ('int f(int a,long b,int *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.unsupported.builtin-overflow'),
     ('int f(short a,short b,short *r){return __builtin_mul_overflow(a,b,r);}', 'cpp.unsupported.builtin-overflow'),
 )

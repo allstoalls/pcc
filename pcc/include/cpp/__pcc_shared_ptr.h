@@ -344,6 +344,10 @@ private:
     __pcc_owners *__owners;
 };
 
+template<class T> shared_ptr(weak_ptr<T>) -> shared_ptr<T>;
+template<class T, class D> shared_ptr(unique_ptr<T, D>) -> shared_ptr<T>;
+template<class T> weak_ptr(shared_ptr<T>) -> weak_ptr<T>;
+
 template<class T> class enable_shared_from_this {
 public:
     using __pcc_shared_base = enable_shared_from_this;

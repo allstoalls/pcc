@@ -10,7 +10,7 @@ import pytest
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 
-INCLUDE = Path(__file__).resolve().parents[2] / 'pcc' / 'frontends' / 'cpp' / 'include'
+INCLUDE = Path(__file__).resolve().parents[2] / 'pcc' / 'include' / 'cpp'
 HEADERS = tuple(sorted(path.name for path in INCLUDE.iterdir()
                        if path.is_file() and not path.name.startswith('__pcc_')))
 # <arm_neon.h> has an #error for other architectures.

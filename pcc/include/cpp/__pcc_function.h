@@ -1,7 +1,7 @@
 // C++17 [func.wrap.func]: std::function.
 //
 // A function owns its target on the heap, and three functions that call, copy
-// and destroy it. target_type and deduction guides are not provided.
+// and destroy it. target_type is not provided.
 #ifndef _PCC_CXX_FUNCTION
 #define _PCC_CXX_FUNCTION
 
@@ -130,6 +130,20 @@ private:
     void *(*__copy)(const void *);
     void (*__destroy)(void *);
 };
+
+// [func.wrap.func.con]/12: the signature of the only operator() of a class, without its qualifiers.
+template<class> struct __pcc_call_signature {};
+template<class R, class C, class... A> struct __pcc_call_signature<R (C::*)(A...)> { using type = R(A...); };
+template<class R, class C, class... A> struct __pcc_call_signature<R (C::*)(A...) const> { using type = R(A...); };
+template<class R, class C, class... A> struct __pcc_call_signature<R (C::*)(A...) noexcept> {
+    using type = R(A...);
+};
+template<class R, class C, class... A> struct __pcc_call_signature<R (C::*)(A...) const noexcept> {
+    using type = R(A...);
+};
+
+template<class R, class... Args> function(R (*)(Args...)) -> function<R(Args...)>;
+template<class F, class S = typename __pcc_call_signature<decltype(&F::operator())>::type> function(F) -> function<S>;
 
 template<class R, class... Args> inline bool operator==(const function<R(Args...)> &__f, nullptr_t) noexcept { return !__f; }
 #if __cplusplus < 202002L

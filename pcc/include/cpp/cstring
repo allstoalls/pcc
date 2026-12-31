@@ -29,11 +29,26 @@ char* strtok(char*, const char*);
 void* memset(void*, int, size_t);
 char* strerror(int);
 size_t strlen(const char*);
-// POSIX. Linux declares GNU's function for every C++ program.
+// POSIX and the common extensions. Linux declares GNU's functions for every C++ program.
+#if defined(__APPLE__) || defined(__linux__)
+char* strdup(const char*);
+char* strndup(const char*, size_t);
+size_t strnlen(const char*, size_t);
+char* stpcpy(char*, const char*);
+char* stpncpy(char*, const char*, size_t);
+char* strsep(char**, const char*);
+char* strtok_r(char*, const char*, char**);
+void* memmem(const void*, size_t, const void*, size_t);
+size_t strlcpy(char*, const char*, size_t);
+size_t strlcat(char*, const char*, size_t);
+#endif
 #if defined(__APPLE__)
 int strerror_r(int, char*, size_t);
+char* strcasestr(const char*, const char*);
 #elif defined(__linux__)
 char* strerror_r(int, char*, size_t);
+const char* strcasestr(const char*, const char*);
+void explicit_bzero(void*, size_t);
 #endif
 }
 #ifdef __PCC_CXX_NO_EXTERNAL_ODR
@@ -51,6 +66,9 @@ __PCC_STRING_SEARCH(strchr, int)
 __PCC_STRING_SEARCH(strpbrk, const char*)
 __PCC_STRING_SEARCH(strrchr, int)
 __PCC_STRING_SEARCH(strstr, const char*)
+#if defined(__linux__)
+__PCC_STRING_SEARCH(strcasestr, const char*)
+#endif
 #undef __PCC_STRING_SEARCH
 namespace std {
 using ::size_t;

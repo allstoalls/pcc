@@ -128,7 +128,7 @@ def test_c_compatibility_header_is_not_silently_used_as_cpp_string_header(header
     # overloads' const correctness and their distinct ABI/linkage identities.
     text = preprocess_cpp(headers + '#include <string.h>\n', target_triple=TARGET)
     assert '_fake_typedefs.h' not in text
-    assert text.count('using size_t') == 1
+    assert text.count('size_t strlen(') == 1
     parser = CppParser(target_triple=TARGET)
     parser.parse(text, 'string-declarations.cpp')
     standard = parser.scope.names['std'].namespace_scope.names

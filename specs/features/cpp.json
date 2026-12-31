@@ -970,6 +970,41 @@
       "id": "gnu.alternate-keywords",
       "title": "Alternate Keywords",
       "url": "https://gcc.gnu.org/onlinedocs/gcc/Alternate-Keywords.html"
+    },
+    {
+      "id": "atomics.types.generic",
+      "title": "Atomic types",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/atomics.types.generic"
+    },
+    {
+      "id": "func.require",
+      "title": "Requirements",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/func.require"
+    },
+    {
+      "id": "pairs.pair",
+      "title": "Class template pair",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/pairs.pair"
+    },
+    {
+      "id": "vector.overview",
+      "title": "Class template vector overview",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/vector.overview"
+    },
+    {
+      "id": "pair",
+      "title": "Class template pair",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/pair"
+    },
+    {
+      "id": "func.wrap.func",
+      "title": "Class template function",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/func.wrap.func"
+    },
+    {
+      "id": "util.smartptr",
+      "title": "Shared-ownership pointers",
+      "url": "https://timsong-cpp.github.io/cppwp/n4659/util.smartptr"
     }
   ],
   "features": [
@@ -10500,6 +10535,193 @@
           {
             "path": "pcc/frontends/cpp/thread_objects.py",
             "sha256": "9e0595701af74ca914a0a0a476ba965a9f798c5189141e5e3f283a9def54c1c1"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.library.multi-containers",
+      "title": "std::unordered_multimap and std::unordered_multiset",
+      "chapter_ids": [
+        "unord"
+      ],
+      "scope": "The multi-containers keep equal elements next to each other. Allocators other than std::allocator, node handles and the bucket interface are not provided. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_unordered_containers.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_unordered_containers.py::test_reference_compiler_returns_the_same_value"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:aee7ca1a444e6b4f3d820ed1faea8acdf49c4b80fdc8d048fbcfc8b6d83ba28b",
+        "sources": [
+          {
+            "path": "pcc/include/cpp/__pcc_hash_table.h",
+            "sha256": "602beb0f747bcf6cd778911487e4650b66ba1b7e38e769a2b08f4fe0433c4f5f"
+          },
+          {
+            "path": "pcc/include/cpp/unordered_map",
+            "sha256": "e8551184e3f62c26176ae0b8410bc32543190e6dab7533d1b27e4dec35faeed7"
+          },
+          {
+            "path": "pcc/include/cpp/unordered_set",
+            "sha256": "d882838918c4977fd61fd8395a1db41ced84c96beac8422741e79269150fd71b"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.library.atomic-classes",
+      "title": "std::atomic of classes and std::atomic_flag",
+      "chapter_ids": [
+        "atomics.types.generic"
+      ],
+      "scope": "std::atomic<T> for a trivially copyable class or union of at most eight bytes, and std::atomic_flag. Volatile atomics and larger types are diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_atomic_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_atomic_header.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_atomic_header.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:882467147ad23417f40cdf31b76d3865420b12ba4cfae4642807345a7c4ae95e",
+        "sources": [
+          {
+            "path": "pcc/include/cpp/atomic",
+            "sha256": "ccad1bd8b6f2b6810d300cd5704091fdb83a265631615bcea3c7adce02e540dd"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.library.invoke-and-pairs",
+      "title": "Data members in std::invoke, piecewise pairs and deduction guides",
+      "chapter_ids": [
+        "func.require",
+        "pairs.pair",
+        "tuple.cnstr"
+      ],
+      "scope": "std::invoke, std::invoke_result and std::is_invocable take pointers to data members and reference wrappers. std::pair is constructed piecewise. std::array and std::tuple have deduction guides. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_utility_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_utility_header.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_tuple_header.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_tuple_header.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_tuple_header.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d721e5df34d463e67426f67b537fd9e6ee5d801dcdb8cf76e30008a21e5cad17",
+        "sources": [
+          {
+            "path": "pcc/include/cpp/__pcc_invoke.h",
+            "sha256": "f75886a52046e75ff65a8bb361b20fc071a53087ca0212f5354b93622d2a74f5"
+          },
+          {
+            "path": "pcc/include/cpp/array",
+            "sha256": "9ed713a17446ddcb46213b825deb45bf5ca8e799f02491e5d6a95ae7db531c61"
+          },
+          {
+            "path": "pcc/include/cpp/tuple",
+            "sha256": "303ab026dea49e9945e073593366b9c0fd86e9f900ce1509da997b2c824eb949"
+          },
+          {
+            "path": "pcc/include/cpp/type_traits",
+            "sha256": "2f173adf049f2eb5239b266c07eca3d00bc330b05f9d53bbb75a160ae079a501"
+          },
+          {
+            "path": "pcc/include/cpp/utility",
+            "sha256": "42af5b7ba609cf5fabf0fa180c222356b83865d5f632bac42098afafe4d6899e"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.library-deduction-guides",
+      "title": "Class template argument deduction for the library templates and undefined templates",
+      "chapter_ids": [
+        "over.match.class.deduct",
+        "vector.overview",
+        "pair",
+        "func.wrap.func",
+        "util.smartptr"
+      ],
+      "scope": "Class template argument deduction for the library templates and undefined templates. N4659 [over.match.class.deduct], [vector.overview], [pair], [func.wrap.func], [util.smartptr]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_library_deduction_guides.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_library_deduction_guides.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_library_deduction_guides.py::test_valid_forms_are_accepted",
+        "tests/cpp/test_cpp_library_deduction_guides.py::test_reference_compiler_accepts_the_same_forms",
+        "tests/cpp/test_cpp_library_deduction_guides.py::test_invalid_programs_are_rejected"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:af26062ecd25d39c14a50d0b519ecf2e354e258f663f150cd8fef09c16b5960b",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/deduction_guides.py",
+            "sha256": "02bc9850a2e1fc6c71d9b31c0198086f7a3b24f85bf6786faba9f3a3cdd79190"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.forms.c-library-additions",
+      "title": "Functions and names of the C library that the owned headers declare",
+      "chapter_ids": [
+        "cmath.syn"
+      ],
+      "scope": "Functions and names of the C library that the owned headers declare. [cmath.syn]. POSIX.1-2017 <string.h> and <unistd.h>. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_c_library_additions.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_c_library_additions.py::test_reference_compiler_returns_the_same_value"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a9f8c787103df15e8ff6a5acaaedcaea408d94c90d710510b1a3ef2337a7829b",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/driver.py",
+            "sha256": "27594731ba4002dfdf43829e5c41a894f80d8f57db7110d726d34021f5a7d084"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "cpp.library.arm-neon",
+      "title": "The vector types and functions of <arm_neon.h>",
+      "chapter_ids": [
+        "gnu.vector-extensions"
+      ],
+      "scope": "The vector types of 64 and 128 bits and the functions that load, store, duplicate, combine and compare vectors or do lane-wise arithmetic, written with GCC vector types. Other functions are not declared. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/cpp/test_cpp_arm_neon_header.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_arm_neon_header.py::test_operations_run_natively_with_owned_compile_assemble_and_link"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:20a07574dcdbf5d020ca49bfbc018d44b7332e482a2f551c791d419f117d4174",
+        "sources": [
+          {
+            "path": "pcc/include/cpp/arm_neon.h",
+            "sha256": "eb170eb7944d2681ad25c630d4e3b191bb177575679b89749fd5281ca92b8731"
           }
         ]
       },

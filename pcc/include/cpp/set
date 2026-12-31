@@ -141,6 +141,12 @@ private:
     __search_tree<value_type, _Kp, __tree_set_key<_Kp>, _Compare> __tree;
 };
 
+template<class _Iter, class _Compare = less<typename iterator_traits<_Iter>::value_type>, class _Alloc = allocator<typename iterator_traits<_Iter>::value_type>,
+         class = typename iterator_traits<_Iter>::iterator_category>
+set(_Iter, _Iter, _Compare = _Compare(), _Alloc = _Alloc()) -> set<typename iterator_traits<_Iter>::value_type, _Compare, _Alloc>;
+template<class _Kp, class _Compare = less<_Kp>, class _Alloc = allocator<_Kp> >
+set(initializer_list<_Kp>, _Compare = _Compare(), _Alloc = _Alloc()) -> set<_Kp, _Compare, _Alloc>;
+
 template<class _Kp, class _Compare, class _Alloc>
 bool operator==(const set<_Kp, _Compare, _Alloc> &__x, const set<_Kp, _Compare, _Alloc> &__y) {
     return __x.size() == __y.size() && __same_elements(__x.begin(), __x.end(), __y.begin());
@@ -288,6 +294,12 @@ public:
 private:
     __search_tree<value_type, _Kp, __tree_set_key<_Kp>, _Compare> __tree;
 };
+
+template<class _Iter, class _Compare = less<typename iterator_traits<_Iter>::value_type>, class _Alloc = allocator<typename iterator_traits<_Iter>::value_type>,
+         class = typename iterator_traits<_Iter>::iterator_category>
+multiset(_Iter, _Iter, _Compare = _Compare(), _Alloc = _Alloc()) -> multiset<typename iterator_traits<_Iter>::value_type, _Compare, _Alloc>;
+template<class _Kp, class _Compare = less<_Kp>, class _Alloc = allocator<_Kp> >
+multiset(initializer_list<_Kp>, _Compare = _Compare(), _Alloc = _Alloc()) -> multiset<_Kp, _Compare, _Alloc>;
 
 template<class _Kp, class _Compare, class _Alloc>
 bool operator==(const multiset<_Kp, _Compare, _Alloc> &__x, const multiset<_Kp, _Compare, _Alloc> &__y) {

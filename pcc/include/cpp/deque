@@ -340,6 +340,9 @@ public:
     void clear() noexcept { __cut(0); }
 };
 
+template<class _Iter, class _Alloc = allocator<typename iterator_traits<_Iter>::value_type>, class = typename iterator_traits<_Iter>::iterator_category>
+deque(_Iter, _Iter, _Alloc = _Alloc()) -> deque<typename iterator_traits<_Iter>::value_type, _Alloc>;
+
 template<class T, class A> bool operator==(const deque<T, A> &__a, const deque<T, A> &__b) {
     return __a.size() == __b.size() && std::equal(__a.begin(), __a.end(), __b.begin());
 }

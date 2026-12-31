@@ -1,4 +1,4 @@
-// C++17 [stack]. The constructors with an allocator and deduction guides are not provided.
+// C++17 [stack]. The constructors with an allocator and the deduction guides for them are not provided.
 #ifndef _PCC_CXX_STACK
 #define _PCC_CXX_STACK
 
@@ -41,6 +41,8 @@ public:
 protected:
     Container c;
 };
+
+template<class Container> stack(Container) -> stack<typename Container::value_type, Container>;
 
 template<class T, class C> bool operator==(const stack<T, C> &__a, const stack<T, C> &__b) { return __a.c == __b.c; }
 template<class T, class C> bool operator<(const stack<T, C> &__a, const stack<T, C> &__b) { return __a.c < __b.c; }

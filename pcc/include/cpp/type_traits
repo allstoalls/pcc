@@ -148,31 +148,49 @@ template<> struct is_signed<const wchar_t> : integral_constant<bool, (static_cas
 template<class T> struct is_floating_point<volatile T> : is_floating_point<T> {};
 template<class T> struct is_signed<volatile T> : is_signed<T> {};
 
-// [meta.trans.sign]: bool, floating, enumeration and wide character
-// arguments have no specialization here, so using one is an error.
-template<class T> struct make_signed;
-template<class T> struct make_unsigned;
-#define _PCC_SIGN_PAIR(T, S, U) \
-    template<> struct make_signed<T> { using type = S; }; \
-    template<> struct make_signed<const T> { using type = const S; }; \
-    template<> struct make_unsigned<T> { using type = U; }; \
-    template<> struct make_unsigned<const T> { using type = const U; };
-_PCC_SIGN_PAIR(char, signed char, unsigned char)
-_PCC_SIGN_PAIR(signed char, signed char, unsigned char)
-_PCC_SIGN_PAIR(unsigned char, signed char, unsigned char)
-_PCC_SIGN_PAIR(short, short, unsigned short)
-_PCC_SIGN_PAIR(unsigned short, short, unsigned short)
-_PCC_SIGN_PAIR(int, int, unsigned int)
-_PCC_SIGN_PAIR(unsigned int, int, unsigned int)
-_PCC_SIGN_PAIR(long, long, unsigned long)
-_PCC_SIGN_PAIR(unsigned long, long, unsigned long)
-_PCC_SIGN_PAIR(long long, long long, unsigned long long)
-_PCC_SIGN_PAIR(unsigned long long, long long, unsigned long long)
+// [meta.trans.sign]: a wide character type or an enumeration maps to the
+// integer of the smallest rank that has its size. No other type has a
+// `type`, so using one is an error.
+template<unsigned long N> struct __pcc_signs_of_size;
+template<class T, bool = __is_enum(T)> struct __pcc_signs;
+template<class T> struct __pcc_signs<T, true> : __pcc_signs_of_size<sizeof(T)> {};
+#define _PCC_SIGNS(S, U) { using __pcc_signed = S; using __pcc_unsigned = U; };
+#define _PCC_SIGN_PAIR(S, U) \
+    template<> struct __pcc_signs<S, false> _PCC_SIGNS(S, U) \
+    template<> struct __pcc_signs<U, false> _PCC_SIGNS(S, U)
+template<> struct __pcc_signs<char, false> _PCC_SIGNS(signed char, unsigned char)
+_PCC_SIGN_PAIR(signed char, unsigned char)
+_PCC_SIGN_PAIR(short, unsigned short)
+_PCC_SIGN_PAIR(int, unsigned int)
+_PCC_SIGN_PAIR(long, unsigned long)
+_PCC_SIGN_PAIR(long long, unsigned long long)
 #ifdef __SIZEOF_INT128__
-_PCC_SIGN_PAIR(__int128, __int128, unsigned __int128)
-_PCC_SIGN_PAIR(unsigned __int128, __int128, unsigned __int128)
+_PCC_SIGN_PAIR(__int128, unsigned __int128)
+#endif
+template<> struct __pcc_signs_of_size<1> _PCC_SIGNS(signed char, unsigned char)
+template<> struct __pcc_signs_of_size<2> _PCC_SIGNS(short, unsigned short)
+template<> struct __pcc_signs_of_size<4> _PCC_SIGNS(int, unsigned int)
+#if __SIZEOF_LONG__ == 8
+template<> struct __pcc_signs_of_size<8> _PCC_SIGNS(long, unsigned long)
+#else
+template<> struct __pcc_signs_of_size<8> _PCC_SIGNS(long long, unsigned long long)
+#endif
+template<> struct __pcc_signs<wchar_t, false> : __pcc_signs_of_size<sizeof(wchar_t)> {};
+template<> struct __pcc_signs<char16_t, false> : __pcc_signs_of_size<sizeof(char16_t)> {};
+template<> struct __pcc_signs<char32_t, false> : __pcc_signs_of_size<sizeof(char32_t)> {};
+#ifdef __cpp_char8_t
+template<> struct __pcc_signs<char8_t, false> : __pcc_signs_of_size<sizeof(char8_t)> {};
 #endif
 #undef _PCC_SIGN_PAIR
+#undef _PCC_SIGNS
+template<class T> struct make_signed { using type = typename __pcc_signs<T>::__pcc_signed; };
+template<class T> struct make_signed<const T> { using type = const typename make_signed<T>::type; };
+template<class T> struct make_signed<volatile T> { using type = volatile typename make_signed<T>::type; };
+template<class T> struct make_signed<const volatile T> { using type = const volatile typename make_signed<T>::type; };
+template<class T> struct make_unsigned { using type = typename __pcc_signs<T>::__pcc_unsigned; };
+template<class T> struct make_unsigned<const T> { using type = const typename make_unsigned<T>::type; };
+template<class T> struct make_unsigned<volatile T> { using type = volatile typename make_unsigned<T>::type; };
+template<class T> struct make_unsigned<const volatile T> { using type = const volatile typename make_unsigned<T>::type; };
 
 // [meta.unary.cat]
 template<class T> struct is_void : is_same<void, typename remove_cv<T>::type> {};
@@ -193,6 +211,8 @@ template<class T> struct is_enum : integral_constant<bool, __is_enum(T)> {};
 template<class T> struct is_union : integral_constant<bool, __is_union(T)> {};
 template<class T> struct is_class : integral_constant<bool, __is_class(T)> {};
 template<class T> struct is_function : integral_constant<bool, __is_function(T)> {};
+template<class T> struct is_member_object_pointer : integral_constant<bool, __is_member_object_pointer(T)> {};
+template<class T> struct is_member_function_pointer : integral_constant<bool, __is_member_function_pointer(T)> {};
 
 // [meta.unary.comp]
 template<class T> struct is_reference : integral_constant<bool, false> {};
@@ -205,6 +225,7 @@ template<class T> struct is_fundamental
 template<class T> struct is_compound : integral_constant<bool, !is_fundamental<T>::value> {};
 template<class T> struct is_object
     : integral_constant<bool, !is_function<T>::value && !is_reference<T>::value && !is_void<T>::value> {};
+template<class T> struct is_member_pointer : integral_constant<bool, __is_member_pointer(T)> {};
 template<class T> struct is_scalar
     : integral_constant<bool, is_object<T>::value && !is_array<T>::value && !is_class<T>::value && !is_union<T>::value> {};
 
@@ -218,6 +239,7 @@ template<class T> struct is_trivially_copyable : integral_constant<bool, __is_tr
 template<class T> struct is_standard_layout : integral_constant<bool, __is_standard_layout(T)> {};
 template<class T> struct is_empty : integral_constant<bool, __is_empty(T)> {};
 template<class T> struct is_polymorphic : integral_constant<bool, __is_polymorphic(T)> {};
+template<class T> struct has_virtual_destructor : integral_constant<bool, __has_virtual_destructor(T)> {};
 template<class T> struct is_abstract : integral_constant<bool, __is_abstract(T)> {};
 template<class T> struct is_final : integral_constant<bool, __is_final(T)> {};
 template<class T> struct is_aggregate : integral_constant<bool, __is_aggregate(T)> {};
@@ -353,30 +375,42 @@ template<class T, class U, class V, class... Rest> struct common_type<T, U, V, R
     : __pcc_common_more<void, T, U, V, Rest...> {};
 
 // [meta.rel], [meta.trans.other]: a call of an object of type F.
-// Distinct primary templates keep the two member-expression SFINAE
-// probes distinct even on compilers that canonicalize the void_t type.
-template<class Void, class F, class... Args> struct __pcc_pointer_member_call {
+// [func.require]/1: a pointer to a member applies to an object, to what a
+// reference_wrapper refers to, or to what the operand points to. Each probe has
+// its own primary template, also on compilers that canonicalize the void_t type.
+template<class T> class reference_wrapper;
+template<class T> struct __pcc_wrapped_object {};
+template<class T> struct __pcc_wrapped_object<reference_wrapper<T> > { using type = T &; };
+template<class Void, class F, class... Args> struct __pcc_no_call {
     static constexpr bool value = false;
     static constexpr bool nonthrowing = false;
 };
-template<class F, class Object, class... Args>
-struct __pcc_pointer_member_call<void_t<decltype(((*std::__pcc_operand<Object>()).*std::__pcc_operand<F>())(std::__pcc_operand<Args>()...))>,
-                  F, Object, Args...> {
-    static constexpr bool value = true;
-    static constexpr bool nonthrowing =
-        noexcept(((*std::__pcc_operand<Object>()).*std::__pcc_operand<F>())(std::__pcc_operand<Args>()...));
-    using type = decltype(((*std::__pcc_operand<Object>()).*std::__pcc_operand<F>())(std::__pcc_operand<Args>()...));
-};
-template<class Void, class F, class... Args> struct __pcc_object_member_call
-    : __pcc_pointer_member_call<Void, F, Args...> {};
-template<class F, class Object, class... Args>
-struct __pcc_object_member_call<void_t<decltype((std::__pcc_operand<Object>().*std::__pcc_operand<F>())(std::__pcc_operand<Args>()...))>,
-                  F, Object, Args...> {
-    static constexpr bool value = true;
-    static constexpr bool nonthrowing =
-        noexcept((std::__pcc_operand<Object>().*std::__pcc_operand<F>())(std::__pcc_operand<Args>()...));
-    using type = decltype((std::__pcc_operand<Object>().*std::__pcc_operand<F>())(std::__pcc_operand<Args>()...));
-};
+#define _PCC_PROBE(name, next, ...) \
+    template<class Void, class F, class... Args> struct name : next<Void, F, Args...> {}; \
+    template<class F, class Object _PCC_PROBE_CALL(, class... Args)> \
+    struct name<void_t<decltype(__VA_ARGS__)>, F, Object _PCC_PROBE_CALL(, Args...)> { \
+        static constexpr bool value = true; \
+        static constexpr bool nonthrowing = noexcept(__VA_ARGS__); \
+        using type = decltype(__VA_ARGS__); \
+    };
+#define _PCC_MEMBER_OF(...) (__VA_ARGS__.*std::__pcc_operand<F>())
+#define _PCC_WRAPPED std::__pcc_operand<typename __pcc_wrapped_object<typename decay<Object>::type>::type>()
+#define _PCC_PROBE_CALL(...)
+_PCC_PROBE(__pcc_pointer_data, __pcc_no_call, _PCC_MEMBER_OF((*std::__pcc_operand<Object>())))
+_PCC_PROBE(__pcc_wrapped_data, __pcc_pointer_data, _PCC_MEMBER_OF(_PCC_WRAPPED))
+_PCC_PROBE(__pcc_object_data, __pcc_wrapped_data, _PCC_MEMBER_OF(std::__pcc_operand<Object>()))
+#undef _PCC_PROBE_CALL
+#define _PCC_PROBE_CALL(...) __VA_ARGS__
+_PCC_PROBE(__pcc_pointer_member_call, __pcc_object_data,
+           _PCC_MEMBER_OF((*std::__pcc_operand<Object>()))(std::__pcc_operand<Args>()...))
+_PCC_PROBE(__pcc_wrapped_member_call, __pcc_pointer_member_call,
+           _PCC_MEMBER_OF(_PCC_WRAPPED)(std::__pcc_operand<Args>()...))
+_PCC_PROBE(__pcc_object_member_call, __pcc_wrapped_member_call,
+           _PCC_MEMBER_OF(std::__pcc_operand<Object>())(std::__pcc_operand<Args>()...))
+#undef _PCC_PROBE_CALL
+#undef _PCC_WRAPPED
+#undef _PCC_MEMBER_OF
+#undef _PCC_PROBE
 template<class Void, class F, class... Args> struct __pcc_call
     : __pcc_object_member_call<Void, F, Args...> {};
 template<class F, class... Args>
@@ -458,6 +492,9 @@ template<class T> inline constexpr bool is_enum_v = __is_enum(T);
 template<class T> inline constexpr bool is_union_v = __is_union(T);
 template<class T> inline constexpr bool is_class_v = __is_class(T);
 template<class T> inline constexpr bool is_function_v = __is_function(T);
+template<class T> inline constexpr bool is_member_object_pointer_v = __is_member_object_pointer(T);
+template<class T> inline constexpr bool is_member_function_pointer_v = __is_member_function_pointer(T);
+template<class T> inline constexpr bool is_member_pointer_v = __is_member_pointer(T);
 template<class T> inline constexpr bool is_reference_v = is_reference<T>::value;
 template<class T> inline constexpr bool is_arithmetic_v = is_arithmetic<T>::value;
 template<class T> inline constexpr bool is_fundamental_v = is_fundamental<T>::value;
@@ -469,6 +506,7 @@ template<class T> inline constexpr bool is_volatile_v = is_volatile<T>::value;
 template<class T> inline constexpr bool is_trivial_v = __is_trivial(T);
 template<class T> inline constexpr bool is_empty_v = __is_empty(T);
 template<class T> inline constexpr bool is_polymorphic_v = __is_polymorphic(T);
+template<class T> inline constexpr bool has_virtual_destructor_v = __has_virtual_destructor(T);
 template<class T> inline constexpr bool is_abstract_v = __is_abstract(T);
 template<class T> inline constexpr bool is_final_v = __is_final(T);
 template<class T> inline constexpr bool is_aggregate_v = __is_aggregate(T);

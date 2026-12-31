@@ -149,9 +149,7 @@ INVALID = (
     ('#include <tuple>\nvoid f() { std::tuple<const int, int> t(1, 2), u(3, 4); t = u; }', 'cpp.use-of-deleted-function'),
 )
 GAPS = (
-    ('#include <tuple>\nvoid f() { std::tuple t(1, 2L); }', 'cpp.unsupported.class-templates'),
-    ('#include <tuple>\nint f(int i) { return std::get<1>(std::forward_as_tuple(i, 5)); }', 'cpp.unsupported.references'),
-    ('#include <tuple>\nstruct S { int f(int) { return 1; } }; int g(S &s) { return std::apply(&S::f, std::forward_as_tuple(s, 1)); }', 'cpp.unsupported.references'),
+    ('#include <tuple>\nstruct S { int f(int) { return 1; } }; int g(S &s) { return std::apply(&S::f, std::forward_as_tuple(s, 1)); }', 'cpp.no-viable-overload'),
 )
 
 

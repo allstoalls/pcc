@@ -27,6 +27,8 @@ private:
     T *__object;
 };
 
+template<class T> reference_wrapper(T &) -> reference_wrapper<T>;
+
 template<class T> constexpr reference_wrapper<T> ref(T &__t) noexcept { return reference_wrapper<T>(__t); }
 template<class T> constexpr reference_wrapper<const T> cref(const T &__t) noexcept { return reference_wrapper<const T>(__t); }
 template<class T> void ref(const T &&) = delete;

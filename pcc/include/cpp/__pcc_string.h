@@ -522,6 +522,12 @@ private:
     }
 };
 
+template<class _Iter, class _Alloc = allocator<typename iterator_traits<_Iter>::value_type>, class = typename iterator_traits<_Iter>::iterator_category>
+basic_string(_Iter, _Iter, _Alloc = _Alloc()) -> basic_string<typename iterator_traits<_Iter>::value_type, char_traits<typename iterator_traits<_Iter>::value_type>, _Alloc>;
+template<class _CharT, class _Traits, class _Alloc = allocator<_CharT> >
+explicit basic_string(basic_string_view<_CharT, _Traits>, const _Alloc & = _Alloc())
+    -> basic_string<_CharT, _Traits, _Alloc>;
+
 #define _PCC_STRING basic_string<CharT, Traits, Allocator>
 #define _PCC_STRING_TEMPLATE template<class CharT, class Traits, class Allocator>
 

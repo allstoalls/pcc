@@ -1,6 +1,6 @@
 // C++17 [queue], [priority.queue].
 //
-// The constructors with an allocator and deduction guides are not provided.
+// The constructors with an allocator and the deduction guides for them are not provided.
 #ifndef _PCC_CXX_QUEUE
 #define _PCC_CXX_QUEUE
 
@@ -48,6 +48,8 @@ public:
 protected:
     Container c;
 };
+
+template<class Container> queue(Container) -> queue<typename Container::value_type, Container>;
 
 template<class T, class C> bool operator==(const queue<T, C> &__a, const queue<T, C> &__b) { return __a.c == __b.c; }
 template<class T, class C> bool operator<(const queue<T, C> &__a, const queue<T, C> &__b) { return __a.c < __b.c; }
@@ -110,6 +112,13 @@ protected:
     Container c;
     Compare comp;
 };
+
+template<class Compare, class Container>
+priority_queue(Compare, Container) -> priority_queue<typename Container::value_type, Container, Compare>;
+template<class _Iter, class Compare = less<typename iterator_traits<_Iter>::value_type>, class Container = vector<typename iterator_traits<_Iter>::value_type>,
+         class = typename iterator_traits<_Iter>::iterator_category>
+priority_queue(_Iter, _Iter, Compare = Compare(), Container = Container())
+    -> priority_queue<typename iterator_traits<_Iter>::value_type, Container, Compare>;
 template<class T, class C, class P> void swap(priority_queue<T, C, P> &__a, priority_queue<T, C, P> &__b) { __a.swap(__b); }
 
 }

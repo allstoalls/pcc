@@ -1,6 +1,5 @@
-// C++17 [utility]: swap, exchange, move, forward, as_const, declval, pair and
-// integer_sequence. A use of the parts that are not provided is diagnosed:
-// move_if_noexcept and piecewise construction.
+// C++17 [utility]: swap, exchange, move, move_if_noexcept, forward, as_const,
+// declval, pair and integer_sequence.
 #ifndef _PCC_CXX_UTILITY
 #define _PCC_CXX_UTILITY
 
@@ -17,6 +16,13 @@ namespace std {
 template <class _Tp>
 constexpr typename remove_reference<_Tp>::type &&move(_Tp &&__value) noexcept {
   return static_cast<typename remove_reference<_Tp>::type &&>(__value);
+}
+
+template <class _Tp>
+constexpr typename conditional<!is_nothrow_move_constructible<_Tp>::value && is_copy_constructible<_Tp>::value,
+                               const _Tp &, _Tp &&>::type
+move_if_noexcept(_Tp &__value) noexcept {
+  return std::move(__value);
 }
 
 template <class _Tp>
@@ -86,6 +92,23 @@ using __pcc_pair_explicit =
                            !(is_convertible<_U1, _T1>::value && is_convertible<_U2, _T2>::value),
                        int>::type;
 
+// [utility.syn], [pair.astuple]. <tuple> and <array> add their own.
+template <class _Tp>
+struct tuple_size;
+template <size_t _Index, class _Tp>
+struct tuple_element;
+
+// [pairs.pair]/16: <tuple> defines them, and a caller of the piecewise constructor needs it.
+template <class... _Tp>
+class tuple;
+template <size_t _Index, class... _Tp>
+constexpr typename tuple_element<_Index, tuple<_Tp...>>::type &get(tuple<_Tp...> &__t) noexcept;
+
+struct piecewise_construct_t {
+  explicit piecewise_construct_t() = default;
+};
+inline constexpr piecewise_construct_t piecewise_construct = piecewise_construct_t();
+
 template <class _T1, class _T2>
 struct pair {
   typedef _T1 first_type;
@@ -113,17 +136,22 @@ struct pair {
   template <class _U1, class _U2, __pcc_pair_explicit<_T1, _T2, _U1 &&, _U2 &&> = 0>
   constexpr explicit pair(pair<_U1, _U2> &&__p)
       : first(std::forward<_U1>(__p.first)), second(std::forward<_U2>(__p.second)) {}
+  template <class... _A1, class... _A2>
+  _PCC_CONSTEXPR20 pair(piecewise_construct_t, tuple<_A1...> __x, tuple<_A2...> __y)
+      : pair(__x, __y, index_sequence_for<_A1...>(), index_sequence_for<_A2...>()) {}
+
+ private:
+  template <class... _A1, class... _A2, size_t... _I1, size_t... _I2>
+  _PCC_CONSTEXPR20 pair(tuple<_A1...> &__x, tuple<_A2...> &__y, index_sequence<_I1...>, index_sequence<_I2...>)
+      : first(std::forward<_A1>(std::get<_I1>(__x))...), second(std::forward<_A2>(std::get<_I2>(__y))...) {}
 };
 
-// [utility.syn], [pair.astuple]. <tuple> and <array> add their own.
-template <class _Tp>
-struct tuple_size;
+template <class _T1, class _T2> pair(_T1, _T2) -> pair<_T1, _T2>;
+
 template <class _Tp>
 struct tuple_size<const _Tp> : integral_constant<size_t, tuple_size<_Tp>::value> {};
 template <class _Tp>
 inline constexpr size_t tuple_size_v = tuple_size<_Tp>::value;
-template <size_t _Index, class _Tp>
-struct tuple_element;
 template <size_t _Index, class _Tp>
 struct tuple_element<_Index, const _Tp> {
   typedef const typename tuple_element<_Index, _Tp>::type type;

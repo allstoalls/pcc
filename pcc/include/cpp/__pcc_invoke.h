@@ -1,6 +1,4 @@
-// [func.require]: INVOKE(f, args...), without the pointers to data members that
-// the frontend has no value for, and without a reference_wrapper of the object
-// of a member function. <functional> names these std::invoke.
+// [func.require]: INVOKE(f, args...). <functional> names it std::invoke.
 #ifndef _PCC_CXX_INVOKE
 #define _PCC_CXX_INVOKE
 
@@ -16,18 +14,21 @@ constexpr auto __pcc_invoke(F &&__f, Args &&...__args) noexcept(noexcept(std::fo
     return std::forward<F>(__f)(std::forward<Args>(__args)...);
 }
 
-template<class F, class O, class... Args>
-constexpr auto __pcc_invoke(F &&__f, O &&__o, Args &&...__args)
-    noexcept(noexcept((std::forward<O>(__o).*std::forward<F>(__f))(std::forward<Args>(__args)...)))
-    -> decltype((std::forward<O>(__o).*std::forward<F>(__f))(std::forward<Args>(__args)...)) {
-    return (std::forward<O>(__o).*std::forward<F>(__f))(std::forward<Args>(__args)...);
-}
-
-template<class F, class O, class... Args>
-constexpr auto __pcc_invoke(F &&__f, O &&__o, Args &&...__args)
-    noexcept(noexcept(((*std::forward<O>(__o)).*std::forward<F>(__f))(std::forward<Args>(__args)...)))
-    -> decltype(((*std::forward<O>(__o)).*std::forward<F>(__f))(std::forward<Args>(__args)...)) {
-    return ((*std::forward<O>(__o)).*std::forward<F>(__f))(std::forward<Args>(__args)...);
-}
+#define _PCC_INVOKE_MEMBER(parameter, object) \
+    template<class F, class O, class... Args> \
+    constexpr auto __pcc_invoke(F &&__f, parameter __o, Args &&...__args) \
+        noexcept(noexcept(((object).*std::forward<F>(__f))(std::forward<Args>(__args)...))) \
+        -> decltype(((object).*std::forward<F>(__f))(std::forward<Args>(__args)...)) { \
+        return ((object).*std::forward<F>(__f))(std::forward<Args>(__args)...); \
+    } \
+    template<class F, class O> \
+    constexpr auto __pcc_invoke(F &&__f, parameter __o) noexcept(noexcept((object).*std::forward<F>(__f))) \
+        -> decltype((object).*std::forward<F>(__f)) { \
+        return (object).*std::forward<F>(__f); \
+    }
+_PCC_INVOKE_MEMBER(O &&, std::forward<O>(__o))
+_PCC_INVOKE_MEMBER(O &&, *std::forward<O>(__o))
+_PCC_INVOKE_MEMBER(reference_wrapper<O>, __o.get())
+#undef _PCC_INVOKE_MEMBER
 }
 #endif

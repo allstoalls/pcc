@@ -2,7 +2,7 @@
 
 N4659 [meta.unary.cat], [meta.unary.prop], [meta.trans.sign]. NumPy's radix
 sort selects its key type this way. INVALID instantiations have no member type
-in either library. GAPS are valid C++17 that this header does not specialize.
+in either library.
 """
 import platform
 import sys
@@ -54,7 +54,20 @@ int cpp_test_entry() {
 EXPECTED = 946432
 HEADER = '#include <type_traits>\nenum E { a };\n'
 INVALID = ('make_unsigned<bool>', 'make_unsigned<float>', 'make_signed<int *>')
-GAPS = ('make_unsigned<E>', 'make_signed<wchar_t>')
+CHOSEN = """
+template <class T, class S, class U> constexpr bool pair() {
+    return std::is_same<std::make_signed_t<T>, S>::value && std::is_same<std::make_unsigned_t<T>, U>::value;
+}
+enum class Wide : long long { a };
+enum Narrow : signed char { b };
+enum class Usual { c };
+static_assert(pair<E, int, unsigned>() && pair<Usual, int, unsigned>() && pair<Narrow, signed char, unsigned char>());
+static_assert(pair<const Usual, const int, const unsigned>() && pair<volatile Narrow, volatile signed char, volatile unsigned char>());
+static_assert(pair<char16_t, short, unsigned short>() && pair<char32_t, int, unsigned>());
+static_assert(sizeof(std::make_signed_t<Wide>) == 8 && sizeof(std::make_unsigned_t<wchar_t>) == sizeof(wchar_t));
+static_assert(std::is_signed<std::make_signed_t<const volatile wchar_t>>::value);
+static_assert(std::is_same<std::make_signed_t<const volatile unsigned>, const volatile int>::value);
+"""
 
 
 def units(source):
@@ -98,7 +111,7 @@ def test_character_traits_follow_the_target_abi(target, plain, wide):
 
 
 @pytest.mark.parametrize('target', ('arm64-apple-darwin', 'x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'))
-@pytest.mark.parametrize('trait', INVALID + GAPS)
+@pytest.mark.parametrize('trait', INVALID)
 def test_a_missing_member_type_is_diagnosed(trait, target):
     source = preprocess_cpp(HEADER + 'using X = std::' + trait + '::type;\n', target_triple=target,
                             source_name='missing.cpp')
@@ -106,9 +119,22 @@ def test_a_missing_member_type_is_diagnosed(trait, target):
         CppParser(target_triple=target).parse(source)
 
 
-@pytest.mark.parametrize('trait,valid', [(trait, False) for trait in INVALID] + [(trait, True) for trait in GAPS])
+@pytest.mark.parametrize('trait', INVALID)
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
-def test_reference_compiler_agrees_on_validity(trait, valid, tmp_path):
+def test_reference_compiler_rejects_a_missing_member_type(trait, tmp_path):
     rejected, output = reference_rejects(units(HEADER + 'using X = std::' + trait + '::type;\n'), tmp_path)
-    assert rejected is not valid, output
+    assert rejected, output
+
+
+@pytest.mark.parametrize('target', ('arm64-apple-darwin', 'x86_64-unknown-linux-gnu', 'x86_64-pc-windows-msvc'))
+def test_enumerations_and_wide_characters_map_to_the_integer_of_their_size(target):
+    source = preprocess_cpp(HEADER + CHOSEN, target_triple=target, source_name='chosen.cpp')
+    CppParser(target_triple=target).parse(source)
+
+
+@pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_gate(unavailable=REFERENCE_UNAVAILABLE)
+def test_reference_compiler_maps_them_the_same_way(tmp_path):
+    rejected, output = reference_rejects(units(HEADER + CHOSEN), tmp_path)
+    assert not rejected, output

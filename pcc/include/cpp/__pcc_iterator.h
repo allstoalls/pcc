@@ -40,6 +40,10 @@ template<class T> struct iterator_traits<T *> {
     typedef T &reference;
     typedef random_access_iterator_tag iterator_category;
 };
+
+// [associative.general]/16: the key and the mapped type of the pairs that an iterator gives.
+template<class _Iter> using __pcc_iter_key = remove_const_t<typename iterator_traits<_Iter>::value_type::first_type>;
+template<class _Iter> using __pcc_iter_mapped = typename iterator_traits<_Iter>::value_type::second_type;
 template<class T> struct iterator_traits<const T *> {
     typedef ptrdiff_t difference_type;
     typedef T value_type;

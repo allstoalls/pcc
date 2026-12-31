@@ -4,8 +4,8 @@
 // never the double one. A C function that the library lacks is a link error.
 // An integral argument, or arguments of different types, select the overload for
 // double or long double ([c.math]/2, templates that need inline definitions).
-// fpclassify, isnormal and the rest of <cmath> are
-// not implemented here. isnan, isinf, isfinite and the quiet comparisons
+// fpclassify, isnormal, the 3-dimensional hypot and the functions of
+// [sf.cmath] are not implemented here. isnan, isinf, isfinite and the quiet comparisons
 // isgreater and isless have definitions, except for an extended long double.
 // No host libm, errno policy or float ABI is implied.
 #ifndef _PCC_CXX_CMATH
@@ -42,8 +42,10 @@ extern "C" long double nanl(const char *);
 namespace std { using ::nan; using ::nanf; using ::nanl; }
 #ifdef __PCC_CXX_NO_EXTERNAL_ODR
 #define __PCC_CMATH_OVERLOAD_1(name, function, type) type name(type);
+#define __PCC_CMATH_OVERLOAD_RESULT(name, function, result, type) result name(type);
 #define __PCC_CMATH_OVERLOAD_2(name, function, type, second) type name(type, second);
 #define __PCC_CMATH_INTEGER(name)
+#define __PCC_CMATH_COUNTED(name, result)
 #define __PCC_CMATH_MIXED(name)
 #define __PCC_CMATH_SCALED(name, second)
 #else
@@ -55,6 +57,9 @@ template<class T> struct __math_integer<T, true> { typedef double type; };
 template<class T, class U, bool = is_arithmetic<T>::value && is_arithmetic<U>::value
                                   && (is_integral<T>::value || !is_same<T, U>::value)>
 struct __math_mixed {};
+// The result of a function that gives an integer, for an integral argument.
+template<class T, class R, bool = is_integral<T>::value> struct __math_counted {};
+template<class T, class R> struct __math_counted<T, R, true> { typedef R type; };
 template<class T, class U> struct __math_mixed<T, U, true> {
     typedef typename conditional<is_same<T, long double>::value || is_same<U, long double>::value,
                                  long double, double>::type type;
@@ -62,12 +67,15 @@ template<class T, class U> struct __math_mixed<T, U, true> {
 }
 #define __PCC_CMATH_INTEGER(name) \
     template<class T> inline typename std::__math_integer<T>::type name(T x) { return ::name(double(x)); }
+#define __PCC_CMATH_COUNTED(name, result) \
+    template<class T> inline typename std::__math_counted<T, result>::type name(T x) { return ::name(double(x)); }
 #define __PCC_CMATH_MIXED(name) \
     template<class T, class U> inline typename std::__math_mixed<T, U>::type name(T x, U y) { \
         typedef typename std::__math_mixed<T, U>::type R; return ::name(R(x), R(y)); }
 #define __PCC_CMATH_SCALED(name, second) \
     template<class T> inline typename std::__math_integer<T>::type name(T x, second y) { return ::name(double(x), y); }
 #define __PCC_CMATH_OVERLOAD_1(name, function, type) inline type name(type x) { return function(x); }
+#define __PCC_CMATH_OVERLOAD_RESULT(name, function, result, type) inline result name(type x) { return function(x); }
 #define __PCC_CMATH_OVERLOAD_2(name, function, type, second) \
     inline type name(type x, second y) { return function(x, y); }
 #endif
@@ -115,7 +123,34 @@ __PCC_CMATH_UNARY(cbrt)
 __PCC_CMATH_UNARY(trunc)
 __PCC_CMATH_UNARY(round)
 __PCC_CMATH_UNARY(nearbyint)
+__PCC_CMATH_UNARY(logb)
+__PCC_CMATH_UNARY(erf)
+__PCC_CMATH_UNARY(erfc)
+__PCC_CMATH_UNARY(tgamma)
+__PCC_CMATH_UNARY(lgamma)
 #undef __PCC_CMATH_UNARY
+#if __LDBL_MANT_DIG__ == 53 || __LDBL_MANT_DIG__ == 64
+#define __PCC_CMATH_COUNT_LONG(name, result) __PCC_CMATH_OVERLOAD_RESULT(name, name##l, result, long double)
+#else
+#define __PCC_CMATH_COUNT_LONG(name, result) result name(long double);
+#endif
+#define __PCC_CMATH_COUNT(name, result)      \
+    extern "C" result name(double);          \
+    extern "C" result name##f(float);        \
+    extern "C" result name##l(long double);  \
+    __PCC_CMATH_OVERLOAD_RESULT(name, name##f, result, float) \
+    __PCC_CMATH_COUNT_LONG(name, result)     \
+    __PCC_CMATH_COUNTED(name, result)        \
+    namespace std { using ::name; using ::name##f; using ::name##l; }
+__PCC_CMATH_COUNT(ilogb, int)
+__PCC_CMATH_COUNT(lrint, long)
+__PCC_CMATH_COUNT(lround, long)
+__PCC_CMATH_COUNT(llrint, long long)
+__PCC_CMATH_COUNT(llround, long long)
+#undef __PCC_CMATH_COUNT
+#undef __PCC_CMATH_COUNT_LONG
+#undef __PCC_CMATH_COUNTED
+#undef __PCC_CMATH_OVERLOAD_RESULT
 #define __PCC_CMATH_BINARY(name, second, secondf, secondl, others) \
     extern "C" double name(double, second);   \
     extern "C" float name##f(float, secondf); \
@@ -132,7 +167,11 @@ __PCC_CMATH_BINARY(copysign, double, float, long double, __PCC_CMATH_MIXED(copys
 __PCC_CMATH_BINARY(nextafter, double, float, long double, __PCC_CMATH_MIXED(nextafter))
 __PCC_CMATH_BINARY(fmax, double, float, long double, __PCC_CMATH_MIXED(fmax))
 __PCC_CMATH_BINARY(fmin, double, float, long double, __PCC_CMATH_MIXED(fmin))
+__PCC_CMATH_BINARY(remainder, double, float, long double, __PCC_CMATH_MIXED(remainder))
+__PCC_CMATH_BINARY(fdim, double, float, long double, __PCC_CMATH_MIXED(fdim))
 __PCC_CMATH_BINARY(ldexp, int, int, int, __PCC_CMATH_SCALED(ldexp, int))
+__PCC_CMATH_BINARY(scalbn, int, int, int, __PCC_CMATH_SCALED(scalbn, int))
+__PCC_CMATH_BINARY(scalbln, long, long, long, __PCC_CMATH_SCALED(scalbln, long))
 __PCC_CMATH_BINARY(frexp, int *, int *, int *, __PCC_CMATH_SCALED(frexp, int *))
 __PCC_CMATH_BINARY(modf, double *, float *, long double *, )
 #undef __PCC_CMATH_BINARY

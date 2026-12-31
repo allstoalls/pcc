@@ -252,8 +252,7 @@ def test_reference_rejects(name, tmp_path):
 
 
 @pytest.mark.parametrize("source", (
-    "bool b = std::is_member_pointer_v<int Pod::*>;",
+    "static_assert(std::is_member_pointer_v<int Pod::*>);",
 ))
-def test_parts_without_an_implementation_are_diagnosed(source):
-    with pytest.raises(CppDiagnostic):
-        parse(TYPES + source)
+def test_member_pointers_are_recognized(source):
+    parse(TYPES + source)

@@ -230,6 +230,14 @@ private:
     __search_tree<value_type, _Kp, __tree_map_key<_Kp, _Tp>, _Compare> __tree;
 };
 
+template<class _Iter, class _Compare = less<__pcc_iter_key<_Iter> >,
+         class _Alloc = allocator<pair<const __pcc_iter_key<_Iter>, __pcc_iter_mapped<_Iter> > >,
+         class = typename iterator_traits<_Iter>::iterator_category>
+map(_Iter, _Iter, _Compare = _Compare(), _Alloc = _Alloc())
+    -> map<__pcc_iter_key<_Iter>, __pcc_iter_mapped<_Iter>, _Compare, _Alloc>;
+template<class _Kp, class _Tp, class _Compare = less<_Kp>, class _Alloc = allocator<pair<const _Kp, _Tp> > >
+map(initializer_list<pair<_Kp, _Tp> >, _Compare = _Compare(), _Alloc = _Alloc()) -> map<_Kp, _Tp, _Compare, _Alloc>;
+
 template<class _Kp, class _Tp, class _Compare, class _Alloc>
 bool operator==(const map<_Kp, _Tp, _Compare, _Alloc> &__x, const map<_Kp, _Tp, _Compare, _Alloc> &__y) {
     return __x.size() == __y.size() && __same_elements(__x.begin(), __x.end(), __y.begin());
@@ -409,6 +417,14 @@ public:
 private:
     __search_tree<value_type, _Kp, __tree_map_key<_Kp, _Tp>, _Compare> __tree;
 };
+
+template<class _Iter, class _Compare = less<__pcc_iter_key<_Iter> >,
+         class _Alloc = allocator<pair<const __pcc_iter_key<_Iter>, __pcc_iter_mapped<_Iter> > >,
+         class = typename iterator_traits<_Iter>::iterator_category>
+multimap(_Iter, _Iter, _Compare = _Compare(), _Alloc = _Alloc())
+    -> multimap<__pcc_iter_key<_Iter>, __pcc_iter_mapped<_Iter>, _Compare, _Alloc>;
+template<class _Kp, class _Tp, class _Compare = less<_Kp>, class _Alloc = allocator<pair<const _Kp, _Tp> > >
+multimap(initializer_list<pair<_Kp, _Tp> >, _Compare = _Compare(), _Alloc = _Alloc()) -> multimap<_Kp, _Tp, _Compare, _Alloc>;
 
 template<class _Kp, class _Tp, class _Compare, class _Alloc>
 bool operator==(const multimap<_Kp, _Tp, _Compare, _Alloc> &__x, const multimap<_Kp, _Tp, _Compare, _Alloc> &__y) {

@@ -2,7 +2,7 @@
  *
  * `array` is an aggregate that holds its elements and nothing else. One of
  * length zero has no elements, and all its iterators are null pointers. C++20
- * adds std::to_array ([array.creation]). Deduction guides are not provided.
+ * adds std::to_array ([array.creation]).
  */
 #ifndef PCC_OWNED_CPP_ARRAY
 #define PCC_OWNED_CPP_ARRAY
@@ -119,6 +119,9 @@ struct array<T, 0> {
   constexpr T *data() noexcept { return nullptr; }
   constexpr const T *data() const noexcept { return nullptr; }
 };
+
+// [array.cons]/2: every element has the type of the first one.
+template<class T, class... U, class = enable_if_t<(is_same_v<T, U> && ...)>> array(T, U...) -> array<T, 1 + sizeof...(U)>;
 
 template<class T, size_t N> constexpr bool operator==(const array<T, N> &__a, const array<T, N> &__b) {
   for (size_t __i = 0; __i < N; ++__i)

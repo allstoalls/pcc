@@ -1,8 +1,8 @@
-/* C++17 [unord.set]. __pcc_hash_table.h describes the table.
+/* C++17 [unord.set] and [unord.multiset]. __pcc_hash_table.h describes the table.
  *
- * contains and the keys of other types are those of C++20. The allocator
- * parameter is allocator<value_type> only. Node handles, the bucket interface,
- * max_load_factor(float) and unordered_multiset are not provided.
+ * contains, erase_if and the keys of other types are those of C++20. The allocator
+ * parameter is allocator<value_type> only. Node handles, the bucket interface
+ * and max_load_factor(float) are not provided.
  */
 #ifndef _PCC_CXX_UNORDERED_SET
 #define _PCC_CXX_UNORDERED_SET
@@ -58,6 +58,11 @@ public:
         __table.__move(__other.__table);
         return *this;
     }
+    unordered_set &operator=(initializer_list<_Kp> __list) {
+        __table.__clear();
+        insert(__list);
+        return *this;
+    }
 
     iterator begin() const noexcept { return iterator(__table.__first); }
     iterator end() const noexcept { return iterator(); }
@@ -83,6 +88,7 @@ public:
         return emplace(std::forward<_Args>(__args)...).first;
     }
     iterator erase(iterator __at) { return iterator(__table.__erase(__at.__get())); }
+    iterator erase(iterator __from, iterator __to) { return iterator(__table.__erase(__from.__get(), __to.__get())); }
     size_type erase(const _Kp &__key) {
         __hash_node<_Kp> *__n = __table.__find(__key);
         if (!__n)
@@ -133,6 +139,14 @@ private:
     }
 };
 
+template<class _Iter, class _Hash = hash<typename iterator_traits<_Iter>::value_type>, class _Pred = equal_to<typename iterator_traits<_Iter>::value_type>,
+         class _Alloc = allocator<typename iterator_traits<_Iter>::value_type>, class = typename iterator_traits<_Iter>::iterator_category>
+unordered_set(_Iter, _Iter, size_t = 0, _Hash = _Hash(), _Pred = _Pred(), _Alloc = _Alloc())
+    -> unordered_set<typename iterator_traits<_Iter>::value_type, _Hash, _Pred, _Alloc>;
+template<class _Kp, class _Hash = hash<_Kp>, class _Pred = equal_to<_Kp>, class _Alloc = allocator<_Kp> >
+unordered_set(initializer_list<_Kp>, size_t = 0, _Hash = _Hash(), _Pred = _Pred(), _Alloc = _Alloc())
+    -> unordered_set<_Kp, _Hash, _Pred, _Alloc>;
+
 template<class _Kp, class _Hash, class _Equal, class _Alloc>
 bool operator==(const unordered_set<_Kp, _Hash, _Equal, _Alloc> &__x, const unordered_set<_Kp, _Hash, _Equal, _Alloc> &__y) {
     if (__x.size() != __y.size())
@@ -148,6 +162,153 @@ bool operator!=(const unordered_set<_Kp, _Hash, _Equal, _Alloc> &__x, const unor
 }
 template<class _Kp, class _Hash, class _Equal, class _Alloc>
 void swap(unordered_set<_Kp, _Hash, _Equal, _Alloc> &__x, unordered_set<_Kp, _Hash, _Equal, _Alloc> &__y) { __x.swap(__y); }
+
+
+template<class _Kp, class _Hash = hash<_Kp>, class _Equal = equal_to<_Kp>,
+         class _Alloc = allocator<_Kp> >
+class unordered_multiset {
+    static_assert(is_same<_Alloc, allocator<_Kp> >::value, "custom allocators are not supported");
+    __hash_table<_Kp, _Kp, __set_key<_Kp>, _Hash, _Equal> __table;
+public:
+    typedef _Kp key_type;
+    typedef _Kp value_type;
+    typedef size_t size_type;
+    typedef ptrdiff_t difference_type;
+    typedef _Hash hasher;
+    typedef _Equal key_equal;
+    typedef _Alloc allocator_type;
+    typedef const _Kp &reference;
+    typedef const _Kp &const_reference;
+    typedef __hash_const_iterator<_Kp> iterator;
+    typedef __hash_const_iterator<_Kp> const_iterator;
+
+    unordered_multiset() : __table(0, _Hash(), _Equal()) {}
+    explicit unordered_multiset(size_type __n, const _Hash &__h = _Hash(), const _Equal &__e = _Equal(), const _Alloc & = _Alloc())
+        : __table(__n, __h, __e) {}
+    explicit unordered_multiset(const _Alloc &) : __table(0, _Hash(), _Equal()) {}
+    unordered_multiset(initializer_list<_Kp> __list, size_type __n = 0, const _Hash &__h = _Hash(), const _Equal &__e = _Equal(),
+                  const _Alloc & = _Alloc())
+        : __table(__n < __list.size() ? __list.size() : __n, __h, __e) { insert(__list); }
+    template<class _Ip>
+    unordered_multiset(_Ip __from, _Ip __to, size_type __n = 0, const _Hash &__h = _Hash(), const _Equal &__e = _Equal(),
+                  const _Alloc & = _Alloc())
+        : __table(__n, __h, __e) { insert(__from, __to); }
+    unordered_multiset(const unordered_multiset &__other) : __table(__other.__table) {}
+    unordered_multiset(unordered_multiset &&__other) : __table(static_cast<unordered_multiset &&>(__other).__table) {}
+    unordered_multiset &operator=(const unordered_multiset &__other) {
+        __table.__assign(__other.__table);
+        return *this;
+    }
+    unordered_multiset &operator=(unordered_multiset &&__other) {
+        __table.__move(__other.__table);
+        return *this;
+    }
+    unordered_multiset &operator=(initializer_list<_Kp> __list) {
+        __table.__clear();
+        insert(__list);
+        return *this;
+    }
+
+    iterator begin() const noexcept { return iterator(__table.__first); }
+    iterator end() const noexcept { return iterator(); }
+    iterator cbegin() const noexcept { return iterator(__table.__first); }
+    iterator cend() const noexcept { return iterator(); }
+    allocator_type get_allocator() const noexcept { return _Alloc(); }
+    bool empty() const noexcept { return !__table.__size; }
+    size_type size() const noexcept { return __table.__size; }
+
+    iterator insert(const _Kp &__v) { return emplace(__v); }
+    iterator insert(_Kp &&__v) { return emplace(static_cast<_Kp &&>(__v)); }
+    iterator insert(iterator, const _Kp &__v) { return emplace(__v); }
+    iterator insert(iterator, _Kp &&__v) { return emplace(static_cast<_Kp &&>(__v)); }
+    void insert(initializer_list<_Kp> __list) { insert(__list.begin(), __list.end()); }
+    template<class _Ip> void insert(_Ip __from, _Ip __to) {
+        for (; __from != __to; ++__from)
+            emplace(*__from);
+    }
+    template<class... _Args> iterator emplace(_Args &&...__args) {
+        return iterator(__table.__emplace_equal(std::forward<_Args>(__args)...));
+    }
+    template<class... _Args> iterator emplace_hint(iterator, _Args &&...__args) {
+        return emplace(std::forward<_Args>(__args)...);
+    }
+    iterator erase(iterator __at) { return iterator(__table.__erase(__at.__get())); }
+    iterator erase(iterator __from, iterator __to) { return iterator(__table.__erase(__from.__get(), __to.__get())); }
+    size_type erase(const _Kp &__key) { return __table.__erase_group(__table.__find(__key)); }
+    void clear() noexcept { __table.__clear(); }
+    void swap(unordered_multiset &__other) {
+        unordered_multiset __old(static_cast<unordered_multiset &&>(__other));
+        __other.__table.__move(__table);
+        __table.__move(__old.__table);
+    }
+
+    iterator find(const _Kp &__key) const { return iterator(__table.__group(__table.__find(__key)).first); }
+    size_type count(const _Kp &__key) const { return __counted(__table.__find(__key)); }
+    pair<iterator, iterator> equal_range(const _Kp &__key) const { return __range(__table.__find(__key)); }
+#if __cplusplus >= 202002L
+    bool contains(const _Kp &__key) const { return __table.__find(__key) != nullptr; }
+    /* [unord.req]: a key of another type, for a transparent hash and equality. */
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    iterator find(const _Key &__key) const { return iterator(__table.__group(__table.__find_as(__key)).first); }
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    size_type count(const _Key &__key) const { return __counted(__table.__find_as(__key)); }
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    bool contains(const _Key &__key) const { return __table.__find_as(__key) != nullptr; }
+    template<class _Key, class _Hp = _Hash, class _Ep = _Equal, class = typename _Hp::is_transparent,
+             class = typename _Ep::is_transparent>
+    pair<iterator, iterator> equal_range(const _Key &__key) const { return __range(__table.__find_as(__key)); }
+#endif
+
+    size_type bucket_count() const noexcept { return __table.__count; }
+    float load_factor() const noexcept {
+        return __table.__count ? static_cast<float>(__table.__size) / static_cast<float>(__table.__count) : 0.0f;
+    }
+    float max_load_factor() const noexcept { return 1.0f; }
+    void rehash(size_type __n) { __table.__rehash(__n); }
+    void reserve(size_type __n) { __table.__rehash(__n); }
+    hasher hash_function() const { return __table.__hash; }
+    key_equal key_eq() const { return __table.__equal; }
+
+private:
+    size_type __counted(__hash_node<_Kp> *__n) const {
+        pair<__hash_node<_Kp> *, __hash_node<_Kp> *> __all = __table.__group(__n);
+        return __table.__distance(__all.first, __all.second);
+    }
+    pair<iterator, iterator> __range(__hash_node<_Kp> *__n) const {
+        pair<__hash_node<_Kp> *, __hash_node<_Kp> *> __all = __table.__group(__n);
+        return pair<iterator, iterator>(iterator(__all.first), iterator(__all.second));
+    }
+};
+
+template<class _Iter, class _Hash = hash<typename iterator_traits<_Iter>::value_type>, class _Pred = equal_to<typename iterator_traits<_Iter>::value_type>,
+         class _Alloc = allocator<typename iterator_traits<_Iter>::value_type>, class = typename iterator_traits<_Iter>::iterator_category>
+unordered_multiset(_Iter, _Iter, size_t = 0, _Hash = _Hash(), _Pred = _Pred(), _Alloc = _Alloc())
+    -> unordered_multiset<typename iterator_traits<_Iter>::value_type, _Hash, _Pred, _Alloc>;
+template<class _Kp, class _Hash = hash<_Kp>, class _Pred = equal_to<_Kp>, class _Alloc = allocator<_Kp> >
+unordered_multiset(initializer_list<_Kp>, size_t = 0, _Hash = _Hash(), _Pred = _Pred(), _Alloc = _Alloc())
+    -> unordered_multiset<_Kp, _Hash, _Pred, _Alloc>;
+
+template<class _Kp, class _Hash, class _Equal, class _Alloc>
+bool operator==(const unordered_multiset<_Kp, _Hash, _Equal, _Alloc> &__x, const unordered_multiset<_Kp, _Hash, _Equal, _Alloc> &__y) {
+    return __hash_same_groups<__set_key<_Kp> >(__x, __y);
+}
+template<class _Kp, class _Hash, class _Equal, class _Alloc>
+bool operator!=(const unordered_multiset<_Kp, _Hash, _Equal, _Alloc> &__x, const unordered_multiset<_Kp, _Hash, _Equal, _Alloc> &__y) {
+    return !(__x == __y);
+}
+template<class _Kp, class _Hash, class _Equal, class _Alloc>
+void swap(unordered_multiset<_Kp, _Hash, _Equal, _Alloc> &__x, unordered_multiset<_Kp, _Hash, _Equal, _Alloc> &__y) { __x.swap(__y); }
+
+
+#if __cplusplus >= 202002L
+template<class _Kp, class _Hash, class _Equal, class _Alloc, class _Pred>
+size_t erase_if(unordered_set<_Kp, _Hash, _Equal, _Alloc> &__c, _Pred __pred) { return __hash_erase_if(__c, __pred); }
+template<class _Kp, class _Hash, class _Equal, class _Alloc, class _Pred>
+size_t erase_if(unordered_multiset<_Kp, _Hash, _Equal, _Alloc> &__c, _Pred __pred) { return __hash_erase_if(__c, __pred); }
+#endif
 
 }
 }
