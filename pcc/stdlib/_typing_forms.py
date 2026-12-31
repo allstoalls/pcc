@@ -19,8 +19,8 @@ import sys
 import _pcc_type_alias
 from _pcc_type_alias import GenericAlias, Union
 from _typing import (
-    ForwardRef, Generic, NoDefault, Protocol, TypeAliasType, TypeVar, _GenericAlias, _SpecialForm,
-    _module_of_caller, _type_check, _type_convert, _type_repr, _union,
+    ForwardRef, Generic, NoDefault, Protocol, TypeAliasType, TypeVar, _BaseGenericAlias, _GenericAlias, _NotIterable,
+    _module_of_caller, _special_form, _type_check, _type_convert, _type_repr, _union,
 )
 
 Text = str
@@ -77,27 +77,27 @@ def _optional(form, parameters):
     return Union[arg, type(None)]
 
 
-NoReturn = _SpecialForm("NoReturn", _no_arguments)
-Never = _SpecialForm("Never", _no_arguments)
-Self = _SpecialForm("Self", _no_arguments)
-LiteralString = _SpecialForm("LiteralString", _no_arguments)
-TypeAlias = _SpecialForm("TypeAlias", _no_arguments)
-ClassVar = _SpecialForm("ClassVar", _one_type_or_form)
-Final = _SpecialForm("Final", _one_type_or_form)
-Required = _SpecialForm("Required", _one_type_or_form)
-NotRequired = _SpecialForm("NotRequired", _one_type_or_form)
-ReadOnly = _SpecialForm("ReadOnly", _one_type_or_form)
-TypeGuard = _SpecialForm("TypeGuard", _one_type)
-TypeIs = _SpecialForm("TypeIs", _one_type)
-TypeForm = _SpecialForm("TypeForm", _one_type)
-Optional = _SpecialForm("Optional", _optional)
+NoReturn = _special_form("NoReturn", _no_arguments)
+Never = _special_form("Never", _no_arguments)
+Self = _special_form("Self", _no_arguments)
+LiteralString = _special_form("LiteralString", _no_arguments)
+TypeAlias = _special_form("TypeAlias", _no_arguments)
+ClassVar = _special_form("ClassVar", _one_type_or_form)
+Final = _special_form("Final", _one_type_or_form)
+Required = _special_form("Required", _one_type_or_form)
+NotRequired = _special_form("NotRequired", _one_type_or_form)
+ReadOnly = _special_form("ReadOnly", _one_type_or_form)
+TypeGuard = _special_form("TypeGuard", _one_type)
+TypeIs = _special_form("TypeIs", _one_type)
+TypeForm = _special_form("TypeForm", _one_type)
+Optional = _special_form("Optional", _optional)
 for _form in (NoReturn, Never, Self, LiteralString, TypeAlias):
     _form._plain = 1
 for _form in (ClassVar, Final):
     _form._plain = 2
 
 
-class _LiteralGenericAlias(_GenericAlias):
+class _LiteralGenericAlias(_GenericAlias, _root=True):
     def _typed_values(self):
         return frozenset((value, type(value)) for value in self.__args__)
 
@@ -130,10 +130,10 @@ def _literal(form, parameters):
     return _LiteralGenericAlias(form, tuple(unique))
 
 
-Literal = _SpecialForm("Literal", _literal)
+Literal = _special_form("Literal", _literal)
 
 
-class _AnnotatedAlias(_GenericAlias):
+class _AnnotatedAlias(_NotIterable, _GenericAlias, _root=True):
     """``Annotated[t, ...]``: ``t`` with metadata."""
 
     def __init__(self, origin, metadata):
@@ -171,7 +171,7 @@ def _annotated(form, parameters):
     return _AnnotatedAlias(origin, tuple(parameters[1:]))
 
 
-Annotated = _SpecialForm("Annotated", _annotated)
+Annotated = _special_form("Annotated", _annotated)
 
 
 def _is_param_expr(arg):
@@ -179,7 +179,7 @@ def _is_param_expr(arg):
     return arg is ... or isinstance(arg, (tuple, list)) or getattr(type(arg), "_is_param_expr", False)
 
 
-class _SpecialGenericAlias(_GenericAlias):
+class _SpecialGenericAlias(_NotIterable, _BaseGenericAlias, _root=True):
     """A bare alias of a builtin or collections.abc class: ``List``."""
 
     def __init__(self, origin, nparams, *, inst=True, name=None, defaults=()):
@@ -221,12 +221,12 @@ class _SpecialGenericAlias(_GenericAlias):
     def __subclasscheck__(self, cls):
         if isinstance(cls, _SpecialGenericAlias):
             return issubclass(cls.__origin__, self.__origin__)
-        if not isinstance(cls, _GenericAlias):
+        if not isinstance(cls, _BaseGenericAlias):
             return issubclass(cls, self.__origin__)
         raise TypeError("Subscripted generics cannot be used with class and instance checks")
 
 
-class _TupleType(_SpecialGenericAlias):
+class _TupleType(_SpecialGenericAlias, _root=True):
     def __getitem__(self, params):
         if not isinstance(params, tuple):
             params = (params,)
@@ -250,7 +250,7 @@ def get_origin(tp):
     """The unsubscripted version of a type, or None."""
     if isinstance(tp, _AnnotatedAlias):
         return Annotated
-    if isinstance(tp, (_GenericAlias, GenericAlias)) or getattr(type(tp), "_is_param_expr", False):
+    if isinstance(tp, (_BaseGenericAlias, GenericAlias)) or getattr(type(tp), "_is_param_expr", False):
         return getattr(tp, "__origin__", None)
     if tp is Generic:
         return Generic
@@ -331,10 +331,13 @@ def reveal_type(obj):
     return obj
 
 
+_ASSERT_NEVER_REPR_MAX_LENGTH = 100
+
+
 def assert_never(arg):
     value = repr(arg)
-    if len(value) > 100:
-        value = value[:100] + "..."
+    if len(value) > _ASSERT_NEVER_REPR_MAX_LENGTH:
+        value = value[:_ASSERT_NEVER_REPR_MAX_LENGTH] + "..."
     raise AssertionError("Expected code to be unreachable, but got: " + value)
 
 

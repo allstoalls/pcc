@@ -34,8 +34,8 @@ def _typing_bindings(statements, typeddict_names: set, typing_modules: set) -> N
         if isinstance(stmt, ImportFrom):
             if stmt.module == "typing" and not stmt.level:
                 for imported, alias in stmt.names:
-                    if imported == "TypedDict":
-                        typeddict_names.add(alias or imported)
+                    if imported in ("TypedDict", "*"):
+                        typeddict_names.add(alias or "TypedDict")
         elif isinstance(stmt, Import):
             for module_name, alias in stmt.names:
                 if module_name == "typing":

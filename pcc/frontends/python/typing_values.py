@@ -66,6 +66,23 @@ _SPECIAL_FORMS = (
 )
 
 
+# The private names that packages read, typing_extensions above all: each
+# class can be a base, as in CPython (``class Alias(typing._GenericAlias, _root=True)``).
+_PRIVATE_CLASSES = {
+    "_typing": ("_BaseGenericAlias", "_Final", "_GenericAlias", "_ProtocolMeta", "_SpecialForm"),
+    FORMS: ("_AnnotatedAlias", "_LiteralGenericAlias", "_SpecialGenericAlias"),
+    DICTS: ("_TypedDictMeta",),
+    "_typing_params": ("_ConcatenateGenericAlias", "_UnpackGenericAlias"),
+    "_typing_tuples": ("NamedTupleMeta",),
+}
+_PRIVATE_VALUES = {
+    "_typing": ("EXCLUDED_ATTRIBUTES", "_get_protocol_attrs", "_type_check", "_type_convert", "_type_repr"),
+    "_typing_cache": ("_tp_cache",),
+    FORMS: ("_ASSERT_NEVER_REPR_MAX_LENGTH", "_overload_dummy"),
+    "_typing_hints": ("_eval_type",),
+}
+
+
 def _value_modules() -> dict:
     result = {}
     for owner, names in (
@@ -94,8 +111,18 @@ def _value_modules() -> dict:
     return result
 
 
+def _private_modules() -> dict:
+    result = {}
+    for table in (_PRIVATE_CLASSES, _PRIVATE_VALUES):
+        for owner in table:
+            for name in table[owner]:
+                result[name] = owner
+    return result
+
+
+_PUBLIC_MODULES = _value_modules()
 # typing's name -> the owned module that defines its run-time object.
-VALUE_MODULES = _value_modules()
+VALUE_MODULES = _PUBLIC_MODULES | _private_modules()
 # Decorators that class and function lowering apply on their own.
 COMPILE_TIME_DECORATORS = ("final", "overload")
 FINAL_MARK = "__final__"
@@ -104,7 +131,7 @@ _OVERLOAD_READERS = ("clear_overloads", "get_overloads")
 # protocol classes with their abstract methods. Import discovery uses this too.
 RUNTIME_BASES = _ABC_ALIASES + _PROTOCOL_MODULE_CLASSES + _SPECIAL_FORMS + (
     "ChainMap", "Counter", "DefaultDict", "Deque", "Dict", "FrozenSet", "List", "OrderedDict", "Set", "Tuple", "Type",
-)
+) + tuple(name for owner in _PRIVATE_CLASSES for name in _PRIVATE_CLASSES[owner])
 
 # A call of one of these passes the name of the calling module along.
 _FUNCTIONAL_FORMS = {
@@ -119,7 +146,7 @@ _MADE_IN_MODULE = ("ParamSpec", "TypeAliasType", "TypeVar", "TypeVarTuple")
 # The global that holds the module itself.
 _MODULE = "_pcc_typing_module"
 # What ``from typing import *`` binds.
-STAR_NAMES = frozenset(VALUE_MODULES) | {"Generic", "Protocol", "TypeVar", _TYPE_CHECKING}
+STAR_NAMES = frozenset(_PUBLIC_MODULES) | {"Generic", "Protocol", "TypeVar", _TYPE_CHECKING}
 
 
 class _Uses:

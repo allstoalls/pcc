@@ -32,8 +32,8 @@ def dataclasses_field_binding_names(module):
     for statement in module.body:
         if isinstance(statement, ImportFrom) and statement.module == "dataclasses":
             for imported, alias in statement.names:
-                if imported == "field":
-                    bindings.append(alias or imported)
+                if imported == "field" or imported == "*":
+                    bindings.append(alias or "field")
         if isinstance(statement, Import):
             for imported, alias in statement.names:
                 if imported == "dataclasses":

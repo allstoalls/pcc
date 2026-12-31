@@ -11,6 +11,7 @@ from __future__ import annotations
 from pcc.frontends.python import py_parse as pp
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.type_parameter_names import is_type_parameter, written_name
+from pcc.frontends.python.typing_values import STAR_NAMES
 
 # The module that defines each marker.
 _MARKER_MODULES = {
@@ -37,6 +38,13 @@ _BUILTIN_GENERICS = ("list", "dict", "set", "frozenset", "tuple", "type")
 _TYPING_GENERICS = ("List", "Dict", "Set", "FrozenSet", "Tuple", "Type")
 
 
+# What `from module import *` binds of the names that this module looks for.
+_STAR_MEMBERS = {
+    "typing": tuple(sorted(STAR_NAMES)),
+    "dataclasses": ("InitVar", "KW_ONLY", "dataclass", "field"),
+}
+
+
 class DataclassImports:
     """The local names of the typing and dataclasses modules and members."""
 
@@ -50,7 +58,10 @@ class DataclassImports:
             self.modules[alias or module] = module
 
     def note_import_from(self, module, name, alias):
-        if module in ("typing", "typing_extensions", "dataclasses"):
+        if name == "*" and module in _STAR_MEMBERS:
+            for member in _STAR_MEMBERS[module]:
+                self.members[member] = (module, member)
+        elif module in ("typing", "typing_extensions", "dataclasses"):
             self.members[alias or name] = (module, name)
         elif module == "__future__" and name == "annotations":
             self.future = True

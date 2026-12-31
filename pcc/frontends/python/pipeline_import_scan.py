@@ -418,7 +418,7 @@ def _typing_imports(text: str) -> tuple:
             words = item.split()
             if words and words[0] == "*":
                 for name in VALUE_MODULES:
-                    if name in text:
+                    if name in STAR_NAMES and name in text:
                         names[name] = name
             elif words:
                 names[words[-1]] = words[0]
@@ -516,7 +516,8 @@ def _source_reads_typing_module(source: str) -> bool:
                         or line[end:end + 1].isalnum() or line[end:end + 1] == "_"):
                     pass
                 elif rest[:1] == ".":
-                    if _leading_name(rest[1:].lstrip()) not in STAR_NAMES:
+                    member = _leading_name(rest[1:].lstrip())
+                    if member not in STAR_NAMES and member not in VALUE_MODULES:
                         return True
                 elif not line[:at].endswith("getattr(") or not _names_literal(literals[number][end:]):
                     return True

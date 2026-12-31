@@ -2,11 +2,11 @@
 
 import collections.abc
 
-from _typing import _GenericAlias, _type_check, _type_convert, _type_repr
+from _typing import _GenericAlias, _NotIterable, _type_check, _type_convert, _type_repr
 from _typing_forms import _is_param_expr, _SpecialGenericAlias
 
 
-class _CallableGenericAlias(_GenericAlias):
+class _CallableGenericAlias(_NotIterable, _GenericAlias, _root=True):
     _flat = True
 
     def copy_with(self, args):
@@ -20,7 +20,7 @@ class _CallableGenericAlias(_GenericAlias):
         return "typing.Callable[[" + listed + "], " + _type_repr(args[-1]) + "]"
 
 
-class _CallableType(_SpecialGenericAlias):
+class _CallableType(_SpecialGenericAlias, _root=True):
     def copy_with(self, args):
         return _CallableGenericAlias(self.__origin__, args, name=self._name, inst=self._inst)
 

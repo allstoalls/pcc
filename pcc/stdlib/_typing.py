@@ -207,27 +207,50 @@ def _type_convert(arg):
     return arg
 
 
-class _SpecialForm:
-    """A name of typing that is no class, such as Optional: ``getitem``
-    makes ``form[parameters]``."""
+class _Final:
+    """A class that only a class with the keyword ``_root`` can derive from."""
+
+    __slots__ = ("__weakref__",)
+
+    def __init_subclass__(cls, /, *args, **kwds):
+        if "_root" not in kwds:
+            raise TypeError("Cannot subclass special typing classes")
+
+
+class _NotIterable:
+    """What an object with ``__getitem__`` needs so that iter() refuses it."""
+
+    __slots__ = ()
+    __iter__ = None
+
+
+class _SpecialForm(_Final, _NotIterable, _root=True):
+    """A name of typing that is no class, such as Optional: the function
+    ``getitem`` makes ``form[parameters]`` and gives the form its name."""
 
     _union_member = True
     # 1: a type on its own (Never); 2: one where a class or function is
     # annotated (ClassVar); 0: only with parameters (Optional).
     _plain = 0
 
-    def __init__(self, name, getitem):
-        self._name = name
+    def __init__(self, getitem):
+        self._name = getitem.__name__
         self._getitem = getitem
-        self.__name__ = name
-        self.__qualname__ = name
-        self.__module__ = "typing"
+        self.__doc__ = getitem.__doc__
+
+    def __getattr__(self, item):
+        if item == "__name__" or item == "__qualname__":
+            return self._name
+        raise AttributeError(item)
 
     def __mro_entries__(self, bases):
         raise TypeError("Cannot subclass " + repr(self))
 
     def __repr__(self):
         return "typing." + self._name
+
+    def __reduce__(self):
+        return self._name
 
     def __call__(self, *args, **kwds):
         raise TypeError("Cannot instantiate " + repr(self))
@@ -248,6 +271,14 @@ class _SpecialForm:
         return self._getitem(self, parameters)
 
 
+def _special_form(name, getitem):
+    """The form ``name``, for a ``getitem`` that several forms share."""
+    form = _SpecialForm(getitem)
+    form._name = name
+    form.__doc__ = None
+    return form
+
+
 def _union(left, right):
     """``left | right`` where an operand is an object of this module."""
     from pcc.extern import c_obj, extern
@@ -257,7 +288,7 @@ def _union(left, right):
 
 def _type_check(arg, msg, allow_special_forms=False):
     arg = _type_convert(arg)
-    if isinstance(arg, _GenericAlias):
+    if isinstance(arg, _BaseGenericAlias):
         origin = arg.__origin__
         if (origin is Generic or origin is Protocol
                 or isinstance(origin, _SpecialForm) and origin._plain == 2 and not allow_special_forms):
@@ -637,7 +668,7 @@ def _generic_init_subclass(cls):
 
 
 # What a protocol class can define without making it a member.
-_EXCLUDED_ATTRIBUTES = frozenset((
+EXCLUDED_ATTRIBUTES = frozenset((
     "__abstractmethods__", "__annotate__", "__annotate_func__", "__annotations__", "__annotations_cache__",
     "__class_getitem__", "__dict__", "__doc__", "__firstlineno__", "__init__", "__match_args__", "__module__",
     "__new__", "__non_callable_proto_members__", "__orig_bases__", "__orig_class__", "__parameters__",
@@ -683,7 +714,7 @@ def _get_protocol_attrs(cls):
         if base.__name__ == "Protocol" or base.__name__ == "Generic":
             continue
         for attr in (*base.__dict__, *_annotated_names(base)):
-            if not attr.startswith("_abc_") and attr not in _EXCLUDED_ATTRIBUTES:
+            if not attr.startswith("_abc_") and attr not in EXCLUDED_ATTRIBUTES:
                 attrs.add(attr)
     return attrs
 
@@ -838,8 +869,8 @@ for _class in (Protocol, _ProtocolMeta):
     _class.__module__ = "typing"
 
 
-class _GenericAlias:
-    """A subscripted generic class: ``Box[int]`` (typing._GenericAlias)."""
+class _BaseGenericAlias(_Final, _root=True):
+    """What a subscripted generic class and a bare alias such as ``List`` share."""
 
     _union_member = True
     # Whether __args__ holds the elements of an argument list (Callable).
@@ -876,7 +907,7 @@ class _GenericAlias:
             # bases unless a later one brings it.
             index = bases.index(self)
             for base in bases[index + 1:]:
-                if (isinstance(base, _GenericAlias)
+                if (isinstance(base, _BaseGenericAlias)
                         or isinstance(base, type) and issubclass(base, Generic)):
                     return () if self.__origin__ in bases else (self.__origin__,)
             return (Generic,) if self.__origin__ in bases else (self.__origin__, Generic)
@@ -885,7 +916,7 @@ class _GenericAlias:
                 return ()
             index = bases.index(self)
             for base in bases[index + 1:]:
-                if isinstance(base, _GenericAlias) and base is not self:
+                if isinstance(base, _BaseGenericAlias) and base is not self:
                     return ()
         return (self.__origin__,)
 
@@ -903,7 +934,7 @@ class _GenericAlias:
         raise TypeError("Subscripted generics cannot be used with class and instance checks")
 
     def __eq__(self, other):
-        if not isinstance(other, _GenericAlias):
+        if not isinstance(other, _BaseGenericAlias):
             return NotImplemented
         return self.__origin__ == other.__origin__ and self.__args__ == other.__args__
 
@@ -1009,5 +1040,9 @@ class _GenericAlias:
         return name + "[" + args + "]"
 
 
-for _class in (_NoDefaultType, _SpecialForm, _GenericAlias):
+class _GenericAlias(_BaseGenericAlias, _root=True):
+    """A subscripted generic class: ``Box[int]``."""
+
+
+for _class in (_NoDefaultType, _Final, _NotIterable, _SpecialForm, _BaseGenericAlias, _GenericAlias):
     _class.__module__ = "typing"

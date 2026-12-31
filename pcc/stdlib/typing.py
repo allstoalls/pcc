@@ -30,8 +30,8 @@ __all__ = [
 # what source finds in the module besides.
 _NAMES = {
     "_typing": (
-        "ForwardRef", "Generic", "NoDefault", "Protocol", "TypeAliasType", "TypeVar", "_GenericAlias",
-        "_ProtocolMeta", "_SpecialForm", "_collect_type_parameters", "_get_protocol_attrs", "_type_check",
+        "EXCLUDED_ATTRIBUTES", "ForwardRef", "Generic", "NoDefault", "Protocol", "TypeAliasType", "TypeVar",
+        "_BaseGenericAlias", "_Final", "_GenericAlias", "_ProtocolMeta", "_SpecialForm", "_collect_type_parameters", "_get_protocol_attrs", "_type_check",
         "_type_convert", "_type_repr",
     ),
     "_typing_aliases": (
@@ -39,6 +39,9 @@ _NAMES = {
         "Container", "Coroutine", "Generator", "Hashable", "ItemsView", "Iterable", "Iterator", "KeysView",
         "Mapping", "MappingView", "MutableMapping", "MutableSequence", "MutableSet", "Reversible", "Sequence",
         "Sized", "ValuesView",
+    ),
+    "_typing_cache": (
+        "_tp_cache",
     ),
     "_typing_collections": (
         "ChainMap", "Counter", "DefaultDict", "Deque", "OrderedDict",
@@ -52,8 +55,8 @@ _NAMES = {
     "_typing_forms": (
         "Annotated", "Any", "AnyStr", "ClassVar", "Dict", "Final", "FrozenSet", "List", "Literal", "LiteralString",
         "Never", "NewType", "NoReturn", "NotRequired", "Optional", "ReadOnly", "Required", "Self", "Set", "Text",
-        "Tuple", "Type", "TypeAlias", "TypeForm", "TypeGuard", "TypeIs", "Union", "_AnnotatedAlias",
-        "_LiteralGenericAlias", "_SpecialGenericAlias", "assert_never", "assert_type", "cast", "clear_overloads",
+        "Tuple", "Type", "TypeAlias", "TypeForm", "TypeGuard", "TypeIs", "Union", "_ASSERT_NEVER_REPR_MAX_LENGTH",
+        "_AnnotatedAlias", "_LiteralGenericAlias", "_SpecialGenericAlias", "_overload_dummy", "assert_never", "assert_type", "cast", "clear_overloads",
         "dataclass_transform", "disjoint_base", "final", "get_args", "get_origin", "get_overloads",
         "no_type_check", "overload", "override", "reveal_type",
     ),
@@ -90,6 +93,8 @@ def _load(module):
         import _typing as found
     elif module == "_typing_aliases":
         import _typing_aliases as found
+    elif module == "_typing_cache":
+        import _typing_cache as found
     elif module == "_typing_collections":
         import _typing_collections as found
     elif module == "_typing_contexts":

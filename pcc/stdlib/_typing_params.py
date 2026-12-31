@@ -2,8 +2,8 @@
 
 from _pcc_type_alias import GenericAlias
 from _typing import (
-    NoDefault, _ConstEvaluator, _GenericAlias, _SpecialForm, _TypeParameter, _module_of_caller, _type_check,
-    _type_repr, _unread, _with_default_evaluator,
+    NoDefault, _ConstEvaluator, _GenericAlias, _TypeParameter, _module_of_caller, _special_form,
+    _type_check, _type_repr, _unread, _with_default_evaluator,
 )
 from _typing_forms import _is_param_expr
 
@@ -152,7 +152,7 @@ def _list_parameter(kind, name, default):
     return _with_default_evaluator(result, default)
 
 
-class _UnpackGenericAlias(_GenericAlias):
+class _UnpackGenericAlias(_GenericAlias, _root=True):
     def __repr__(self):
         return "typing.Unpack[" + _type_repr(self.__args__[0]) + "]"
 
@@ -179,10 +179,10 @@ def _unpack(form, parameters):
     return _UnpackGenericAlias(form, (_type_check(parameters, repr(form) + " accepts only single type."),))
 
 
-Unpack = _SpecialForm("Unpack", _unpack)
+Unpack = _special_form("Unpack", _unpack)
 
 
-class _ConcatenateGenericAlias(_GenericAlias):
+class _ConcatenateGenericAlias(_GenericAlias, _root=True):
     _is_param_expr = True
 
     def copy_with(self, args):
@@ -206,7 +206,7 @@ def _concatenate(form, parameters):
     return _ConcatenateGenericAlias(form, checked + (parameters[-1],))
 
 
-Concatenate = _SpecialForm("Concatenate", _concatenate)
+Concatenate = _special_form("Concatenate", _concatenate)
 
 
 for _class in (ParamSpec, ParamSpecArgs, ParamSpecKwargs, TypeVarTuple, _UnpackGenericAlias, _ConcatenateGenericAlias):

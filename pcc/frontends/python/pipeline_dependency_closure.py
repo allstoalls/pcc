@@ -2640,8 +2640,8 @@ def _entry_uses_native_projections(paths, modules, source_path, source, provider
 
 
 _TYPING_MODULES = (
-    "_typing", "_typing_aliases", "_typing_collections", "_typing_contexts", "_typing_dicts", "_typing_forms",
-    "_typing_hints", "_typing_params", "_typing_patterns", "_typing_protocols", "_typing_tuples",
+    "_typing", "_typing_aliases", "_typing_cache", "_typing_collections", "_typing_contexts", "_typing_dicts",
+    "_typing_forms", "_typing_hints", "_typing_params", "_typing_patterns", "_typing_protocols", "_typing_tuples",
 )
 # Imports that a library module makes in code which a linked program does not
 # reach, or that pipeline_codec_links or pipeline_os_links adds when it can.

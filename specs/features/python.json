@@ -526,6 +526,11 @@
       "id": "capi.gc-heap-types",
       "title": "Cycle collection of heap type instances",
       "url": "https://docs.python.org/3.15/howto/isolating-extensions.html#garbage-collection-protocol"
+    },
+    {
+      "id": "library.typing",
+      "title": "typing: Support for type hints",
+      "url": "https://docs.python.org/3.15/library/typing.html"
     }
   ],
   "features": [
@@ -4861,6 +4866,76 @@
           {
             "path": "pcc/runtime/py/py_capi_visit_runtime.py",
             "sha256": "14de0a08292956c7869d18d0497402578ec149ac0239f99c2ef0d89c80a68254"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.typing.private-names",
+      "title": "The private classes and values of typing",
+      "chapter_ids": [
+        "library.typing"
+      ],
+      "scope": "typing._SpecialForm, _GenericAlias, _Final, _tp_cache, _type_check and the other private names that typing_extensions uses exist at run time and can be called, subclassed and compared. from typing import * and from dataclasses import * bind the forms that class statements and annotations look for: TypedDict, NamedTuple, Required, ClassVar, InitVar, KW_ONLY and dataclass. A module that uses a typing name as a value still shows an additional name with the prefix _pcc_ in globals(). Programs match CPython on macOS arm64. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/python/test_typing_private_names.py::test_cpython_reference",
+        "tests/python/test_typing_private_names.py::test_native_program",
+        "tests/python/test_typing_private_names.py::test_the_names_are_cpythons"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:caa407420629d04e7d26f092d02d0efaa419e17d9fa24f9e787820281a3cc38b",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/dataclass_bodies.py",
+            "sha256": "9f3b343c93ac198cdf41309f7e7ffc6ba1c59a544b557a116bacee6293aff034"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_import_policy.py",
+            "sha256": "ea0b6eb58759d2e3b0d825fa1c7f655c221392eb205f055579785c0f8d6a8b9d"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_import_scan.py",
+            "sha256": "be4b69986e8a31fd3c89c5572b6b7cceffdb607b7acf6c4b9737571b31ea5fc5"
+          },
+          {
+            "path": "pcc/frontends/python/type_parameter_names.py",
+            "sha256": "20f573bf178369f00f55cdbb64d85d129d2e84f194d351575991b7ff4d2dee14"
+          },
+          {
+            "path": "pcc/frontends/python/typeddict_classes.py",
+            "sha256": "13266ea1621e026d98ad81b246b0210c2a993ab0c96f19ae6121db5907eb39ba"
+          },
+          {
+            "path": "pcc/frontends/python/typing_values.py",
+            "sha256": "00df1c00975c92afcdd6f39d45c037b315a7368a1f3277ce73bc84987eed533d"
+          },
+          {
+            "path": "pcc/stdlib/_typing.py",
+            "sha256": "31f17d42c4fdeb192b8d9e3a972e66f265e070b7a6d94e0bbb2a80e74f56f9ee"
+          },
+          {
+            "path": "pcc/stdlib/_typing_aliases.py",
+            "sha256": "0588b36cbebca18f7765ed3926c1eb91d81c87917e248f1039990d202b5813d4"
+          },
+          {
+            "path": "pcc/stdlib/_typing_cache.py",
+            "sha256": "cf5c0c76fa0e15044a97e541b2cc3789a5631dc7838f1f6a9bcd102e67b5bd65"
+          },
+          {
+            "path": "pcc/stdlib/_typing_forms.py",
+            "sha256": "229bd5bb50dc1e1ebd60a8b53a0a4a6268ab26400deb4e94cba9d8a98c1f8392"
+          },
+          {
+            "path": "pcc/stdlib/_typing_params.py",
+            "sha256": "47846cd89d97e8d3adb3933a31a3a6c7109a3c9b0555fad4166acdfbe4f841bc"
+          },
+          {
+            "path": "pcc/stdlib/typing.py",
+            "sha256": "aaf5231840c5e8b0277f26da13d0f74b41a66b92419452792b097dd26602514c"
           }
         ]
       },

@@ -22,8 +22,8 @@ TYPING_VALUE = "_pcc_typing_value_"
 # The owned modules that define the names of typing at run time
 # (typing_values.VALUE_MODULES says which defines which).
 TYPING_MODULES = (
-    "_typing", "_typing_aliases", "_typing_collections", "_typing_contexts", "_typing_dicts", "_typing_forms",
-    "_typing_hints", "_typing_params", "_typing_patterns", "_typing_protocols",
+    "_typing", "_typing_aliases", "_typing_cache", "_typing_collections", "_typing_contexts", "_typing_dicts",
+    "_typing_forms", "_typing_hints", "_typing_params", "_typing_patterns", "_typing_protocols",
     "_typing_tuples",
 )
 
