@@ -69,3 +69,7 @@ Certificate SHA-256:
 `b9150b8c533e04fb443a3f424879b3bbe3bd0627929828cb63311c706c26f97e`.
 The independent-certificate pytest case was not counted among the
 five source controls; the two checker steps ran directly.
+
+The [physical mark overlay](gc-positive-export-overlay.md) joins this
+actual admission result to the augmented graph verdict and proves the
+unchanged-memory/flags frame for the nonnegative branch.
