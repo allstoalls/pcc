@@ -91,3 +91,9 @@ The independent-certificate pytest case was not counted among the ten
 source controls. The certificate was checked directly, and the
 post-roster candidate coverage is derived from the proved growth
 of its physical marks, not from a second unrelated coverage premise.
+
+The [native payload resolution proof](gc-view-payload-resolution.md)
+derives the scalar subclass storage identity from validated native
+instance classification and actual sealed class geometry. The
+managed-pointer registry read and final same-heap realization remain
+explicit premises.
