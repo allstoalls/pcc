@@ -5,6 +5,7 @@ A port of Modules/binascii.c, with its results, error messages and limits.
 
 import sys as _sys
 
+from _pcc_warn import warn as _warn
 from pcc.extern import c_int64 as _c_int64, c_obj as _c_obj, extern as _extern
 
 # CPython has these functions in C.
@@ -125,6 +126,14 @@ def _reverse_table(alphabet, size, pad, function):
         table = bytes(digits)
         _DECODE_TABLES[alphabet] = table
     return table
+
+
+def _checksum_start(value):
+    """The low 32 bits of an integer, for a C unsigned int."""
+    number = _integer(value)
+    if number > 0xFFFFFFFF or number < -0x80000000:
+        _warn(DeprecationWarning, "integer value out of range")
+    return number & 0xFFFFFFFF
 
 
 def _encode_table(alphabet, size):
@@ -547,7 +556,7 @@ def b2a_base32(data, /, *, padded=True, wrapcol=0, alphabet=BASE32_ALPHABET):
 def crc_hqx(data, crc, /):
     """Compute CRC-CCITT incrementally."""
     data = _octets(data)
-    value: int = _integer(crc) & 0xFFFF
+    value: int = _checksum_start(crc) & 0xFFFF
     for item in data:
         value ^= item << 8
         for _ in range(8):
@@ -559,7 +568,7 @@ def crc_hqx(data, crc, /):
 def crc32(data, crc=0, /):
     """Compute CRC-32 incrementally."""
     data = _octets(data)
-    return _crc32(data, _integer(crc) & 0xFFFFFFFF)
+    return _crc32(data, _checksum_start(crc))
 
 
 def b2a_hex(data, sep=_NOTHING, bytes_per_sep=1):
