@@ -207,7 +207,7 @@ python -m pcc --python-library --target arm64-apple-ios17.0-simulator --emit-obj
 | Single Python library module or C translation unit to arm64 Mach-O | supported | Inspect the exported symbol and the platform and minimum OS in `LC_BUILD_VERSION`. For C omit `--python-library`. |
 | C host calling the freestanding Python function | supported on the simulator with an external Xcode host | [Simulator test](../tests/python/test_ios_objects.py) calls `long long pcc_ios_add(long long, long long)`. |
 | Owned arm64 simulator executable | supported | Check platform 7, deployment version, chained fixups, signature and exit status under `simctl`. |
-| Ordinary Python on the simulator | [#402](https://github.com/allstoalls/pcc/issues/402) | Verify the complete runtime archive and compare the program with CPython using the check below. |
+| Ordinary Python on the simulator | supported for the [tested programs](https://github.com/allstoalls/pcc/issues/402) with host pcc0 | Compare output and identity with CPython and verify that the executable imports only libSystem. |
 | Device executable or final C link | explicitly_unimplemented | The CLI requires object output for these targets. |
 | Device execution, UIKit application packaging and signing | missing | Require separate on-device and app checks. |
 
@@ -230,18 +230,17 @@ target=arm64-apple-ios17.0-simulator
 uv run --frozen python scripts/build_runtime_archive.py --out "$LOG_DIR" --target "$target"
 ```
 
-Set `PCC_RUNTIME_ARCHIVE` to the archive path printed by that command.
+Export `PCC_RUNTIME_ARCHIVE` with the archive path printed by that command.
 Keep the adjacent provenance and symbol files. Save a regular Python
-program such as `print(sum([4, 8, 30]))` in `example.py`.
+program such as `print(sum([4, 8, 30]))` in `example.py`. Select `UDID`
+from `xcrun simctl list devices available` before running the example.
 
 ```sh
 uv run --frozen python -m pcc --target "$target" -o example example.py
-xcrun simctl list devices available
 xcrun simctl spawn --standalone "$UDID" "$PWD/example"
 ```
 
-Select the device identifier from the list for `UDID`. The compiler
-checks the runtime target, configuration and code generation inputs before
+The compiler checks the runtime target, configuration and code generation inputs before
 linking. A device or macOS archive cannot supply the simulator runtime.
 The program runs ahead-of-time compiled code. Python sees `sys.platform`
 as `ios`. Process creation is unavailable.
@@ -252,6 +251,12 @@ with `-m integration`. The test checks list operations, identity,
 exceptions and output against CPython, verifies the target platform and
 checks that the only linked library is libSystem. A deselected test
 leaves execution unverified.
+
+At `8174cb8cf`, the host self backend on macOS arm64 compiled the test
+against a matching 233-member runtime and linked the executable with PCC.
+It ran on iOS Simulator 17.2 with a 17.0 deployment target. The same CLI
+also ran a script with a Python class, a shared instance and UTF-8 output.
+Native pcc1, dynamic execution, UIKit and device builds need separate checks.
 
 ### Runtime archive
 
