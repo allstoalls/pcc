@@ -37,7 +37,7 @@ PINS={
     '_direct_allocator_call':'89554b9e3492159ac2f0ef83c97241e369d7b6bacb8412aec898043097a4b9f0',
     '_direct_container_call':'6fddab5313dd38d726b389c467f536e30c220853e30ecf9091b6003141de7287',
     '_direct_container_init':'37c71c8329d24dd7eb5f855eafc415872278c21b8fd7469e54b7ae5326b35c14',
-    'py_class_call_borrowed_roots':'a26bd962cb9223c7b945918b687a207402e4a50a99291b8e8795cf92b91d70f6',
+    'py_class_call_borrowed_roots':'02d485ab1994fc3c96d74e427b72410d78d26196d9e149a142d1836c36e226f5',
     '_direct_call_shape':'183dd34c8fdc93789550833e53d2bd7408769ec6c59e006aa85140ca47b80ecd'},
  'py_class_builtin_types.py':{'_container_subclass_new':'c71d29bf3ed090f5700c4520505a6c85f7deec09f37f3f28dda0e24f9dbc8fe9',
                               '_container_subclass_init':'46f0aeb222024ad0c819fca852974fd0bc01874b66ef717d7fe92c102234cf9e',

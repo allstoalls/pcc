@@ -12,6 +12,10 @@ values of a call that were in slots need no tuple when there is one.
 
 ``class_making_source.py`` has all these ways as the runtime has them.
 
+``alone_as_made``: the only thread calls an exception class without an
+``__init__`` with no argument or one the way the record's call does, without
+roots of its own.
+
 ``fresh_cells``: while no other thread can run, ``_exc_new_alone`` fills the
 cells of a new exception object, which hold nothing yet, by plain stores with a
 reference each. A store into a cell of an object that others know takes the new
@@ -22,7 +26,7 @@ from __future__ import annotations
 from pcc.proof.callable_birth import Drop, Step, Take
 from pcc.proof.class_making_source import (
     Event, New, allotted_plain, allotted_raised, allotted_text, called_plain, called_raised, called_text, made_plain, made_raised, made_text,
-    recorded_plain, recorded_raised, recorded_text,
+    alone_raised, recorded_plain, recorded_raised, recorded_text,
 )
 from pcc.proof.lists import append
 from pcc.proof.prelude import And, Both, Eq, Refl, Tt, Unit
@@ -484,6 +488,18 @@ def text_as_called(
                             return Refl()
                         case (False, False, _):
                             return Refl()
+
+
+def alone_as_made(has_init: Bool, retired: Bool, one: Bool, failed: Bool, odd: Bool) -> right(
+    Both(True, []), alone_raised(has_init, one), made_raised(has_init, retired, True, False, one, False, False, failed, odd),
+):
+    match has_init, one:
+        case (True, _):
+            return Refl()
+        case (False, True):
+            return Refl()
+        case (False, False):
+            return Refl()
 
 
 def let_go(before: list[Nat]) -> list[Step]:

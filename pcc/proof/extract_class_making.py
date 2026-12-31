@@ -294,9 +294,33 @@ def keeps_args(functions):
             raise Unsupported(name)
 
 
+#: The call that asks for the quick way of an exception: no argument or one, in words, for the only thread.
+ALONE = """
+if (counts == 0 or counts == 1) and pcc_gc_counts_alone() != 0 and ptr_is_null(load_ptr(result_slot, 0)) != 0:
+    status: int = _exception_call_alone(cls, sources, counts, result_slot)
+    if status <= 0:
+        return i64(status)"""
+
+
+def alone(functions, _kind):
+    """``_exception_call_alone``."""
+    (wanted,) = map(ast.unparse, ast.parse(ALONE).body)
+    if ast.unparse(statements(functions["py_class_call_borrowed_roots"])[1]) != wanted:
+        raise Unsupported("py_class_call_borrowed_roots")
+    ways = Ways(functions, {
+        "ptr_is_null(entry) != 0 or load_i32(entry, 12) != _MAKES_EXCEPTION": False,
+        "ptr_is_null(load_ptr(entry, 16))": "(not has_init)", "counts == 1": "one", "ptr_is_null(made)": False,
+        "pcc_gc_publish_owned_root(result_slot) == 0": True,
+    }, {
+        KEPT.format("load_ptr(load_ptr(sources, 0), 0)", 0): "Keep(First())", KEPT.format("null()", 0): "Keep(Nothing())",
+    }, quiet=("entry = _class_making(cls)", "store_ptr(result_slot, 0, made)"))
+    return ways, ways.write("_exception_call_alone", {"0": "True", "1": "False"}, statements(functions["_exception_call_alone"]))
+
+
 TITLES = {
     lookup: ("recorded", "``_class_making_lookup``: whether the record of the class says how to make {}."),
     quick: ("made", "``_direct_class_call`` from the record, for {}."),
+    alone: ("alone", "``_exception_call_alone`` with that record, for {}."),
     new: ("allotted", "``_class_call_new``, which makes {}."),
     general: ("called", "The general call, ``_py_obj_call_body``, of {}."),
 }
@@ -304,14 +328,15 @@ MADE = {"plain": "an instance of a plain class", "raised": "an exception", "text
 
 
 def translate(root=RUNTIME):
-    quick_way = {name: put([function], constants(NAMES))[0] for name, function in functions_of(root, *FILES).items()}
+    source = functions_of(root, *FILES)
+    quick_way = {name: put([function], constants(NAMES))[0] for name, function in source.items()}
     long_way = functions_of(root, BODY)
     keeps_args({**long_way, **functions_of(root, STATE)})
     finds_initializer(long_way)
     text = HEAD
-    for part, those in ((lookup, quick_way), (quick, quick_way), (new, long_way), (general, long_way)):
+    for part, those in ((lookup, quick_way), (quick, quick_way), (alone, source), (new, long_way), (general, long_way)):
         left = []
-        for kind in KINDS:
+        for kind in KINDS if part is not alone else ("raised",):
             ways, expression = part(those, kind)
             title, about = TITLES[part]
             text += written(f"{title}_{kind}", about.format(MADE[kind]), expression, QUESTIONS)

@@ -238,6 +238,11 @@ def made_text(has_init: Bool, retired: Bool, words: Bool, many: Bool, named: Boo
     )
 
 
+def alone_raised(has_init: Bool, one: Bool) -> And[Bool, list[Event]]:
+    """``_exception_call_alone`` with that record, for an exception."""
+    return Both(False, []) if has_init else Both(True, [Keep(First())] if one else [Keep(Nothing())])
+
+
 def allotted_plain(has_new: Bool, new_put: Bool) -> And[Bool, list[Event]]:
     """``_class_call_new``, which makes an instance of a plain class."""
     return Both(True, [Other()]) if new_put else Both(True, [Other()]) if has_new else Both(True, [Instance()])

@@ -1721,7 +1721,35 @@ def py_class_call_borrowed_roots(cls, sources, counts: i64, result_slot) -> i64:
     """
     if _direct_call_shape(cls, null(), null()) != 2:
         return i64(1)
+    if (counts == 0 or counts == 1) and pcc_gc_counts_alone() != 0 and ptr_is_null(load_ptr(result_slot, 0)) != 0:
+        status: int = _exception_call_alone(cls, sources, counts, result_slot)
+        if status <= 0:
+            return i64(status)
     return i64(_direct_call(cls, null(), null(), result_slot, 1, sources, counts))
+
+
+def _exception_call_alone(cls, sources, counts: i64, result_slot) -> int:
+    """Call an exception class of the program that has no ``__init__`` with no
+    argument or one while the process has one thread: 1 with nothing done for
+    another class.
+
+    `_direct_class_call` makes the same instance over roots of its own. Here
+    those of the caller keep the class and the argument, and nothing runs
+    between the instance and its slot. pcc/proof/class_making.py.
+    """
+    entry = _class_making(cls)
+    if ptr_is_null(entry) != 0 or load_i32(entry, 12) != _MAKES_EXCEPTION:
+        return 1
+    if ptr_is_null(load_ptr(entry, 16)) == 0:
+        return 1
+    if counts == 1:
+        made = pcc_exception_new_kept(cls, load_ptr(load_ptr(sources, 0), 0), 0)
+    else:
+        made = pcc_exception_new_kept(cls, null(), 0)
+    if ptr_is_null(made) != 0:
+        return _special_error(cstr("class __new__ returned NULL without setting an exception"))
+    store_ptr(result_slot, 0, made)
+    return 0 if pcc_gc_publish_owned_root(result_slot) == 0 else -1
 
 
 @c_abi_export("py_obj_call_slots")

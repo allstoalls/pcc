@@ -43,10 +43,10 @@ def test_the_translation_is_that_of_the_source():
 
 CLAIMS = '''
 from pcc.proof.callable_birth import Take
-from pcc.proof.class_making import exception_as_called, fresh_cells, plain_as_called, right, stored, text_as_called, whole
+from pcc.proof.class_making import alone_as_made, exception_as_called, fresh_cells, plain_as_called, right, stored, text_as_called, whole
 from pcc.proof.class_making_source import (
     First, Init, Instance, Keep, allotted_plain, allotted_raised, allotted_text, called_plain, called_raised, called_text,
-    made_plain, made_raised, made_text, recorded_plain, recorded_raised, recorded_text)
+    alone_raised, made_plain, made_raised, made_text, recorded_plain, recorded_raised, recorded_text)
 from pcc.proof.lists import append
 from pcc.proof.prelude import And, Both, Eq, Refl
 from pcc.proof.runtime import Bool, Nat
@@ -61,6 +61,12 @@ def an_exception(
     whole(allotted_raised(has_new, first, new_put, one, several), called_raised(metaclass, calls, init_put, has_init, compiled, named, failed, odd)),
 ):
     return exception_as_called(metaclass, calls, has_new, first, new_put, init_put, has_init, compiled, objects, retired, words, many, one, several, named, failed, odd)
+
+
+def the_only_thread(has_init: Bool, retired: Bool, one: Bool, failed: Bool, odd: Bool) -> right(
+    Both(True, []), alone_raised(has_init, one), made_raised(has_init, retired, True, False, one, False, False, failed, odd),
+):
+    return alone_as_made(has_init, retired, one, failed, odd)
 
 
 def a_state(cls: Nat, argument: Nat) -> Eq[append(stored([], cls), stored([], argument)), [Take(cls), Take(argument)]]:
@@ -94,6 +100,11 @@ def test_the_theorems_say_that_both_calls_do_the_same():
     # One argument is kept as it is.
     (SPECIAL, "_direct_builtin_new", "pcc_exception_new_kept(cls, load_ptr(args, PYTUPLEOBJECT_ITEMS_OFFSET), 0)", "pcc_exception_new_kept(cls, args, 1)"),
     (SPECIAL, "_direct_class_call", "        return _direct_class_init(roots, sources, counts, null())\n    if making", "        return 0\n    if making"),
+    # The way for the only thread: one argument, and no __init__ of the program.
+    (SPECIAL, "_exception_call_alone", "pcc_exception_new_kept(cls, load_ptr(load_ptr(sources, 0), 0), 0)", "pcc_exception_new_kept(cls, null(), 0)"),
+    (SPECIAL, "_exception_call_alone", "    if ptr_is_null(load_ptr(entry, 16)) == 0:\n        return 1\n", ""),
+    (SPECIAL, "py_class_call_borrowed_roots", "counts == 0 or counts == 1", "counts <= 2"),
+    (SPECIAL, "py_class_call_borrowed_roots", " and pcc_gc_counts_alone() != 0", ""),
     # The function of the general call outlives a writer of the method table.
     (BODY, "_class_initializer", "        py_incref(found)\n", "        pass\n"),
     (BODY, "_class_initializer", "        pcc_py_gc_minor_graph_lock()\n", ""),
