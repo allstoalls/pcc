@@ -85,6 +85,10 @@ int main(void) {
     if (sscanf("", "%d", &a) != EOF || a != 77) return 9;
     if (sscanf("x", "%d", &a) != 0 || a != 77) return 10;
     if (sscanf("42 x", "%d %d", &a, &b) != 1 || a != 42 || b != 88) return 11;
+    if (sizeof(long double) == sizeof(double)) {
+        long double extended = 0;
+        if (sscanf("6.25tail", "%4Lf%n", &extended, &n) != 1 || extended != 6.25L || n != 4) return 14;
+    }
     if (sscanf("6.25tail", "%4lf%n", &d, &n) != 1 || d != 6.25 || n != 4) return 12;
     if (sscanf("1234567890123", "%12llx", &big) != 1 || big != 0x123456789012ULL) return 13;
     return 0;
@@ -103,3 +107,16 @@ def test_owned_scan_numeric_and_bounded_fields(tmp_path, pcc_runtime_archive):
     link_c_harness(source, output, runtime_archive=pcc_runtime_archive)
     run=subprocess.run([str(output)], capture_output=True, timeout=30)
     assert run.returncode == 0, (run.returncode, run.stdout, run.stderr)
+
+
+@pytest.mark.parametrize("system,machine,same", (
+    ("darwin", "arm64", 1), ("ios", "arm64", 1), ("win32", "AMD64", 1), ("linux", "wasm64", 1),
+    ("linux", "x86_64", 0), ("linux", "aarch64", 0),
+))
+def test_long_double_of_each_target(system, machine, same):
+    """Table 2 of AAPCS64 with Apple's exception, and the Windows and WebAssembly C ABIs."""
+    function = SOURCE.read_text().split('@c_abi_export("pcc_stdio_long_double_is_double")\n')[1].split("\n\n\n")[0]
+    scope = {"i64": int, "load_i8": lambda text, at: ord(text[at]), "target_sys_platform": lambda: system,
+             "target_platform_machine": lambda: machine}
+    exec(function, scope)
+    assert scope["long_double_is_double"]() == same

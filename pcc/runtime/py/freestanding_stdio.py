@@ -52,7 +52,6 @@ from pcc.unsafe import (
     store_i64,
     store_i8,
     store_ptr,
-    target_platform_machine,
     target_sys_platform,
     unlinkat,
     unsigned_rem_i64,
@@ -74,6 +73,7 @@ __pcc_freestanding__ = True
 
 pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 scan_string = extern("pcc_stdio_scan_string", (c_ptr, c_ptr, c_ptr), c_int64)
+long_double_is_double = extern("pcc_stdio_long_double_is_double", (), c_int64)
 pcc_errno_get = extern("pcc_errno_get", (), c_int32)
 pcc_errno_message_into = extern("pcc_errno_message_into", (c_int32, c_ptr, c_int64), c_int32)
 pcc_errno_public = extern("pcc_errno_public", (c_int64,), c_int64)
@@ -1899,8 +1899,7 @@ def _format_core(output, capacity: i64, stream, format, cursor) -> i64:
                 narrow: i64 = 8
                 offset = offset + 1
                 conversion = load_i8(format, offset)
-        elif conversion == 76 and (load_i8(target_platform_machine(), 0) == 119 or load_i8(target_sys_platform(), 0) == 119):
-            # wasm64 and win32: ``long double`` is ``double`` there.
+        elif conversion == 76 and long_double_is_double() != 0:
             offset = offset + 1
             conversion = load_i8(format, offset)
 
@@ -2336,7 +2335,7 @@ def _stream_scan_tokens(stream, format, cursor) -> i64:
             store_i8(form, 0, 37)
             used: i64 = 1
             while (directive == 104 or directive == 108 or directive == 106 or directive == 122
-                   or directive == 116) and used < 4:
+                   or directive == 116 or directive == 76) and used < 4:
                 store_i8(form, used, directive)
                 used = used + 1
                 fmt = fmt + 1

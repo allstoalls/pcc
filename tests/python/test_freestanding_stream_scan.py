@@ -108,6 +108,13 @@ int main(int argc,char **argv) {
     if (fscanf(f,"%ld %i",&whole,&one)!=2 || whole!=6 || one!=9) return 24;
     if (fscanf(f,"%d",&two)!=0 || two!=-7 || fscanf(f,"%s",word)!=1 || strcmp(word,"e5")) return 25;
     if (fclose(f)) return 26;
+    if (sizeof(long double)==sizeof(double)) {
+        long double extended=0;
+        f=fopen(argv[1],"w");
+        if (!f || fputs("2.5",f)<0 || fclose(f)) return 27;
+        f=fopen(argv[1],"r");
+        if (!f || fscanf(f,"%Lf",&extended)!=1 || extended!=2.5L || fclose(f)) return 28;
+    }
     return 0;
 }
 '''

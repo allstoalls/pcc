@@ -60,6 +60,7 @@ def test_remove_owns_file_and_empty_directory_semantics(tmp_path):
             "_fcntl",
             "_free",
             "_lseek",
+            "_pcc_stdio_long_double_is_double",
             "_pcc_stdio_scan_string",
             "_malloc",
             "_memcpy",
@@ -93,6 +94,7 @@ def test_remove_owns_file_and_empty_directory_semantics(tmp_path):
             "pcc_errno_public",
             "pcc_errno_message_into",
             "pcc_errno_set",
+            "pcc_stdio_long_double_is_double",
             "pcc_stdio_scan_string",
         }
         if platform.machine() == "x86_64":
@@ -766,6 +768,12 @@ int main(void) {
     CHECK("inf", "%a", INFINITY);
     CHECK("-INF", "%A", -INFINITY);
     CHECK("nan", "%a", NAN);
+    if (sizeof(long double) == sizeof(double)) {
+        CHECK("31.1", "%.1Lf", 31.1L);
+        CHECK("  -2.500e+03", "%12.3Le", -2500.0L);
+        CHECK("0.1", "%Lg", 0.1L);
+        CHECK("0x1.8p+3", "%La", 12.0L);
+    }
     return failed;
 }
 """,

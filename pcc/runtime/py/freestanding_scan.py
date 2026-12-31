@@ -1,8 +1,8 @@
 """Owned C-locale string scanning, separate from the FILE/formatting owner.
 
 The qualified slice covers narrow strings and numeric conversions; wide
-characters, scansets, long double and full scanf-family behavior are not
-claimed.
+characters, scansets, a long double that is wider than double and full
+scanf-family behavior are not claimed.
 """
 from pcc import i64
 from pcc.extern import (
@@ -13,7 +13,7 @@ from pcc.unsafe import (
     f32_narrow, free, int_to_ptr, load_i8, load_ptr, malloc, memcpy,
     null, ptr_add, ptr_diff, ptr_is_null, stack_alloc,
     store_i8, store_i32, store_i64, store_f32, store_f64, store_ptr,
-    target_sys_platform, va_arg_ptr, va_cursor, va_end, va_start,
+    target_platform_machine, target_sys_platform, va_arg_ptr, va_cursor, va_end, va_start,
 )
 
 __pcc_freestanding__ = True
@@ -25,7 +25,17 @@ pcc_errno_set = extern("pcc_errno_set", (c_int32,), c_void)
 
 # C-locale string scanning. Numeric conversion is owned by strtoint/strtod;
 # this layer handles the format, input position, assignment count and exact
-# destination ABI. Wide characters, scansets and long double are not admitted.
+# destination ABI. Wide characters, scansets and a wider long double are not
+# admitted.
+@c_abi_export("pcc_stdio_long_double_is_double")
+def long_double_is_double() -> i64:
+    """Whether the C ``long double`` of the target has the format of ``double``."""
+    system: i64 = load_i8(target_sys_platform(), 0)
+    machine: i64 = load_i8(target_platform_machine(), 0)
+    # win32, wasm64, and darwin and ios on arm64.
+    return 1 if system == 119 or machine == 119 or ((system == 100 or system == 105) and machine == 97) else 0
+
+
 @c_abi_export("pcc_stdio_scan_space")
 def _scan_space(ch: i64) -> bool:
     return ch == 32 or (ch >= 9 and ch <= 13)
@@ -93,7 +103,7 @@ def _scan_string(text, format, cursor) -> i64:
             fmt = fmt + 1
             directive = load_i8(format, fmt) & 255
 
-        length: i64 = 0  # none, hh, h, l, ll, j/z/t
+        length: i64 = 0  # none, hh, h, l, ll, j/z/t, L
         size: i64 = 4
         if directive == 104:
             length = 2
@@ -117,6 +127,11 @@ def _scan_string(text, format, cursor) -> i64:
                 directive = load_i8(format, fmt) & 255
         elif directive == 106 or directive == 122 or directive == 116:
             length = 5
+            size = 8
+            fmt = fmt + 1
+            directive = load_i8(format, fmt) & 255
+        elif directive == 76 and long_double_is_double() != 0:
+            length = 6
             size = 8
             fmt = fmt + 1
             directive = load_i8(format, fmt) & 255
@@ -174,7 +189,7 @@ def _scan_string(text, format, cursor) -> i64:
                 base = 16
         elif directive == 97 or directive == 65 or directive == 101 or directive == 69 or directive == 102 or directive == 70 or directive == 103 or directive == 71:
             floating = 1
-            if length != 0 and length != 3:
+            if length != 0 and length != 3 and length != 6:
                 return assigned
         else:
             return assigned
@@ -211,7 +226,7 @@ def _scan_string(text, format, cursor) -> i64:
         if suppress == 0:
             destination = va_arg_ptr(cursor)
             if floating != 0:
-                if length == 3:
+                if length == 3 or length == 6:
                     store_f64(destination, 0, fraction)
                 else:
                     store_f32(destination, f32_narrow(fraction))

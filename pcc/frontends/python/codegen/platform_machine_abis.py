@@ -17,6 +17,7 @@ PLATFORM_MACHINE_ABIS = {
     "pcc_stdio_fdopen": ("(c_int64,c_ptr,c_int64,c_int64)", "c_ptr"),
     # Text, format and argument cursor of the owned scanner.
     "pcc_stdio_scan_string": ("(c_ptr,c_ptr,c_ptr)", "c_int64"),
+    "pcc_stdio_long_double_is_double": ("()", "c_int64"),
     "fflush": ("(c_ptr,)", "c_int32"),
     # Owned numeric leaves behind the Windows C library's float functions.
     "ceil": ("(c_double,)", "c_double"),
