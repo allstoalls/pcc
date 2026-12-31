@@ -1,0 +1,150 @@
+{
+ "schema": "pcc.improvement_candidate.v1",
+ "hypothesis": "An operator that a class inherits from a builtin type looks up its method by name in both classes, binds the arguments and calls the member of the builtin type, which takes the value out of the instance again. The records of the two classes already say that a builtin base answers. One question to both records then replaces the lookup, and the operator acts on the kept values.",
+ "issue": 334,
+ "paths": [
+  "pcc/runtime/py/py_class_operators.py",
+  "pcc/runtime/py/py_class_special.py",
+  "pcc/runtime/py/py_obj_ops_dispatch.py",
+  "pcc/runtime/py/py_obj_ops_compare.py",
+  "pcc/runtime/py/py_protocol_runtime.py"
+ ],
+ "commits": [
+  "e6aeab4c37a305da21bcea334cd212eae5975753"
+ ],
+ "status": "adopted",
+ "attempts": [
+  {
+   "date": "2026-12-31",
+   "base": "65bec90ea5066a058648944a401927830cc04065",
+   "trial": "e6aeab4c37a305da21bcea334cd212eae5975753",
+   "workload": "118 operators of int, float, str, bytes, bytearray, list, tuple, dict, set and frozenset subclasses, pcc0 on macOS arm64",
+   "metric": "retired instructions per operation, mean",
+   "before": 9802,
+   "after": 1822,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 576. The median operator takes 6.4 times less time, the least gain is 1.3 times. The before arm is built from the runtime of f815bf292."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "65bec90ea5066a058648944a401927830cc04065",
+   "trial": "e6aeab4c37a305da21bcea334cd212eae5975753",
+   "workload": "int subclass, a - b, pcc0 on macOS arm64",
+   "metric": "ns per operation",
+   "before": 391,
+   "after": 54,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 16 ns. The machine was busy, for the three arms alike."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "65bec90ea5066a058648944a401927830cc04065",
+   "trial": "e6aeab4c37a305da21bcea334cd212eae5975753",
+   "workload": "int subclass, 9 - a, pcc0 on macOS arm64",
+   "metric": "ns per operation",
+   "before": 599,
+   "after": 40,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 15 ns. The machine was busy, for the three arms alike."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "65bec90ea5066a058648944a401927830cc04065",
+   "trial": "e6aeab4c37a305da21bcea334cd212eae5975753",
+   "workload": "int subclass, a < 2, pcc0 on macOS arm64",
+   "metric": "ns per operation",
+   "before": 478,
+   "after": 49,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 17 ns. The machine was busy, for the three arms alike."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "65bec90ea5066a058648944a401927830cc04065",
+   "trial": "e6aeab4c37a305da21bcea334cd212eae5975753",
+   "workload": "float subclass, a * b, pcc0 on macOS arm64",
+   "metric": "ns per operation",
+   "before": 451,
+   "after": 103,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 26 ns. The machine was busy, for the three arms alike."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "65bec90ea5066a058648944a401927830cc04065",
+   "trial": "e6aeab4c37a305da21bcea334cd212eae5975753",
+   "workload": "str subclass, a == 'ab', pcc0 on macOS arm64",
+   "metric": "ns per operation",
+   "before": 351,
+   "after": 61,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 22 ns. The machine was busy, for the three arms alike."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "65bec90ea5066a058648944a401927830cc04065",
+   "trial": "e6aeab4c37a305da21bcea334cd212eae5975753",
+   "workload": "list subclass, a == [..], pcc0 on macOS arm64",
+   "metric": "ns per operation",
+   "before": 779,
+   "after": 102,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 25 ns. The machine was busy, for the three arms alike."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "65bec90ea5066a058648944a401927830cc04065",
+   "trial": "e6aeab4c37a305da21bcea334cd212eae5975753",
+   "workload": "tuple subclass, a * 2, pcc0 on macOS arm64",
+   "metric": "ns per operation",
+   "before": 885,
+   "after": 115,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 42 ns. The machine was busy, for the three arms alike."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "65bec90ea5066a058648944a401927830cc04065",
+   "trial": "e6aeab4c37a305da21bcea334cd212eae5975753",
+   "workload": "dict subclass, a | {..}, pcc0 on macOS arm64",
+   "metric": "ns per operation",
+   "before": 1277,
+   "after": 286,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 63 ns. The machine was busy, for the three arms alike."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "65bec90ea5066a058648944a401927830cc04065",
+   "trial": "e6aeab4c37a305da21bcea334cd212eae5975753",
+   "workload": "set subclass, a & {..}, pcc0 on macOS arm64",
+   "metric": "ns per operation",
+   "before": 1007,
+   "after": 275,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 64 ns. The machine was busy, for the three arms alike."
+  },
+  {
+   "date": "2026-12-31",
+   "base": "65bec90ea5066a058648944a401927830cc04065",
+   "trial": "e6aeab4c37a305da21bcea334cd212eae5975753",
+   "workload": "list subclass, a += (), pcc0 on macOS arm64",
+   "metric": "ns per operation",
+   "before": 971,
+   "after": 55,
+   "verdict": "gain",
+   "evidence": "benchmarks/python/features/builtin_subclasses.py",
+   "note": "CPython 21 ns. The machine was busy, for the three arms alike."
+  }
+ ]
+}
