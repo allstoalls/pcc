@@ -116,6 +116,11 @@
       "id": "c17.constant-expressions",
       "title": "C17 6.6: Constant expressions",
       "url": "https://www.open-std.org/jtc1/sc22/wg14/www/docs/n2176.pdf"
+    },
+    {
+      "id": "darwin.kqueue",
+      "title": "macOS: kernel events, mounted file systems and link addresses",
+      "url": "https://developer.apple.com/library/archive/documentation/System/Conceptual/ManPages_iPhoneOS/man2/kqueue.2.html"
     }
   ],
   "features": [
@@ -910,6 +915,75 @@
           {
             "path": "pcc/frontends/c/codegen/c_initializer_lowering.py",
             "sha256": "caeb3b65c081f597d90e6b528ab2def649dc3100c99f0dcdb6361a70301ccdb2"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "c.darwin.system-headers",
+      "title": "Headers of the macOS kernel for event loops",
+      "chapter_ids": [
+        "darwin.kqueue",
+        "posix.headers"
+      ],
+      "scope": "<sys/event.h>, <sys/filio.h>, <sys/mount.h>, <net/if_types.h>, <net/if_dl.h>, <crt_externs.h>, <mach-o/dyld.h>, <mach/mach_time.h> and more of <sys/sysctl.h>, <mach/mach.h> and <unistd.h>. Sizes, offsets and values are those of the macOS SDK on arm64. Linux has none of the first eight. Their functions come from libSystem.",
+      "tests": [
+        "tests/c/test_darwin_system_headers.py::test_numbers_and_layouts",
+        "tests/c/test_darwin_system_headers.py::test_the_platform_has_the_same_numbers_and_layouts",
+        "tests/c/test_darwin_system_headers.py::test_linux_has_no_such_header",
+        "tests/c/test_darwin_system_headers.py::test_program_reference",
+        "tests/c/test_darwin_system_headers.py::test_program_pcc"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:716af44be736ec6c91af3381971918358fab0d271486494effb09d082905f491",
+        "sources": [
+          {
+            "path": "pcc/backend/darwin_platform_abi.py",
+            "sha256": "8d5b2ab7674bfe60cc608e57b649b1282f3c866a55a3a8e0d192484107267ba3"
+          },
+          {
+            "path": "pcc/include/c/mach/mach.h",
+            "sha256": "1852482bdedb5415b1b29f6ed9fb0a68e0025de4fa4fd2a4f87df1ab8cbaf0a1"
+          },
+          {
+            "path": "pcc/include/darwin/crt_externs.h",
+            "sha256": "7674b53b3571c37a96c3679f358f8e5a2f9fc0ccec98595759f8f983e269a0fa"
+          },
+          {
+            "path": "pcc/include/darwin/mach-o/dyld.h",
+            "sha256": "64b6f81b555e628e5c2a2109f9054e78f843b236c912c489a74d1c93aea208f6"
+          },
+          {
+            "path": "pcc/include/darwin/mach/mach_time.h",
+            "sha256": "4c7af24bd80058f965d23f7ee41c384526f1e7db2344b68eb8b4e9e6817085ba"
+          },
+          {
+            "path": "pcc/include/darwin/net/if_dl.h",
+            "sha256": "63e9759bb4fbdd4f1a10422235cf9c4a1f3707c6627a1d59f0cb588260841478"
+          },
+          {
+            "path": "pcc/include/darwin/net/if_types.h",
+            "sha256": "af2c60be101b42376b921818d684f92533d9e27b6333cd085180c321d06145bc"
+          },
+          {
+            "path": "pcc/include/darwin/sys/event.h",
+            "sha256": "eba81ace580dee4f1cf2510afe8e391d03a1438bd75705eec748fe4619400275"
+          },
+          {
+            "path": "pcc/include/darwin/sys/filio.h",
+            "sha256": "fe6668afcacd9896d3f934b22ad1857063dd2aa53061de673a32c57fac1efab7"
+          },
+          {
+            "path": "pcc/include/darwin/sys/mount.h",
+            "sha256": "42ae0e33b913df25b3c070cbd37a0890bb9516a7b0f59cf21ccf81d6978ce031"
+          },
+          {
+            "path": "pcc/include/darwin/sys/sysctl.h",
+            "sha256": "9326f4b485141c860cf4f261fa4d091e2dce4b078f5a96c05ea13e380af7e04f"
           }
         ]
       },

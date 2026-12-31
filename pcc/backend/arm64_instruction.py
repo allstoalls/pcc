@@ -1479,7 +1479,7 @@ def _encode_one(line, at, labels, resolve_branch, relocations, undefined,
         base = 0x1E600C00 if kd == "d" else 0x1E200C00
         return base | (rm << 16) | (_cond(ops[3]) << 12) | (rn << 5) | rd
 
-    if mn in ("eret", "wfi", "isb", "dsb"):
+    if mn in ("eret", "wfi", "yield", "isb", "dsb"):
         word = fixed_system_word(mn, ops)
         if word is None:
             raise EncodeError(f"{mn} operands not in the proven subset: {line!r}")

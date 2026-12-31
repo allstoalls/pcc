@@ -44,6 +44,11 @@
 #define PIPE_BUF 4096
 #define IOV_MAX 1024
 #define HOST_NAME_MAX 64
+#ifdef __aarch64__
+#define PTHREAD_STACK_MIN 131072
+#else
+#define PTHREAD_STACK_MIN 16384
+#endif
 #define LOGIN_NAME_MAX 256
 #define LINE_MAX 2048
 #elif defined(__APPLE__)
@@ -51,6 +56,11 @@
 #define NAME_MAX 255
 #define PATH_MAX 1024
 #define PIPE_BUF 512
+#ifdef __aarch64__
+#define PTHREAD_STACK_MIN 16384
+#else
+#define PTHREAD_STACK_MIN 8192
+#endif
 #define IOV_MAX 1024
 #define LINE_MAX 2048
 #endif

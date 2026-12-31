@@ -62,6 +62,26 @@
 #define _SC_SYMLOOP_MAX 173
 #define _SC_HOST_NAME_MAX 180
 #else
+#ifdef __APPLE__
+#define _POSIX_VDISABLE 255
+#define F_ULOCK 0
+#define F_LOCK 1
+#define F_TLOCK 2
+#define F_TEST 3
+#define _PC_LINK_MAX 1
+#define _PC_MAX_CANON 2
+#define _PC_MAX_INPUT 3
+#define _PC_NAME_MAX 4
+#define _PC_PATH_MAX 5
+#define _PC_PIPE_BUF 6
+#define _PC_CHOWN_RESTRICTED 7
+#define _PC_NO_TRUNC 8
+#define _PC_VDISABLE 9
+#define _PC_CASE_SENSITIVE 11
+#define _PC_FILESIZEBITS 18
+#define _PC_SYMLINK_MAX 24
+#define _CS_PATH 1
+#endif
 #define _SC_ARG_MAX 1
 #define _SC_CHILD_MAX 2
 #define _SC_CLK_TCK 3
@@ -118,6 +138,8 @@ pid_t getpid(void);
 pid_t getppid(void);
 uid_t getuid(void);
 int isatty(int);
+int link(const char *, const char *);
+int linkat(int, const char *, int, const char *, int);
 off_t lseek(int, off_t, int);
 int mkstemp(char *);
 int pipe(int *);
@@ -128,6 +150,8 @@ ssize_t readlink(const char *, char *, size_t);
 int rmdir(const char *);
 int setpgid(pid_t, pid_t);
 unsigned int sleep(unsigned int);
+int symlink(const char *, const char *);
+int symlinkat(const char *, int, const char *);
 #ifdef __APPLE__
 int syscall(int, ...);
 #else
@@ -139,6 +163,36 @@ int usleep(unsigned int);
 ssize_t write(int, const void *, size_t);
 #ifdef __linux__
 int getentropy(void *, size_t);
+#endif
+#ifdef __APPLE__
+int chroot(const char *);
+size_t confstr(int, char *, size_t);
+int faccessat(int, const char *, int, int);
+int fchdir(int);
+int fchownat(int, const char *, uid_t, gid_t, int);
+long fpathconf(int, int);
+int getgroups(int, gid_t *);
+int getlogin_r(char *, size_t);
+int lchown(const char *, uid_t, gid_t);
+pid_t getpgid(pid_t);
+pid_t getpgrp(void);
+pid_t getsid(pid_t);
+int lockf(int, int, off_t);
+int nice(int);
+long pathconf(const char *, int);
+int pause(void);
+ssize_t readlinkat(int, const char *, char *, size_t);
+int setegid(gid_t);
+int seteuid(uid_t);
+int setgid(gid_t);
+int setregid(gid_t, gid_t);
+int setreuid(uid_t, uid_t);
+pid_t setsid(void);
+int setuid(uid_t);
+void sync(void);
+int truncate(const char *, off_t);
+int ttyname_r(int, char *, size_t);
+int unlinkat(int, const char *, int);
 #endif
 __PCC_END_C
 #endif

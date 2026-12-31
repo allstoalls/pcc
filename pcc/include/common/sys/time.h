@@ -29,5 +29,8 @@ int settimeofday(const struct timeval *, const void *) __PCC_NOTHROW;
 int setitimer(int, const struct itimerval *, struct itimerval *) __PCC_NOTHROW;
 int utimes(const char *, const struct timeval *) __PCC_NOTHROW;
 int futimes(int, const struct timeval *) __PCC_NOTHROW;
+#ifdef __APPLE__
+int lutimes(const char *, const struct timeval *);
+#endif
 __PCC_END_C
 #endif

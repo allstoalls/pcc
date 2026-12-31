@@ -31,7 +31,7 @@ _FORMS = {
     "ldr str": "rm rn dm em qm", "ldrb strb ldrh strh": "wm wn", "ldrsw": "xm", "ldur stur": "rm dm em qm",
     "ldurb sturb ldurh sturh": "wm", "ldp stp": "rrm", "ldxr ldaxr ldar stlr": "rb",
     "ldxrb ldxrh ldaxrb ldaxrh ldarb ldarh stlrb stlrh": "wb", "stxr stlxr": "wrb", "stxrb stxrh stlxrb stlxrh": "wwb",
-    "adr": "xl", "b": "l", "cbz cbnz": "rl", "tbz tbnz": "ril", "br blr": "x", "nop clrex isb": "", "dmb": "y", "dsb": "y",
+    "adr": "xl", "b": "l", "cbz cbnz": "rl", "tbz tbnz": "ril", "br blr": "x", "nop yield clrex isb": "", "dmb": "y", "dsb": "y",
     "mrs": "xy", "msr": "yx", "svc brk": "i", " ".join(_SCALAR_FP_BINARY): "fff", "fcmp": "ff", "fcsel": "fffc",
     "fneg fabs fsqrt frintn frintp frintm frintz": "ff", "fmov": "ff ew we dx xd", "fcvt": "de ed",
     "scvtf ucvtf": "fr", "fcvtzs fcvtzu": "rf",

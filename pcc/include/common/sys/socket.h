@@ -29,6 +29,7 @@
 #define SHUT_WR 1
 #define SHUT_RDWR 2
 #ifndef __linux__
+#define AF_LINK 18
 #define AF_INET6 30
 #define SOL_SOCKET 0xffff
 #define SO_DEBUG 0x0001
@@ -62,6 +63,7 @@
 #define MSG_NOSIGNAL 0x80000
 #else
 #define AF_INET6 10
+#define AF_PACKET 17
 #define SOCK_NONBLOCK 0x800
 #define SOCK_CLOEXEC 0x80000
 #define SOL_SOCKET 1

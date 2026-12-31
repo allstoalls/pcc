@@ -33,6 +33,16 @@ typedef uint16_t in_port_t;
 #define IP_ADD_MEMBERSHIP 12
 #define IP_DROP_MEMBERSHIP 13
 #define IP_PKTINFO 26
+#define IP_ADD_SOURCE_MEMBERSHIP 70
+#define IP_DROP_SOURCE_MEMBERSHIP 71
+#define IP_BLOCK_SOURCE 72
+#define IP_UNBLOCK_SOURCE 73
+#define MCAST_JOIN_GROUP 80
+#define MCAST_LEAVE_GROUP 81
+#define MCAST_JOIN_SOURCE_GROUP 82
+#define MCAST_LEAVE_SOURCE_GROUP 83
+#define MCAST_BLOCK_SOURCE 84
+#define MCAST_UNBLOCK_SOURCE 85
 #define IPV6_UNICAST_HOPS 4
 #define IPV6_MULTICAST_IF 9
 #define IPV6_MULTICAST_HOPS 10
@@ -51,6 +61,16 @@ typedef uint16_t in_port_t;
 #define IP_DROP_MEMBERSHIP 36
 #define IP_PKTINFO 8
 #define IP_RECVERR 11
+#define IP_UNBLOCK_SOURCE 37
+#define IP_BLOCK_SOURCE 38
+#define IP_ADD_SOURCE_MEMBERSHIP 39
+#define IP_DROP_SOURCE_MEMBERSHIP 40
+#define MCAST_JOIN_GROUP 42
+#define MCAST_BLOCK_SOURCE 43
+#define MCAST_UNBLOCK_SOURCE 44
+#define MCAST_LEAVE_GROUP 45
+#define MCAST_JOIN_SOURCE_GROUP 46
+#define MCAST_LEAVE_SOURCE_GROUP 47
 #define IPV6_UNICAST_HOPS 16
 #define IPV6_MULTICAST_IF 17
 #define IPV6_MULTICAST_HOPS 18
@@ -103,6 +123,31 @@ struct ip_mreq {
     struct in_addr imr_multiaddr;
     struct in_addr imr_interface;
 };
+struct ip_mreq_source {
+    struct in_addr imr_multiaddr;
+#ifndef __linux__
+    struct in_addr imr_sourceaddr;
+    struct in_addr imr_interface;
+#else
+    struct in_addr imr_interface;
+    struct in_addr imr_sourceaddr;
+#endif
+};
+#ifndef __linux__
+#pragma pack(4)
+#endif
+struct group_req {
+    uint32_t gr_interface;
+    struct sockaddr_storage gr_group;
+};
+struct group_source_req {
+    uint32_t gsr_interface;
+    struct sockaddr_storage gsr_group;
+    struct sockaddr_storage gsr_source;
+};
+#ifndef __linux__
+#pragma pack()
+#endif
 struct ipv6_mreq {
     struct in6_addr ipv6mr_multiaddr;
     unsigned int ipv6mr_interface;

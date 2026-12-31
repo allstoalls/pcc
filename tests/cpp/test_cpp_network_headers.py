@@ -143,6 +143,17 @@ T_NAPTR = 35 35; T_IXFR = 251 251; T_AXFR = 252 252; T_MAILB = 253 253; T_MAILA 
 T_PX = 26 26; T_GPOS = 27 27; T_LOC = 29 29; T_NXT = 30 30; T_EID = 31 31; T_NIMLOC = 32 32; T_ATMA = 34 34;
 T_OPT = 41 41; C_IN = 1 1; C_CHAOS = 3 3; C_HS = 4 4; C_NONE = 254 254; C_ANY = 255 255; INDIR_MASK = 192 192;
 NAMESERVER_PORT = 53 53; sizeof(HEADER) = 12 12;
+AF_LINK = 18 -; AF_PACKET = - 17; IP_ADD_SOURCE_MEMBERSHIP = 70 39; IP_DROP_SOURCE_MEMBERSHIP = 71 40;
+IP_BLOCK_SOURCE = 72 38; IP_UNBLOCK_SOURCE = 73 37; MCAST_JOIN_GROUP = 80 42; MCAST_LEAVE_GROUP = 81 45;
+MCAST_JOIN_SOURCE_GROUP = 82 46; MCAST_LEAVE_SOURCE_GROUP = 83 47; MCAST_BLOCK_SOURCE = 84 43;
+MCAST_UNBLOCK_SOURCE = 85 44; sizeof(struct ip_mreq_source) = 12 12; offsetof(struct ip_mreq_source, imr_sourceaddr) = 4 8;
+sizeof(struct group_req) = 132 136; offsetof(struct group_req, gr_group) = 4 8; sizeof(struct group_source_req) = 260 264;
+offsetof(struct group_source_req, gsr_source) = 132 136; TIOCSCTTY = 536900705 21518; TIOCGPGRP = 1074033783 21519;
+TIOCSPGRP = 2147775606 21520; TIOCNOTTY = 536900721 -; TIOCOUTQ = 1074033779 -; TIOCSTI = 2147578994 -;
+TIOCPTYGNAME = 1082160211 -; _POSIX_VDISABLE = 255 0; F_ULOCK = 0 0; F_LOCK = 1 1; F_TLOCK = 2 2; F_TEST = 3 3;
+_PC_LINK_MAX = 1 0; _PC_MAX_CANON = 2 -; _PC_MAX_INPUT = 3 -; _PC_NAME_MAX = 4 3; _PC_PATH_MAX = 5 4; _PC_PIPE_BUF = 6 5;
+_PC_CHOWN_RESTRICTED = 7 -; _PC_NO_TRUNC = 8 -; _PC_VDISABLE = 9 -; _PC_CASE_SENSITIVE = 11 -; _PC_FILESIZEBITS = 18 -;
+_PC_SYMLINK_MAX = 24 -; _CS_PATH = 1 -;
 """
 FACT_HEADERS = ''.join(f'#include <{name}>\n' for name in (
     'stddef.h', 'sys/uio.h', 'sys/socket.h', 'sys/un.h', 'netinet/in.h', 'netinet/tcp.h', 'netdb.h', 'poll.h',

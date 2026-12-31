@@ -45,6 +45,7 @@ SYSTEM_REGISTERS = {
 _FIXED_WORDS = {
     "eret": 0xD69F03E0,
     "wfi": 0xD503207F,
+    "yield": 0xD503203F,
     "isb": 0xD5033FDF,
     "dsb sy": 0xD5033F9F,
     "dsb ish": 0xD5033B9F,
