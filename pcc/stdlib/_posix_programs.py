@@ -729,6 +729,26 @@ def _run_fork_hooks(hooks):
             _sys.excepthook(type(error), error, error.__traceback__)
 
 
+def _before_fork_calls():
+    _run_fork_hooks(_before_fork)
+
+
+def _after_fork_in_parent_calls():
+    _run_fork_hooks(_after_fork_in_parent)
+
+
+def _after_fork_in_child_calls(terminal=None):
+    """The state of the program in the new process, then the hooks. The
+    runtime works there already."""
+    _signals_after_fork()
+    _imports_after_fork()
+    _virtual_threads_after_fork()
+    if terminal is not None:
+        login_tty(terminal)
+    _threads_after_fork()
+    _run_fork_hooks(_after_fork_in_child)
+
+
 def _fork(name=None, terminal=None, beside=False):
     """fork() for the function ``name``, which warns when other threads run.
     The child has ``terminal`` before it runs any code of the program.
@@ -737,20 +757,14 @@ def _fork(name=None, terminal=None, beside=False):
     the collector work there. An object that another thread was using is as it
     was: a lock that the thread held stays locked, unless a hook frees it.
     """
-    _run_fork_hooks(_before_fork)
+    _before_fork_calls()
     # The collector's own thread is not the program's.
     threads = _live_threads() - _collector_state(5)
     pid = _fork_process_beside() if beside else _fork_process()
     if pid == 0:
-        _signals_after_fork()
-        _imports_after_fork()
-        _virtual_threads_after_fork()
-        if terminal is not None:
-            login_tty(terminal)
-        _threads_after_fork()
-        _run_fork_hooks(_after_fork_in_child)
+        _after_fork_in_child_calls(terminal)
     else:
-        _run_fork_hooks(_after_fork_in_parent)
+        _after_fork_in_parent_calls()
         if name is not None and threads > 1:
             _warn(DeprecationWarning, f"This process (pid={getpid()}) is multi-threaded, use of {name}() "
                                       "may lead to deadlocks in the child.")

@@ -3903,6 +3903,15 @@ def test_c_api_contextvar_surface_is_owned_by_pcc_python(
         assert owners[symbol] == expected_owner, symbol
 
 
+def test_c_api_of_fork_is_owned_by_pcc_python(pcc_runtime_archive: Path) -> None:
+    """The functions around fork() and the handlers of pthread_atfork must be
+    owned by py_capi_fork_runtime.o."""
+    owners = _defined_symbol_owners(pcc_runtime_archive)
+    for symbol in ("PyOS_BeforeFork", "PyOS_AfterFork_Parent", "PyOS_AfterFork_Child", "Py_RestoreSignals",
+                   "pcc_capi_fork_ready", "pcc_capi_fork_prepare", "pcc_capi_fork_parent", "pcc_capi_fork_child"):
+        assert owners[symbol] == {"py_capi_fork_runtime.o"}, symbol
+
+
 def test_c_api_call_surface_is_owned_by_pcc_python(
     pcc_runtime_archive: Path,
 ) -> None:

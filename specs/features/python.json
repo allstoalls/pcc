@@ -556,6 +556,11 @@
       "id": "capi.fs-names",
       "title": "C API: File system encoding",
       "url": "https://docs.python.org/3.15/c-api/unicode.html#file-system-encoding"
+    },
+    {
+      "id": "capi.fork",
+      "title": "C API: PyOS_BeforeFork, PyOS_AfterFork_Parent and PyOS_AfterFork_Child",
+      "url": "https://docs.python.org/3.15/c-api/sys.html#c.PyOS_BeforeFork"
     }
   ],
   "features": [
@@ -5135,6 +5140,43 @@
           {
             "path": "pcc/stdlib/_contextvars.py",
             "sha256": "88c3f22e9be2be5652c37a4ea254133c89eacc20c63bd7302cc4cc49199c31c6"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-fork",
+      "title": "fork() called by an extension",
+      "chapter_ids": [
+        "capi.fork"
+      ],
+      "scope": "A program that loads an extension registers handlers with pthread_atfork, so that a fork() which the extension or a C library calls stops the other threads before and leaves a working runtime in both processes. PyOS_BeforeFork and its two partners run the hooks of os.register_at_fork. On Linux os.posix_spawn and subprocess still use a system call without handlers. Output matches CPython on macOS arm64. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/python/test_capi_fork.py::test_capi_fork_reference",
+        "tests/python/test_capi_fork.py::test_capi_fork_pcc"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:574a01ca9e43a259ea2542e72cde94ef612ac090866e6a37a40b19e94e8664b8",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/freestanding_posix_process.py",
+            "sha256": "96927facdef3dcf12b36f7521e8e47a9e7087eca2484040cea11d8bc1f08eceb"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_fork_runtime.py",
+            "sha256": "0866c8e3b23176c414234032ffd79851068c09df27e913836dc27abc6477fa19"
+          },
+          {
+            "path": "pcc/runtime/py/py_extension_loader_runtime.py",
+            "sha256": "4fc7a216f1d93d88a8726b65400dd6a8ae1ea919ebf8e82a21d0959745e4f27a"
+          },
+          {
+            "path": "pcc/stdlib/_posix_programs.py",
+            "sha256": "62c6123333b7d18a06ddabc05fffb5899d66fa043340a89c671dcc7337bda57b"
           }
         ]
       },

@@ -103,6 +103,13 @@ are distinct, not two logical owners of a single writable wrapper.
 Mutations that omit the fork generation advance, bypass the vanished
 branch or keep the old GC lifecycle lease in the child are rejected.
 
+A program that loads extensions reaches the same preparation and finish
+through `pthread_atfork` handlers, because an extension can call the C
+library's `fork()` itself. `pcc_posix_fork` then calls that function in the
+blocking state, and the handlers attach the thread before the preparation and
+release it after the finish. Both routes and the handlers are pinned. That
+the C library runs the handlers around its fork is a premise.
+
 The extended certificate checks this completed fork/reset and join-route
 composition (152 kernel, 154 independently rechecked declarations).
 This is conditional on the actual OS copy/survivor contract, nonwrapping

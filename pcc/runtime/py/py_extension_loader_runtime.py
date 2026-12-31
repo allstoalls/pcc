@@ -59,6 +59,7 @@ py_sys_modules_owner_finish = extern("py_sys_modules_owner_finish", (c_ptr,), c_
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_capi_module_from_def = extern("pcc_capi_module_from_def", (c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_capi_type_type_ready = extern("pcc_capi_type_type_ready", (), c_void)
+pcc_capi_fork_ready = extern("pcc_capi_fork_ready", (), c_void)
 pcc_capi_publish_exceptions = extern("pcc_capi_publish_exceptions", (), c_int32)
 pcc_capi_module_run_exec_slots = extern(
     "pcc_capi_module_run_exec_slots", (c_ptr, c_ptr), c_int32
@@ -402,6 +403,8 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
         if py_err_occurred() == 0:
             _runtime_error(cstr("native extension import failed"), cstr("exception class initialization failed"))
         return
+    if load_i8(target_sys_platform(), 0) != 119:
+        pcc_capi_fork_ready()
     if load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105:
         # On Darwin a C extension starts threads without this runtime's word
         # (freestanding_process_threads.py), linked or loaded.

@@ -42,7 +42,15 @@ PINS = {
         "pcc_cond_free": "a41d5e856b7741f400c15b3edac0f5996b5a9835265d1375d1f8845a87ffd5ba",
     },
     "freestanding_posix_process.py": {
-        "pcc_posix_fork": "766b89444b671fbc31f87f60d675040cdc713d12f23d49e7296c060521678671",
+        "pcc_posix_fork": "d8f53436c246ceebffbfc40be77c08e41ec3f186abd227acc437edb44a368976",
+        "pcc_posix_fork_with_handlers": "c70870176286d4624d9cdfbefbf1cfcfeb8e57f3ac8d99b23e8b88ae870edd0d",
+    },
+    # The handlers that the C library's fork() runs in a program with extensions.
+    "py_capi_fork_runtime.py": {
+        "_fork_prepare": "925a3f73d34f588a9732c0a068b87642e84bc721e7a495aba173c6d4134910c2",
+        "_fork_parent": "f91ba6e5c7b13cbc1a33682ca8be5c6e2eb7d8569bbe26d165c4bef6405c0a48",
+        "_fork_child": "96707bad30ab3a9f11308c82956dd43df8bf6638e38fe13969e8f0c4514107f5",
+        "pcc_capi_fork_ready": "698d60248ae42585760d21840e22fa160a83ecd19758f9769a7ae8cd8287135d",
     },
 }
 

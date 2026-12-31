@@ -968,6 +968,11 @@ PyObject *PyContext_Copy(PyObject *context);
 PyObject *PyContext_CopyCurrent(void);
 int PyContext_Enter(PyObject *context);
 int PyContext_Exit(PyObject *context);
+#ifndef _WIN32
+void PyOS_BeforeFork(void);
+void PyOS_AfterFork_Parent(void);
+void PyOS_AfterFork_Child(void);
+#endif
 PyObject *PyBytes_FromFormat(const char *format, ...);
 PyObject *PyBytes_FromFormatV(const char *format, va_list vargs);
 long PyOS_strtol(const char *str, char **ptr, int base);

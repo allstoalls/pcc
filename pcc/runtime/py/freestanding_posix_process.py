@@ -1,8 +1,8 @@
 """Blocking POSIX calls, and process creation with a list of child steps.
 
 A process of ``pcc_posix_fork_exec`` runs only the code of this module between
-fork and exec: it takes no lock, allocates nothing and touches no managed
-object. ``pcc.stdlib.posix`` prepares every string and vector before the fork.
+fork and exec, and on macOS the handlers of pthread_atfork: this module takes
+no lock, allocates nothing and touches no managed object. ``pcc.stdlib.posix`` prepares every string and vector before the fork.
 ``pcc_posix_fork`` makes one that goes on as the program, and
 ``pcc_posix_fork_beside`` one that is a child of this process's parent.
 
@@ -13,10 +13,10 @@ numbers from 2000 are steps that only a child takes.
 """
 
 from pcc import i64
-from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    cstr, frame_address, int_to_ptr, load_i64, load_ptr, process_exit, ptr_add,
-    ptr_is_null, ptr_to_int, stack_alloc, store_i8, strlen,
+    cstr, define_global_i32, frame_address, global_addr, int_to_ptr, load_i32, load_i64, load_i8, load_ptr,
+    process_exit, ptr_add, ptr_is_null, ptr_to_int, stack_alloc, store_i8, strlen, target_sys_platform,
 )
 
 __pcc_freestanding__ = True
@@ -29,6 +29,11 @@ pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int6
 pcc_thread_blocking_leave = extern("pcc_thread_blocking_leave", (c_int64,), c_void)
 pcc_thread_fork_prepare = extern("pcc_thread_fork_prepare", (), c_void)
 pcc_thread_fork_finish = extern("pcc_thread_fork_finish", (c_int64,), c_void)
+fork = extern("fork", (), c_int32)
+pcc_errno_location = extern("pcc_errno_location", (), c_ptr)
+
+# Whether the C library's fork() runs the runtime's handlers (pcc_capi_fork_ready).
+define_global_i32("pcc_posix_fork_handled", 0)
 
 
 @c_abi_export("pcc_posix_call_blocking")
@@ -45,10 +50,27 @@ def pcc_posix_fork() -> i64:
     """The id of a new process in which this thread goes on, 0 in that
     process, or a negative errno. Other threads may run; none of them is in
     the new process."""
+    if load_i32(global_addr("pcc_posix_fork_handled"), 0) != 0:
+        return pcc_posix_fork_with_handlers()
     pcc_thread_fork_prepare()
     pid: i64 = pcc_posix_call(57, 0, 0, 0, 0, 0, 0)
     pcc_thread_fork_finish(pid)
     return pid
+
+
+@c_abi_export("pcc_posix_fork_with_handlers")
+def pcc_posix_fork_with_handlers() -> i64:
+    """The same through the C library's fork(), whose handlers stop the program
+    and let it go on (py_capi_fork_runtime.py). The C library may hold a lock
+    while a handler waits for the other threads, so a thread that waits for the
+    lock is not among them."""
+    entered: i64 = pcc_thread_blocking_enter(frame_address())
+    pid: i64 = fork()
+    error: i64 = 0
+    if pid < 0:
+        error = load_i32(pcc_errno_location(), 0)
+    pcc_thread_blocking_leave(entered)
+    return pid if pid >= 0 else 0 - error
 
 
 @c_abi_export("pcc_posix_fork_beside")
@@ -150,7 +172,13 @@ def pcc_posix_fork_exec(steps: i64, count: i64, paths: i64, argv: i64, environme
     first usable path, or a negative errno of fork. The child writes a failure
     to ``report``, a descriptor that the exec closes, and exits with 255.
     Without a report (-1) it exits with 127, as os.spawnv and a shell do."""
-    pid: i64 = pcc_posix_call(57, 0, 0, 0, 0, 0, 0)
+    pid: i64 = 0
+    if load_i32(global_addr("pcc_posix_fork_handled"), 0) != 0 and load_i8(target_sys_platform(), 0) != 108:
+        # Every fork() of macOS runs the handlers. Linux makes this child with
+        # a system call, so none runs there.
+        pid = pcc_posix_fork_with_handlers()
+    else:
+        pid = pcc_posix_call(57, 0, 0, 0, 0, 0, 0)
     if pid != 0:
         return pid
     if pcc_posix_child_steps(steps, count, report) == 0:
