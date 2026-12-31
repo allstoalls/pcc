@@ -225,12 +225,6 @@ def _emit_thread_local_global(global_: GlobalDef, module_symbols: PreparedModule
     if any(word not in allowed_prefixes for word in global_.ir_prefix.split()):
         raise BackendUnavailable("self-aarch64-darwin TLS does not support this linkage prefix")
     ty = global_.type
-    if not ty.is_ptr and "@" in re.sub(r'c"[^"]*"', "", global_.initializer):
-        # An address would need a relocation inside the per-thread template,
-        # which no linker test covers yet.
-        raise BackendUnavailable("self-aarch64-darwin TLS initializer cannot hold an address")
-    if ty.is_ptr and global_.initializer not in ("null", "0", "zeroinitializer"):
-        raise BackendUnavailable("self-aarch64-darwin TLS pointer initializer must be null")
     if any(not attr.startswith("align ") for attr in global_.trailing_attributes):
         raise BackendUnavailable("self-aarch64-darwin TLS does not support custom global attributes")
     alignment = max(global_.alignment, ty.align)

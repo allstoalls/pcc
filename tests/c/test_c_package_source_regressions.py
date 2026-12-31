@@ -147,10 +147,11 @@ def test_aggregate_thread_locals_are_separate_per_thread():
     assert compile_and_run_owned_c(AGGREGATE_TLS).returncode == 0
 
 
-def test_thread_local_aggregate_rejects_an_address_initializer():
-    source = "int shared; static _Thread_local int *slots[2] = {&shared}; int *f(void) { return slots[0]; }"
-    with pytest.raises(BackendUnavailable, match="cannot hold an address"):
-        _object(source, MACOS)
+def test_thread_local_aggregate_holds_only_the_address_of_an_ordinary_object():
+    source = "%s int shared; static _Thread_local int *slots[2] = {&shared}; int *f(void) { return slots[0]; }"
+    assert _object(source % "", MACOS)
+    with pytest.raises(BackendUnavailable, match="TLS address"):  # Every thread has its own.
+        _object(source % "_Thread_local", MACOS)
 
 
 @on_macos

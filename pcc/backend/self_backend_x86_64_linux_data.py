@@ -30,6 +30,7 @@ _SUPPORTED_TLS_MODELS = frozenset({"default", "initialexec"})
 _SUPPORTED_TLS_PREFIX_WORDS = frozenset(
     {"external", "dso_local", "internal", "private", "local_unnamed_addr", "unnamed_addr", "weak_odr"}
 )
+_ARRAY_TYPE_RE = re.compile(r'(?:\[\d+ x )+(?:%"[^"]*"|[^"\]]+)\]+\s+')
 _NAMED_TYPE_RE = re.compile(r'%(?:"[^"]*"|\S+)\s+')
 _THREAD_LOCAL_PREFIX_RE = re.compile(r"\bthread_local(?:\([^()]*\))?")
 
@@ -43,6 +44,12 @@ def asm_symbol(name: str, module_symbols: PreparedModuleSymbols) -> str:
     if name in module_symbols.internal_symbols:
         return f"{module_symbols.internal_prefix}{name}"
     return assembly_symbol_name(name)
+
+
+def _initializer_symbol(name: str, module_symbols: PreparedModuleSymbols) -> str:
+    if name in module_symbols.thread_local_symbols:
+        raise BackendUnavailable("self-x86_64-linux cannot store a TLS address in a global initializer")
+    return asm_symbol(name, module_symbols)
 
 
 def emit_scalar_initializer(
@@ -64,18 +71,18 @@ def emit_scalar_initializer(
                 )
             return emit_scalar_initializer(ty, decoded, global_name, module_symbols)
         if init.startswith("gep0:"):
-            return [f"  .quad {asm_symbol(init.split(':', 1)[1], module_symbols)}"]
+            return [f"  .quad {_initializer_symbol(init.split(':', 1)[1], module_symbols)}"]
         if init.startswith("gepconst:"):
             base, offset_text = init.split(":", 2)[1:]
             offset = int(offset_text)
             suffix = "" if offset == 0 else f"+{offset}"
-            return [f"  .quad {asm_symbol(base, module_symbols)}{suffix}"]
+            return [f"  .quad {_initializer_symbol(base, module_symbols)}{suffix}"]
         if init.startswith("getelementptr"):
             base, offset = parse_constant_gep(init, type_context=module_symbols.type_context)
             suffix = "" if offset == 0 else f"+{offset}"
-            return [f"  .quad {asm_symbol(base, module_symbols)}{suffix}"]
+            return [f"  .quad {_initializer_symbol(base, module_symbols)}{suffix}"]
         if init.startswith("@"):
-            return [f"  .quad {asm_symbol(decode_global_name(init), module_symbols)}"]
+            return [f"  .quad {_initializer_symbol(decode_global_name(init), module_symbols)}"]
         if init.startswith("inttoptrconst:"):
             return [f"  .quad {int(init.split(':', 1)[1])}"]
         if init.startswith("inttoptr"):
@@ -283,8 +290,14 @@ def _tls_initializer_is_zero(global_: GlobalDef) -> bool:
     return False
 
 
+_ADDRESS_RE = re.compile(r"@|gep0:|gepconst:|(?:getelementptr|bitcast|inttoptr)\b")
+
+
 def _constant_tls_data(ty: TypeDesc, initializer: str) -> bool:
-    """The ordinary emitter can lay out these numbers and null pointers without relocations."""
+    """The ordinary emitter can lay out these numbers, null pointers and addresses of ordinary objects.
+
+    The static linker writes an address into the image that every thread copies.
+    """
     initializer = initializer.strip()
     if ty.is_array and ty.elem is not None and ty.count:
         fields, opening, closing = [ty.elem] * ty.count, "[", "]"
@@ -299,7 +312,7 @@ def _constant_tls_data(ty: TypeDesc, initializer: str) -> bool:
             is_hex_literal(initializer) or fp_bitcast_initializer_bits(initializer) is not None
             or re.fullmatch(r"-?[0-9]+(\.[0-9]*)?([eE][-+]?[0-9]+)?", initializer) is not None)
     else:
-        return ty.is_ptr and initializer == "null"
+        return ty.is_ptr and (initializer == "null" or _ADDRESS_RE.match(initializer) is not None)
     if initializer == "zeroinitializer":
         return True
     if not initializer.startswith(opening) or not initializer.endswith(closing):
@@ -311,7 +324,8 @@ def _constant_tls_data(ty: TypeDesc, initializer: str) -> bool:
         spelled = item.split()[0] if item.strip() else ""
         scalar = ("i" + str(field.width) if field.is_int else "ptr" if field.is_ptr
                   else {32: "float", 64: "double"}.get(field.width) if field.is_fp else None)
-        named = _NAMED_TYPE_RE.match(item.strip())  # Its definition is not known here; `field` has it.
+        # The definition of a named type is not known here; `field` has it.
+        named = (_ARRAY_TYPE_RE if field.is_array else _NAMED_TYPE_RE).match(item.strip())
         value = item.strip()[named.end():] if named is not None else strip_typed_initializer(item)
         if scalar is not None and spelled != scalar or not _constant_tls_data(field, value):
             return False
@@ -388,11 +402,10 @@ def validate_x86_tls_global(global_: GlobalDef) -> None:
         return
     if (global_.type.is_ptr or global_.type.is_struct or global_.type.is_array) and _tls_initializer_is_zero(global_):
         return
-    if (global_.type.is_fp or global_.type.is_struct or global_.type.is_array) and _constant_tls_data(
-            global_.type, global_.initializer):
+    if _constant_tls_data(global_.type, global_.initializer):
         return
     raise BackendUnavailable(
-        f"{_X86_TLS_DIAGNOSTIC_PREFIX} supports numbers, null pointers and "
+        f"{_X86_TLS_DIAGNOSTIC_PREFIX} supports numbers, addresses and "
         f"records of these for {global_.name!r}, got {global_.type.describe()} "
         f"initialized by {global_.initializer!r}"
     )

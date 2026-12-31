@@ -697,7 +697,7 @@ entry:
   ret ptr @flags
 }}
 '''
-    with pytest.raises(BackendUnavailable, match="numbers, null pointers and records of these"):
+    with pytest.raises(BackendUnavailable, match="numbers, addresses and records of these|store a TLS address"):
         emit_x86_64_linux_asm(source.strip())
 
 
@@ -797,7 +797,7 @@ entry:
     assert ".tdata" not in assembly and ".tbss" not in assembly
 
 
-def test_self_backend_x86_64_linux_rejects_unsupported_tls_storage_shapes():
+def test_self_backend_x86_64_linux_rejects_a_section_for_tls_storage():
     section_ir = r'''
 target triple = "x86_64-unknown-linux-gnu"
 @tls_value = thread_local global i32 7, section ".custom_tls", align 4
@@ -808,6 +808,11 @@ entry:
   ret i32 %value
 }
 '''.strip()
+    with pytest.raises(BackendUnavailable, match="does not support attributes"):
+        emit_x86_64_linux_asm(section_ir)
+
+
+def test_self_backend_x86_64_linux_puts_addresses_into_the_tls_template():
     aggregate_ir = r'''
 target triple = "x86_64-unknown-linux-gnu"
 @tls_target = global i32 1, align 4
@@ -818,13 +823,9 @@ entry:
   ret ptr @tls_value
 }
 '''.strip()
-
-    with pytest.raises(BackendUnavailable, match="does not support attributes"):
-        emit_x86_64_linux_asm(section_ir)
-    with pytest.raises(
-        BackendUnavailable, match="numbers, null pointers and records"
-    ):
-        emit_x86_64_linux_asm(aggregate_ir)
+    assembly = emit_x86_64_linux_asm(aggregate_ir)
+    assert '.section .tdata,"awT",@progbits' in assembly
+    assert "tls_value:\n  .quad tls_target\n  .quad 0\n" in assembly
 
 
 def test_self_backend_x86_64_linux_mangles_reserved_global_symbol_names():
