@@ -9277,7 +9277,7 @@
         "dcl.init.ref",
         "class.static.data"
       ],
-      "scope": "Reference members with default initializers, references to functions and static references. N4659 [class.mem], [class.base.init]/9, [dcl.init.ref], [class.static.data]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "scope": "Reference members with default initializers, references to functions and static references. N4659 [class.mem], [class.base.init]/9, [dcl.init.ref], [class.static.data]. The tests list the accepted and the rejected forms, each checked against a reference compiler, and the forms that stay diagnosed. A reference member of an aggregate binds to an object that std::move, a call or a conversion function names; one that would extend a temporary object stays diagnosed. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
       "tests": [
         "tests/cpp/test_cpp_bound_reference_members.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
         "tests/cpp/test_cpp_bound_reference_members.py::test_reference_compiler_returns_the_same_value",
@@ -9289,7 +9289,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:4fa7741149252462084e6ee883257742d3f4906653b18305608cd5a9462238ef",
+        "source_revision": "sha256:a43a988d3e82bca70d73360a093cf7d2ffc0da691d25713113df09751f5239ca",
         "sources": [
           {
             "path": "pcc/frontends/cpp/default_member_initializers.py",
@@ -9297,7 +9297,7 @@
           },
           {
             "path": "pcc/frontends/cpp/reference_members.py",
-            "sha256": "f98ad6768a37c83e95fc05596b3033c10975091f8a8db835127d3987c6e98797"
+            "sha256": "bf5a6b7ca2a2a429bcb9c345b7ea846b55493a2d594de1c46d0ba974edea7780"
           },
           {
             "path": "pcc/frontends/cpp/static_references.py",

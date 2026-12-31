@@ -7,7 +7,7 @@ import pytest
 from pcc.frontends.cpp import CppDiagnostic, CppParser
 from pcc.frontends.cpp.driver import preprocess_cpp
 from tests.cpp.darwin_execution import (
-    REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
+    RECORDER, REFERENCE_UNAVAILABLE, UNAVAILABLE, reference_rejects, run_owned_cpp, run_reference_cpp,
 )
 from tests.cpp.owned_execution import TRAPPING_LIBRARY, compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
@@ -122,6 +122,39 @@ int cpp_test_entry() {
   typed.r += 1;
   Typed<int>::shared += 3;
   return r * 5 + cell + row[0] + row[2] + typed.v;
+}
+'''),
+    ('aggregates-that-refer-to-objects', 532990659, r'''
+#include <utility>
+''' + RECORDER + r'''
+struct P { int v; P(int x) : v(x) {} P(P &&o) : v(o.v) { o.v = -1; } ~P() { printf("~%d ", v); } };
+struct Q : P { using P::P; int w = 3; };
+struct T { int a; };
+struct R { int n; P &&p; };
+struct Mixed { const P &p; T &&t; int &&i; int m; };
+struct Array { P &&p; T (&&items)[2]; };
+template <class U> struct Forwarded { U &&u; int k; };
+struct Gives { P &r; operator P &&() { return static_cast<P &&>(r); } };
+struct Both { T &r; operator T &&() const { return static_cast<T &&>(r); } operator int &() const { return r.a; } };
+struct Holds { T &&t; const int &i; Holds(Both b) : t(b), i(b) {} };
+struct List { T &&t; int &i; };
+P &&give(P &p) { return static_cast<P &&>(p); }
+struct Insert { template <class K> int operator()(const K &k) && { slot.v += k; return slot.v; } P &first; P &&slot; };
+template <class F> int apply(F &&f, int k) { return std::forward<F>(f)(k); }
+int cpp_test_entry() {
+  P p(1); Q q(2); T t{5}; int i = 7; T items[2] = {{1}, {2}};
+  R r{1, std::move(p)}; r.p.v = 11; R s{2, give(p)}; R base = {3, std::move(q)}; base.p.v++;
+  Mixed c{std::move(q), std::move(t), std::move(i), 4}; c.t.a++; c.i++;
+  Array array{std::move(q), std::move(items)}; array.items[1].a = 9;
+  Forwarded<P> moved{std::move(p), 8}; Forwarded<T &> kept{t, 9}; kept.u.a++;
+  R *heap = new R{6, std::move(p)}; heap->p.v++;
+  R several[2] = {{7, std::move(p)}, {8, std::move(q)}};
+  Gives gives{p}; R given{5, gives}; P taken(std::move(given.p));
+  printf("%d %d %d %d %d %d %d %d %d %d %d\n", p.v, q.v, t.a, i, items[1].a, s.p.v, moved.u.v, heap->p.v, several[1].p.v, c.p.v, taken.v);
+  delete heap;
+  Both both{t}; Holds holds(both); holds.t.a++; List list{both, both}; list.i++;
+  printf("%d %d %d\n", t.a, holds.i, apply(Insert{p, std::move(taken)}, 4));
+  return recorded();
 }
 '''),
 )
