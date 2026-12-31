@@ -13,7 +13,7 @@ def test_memoryview_retirement(tmp_path,threaded_pcc_runtime_archive):
     for _ in range(5):
         run=subprocess.run([binary,"1"],capture_output=True,text=True,timeout=30)
         assert (run.returncode,run.stdout,run.stderr)==(0,
-            "view tracked=1 collected=2 managed=0\nsubclass tracked=1 collected=2 exports=0\nconcurrent view release and scan passed\n","")
+            "view tracked=1 collected=2 managed=0\nsubclass tracked=1 collected=2 exports=0\nconcurrent view release and scan passed\nshared payload selected=2 surviving=1 exports=0\n","")
 
 
 @pytest.mark.pcc_gate(platforms=("linux",),machines=("x86_64","amd64"))

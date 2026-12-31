@@ -88,3 +88,8 @@ The certificate includes actual source mark/recheck and raw rearm,
 late weak frame, and physical disposal modules. The separate
 independent-certificate pytest case was not counted in the three
 source/kernel controls; its two checker steps were run directly.
+
+The [scalar memoryview preparation frame](gc-view-prepare-frame.md)
+instantiates the preparation run and node-word frame on a sequential
+roster of actual resolved storage rows. Source-array selection and the
+cross-callback same-heap witness remain separate obligations.
