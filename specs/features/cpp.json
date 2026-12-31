@@ -10821,6 +10821,41 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "cpp.templates.thread-local-members",
+      "title": "thread_local static data members of class templates",
+      "chapter_ids": [
+        "temp.static",
+        "basic.stc.thread"
+      ],
+      "scope": "Each unit that instantiates such a member defines the object, the function that a use calls and the guard of its initialization, and the linker keeps one of each. A thread runs the initialization once, before its first use of the object. A program of two units runs natively on macOS arm64. Inline thread_local variables stay diagnosed.",
+      "tests": [
+        "tests/cpp/test_cpp_instantiated_thread_objects.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
+        "tests/cpp/test_cpp_instantiated_thread_objects.py::test_reference_compiler_returns_the_same_value",
+        "tests/cpp/test_cpp_instantiated_thread_objects.py::test_programs_compile_to_stable_linux_artifacts"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ccf8b764285bb2c44bfe9246287d9b8b93e2d0a7f0442942a3c950f9e870edd5",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/local_static_objects.py",
+            "sha256": "6b07efdf3fc5507027771821b130193270c39755d64ba8c88d1b7fb940681943"
+          },
+          {
+            "path": "pcc/frontends/cpp/outside_members.py",
+            "sha256": "9c0512106628b6f80bfeec5c9f9aa1778b86fde6aae21c80fcce2b641bdcdbe5"
+          },
+          {
+            "path": "pcc/frontends/cpp/thread_objects.py",
+            "sha256": "85eb05ca814ac1cb7770dd8fc5b3abd15e7091f65722d275f2b4a6c7b4761dc3"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

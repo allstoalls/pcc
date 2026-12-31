@@ -122,6 +122,14 @@ def shared_once(parser, symbol, statements, coord):
     return _once(parser, guard, statements, coord)
 
 
+def thread_guard(parser, symbol, coord):
+    """The variable that tells whether this thread has initialized `symbol`, shared like the object."""
+    guard = "_ZGV" + _encoding(symbol)
+    parser.function_projection_names.add(guard)
+    _define_storage(parser, guard, "unsigned char", not symbol.internal_linkage, coord, thread=True)
+    return guard
+
+
 def _define_storage(parser, name, dtype, shared, coord, initializer=None, thread=False):
     declaration = parser._decl(name, dtype, coord)
     declaration.storage = ["extern" if shared else "static", *(["thread_local"] if thread else [])]

@@ -699,11 +699,14 @@ def _read(parser, instantiation, tokens, outside=None, declared=None):
 def _define_object(parser, symbol, instantiation, outside):
     """[temp.inst]/3: a use instantiates the initializer. Each unit that has one can define the object."""
     from pcc.frontends.cpp.static_data_members import has_inline_definitions
+    from pcc.frontends.cpp.thread_objects import instantiated
     symbol.used_before_definition = False
     if symbol.defined:
         return
-    dynamic = len(parser.dynamic_initializers)
+    dynamic, started = len(parser.dynamic_initializers), len(parser.thread_initializers)
     declaration = _read(parser, instantiation, outside.tokens, outside)
+    if symbol.thread_local:
+        instantiated(parser, symbol, started)
     statements = parser.dynamic_initializers[dynamic:]
     del parser.dynamic_initializers[dynamic:]
     if statements:

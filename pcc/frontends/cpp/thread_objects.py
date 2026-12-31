@@ -17,6 +17,12 @@ the declaration first initializes it. If that throws, the next time tries again.
 The system library runs the registered destructions when the thread ends, or
 before the static objects are destroyed ([basic.start.term]/2).
 
+Each unit that instantiates a static data member of a class template defines
+the object and its function, and the linker keeps one of each. The order of
+such an initialization is not specified ([basic.start.dynamic]/1), so the
+function runs only the code of its own object, under a guard that the units
+share.
+
 Explicit gaps: arrays of classes and inline variables.
 """
 from pcc.backend.self_backend_target_match import is_aarch64_apple_triple
@@ -68,8 +74,18 @@ def define(parser, symbol, initialize, gnu=False):
     if needed:
         symbol.thread_function = _function_name(symbol)
     if symbol.thread_function is not None:
-        parser.thread_functions.append((symbol, needed))
+        parser.thread_functions.append((symbol, needed, None))
     return result
+
+
+def instantiated(parser, symbol, before):
+    """`symbol`, whose definition has been instantiated, starts on its own and not with this unit's objects.
+
+    The code of the definition begins at the index `before` of the initializers.
+    """
+    if parser.thread_functions and parser.thread_functions[-1][0] is symbol:
+        parser.thread_functions[-1] = symbol, False, parser.thread_initializers[before:]
+        del parser.thread_initializers[before:]
 
 
 def destroy_at_exit(parser, statements, coord):
@@ -115,12 +131,20 @@ def functions(parser):
         function.storage = ["static"]
         result += [flag, c_ast.FuncDef(function, None, c_ast.Compound([body], coord), coord)]
         parser.function_projection_names.update((ready, enter))
-    for symbol, needed in parser.thread_functions:
+    for symbol, needed, own in parser.thread_functions:
         coord = symbol.coord
         function = parser._decl(symbol.thread_function, PointerType(unqualified(symbol.dtype)), coord)
         function.type = c_ast.FuncDecl(c_ast.ParamList([], coord), function.type, coord)
         function.storage = ["static"] if symbol.internal_linkage else []
+        if own is not None and not symbol.internal_linkage:
+            function.definition_linkage = "external_odr"
         statements = []
+        if own:
+            from pcc.frontends.cpp.local_static_objects import thread_guard
+            guard = thread_guard(parser, symbol, coord)
+            started = c_ast.Assignment("=", c_ast.ID(guard, coord), c_ast.Constant("int", "1", coord), coord)
+            statements.append(c_ast.If(c_ast.UnaryOp("!", c_ast.ID(guard, coord), coord),
+                                       c_ast.Compound([started, *own], coord), None, coord))
         if needed:
             statements.append(c_ast.FuncCall(c_ast.ID(enter, coord), c_ast.ExprList([], coord), coord))
             # [basic.start.dynamic]/6: an exception from an initializer terminates the program.
