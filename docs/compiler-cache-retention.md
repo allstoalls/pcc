@@ -1,5 +1,35 @@
 # Compiler cache retention
 
+## Every persistent cache
+
+"Checkout" says whether checkouts with equal inputs find each other's entries.
+"Limit" says what removes entries without being asked. `sweep` is
+`python -m pcc.tools.compiler_cache_retention sweep`, which nothing calls by
+itself. Directories without another root are below `~/.cache/pcc`.
+
+| Cache | Directory | Checkout | Limit |
+|---|---|---|---|
+| Finished steps of runtime modules ([`runtime_step_store.py`](../pcc/frontends/python/runtime_step_store.py)) | `runtime-steps` | shared | 6 GiB, least recently used |
+| The checkout's own runtime build: IR, objects, step records, archive ([`runtime_step_records.py`](../pcc/frontends/python/runtime_step_records.py)) | `pcc/runtime/build_owned` | own | none, goes with the worktree |
+| Module objects, exports, import answers ([`module_object_cache.py`](../pcc/frontends/python/module_object_cache.py)) | `module-objects` | shared for library modules, a program's own modules by path | 512 MiB, 8 per module |
+| Library images ([`pipeline_library_link.py`](../pcc/frontends/python/pipeline_library_link.py)) | `library-link` | own, the archive is named by path and times | 512 MiB |
+| Index of the runtime archive ([`pipeline_runtime_prelink.py`](../pcc/frontends/python/pipeline_runtime_prelink.py)) | `runtime-link` | own | 12 files |
+| Worker objects ([`direct_object_cache.py`](../pcc/frontends/python/direct_object_cache.py)), objects of the text route, frontend IR and module graphs | `self-backend-object-cache`, or the directory a bootstrap or Tune names | objects shared, frontend IR by path | 10 GiB and 30 days, only for compiles that name a cache identity |
+| IR of C and C++ units ([`c_evaluator.py`](../pcc/frontends/c/evaluator/c_evaluator.py)) | `compile-cache` | own for the host compiler, shared for one `pcc1` | none, `sweep` |
+| Executables of scripts ([`cli_shared_paths.py`](../pcc/driver/cli_shared_paths.py)) | `py-run-cache` | own | none, `sweep` |
+| Incremental Mach-O links, `scripts/pcc_link_macho.py` only | `macho-incremental-link` | shared | none, `sweep` |
+| Parser tables of the C frontend | `$TMPDIR/pcc-ply-cache` | shared, by a version that an edit of the grammar must raise | the system's |
+| Downloaded packages | `package-cache` | shared | none |
+| Test runtimes and self-host stages ([`runtime_build_cache.py`](../tests/runtime_build_cache.py)) | `test-artifacts` | own | none, `sweep` |
+| Measurement arms | `perf` or `PCC_PERF_HOME` | shared | none |
+| Gate programs | `vthread-1m`, `gc-longrun` | shared | none |
+
+A checkpoint of Stage1 or Stage2 and the compiled library of a wheel
+(`pcc/runtime/library/TARGET.pcl`) are inputs that a caller names or an
+installation carries. pcc does not write them on its own.
+
+## Objects and IR behind a cache identity
+
 The Python frontend IR cache and self-backend object cache share one bounded
 lifecycle. So do the objects that codegen workers keep in the `direct`
 directory of the object cache, and the graphs of modules in
@@ -104,6 +134,10 @@ object. An edit of a Python frontend file costs only the objects of modules
 whose IR it changes. Settings for linking, tests and cache limits are not in
 the key.
 
+A caller names the emitter in `PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY`. The key
+has no other name for it, so the value has to change with the emitter's
+sources: use `bootstrap_object_cache_identity()`.
+
 ## Module objects
 
 The host compiler and an installed `pcc1` also keep the object of every
@@ -136,7 +170,7 @@ copy. The counter `multi_frontend_kept_kernel_hits` of `--profile-json` says
 how many modules a compile took this way.
 
 One file there holds what the texts of all sources say about their imports,
-at most 4096 answers for each compiler and its settings. The passes that find
+at most 12288 answers for each compiler and its settings. The passes that find
 a program's modules scan and parse only the sources that are not in it.
 
 | Limit | Value |

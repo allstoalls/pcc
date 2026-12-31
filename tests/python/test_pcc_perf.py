@@ -737,6 +737,16 @@ def test_frontend_cache_identity_follows_the_compiler_not_the_runtime():
     assert PERF.frontend_cache_identity(changed_test) == base
 
 
+def test_object_cache_identity_names_the_arms_own_backend(monkeypatch, tmp_path):
+    # The worker's key has no other name for the emitter, so arms with
+    # different backends must not share one.
+    from pcc.driver import bootstrap_cache_identity
+
+    monkeypatch.setattr(bootstrap_cache_identity, "bootstrap_object_cache_identity", lambda root: root.name)
+    assert PERF.object_cache_identity(tmp_path / "base") == "pcc-perf-base"
+    assert PERF.object_cache_identity(tmp_path / "trial") == "pcc-perf-trial"
+
+
 def test_counted_runs_parse_darwin_and_linux_counters():
     darwin = ("        0.31 real         0.25 user         0.02 sys\n"
               "             9962257  instructions retired\n"

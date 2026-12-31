@@ -508,6 +508,8 @@ def build(name: str, timeout: int, max_tree_rss: int,
         PCC_THREADS="1", PCC_REFCOUNT_KIND="atomic", PCC_RUNTIME_BUILD_JOBS="6",
         PCC_NO_AUTO_PCC1="1", PYTHONPATH=str(arm / "source"),
         PCC_PERF_HOME=str(HOME),
+        # A base and its control are two builds, never one build used twice.
+        PCC_RUNTIME_STEP_CACHE_DIR="off",
     )
     os.environ.update(environment)
     reserve_flag = ("--linux-physical-preflight-reserve-bytes" if sys.platform.startswith("linux")
@@ -541,6 +543,19 @@ def frontend_cache_identity(files: dict) -> str:
         if relative.startswith("pcc/") and not relative.startswith("pcc/runtime/py/"):
             digest.update(relative.encode() + b"\0" + files[relative].encode() + b"\0")
     return "pcc-perf-frontend-" + digest.hexdigest()[:32]
+
+
+def object_cache_identity(source: Path) -> str:
+    """The object cache's namespace for an arm: its sealed emitter files.
+
+    A codegen worker names an object by its input and this identity alone
+    (direct_object_cache). With one name for all arms, an arm that changes
+    the backend took the objects of an arm built before it and measured the
+    old code.
+    """
+    from pcc.driver.bootstrap_cache_identity import bootstrap_object_cache_identity
+
+    return "pcc-perf-" + bootstrap_object_cache_identity(source)
 
 
 def build_child(arm: Path) -> int:
@@ -592,9 +607,8 @@ def build_child(arm: Path) -> int:
         PCC_THREADED_RUNTIME_ARCHIVE=str(program_runtime),
         PCC_NO_AUTO_PCC1="1", PCC_TEST_NO_NATIVE_PROVISIONING="1",
         # The application's modules are identical between arms that differ
-        # only in the runtime: reuse their objects (keyed by emitted IR and
-        # the emitter's own source identity).
-        PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY="pcc-perf",
+        # only in the runtime: reuse their objects.
+        PCC_SELF_BACKEND_OBJECT_CACHE_IDENTITY=object_cache_identity(source),
         PCC_SELF_BACKEND_OBJECT_CACHE_DIR=str(HOME / "object-cache"),
         # The frontend IR cache otherwise falls back to the object cache's
         # fixed identity; see frontend_cache_identity.
