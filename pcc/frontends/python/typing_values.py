@@ -31,11 +31,13 @@ module that names get_overloads or clear_overloads
 
 from __future__ import annotations
 
+from pcc.frontends.python.builtin_function_values import module_bound_names
+from pcc.frontends.python.class_body_statements import is_run_function
 from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value, _py_ast_node_replace
 from pcc.frontends.python.type_parameter_names import typing_value
 from pcc.frontends.python.py_ast import (
     Arg, Assign, Attr, BoolLit, BoolType, Call, ClassDef, ClassType, Delete, DynType, ExceptHandler, For, FuncDef,
-    If, Import, ImportFrom, ListExpr, Module, Name, StrLit, StrType, Subscript, TupleExpr, Type,
+    Global, If, Import, ImportFrom, ListExpr, Module, Name, Nonlocal, StrLit, StrType, Subscript, TupleExpr, Type,
 )
 
 _DYN = DynType(name="dyn")
@@ -285,13 +287,72 @@ def _find_uses(node, uses) -> None:
     _walk(node, uses, _find_uses)
 
 
+class _Scope:
+    """What the names of a module or a function mean: ``typing`` has those that only its imports among the
+    statements bind, ``other`` those that something else binds."""
+
+    def __init__(self, body, parameters=()):
+        self.body, self.parameters = body, parameters
+        self.names, self.modules = {}, set()
+        self.other = None
+
+    def find(self) -> None:
+        found = _Uses()
+        others = []
+        for statement in self.body:
+            if isinstance(statement, ImportFrom) and statement.module == "typing" and not statement.level:
+                _find_imports(statement, found)
+            elif isinstance(statement, Import) and statement.names[0][0] == "typing" and len(statement.names) == 1:
+                _find_imports(statement, found)
+            else:
+                others.append(statement)
+        self.names, self.modules = found.names, found.modules
+        self.other = module_bound_names(others)
+        self.other.update(self.parameters)
+        for statement in others:
+            if isinstance(statement, (Global, Nonlocal)):
+                self.other.difference_update(statement.names)
+
+    def type_checking(self, node):
+        """Whether an expression is typing.TYPE_CHECKING, None if another scope has the name."""
+        if self.other is None:
+            self.find()
+        owner = node.obj if isinstance(node, Attr) else node
+        if owner.ident in self.other:
+            return False
+        if isinstance(node, Attr):
+            if owner.ident in self.modules:
+                return node.name == _TYPE_CHECKING
+            return False if owner.ident in self.names else None
+        if owner.ident in self.names:
+            return self.names[owner.ident] == _TYPE_CHECKING
+        return False if owner.ident in self.modules else None
+
+
 class _Rewrite:
-    def __init__(self, uses):
+    def __init__(self, uses, body=()):
         self.uses = uses
+        self.scopes = [_Scope(body)]  # The module and the functions around a node.
         self.values = {}  # local name -> the global to read instead
         self.fetched = {}  # local names that their import fetches
         self.imports = {}  # owned module -> its (name, alias) pairs
         self.reads_module = False
+        # The names that the code of a class body binds, while the node is in a class body that runs as a function: a
+        # name there can come from the namespace of the class, and the lowerings of typing do not know it.
+        self.class_code = None
+
+    def is_type_checking(self, node) -> bool:
+        """Whether an expression in the code of a class body is typing.TYPE_CHECKING."""
+        if self.class_code is None or not (isinstance(node, Name) or (
+                isinstance(node, Attr) and isinstance(node.obj, Name))):
+            return False
+        if (node.obj if isinstance(node, Attr) else node).ident in self.class_code:
+            return False
+        for scope in reversed(self.scopes):
+            found = scope.type_checking(node)
+            if found is not None:
+                return found
+        return False
 
     def want(self, name: str, local: str) -> str:
         owner = VALUE_MODULES.get(name) or _FUNCTION_MODULES[name]
@@ -357,6 +418,8 @@ class _Rewrite:
             return self.nodes(node)
         if node is None or isinstance(node, (str, int, float, bool, bytes, Type)):
             return node
+        if self.is_type_checking(node):
+            return BoolLit(node.span, BoolType(name="bool"), False)
         if isinstance(node, Name):
             local = self.values.get(node.ident)
             if local is None:
@@ -397,7 +460,8 @@ class _Rewrite:
                 changes["kwargs"] = self.node(node.kwargs) + (("_module", Name(node.span, _DYN, "__name__")),)
                 if node.operand_order:
                     changes["operand_order"] = tuple(node.operand_order) + (("kw", len(node.kwargs)),)
-        elif isinstance(node, If) and _typing_name(node.cond, self.uses) == _TYPE_CHECKING:
+        elif (isinstance(node, If) and self.class_code is None
+                and _typing_name(node.cond, self.uses) == _TYPE_CHECKING):
             changes["cond"] = node.cond
         elif isinstance(node, (FuncDef, ClassDef)):
             decorators = node.decorators
@@ -409,6 +473,19 @@ class _Rewrite:
                 else:
                     decorators = node.decorators
             changes["decorators"] = self.kept(decorators, _is_compile_time_decorator)
+            if isinstance(node, FuncDef):
+                outside = self.class_code
+                self.class_code = None
+                if is_run_function(node):
+                    inside = _Uses()
+                    _find_uses(node.body, inside)
+                    self.class_code = inside.bound
+                else:
+                    self.scopes.append(_Scope(node.body, [arg.name for arg in node.args]))
+                changes["body"] = self.node(node.body)
+                if self.class_code is None:
+                    self.scopes.pop()
+                self.class_code = outside
         elif isinstance(node, Assign) and self.is_type_alias(node.annotation):
             changes["annotation"] = None
         changed = "annotation" in changes
@@ -527,7 +604,7 @@ def lower_typing_values(module: Module) -> Module:
     if "overload" in uses.names.values() or "final" in uses.names.values() or uses.modules:
         _find_decorator_readers(module.body, uses)
     _find_uses(module.body, uses)
-    rewrite = _Rewrite(uses)
+    rewrite = _Rewrite(uses, module.body)
     for local, name in uses.names.items():
         if name not in VALUE_MODULES:
             continue

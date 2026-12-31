@@ -14,6 +14,7 @@ from tests.python.owned_regression_support import assert_owned_program, explicit
 
 
 PROGRAM = """from __future__ import annotations
+import collections
 import typing as T
 from typing import TYPE_CHECKING as checking
 
@@ -44,9 +45,38 @@ def runtime(T):
         return 42
     return -1
 
+def made(base):
+    # The base is known only when the statement runs, so that every name of the body is looked up then.
+    class Made(getattr(collections, base)):
+        if T.TYPE_CHECKING:
+            def missing(self):
+                raise AssertionError("unreachable")
+        else:
+            selected = "made"
+        if checking:
+            selected = "type"
+        for guard in (T.TYPE_CHECKING, checking):
+            assert guard is False
+    return Made
+
+def nested(base):
+    from typing import TYPE_CHECKING as inner
+    import typing as T
+    class Outer:
+        def make(self, checking):
+            class Made(getattr(collections, base)):
+                # Here checking is the parameter of make, and T and inner belong to nested.
+                selected = "parameter" if checking else "none"
+                if T.TYPE_CHECKING or inner:
+                    selected = "type"
+            return Made
+    return Outer().make(True)
+
 def main():
     print(Choice.selected, hasattr(Choice, "missing"))
     print(Local.answer, runtime(Enabled))
+    print(made("OrderedDict").selected, hasattr(made("OrderedDict"), "missing"))
+    print(nested("OrderedDict").selected)
 
 main()
 """
@@ -118,6 +148,6 @@ def test_class_typing_guards_match_cpython(
 ):
     mode = request.node.callspec.params["python_program_compiler"]
     assert_owned_program(
-        PROGRAM, "class False\napplication 42\n", tmp_path,
+        PROGRAM, "class False\napplication 42\nmade False\nparameter\n", tmp_path,
         python_program_compiler, mode, explicit_owned_runtime, capfd, provenance_probe="2",
     )

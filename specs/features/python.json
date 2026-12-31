@@ -5061,6 +5061,30 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.typing.type-checking-in-class-code",
+      "title": "TYPE_CHECKING in the body of a class with a computed base",
+      "chapter_ids": [
+        "library.typing-type-checking"
+      ],
+      "scope": "The body of a class statement whose base is an expression runs as a function of its own, where a name is looked up in the class namespace first. An if statement on typing.TYPE_CHECKING, by name, alias or module attribute, takes its false branch there as it does in every other scope. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/python/test_class_type_checking_guard.py::test_class_typing_guards_match_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:de665c762b7a2f3bda1caf38163d2911f977db94cd7bff1d89ca040a659ff3b1",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/typing_values.py",
+            "sha256": "2b95b5a1f1f15cd60cfae5565ea100ea45e3b3fdafface27b4ea613a59f98b22"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {
