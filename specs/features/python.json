@@ -576,7 +576,7 @@
         "tests/python/test_unicode_identifiers.py::test_identifier_properties_match_cpython_across_unicode",
         "tests/python/test_unicode_identifiers.py::test_normalization_matches_cpython_decompositions_and_combinations",
         "tests/python/test_unicode_identifiers.py::test_normalization_does_not_create_soft_keywords",
-        "tests/python/test_unicode_identifiers.py::test_unicode_identifier_programs_match_cpython_on_five_collectors"
+        "tests/python/test_unicode_identifiers.py::test_unicode_identifier_programs_match_cpython"
       ],
       "diagnostics": [],
       "evidence": [],
@@ -1247,26 +1247,26 @@
         "stdtypes.generic-alias",
         "stdtypes.union"
       ],
-      "scope": "Subscripting list, tuple, dict, set or type builds types.GenericAlias with __origin__, __args__ and __parameters__ (the type variables of the arguments in order of first appearance, also inside nested aliases); subscripting an alias with parameters substitutes them (list[T][int], dict[T, list[U]][str, float]) and raises CPython's TypeError for an alias without parameters and for a wrong count; X | Y over types and None builds the union type (typing.Union in 3.15) with order-insensitive equality, duplicate collapse and isinstance/issubclass support. pcc/stdlib/types.py implements both; the runtime imports it on first use and the dependency scan includes it for builtin generic subscripts. Host-pcc0 native program differential against CPython is present; full-feature and native-pcc1 acceptance are unrecorded.",
+      "scope": "Subscripting list, tuple, dict, set or type builds types.GenericAlias with __origin__, __args__ and __parameters__ (the type variables of the arguments in order of first appearance, also inside nested aliases); subscripting an alias with parameters substitutes them (list[T][int], dict[T, list[U]][str, float]) and raises CPython's TypeError for an alias without parameters and for a wrong count; X | Y over types and None builds the union type (typing.Union in 3.15) with order-insensitive equality, duplicate collapse and isinstance/issubclass support. pcc/stdlib/_pcc_type_alias.py implements both; the runtime imports it on first use and the dependency scan includes it for builtin generic subscripts. Host-pcc0 native program differential against CPython is present; full-feature and native-pcc1 acceptance are unrecorded.",
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:bf6d2b7e21ee80eb82b2770436a7126fd3865f31797229bc633b681b3cc7c7f9",
+        "source_revision": "sha256:d006d2a5ca67ee4ea4e89ae63a86a40bed1337bbfa15787cfb2be1fe9514f150",
         "sources": [
           {
             "path": "pcc/frontends/python/pipeline_import_scan.py",
-            "sha256": "33175f4737424730a96e3431888f3389e32e5bdd879b5ee019c98332e39d894c"
+            "sha256": "be4b69986e8a31fd3c89c5572b6b7cceffdb607b7acf6c4b9737571b31ea5fc5"
           },
           {
             "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
-            "sha256": "191c37b079efb7329d0103bc055874c168fdfc57a86554afc7d9428cd9b43727"
+            "sha256": "18985d5311bd89df2a8e2ea556e4a78c386613ed83cd80406c13b8f0b1751370"
           },
           {
             "path": "pcc/runtime/py/py_protocol_runtime.py",
-            "sha256": "905cb67ae44eff787dcf0fafa7b7b4e331e724c84d2aaec3139f70b0fec31cb2"
+            "sha256": "1770b0cc5fedeed80499487a9692f6f243980000eea5725bfbc15c75ae0b20d4"
           },
           {
             "path": "pcc/stdlib/_pcc_type_alias.py",
-            "sha256": "c400a88523d566fa1083ad195732f8330ad7d37a3ed79e1e428e3d076fa5c06c"
+            "sha256": "e94743a35dede62e2890bcb4e25e9206c3572543ac9cca1d8abf4ebdb9bfcfdf"
           },
           {
             "path": "pcc/stdlib/types.py",
@@ -1277,7 +1277,7 @@
       "acceptance": [],
       "tests": [
         "tests/python/test_native_generic_alias.py::test_generic_alias_program_matches_cpython",
-        "tests/python/test_native_generic_alias.py::test_builtin_generic_subscript_brings_in_the_types_module",
+        "tests/python/test_native_generic_alias.py::test_builtin_generic_subscript_brings_in_its_class",
         "tests/python/test_typing_generic_runtime.py",
         "tests/python/test_native_generic_alias.py::test_alias_parameter_discovery_is_lazy_retriable_and_identity_based"
       ],
@@ -2258,7 +2258,7 @@
       },
       "acceptance": [],
       "tests": [
-        "tests/python/test_native_str_case_methods.py::test_frozen_uppercase_ranges_match_cpython",
+        "tests/python/test_native_str_case_methods.py::test_frozen_case_ranges_match_cpython",
         "tests/python/test_native_str_case_methods.py::test_unicode_upper_matches_cpython",
         "tests/python/test_stable_borrowed_operands.py::test_stable_borrowed_unicode_upper_contract_all_collectors"
       ],
@@ -2501,7 +2501,7 @@
       "tests": [
         "tests/python/test_capi_mutex.py::test_owned_mutex_extension",
         "tests/python/test_capi_mutex.py::test_cpython_mutex_reference",
-        "tests/python/test_capi_thread_attach.py::test_gilstate_attaches_and_save_thread_detaches_on_five_collectors"
+        "tests/python/test_capi_thread_attach.py::test_gilstate_attaches_and_save_thread_detaches"
       ],
       "diagnostics": [],
       "evidence": []
@@ -2816,7 +2816,7 @@
       "tests": [
         "tests/python/test_slot_call_copy_producers.py::test_copy_native_control_reference",
         "tests/python/test_slot_call_copy_producers.py::test_copy_native_control_emits_owned_ir",
-        "tests/python/test_slot_call_copy_producers.py::test_copy_native_five_gc"
+        "tests/python/test_slot_call_copy_producers.py::test_copy_native"
       ],
       "diagnostics": [],
       "evidence": []

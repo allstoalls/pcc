@@ -1,10 +1,12 @@
 """Metadata contracts; synthetic outcomes never enter the public passed baseline."""
 from __future__ import annotations
 
+import ast
 import copy
 import hashlib
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -319,6 +321,57 @@ def test_existing_cpython_runner_results_are_not_silently_reinterpreted():
 def test_committed_language_ledgers_validate():
     for path in (ROOT / "specs/features").glob("*.json"):
         ledger.validate_ledger(json.loads(path.read_text()))
+
+
+def defined_tests(path):
+    """Dotted names of the functions, classes and methods that pytest can address."""
+    def visit(body, prefix):
+        for node in body:
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                yield prefix + node.name
+                if isinstance(node, ast.ClassDef):
+                    yield from visit(node.body, prefix + node.name + "::")
+            elif isinstance(node, (ast.If, ast.Try, ast.With)):
+                for part in ("body", "orelse", "finalbody"):
+                    yield from visit(getattr(node, part, []), prefix)
+                for handler in getattr(node, "handlers", []):
+                    yield from visit(handler.body, prefix)
+    return set(visit(ast.parse(path.read_text(encoding="utf-8")).body, ""))
+
+
+def missing_references(references, root=ROOT):
+    defined = {}
+    for reference in sorted(set(references)):
+        # Parameter IDs vary with the platform, and @ names a reference group.
+        module, _, name = re.split(r"[\[@]", reference, maxsplit=1)[0].partition("::")
+        if module not in defined:
+            path = root / module
+            defined[module] = defined_tests(path) if path.is_file() else None
+        if defined[module] is None or name and name not in defined[module]:
+            yield reference
+
+
+def test_committed_test_references_exist():
+    missing = {}
+    for path in sorted((ROOT / "specs/features").glob("*.json")):
+        for feature in json.loads(path.read_text(encoding="utf-8"))["features"]:
+            stale = list(missing_references(feature["tests"]))
+            if stale:
+                missing[f"{path.name}: {feature['id']}"] = stale
+    assert not missing
+
+
+def test_missing_references_are_found(tmp_path):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests/test_a.py").write_text(
+        "if True:\n    def test_gated(): pass\n"
+        "def test_one():\n    def test_inner(): pass\n"
+        "class TestGroup:\n    def test_two(self): pass\n")
+    valid = ["tests/test_a.py", "tests/test_a.py::test_gated", "tests/test_a.py::test_one[a::b[0]]",
+             "tests/test_a.py::test_one@group", "tests/test_a.py::TestGroup::test_two"]
+    stale = ["tests/test_a.py::test_inner", "tests/test_a.py::test_renamed[a]", "tests/test_a.py::test_two",
+             "tests/test_gone.py", "tests/test_gone.py::test_one"]
+    assert list(missing_references(valid + stale, tmp_path)) == sorted(stale)
 
 
 def test_failed_unit_cannot_be_labeled_passed():

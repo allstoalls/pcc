@@ -42,6 +42,10 @@ and source {path, sha256}, and message_only source-bound gaps. Each explicit
 unsupported row needs a stable code or a mapped message-only boundary. Generic
 syntax diagnostics do not substitute for a feature-specific unsupported error.
 
+Every test file and test name in `tests` must exist. A change that renames or removes
+a test updates the rows that name it. `tests/test_language_feature_ledger.py` checks
+this without looking at parameter IDs.
+
 ### Explicit implementation and acceptance (additive schema-1 extension)
 
 An explicit feature replaces the deprecated top-level `status` with:

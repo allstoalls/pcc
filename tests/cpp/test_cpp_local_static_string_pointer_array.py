@@ -26,6 +26,17 @@ def test_local_static_string_pointer_array_is_a_constant_initializer():
     assert "@llvm.global_ctors" not in ir
 
 
+@pytest.mark.parametrize("declaration", [
+    "static const char* a[]={text,0};",
+    "static const char* a[1];",
+    'static const char* a[1][2]={{"a",0}};',
+])
+def test_other_local_static_pointer_arrays_compile(declaration):
+    units = (("static-strings.cpp", "int cpp_test_entry(){return 0;}int f(const char* text){" + declaration
+              + "return a[0]==0;}"),)
+    assert compile_host_cpp(units) == compile_host_cpp(units)
+
+
 @pytest.mark.integration
 @pytest.mark.pcc_gate(platforms=("linux",), machines=("x86_64", "amd64"))
 def test_local_static_string_pointer_array_matches_explicit_cpp17(tmp_path):

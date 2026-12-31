@@ -1,12 +1,12 @@
-"""Original tests of unnamed unscoped member enums of class templates.
+"""Original tests of member enums of class templates.
 
 N4659 [dcl.enum]/2-5, [class.mem], [temp.dep.constexpr]/2 (an enumerator of
 the current instantiation is value-dependent when its initializer is),
 [temp.inst]/1 and [basic.lookup.qual]. Each specialization builds its own
 enum with the ordinary owner (values, implicit successors, fixed or selected
 underlying type); member bodies, array bounds, member access and
-`S<N>::K` name that specialization's enumerators. Named and scoped member
-enums and enum object declarators stay explicit capability boundaries.
+`S<N>::K` name that specialization's enumerators. A member enum that is defined
+outside its template ([temp.mem.enum]) stays an explicit capability boundary.
 """
 import os
 import shutil
@@ -40,6 +40,12 @@ PROGRAMS = {
         "template<int N> struct P{enum:unsigned char{K=N}; int f(){return K;}};int main(){P<42> p;return p.f();}",
     "nondependent-enumerator":
         "template<int N> struct P{enum{K=42}; int f(){return K;}};int main(){P<1> p;return p.f();}",
+    "named-member-enum":
+        "template<int N> struct P{enum E{K=N,L};E e;};int main(){P<20> p;p.e=P<20>::L;return p.e+P<20>::K+1;}",
+    "scoped-member-enum":
+        "template<int N> struct P{enum class E{K=N};};int main(){return static_cast<int>(P<42>::E::K);}",
+    "enum-object-declarator":
+        "template<int N> struct P{enum{K=N} k;};int main(){P<42> p;p.k=P<42>::K;return p.k;}",
 }
 INVALID = {
     "duplicate-enumerator": ("template<int N> struct P{enum{K=1,K=2};};", "cpp.redeclaration"),
@@ -53,6 +59,14 @@ INVALID = {
          "cpp.enum-value-range"),
     "private-enumerator-outside": ("template<int N> class P{enum{K=N};};int main(){return P<1>::K;}",
                                    "cpp.member-access"),
+}
+GAPS = {
+    "definition-outside-the-template":
+        ("template<int N> struct P{enum E:int;E e;};template<int N> enum P<N>::E:int{K=N};",
+         "cpp.unsupported.template-id-declarators"),
+    "explicit-specialization":
+        ("template<int N> struct P{enum E:int;E e;};template<> enum P<3>::E:int{K=7};",
+         "cpp.unsupported.template-id-declarators"),
 }
 
 
@@ -79,6 +93,14 @@ def test_each_specialization_folds_its_own_enumerator_value():
 @pytest.mark.parametrize("name", INVALID)
 def test_invalid_class_template_enum_originals_are_ordinary_errors(name):
     source, code = INVALID[name]
+    with pytest.raises(CppDiagnostic) as caught:
+        lower(source)
+    assert caught.value.code == code
+
+
+@pytest.mark.parametrize("name", GAPS)
+def test_definitions_outside_the_template_keep_their_capability_code(name):
+    source, code = GAPS[name]
     with pytest.raises(CppDiagnostic) as caught:
         lower(source)
     assert caught.value.code == code
@@ -113,9 +135,9 @@ def test_class_template_enum_originals_execute_against_explicit_cpp17_reference(
 
 
 @pytest.mark.integration
-@pytest.mark.parametrize("name", INVALID)
+@pytest.mark.parametrize("name", [*INVALID, *GAPS])
 def test_explicit_reference_rejects_invalid_and_accepts_gap_originals(name, tmp_path):
-    source = INVALID[name][0]
+    source = {**INVALID, **GAPS}[name][0]
     unit = tmp_path / "original.cpp"
     unit.write_text(source)
     result = subprocess.run([oracle(), "-std=c++17", "-pedantic-errors", "-fsyntax-only", str(unit)],

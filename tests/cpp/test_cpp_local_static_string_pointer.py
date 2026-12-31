@@ -47,6 +47,13 @@ def test_local_static_pointer_persists_against_explicit_cpp17(tmp_path, source):
     assert_exact(run_executable(reference), expected)
 
 
+@pytest.mark.parametrize("initializer", ["", "= text", '{ "text" }', "= {}", "={text}"])
+def test_other_initializers_of_a_static_pointer_compile(initializer):
+    units = (("static-pointer.cpp", "int cpp_test_entry(){return 0;}int f(const char* text){static const char* p"
+              + initializer + ";return p==0;}"),)
+    assert compile_host_cpp(units) == compile_host_cpp(units)
+
+
 @pytest.mark.parametrize("initializer", ['={{"text"}}', '={"a","b"}'])
 def test_invalid_initializers_of_a_static_pointer_are_rejected(initializer):
     with pytest.raises(CppDiagnostic) as error:

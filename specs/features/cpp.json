@@ -2509,7 +2509,7 @@
       "scope": "Only inputs routed to cpp.unsupported.class-assignment in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
       "status": "explicitly_unimplemented",
       "tests": [
-        "tests/cpp/test_cpp_scalar_array_members.py::test_scalar_array_member_invalid_inputs_and_remaining_gaps[class-copy-assignment-separated-declarations]"
+        "tests/cpp/test_cpp_explicit_assignment.py::test_explicit_assignment_boundaries"
       ],
       "diagnostics": [
         "cpp.unsupported.class-assignment"
@@ -3377,25 +3377,25 @@
         "dcl.enum",
         "basic.link"
       ],
-      "scope": "Standalone unscoped enum definitions introduce enumerators into their namespace and retain a distinct type per definition. Fixed underlying types and computed values follow the named enum rules. Public signatures and mangling of these unnamed types remain unsupported.",
+      "scope": "Standalone unscoped enum definitions introduce enumerators into their namespace and retain a distinct type per definition. Fixed underlying types and computed values follow the named enum rules. The types have no linkage: a function that takes one gets a name that numbers the type within its unit.",
       "tests": [
         "tests/cpp/test_cpp_enum_model.py::test_namespace_anonymous_enums_publish_only_their_enumerators",
-        "tests/cpp/test_cpp_anonymous_class_enums.py::test_namespace_enum_has_no_invented_abi_name",
+        "tests/cpp/test_cpp_anonymous_class_enums.py::test_unnamed_namespace_enums_have_distinct_names_without_linkage",
         "tests/cpp/test_cpp_enum_semantics.py::test_namespace_enum_compilation_is_deterministic_and_owned[anonymous-enum-identity]"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:848e640f5e815dc7a6a02b9a1f4bb64d557c5a3de0b503813f2f540e7482d083",
+        "source_revision": "sha256:d8ebfc1aef98a7d7159555096978d793a1f51673beccca41ad4148902ebcd53e",
         "sources": [
           {
             "path": "pcc/frontends/cpp/enums.py",
-            "sha256": "7d386311267e75dc3f3a6459bc693003ebfb02c905bd3795b304ee6ab2a91bf9"
+            "sha256": "926d671bd662c4cc6e389e65f626ed44ba3c9581b4a7347864c70c46549f7f65"
           },
           {
             "path": "pcc/frontends/cpp/types.py",
-            "sha256": "7aec3c84a457938a8f115e940c82da2ca8b7512f47a16c15cb749490435e3c11"
+            "sha256": "80b829416182c05ab0a82d355857843c806f4631c92fdff148f91c9f8ad4c382"
           }
         ]
       }
@@ -3650,14 +3650,14 @@
         "class.base.init",
         "class.dtor"
       ],
-      "scope": "A dynamic single base is the Itanium primary base: the derived class shares its table pointer at offset 0 and its table holds the base entries with this class's final overriders in place, then its new virtual functions. Same-signature members override implicitly or with override/final, including destructors; overriding a final member, a different non-covariant return, a static overrider and override without an overridden member are ordinary errors. Covariant class pointer/reference returns need no adjustment at offset 0. Abstractness follows the final overriders. Declared constructors, and the implicitly declared or first-declaration defaulted default constructor of a non-template class, store the class table after base construction and before members; value-initialization zero-initializes the object before that constructor runs; every polymorphic destructor stores it on entry ([class.cdtor]/4). Unqualified and explicit destructor calls load the final overrider; qualified calls are direct. An empty non-dynamic base may sit under a new table pointer. Implicit or defaulted virtual destructors, implicit or defaulted constructors of class-template specializations or over a base with a user constructor, eager per-unit tables (an out-of-line virtual function must be defined in some linked unit even when no object is created), slicing copies, a nonempty non-dynamic base under a new table pointer and tail-padding reuse remain explicit gaps. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "A dynamic single base is the Itanium primary base: the derived class shares its table pointer at offset 0 and its table holds the base entries with this class's final overriders in place, then its new virtual functions. Same-signature members override implicitly or with override/final, including destructors; overriding a final member, a different non-covariant return, a static overrider and override without an overridden member are ordinary errors. Covariant class pointer/reference returns need no adjustment at offset 0. Abstractness follows the final overriders. Declared constructors, and implicitly declared or defaulted default constructors, also of class-template specializations and over a base with a user constructor, store the class table after base construction and before members; value-initialization zero-initializes the object before that constructor runs; every polymorphic destructor stores it on entry ([class.cdtor]/4). Unqualified and explicit destructor calls load the final overrider; qualified calls are direct. A non-dynamic base, empty or not, may sit under a new table pointer. Implicit and defaulted virtual destructors, copies of the base part of a derived object and members in the tail padding of the base are included. Only a unit that creates an object needs the definitions of the virtual functions. Several and virtual bases are outside this row. A covariant result whose base lies at another address remains cpp.unsupported.virtual-functions. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_polymorphic_inheritance.py::test_polymorphic_inheritance_originals_lower_to_ir",
         "tests/cpp/test_cpp_polymorphic_inheritance.py::test_derived_table_extends_the_primary_base_table_in_place",
         "tests/cpp/test_cpp_polymorphic_inheritance.py::test_construction_and_destruction_store_the_class_table",
         "tests/cpp/test_cpp_polymorphic_inheritance.py::test_unqualified_calls_and_explicit_destruction_load_the_final_overrider",
         "tests/cpp/test_cpp_polymorphic_inheritance.py::test_invalid_overriding_originals_are_ordinary_errors",
-        "tests/cpp/test_cpp_polymorphic_inheritance.py::test_unmodeled_polymorphic_shapes_keep_an_explicit_capability_code",
+        "tests/cpp/test_cpp_multiple_inheritance.py::test_unimplemented_parts_stay_diagnosed",
         "tests/cpp/test_cpp_polymorphic_inheritance.py::test_polymorphic_originals_execute_against_explicit_cpp17_reference",
         "tests/cpp/test_cpp_polymorphic_inheritance.py::test_explicit_reference_rejects_invalid_and_accepts_gap_originals",
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_former_rows_declare_an_implicit_constructor",
@@ -3666,54 +3666,53 @@
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_only_objects_need_the_virtual_definitions",
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_polymorphic_classes_without_user_constructors_compile_to_stable_artifacts",
         "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_polymorphic_classes_without_user_constructors_execute_against_real_cpp17_reference",
-        "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_the_implicit_constructor_stores_the_table_pointer_in_its_c1",
-        "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_remaining_constructor_shapes_stay_explicit"
+        "tests/cpp/test_cpp_implicit_polymorphic_constructors.py::test_the_implicit_constructor_stores_the_table_pointer_in_its_c1"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:5cb2c689e591a2cb4cb7ab41627efbc122236910353fc80c9e27fa362da14f5e",
+        "source_revision": "sha256:dd7b26dee8fbcd7a1d55df94ac029b15a058fead0fbe7bb3de3ed26290e5eec1",
         "sources": [
           {
             "path": "pcc/frontends/cpp/allocation.py",
-            "sha256": "3c4754b9de150da60f28b20014106b1dffd5a48dbd414b5845d86748205f6f18"
+            "sha256": "d861f3921428104ac1db7a82ff92c5931f3ceda58c9e4ab2475241aca7b6bd01"
           },
           {
             "path": "pcc/frontends/cpp/classes.py",
-            "sha256": "4c7ee0c41d0797953054867a93059de2bee35573b676b8540cbfe7e59e6eca6d"
+            "sha256": "f0191a324b5e693357417bfffd3470d4546debf48a40716b988eb8dc7c36ccb6"
           },
           {
             "path": "pcc/frontends/cpp/constructors.py",
-            "sha256": "3879b680112d5218d31bce0b68ed783b977d8d1d66c67855c7b5d5a9ac71623b"
+            "sha256": "6148b8bcd3c3a257a046e474ae2d6ba1a44a565c798257fa276b894d74a3fd01"
           },
           {
             "path": "pcc/frontends/cpp/default_constructors.py",
-            "sha256": "b4f71d5f4881bcc3a51819081fe57542600af429dbd90123e136813b97b3bece"
+            "sha256": "7d8d2f81902ca8df4b501b68a844125956953dab202885418c5fbd8b80cb37c6"
           },
           {
             "path": "pcc/frontends/cpp/default_destructors.py",
-            "sha256": "1de386e0c17e0626c27eaad20e06ef99b3da863711c48c2ab646fa365caea1a3"
+            "sha256": "c7cdc87151ea4cb25834be8cd8f70170fee1a80e678f4389781f105fd1806828"
           },
           {
             "path": "pcc/frontends/cpp/destructors.py",
-            "sha256": "9343b51ecc8546cdcbd79cf85058d6ac2e4e1c72fb733b3320b8c75f5953c0de"
+            "sha256": "c76655a9bd1f3272133885638f5223de7866ff0b53a09b37a895b03c3392b09f"
           },
           {
             "path": "pcc/frontends/cpp/inheritance.py",
-            "sha256": "cebe51920aa70404e35e5cf83b79c8a925e06fee05a1d2f081a00b2733dd646f"
+            "sha256": "a77b1d6d6b157dca06658e350a633f61eeddd2d25c3115668b94bc2d76d638af"
           },
           {
             "path": "pcc/frontends/cpp/members.py",
-            "sha256": "f14fe150bbdfe5ab7bc622d9c3f74537b2e0ab0126cb465a46dfb08d51750446"
+            "sha256": "df11c7bcd49433c3bfb655f657039b2e8398562d170308a3f9f33bb7b798ba5b"
           },
           {
             "path": "pcc/frontends/cpp/size_queries.py",
-            "sha256": "a5f78c00f0212ce48462d0058bd3fb6eb6787f414850c97eae176af13cc5063f"
+            "sha256": "3aa1724de45f79c03ba522a5839cdf000e9e7cb06364b20b9ca9736ae5a03b47"
           },
           {
             "path": "pcc/frontends/cpp/virtual_functions.py",
-            "sha256": "cbff05e7219e9ccd85da579948c822c4fa42b60396987224b2eb2382ca28ac7b"
+            "sha256": "fc59fb28148ba91c53853c6a5a7e685c7a2d74b53971f4661e4416daed8f605f"
           }
         ]
       }
@@ -3729,36 +3728,35 @@
         "conv.ptr",
         "class.access.base"
       ],
-      "scope": "A class template may name one complete nondependent class as its non-virtual base ([temp.dep]/3 binds it at the definition). Every specialization shares it: the base is the leading C field or an empty base with no storage, implicit and declared constructors construct it first and destructors destroy it last, and member access, access checks and derived-to-base conversions use inheritance.py. Naming base members inside member bodies (unqualified or through this), mem-initializers naming the base, and dependent and template-id bases remain explicit gaps; a base that needs destruction is destroyed when a later part throws and polymorphic bases are covered by cpp.class-template-virtuals. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "A class template may name one complete nondependent class as its non-virtual base ([temp.dep]/3 binds it at the definition). Every specialization shares it: the base is the leading C field or an empty base with no storage, implicit and declared constructors construct it first and destructors destroy it last, and member access, access checks and derived-to-base conversions use inheritance.py. Member bodies name base members unqualified or through this, and mem-initializers name the base. A base that needs destruction is destroyed when a later part throws. Polymorphic bases are covered by cpp.class-template-virtuals. Dependent and template-id bases are outside this row and are tested in tests/cpp/test_cpp_template_parameter_bases.py and tests/cpp/test_cpp_dependent_template_bases.py. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_class_template_bases.py::test_class_template_base_originals_lower_to_ir",
         "tests/cpp/test_cpp_class_template_bases.py::test_specialization_record_leads_with_the_shared_base",
         "tests/cpp/test_cpp_class_template_bases.py::test_invalid_class_template_base_originals_are_ordinary_errors",
-        "tests/cpp/test_cpp_class_template_bases.py::test_unmodeled_class_template_bases_keep_an_explicit_capability_code",
         "tests/cpp/test_cpp_class_template_bases.py::test_class_template_base_originals_execute_against_explicit_cpp17_reference",
-        "tests/cpp/test_cpp_class_template_bases.py::test_explicit_reference_rejects_invalid_and_accepts_gap_originals"
+        "tests/cpp/test_cpp_class_template_bases.py::test_explicit_reference_rejects_invalid_originals"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:0d6ab1c5b5c039c1c43b14b2deb1da940b0f9accdeea305f84b5ec439d707403",
+        "source_revision": "sha256:04add19bc3e795374e80cd22782bb739dddca4d3e0bba0911c0dda3f56ec585b",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_template_members.py",
-            "sha256": "3f50e29d4f7292c5bd34f76f33140c2340a99a1d9bc06b3f0635e318fd15fed8"
+            "sha256": "514a2c2392a4bffbc03277d41a49b1ceac7b7e815e57a0ba2f3a71af1bd7af1f"
           },
           {
             "path": "pcc/frontends/cpp/class_templates.py",
-            "sha256": "765d744a690f2a2158ffb679faad7ad65a7f3e37c84b4f8f651e6c776dd9fcf2"
+            "sha256": "db3f6fb4c30f8048093d995362c14142a03b983df0feba86f793bf9c590577a5"
           },
           {
             "path": "pcc/frontends/cpp/inheritance.py",
-            "sha256": "cebe51920aa70404e35e5cf83b79c8a925e06fee05a1d2f081a00b2733dd646f"
+            "sha256": "a77b1d6d6b157dca06658e350a633f61eeddd2d25c3115668b94bc2d76d638af"
           },
           {
             "path": "pcc/frontends/cpp/sema.py",
-            "sha256": "15fff23d5791ced5380057d60085ca35629e6cf5da390e0bf83784e5a2f52d86"
+            "sha256": "10ecdd7dd80588cf0e5a9d0a5736dffe8df8bfb7e76c0f8674f7e1a2da366de4"
           }
         ]
       }
@@ -3805,7 +3803,7 @@
     },
     {
       "id": "cpp.class-template-enums",
-      "title": "Unnamed unscoped member enums of class templates",
+      "title": "Member enums of class templates",
       "chapter_ids": [
         "dcl.enum",
         "class.mem",
@@ -3813,12 +3811,12 @@
         "temp.inst",
         "basic.lookup.qual"
       ],
-      "scope": "An unnamed unscoped member enum of a class template keeps each enumerator initializer as a definition-point Pattern; an enumerator of the current instantiation is value-dependent when its initializer is. Each specialization builds its own enum with the ordinary owner (values, implicit successors, fixed or selected underlying type and range checks) before its members, so member bodies, array bounds, member access and S<N>::K name that specialization's enumerators, with member access control. Named and scoped member enums of class templates and enum object declarators remain explicit gaps. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "An unnamed unscoped member enum of a class template keeps each enumerator initializer as a definition-point Pattern; an enumerator of the current instantiation is value-dependent when its initializer is. Each specialization builds its own enum with the ordinary owner (values, implicit successors, fixed or selected underlying type and range checks) before its members, so member bodies, array bounds, member access and S<N>::K name that specialization's enumerators, with member access control. Named and scoped member enums and enum object declarators are admitted too. A member enum that is defined or specialized outside its template remains cpp.unsupported.template-id-declarators. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_class_template_enums.py::test_class_template_enum_originals_lower_to_ir",
         "tests/cpp/test_cpp_class_template_enums.py::test_each_specialization_folds_its_own_enumerator_value",
         "tests/cpp/test_cpp_class_template_enums.py::test_invalid_class_template_enum_originals_are_ordinary_errors",
-        "tests/cpp/test_cpp_class_template_enums.py::test_unmodeled_class_template_enums_keep_an_explicit_capability_code",
+        "tests/cpp/test_cpp_class_template_enums.py::test_definitions_outside_the_template_keep_their_capability_code",
         "tests/cpp/test_cpp_class_template_enums.py::test_class_template_enum_originals_execute_against_explicit_cpp17_reference",
         "tests/cpp/test_cpp_class_template_enums.py::test_explicit_reference_rejects_invalid_and_accepts_gap_originals"
       ],
@@ -3826,31 +3824,31 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:fa6c1a35cd1746f926fe1580de26c755e762055ce87d51c1e439cbdf0dbbf730",
+        "source_revision": "sha256:7b9543b9671eb804285f6285887a1ebd37da3c5ba724e80cf3281b6c30ce4736",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_template_enums.py",
-            "sha256": "727a6deb0c1c49fed57a96dc1be26cfe607576439d0d0a368a482ed7a24864fe"
+            "sha256": "b8b54bc5128386d6626a02a73f6138f7d511da70193d4d6f1ded95d724a1ed83"
           },
           {
             "path": "pcc/frontends/cpp/class_template_members.py",
-            "sha256": "3f50e29d4f7292c5bd34f76f33140c2340a99a1d9bc06b3f0635e318fd15fed8"
+            "sha256": "514a2c2392a4bffbc03277d41a49b1ceac7b7e815e57a0ba2f3a71af1bd7af1f"
           },
           {
             "path": "pcc/frontends/cpp/class_templates.py",
-            "sha256": "765d744a690f2a2158ffb679faad7ad65a7f3e37c84b4f8f651e6c776dd9fcf2"
+            "sha256": "db3f6fb4c30f8048093d995362c14142a03b983df0feba86f793bf9c590577a5"
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "3149871c91816edcd39a764dd266a102f664bf995a51c488f395d19319aa8ef2"
+            "sha256": "af4d8a0ca0f38ecb7286f92ba57df785c27293c86293dcf27db49a933f369a3a"
           },
           {
             "path": "pcc/frontends/cpp/template_id_members.py",
-            "sha256": "0fce16b19b0478ad4d3d15ff9611ee3d1ac870d6491f763e22204600b459927b"
+            "sha256": "200c9b85ce5b7d1aa64af38b689d24bb945bd7fb50cd30ae4b1d0b4306d4dd4b"
           },
           {
             "path": "pcc/frontends/cpp/templates.py",
-            "sha256": "d57257c546bbd36273906afaf8185127c8e1e23996ada7f4268dbc5cfae799f5"
+            "sha256": "6bd5a65f8c83c1cec8c1a484c934d54934e10ccaff71436fc0262f40d7591e6e"
           }
         ]
       }
@@ -4465,19 +4463,37 @@
     },
     {
       "id": "cpp.member-object-address",
-      "title": "Member object address \u2014 remaining capability boundary",
+      "title": "Member calls on dot receivers",
       "chapter_ids": [
         "class.mfct.non-static"
       ],
-      "scope": "Dot-receiver non-static method calls need address-only materialization. All 32 original valid dot-call programs are retained as capability diagnostics; no zero-initialization/source rewrite or shared-codegen workaround. Arrow/implicit-this support is a separate feature.",
-      "status": "explicitly_unimplemented",
+      "scope": "A member call on a dot receiver takes the address of the object without reading or initializing it. The 32 original programs that were capability diagnostics compile unchanged to stable artifacts. cpp.unsupported.member-object-address is still in members.py, but no caller reaches it. Arrow and implicit-this calls are cpp.member-functions.pointer-receiver. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
-        "tests/cpp/test_cpp_member_functions.py::test_exact_original_dot_positive_intent_remains_explicitly_deferred"
+        "tests/cpp/test_cpp_member_functions.py::test_exact_original_dot_sources_compile_with_shared_address_owner",
+        "tests/cpp/test_cpp_member_functions.py::test_member_rules_still_reject_before_address_capability"
       ],
       "diagnostics": [
         "cpp.unsupported.member-object-address"
       ],
-      "evidence": []
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:cf0a78ca7740950b55c2cce3da13826703f02ef78cce001ee35a9bb5ad7c4569",
+        "sources": [
+          {
+            "path": "pcc/frontends/cpp/class_template_members.py",
+            "sha256": "514a2c2392a4bffbc03277d41a49b1ceac7b7e815e57a0ba2f3a71af1bd7af1f"
+          },
+          {
+            "path": "pcc/frontends/cpp/classes.py",
+            "sha256": "f0191a324b5e693357417bfffd3470d4546debf48a40716b988eb8dc7c36ccb6"
+          },
+          {
+            "path": "pcc/frontends/cpp/members.py",
+            "sha256": "df11c7bcd49433c3bfb655f657039b2e8398562d170308a3f9f33bb7b798ba5b"
+          }
+        ]
+      }
     },
     {
       "id": "cpp.member-pointers",
@@ -5073,7 +5089,6 @@
       "scope": "Only inputs routed to cpp.unsupported.syntax in the pinned frontend; this is an explicit capability boundary, not a claim that the entire corresponding specification feature is absent or implemented.",
       "status": "explicitly_unimplemented",
       "tests": [
-        "tests/cpp/test_cpp_scalar_array_members.py::test_scalar_array_member_invalid_inputs_and_remaining_gaps[class-copy-assignment]",
         "tests/cpp/test_cpp_grouped_names.py",
         "tests/cpp/test_cpp_pointers.py",
         "tests/cpp/test_cpp_frontend.py",
@@ -5247,13 +5262,14 @@
         "cerrno.syn",
         "ctime.syn"
       ],
-      "scope": "All [cerrno.syn] macros with the target C library's values (generic Linux numbering for x86-64/AArch64 and Darwin numbering), errno as an lvalue through that library's location function, and [ctime.syn] types, macros and C-linkage function declarations with the library's struct tm/timespec/clock_t layout. No time or errno routine is implemented and no definition is invented; other targets fail with an explicit #error. The unchanged TinyXML2 xmltest.cpp include frontier moves from <cerrno> to <sys/stat.h>; its tinyxml2.cpp unit still stops at the class-template base. Source revision is sha256 of the sorted, compact JSON source list.",
+      "scope": "All [cerrno.syn] macros with the target C library's values (Darwin numbering on Darwin and generic Linux numbering elsewhere, also in the owned library for Windows and wasm64), errno as an lvalue through that library's location function, and [ctime.syn] types, macros and C-linkage function declarations with the library's struct tm/timespec/clock_t layout. No time or errno routine is implemented and no definition is invented; targets without a modeled C ABI are rejected. Source revision is sha256 of the sorted, compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_cerrno_ctime_headers.py::test_header_preprocessing_is_owned_and_byte_stable",
         "tests/cpp/test_cpp_cerrno_ctime_headers.py::test_every_cerrno_synopsis_macro_is_defined",
         "tests/cpp/test_cpp_cerrno_ctime_headers.py::test_error_numbers_are_the_target_library_constants",
         "tests/cpp/test_cpp_cerrno_ctime_headers.py::test_errno_designates_the_target_library_location_lvalue",
-        "tests/cpp/test_cpp_cerrno_ctime_headers.py::test_targets_without_a_modeled_c_library_abi_fail_explicitly",
+        "tests/cpp/test_cpp_cerrno_ctime_headers.py::test_errno_h_on_windows_reads_the_owned_library_location",
+        "tests/cpp/test_cpp_cerrno_ctime_headers.py::test_ctime_on_windows_has_the_layouts_of_the_owned_library",
         "tests/cpp/test_cpp_cerrno_ctime_headers.py::test_ctime_declarations_follow_the_target_library_abi",
         "tests/cpp/test_cpp_cerrno_ctime_headers.py::test_time_calls_reference_unresolved_c_library_symbols",
         "tests/cpp/test_cpp_cerrno_ctime_headers.py::test_header_originals_execute_against_explicit_cpp17_reference",
@@ -5264,15 +5280,19 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:cf95551d5a2d10b082d1d79029ad065974da431b99450efa8a89857d8fdfd412",
+        "source_revision": "sha256:cb1b05bc178c0250f212a2fca0a4fcfb13a635d5565b9b07fbe14cea4ed34d5b",
         "sources": [
           {
+            "path": "pcc/include/common/errno.h",
+            "sha256": "72dc6839de479078bd34ba71523e784e2db10f5243f52a1d2bfcef095b74fb71"
+          },
+          {
             "path": "pcc/include/cpp/cerrno",
-            "sha256": "f9c56be98e23019a9b9d28c4d8cdba85b8bf1e3d20fd8cd2b389d00869e23867"
+            "sha256": "3233f67f04346432550937a7dba9179d4eab1954ce09f2a5d3f6933c71cbf590"
           },
           {
             "path": "pcc/include/cpp/ctime",
-            "sha256": "6faac8d2012bd7afbca55b1ef620e9bac1355628576a46c8563e8249400d91d1"
+            "sha256": "ee965db6082d6caf003f6aa1718e4150049debbbbfff13a476ff87ee7d00b91f"
           }
         ]
       }
@@ -6433,11 +6453,11 @@
         "class.dtor",
         "except.spec"
       ],
-      "scope": "A class template data member whose type is a class template-id with dependent type arguments (DynArray<Block*, 10>) is a TemplateIdPattern: each specialization substitutes the arguments and names the shared specialization, which its constructors and destructors construct and destroy like any class member. Member calls and data member access on such an object are looked up in the concrete class when the body is instantiated. Name<P1, ..., Pn>:: with the primary template's own parameter names, and qualified lookup through the injected-class-name, denote the current instantiation, so its member calls are direct calls on this. Members that need destruction are destroyed when a later part of the constructor or of the destructor throws. Value-dependent value arguments, dependent template-ids in member function signatures and naming other specializations' members remain explicit gaps. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "A class template data member whose type is a class template-id with dependent type arguments (DynArray<Block*, 10>) is a TemplateIdPattern: each specialization substitutes the arguments and names the shared specialization, which its constructors and destructors construct and destroy like any class member. Member calls and data member access on such an object are looked up in the concrete class when the body is instantiated. Name<P1, ..., Pn>:: with the primary template's own parameter names, and qualified lookup through the injected-class-name, denote the current instantiation, so its member calls are direct calls on this. Members that need destruction are destroyed when a later part of the constructor or of the destructor throws. Value-dependent value arguments, dependent template-ids in member function signatures and members of other specializations are admitted. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/cpp/test_cpp_class_template_dependent_members.py::test_dependent_member_programs_compile_to_stable_artifacts",
         "tests/cpp/test_cpp_class_template_dependent_members.py::test_template_id_member_names_the_shared_specialization",
-        "tests/cpp/test_cpp_class_template_dependent_members.py::test_unmodeled_dependent_members_are_explicit",
+        "tests/cpp/test_cpp_class_template_dependent_members.py::test_a_member_declared_with_a_dependent_template_id_has_its_layout",
         "tests/cpp/test_cpp_class_template_dependent_member_execution.py::test_dependent_member_programs_execute_against_real_cpp17_reference",
         "tests/cpp/test_cpp_member_destruction.py::test_nonthrowing_destructor_bodies_with_calls_destroy_members",
         "tests/cpp/test_cpp_member_destruction.py::test_member_destruction_follows_an_unknown_body_call",
@@ -6447,35 +6467,35 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:4e3acd679bcdf7aa519382e38c144e631877d4a059226347a5e2d5e8c199ef02",
+        "source_revision": "sha256:c862945b3f7cebed9218e3c5b21b8b4b525203b48c54230f5c6cc097be9ff64b",
         "sources": [
           {
             "path": "pcc/frontends/cpp/class_template_members.py",
-            "sha256": "3f50e29d4f7292c5bd34f76f33140c2340a99a1d9bc06b3f0635e318fd15fed8"
+            "sha256": "514a2c2392a4bffbc03277d41a49b1ceac7b7e815e57a0ba2f3a71af1bd7af1f"
           },
           {
             "path": "pcc/frontends/cpp/class_templates.py",
-            "sha256": "765d744a690f2a2158ffb679faad7ad65a7f3e37c84b4f8f651e6c776dd9fcf2"
+            "sha256": "db3f6fb4c30f8048093d995362c14142a03b983df0feba86f793bf9c590577a5"
           },
           {
             "path": "pcc/frontends/cpp/constructors.py",
-            "sha256": "3879b680112d5218d31bce0b68ed783b977d8d1d66c67855c7b5d5a9ac71623b"
+            "sha256": "6148b8bcd3c3a257a046e474ae2d6ba1a44a565c798257fa276b894d74a3fd01"
           },
           {
             "path": "pcc/frontends/cpp/declarators.py",
-            "sha256": "5f44dcd1b394601d19d21a3bd918c538495789161e6872379c38cdc532dd1ea7"
+            "sha256": "4f45fe651a042cdbf6cf35fecd7d1caae02cc9ca7a39d6df25edb5f5fb8bb8db"
           },
           {
             "path": "pcc/frontends/cpp/destructors.py",
-            "sha256": "9343b51ecc8546cdcbd79cf85058d6ac2e4e1c72fb733b3320b8c75f5953c0de"
+            "sha256": "c76655a9bd1f3272133885638f5223de7866ff0b53a09b37a895b03c3392b09f"
           },
           {
             "path": "pcc/frontends/cpp/parser.py",
-            "sha256": "3149871c91816edcd39a764dd266a102f664bf995a51c488f395d19319aa8ef2"
+            "sha256": "af4d8a0ca0f38ecb7286f92ba57df785c27293c86293dcf27db49a933f369a3a"
           },
           {
             "path": "pcc/frontends/cpp/sema.py",
-            "sha256": "15fff23d5791ced5380057d60085ca35629e6cf5da390e0bf83784e5a2f52d86"
+            "sha256": "10ecdd7dd80588cf0e5a9d0a5736dffe8df8bfb7e76c0f8674f7e1a2da366de4"
           }
         ]
       }
@@ -6792,25 +6812,26 @@
         "basic.start.static",
         "conv.array"
       ],
-      "scope": "A non-template, non-external-inline block static pointer to const char initialized with an ordinary string literal, via an equals expression or a one-element copy-list, persists in internal storage. Pointer assignments change that object across invocations without runtime initializer functions. Direct-list, nonliteral pointer initializers, arrays and pcc1 stay outside this scope.",
+      "scope": "A non-template, non-external-inline block static pointer to const char initialized with an ordinary string literal, via an equals expression or a one-element copy-list, persists in internal storage. Pointer assignments change that object across invocations without runtime initializer functions. Direct lists, empty lists, nonliteral pointers and a missing initializer compile too. Arrays and pcc1 stay outside this scope.",
       "tests": [
         "tests/cpp/test_cpp_local_static_string_pointer.py::test_local_static_pointer_has_no_runtime_initializer_function",
         "tests/cpp/test_cpp_local_static_string_pointer.py::test_local_static_pointer_persists_against_explicit_cpp17",
-        "tests/cpp/test_cpp_local_static_string_pointer.py::test_local_static_pointer_does_not_expand_to_other_initializers"
+        "tests/cpp/test_cpp_local_static_string_pointer.py::test_other_initializers_of_a_static_pointer_compile",
+        "tests/cpp/test_cpp_local_static_string_pointer.py::test_invalid_initializers_of_a_static_pointer_are_rejected"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:89cf1d63fe0d1ae6d08225f977d8644fb0ce62cba47a8349df21d93c3b1b4244",
+        "source_revision": "sha256:ba9d2293e48114e302dde4b79b2b95ee9dff49dbfe21982a194eef07e5ce7f36",
         "sources": [
           {
             "path": "pcc/frontends/cpp/local_statics.py",
-            "sha256": "1ebbc7351152cee299842033768b8beb78bbfbdcf5f2f1a409fad5f3e566ac6c"
+            "sha256": "77f53e9a60eabfe73ad4790499b2e03695921cb724c61ebe04336efeaeb9f9e2"
           },
           {
             "path": "pcc/frontends/cpp/objects.py",
-            "sha256": "875fcbec235a6a387e9452ab3342b0340593fd012d27472aa09f3f0c2430ea8c"
+            "sha256": "73aea40bf06526f518aa8a9e1acd2016e3f4e19d46f8ed1696477c73081ee643"
           }
         ]
       }
@@ -6824,25 +6845,25 @@
         "dcl.init.aggr",
         "conv.ptr"
       ],
-      "scope": "A non-template, non-external-inline block static array of const-char pointers takes explicit braces containing ordinary string addresses or null pointer constants. Its first dimension may be inferred. Reassigned slots persist between calls without a dynamic initialization guard. Multidimensional arrays, general pointer expressions and native pcc1 are not admitted.",
+      "scope": "A non-template, non-external-inline block static array of const-char pointers takes explicit braces containing ordinary string addresses or null pointer constants. Its first dimension may be inferred. Reassigned slots persist between calls without a dynamic initialization guard. Multidimensional arrays, general pointer expressions and a missing initializer compile too. Native pcc1 stays outside this scope.",
       "tests": [
         "tests/cpp/test_cpp_local_static_string_pointer_array.py::test_local_static_string_pointer_array_is_a_constant_initializer",
         "tests/cpp/test_cpp_local_static_string_pointer_array.py::test_local_static_string_pointer_array_matches_explicit_cpp17",
-        "tests/cpp/test_cpp_local_static_string_pointer_array.py::test_local_static_string_pointer_array_rejects_unproved_variants"
+        "tests/cpp/test_cpp_local_static_string_pointer_array.py::test_other_local_static_pointer_arrays_compile"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:91f3c9db231a70cca566efd908a22d0385c99bee76b1f12dd7a28ae5e696c19f",
+        "source_revision": "sha256:f8215b1605f25d3c1d50149a6520d6df77bd23ddbc14c074ff5d945b464d3695",
         "sources": [
           {
             "path": "pcc/frontends/cpp/local_static_arrays.py",
-            "sha256": "e837ba2b9b4eca7d8b710e140f34d174cb6a09acea331632154264857fe3b12b"
+            "sha256": "9824db9b07ffaa752ce4000a53274acca0ed8bd6a26a2feb20e2246f3b041b83"
           },
           {
             "path": "pcc/frontends/cpp/objects.py",
-            "sha256": "875fcbec235a6a387e9452ab3342b0340593fd012d27472aa09f3f0c2430ea8c"
+            "sha256": "73aea40bf06526f518aa8a9e1acd2016e3f4e19d46f8ed1696477c73081ee643"
           }
         ]
       }

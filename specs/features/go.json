@@ -256,7 +256,7 @@
         "tests/go/test_managed_contracts.py::test_byte_slice_shares_a_rooted_backing_plan_without_claiming_native_storage",
         "tests/go/test_managed_contracts.py::test_escaping_uintptr_slice_keeps_scalar_payload_separate_from_owner_root",
         "tests/go/test_managed_contracts.py::test_opt_in_scalar_slice_emits_pointer_free_descriptor_and_alloc_call",
-        "tests/go/test_managed_contracts.py::test_opt_in_scalar_slice_descriptor_rejects_unqualified_lane_without_ir",
+        "tests/go/test_managed_contracts.py::test_opt_in_scalar_slice_descriptor_rejects_a_target_without_programs",
         "tests/runtime_shared/test_managed_owned.py::test_go_scalar_slice_descriptor_calls_the_real_opt_in_allocator",
         "tests/go/test_managed_contracts.py::test_opt_in_first_scalar_append_publishes_only_after_checked_initialization",
         "tests/go/test_managed_contracts.py::test_opt_in_closed_first_append_lowers_the_actual_source_producer",
@@ -298,7 +298,7 @@
           "reason": "The shared Go semantic source now admits bounded value-record arrays and preserves storage/runtime diagnostics. This does not renew historical evidence. Full-feature acceptance on this changed source remains unrun; candidate focused/whole-language validation and official-reference availability are reported separately.",
           "kind": "full-feature",
           "evidence": [],
-          "source_revision": "sha256:8a7aa9c724ae7feac4688a87bbcb13581d827273f5f85ebcd41e3572deaaf806",
+          "source_revision": "sha256:efe446e62879985166bee3f7787b310df153f3ae6dbf003d30ca298561ec72c3",
           "backend": "self",
           "required_tests": [
             "tests/runtime_shared/test_managed_contracts.py::test_nominal_declaration_identity_is_not_underlying_or_spelling_identity",
@@ -320,7 +320,7 @@
             "tests/go/test_managed_contracts.py::test_byte_slice_shares_a_rooted_backing_plan_without_claiming_native_storage",
             "tests/go/test_managed_contracts.py::test_escaping_uintptr_slice_keeps_scalar_payload_separate_from_owner_root",
             "tests/go/test_managed_contracts.py::test_opt_in_scalar_slice_emits_pointer_free_descriptor_and_alloc_call",
-            "tests/go/test_managed_contracts.py::test_opt_in_scalar_slice_descriptor_rejects_unqualified_lane_without_ir",
+            "tests/go/test_managed_contracts.py::test_opt_in_scalar_slice_descriptor_rejects_a_target_without_programs",
             "tests/runtime_shared/test_managed_owned.py::test_go_scalar_slice_descriptor_calls_the_real_opt_in_allocator",
             "tests/go/test_managed_contracts.py::test_opt_in_first_scalar_append_publishes_only_after_checked_initialization",
             "tests/go/test_managed_contracts.py::test_opt_in_closed_first_append_lowers_the_actual_source_producer",
@@ -366,7 +366,7 @@
       "diagnostics": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:8a7aa9c724ae7feac4688a87bbcb13581d827273f5f85ebcd41e3572deaaf806",
+        "source_revision": "sha256:efe446e62879985166bee3f7787b310df153f3ae6dbf003d30ca298561ec72c3",
         "sources": [
           {
             "path": "pcc/support/managed_objects.py",
@@ -378,20 +378,20 @@
           },
           {
             "path": "pcc/frontends/go/scalar_slice_runtime.py",
-            "sha256": "63af1b1bcb00ae41aa93e72d9090e5fdc29bab8b58c092d88d69c0da1554bc13"
+            "sha256": "217e1487a30f4b4473de4944c5dd897db9ca12aa85ed4e1c85619473b6ea25ea"
           },
           {
             "path": "pcc/frontends/go/slice_proof.py",
-            "sha256": "72dc5e9bc104ae5a33bcfab949d1bfc1f6d066a20057c3e4992f07b0d6d592e6"
+            "sha256": "8640b3b2cb853c08bb26fba9f45ed267c31a20f89780c26ffc49b1e00f34cf3d"
           },
           {
             "path": "pcc/frontends/go/lowering.py",
-            "sha256": "e3cf5dbd57e3157fa6778d0aace1ca5046dfd7f34633fbb7f9e1d5ae25cabcc9"
+            "sha256": "ef7470ee7abd428c8ec6e6275ee6d19e8b09bbc7684e878d8869238f797ce372"
           }
         ]
       },
       "id": "go.shared-managed-compiler-contracts",
-      "scope": "Compiler-only shared managed storage contracts preserving Go nominal identities, scalar payload facts, unresolved pointer provenance/aggregate tracing/interface boxing obligations, and static versus owner-relative managed string spans. Current static-string lowering consumes the common immutable static span without changing its pointer/length ABI. Full interface/itable/typed-nil/equality, managed allocation, GC registration, roots and native managed lowering remain unavailable. The exact static-string native/reference original does not qualify managed runtime support. Byte and uintptr slice views and their separate scalar backing owners remain logical plans. The uintptr payload repeats a checked pointer-free target word and does not replace the view owner root; no slice allocation or aliasing is admitted. Explicit Linux x86-64 GC0 envelope descriptors and a checked-symbol allocation call have an isolated owned native control; normal Go source still cannot allocate a slice. The explicit nil-to-first-append helper transfers an initialized backing owner without changing output on failure; its isolated GC0 source entry proves a whole one-function producer package and emits a foreign status/owned-handle ABI. The isolated full-backing growth helper allocates and copies before publishing new ownership; the original owner is unchanged. The separate in-capacity path does not allocate or replace that owner; it bounds the explicit logical length and writes through existing aliases. One explicit loop-carried handle-and-length transition chooses all three paths and only transfers or drops ownership on success. An explicit closed uint32 Go loop now consumes that transition and has unchanged-source native/reference evidence; its foreign boundary returns status, owned handle and length. The exact selected CPU cache-size functions have a source-only owner and forwarding census, and an opt-in source checker admits only their proved slice signatures. Synthetic proofs exercise normal typing of append, len, nil and direct result forwarding. The selected package reaches its named blank padding type before checking these bodies; no native acceptance. The original x86 option builder has a bounded global-record slice prefix and static field sources, not linked export or runtime storage acceptance. An exact source-only request now retains its nominal slice declaration, with no native symbol. The source-only first two index ranges check direct bool/string field places using their unmodified iteration index; whole-record escapes and native storage remain unadmitted. The copied-element range preserves scalar fields and static nonnil bool pointee facts only for immediate dereference; it does not materialize the record or its pointer separately. The exact initializer and bounded append sites now type-check their scalar labels and static field addresses without allocating or emitting the catalog. A separately qualified GC0 helper copies a bounded live stack byte view into a new immutable-result owner. An exact direct source return can now carry the distinct owner plan without granting native call or function reference access. This is not native Go slice/string return or general package lowering.",
+      "scope": "Compiler-only shared managed storage contracts preserving Go nominal identities, scalar payload facts, unresolved pointer provenance/aggregate tracing/interface boxing obligations, and static versus owner-relative managed string spans. Current static-string lowering consumes the common immutable static span without changing its pointer/length ABI. Full interface/itable/typed-nil/equality, managed allocation, GC registration, roots and native managed lowering remain unavailable. The exact static-string native/reference original does not qualify managed runtime support. Byte and uintptr slice views and their separate scalar backing owners remain logical plans. The uintptr payload repeats a checked pointer-free target word and does not replace the view owner root; no slice allocation or aliasing is admitted. Envelope descriptors for every program target and a checked-symbol allocation call have an isolated owned native control. compile_go still refuses slice storage. The managed program entry admits slices of proved owners (tests/go/test_go_managed_cli_program.py). The explicit nil-to-first-append helper transfers an initialized backing owner without changing output on failure; its isolated source entry proves a whole one-function producer package and emits a foreign status/owned-handle ABI. The isolated full-backing growth helper allocates and copies before publishing new ownership; the original owner is unchanged. The separate in-capacity path does not allocate or replace that owner; it bounds the explicit logical length and writes through existing aliases. One explicit loop-carried handle-and-length transition chooses all three paths and only transfers or drops ownership on success. An explicit closed uint32 Go loop now consumes that transition and has unchanged-source native/reference evidence; its foreign boundary returns status, owned handle and length. The exact selected CPU cache-size functions have a source-only owner and forwarding census, and an opt-in source checker admits only their proved slice signatures. Synthetic proofs exercise normal typing of append, len, nil and direct result forwarding. The selected package reaches its named blank padding type before checking these bodies; no native acceptance. The original x86 option builder has a bounded global-record slice prefix and static field sources, not linked export or runtime storage acceptance. An exact source-only request now retains its nominal slice declaration, with no native symbol. The source-only first two index ranges check direct bool/string field places using their unmodified iteration index; whole-record escapes and native storage remain unadmitted. The copied-element range preserves scalar fields and static nonnil bool pointee facts only for immediate dereference; it does not materialize the record or its pointer separately. The exact initializer and bounded append sites now type-check their scalar labels and static field addresses without allocating or emitting the catalog. A separately qualified helper copies a bounded live stack byte view into a new immutable-result owner. An exact direct source return can now carry the distinct owner plan without granting native call or function reference access. This is not native Go slice/string return or general package lowering.",
       "evidence": []
     },
     {
@@ -1216,29 +1216,29 @@
         "panics",
         "builtins"
       ],
-      "scope": "Linux targets: a dynamic divisor is checked after both operands are evaluated; zero causes the uncaught terminal panic of runtime.divideError (report 'panic: runtime error: integer divide by zero', status 2), and signed MIN / -1 == MIN, MIN % -1 == 0 without reaching a trapping machine division. The whole operand of panic may be a runtime-owned error bound by //go:linkname (runtime.divideError, runtime.overflowError); the panic reports its runtime/panic.go Error() text without materializing an interface value. Only the admitted no-defer/no-recover/no-goroutine domain reaches this terminal panic. Other value uses of runtime-owned errors stay go.unsupported.interface-types; non-Linux targets reach the go.unsupported.builtin-io target boundary. The unchanged math/bits normal production files now all lower to IR (previously bits.go:507:9); upstream tests remain unrun. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "On every program target a dynamic divisor is checked after both operands are evaluated; zero causes the uncaught terminal panic of runtime.divideError (report 'panic: runtime error: integer divide by zero', status 2), and signed MIN / -1 == MIN, MIN % -1 == 0 without reaching a trapping machine division. The whole operand of panic may be a runtime-owned error bound by //go:linkname (runtime.divideError, runtime.overflowError); the panic reports its runtime/panic.go Error() text without materializing an interface value. Only the admitted no-defer/no-recover/no-goroutine domain reaches this terminal panic. Other value uses of runtime-owned errors stay go.unsupported.interface-types; targets without owned output reach the go.unsupported.builtin-io boundary. The unchanged math/bits normal production files now all lower to IR (previously bits.go:507:9); upstream tests remain unrun. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/go/test_runtime_error_panics.py::test_dynamic_division_checks_the_divisor_before_dividing",
         "tests/go/test_runtime_error_panics.py::test_runtime_error_panics_lower_without_an_interface_value",
         "tests/go/test_runtime_error_panics.py::test_other_runtime_owned_error_uses_stay_interface_gaps",
-        "tests/go/test_runtime_error_panics.py::test_nonlinux_dynamic_division_is_an_explicit_target_boundary",
+        "tests/go/test_runtime_error_panics.py::test_apple_arm64_dynamic_division_exits_through_libsystem",
         "tests/go/test_runtime_error_panics.py::test_runtime_error_panics_execute_natively",
         "tests/go/test_runtime_error_panics.py::test_official_go_reports_the_same_status_and_panic_prefix",
-        "tests/go/test_math_bits_project.py::test_only_source_admission_is_attempted_by_the_owned_stage"
+        "tests/go/test_math_bits_project.py::test_owned_original_test_entry_and_actual_project_build_attempt"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:0d3438e79b2b299a3e721b3924e2ec9bc75cbaa30b1f2fd54803bfb31e83130e",
+        "source_revision": "sha256:87bdf14197d0894bf387a02e640da7df90df7c1233f8b11687174061326823d4",
         "sources": [
           {
             "path": "pcc/frontends/go/builtin_io.py",
-            "sha256": "a3e460f3e58f7ea5da6baaee242ae99180e70b134f6d1c9531c45144033385f3"
+            "sha256": "0817c4ed8db2c346b52374244e21fd55af558811613733d686bce6c02b240ceb"
           },
           {
             "path": "pcc/frontends/go/lowering.py",
-            "sha256": "e3cf5dbd57e3157fa6778d0aace1ca5046dfd7f34633fbb7f9e1d5ae25cabcc9"
+            "sha256": "ef7470ee7abd428c8ec6e6275ee6d19e8b09bbc7684e878d8869238f797ce372"
           },
           {
             "path": "pcc/frontends/go/runtime_provider.py",
@@ -1246,7 +1246,7 @@
           },
           {
             "path": "pcc/frontends/go/sema.py",
-            "sha256": "c4ab428bb33db424390448636746a348b5ea0bbf5d08333faf159da600de5b17"
+            "sha256": "7886b4527d4bc6f2877256941085e864eb5dd77b5f07b4d9b72012c0c71d5d1f"
           }
         ]
       }
@@ -1257,11 +1257,11 @@
       "chapter_ids": [
         "imports"
       ],
-      "scope": "Source implementation with authored, execution-unrun obligations for file-block dot imports of exported declarations from supplied original source packages. Lookup retains dependency-owned types, symbols, methods and generic instances; disjoint imports, collisions, local shadowing, per-file use and isolation are checked without a package-block copy. The exact old import-only diagnostic source remains a missing-source or unused-import error, not a positive program. The unchanged math/bits test file reaches a later syntax boundary; runtime/interface/linkname/dynamic-initialization and whole-project acceptance remain open. No historical evidence is renewed.",
+      "scope": "Source implementation with authored, execution-unrun obligations for file-block dot imports of exported declarations from supplied original source packages. Lookup retains dependency-owned types, symbols, methods and generic instances; disjoint imports, collisions, local shadowing, per-file use and isolation are checked without a package-block copy. The exact old import-only diagnostic source remains a missing-source or unused-import error, not a positive program. The build of the unchanged math/bits tests stops at the missing sources of os. Dynamic initialization and whole-project acceptance remain open. No historical evidence is renewed.",
       "status": "missing",
       "tests": [
         "tests/go/test_dot_imports.py",
-        "tests/go/test_math_bits_project.py::test_only_source_admission_is_attempted_by_the_owned_stage"
+        "tests/go/test_math_bits_project.py::test_owned_original_test_entry_and_actual_project_build_attempt"
       ],
       "diagnostics": [],
       "evidence": []
@@ -1870,13 +1870,13 @@
         "index",
         "slices"
       ],
-      "scope": "Named immutable string descriptors can use checked two-index terminal bounds on Linux with source-order evaluation, high-before-low guards, and the exact initial panic line. Named-string byte indexing also checks the unsigned offset before a load and emits the exact initial Go panic line. Temporary views, non-Linux panic, unwind and recover remain explicit gaps.",
+      "scope": "Named immutable string descriptors can use checked two-index terminal bounds on every program target with source-order evaluation, high-before-low guards, and the exact initial panic line. Named-string byte indexing also checks the unsigned offset before a load and emits the exact initial Go panic line. Temporary views, unwind and recover remain explicit gaps.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/go/test_diagnostics.py::test_capability_codes_are_explicit_source_located_and_fail_before_ir",
         "tests/go/test_diagnostics.py::test_registry_and_feature_ledger_are_bijective_and_source_hash_bound",
         "tests/go/test_slice_expressions.py::test_borrowed_dynamic_string_slice_checks_before_pointer_access",
-        "tests/go/test_slice_expressions.py::test_dynamic_string_slice_keeps_darwin_terminal_panic_boundary",
+        "tests/go/test_slice_expressions.py::test_dynamic_string_slice_panics_through_libsystem_on_apple_arm64",
         "tests/go/test_slice_expressions.py::test_borrowed_dynamic_string_valid_and_panic_lines_match_go",
         "tests/go/test_slice_expressions.py::test_named_string_index_checks_unsigned_bound_before_load",
         "tests/go/test_slice_expressions.py::test_dynamic_string_index_native_reference_success_and_panics",
@@ -2345,14 +2345,13 @@
         "builtins",
         "panics"
       ],
-      "scope": "Explicit unsupported boundaries: non-scalar/nil panic payloads, pointer or other non-scalar bootstrap output, and targets without this owned Linux output/termination path, including the dynamic division-by-zero panic. No general interface ownership, recovery/unwind or platform-runtime behavior is invented. Qualifying value Error() string/String() string panic callbacks are not silently omitted; they require shared interface/runtime support.",
+      "scope": "Explicit unsupported boundaries: non-scalar/nil panic payloads, pointer or other non-scalar bootstrap output, and targets without owned output and termination, including the dynamic division-by-zero panic. Linux, Apple arm64, Windows and wasm64 have both. No general interface ownership, recovery/unwind or platform-runtime behavior is invented. Qualifying value Error() string/String() string panic callbacks are not silently omitted; they require shared interface/runtime support.",
       "status": "explicitly_unimplemented",
       "tests": [
         "tests/go/test_diagnostics.py::test_capability_codes_are_explicit_source_located_and_fail_before_ir",
         "tests/go/test_diagnostics.py::test_registry_and_feature_ledger_are_bijective_and_source_hash_bound",
         "tests/go/test_builtin_io.py::test_unsupported_payload_and_builtin_shadowing_are_not_silent_dispatch",
-        "tests/go/test_builtin_io.py::test_nonlinux_output_is_an_explicit_target_boundary",
-        "tests/go/test_runtime_error_panics.py::test_nonlinux_dynamic_division_is_an_explicit_target_boundary"
+        "tests/go/test_builtin_io.py::test_apple_arm64_output_uses_libsystem_not_raw_system_calls"
       ],
       "diagnostics": [
         "go.unsupported.builtin-io"
@@ -2519,7 +2518,7 @@
         "type-declarations",
         "methods"
       ],
-      "scope": "Source implementation of canonical predeclared error identity and values with no dynamic type/value: local zero/nil initialization and conversion, aliases and defined interfaces with the same Error() string method set, copying, direct parameters/results including multiple and named results, equality and operand evaluation. Exact method signatures distinguish invalid assignment from unsupported concrete boxing. Concrete values, dispatch, general interface/any values, interface switches, aggregates, pointers, generic type arguments and package interface storage remain closed. Private null-word transport is not the official Go interface ABI; unchanged math/bits still requires unsafe initialization, runtime/linkname ownership and genuine interface panic behavior. No project acceptance is claimed.",
+      "scope": "Source implementation of canonical predeclared error identity and values with no dynamic type/value: local zero/nil initialization and conversion, aliases and defined interfaces with the same Error() string method set, copying, direct parameters/results including multiple and named results, equality and operand evaluation. Exact method signatures distinguish invalid assignment from unsupported concrete boxing. Concrete values, dispatch, general interface/any values, interface switches, aggregates, pointers, generic type arguments and package interface storage remain closed. Private null-word transport is not the official Go interface ABI; the unchanged math/bits production files lower to IR, and its upstream tests are unrun. No project acceptance is claimed.",
       "tests": [
         "tests/go/test_error_nil_values.py::test_predeclared_error_is_canonical_and_not_a_semantic_pointer_or_string",
         "tests/go/test_error_nil_values.py::test_zero_nil_copy_alias_and_direct_call_paths_keep_owned_ir",
@@ -2530,7 +2529,7 @@
         "tests/go/test_execution.py::test_go_unchanged_program_executes_owned_native_code",
         "tests/go/test_execution.py::test_go_explicit_official_compiler_oracle_receives_identical_program",
         "tests/go/test_local_builtin_shadows.py::test_original_math_bits_input_and_unrelated_runtime_frontier_are_preserved",
-        "tests/go/test_math_bits_project.py::test_only_source_admission_is_attempted_by_the_owned_stage",
+        "tests/go/test_math_bits_project.py::test_owned_original_test_entry_and_actual_project_build_attempt",
         "tests/go/test_string_tables.py::test_normal_original_math_bits_file_selection_keeps_error_runtime_dependency",
         "tests/go/test_diagnostics.py::test_registry_and_feature_ledger_are_bijective_and_source_hash_bound"
       ],
@@ -2538,39 +2537,39 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e280162fb034659594f8f13987e60155b3aa6d1339caffe8a10970a5e9b74a14",
+        "source_revision": "sha256:d79c4d12c92207ac2e0a47cb3386c428d8fbffa35947361d1d14c9c5b04e5021",
         "sources": [
           {
             "path": "pcc/frontends/go/types.py",
-            "sha256": "d0d5502aff4fafe8222f75214f24797149686b8a7170fc760f97afaffba91db8"
+            "sha256": "5a39e5b18469f36a621248663356a7fad64b4e73a55fd335de08879d33d08cec"
           },
           {
             "path": "pcc/frontends/go/sema.py",
-            "sha256": "c4ab428bb33db424390448636746a348b5ea0bbf5d08333faf159da600de5b17"
+            "sha256": "7886b4527d4bc6f2877256941085e864eb5dd77b5f07b4d9b72012c0c71d5d1f"
           },
           {
             "path": "pcc/frontends/go/generics.py",
-            "sha256": "f0275e4e7059d166064cd855a41cfe076f65fd53b035845916793aab44a5006d"
+            "sha256": "181068a7829495bdc2555171970e1b134b994b74c9c59ca41a7864c2399e20b6"
           },
           {
             "path": "pcc/frontends/go/lowering.py",
-            "sha256": "e3cf5dbd57e3157fa6778d0aace1ca5046dfd7f34633fbb7f9e1d5ae25cabcc9"
+            "sha256": "ef7470ee7abd428c8ec6e6275ee6d19e8b09bbc7684e878d8869238f797ce372"
           },
           {
             "path": "pcc/frontends/go/syntax.py",
-            "sha256": "0b4cc6cf94c01461c6fd4fb2d1b966f8574f4eb9999b453c7b90d58e487b9f9b"
+            "sha256": "e19ae8a6c39806338900d9394b36d4b9f64a3b85e81711c758b738252ee536c0"
           },
           {
             "path": "pcc/frontends/go/records.py",
-            "sha256": "2d09b79e5097df09ce2f4c578f85b75a2d5fa2ee74fea4387ff3340a8884a21f"
+            "sha256": "873d1d21e6b66eb7cfdccc532e3280eeb85ff158912a4ae1ac4901585efc803b"
           },
           {
             "path": "pcc/frontends/go/pointer_flow.py",
-            "sha256": "015406e31cf398c7019f2868cceb425ad9a07792b8e81fb8ce053da68412e247"
+            "sha256": "0d4c03107f85724d4d5e6673485b9f1ee284c4c203856e4d0ed61893b187655e"
           },
           {
             "path": "pcc/frontends/go/packages.py",
-            "sha256": "2ab384ea91f35ad8cc5e04fd5ede877c8a6b23e8b3ea9a01bf49ebecb518f112"
+            "sha256": "c3d59c9ec89e3fbebd03dabaa07e75ed04708b38c13e8e34a2051b6de8ad9035"
           }
         ]
       },
@@ -2580,7 +2579,7 @@
           "kind": "full-feature",
           "scope": "Complete declared nil-error source, native full-width/original-main and identical official-Go obligations, not complete interfaces or original math/bits acceptance",
           "status": "unrun",
-          "source_revision": "sha256:e280162fb034659594f8f13987e60155b3aa6d1339caffe8a10970a5e9b74a14",
+          "source_revision": "sha256:d79c4d12c92207ac2e0a47cb3386c428d8fbffa35947361d1d14c9c5b04e5021",
           "mode": "pcc0",
           "platform": "linux-x86_64",
           "backend": "self",
@@ -2595,7 +2594,7 @@
             "tests/go/test_execution.py::test_go_unchanged_program_executes_owned_native_code",
             "tests/go/test_execution.py::test_go_explicit_official_compiler_oracle_receives_identical_program",
             "tests/go/test_local_builtin_shadows.py::test_original_math_bits_input_and_unrelated_runtime_frontier_are_preserved",
-            "tests/go/test_math_bits_project.py::test_only_source_admission_is_attempted_by_the_owned_stage",
+            "tests/go/test_math_bits_project.py::test_owned_original_test_entry_and_actual_project_build_attempt",
             "tests/go/test_string_tables.py::test_normal_original_math_bits_file_selection_keeps_error_runtime_dependency",
             "tests/go/test_diagnostics.py::test_registry_and_feature_ledger_are_bijective_and_source_hash_bound"
           ],
@@ -3294,7 +3293,7 @@
         "packages",
         "initialization"
       ],
-      "scope": "Static blank imports traverse and check the complete caller-supplied dependency graph without introducing a file alias or unused-import obligation. Repeated imports and diamonds retain one dependency owner; named/dot imports keep their existing semantics. Missing source, cycles, invalid declarations, init functions, dynamic initialization and linkname-owned symbols remain explicit failures before IR. No unsafe/runtime replacement, object-symbol ABI, original whole math/bits, native pcc1 or execution acceptance is claimed.",
+      "scope": "Static blank imports traverse and check the complete caller-supplied dependency graph without introducing a file alias or unused-import obligation. Repeated imports and diamonds retain one dependency owner; named/dot imports keep their existing semantics. The init functions of a blank import run before main. Missing source, cycles, invalid declarations, dynamic initialization and linkname-owned symbols remain explicit failures before IR. No unsafe/runtime replacement, object-symbol ABI, original whole math/bits, native pcc1 or execution acceptance is claimed.",
       "tests": [
         "tests/go/test_blank_imports.py::test_complete_graph_corpus_and_normal_math_bits_inputs_keep_exact_identities",
         "tests/go/test_blank_imports.py::test_exact_previous_blank_import_boundaries_build_owned_ir",
@@ -3313,47 +3312,48 @@
         "tests/go/test_blank_imports.py::test_complete_graphs_and_exact_former_boundaries_execute_owned_main",
         "tests/go/test_blank_imports.py::test_identical_complete_blank_import_graphs_match_official_processes",
         "tests/go/test_blank_imports.py::test_identical_invalid_blank_dependencies_have_attributed_official_rejections",
-        "tests/go/test_blank_imports.py::test_actual_initialization_and_linkname_frontiers_remain_reference_only",
-        "tests/go/test_blank_imports.py::test_identical_inert_directive_spellings_match_official_processes",
+        "tests/go/test_blank_imports.py::test_actual_initialization_frontiers_remain_reference_only",
+        "tests/go/test_blank_imports.py::test_identical_inert_and_one_name_directives_match_official_processes",
         "tests/go/test_blank_imports.py::test_identical_malformed_linkname_arity_has_official_source_rejection",
         "tests/go/test_blank_imports.py::test_identical_misplaced_directives_have_official_source_rejections",
         "tests/go/test_blank_imports.py::test_identical_noninitial_bom_originals_have_official_source_rejections",
         "tests/go/test_local_builtin_shadows.py::test_original_math_bits_input_and_unrelated_runtime_frontier_are_preserved",
-        "tests/go/test_string_tables.py::test_normal_original_math_bits_file_selection_keeps_error_runtime_dependency"
+        "tests/go/test_string_tables.py::test_normal_original_math_bits_file_selection_keeps_error_runtime_dependency",
+        "tests/go/test_blank_imports.py::test_blank_imported_packages_run_their_init_functions_before_main"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:e280162fb034659594f8f13987e60155b3aa6d1339caffe8a10970a5e9b74a14",
+        "source_revision": "sha256:69107daf12539bba9c7a0d254fabc7b4ed708df568f5ce8d8c26d58fae5a4002",
         "sources": [
           {
             "path": "pcc/frontends/go/packages.py",
-            "sha256": "2ab384ea91f35ad8cc5e04fd5ede877c8a6b23e8b3ea9a01bf49ebecb518f112"
+            "sha256": "c3d59c9ec89e3fbebd03dabaa07e75ed04708b38c13e8e34a2051b6de8ad9035"
           },
           {
             "path": "pcc/frontends/go/syntax.py",
-            "sha256": "0b4cc6cf94c01461c6fd4fb2d1b966f8574f4eb9999b453c7b90d58e487b9f9b"
+            "sha256": "e19ae8a6c39806338900d9394b36d4b9f64a3b85e81711c758b738252ee536c0"
           },
           {
             "path": "pcc/frontends/go/diagnostics.py",
-            "sha256": "31ef61ea43dd63b0135c18a0421c50f08780b1568624f6beb302419513cca3b3"
+            "sha256": "98ba1cc05b83cb990af6b5bb7a88a957ff7e64dd2dafc962480f2f95fce50919"
           },
           {
             "path": "pcc/frontends/go/sema.py",
-            "sha256": "c4ab428bb33db424390448636746a348b5ea0bbf5d08333faf159da600de5b17"
+            "sha256": "7886b4527d4bc6f2877256941085e864eb5dd77b5f07b4d9b72012c0c71d5d1f"
           },
           {
             "path": "pcc/frontends/go/lowering.py",
-            "sha256": "e3cf5dbd57e3157fa6778d0aace1ca5046dfd7f34633fbb7f9e1d5ae25cabcc9"
+            "sha256": "ef7470ee7abd428c8ec6e6275ee6d19e8b09bbc7684e878d8869238f797ce372"
           },
           {
             "path": "pcc/frontends/go/README.md",
-            "sha256": "68c9b9558f798821933ae663b7b88e3dff901dfd5b39a48a442c3eb19ded6329"
+            "sha256": "d1597233a1244500841c441813c0c0cd783947fa8d2393c4ed11ba9fba80e2b0"
           },
           {
             "path": "tests/go/test_blank_imports.py",
-            "sha256": "91c85a009d3ba054a77991c7dbde35691c8a74038e332643be5d7351f79144fe"
+            "sha256": "68776d290e06a638b14031241f0fa8cdac26ca4cab62440fa597ca1702b3183a"
           },
           {
             "path": "tests/go/fixtures/blank_imports.json",
@@ -3365,11 +3365,11 @@
           },
           {
             "path": "tests/go/test_diagnostics.py",
-            "sha256": "290953e08d10b1c1045b28e7924ed0b91fc73c46596ef37f9e56ecc33f987cea"
+            "sha256": "dcdafe785374b40ef6e699adbedee50ad95241d81e76b9a6b08069f3ddcdcef8"
           },
           {
             "path": "tests/go/test_packages.py",
-            "sha256": "4f5f6b9d76033a03e67ad845da6aa78b4b46018947954e5412a75a7277d872b3"
+            "sha256": "66fc6335f06539a1ab0ee24655fbef5e60f6aead79394a89bf06f676877b10b7"
           },
           {
             "path": "tests/go/test_error_nil_values.py",
@@ -3377,23 +3377,23 @@
           },
           {
             "path": "tests/go/test_math_bits_project.py",
-            "sha256": "6e9a1efdc606b848837bc1aded278b14d84e90b2504e415731b8b7e3eb77b574"
+            "sha256": "1287b21a00cf435c3d2eb4ec70e84aa4cd5863999e0089528606bf8f95cf9394"
           },
           {
             "path": "tests/go/test_labels.py",
-            "sha256": "5915e89ff2e495837166b7eaac24187d073f7f109bf0d1ab7b81287c7ef0c216"
+            "sha256": "a485eda6ae32874c5814136c125c2ae9e143f05e8da33837cf435f860e393887"
           },
           {
             "path": "tests/go/owned_execution.py",
-            "sha256": "8075f53be4cc2ac99622131262c0b093db3642f863dec1cd5cb85120423afa33"
+            "sha256": "5834bc03a6ada9df371a2231a1d85f6df2a30f99eb1cecac8e6e7aaf6bd132fb"
           },
           {
             "path": "tests/go/test_execution.py",
-            "sha256": "7231a88bfaebcff1eac2af824c84c1f472406d504b81558f0f3812f1f82f024a"
+            "sha256": "d4fe69dd3ced4e6f79957f90011216694f5ce5b86bf0ff94a7122d1dceb68a19"
           },
           {
             "path": "scripts/ci_go_math_bits_project.py",
-            "sha256": "53d2d1b155e861febdb3c8fdfb41e28eca3235371c73875fb241fe4330315802"
+            "sha256": "1df208c47973562a7cfef713dacfb79dcc88117884f3a7dc33bac2f7f11ebda2"
           },
           {
             "path": "tests/go/upstream/provenance.json",
@@ -3417,11 +3417,11 @@
           },
           {
             "path": "tests/go/test_local_builtin_shadows.py",
-            "sha256": "1c6b8a520d497aa9998f6ffbfbece76067fe292487ce3e7585b731740aa1a7a6"
+            "sha256": "a61bccdd0ce185a953ed9c32ee3fd91a9eeb2ca6dfd4c48c17f1a5fbb9e787df"
           },
           {
             "path": "tests/go/test_string_tables.py",
-            "sha256": "5d67caff40f4493d8388a85eb312632ccc1238ba348168c3d91249ed244b3857"
+            "sha256": "e98a995c11c0b88f3c416df65477d98d3f74b88946a256a4083a240f7ada1b29"
           }
         ]
       },
@@ -3431,7 +3431,7 @@
           "kind": "full-feature",
           "scope": "Static blank imports traverse and check the complete caller-supplied dependency graph without introducing a file alias or unused-import obligation. Repeated imports and diamonds retain one dependency owner; named/dot imports keep their existing semantics. Missing source, cycles, invalid declarations, init functions, dynamic initialization and linkname-owned symbols remain explicit failures before IR. No unsafe/runtime replacement, object-symbol ABI, original whole math/bits, native pcc1 or execution acceptance is claimed.",
           "status": "unrun",
-          "source_revision": "sha256:e280162fb034659594f8f13987e60155b3aa6d1339caffe8a10970a5e9b74a14",
+          "source_revision": "sha256:69107daf12539bba9c7a0d254fabc7b4ed708df568f5ce8d8c26d58fae5a4002",
           "mode": "pcc0",
           "platform": "linux-x86_64",
           "backend": "self",
@@ -3454,13 +3454,14 @@
             "tests/go/test_blank_imports.py::test_complete_graphs_and_exact_former_boundaries_execute_owned_main",
             "tests/go/test_blank_imports.py::test_identical_complete_blank_import_graphs_match_official_processes",
             "tests/go/test_blank_imports.py::test_identical_invalid_blank_dependencies_have_attributed_official_rejections",
-            "tests/go/test_blank_imports.py::test_actual_initialization_and_linkname_frontiers_remain_reference_only",
-            "tests/go/test_blank_imports.py::test_identical_inert_directive_spellings_match_official_processes",
+            "tests/go/test_blank_imports.py::test_actual_initialization_frontiers_remain_reference_only",
+            "tests/go/test_blank_imports.py::test_identical_inert_and_one_name_directives_match_official_processes",
             "tests/go/test_blank_imports.py::test_identical_malformed_linkname_arity_has_official_source_rejection",
             "tests/go/test_blank_imports.py::test_identical_misplaced_directives_have_official_source_rejections",
             "tests/go/test_blank_imports.py::test_identical_noninitial_bom_originals_have_official_source_rejections",
             "tests/go/test_local_builtin_shadows.py::test_original_math_bits_input_and_unrelated_runtime_frontier_are_preserved",
-            "tests/go/test_string_tables.py::test_normal_original_math_bits_file_selection_keeps_error_runtime_dependency"
+            "tests/go/test_string_tables.py::test_normal_original_math_bits_file_selection_keeps_error_runtime_dependency",
+            "tests/go/test_blank_imports.py::test_blank_imported_packages_run_their_init_functions_before_main"
           ],
           "evidence": [],
           "reason": "The shared Go semantic source now admits bounded value-record arrays and preserves storage/runtime diagnostics. This does not renew historical evidence. Full-feature acceptance on this changed source remains unrun; candidate focused/whole-language validation and official-reference availability are reported separately."
@@ -3499,26 +3500,26 @@
         "packages",
         "initialization"
       ],
-      "scope": "A package variable of the predeclared error type bound by //go:linkname to runtime.divideError or runtime.overflowError is a reference to runtime-owned storage: the package emits no global, no initializer and no symbol use for it. Every value use other than the whole operand of a terminal panic (go.capability.division-panic), including comparison and assignment, remains go.unsupported.interface-types until the owned runtime provides the boxed error objects and interface values. The unchanged math/bits package moved from bits_errors.go:12:5 to bits.go:507:9 at this boundary. Source revision is sha256 of the sorted compact JSON source list.",
+      "scope": "A package variable of the predeclared error type bound by //go:linkname to runtime.divideError or runtime.overflowError is a reference to runtime-owned storage: the package emits no global, no initializer and no symbol use for it. Every value use other than the whole operand of a terminal panic (go.capability.division-panic), including comparison and assignment, remains go.unsupported.interface-types until the owned runtime provides the boxed error objects and interface values. The unchanged math/bits production files lower to IR. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/go/test_linkname_directives.py::test_unused_runtime_owned_declaration_compiles_without_package_storage",
         "tests/go/test_linkname_directives.py::test_every_value_use_of_a_runtime_owned_error_is_an_explicit_gap",
         "tests/go/test_linkname_directives.py::test_bound_variable_never_becomes_an_ordinary_nil_global",
-        "tests/go/test_math_bits_project.py::test_only_source_admission_is_attempted_by_the_owned_stage"
+        "tests/go/test_math_bits_project.py::test_owned_original_test_entry_and_actual_project_build_attempt"
       ],
       "diagnostics": [],
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:66a8b9667dcb2b192a37978b27ea22c046e996521f8f9fd4a9a152779217875b",
+        "source_revision": "sha256:5cf46b63aeae799618f332c57f4af05eeb4d7d7f078d0c7f6f3c9fb59b8cb962",
         "sources": [
           {
             "path": "pcc/frontends/go/lowering.py",
-            "sha256": "e3cf5dbd57e3157fa6778d0aace1ca5046dfd7f34633fbb7f9e1d5ae25cabcc9"
+            "sha256": "ef7470ee7abd428c8ec6e6275ee6d19e8b09bbc7684e878d8869238f797ce372"
           },
           {
             "path": "pcc/frontends/go/sema.py",
-            "sha256": "c4ab428bb33db424390448636746a348b5ea0bbf5d08333faf159da600de5b17"
+            "sha256": "7886b4527d4bc6f2877256941085e864eb5dd77b5f07b4d9b72012c0c71d5d1f"
           }
         ]
       }
@@ -3972,18 +3973,34 @@
       "chapter_ids": [
         "initialization"
       ],
-      "scope": "Host pcc and python -m pcc: a package main .go file compiles through pcc/driver/cli_go_program.py (owned frontend, self backend, owned Mach-O or static ELF link; startup calls main.main and exits 0) on arm64 Darwin and x86_64 Linux hosts, with print/println on standard error and terminal panics exiting 2 (dynamic signed-shift panics stay Linux-only). Missing: native pcc1, whose closure does not contain the Go frontend; it reports go_unavailable_message in pcc/driver/cli_language_entry.py. Steps of 'Command-line entry' in docs/multilanguage-roadmap.md.",
-      "status": "missing",
+      "scope": "Host pcc, python -m pcc and native pcc1: a package main .go file compiles through pcc/driver/cli_go_program.py (owned frontend, self backend, owned linker; startup calls main.main and exits 0) for the five program targets of pcc/driver/cli_program_link.py, with print/println on standard error and terminal panics exiting 2. Steps of 'Command-line entry' in docs/multilanguage-roadmap.md. The pcc1 test runs with the native compiler that PCC1 names. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/python/test_cli_language_entry.py::test_program_routes_are_recognized_by_suffix",
         "tests/python/test_cli_language_entry.py::test_languages_with_a_frontend_are_not_pending",
-        "tests/python/test_cli_language_entry.py::test_a_compiler_without_the_frontend_reports_it",
-        "tests/python/test_cli_language_entry.py::test_pcc1_reports_its_missing_frontends",
+        "tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[Go]",
         "tests/go/test_go_cli_program.py::test_owned_go_program_runs_with_go_output_semantics",
         "tests/go/test_go_cli_program.py::test_owned_go_program_matches_the_go_reference"
       ],
       "diagnostics": [],
-      "evidence": []
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:3249a15471b6426b31df9701c21c60e8a1135fc132bcef0a891f1119a0739c6b",
+        "sources": [
+          {
+            "path": "pcc/driver/cli_core.py",
+            "sha256": "b46b9ade0a1affc4adc906cc78615247a835e45ce42e6c5e2ecb348ecda3aa95"
+          },
+          {
+            "path": "pcc/driver/cli_go_program.py",
+            "sha256": "89d2081024d908e654519c6b181cb81b3b06414a3bae4373a9717944f2e89a78"
+          },
+          {
+            "path": "pcc/driver/cli_program_link.py",
+            "sha256": "688c2366c691788c87167b186049c208fe3f221ccb483380bdf526794faf3842"
+          }
+        ]
+      }
     },
     {
       "id": "go.packages.local-source-selection",

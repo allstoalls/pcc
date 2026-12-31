@@ -15,8 +15,7 @@ denotes the current instantiation. A template constructor's closed-
 construction proof becomes an obligation checked when its body is
 instantiated. A destructor with the implicit non-throwing specification
 needs no member cleanup path after an unknown call in its body.
-Value-dependent value arguments and dependent template-ids in member function
-signatures remain explicit gaps. Original tests modeled on TinyXML2 11.0.0
+Original tests modeled on TinyXML2 11.0.0
 (projects/tinyxml2-11.0.0, Zlib); no external compiler implementation copied.
 """
 import pytest
@@ -55,6 +54,17 @@ PROGRAMS = (
      'template<int N>struct M{int value;void Clear(){value=N;}'
      '~M(){M< N >::Clear();}int get(){M<N>::Clear();return value;}};'
      'int cpp_test_entry(){M<42> m;return m.get();}'),
+    ('dependent-template-id-in-a-signature',
+     'template<class T>struct B{T v;};template<class T>struct P{T x;B<T*> get(){B<T*> b;b.v=&x;return b;}'
+     'int read(B<T*> b){return *b.v;}};'
+     'int cpp_test_entry(){P<int> p;p.x=42;return p.read(p.get());}'),
+    ('value-dependent-arguments',
+     'template<class T,int N>struct A{T v[N];};template<class T,int N>struct P{A<T,N+1> a;A<char,sizeof(T)> b;};'
+     'int cpp_test_entry(){P<int,8> p;return sizeof(p.a)+sizeof(p.b)+2;}'),
+    ('members-of-another-specialization',
+     'template<class T>struct B{typedef T type;static int size(){return sizeof(T);}};'
+     'template<class T>struct P{typename B<T>::type v;int f(){return B<T*>::size()+v;}};'
+     'int cpp_test_entry(){P<int> p;p.v=34;return p.f();}'),
 )
 
 

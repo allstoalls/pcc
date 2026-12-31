@@ -826,7 +826,7 @@
         "JLS-15",
         "JLS-16"
       ],
-      "scope": "JLS 5.6,15.7,15.17.2-3,15.26.2,15.29. Checked nonlowering int/long division and remainder with dynamic or zero divisors, including local, current-receiver-field and primitive-array-component compound targets. Reuse original operand checking once, retain promotion and saved LHS/variable identity, preserve array access checks before RHS, operand exception precedence, zero check only after normal operands, truncation toward zero, MIN/-1 result, and conversion/store only on normal operation. Zero-divisor expressions remain nonconstant without fabricated abrupt reachability. Immutable plans/context obligations preserve missing ArithmeticException allocation, owning roots, safepoints, handler search, cleanup, unwinding and uncaught delivery. Native dynamic/zero arithmetic still fails before IR; constant-nonzero and floating division owners are unchanged. No native runtime or original-project acceptance. Primes parser generic108/productionString31 and SmallPrimes static-array39 guards remain complete-original, source-authored and execution-unrun.",
+      "scope": "JLS 5.6,15.7,15.17.2-3,15.26.2,15.29. Checked nonlowering int/long division and remainder with dynamic or zero divisors, including local, current-receiver-field and primitive-array-component compound targets. Reuse original operand checking once, retain promotion and saved LHS/variable identity, preserve array access checks before RHS, operand exception precedence, zero check only after normal operands, truncation toward zero, MIN/-1 result, and conversion/store only on normal operation. Zero-divisor expressions remain nonconstant without fabricated abrupt reachability. Immutable plans/context obligations preserve missing ArithmeticException allocation, owning roots, safepoints, handler search, cleanup, unwinding and uncaught delivery. Native dynamic/zero arithmetic still fails before IR; constant-nonzero and floating division owners are unchanged. No native runtime or original-project acceptance. The complete Primes original parses, including its List<Integer> result; compiling it alone stops at the missing source of java.util.List.",
       "tests": [
         "tests/java/test_source_integral_arithmetic_model.py::test_exact_integral_originals_have_nonlowering_immutable_source_plans",
         "tests/java/test_source_integral_arithmetic_model.py::test_invalid_integral_originals_remain_ordinary_java_errors",
@@ -852,7 +852,7 @@
         "tests/java/test_source_integral_arithmetic_model.py::test_exact_abrupt_operands_keep_original_jdk_exception_identity",
         "tests/java/test_source_integral_arithmetic_model.py::test_exact_receiver_rhs_mutation_survives_jdk_failed_compound_store",
         "tests/java/test_source_integral_arithmetic_model.py::test_exact_abrupt_array_reference_or_index_skips_later_jdk_effects",
-        "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_before_generic_type_boundary"
+        "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_and_generic_result_type"
       ],
       "diagnostics": [],
       "evidence": [],
@@ -938,7 +938,7 @@
             "tests/java/test_source_integral_arithmetic_model.py::test_exact_abrupt_operands_keep_original_jdk_exception_identity",
             "tests/java/test_source_integral_arithmetic_model.py::test_exact_receiver_rhs_mutation_survives_jdk_failed_compound_store",
             "tests/java/test_source_integral_arithmetic_model.py::test_exact_abrupt_array_reference_or_index_skips_later_jdk_effects",
-            "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_before_generic_type_boundary"
+            "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_and_generic_result_type"
           ],
           "evidence": [],
           "reason": "CI-only authored source/type/flow/native-rejection obligations and selected-JDK observers. No local repository imports, collection, tests, compilers, JDK calls or native programs ran. JDK values/exceptions/effects are external reference only, not PCC native or project acceptance."
@@ -954,7 +954,7 @@
         "JLS-14",
         "JLS-16"
       ],
-      "scope": "JLS 4.1,11.2,14.18,14.22,16.2.13. Nonlowering null-typed throw statement and switch-arrow throw rule: retain original operand, analyze it exactly once, classify static type, and preserve unconditional abrupt completion through existing scope/reachability/definite-assignment owners. Only null-typed operands have a successful checked plan. Primitive/void/array operands are type errors; class/String operands and throws clauses remain explicit Throwable-hierarchy/checked-exception capability gaps. Immutable plans distinguish operand failure propagation from normal-null NPE creation and retain unmet allocation, root, handler, cleanup, unwind and uncaught-delivery contracts. No fake bootstrap class, exception object, root slot, handler table or native lowering. The complete unchanged Primes parser guard predicts retained loop53/throw70 then generic List at108:23; it is authored and UNRUN, while production String31 remains first. No original-project acceptance.",
+      "scope": "JLS 4.1,11.2,14.18,14.22,16.2.13. Nonlowering null-typed throw statement and switch-arrow throw rule: retain original operand, analyze it exactly once, classify static type, and preserve unconditional abrupt completion through existing scope/reachability/definite-assignment owners. Only null-typed operands have a successful checked plan. Primitive/void/array operands are type errors; class/String operands and throws clauses remain explicit Throwable-hierarchy/checked-exception capability gaps. Immutable plans distinguish operand failure propagation from normal-null NPE creation and retain unmet allocation, root, handler, cleanup, unwind and uncaught-delivery contracts. No fake bootstrap class, exception object, root slot, handler table or native lowering. The complete unchanged Primes original parses with its loop at line 53 and its throws at lines 70 and 110; compiling it alone stops at the missing source of java.util.List. No original-project acceptance.",
       "tests": [
         "tests/java/test_source_throw_model.py::test_exact_null_throw_originals_are_nonlowering_source_plans",
         "tests/java/test_source_throw_model.py::test_invalid_throw_originals_are_ordinary_java_errors",
@@ -976,7 +976,7 @@
         "tests/java/test_source_throw_model.py::test_exact_null_throw_runtime_is_observed_only_by_selected_jdk",
         "tests/java/test_source_throw_model.py::test_exact_operand_effects_precede_jdk_null_throw_or_abrupt_operand",
         "tests/java/test_source_throw_model.py::test_exact_abrupt_operand_exception_is_not_replaced_by_jdk_null_conversion",
-        "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_before_generic_type_boundary"
+        "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_and_generic_result_type"
       ],
       "diagnostics": [],
       "evidence": [],
@@ -1046,7 +1046,7 @@
             "tests/java/test_source_throw_model.py::test_exact_null_throw_runtime_is_observed_only_by_selected_jdk",
             "tests/java/test_source_throw_model.py::test_exact_operand_effects_precede_jdk_null_throw_or_abrupt_operand",
             "tests/java/test_source_throw_model.py::test_exact_abrupt_operand_exception_is_not_replaced_by_jdk_null_conversion",
-            "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_before_generic_type_boundary"
+            "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_and_generic_result_type"
           ],
           "evidence": [],
           "reason": "CI-only authored model/type/flow/native-rejection obligations and selected-JDK observers. No local imports, tests, compiler/JDK calls, target execution or current-project validation. Only JDK observers execute throwing paths; no PCC exception or managed runtime support is claimed."
@@ -1081,7 +1081,7 @@
         "JLS-14",
         "JLS-16"
       ],
-      "scope": "JLS 5.2,6.3,6.4,14.14.2,14.15-16,14.22,16.2.12. Nonlowering primitive-array enhanced-for: original declaration/expression/body, one-time expression checking before binder scope, runtime-element assignment conversion, final/nonconstant iteration bindings, labeled control targets and zero-iteration definite-assignment exit. Immutable phase plans reuse the shared compiler-only array value contract and retain unmet captured-reference root/relocation/retirement obligations without native slots or layout. Boolean/integral array elements may widen to admitted numeric variables; reference variables/boxing, Iterable, var and wider arrays remain unavailable. The newer null-only throw source owner retains the original loop53/throw70 syntax; the complete-original parser guard expects the next generic type boundary at108:23, still execution-unrun. Production scalar String first failure and original whole-project gate remain unchanged. Source-reviewed model only; no PCC managed execution, GC registration or project acceptance.",
+      "scope": "JLS 5.2,6.3,6.4,14.14.2,14.15-16,14.22,16.2.12. Nonlowering primitive-array enhanced-for: original declaration/expression/body, one-time expression checking before binder scope, runtime-element assignment conversion, final/nonconstant iteration bindings, labeled control targets and zero-iteration definite-assignment exit. Immutable phase plans reuse the shared compiler-only array value contract and retain unmet captured-reference root/relocation/retirement obligations without native slots or layout. Boolean/integral array elements may widen to admitted numeric variables; reference variables/boxing, Iterable, var and wider arrays remain unavailable. The newer null-only throw source owner retains the original loop53/throw70 syntax; the complete Primes original parses, and compiling it alone stops at the missing source of java.util.List. The original whole-project gate remains unchanged. Source-reviewed model only; no PCC managed execution, GC registration or project acceptance.",
       "tests": [
         "tests/java/test_source_enhanced_for_model.py::test_complete_originals_have_checked_enhanced_for_models_only",
         "tests/java/test_source_enhanced_for_model.py::test_invalid_enhanced_for_originals_are_language_errors_not_capability_gaps",
@@ -1098,7 +1098,7 @@
         "tests/java/test_source_enhanced_for_model.py::test_switch_break_does_not_steal_enhanced_loop_continue_target",
         "tests/java/test_source_enhanced_for_model.py::test_abrupt_body_does_not_make_zero_iteration_exit_unreachable",
         "tests/java/test_source_enhanced_for_model.py::test_exact_enhanced_for_originals_against_selected_jdk_only",
-        "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_before_generic_type_boundary"
+        "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_and_generic_result_type"
       ],
       "diagnostics": [],
       "evidence": [],
@@ -1167,7 +1167,7 @@
             "tests/java/test_source_enhanced_for_model.py::test_switch_break_does_not_steal_enhanced_loop_continue_target",
             "tests/java/test_source_enhanced_for_model.py::test_abrupt_body_does_not_make_zero_iteration_exit_unreachable",
             "tests/java/test_source_enhanced_for_model.py::test_exact_enhanced_for_originals_against_selected_jdk_only",
-            "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_before_generic_type_boundary"
+            "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_and_generic_result_type"
           ],
           "evidence": [],
           "reason": "User requires CI-only execution. No local PCC imports, tests, compiler/JDK calls or native programs ran. Authored model and native-rejection tests plus a separate exact-original JDK observer do not establish PCC managed runtime, native pcc1, whole-Java or unchanged-project acceptance. Current identity is refreshed for the throw-preserving original parser guard; execution remains unrun."
@@ -1297,7 +1297,7 @@
         "JLS-15",
         "JLS-16"
       ],
-      "scope": "Nonlowering simple supplied-class creation expressions: canonical type/import namespace lookup, stable actual explicit/default constructor identity, access-filtered fixed-arity strict widening/null applicability, ordered original arguments, selected String context and immutable unresolved allocation/class-init/default-initialization/OOME/constructor/root/fresh-identity contracts. No object/address/GC layout/runtime registration, no executed arguments, no native allocation or project acceptance. Bootstrap/missing classes, generic/diamond/anonymous/qualified creation, wider receiver/conversion/exception and runtime domains stay unavailable. The newer null-only throw source owner retains the original loop53/throw70 syntax; the complete-original parser guard expects the next generic type boundary at108:23, still execution-unrun. Production scalar String and full managed runtime/project acceptance remain blocked.",
+      "scope": "Nonlowering simple supplied-class creation expressions: canonical type/import namespace lookup, stable actual explicit/default constructor identity, access-filtered fixed-arity strict widening/null applicability, ordered original arguments, selected String context and immutable unresolved allocation/class-init/default-initialization/OOME/constructor/root/fresh-identity contracts. No object/address/GC layout/runtime registration, no executed arguments, no native allocation or project acceptance. Bootstrap/missing classes, generic/diamond/anonymous/qualified creation, wider receiver/conversion/exception and runtime domains stay unavailable. The newer null-only throw source owner retains the original loop53/throw70 syntax; the complete Primes original parses, and compiling it alone stops at the missing source of java.util.List. Full managed runtime and project acceptance remain open.",
       "tests": [
         "tests/java/test_source_construction_model.py::test_exact_creation_originals_bind_real_constructors_without_runtime_values",
         "tests/java/test_source_construction_model.py::test_empty_target_default_constructor_identity_survives_later_owner_analysis",
@@ -1307,7 +1307,7 @@
         "tests/java/test_source_construction_model.py::test_wider_creation_and_execution_contracts_stay_explicit",
         "tests/java/test_source_construction_model.py::test_even_static_scalar_entry_cannot_advance_creation_into_native_lowering",
         "tests/java/test_source_construction_model.py::test_exact_supplied_project_lookup_and_constructor_access",
-        "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_before_generic_type_boundary",
+        "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_and_generic_result_type",
         "tests/java/test_source_construction_model.py::test_same_creation_originals_have_independent_jdk_only_obligations",
         "tests/java/test_source_construction_model.py::test_exact_project_creation_inputs_match_independent_jdk_access_checks"
       ],
@@ -1371,7 +1371,7 @@
             "tests/java/test_source_construction_model.py::test_wider_creation_and_execution_contracts_stay_explicit",
             "tests/java/test_source_construction_model.py::test_even_static_scalar_entry_cannot_advance_creation_into_native_lowering",
             "tests/java/test_source_construction_model.py::test_exact_supplied_project_lookup_and_constructor_access",
-            "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_before_generic_type_boundary",
+            "tests/java/test_source_construction_model.py::test_complete_primes_original_retains_throw_and_generic_result_type",
             "tests/java/test_source_construction_model.py::test_same_creation_originals_have_independent_jdk_only_obligations",
             "tests/java/test_source_construction_model.py::test_exact_project_creation_inputs_match_independent_jdk_access_checks"
           ],
@@ -1681,13 +1681,13 @@
     },
     {
       "id": "java.native-nonthrowing-arrays",
-      "title": "Non-throwing primitive arrays on the shared GC0 managed envelope",
+      "title": "Non-throwing primitive arrays on the shared managed envelope",
       "chapter_ids": [
         "JLS-10",
         "JLS-14",
         "JLS-15"
       ],
-      "scope": "One-dimensional boolean/integral local arrays declared once at a static method's top level, never reassigned; supported borrowed arguments and owning results may cross static calls. A brace initializer or direct new T[]{...} allocates before evaluating and storing its elements from left to right (JLS 10.6). Direct new T[n] evaluates its dimension before zero-initialized allocation (JLS 15.10.2); n must promote to int and be a nonnegative constant or the known length of an already initialized array local, within 65536 components. Array length is not a JLS constant expression. Length, constant in-range reads and simple stores, and enhanced for use frame root handles dropped on all method exits. Linux x86-64 GC0 only; allocation failure is labeled fatal, not OutOfMemoryError. Object emission and the independent selected JDK reference do not qualify the runtime-free Java executable, which cannot link managed array programs. No other target, collector or whole-project qualification. Source revision is sha256 of the sorted compact JSON source list. Also admits final, one-dimensional boolean/integral array class fields on the named GC0 target: first active use allocates and fills mutable managed storage in source order, then publishes a persistent root. An earlier own immutable array reference can be aliased, and proved-bounded fields can feed later, effect-free initializers. Scalar JLS constants do not trigger class initialization. No arbitrary static blocks, callbacks, object constructors, general concurrent mutation, other collectors or Java initializer exceptions.",
+      "scope": "One-dimensional boolean/integral local arrays declared once at a static method's top level, never reassigned; supported borrowed arguments and owning results may cross static calls. A brace initializer or direct new T[]{...} allocates before evaluating and storing its elements from left to right (JLS 10.6). Direct new T[n] evaluates its dimension before zero-initialized allocation (JLS 15.10.2); n must promote to int and be a nonnegative constant or the known length of an already initialized array local, within 65536 components. Array length is not a JLS constant expression. Length, constant in-range reads and simple stores, and enhanced for use frame root handles dropped on all method exits. Every program target of pcc/driver/cli_program_link.py; allocation failure is labeled fatal, not OutOfMemoryError. Object emission and the independent selected JDK reference do not qualify the runtime-free Java executable, which cannot link managed array programs. No whole-project qualification. Source revision is sha256 of the sorted compact JSON source list. Also admits final, one-dimensional boolean/integral array class fields: first active use allocates and fills mutable managed storage in source order, then publishes a persistent root. An earlier own immutable array reference can be aliased, and proved-bounded fields can feed later, effect-free initializers. Scalar JLS constants do not trigger class initialization. No arbitrary static blocks, callbacks, object constructors, general concurrent mutation or Java initializer exceptions.",
       "tests": [
         "tests/java/test_source_native_arrays.py::test_non_throwing_originals_lower_onto_the_managed_envelope",
         "tests/java/test_source_native_arrays.py::test_every_method_exit_retires_each_frame_root",
@@ -1697,7 +1697,7 @@
         "tests/java/test_source_native_arrays.py::test_allocation_failure_is_a_labeled_fatal_boundary",
         "tests/java/test_source_native_arrays.py::test_runtime_free_executable_cannot_host_managed_arrays",
         "tests/java/test_source_native_arrays.py::test_scalar_programs_do_not_select_the_managed_runtime",
-        "tests/java/test_source_native_arrays.py::test_other_targets_do_not_receive_the_managed_envelope",
+        "tests/java/test_source_native_arrays.py::test_every_program_target_has_managed_arrays",
         "tests/java/test_source_native_arrays.py::test_throwing_or_escaping_array_uses_keep_explicit_codes",
         "tests/java/test_source_native_arrays.py::test_invalid_array_originals_are_java_errors",
         "tests/java/test_source_native_arrays.py::test_native_array_originals_against_selected_jdk",
@@ -3495,18 +3495,38 @@
       "chapter_ids": [
         "JLS-12"
       ],
-      "scope": "Host pcc and python -m pcc: a .java file whose first top-level class declares public static void main(String[] args) compiles through pcc/driver/cli_java_program.py (owned source frontend, self backend, owned Mach-O or static ELF link; the startup ignores SIGPIPE as the JVM does, calls main and exits 0) on arm64 Darwin and x86_64 Linux hosts. The startup array is not modeled: main may not use it. System.out.print/println of int, long, short, byte, boolean and String literals (UTF-8; an unpaired surrogate as '?') is owned in source_lowering.py; a failed write stops silently as in PrintStream; other PrintStream overloads stay java.unsupported.implicit-type-metadata. Missing: native pcc1, whose closure does not contain the Java frontend. Steps of 'Command-line entry' in docs/multilanguage-roadmap.md.",
-      "status": "missing",
+      "scope": "Host pcc, python -m pcc and native pcc1: a .java file whose first top-level class declares public static void main(String[] args) compiles through pcc/driver/cli_java_program.py (owned source frontend, self backend, owned linker; the startup ignores SIGPIPE as the JVM does, calls main and exits 0) for the five program targets of pcc/driver/cli_program_link.py. The startup array is not modeled: main may not use it. System.out.print/println of int, long, short, byte, boolean and String literals (UTF-8; an unpaired surrogate as '?') is owned in source_lowering.py; a failed write stops silently as in PrintStream; other PrintStream overloads stay java.unsupported.implicit-type-metadata. Steps of 'Command-line entry' in docs/multilanguage-roadmap.md. The pcc1 test runs with the native compiler that PCC1 names. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/python/test_cli_language_entry.py::test_program_routes_are_recognized_by_suffix",
         "tests/python/test_cli_language_entry.py::test_languages_with_a_frontend_are_not_pending",
-        "tests/python/test_cli_language_entry.py::test_a_compiler_without_the_frontend_reports_it",
-        "tests/python/test_cli_language_entry.py::test_pcc1_reports_its_missing_frontends",
+        "tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[Java]",
         "tests/java/test_java_cli_program.py::test_owned_java_program_runs_with_print_stream_output",
         "tests/java/test_java_cli_program.py::test_owned_java_program_matches_the_jdk_reference"
       ],
       "diagnostics": [],
-      "evidence": []
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:4f6ca8dffbdb740abff08bfd66eacad84e44e4ba4d2f91761ba601f18b8037ee",
+        "sources": [
+          {
+            "path": "pcc/driver/cli_core.py",
+            "sha256": "b46b9ade0a1affc4adc906cc78615247a835e45ce42e6c5e2ecb348ecda3aa95"
+          },
+          {
+            "path": "pcc/driver/cli_java_program.py",
+            "sha256": "58716656b66535b24b244843ea849f2709147c42cb576870a29b9ac10e9e4fff"
+          },
+          {
+            "path": "pcc/driver/cli_program_link.py",
+            "sha256": "688c2366c691788c87167b186049c208fe3f221ccb483380bdf526794faf3842"
+          },
+          {
+            "path": "pcc/frontends/java/source_lowering.py",
+            "sha256": "bdd2d705a0db2cbe9ef2e11416cea26461915e423ac9f124e556f9228a29bec3"
+          }
+        ]
+      }
     }
   ],
   "diagnostics": {

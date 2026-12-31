@@ -674,10 +674,10 @@
       "chapter_ids": [
         "rust.ref.7.3"
       ],
-      "scope": "Source implementation retains immutable crate-root allow/warn/deny/forbid missing_docs attributes and exact successful metadata-check stderr bytes, hash-bound to adapter-minted same-source/edition/target/options provenance. Literal result owner is external_rustc_lints; rustc owns all lint-level semantics and PCC retains owned parsing/lowering. Unknown lint names/groups, reasons, expect and non-crate placement remain unsupported. No new boolean grants admission. New actual-check and unchanged authored-program owned-native/reference obligations are UNRUN pending CI, so this transition is not qualified. Owned lint checking, cfg/cfg_attr, macros, original-project acceptance and native pcc1 remain open. Historical evidence is unchanged; no raw diagnostic logs are stored here.",
+      "scope": "Source implementation retains immutable crate-root allow/warn/deny/forbid missing_docs attributes and exact successful metadata-check stderr bytes, hash-bound to adapter-minted same-source/edition/target/options provenance. Literal result owner is external_rustc_lints; rustc owns all lint-level semantics and PCC retains owned parsing/lowering. Unknown lint names/groups, reasons, expect and non-crate placement remain unsupported. No new boolean grants admission. New actual-check and unchanged authored-program owned-native/reference obligations are UNRUN pending CI, so this transition is not qualified. Owned lint checking is rust.admission.owned-lints-and-attributes; cfg/cfg_attr, macros, original-project acceptance and native pcc1 remain open. Historical evidence is unchanged; no raw diagnostic logs are stored here.",
       "status": "missing",
       "tests": [
-        "tests/rust/test_rust_certified_lints.py::test_uncertified_lints_retain_original_syntax_but_cannot_authorize_lowering",
+        "tests/rust/test_rust_certified_lints.py::test_owned_lints_retain_original_syntax",
         "tests/rust/test_rust_certified_lints.py::test_actual_lint_levels_preserve_order_metadata_and_exact_diagnostic_bytes@rust-native-reference",
         "tests/rust/test_rust_certified_lints.py::test_actual_lint_errors_never_mint_a_token_or_reach_owned_lowering@rust-native-reference",
         "tests/rust/test_rust_certified_lints.py::test_lint_capability_rejects_changed_source_edition_options_and_diagnostic_bytes@rust-native-reference",
@@ -4364,18 +4364,38 @@
       "chapter_ids": [
         "rust.ref.4"
       ],
-      "scope": "Host pcc and python -m pcc: a crate-root .rs file whose fn main() takes no parameters and returns () compiles through pcc/driver/cli_rust_program.py (owned admission without rustc, self backend, owned Mach-O or static ELF link; startup calls main and exits 0) on arm64 Darwin and x86_64 Linux hosts. println!/eprintln! write integer (up to 64 bits), bool and &str Display arguments (positional, numbered, named and captured, also behind references) through pcc/frontends/rust/std_output.py; other Display types and format specifications stay explicit errors, and a failed write exits 101 without std's panic text. Missing: native pcc1, whose closure does not contain the Rust frontend. Steps of 'Command-line entry' in docs/multilanguage-roadmap.md.",
-      "status": "missing",
+      "scope": "Host pcc, python -m pcc and native pcc1: a crate-root .rs file whose fn main() takes no parameters and returns () compiles through pcc/driver/cli_rust_program.py (owned admission without rustc, self backend, owned linker; startup calls main and exits 0) for the five program targets of pcc/driver/cli_program_link.py. println!/eprintln! write integer (up to 64 bits), bool and &str Display arguments (positional, numbered, named and captured, also behind references) through pcc/frontends/rust/std_output.py; other Display types and format specifications stay explicit errors, and a failed write exits 101 without std's panic text. Steps of 'Command-line entry' in docs/multilanguage-roadmap.md. The pcc1 test runs with the native compiler that PCC1 names. Source revision is sha256 of the sorted compact JSON source list.",
       "tests": [
         "tests/python/test_cli_language_entry.py::test_program_routes_are_recognized_by_suffix",
         "tests/python/test_cli_language_entry.py::test_languages_with_a_frontend_are_not_pending",
-        "tests/python/test_cli_language_entry.py::test_a_compiler_without_the_frontend_reports_it",
-        "tests/python/test_cli_language_entry.py::test_pcc1_reports_its_missing_frontends",
+        "tests/python/test_cli_language_entry.py::test_pcc1_compiles_and_runs_each_language[Rust]",
         "tests/rust/test_rust_cli_program.py::test_owned_rust_program_runs_with_std_output_semantics",
         "tests/rust/test_rust_cli_program.py::test_owned_rust_program_matches_the_rustc_reference"
       ],
       "diagnostics": [],
-      "evidence": []
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:beefb0f6aa6d6efd9b8b7eda1874b8e15212e70a803c7bc67e65c0e4e0d69501",
+        "sources": [
+          {
+            "path": "pcc/driver/cli_core.py",
+            "sha256": "b46b9ade0a1affc4adc906cc78615247a835e45ce42e6c5e2ecb348ecda3aa95"
+          },
+          {
+            "path": "pcc/driver/cli_program_link.py",
+            "sha256": "688c2366c691788c87167b186049c208fe3f221ccb483380bdf526794faf3842"
+          },
+          {
+            "path": "pcc/driver/cli_rust_program.py",
+            "sha256": "8fef95bff9507180670cbadf3dcd9a96fface0be9954ec79d3577b63e7b6fdaf"
+          },
+          {
+            "path": "pcc/frontends/rust/std_output.py",
+            "sha256": "d2504e090a362698c3b8e76f335db67fa6798de73d6d433c571506efdd2ef861"
+          }
+        ]
+      }
     }
   ],
   "diagnostics": {

@@ -5,9 +5,8 @@ N4659 [class.virtual]/2,4,7-8 (overriders, final, covariant returns),
 and [class.mem] (virt-specifiers); Itanium C++ ABI 2.4 (a dynamic single
 base is the primary base: offset 0, shared table pointer) and 2.5.2 (the
 primary base's entries first, overriders in place, then the new virtual
-functions in declaration order). Implicit constructors of dependent bases,
-slicing copies, a nonempty non-dynamic base under a
-new table pointer and tail-padding reuse stay explicit capability boundaries.
+functions in declaration order). Several and virtual bases, and covariant
+results at another address, are in test_cpp_multiple_inheritance.py.
 """
 import os
 import re
@@ -74,6 +73,20 @@ PROGRAMS = {
     "empty-base-under-new-table-pointer":
         "struct E{int k(){return 2;}};struct D:E{D(){} virtual int f(){return 40;}};"
         "int main(){D d;E*e=&d;return d.f()+e->k()+sizeof(D)-8;}",
+    "nonempty-base-under-new-table-pointer":
+        "struct B{int x;};struct D:B{D(){x=40;} virtual int f(){return 2;}};"
+        "int main(){D d;B*b=&d;return d.f()+b->x;}",
+    "implicit-constructor-over-a-declared-one":
+        "struct B{int x;B(){x=41;} virtual int f(){return 0;}};struct D:B{int f(){return x+1;}};"
+        "int main(){D d;B*b=&d;return b->f();}",
+    "member-in-the-tail-padding-of-the-base":
+        "struct B{B(){} virtual int f(){return 1;} int x;};struct D:B{int y;D(){x=20;y=6;}};"
+        "int main(){D d;return sizeof(D)+d.x+d.y;}",
+    "copy-of-the-base-part":
+        "struct B{int x;B(){x=2;} virtual int f(){return 40;}};struct D:B{D(){} int f(){return 1;}};"
+        "int main(){D d;B b=d;B*p=&b;return p->f()+p->x;}",
+    "implicit-constructor-of-a-class-template":
+        "template<int N>struct T{virtual int f(){return N;}};int main(){T<42> t;T<42>*p=&t;return p->f();}",
 }
 EXPECTED = {"virtual-destructor-order": 12}
 INVALID = {

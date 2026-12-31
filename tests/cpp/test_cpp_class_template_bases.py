@@ -6,9 +6,9 @@ N4659 [temp.dep]/3 (a nondependent base is bound at the definition),
 optimization). Every specialization shares the base: layout, implicit and
 declared construction, destruction and conversions reuse inheritance.py.
 A base that needs destruction is constructed under the closed-construction
-proof. Naming base members inside member bodies, mem-initializers naming the
-base, and dependent and template-id bases stay explicit capability
-boundaries; polymorphic bases are covered by test_cpp_class_template_virtuals.py.
+proof. Dependent and template-id bases are in test_cpp_template_parameter_bases.py
+and test_cpp_dependent_template_bases.py, polymorphic ones in
+test_cpp_class_template_virtuals.py.
 """
 import os
 import shutil
@@ -42,6 +42,12 @@ PROGRAMS = {
     "base-with-destructor":
         "struct B{int*p;B(){} ~B(){*p=*p+40;}};template<int N> struct D:B{int*q;D(){} ~D(){*q=N;}};"
         "int main(){int r=0;{D<2> d;d.p=&r;d.q=&r;}return r;}",
+    # The base is searched before the namespace.
+    "base-member-in-member-body":
+        "int x=1;struct B{int x;};template<int N> struct D:B{int f(){return x+N;} int g(){return this->x;}};"
+        "int main(){D<2> d;d.x=20;return d.f()+d.g();}",
+    "base-mem-initializer":
+        "struct B{int x;B(int v){x=v;}};template<int N> struct D:B{D():B(N){}};int main(){D<42> d;return d.x;}",
 }
 INVALID = {
     "private-base-member-outside": ("struct B{int x;};template<int N> class D:B{};int f(){D<1> d;return d.x;}",
