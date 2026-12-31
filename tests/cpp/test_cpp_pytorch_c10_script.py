@@ -30,30 +30,31 @@ TEST(SizeTest, Fails) { EXPECT_EQ(c10::area(1, 1), 3); }
 }
 
 
-def run(tree, out, *arguments):
+def run(archive, tree, out, *arguments):
     command = [sys.executable, str(ROOT / 'scripts/pytorch_c10_tests.py'), '--source', str(tree), '--config', str(tree),
                '--out', str(out), *arguments]
-    return subprocess.run(command, capture_output=True, text=True, timeout=120, env=dict(os.environ, PCC_NO_AUTO_PCC1='1'))
+    return subprocess.run(command, capture_output=True, text=True, timeout=120,
+                          env=dict(os.environ, PCC_NO_AUTO_PCC1='1', PCC_RUNTIME_ARCHIVE=str(archive)))
 
 
 @pytest.mark.xdist_group(name='cpp-darwin-native')
 @pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
-def test_the_script_builds_and_runs_the_tests_of_a_tree(tmp_path):
+def test_the_script_builds_and_runs_the_tests_of_a_tree(tmp_path, pcc_runtime_archive):
     tree = tmp_path / 'tree'
     for name, text in FILES.items():
         (tree / name).parent.mkdir(parents=True, exist_ok=True)
         (tree / name).write_text(text)
-    done = run(tree, tmp_path / 'tests')
+    done = run(pcc_runtime_archive, tree, tmp_path / 'tests')
     lines = done.stdout.splitlines()
     assert done.returncode == 1 and done.stderr == '', done
     assert lines[0].startswith('FAIL c10_util_broken ') and 'cpp.undeclared' in lines[0]
     assert lines[1:] == ['pcc: 2 of 3 c10 sources', 'pcc: 1 of 1 test sources',
                          'FAIL c10_test_core_Size_test 2 passed, 1 failed, 1 skipped', '0 of 1 test programs pass']
-    done = run(tree, tmp_path / 'count', '--no-stand-ins')
+    done = run(pcc_runtime_archive, tree, tmp_path / 'count', '--no-stand-ins')
     lines = done.stdout.splitlines()
     assert done.returncode == 0 and lines[-1] == 'pcc: 1 of 3 c10 sources', done
     assert lines[0].startswith('FAIL c10_core_impl_Name ') and 'fmt/format.h' in lines[0]
-    done = run(tree, tmp_path / 'linux', '--target', 'x86_64-unknown-linux-gnu')
+    done = run(pcc_runtime_archive, tree, tmp_path / 'linux', '--target', 'x86_64-unknown-linux-gnu')
     assert done.returncode == 0 and done.stdout.splitlines()[1:] == [
         'pcc: 2 of 3 c10 sources', 'pcc: 1 of 1 test sources'], done

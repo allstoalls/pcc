@@ -120,12 +120,13 @@ def test_units_compile_to_stable_linux_artifacts(owned_only, program):
 
 
 @pytest.mark.parametrize('program', PROGRAMS, ids=[row[0] for row in PROGRAMS])
-@pytest.mark.parametrize('reverse', (False, True), ids=('in-order', 'reversed'))
 @pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
-def test_units_run_natively_with_owned_compile_assemble_and_link(program, reverse, tmp_path, monkeypatch):
-    linked = units(*program)[::-1] if reverse else units(*program)
-    assert run_owned_cpp(linked, tmp_path, monkeypatch) == EXPECTED[program[0]]
+def test_units_run_natively_with_owned_compile_assemble_and_link(program, tmp_path, monkeypatch):
+    # The linker may meet the units in either order.
+    for linked in (units(*program), units(*program)[::-1]):
+        assert run_owned_cpp(linked, tmp_path, monkeypatch) == EXPECTED[program[0]]
 
 
 @pytest.mark.parametrize('program', PROGRAMS, ids=[row[0] for row in PROGRAMS])

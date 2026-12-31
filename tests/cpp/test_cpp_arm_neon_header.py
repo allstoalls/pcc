@@ -32,6 +32,7 @@ EXPECTED = 221464946
 
 
 @pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE)
 def test_operations_run_natively_with_owned_compile_assemble_and_link(tmp_path, monkeypatch):
     unit = preprocess_cpp(PROGRAM, target_triple='arm64-apple-darwin', source_name='unit.cpp', cpp_args=['-std=c++17'])
@@ -39,6 +40,7 @@ def test_operations_run_natively_with_owned_compile_assemble_and_link(tmp_path, 
 
 
 @pytest.mark.xdist_group(name='cpp-darwin-native')
+@pytest.mark.pcc_source_group(legacy='cpp-darwin-native', name='cpp-darwin-owned')
 @pytest.mark.pcc_gate(unavailable=UNAVAILABLE or REFERENCE_UNAVAILABLE)
 def test_reference_compiler_returns_the_same_value(tmp_path):
     assert run_reference_cpp((('unit.cpp', PROGRAM),), tmp_path) == EXPECTED

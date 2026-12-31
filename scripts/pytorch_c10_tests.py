@@ -6,7 +6,9 @@
 SRC is an unmodified PyTorch tree and CFG holds its configured headers. The
 compiler is host pcc, or the native one that --compiler names. Each source of
 c10's CPU core becomes one object. Each test program is one test file with all
-of these objects. pcc's own linker makes it, on macOS arm64. With --reference
+of these objects and pcc's runtime, which has the C library. pcc's own linker
+makes it, on macOS arm64. PCC_RUNTIME_ARCHIVE names a runtime that is built
+already. With --reference
 another compiler builds the same programs, and the printed text must be equal.
 For another --target the script counts the sources that compile, also of the tests.
 
@@ -86,12 +88,13 @@ def link(options, objects, program, reference):
     if reference:
         subprocess.run([options.reference, *map(str, objects), '-o', str(program)], check=True)
         return
-    from pcc.backend import macho_exec
     from pcc.backend.owned_object_emit import emit_owned_object
+    from pcc.driver.cli_program_link import link_with_runtime, runtime_archive
     from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
     support = CEvaluator(target_triple=TARGET)._cxx_allocation_support_units([('unit.cpp', '', None, [])])
-    program.write_bytes(macho_exec.link_executable(
-        [*(path.read_bytes() for path in objects), *(emit_owned_object(unit[1], TARGET) for unit in support)]))
+    program.write_bytes(link_with_runtime(
+        [*(path.read_bytes() for path in objects), *(emit_owned_object(unit[1], TARGET) for unit in support)],
+        runtime_archive(TARGET), TARGET))
     program.chmod(0o700)
 
 

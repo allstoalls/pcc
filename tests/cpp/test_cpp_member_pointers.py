@@ -148,7 +148,7 @@ INVALID = (
     ('struct P { int f() { return 0; } }; int main() { P p; return (&(p.*&P::f))(); }', 'cpp.member-function-use'),
     ('struct P { int f() { return 0; } }; int main() { void *p = &P::f; return 0; }', 'cpp.invalid-conversion'),
     ('int f() { return 0; } int main() { int (*p)() = f; p++; return 0; }', 'cpp.invalid-operands'),
-    ('struct P { int &f(int &x) { return x; } }; int main() { P p; int (&(P::*m))(int &) = &P::f; return 0; }', 'cpp.unsupported.member-pointers'),
+    ('struct P { int &f(int &x) { return x; } }; int main() { P p; int (&(P::*m))(int &) = &P::f; return 0; }', 'cpp.invalid-member-pointer'),
     ('struct P { int f() { return 0; } int v; }; int main() { P p; P *q = &p; int (P::*m)() = &P::f;  return (1 + p.*m)(); }', 'cpp.member-function-use'),
     ('struct P { int f() { return 0; } int v; }; int main() { P p; P *q = &p; int (P::*m)() = &P::f;  return (-(p.*m))(); }', 'cpp.member-function-use'),
     ('struct P { int f() { return 0; } int v; }; int main() { P p; P *q = &p; int (P::*m)() = &P::f;  return (p.v ? p.*m : p.*m)(); }', 'cpp.member-function-use'),

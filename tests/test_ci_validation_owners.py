@@ -20,39 +20,95 @@ LINUX = "linux-x86_64"
 MAC = "macos-arm64"
 ROOT = Path(__file__).resolve().parents[1]
 # The owned Darwin executions of each C++ feature module, by test_cpp_<name>.py.
+# A module with 0 only compares its sources with the reference compiler.
 CPP_DARWIN_FEATURES = {
-    "aggregate_and_string_arrays": 6, "aggregate_class_members": 1, "aggregate_construction": 5, "algorithm_header": 3, "alias_substitution_failures": 2, "alias_templates": 2, "allocator_traits": 2, "anonymous_union_defaults": 2, "array_and_swap_traits": 4, "array_argument_lists": 5, "array_members": 3, "array_references": 4, "asm_statements": 4, "assignment_functions": 5,
-    "assignment_lvalues": 5, "assignment_operands": 9, "assignment_order": 6, "atomic_header": 10,
-    "base_tail_padding": 1, "bit_fields": 11, "bit_header": 2, "bitset_header": 6, "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 6, "block_types": 34, "braced_default_arguments": 5, "braced_lists": 22,
-    "c_compatibility_headers": 1, "c_header_declarations": 4, "call_and_initialization_gaps": 4,
-    "callback_template_signatures": 2, "chrono_header": 2, "class_arrays": 1, "class_casts_and_queries": 5, "class_member_constants_and_conversions": 8, "class_parameter_packs": 5,
+    "addresses_of_overloaded_members": 1, "admitted_forms": 0, "aggregate_and_string_arrays": 6,
+    "aggregate_class_members": 1, "aggregate_construction": 5, "aggregates_with_bases": 3, "algorithm_header": 3,
+    "alias_substitution": 0, "alias_substitution_failures": 2, "alias_templates": 2, "allocation_functions": 4,
+    "allocator_traits": 2, "anonymous_structures": 2, "anonymous_union_defaults": 2, "arm_neon_header": 2,
+    "array_and_swap_traits": 4, "array_argument_lists": 5, "array_members": 3, "array_references": 4,
+    "array_results": 4, "array_types_in_template_headers": 0, "asm_statements": 4, "assignment_functions": 5,
+    "assignment_lvalues": 5, "assignment_operands": 9, "assignment_order": 6, "atomic_header": 11,
+    "awaited_classes": 2, "base_tail_padding": 1, "bit_fields": 11, "bit_header": 2, "bitset_header": 6,
+    "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 6, "block_types": 34,
+    "bound_reference_members": 2, "braced_default_arguments": 5, "braced_lists": 22, "c_compatibility_headers": 1,
+    "c_header_declarations": 4, "c_library_additions": 3, "call_and_initialization_gaps": 4,
+    "callback_template_signatures": 3, "calls_of_dependent_objects": 0, "chrono_header": 2, "class_arrays": 1,
+    "class_assignment_operands": 1, "class_casts_and_queries": 5, "class_conversions": 16, "class_key_types": 2,
+    "class_layouts": 10, "class_member_constants_and_conversions": 8, "class_parameter_packs": 5,
     "class_parameters": 9, "class_prvalues": 4, "class_result_objects": 5, "class_result_register": 3,
-    "class_rvalue_receivers": 2, "class_template_deduction": 1, "class_template_forms": 5, "class_temporaries": 10, "class_values": 18, "closure_pointers": 10, "comma_expressions": 1, "common_type": 1, "completed_lifetime_rows": 7, "complex_functions": 6, "condition_declarations": 1, "conditional_class_values": 2, "constant_calls": 3,
-    "constant_evaluation": 5, "constant_namespace_objects": 1, "constant_packs": 2, "constant_static_members": 10, "constant_tables": 2, "constexpr_member_functions": 14,
-    "constinit": 10, "constructed_static_arrays": 21, "constructor_templates": 11, "conversion_functions": 15, "conversion_templates": 2, "converting_queries": 1, "cstdlib_callbacks": 3, "declarator_lists": 6,
-    "declared_lists": 37, "decltype_and_ellipsis_forms": 21, "deduced_results": 3, "default_member_initializer_classes": 1, "deleted_functions": 1, "demangled_names": 3, "deleting_destructors": 1, "dependent_alias_templates": 1, "dependent_signatures": 4,
-    "dependent_template_bases": 2, "dependent_value_parameters": 2, "deque_and_adapters": 7, "derived_class_values": 4, "dollar_identifiers": 1, "dynamic_initialization": 3,
-    "dynamic_types": 2, "empty_class_values": 4, "enum_casts_and_inline_functions": 2, "enumeration_operators": 1, "exceptions": 36,
-    "extension_queries": 1, "external_variable_templates": 3, "friend_functions": 2, "function_class_arguments": 9, "function_parameter_packs": 4,
-    "function_pointers": 11, "function_references": 1, "function_template_arguments": 3, "function_template_definitions": 22,
-    "function_template_ordering": 4, "function_template_specializations": 1, "function_try_blocks": 4, "functional_header": 5, "gnu_attributes": 7, "goto": 2, "half_storage": 8, "hidden_class_names": 17, "hint_attributes": 1,
-    "implicit_members": 21, "indirect_class_calls": 2, "inherited_constructor_templates": 1, "inherited_constructors": 2, "inline_functions_across_units": 2, "inline_members_after_class": 1,
-    "inline_objects": 7, "inline_variables": 4, "integer_formats": 1, "iterator_concept_constants": 4, "iterator_header": 8, "lambda_expressions": 49,
-    "later_member_classes": 1, "lazy_member_instantiation": 14, "library_header_forms": 5, "library_values": 8, "limits_headers": 2, "list_header": 5, "local_static_objects": 5, "logical_operator_functions": 1, "max_alignment": 2,
-    "mem_initializers": 3, "member_and_explicit_templates": 4, "member_class_template_packs": 8, "member_class_templates": 4, "member_function_template_instances": 21, "member_offsets": 2, "member_pointers": 2,
-    "member_template_definitions": 19, "member_using_declarations": 1, "memory_builtins": 1, "minmax": 6, "multiple_inheritance": 6, "mutex_and_vector_headers": 5, "named_class_specializations": 6, "namespace_class_objects": 7,
-    "namespace_references": 1, "nested_casts_and_array_parameters": 1, "new_initializers": 6, "noexcept_operator": 3,
-    "nondeduced_specializations": 1, "null_macro": 1, "numeric_header": 1, "optional_values": 1, "ordered_containers": 14, "outer_specializations": 1, "outside_definitions": 5, "outside_members": 2, "overload_sets": 1, "parameter_member_types": 5,
-    "partial_template_ids": 4, "pending_signatures": 2, "pointer_constants": 1, "pointer_templates": 1, "posix_headers": 5, "pytorch_c10_script": 1, "qualified_member_access": 2, "qualified_template_types": 3, "random_header": 6, "range_loops": 13,
-    "ranges_header": 3, "ratio_header": 1, "raw_strings": 3, "record_alignment": 1, "ref_qualifiers": 2, "reference_casts": 1, "reference_members": 17, "regex_header": 11, "restricted_pointers": 1,
-    "result_paths": 1, "retained_class_templates": 11, "returned_lists_and_function_names": 7, "rvalue_references": 34,
-    "same_object_initialization": 18, "scalar_list_initialization": 1, "shared_definitions": 2, "sign_traits": 1, "signature_expressions": 11, "smart_pointers": 3, "source_positions": 1, "specialization_bodies": 7,
-    "specialization_bound_templates": 6, "static_cast_objects": 14, "static_class_arrays": 2,
-    "static_tables_and_instantiations": 7, "static_variable_templates": 1, "std_function": 7,
-    "stream_headers": 8, "string_class": 2, "string_conversions": 1, "string_literal_operators": 1, "structured_bindings": 8, "subscript_operators": 1, "system_error_header": 1, "tag_dispatch_templates": 2, "template_addresses": 3, "template_argument_lanes": 17, "template_class_results": 7, "template_defaults": 3,
-    "template_parameter_bases": 21, "template_static_assertions": 2, "template_template_parameters": 5, "thread_and_system_headers": 8, "thread_local_scalars": 2, "thread_objects": 12, "three_way_comparison": 6, "tinyxml2_upstream": 1, "trivial_destructors": 7, "tuple_header": 3,
-    "tuple_language_forms": 4, "type_traits": 7, "union_functions": 15, "unit_local_classes": 9, "unordered_containers": 12,
-    "user_defined_literals": 1, "utility_header": 18, "variable_template_partials": 1, "variable_template_signatures": 1, "variadic_virtuals": 2, "variant_header": 3, "vector_header": 2, "volatile_objects": 1, "wide_string_literals": 1}
+    "class_rvalue_receivers": 2, "class_template_deduction": 1, "class_template_forms": 5, "class_temporaries": 10,
+    "class_values": 18, "closure_pointers": 10, "comma_expressions": 1, "common_type": 1,
+    "completed_lifetime_rows": 7, "complex_functions": 6, "condition_declarations": 1, "conditional_class_values": 2,
+    "constant_block_objects": 4, "constant_calls": 3, "constant_evaluation": 5, "constant_namespace_objects": 1,
+    "constant_packs": 2, "constant_static_members": 10, "constant_tables": 2, "constexpr_member_functions": 14,
+    "constexpr_objects": 9, "constinit": 11, "constructed_static_arrays": 21, "constructor_template_definitions": 2,
+    "constructor_templates": 11, "conversion_functions": 15, "conversion_templates": 2, "converting_queries": 1,
+    "copy_members": 5, "cstdlib_callbacks": 3, "data_member_pointers": 14, "declarator_forms": 16,
+    "declarator_lists": 6, "declared_lists": 37, "decltype_and_ellipsis_forms": 21, "deduced_results": 3,
+    "deduction_from_lists": 2, "default_lambdas": 1, "default_member_initializer_classes": 1,
+    "definitions_in_other_units": 3, "deleted_functions": 1, "deleting_destructors": 1, "demangled_names": 3,
+    "dependent_alias_templates": 1, "dependent_member_types": 1, "dependent_named_types": 0,
+    "dependent_signatures": 4, "dependent_template_bases": 2, "dependent_value_parameters": 2,
+    "deque_and_adapters": 7, "derived_class_values": 4, "dollar_identifiers": 1, "dynamic_initialization": 3,
+    "dynamic_types": 2, "empty_class_conversions": 1, "empty_class_values": 4, "enclosed_callees": 2,
+    "enum_casts_and_inline_functions": 2, "enumeration_operators": 1, "exceptions": 36,
+    "explicit_destructor_names": 1, "explicit_template_declarations": 2, "extension_queries": 1,
+    "external_variable_templates": 3, "formerly_unimplemented_forms": 0, "friend_functions": 2,
+    "friend_functions_in_parentheses": 0, "function_class_arguments": 9, "function_parameter_packs": 4,
+    "function_pointers": 11, "function_references": 1, "function_results": 3, "function_template_arguments": 4,
+    "function_template_definitions": 22, "function_template_ordering": 4, "function_template_specializations": 1,
+    "function_try_blocks": 4, "function_type_qualifiers": 3, "functional_header": 5, "gnu_aligned_classes": 1,
+    "gnu_attributes": 9, "gnu_attributes_in_declarations": 0, "gnu_constant_p": 2, "gnu_declaration_words": 2,
+    "gnu_sync_builtins": 1, "gnu_weak_functions": 1, "goto": 2, "half_storage": 8, "hidden_class_names": 17,
+    "hint_attributes": 1, "implicit_members": 21, "incomplete_class_signatures": 11, "indirect_class_calls": 2,
+    "inherited_constructor_templates": 1, "inherited_constructors": 2, "inherited_reference_members": 3,
+    "injected_base_names": 0, "injected_class_names": 11, "inline_functions_across_units": 2,
+    "inline_members_after_class": 1, "inline_objects": 7, "inline_variables": 5, "integer_formats": 1,
+    "internal_objects": 4, "iterator_concept_constants": 4, "iterator_header": 8, "jump_and_context_headers": 3,
+    "jumps_and_lifetimes": 2, "lambda_expressions": 49, "later_member_classes": 1, "lazy_member_instantiation": 14,
+    "library_deduction_guides": 2, "library_header_forms": 5, "library_values": 8, "limits_headers": 2,
+    "list_header": 5, "local_pointer_arrays": 1, "local_static_objects": 5, "logical_operator_candidates": 1,
+    "logical_operator_functions": 1, "max_alignment": 2, "mem_initializers": 3, "member_and_explicit_templates": 4,
+    "member_class_definitions": 2, "member_class_template_packs": 8, "member_class_templates": 4,
+    "member_function_template_instances": 22, "member_offsets": 2, "member_pointers": 2,
+    "member_template_definitions": 19, "member_template_results": 1, "member_templates_by_target": 0,
+    "member_using_declarations": 1, "members_from_braced_lists": 2, "members_with_only_a_destructor": 1,
+    "memory_builtins": 1, "minmax": 6, "multiple_inheritance": 6, "mutex_and_vector_headers": 5,
+    "named_class_specializations": 6, "names_after_class_keys": 1, "names_in_open_classes": 1,
+    "names_in_specializations": 0, "namespace_class_objects": 7, "namespace_references": 1,
+    "nested_casts_and_array_parameters": 3, "network_headers": 5, "new_initializers": 6, "noexcept_operator": 3,
+    "nondeduced_specializations": 1, "null_macro": 1, "numeric_header": 1, "object_alignment": 2,
+    "object_template_arguments": 5, "optional_values": 1, "order_of_formed_arguments": 1, "ordered_containers": 14,
+    "ordering_of_member_templates": 1, "outer_specializations": 1, "outside_definitions": 5,
+    "outside_member_classes": 2, "outside_members": 3, "outside_template_members": 5, "overload_sets": 1,
+    "pack_scopes": 3, "parameter_member_types": 5, "partial_template_ids": 4, "pending_signatures": 2,
+    "placeholder_parameters": 1, "pointer_constants": 1, "pointer_slot_builtin": 1, "pointer_templates": 1,
+    "posix_headers": 6, "pytorch_c10_script": 1, "qualified_member_access": 2, "qualified_template_types": 3,
+    "random_header": 6, "range_loops": 13, "ranges_header": 4, "ratio_header": 1, "raw_strings": 3,
+    "record_alignment": 1, "ref_qualifiers": 2, "reference_casts": 1, "reference_members": 17, "regex_header": 11,
+    "restricted_pointers": 1, "result_paths": 2, "retained_class_templates": 11,
+    "returned_lists_and_function_names": 7, "rvalue_references": 34, "same_object_initialization": 18,
+    "scalar_list_initialization": 1, "shared_definitions": 2, "sign_traits": 1, "signature_expressions": 11,
+    "signature_symbols": 0, "smart_pointers": 3, "source_positions": 1, "specialization_bodies": 7,
+    "specialization_bound_templates": 6, "specialization_order": 0, "specialized_special_members": 1,
+    "static_cast_objects": 14, "static_class_arrays": 2, "static_members_in_templates": 8,
+    "static_tables_and_instantiations": 7, "static_variable_templates": 1, "std_function": 7, "stream_headers": 8,
+    "string_class": 2, "string_conversions": 1, "string_literal_operators": 1, "structured_bindings": 8,
+    "subscript_operators": 1, "system_error_header": 1, "tag_dispatch_templates": 2, "template_addresses": 3,
+    "template_argument_lanes": 17, "template_class_results": 7, "template_defaults": 3,
+    "template_parameter_bases": 21, "template_redeclarations": 2, "template_static_assertions": 2,
+    "template_template_parameters": 5, "temporary_lifetimes": 11, "thread_and_system_headers": 8,
+    "thread_local_scalars": 2, "thread_objects": 16, "three_way_comparison": 6, "tinyxml2_upstream": 1,
+    "trivial_destructors": 7, "tuple_header": 3, "tuple_language_forms": 4, "type_traits": 7,
+    "types_of_overloaded_functions": 0, "undefined_templates": 0, "union_functions": 15, "union_lists": 4,
+    "unit_local_classes": 9, "unordered_containers": 13, "user_defined_literals": 1, "utility_header": 19,
+    "variable_template_objects": 0, "variable_template_objects_and_symbols": 10, "variable_template_partials": 1,
+    "variable_template_signatures": 1, "variadic_class_results": 2, "variadic_virtuals": 2, "variant_header": 3,
+    "vector_header": 2, "vector_types": 3, "virtual_function_instantiation": 1,
+    "virtual_operators_and_member_pointers": 27, "volatile_classes": 1, "volatile_objects": 1,
+    "volatile_placeholders": 0, "wide_integers": 8, "wide_string_literals": 1,
+}
 # Other shared modules with tests for a Darwin host or its tools, by tests/<name>.py: how many
 # tests macOS owns for each set of tools they take from PATH.
 SHARED_DARWIN_MODULES = {
@@ -412,9 +468,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 1360 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 1413 and all(entry["lane"] == "ordinary" for entry in native)
-    assert sum(entry["lane"] == "ordinary" for entry in reference) == 450
+    assert len(grouped_native) == 1658 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 1711 and all(entry["lane"] == "ordinary" for entry in native)
+    assert sum(entry["lane"] == "ordinary" for entry in reference) == 657
     assert sum(entry["lane"] == "reference" for entry in reference) == 20
     # These independently reviewed external syntax-only functions add one
     # model row each; their original parametrizations and gates stay intact.
@@ -429,7 +485,7 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
                for entry in reviewed_reference_rows)
     native_ids = [entry["canonical_nodeid"] for entry in native]
     required = {node: ["clang++"] if node in with_reference else [] for node in native_ids}
-    assert len(with_reference) == 11
+    assert len(with_reference) == 12
     assert [rule for rule in actual["overrides"] if rule["domain"] == "cpp" and rule["lane"] == "ordinary"
             and MAC in rule["platforms"]] == [
         {"domain": "cpp", "lane": "ordinary", "nodeid": node, "platforms": [MAC], "tools": {MAC: required[node]}}
@@ -496,7 +552,9 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
             entry.update(selected_by_repository=True, gates=[{"unavailable": None}])
     mac = owners.partition(mac_rows, actual, "cpp", "ordinary", MAC, complete=False)
     assert mac["local_nodeids"] == native_ids
-    assert {entry["nodeid"] for entry in mac["transfers"]} == set(linux["local_nodeids"])
+    # A module without a program for macOS alone has nothing to transfer.
+    assert {entry["nodeid"] for entry in mac["transfers"]} == {
+        node for node in linux["local_nodeids"] if node.split("::")[0] in ordinary_modules}
     assert owners.owner_modules(actual, "cpp", "ordinary", MAC) == sorted({entry["file"] for entry in native})
 
     # The routing declaration never satisfies an unavailable prerequisite.
