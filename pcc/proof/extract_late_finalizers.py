@@ -35,7 +35,7 @@ FILES = {
     },
     "py_file.py": {
         "py_file_finalize_pending": "dc9b0fbe76e8d7880adc9680f5a7a016f29a76fda384d9298976ea48e13258c5",
-        "py_file_finalize": "216bb49dc8f0cc8149524085a2653a0146a8db76c4970f78f9e713e40ab3480c",
+        "py_file_finalize": "2ae498678ae12958ed8177ef81d8151ac272c3d9ff7928d3d099c6feaff76081",
     },
     "py_capi_object_runtime.py": {
         "pcc_capi_cext_finalize_pending": "5fb4e63e57c0a1628f0ebf5590dbda8dd7627905c54fc09e0262a119124bfb51",

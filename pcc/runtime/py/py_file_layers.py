@@ -86,7 +86,7 @@ py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 
 # The body of a file object and its bits at offset 32: see py_file.
-_FILE_SIZE = 72
+_FILE_SIZE = 80
 _STREAM = 16
 _CLOSED = 24
 _BINARY = 28

@@ -33,8 +33,8 @@ the runtime functions through
 [`extract_file_retirement.py`](../pcc/proof/extract_file_retirement.py). Another
 branch, order or caller changes the translation, and the proof fails.
 
-- For every chain that the constructors can make, and every order of
-  finalizers, the stream is closed exactly once if it was open.
+- For every inactive chain that the constructors can make, and every
+  order of finalizers, the stream is closed exactly once if it was open.
 - When the collector's question says that nothing is pending, the deallocator
   closes nothing.
 - The exception that was on its way is the same after the finalizer, and an
@@ -60,3 +60,5 @@ this model, as they were before.
 Follow-up: [native stream custody at publication, detach and close](gc-file-stream-custody.md)
 extends the sequential result to the synchronized local close-right model.
 Concurrent I/O borrowers and linked-library recode remain outside that cut.
+The [active native I/O retirement proof](gc-file-active-io.md) extends it
+to admitted native borrowers and deferred GC close.

@@ -6,6 +6,8 @@ with one, and prints ``pcc/proof/file_retirement_source.py``. A test repeats
 this. ``ways.py`` goes through the functions; the tables below belong to what
 is trusted.
 
+This is the inactive sequential retirement projection; an admitted I/O
+borrow and deferred close are proved by a separate active-operation cut.
 Known here: the object is a file that ``open``, ``fdopen`` or a layer of one
 made. The standard streams are none of these: they last for the whole run,
 and are neither registered nor freed. The collector holds what it finalizes.
@@ -40,7 +42,7 @@ return out
 }
 #: The words that the questions are about.
 CONSTANTS = {
-    FILE: {"_FILE_DETACHED": 1048576, "_FILE_LIBRARY_TEXT": 8388608, "_FILE_LOWER": 56, "_FILE_DICT": 64, "_FILE_OPENED": 48},
+    FILE: {"_FILE_DETACHED": 1048576, "_FILE_LIBRARY_TEXT": 8388608, "_FILE_LOWER": 56, "_FILE_DICT": 64, "_FILE_OPENED": 48, "_FILE_IO_ACTIVE": 72, "_FILE_IO_CLOSE_PENDING": 76, "_FILE_GC_CLOSE": 2},
     LAYERS: {"_STREAM": 16, "_CLOSED": 24, "_METADATA": 32, "_DETACHED": 1048576, "_LIBRARY_TEXT": 8388608, "_LOWER": 56, "_DICT": 64},
     "py_abi_constants.py": {"PYOBJECTHEADER_FLAGS_OFFSET": 12, "PY_FLAG_FINALIZED": 4, "PY_FLAG_GC_DEALLOCATING": 524288},
 }
@@ -61,7 +63,7 @@ def parts(functions):
 
     finalize = Ways(functions, pending("file"), {
         "atomic_rmw_i32('or', file, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_FINALIZED, 'acq_rel')": "Mark()",
-        "py_tls_exc_swap_slot(pending)": "Swap()", "_file_close(file, 1)": "Close()",
+        "py_tls_exc_swap_slot(pending)": "Swap()", "_file_close(file, _FILE_GC_CLOSE)": "Close()",
         "py_err_report_unraisable(cstr('Exception ignored while finalizing file'), file)": "Report()",
     }, quiet=(
         "atomic_rmw_i64('add', global_addr('pcc_gc_user_finalizer_runs'), 0, 1, 'relaxed')",
@@ -72,7 +74,9 @@ def parts(functions):
     close = Ways(functions, {
         "ptr_is_null(file)": False, "report": True, "_type_of(file) != PY_TYPE_FILE": "other",
         "foreign": "library", "load_i64(file, 32) & _FILE_DETACHED": "detached",
-        "load_i32(file, 24)": "closed", "ptr_is_null(lower)": "(not lower)", "ptr_is_null(fp)": "(not stream)",
+        "load_i32(file, 24)": "closed",
+        "report == _FILE_GC_CLOSE and load_i32(file, _FILE_IO_ACTIVE) != 0": False,
+        "ptr_is_null(lower)": "(not lower)", "ptr_is_null(fp)": "(not stream)",
         "standard == 0": True, "standard != 0": False,
     }, {
         "py_decref(_file_foreign_call(file, cstr('close'), 0, null(), null()))": "CloseOther()",
@@ -83,6 +87,7 @@ def parts(functions):
     }, quiet=(
         "_file_clear_decoder(file)", "fp = load_ptr(file, 16)", "lower = _file_lower(file)", "pcc_errno_set(0)",
         "pcc_py_gc_minor_graph_lock()", "pcc_py_gc_minor_graph_unlock()",
+        "store_i32(file, _FILE_IO_CLOSE_PENDING, 0)",
         "py_incref(lower)", "py_decref(lower)", "standard: int = _file_std_fd_plus1(file)",
         "foreign: int = _file_foreign(file)",
     ))

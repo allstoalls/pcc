@@ -25,11 +25,11 @@ PINS = {
     '_give': '8bf38e5591b2c705d1d9f490e4d70b4922c7ac42430bb20034bf19a6a7e332e7',
 },
 'runtime/py/py_file.py': {
-    '_file_close': 'e919de93721aa3f32a4d0f0c3bb184e8b3c80b9bee84a5935358470599dbec59',
+    '_file_close': '26a859c6b75875ece40c77e0b5c21f37b7dd520cdc39b215168e6dec8eab25f5',
     '_file_foreign': '2571fe37ca4ef22fc08dabdd4da46986849e88e375416ea9f99eb32e1f68e177',
     '_file_foreign_call': '646f97e23c903216d786d28121165bf4e51ca59be53cd2da8a7e66439dab3216',
     '_file_clear_decoder': '7e28148153471a650fdd76ab1c2bc63aa90a927fa3fd6f95ceb926429ee2a5d3',
-    'py_file_finalize': '216bb49dc8f0cc8149524085a2653a0146a8db76c4970f78f9e713e40ab3480c',
+    'py_file_finalize': '2ae498678ae12958ed8177ef81d8151ac272c3d9ff7928d3d099c6feaff76081',
     'py_file_finalize_pending': 'dc9b0fbe76e8d7880adc9680f5a7a016f29a76fda384d9298976ea48e13258c5',
 },
 'runtime/py/py_obj.py': {

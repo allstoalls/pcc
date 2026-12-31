@@ -71,7 +71,7 @@ def test_changed_numeric_runtime_map_has_no_proof(path, old, new):
     (extract.CEXT, 'def pcc_capi_is_cext_type_tag(type_tag: int) -> int:\n    count: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire")',
      'def pcc_capi_is_cext_type_tag(type_tag: int) -> int:\n    count: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "relaxed")'),
     (extract.LAYERS, '_DICT = 64', '_DICT = 56'),
-    (extract.FILE, '_FILE_SIZE = 72', '_FILE_SIZE = 64'),
+    (extract.FILE, '_FILE_SIZE = 80', '_FILE_SIZE = 64'),
     (extract.DEALLOC, 'py_decref(pcc_gc_load_ptr(o, ptr_add(o, 64)))\n    pcc_gc_free_object_memory(o)',
      'pcc_gc_free_object_memory(o)'),
     (extract.SLOTS, 'call_void_ptr_i64_ptr(\n        visitor, ptr_add(slot_base, slot_offset), role, context\n    )',

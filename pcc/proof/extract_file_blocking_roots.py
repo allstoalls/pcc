@@ -19,7 +19,7 @@ ROOT = Path(extract.RUNTIME)
 PINS = {
 'py_file.py': {
     'py_file_read': '1983b60f4ba51a01d430d8af226915f3486085bbdd118a513a0155207351a282',
-    '_file_guarded': 'f89a187673dad48bf856174268189f6a472063db5e735e3b447c1267dd1ab63c',
+    '_file_guarded': '4cc2e2cfbc938905ed75e01164fd44f06549e5f26568deca4cb4d01a26212096',
     '_file_drop': 'e552cd4967e03c8f3eb0b0e077f21c8f71ce4cbefb9a1a986b13f792f933e6a6',
     '_file_adopt': '0d55f9d780f83fe3f4e6d27a31618a7757aeafbe0c93e69501aefa7e3b2d3ebb',
     '_file_read_body': '6a0dcb15087388e958652e9237b5f87e2d3796d713cdbe88f42ca27575ecda0a',

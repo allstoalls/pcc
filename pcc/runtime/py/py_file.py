@@ -239,7 +239,12 @@ _FILE_RESULT = 6
 _FILE_ERROR = 7
 _FILE_COUNT = 8
 _FILE_BYTES = 8
-_FILE_SIZE = 72
+_FILE_SIZE = 80
+# Graph-lease protected, not traced pointer slots.
+_FILE_IO_ACTIVE = 72
+_FILE_IO_CLOSE_PENDING = 76
+_FILE_IO_LAYERS = 3
+_FILE_GC_CLOSE = 2
 _FILE_STATE_SIZE = 96
 # Offset 32 keeps the original descriptor name after the FILE has closed.
 _FILE_DESCRIPTOR_NAME = 1073741824
@@ -350,6 +355,8 @@ py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
 py_str_len = extern("py_str_len", (c_ptr,), c_int64)
 define_global_i32("pcc_file_borrowed_map", -5)
 define_global_i32("pcc_file_owned_map", _FILE_COUNT)
+define_global_i32("pcc_file_io_map", _FILE_IO_LAYERS)
+define_global_i32("pcc_file_io_one_map", 1)
 
 
 def _file_error(kind: int, message) -> int:
@@ -2253,6 +2260,110 @@ def _file_writelines_body(slots) -> int:
         _file_drop(slots, _FILE_SECOND)
 
 
+def _file_io_enter(file, leases) -> int:
+    # The caller registers the zeroed three-slot owner frame before entry.
+    # A native text -> buffer -> raw chain has at most three layers. Reject
+    # unexpected native chains instead of proceeding with unprotected slots.
+    # Each admitted identity is retained, so even a callback changing a lower
+    # edge cannot turn retirement into a release of a different object.
+    pcc_py_gc_minor_graph_lock()
+    current = file
+    count: int = 0
+    status: int = 0
+    while ptr_is_null(current) == 0:
+        if count == _FILE_IO_LAYERS or _type_of(current) != PY_TYPE_FILE:
+            status = 2
+            break
+        if load_i32(current, _FILE_IO_CLOSE_PENDING) != 0:
+            status = 1
+            break
+        active: int = load_i32(current, _FILE_IO_ACTIVE)
+        if active >= 2147483647:
+            status = 2
+            break
+        pcc_gc_store_root(ptr_add(leases, count * _FILE_BYTES), current)
+        store_i32(current, _FILE_IO_ACTIVE, active + 1)
+        current = _file_lower(current)
+        count = count + 1
+    pcc_py_gc_minor_graph_unlock()
+    if status == 1:
+        return _file_error(2, cstr("I/O operation on closed file"))
+    if status != 0:
+        return _file_error(19, cstr("invalid native file operation lease"))
+    return 0
+
+
+def _file_io_leave(leases) -> None:
+    # Release the exact admitted owners as a batch. The final operation
+    # claims any pending retirement without waiting for another thread.
+    # Keep the pending bit set until close claims the resource, so new
+    # operations cannot start in the interval before that close.
+    pcc_py_gc_minor_graph_lock()
+    count: int = 0
+    ready: int = 0
+    while count < _FILE_IO_LAYERS:
+        file = load_ptr(leases, count * _FILE_BYTES)
+        if ptr_is_null(file):
+            break
+        active: int = load_i32(file, _FILE_IO_ACTIVE) - 1
+        store_i32(file, _FILE_IO_ACTIVE, active)
+        if active == 0 and load_i32(file, _FILE_IO_CLOSE_PENDING) != 0:
+            ready = ready | (1 << count)
+        count = count + 1
+    pcc_py_gc_minor_graph_unlock()
+    pending = stack_alloc(8)
+    store_ptr(pending, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_file_io_one_map"), pending)
+    py_tls_exc_swap_slot(pending)
+    if ready != 0:
+        index: int = 0
+        while index < count:
+            if (ready & (1 << index)) != 0:
+                file = load_ptr(leases, index * _FILE_BYTES)
+                _file_close(file, _FILE_GC_CLOSE)
+                py_err_report_unraisable(cstr("Exception ignored while finalizing file"), file)
+            index = index + 1
+    # No heap release or close callback occurs under the admission lease.
+    while count > 0:
+        count = count - 1
+        pcc_gc_store_root(ptr_add(leases, count * _FILE_BYTES), null())
+    py_clear_exception()
+    py_tls_exc_swap_slot(pending)
+    pcc_gc_frame_leave(pending)
+
+
+def _file_aux_guarded(file, operation: int, operand, first: int, second: int):
+    result = stack_alloc(8)
+    store_ptr(result, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_file_io_one_map"), result)
+    leases = stack_alloc(24)
+    memset(leases, 0, 24)
+    pcc_gc_frame_enter(global_addr("pcc_file_io_map"), leases)
+    if _file_io_enter(file, leases) == 0:
+        if operation == 1:
+            store_ptr(result, 0, _file_seek_body(file, first, second))
+        elif operation == 2:
+            store_ptr(result, 0, _file_tell_body(file))
+        elif operation == 3:
+            store_ptr(result, 0, _file_truncate_body(file, first))
+        elif operation == 4:
+            store_ptr(result, 0, _file_flush_body(file))
+        elif operation == 5:
+            store_ptr(result, 0, _file_fileno_body(file))
+        elif operation == 6:
+            store_ptr(result, 0, pcc_file_lower_operation(file, first, operand, second))
+        elif operation == 7:
+            if ptr_is_null(_file_descriptor_ready(file)) == 0:
+                store_ptr(result, 0, py_bool_from_bit(isatty(fileno(load_ptr(file, 16)))))
+        elif operation == 8:
+            if ptr_is_null(_file_descriptor_ready(file)) == 0:
+                store_ptr(result, 0, py_bool_from_bit(seek_file(fileno(load_ptr(file, 16)), 0, 1) >= 0))
+    _file_io_leave(leases)
+    pcc_gc_frame_leave(leases)
+    pcc_gc_frame_leave(result)
+    return pcc_gc_take_slot(result)
+
+
 def _file_guarded(first, second, encoding, errors, newline, operation: int, limit: int):
     borrowed = stack_alloc(5 * _FILE_BYTES)
     store_ptr(borrowed, 0, first)
@@ -2270,6 +2381,13 @@ def _file_guarded(first, second, encoding, errors, newline, operation: int, limi
         if pcc_gc_root_copy_borrowed(ptr_add(slots, index * _FILE_BYTES), ptr_add(borrowed, index * _FILE_BYTES)) < 0:
             status = _file_error(19, cstr("file operation could not retain an input"))
         index = index + 1
+    io_leases = stack_alloc(24)
+    memset(io_leases, 0, 24)
+    io_guard: int = 0
+    if status == 0 and operation >= 1 and operation <= 5:
+        pcc_gc_frame_enter(global_addr("pcc_file_io_map"), io_leases)
+        io_guard = 1
+        status = _file_io_enter(load_ptr(slots, _FILE_FIRST * _FILE_BYTES), io_leases)
     if status == 0:
         if operation == 0:
             status = _file_open_body(slots, 0, limit)
@@ -2295,6 +2413,9 @@ def _file_guarded(first, second, encoding, errors, newline, operation: int, limi
     result = ptr_add(slots, _FILE_RESULT * _FILE_BYTES)
     pending = ptr_add(slots, _FILE_ERROR * _FILE_BYTES)
     py_tls_exc_swap_slot(pending)
+    if io_guard != 0:
+        _file_io_leave(io_leases)
+        pcc_gc_frame_leave(io_leases)
     memset(borrowed, 0, 5 * _FILE_BYTES)
     if status != 0:
         _file_drop(slots, _FILE_RESULT)
@@ -2611,6 +2732,10 @@ def py_file_seek(file, offset: int, whence: int):
         py_decref(position)
         py_decref(origin)
         return moved
+    return _file_aux_guarded(file, 1, null(), offset, whence)
+
+
+def _file_seek_body(file, offset: int, whence: int):
     f = _file_open_for(file, cstr("seek of closed file"))
     if ptr_is_null(f):
         return null()
@@ -2698,6 +2823,10 @@ def _file_seek_cookie(f, cookie: int):
 def py_file_tell(file):
     if _file_foreign(file) != 0:
         return _file_foreign_call(file, cstr("tell"), 0, null(), null())
+    return _file_aux_guarded(file, 2, null(), 0, 0)
+
+
+def _file_tell_body(file):
     f = _checked_open_file(file) if _file_binary(file) == 0 else _file_descriptor_ready(file)
     if ptr_is_null(f):
         return null()
@@ -2718,6 +2847,10 @@ def py_file_tell(file):
 
 
 def _file_truncate(file, size: int):
+    return _file_aux_guarded(file, 3, null(), size, 0)
+
+
+def _file_truncate_body(file, size: int):
     """Set the file's size, by default (-1) to the stream position, which
     stays. A NEW int, or NULL with the error set."""
     f = _file_open_for(file, cstr("truncate of closed file"))
@@ -2757,6 +2890,10 @@ def _file_truncate(file, size: int):
 def py_file_flush(file):
     if _file_foreign(file) != 0:
         return _file_foreign_call(file, cstr("flush"), 0, null(), null())
+    return _file_aux_guarded(file, 4, null(), 0, 0)
+
+
+def _file_flush_body(file):
     # Only a buffered file that is written has a message of its own.
     buffered: int = 1 if (load_i64(file, 32) & (512 | _FILE_RAW)) == 512 else 0
     f = _file_open_for(file, cstr("flush of closed file") if buffered != 0 else null())
@@ -2776,6 +2913,10 @@ def py_file_flush(file):
 def py_file_fileno(file):
     if _file_foreign(file) != 0:
         return _file_foreign_call(file, cstr("fileno"), 0, null(), null())
+    return _file_aux_guarded(file, 5, null(), 0, 0)
+
+
+def _file_fileno_body(file):
     if ptr_is_null(file):
         return null()
     f = _file_descriptor_ready(file)
@@ -2807,6 +2948,15 @@ def _file_close(file, report: int) -> None:
     if load_i32(file, 24) != 0:
         pcc_py_gc_minor_graph_unlock()
         return
+    # A GC-triggered ancestor retirement must not close an admitted lower
+    # file while its operation still has the raw stream or decoder in use.
+    # Leaving the lower owner to finish is nonblocking even when the GC
+    # thread itself must supply the bytes for a blocked reader.
+    if report == _FILE_GC_CLOSE and load_i32(file, _FILE_IO_ACTIVE) != 0:
+        store_i32(file, _FILE_IO_CLOSE_PENDING, 1)
+        pcc_py_gc_minor_graph_unlock()
+        return
+    store_i32(file, _FILE_IO_CLOSE_PENDING, 0)
     fp = load_ptr(file, 16)
     lower = _file_lower(file)
     py_incref(lower)
@@ -2882,7 +3032,7 @@ def py_file_finalize(file) -> None:
     pending = stack_alloc(_FILE_BYTES)
     store_ptr(pending, 0, null())
     py_tls_exc_swap_slot(pending)
-    _file_close(file, 1)
+    _file_close(file, _FILE_GC_CLOSE)
     py_err_report_unraisable(cstr("Exception ignored while finalizing file"), file)
     py_tls_exc_swap_slot(pending)
 
@@ -3393,8 +3543,7 @@ def _file_method_body(slots) -> int:
     elif code == _FILE_METHOD_TELL:
         result = py_file_tell(f)
     elif code == _FILE_METHOD_ISATTY:
-        if ptr_is_null(_file_descriptor_ready(f)) == 0:
-            result = py_bool_from_bit(isatty(fileno(load_ptr(f, 16))))
+        result = _file_aux_guarded(f, 7, null(), 0, 0)
     elif code == _FILE_METHOD_ENTER or code == _FILE_METHOD_ITER:
         if ptr_is_null(_checked_open_file(f)) == 0:
             py_incref(f)
@@ -3418,8 +3567,7 @@ def _file_method_body(slots) -> int:
         elif ptr_is_null(_file_descriptor_ready(f)) == 0:
             result = py_bool_from_bit(1 if (metadata & wanted) != 0 else 0)
     elif code == _FILE_METHOD_SEEKABLE:
-        if ptr_is_null(_file_descriptor_ready(f)) == 0:
-            result = py_bool_from_bit(seek_file(fileno(load_ptr(f, 16)), 0, 1) >= 0)
+        result = _file_aux_guarded(f, 8, null(), 0, 0)
     elif code == _FILE_METHOD_TRUNCATE:
         if (load_i64(f, 32) & 512) == 0:
             result = _file_truncate(f, -1)
@@ -3440,7 +3588,10 @@ def _file_method_body(slots) -> int:
         elif nargs != 0:
             size = _method_arg_i64(slots, 0, size, 0)
         if py_err_occurred() == 0:
-            result = pcc_file_lower_operation(f, code, operand, size)
+            if code == _FILE_METHOD_DETACH:
+                result = pcc_file_lower_operation(f, code, operand, size)
+            else:
+                result = _file_aux_guarded(f, 6, operand, code, size)
     store_ptr(slots, _FILE_RESULT * _FILE_BYTES, result)
     if py_err_occurred() != 0:
         return -1

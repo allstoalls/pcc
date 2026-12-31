@@ -64,7 +64,6 @@ DESCRIBED = "DESCRIBED_LAYOUT"
 # Functions that make an object of an owning type without registering it.
 UNREGISTERED_ON_PURPOSE = {
     ("py_tuple.py", "py_tuple_new"): "empty; py_tuple_set_item registers it with the first item that needs it",
-    ("py_class.py", "py_valuebox_new"): "gives another tag to an instance that py_instance_new has registered",
     ("py_substrate.py", "py_subs_object_root"): "the class object lives as long as the process",
     ("py_file.py", "_std_stream_new"): "the standard streams live as long as the process",
     ("py_dlpack_runtime.py", "pcc_dlpack_metal_capsule_new"): "a DLManagedTensor; its word at 8 is a device type",
@@ -176,6 +175,7 @@ class Machine:
         self.words = {}
         self.labels = {}
         self.released = []
+        self.temporary = Counter()
         self.effects = []
         self.next = CHILDREN
         return self
@@ -202,9 +202,19 @@ class Machine:
     def store(self, address, offset, value, order=None):
         self.words[address + offset] = value
 
+    def retain(self, value):
+        if value != 0 and value & 1 == 0:
+            self.temporary[value] += 1
+        self.effects.append(("py_incref", self.label(value)))
+
     def release(self, value):
         if value != 0 and value & 1 == 0:
-            self.released.append(self.label(value))
+            # Temporary close/callback owners are not original graph slots;
+            # match their explicit acquire against the corresponding drop.
+            if self.temporary[value]>0:
+                self.temporary[value]-=1
+            else:
+                self.released.append(self.label(value))
 
     def add(self, operation, address, offset, value, order):
         old = self.load(address, offset)
@@ -249,7 +259,7 @@ class Machine:
             "call_void_ptr_i64_ptr": lambda function, slot, role, context: function(slot, role, context),
             "pcc_gc_load_ptr": lambda owner, slot: self.load(slot),
             "pcc_gc_store_ptr": self.store_owned, "pcc_gc_store_field_ptr": self.store_owned,
-            "py_decref": self.release, "py_decref_extern": self.release,
+            "py_incref": self.retain, "py_decref": self.release, "py_decref_extern": self.release,
             # Its transaction has its own test, test_class_metaclass_retirement.py.
             "pcc_class_retire_metaclass":
                 lambda cls: self.store_owned(cls, cls + abi.PYCLASSOBJECT_METACLASS_OFFSET, 0),
@@ -340,6 +350,11 @@ def _file_over_its_buffer(machine):
     lower = machine.load(SELF, 56)
     machine.store(lower, abi.PYOBJECTHEADER_TYPE_TAG_OFFSET, abi.PY_TYPE_FILE)
     machine.store(lower, 16, machine.load(SELF, 16))
+    # The sequential disposal layout has no in-flight operation on either
+    # layer. These are scalar lease words, not synthetic pointer children.
+    for file in (SELF,lower):
+        machine.store(file,72,0)
+        machine.store(file,76,0)
 
 
 LAYOUTS = [
@@ -478,7 +493,7 @@ def _sites(file, path):
     for name, node in functions.items():
         named = [call for call in ast.walk(node) if isinstance(call, ast.Call) and isinstance(call.func, ast.Name)]
         calls[name] = {call.func.id for call in named}
-        made[name] = sorted(set(_made_types(named)))
+        made[name] = sorted(set(_made_types(named, node)))
 
     @functools.cache
     def reached(name):
@@ -494,6 +509,20 @@ def _sites(file, path):
     def registers(name):
         # Itself, or through a helper. A helper that makes an object may well
         # register that one, which says nothing about the object at hand.
+        # A retagging wrapper returns the exact instance allocated and
+        # registered by its inner constructor. Do not mistake an arbitrary
+        # call to another constructor for registration of a different value.
+        if file == "py_class.py" and name == "py_valuebox_new":
+            body = ast.unparse(functions[name])
+            expected = """@c_abi_export('py_valuebox_new')
+def py_valuebox_new(cls) -> c_ptr:
+    box = py_instance_new(cls)
+    if ptr_is_null(box) != 0:
+        return null()
+    store_i32(box, PYOBJECTHEADER_TYPE_TAG_OFFSET, PY_TYPE_VALUEBOX)
+    return ptr_add(box, 0)"""
+            if body == expected:
+                return registers("py_instance_new")
         helpers = (callee for callee in calls[name] if callee in calls)
         return "py_gc_track" in calls[name] or any(
             "py_gc_track" in calls[inner] for helper in helpers
@@ -510,8 +539,30 @@ def _sites(file, path):
     return [Site(file, name, type_name, is_registered(name)) for name, types in made.items() for type_name in types]
 
 
-def _made_types(calls):
+def _made_types(calls, function):
     """The tags that the calls of a function give to a new object."""
+    # Resolve an unambiguously bound class allocation tag, including the
+    # acquire-load introduced when layout is sealed before allocation.
+    assignments = {}
+    for node in ast.walk(function):
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            assignments.setdefault(node.target.id, []).append(node.value)
+        elif isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    assignments.setdefault(target.id, []).append(node.value)
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            assignments.setdefault(node.target.id, []).append(None)
+    class_tags = set()
+    for name, values in assignments.items():
+        if len(values) != 1 or not isinstance(values[0], ast.Call):
+            continue
+        call = values[0]
+        if (ast.unparse(call.func) == "atomic_load_i32"
+                and len(call.args) == 3 and ast.unparse(call.args[0]) == "cls"
+                and ast.unparse(call.args[1]) == "PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET"
+                and isinstance(call.args[2], ast.Constant) and call.args[2].value == "acquire"):
+            class_tags.add(name)
     for call in calls:
         where = {"pcc_gc_alloc": 1, "_alloc_obj": 0, "store_i32": 2}.get(call.func.id)
         if where is None or len(call.args) <= where:
@@ -521,7 +572,7 @@ def _made_types(calls):
         tag = ast.unparse(call.args[where])
         if tag.startswith("PY_TYPE_"):
             yield tag.removeprefix("PY_TYPE_")
-        elif call.func.id == "pcc_gc_alloc" and "PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET" in tag:
+        elif call.func.id == "pcc_gc_alloc" and ("PYCLASSOBJECT_TYPE_TAG_ALLOC_OFFSET" in tag or tag in class_tags):
             yield "INSTANCE"
 
 
@@ -531,7 +582,11 @@ def slot_problems(sources):
     """Slots that the visitor and the deallocator do not agree about."""
     for layout in LAYOUTS:
         reported = Counter(counted(layout, sources))
-        given_back = Counter(ordinary_end(layout, sources).released)
+        ended = ordinary_end(layout, sources)
+        given_back = Counter(ended.released)
+        for address,count in ended.temporary.items():
+            if count:
+                yield layout.type, f"{layout.name}: temporary owner {ended.label(address)} retained {count} times"
         for (type_name, label), targets in UNREPORTED_LEAF.items():
             if type_name == layout.type:
                 assert given_back.pop(label, 0) == 1 and label not in reported, "UNREPORTED_LEAF is out of date"
@@ -660,6 +715,12 @@ def test_exceptions_name_functions_that_exist():
         "EXC: the last release calls ['py_dealloc_exc'], the collector ['py_dealloc_generic']",
         id="collector-has-no-branch"),
     pytest.param(
+        "py_class.py", "    py_gc_track(inst)\n    # The freshly allocated instance", "    # The freshly allocated instance",
+        "py_instance_new makes a INSTANCE and does not register it", id="instance-allocation-tag-not-registered"),
+    pytest.param(
+        "py_class.py", "    box = py_instance_new(cls)\n", "    box = null()\n",
+        "py_valuebox_new makes a VALUEBOX and does not register it", id="retagging-wrapper-loses-registered-allocator"),
+    pytest.param(
         "py_file.py", "    py_gc_track(out)\n", "",
         "_file_open_body makes a FILE and does not register it", id="an-opened-file-is-not-registered"),
     pytest.param(
@@ -674,6 +735,10 @@ def test_exceptions_name_functions_that_exist():
     # Closed after its slots are empty, the upper file closes the stream, and
     # the lower one keeps it and is not marked closed: its own end would close
     # the stream again.
+    pytest.param(
+        "py_file.py", "        _file_close(lower, report)\n        py_decref(lower)\n",
+        "        _file_close(lower, report)\n",
+        "FILE (text over its buffer): the visitor reports 56, which the release does not give back", id="file-temporary-retain-not-released"),
     pytest.param(
         "py_dunder.py", "        return py_file_finalize_pending(o)\n", "        return 0\n",
         "FILE (text over its buffer): only the collector leaves ['56+16 = 16'", id="a-file-is-closed-too-late"),

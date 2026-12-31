@@ -111,7 +111,7 @@ def test_another_runtime_is_not_proved(old, new):
 
 
 @pytest.mark.parametrize(("name", "old", "new"), [
-    (FILE, "    _file_close(file, 1)\n    py_err_report", "    _file_close(file, 0)\n    py_err_report"),
+    (FILE, "    _file_close(file, _FILE_GC_CLOSE)\n    py_err_report", "    _file_close(file, 0)\n    py_err_report"),
     (FILE, "        store_ptr(file, 16, null())\n    pcc_py_gc_minor_graph_unlock()\n", "        pass\n    pcc_py_gc_minor_graph_unlock()\n"),
     (FILE, "PY_FLAG_FINALIZED, \"acq_rel\")\n", "PY_FLAG_IMMORTAL, \"acq_rel\")\n"),
     (FILE, "    py_gc_track(out)\n    if descriptor_mode != 0:\n", "    if descriptor_mode != 0:\n"),
