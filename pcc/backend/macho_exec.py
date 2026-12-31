@@ -877,6 +877,7 @@ def prepare_executable_object(
     runtime_main=False,
     _relinked: bool = False,
     _python_extension: bool = False,
+    _target_triple: str = "",
 ):
     """Resolve a final link job into its reusable relocatable state.
 
@@ -1018,7 +1019,15 @@ def prepare_executable_object(
     # Even one input goes through the relocatable core: that is where CPU,
     # symbol-provenance, companion-relocation, and section-target contracts
     # are normalized and checked. A one-object fast path must not bypass them.
-    if compact_budget is None:
+    if _target_triple:
+        merged = link_relocatable_native(
+            resolved_objects,
+            _consume_inputs=_consume_inputs,
+            _source_view=_source_view,
+            _target_triple=_target_triple,
+            _final_executable=semantic_manifest is None and not _relinked,
+        )
+    elif compact_budget is None:
         merged = link_relocatable_native(
             resolved_objects,
             _consume_inputs=_consume_inputs,
@@ -1062,6 +1071,7 @@ def link_executable(
     link_receipt=None,
     export_symbols=(),
     coordinator_timing=None,
+    target_triple: str = "",
 ) -> bytes:
     # Finish only after the preparation frame has returned. In a compiled
     # caller, temporary arguments may stay owned until that frame exits.
@@ -1071,6 +1081,7 @@ def link_executable(
         _consume_inputs, _direct_source_view, receipt,
         export_symbols=export_symbols,
         coordinator_timing=coordinator_timing,
+        target_triple=target_triple,
     )
     if coordinator_timing is None:
         image = _finish_executable_image(plan, identifier, None)
@@ -1110,9 +1121,18 @@ def _prepare_executable_inputs(objects, archives, entry, minos, identifier,
                                semantic_manifest, consume_inputs,
                                direct_source_view, link_receipt=None,
                                export_symbols=(), host_import_symbols=(), coordinator_timing=None,
-                               accelerate_symbols=()):
+                               accelerate_symbols=(), target_triple=""):
     # Preserve fail-closed option validation before parsing potentially large
     # inputs.  ``link_prepared_executable`` validates again for direct users.
+    if target_triple:
+        from .self_backend_target_match import is_aarch64_ios_simulator_triple, ios_deployment_version
+
+        if not is_aarch64_ios_simulator_triple(target_triple):
+            raise LinkError("unsupported Mach-O executable target: " + target_triple)
+        version = ios_deployment_version(target_triple)
+        if version[0] < 15:
+            raise LinkError("chained fixups require iOS Simulator 15 or later")
+        minos = (version[0], version[1])
     minos = _validate_minos(minos)
     export_symbols = _validated_symbol_inventory(export_symbols, "export symbols")
     host_import_symbols = _validated_symbol_inventory(host_import_symbols, "host import symbols")
@@ -1132,6 +1152,7 @@ def _prepare_executable_inputs(objects, archives, entry, minos, identifier,
         required_symbols=export_symbols,
         runtime_main=entry == "_main",
         coordinator_timing=coordinator_timing,
+        _target_triple=target_triple,
     )
     if coordinator_timing is not None:
         coordinator_timing.complete("macho_prepare_inputs", prepare_started)
@@ -1146,6 +1167,7 @@ def _prepare_executable_inputs(objects, archives, entry, minos, identifier,
         export_symbols=export_symbols,
         host_import_symbols=host_import_symbols,
         accelerate_symbols=accelerate_symbols,
+        target_triple=target_triple,
     )
     return plan, image_started
 
@@ -1707,7 +1729,8 @@ def _layout_image(text_out, data_out, debug_out, stubs, got, veneer_islands,
 def _image_header(layout, got, data_out, debug_out, *, fixups, fixups_off: int, nlists,
                   symtab_off: int, strtab, strtab_off: int, exports, exports_off: int,
                   n_local: int, n_extdef: int, n_imports: int, entry_offset: int, minos,
-                  frameworks: bool, sig_off: int, sig_size: int, thread_locals: bool) -> bytes:
+                  frameworks: bool, sig_off: int, sig_size: int, thread_locals: bool,
+                  target_triple: str = "") -> bytes:
     """The Mach-O header and load commands of a laid-out executable."""
     n_defined = n_local + n_extdef
     linkedit_size = sig_off + sig_size - layout.linkedit_off
@@ -1786,11 +1809,13 @@ def _image_header(layout, got, data_out, debug_out, *, fixups, fixups_off: int, 
     cmds += DYLINKER.ljust(dl_size - 12, b"\0")
     uuid_at = len(cmds) + 8
     cmds += struct.pack("<II", spec.LC_UUID, 24) + bytes(16)
+    from .macho_obj import _build_version
+    platform, minimum = _build_version(target_triple, minos)
     cmds += spec.BUILD_VERSION_COMMAND.pack({
         "cmd": spec.LC_BUILD_VERSION,
         "cmdsize": spec.BUILD_VERSION_COMMAND.size,
-        "platform": spec.PLATFORM_MACOS,
-        "minos": (minos[0] << 16) | (minos[1] << 8),
+        "platform": platform,
+        "minos": minimum,
         "sdk": 0, "ntools": 0,
     })
     cmds += struct.pack("<IIQQ", spec.LC_MAIN, 24,
@@ -1900,6 +1925,7 @@ def _prepare_executable_image(
     export_symbols=(),
     host_import_symbols=(),
     accelerate_symbols=(),
+    target_triple: str = "",
 ):
     """Resolve addresses into immutable output regions, without allocating an image."""
 
@@ -3096,6 +3122,7 @@ def _prepare_executable_image(
         strtab=strtab, strtab_off=strtab_off, exports=exports, exports_off=exports_off,
         n_local=n_local, n_extdef=n_extdef, n_imports=len(imports),
         entry_offset=sym_addr[entry] - TEXT_BASE, minos=minos,
+        target_triple=target_triple,
         frameworks=bool(accelerate_symbols), sig_off=sig_off, sig_size=sig_size,
         thread_locals=has_tlv_bind_sites,
     )

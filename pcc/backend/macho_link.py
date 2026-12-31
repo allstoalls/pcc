@@ -140,11 +140,6 @@ def _coerce_link_object(value: LinkInput, input_index: int):
             )
         else:
             obj = spec.parse_object(value)
-        # The internal merged object has no platform field. Reject foreign
-        # inputs before both final and relocatable links can lose that fact.
-        for command in obj.commands:
-            if command.cmd == spec.LC_BUILD_VERSION and command.body["platform"] != spec.PLATFORM_MACOS:
-                raise LinkError(f"input {input_index} targets a different platform than the macOS linker")
         return obj
     except (NativeObjectError, spec.MachOFormatError) as exc:
         raise LinkError(f"input {input_index} is not a valid object: {exc}") from exc
@@ -1395,11 +1390,32 @@ def _read_placed_section_relocations(item) -> list:
     )
 
 
+def _check_input_platform(obj, index: int, target_triple: str) -> None:
+    """Check the external object's platform before merging drops its load commands."""
+    if not isinstance(obj, spec.MachOObject):
+        return
+    from .macho_obj import _build_version
+
+    platform, minimum = _build_version(target_triple, (12, 0))
+    found = False
+    for command in obj.commands:
+        if command.cmd != spec.LC_BUILD_VERSION:
+            continue
+        if command.body["platform"] != platform:
+            raise LinkError(f"input {index} targets a different Mach-O platform")
+        if platform == spec.PLATFORM_IOSSIMULATOR and command.body["minos"] > minimum:
+            raise LinkError(f"input {index} needs a newer iOS Simulator deployment version")
+        found = True
+    if not found and platform != spec.PLATFORM_MACOS:
+        raise LinkError(f"input {index} has no Mach-O platform")
+
+
 def link_relocatable_native(
     objects: list[LinkInput], *, _consume_inputs: bool = False,
     _source_view: bool = False,
     compact_budget=None,
     _final_executable: bool = False,
+    _target_triple: str = "",
 ):
     """Merge inputs into pcc's indexed object without a Mach-O round trip.
 
@@ -1469,7 +1485,8 @@ def link_relocatable_native(
             _inspect_link_input,
             total_bytes=sum(_link_input_size_hint(value) for value in objects),
         )
-        for item in inspected_inputs:
+        for index, item in enumerate(inspected_inputs):
+            _check_input_platform(item.obj, index, _target_triple)
             for name, definition in item.definitions:
                 external_definitions.add(name, definition)
         # The last input must not outlive its merge through this local.

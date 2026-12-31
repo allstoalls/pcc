@@ -948,14 +948,14 @@ def _normalize_cli_text_seq(values):
     return out
 
 
-def _ios_output_error(target, linking):
+def _ios_output_error(target, linking, *, python_program=False):
     if not target or "-ios" not in target.lower():
         return ""
-    from pcc.backend.self_backend_target_match import ios_deployment_version
+    from pcc.backend.self_backend_target_match import ios_deployment_version, is_aarch64_ios_simulator_triple
 
     if ios_deployment_version(target) is None:
         return "unsupported iOS target, expected arm64-apple-iosVERSION[-simulator]"
-    if linking:
+    if linking and not (python_program and is_aarch64_ios_simulator_triple(target)):
         return "iOS linking is unavailable, use --emit-obj"
     return ""
 
@@ -996,7 +996,10 @@ def _execute_python_path(
     if emit_obj is not None and (not emit_obj or emit_llvm is not None or output_path is not None):
         _write_text("Error: --python-library --emit-obj requires a single object output", err=True)
         return 1
-    error = _ios_output_error(target_triple, emit_obj is None and emit_llvm is None)
+    error = _ios_output_error(
+        target_triple, emit_obj is None and emit_llvm is None,
+        python_program=bool(output_path) and not python_library,
+    )
     if error:
         _write_text("Error: " + error, err=True)
         return 1

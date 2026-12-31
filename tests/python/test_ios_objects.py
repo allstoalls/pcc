@@ -1,13 +1,15 @@
 """Apple mach-o/loader.h, build_version_command and ARM64 C ABI boundaries.
 
-The simulator test uses Xcode as an external consumer of an already emitted
-object. The object tests need neither an installed Apple SDK nor a runtime.
+Xcode consumes one library object as an independent ABI reference. PCC
+links the other executables itself. Only the ordinary script needs an archive.
 """
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 
 import pytest
 
@@ -23,6 +25,24 @@ from pcc.tools.ir_to_obj import ObjectEmissionContractError, emit_object
 
 DEVICE = "arm64-apple-ios17.2.1"
 SIMULATOR = DEVICE + "-simulator"
+RUNTIME_TARGET = "arm64-apple-ios17.0-simulator"
+PROGRAM = """import sys
+
+def collect(values):
+    result = []
+    for value in values:
+        result.append(value * 2)
+    return result
+
+items = collect([2, 5, 14])
+alias = items
+print("total", sum(items), alias is items)
+try:
+    raise ValueError("caught")
+except ValueError as error:
+    print(str(error))
+print(sys.platform)
+"""
 ADD = """from pcc import i64
 from pcc.extern import c_abi_typed_export
 
@@ -43,9 +63,9 @@ def _object(tmp_path, target, source, suffix, *flags):
     return output
 
 
-def _check(data, platform, version):
+def _check(data, platform, version, filetype=spec.MH_OBJECT):
     obj = spec.parse_object(data)
-    assert obj.header["filetype"] == spec.MH_OBJECT
+    assert obj.header["filetype"] == filetype
     assert obj.header["cputype"] == spec.CPU_TYPE_ARM64
     build, = [cmd.body for cmd in obj.commands if cmd.cmd == spec.LC_BUILD_VERSION]
     assert (build["platform"], build["minos"], build["sdk"]) == (platform, version, 0)
@@ -149,20 +169,55 @@ def test_no_implicit_retarget_or_host_assembler(tmp_path, monkeypatch):
     assert output.read_bytes() == b"keep"
 
 
-def test_ios_output_must_be_unlinked(tmp_path, capsys):
+def test_ios_rejects_device_link_host_execution_and_conflicting_outputs(tmp_path, capsys):
     src = tmp_path / "add.py"
     src.write_text(ADD)
     out = tmp_path / "existing"
     out.write_bytes(b"keep")
     c_src = tmp_path / "program.c"
     c_src.write_text("int main(void) { return 0; }")
-    for source in (src, c_src):
-        assert cli_main(["--target", SIMULATOR, "-o", str(out), str(source)]) != 0
+    for target, source in ((DEVICE, src), (DEVICE, c_src), (SIMULATOR, c_src)):
+        assert cli_main(["--target", target, "-o", str(out), str(source)]) != 0
         assert "iOS linking" in capsys.readouterr().err
+    assert cli_main(["--target", SIMULATOR, str(src)]) != 0
+    assert "iOS linking" in capsys.readouterr().err
     flags = ["--target", SIMULATOR, "--python-library", "--emit-obj", str(out)]
     for extra in (["-o", str(out)], ["--link-arg", "other.o"], ["--emit-llvm=" + str(out)]):
         assert cli_main([*flags, *extra, str(src)]) != 0
         assert "--emit-obj" in capsys.readouterr().err
+    assert out.read_bytes() == b"keep"
+
+
+def _main_object(target):
+    return emit_object(f'target triple = "{target}"\n'
+                       'define i32 @main() {\nentry:\n  ret i32 42\n}\n')
+
+
+def test_simulator_executable_preserves_platform_and_deployment_version():
+    obj = _main_object(SIMULATOR)
+    image = macho_exec.link_executable([obj], target_triple=SIMULATOR)
+    exe = _check(image, spec.PLATFORM_IOSSIMULATOR, 0x110201, spec.MH_EXECUTE)
+    commands = {c.cmd for c in exe.commands}
+    assert {spec.LC_MAIN, spec.LC_DYLD_CHAINED_FIXUPS, spec.LC_CODE_SIGNATURE} <= commands
+    with pytest.raises(LinkError, match="newer iOS Simulator"):
+        macho_exec.link_executable([obj], target_triple=RUNTIME_TARGET)
+    for other in (DEVICE, "arm64-apple-darwin"):
+        with pytest.raises(LinkError, match="platform"):
+            macho_exec.link_executable([_main_object(other)], target_triple=SIMULATOR)
+    with pytest.raises(LinkError, match="unsupported Mach-O executable target"):
+        macho_exec.link_executable([obj], target_triple=DEVICE)
+    with pytest.raises(LinkError, match="chained fixups"):
+        macho_exec.link_executable([obj], target_triple="arm64-apple-ios14.0-simulator")
+
+
+def test_simulator_program_requires_a_matching_runtime(tmp_path, monkeypatch, capsys):
+    src = tmp_path / "ordinary.py"
+    src.write_text(PROGRAM)
+    out = tmp_path / "ordinary"
+    out.write_bytes(b"keep")
+    monkeypatch.setenv("PCC_RUNTIME_ARCHIVE", str(tmp_path / "missing.a"))
+    assert cli_main(["--target", RUNTIME_TARGET, "-o", str(out), str(src)]) != 0
+    assert "explicit runtime archive is missing" in capsys.readouterr().err
     assert out.read_bytes() == b"keep"
 
 
@@ -178,10 +233,48 @@ def _simulator():
     return None
 
 
+def _simulator_runtime_available():
+    archive = os.environ.get("PCC_RUNTIME_ARCHIVE", "")
+    receipt = Path(archive + ".provenance.json")
+    if not archive or not receipt.is_file():
+        return False
+    return json.loads(receipt.read_text())["target_triple"] == RUNTIME_TARGET and bool(_simulator())
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",), probe=lambda: bool(_simulator()))
+def test_pcc_linked_executable_runs_on_simulator(tmp_path):
+    exe = tmp_path / "leaf"
+    exe.write_bytes(macho_exec.link_executable([_main_object(RUNTIME_TARGET)], target_triple=RUNTIME_TARGET))
+    exe.chmod(0o755)
+    result = subprocess.run(["xcrun", "simctl", "spawn", "--standalone", _simulator(), str(exe)],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == 42, result.stderr
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",), probe=_simulator_runtime_available)
+def test_ordinary_python_on_simulator(tmp_path):
+    src = tmp_path / "ordinary.py"
+    src.write_text(PROGRAM)
+    reference = subprocess.run([sys.executable, str(src)], check=True, capture_output=True,
+                               text=True, timeout=30)
+    assert reference.stdout.splitlines() == ["total 42 True", "caught", sys.platform]
+    exe = tmp_path / "ordinary"
+    assert cli_main(["--backend", "self", "--target", RUNTIME_TARGET, "-o", str(exe), str(src)]) == 0
+    _check(exe.read_bytes(), spec.PLATFORM_IOSSIMULATOR, 0x110000, spec.MH_EXECUTE)
+    libraries = subprocess.check_output(["xcrun", "otool", "-L", str(exe)], text=True, timeout=30)
+    assert [line.split()[0] for line in libraries.splitlines()[1:]] == ["/usr/lib/libSystem.B.dylib"]
+    result = subprocess.run(["xcrun", "simctl", "spawn", "--standalone", _simulator(), str(exe)],
+                            capture_output=True, text=True, timeout=30)
+    assert result.returncode == reference.returncode, result.stderr
+    assert result.stdout.splitlines() == reference.stdout.splitlines()[:-1] + ["ios"]
+
+
 @pytest.mark.integration
 @pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",), probe=lambda: bool(_simulator()))
 def test_xcode_host_calls_pcc_function_on_simulator(tmp_path):
-    target = "arm64-apple-ios17.0-simulator"
+    target = RUNTIME_TARGET
     obj = _object(tmp_path, target, ADD, ".py", "--python-library")
     host = tmp_path / "host.c"
     host.write_text("""

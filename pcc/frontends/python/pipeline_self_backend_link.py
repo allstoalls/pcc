@@ -1029,6 +1029,26 @@ def run_link_command(
         )
 
 
+def _link_ios_simulator_program(ir_texts, out_path, runtime_archive, target) -> None:
+    """Use the verified simulator archive and the owned Mach-O linker."""
+    from pcc.backend.macho_exec import link_executable
+    from pcc.backend.macho_link import LinkError
+    from pcc.backend.owned_object_emit import emit_owned_object
+
+    if not runtime_archive:
+        raise SelfBackendLinkError("iOS Simulator programs require a matching runtime archive")
+    if os.path.realpath(runtime_archive) == os.path.realpath(out_path):
+        raise SelfBackendLinkError("iOS Simulator program output aliases the runtime archive")
+    try:
+        objects = [emit_owned_object(str(text), target) for text in ir_texts]
+        with open(runtime_archive, "rb") as stream:
+            runtime = stream.read()
+        image = link_executable(objects, archives=[runtime], target_triple=target)
+        _write_executable(out_path, [image])
+    except (LinkError, OSError, ValueError) as exc:
+        raise SelfBackendLinkError("iOS Simulator link failed: " + str(exc)) from exc
+
+
 def _link_wasm64_program(ir_texts, out_path, runtime_archive, target, *, unsupported) -> None:
     """Emit every module and write the program that ``out_path``'s suffix names."""
     from pcc.backend.owned_object_emit import emit_owned_object
@@ -1087,7 +1107,13 @@ def link_ir_texts_run(
         if selected_target and selected_target != target:
             raise SelfBackendLinkError("cannot link modules with different targets")
         selected_target = target
-    from pcc.backend.self_backend_target_match import is_wasm64_triple
+    from pcc.backend.self_backend_target_match import is_aarch64_ios_simulator_triple, is_wasm64_triple
+    if is_aarch64_ios_simulator_triple(selected_target):
+        if (needs_native_extension_exports or extra_link_inputs or extra_link_args
+                or resolve_self_link_mode() != "pcc"):
+            raise SelfBackendLinkError("iOS Simulator requires an owned link without extension or host inputs")
+        _link_ios_simulator_program(ir_texts, out_path, runtime_archive, selected_target)
+        return
     if is_wasm64_triple(selected_target):
         _link_wasm64_program(
             [str(text) for text in ir_texts], out_path, runtime_archive, selected_target,

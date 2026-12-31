@@ -206,13 +206,52 @@ python -m pcc --python-library --target arm64-apple-ios17.0-simulator --emit-obj
 | --- | --- | --- |
 | Single Python library module or C translation unit to arm64 Mach-O | supported | Inspect the exported symbol and the platform and minimum OS in `LC_BUILD_VERSION`. For C omit `--python-library`. |
 | C host calling the freestanding Python function | supported on the simulator with an external Xcode host | [Simulator test](../tests/python/test_ios_objects.py) calls `long long pcc_ios_add(long long, long long)`. |
-| PCC iOS executable and runtime link | explicitly_unimplemented | The CLI rejects iOS linking. Code using Python objects still needs an iOS runtime that provides its imports. |
+| Owned arm64 simulator executable | supported | Check platform 7, deployment version, chained fixups, signature and exit status under `simctl`. |
+| Ordinary Python on the simulator | [#402](https://github.com/allstoalls/pcc/issues/402) | Verify the complete runtime archive and compare the program with CPython using the check below. |
+| Device executable or final C link | explicitly_unimplemented | The CLI requires object output for these targets. |
 | Device execution, UIKit application packaging and signing | missing | Require separate on-device and app checks. |
 
 The deployment version is part of the triple, for example `17.2.1`.
 Object emission uses PCC's assembler and writer. The external host test uses
 Xcode to link the object and `simctl` to run the result. It exercises no
 device, app lifecycle or self-hosting stage.
+
+### Python programs on the iOS Simulator
+
+Use a versioned simulator target with an explicit output path. The owned
+linker uses chained fixups and requires iOS Simulator 15 or later. Select
+an installed simulator with a runtime at least as new as the deployment
+target. The example below uses an Apple silicon Mac with Xcode and iOS 17
+or later. The build coordinator runs the archive step once per matching
+compiler and runtime configuration, with logs outside the checkout.
+
+```sh
+target=arm64-apple-ios17.0-simulator
+uv run --frozen python scripts/build_runtime_archive.py --out "$LOG_DIR" --target "$target"
+```
+
+Set `PCC_RUNTIME_ARCHIVE` to the archive path printed by that command.
+Keep the adjacent provenance and symbol files. Save a regular Python
+program such as `print(sum([4, 8, 30]))` in `example.py`.
+
+```sh
+uv run --frozen python -m pcc --target "$target" -o example example.py
+xcrun simctl list devices available
+xcrun simctl spawn --standalone "$UDID" "$PWD/example"
+```
+
+Select the device identifier from the list for `UDID`. The compiler
+checks the runtime target, configuration and code generation inputs before
+linking. A device or macOS archive cannot supply the simulator runtime.
+The program runs ahead-of-time compiled code. Python sees `sys.platform`
+as `ios`. Process creation is unavailable.
+
+With that archive exported, run
+`tests/python/test_ios_objects.py::test_ordinary_python_on_simulator`
+with `-m integration`. The test checks list operations, identity,
+exceptions and output against CPython, verifies the target platform and
+checks that the only linked library is libSystem. A deselected test
+leaves execution unverified.
 
 ### Runtime archive
 
