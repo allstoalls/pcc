@@ -4984,10 +4984,15 @@ class CppParser:
                            selected=selected, constant_fact=fact)
 
     def _grouped_type_ahead(self):
-        """`* ... (*`, `* ... (&`, `* ... (&&`, `* ... (C::*` or `* ... C::*`: more than operators before the end."""
+        """`* ... (*`, `* ... (&`, `* ... (&&`, `* ... (C::*` or `* ... C::*`: more than operators before the end.
+
+        A function that the group points to can return a reference: `int &(*)()`.
+        """
         from pcc.frontends.cpp.member_pointers import ahead as member_pointer_ahead
         tokens, index = self.cursor.tokens, self.cursor.position
         while tokens[index].value in ("*", "const", "volatile"):
+            index += 1
+        if tokens[index].value in ("&", "&&") and tokens[index + 1].value == "(":
             index += 1
         return member_pointer_ahead(self, index) or tokens[index].value == "(" and (
             tokens[index + 1].value in ("*", "&", "&&") or member_pointer_ahead(self, index + 1))

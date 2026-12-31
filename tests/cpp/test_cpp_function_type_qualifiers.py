@@ -208,6 +208,29 @@ int cpp_test_entry() {
   return r + (*w == t) + (h != u) * 2;
 }
 '''),
+    ('results-by-reference', 82123460, r'''
+template <class T> struct Name { static constexpr int id = 1; };
+template <class R, class A> struct Name<R &(*)(A)> { static constexpr int id = 2; };
+template <class R, class A> struct Name<R &&(*)(A)> { static constexpr int id = 3; };
+template <class R, class A> struct Name<R *&(*)(A)> { static constexpr int id = 4; };
+template <class R, class A> struct Name<R &(A)> { static constexpr int id = 5; };
+template <class T> int size(T) { return sizeof(T); }
+template <class T> T *null() { return 0; }
+struct C { int &get(int); const int &both(int) const; };
+template <class T> struct Member { static constexpr int id = 0; };
+template <class R, class A> struct Member<R &(C::*)(A)> { static constexpr int id = 1; };
+template <class R, class A> struct Member<R &(C::*)(A) const> { static constexpr int id = 2; };
+template <class T> using Ref = Name<T &(*)(T)>;
+int value = 7;
+const int &pick(int) { return value; }
+int cpp_test_entry() {
+  Name<const int &(*)(int)> a; Name<int &&(*)(int)> b; Name<int *&(*)(int)> c; Name<int &(int)> d;
+  const int &(*f)(int) = static_cast<const int &(*)(int)>(pick);
+  int total = a.id * 10000 + b.id * 1000 + c.id * 100 + d.id * 10 + Ref<long>::id;
+  total += Member<int &(C::*)(int)>::id * 100000 + Member<decltype(&C::both)>::id * 1000000;
+  return total + size<const int &(*)(int)>(pick) * 10000000 + (null<int &(*[3])(int)>() == 0) + f(1);
+}
+'''),
 )
 
 

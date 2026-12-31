@@ -8257,7 +8257,7 @@
         "conv.fctptr",
         "except.spec"
       ],
-      "scope": "noexcept, cv- and ref-qualifiers as parts of function types. N4659 [dcl.fct]/6-8, [conv.fctptr], [except.spec]. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
+      "scope": "noexcept, cv- and ref-qualifiers as parts of function types. N4659 [dcl.fct]/6-8, [conv.fctptr], [except.spec]. The result of a function type in a template argument can be a reference. The tests list the accepted and the rejected forms, each checked against a reference compiler. Programs run natively on macOS arm64 with owned compile, assemble and link. Linux has compile and link artifacts only. Host pcc0/self; no native pcc1 qualification.",
       "tests": [
         "tests/cpp/test_cpp_function_type_qualifiers.py::test_programs_run_natively_with_owned_compile_assemble_and_link",
         "tests/cpp/test_cpp_function_type_qualifiers.py::test_reference_compiler_returns_the_same_value"
@@ -8266,15 +8266,19 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:2121bf6d54525a545a50198ea504573044bbf4ec0634110ab1c5df59adb30886",
+        "source_revision": "sha256:3339ca656befb75fbe8df86fa639dad77acdb8834b887a09f233e7ed51c8436d",
         "sources": [
           {
             "path": "pcc/frontends/cpp/function_pointers.py",
-            "sha256": "850ce0042de75e698e102079f166528a83f1d97278d6905fd0954b6302da0525"
+            "sha256": "c2f433957cda7334613400ddc29fc37d5a845c7b37651caeb556daf7c661d899"
           },
           {
             "path": "pcc/frontends/cpp/member_pointers.py",
             "sha256": "e51a85503ecdebd5329f25df5d28fb31bc6a2de5c386e54ccae2be4b757e0ccd"
+          },
+          {
+            "path": "pcc/frontends/cpp/parser.py",
+            "sha256": "e1356cd63c1cb4ba665809d85079ca0d0568287742cc2ed43ecab7b4e14664e3"
           },
           {
             "path": "pcc/frontends/cpp/types.py",
