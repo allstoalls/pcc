@@ -506,6 +506,16 @@
       "id": "library.iterator-types",
       "title": "Iterator types",
       "url": "https://docs.python.org/3.15/library/stdtypes.html#iterator-types"
+    },
+    {
+      "id": "capi.exception-subtypes",
+      "title": "Extension types that derive from exception classes",
+      "url": "https://docs.python.org/3.15/c-api/typeobj.html#c.Py_TPFLAGS_BASE_EXC_SUBCLASS"
+    },
+    {
+      "id": "capi.spec-bases",
+      "title": "Bases of a type made from a PyType_Spec",
+      "url": "https://docs.python.org/3.15/c-api/type.html#c.PyType_FromMetaclass"
     }
   ],
   "features": [
@@ -4602,6 +4612,112 @@
           {
             "path": "pcc/frontends/python/codegen/expr_dispatch_lowering.py",
             "sha256": "1704bf903a5fe2969bed55fc1618fa54a8cbaffda615597f841bb5dfc2c1d7fe"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-exception-subtypes",
+      "title": "C types that derive from exception classes",
+      "chapter_ids": [
+        "capi.exception-subtypes"
+      ],
+      "scope": "A C type can derive from one or several builtin exception classes. Its instances start with a PyBaseExceptionObject, and its slots can call the ones of the base: tp_new, tp_init, tp_dealloc, tp_traverse, tp_clear, tp_str and tp_repr. Python code and C code raise, catch, chain, format and subclass such a type like a builtin class. The two fields of PyBaseExceptionObject are private, and the larger structures such as PyOSErrorObject are not declared.",
+      "tests": [
+        "tests/python/test_capi_exception_subtypes.py::test_cpython_reference",
+        "tests/python/test_capi_exception_subtypes.py::test_native_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:ad63539c5e0d89652095f91c2af63465a285a06a514339d57e0762779925f3c2",
+        "sources": [
+          {
+            "path": "pcc/include/python/Python.h",
+            "sha256": "945e84d4054f64e3eac77cb05a993f187cabd0a9bb162749a4f01d2fc7da1631"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_cext_runtime.py",
+            "sha256": "73a2db670832e0451c5a57d4956f74d1793d2188878cbe0748b53d21a6550b5e"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_exc_runtime.py",
+            "sha256": "e457a6e31db6407c22b32f9c1190176d35b6208dfbd88220cc8e0025d74fe257"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_exception_type_runtime.py",
+            "sha256": "15030363dee90d8dc04aa523717ecc02284d59c43149851c6b342f9fd7fa9914"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_slot_wrapper_runtime.py",
+            "sha256": "01c4cd1b62441386307a01c50aaabc3894f76bce2eb5f30427a0d4a418c9bf20"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "b9a344ad2ba2e0a03c03e28f17c19018faaf69fa3b93c35a3a12f8c970e02b11"
+          },
+          {
+            "path": "pcc/runtime/py/py_class.py",
+            "sha256": "00ccc7861893bebba97e07f705202f8d724d99d34ea41c2cbabab70969ffd308"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_members.py",
+            "sha256": "42860f1765bffb073c325a111c33957a06f8b8dc6510c6f70daf68cf8ca0425f"
+          },
+          {
+            "path": "pcc/runtime/py/py_exc_match.py",
+            "sha256": "62346dcaed1f9393d39b7a2c346c70318a19711f5cd5d1b75aa864b4554a1664"
+          },
+          {
+            "path": "pcc/runtime/py/py_exc_objects.py",
+            "sha256": "4a4f19ef1cfc373a89d0adfd80e543230b6b1727c9f90bdbdfc62c4c66b89a81"
+          },
+          {
+            "path": "pcc/runtime/py/py_exc_tls.py",
+            "sha256": "c91cdd02f51190fa5203a3754a43760e93d5b316e3c8f417fec13dfd4a335423"
+          },
+          {
+            "path": "pcc/runtime/py/py_exc_traceback.py",
+            "sha256": "50abac264430506f73103fc4f895ee4ce447492fd09a5e6515894265ef875561"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
+            "sha256": "929ef8e49bc5120e3ad00434498c7c491924271b51a1545e277949dbe830d70f"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_stubs.py",
+            "sha256": "8ca4771b4cadfececf232b56a35641e1ba71bed5f8535c65ef8d9ef0b2c7f5cd"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-spec-bases",
+      "title": "Several bases of a C type",
+      "chapter_ids": [
+        "capi.spec-bases"
+      ],
+      "scope": "PyType_FromSpecWithBases takes a tuple of bases. The base with the largest layout becomes tp_base, tp_bases keeps the given order, and the C3 order decides which slots and attributes a type inherits. Bases with two different layouts, bases without a consistent order and a base that is not a type raise CPython's TypeError.",
+      "tests": [
+        "tests/python/test_capi_spec_bases.py::test_cpython_reference",
+        "tests/python/test_capi_spec_bases.py::test_native_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:e0d96f1bcea46dedf09533d9f3a494fc8026275d2e18c8a41c3461479db0b706",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_type_inherit_runtime.py",
+            "sha256": "cc5c899208c22f540b582d928342806641bc4058a8130e1494758595ed38c023"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "b9a344ad2ba2e0a03c03e28f17c19018faaf69fa3b93c35a3a12f8c970e02b11"
           }
         ]
       },

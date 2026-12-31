@@ -300,6 +300,7 @@ py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_dataclass_doc = extern("py_dataclass_doc", (c_ptr,), c_ptr)
 pcc_dataclass_fields = extern("pcc_dataclass_fields", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 pcc_capi_new_checked = extern("pcc_capi_new_checked", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_capi_exception_allocator = extern("pcc_capi_exception_allocator", (c_ptr,), c_ptr)
 py_cleanup_one_root_preserving_exception = extern(
     "py_cleanup_one_root_preserving_exception", (c_ptr,), c_void,
 )
@@ -4319,11 +4320,20 @@ def _object_new_accepts_excess(cls) -> bool:
     return False
 
 
+def _c_type_allocator(cls) -> c_ptr:
+    """The builtin type that ``object.__new__(cls)`` allocates as: the builtin
+    exception classes have no other ``__new__`` of their own."""
+    owner = pcc_capi_exception_allocator(cls)
+    if ptr_is_null(owner) != 0:
+        return global_addr("PyBaseObject_Type")
+    return owner
+
+
 def _object_new_c_type(cls, args):
     """``object.__new__(cls, ...)`` for a class laid out by C code."""
     extra_args = py_tuple_get(args, 1)
     kwargs = py_tuple_get(args, 2)
-    result = pcc_capi_new_checked(global_addr("PyBaseObject_Type"), cls, extra_args, kwargs)
+    result = pcc_capi_new_checked(_c_type_allocator(cls), cls, extra_args, kwargs)
     py_decref(extra_args)
     py_decref(kwargs)
     return result
@@ -6267,7 +6277,7 @@ def _instance_new_other(cls) -> c_ptr:
     empty = py_tuple_new(0)
     if ptr_is_null(empty) != 0:
         return null()
-    result = pcc_capi_new_checked(global_addr("PyBaseObject_Type"), cls, empty, null())
+    result = pcc_capi_new_checked(_c_type_allocator(cls), cls, empty, null())
     py_decref(empty)
     return result
 

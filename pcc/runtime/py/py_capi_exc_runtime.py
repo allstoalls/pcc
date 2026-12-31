@@ -104,6 +104,10 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
+pcc_capi_exception_type = extern("pcc_capi_exception_type", (c_ptr,), c_ptr)
+pcc_capi_exception_is_class = extern("pcc_capi_exception_is_class", (c_ptr,), c_int64)
+pcc_capi_exception_matches = extern("pcc_capi_exception_matches", (c_ptr, c_ptr), c_int64)
+pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
 pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
 pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
@@ -140,6 +144,7 @@ py_class_new = extern("py_class_new", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c
 py_class_mark_exception_subclass = extern("py_class_mark_exception_subclass", (c_ptr,), c_void)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
+py_dict_new = extern("py_dict_new", (), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_obj_setattr = extern("py_obj_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -380,6 +385,8 @@ def PyExceptionClass_Check(obj) -> int:
     # C code holds the type object of an exception class. The class it retains
     # and the canonical BaseException cache are borrowed.
     if pcc_capi_is_type_object_value(obj):
+        if pcc_capi_exception_is_class(obj) != 0:
+            return 1
         obj = pcc_capi_class_type_owner(obj)
         if ptr_is_null(obj):
             return 0
@@ -394,6 +401,8 @@ def PyExceptionInstance_Check(obj) -> int:
         return 0
     if pcc_capi_is_type_object_value(obj):
         return 0
+    if not ptr_is_null(pcc_capi_exception_type(obj)):
+        return 1
     return 0 if ptr_is_null(py_exc_state(obj)) else 1
 
 
@@ -452,13 +461,15 @@ def _capi_set_unicode_encode_value(value) -> None:
 
 
 def _program_class(type) -> c_ptr:
-    """BORROW the class behind an exception type without a PyExc_* name;
-    NULL for one that has a name."""
+    """BORROW the class behind an exception type without a PyExc_* name, the
+    type itself for a C type; NULL for one that has a name."""
     if ptr_is_null(type) or _exception_token(type) != 0:
         return null()
     cls = pcc_capi_type_to_value(type)
-    if is_tagged_int(cls) or load_i32(cls, 8) != PY_TYPE_CLASS:
+    if is_tagged_int(cls):
         return null()
+    if load_i32(cls, 8) != PY_TYPE_CLASS:
+        return cls if pcc_capi_exception_is_class(cls) != 0 else null()
     return cls
 
 
@@ -587,11 +598,7 @@ def PyErr_Occurred():
     cur = py_current_exception()
     if ptr_is_null(cur):
         return null()
-    if not is_tagged_int(cur) and load_i32(cur, 8) == PY_TYPE_EXC:  # PY_TYPE_EXC
-        cls = pcc_gc_load_ptr(cur, ptr_add(cur, 16))
-        if not ptr_is_null(cls):
-            return pcc_capi_class_to_type(cls)
-    return global_load_ptr("PyExc_RuntimeError")
+    return pcc_capi_type(cur)
 
 
 @c_abi_typed_export("PyErr_Clear", "void", ())
@@ -615,6 +622,9 @@ def PyErr_GivenExceptionMatches(given, exc) -> int:
             py_decref(item)
             i += 1
         return 0
+    if (pcc_capi_exception_is_class(exc) != 0 or pcc_capi_exception_is_class(given) != 0
+            or not ptr_is_null(pcc_capi_exception_type(given))):
+        return pcc_capi_exception_matches(given, exc)
     cls = pcc_capi_exception_class(exc)
     if ptr_is_null(cls):
         return 0
@@ -814,7 +824,17 @@ def PyErr_NewException(name, base, dict):
     if load_i8(leaf_start, 0) == 0:
         leaf_start = name
 
-    base = pcc_capi_type_to_value(base)
+    if not ptr_is_null(base) and _exception_token(base) != 0:
+        base = py_exc_builtin_class(pcc_capi_exception_tag(base))
+    else:
+        base = pcc_capi_type_to_value(base)
+    if (
+        not ptr_is_null(base)
+        and not ptr_eq(base, global_load_ptr("py_None"))
+        and not is_tagged_int(base)
+        and load_i32(base, 8) != PY_TYPE_CLASS
+    ):
+        return _exception_from_bases(base, name, leaf_start, dict)
     base_cls = null()
     n_bases = 0
     if (
@@ -859,6 +879,37 @@ def PyErr_NewException(name, base, dict):
         py_decref(cls)
         return null()
     return pcc_capi_class_to_type_new(cls)
+
+
+def _exception_from_bases(base, name, leaf, namespace) -> c_ptr:
+    """PyErr_NewException for a tuple of bases or a C type, whose classes
+    ``type(leaf, bases, {})`` makes."""
+    args = py_tuple_new(3)
+    text = py_str_new(leaf, strlen(leaf))
+    bases = base
+    if load_i32(base, 8) == PY_TYPE_TUPLE:
+        py_incref(bases)
+    else:
+        bases = py_tuple_new(1)
+        if not ptr_is_null(bases):
+            py_tuple_set_item(bases, 0, base)
+    body = py_dict_new()
+    made = null()
+    if not (ptr_is_null(args) or ptr_is_null(text) or ptr_is_null(bases) or ptr_is_null(body)):
+        py_tuple_set_item(args, 0, text)
+        py_tuple_set_item(args, 1, bases)
+        py_tuple_set_item(args, 2, body)
+        made = py_obj_call(pcc_capi_type_to_value(global_addr("PyType_Type")), args, global_load_ptr("py_None"))
+    py_decref(args)
+    py_decref(text)
+    py_decref(bases)
+    py_decref(body)
+    if ptr_is_null(made):
+        return null()
+    if _name_exception(made, name, leaf, namespace) != 0:
+        py_decref(made)
+        return null()
+    return pcc_capi_class_to_type_new(made)
 
 
 def _name_exception(cls, name, leaf, namespace) -> int:

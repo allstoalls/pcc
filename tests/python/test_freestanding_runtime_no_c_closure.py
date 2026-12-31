@@ -2573,6 +2573,8 @@ int main(void) {
         PyObject *v2 = py_str_new("custom", 6);
         PyErr_SetObject(exc_cls, v2);
         check(PyErr_ExceptionMatches(exc_cls) != 0, "custom matches its own class");
+        check(PyErr_ExceptionMatches(PyExc_ValueError) != 0, "custom matches its base");
+        check(PyErr_ExceptionMatches(PyExc_KeyError) == 0, "custom does not match another class");
         py_decref(v2);
         PyErr_Clear();
     }
@@ -4034,6 +4036,12 @@ def test_c_api_type_slots_are_owned_by_pcc_python(
             "pcc_capi_type_fix_slots",
             "pcc_capi_wrapper_call",
             "pcc_capi_method_wrapper_new",
+        ),
+        "py_capi_exception_type_runtime.o": (
+            "pcc_capi_exception_type",
+            "pcc_capi_exception_matches",
+            "pcc_capi_exception_new",
+            "pcc_capi_exception_type_ready",
         ),
     }
     for owner, symbols in expected.items():

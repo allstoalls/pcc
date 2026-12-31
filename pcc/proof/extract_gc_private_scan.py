@@ -60,7 +60,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                  'py_virtual_thread_channel_send_result': 'ddbb86172b19a6e02f906739057903c21519275f51718270b687a3c78c9ddbee',
                                  'py_virtual_thread_new': '4d337a9c1ae9c663f797b6eebadfba4d7b2df8a0381edfa305e86a664e35100a'},
  'py_exc_objects.py': {'py_exc_state': '3d9c6aac200534047b956a5c472bf297c8d2f5c96d510753917ac1d9f3ae4f31',
-                                  'py_exc_state_ensure_slot': '9acf4ef8c5efdec372f8598e151e66423a98461b41b10356d83e3959d7f6d0f7',
+                                  'py_exc_state_ensure_slot': '53fbf702bdda35b1a1fed6ab1f0bd9cf4e1a7b2fa1af7097b0cfb39874a946c8',
                                   'py_exc_set_cause': '03cbc832603702de20f3893b053fc8271ef074cbc24fd47cea3e8c923bf3fe39',
                                   'py_exc_set_context': '9c0861a03bbbd2cfee073d6606bbd811f7ca2662fbc79cc63914f85f66b485a8',
                                   'py_exc_replace_dict': '43ebd86d0cdf943dda21701752a034bd9c632c1df2b0a4ef5ac8d3231d8744ee',

@@ -138,6 +138,8 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
+py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+pcc_capi_exception_type_ready = extern("pcc_capi_exception_type_ready", (c_ptr,), c_void)
 
 # --- C-extension dynamic type registry -------------------------------
 # The type per dynamic tag (PY_TYPE_CEXT_TAG_BASE + index), the count of
@@ -965,6 +967,8 @@ def _class_type_make(cls, made) -> None:
     store_i64(made, 176, flags)  # tp_flags
     store_ptr(made, 264, base_type)  # tp_base
     store_ptr(made, 920, cls)
+    if py_exc_matches(cls, pcc_gc_load_ptr(null(), global_addr("py_exc_classes"))) != 0:
+        pcc_capi_exception_type_ready(made)
     # Two threads may fill the block at once. They write the same words, and
     # the one that publishes it takes the reference to the class.
     if atomic_cas_i64(made, 912, 0, ptr_to_int(made), "acq_rel", "acquire") == 0:
@@ -1792,32 +1796,99 @@ def pcc_capi_type_default_free(op) -> None:
 
 
 PyTuple_Size = extern("PyTuple_Size", (c_ptr,), c_int64)
+pcc_capi_raise_type_named = extern("pcc_capi_raise_type_named", (c_int64, c_ptr, c_ptr, c_ptr), c_void)
 PyTuple_GetItem = extern("PyTuple_GetItem", (c_ptr, c_int64), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 
 
-def _spec_bases_base(type_obj, bases) -> int:
-    """Set tp_base from a bases tuple or a single type, as CPython does.
+def _instance_size(type_obj) -> int:
+    """``tp_basicsize``, at least the object header, which object's own type
+    object leaves out."""
+    size: int = load_i64(type_obj, 40)
+    return 24 if size < 24 else size
 
-    pcc types carry one tp_base and no MRO, so more than one base is
-    refused rather than silently dropped.  type itself, or a metatype, is a
-    base like any other: _type_from_spec then gives the new metatype type's
-    slots.  Returns 0, or -1 with an exception set.
+
+def _storage_base(type_obj) -> c_ptr:
+    """CPython's solid_base: the last type of the tp_base chain that adds
+    storage to the instances, apart from a ``__dict__`` or weak reference
+    list at their end. The exception classes share one layout. Any other pcc
+    class keeps its attributes outside of the C layout."""
+    current = type_obj
+    guard: int = 0
+    while guard < 512:
+        base = load_ptr(current, 264)  # tp_base
+        if ptr_is_null(base):
+            return current
+        size: int = _instance_size(current)
+        if _static_type_index(current) >= 0:
+            return current
+        if _class_type_tag(current) >= 0:
+            if _instance_size(base) != size and (load_i64(current, 176) & 0x40000000) != 0:
+                return current  # BaseException
+        else:
+            for_dict: int = load_i64(current, 296)
+            for_weak: int = load_i64(current, 216)
+            if for_weak != 0 and load_i64(base, 216) == 0 and for_weak + 8 == size:
+                size -= 8
+            if for_dict != 0 and load_i64(base, 296) == 0 and for_dict + 8 == size:
+                size -= 8
+            if size != _instance_size(base) or load_i64(current, 48) != load_i64(base, 48):
+                return current
+        current = base
+        guard += 1
+    return current
+
+
+def _spec_bases_base(type_obj, bases) -> int:
+    """Set tp_base, and tp_bases for several bases, from a bases tuple or a
+    single type. As CPython's best_base does, tp_base is the base whose
+    storage the instances extend. type itself, or a metatype, is a base like
+    any other: _type_from_spec then gives the new metatype type's slots.
+    Returns 0, or -1 with an exception set.
     """
     base = bases
+    count: int = 1
+    several: int = 0
     if not is_tagged_int(bases) and load_i32(bases, 8) == PY_TYPE_TUPLE:
-        count: int = PyTuple_Size(bases)
+        count = PyTuple_Size(bases)
         if count == 0:
             return 0
-        if count > 1:
-            _type_error(cstr("pcc: a C extension type cannot have more than one base"))
-            return -1
+        several = 1
         base = PyTuple_GetItem(bases, 0)
-    if _is_type_object(base) == 0:
-        _type_error(cstr("bases must be types"))
-        return -1
+    index: int = 0
+    storage = null()
+    while index < count:
+        entry = base
+        if index > 0:
+            entry = PyTuple_GetItem(bases, index)
+        if ptr_is_null(entry) or _is_type_object(entry) == 0:
+            pcc_capi_raise_type_named(3, cstr("bases must be types; got '"), entry, cstr("'"))
+            return -1
+        if count > 1:
+            if (load_i64(entry, 176) & 0x1000) == 0 and PyType_Ready(entry) < 0:  # Py_TPFLAGS_READY
+                return -1
+            wanted = _storage_base(entry)
+            if ptr_is_null(storage):
+                storage = wanted
+            elif PyType_IsSubtype(storage, wanted) == 0:
+                if PyType_IsSubtype(wanted, storage) == 0:
+                    _type_error(cstr("multiple bases have instance lay-out conflict"))
+                    return -1
+                storage = wanted
+                base = entry
+        index += 1
     store_ptr(type_obj, 264, base)  # tp_base
+    if several != 0 and count > 1:
+        py_incref(bases)
+        store_ptr(type_obj, 344, bases)  # tp_bases
     return 0
+
+
+def _discard_spec_type(type_obj) -> None:
+    bases = load_ptr(type_obj, 344)
+    if not ptr_is_null(bases):
+        py_decref(bases)
+    free_c(type_obj)
 
 
 # --- type itself as a metatype base ------------------------------------
@@ -2554,9 +2625,9 @@ def pcc_capi_type_spec_meta(spec, bases, metaclass) -> c_ptr:
     return _type_from_spec(spec, bases, metaclass)
 
 
-def _spec_metaclass(requested, base):
-    # The owned extension layout has at most one base. Select the most
-    # derived compatible metaclass before publishing any type registry entry.
+def _spec_metaclass(requested, type_obj):
+    # Select the most derived compatible metaclass of the bases before
+    # publishing any type registry entry.
     default = global_addr("PyType_Type")
     winner = requested
     if ptr_is_null(winner):
@@ -2564,7 +2635,18 @@ def _spec_metaclass(requested, base):
     if not _is_type_object(winner) or not _is_metatype(winner):
         _type_error(cstr("metaclass must derive from type"))
         return null()
-    if not ptr_is_null(base):
+    bases = load_ptr(type_obj, 344)
+    count: int = 1
+    if not ptr_is_null(bases):
+        count = PyTuple_Size(bases)
+    index: int = 0
+    while index < count:
+        base = load_ptr(type_obj, 264)
+        if not ptr_is_null(bases):
+            base = PyTuple_GetItem(bases, index)
+        index += 1
+        if ptr_is_null(base):
+            continue
         inherited = load_ptr(base, 16)
         if not ptr_is_null(inherited) and not PyType_IsSubtype(winner, inherited):
             if not PyType_IsSubtype(inherited, winner):
@@ -2641,13 +2723,12 @@ def _type_from_spec(spec, bases, metaclass) -> c_ptr:
     if not ptr_is_null(bases) and _spec_bases_base(type_obj, bases) != 0:
         free_c(type_obj)
         return null()
-    parent = load_ptr(type_obj, 264)
-    winner = _spec_metaclass(metaclass, parent)
+    winner = _spec_metaclass(metaclass, type_obj)
     if ptr_is_null(winner):
-        free_c(type_obj)
+        _discard_spec_type(type_obj)
         return null()
     store_ptr(type_obj, 16, winner)  # ob_type
     if PyType_Ready(type_obj) < 0:
-        free_c(type_obj)
+        _discard_spec_type(type_obj)
         return null()
     return type_obj

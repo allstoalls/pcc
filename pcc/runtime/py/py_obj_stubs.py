@@ -135,6 +135,7 @@ py_exc_member_value = extern("py_exc_member_value", (c_ptr, c_ptr, c_int64), c_p
 py_exc_repr_members = extern("py_exc_repr_members", (c_ptr, c_ptr), c_ptr)
 py_exc_plain_repr = extern("py_exc_plain_repr", (c_ptr,), c_ptr)
 py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
+pcc_capi_exception_type = extern("pcc_capi_exception_type", (c_ptr,), c_ptr)
 py_class_builtin_definer = extern("py_class_builtin_definer", (c_ptr, c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_add = extern("py_int_add", (c_ptr, c_ptr), c_ptr)
@@ -5696,7 +5697,7 @@ def py_exc_base_str(o, key_error: int):
     if _type_of(o) == PY_TYPE_EXC:
         args = py_exc_get_args(o)
     else:
-        args = py_instance_getattr(o, cstr("args"))
+        args = _exception_instance_args(o)
     if ptr_is_null(args):
         if py_err_occurred() != 0:
             py_clear_exception()
@@ -5761,18 +5762,39 @@ def _exception_instance_repr(o):
     return py_exc_repr_members(o, _exception_instance_base_repr(o))
 
 
+def _exception_instance_args(o):
+    """``o.args`` of an exception that is no builtin exception object, NEW."""
+    if ptr_is_null(pcc_capi_exception_type(o)) == 0:
+        return py_obj_getattr(o, cstr("args"))
+    return py_instance_getattr(o, cstr("args"))
+
+
+def _after_last_dot(name):
+    start = name
+    index: int = 0
+    while ptr_is_null(name) == 0 and load_i8(name, index) != 0:
+        if load_i8(name, index) == 46:
+            start = ptr_add(name, index + 1)
+        index = index + 1
+    return start
+
+
 def _exception_instance_base_repr(o):
     """BaseException.__repr__ for a user exception subclass instance: the
     class name, then repr(args[0]) in parentheses for one argument, else
     repr(args)."""
-    cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
-    if ptr_is_null(cls):
-        return null()
-    name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
+    type_obj = pcc_capi_exception_type(o)
+    if ptr_is_null(type_obj) == 0:
+        name = _after_last_dot(load_ptr(type_obj, 32))  # tp_name
+    else:
+        cls = pcc_gc_load_ptr(o, ptr_add(o, PYINSTANCEOBJECT_CLS_OFFSET))
+        if ptr_is_null(cls):
+            return null()
+        name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
     if ptr_is_null(name):
         name = cstr("?")
     head = py_str_new(name, strlen(name))
-    args = py_instance_getattr(o, cstr("args"))
+    args = _exception_instance_args(o)
     if ptr_is_null(args):
         if py_err_occurred() != 0:
             py_clear_exception()

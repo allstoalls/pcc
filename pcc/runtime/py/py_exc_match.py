@@ -12,7 +12,7 @@ generated ``py_abi_constants`` module.
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PYCLASSOBJECT_MRO_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PY_TYPE_CLASS, PY_TYPE_EXC, PY_TYPE_INSTANCE, PY_TYPE_INT, PY_TYPE_USER_CLASS_START
+from pcc.runtime.py.py_abi_constants import PYCLASSOBJECT_MRO_OFFSET, PYINSTANCEOBJECT_CLS_OFFSET, PY_TYPE_CEXT_TAG_BASE, PY_TYPE_CLASS, PY_TYPE_EXC, PY_TYPE_INSTANCE, PY_TYPE_INT, PY_TYPE_USER_CLASS_START
 from pcc.runtime.py.py_abi_constants import PYTUPLEOBJECT_ITEMS_OFFSET, PYTUPLEOBJECT_LEN_OFFSET, PY_TYPE_TUPLE
 from pcc.extern import c_abi_export, c_ptr, c_int64, c_void, extern
 from pcc.unsafe import (
@@ -31,6 +31,9 @@ from pcc.unsafe import (
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+pcc_capi_exception_type = extern("pcc_capi_exception_type", (c_ptr,), c_ptr)
+pcc_capi_exception_matches = extern("pcc_capi_exception_matches", (c_ptr, c_ptr), c_int64)
+pcc_capi_exception_is_class = extern("pcc_capi_exception_is_class", (c_ptr,), c_int64)
 
 
 def _type_of(obj) -> int:
@@ -52,7 +55,7 @@ def _to_class(obj):
         return obj
     if tag == PY_TYPE_EXC:                         # PY_TYPE_EXC
         return pcc_gc_load_ptr(obj, ptr_add(obj, 16))   # ->exc_class
-    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
+    if tag == PY_TYPE_INSTANCE or (tag >= PY_TYPE_USER_CLASS_START and tag < PY_TYPE_CEXT_TAG_BASE):
         # A raised user exception subclass is a PyInstanceObject; its ``cls``
         # is at offset 16 (right after the 16-byte header), same slot as
         # PyExceptionObject->exc_class. Project to it so the MRO walk matches
@@ -68,7 +71,10 @@ def py_exc_is_exactly(exc, type_) -> int:
     """1 when ``exc``'s class is ``type_`` itself, not a subclass of it."""
     ecls = _to_class(exc)
     if ptr_is_null(ecls):
-        return 0
+        found = pcc_capi_exception_type(exc)
+        if ptr_is_null(found):
+            return 0
+        return 1 if ptr_eq(found, type_) else 0
     if ptr_eq(ecls, _to_class(type_)):
         return 1
     return 0
@@ -78,10 +84,8 @@ def py_exc_is_exactly(exc, type_) -> int:
 def py_exc_matches(exc, type_) -> int:
     ecls = _to_class(exc)
     tcls = _to_class(type_)
-    if ptr_is_null(ecls):
-        return 0
-    if ptr_is_null(tcls):
-        return 0
+    if ptr_is_null(ecls) or ptr_is_null(tcls):
+        return pcc_capi_exception_matches(exc, type_)
     mro = load_ptr(ecls, PYCLASSOBJECT_MRO_OFFSET)
     if ptr_is_null(mro):
         if ptr_eq(ecls, tcls):
@@ -105,7 +109,7 @@ def _handler_class_valid(cls) -> int:
         return 0
     cls = cls
     if _type_of(cls) != PY_TYPE_CLASS:
-        return 0
+        return pcc_capi_exception_is_class(cls)
     base = pcc_gc_load_ptr(null(), global_addr("py_exc_classes"))
     if ptr_is_null(base):
         return 0

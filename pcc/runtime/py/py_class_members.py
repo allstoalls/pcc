@@ -172,6 +172,8 @@ py_exc_init = extern("py_exc_init", (c_ptr, c_int64, c_ptr, c_ptr), c_int64)
 py_exc_family_str = extern("py_exc_family_str", (c_ptr, c_int64), c_ptr)
 py_exc_state_setattr = extern("py_exc_state_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
+pcc_capi_exception_type = extern("pcc_capi_exception_type", (c_ptr,), c_ptr)
+pcc_capi_exception_class_below = extern("pcc_capi_exception_class_below", (c_ptr,), c_ptr)
 pcc_gc_store_field_ptr_if_empty = extern(
     "pcc_gc_store_field_ptr_if_empty", (c_ptr, c_ptr, c_ptr), c_int64
 )
@@ -2585,7 +2587,8 @@ def _exception_receiver(slots, kind: int, tag: int, name) -> int:
     owner = py_exc_builtin_class(tag)
     if ptr_is_null(owner) != 0:
         return 0
-    if _member_tag(receiver) == PY_TYPE_EXC or _ptr_is_instance(receiver):
+    if (_member_tag(receiver) == PY_TYPE_EXC or _member_tag(receiver) >= PY_TYPE_CEXT_TAG_BASE
+            or _ptr_is_instance(receiver)):
         if py_isinstance(receiver, owner) != 0:
             return 1
     if py_err_occurred() == 0:
@@ -4427,12 +4430,19 @@ def py_class_mark_builtin_container_subclass(cls) -> None:
 @c_abi_export("py_builtin_exception_member")
 def py_builtin_exception_member(exc, name):
     """``exc.name`` from the builtin exception namespaces along the class of
-    a builtin exception object, bound, or NULL with no exception set."""
-    if ptr_is_null(exc) != 0 or ptr_is_null(name) != 0 or _member_tag(exc) != PY_TYPE_EXC:
+    a builtin exception object or of an instance of a C exception type, bound,
+    or NULL with no exception set."""
+    if ptr_is_null(exc) != 0 or ptr_is_null(name) != 0:
+        return null()
+    type_obj = pcc_capi_exception_type(exc)
+    if ptr_is_null(type_obj) != 0 and _member_tag(exc) != PY_TYPE_EXC:
         return null()
     if _names_contain(_builtin_namespace_names(0), name) == 0:
         return null()
-    cls = pcc_gc_load_ptr(exc, ptr_add(exc, 16))
+    if ptr_is_null(type_obj) == 0:
+        cls = pcc_capi_exception_class_below(type_obj)
+    else:
+        cls = pcc_gc_load_ptr(exc, ptr_add(exc, 16))
     if ptr_is_null(cls) != 0:
         return null()
     member = _builtin_mro_member(cls, name, 1)

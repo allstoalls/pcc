@@ -56,6 +56,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_BOOL,
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_CEXT_TAG_BASE,
     PY_TYPE_CLASS,
     PY_TYPE_EXC,
     PY_TYPE_INT,
@@ -126,6 +127,7 @@ define_global_i32("pcc_exc_group_inputs_map", -3)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_exception_new_args = extern("py_exception_new_args", (c_ptr, c_ptr), c_ptr)
 pcc_gc_backend = extern("pcc_gc_backend", (), c_int64)
+pcc_capi_exception_state_slot = extern("pcc_capi_exception_state_slot", (c_ptr,), c_ptr)
 pcc_gc_store_ptr_plan_init = extern("pcc_gc_store_ptr_plan_init", (c_ptr, c_ptr, c_int64), c_void)
 pcc_gc_store_ptr_plan_commit_locked = extern("pcc_gc_store_ptr_plan_commit_locked", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 pcc_gc_store_ptr_plan_finish = extern("pcc_gc_store_ptr_plan_finish", (c_ptr,), c_void)
@@ -298,6 +300,8 @@ def _exc_state_owner(obj):
     tag: int = load_i32(obj, 8)
     if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
         return null()
+    if tag >= PY_TYPE_CEXT_TAG_BASE:
+        return pcc_capi_exception_state_slot(obj)
     cls = pcc_gc_load_ptr(obj, ptr_add(obj, PYINSTANCEOBJECT_CLS_OFFSET))
     if ptr_is_null(cls) != 0:
         return null()
@@ -363,7 +367,8 @@ def py_exc_state_ensure_slot(slot) -> int:
         return 1
     if ptr_is_null(pcc_gc_load_ptr(exc, owner)) == 0:
         return 1
-    if _exc_class_derives(pcc_gc_load_ptr(exc, ptr_add(exc, PYINSTANCEOBJECT_CLS_OFFSET))) == 0:
+    if (load_i32(exc, 8) < PY_TYPE_CEXT_TAG_BASE
+            and _exc_class_derives(pcc_gc_load_ptr(exc, ptr_add(exc, PYINSTANCEOBJECT_CLS_OFFSET))) == 0):
         return 1
     owned = stack_alloc(C_POINTER_SIZE)
     store_ptr(owned, 0, null())

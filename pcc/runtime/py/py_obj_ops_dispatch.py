@@ -372,6 +372,7 @@ py_os_error_set_field = extern("py_os_error_set_field", (c_ptr, c_int64, c_ptr),
 py_os_error_member = extern("py_os_error_member", (c_ptr,), c_int64)
 py_os_error_init = extern("py_os_error_init", (c_ptr, c_ptr), c_int64)
 py_class_exception_override = extern("py_class_exception_override", (c_ptr, c_ptr), c_int64)
+pcc_capi_exception_new_did_init = extern("pcc_capi_exception_new_did_init", (c_ptr,), c_int64)
 py_os_error_new = extern("py_os_error_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_class = extern("py_exc_new_with_class", (c_ptr, c_ptr), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
@@ -8023,8 +8024,11 @@ def _os_error_new_did_init(exc) -> int:
     """Whether OSError.__new__ sets the fields of ``exc``, so that
     OSError.__init__ does nothing. It leaves them to __init__ only when the
     program's class has an __init__ of its own and no __new__."""
-    if load_i32(exc, 8) == PY_TYPE_EXC:
+    tag: int = load_i32(exc, 8)
+    if tag == PY_TYPE_EXC:
         return 1
+    if tag >= PY_TYPE_CEXT_TAG_BASE:
+        return pcc_capi_exception_new_did_init(exc)
     cls = pcc_gc_load_ptr(exc, ptr_add(exc, PYINSTANCEOBJECT_CLS_OFFSET))
     if py_class_exception_override(cls, cstr("__init__")) == 0:
         return 1

@@ -78,6 +78,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
+pcc_capi_exception_slots_ready = extern("pcc_capi_exception_slots_ready", (c_ptr,), c_void)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
@@ -1675,7 +1676,8 @@ def _class_buffer_slots(type_obj) -> c_ptr:
 def pcc_capi_class_fill_slots(type_obj, cls) -> None:
     """Fill the slots C code reads from the type object of a pcc class. The
     caller repeats this once a class has changed. tp_new stays empty: an
-    instance is made by calling the class."""
+    instance is made by calling the class. An exception class has one, which a
+    C type that derives from it calls."""
     pending = null()
     if py_err_occurred() != 0:
         pending = PyErr_GetRaisedException()
@@ -1701,6 +1703,8 @@ def pcc_capi_class_fill_slots(type_obj, cls) -> None:
                 value = _class_slot(type_obj, index, count)
             store_ptr(_table_of(type_obj, table), offset, value)
         index += 1
+    if (load_i64(type_obj, 176) & 0x40000000) != 0:  # Py_TPFLAGS_BASE_EXC_SUBCLASS
+        pcc_capi_exception_slots_ready(type_obj)
     if py_err_occurred() != 0:
         py_clear_exception()
     if not ptr_is_null(pending):

@@ -29,6 +29,7 @@ from pcc.unsafe import (
     global_addr,
     global_load_ptr,
     is_tagged_int,
+    load_i8,
     load_i32,
     load_i64,
     load_ptr,
@@ -51,10 +52,10 @@ py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
-py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
-py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 PyErr_NoMemory = extern("PyErr_NoMemory", (), c_ptr)
 PyType_Ready = extern("PyType_Ready", (c_ptr,), c_int32)
+pcc_capi_raise_parts = extern("pcc_capi_raise_parts", (c_int64, c_ptr, c_int64), c_void)
+pcc_capi_raise_type_named = extern("pcc_capi_raise_type_named", (c_int64, c_ptr, c_ptr, c_ptr), c_void)
 pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
 pcc_capi_class_type_owner = extern("pcc_capi_class_type_owner", (c_ptr,), c_ptr)
 pcc_capi_type_to_class = extern("pcc_capi_type_to_class", (c_ptr,), c_ptr)
@@ -63,10 +64,6 @@ pcc_capi_type_fill_dict = extern("pcc_capi_type_fill_dict", (c_ptr,), c_int32)
 py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
 
 # The raw work arrays below hold 512 words: an MRO of at most 511 classes.
-
-
-def _type_error(message) -> None:
-    py_raise_owned(py_exc_new(3, message))  # PY_EXC_TYPEERROR
 
 
 # --- the MRO -----------------------------------------------------------
@@ -178,6 +175,47 @@ def _base_type(bases, index: int) -> c_ptr:
     return pcc_capi_class_to_type(base)
 
 
+def _bare_name(type_obj) -> c_ptr:
+    """``__name__``: what follows the last dot of ``tp_name``."""
+    name = load_ptr(type_obj, 32)  # tp_name
+    start = name
+    index: int = 0
+    while load_i8(name, index) != 0:
+        if load_i8(name, index) == 46:
+            start = ptr_add(name, index + 1)
+        index += 1
+    return start
+
+
+def _raise_order_conflict(rows, sizes, places, row_count: int) -> None:
+    """CPython's TypeError for bases that C3 cannot order. It names the next
+    class of every row that is not used up."""
+    heads = malloc_c(row_count * 24 + 8)
+    if ptr_is_null(heads):
+        PyErr_NoMemory()
+        return
+    parts = ptr_add(heads, row_count * 8)
+    store_ptr(parts, 0, cstr("Cannot create a consistent method resolution order (MRO) for bases "))
+    named: int = 0
+    count: int = 1
+    row: int = 0
+    while row < row_count:
+        place: int = load_i64(places, row * 8)
+        if place < load_i64(sizes, row * 8):
+            head = load_ptr(load_ptr(rows, row * 8), place * 8)
+            if _listed(heads, named, head) == 0:
+                if named > 0:
+                    store_ptr(parts, count * 8, cstr(", "))
+                    count += 1
+                store_ptr(heads, named * 8, head)
+                store_ptr(parts, count * 8, _bare_name(head))
+                named += 1
+                count += 1
+        row += 1
+    pcc_capi_raise_parts(3, parts, count)  # PY_EXC_TYPEERROR
+    free_c(heads)
+
+
 def _merged_mro(type_obj, bases, out) -> int:
     """Fill ``out`` with the MRO of ``type_obj``; its length, or -1 with an
     exception."""
@@ -203,19 +241,19 @@ def _merged_mro(type_obj, bases, out) -> int:
         row = ptr_add(storage, index * 4096)
         store_ptr(work, index * 8, row)
         store_i64(places, index * 8, 0)
-        store_i64(sizes, index * 8, _linearize(base, row, 0))
-        if not ptr_eq(base, global_addr("PyBaseObject_Type")):
-            store_ptr(direct, direct_count * 8, base)
-            direct_count += 1
+        store_i64(sizes, index * 8, _append(row, _linearize(base, row, 0), global_addr("PyBaseObject_Type")))
+        store_ptr(direct, direct_count * 8, base)
+        direct_count += 1
         index += 1
     store_ptr(work, base_count * 8, direct)
     store_i64(places, base_count * 8, 0)
     store_i64(sizes, base_count * 8, direct_count)
     count = _merge(work, sizes, places, row_count, out, 1)
-    free_c(work)
     if count < 0:
-        _type_error(cstr("Cannot create a consistent method resolution order (MRO) for bases"))
+        _raise_order_conflict(work, sizes, places, row_count)
+        free_c(work)
         return -1
+    free_c(work)
     return _append(out, count, global_addr("PyBaseObject_Type"))
 
 
@@ -268,7 +306,7 @@ def _set_bases(type_obj) -> int:
     while index < count:
         entry = _base_type(bases, index)
         if ptr_is_null(entry):
-            _type_error(cstr("bases must be types"))
+            pcc_capi_raise_type_named(3, cstr("bases must be types; got '"), PyTuple_GetItem(bases, index), cstr("'"))
             return -1
         if _ready(entry) != 0:
             return -1

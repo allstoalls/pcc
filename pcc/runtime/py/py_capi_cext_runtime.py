@@ -154,6 +154,10 @@ pcc_capi_is_seqiter = extern("pcc_capi_is_seqiter", (c_ptr,), c_int64)
 pcc_capi_seqiter_next = extern("pcc_capi_seqiter_next", (c_ptr,), c_ptr)
 PySeqIter_New = extern("PySeqIter_New", (c_ptr,), c_ptr)
 pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
+pcc_capi_exception_type = extern("pcc_capi_exception_type", (c_ptr,), c_ptr)
+py_exc_state_attr = extern("py_exc_state_attr", (c_ptr, c_ptr), c_ptr)
+py_exc_state_setattr = extern("py_exc_state_setattr", (c_ptr, c_ptr, c_ptr), c_int64)
+py_builtin_exception_member = extern("py_builtin_exception_member", (c_ptr, c_ptr), c_ptr)
 PyObject_GenericSetAttr = extern("PyObject_GenericSetAttr", (c_ptr, c_ptr, c_ptr), c_int32)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_obj_richcompare = extern("py_obj_richcompare", (c_ptr, c_ptr, c_int64), c_ptr)
@@ -1422,9 +1426,11 @@ def _object_attribute_error(type_obj, middle, attr, tail) -> None:
 
 def _is_instance_dict_name(attr, type_obj) -> int:
     """Whether ``attr`` is the ``__dict__`` a class statement gives its
-    instances; a C type names its own with a getset."""
+    instances, or BaseException its own; a C type names its own with a getset."""
     if strcmp(attr, cstr("__dict__")) != 0:
         return 0
+    if (load_i64(type_obj, 176) & 0x40000000) != 0:  # Py_TPFLAGS_BASE_EXC_SUBCLASS
+        return 1
     return pcc_capi_type_is_python_class(type_obj)
 
 
@@ -1448,6 +1454,11 @@ def pcc_capi_cext_object_attribute(o, name) -> c_ptr:
     found = pcc_capi_type_lookup(type_obj, name, 0, value_type)
     if ptr_is_null(found) and py_err_occurred() != 0:
         return null()
+    if ptr_is_null(found) and not ptr_is_null(pcc_capi_exception_type(o)):
+        # BaseException's getsets and the members of its subclasses.
+        member = py_exc_state_attr(o, attr)
+        if not ptr_is_null(member) or py_err_occurred() != 0:
+            return member
     if pcc_capi_value_is_data_descriptor(found) == 0:
         dict_slot = pcc_capi_object_dict_slot(o, type_obj)
         if not ptr_is_null(dict_slot):
@@ -1465,6 +1476,11 @@ def pcc_capi_cext_object_attribute(o, name) -> c_ptr:
         return pcc_capi_value_type_getattr(load_ptr(value_type, 0), o, attr)
     if _is_instance_dict_name(attr, type_obj) != 0:
         return PyObject_GenericGetDict(o, null())
+    if not ptr_is_null(pcc_capi_exception_type(o)):
+        # with_traceback, add_note and the other methods of BaseException.
+        method = py_builtin_exception_member(o, attr)
+        if not ptr_is_null(method) or py_err_occurred() != 0:
+            return method
     if strcmp(attr, cstr("__class__")) == 0:
         return py_type_builtin(o)
     _object_attribute_error(type_obj, cstr("' object has no attribute '"), attr, cstr("'"))
@@ -1485,6 +1501,10 @@ def PyObject_GenericSetAttr(o, name, value) -> int:
     found = pcc_capi_type_lookup(type_obj, name, 0, value_type)
     if ptr_is_null(found) and py_err_occurred() != 0:
         return -1
+    if ptr_is_null(found) and not ptr_is_null(pcc_capi_exception_type(o)):
+        stored: int = py_exc_state_setattr(o, attr, pcc_capi_type_to_value(value))
+        if stored != -2:
+            return stored
     if pcc_capi_value_is_data_descriptor(found) != 0:
         status: int = pcc_capi_value_descr_set(found, o, value)
         _release(found)

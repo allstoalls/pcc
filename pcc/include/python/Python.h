@@ -872,8 +872,20 @@ PyObject *PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems);
 #define PyBUF_FULL (PyBUF_INDIRECT | PyBUF_WRITABLE | PyBUF_FORMAT)
 #define PyBUF_FULL_RO (PyBUF_INDIRECT | PyBUF_FORMAT)
 
+/* An instance of a C type that derives from an exception class starts with
+ * this; its own fields follow. The two fields are the runtime's: C code reads
+ * the state of an exception through the PyException_* functions. */
+typedef struct {
+    PyObject_HEAD
+    PyObject *__pcc_dict;
+    PyObject *__pcc_state;
+} PyBaseExceptionObject;
+
 #ifndef PY_SSIZE_T_MAX
 #define PY_SSIZE_T_MAX ((Py_ssize_t)(((size_t)-1) >> 1))
+#endif
+#ifndef PY_SSIZE_T_MIN
+#define PY_SSIZE_T_MIN (-PY_SSIZE_T_MAX - 1)
 #endif
 
 /* additional opaque object types referenced by numpy */

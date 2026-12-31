@@ -1101,6 +1101,15 @@ round trip preserves the identity of the exception and its traceback.
 `PyErr_SetRaisedException` takes ownership of the supplied reference.
 These checks use normalized exception instances.
 
+A C type can [derive from an exception class](../tests/python/test_capi_exception_subtypes.py),
+as Cython's `cdef class Status(Exception)` does. Its instances start with a
+`PyBaseExceptionObject`, and its slots can call those of the base. Python
+subclasses, `except` clauses, chaining and tracebacks treat it like a builtin
+exception. The header does not declare the larger structures, such as
+`PyOSErrorObject`. A type made from a `PyType_Spec` can have
+[several bases](../tests/python/test_capi_spec_bases.py). `tp_base` is then the
+base whose storage the instances extend.
+
 NumPy's build runs seven Python scripts before it compiles any C:
 `process_src_template.py` expands the `.c.src` and `.h.src` templates,
 `tempita.py` the `.pyx.in` Cython templates, `generate_umath.py` and

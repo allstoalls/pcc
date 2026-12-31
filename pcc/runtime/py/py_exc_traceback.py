@@ -83,6 +83,7 @@ pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
 py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
+pcc_capi_exception_type = extern("pcc_capi_exception_type", (c_ptr,), c_ptr)
 py_exc_state_ensure_slot = extern("py_exc_state_ensure_slot", (c_ptr,), c_int64)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
@@ -298,13 +299,24 @@ def _exc_display_text(e):
     return text
 
 
+def _instance_class_name(exc):
+    """The class name in the heading of an exception that is no builtin
+    exception object. A C type's tp_name holds the module as well."""
+    name = null()
+    type_obj = pcc_capi_exception_type(exc)
+    if ptr_is_null(type_obj) == 0:
+        name = load_ptr(type_obj, 32)
+    else:
+        cls = pcc_gc_load_ptr(exc, ptr_add(exc, 16))
+        if ptr_is_null(cls) == 0:
+            name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
+    if ptr_is_null(name) != 0:
+        return cstr("Exception")
+    return name
+
+
 def _write_user_exception_heading(exc) -> None:
-    cls_name = cstr("Exception")
-    cls = pcc_gc_load_ptr(exc, ptr_add(exc, 16))
-    if ptr_is_null(cls) == 0:
-        name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
-        if ptr_is_null(name) == 0:
-            cls_name = name
+    cls_name = _instance_class_name(exc)
 
     saved_exc = py_current_exception()
     if ptr_is_null(saved_exc) == 0:
@@ -729,12 +741,7 @@ def _tb_append_exc_heading(b, e) -> None:
 
 
 def _tb_append_user_exc_heading(b, exc) -> None:
-    cls_name = cstr("Exception")
-    cls = pcc_gc_load_ptr(exc, ptr_add(exc, 16))
-    if ptr_is_null(cls) == 0:
-        name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
-        if ptr_is_null(name) == 0:
-            cls_name = name
+    cls_name = _instance_class_name(exc)
 
     saved_exc = py_current_exception()
     if ptr_is_null(saved_exc) == 0:

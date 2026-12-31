@@ -87,6 +87,7 @@ py_obj_repr            = extern("py_obj_repr",            (c_ptr,), c_ptr)
 py_type_builtin        = extern("py_type_builtin",        (c_ptr,), c_ptr)
 py_obj_call            = extern("py_obj_call",            (c_ptr, c_ptr, c_ptr), c_ptr)
 py_exc_matches         = extern("py_exc_matches",         (c_ptr, c_ptr), c_int64)
+pcc_capi_exception_is_class = extern("pcc_capi_exception_is_class", (c_ptr,), c_int64)
 py_exc_new_with_value  = extern("py_exc_new_with_value",  (c_int64, c_ptr), c_ptr)
 py_str_new             = extern("py_str_new",             (c_ptr, c_int64), c_ptr)
 py_str_concat          = extern("py_str_concat",          (c_ptr, c_ptr), c_ptr)
@@ -119,6 +120,13 @@ def _instance_like(obj) -> int:
     if tag >= PY_TYPE_USER_CLASS_START:
         return 1
     return 0
+
+
+def _is_exception_class(value, base) -> int:
+    """Whether ``value`` is a class or a C type that derives from BaseException."""
+    if _type_of(value) == PY_TYPE_CLASS:
+        return 1 if py_exc_matches(value, base) != 0 else 0
+    return pcc_capi_exception_is_class(value)
 
 
 def _take_pending_exception():
@@ -199,7 +207,7 @@ def _normalize_raised(slot):
     base = py_exc_builtin_class(0)       # PY_EXC_BASE
     if not ptr_is_null(base):
         raised = pcc_gc_load_ptr(null(), slot)
-        if _type_of(raised) == PY_TYPE_CLASS and py_exc_matches(raised, base) != 0:
+        if _is_exception_class(raised, base) != 0:
             return _raised_class_instance(slot, base, stack_alloc(8))
         if py_isinstance(pcc_gc_load_ptr(null(), slot), base) != 0:
             if _instance_like(pcc_gc_load_ptr(null(), slot)) != 0:
@@ -407,7 +415,7 @@ def _raise_from_operand(slot, made, message):
     value = pcc_gc_load_ptr(null(), slot)
     base = py_exc_builtin_class(0)       # PY_EXC_BASE
     if ptr_is_null(value) == 0 and ptr_is_null(base) == 0:
-        if _type_of(value) == PY_TYPE_CLASS and py_exc_matches(value, base) != 0:
+        if _is_exception_class(value, base) != 0:
             return _raised_class_instance(slot, base, made)
         if _type_of(value) == PY_TYPE_EXC or (_instance_like(value) != 0 and py_isinstance(value, base) != 0):
             store_i64(made, 0, 1)

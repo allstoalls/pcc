@@ -21,9 +21,11 @@ __pcc_runtime_port__ = True
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     cstr,
+    global_addr,
     load_i64,
     null,
     ptr_is_null,
+    stack_alloc,
     store_i32,
     store_i64,
     store_ptr,
@@ -45,6 +47,10 @@ py_clear_exception = extern("py_clear_exception", (), c_void)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
+py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
+py_cleanup_one_root_preserving_exception = extern("py_cleanup_one_root_preserving_exception", (c_ptr,), c_void)
+pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
+pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
 PyUnicode_AsUTF8 = extern("PyUnicode_AsUTF8", (c_ptr,), c_ptr)
 pcc_capi_builtin_object_getattr = extern(
     "pcc_capi_builtin_object_getattr", (c_ptr, c_ptr), c_ptr
@@ -75,6 +81,23 @@ def PyObject_GetAttrString(obj, attr) -> c_ptr:
     if ptr_is_null(obj) or ptr_is_null(attr):
         _type_error(cstr("invalid PyObject_GetAttrString call"))
         return null()
+    if py_err_occurred() == 0:
+        return _attribute(obj, attr)
+    # C code may read an attribute while an exception is pending, which only
+    # an error of this call replaces.
+    slot = stack_alloc(8)
+    store_ptr(slot, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_capi_raised_map"), slot)
+    py_tls_exc_swap_slot(slot)
+    result = _attribute(obj, attr)
+    if py_err_occurred() == 0:
+        py_tls_exc_swap_slot(slot)
+    py_cleanup_one_root_preserving_exception(slot)
+    pcc_gc_frame_leave(slot)
+    return result
+
+
+def _attribute(obj, attr) -> c_ptr:
     builtin_attr = pcc_capi_builtin_object_getattr(obj, attr)
     if not ptr_is_null(builtin_attr) or py_err_occurred() != 0:
         return builtin_attr

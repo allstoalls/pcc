@@ -96,6 +96,7 @@ PY_MODULES += py_virtual_thread_runtime freestanding_runtime_debug py_capi_core_
 PY_MODULES += py_capi_thread_runtime py_capi_datetime_runtime
 PY_MODULES += py_counted_objects
 PY_MODULES += py_capi_type_inherit_runtime py_capi_builtin_slots_runtime py_capi_slot_wrapper_runtime
+PY_MODULES += py_capi_exception_type_runtime
 PY_MODULES += freestanding_thread_kernel_pthread
 
 OBJS_PY  = $(patsubst %,$(OBJDIR_PY)/%.o,$(PY_MODULES))
