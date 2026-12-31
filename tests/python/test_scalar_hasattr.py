@@ -101,7 +101,29 @@ def check(value, names):
         print(name, hasattr(value, name), hasattr(value, name))
 
 
+def compared(value, expected):
+    # A test gives a machine bool, also as an operand in a condition.
+    found = []
+    if expected == hasattr(value, "real"):
+        found.append("equal")
+    if hasattr(value, "real") != expected:
+        found.append("not equal")
+    if hasattr(value, "real") == hasattr(value, "find"):
+        found.append("both")
+    if not hasattr(value, "real") == bool(expected) or bool(expected) < hasattr(value, "real"):
+        found.append("less")
+    while expected != hasattr(value, "real"):
+        expected = not expected
+        found.append("turned")
+    if expected == setattr(Box(1), "value", 2) or expected == delattr(Box(1), "value"):
+        found.append("None")
+    return found
+
+
 def main():
+    for value in (1, "text"):
+        for expected in (True, False, 1, 0, 2.5, None, "text"):
+            print(compared(value, expected))
     for value in (1, 2 ** 90, False, 2.0, "text"):
         check(value, ("__class__", "__index__", "__str__", "__doc__", "bit_length", "find", "absent"))
     print(hasattr(1, "bit_length\x00tail"), hasattr("text", "find\x00"))

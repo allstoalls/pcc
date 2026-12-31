@@ -241,8 +241,23 @@ def _iter_module_import_froms(stmt: Stmt):
             pending.extend(getattr(current, field, ()))
 
 
+def _iter_target_names(target):
+    """Yield the names that an assignment target binds."""
+    targets = [target]
+    while targets:
+        target = targets.pop()
+        if isinstance(target, Name):
+            yield target.ident
+        elif isinstance(target, (TupleExpr, ListExpr)):
+            targets.extend(target.elems)
+        elif (isinstance(target, Call) and isinstance(target.func, Name)
+              and target.func.ident in ("*", "__starred__")):
+            targets.extend(target.args)
+
+
 def _iter_module_object_target_names(stmt: Stmt):
-    """Reserve loop bindings and promoted augmented results before scalar writes."""
+    """Reserve loop bindings, the names that a with statement unpacks and
+    promoted augmented results before scalar writes."""
     pending = [stmt]
     while pending:
         current = pending.pop()
@@ -252,16 +267,11 @@ def _iter_module_object_target_names(stmt: Stmt):
             if augmented_scalar_changes_type(current):
                 yield current.target.ident
         elif isinstance(current, For):
-            targets = [current.target]
-            while targets:
-                target = targets.pop()
-                if isinstance(target, Name):
-                    yield target.ident
-                elif isinstance(target, (TupleExpr, ListExpr)):
-                    targets.extend(target.elems)
-                elif (isinstance(target, Call) and isinstance(target.func, Name)
-                      and target.func.ident in ("*", "__starred__")):
-                    targets.extend(target.args)
+            yield from _iter_target_names(current.target)
+        elif isinstance(current, With):
+            for _context, target in current.items:
+                if isinstance(target, (TupleExpr, ListExpr)):
+                    yield from _iter_target_names(target)
         if isinstance(current, Try):
             for handler in current.handlers:
                 pending.extend(handler.body)
@@ -270,13 +280,12 @@ def _iter_module_object_target_names(stmt: Stmt):
 
 
 def _iter_module_block_name_assigns(stmt: Stmt):
-    """Yield simple Name assignments nested in a module-scope block."""
+    """Yield the names that assignments in a module-scope block bind."""
     if isinstance(stmt, (FuncDef, ClassDef)):
         return
     if isinstance(stmt, Assign):
         for target in stmt.targets:
-            if isinstance(target, Name):
-                yield target.ident
+            yield from _iter_target_names(target)
         return
     if isinstance(stmt, (If, While, For)):
         for child in stmt.body:

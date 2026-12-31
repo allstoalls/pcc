@@ -3,7 +3,8 @@
 At module scope a comprehension took the global with the name of its target as
 its own slot and left it empty. In a function a loop over a name declared
 global bound a local slot, and a global that only an unpacking, a loop or a
-with statement binds had no storage at all.
+with statement binds had no storage at all. Neither had one that an unpacking
+binds inside a block of the module.
 """
 import os
 import subprocess
@@ -227,8 +228,105 @@ for count in range(2):
 look()
 '''
 
+# An unpacking inside a block of the module binds what a function reads.
+BLOCKS_PROGRAM = r'''
+import contextlib
 
-@pytest.mark.parametrize("program", (COMPREHENSIONS_PROGRAM, GLOBALS_PROGRAM), ids=("comprehensions", "globals"))
+
+def pair():
+    yield 1, [2, 3]
+
+
+if pair:
+    pair = contextlib.contextmanager(pair)
+    first, (second, *third) = 1, (2, 3, 4)
+    for sixth, (seventh, eighth) in ((1, (2, 3)),):
+        [fourth, fifth] = [], 6
+    try:
+        ninth, tenth = 9, 10
+        1 / 0
+    except ZeroDivisionError as error:
+        eleventh, twelfth = str(error), 12
+    finally:
+        thirteenth, fourteenth = 13, 14
+    with pair() as (one, (two, three)):
+        four, five = one, two
+with pair() as (six, [*seven]):
+    pass
+while True:
+    low, high = 1.5, "x"
+    break
+else:
+    never, ever = 1, 2
+
+
+def show():
+    fourth.append(third)
+    try:
+        never
+    except NameError as error:
+        text = str(error)
+    return (first, second, third, fourth, fifth, sixth, seventh, eighth, ninth, tenth, eleventh, twelfth,
+            thirteenth, fourteenth, one, two, three, four, five, six, seven, low, high, text)
+
+
+def add(n):
+    global low, count
+    low, extra = low + n, 1
+    count, other = extra, low
+    return low, high, other
+
+
+print(show(), show()[3] is fourth)
+print(add(3), add(4), low, high, count)
+count = 0
+total = 2.5
+if low:
+    low, (high, *rest) = "text", (2, 3, 4)
+    count, total = count + 1, total
+while count < 3:
+    count, total = count + 1, total * 2
+
+
+def read():
+    return low, high, rest, count, total
+
+
+print(read(), low, high, rest, count, total)
+
+
+class Box:
+    left, right = count, low
+
+    def get(self):
+        return self.left, self.right, high
+
+
+print(Box().get(), Box.left)
+del high
+for ask in (read, lambda: good):
+    try:
+        ask()
+    except NameError as error:
+        print(error)
+    try:
+        good, bad = 1
+    except TypeError as error:
+        print(error)
+for turn in range(2):
+    left, right = [], {}
+
+    def fill():
+        left.append(turn)
+        right[turn] = left
+        return left, right
+
+    print(fill(), fill(), (lambda: len(left))(), [left for _ in range(1)])
+'''
+
+
+@pytest.mark.parametrize("program", (COMPREHENSIONS_PROGRAM, GLOBALS_PROGRAM, BLOCKS_PROGRAM),
+                         ids=("comprehensions", "globals", "blocks"))
 def test_names_match_cpython(tmp_path, pcc_runtime_archive, program):
     from pcc.frontends.python.pipeline import compile_python
 

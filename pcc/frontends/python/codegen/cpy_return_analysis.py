@@ -10,12 +10,11 @@ from pcc.frontends.python.codegen.local_bound_lowering import (
     snapshot_local_bindings,
 )
 
+# hasattr gives a machine bool, setattr and delattr the native None, whatever
+# their operands are.
 _CPY_BUILTIN_FALLBACK = frozenset(
     {
         "getattr",
-        "setattr",
-        "delattr",
-        "hasattr",
         "vars",
         "locals",
         "eval",
