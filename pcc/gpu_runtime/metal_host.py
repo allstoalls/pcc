@@ -237,16 +237,16 @@ def build_device_runtime_object(
 ) -> Path:
     """Compile the device runtime to one object file and return its path.
 
-    A program that launches kernels links this object; it is also the whole
-    launcher executable. Only Darwin arm64 is a Metal target.
+    A program that launches kernels links this object. Compile for the exact
+    macOS, iOS device or iOS Simulator target of the calling program.
     """
     from pcc.backend.owned_object_emit import emit_owned_object
-    from pcc.backend.self_backend_target_match import is_aarch64_darwin_triple
+    from pcc.backend.self_backend_target_match import is_aarch64_apple_triple
     from pcc.frontends.python import pipeline
 
-    if not is_aarch64_darwin_triple(target_triple):
+    if not is_aarch64_apple_triple(target_triple):
         raise MetalHostError(
-            "the Metal device runtime targets Darwin arm64, not " + target_triple
+            "the Metal device runtime requires an Apple arm64 target, got " + target_triple
         )
     directory = Path(out_dir)
     directory.mkdir(parents=True, exist_ok=True)

@@ -1,7 +1,7 @@
 """Apple mach-o/loader.h, build_version_command and ARM64 C ABI boundaries.
 
 Xcode consumes one library object as an independent ABI reference. PCC
-links the other executables itself. Only the ordinary script needs an archive.
+links the other executables itself. Full Python programs need a matching runtime.
 """
 
 import json
@@ -232,15 +232,68 @@ def test_ios_program_requires_a_matching_runtime(tmp_path, monkeypatch, capsys, 
     assert out.read_bytes() == b"keep"
 
 
-def _simulator():
+@pytest.mark.parametrize("target,platform", [(DEVICE, spec.PLATFORM_IOS), (SIMULATOR, spec.PLATFORM_IOSSIMULATOR)])
+def test_ios_link_accepts_only_matching_relocatables(tmp_path, target, platform):
+    from pcc.backend.ar_writer import write_archive
+    from pcc.frontends.python import pipeline
+
+    # Both functions are freestanding. Only the extra input supplies main.
+    archive = tmp_path / "empty.a"
+    archive.write_bytes(write_archive([]))
+    ir = f'target triple = "{target}"\ndefine i32 @other() {{\nentry:\n  ret i32 0\n}}\n'
+    obj = tmp_path / "entry.o"
+    exe = tmp_path / "test"
+
+    def link(**options):
+        pipeline._link_with_self_backend_ir_texts(
+            [ir], str(exe), str(archive), False, extra_link_inputs=(str(obj),), **options,
+        )
+
+    obj.write_bytes(_main_object(target))
+    link()
+    original = exe.read_bytes()
+    _check(original, platform, 0x110201, spec.MH_EXECUTE)
+    with pytest.raises(pipeline.PyPipelineError, match="extensions"):
+        link(needs_native_extension_exports=True)
+    with pytest.raises(pipeline.PyPipelineError, match="raw linker flags"):
+        link(extra_link_args=("-framework", "Metal"))
+    for foreign in ("arm64-apple-darwin", DEVICE if target == SIMULATOR else SIMULATOR):
+        obj.write_bytes(_main_object(foreign))
+        with pytest.raises(pipeline.PyPipelineError, match="different Mach-O platform"):
+            link()
+    obj.write_bytes(_main_object(target.replace("17.2.1", "18.0")))
+    with pytest.raises(pipeline.PyPipelineError, match="newer iOS"):
+        link()
+    obj.write_bytes(_main_object(target))
+    (tmp_path / "test.owned.tmp").hardlink_to(obj)
+    with pytest.raises(pipeline.PyPipelineError, match="aliases object input"):
+        link()
+    assert exe.read_bytes() == original
+
+
+@pytest.mark.parametrize("target,platform", [(DEVICE, spec.PLATFORM_IOS), (SIMULATOR, spec.PLATFORM_IOSSIMULATOR)])
+def test_ios_metal_object_matches_caller(tmp_path, target, platform):
+    from pcc.gpu_runtime import metal_host
+
+    path = metal_host.build_device_runtime_object(tmp_path, target_triple=target)
+    obj = _check(path.read_bytes(), platform, 0x110201)
+    exports = {s["name"] for s in obj.symbols() if s["n_sect"] and s["n_type"] & spec.N_EXT}
+    assert {"_pcc_metal_device_launch_packet", metal_host.RUNNER_ENTRY} <= exports
+    with pytest.raises(metal_host.MetalHostError, match="Apple arm64"):
+        metal_host.build_device_runtime_object(tmp_path, target_triple="aarch64-unknown-linux-gnu")
+
+
+def _simulator(*, booted=False):
     if not shutil.which("xcrun"):
         return None
     result = subprocess.run(["xcrun", "simctl", "list", "devices", "available", "--json"],
                             capture_output=True, text=True, timeout=30)
     if result.returncode == 0:
         for runtime, devices in json.loads(result.stdout)["devices"].items():
-            if ".iOS-" in runtime and int(runtime.split(".iOS-")[1].split("-")[0]) >= 17 and devices:
-                return devices[0]["udid"]
+            if ".iOS-" in runtime and int(runtime.split(".iOS-")[1].split("-")[0]) >= 17:
+                for device in devices:
+                    if not booted or device["state"] == "Booted":
+                        return device["udid"]
     return None
 
 
@@ -266,12 +319,13 @@ def test_dynamic_script_can_import_declared_providers_on_ios(tmp_path, target):
         provider_platform.restore_provider_platform(previous)
 
 
-def _simulator_runtime_available():
+def _simulator_runtime_available(*, booted=False):
     archive = os.environ.get("PCC_RUNTIME_ARCHIVE", "")
     receipt = Path(archive + ".provenance.json")
     if not archive or not receipt.is_file():
         return False
-    return json.loads(receipt.read_text())["target_triple"] == RUNTIME_TARGET and bool(_simulator())
+    return (json.loads(receipt.read_text())["target_triple"] == RUNTIME_TARGET
+            and bool(_simulator(booted=booted)))
 
 
 @pytest.mark.integration
@@ -302,6 +356,28 @@ def test_ordinary_python_on_simulator(tmp_path):
                             capture_output=True, text=True, timeout=30)
     assert result.returncode == reference.returncode, result.stderr
     assert result.stdout.splitlines() == reference.stdout.splitlines()[:-1] + ["ios"]
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(platforms=("darwin",), machines=("arm64",),
+                      probe=lambda: _simulator_runtime_available(booted=True))
+def test_metal_kernel_on_simulator(tmp_path):
+    """pcc.gpu.launch must write back only the active elements, including a partial group."""
+    from tests.gpu_hardware.test_gpu_kernel_launch import saxpy_case
+
+    source, expected = saxpy_case()
+    src = tmp_path / "saxpy.py"
+    src.write_text(source)
+    exe = tmp_path / "saxpy"
+    assert cli_main(["--backend", "self", "--target", RUNTIME_TARGET, "--gpu-backend=metal",
+                     "-o", str(exe), str(src)]) == 0
+    _check(exe.read_bytes(), spec.PLATFORM_IOSSIMULATOR, 0x110000, spec.MH_EXECUTE)
+    (tmp_path / "saxpy.gpu").rename(tmp_path / "hidden")
+    # Metal needs services on a booted simulator. Standalone mode disconnects them.
+    result = subprocess.run(["xcrun", "simctl", "spawn", _simulator(booted=True), str(exe)],
+                            capture_output=True, text=True, timeout=45)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == expected
 
 
 @pytest.mark.integration

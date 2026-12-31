@@ -47,21 +47,21 @@ def validate_object_inputs(object_inputs, *, out_path, target_triple):
 def validated_objects(object_inputs, *, out_path, target_triple):
     """Give the linker the very bytes admitted for each input, in argument order."""
     from pcc.backend.self_backend_target_match import (
-        is_aarch64_darwin_triple, is_aarch64_linux_triple,
+        is_aarch64_apple_triple, is_aarch64_linux_triple,
         is_x86_64_linux_triple, is_x86_64_windows_triple,
     )
 
     if isinstance(object_inputs, (str, bytes)):
         raise SelfBackendLinkError("object_inputs must be a sequence of object paths")
-    if not (is_aarch64_darwin_triple(target_triple)
+    if not (is_aarch64_apple_triple(target_triple)
             or is_aarch64_linux_triple(target_triple)
             or is_x86_64_linux_triple(target_triple)
             or is_x86_64_windows_triple(target_triple)):
         raise SelfBackendLinkError("unsupported object-input target: " + target_triple)
     protected = tuple(str(out_path) + suffix for suffix in (
-        "", ".tmp", ".pcc-link.tmp", ".tmp.pcc-link.tmp",
+        "", ".tmp", ".owned.tmp", ".pcc-link.tmp", ".tmp.pcc-link.tmp",
     ))
-    for value in object_inputs:
+    for index, value in enumerate(object_inputs):
         try:
             path = os.fspath(value)
             if (not isinstance(path, str) or path.startswith(("-", "@"))
@@ -98,11 +98,13 @@ def validated_objects(object_inputs, *, out_path, target_triple):
                     raise ValueError("object machine differs from selected ELF target")
             else:
                 from pcc.backend import macho_spec
+                from pcc.backend.macho_link import _check_input_platform
                 obj = macho_spec.parse_object(data)
                 if (obj.header["filetype"] != macho_spec.MH_OBJECT
                         or obj.header["cputype"] != macho_spec.CPU_TYPE_ARM64
                         or obj.header["cpusubtype"] != macho_spec.CPU_SUBTYPE_ARM64_ALL):
                     raise ValueError("object input is not an arm64-all MH_OBJECT")
+                _check_input_platform(obj, index, target_triple)
         except Exception as exc:
             raise SelfBackendLinkError(
                 "invalid object input " + repr(value) + " for " + target_triple
@@ -1029,7 +1031,7 @@ def run_link_command(
         )
 
 
-def _link_ios_program(ir_texts, out_path, runtime_archive, target) -> None:
+def _link_ios_program(ir_texts, out_path, runtime_archive, target, extra_link_inputs) -> None:
     """Link against the verified archive for this precise Apple target."""
     from pcc.backend.macho_exec import link_executable
     from pcc.backend.macho_link import LinkError
@@ -1041,6 +1043,8 @@ def _link_ios_program(ir_texts, out_path, runtime_archive, target) -> None:
         raise SelfBackendLinkError("iOS program output aliases the runtime archive")
     try:
         objects = [emit_owned_object(str(text), target) for text in ir_texts]
+        for _, data in validated_objects(extra_link_inputs, out_path=out_path, target_triple=target):
+            objects.append(data)
         with open(runtime_archive, "rb") as stream:
             runtime = stream.read()
         image = link_executable(objects, archives=[runtime], target_triple=target)
@@ -1109,10 +1113,10 @@ def link_ir_texts_run(
         selected_target = target
     from pcc.backend.self_backend_target_match import ios_deployment_version, is_wasm64_triple
     if ios_deployment_version(selected_target) is not None:
-        if (needs_native_extension_exports or extra_link_inputs or extra_link_args
+        if (needs_native_extension_exports or extra_link_args
                 or resolve_self_link_mode() != "pcc"):
-            raise SelfBackendLinkError("iOS requires an owned link without extension or host inputs")
-        _link_ios_program(ir_texts, out_path, runtime_archive, selected_target)
+            raise SelfBackendLinkError("iOS requires an owned link without extensions or raw linker flags")
+        _link_ios_program(ir_texts, out_path, runtime_archive, selected_target, extra_link_inputs)
         return
     if is_wasm64_triple(selected_target):
         _link_wasm64_program(

@@ -209,6 +209,7 @@ python -m pcc --python-library --target arm64-apple-ios17.0-simulator --emit-obj
 | Owned arm64 simulator executable | supported | Check platform 7, deployment version, chained fixups, signature and exit status under `simctl`. |
 | Ordinary Python on the simulator | supported for the [tested programs](https://github.com/allstoalls/pcc/issues/402) with host pcc0 | Compare output and identity with CPython and verify that the executable imports only libSystem. |
 | Device executable | supported for Mach-O emission | [#403](https://github.com/allstoalls/pcc/issues/403) tracks device runtime, provisioning and execution separately. |
+| Metal and explicit arm64 object inputs | supported for object emission and owned linking | [#404](https://github.com/allstoalls/pcc/issues/404) tracks kernel execution separately. Inputs must match the platform and require no newer deployment version than the program. |
 | Final iOS C link | explicitly_unimplemented | The CLI requires object output for C. |
 | Device execution, UIKit application packaging and signing | missing | Require separate on-device and app checks. |
 
@@ -1390,8 +1391,15 @@ dependencies.
 
 ### GPU kernels (Metal, experimental)
 
-macOS on Apple silicon only. Xcode's offline Metal tools are not needed. A
-missing device is an explicit skip, never silent success.
+The host compiler can target Apple silicon Macs and versioned arm64 iOS
+device and simulator targets. Xcode's offline Metal tools are not needed.
+Use the matching [iOS runtime archive](#python-programs-on-the-ios-simulator)
+and add `--gpu-backend=metal` when compiling a program with kernels. Run it
+with `xcrun simctl spawn "$UDID" "$PWD/example"` on a booted simulator.
+Standalone mode disconnects the services used by Metal.
+The [simulator check](../tests/python/test_ios_objects.py) compares the
+readback with the same host Python reference as the macOS test. Building
+the device image alone establishes no on-device execution result.
 
 Kernels are compiled by the `pcc` command. The native `pcc1` does not contain the
 kernel compiler yet and rejects `--gpu-backend=metal` with a diagnostic.

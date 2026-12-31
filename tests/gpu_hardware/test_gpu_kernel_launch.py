@@ -140,7 +140,8 @@ def _assert_all_collectors(binary, env, expected):
     print(f"{binary.name}: GC0 result and runtime identity matched")
 
 
-def test_cli_kernel_executes_saxpy_and_writes_back(tmp_path, pcc_runtime_archive):
+def saxpy_case():
+    """Return the same kernel and numerical oracle for macOS and iOS Simulator."""
     # A partial final 256-thread group, both branches, immutable and mutable
     # inputs, a scalar f32, and a tail canary that no thread may overwrite.
     count = 257
@@ -159,6 +160,11 @@ def test_cli_kernel_executes_saxpy_and_writes_back(tmp_path, pcc_runtime_archive
         count=count,
         alpha=alpha,
     )
+    return text, (struct.pack(f"<{count}f", *expected) + canary).hex()
+
+
+def test_cli_kernel_executes_saxpy_and_writes_back(tmp_path, pcc_runtime_archive):
+    text, expected = saxpy_case()
     binary, env = _compile_program(tmp_path, "saxpy", text, pcc_runtime_archive)
     artifacts = tmp_path / "saxpy.gpu"
     assert (artifacts / "saxpy.metal").is_file()
@@ -169,9 +175,7 @@ def test_cli_kernel_executes_saxpy_and_writes_back(tmp_path, pcc_runtime_archive
     # The executable carries its source. No generated build sidecar is read
     # by the application, including the device runtime's object/IR files.
     artifacts.rename(tmp_path / "hidden-build-artifacts")
-    _assert_all_collectors(
-        binary, env, (struct.pack(f"<{count}f", *expected) + canary).hex(),
-    )
+    _assert_all_collectors(binary, env, expected)
 
 
 LOOP_KERNEL = """\
