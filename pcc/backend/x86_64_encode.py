@@ -1035,7 +1035,7 @@ def _encode_group_unary(mnemonic: str, operands: list, pc: int) -> EncodedInstru
     width = _operand_width(operand)
     if width not in (8, 16, 32, 64):
         raise X86EncodeError(f"{mnemonic} has no width")
-    group = {"neg": 3, "mul": 4, "div": 6, "idiv": 7}[mnemonic]
+    group = {"neg": 3, "mul": 4, "imul": 5, "div": 6, "idiv": 7}[mnemonic]
     pseudo = _Reg("group", group, width)
     return _modrm_instruction(
         pc=pc, legacy=_legacy_width(width),
@@ -1442,6 +1442,8 @@ def _encode_instruction_uncached(
     if mnemonic == "lea":
         return _encode_lea(operands, pc)
     if mnemonic == "imul":
+        if len(operands) == 1:
+            return _encode_group_unary(mnemonic, operands, pc)
         return _encode_imul(operands, pc)
     if mnemonic in ("neg", "mul", "div", "idiv"):
         return _encode_group_unary(mnemonic, operands, pc)

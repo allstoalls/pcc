@@ -95,8 +95,10 @@ def test_other_remainders_guard_both_tags_and_zero_before_signed_division(rhs):
     body = _function(emit_binding(f"def probe(left, right):\n    return left % {rhs}\n"))
     assert_modulo_publication(body)
     assert "tag.mod.mask" not in body
-    assert body.index("br i1 %tag.ok.") < body.index("br i1 %mod_bz.") < body.index("srem i64")
-    assert "select i1 %need_fix." in body
+    known = rhs == "7"  # The others are not above zero, or no small int.
+    division = body.index("udiv i64" if known else "srem i64")
+    assert body.index("br i1 %tag.ok.") < body.index("br i1 %mod_bz.") < division
+    assert bool(re.search(r"select i1 %[\w.]*need_fix", body)) != known
 
 
 @pytest.mark.parametrize('numeric', [

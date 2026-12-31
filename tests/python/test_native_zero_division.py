@@ -141,8 +141,8 @@ def test_i64_floor_division_has_one_behavior_owner():
         for call in ast.walk(owner)
         if isinstance(call, ast.Call) and isinstance(call.func, ast.Attribute)
     ]
-    assert owner_attrs.count("sdiv") == 1
-    assert owner_attrs.count("srem") == 1
+    # One for a divisor that is known, one for any other; what is left takes no second division.
+    assert sorted(name for name in owner_attrs if name in ("sdiv", "udiv", "srem", "urem")) == ["sdiv", "udiv"]
 
     regular = _function_node(helper_tree, "_python_floordiv_i64")
     assert len(_named_calls(regular, "emit_python_floordiv_i64_unchecked")) == 1

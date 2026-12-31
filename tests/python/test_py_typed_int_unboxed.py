@@ -706,8 +706,8 @@ def test_proven_bounded_typed_int_loop_defaults_to_unboxed_shape(tmp_path):
     assert "@py_int_add" not in body, body
     assert "@py_int_mod" not in body, body
     assert "@py_int_floordiv" not in body, body
-    assert "srem" in body, body
-    assert "sdiv" in body, body
+    # Its % 7 and // 13: the divisors are known and above zero.
+    assert re.findall(r"\b[su](?:div|rem) i64\b", body) == ["udiv i64"] * 2, body
     assert "@py_obj_call" not in body, body
     assert "@py_cpy_" not in body, body
     _assert_no_class_or_valuebox_allocation(body)
@@ -731,8 +731,8 @@ def test_unsafe_i64_typed_int_loop_uses_unboxed_function_abi(
     assert "@py_int_from_i64" not in body, body
     assert "@py_obj_call" not in body, body
     assert "@py_obj_truthy" not in body, body
-    assert "srem" in body, body
-    assert "sdiv" in body, body
+    # Its % 7 and // 13: the divisors are known and above zero.
+    assert re.findall(r"\b[su](?:div|rem) i64\b", body) == ["udiv i64"] * 2, body
     assert "low.while.cond" in body, body
 
 
@@ -1102,8 +1102,7 @@ def test_unsafe_i64_typed_int_low_ir_can_be_disabled_as_layer1_oracle(
     assert "low.while.cond" not in legacy_body, legacy_body
     assert "@py_int_mod" not in legacy_body, legacy_body
     assert "@py_int_floordiv" not in legacy_body, legacy_body
-    assert "srem" in legacy_body, legacy_body
-    assert "sdiv" in legacy_body, legacy_body
+    assert len(re.findall(r"\budiv i64\b", legacy_body)) == 2, legacy_body
 
 
 def test_unsafe_i64_typed_int_unboxed_loop_runs_without_libpython(

@@ -80,7 +80,10 @@ from pcc.frontends.python.codegen.exact_int_lowering import (
     forced_exact_int_local_names,
     mixed_scalar_object_local_names,
 )
-from pcc.frontends.python.codegen.expr_helper_lowering import emit_python_floordiv_i64_unchecked
+from pcc.frontends.python.codegen.expr_helper_lowering import (
+    emit_python_floordiv_i64_unchecked,
+    emit_python_mod_i64_unchecked,
+)
 from pcc.frontends.python.codegen.ownership_lowering import bind_captured_parameter, prepare_rebound_object_parameters
 from pcc.frontends.python.codegen.local_bound_lowering import prepare_local_boundness
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
@@ -807,21 +810,7 @@ def _low_ir_emit_value(
         if value.op == "*":
             return builder.mul(lhs, rhs, name="low.mul")
         if value.op == "%":
-            # Python ``%`` follows the divisor's sign, unlike C ``%``
-            # which follows the dividend's.  Adjust: ``r = a srem b;
-            # if r != 0 and (r ^ b) < 0 then r += b``.  See
-            # docs/issues/python-data-model-gaps.md and the
-            # arith_mod_neg corpus case.
-            zero = ir.Constant(lhs.type, 0)
-            r = builder.srem(lhs, rhs, name="low.mod.r")
-            r_nz = builder.icmp_signed("!=", r, zero, name="low.mod.r_nz")
-            sign_xor = builder.xor(r, rhs, name="low.mod.sign_xor")
-            sign_diff = builder.icmp_signed(
-                "<", sign_xor, zero, name="low.mod.sign_diff"
-            )
-            need_fix = builder.and_(r_nz, sign_diff, name="low.mod.need_fix")
-            r_plus_b = builder.add(r, rhs, name="low.mod.r_fix")
-            return builder.select(need_fix, r_plus_b, r, name="low.mod")
+            return emit_python_mod_i64_unchecked(builder, lhs, rhs, "low.mod")
         if value.op == "//":
             return emit_python_floordiv_i64_unchecked(
                 builder,

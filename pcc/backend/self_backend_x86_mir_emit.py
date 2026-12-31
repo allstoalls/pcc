@@ -18,6 +18,7 @@ from .self_backend_x86_mir import (
     _bits, _SYSCALL_OPERANDS, _THREAD_LOCAL_ADDRESS,
     _instruction_suffixes, _SIGNED_OVERFLOW, SYSV_ABI, VECTOR_CALLS, WIN64_ABI,
 )
+from .x86_64_constant_division import quotient_lines, remainder_lines
 from .x86_64_register_copies import _GP_NAMES, _REG_BASE, _WIDTH_SLOTS, _IMMEDIATE_RANGES
 from .self_backend_aarch64_darwin_tail_calls import (
     aarch64_tail_call_id_for_block, plan_aarch64_tail_calls, require_planned_tail_calls,
@@ -657,6 +658,8 @@ class Lowerer:
     def divide(self, op, name, ty, left, right, dest):
         if dest.width not in (4, 8):
             raise MIRUnsupported("narrow divide")
+        if dest.width == 8 and right.kind == "imm" and int(right.payload):
+            return self.divide_by_constant(op, left, int(right.payload), dest)
         accumulator = _register(0, dest.width)
         divisor = _register(10, dest.width)
         lines = self.copy(accumulator, left) + self.copy(divisor, right)
@@ -675,6 +678,16 @@ class Lowerer:
             lines.extend(("  xor rdx, rdx", "  div r10"))
         result = accumulator if op in ("sdiv","udiv") else _register(2,dest.width)
         return lines + self.copy(dest, result)
+
+    def divide_by_constant(self, op, left, divisor, dest):
+        signed = op in ("sdiv", "srem")
+        divisor &= (1 << 64) - 1
+        if signed and divisor >> 63:
+            divisor -= 1 << 64
+        lines = self.copy(_register(11, 8), left) + quotient_lines(divisor, signed)
+        if op in ("sdiv", "udiv"):
+            return lines + self.copy(dest, _register(2, 8))
+        return lines + remainder_lines(divisor) + self.copy(dest, _register(11, 8))
 
     def compare(self, data, fused=False, instruction_id=-1):
         op, name, ty, lhs, rhs = data

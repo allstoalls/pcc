@@ -284,6 +284,7 @@ _EMITTER_SHAPES = (
     "lock xor BYTE PTR [r13], r10b",
     "add QWORD PTR [r11], 1",
     "or DWORD PTR [r12 + 12], 256",
+    "imul r10",
     "imul r10, r11",
     "imul r10, r11, 257",
     "imul r10d, r11d, 2654435761",

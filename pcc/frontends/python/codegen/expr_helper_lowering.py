@@ -15,6 +15,12 @@ _I64_MAX = (1 << 63) - 1
 _DOUBLE = ir.DoubleType()
 
 
+def _positive_constant(value) -> int:
+    """The number that ``value`` is known to be when that is above zero, else 0."""
+    number = value.value if isinstance(value, ir.Constant) else 0
+    return number if isinstance(number, int) and 0 < number < 1 << (value.type.width - 1) else 0
+
+
 def emit_python_floordiv_i64_unchecked(
     builder,
     a: ir.Value,
@@ -28,10 +34,20 @@ def emit_python_floordiv_i64_unchecked(
     because only the regular path has an exception exit; low IR admits this
     helper only for a divisor already proven to be a non-zero literal.
     """
+    divisor = _positive_constant(b)
+    if divisor and divisor & (divisor - 1) == 0:
+        return builder.ashr(a, ir.Constant(a.type, divisor.bit_length() - 1), name=name_prefix)
+    if divisor:
+        # ~a // b is ~(a // b), and one of a and ~a is not negative:
+        # pcc/proof/constant_division.py.
+        sign = builder.ashr(a, ir.Constant(a.type, a.type.width - 1), name=name_prefix + ".sign")
+        size = builder.udiv(builder.xor(a, sign, name=name_prefix + ".size"), b, name=name_prefix + ".q")
+        return builder.xor(size, sign, name=name_prefix)
     zero = ir.Constant(a.type, 0)
     one = ir.Constant(a.type, 1)
     q = builder.sdiv(a, b, name=name_prefix + ".q")
-    r = builder.srem(a, b, name=name_prefix + ".r")
+    # A division takes far longer than a product.
+    r = builder.sub(a, builder.mul(q, b, name=name_prefix + ".part"), name=name_prefix + ".r")
     r_nz = builder.icmp_signed("!=", r, zero, name=name_prefix + ".r_nz")
     r_neg = builder.icmp_signed("<", r, zero, name=name_prefix + ".r_neg")
     b_neg = builder.icmp_signed("<", b, zero, name=name_prefix + ".b_neg")
@@ -39,6 +55,25 @@ def emit_python_floordiv_i64_unchecked(
     need_fix = builder.and_(r_nz, sign_diff, name=name_prefix + ".need_fix")
     q_minus_1 = builder.sub(q, one, name=name_prefix + ".q_fix")
     return builder.select(need_fix, q_minus_1, q, name=name_prefix)
+
+
+def emit_python_mod_i64_unchecked(builder, a: ir.Value, b: ir.Value, name_prefix: str) -> ir.Value:
+    """Python's signed ``a % b`` after the caller rejects ``b == 0``. What is
+    left has the sign of the divisor; ``srem`` gives it that of the dividend."""
+    divisor = _positive_constant(b)
+    if divisor and divisor & (divisor - 1) == 0:
+        return builder.and_(a, ir.Constant(a.type, divisor - 1), name=name_prefix)
+    if divisor:
+        quotient = emit_python_floordiv_i64_unchecked(builder, a, b, name_prefix + ".q")
+        return builder.sub(a, builder.mul(quotient, b, name=name_prefix + ".part"), name=name_prefix)
+    r = builder.srem(a, b, name=name_prefix + ".r")
+    zero = ir.Constant(a.type, 0)
+    r_nz = builder.icmp_signed("!=", r, zero, name=name_prefix + ".r_nz")
+    sign_xor = builder.xor(r, b, name=name_prefix + ".sign_xor")
+    sign_diff = builder.icmp_signed("<", sign_xor, zero, name=name_prefix + ".sign_diff")
+    need_fix = builder.and_(r_nz, sign_diff, name=name_prefix + ".need_fix")
+    r_plus_b = builder.add(r, b, name=name_prefix + ".r_fix")
+    return builder.select(need_fix, r_plus_b, r, name=name_prefix)
 
 
 class ExprHelperLoweringMixin:
@@ -216,25 +251,14 @@ class ExprHelperLoweringMixin:
         )
 
     def _python_mod_i64(self, a: ir.Value, b: ir.Value) -> ir.Value:
-        """Python-correct signed mod on i64; sign follows divisor.
-
-        ``r = a srem b; if (r != 0) && ((r < 0) != (b < 0)) then r = r + b``.
-        """
+        """Python-correct signed mod on i64; sign follows divisor."""
         b_is_zero = self.builder.icmp_signed(
             "==", b, ir.Constant(_I64, 0), name=self._fresh("mod_bz")
         )
         self._emit_zero_division_check(
             b_is_zero, "division by zero"
         )
-        r = self.builder.srem(a, b, name=self._fresh("r"))
-        zero = ir.Constant(_I64, 0)
-        r_nz = self.builder.icmp_signed("!=", r, zero, name=self._fresh("r_nz"))
-        r_neg = self.builder.icmp_signed("<", r, zero, name=self._fresh("r_neg"))
-        b_neg = self.builder.icmp_signed("<", b, zero, name=self._fresh("b_neg"))
-        sign_diff = self.builder.xor(r_neg, b_neg, name=self._fresh("sign_diff"))
-        need_fix = self.builder.and_(r_nz, sign_diff, name=self._fresh("need_fix"))
-        r_plus_b = self.builder.add(r, b, name=self._fresh("r_fix"))
-        return self.builder.select(need_fix, r_plus_b, r, name=self._fresh("mod"))
+        return emit_python_mod_i64_unchecked(self.builder, a, b, self._fresh("mod"))
 
     def _get_floor_intrinsic(self) -> ir.Function:
         name = "llvm.floor.f64"
