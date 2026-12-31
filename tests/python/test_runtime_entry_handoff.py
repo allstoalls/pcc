@@ -981,62 +981,72 @@ def test_number_constructor_uses_the_live_result_once(outcome, thread_after_new)
     assert not model.frames and not model.registered
 
 
-@pytest.mark.parametrize("outcome", ["allocation failure", "inherited", "replaced", "failure"])
-def test_container_class_reselects_init_after_allocation(outcome):
+@pytest.mark.parametrize("outcome", ["allocation failure", "inherited", "unrelated change", "replaced", "failure"])
+@pytest.mark.parametrize("is_set", [False, True])
+def test_container_class_reselects_init_after_allocation(outcome, is_set):
     from pcc.proof.container_calls import rooted_constructor
 
     model = SpecialCallModel()
+    container = model.abi.PY_TYPE_SET if is_set else model.abi.PY_TYPE_LIST
     cls, incoming = model.cls(), model.make(model.abi.PY_TYPE_LIST)
     model.store(cls, model.abi.PYOBJECTHEADER_FLAGS_OFFSET, model.abi.PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS)
     arg_slot, result_slot = model.own(incoming), model.own(0)
     sources = model.own(arg_slot)
-    inherited, changed = model.make(model.abi.PY_TYPE_FUNC), model.make(model.abi.PY_TYPE_FUNC)
-    made, trace = [], []
-    selected = inherited
+    changed = model.make(model.abi.PY_TYPE_FUNC)
+    made, values, trace = [], [], []
+    epoch = 7
 
-    def allocate(owner):
-        nonlocal selected
-        trace.append((7, [owner]))
+    def allocate(kind, cls_slot, argument, given, value_slot, instance_slot):
+        nonlocal epoch
+        assert (kind, argument, given) == (container, arg_slot, 1)
+        assert model.load(value_slot) == model.load(instance_slot) == 0
+        trace.append((7, [model.load(cls_slot)]))
         if outcome == "allocation failure":
             model.error = model.exception("allocation failed")
-            return 0
+            return -1
+        values.append(model.make(container))
         made.append(model.make(model.abi.PY_TYPE_INSTANCE))
-        if outcome == "replaced":
-            selected = changed
-        return made[0]
+        model.store(value_slot, 0, values[0])
+        model.store(instance_slot, 0, made[0])
+        epoch += outcome in ("replaced", "unrelated change")
+        return 0
+
+    def initializes(owner, kind):
+        assert (owner, kind) == (cls, container) and epoch == 8
+        return int(outcome == "replaced")
 
     def lookup(owner, name):
-        assert owner == cls and name == "__init__"
-        trace.append((8, [made[0]]))
-        return selected
+        assert owner == cls and name == "__init__" and outcome == "replaced"
+        return changed
 
-    def fill(index, init, instance, source):
-        assert index == 3 and model.load(instance) == made[0] and source == arg_slot
-        if model.load(init) != inherited:
-            return 1
-        trace.extend([(5, []), (2, [model.load(source)])])
+    def fill(kind, value, argument, named_sources, named, keywords):
+        assert (kind, value, named_sources, named, keywords) == (container, values[0], 0, 0, 0)
+        trace.append((4 if is_set else 2, [model.load(argument)]))
         if outcome == "failure":
             model.error = model.exception("fill failed")
             return -1
         return 0
 
-    def invoke(init, instance, values, count, output, bound):
+    def invoke(init, instance, arguments, count, output, bound):
         assert model.load(init) == changed and count == bound == 1
-        trace.append((9, [model.load(instance), model.load(model.load(values))]))
+        assert model.load(output) == 0 and model.references[values[0]] == 0
+        trace.append((9, [model.load(instance), model.load(model.load(arguments))]))
         model.root_store(output, model.none)
         return 0
 
-    model.ns.update(_container_constructor_base=lambda owner, src: 3 if (owner, src) == (cls, incoming) else 0,
-                    py_instance_new=allocate, py_class_lookup=lookup,
-                    _container_init_root=fill, py_obj_call_vector_borrowed_roots=invoke)
+    model.ns.update(_inherited_container=lambda owner: container if owner == cls else 0,
+                    _class_attr_cache_epoch=lambda: epoch, _program_initializes=initializes,
+                    _container_subclass_new=allocate, _container_subclass_fill=fill,
+                    py_class_lookup=lookup, py_obj_call_vector_borrowed_roots=invoke)
     status = model.ns["py_class_call_borrowed_roots"](cls, sources, 1, result_slot)
-    assert trace == rooted_constructor(False, cls, incoming, made, lambda obj: selected == inherited)
-    success = outcome in ("inherited", "replaced")
+    assert trace == rooted_constructor(is_set, cls, incoming, made, epoch != 7, lambda obj: outcome != "replaced")
+    success = outcome in ("inherited", "unrelated change", "replaced")
     assert status == (0 if success else -1)
     assert model.load(result_slot) == (made[0] if success else 0)
     if made:
-        assert model.references[made[0]] == int(success)
-    assert all(model.references[obj] == 1 for obj in (cls, inherited, changed, incoming))
+        # The model's instance does not keep its value.
+        assert model.references[made[0]] == int(success) and model.references[values[0]] == 0
+    assert all(model.references[obj] == 1 for obj in (cls, changed, incoming))
     assert bool(model.error) != success and not model.frames and not model.registered
 
 

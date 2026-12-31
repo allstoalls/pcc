@@ -2385,7 +2385,9 @@ class CallObjectLoweringMixin:
                 if splat:
                     self._slot_call_runtime_call("py_call_require_star_iterable", (item,), span=source.span)
                 self._slot_call_runtime_call(
-                    "py_list_extend_items" if splat else "py_list_append",
+                    # A display, or a call with more than ``*source``, asks
+                    # the source for its length, as CPython's list does.
+                    "py_list_extend" if splat else "py_list_append",
                     (sequence, item), span=source.span,
                 )
                 self._release_slot_call_roots((item,))

@@ -12,8 +12,9 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized,validate_bindings
 ROOT=Path(extract.RUNTIME)
 PINS={
- 'py_class_special.py':{'_direct_class_init':'6539177a8651606a58d688491a6d2162054da26052c2e44b1fab87c5b220e4b4',
-                        '_direct_number_call':'5b8b265885094dde4ae8665e483333814f4d6a747a2265f7c643db5ce7098015'},
+ 'py_class_special.py':{'_direct_class_init':'b1c77c178a0e0670d0d711dfb9833fe950e53b9161909b909953cad8f611c6bd',
+                        '_hold_class_function':'3be03dae47c0b785cf062e14effb27a5e24d858537cc12b0404cbb2ba442ad5c',
+                        '_direct_number_call':'8f3259a9964603ea97a37ea5038d80f8f04c5cedb76321f023cdeb14c0631c3f'},
  'py_class_members.py':{'_direct_builtin_parent':'5951f3b28aa25271e7d6ca8e529c2a7888e13d07cfe609d788dcee1e6033231c',
                         '_number_constructor':'1efa3685425c42677f307bb24e4331f603d133f600a0119790cc16cf9a3be1cd'},
  'py_obj.py':{'pcc_gc_counts_alone':'687c1a2456ebe8dbd93ab4f07a46b6d9cb975cd432d846a22db4d7d34f5b85f2',

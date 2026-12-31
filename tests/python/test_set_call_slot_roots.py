@@ -32,7 +32,7 @@ def _compile_set_call_model(source, filename):
              "_set_add_rooted_slot", "_set_table_lock", "_set_table_unlock",
              "_set_graph_table_lock", "_set_graph_table_unlock",
              "_set_graph_table_lock_pair", "_set_graph_table_unlock_pair",
-             "_set_is_frozen", "_set_freeze"}
+             "_set_is_frozen", "_set_freeze", "_set_of_source"}
     body = [node for node in tree.body if isinstance(node, ast.FunctionDef)
             and (node.name.startswith("_set_call_") or node.name in names
                  or node.name == "py_set_call_method_slots")]
@@ -83,7 +83,7 @@ class Memory:
         ns = {name: getattr(abi, name) for name in (
             "PYOBJECTHEADER_TYPE_TAG_OFFSET", "PYTUPLEOBJECT_ITEMS_OFFSET",
             "PYTUPLEOBJECT_LEN_OFFSET", "PY_TYPE_SET", "PYOBJECTHEADER_FLAGS_OFFSET",
-            "PY_FLAG_SET_FROZEN")}
+            "PY_FLAG_SET_FROZEN", "PY_TYPE_INSTANCE", "PY_TYPE_USER_CLASS_START")}
         ns.update({
             "stack_alloc": lambda _n: Block(), "malloc": lambda _n: Block(),
             "memset": self.memset, "free": lambda _: None,

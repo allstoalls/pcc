@@ -3902,9 +3902,22 @@ def _container_reversed(storage):
     return result
 
 
+def _class_has_method_entry(cls, name) -> int:
+    """Whether the method table of the class itself has ``name``."""
+    # Another thread's class write may move the method table.
+    guarded: int = 1 if pcc_gc_counts_alone() == 0 else 0
+    if guarded != 0:
+        pcc_py_gc_minor_graph_lock()
+    index: int = _class_method_alias_index(cls, name)
+    if guarded != 0:
+        pcc_py_gc_minor_graph_unlock()
+    return 1 if index >= 0 else 0
+
+
+@c_abi_export("pcc_class_inherits_container_method")
 def _inherits_container_method(cls, name) -> int:
     """A miss must cover both compiled methods and later assignments."""
-    if _class_method_alias_index(cls, name) >= 0:
+    if _class_has_method_entry(cls, name) != 0:
         return 0
     attrs = py_class_attrs_dict(cls, 0)
     if ptr_is_null(attrs) != 0:
@@ -3916,6 +3929,27 @@ def _inherits_container_method(cls, name) -> int:
         py_decref(load_ptr(found, 0))
     # A dictionary that needs a rich comparison keeps the general call.
     return 1 if status == 0 else 0
+
+
+@c_abi_export("pcc_class_builtin_allocates")
+def _class_builtin_allocates(cls) -> int:
+    """1 when a builtin base with a value or items of its own comes before
+    every program class that has a ``__new__``: that base's own is used. A
+    builtin class with ``__new__`` in its method table is found by a lookup."""
+    count: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < count:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        tag: int = py_builtin_type_class_tag(owner)
+        if (tag == PY_TYPE_INT or tag == PY_TYPE_FLOAT or tag == PY_TYPE_STR or tag == PY_TYPE_BYTES
+                or tag == PY_TYPE_TUPLE or tag == PY_TYPE_DICT or tag == PY_TYPE_LIST or tag == PY_TYPE_SET
+                or tag == _FROZENSET_CLASS_TAG or tag == PY_TYPE_BYTEARRAY):
+            return 1 if _class_has_method_entry(owner, cstr("__new__")) == 0 else 0
+        if ptr_is_null(owner) != 0 or _inherits_container_method(owner, cstr("__new__")) == 0:
+            return 0
+        index = index + 1
+    return 0
 
 
 def _direct_builtin_parent(cls):
@@ -3972,26 +4006,6 @@ def _number_constructor(cls):
     return method
 
 
-@c_abi_export("pcc_container_constructor_base")
-def _container_constructor_base(cls, source) -> int:
-    """Mutable builtin namespace for a direct subclass, or zero before effects.
-
-    The caller already checked the class tag, deferred calls and arity.
-    Only the builtin allocator of a plain list or set subclass can turn
-    the class into an empty instance without inspecting the source.
-    """
-    parent = _direct_builtin_parent(cls)
-    if ptr_is_null(parent) != 0 or _member_tag(source) != PY_TYPE_LIST:
-        return 0
-    index: int = _container_namespace_index(parent)
-    if index != 3 and index != 4:
-        return 0
-    if (_inherits_container_method(cls, cstr("__new__")) == 0
-            or _inherits_container_method(cls, cstr("__init__")) == 0):
-        return 0
-    return index
-
-
 def _inherited_binary_storage(receiver, other, tag: int, name):
     """Borrow an initialized payload only after live builtin selection.
 
@@ -4046,29 +4060,6 @@ def _container_clear(storage, tag: int) -> int:
     return -1 if py_err_occurred() != 0 else 0
 
 
-@c_abi_export("pcc_container_init_root")
-def _container_init_root(index: int, selected, instance_slot, source_slot) -> int:
-    """Run the selected inherited initializer or decline before storage access."""
-    inherited = _builtin_namespace_get(index, cstr("__init__"))
-    if ptr_is_null(inherited) != 0:
-        return -1 if py_err_occurred() != 0 else 1
-    same: int = ptr_eq(load_ptr(selected, 0), inherited)
-    py_decref(inherited)
-    if same == 0:
-        return 1
-    tag: int = PY_TYPE_LIST if index == 3 else PY_TYPE_SET
-    storage = _container_storage(load_ptr(instance_slot, 0), tag, 1)
-    if ptr_is_null(storage) != 0:
-        return _special_error(cstr("container initialization requires storage"))
-    if _container_clear(storage, tag) != 0:
-        return -1
-    if tag == PY_TYPE_LIST:
-        py_list_extend(storage, load_ptr(source_slot, 0))
-    else:
-        py_set_update(storage, load_ptr(source_slot, 0))
-    return -1 if py_err_occurred() != 0 else 0
-
-
 def _container_init(storage, tag: int, owner, slots):
     """list.__init__ / set.__init__: clear, then take an optional iterable."""
     if _member_call_keywords(slots) != 0:
@@ -4079,6 +4070,11 @@ def _container_init(storage, tag: int, owner, slots):
     given: int = _member_call_given(slots)
     if given > 1:
         parts = stack_alloc(4 * C_POINTER_SIZE)
+        if tag == PY_TYPE_SET:
+            # set names the class of the instance.
+            cls = _object_receiver_class(load_ptr(slots, 0))
+            if ptr_is_null(cls) == 0:
+                owner = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
         store_ptr(parts, 0, owner)
         store_ptr(parts, C_POINTER_SIZE, cstr(" expected at most 1 argument, got "))
         number = stack_alloc(24)

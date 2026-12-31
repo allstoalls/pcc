@@ -1,6 +1,6 @@
-"""Direct numeric class calls retain owners through collection-capable callbacks."""
+"""Direct class calls retain owners through collection-capable callbacks."""
 from __future__ import annotations
-from pcc.proof.numeric_constructor_roots_source import F,Open,HoldMethod,Allocator,Result,Publish,DropMethod,Classify,Initializer,InitReturn,MoveResult,SaveError,DropResult,Clean,RestoreError,Leave,empty,run,foreign_result,initialized,no_initializer,destination_error,decline,allocator_error,publication_error,initializer_error,bad_initializer_return
+from pcc.proof.numeric_constructor_roots_source import F,Open,HoldMethod,Allocator,Result,Publish,DropMethod,Classify,Initializer,InitReturn,MoveResult,SaveError,DropResult,Clean,RestoreError,Leave,Value,Instance,Fill,LookupInit,empty,run,foreign_result,initialized,no_initializer,destination_error,decline,allocator_error,publication_error,initializer_error,bad_initializer_return,container,empty_container,container_value_error,container_instance_error,container_fill_error,container_reselected
 from pcc.proof.prelude import Eq,Just,Nothing,Refl
 from pcc.proof.runtime import Bool
 
@@ -45,4 +45,28 @@ def failure_cannot_drop_result_before_preserving_error()->Eq[run(True,empty(Fals
     return Refl()
 
 def occupied_destination_error_preserves_caller_root()->Eq[run(True,empty(True),destination_error()),Just(empty(True))]:
+    return Refl()
+
+def container_keeps_return_owner()->Eq[run(True,empty(False),container()),Just(empty(True))]:
+    return Refl()
+
+def empty_container_keeps_return_owner()->Eq[run(True,empty(False),empty_container()),Just(empty(True))]:
+    return Refl()
+
+def container_reselected_keeps_return_owner()->Eq[run(True,empty(False),container_reselected()),Just(empty(True))]:
+    return Refl()
+
+def container_value_error_leaves_no_root(output:Bool)->Eq[run(True,empty(output),container_value_error()),Just(empty(output))]:
+    return Refl()
+
+def container_instance_error_releases_the_value(output:Bool)->Eq[run(True,empty(output),container_instance_error()),Just(empty(output))]:
+    return Refl()
+
+def container_fill_error_releases_both(output:Bool)->Eq[run(True,empty(output),container_fill_error()),Just(empty(output))]:
+    return Refl()
+
+def no_fill_before_the_instance_owns_the_value()->Eq[run(True,empty(False),[Open(),Value(),Fill()]),Nothing()]:
+    return Refl()
+
+def no_initializer_result_over_the_value()->Eq[run(True,empty(False),[Open(),Value(),Instance(),LookupInit(),HoldMethod(),Initializer(),InitReturn()]),Nothing()]:
     return Refl()

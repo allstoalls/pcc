@@ -786,7 +786,9 @@ class NativeVirtualThreadLoweringMixin:
             )
             rooted_value = self._load_virtual_thread_operand_root(value_root)
             if has_splat:
-                operation = "py_list_extend_items" if is_splat else "py_list_append"
+                # Only a list with more than ``*source`` asks for the length.
+                splat_operation = "py_list_extend_items" if len(args) == 1 else "py_list_extend"
+                operation = splat_operation if is_splat else "py_list_append"
                 self.builder.call(
                     self.runtime[operation],
                     [rooted_container, rooted_value],

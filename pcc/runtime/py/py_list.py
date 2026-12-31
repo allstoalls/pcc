@@ -196,6 +196,7 @@ py_typed_method_call = extern(
 py_typed_method_i64 = extern(
     "py_typed_method_i64", (c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_int64
 )
+py_inherited_operand = extern("py_inherited_operand", (c_ptr, c_ptr, c_int64), c_ptr)
 py_typed_index_range = extern("py_typed_index_range", (c_ptr, c_ptr, c_int64, c_int64), c_int64)
 py_typed_method_run = extern(
     "py_typed_method_run", (c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_void
@@ -2331,6 +2332,17 @@ def _native_body_py_list_extend(_native_inputs) -> None:
     a = load_ptr(list_slot, 0)
     b = load_ptr(source_slot, 0)
     btag: int = _type_of(b)
+    kept = null()
+    if btag != PY_TYPE_LIST and btag != PY_TYPE_TUPLE:
+        kept = py_inherited_operand(b, cstr("__iter__"), 0)
+    if ptr_is_null(kept) == 0 and ptr_eq(kept, b) == 0:
+        # An instance of a builtin's subclass gives the items that it keeps.
+        # A __len__ of the program is still asked for the length.
+        if (load_i64(_native_inputs, 2 * 8) == 0
+                or ptr_eq(py_inherited_operand(b, cstr("__len__"), 0), kept) != 0):
+            b = kept
+            store_ptr(source_slot, 0, b)
+            btag = _type_of(b)
     if btag == PY_TYPE_LIST and not _list_type_ok(b, -117):
         return
     if btag == PY_TYPE_TUPLE:

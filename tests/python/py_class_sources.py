@@ -31,7 +31,7 @@ def py_class_source():
     skipping = False
     for line in text.split("\n"):
         if skipping:
-            skipping = line != ")"
+            skipping = not line.endswith(")")
             continue
         declared = _EXTERN.match(line)
         constant = _CONSTANT.match(line)

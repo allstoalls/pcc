@@ -38,10 +38,12 @@ from pcc.runtime.py.py_abi_constants import (
     PYBYTESOBJECT_DATA_OFFSET,
     PY_TYPE_BYTES,
     PY_TYPE_DICT,
+    PY_TYPE_INSTANCE,
     PY_TYPE_LIST,
     PY_TYPE_SET,
     PY_TYPE_STR,
     PY_TYPE_TUPLE,
+    PY_TYPE_USER_CLASS_START,
 )
 from pcc.extern import extern, c_abi_export, c_ptr, c_int32, c_int64, c_void
 from pcc.unsafe import (
@@ -143,6 +145,7 @@ py_list_append       = extern("py_list_append",       (c_ptr, c_ptr),           
 py_list_get          = extern("py_list_get",          (c_ptr, c_int64),             c_ptr)
 py_list_len          = extern("py_list_len",          (c_ptr,),                     c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
+py_set_payload = extern("py_set_payload", (c_ptr,), c_ptr)
 pcc_dict_keep_keys = extern("pcc_dict_keep_keys", (c_ptr, c_ptr, c_int64), c_int64)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 pcc_gc_root_copy_lease = extern("pcc_gc_root_copy_lease", (c_ptr, c_ptr), c_int64)
@@ -836,8 +839,22 @@ def _set_constructor_drop(slots: c_ptr, tokens: c_ptr, index: int) -> None:
     pcc_gc_store_root(slot, null())
 
 
+def _set_of_source(source):
+    """The set that an instance of a set or frozenset subclass keeps,
+    borrowed, or the source itself. The operations on whole sets read it
+    directly, also when the class has an ``__iter__`` of its own."""
+    if ptr_is_null(source) != 0 or is_tagged_int(source) != 0:
+        return source
+    tag: int = load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag != PY_TYPE_INSTANCE and tag < PY_TYPE_USER_CLASS_START:
+        return source
+    kept = py_set_payload(source)
+    return source if ptr_is_null(kept) != 0 else kept
+
+
 @c_abi_export("py_set_from_iterable")
 def py_set_from_iterable(src):
+    src = _set_of_source(src)
     plain = _set_of_plain(src)
     if ptr_is_null(plain) != 0 and py_err_occurred() == 0:
         plain = _set_of_range(src)
@@ -963,6 +980,7 @@ def _set_predicate_iterable(a, b, superset: int) -> int:
 def py_set_issubset(a, b) -> int:
     if not _ptr_is_set(a):
         return 0
+    b = _set_of_source(b)
     if not _ptr_is_set(b):
         return _set_predicate_iterable(a, b, 0)
     return _set_scalar_rooted(a, b, 8, 0, 0)
@@ -977,6 +995,7 @@ def py_set_tables_equal(a, b) -> int:
 def py_set_issuperset(a, b) -> int:
     if not _ptr_is_set(a):
         return 0
+    b = _set_of_source(b)
     if not _ptr_is_set(b):
         return _set_predicate_iterable(a, b, 1)
     return py_set_issubset(b, a)
@@ -1666,6 +1685,7 @@ def _set_call_algebra(slots, tokens, method: int) -> int:
             return 0
         if _set_call_replace(slots, 3, 0) == 0:
             return 0
+    kept_slot = stack_alloc(8)
     index: int = 0
     while index < count and py_err_occurred() == 0:
         # The argument tuple is leased and immutable, so its element slot is
@@ -1675,6 +1695,13 @@ def _set_call_algebra(slots, tokens, method: int) -> int:
                                     ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET + index * 8))
         if copied == 0:
             return 0
+        kept = _set_of_source(_set_call_load(slots, 4))
+        if ptr_eq(kept, _set_call_load(slots, 4)) == 0:
+            # The argument tuple keeps the instance, which keeps the set.
+            store_ptr(kept_slot, 0, kept)
+            _set_call_drop(slots, tokens, 4)
+            if _set_call_copy(slots, tokens, 4, kept_slot) == 0:
+                return 0
         if method == 0 or method == 3:
             _set_call_apply(slots, tokens, 3, 4, 0)
         elif method == 1 or method == 4:
@@ -2258,7 +2285,7 @@ def _set_call_plain(receiver, method: int, args, kwargs, result_slot) -> int:
         return 0
     if load_i64(args, PYTUPLEOBJECT_LEN_OFFSET) != 1:
         return 0
-    argument = load_ptr(args, PYTUPLEOBJECT_ITEMS_OFFSET)
+    argument = _set_of_source(load_ptr(args, PYTUPLEOBJECT_ITEMS_OFFSET))
     result = null()
     if method == 3:
         if _set_update_plain(receiver, argument) == 0:
@@ -2442,6 +2469,12 @@ def _set_hashed_item(s, item, mode: int) -> int:
     py_incref(item)
     answer: int = 0
     hash_value: int = py_obj_hash(item)
+    if mode != 2 and py_err_occurred() != 0 and py_exc_matches(py_current_exception(), py_exc_builtin_class(3)) != 0:
+        kept = _set_of_source(item)
+        if _ptr_is_set(kept) and py_set_is_frozen(kept) == 0:
+            # A TypeError from the hash of a set subclass: found as a set is.
+            py_clear_exception()
+            hash_value = py_frozenset_hash(kept)
     if py_err_occurred() != 0:
         py_hash_key_error(item, 0)
     else:
@@ -2460,6 +2493,8 @@ def _set_scalar_rooted(a, b, mode: int, hash_value: int, hash_known: int) -> int
     # With the hash known, a contains, a remove or an add is one transaction
     # on the table, unless an equality must run a callback: no operand needs a
     # root slot (_set_scalar_gc0_locked).
+    if mode >= 3:
+        b = _set_of_source(b)
     if mode <= 2 and ptr_is_null(b) == 0 and _ptr_is_set(a):
         if hash_known == 0:
             kind: int = _set_scalar_key_kind(b)

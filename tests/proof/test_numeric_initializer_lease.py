@@ -11,9 +11,9 @@ def test_source_current():
 
 
 @pytest.mark.parametrize('file,old,new',[
-    ('py_class_special.py','if container == 0 and pcc_gc_counts_alone() == 0:','if False:'),
-    ('py_class_special.py','            pcc_gc_store_root(init_slot, init)\n            usable = 1','            usable = 1'),
-    ('py_class_special.py','        if guarded != 0:\n            pcc_py_gc_minor_graph_unlock()','        if guarded != 0:\n            pass'),
+    ('py_class_special.py','    guarded: int = 0\n    if pcc_gc_counts_alone() == 0:','    guarded: int = 0\n    if False:'),
+    ('py_class_special.py','        pcc_gc_store_root(slot, function)\n        usable = 1','        usable = 1'),
+    ('py_class_special.py','    if guarded != 0:\n        pcc_py_gc_minor_graph_unlock()\n    return usable','    return usable'),
     ('py_class.py','    pcc_py_gc_minor_graph_lock()\n    displaced = py_dict_get(attrs, key)','    displaced = py_dict_get(attrs, key)'),
 ])
 def test_changed_source_rejected(tmp_path,file,old,new):

@@ -2358,6 +2358,7 @@ pcc_gc_foreign_lease_release = extern("pcc_gc_foreign_lease_release", (c_ptr, c_
 pcc_gc_resolve_root_slot_unlocked = extern("pcc_gc_resolve_root_slot_unlocked", (c_ptr, c_int64), c_ptr)
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
+py_inherited_operand = extern("py_inherited_operand", (c_ptr, c_ptr, c_int64), c_ptr)
 py_obj_call_slots = extern("py_obj_call_slots", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 
@@ -3527,10 +3528,23 @@ def _dict_update_plain(d, source) -> int:
 
 
 def _dict_slot_update_bound(dict_slot, source_slot, borrowed: int, mapping_only: int) -> int:
-    if _ptr_is_dict(load_ptr(dict_slot, 0)) and _ptr_is_dict(load_ptr(source_slot, 0)):
-        done: int = _dict_update_plain(load_ptr(dict_slot, 0), load_ptr(source_slot, 0))
-        if done != 0:
-            return 0 if done > 0 else -1
+    source = load_ptr(source_slot, 0)
+    if _ptr_is_dict(load_ptr(dict_slot, 0)):
+        kept: int = 0
+        if not _ptr_is_dict(source):
+            # The items of a dict subclass are copied as they are when its
+            # __iter__ is dict's, whatever its keys and __getitem__ do. The
+            # instance in the source slot owns the dict with them.
+            source = py_inherited_operand(source, cstr("__iter__"), 0)
+            kept = 1
+        if _ptr_is_dict(source):
+            done: int = _dict_update_plain(load_ptr(dict_slot, 0), source)
+            if done != 0:
+                return 0 if done > 0 else -1
+            if kept != 0:
+                kept_slot = stack_alloc(C_POINTER_SIZE)
+                store_ptr(kept_slot, 0, source)
+                return _dict_slot_update_rooted(dict_slot, kept_slot, 1, mapping_only, 0, -1)
     return _dict_slot_update_rooted(dict_slot, source_slot, borrowed, mapping_only, 0, -1)
 
 

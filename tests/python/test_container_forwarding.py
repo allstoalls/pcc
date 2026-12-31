@@ -20,7 +20,7 @@ class Dispatch:
         self.fallback = object()
         self.ns = load_functions(RUNTIME / "py_class_members.py", {
             "_container_delegate", "_container_init", "_container_update", "_container_mutation",
-            "_container_init_root", "_container_clear",
+            "_container_clear",
             "_member_call_keywords", "_member_call_given", "_object_call_arg",
         }, {
             "C_POINTER_SIZE": 8, "null": lambda: None, "ptr_is_null": lambda x: x is None,
@@ -130,38 +130,151 @@ def test_only_a_successful_clear_reaches_the_original_source(storage, tag, failu
     assert model.calls == (plan[:1] if failure == "clear" else plan)
     assert not model.frames
 
-    # A selected initializer has the same clear and fill events from a root.
+    # A new instance has an empty value: its construction only fills it.
+    if failure == "clear":
+        return
     direct = Dispatch(storage(), (source,), {}, fail)
-    inherited = object()
-    direct.ns.update(_builtin_namespace_get=lambda index, name: inherited,
-                     _container_storage=lambda obj, kind, create: direct.storage)
-    fill = direct.ns["_container_init_root"]
-    index = 4 if storage is set else 3
-    assert fill(index, [object()], [object()], [source]) == 1
-    assert not direct.calls
-    assert fill(index, [inherited], [object()], [source]) == (0 if failure == "success" else -1)
-    assert direct.calls == model.calls
+    fill = load_functions(RUNTIME / "py_class_builtin_types.py", {"_container_subclass_fill"},
+                          direct.ns, local_helpers=False)["_container_subclass_fill"]
+    assert fill(tag, direct.storage, [source], None, 0, None) == (0 if failure == "success" else -1)
+    assert direct.calls == plan[1:]
 
 
-def test_constructor_guard_declines_ambiguous_or_replaced_entries():
-    class Bag(list):
-        pass
+class Bag(list):
+    pass
 
-    class Tags(set):
-        pass
 
-    class Frozen(frozenset):
-        pass
+class Tags(set):
+    pass
 
-    class Derived(Bag):
-        pass
 
-    class Meta(type):
-        pass
+class Pair(tuple):
+    pass
 
-    class Custom(set, metaclass=Meta):
-        pass
 
+class Table(dict):
+    pass
+
+
+class Mixin:
+    pass
+
+
+class Derived(Mixin, Bag):
+    pass
+
+
+class Before(Mixin, Pair):
+    pass
+
+
+class After(Pair, Mixin):
+    pass
+
+
+class BagAfter(Bag, Mixin):
+    pass
+
+
+class Meta(type):
+    pass
+
+
+def constructor_guard():
+    """The guards over host classes, whose own methods are in ``methods`` and
+    later assignments in ``attrs``, both by class."""
+    methods, attrs, released = {}, {}, []
+    roots = {"pcc_type_cls_int": int, "pcc_type_cls_float": float, "py_object_root_cache": object}
+    tags = {list: abi.PY_TYPE_LIST, tuple: abi.PY_TYPE_TUPLE, dict: abi.PY_TYPE_DICT, set: abi.PY_TYPE_SET,
+            int: abi.PY_TYPE_INT, float: abi.PY_TYPE_FLOAT, str: abi.PY_TYPE_STR, frozenset: -9,
+            type: abi.PY_TYPE_CLASS, object: -9}
+
+    def lookup(mapping, name, length, word):
+        assert len(name) == length
+        if name not in mapping:
+            return 0
+        if mapping[name] is None:
+            return -1  # A miss that would require custom equality.
+        word[0] = mapping[name]
+        return 1
+
+    provided = {
+        "pcc_gc_counts_alone": lambda: True,
+        "_metaclass": type, "py_builtin_type_class_tag": lambda cls: tags.get(cls, -2),
+        "load_i32": lambda cls, offset: 0 if offset == abi.PYOBJECTHEADER_FLAGS_OFFSET else len(cls.__mro__),
+        "load_ptr": lambda cls, offset: cls[offset] if type(cls) is dict else cls.__mro__,
+        "ptr_add": lambda objs, offset: objs[offset // abi.C_POINTER_SIZE:],
+        "pcc_gc_load_ptr": lambda cls, items: items[0],
+        "ptr_eq": lambda left, right: left is right,
+        "global_load_ptr": roots.get, "ptr_is_null": lambda item: item is None,
+        "cstr": str, "strlen": len, "null": lambda: None,
+        "_class_method_alias_index": lambda cls, name: 0 if name in methods.get(cls, ()) else -1,
+        "py_class_attrs_dict": lambda cls, create: attrs.get(cls),
+        "stack_alloc": lambda size: {}, "store_ptr": lambda ptr, offset, obj: ptr.__setitem__(offset, obj),
+        "store_i32": lambda ptr, offset, value: ptr.__setitem__(offset, value),
+        "pcc_dict_get_name_bytes": lookup, "py_decref": released.append,
+    }
+    ns = load_functions(RUNTIME / "py_class_members.py", [
+        "_direct_builtin_parent", "_inherits_container_method", "_class_has_method_entry", "_number_constructor",
+    ], provided, local_helpers=False)
+    ns = load_functions(RUNTIME / "py_class_special.py", [
+        "_container_class_constructor", "_program_initializes",
+    ], ns, local_helpers=False)
+    return ns, methods, attrs, released
+
+
+def container_choice(ns, cls):
+    made = {}
+    kind = ns["_container_class_constructor"](cls, made)
+    assert (0 in made) == (kind in (1, 3))
+    return (kind, made.get(0, 0))
+
+
+def test_constructor_guard_takes_the_first_method_of_the_class():
+    ns, methods, attrs, released = constructor_guard()
+    allocates = 256
+    kinds = {Bag: abi.PY_TYPE_LIST, Derived: abi.PY_TYPE_LIST, BagAfter: abi.PY_TYPE_LIST, Tags: abi.PY_TYPE_SET,
+             Table: abi.PY_TYPE_DICT, Pair: abi.PY_TYPE_TUPLE, Before: abi.PY_TYPE_TUPLE, After: abi.PY_TYPE_TUPLE}
+    for cls, tag in kinds.items():
+        assert container_choice(ns, cls) == (1, tag)
+        assert ns["_program_initializes"](cls, tag) == 0
+    for other in (type("Number", (int,), {}), type("Text", (str,), {}), type("Frozen", (frozenset,), {}),
+                  type("Plain", (), {}), object):
+        assert container_choice(ns, other) == (0, 0)
+    for cls, tag in kinds.items():
+        for owner in cls.__mro__[:-1]:
+            if owner in (list, tuple, dict, set):
+                continue
+            # Only the methods before the container count, and tuple alone
+            # leaves __init__ to the classes after it.
+            before = cls.__mro__.index(owner) < next(
+                index for index, base in enumerate(cls.__mro__) if base in (list, tuple, dict, set))
+            for name in ("__new__", "__init__"):
+                counts = before or (name == "__init__" and tag == abi.PY_TYPE_TUPLE)
+                expected = (1, tag)
+                if counts and name == "__new__":
+                    expected = (3, tag | allocates)
+                elif counts:
+                    expected = (0, 0) if tag == abi.PY_TYPE_TUPLE else (2, 0)
+                methods[owner] = {name}
+                assert container_choice(ns, cls) == expected
+                assert ns["_program_initializes"](cls, tag) == int(counts and name == "__init__")
+                methods[owner] = {"__new__", "__init__"}
+                initializes = 512 if before or tag == abi.PY_TYPE_TUPLE else 0
+                if before:
+                    assert container_choice(ns, cls) == (3, tag | allocates | initializes)
+                methods.clear()
+                for value in (None, object()):
+                    # None stands for a dictionary that only an __eq__ could read.
+                    attrs[owner] = {name: value}
+                    assert container_choice(ns, cls) == expected
+                    assert ns["_program_initializes"](cls, tag) == int(counts and name == "__init__")
+                    attrs.clear()
+                assert value in released or not counts
+                released.clear()
+
+
+def test_number_constructor_guard_declines_ambiguous_or_replaced_entries():
     class Amount(float):
         pass
 
@@ -174,53 +287,7 @@ def test_constructor_guard_declines_ambiguous_or_replaced_entries():
     class CustomCount(int, metaclass=Meta):
         pass
 
-    methods, attrs, released = set(), {}, []
-    roots = {"pcc_type_cls_int": int, "pcc_type_cls_float": float,
-             "pcc_type_cls_list": list, "pcc_type_cls_set": set,
-             "pcc_type_cls_frozenset": frozenset, "py_object_root_cache": object}
-
-    def lookup(mapping, name, length, word):
-        assert len(name) == length
-        if name not in mapping:
-            return 0
-        if mapping[name] is None:
-            return -1  # A miss that would require custom equality.
-        word[0] = mapping[name]
-        return 1
-
-    ns = load_functions(RUNTIME / "py_class_members.py", [
-        "_container_constructor_base", "_direct_builtin_parent", "_inherits_container_method",
-        "_container_namespace_index", "_number_constructor",
-    ], {
-        "pcc_gc_counts_alone": lambda: True,
-        "_member_tag": lambda src: abi.PY_TYPE_LIST if type(src) is list else -1,
-        "_metaclass": type, "py_builtin_type_class_tag": lambda meta: abi.PY_TYPE_CLASS if meta is type else -2,
-        "load_i32": lambda cls, offset: len(cls.__mro__),
-        "load_ptr": lambda cls, offset: cls[offset] if type(cls) is dict else cls.__mro__,
-        "ptr_add": lambda objs, offset: objs[offset // abi.C_POINTER_SIZE:],
-        "pcc_gc_load_ptr": lambda cls, items: items[0],
-        "ptr_eq": lambda left, right: left is right,
-        "global_load_ptr": roots.get, "ptr_is_null": lambda item: item is None,
-        "cstr": str, "strlen": len, "null": lambda: None,
-        "_class_method_alias_index": lambda cls, name: 0 if name in methods else -1,
-        "py_class_attrs_dict": lambda cls, create: attrs,
-        "stack_alloc": lambda size: {}, "store_ptr": lambda ptr, offset, obj: ptr.__setitem__(offset, obj),
-        "pcc_dict_get_name_bytes": lookup, "py_decref": released.append,
-    }, local_helpers=False)
-    guard = ns["_container_constructor_base"]
-    assert guard(Bag, []) == 3 and guard(Tags, []) == 4
-    assert guard(Bag, ()) == 0 and guard(Bag, Bag()) == 0
-    for cls in (Frozen, Derived, Custom, list, set):
-        assert guard(cls, []) == 0
-    for name in ("__new__", "__init__"):
-        methods.add(name)
-        assert guard(Bag, []) == 0
-        methods.clear()
-        attrs[name] = None
-        assert guard(Tags, []) == 0
-        attrs[name] = object()
-        assert guard(Tags, []) == 0
-        assert released.pop() is attrs.pop(name)
+    ns, methods, by_class, released = constructor_guard()
     number = ns["_number_constructor"]
     method = object()
     def tag(obj):
@@ -240,7 +307,7 @@ def test_constructor_guard_declines_ambiguous_or_replaced_entries():
         assert number(cls) is method
     for cls in (Bag, DerivedCount, CustomCount, int, float):
         assert number(cls) is None
-    attrs["__new__"] = None
+    attrs = by_class[Count] = {"__new__": None}
     assert number(Count) is None
     for replacement in (object(), staticmethod(object())):
         attrs["__new__"] = replacement
@@ -251,5 +318,3 @@ def test_constructor_guard_declines_ambiguous_or_replaced_entries():
     attrs.clear()
     ns["pcc_gc_counts_alone"] = lambda: False
     assert number(Count) is None
-    ns["_member_tag"] = lambda obj: abi.PY_TYPE_LIST
-    assert guard(Bag, []) == 0

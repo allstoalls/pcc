@@ -172,15 +172,20 @@ checker and keeps the ordinary route on rejection.
   an initializer and which class to query. The [executable cases](../../tests/python/test_number_subclasses.py)
   exercise both drivers on allocator replacement, foreign results, returned
   subclasses, initializer changes and errors.
-  The same graph can pass a single positional input to a mutable container
-  subclass. The [guard](../../pcc/runtime/py/py_class_members.py) checks the live
-  class, its direct builtin base, both constructor methods and an exact list
-  source. It requires a single active runtime thread. The [class call](../../pcc/runtime/py/py_class_special.py)
-  selects the initializer again after allocation. A replacement receives the
-  same instance and source. The [constructor trace](../../pcc/proof/container_calls.py)
-  covers allocation failure, initializer selection, clear and population.
-  The [regression](../../tests/python/test_native_list_set_subclasses.py) checks
-  source identity, live replacements and a hashing exception.
+  The same graph passes the arguments of a class over list, tuple, dict or
+  set as roots. The [class call](../../pcc/runtime/py/py_class_special.py)
+  keeps with each class whose `__new__` and `__init__` come first in its
+  method resolution order, until a class changes. [This choice](../../pcc/proof/container_construction.py)
+  is proved to be the one that the lookups make. When both are inherited, the
+  runtime makes the container, then the instance, and fills the container.
+  It asks again after the allocation when a class has changed meanwhile, and
+  a replacement of `__init__` receives the same instance and arguments. The
+  [constructor trace](../../pcc/proof/container_calls.py) covers allocation
+  failure, initializer selection and population, and the
+  [root events](../../pcc/proof/numeric_constructor_roots.py) the owners in
+  between. The [regression](../../tests/fixtures/native/builtin_subclass_construction.py)
+  compares argument shapes, live replacements, finalizers and errors with
+  CPython.
   For a leading `**mapping`, `same_first_merge` checks that no earlier
   keywords exist and that the mapping and optional diagnostic target
   retain their order. The [runtime merge](../../pcc/runtime/py/py_call_splat_runtime.py)

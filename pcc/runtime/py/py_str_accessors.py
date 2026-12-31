@@ -6130,9 +6130,14 @@ def _str_member_special(operation: int, text, args):
     if operation == _STR_MEMBER_ITER:
         return py_obj_iter(text)
     if operation == _STR_MEMBER_GETNEWARGS:
+        # unicode_getnewargs: always a copy.
+        whole = _str_copy(text)
+        if ptr_is_null(whole) != 0:
+            return null()
         result = py_tuple_new(1)
         if ptr_is_null(result) == 0:
-            py_tuple_set_item(result, 0, text)
+            py_tuple_set_item(result, 0, whole)
+        py_decref(whole)
         return result
     value = _member_arg(args, 1)
     if operation >= _STR_MEMBER_EQ and operation <= _STR_MEMBER_GE:

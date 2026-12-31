@@ -334,6 +334,7 @@ py_class_is_tuple_subclass = extern("py_class_is_tuple_subclass", (c_ptr,), c_in
 py_tuple_class_call = extern("py_tuple_class_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_class_is_str_subclass = extern("py_class_is_str_subclass", (c_ptr,), c_int64)
 py_class_takes_no_arguments = extern("py_class_takes_no_arguments", (c_ptr,), c_int64)
+pcc_class_builtin_allocates = extern("pcc_class_builtin_allocates", (c_ptr,), c_int64)
 py_class_method_for_call = extern("py_class_method_for_call", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_frozenset_subclass_new = extern("py_frozenset_subclass_new", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_str_subclass_new = extern("py_str_subclass_new", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -9248,6 +9249,8 @@ def _class_call_new(callable_obj, args, kwargs):
         py_decref(assigned)
         return created
     new_method = py_class_lookup(callable_obj, cstr("__new__"))
+    if ptr_is_null(new_method) == 0 and pcc_class_builtin_allocates(callable_obj) != 0:
+        new_method = null()
     if ptr_is_null(new_method) != 0 and py_class_is_str_subclass(callable_obj) != 0:
         return py_str_subclass_new(callable_obj, args, kwargs)
     if ptr_is_null(new_method) != 0 and py_class_derives_type(callable_obj) != 0:

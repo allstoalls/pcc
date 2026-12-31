@@ -223,8 +223,10 @@ class CallArgLoweringMixin:
                     cpy_live_owned,
                     rooted_pcc_on_error,
                 )
+                # CPython makes the tuple of a lone ``*source`` directly; only
+                # a list with more in it asks the source for its length.
                 self.builder.call(
-                    self.runtime["py_list_extend_items"],
+                    self.runtime["py_list_extend_items" if len(arg_exprs) == 1 else "py_list_extend"],
                     [lst, inner],
                 )
                 if inner_bridged:

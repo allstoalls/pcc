@@ -17,6 +17,7 @@ from pcc.frontends.python.codegen.cpy_import_state import (
 )
 from pcc.frontends.python.codegen.local_bound_lowering import check_local_bound, local_bound_flag, mark_local_bound
 from pcc.frontends.python.codegen.module_block_definitions import module_bound_names
+from pcc.frontends.python.codegen.ownership_lowering import ALWAYS_OWNED
 
 
 _I1 = ir.IntType(1)
@@ -218,10 +219,16 @@ class DeleteLoweringMixin:
                         if self._is_valueclass_payload_type(_decl_ty) and isinstance(ir_ty, ir.LiteralStructType):
                             self._clear_owned_valueclass_payload(alloca)
                         elif isinstance(ir_ty, ir.PointerType):
+                            flag = self._owned_local_flag_for(target.ident, alloca)
                             if target.ident in self._owned_local_names:
                                 self._emit_release_owned_local_if_flagged(target.ident, alloca)
                             else:
-                                self.builder.store(ir.Constant(ir_ty, None), alloca)
+                                # An unpacking says only in the flag that the
+                                # cell owns its value.
+                                if flag is not None:
+                                    self._emit_release_owned_slot_if_flagged(target.ident, alloca, flag)
+                                if flag is not ALWAYS_OWNED:
+                                    self.builder.store(ir.Constant(ir_ty, None), alloca)
                     self._clear_native_module_object_alias(target.ident)
                     self._clear_native_builtin_module_alias(target.ident)
                     self._clear_native_builtin_value_alias(target.ident)

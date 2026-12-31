@@ -167,6 +167,32 @@ def in_place(count: int) -> int:
     return len(items) + sum(table.values()) + len(names)
 
 
+def creation(count: int) -> int:
+    source = {1: 2}
+    total = 0
+    for i in range(count):
+        row = (i % 8, 2)
+        total += len(_Items()) + len(_Items(row)) + _Pair(row)[0] + len(_Table(source)) + _Table(a=i % 4)["a"] + len(_Names(row))
+    return total
+
+
+class _Point(tuple):
+    def __new__(cls, x, y):
+        return tuple.__new__(cls, (x, y))
+
+
+class _Batch(list):
+    def __init__(self, items):
+        super().__init__(items)
+
+
+def own_creation(count: int) -> int:
+    total = 0
+    for i in range(count):
+        total += _Point(i % 8, 2)[0] + len(_Batch((i, 1)))
+    return total
+
+
 CASES = {
     "core.classes.inherited-subscript": (subscripts, 1440),
     "core.classes.inherited-store": (stores, 304),
@@ -178,6 +204,8 @@ CASES = {
     "core.classes.inherited-in-place": (in_place, 960),
     "core.classes.inherited-counting": (counting, 128),
     "core.classes.inherited-methods": (methods, 1751),
+    "core.classes.inherited-creation": (creation, 632),
+    "core.classes.own-creation": (own_creation, 352),
     "core.classes.extended-inherited-methods": (extended_methods, 768),
     "core.classes.methods-of-the-builtin-type": (methods_of_the_type, 768),
 }

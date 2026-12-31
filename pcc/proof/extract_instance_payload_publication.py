@@ -21,6 +21,7 @@ PINS={
  },
  "py_class_builtin_types.py":{
   "_instance_with_payload":"fccc1114b3d0ae15796e573a4b24d6b099024fd2a2d2d3105227c265ba31c2b3",
+  "_container_subclass_new":"c71d29bf3ed090f5700c4520505a6c85f7deec09f37f3f28dda0e24f9dbc8fe9",
   "_structseq_body":"13849ab10f364f0d7cd1b68022e471e1c78e5d5c9b509f058b268bf1e8a7304f",
   "_structseq_c_object":"74bf135fe1b5894a41d8f98296b717d3ad0784c6a5521d1544862c242b22da11",
   "_bytearray_new_entry":"3e2ba6c2a12825fd3bac1458ba41a722bb8887cd2af7dec70e96861950dcccbc",
@@ -28,10 +29,12 @@ PINS={
   "_number_new":"3cc4d2d6be27f6c80dfdf9935287e1c335e5338cb0f2ac66cb2518ca0a130696",
  },
  "py_class_special.py":{
+  "_tuple_new_is_plain":"63fa2713ef63a0af74c43d3515edcf2f97dfad1076d2151461bace916d1e2f22",
+  "_tuple_new_plain":"a9959a39fcf6d63c2f4eb004797392eb6b69a612abbbd76ece986ff78203a477",
   "_str_new_body":"24148ebcdf94acdabb75312a119be30d67c584d79ada841698aa36ceebe883d2",
-  "_tuple_new_body":"135d603cf108ea754bd1cd46ad958fb0a383b614902a3eb9b4fb52645860b03e",
+  "_tuple_new_body":"54a313aa2bedac61f5a1914d0e00e89419c1aa4e87778b0c9c800b1e8bb5cf36",
   "py_str_subclass_new":"16e995b5d9b5fcfa45b661181357614535905ca4792a1e93e08e2e5efbba7d9c",
-  "py_tuple_subclass_new":"7c16107d49c8fd292415be3002ec9ac95007b88f9e35e137f16f2247caf99483",
+  "py_tuple_subclass_new":"0725248f710addeee8f6950a7874f3aada429b214a198c3e1931f624f12f152e",
   "_special_adopt":"8d5c4f111071a5462fd15c1367ce90d9a2e175560749be82d5b5b0fa048dff14",
  },
  "py_weakref.py":{
@@ -112,7 +115,7 @@ of the new edge, its publication under the lock, and the one displaced
 owner's release (terminal/user-code finish after unlocking). Counts of
 other owners, object/slot identity, and platform lock exclusion are
 premises; arbitrary third-party references and invalid layouts are not
-claimed here. The source-bound seven writer routines cover creation/copy
+claimed here. The source-bound writer routines cover creation/copy
 of builtin payloads; not every instance writer or reader.
 """
 from __future__ import annotations

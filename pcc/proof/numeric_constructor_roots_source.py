@@ -9,6 +9,11 @@ appropriate temporary owners remain live. A decline is before entry.
 The exception slot is exchanged before releasing the failed result and
 restored after clearing temporary roots. This does not prove arbitrary
 callee execution or mutable class lookup across concurrent writes.
+
+An instance of a class over a container needs no method. The new container
+waits in the root of the initializer's result until the instance owns it,
+and stays there while the source is read, which can run the program. An
+initializer that the class got meanwhile needs that root for its result.
 """
 from __future__ import annotations
 from dataclasses import dataclass
@@ -63,6 +68,14 @@ class Clean(Event): pass
 class RestoreError(Event): pass
 @dataclass(frozen=True)
 class Leave(Event): pass
+@dataclass(frozen=True)
+class Value(Event): pass
+@dataclass(frozen=True)
+class Instance(Event): pass
+@dataclass(frozen=True)
+class Fill(Event): pass
+@dataclass(frozen=True)
+class DropValue(Event): pass
 
 # Caller-owned source remains an explicit invariant for both calls.
 def step(source:Bool,frame:Frame,event:Event)->Maybe[Frame]:
@@ -101,6 +114,14 @@ def step(source:Bool,frame:Frame,event:Event)->Maybe[Frame]:
                     return Just(F(a,c,m,r,i,False,o)) if a and e and not c and not m and not r and not i else Nothing()
                 case Leave():
                     return Just(F(False,False,False,False,False,False,o)) if a and not c and not m and not r and not i and not e else Nothing()
+                case Value():
+                    return Just(F(a,c,m,r,True,e,o)) if a and c and source and not m and not r and not i else Nothing()
+                case Instance():
+                    return Just(F(a,c,m,True,i,e,o)) if a and c and not m and not r else Nothing()
+                case Fill():
+                    return Just(frame) if a and r and i and source else Nothing()
+                case DropValue():
+                    return Just(F(a,c,m,r,False,e,o)) if a and r and i else Nothing()
 
 def run(source:Bool,frame:Frame,events:list[Event])->Maybe[Frame]:
     match events:
@@ -142,3 +163,22 @@ def bad_initializer_return()->list[Event]:
 
 def destination_error()->list[Event]:
     return [Open(),HoldMethod(),Allocator(),Result(),Publish(),DropMethod(),Classify(),LookupInit(),HoldMethod(),Initializer(),InitReturn(),SaveError(),DropResult(),Clean(),RestoreError(),Leave()]
+
+# A class that inherits both methods of its container.
+def container()->list[Event]:
+    return [Open(),Value(),Instance(),Fill(),MoveResult(),Clean(),Leave()]
+
+def empty_container()->list[Event]:
+    return [Open(),Instance(),MoveResult(),Clean(),Leave()]
+
+def container_value_error()->list[Event]:
+    return [Open(),SaveError(),DropResult(),Clean(),RestoreError(),Leave()]
+
+def container_instance_error()->list[Event]:
+    return [Open(),Value(),SaveError(),DropResult(),Clean(),RestoreError(),Leave()]
+
+def container_fill_error()->list[Event]:
+    return [Open(),Value(),Instance(),Fill(),SaveError(),DropResult(),Clean(),RestoreError(),Leave()]
+
+def container_reselected()->list[Event]:
+    return [Open(),Value(),Instance(),DropValue(),LookupInit(),HoldMethod(),Initializer(),InitReturn(),MoveResult(),Clean(),Leave()]

@@ -155,7 +155,7 @@ LOCKS = {
     '_set_of_plain': '608a4bf3b2cf41006013c86d58ac2f809cd4c29e33095f30f6d50669cc968106',
     'py_set_from_static_items': '03218b35f85185edeccb788c1d3f63232573505d6c8c76c72a933fdc62f7897e',
     '_set_update_plain': 'b0d8f9cd77ed9c6f9d8551cc8c7595698f685ebe78476bb4b9946488d9a4bd60',
-    '_set_call_plain': '59e48076e55446b015bb5912dc494e9870aab2834ba87809a2849d156cd9e45c',
+    '_set_call_plain': '20760f56d5dc333a3f9f96a03645c77de6da50f7bb10d0a0e475eb371d6103bc',
     '_set_snapshot_plain': '1d32853ded17e56ae6108ee960457277df5ff251de5678ca46daca42b1e38daf',
 }
 

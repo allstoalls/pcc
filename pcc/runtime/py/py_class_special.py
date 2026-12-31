@@ -286,9 +286,17 @@ py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_class_init_is_assigned = extern("py_class_init_is_assigned", (c_ptr,), c_int64)
 _number_constructor = extern("pcc_class_number_constructor", (c_ptr,), c_ptr)
 _constructed_class = extern("pcc_constructed_class", (c_ptr, c_ptr), c_ptr)
-_container_constructor_base = extern("pcc_container_constructor_base", (c_ptr, c_ptr), c_int64)
-_container_init_root = extern("pcc_container_init_root", (c_int64, c_ptr, c_ptr, c_ptr), c_int64)
+_inherits_container_method = extern("pcc_class_inherits_container_method", (c_ptr, c_ptr), c_int64)
+_container_subclass_new = extern(
+    "pcc_container_subclass_new", (c_int64, c_ptr, c_ptr, c_int64, c_ptr, c_ptr), c_int64)
+_container_subclass_fill = extern(
+    "pcc_container_subclass_fill", (c_int64, c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 _object_overrides = extern("pcc_class_object_overrides", (c_ptr, c_ptr), c_int64)
+py_class_new_override = extern("py_class_new_override", (c_ptr,), c_ptr)
+py_container_subclass_storage = extern("py_container_subclass_storage", (c_ptr, c_int64), c_ptr)
+py_dict_payload = extern("py_dict_payload", (c_ptr,), c_ptr)
+py_list_clear = extern("py_list_clear", (c_ptr,), c_void)
+py_set_clear = extern("py_set_clear", (c_ptr,), c_void)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_builtin_type_init = extern("py_builtin_type_init", (c_ptr,), c_int64)
@@ -307,6 +315,7 @@ _builtin_namespace = extern("pcc_class_builtin_namespace", (c_int64,), c_ptr)
 _builtin_namespace_slot = extern("pcc_class_builtin_namespace_slot", (c_int64,), c_ptr)
 _container_namespace_index = extern("pcc_class_container_namespace_index", (c_ptr,), c_int64)
 _member_decimal = extern("pcc_class_member_decimal", (c_ptr, c_int64), c_ptr)
+py_tuple_from_object = extern("py_tuple_from_object", (c_ptr,), c_ptr)
 _member_receiver_error = extern("pcc_class_member_receiver_error", (c_int64, c_ptr, c_ptr, c_ptr), c_ptr)
 _super_c_start = extern("pcc_class_super_c_start", (c_ptr, c_ptr), c_ptr)
 _super_c_getattr = extern("pcc_class_super_c_getattr", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
@@ -799,9 +808,10 @@ def py_obj_special_call_slots(receiver_slot, name, args_slot, kwargs_slot, resul
 
 
 # Classes whose call only allocates an instance and runs a compiled __init__,
-# with that __init__. NULL there records a class that needs the general call.
+# with that __init__. NULL there records a class that needs the general call,
+# or one whose call does what the call of its builtin container does.
 # The class epoch retires an entry, and _attr_res_hold reads this layout:
-#   +0 class  +8 epoch  +16 __init__, borrowed from the class namespace
+#   +0 class  +8 epoch  +12 container, or 0  +16 __init__, borrowed from the class namespace
 define_thread_local_ptr_null("py_plain_class_init_table")
 _PLAIN_CLASS_INIT_ENTRIES = 1024
 _PLAIN_CLASS_INIT_ENTRY_SIZE = 32
@@ -864,18 +874,92 @@ def _class_shows_its_truth(cls) -> int:
     return shows
 
 
-def _plain_class_init_lookup(cls):
+# Beside the container's tag in ``made``: the program has the __new__ of the
+# class, and its __init__.
+_PROGRAM_ALLOCATES = 256
+_PROGRAM_INITIALIZES = 512
+
+
+def _container_class_constructor(cls, made) -> int:
+    """How ``cls`` is made when its bases are program classes, object and one
+    of list, tuple, dict and set: 1 when neither ``__new__`` nor ``__init__``
+    is the program's, with the container's tag in ``made``; 2 when only
+    ``__init__`` is and the container's ``__new__`` ignores the arguments; 3
+    when ``__new__`` is, with the tag and _PROGRAM_ALLOCATES in ``made``, and
+    _PROGRAM_INITIALIZES where ``__init__`` is too; else 0."""
+    if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
+            & (PY_FLAG_IMMORTAL | _EXCEPTION_SUBCLASS_CLASS_FLAG | _STRUCTSEQ_CLASS_FLAG)) != 0:
+        return 0
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    container: int = 0
+    allocates: int = 0
+    initializes: int = 0
+    index: int = 0
+    while index < n_mro:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        index = index + 1
+        if ptr_is_null(owner) != 0:
+            return 0
+        if ptr_eq(owner, global_load_ptr("py_object_root_cache")) != 0:
+            continue
+        tag: int = py_builtin_type_class_tag(owner)
+        if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_DICT or tag == PY_TYPE_SET:
+            if container != 0:
+                return 0
+            container = tag
+        elif tag != -2 or (load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0:
+            return 0
+        elif container == 0 or container == PY_TYPE_TUPLE:
+            # A class after a container cannot replace the container's own
+            # __new__ and __init__, and tuple alone has no __init__.
+            if container == 0 and _inherits_container_method(owner, cstr("__new__")) == 0:
+                allocates = _PROGRAM_ALLOCATES
+            if _inherits_container_method(owner, cstr("__init__")) == 0:
+                initializes = _PROGRAM_INITIALIZES
+    if container == 0:
+        return 0
+    if allocates != 0:
+        store_i32(made, 0, container | allocates | initializes)
+        return 3
+    if initializes == 0:
+        store_i32(made, 0, container)
+        return 1
+    return 0 if container == PY_TYPE_TUPLE else 2
+
+
+def _program_allocator_is_plain(cls) -> int:
+    """Whether the ``__new__`` of ``cls`` is a function of a class body that
+    takes its arguments from a frame."""
+    assigned = py_class_new_override(cls)
+    if ptr_is_null(assigned) == 0:
+        py_decref(assigned)
+        return 0
+    method = py_class_lookup(cls, cstr("__new__"))
+    if ptr_is_null(method) != 0 or is_tagged_int(method) != 0:
+        return 0
+    if load_i32(method, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        return 0
+    return 1 if ptr_is_null(load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)) == 0 else 0
+
+
+def _plain_class_init_lookup(cls, made):
     """The borrowed ``__init__`` of a plain class, or NULL.
 
-    Only a class with plain bases is plain. A metaclass and a ``__new__``
-    have their own say.
+    Only a class with plain bases is plain, or one over a container whose
+    ``__new__`` only makes an empty one. A metaclass and a ``__new__`` have
+    their own say. ``made`` gets the tag of _container_class_constructor.
     """
-    if _class_has_plain_bases(cls) == 0:
-        return null()
     metaclass = _metaclass(cls)
     if ptr_is_null(metaclass) == 0 and py_builtin_type_class_tag(metaclass) != PY_TYPE_CLASS:
         return null()
-    if ptr_is_null(py_class_lookup(cls, cstr("__new__"))) == 0 or _object_overrides(cls, cstr("__new__")) != 0:
+    if _class_has_plain_bases(cls) == 0:
+        kind: int = _container_class_constructor(cls, made)
+        if kind == 3 and _program_allocator_is_plain(cls) == 0:
+            store_i32(made, 0, 0)
+        if kind != 2:
+            return null()
+    elif ptr_is_null(py_class_lookup(cls, cstr("__new__"))) == 0 or _object_overrides(cls, cstr("__new__")) != 0:
         return null()
     if py_class_init_is_assigned(cls) != 0:
         return null()
@@ -906,14 +990,31 @@ def _plain_class_init(cls):
         ((ptr_to_int(cls) >> 4) & (_PLAIN_CLASS_INIT_ENTRIES - 1)) * _PLAIN_CLASS_INIT_ENTRY_SIZE,
     )
     if ptr_eq(load_ptr(entry, 0), cls) == 0 or load_i32(entry, 8) != epoch:
-        init = _plain_class_init_lookup(cls)
+        made = stack_alloc(8)
+        store_i32(made, 0, 0)
+        init = _plain_class_init_lookup(cls, made)
         store_ptr(entry, 0, null())
         store_i32(entry, 8, epoch)
+        store_i32(entry, 12, load_i32(made, 0))
         store_ptr(entry, 16, init)
         store_ptr(entry, 0, cls)
     if ptr_is_null(load_ptr(entry, 16)) != 0:
         return null()
     return _attr_res_hold(entry)
+
+
+def _inherited_container(cls) -> int:
+    """What _container_class_constructor put into ``made`` for ``cls``, or 0,
+    right after _plain_class_init(cls) answered NULL: the tag alone when a
+    call of ``cls`` runs the container's ``__new__`` and ``__init__``."""
+    table = global_load_ptr("py_plain_class_init_table")
+    if ptr_is_null(table) != 0:
+        return 0
+    entry = ptr_add(
+        table,
+        ((ptr_to_int(cls) >> 4) & (_PLAIN_CLASS_INIT_ENTRIES - 1)) * _PLAIN_CLASS_INIT_ENTRY_SIZE,
+    )
+    return load_i32(entry, 12) if ptr_eq(load_ptr(entry, 0), cls) != 0 else 0
 
 
 def _plain_class_call(slots, tokens, selected) -> int:
@@ -1049,72 +1150,266 @@ def _direct_number_call(roots, sources, method) -> int:
     if ptr_is_null(owner) != 0:
         return 0
     # Neither numeric layout can have the dict or exception base initializer.
-    return _direct_class_init(roots, sources, 1, owner, 0)
+    return _direct_class_init(roots, sources, 1, owner)
+
+
+def _too_many_arguments(name, given: int) -> int:
+    """Raise the TypeError for ``given`` arguments where one is the most."""
+    parts = stack_alloc(3 * C_POINTER_SIZE)
+    store_ptr(parts, 0, name)
+    store_ptr(parts, C_POINTER_SIZE, cstr(" expected at most 1 argument, got "))
+    store_ptr(parts, 2 * C_POINTER_SIZE, _member_decimal(stack_alloc(24), given))
+    _super_raise_message(3, parts, 3)
+    return -1
+
+
+def _direct_container_error(cls, container: int, found) -> int:
+    """The TypeError for arguments that a container's constructor refuses."""
+    given: int = load_i64(found, _CONTAINER_COUNT * C_POINTER_SIZE)
+    named: int = load_i64(found, _CONTAINER_GIVEN * C_POINTER_SIZE)
+    name = cstr("dict")
+    if container == PY_TYPE_LIST:
+        name = cstr("list")
+    elif container == PY_TYPE_TUPLE:
+        name = cstr("tuple")
+    elif container == PY_TYPE_SET:
+        name = cstr("set")
+    if named != 0 and container != PY_TYPE_DICT:
+        parts = stack_alloc(2 * C_POINTER_SIZE)
+        store_ptr(parts, 0, name)
+        store_ptr(parts, C_POINTER_SIZE, cstr("() takes no keyword arguments"))
+        _super_raise_message(3, parts, 2)
+        return -1
+    if container == PY_TYPE_SET:
+        name = load_ptr(cls, PYCLASSOBJECT_NAME_OFFSET)
+    return _too_many_arguments(name, given)
+
+
+def _program_initializes(cls, container: int) -> int:
+    """Whether the first ``__init__`` of a class over ``container`` is not the
+    container's. A tuple has none, so any class of the program can have it."""
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    index: int = 0
+    while index < n_mro:
+        owner = pcc_gc_load_ptr(cls, ptr_add(load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET), index * C_POINTER_SIZE))
+        tag: int = py_builtin_type_class_tag(owner)
+        if tag == container and container != PY_TYPE_TUPLE:
+            return 0
+        if tag == -2 and _inherits_container_method(owner, cstr("__init__")) == 0:
+            return 1
+        index = index + 1
+    return 0
+
+
+# What _direct_container_arguments finds: the slot of the only positional
+# argument or NULL, a dict of keywords or NULL, the numbers of positional
+# arguments and of keywords in the sources, and whether there is any keyword.
+_CONTAINER_ARGUMENT = 0
+_CONTAINER_KEYWORDS = 1
+_CONTAINER_COUNT = 2
+_CONTAINER_NAMED = 3
+_CONTAINER_GIVEN = 4
+_CONTAINER_ARGUMENT_WORDS = 5
+
+
+def _direct_container_arguments(roots, sources, counts: i64, container: int, found) -> int:
+    """Read the arguments of a call for list, tuple, dict or set: 1 or 0 for
+    some or none, or -1 when it refuses them."""
+    count: int = int(counts) & 255
+    named: int = int(counts) >> 8
+    argument = null()
+    keywords = null()
+    if ptr_is_null(sources) == 0:
+        if count != 0:
+            argument = load_ptr(sources, 0)
+    else:
+        keywords = load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE)
+        if ptr_eq(keywords, global_load_ptr("py_None")) != 0:
+            keywords = null()
+        args = load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE)
+        if ptr_is_null(args) == 0:
+            count = py_tuple_len(args)
+            if count != 0:
+                argument = ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET)
+    given: int = 1 if named != 0 or ptr_is_null(keywords) == 0 else 0
+    store_ptr(found, _CONTAINER_ARGUMENT * C_POINTER_SIZE, argument)
+    store_ptr(found, _CONTAINER_KEYWORDS * C_POINTER_SIZE, keywords)
+    store_i64(found, _CONTAINER_COUNT * C_POINTER_SIZE, count)
+    store_i64(found, _CONTAINER_NAMED * C_POINTER_SIZE, named)
+    store_i64(found, _CONTAINER_GIVEN * C_POINTER_SIZE, given)
+    if count > 1 or (given != 0 and container != PY_TYPE_DICT):
+        return -1
+    return 1 if count != 0 or given != 0 else 0
+
+
+def _direct_container_fill(sources, container: int, value, found) -> int:
+    count: int = load_i64(found, _CONTAINER_COUNT * C_POINTER_SIZE)
+    named: int = load_i64(found, _CONTAINER_NAMED * C_POINTER_SIZE)
+    return _container_subclass_fill(
+        container, value, load_ptr(found, _CONTAINER_ARGUMENT * C_POINTER_SIZE),
+        ptr_add(sources, count * C_POINTER_SIZE) if named != 0 else null(), named,
+        load_ptr(found, _CONTAINER_KEYWORDS * C_POINTER_SIZE))
+
+
+def _direct_container_call(roots, sources, counts: i64, container: int) -> int:
+    """Make an instance of a class that _inherited_container names.
+
+    The value waits in the initializer's result slot until the instance in
+    the result slot has it."""
+    cls_slot = ptr_add(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)
+    value_slot = ptr_add(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE)
+    found = stack_alloc(_CONTAINER_ARGUMENT_WORDS * C_POINTER_SIZE)
+    status: int = _direct_container_arguments(roots, sources, counts, container, found)
+    if status < 0 and container == PY_TYPE_TUPLE:
+        # Only tuple refuses arguments before there is an instance.
+        return _direct_container_error(load_ptr(cls_slot, 0), container, found)
+    epoch: int = _class_attr_cache_epoch()
+    if _container_subclass_new(container, cls_slot, load_ptr(found, _CONTAINER_ARGUMENT * C_POINTER_SIZE),
+                               1 if status > 0 else 0, value_slot,
+                               ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)) != 0:
+        return -1
+    if _class_attr_cache_epoch() != epoch and _program_initializes(load_ptr(cls_slot, 0), container) != 0:
+        # The source of a tuple, or a finalizer, gave the class an __init__.
+        pcc_gc_store_root(value_slot, null())
+        return _direct_class_init(roots, sources, counts, load_ptr(cls_slot, 0))
+    if status < 0:
+        return _direct_container_error(load_ptr(cls_slot, 0), container, found)
+    if status == 0 or container == PY_TYPE_TUPLE:
+        return 0
+    return _direct_container_fill(sources, container, load_ptr(value_slot, 0), found)
+
+
+def _direct_container_init(roots, sources, counts: i64, container: int, owner) -> int:
+    """The ``__init__`` of list, dict or set for the instance of ``owner`` in
+    the result slot, which a ``__new__`` of the program returned."""
+    found = stack_alloc(_CONTAINER_ARGUMENT_WORDS * C_POINTER_SIZE)
+    status: int = _direct_container_arguments(roots, sources, counts, container, found)
+    if container == PY_TYPE_LIST:
+        # list leaves the keywords to the __new__ of the program.
+        count: int = load_i64(found, _CONTAINER_COUNT * C_POINTER_SIZE)
+        store_ptr(found, _CONTAINER_KEYWORDS * C_POINTER_SIZE, null())
+        store_i64(found, _CONTAINER_NAMED * C_POINTER_SIZE, 0)
+        store_i64(found, _CONTAINER_GIVEN * C_POINTER_SIZE, 0)
+        status = -1 if count > 1 else count
+    if status < 0:
+        return _direct_container_error(owner, container, found)
+    instance = load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
+    value = py_dict_payload(instance) if container == PY_TYPE_DICT else py_container_subclass_storage(instance, container)
+    if ptr_is_null(value) != 0:
+        return _special_error(cstr("builtin subclass instance has no value"))
+    # The instance keeps the value. A dict only adds to what it has.
+    if container == PY_TYPE_LIST:
+        py_list_clear(value)
+    elif container == PY_TYPE_SET:
+        py_set_clear(value)
+    if py_err_occurred() != 0:
+        return -1
+    return 0 if status == 0 else _direct_container_fill(sources, container, value, found)
+
+
+def _direct_allocator_call(roots, sources, counts: i64, container: int, initializes: int) -> int:
+    """Call the ``__new__`` of a class with _PROGRAM_ALLOCATES once, then
+    initialize its actual result. The binder can decline only before entry."""
+    cls_slot = ptr_add(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)
+    method_slot = ptr_add(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)
+    instance_slot = ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
+    epoch: int = _class_attr_cache_epoch()
+    if _hold_class_function(method_slot, load_ptr(cls_slot, 0), cstr("__new__")) == 0:
+        return 1
+    handled = stack_alloc(8)
+    store_i64(handled, 0, 0)
+    if counts > 255:
+        store_ptr(instance_slot, 0, py_func_try_vector_call_named_roots(
+            load_ptr(method_slot, 0), load_ptr(cls_slot, 0), sources, counts, null(), handled))
+    elif counts > 0:
+        store_ptr(instance_slot, 0, py_func_try_vector_call_method_roots(
+            load_ptr(method_slot, 0), load_ptr(cls_slot, 0), sources, counts, handled))
+    else:
+        store_ptr(instance_slot, 0, py_func_try_vector_call_keywords(
+            load_ptr(method_slot, 0), load_ptr(cls_slot, 0),
+            load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE),
+            load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE), null(), handled))
+    if load_i64(handled, 0) == 0:
+        return 1
+    if ptr_is_null(load_ptr(instance_slot, 0)) != 0:
+        return _special_error(cstr("class __new__ returned NULL without setting an exception"))
+    if pcc_gc_publish_owned_root(instance_slot) != 0 or py_err_occurred() != 0:
+        return -1
+    pcc_gc_store_root(method_slot, null())
+    owner = _constructed_class(load_ptr(instance_slot, 0), load_ptr(cls_slot, 0))
+    if ptr_is_null(owner) != 0:
+        return 0
+    if ptr_eq(owner, load_ptr(cls_slot, 0)) == 0 or _class_attr_cache_epoch() != epoch:
+        initializes = _program_initializes(owner, container)
+    if initializes != 0:
+        return _direct_class_init(roots, sources, counts, owner)
+    return 0 if container == PY_TYPE_TUPLE else _direct_container_init(roots, sources, counts, container, owner)
 
 
 def _direct_class_call(roots, sources, counts: i64) -> int:
     """Construct and initialize once over the owning roots of `_direct_call`."""
     store_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE,
               _plain_class_init(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
-    container: int = 0
     if ptr_is_null(load_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)) != 0:
         cls = load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)
+        container: int = _inherited_container(cls)
+        if container >= _PROGRAM_ALLOCATES:
+            return _direct_allocator_call(roots, sources, counts, container & (_PROGRAM_ALLOCATES - 1),
+                                          container & _PROGRAM_INITIALIZES)
+        if container != 0:
+            return _direct_container_call(roots, sources, counts, container)
         if counts == 1:
-            flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
-            if (flags & (PY_FLAG_IMMORTAL | PY_FLAG_CLASS_DICT_SUBCLASS
-                         | _EXCEPTION_SUBCLASS_CLASS_FLAG | _STRUCTSEQ_CLASS_FLAG)) == 0:
-                if (flags & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS) != 0:
-                    container = _container_constructor_base(cls, load_ptr(load_ptr(sources, 0), 0))
-                else:
-                    method = _number_constructor(cls)
-                    if (ptr_is_null(method) == 0
-                            and ptr_is_null(load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)) == 0):
-                        return _direct_number_call(roots, sources, method)
-        if container == 0:
-            return _direct_sentinel(roots, sources, counts)
+            if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
+                    & (PY_FLAG_IMMORTAL | PY_FLAG_CLASS_DICT_SUBCLASS | PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS
+                       | _EXCEPTION_SUBCLASS_CLASS_FLAG | _STRUCTSEQ_CLASS_FLAG)) == 0:
+                method = _number_constructor(cls)
+                if (ptr_is_null(method) == 0
+                        and ptr_is_null(load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)) == 0):
+                    return _direct_number_call(roots, sources, method)
+        return _direct_sentinel(roots, sources, counts)
     store_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE,
               py_instance_new(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
     if ptr_is_null(load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("py_instance_new returned NULL without setting an exception"))
-    owner = null()
-    if container != 0:
-        owner = load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)
-    return _direct_class_init(roots, sources, counts, owner, container)
+    return _direct_class_init(roots, sources, counts, null())
 
 
-def _direct_class_init(roots, sources, counts: i64, owner, container: int) -> int:
+def _hold_class_function(slot, cls, name) -> int:
+    """Put the function that ``cls`` has for ``name`` in its method table into
+    an empty root: 1, or 0 when it has none.
+
+    A __new__ was admitted on the sole-carrier path, but arbitrary allocator
+    code may have since started another mutator. The method-table lookup
+    borrows its value. Re-admit the fast path now, or retain that value under
+    the same graph lease as the table's namespace writers. The slot is empty,
+    so this store does not release a displaced callable. No Python call under
+    lease.
+    """
+    guarded: int = 0
+    if pcc_gc_counts_alone() == 0:
+        pcc_py_gc_minor_graph_lock()
+        guarded = 1
+    function = py_class_lookup(cls, name)
+    usable: int = 0
+    if (ptr_is_null(function) == 0 and is_tagged_int(function) == 0
+            and load_i32(function, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC):
+        pcc_gc_store_root(slot, function)
+        usable = 1
+    if guarded != 0:
+        pcc_py_gc_minor_graph_unlock()
+    return usable
+
+
+def _direct_class_init(roots, sources, counts: i64, owner) -> int:
     """Use the chosen plain initializer, or look it up on the class just constructed."""
     init_slot = ptr_add(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)
     instance_slot = ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
     returned_slot = ptr_add(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE)
     if ptr_is_null(owner) == 0:
         if py_class_init_is_assigned(owner) != 0:
-            return _direct_assigned_init(roots, sources, owner)
-        # A numeric __new__ was admitted on the sole-carrier path, but
-        # arbitrary allocator code may have since started another mutator.
-        # The numeric layout's __init__ method-table lookup borrows its
-        # value. Re-admit the fast path now, or retain that value under the
-        # same graph lease as the table's namespace writers. The slot is
-        # empty (the allocator owner was already returned), so this store
-        # does not release a displaced callable. No Python call under lease.
-        guarded: int = 0
-        if container == 0 and pcc_gc_counts_alone() == 0:
-            pcc_py_gc_minor_graph_lock()
-            guarded = 1
-        init = py_class_lookup(owner, cstr("__init__"))
-        usable: int = 0
-        if (ptr_is_null(init) == 0 and is_tagged_int(init) == 0
-                and load_i32(init, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC):
-            pcc_gc_store_root(init_slot, init)
-            usable = 1
-        if guarded != 0:
-            pcc_py_gc_minor_graph_unlock()
-        if usable == 0:
+            return _direct_assigned_init(roots, sources, counts, owner)
+        if _hold_class_function(init_slot, owner, cstr("__init__")) == 0:
             return -1 if py_err_occurred() != 0 else 0
-    if container != 0:
-        status: int = _container_init_root(container, init_slot, instance_slot, load_ptr(sources, 0))
-        if status <= 0:
-            return status
     if counts > 255:
         py_obj_call_keywords_borrowed_roots(init_slot, instance_slot, sources, counts, returned_slot, null())
     elif counts > 0:
@@ -1133,17 +1428,38 @@ def _direct_class_init(roots, sources, counts: i64, owner, container: int) -> in
     return 0
 
 
-def _direct_assigned_init(roots, sources, owner) -> int:
-    """`_direct_class_init` with one argument for an ``__init__`` that
-    py_class_init_is_assigned names."""
-    args = py_tuple_new(1)
-    if ptr_is_null(args) != 0:
-        return -1
-    pcc_gc_store_root(ptr_add(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE), args)
-    py_decref(args)
-    args = load_ptr(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE)
-    py_tuple_set_item(args, 0, load_ptr(load_ptr(sources, 0), 0))
-    return py_class_assigned_init(load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE), owner, args, null())
+def _direct_assigned_init(roots, sources, counts: i64, owner) -> int:
+    """`_direct_class_init` for an ``__init__`` that py_class_init_is_assigned
+    names, which takes a tuple and a dict."""
+    args_slot = ptr_add(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE)
+    keywords_slot = ptr_add(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE)
+    if ptr_is_null(sources) == 0:
+        count: int = int(counts) & 255
+        named: int = int(counts) >> 8
+        args = py_tuple_new(count)
+        if ptr_is_null(args) != 0:
+            return -1
+        pcc_gc_store_root(args_slot, args)
+        py_decref(args)
+        index: int = 0
+        while index < count:
+            py_tuple_set_item(load_ptr(args_slot, 0), index, load_ptr(load_ptr(sources, index * C_POINTER_SIZE), 0))
+            index = index + 1
+        if named != 0:
+            keywords = py_dict_new()
+            if ptr_is_null(keywords) != 0:
+                return -1
+            pcc_gc_store_root(keywords_slot, keywords)
+            py_decref(keywords)
+            index = 0
+            while index < named and py_err_occurred() == 0:
+                py_dict_set(load_ptr(keywords_slot, 0), load_ptr(sources, (count + named + index) * C_POINTER_SIZE),
+                            load_ptr(load_ptr(sources, (count + index) * C_POINTER_SIZE), 0))
+                index = index + 1
+            if py_err_occurred() != 0:
+                return -1
+    return py_class_assigned_init(load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE), owner,
+                                  load_ptr(args_slot, 0), load_ptr(keywords_slot, 0))
 
 
 def _instance_call_function(value):
@@ -1590,13 +1906,30 @@ def _builtin_part_answers_locked(cls, name, slot) -> int:
     return 0
 
 
-def _instance_builtin_part(o, cls):
-    """The int, str, dict, ... (borrowed) that an instance of a builtin's
-    subclass keeps; NULL for another instance, and before the first use."""
+def _instance_stored_part(o, cls):
+    """What _instance_builtin_part answers with, but NULL for a list, dict or
+    set that has not been used yet."""
     slot = _instance_builtin_payload_slot(o, cls)
     if ptr_is_null(slot) != 0:
         return null()
     return pcc_gc_load_ptr(o, slot)
+
+
+def _instance_builtin_part(o, cls):
+    """The int, str, dict, ... (borrowed) that an instance of a builtin's
+    subclass keeps; NULL for another instance. An empty list, dict or set is
+    made on its first use, which can be this one."""
+    part = _instance_stored_part(o, cls)
+    if ptr_is_null(part) == 0:
+        return part
+    flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (flags & PY_FLAG_CLASS_DICT_SUBCLASS) != 0:
+        return py_dict_payload(o)
+    if (flags & PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS) != 0:
+        part = py_container_subclass_storage(o, PY_TYPE_LIST)
+        if ptr_is_null(part) != 0 and py_err_occurred() == 0:
+            part = py_container_subclass_storage(o, PY_TYPE_SET)
+    return part
 
 
 @c_abi_export("pcc_class_special_selection")
@@ -3329,14 +3662,11 @@ _TUPLE_NEW_ARGS = 2
 _TUPLE_NEW_KWARGS = 3
 _TUPLE_NEW_PAYLOAD = 4
 _TUPLE_NEW_SOURCE = 5
-_TUPLE_NEW_ITERATOR = 6
-_TUPLE_NEW_ITEMS = 7
-_TUPLE_NEW_ITEM = 8
-_TUPLE_NEW_ERROR = 9
 _TUPLE_NEW_INITIALIZER = 10
 _TUPLE_NEW_RESULT = 12
 define_global_i32("pcc_tuple_new_borrowed_map", -3)
 define_global_i32("pcc_tuple_new_result_map", 1)
+define_global_i32("pcc_tuple_new_made_map", 2)
 
 
 def _tuple_new_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
@@ -3356,41 +3686,7 @@ def _tuple_new_collect(slots, tokens) -> int:
             # immutable owner. Subclass inputs take the ordinary iterator path.
             return _special_copy(slots, tokens, _TUPLE_NEW_PAYLOAD,
                 ptr_add(slots, _TUPLE_NEW_SOURCE * C_POINTER_SIZE), 0)
-    store_ptr(slots, _TUPLE_NEW_ITERATOR * C_POINTER_SIZE, py_obj_iter(source))
-    if _special_adopt(slots, tokens, _TUPLE_NEW_ITERATOR) != 0:
-        return -1
-    if ptr_is_null(load_ptr(slots, _TUPLE_NEW_ITERATOR * C_POINTER_SIZE)) != 0:
-        return _special_error(cstr("tuple input did not produce an iterator"))
-    store_ptr(slots, _TUPLE_NEW_ITEMS * C_POINTER_SIZE, py_list_new(0))
-    if _special_adopt(slots, tokens, _TUPLE_NEW_ITEMS) != 0:
-        return -1
-    if ptr_is_null(load_ptr(slots, _TUPLE_NEW_ITEMS * C_POINTER_SIZE)) != 0:
-        return _special_error(cstr("tuple accumulation allocation failed"))
-    while True:
-        store_ptr(slots, _TUPLE_NEW_ITEM * C_POINTER_SIZE,
-            py_obj_iter_next(load_ptr(slots, _TUPLE_NEW_ITERATOR * C_POINTER_SIZE)))
-        if _special_adopt(slots, tokens, _TUPLE_NEW_ITEM) != 0:
-            return -1
-        if ptr_is_null(load_ptr(slots, _TUPLE_NEW_ITEM * C_POINTER_SIZE)) != 0:
-            if py_err_occurred() != 0:
-                # Move TLS ownership before builtin-class lookup can park.
-                # A raw py_current_exception() argument would otherwise span
-                # that lookup without owning the movable exception.
-                py_tls_exc_swap_slot(ptr_add(slots, _TUPLE_NEW_ERROR * C_POINTER_SIZE))
-                if _special_adopt(slots, tokens, _TUPLE_NEW_ERROR) != 0:
-                    return -1
-                if py_exc_matches(load_ptr(slots, _TUPLE_NEW_ERROR * C_POINTER_SIZE), py_exc_builtin_class(8)) == 0:
-                    py_raise(load_ptr(slots, _TUPLE_NEW_ERROR * C_POINTER_SIZE))
-                    return -1
-                _special_drop(slots, tokens, _TUPLE_NEW_ERROR)
-            break
-        py_list_append(load_ptr(slots, _TUPLE_NEW_ITEMS * C_POINTER_SIZE),
-            load_ptr(slots, _TUPLE_NEW_ITEM * C_POINTER_SIZE))
-        if py_err_occurred() != 0:
-            return -1
-        _special_drop(slots, tokens, _TUPLE_NEW_ITEM)
-    store_ptr(slots, _TUPLE_NEW_PAYLOAD * C_POINTER_SIZE,
-        py_tuple_from_list(load_ptr(slots, _TUPLE_NEW_ITEMS * C_POINTER_SIZE)))
+    store_ptr(slots, _TUPLE_NEW_PAYLOAD * C_POINTER_SIZE, py_tuple_from_object(source))
     if _special_adopt(slots, tokens, _TUPLE_NEW_PAYLOAD) != 0:
         return -1
     if ptr_is_null(load_ptr(slots, _TUPLE_NEW_PAYLOAD * C_POINTER_SIZE)) != 0:
@@ -3445,8 +3741,7 @@ def _tuple_new_body(slots, tokens) -> int:
                 return -1
             _special_drop(slots, tokens, _TUPLE_NEW_INITIALIZER)
     if nargs > 1:
-        py_raise_owned(py_exc_new(3, cstr("tuple expected at most 1 argument")))
-        return -1
+        return _too_many_arguments(cstr("tuple"), nargs)
     if nargs == 0:
         store_ptr(slots, _TUPLE_NEW_PAYLOAD * C_POINTER_SIZE, py_tuple_new(0))
         if _special_adopt(slots, tokens, _TUPLE_NEW_PAYLOAD) != 0:
@@ -3478,6 +3773,50 @@ def _tuple_new_body(slots, tokens) -> int:
     return -1 if py_err_occurred() != 0 else 0
 
 
+def _tuple_new_is_plain(cls, args, kwargs) -> int:
+    """Whether ``tuple.__new__(cls, *args, **kwargs)`` has nothing to refuse
+    and makes an instance of a subclass."""
+    if py_err_occurred() != 0 or not _ptr_is_class(cls) or py_class_is_tuple_subclass(cls) == 0:
+        return 0
+    if _class_is_structseq(cls) or py_builtin_type_class_tag(cls) == PY_TYPE_TUPLE:
+        return 0
+    if ptr_is_null(args) == 0:
+        if is_tagged_int(args) != 0 or load_i32(args, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_TUPLE:
+            return 0
+        if py_tuple_len(args) > 1:
+            return 0
+    if ptr_is_null(kwargs) != 0 or ptr_eq(kwargs, global_load_ptr("py_None")) != 0:
+        return 1
+    if is_tagged_int(kwargs) != 0 or load_i32(kwargs, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_DICT:
+        return 0
+    return 1 if py_dict_len(kwargs) == 0 else 0
+
+
+def _tuple_new_plain(borrowed):
+    """`py_tuple_subclass_new` where _tuple_new_is_plain: the slots of the
+    caller hold the class and the arguments."""
+    made = stack_alloc(2 * C_POINTER_SIZE)
+    memset(made, 0, 2 * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_tuple_new_made_map"), made)
+    args = load_ptr(borrowed, C_POINTER_SIZE)
+    argument = null()
+    if ptr_is_null(args) == 0 and py_tuple_len(args) != 0:
+        argument = ptr_add(args, PYTUPLEOBJECT_ITEMS_OFFSET)
+    _container_subclass_new(PY_TYPE_TUPLE, borrowed, argument, 1, made, ptr_add(made, C_POINTER_SIZE))
+    # The instance shares its value, and without one there is an exception
+    # that no finalizer of a value may see.
+    error = stack_alloc(C_POINTER_SIZE)
+    store_ptr(error, 0, null())
+    if ptr_is_null(load_ptr(made, C_POINTER_SIZE)) != 0:
+        py_tls_exc_swap_slot(error)
+    pcc_gc_store_root(made, null())
+    if ptr_is_null(load_ptr(error, 0)) == 0:
+        py_clear_exception()
+        py_tls_exc_swap_slot(error)
+    pcc_gc_frame_leave(made)
+    return pcc_gc_take_slot(ptr_add(made, C_POINTER_SIZE))
+
+
 @c_abi_export("py_tuple_subclass_new")
 def py_tuple_subclass_new(cls, args, kwargs):
     borrowed = stack_alloc(3 * C_POINTER_SIZE)
@@ -3485,6 +3824,10 @@ def py_tuple_subclass_new(cls, args, kwargs):
     store_ptr(borrowed, C_POINTER_SIZE, args)
     store_ptr(borrowed, 2 * C_POINTER_SIZE, kwargs)
     pcc_gc_frame_enter(global_addr("pcc_tuple_new_borrowed_map"), borrowed)
+    if _tuple_new_is_plain(cls, args, kwargs) != 0:
+        made = _tuple_new_plain(borrowed)
+        pcc_gc_frame_leave(borrowed)
+        return made
     output = stack_alloc(C_POINTER_SIZE)
     store_ptr(output, 0, null())
     pcc_gc_frame_enter(global_addr("pcc_tuple_new_result_map"), output)
@@ -4680,7 +5023,7 @@ def _namedtuple_source(source, make, expected, fields):
     result = null()
     pcc_py_gc_minor_graph_lock()
     if _tuple_method_operation_locked(load_ptr(entry, 16)) == 2:
-        payload = _instance_builtin_part(source, cls)
+        payload = _instance_stored_part(source, cls)
         if (_ptr_can_have_header(payload) and load_i32(payload, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_TUPLE
                 and py_tuple_len(payload) == py_tuple_len(fields)):
             py_incref(payload)

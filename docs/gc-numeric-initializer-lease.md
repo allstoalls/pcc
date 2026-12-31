@@ -8,8 +8,9 @@ attribute may replace its pointer, and appending a new method can reallocate
 the table under the graph lease. The old source did not establish the
 reader's lifetime boundary after the callback.
 
-For the selected non-container numeric path, `_direct_class_init` now
-rechecks `pcc_gc_counts_alone()` after allocator return. The sole-carrier
+For every class whose allocator ran, `_hold_class_function`, which
+`_direct_class_init` calls, now rechecks `pcc_gc_counts_alone()` after
+allocator return. The sole-carrier
 path still needs no extra lock. Otherwise a graph lease spans the borrowed
 lookup, type check and retaining store into the registered, empty init
 slot. The method alias writers already own that same graph lease. The

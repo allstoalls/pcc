@@ -65,7 +65,8 @@ def test_splats_and_lists_keep_streaming_lowering(expression):
     assert _calls(body, "py_list_new")
     assert not _calls(body, "py_tuple_set_item")
     if expression.startswith("("):
-        assert _calls(body, "py_list_extend_items")
+        # As in CPython, a display asks the source for its length.
+        assert _calls(body, "py_list_extend") and not _calls(body, "py_list_extend_items")
         assert _calls(body, "py_tuple_from_list")
     else:
         assert len(_calls(body, "py_list_append")) == 2

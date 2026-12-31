@@ -2,7 +2,7 @@
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PY_TYPE_DICT, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_STR, PY_TYPE_TUPLE
+from pcc.runtime.py.py_abi_constants import DICTENTRY_KEY_OFFSET, DICTENTRY_SIZE, PYDICTOBJECT_ENTRIES_OFFSET, PYDICTOBJECT_ENTRIES_USED_OFFSET, PY_TYPE_DICT, PY_TYPE_INSTANCE, PY_TYPE_INT, PY_TYPE_LIST, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START
 
 from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import cstr, global_load_ptr, is_tagged_int, load_i32, load_i64, load_ptr, memset, null, ptr_add, ptr_eq, ptr_is_null, stack_alloc, store_i64, store_ptr, strlen
@@ -50,6 +50,7 @@ py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
 py_obj_call = extern("py_obj_call", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_inherited_operand = extern("py_inherited_operand", (c_ptr, c_ptr, c_int64), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -545,6 +546,13 @@ def py_call_merge_kwargs_for_call(base_kwargs, star_kwargs, callable_obj):
     later operands still execute. A non-mapping operand stops evaluation with
     CPython 3.15's unqualified diagnostic. NEW reference, NULL on failure.
     """
+    # A dict subclass that iterates as dict does gives the items that it
+    # keeps, whatever its keys and __getitem__ do.
+    tag: int = _type_of(star_kwargs)
+    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
+        kept = py_inherited_operand(star_kwargs, cstr("__iter__"), 0)
+        if ptr_is_null(kept) == 0 and _type_of(kept) == PY_TYPE_DICT:
+            star_kwargs = kept
     # The first exact dict has no preceding keywords to collide with.
     # Copy its entries and cached hashes as one snapshot. Keep non-string
     # keys until binding, after the remaining operands have been evaluated.

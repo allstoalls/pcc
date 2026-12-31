@@ -77,6 +77,7 @@ py_list_repeat = extern("py_list_repeat", (c_ptr, c_int64), c_ptr)
 py_tuple_repeat = extern("py_tuple_repeat", (c_ptr, c_int64), c_ptr)
 py_str_len = extern("py_str_len", (c_ptr,), c_int64)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_unchanged = extern("py_str_unchanged", (c_ptr,), c_ptr)
 py_bytes_new = extern("py_bytes_new", (c_ptr, c_int64), c_ptr)
 py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
 py_bytearray_from_obj = extern("py_bytearray_from_obj", (c_ptr,), c_ptr)
@@ -144,6 +145,11 @@ def _mul_text(output, source, tag: int, count: int) -> int:
     if count < 0:
         count = 0
     if count == 1 or length == 0:
+        if tag == PY_TYPE_STR:
+            store_ptr(output, 0, py_str_unchanged(source))
+            if ptr_is_null(load_ptr(output, 0)) != 0:
+                return _mul_error(7, cstr("multiplication returned NULL without an exception"))
+            return 0
         py_incref(source)
         store_ptr(output, 0, source)
         return 0

@@ -9,7 +9,7 @@ of the new edge, its publication under the lock, and the one displaced
 owner's release (terminal/user-code finish after unlocking). Counts of
 other owners, object/slot identity, and platform lock exclusion are
 premises; arbitrary third-party references and invalid layouts are not
-claimed here. The source-bound seven writer routines cover creation/copy
+claimed here. The source-bound writer routines cover creation/copy
 of builtin payloads; not every instance writer or reader.
 """
 from __future__ import annotations

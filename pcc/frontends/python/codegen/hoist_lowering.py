@@ -6,7 +6,7 @@ import os
 import sys
 from dataclasses import replace as _replace
 
-from pcc.frontends.python.py_ast import Arg, Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, Break, Call, ClassDef, Compare, Continue, Delete, DictExpr, DynType, ExprStmt, For, FuncDef, Global, If, IfExpr, Import, ImportFrom, IntLit, IntType, Lambda, ListExpr, ListType, Name, Nonlocal, Pass, Raise, Return, Slice, StrLit, StrType, Subscript, Try, TupleExpr, UnaryOp, While, With
+from pcc.frontends.python.py_ast import Arg, Assign, Attr, AugAssign, BinOp, BoolExpr, BoolLit, BoolType, Break, Call, ClassDef, Compare, Continue, Delete, DictExpr, DynType, ExprStmt, For, FuncDef, Global, If, IfExpr, Import, ImportFrom, IntLit, IntType, Lambda, ListExpr, ListType, Name, NoneLit, Nonlocal, Pass, Raise, Return, Slice, StrLit, StrType, Subscript, Try, TupleExpr, UnaryOp, While, With
 
 _Assign = Assign
 _Attr = Attr
@@ -537,9 +537,43 @@ def _hoist_add_capture_params(method, cap_names):
     return _replace(method, args=method.args + cap_args)
 
 
+def class_cell_method(host, class_name, method, class_cell):
+    """``method``, made after the hoisting for a class statement of a function,
+    with the class's ``__class__`` cell as its capture."""
+    method = _hoist_add_capture_params(
+        _replace(method, body=_hoist_class_cell_reads(method.body)), ("__class__",))
+    key = local_method_capture_key(class_name, method)
+    host._hoisted_method_capture_params[key] = (("__class__",), (class_cell,))
+    host._hoisted_capture_cells[key] = ("__class__",)
+    return method
+
+
+def _hoist_hash_reads_class(cd):
+    """Whether the ``__hash__`` that a dataclass gets may read the class: a
+    field says ``hash=`` with an expression that the class body evaluates, or
+    a base may have such a field."""
+    found = False
+    for decorator in cd.decorators:
+        called = decorator.func if isinstance(decorator, _Call) else decorator
+        if isinstance(called, _Name):
+            found = found or called.ident == "dataclass"
+        elif isinstance(called, _Attr):
+            found = found or called.name == "dataclass"
+    if not found:
+        return False
+    if cd.bases:
+        return True
+    for member in cd.body:
+        if isinstance(member, _Assign) and isinstance(member.value, _Call):
+            for option, value in member.value.kwargs:
+                if option == "hash" and not isinstance(value, (BoolLit, NoneLit)):
+                    return True
+    return False
+
+
 def _hoist_class_cell_name(cd, hoist_name, scope_names):
     """A fresh enclosing local for the class's ``__class__`` cell, or ""."""
-    needed = False
+    needed = _hoist_hash_reads_class(cd)
     for member in cd.body:
         if isinstance(member, _FuncDef) and _hoist_uses_class_cell(member.body):
             needed = True

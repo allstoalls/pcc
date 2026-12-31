@@ -1054,9 +1054,8 @@ def test_vthread_callback_args_tuple_is_traced_across_each_later_operand() -> No
     assert "(container_root, value_root)" in builder
     assert "self._release_rooted_pcc_lifetimes((value_root,))" in builder
     assert 'self.runtime["pcc_gc_pin"]' not in builder
-    assert 'operation = "py_list_extend_items" if is_splat else "py_list_append"' in (
-        builder
-    )
+    assert 'splat_operation = "py_list_extend_items" if len(args) == 1 else "py_list_extend"' in builder
+    assert 'operation = splat_operation if is_splat else "py_list_append"' in builder
     assert 'self.runtime["py_tuple_from_list"]' in builder
     assert "(container_root, tuple_root)" in builder
 

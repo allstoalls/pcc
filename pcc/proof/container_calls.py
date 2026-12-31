@@ -7,7 +7,8 @@ Their kernels are 1 through 4. List and set clear are 5 and 6. The trace
 retains argument identities and order. Its interpreter includes mutations,
 iteration, hashing and termination on the first exception.
 
-`initialized` covers the checked one-iterable constructor. A frozen
+`initialized` covers the checked one-iterable initializer, and
+`rooted_constructor` the call of a class that inherits it. A frozen
 receiver, wrong arity or any keyword takes the original call. Selection
 of user overrides remains the outer caller's job.
 """
@@ -15,8 +16,8 @@ of user overrides remains the outer caller's job.
 from __future__ import annotations
 
 from pcc.proof.lists import append, append_assoc, append_nil, length, length_append
-from pcc.proof.prelude import And, Both, Eq, Refl, sym, trans
-from pcc.proof.runtime import Bool, Fn, Nat, rewrite
+from pcc.proof.prelude import And, Both, Eq, Refl, absurd, sym, trans
+from pcc.proof.runtime import Bool, Fn, Nat, Pi, linear, rewrite
 
 
 def bound(is_set: Bool, bulk: Bool, args: list[Nat]) -> list[tuple[Nat, list[Nat]]]:
@@ -82,12 +83,17 @@ def same_initialization(is_set: Bool, value: Nat,
     return rewrite(same_call(is_set, True, [value]), Refl())
 
 
-# Construction starts after argument evaluation. The guards establish
-# the inherited allocator of a direct mutable subclass. Event 7 allocates
-# that class. An empty result means failure. Event 8 selects the initializer
-# on the new instance, after allocation. Its decision can depend on that
-# instance. Event 9 invokes a replacement with both original identities.
-# The subsequent storage events operate on the instance selected by 8.
+# Construction starts after argument evaluation. The class was looked at
+# before, and inherits both methods of a mutable container. Event 7
+# allocates it with an empty container. An empty result means failure. Event 8
+# selects the initializer on the new instance. Its decision can depend on
+# that instance. Event 9 invokes a replacement with both original
+# identities. The subsequent storage events operate on the new container.
+#
+# The runtime asks again only when some class has changed since it looked,
+# and it does not clear the container that nobody has seen. `kept`: a class
+# that has not changed still inherits. `quiet`: a selection by itself is not
+# observable. `fresh`: neither is a clear of a new container.
 
 
 def packed_constructor(is_set: Bool, cls: Nat, args: list[Nat], made: list[Nat],
@@ -103,33 +109,43 @@ def packed_constructor(is_set: Bool, cls: Nat, args: list[Nat], made: list[Nat],
             return [(7, [cls]), resolve, (9, [obj, *args])]
 
 
-def rooted_constructor(is_set: Bool, cls: Nat, value: Nat, made: list[Nat],
+def rooted_constructor(is_set: Bool, cls: Nat, value: Nat, made: list[Nat], changed: Bool,
                        inherited: Fn[Nat, Bool]) -> list[tuple[Nat, list[Nat]]]:
     allocate = (7, [cls])
     match made:
         case []:
             return [allocate]
         case [obj, *_]:
-            if inherited(obj):
-                return [allocate, (8, [obj]), *initialized(is_set, value)]
-            return [allocate, (8, [obj]), (9, [obj, value])]
+            if inherited(obj) or not changed:
+                return [allocate, *kernel(is_set, True, [value])]
+            return [allocate, (9, [obj, value])]
 
 
-def same_constructor(is_set: Bool, cls: Nat, value: Nat, made: list[Nat],
+def same_constructor(is_set: Bool, cls: Nat, value: Nat, made: list[Nat], changed: Bool,
                      inherited: Fn[Nat, Bool],
-                     observe: Fn[list[tuple[Nat, list[Nat]]], list[Nat]]) -> Eq[
-    observe(rooted_constructor(is_set, cls, value, made, inherited)),
-    observe(packed_constructor(is_set, cls, [value], made, inherited))
+                     observe: Fn[list[tuple[Nat, list[Nat]]], list[Nat]],
+                     kept: Pi[Nat, lambda obj: Eq[inherited(obj) or changed, True]],
+                     quiet: Pi[Nat, lambda obj: Pi[list[tuple[Nat, list[Nat]]], lambda rest: Eq[
+                         observe([(7, [cls]), (8, [obj]), *rest]), observe([(7, [cls]), *rest])]]],
+                     fresh: Pi[list[tuple[Nat, list[Nat]]], lambda rest: Eq[
+                         observe([(7, [cls]), (6 if is_set else 5, []), *rest]), observe([(7, [cls]), *rest])]]) -> Eq[
+    observe(packed_constructor(is_set, cls, [value], made, inherited)),
+    observe(rooted_constructor(is_set, cls, value, made, changed, inherited))
 ]:
     match made:
         case []:
             return Refl()
         case [obj, *_]:
-            match inherited(obj):
-                case True:
-                    return rewrite(same_call(is_set, True, [value]), Refl())
-                case False:
-                    return Refl()
+            still: Eq[inherited(obj) or changed, True] = kept(obj)
+            match inherited(obj), changed:
+                case (True, _):
+                    called: list[tuple[Nat, list[Nat]]] = bound(is_set, True, [value])
+                    return rewrite(same_call(is_set, True, [value]), trans(
+                        quiet(obj)([(6 if is_set else 5, []), *called]), fresh(called)))
+                case (False, True):
+                    return quiet(obj)([(9, [obj, value])])
+                case (False, False):
+                    return absurd(linear(still))
 
 
 # The list kernel copies from the finite original span while holding the

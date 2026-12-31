@@ -200,6 +200,7 @@ class _ConstructorModel:
                     py_err_occurred=lambda: int(self.pending is not None),
                     py_set_new=self.new, py_set_update=self.update,
                     # Sources of plain keys take a way of their own.
+                    _set_of_source=lambda source: source,
                     _set_of_plain=lambda _source: None,
                     _set_of_range=lambda _source: None,
                     _set_call_error=error,

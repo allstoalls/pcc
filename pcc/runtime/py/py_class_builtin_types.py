@@ -194,6 +194,14 @@ py_slot_wrapper_arity_error = extern("py_slot_wrapper_arity_error", (c_ptr, c_pt
 py_list_copy = extern("py_list_copy", (c_ptr,), c_ptr)
 py_list_clear = extern("py_list_clear", (c_ptr,), c_void)
 py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
+py_list_new = extern("py_list_new", (c_int64,), c_ptr)
+py_set_new = extern("py_set_new", (), c_ptr)
+py_set_update = extern("py_set_update", (c_ptr, c_ptr), c_void)
+py_dict_set = extern("py_dict_set", (c_ptr, c_ptr, c_ptr), c_void)
+py_dict_update_object = extern("py_dict_update_object", (c_ptr, c_ptr), c_int64)
+py_tuple_from_object = extern("py_tuple_from_object", (c_ptr,), c_ptr)
+py_inherited_operand = extern("py_inherited_operand", (c_ptr, c_ptr, c_int64), c_ptr)
+py_call_validate_kwargs = extern("py_call_validate_kwargs", (c_ptr,), c_int64)
 
 # ---- slice.indices -----------------------------------------------------------
 py_slice_index_i64 = extern("py_slice_index_i64", (c_ptr, c_int64), c_int64)
@@ -1157,6 +1165,72 @@ def _instance_with_payload(cls, value):
             return null()
         pcc_gc_store_field_ptr(instance, slot, value)
     return instance
+
+
+@c_abi_export("pcc_container_subclass_new")
+def _container_subclass_new(container: int, cls_slot, argument, given: int, value_slot, instance_slot) -> int:
+    """What the ``__new__`` of list, tuple, dict or set does for a subclass
+    that inherits it: 0, or -1 with an exception.
+
+    ``argument`` is the slot of the only positional argument, or NULL, and
+    ``given`` whether there is any argument. The caller owns them and the two
+    registered empty roots that get the value and the instance. A tuple is
+    complete here. A list, dict or set is still empty, and it gets its value
+    now only when there is something to put into it.
+    """
+    if container != PY_TYPE_TUPLE and given == 0:
+        # An empty list, dict or set is made on its first use.
+        store_ptr(instance_slot, 0, py_instance_new(load_ptr(cls_slot, 0)))
+    else:
+        if container == PY_TYPE_TUPLE:
+            if ptr_is_null(argument) != 0:
+                store_ptr(value_slot, 0, py_tuple_new(0))
+            else:
+                # The tuple that an instance keeps can serve another one.
+                source = load_ptr(argument, 0)
+                kept = py_inherited_operand(source, cstr("__iter__"), 0)
+                store_ptr(value_slot, 0, py_tuple_from_object(source if ptr_is_null(kept) != 0 else kept))
+        elif container == PY_TYPE_LIST:
+            store_ptr(value_slot, 0, py_list_new(0))
+        elif container == PY_TYPE_DICT:
+            store_ptr(value_slot, 0, py_dict_new())
+        else:
+            store_ptr(value_slot, 0, py_set_new())
+        if ptr_is_null(load_ptr(value_slot, 0)) != 0:
+            return _special_error(cstr("builtin subclass value failed without an exception"))
+        store_ptr(instance_slot, 0, _instance_with_payload(load_ptr(cls_slot, 0), load_ptr(value_slot, 0)))
+    if ptr_is_null(load_ptr(instance_slot, 0)) != 0:
+        return _special_error(cstr("builtin subclass allocation failed without an exception"))
+    return 0
+
+
+@c_abi_export("pcc_container_subclass_fill")
+def _container_subclass_fill(container: int, value, argument, named_sources, named: int, keywords) -> int:
+    """What the ``__init__`` of list, dict or set does with the empty value
+    of a new instance: 0, or -1 with an exception. The finalizer of the class
+    sees what is in it until then.
+
+    ``named_sources`` has the slots of ``named`` keyword values and then their
+    names, and ``keywords`` is NULL or a dict of them: only dict takes any.
+    The caller owns all of them.
+    """
+    if ptr_is_null(argument) == 0:
+        if container == PY_TYPE_LIST:
+            py_list_extend(value, load_ptr(argument, 0))
+        elif container == PY_TYPE_SET:
+            py_set_update(value, load_ptr(argument, 0))
+        elif py_dict_update_object(value, load_ptr(argument, 0)) != 0:
+            return -1
+    index: int = 0
+    while index < named and py_err_occurred() == 0:
+        py_dict_set(value, load_ptr(named_sources, (named + index) * C_POINTER_SIZE),
+                    load_ptr(load_ptr(named_sources, index * C_POINTER_SIZE), 0))
+        index = index + 1
+    if ptr_is_null(keywords) == 0 and py_err_occurred() == 0:
+        if py_call_validate_kwargs(keywords) != 0:
+            return -1
+        return py_dict_update_object(value, keywords)
+    return -1 if py_err_occurred() != 0 else 0
 
 
 @c_abi_export("py_namedtuple_wrap")

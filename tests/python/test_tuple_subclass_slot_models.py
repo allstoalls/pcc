@@ -23,6 +23,11 @@ class TupleMemory(Memory):
             'c_abi_export':lambda _:lambda f:f, 'strlen':len,
             # Other threads run, so each maker takes the lock.
             '_special_made':lambda root:None,
+            # The body that also refuses and takes keywords (PlainTupleMemory
+            # has the other one).
+            '_tuple_new_is_plain':lambda cls,args,kwargs:0,
+            '_too_many_arguments':lambda name,given:self.raise_error(
+                (3,f'{name} expected at most 1 argument, got {given}')) or -1,
             'load_i64':lambda ptr,offset:self.read(ptr,offset) or 0,
             'load_i32':lambda ptr,offset:self.read(ptr,offset) or 0,
             'load_i8':lambda text,index:ord(text[index]), '_strs_eq':lambda a,b:int(a==b),
@@ -39,7 +44,7 @@ class TupleMemory(Memory):
             'py_tuple_new':self.new_tuple, 'py_tuple_len':lambda obj:self.read(obj,16),
             'py_tuple_set_item':self.tuple_set,
             'py_list_new':self.new_list, 'py_list_append':self.list_append,
-            'py_tuple_from_list':self.from_list,
+            'py_tuple_from_list':self.from_list, 'py_tuple_from_object':self.from_object,
             'py_call_validate_kwargs':lambda obj:0,
             'py_instance_new':self.instance,
             'pcc_gc_store_ptr':self.store_ptr_owner,
@@ -178,6 +183,22 @@ class TupleMemory(Memory):
             for index in range(obj.fields[16]):self.tuple_set(result,index,obj.fields[24+index*8])
         return result
 
+    def from_object(self,source):
+        self.collect('callback')
+        if source.tag==abi.PY_TYPE_TUPLE:
+            self.retain(source)
+            return source
+        items=[]
+        if self.new_list(0) is None:return None
+        try:
+            for item in source.value:items.append(self.wrap(item))
+        except RuntimeError as error:
+            self.error=(7,str(error));return None
+        made=self.new_tuple(len(items))
+        if made is not None:
+            for index,item in enumerate(items):self.tuple_set(made,index,item)
+        return made
+
     def instance(self,cls):
         assert cls.alive and cls.leases>0
         result=self.allocate(None,abi.PY_TYPE_INSTANCE,'instance')
@@ -265,6 +286,76 @@ def test_tuple_constructor_iteration_error_survives_cleanup():
         yield 1
         raise RuntimeError('iterator-failure')
     memory=TupleMemory('callback')
+    result,_=memory.invoke((source(),))
+    assert result is None and memory.error==(7,'iterator-failure')
+
+
+class PlainTupleMemory(TupleMemory):
+    """The constructor without anything to refuse: _tuple_new_plain."""
+
+    def __init__(self,phase='callback',fail_kind=None):
+        super().__init__(phase,fail_kind)
+        self.maps['pcc_tuple_new_made_map']=2
+        self.ns.update(py_inherited_operand=lambda value,name,may_lack:value,
+                       py_builtin_type_class_tag=lambda cls:abi.PY_TYPE_TUPLE if cls is self.builtin else 0,
+                       py_dict_len=lambda obj:len(obj.value))
+        names={'_tuple_new_is_plain','_tuple_new_plain','_container_subclass_new','_instance_with_payload'}
+        body=[node for node in ast.parse(PORT.read_text()).body if isinstance(node,ast.FunctionDef) and node.name in names]
+        assert len(body)==4
+        for node in body:node.decorator_list=[]
+        exec(compile(ast.Module(body=body,type_ignores=[]),str(PORT),'exec'),self.ns)
+        self.ns['py_instance_new']=self.make_instance
+        self.ns['pcc_gc_store_field_ptr']=self.keep
+
+    def make_instance(self,cls):
+        assert cls.alive
+        made=self.allocate(None,abi.PY_TYPE_INSTANCE,'instance')
+        if made is not None:made.fields[abi.PYINSTANCEOBJECT_CLS_OFFSET]=cls
+        return made
+
+    def keep(self,owner,slot,value):
+        self.collect('callback')
+        self.retain(value);self.release_value(self.read(slot,0));self.write(slot,0,value)
+
+
+@pytest.mark.parametrize('phase',('copy','callback','drop','allocation','frame_enter','frame_leave'))
+def test_plain_tuple_constructor_moves_the_instance_out(phase):
+    memory=PlainTupleMemory(phase)
+    result,caller=memory.invoke(([3,5,8],))
+    assert result.tag==abi.PY_TYPE_INSTANCE and result.refs==1 and memory.error is None
+    assert result.fields[abi.PYINSTANCEOBJECT_CLS_OFFSET] is caller.fields[0]
+    payload=memory.ns['py_tuple_payload'](result)
+    assert memory.values(result)==(3,5,8) and payload.refs==1
+    # The class is a tuple's own: tuple.__new__ returns the source.
+    memory=PlainTupleMemory(phase)
+    assert memory.ns['_tuple_new_is_plain'](memory.builtin,memory.wrap(()),None)==0
+
+
+def test_plain_tuple_constructor_shares_an_exact_tuple():
+    memory=PlainTupleMemory('never')
+    result,caller=memory.invoke(((1,2),))
+    source=memory.read(caller.fields[8],24)
+    assert result is not source and memory.ns['py_tuple_payload'](result) is source
+    before=source.refs
+    memory.release_value(memory.ns['py_tuple_payload'](result))
+    assert source.refs==before-1
+    result,_=memory.invoke(())
+    assert memory.values(result)==() and memory.ns['py_tuple_payload'](result).refs==1
+
+
+@pytest.mark.parametrize('kind',('tuple','list','instance'))
+def test_plain_tuple_constructor_failure_leaves_no_owner(kind):
+    memory=PlainTupleMemory('never',kind)
+    result,_=memory.invoke(([1,2],))
+    assert result is None and memory.error[0] in (7,19)
+    assert all(obj.refs==0 for obj in memory.objects if obj.tag==abi.PY_TYPE_TUPLE and obj.fields.get(16)==2 and obj.value is None)
+
+
+def test_plain_tuple_constructor_keeps_the_error_of_the_source():
+    def source():
+        yield 1
+        raise RuntimeError('iterator-failure')
+    memory=PlainTupleMemory('never')
     result,_=memory.invoke((source(),))
     assert result is None and memory.error==(7,'iterator-failure')
 

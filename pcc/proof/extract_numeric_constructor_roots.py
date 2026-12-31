@@ -1,4 +1,5 @@
-"""Source-bound ownership path for a selected one-argument numeric constructor.
+"""Source-bound ownership path for a selected one-argument numeric constructor,
+and for the instance of a class over list, tuple, dict or set.
 
 This is the direct rooted transport, not selection equivalence for every
 Python callable. Method lookup lifetime, a caller-owned source, the native
@@ -8,6 +9,10 @@ the lookup, with the instance in its root (_direct_assigned_init).
 py_obj_call_vector_borrowed_roots also asks pcc_inherited_member_call_roots, which
 leaves a constructor and an initializer alone: neither has a member descriptor of
 list, dict, set, frozenset, tuple or str. It then answers 1 and has done nothing.
+_direct_allocator_call makes the same events for the __new__ of a container's class:
+its last step is the initializer of the program, or no event of a root when the
+container's own runs. _direct_container_call has the events from Value on, with the
+new container in the root of the initializer's result.
 """
 from pathlib import Path
 import ast
@@ -21,11 +26,17 @@ ROOT=Path(extract.RUNTIME)
 PINS={
  'py_class_special.py':{
     '_direct_call':'838c45be80b89e89b1df7b8ef84b1446a394c2f4fa96614c3469ba6542261d8d',
-    '_direct_class_call':'5b3d7df35cf5da4ea5810499ad7cc410b2fd480772bac70ea9dcdc53149a2c5c',
-    '_direct_number_call':'5b8b265885094dde4ae8665e483333814f4d6a747a2265f7c643db5ce7098015',
-    '_direct_class_init':'6539177a8651606a58d688491a6d2162054da26052c2e44b1fab87c5b220e4b4',
+    '_direct_class_call':'04d04eb768a0b9e2de12d461176c489e62a327b5221021fc746956ba4c2c1769',
+    '_direct_number_call':'8f3259a9964603ea97a37ea5038d80f8f04c5cedb76321f023cdeb14c0631c3f',
+    '_direct_class_init':'b1c77c178a0e0670d0d711dfb9833fe950e53b9161909b909953cad8f611c6bd',
+    '_hold_class_function':'3be03dae47c0b785cf062e14effb27a5e24d858537cc12b0404cbb2ba442ad5c',
+    '_direct_allocator_call':'b23f98b9686015818a960c76cd82b9e01fbf77cf411b79c83f837a62edd399ae',
+    '_direct_container_call':'5fa54cff311316c9a7c519ccac2436eb5793b35d9a9ed5b33e5bef53376215c5',
+    '_direct_container_init':'a655c2139c76a59f0027f1f0176af1dc698aaeb22aa209ffa42d277658b86c6d',
     'py_class_call_borrowed_roots':'a26bd962cb9223c7b945918b687a207402e4a50a99291b8e8795cf92b91d70f6',
     '_direct_call_shape':'183dd34c8fdc93789550833e53d2bd7408769ec6c59e006aa85140ca47b80ecd'},
+ 'py_class_builtin_types.py':{'_container_subclass_new':'c71d29bf3ed090f5700c4520505a6c85f7deec09f37f3f28dda0e24f9dbc8fe9',
+                              '_container_subclass_fill':'710b85a0704126e7c7308ec2037692f0784429f68a0775c3563e74895ac5bc6e'},
  'py_class_members.py':{'_number_constructor':'1efa3685425c42677f307bb24e4331f603d133f600a0119790cc16cf9a3be1cd'},
  'py_obj_ops_dispatch.py':{'_constructed_class':'e1ca6c74f098265619727078c50171aa3c35fe66e066d26fd60c82ed7e0d5125'},
  'py_class_create.py':{'py_obj_call_vector_borrowed_roots':'3f1fc2cf31cdf51f95170e8fde0212ca65046392daf051b7b2e333ae68186ed5',
@@ -71,6 +82,8 @@ def translate(root=ROOT):
         ('py_obj_call_vector_borrowed_roots','py_obj_call_vector_borrowed_roots','(c_ptr,c_ptr,c_ptr,c_int64,c_ptr,c_int64)','c_int64'),
         ('_number_constructor','pcc_class_number_constructor','(c_ptr,)','c_ptr'),
         ('_constructed_class','pcc_constructed_class','(c_ptr,c_ptr)','c_ptr'),
+        ('_container_subclass_new','pcc_container_subclass_new','(c_int64,c_ptr,c_ptr,c_int64,c_ptr,c_ptr)','c_int64'),
+        ('_container_subclass_fill','pcc_container_subclass_fill','(c_int64,c_ptr,c_ptr,c_ptr,c_int64,c_ptr)','c_int64'),
         ('py_class_lookup','py_class_lookup','(c_ptr,c_ptr)','c_ptr'),
         ('pcc_gc_counts_alone','pcc_gc_counts_alone','()','c_int64'),
         ('pcc_py_gc_minor_graph_lock','pcc_py_gc_minor_graph_lock','()','c_void'),
@@ -90,6 +103,11 @@ appropriate temporary owners remain live. A decline is before entry.
 The exception slot is exchanged before releasing the failed result and
 restored after clearing temporary roots. This does not prove arbitrary
 callee execution or mutable class lookup across concurrent writes.
+
+An instance of a class over a container needs no method. The new container
+waits in the root of the initializer's result until the instance owns it,
+and stays there while the source is read, which can run the program. An
+initializer that the class got meanwhile needs that root for its result.
 """
 from __future__ import annotations
 from dataclasses import dataclass
@@ -144,6 +162,14 @@ class Clean(Event): pass
 class RestoreError(Event): pass
 @dataclass(frozen=True)
 class Leave(Event): pass
+@dataclass(frozen=True)
+class Value(Event): pass
+@dataclass(frozen=True)
+class Instance(Event): pass
+@dataclass(frozen=True)
+class Fill(Event): pass
+@dataclass(frozen=True)
+class DropValue(Event): pass
 
 # Caller-owned source remains an explicit invariant for both calls.
 def step(source:Bool,frame:Frame,event:Event)->Maybe[Frame]:
@@ -182,6 +208,14 @@ def step(source:Bool,frame:Frame,event:Event)->Maybe[Frame]:
                     return Just(F(a,c,m,r,i,False,o)) if a and e and not c and not m and not r and not i else Nothing()
                 case Leave():
                     return Just(F(False,False,False,False,False,False,o)) if a and not c and not m and not r and not i and not e else Nothing()
+                case Value():
+                    return Just(F(a,c,m,r,True,e,o)) if a and c and source and not m and not r and not i else Nothing()
+                case Instance():
+                    return Just(F(a,c,m,True,i,e,o)) if a and c and not m and not r else Nothing()
+                case Fill():
+                    return Just(frame) if a and r and i and source else Nothing()
+                case DropValue():
+                    return Just(F(a,c,m,r,False,e,o)) if a and r and i else Nothing()
 
 def run(source:Bool,frame:Frame,events:list[Event])->Maybe[Frame]:
     match events:
@@ -223,6 +257,25 @@ def bad_initializer_return()->list[Event]:
 
 def destination_error()->list[Event]:
     return [Open(),HoldMethod(),Allocator(),Result(),Publish(),DropMethod(),Classify(),LookupInit(),HoldMethod(),Initializer(),InitReturn(),SaveError(),DropResult(),Clean(),RestoreError(),Leave()]
+
+# A class that inherits both methods of its container.
+def container()->list[Event]:
+    return [Open(),Value(),Instance(),Fill(),MoveResult(),Clean(),Leave()]
+
+def empty_container()->list[Event]:
+    return [Open(),Instance(),MoveResult(),Clean(),Leave()]
+
+def container_value_error()->list[Event]:
+    return [Open(),SaveError(),DropResult(),Clean(),RestoreError(),Leave()]
+
+def container_instance_error()->list[Event]:
+    return [Open(),Value(),SaveError(),DropResult(),Clean(),RestoreError(),Leave()]
+
+def container_fill_error()->list[Event]:
+    return [Open(),Value(),Instance(),Fill(),SaveError(),DropResult(),Clean(),RestoreError(),Leave()]
+
+def container_reselected()->list[Event]:
+    return [Open(),Value(),Instance(),DropValue(),LookupInit(),HoldMethod(),Initializer(),InitReturn(),MoveResult(),Clean(),Leave()]
 '''
 
 if __name__=='__main__':

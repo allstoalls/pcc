@@ -198,7 +198,8 @@ class NativeOsLoweringMixin:
                 self._cpy_operand_cleanup_block = self._try_err_block
                 if sequence:
                     self._slot_call_runtime_call(
-                        "py_list_extend_items" if splat else "py_list_append",
+                        ("py_list_extend_items" if len(arguments) == 1 else "py_list_extend")
+                        if splat else "py_list_append",
                         (parts, item), span=source.span,
                     )
                     self._release_slot_call_roots((item,))

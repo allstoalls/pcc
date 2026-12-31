@@ -3930,7 +3930,7 @@ class ClassLowering:
             kwargs=(),
             builtin_callee=True,
         )
-        return FuncDef(
+        hashing = FuncDef(
             span=span,
             name="__hash__",
             args=(Arg("self", None, None, "pos", False),),
@@ -3940,6 +3940,14 @@ class ClassLowering:
             is_method=True,
             is_async=False,
         )
+        cell = self.parent._local_class_cells.get(cd.name) if conditional else None
+        if cell is None:
+            return hashing
+        # Each run of a class statement in a function makes another class,
+        # which this method captures as a written one does.
+        from pcc.frontends.python.codegen.hoist_lowering import class_cell_method
+
+        return class_cell_method(self.parent, cd.name, hashing, cell)
 
     def _inherited_dataclass(self, name: str):
         """The dataclass whose fields the class ``name`` has: itself, or the

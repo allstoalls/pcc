@@ -2,7 +2,7 @@
 
 import abc
 from abc import ABC, ABCMeta, abstractmethod
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import class_support
 from class_support import Origin as ImportedOrigin
@@ -163,6 +163,18 @@ def dataclass_options(count: int) -> int:
     return total
 
 
+def field_hash_options(count: int) -> int:
+    total = 0
+    for i in range(count):
+        @dataclass(frozen=True)
+        class Entry:
+            key: int
+            note: int = field(default=0, hash=i < 0)
+
+        total += i + (hash(Entry(i, 1)) == hash(Entry(i, 2))) + (Entry(i, 1) != Entry(i, 2))
+    return total
+
+
 class Metric(ABC):
     @property
     @abstractmethod
@@ -282,6 +294,49 @@ def class_hooks(count: int) -> int:
         row = Row()
         row.score = i
         total += row.score + Row[i]
+    return total
+
+
+class Doubled:
+    def __get__(self, obj, owner):
+        return self if obj is None else 2 * obj.amount
+
+
+class Annotated:
+    width: int = Doubled()
+    amount: int = None
+
+    def __init__(self, amount):
+        self.amount = amount
+
+
+def annotated_defaults(count: int) -> int:
+    total = 0
+    for i in range(count):
+        item = Annotated(i)
+        total += item.width + (type(Annotated.width) is Doubled) + (Annotated.amount is None)
+    return total
+
+
+class Preparing(type):
+    @classmethod
+    def __prepare__(metacls, name, bases, **options):
+        return {"base": options["base"]}
+
+    def __new__(metacls, name, bases, namespace, **options):
+        return super().__new__(metacls, name, bases, namespace)
+
+    def __init__(cls, name, bases, namespace, **options):
+        super().__init__(name, bases, namespace)
+
+
+def prepared_namespaces(count: int) -> int:
+    total = 0
+    for i in range(count):
+        class Row(metaclass=Preparing, base=i):
+            total = base + 2
+
+        total += Row.total + Row.base
     return total
 
 
@@ -435,6 +490,9 @@ CASES = {
     "python.classes.qualified-base-factories": (qualified_factories, 2272),
     "python.classes.imported-runtime-attributes": (published_bases, 2080),
     "python.dataclasses.eq-repr-hash-options": (dataclass_options, 2464),
+    "python.dataclasses.field-hash-expression": (field_hash_options, 2144),
+    "python.classes.annotated-default-objects": (annotated_defaults, 4160),
+    "python.classes.metaclass-preparation": (prepared_namespaces, 4160),
     "python.classes.abstract-base-classes": (abstract_classes, 2336),
     "python.abc.abcmeta-values": (abcmeta_values, 2144),
     "python.abc.decorator-values": (abstract_decorator, 2144),

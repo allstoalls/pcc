@@ -93,6 +93,8 @@ class DictMemory(Memory):
             # So has a tuple of a plain key and a value
             # (test_dict_pairs_match_cpython).
             "_dict_store_pair": lambda *_: 0,
+            # No source of this model is an instance that keeps a dict.
+            "py_inherited_operand": lambda value, name, may_lack: None,
             "py_iter_adapter_kind": lambda _: -1,
             "pcc_list_lock": lambda _: None, "pcc_list_unlock": lambda _: None,
             "pcc_gc_share_run": self.share_run,
