@@ -984,7 +984,7 @@ def test_number_constructor_uses_the_live_result_once(outcome, thread_after_new)
     assert not model.frames and not model.registered
 
 
-@pytest.mark.parametrize("outcome", ["allocation failure", "inherited", "unrelated change", "replaced", "failure"])
+@pytest.mark.parametrize("outcome", ["allocation failure", "inherited", "unrelated change", "replaced", "taken away", "failure"])
 @pytest.mark.parametrize("is_set", [False, True])
 def test_container_class_reselects_init_after_allocation(outcome, is_set):
     from pcc.proof.container_calls import rooted_constructor
@@ -1011,16 +1011,20 @@ def test_container_class_reselects_init_after_allocation(outcome, is_set):
         made.append(model.make(model.abi.PY_TYPE_INSTANCE))
         model.store(value_slot, 0, values[0])
         model.store(instance_slot, 0, made[0])
-        epoch += outcome in ("replaced", "unrelated change")
+        epoch += outcome in ("replaced", "taken away", "unrelated change")
         return 0
 
     def initializes(owner, kind):
         assert (owner, kind) == (cls, container) and epoch == 8
-        return int(outcome == "replaced")
+        return int(outcome in ("replaced", "taken away"))
 
     def lookup(owner, name):
-        assert owner == cls and name == "__init__" and outcome == "replaced"
-        return changed
+        assert owner == cls and name == "__init__" and outcome in ("replaced", "taken away")
+        return changed if outcome == "replaced" else 0
+
+    def fill_instance(kind, instance, *arguments):
+        assert instance == made[0] and outcome == "taken away"
+        return fill(kind, *arguments)
 
     def fill(kind, value, argument, named_sources, named, keywords):
         assert (kind, value, named_sources, named, keywords) == (container, values[0], 0, 0, 0)
@@ -1042,10 +1046,11 @@ def test_container_class_reselects_init_after_allocation(outcome, is_set):
     model.ns.update(_class_making=lambda owner: record if owner == cls else 0,
                     _class_attr_cache_epoch=lambda: epoch, _program_initializes=initializes,
                     _container_subclass_new=allocate, _container_subclass_fill=fill,
+                    _container_subclass_init=fill_instance, py_container_subclass_storage=lambda instance, kind: values[0],
                     py_class_lookup=lookup, py_obj_call_vector_borrowed_roots=invoke)
     status = model.ns["py_class_call_borrowed_roots"](cls, sources, 1, result_slot)
     assert trace == rooted_constructor(is_set, cls, incoming, made, epoch != 7, lambda obj: outcome != "replaced")
-    success = outcome in ("inherited", "unrelated change", "replaced")
+    success = outcome in ("inherited", "unrelated change", "replaced", "taken away")
     assert status == (0 if success else -1)
     assert model.load(result_slot) == (made[0] if success else 0)
     if made:

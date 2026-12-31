@@ -14,6 +14,8 @@ An instance of a class over a container needs no method. The new container
 waits in the root of the initializer's result until the instance owns it,
 and stays there while the source is read, which can run the program. An
 initializer that the class got meanwhile needs that root for its result.
+When that one is gone at its lookup, the container's own fills the value
+that the instance keeps.
 """
 from __future__ import annotations
 from dataclasses import dataclass
@@ -182,3 +184,6 @@ def container_fill_error()->list[Event]:
 
 def container_reselected()->list[Event]:
     return [Open(),Value(),Instance(),DropValue(),LookupInit(),HoldMethod(),Initializer(),InitReturn(),MoveResult(),Clean(),Leave()]
+
+def container_inherits_again()->list[Event]:
+    return [Open(),Value(),Instance(),DropValue(),LookupInit(),MoveResult(),Clean(),Leave()]

@@ -6281,7 +6281,7 @@ def py_class_metaclass_init(cls, statement: int) -> int:
     if assigned != 0:
         status: int = py_class_assigned_init(cls, metaclass, args, null())
         py_decref(args)
-        return status
+        return -1 if status < 0 else 0
     result = py_func_call_kwargs(init, args, null())
     py_decref(args)
     if ptr_is_null(result) != 0:

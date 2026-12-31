@@ -232,10 +232,10 @@ def general(functions, kind):
         "if ptr_is_null(args) == 0:\n    nargs = py_tuple_len(args)", "nkwargs: int = 0", NAMED,
         "descriptor_tag: int = py_builtin_type_class_tag(callable)", "exception_tag: int = _builtin_exception_class_tag(callable)",
         "adapter: int = py_iter_adapter_class_kind(callable)", "made_class = _constructed_class(inst, callable)",
-        "init_method = py_class_lookup(made_class, cstr('__init__'))", "py_decref(out)", "family: int = py_exc_member_family(made_class)", "own_new: int = 0",
+        "init_method = _class_initializer(made_class)", "py_decref(init_method)", "py_decref(out)", "family: int = py_exc_member_family(made_class)", "own_new: int = 0",
         "own_new = py_class_exception_override(made_class, cstr('__new__'))",
     ), into=("_exception_base_init",), stops={
-        "return metaclass_result": (1, "Other()"), "if py_class_assigned_init(inst, made_class, args, kwargs) != 0:": (1, "Other()"),
+        "return metaclass_result": (1, "Other()"), "initialized: int = py_class_assigned_init(inst, made_class, args, kwargs)": (1, "Other()"),
         "_raise_class_takes_no_arguments(callable)": (1, "Refuses()"), "_exception_base_init: py_decref(inst)": (1, "Refuses()"),
         "py_raise_type_named_error(cstr(\"__init__() should return None, not '\"), out, cstr(\"'\"))": (1, "Refuses()"),
         "py_decref(inst)": (1, "Fails()"),
@@ -267,6 +267,26 @@ rc = py_exc_state_setattr(load_ptr(slots, _EXC_INIT_RECEIVER * C_POINTER_SIZE), 
 }
 
 
+#: The ``__init__`` of the general call is the one that py_class_lookup finds, as a
+#: reference that no writer of the method table can take away before the call.
+INITIALIZER = """
+guarded: int = 0
+if pcc_gc_counts_alone() == 0:
+    pcc_py_gc_minor_graph_lock()
+    guarded = 1
+found = py_class_lookup(cls, cstr("__init__"))
+if ptr_is_null(found) == 0 and _type_of(found) == PY_TYPE_FUNC:
+    py_incref(found)
+if guarded != 0:
+    pcc_py_gc_minor_graph_unlock()
+return found"""
+
+
+def finds_initializer(functions):
+    if [ast.unparse(node) for node in statements(functions["_class_initializer"])] != [ast.unparse(node) for node in ast.parse(INITIALIZER).body]:
+        raise Unsupported("_class_initializer")
+
+
 def keeps_args(functions):
     for name, text in KEEPS_ARGS.items():
         (wanted,) = map(ast.unparse, ast.parse(text).body)
@@ -287,6 +307,7 @@ def translate(root=RUNTIME):
     quick_way = {name: put([function], constants(NAMES))[0] for name, function in functions_of(root, *FILES).items()}
     long_way = functions_of(root, BODY)
     keeps_args({**long_way, **functions_of(root, STATE)})
+    finds_initializer(long_way)
     text = HEAD
     for part, those in ((lookup, quick_way), (quick, quick_way), (new, long_way), (general, long_way)):
         left = []

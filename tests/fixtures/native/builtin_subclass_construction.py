@@ -949,3 +949,49 @@ for worker in workers:
     worker.join()
 print(failures)
 print(ThreadChanging([1]), Items([1]), Pair([1]), Table(a=1))
+
+
+def seen(self, *args):
+    """The ``__init__`` that another thread gives a class and takes away.
+    Every instance is made by that one or by the builtin type's."""
+    self.changed = True
+
+
+class LosesList(list):
+    pass
+
+
+class LosesDict(dict):
+    pass
+
+
+class LosesSet(set):
+    pass
+
+
+class LosesImport(ImportError):
+    pass
+
+
+for cls, given, filled in ((LosesList, [1, 2], lambda made: len(made) == 2), (LosesDict, {1: 2}, lambda made: len(made) == 1),
+                           (LosesSet, [1, 2], lambda made: len(made) == 2), (LosesImport, "text", lambda made: made.msg == "text")):
+    finished, wrong = [], []
+
+    def make():
+        for _ in range(3000):
+            made = cls(given)
+            if filled(made) == hasattr(made, "changed"):
+                wrong.append(made)
+        finished.append(1)
+
+    def lose():
+        while len(finished) < 3:
+            cls.__init__ = seen
+            del cls.__init__
+
+    workers = [threading.Thread(target=make) for _ in range(3)] + [threading.Thread(target=lose)]
+    for worker in workers:
+        worker.start()
+    for worker in workers:
+        worker.join()
+    print(cls.__name__, len(wrong), len(finished))

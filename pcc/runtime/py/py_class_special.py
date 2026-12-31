@@ -1212,7 +1212,7 @@ def _direct_number_call(roots, sources, method) -> int:
     if ptr_is_null(owner) != 0:
         return 0
     # Neither numeric layout can have the dict or exception base initializer.
-    return _direct_class_init(roots, sources, 1, owner)
+    return -1 if _direct_class_init(roots, sources, 1, owner) < 0 else 0
 
 
 def _too_many_arguments(name, given: int) -> int:
@@ -1335,9 +1335,14 @@ def _direct_container_call(roots, sources, counts: i64, container: int) -> int:
                                ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)) != 0:
         return -1
     if _class_attr_cache_epoch() != epoch and _program_initializes(load_ptr(cls_slot, 0), container) != 0:
-        # The source of a tuple, or a finalizer, gave the class an __init__.
+        # The source of a tuple, a finalizer or another thread gave the class
+        # an __init__.
         pcc_gc_store_root(value_slot, null())
-        return _direct_class_init(roots, sources, counts, load_ptr(cls_slot, 0))
+        initialized: int = _direct_class_init(roots, sources, counts, load_ptr(cls_slot, 0))
+        if initialized <= 0:
+            return initialized
+        if status > 0 and container != PY_TYPE_TUPLE:
+            return _direct_container_init(roots, sources, counts, container, load_ptr(cls_slot, 0))
     if status < 0:
         return _direct_container_error(load_ptr(cls_slot, 0), container, found)
     if status == 0 or container == PY_TYPE_TUPLE:
@@ -1401,7 +1406,9 @@ def _direct_allocator_call(roots, sources, counts: i64, container: int, initiali
     if ptr_eq(owner, load_ptr(cls_slot, 0)) == 0 or _class_attr_cache_epoch() != epoch:
         initializes = _program_initializes(owner, container)
     if initializes != 0:
-        return _direct_class_init(roots, sources, counts, owner)
+        initialized: int = _direct_class_init(roots, sources, counts, owner)
+        if initialized <= 0:
+            return initialized
     return 0 if container == PY_TYPE_TUPLE else _direct_container_init(roots, sources, counts, container, owner)
 
 
@@ -1514,7 +1521,9 @@ def _hold_class_function(slot, cls, name) -> int:
 
 
 def _direct_class_init(roots, sources, counts: i64, owner) -> int:
-    """Use the chosen plain initializer, or look it up on the class just constructed."""
+    """Use the chosen plain initializer, or look it up on the class just
+    constructed: 1 when the program has none for it, which another thread can
+    have taken away since. The one of the builtin base then runs."""
     init_slot = ptr_add(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)
     instance_slot = ptr_add(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)
     returned_slot = ptr_add(roots, _DIRECT_CALL_INIT_RESULT * C_POINTER_SIZE)
@@ -1522,7 +1531,7 @@ def _direct_class_init(roots, sources, counts: i64, owner) -> int:
         if py_class_init_is_assigned(owner) != 0:
             return _direct_assigned_init(roots, sources, counts, owner)
         if _hold_class_function(init_slot, owner, cstr("__init__")) == 0:
-            return -1 if py_err_occurred() != 0 else 0
+            return -1 if py_err_occurred() != 0 else 1
     if counts > 255:
         py_obj_call_keywords_borrowed_roots(init_slot, instance_slot, sources, counts, returned_slot, null())
     elif counts > 0:
@@ -4619,7 +4628,7 @@ def _tuple_class_call_body(slots, tokens) -> int:
         matches = py_obj_issubclass(actual, load_ptr(slots, C_POINTER_SIZE))
     if matches < 0 or py_err_occurred() != 0:
         return -1
-    if matches != 0 and _selected_init(slots, tokens) != 0:
+    if matches != 0 and _selected_init(slots, tokens) < 0:
         return -1
     if py_err_occurred() != 0:
         return -1
@@ -4627,14 +4636,14 @@ def _tuple_class_call_body(slots, tokens) -> int:
 
 
 def _selected_init(slots, tokens) -> int:
-    """Call the ``__init__`` of the class in slot 9, if it has one, through
-    its descriptor, for the instance in slot 4 with the arguments in slots 2
-    and 3. Uses slots 5 and 12."""
+    """Call the ``__init__`` of the class in slot 9 through its descriptor,
+    for the instance in slot 4 with the arguments in slots 2 and 3: 1 when
+    the class has none. Uses slots 5 and 12."""
     record = stack_alloc(2 * C_POINTER_SIZE)
     if _special_select_owned(slots, tokens, 9, cstr("__init__"), 5, record) != 0:
         return -1
     if load_i64(record, 0) == 0:
-        return 0
+        return 1
     if _special_invoke_selected(ptr_add(slots, 4 * C_POINTER_SIZE),
             ptr_add(slots, 9 * C_POINTER_SIZE), ptr_add(slots, 5 * C_POINTER_SIZE),
             record, ptr_add(slots, 2 * C_POINTER_SIZE),
@@ -4657,7 +4666,8 @@ define_global_i32("pcc_assigned_init_borrowed_map", -4)
 def py_class_assigned_init(instance, cls, args, kwargs) -> int:
     """``type(instance).__init__(instance, *args, **kwargs)`` for a class with
     an ``__init__`` that py_class_init_is_assigned names: 0, or -1 with an
-    exception. ``args`` and ``kwargs`` may be NULL."""
+    exception, or 1 with nothing done when another thread has taken it away
+    and no other is left. ``args`` and ``kwargs`` may be NULL."""
     borrowed = stack_alloc(4 * C_POINTER_SIZE)
     store_ptr(borrowed, 0, instance)
     store_ptr(borrowed, C_POINTER_SIZE, cls)
@@ -4682,7 +4692,7 @@ def py_class_assigned_init(instance, cls, args, kwargs) -> int:
             status = _special_copy(slots, tokens, 3, ptr_add(borrowed, 3 * C_POINTER_SIZE), 1)
         if status == 0:
             status = _selected_init(slots, tokens)
-    if status != 0:
+    if status < 0:
         _special_error(cstr("class __init__ returned NULL without setting an exception"))
     _special_close(slots, tokens, handles, count, suspended)
     pcc_gc_frame_leave(borrowed)

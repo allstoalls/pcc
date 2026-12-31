@@ -7598,6 +7598,8 @@ def py_builtin_hasattr(o, name) -> int:
 define_global_ptr_null("pcc_hasattr_missing")
 pcc_class_lookup_field_index = extern("pcc_class_lookup_field_index", (c_ptr, c_ptr), c_ptr)
 pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
+pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
+pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 
 
 def _hasattr_default():
@@ -9323,6 +9325,22 @@ def _class_call_new(callable_obj, args, kwargs):
     return _class_call_new_method(new_method, callable_obj, args, kwargs)
 
 
+def _class_initializer(cls):
+    """What py_class_lookup finds for ``__init__``, a function as a new
+    reference. Another thread can take it out of the method table, so the
+    lookup and the reference are one step for the writers of the table."""
+    guarded: int = 0
+    if pcc_gc_counts_alone() == 0:
+        pcc_py_gc_minor_graph_lock()
+        guarded = 1
+    found = py_class_lookup(cls, cstr("__init__"))
+    if ptr_is_null(found) == 0 and _type_of(found) == PY_TYPE_FUNC:
+        py_incref(found)
+    if guarded != 0:
+        pcc_py_gc_minor_graph_unlock()
+    return found
+
+
 def _class_call_new_method(new_method, callable_obj, args, kwargs):
     """``new_method(cls, *args, **kwargs)``."""
     if _type_of(new_method) == PY_TYPE_FUNC:
@@ -9583,11 +9601,17 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
             # and hands that object back untouched.
             return inst
         if py_class_init_is_assigned(made_class) != 0:
-            if py_class_assigned_init(inst, made_class, args, kwargs) != 0:
+            initialized: int = py_class_assigned_init(inst, made_class, args, kwargs)
+            if initialized == 0:
+                return inst
+            if initialized > 0 and (nargs != 0 or nkwargs != 0) and py_class_takes_no_arguments(made_class) != 0:
+                _raise_class_takes_no_arguments(made_class)
+                initialized = -1
+            if initialized < 0:
                 py_decref(inst)
                 return null()
-            return inst
-        init_method = py_class_lookup(made_class, cstr("__init__"))
+            # Another thread took that __init__ away: the builtin base's runs.
+        init_method = _class_initializer(made_class)
         if (ptr_is_null(init_method) != 0
                 and (load_i32(made_class, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_DICT_SUBCLASS) != 0):
             # A search that ends at dict finds no __init__: dict's own fills
@@ -9599,6 +9623,7 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
         if ptr_is_null(init_method) == 0:
             if _type_of(init_method) == PY_TYPE_FUNC:
                 out = py_obj_call_method_kwargs(init_method, inst, args, kwargs)
+                py_decref(init_method)
                 if ptr_is_null(out) != 0:
                     py_decref(inst)
                     return _require_call_result(

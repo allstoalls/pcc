@@ -1,6 +1,6 @@
 """Direct class calls retain owners through collection-capable callbacks."""
 from __future__ import annotations
-from pcc.proof.numeric_constructor_roots_source import F,Open,HoldMethod,Allocator,Result,Publish,DropMethod,Classify,Initializer,InitReturn,MoveResult,SaveError,DropResult,Clean,RestoreError,Leave,Value,Instance,Fill,LookupInit,empty,run,foreign_result,initialized,no_initializer,destination_error,decline,allocator_error,publication_error,initializer_error,bad_initializer_return,container,empty_container,container_value_error,container_instance_error,container_fill_error,container_reselected
+from pcc.proof.numeric_constructor_roots_source import F,Open,HoldMethod,Allocator,Result,Publish,DropMethod,Classify,Initializer,InitReturn,MoveResult,SaveError,DropResult,Clean,RestoreError,Leave,Value,Instance,Fill,LookupInit,empty,run,foreign_result,initialized,no_initializer,destination_error,decline,allocator_error,publication_error,initializer_error,bad_initializer_return,container,empty_container,container_value_error,container_instance_error,container_fill_error,container_reselected,container_inherits_again
 from pcc.proof.prelude import Eq,Just,Nothing,Refl
 from pcc.proof.runtime import Bool
 
@@ -54,6 +54,9 @@ def empty_container_keeps_return_owner()->Eq[run(True,empty(False),empty_contain
     return Refl()
 
 def container_reselected_keeps_return_owner()->Eq[run(True,empty(False),container_reselected()),Just(empty(True))]:
+    return Refl()
+
+def container_inherits_again_keeps_return_owner()->Eq[run(True,empty(False),container_inherits_again()),Just(empty(True))]:
     return Refl()
 
 def container_value_error_leaves_no_root(output:Bool)->Eq[run(True,empty(output),container_value_error()),Just(empty(output))]:

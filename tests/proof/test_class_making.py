@@ -94,6 +94,9 @@ def test_the_theorems_say_that_both_calls_do_the_same():
     # One argument is kept as it is.
     (SPECIAL, "_direct_builtin_new", "pcc_exception_new_kept(cls, load_ptr(args, PYTUPLEOBJECT_ITEMS_OFFSET), 0)", "pcc_exception_new_kept(cls, args, 1)"),
     (SPECIAL, "_direct_class_call", "        return _direct_class_init(roots, sources, counts, null())\n    if making", "        return 0\n    if making"),
+    # The function of the general call outlives a writer of the method table.
+    (BODY, "_class_initializer", "        py_incref(found)\n", "        pass\n"),
+    (BODY, "_class_initializer", "        pcc_py_gc_minor_graph_lock()\n", ""),
     (STATE, "py_exc_set_args", "        if count == 1:\n            replacement", "        if count == 2:\n            replacement"),
 ])
 def test_another_way_does_not_check(tmp_path, name, function, old, new):
