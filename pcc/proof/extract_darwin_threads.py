@@ -151,7 +151,8 @@ def quiet(names):
 def runtime_announces(trees):
     """Whether each library that the runtime opens on macOS is quiet, or opened after the word was taken back."""
     extension = functions(trees[EXTENSION[0]]).get(EXTENSION[1])
-    gate = f"if load_i8(target_sys_platform(), 0) == 100:\n    {OFF}\n    {says(-1)}"
+    # macOS and iOS, "darwin" and "ios".
+    gate = f"if load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105:\n    {OFF}\n    {says(-1)}"
     text = body_text(extension)
     if gate not in text or "init = linked_init" not in text or text.index(gate) > text.index("init = linked_init"):
         return False

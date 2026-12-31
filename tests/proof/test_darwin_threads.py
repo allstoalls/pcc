@@ -69,7 +69,7 @@ STORE = 'store_i32(global_addr("pcc_sole_thread"), 0, -1)\n'
     ("freestanding_metal_runtime.py", "    " + STORE, "", "runtime_announces_foreign_code"),
     ("freestanding_gc_external_resource.py", "    " + STORE, "", "runtime_announces_foreign_code"),
     ("py_extension_loader_runtime.py", "        " + STORE, "        pass\n", "runtime_announces_foreign_code"),
-    ("py_extension_loader_runtime.py", "== 100:\n        # On macOS a C extension", "== 108:\n        # On macOS a C extension", "runtime_announces_foreign_code"),
+    ("py_extension_loader_runtime.py", "== 105:\n        # On Darwin a C extension", "== 108:\n        # On Darwin a C extension", "runtime_announces_foreign_code"),
     ("py_http_runtime.py", 'cstr("/usr/lib/libcurl.4.dylib")', 'cstr("/usr/local/lib/libgo.dylib")', "runtime_announces_foreign_code"),
     ("py_capi_misc_runtime.py", 'darwin_libsystem_symbol(cstr("fwrite"))', 'darwin_libsystem_symbol(cstr("pthread_create"))',
      "runtime_announces_foreign_code"),
