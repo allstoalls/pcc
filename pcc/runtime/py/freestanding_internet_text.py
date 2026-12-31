@@ -32,7 +32,7 @@ def _byte(text: c_ptr, index: i64) -> i64:
 
 @c_abi_export("pcc_internet_is_darwin")
 def _is_darwin() -> i64:
-    return 1 if load_i8(target_sys_platform(), 0) == 100 else 0
+    return 1 if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105) else 0
 
 
 @c_abi_export("pcc_internet_digit")

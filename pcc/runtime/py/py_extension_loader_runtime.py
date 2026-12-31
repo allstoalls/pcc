@@ -402,8 +402,8 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
         if py_err_occurred() == 0:
             _runtime_error(cstr("native extension import failed"), cstr("exception class initialization failed"))
         return
-    if load_i8(target_sys_platform(), 0) == 100:
-        # On macOS a C extension starts threads without this runtime's word
+    if load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105:
+        # On Darwin a C extension starts threads without this runtime's word
         # (freestanding_process_threads.py), linked or loaded.
         store_i32(global_addr("pcc_counts_alone"), 0, 0)
         store_i32(global_addr("pcc_sole_thread"), 0, -1)

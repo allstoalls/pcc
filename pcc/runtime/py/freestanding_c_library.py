@@ -221,7 +221,7 @@ def memmem(data: c_ptr, size: i64, part: c_ptr, part_size: i64) -> c_ptr:
 @c_abi_typed_export("strerror_r", "ptr", ("i32", "ptr", "i64"))
 def strerror_r(number: i64, buffer: c_ptr, size: i64) -> c_ptr:
     text = strerror(number)
-    if load_i8(target_sys_platform(), 0) != 100:
+    if (load_i8(target_sys_platform(), 0) != 100 and load_i8(target_sys_platform(), 0) != 105):
         return text
     # Darwin has the POSIX function: an int, and the text in the buffer.
     length: i64 = strlen(text)

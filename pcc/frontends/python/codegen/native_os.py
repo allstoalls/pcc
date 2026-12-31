@@ -69,7 +69,7 @@ def native_os_descriptor_constant(name: str, platform: str, machine: str):
         return {"O_CREAT": 64, "O_EXCL": 128, "O_TRUNC": 512, "O_APPEND": 1024,
                 "O_NONBLOCK": 2048, "O_DIRECTORY": 65536, "O_NOFOLLOW": 131072,
                 "O_CLOEXEC": 524288}.get(name)
-    if platform == "darwin":
+    if platform in ("darwin", "ios"):
         return {"O_CREAT": 512, "O_EXCL": 2048, "O_TRUNC": 1024, "O_APPEND": 8,
                 "O_NONBLOCK": 4, "O_DIRECTORY": 1048576, "O_NOFOLLOW": 256,
                 "O_CLOEXEC": 16777216}.get(name)

@@ -642,7 +642,7 @@ def _os_open_entry(captures, args):
         index = index + 1
     flags: int = 0
     permissions: int = 0
-    directory_fd: int = -2 if load_i8(target_sys_platform(), 0) == 100 else -100
+    directory_fd: int = -2 if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105) else -100
     if not py_err_occurred():
         _fo_hold(slots, _OS_OPEN_NORMALIZED,
                  py_os_fspath(load_ptr(slots, _OS_OPEN_PATH * C_POINTER_SIZE), cstr("open")))
@@ -674,7 +674,7 @@ def _os_open_entry(captures, args):
         if not py_err_occurred():
             # O_CLOEXEC; on Windows every descriptor is not inheritable.
             platform: int = load_i8(target_sys_platform(), 0)
-            if platform == 100:
+            if (platform == 100 or platform == 105):
                 flags = flags | 16777216
             elif platform != 119:
                 flags = flags | 524288

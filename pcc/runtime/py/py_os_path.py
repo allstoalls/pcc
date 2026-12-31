@@ -407,7 +407,7 @@ def _os_failure_errno(result: int) -> int:
     # Darwin libc calls return -1 and set errno; the Linux syscalls, the
     # Windows layer and the normalized Darwin rename return the negated errno.
     # Read errno before anything else can run.
-    if result == -1 and load_i8(target_sys_platform(), 0) == 100:
+    if result == -1 and (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105):
         return pcc_errno_get()
     return 0 - result if result < 0 else result
 

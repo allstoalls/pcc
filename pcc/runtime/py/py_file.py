@@ -1000,7 +1000,7 @@ def _file_opener_flags(mode) -> int:
     excl: int = 128
     append: int = 1024
     flags: int = 524288
-    if platform == 100:
+    if (platform == 100 or platform == 105):
         creat = 512
         trunc = 1024
         excl = 2048
@@ -1370,7 +1370,7 @@ def _stream_read(target, count: int, fp) -> int:
 
 def _file_seek_code(position: int) -> int:
     """The errno of a seek_file() that failed."""
-    if load_i8(target_sys_platform(), 0) == 100:
+    if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105):
         return pcc_errno_get()
     return 0 - position
 
@@ -1391,7 +1391,7 @@ def _file_receive_direct(fp, target, size: int) -> int:
             return 0
         if code == 11 and load_i8(target_sys_platform(), 0) == 108:
             return -2
-        if code == 35 and load_i8(target_sys_platform(), 0) == 100:
+        if code == 35 and (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105):
             return -2
         if code != 4:
             return _file_raise_errno(code, null())
@@ -1442,7 +1442,7 @@ def _file_receive_text(file, target, size: int) -> int:
     received: int = _file_receive(file, target, size)
     if received == -2:
         return _file_raise_errno(
-            35 if load_i8(target_sys_platform(), 0) == 100 else 11, null())
+            35 if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105) else 11, null())
     return received
 
 
@@ -2091,7 +2091,7 @@ def _file_write_raw(slots, data, count: int) -> int:
         if wrote >= 0:
             break
         code: int = _file_seek_code(wrote)
-        if code == (35 if load_i8(target_sys_platform(), 0) == 100 else 11):
+        if code == (35 if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105) else 11):
             none = global_load_ptr("py_None")
             py_incref(none)
             store_ptr(slots, _FILE_RESULT * _FILE_BYTES, none)

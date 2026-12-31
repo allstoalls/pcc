@@ -402,7 +402,7 @@ def pcc_platform_random_u16() -> i64:
 @c_abi_export("pcc_platform_socket_is_darwin")
 def _is_darwin() -> i64:
     name = target_sys_platform()
-    if load_i8(name, 0) == 100:
+    if (load_i8(name, 0) == 100 or load_i8(name, 0) == 105):
         return 1
     return 0
 

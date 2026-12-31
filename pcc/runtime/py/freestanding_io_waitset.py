@@ -80,6 +80,8 @@ def _name_matches(value, expected) -> i64:
 
 @c_abi_export("pcc_io_waitset_platform_is_darwin")
 def _is_darwin() -> i64:
+    if _name_matches(target_sys_platform(), cstr("ios")) != 0:
+        return 1
     return _name_matches(target_sys_platform(), cstr("darwin"))
 
 

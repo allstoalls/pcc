@@ -11,7 +11,8 @@ import sys
 import time
 from pathlib import Path
 from pcc.backend.self_backend_target_match import (
-    is_wasm64_triple, is_x86_64_linux_triple, require_self_backend_target, target_os_name,
+    is_aarch64_ios_simulator_triple, is_wasm64_triple, is_x86_64_linux_triple,
+    require_self_backend_target, target_os_name,
 )
 from pcc.driver.native_provisioning import require_native_provisioning_allowed
 from pcc.frontends.python.runtime_object_step import (
@@ -113,6 +114,12 @@ def importable_passes(name: str, target: str, passes: str) -> str:
     return passes
 
 
+def _require_runtime_platform(target: str) -> None:
+    if target_os_name(target) in ("darwin", "linux", "win32") or is_aarch64_ios_simulator_triple(target):
+        return
+    raise ValueError("owned platform runtime builder target is unsupported: " + target)
+
+
 def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
                     gc_stress_every: int = 0) -> list[str]:
     names = []
@@ -154,7 +161,7 @@ def runtime_modules(runtime_dir: str, target: str, threads: bool = True,
             names.append("freestanding_linux_x87_complex")
             names.append("freestanding_linux_width_math")
             names.append("freestanding_linux_fenv")
-    elif target_os_name(target) == "darwin":
+    elif target_os_name(target) == "darwin" or is_aarch64_ios_simulator_triple(target):
         names.extend((
             "freestanding_darwin_main", "freestanding_darwin_posix",
             "freestanding_darwin_c", "freestanding_posix_fnmatch", "freestanding_internet_text", "freestanding_c_library", "freestanding_c_math",
@@ -573,8 +580,7 @@ def build_runtime_archive(runtime_dir: str, archive: str, target: str) -> None:
     )
     from pcc.backend.self_backend_targets import resolve_self_backend_target
     resolve_self_backend_target(target)
-    if target_os_name(target) not in ("darwin", "linux", "win32"):
-        raise ValueError("owned platform runtime builder target is unsupported: " + target)
+    _require_runtime_platform(target)
     # Production objects cannot be consumed with an unknown compiler identity.
     # Validate the complete source closure before creating outputs or locking:
     # a partial source copy must fail here, not after building the archive.
@@ -753,8 +759,7 @@ def ensure_target_runtime(runtime_dir: str, target: str, *, packaged_archive: st
         manifest_codegen_staleness_reason,
     )
     require_self_backend_target(target)
-    if target_os_name(target) not in ("darwin", "linux", "win32"):
-        raise ValueError("owned platform runtime builder target is unsupported: " + target)
+    _require_runtime_platform(target)
     override = str(os.environ.get("PCC_RUNTIME_DIR", "") or "").strip()
     if override:
         runtime_dir = os.path.abspath(override)

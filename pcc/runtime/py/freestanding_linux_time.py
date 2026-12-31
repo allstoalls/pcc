@@ -87,7 +87,7 @@ def zone_path() -> c_ptr:
 def localtime_r(clock: c_ptr, output: c_ptr) -> c_ptr:
     # Unsupported TZif/rule forms have a distinct capability failure. More
     # specific allocation, I/O and calendar failures replace this value.
-    set_errno(45 if load_i8(target_sys_platform(), 0) == 100 else 95)
+    set_errno(45 if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105) else 95)
     timestamp: i64 = load_i64(clock, 0)
     path = zone_path()
     if ptr_is_null(path):
@@ -104,7 +104,7 @@ def localtime_r(clock: c_ptr, output: c_ptr) -> c_ptr:
         if breakdown(timestamp, 0, 0, abbreviation, output) == 0:
             set_errno(0)
             return output
-        set_errno(84 if load_i8(target_sys_platform(), 0) == 100 else 75)
+        set_errno(84 if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105) else 75)
         return null()
     fd: i64 = open_readonly(path)
     free(path)
@@ -116,7 +116,7 @@ def localtime_r(clock: c_ptr, output: c_ptr) -> c_ptr:
             if breakdown(timestamp, 0, 0, cstr("UTC"), output) == 0:
                 set_errno(0)
                 return output
-            set_errno(84 if load_i8(target_sys_platform(), 0) == 100 else 75)
+            set_errno(84 if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105) else 75)
             return null()
         if ptr_is_null(setting) or load_i8(setting, 0) == 58:
             return null()
@@ -237,7 +237,7 @@ def finish(timestamp: i64, offset: i64, daylight: i64, text: c_ptr, size: i64, o
     if breakdown(timestamp, offset, daylight, label, output) == 0:
         set_errno(0)
         return output
-    set_errno(84 if load_i8(target_sys_platform(), 0) == 100 else 75)
+    set_errno(84 if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105) else 75)
     return null()
 
 

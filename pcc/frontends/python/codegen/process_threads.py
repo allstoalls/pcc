@@ -69,7 +69,8 @@ def says_threads(host) -> bool:
     if not triple:
         from pcc.frontends.python.pipeline_targets import host_target_triple
         triple = host_target_triple()
-    return "darwin" in triple or "macos" in triple
+    from pcc.backend.self_backend_target_match import is_aarch64_apple_triple
+    return is_aarch64_apple_triple(triple)
 
 
 def emit_process_alone(host) -> None:

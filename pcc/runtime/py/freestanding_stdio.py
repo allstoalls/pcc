@@ -254,7 +254,7 @@ def pcc_stdio_open_path(path, mode) -> i64:
     platform = load_i8(target_sys_platform(), 0)
     if close_on_exec != 0 and platform != 119:
         # O_CREAT, O_TRUNC, O_APPEND, O_EXCL and O_CLOEXEC of Darwin and Linux.
-        darwin: i64 = 1 if platform == 100 else 0
+        darwin: i64 = 1 if (platform == 100 or platform == 105) else 0
         native: i64 = access | (16777216 if darwin != 0 else 524288)
         if disposition != 0:
             native = native | (512 if darwin != 0 else 64)
@@ -302,7 +302,7 @@ def pcc_stdio_opened(fd: i64, mode) -> c_ptr:
             # Darwin seek_file exposes libSystem's -1/errno ABI; Linux
             # exposes the raw -errno result. Capture before close can alter it.
             saved_errno: i64 = 0 - append_position
-            if load_i8(target_sys_platform(), 0) == 100:
+            if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105):
                 saved_errno = pcc_errno_get()
             close(fd)
             # Cleanup must not replace the operation's captured error.
@@ -404,7 +404,7 @@ def pcc_stdio_fdopen(fd: i64, mode, closefd: i64, buffering: i64):
     # Descriptor flags/position change only after every allocation succeeds.
     # A failed adoption leaves both descriptor ownership and state untouched.
     if first == 97:
-        append_flag: i64 = 8 if load_i8(target_sys_platform(), 0) == 100 else 1024
+        append_flag: i64 = 8 if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105) else 1024
         changed: i64 = fd_control(fd, 4, descriptor_flags | append_flag)
         if changed < 0:
             _stream_unregister(stream)
@@ -583,7 +583,7 @@ def fwrite(input_buffer, size: i64, count: i64, stream) -> i64:
 @c_abi_export("pcc_stdio_standard_output")
 def _standard_output():
     # The public Darwin C header spells stdout as __stdoutp.
-    if load_i8(target_sys_platform(), 0) == 100:
+    if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105):
         return load_ptr(global_addr("__stdoutp"), 0)
     return load_ptr(global_addr("stdout"), 0)
 
@@ -614,7 +614,7 @@ def perror(prefix) -> None:
         text = cstr("Unknown error")
     pcc_errno_set(saved)
     stream = load_ptr(global_addr("stderr"), 0)
-    if load_i8(target_sys_platform(), 0) == 100:
+    if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105):
         stream = load_ptr(global_addr("__stderrp"), 0)
     if not ptr_is_null(prefix) and load_i8(prefix, 0) != 0:
         if fputs(prefix, stream) < 0:
@@ -956,7 +956,7 @@ def fflush(stream) -> i64:
         standard_input = load_ptr(global_addr("stdin"), 0)
         standard_output = load_ptr(global_addr("stdout"), 0)
         standard_error = load_ptr(global_addr("stderr"), 0)
-        if load_i8(target_sys_platform(), 0) == 100:
+        if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105):
             standard_input = load_ptr(global_addr("__stdinp"), 0)
             standard_output = load_ptr(global_addr("__stdoutp"), 0)
             standard_error = load_ptr(global_addr("__stderrp"), 0)
@@ -1198,7 +1198,7 @@ def _format_emit_wide(
     while count != characters and total != limit:
         size: i64 = _format_wide_character(text, offset, encoded)
         if size < 0:
-            pcc_errno_set(92 if load_i8(target_sys_platform(), 0) == 100 else 84)
+            pcc_errno_set(92 if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105) else 84)
             return -1
         if characters < 0 and size == 1 and load_i8(encoded, 0) == 0:
             break

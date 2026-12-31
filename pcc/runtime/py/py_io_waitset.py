@@ -276,7 +276,7 @@ def backend_label(backend: int) -> str:
 
 def default_backend(platform_name: str, live_epoll: int = 0) -> int:
     """Choose only a backend whose live capability has been proven."""
-    if platform_name == "darwin":
+    if platform_name == "darwin" or platform_name == "ios":
         return 1
     if platform_name == "linux" and live_epoll != 0:
         return 2

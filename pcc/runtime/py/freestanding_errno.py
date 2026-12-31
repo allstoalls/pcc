@@ -65,7 +65,7 @@ def pcc_errno_exception_kind(value: i64) -> i64:
     No allocation, Python callback or ambient host errno lookup occurs here.
     """
     platform = target_sys_platform()
-    darwin: i64 = load_i8(platform, 0) == 100
+    darwin: i64 = (load_i8(platform, 0) == 100 or load_i8(platform, 0) == 105)
     if value == 2:
         return 34
     if value == 17:
@@ -941,7 +941,7 @@ def _write_unknown_error(output, capacity: i64, value: i64) -> i64:
     if ptr_is_null(output) or capacity <= 0:
         return -1
     prefix = cstr("Unknown error ")
-    if load_i8(target_sys_platform(), 0) == 100:
+    if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105):
         prefix = cstr("Unknown error: ")
     index: i64 = 0
     while load_i8(prefix, index) != 0 and index + 1 < capacity:
@@ -982,7 +982,7 @@ def pcc_errno_message_into(value: i64, output, capacity: i64) -> i64:
     if ptr_is_null(output) or capacity <= 0:
         return -1
 
-    if load_i8(target_sys_platform(), 0) == 100:
+    if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105):
         message = _darwin_c_locale_message(value)
     else:
         message = _linux_c_locale_message(value)

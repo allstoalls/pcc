@@ -589,7 +589,7 @@ def _capture_open_temp(handle, fd_offset: int, path_offset: int, tag) -> int:
         if platform == 108:
             # O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600, AT_FDCWD (Linux)
             fd = open_file_flags(path, 524482, 384, -100)
-        elif platform == 100:
+        elif (platform == 100 or platform == 105):
             # O_RDWR | O_CREAT | O_EXCL | O_CLOEXEC, 0600, AT_FDCWD (Darwin)
             fd = open_file_flags(path, 16779778, 384, -2)
         else:
@@ -612,7 +612,7 @@ def _capture_open_null(handle) -> int:
     fd: int = -1
     if platform == 108:
         fd = open_file_flags(cstr("/dev/null"), 524289, 0, -100)  # O_WRONLY | O_CLOEXEC
-    elif platform == 100:
+    elif (platform == 100 or platform == 105):
         fd = open_file_flags(cstr("/dev/null"), 16777217, 0, -2)  # O_WRONLY | O_CLOEXEC
     else:
         fd = open_file(cstr("NUL"), 1, 0)

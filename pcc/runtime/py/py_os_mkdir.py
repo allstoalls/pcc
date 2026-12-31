@@ -324,7 +324,7 @@ def _mkdir_entry(captures, args):
                 break
             index = index + 1
     permissions: int = 0
-    directory: int = -2 if load_i8(target_sys_platform(), 0) == 100 else -100
+    directory: int = -2 if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105) else -100
     if not py_err_occurred():
         permissions = _mkdir_c_int(slots, _MKDIR_MODE)
     if not py_err_occurred() and not ptr_eq(

@@ -16,9 +16,9 @@ from pcc.extern import (
     extern,
 )
 from pcc.unsafe import (
-    cstr, darwin_errno_location, global_addr, int_to_ptr, load_i32, load_i64, open_file_flags,
+    cstr, darwin_errno_location, global_addr, int_to_ptr, load_i8, load_i32, load_i64, open_file_flags,
     ptr_is_null, ptr_to_int, socket_open, socket_recvfrom, socket_sendto,
-    stack_alloc, store_i32, store_i64,
+    stack_alloc, store_i32, store_i64, target_sys_platform,
 )
 
 __pcc_freestanding__ = True
@@ -286,8 +286,12 @@ def _process_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) -
     elif number == 38:
         result = setitimer_c(a, int_to_ptr(b), int_to_ptr(c))
     elif number == 57:
+        if load_i8(target_sys_platform(), 0) == 105:  # iOS has no child processes
+            return -78
         result = fork_c()
     elif number == 59:
+        if load_i8(target_sys_platform(), 0) == 105:
+            return -78
         result = execve_c(int_to_ptr(a), int_to_ptr(b), int_to_ptr(c))
     elif number == 61:
         result = wait4_c(a, int_to_ptr(b), c, int_to_ptr(d))

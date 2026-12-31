@@ -123,7 +123,7 @@ def _bracket(pattern: c_ptr, start: i64, value: i64, flags: i64) -> i64:
 @c_abi_typed_export("fnmatch", "i32", ("ptr", "ptr", "i32"))
 def fnmatch_c(pattern: c_ptr, text: c_ptr, flags: i64) -> i64:
     # Darwin numbers FNM_NOESCAPE and FNM_PATHNAME in the opposite order.
-    if load_i8(target_sys_platform(), 0) == 100:
+    if (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105):
         flags = (flags & ~3) | ((flags & 1) << 1) | ((flags & 2) >> 1)
     # FNM_PATHNAME 1, FNM_NOESCAPE 2, FNM_PERIOD 4, FNM_LEADING_DIR 8,
     # FNM_CASEFOLD 16. After a mismatch the last * takes one character more.

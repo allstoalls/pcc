@@ -17,7 +17,7 @@ def emit(owner, intrinsic, expr):
         prefix = "pcc_linux_" if platform == "linux" else "pcc_win_"
         function = owner._declare_external_function(prefix + intrinsic, result_type, [pointer])
         return owner.builder.call(function, [argument])
-    if platform != "darwin":
+    if platform not in ("darwin", "ios"):
         raise NotImplementedError("owned directory target: " + platform)
     if intrinsic == "directory_open":
         function = owner._declare_external_function("opendir", pointer, [pointer])
@@ -43,7 +43,7 @@ def _entry_type(owner, expr):
     entry = owner._unsafe_address_arg(expr.args[1])
     platform = owner._target_sys_platform_text()
     i8, i32, i64 = ir.IntType(8), ir.IntType(32), ir.IntType(64)
-    if platform in ("linux", "darwin"):
+    if platform in ("linux", "darwin", "ios"):
         # Linux getdents64 and Darwin dirent both place d_type immediately
         # before the name exposed by our directory_next intrinsic.
         kind = owner.builder.load(owner.builder.gep(entry, [ir.Constant(i64, -1)]))

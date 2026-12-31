@@ -5,6 +5,7 @@ object. The object tests need neither an installed Apple SDK nor a runtime.
 """
 
 import json
+from pathlib import Path
 import shutil
 import subprocess
 
@@ -15,7 +16,7 @@ from pcc.backend.macho_link import LinkError, link_relocatable
 from pcc.backend.self_backend_target_match import target_os_name
 from pcc.driver.cli_core import cli_main
 from pcc.frontends.c.evaluator.c_evaluator import CEvaluator
-from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
+from pcc.frontends.python.owned_runtime_build import _compile_runtime_module, ensure_target_runtime, runtime_modules
 from pcc.frontends.python.provider_platform import platform_of_target
 from pcc.tools.ir_to_obj import ObjectEmissionContractError, emit_object
 
@@ -75,6 +76,21 @@ def test_regular_module_keeps_its_runtime_imports(tmp_path):
     assert not any(name.startswith("_Py") for name in undefined)
 
 
+def test_simulator_runtime_uses_apple_services_and_its_own_target(tmp_path):
+    runtime = Path(__file__).resolve().parents[2] / "pcc" / "runtime"
+    names = runtime_modules(str(runtime), SIMULATOR)
+    assert {"freestanding_darwin_main", "freestanding_thread_kernel_pthread",
+            "freestanding_darwin_posix", "freestanding_errno", "py_print_sys"} <= set(names)
+    assert "freestanding_linux_threads" not in names
+    for name, symbol in (("freestanding_darwin_main", "_pcc_process_call_main"),
+                         ("freestanding_platform_io", "_write"), ("freestanding_errno", "___error")):
+        ir = tmp_path / (name + ".ll")
+        _compile_runtime_module(name, str(runtime / "py" / (name + ".py")), str(ir), SIMULATOR)
+        obj = _check(emit_object(ir.read_text()), 7, 0x110201)
+        assert symbol in {s["name"] for s in obj.symbols() if not s["n_sect"]}
+    assert b"ios\0" in obj.data
+
+
 @pytest.mark.parametrize("target,platform", [(DEVICE, 2), (SIMULATOR, 7)])
 def test_c_platform_facts_and_external_call(tmp_path, target, platform):
     assert target_os_name(target) == platform_of_target(target) == "ios"
@@ -105,8 +121,12 @@ long long compute(void) {{ return pcc_ios_add(20, 22); }}
         macho_exec.prepare_executable_object([obj])
     with pytest.raises(LinkError, match="platform"):
         link_relocatable([obj.data])
-    with pytest.raises(ValueError, match="runtime builder target is unsupported"):
-        ensure_target_runtime(str(tmp_path), target)
+    if target == DEVICE:
+        with pytest.raises(ValueError, match="runtime builder target is unsupported"):
+            ensure_target_runtime(str(tmp_path), target)
+    else:
+        with pytest.raises(ValueError, match="explicit runtime archive is missing"):
+            ensure_target_runtime(str(tmp_path), target, explicit_archive=str(tmp_path / "missing.a"))
 
 
 def test_no_implicit_retarget_or_host_assembler(tmp_path, monkeypatch):

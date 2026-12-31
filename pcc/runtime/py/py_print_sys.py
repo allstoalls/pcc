@@ -78,7 +78,7 @@ def pcc_file_write_text(fd: int, data, count: int) -> int:
 def py_write_failure_errno(result: int) -> int:
     # Darwin libSystem calls return -1 and publish errno; Linux raw syscalls
     # return the negated errno.
-    if result == -1 and load_i8(target_sys_platform(), 0) == 100:
+    if result == -1 and (load_i8(target_sys_platform(), 0) == 100 or load_i8(target_sys_platform(), 0) == 105):
         return pcc_errno_get()
     return 0 - result
 

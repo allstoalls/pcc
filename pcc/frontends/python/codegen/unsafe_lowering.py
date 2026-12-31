@@ -1521,6 +1521,15 @@ class UnsafeIntrinsicMixin:
             return "freebsd"
         return "unknown"
 
+    def _target_abi_platform_text(self) -> str:
+        """Select the system ABI independently of Python's sys.platform.
+
+        iOS uses Darwin's system calls, struct layouts, TLS and errno. Keep
+        platform guards and the Python-visible platform string distinct.
+        """
+        platform_name = self._target_sys_platform_text()
+        return "darwin" if platform_name == "ios" else platform_name
+
     def _target_machine_text(self) -> str:
         triple = getattr(self, "_target_triple", "") or ""
         triple = triple.lower()
@@ -1562,7 +1571,7 @@ class UnsafeIntrinsicMixin:
         owns the ABI constants that differ between Darwin and Linux.
         """
         machine = self._target_machine_text()
-        platform_name = self._target_sys_platform_text()
+        platform_name = self._target_abi_platform_text()
         if platform_name == "darwin":
             return 144, 4, 48, 56
         if platform_name == "linux":
@@ -1587,7 +1596,7 @@ class UnsafeIntrinsicMixin:
             inbounds=True,
             name=self._fresh("unsafe.stat.ptr"),
         )
-        platform_name = self._target_sys_platform_text()
+        platform_name = self._target_abi_platform_text()
         machine = self._target_machine_text()
         if platform_name == "darwin":
             stat_fn = self._declare_external_function(
@@ -1640,7 +1649,7 @@ class UnsafeIntrinsicMixin:
         self._unsafe_expect_arity(intrinsic, expr, 1)
         path = self._unsafe_address_arg(expr.args[0])
         buffer, rc = self._emit_unsafe_stat_call(path, not symlink)
-        platform_name = self._target_sys_platform_text()
+        platform_name = self._target_abi_platform_text()
         if platform_name == "darwin":
             status = self._unsafe_darwin_errno_result(rc, intrinsic)
         else:
@@ -1686,7 +1695,7 @@ class UnsafeIntrinsicMixin:
         self.builder.cbranch(ok, success, failure)
         self.builder.position_at_end(success)
         _size, offset, _seconds, _nanos = self._stat_layout()
-        mode_type = _I16 if self._target_sys_platform_text() == "darwin" else _I32
+        mode_type = _I16 if self._target_abi_platform_text() == "darwin" else _I32
         address = self._unsafe_typed_addr(buffer, ir.Constant(_I64, offset), mode_type)
         mode = self.builder.load(address, align=1)
         kind = self.builder.and_(mode, ir.Constant(mode_type, 0o170000))
@@ -2029,7 +2038,7 @@ class UnsafeIntrinsicMixin:
             ap = self._unsafe_ptr_arg(expr.args[0])
             # These platforms pass the list itself, a pointer to the next
             # argument. The Linux ones pass the address of the list's record.
-            if self._target_sys_platform_text() in ("darwin", "win32") or self._target_machine_text() == "wasm64":
+            if self._target_abi_platform_text() in ("darwin", "win32") or self._target_machine_text() == "wasm64":
                 slot = self.builder.alloca(
                     _CSTR,
                     name=self._fresh("unsafe.va.fixed.slot"),
@@ -2080,7 +2089,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 3)
             arguments = [self._unsafe_address_arg(arg) for arg in expr.args]
             # Every Apple arm64 CPU has FEAT_SHA256. Elsewhere it is optional.
-            if (self._target_sys_platform_text() != "darwin"
+            if (self._target_abi_platform_text() != "darwin"
                     or self._target_machine_text() not in ("arm64", "aarch64")):
                 return ir.Constant(_I64, 0)
             compress = self.module.globals.get("llvm.pcc.sha256.block")
@@ -2366,7 +2375,7 @@ class UnsafeIntrinsicMixin:
         if intrinsic == "page_alloc":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             size = self._unsafe_i64_arg(expr.args[0])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 mmap_fn = self._declare_external_function(
@@ -2439,7 +2448,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             ptr = self._unsafe_address_arg(expr.args[0])
             size = self._unsafe_i64_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 munmap_fn = self._declare_external_function(
@@ -2481,7 +2490,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             ptr = self._unsafe_address_arg(expr.args[0])
             size = self._unsafe_i64_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 # Map fresh anonymous pages over the range (MAP_FIXED |
@@ -2619,7 +2628,7 @@ class UnsafeIntrinsicMixin:
             return self._ptr_to_cstr(gv)
         if intrinsic == "darwin_errno_location":
             self._unsafe_expect_arity(intrinsic, expr, 0)
-            if self._target_sys_platform_text() != "darwin":
+            if self._target_abi_platform_text() != "darwin":
                 return ir.Constant(_CSTR, None)
             error_fn = self._declare_external_function("__error", _CSTR, [])
             return self.builder.call(
@@ -3121,7 +3130,7 @@ class UnsafeIntrinsicMixin:
                 offset = self._unsafe_i64_arg(expr.args[3])
             else:
                 offset = self._unsafe_i64_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             if platform_name == "darwin":
                 if writing:
                     function = self._declare_external_function(
@@ -3155,7 +3164,7 @@ class UnsafeIntrinsicMixin:
             fd = self._unsafe_i32_arg(expr.args[0])
             buf = self._unsafe_address_arg(expr.args[1])
             size = self._unsafe_i64_arg(expr.args[2])
-            if self._target_sys_platform_text() == "darwin":
+            if self._target_abi_platform_text() == "darwin":
                 io_fn = self._declare_external_function(
                     intrinsic,
                     _I64,
@@ -3199,7 +3208,7 @@ class UnsafeIntrinsicMixin:
         if intrinsic == "close":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             fd = self._unsafe_i32_arg(expr.args[0])
-            if self._target_sys_platform_text() == "darwin":
+            if self._target_abi_platform_text() == "darwin":
                 close_fn = self._declare_external_function("close", _I32, [_I32])
                 raw = self.builder.call(
                     close_fn,
@@ -3233,7 +3242,7 @@ class UnsafeIntrinsicMixin:
             fd = self._unsafe_i32_arg(expr.args[0])
             offset = self._unsafe_i64_arg(expr.args[1])
             whence = self._unsafe_i32_arg(expr.args[2])
-            if self._target_sys_platform_text() == "darwin":
+            if self._target_abi_platform_text() == "darwin":
                 seek_fn = self._declare_external_function(
                     "lseek", _I64, [_I32, _I64, _I32]
                 )
@@ -3271,7 +3280,7 @@ class UnsafeIntrinsicMixin:
         if intrinsic == "open_readonly":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             path = self._unsafe_address_arg(expr.args[0])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 open_fn = self._declare_external_function(
@@ -3303,7 +3312,7 @@ class UnsafeIntrinsicMixin:
             )
         if intrinsic == "darwin_current_rss_bytes":
             self._unsafe_expect_arity(intrinsic, expr, 0)
-            if self._target_sys_platform_text() != "darwin":
+            if self._target_abi_platform_text() != "darwin":
                 return ir.Constant(_I64, -1)
             machine = self._target_machine_text()
             if machine not in {"arm64", "aarch64", "x86_64"}:
@@ -3368,7 +3377,7 @@ class UnsafeIntrinsicMixin:
             )
         if intrinsic == "darwin_peak_rss_bytes":
             self._unsafe_expect_arity(intrinsic, expr, 0)
-            if self._target_sys_platform_text() != "darwin":
+            if self._target_abi_platform_text() != "darwin":
                 return ir.Constant(_I64, -1)
             machine = self._target_machine_text()
             if machine not in {"arm64", "aarch64", "x86_64"}:
@@ -3434,7 +3443,7 @@ class UnsafeIntrinsicMixin:
             path = self._unsafe_address_arg(expr.args[0])
             permissions = self._unsafe_i32_arg(expr.args[1])
             directory = self._unsafe_i32_arg(expr.args[2])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 mkdirat = self._declare_external_function(
@@ -3461,7 +3470,7 @@ class UnsafeIntrinsicMixin:
             flags = self._unsafe_i32_arg(expr.args[1])
             permissions = self._unsafe_i32_arg(expr.args[2])
             directory = self._unsafe_i32_arg(expr.args[3])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 openat = self._declare_external_function(
@@ -3489,7 +3498,7 @@ class UnsafeIntrinsicMixin:
             path = self._unsafe_address_arg(expr.args[0])
             access = self._unsafe_i32_arg(expr.args[1])
             disposition = self._unsafe_i32_arg(expr.args[2])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             access_flags = access
             is_truncate = self.builder.icmp_signed(
@@ -3608,7 +3617,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             source = self._unsafe_address_arg(expr.args[0])
             destination = self._unsafe_address_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 rename_fn = self._declare_external_function(
@@ -3639,7 +3648,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             path = self._unsafe_address_arg(expr.args[0])
             mode = self._unsafe_i32_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 chmod_fn = self._declare_external_function(
@@ -3668,7 +3677,7 @@ class UnsafeIntrinsicMixin:
             )
         if intrinsic == "utime_file":
             self._unsafe_expect_arity(intrinsic, expr, 2)
-            if self._target_sys_platform_text() not in ("darwin", "linux"):
+            if self._target_abi_platform_text() not in ("darwin", "linux"):
                 raise NotImplementedError(
                     "pcc.unsafe.utime_file supports owned Windows/Linux and Darwin libSystem"
                 )
@@ -3688,7 +3697,7 @@ class UnsafeIntrinsicMixin:
             # POSIX links have no directory kind; evaluate the operand for
             # its effects and leave it to Windows.
             self._unsafe_i64_arg(expr.args[2])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 symlink_fn = self._declare_external_function(
@@ -3718,7 +3727,7 @@ class UnsafeIntrinsicMixin:
             path = self._unsafe_address_arg(expr.args[0])
             times = self._unsafe_address_arg(expr.args[1])
             nofollow = self._unsafe_i64_arg(expr.args[2])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             enabled = self.builder.icmp_signed(
                 "!=", nofollow, ir.Constant(_I64, 0),
@@ -3759,7 +3768,7 @@ class UnsafeIntrinsicMixin:
         if intrinsic == "sync_file":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             fd = self._unsafe_i32_arg(expr.args[0])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 fsync_fn = self._declare_external_function("fsync", _I32, [_I32])
@@ -3787,7 +3796,7 @@ class UnsafeIntrinsicMixin:
         if intrinsic in ("open_pipe", "change_directory"):
             self._unsafe_expect_arity(intrinsic, expr, 1)
             pointer = self._unsafe_address_arg(expr.args[0])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             if platform_name == "darwin":
                 function = self._declare_external_function(
                     "pipe" if intrinsic == "open_pipe" else "chdir", _I32, [_CSTR])
@@ -3824,7 +3833,7 @@ class UnsafeIntrinsicMixin:
         self._unsafe_expect_arity("fstat_fields", expr, 2)
         fd = self._unsafe_i32_arg(expr.args[0])
         out = self._unsafe_address_arg(expr.args[1])
-        platform_name = self._target_sys_platform_text()
+        platform_name = self._target_abi_platform_text()
         fields = self._normalized_stat_fields()
         if not fields:
             # No owned provider: ENOSYS, never a guessed record.
@@ -3849,7 +3858,7 @@ class UnsafeIntrinsicMixin:
         return self._emit_normalized_stat_record(buffer, out, status, fields, "fstat")
 
     def _normalized_stat_fields(self):
-        platform_name = self._target_sys_platform_text()
+        platform_name = self._target_abi_platform_text()
         machine = self._target_machine_text()
         if platform_name == "darwin":
             return _FSTAT_FIELDS_DARWIN
@@ -3867,7 +3876,7 @@ class UnsafeIntrinsicMixin:
         if not fields:
             return ir.Constant(_I64, -38)
         buffer, raw = self._emit_unsafe_stat_call(path, intrinsic == "stat_fields")
-        if self._target_sys_platform_text() == "darwin":
+        if self._target_abi_platform_text() == "darwin":
             status = self._unsafe_darwin_errno_result(raw, intrinsic)
         else:
             status = self.builder.sext(raw, _I64)
@@ -3905,7 +3914,7 @@ class UnsafeIntrinsicMixin:
             family = self._unsafe_i64_arg(expr.args[0])
             socket_type = self._unsafe_i64_arg(expr.args[1])
             protocol = self._unsafe_i64_arg(expr.args[2])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 socket_fn = self._declare_external_function(
@@ -3941,7 +3950,7 @@ class UnsafeIntrinsicMixin:
             fd = self._unsafe_i64_arg(expr.args[0])
             address = self._unsafe_address_arg(expr.args[1])
             address_len = self._unsafe_i64_arg(expr.args[2])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 connect_fn = self._declare_external_function(
@@ -3980,7 +3989,7 @@ class UnsafeIntrinsicMixin:
             fd = self._unsafe_i64_arg(expr.args[0])
             address = self._unsafe_address_arg(expr.args[1])
             address_len = self._unsafe_i64_arg(expr.args[2])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 bind_fn = self._declare_external_function(
@@ -4018,7 +4027,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             fd = self._unsafe_i64_arg(expr.args[0])
             backlog = self._unsafe_i64_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 listen_fn = self._declare_external_function(
@@ -4052,7 +4061,7 @@ class UnsafeIntrinsicMixin:
             option = self._unsafe_i64_arg(expr.args[2])
             value = self._unsafe_address_arg(expr.args[3])
             value_len = self._unsafe_i64_arg(expr.args[4])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 setsockopt_fn = self._declare_external_function(
@@ -4099,7 +4108,7 @@ class UnsafeIntrinsicMixin:
                 _I32, name=self._fresh("unsafe.socket_getsockopt.length")
             )
             self.builder.store(self.builder.trunc(value_capacity, _I32), length_ptr)
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 getsockopt_fn = self._declare_external_function(
@@ -4152,7 +4161,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             fd = self._unsafe_i64_arg(expr.args[0])
             operation = self._unsafe_i64_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             if platform_name == "darwin":
                 function = self._declare_external_function("flock", _I32, [_I32, _I32])
                 raw = self.builder.call(function, [self.builder.trunc(fd, _I32), self.builder.trunc(operation, _I32)])
@@ -4175,7 +4184,7 @@ class UnsafeIntrinsicMixin:
             fd = self._unsafe_i64_arg(expr.args[0])
             command = self._unsafe_i64_arg(expr.args[1])
             value = self._unsafe_i64_arg(expr.args[2])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 fcntl_fn = self._declare_external_function(
@@ -4211,7 +4220,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             fd = self._unsafe_i64_arg(expr.args[0])
             buffer = self._unsafe_address_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             if platform_name == "darwin":
                 ioctl_fn = self._declare_external_function(
                     "ioctl", _I32, [_I32, _I64], var_arg=True
@@ -4264,7 +4273,7 @@ class UnsafeIntrinsicMixin:
         fd = self._unsafe_i64_arg(expr.args[0])
         buffer = self._unsafe_address_arg(expr.args[1])
         size = self._unsafe_i64_arg(expr.args[2])
-        platform_name = self._target_sys_platform_text()
+        platform_name = self._target_abi_platform_text()
         if platform_name == "darwin":
             raw = self.builder.call(
                 self._declare_external_function("write", _I64, [_I32, _CSTR, _I64]),
@@ -4333,7 +4342,7 @@ class UnsafeIntrinsicMixin:
             flags = self._unsafe_i64_arg(expr.args[3])
             address = self._unsafe_address_arg(expr.args[4])
             length = (self._unsafe_i64_arg if sends else self._unsafe_address_arg)(expr.args[5])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             if platform_name == "darwin":
                 raw = self.builder.call(
                     self._declare_external_function(
@@ -4373,7 +4382,7 @@ class UnsafeIntrinsicMixin:
             buffer = self._unsafe_address_arg(expr.args[1])
             size = self._unsafe_i64_arg(expr.args[2])
             flags = self._unsafe_i64_arg(expr.args[3])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             symbol = "send" if intrinsic == "socket_send" else "recv"
             if platform_name == "darwin":
@@ -4418,7 +4427,7 @@ class UnsafeIntrinsicMixin:
             how = ir.Constant(_I64, 0)
             if intrinsic == "socket_shutdown":
                 how = self._unsafe_i64_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 if intrinsic == "socket_accept":
@@ -4470,7 +4479,7 @@ class UnsafeIntrinsicMixin:
                 _I32, name=self._fresh("unsafe." + intrinsic + ".length")
             )
             self.builder.store(self.builder.trunc(capacity, _I32), length_ptr)
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             symbol = "getsockname" if intrinsic == "socket_sockname" else "getpeername"
             if platform_name == "darwin":
@@ -4517,7 +4526,7 @@ class UnsafeIntrinsicMixin:
             records_ptr = self._unsafe_address_arg(expr.args[0])
             count = self._unsafe_i64_arg(expr.args[1])
             timeout_ms = self._unsafe_i64_arg(expr.args[2])
-            if self._target_sys_platform_text() == "darwin":
+            if self._target_abi_platform_text() == "darwin":
                 fn = self._declare_external_function("poll", _I32, [_CSTR, _I32, _I32])
                 raw_i32 = self.builder.call(
                     fn,
@@ -4567,7 +4576,7 @@ class UnsafeIntrinsicMixin:
                 self.builder.store(self.builder.trunc(second, _I32), fd1_ptr)
                 self.builder.store(ir.Constant(_I16, 1), events1_ptr)
                 self.builder.store(ir.Constant(_I16, 0), revents1_ptr)
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             count = ir.Constant(_I64, 2 if pair else 1)
             if platform_name == "darwin":
@@ -4625,7 +4634,7 @@ class UnsafeIntrinsicMixin:
     ) -> ir.Value:
         if intrinsic == "getpid":
             self._unsafe_expect_arity(intrinsic, expr, 0)
-            if self._target_sys_platform_text() == "darwin":
+            if self._target_abi_platform_text() == "darwin":
                 getpid_fn = self._declare_external_function("getpid", _I32, [])
                 raw = self.builder.call(
                     getpid_fn,
@@ -4655,7 +4664,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             buffer = self._unsafe_address_arg(expr.args[0])
             size = self._unsafe_i64_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 getcwd_fn = self._declare_external_function(
@@ -4705,7 +4714,7 @@ class UnsafeIntrinsicMixin:
             path = self._unsafe_address_arg(expr.args[0])
             buffer = self._unsafe_address_arg(expr.args[1])
             size = self._unsafe_i64_arg(expr.args[2])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 readlink_fn = self._declare_external_function(
@@ -4747,7 +4756,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             path = self._unsafe_address_arg(expr.args[0])
             mode = self._unsafe_i32_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 mkdir_fn = self._declare_external_function(
@@ -4794,7 +4803,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             path = self._unsafe_address_arg(expr.args[0])
             remove_directory = self._unsafe_i32_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 flags = self.builder.select(
@@ -4858,7 +4867,7 @@ class UnsafeIntrinsicMixin:
         if intrinsic == "uname":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             buffer = self._unsafe_address_arg(expr.args[0])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 uname_fn = self._declare_external_function("uname", _I32, [_CSTR])
@@ -4896,7 +4905,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             buffer = self._unsafe_address_arg(expr.args[0])
             index = self._unsafe_i64_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 width = 256
@@ -4921,7 +4930,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             buffer = self._unsafe_address_arg(expr.args[0])
             size = self._unsafe_i64_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             zero = ir.Constant(_I64, 0)
             if platform_name == "darwin":
@@ -5037,7 +5046,7 @@ class UnsafeIntrinsicMixin:
                     "pcc.unsafe.clock_gettime kind must be a literal from 0 to 3"
                 )
             buffer = self._unsafe_address_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 # Match CPython's system-wide mach_absolute_time clock, so
@@ -5087,7 +5096,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             request = self._unsafe_address_arg(expr.args[0])
             remaining = self._unsafe_address_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 sleep_fn = self._declare_external_function(
@@ -5135,7 +5144,7 @@ class UnsafeIntrinsicMixin:
             pid = self._unsafe_i64_arg(expr.args[0])
             status = self._unsafe_address_arg(expr.args[1])
             options = self._unsafe_i64_arg(expr.args[2])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 pid_i32 = self.builder.trunc(
@@ -5209,7 +5218,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             pid = self._unsafe_i64_arg(expr.args[0])
             signal_number = self._unsafe_i64_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 pid_i32 = self.builder.trunc(
@@ -5279,7 +5288,7 @@ class UnsafeIntrinsicMixin:
         if intrinsic == "process_exit":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             status = self._unsafe_i64_arg(expr.args[0])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 status_i32 = self.builder.trunc(
@@ -5322,6 +5331,8 @@ class UnsafeIntrinsicMixin:
             envp = self._unsafe_address_arg(expr.args[2])
             parent_reads = self._unsafe_i64_arg(expr.args[3])
             fd_out = self._unsafe_address_arg(expr.args[4])
+            if self._target_sys_platform_text() == "ios":
+                return ir.Constant(_I64, -78)  # Darwin ENOSYS
             fd_out_i32 = self.builder.bitcast(
                 fd_out,
                 _I32.as_pointer(),
@@ -5345,7 +5356,7 @@ class UnsafeIntrinsicMixin:
                 inbounds=True,
                 name=self._fresh("unsafe.spawn_pipe.fd1.addr"),
             )
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 pipe_fn = self._declare_external_function("pipe", _I32, [_CSTR])
@@ -5790,12 +5801,14 @@ class UnsafeIntrinsicMixin:
         ]
         flags = self._unsafe_i64_arg(expr.args[7])
         error_fd = self._unsafe_i64_arg(expr.args[8])
+        if self._target_sys_platform_text() == "ios":
+            return ir.Constant(_I64, -78)
         zero = ir.Constant(_I64, 0)
         has_cwd = self.builder.icmp_unsigned(
             "!=", self.builder.ptrtoint(cwd, _I64), zero,
             name=self._fresh("unsafe.spawn_redirect.has_cwd"),
         )
-        platform_name = self._target_sys_platform_text()
+        platform_name = self._target_abi_platform_text()
         machine = self._target_machine_text()
         if platform_name == "darwin":
             init_fn = self._declare_external_function(
@@ -5993,7 +6006,9 @@ class UnsafeIntrinsicMixin:
             argv = self._unsafe_address_arg(expr.args[1])
             envp = self._unsafe_address_arg(expr.args[2])
             capture = self._unsafe_i64_arg(expr.args[3])
-            platform_name = self._target_sys_platform_text()
+            if self._target_sys_platform_text() == "ios":
+                return ir.Constant(_I64, -78)
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 pid_slot = self.builder.alloca(
@@ -6502,12 +6517,12 @@ class UnsafeIntrinsicMixin:
         if intrinsic == "publish_environ":
             self._unsafe_expect_arity(intrinsic, expr, 1)
             entries = self._unsafe_address_arg(expr.args[0])
-            if self._target_sys_platform_text() == "darwin":
+            if self._target_abi_platform_text() == "darwin":
                 self.builder.store(entries, self._declare_external_global("environ", _CSTR))
             return self._unsafe_void_result()
         if intrinsic == "initial_environ":
             self._unsafe_expect_arity(intrinsic, expr, 0)
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 environ_global = self._declare_external_global("environ", _CSTR)
@@ -6532,7 +6547,7 @@ class UnsafeIntrinsicMixin:
             self._unsafe_expect_arity(intrinsic, expr, 2)
             path = self._unsafe_address_arg(expr.args[0])
             mode = self._unsafe_i32_arg(expr.args[1])
-            platform_name = self._target_sys_platform_text()
+            platform_name = self._target_abi_platform_text()
             machine = self._target_machine_text()
             if platform_name == "darwin":
                 access_fn = self._declare_external_function(
@@ -7376,7 +7391,7 @@ class UnsafeIntrinsicMixin:
                 intrinsic, expr, 1
             ):
                 return ir.Constant(_CSTR, None)
-            platform_text = self._target_sys_platform_text()
+            platform_text = self._target_abi_platform_text()
             if platform_text not in {"darwin", "linux"}:
                 raise NotImplementedError(
                     "pcc.unsafe.dynamic_library_open supports Darwin and Linux"
@@ -7395,7 +7410,7 @@ class UnsafeIntrinsicMixin:
             )
         if intrinsic == "darwin_library_open_first":
             self._unsafe_expect_arity(intrinsic, expr, 1)
-            if self._target_sys_platform_text() != "darwin":
+            if self._target_abi_platform_text() != "darwin":
                 return ir.Constant(_CSTR, None)
             # RTLD_NOW | RTLD_LOCAL | RTLD_FIRST. Do not accept a symbol
             # merely because a transitive dependency happens to provide it.
@@ -7407,7 +7422,7 @@ class UnsafeIntrinsicMixin:
             )
         if intrinsic == "dynamic_library_open_global":
             self._unsafe_expect_arity(intrinsic, expr, 1)
-            platform_text = self._target_sys_platform_text()
+            platform_text = self._target_abi_platform_text()
             if platform_text not in {"darwin", "linux"}:
                 raise NotImplementedError(
                     "pcc.unsafe.dynamic_library_open_global supports Darwin and Linux"
@@ -7443,7 +7458,7 @@ class UnsafeIntrinsicMixin:
             )
         if intrinsic == "darwin_libsystem_symbol":
             self._unsafe_expect_arity(intrinsic, expr, 1)
-            if self._target_sys_platform_text() != "darwin":
+            if self._target_abi_platform_text() != "darwin":
                 return ir.Constant(_CSTR, None)
 
             cache_name = "__pcc_unsafe_darwin_libsystem_handle"
@@ -7635,7 +7650,7 @@ class UnsafeIntrinsicMixin:
             )
         if intrinsic == "kqueue_create":
             self._unsafe_expect_arity(intrinsic, expr, 0)
-            if self._target_sys_platform_text() != "darwin":
+            if self._target_abi_platform_text() != "darwin":
                 return ir.Constant(_I64, -38)
             create_fn = self._declare_external_function("kqueue", _I32, [])
             raw = self.builder.call(
@@ -7644,7 +7659,7 @@ class UnsafeIntrinsicMixin:
             return self._unsafe_darwin_errno_result(raw, "kqueue_create")
         if intrinsic == "kevent_call":
             self._unsafe_expect_arity(intrinsic, expr, 6)
-            if self._target_sys_platform_text() != "darwin":
+            if self._target_abi_platform_text() != "darwin":
                 return ir.Constant(_I64, -38)
             event_fn = self._declare_external_function(
                 "kevent", _I32, [_I32, _CSTR, _I32, _CSTR, _I32, _CSTR]
