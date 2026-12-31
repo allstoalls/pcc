@@ -7,16 +7,16 @@
  ],
  "programs": {
   "closure_heavy": {
-   "cpython_instructions": 19934612011,
+   "cpython_instructions": 19939555143,
    "instructions": [
-    14790370069,
-    14786902051,
-    14788404014,
-    14787589739,
-    14782179242
+    13957474487,
+    13944986067,
+    13950180935,
+    13947610928,
+    13944506909
    ],
    "program": "6f28024cbd147a2d620dbcc18b98c773232e045523760707ee4be9ef87984ef4",
-   "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
+   "revision": "a2f607316e4ba0e9dd4be7bda6392ce02d786c55"
   },
   "dict_heavy": {
    "cpython_instructions": 16247058768,
@@ -43,16 +43,16 @@
    "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
   },
   "function_calls": {
-   "cpython_instructions": 12833832125,
+   "cpython_instructions": 12842170692,
    "instructions": [
-    8182641742,
-    8180559459,
-    8176763000,
-    8180068094,
-    8183985398
+    7701905205,
+    7689240013,
+    7688178845,
+    7687404582,
+    7691616729
    ],
    "program": "3a1c40fe5871dfd30a85927b5073243e485d51e23855119de3aa7ceb172d0f4d",
-   "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
+   "revision": "a2f607316e4ba0e9dd4be7bda6392ce02d786c55"
   },
   "objects": {
    "cpython_instructions": 19274011241,
@@ -103,6 +103,6 @@
    "revision": "3a7ae0a7e0ed47d68212ee705ac3641329d877a1"
   }
  },
- "revision": "d03ea1dba4b12ea560e240e27c6ed0fdd2f7c335",
+ "revision": "a2f607316e4ba0e9dd4be7bda6392ce02d786c55",
  "schema": "pcc.instruction_baseline.v1"
 }
