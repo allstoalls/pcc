@@ -71,6 +71,8 @@ getppid_c = extern("getppid", (), c_int32)
 pthread_attr_init_c = extern("pthread_attr_init", (c_ptr,), c_int32)
 pthread_attr_setstacksize_c = extern("pthread_attr_setstacksize", (c_ptr, c_int64), c_int32)
 pthread_attr_destroy_c = extern("pthread_attr_destroy", (c_ptr,), c_int32)
+pthread_get_stackaddr_np_c = extern("pthread_get_stackaddr_np", (c_int64,), c_ptr)
+pthread_get_stacksize_np_c = extern("pthread_get_stacksize_np", (c_int64,), c_int64)
 pthread_create_c = extern("pthread_create", (c_ptr, c_ptr, c_ptr, c_ptr), c_int32)
 getpgrp_c = extern("getpgrp", (), c_int32)
 getpgid_c = extern("getpgid", (c_int32,), c_int32)
@@ -786,6 +788,15 @@ def pcc_posix_call(number: i64, a: i64, b: i64, c: i64, d: i64, e: i64, f: i64) 
     if result == -78:
         return _process_call(number, a, b, c, d, e, f)
     return result
+
+
+@c_abi_export("pcc_thread_stack_bounds")
+def pcc_thread_stack_bounds(bounds: c_ptr) -> None:
+    """The lowest and the highest address of the calling thread's stack."""
+    thread: i64 = pthread_self_c()
+    high: i64 = ptr_to_int(pthread_get_stackaddr_np_c(thread))
+    store_i64(bounds, 0, high - pthread_get_stacksize_np_c(thread))
+    store_i64(bounds, 8, high)
 
 
 @c_abi_export("pcc_os_thread_create")

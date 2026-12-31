@@ -16,6 +16,11 @@ record with ``py_frame_push``/``py_frame_pop``, which never count toward the
 recursion limit. Activations are strictly nested on each thread: a parked
 virtual thread has already returned from every resume activation.
 
+The runtime's own recursion, as in ``==`` of nested lists, has no such entry
+and no depth to count. ``py_stack_exhausted`` looks at the thread's native stack
+instead, as CPython does. A program that raises the recursion limit has its
+entries beyond the 1000th checked in this way too.
+
 A frame of source that the evaluator (_pcc_eval) runs has a record of four
 words, from ``py_source_frame_enter``. Its descriptor is
 ``pcc_source_frame_code``, and word 3 is the evaluator's own frame.
@@ -38,6 +43,7 @@ from pcc.unsafe import (
     global_addr,
     int_to_ptr,
     is_tagged_int,
+    load_i8,
     load_i64,
     load_ptr,
     malloc,
@@ -45,6 +51,8 @@ from pcc.unsafe import (
     ptr_add,
     ptr_is_null,
     ptr_to_int,
+    stack_alloc,
+    store_i8,
     store_i64,
     store_ptr,
 )
@@ -53,15 +61,24 @@ from pcc.unsafe import (
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_signal_poll = extern("py_signal_poll", (), c_int64)
+# The lowest and the highest address of the calling thread's stack.
+pcc_thread_stack_bounds = extern("pcc_thread_stack_bounds", (c_ptr,), c_void)
 
 define_global_i32("pcc_py_recursion_limit", 1000)
-# What a function entry compares its depth with: the limit, or 0 while a
-# signal waits for its Python handler (freestanding_signal_flags).
+# What a function entry compares its depth with: the limit, but no more than
+# _UNCHECKED_DEPTH, or 0 while a signal waits for its Python handler
+# (freestanding_signal_flags).
 define_global_i32("pcc_py_recursion_entry_limit", 1000)
-# This thread's innermost frame record and its count of active entries.
-define_thread_local_i64_block("pcc_py_frame_state", 2)
+_UNCHECKED_DEPTH = 1000
+# This thread's innermost frame record, its count of active entries, and the
+# address that its stack may not reach: 0 before the first question for it.
+define_thread_local_i64_block("pcc_py_frame_state", 3)
 _STATE_TOP = 0
 _STATE_DEPTH = 8
+_STATE_FLOOR = 16
+# What stays free below that address, for the code of the program that a deep
+# comparison calls, for the exception and for the way back.
+_STACK_SPARE = 1048576
 
 # Frame record words. The descriptor's are py_code_object's CODE_*.
 _FRAME_RECORD_LINE = 0
@@ -147,10 +164,70 @@ def py_recursion_entry_limit_publish() -> None:
     """Let function entries compare with the limit unless a signal waits."""
     entry_limit = global_addr("pcc_py_recursion_entry_limit")
     limit: int = atomic_load_i32(global_addr("pcc_py_recursion_limit"), 0, "acquire")
-    atomic_store_i32(entry_limit, 0, limit, "release")
+    atomic_store_i32(entry_limit, 0, limit if limit < _UNCHECKED_DEPTH else _UNCHECKED_DEPTH, "release")
     # A signal that arrived before the store set the entry limit to 0.
     if atomic_load_i32(global_addr("pcc_signal_pending"), 0, "acquire") != 0:
         atomic_store_i32(entry_limit, 0, 0, "release")
+
+
+def _stack_floor(state) -> int:
+    """Finds the address that this thread's stack may not reach, and keeps it."""
+    bounds = stack_alloc(16)
+    store_i64(bounds, 0, 0)
+    store_i64(bounds, 8, 0)
+    pcc_thread_stack_bounds(bounds)
+    low: int = load_i64(bounds, 0)
+    size: int = load_i64(bounds, 8) - low
+    floor: int = 1  # Nothing is known of the stack.
+    if low > 0 and size > 0:
+        floor = low + (size >> 2 if size < 4 * _STACK_SPARE else _STACK_SPARE)
+    store_i64(state, _STATE_FLOOR, floor)
+    return floor
+
+
+def _append(text, position: int, part) -> int:
+    index: int = 0
+    while load_i8(part, index) != 0:
+        store_i8(text, position, load_i8(part, index))
+        position = position + 1
+        index = index + 1
+    store_i8(text, position, 0)
+    return position
+
+
+def _raise_overflow(here: int, where) -> None:
+    bounds = stack_alloc(16)
+    pcc_thread_stack_bounds(bounds)
+    digits = stack_alloc(24)
+    index: int = 23
+    store_i8(digits, index, 0)
+    used: int = (load_i64(bounds, 8) - here) >> 10
+    while used > 0:
+        index = index - 1
+        store_i8(digits, index, 48 + used % 10)
+        used = used // 10
+    text = stack_alloc(128)
+    position: int = _append(text, 0, cstr("Stack overflow (used "))
+    position = _append(text, position, ptr_add(digits, index))
+    position = _append(text, position, cstr(" kB)"))
+    _append(text, position, where)
+    py_raise_owned(py_exc_new(56, text))
+
+
+@c_abi_export("py_stack_exhausted")
+def py_stack_exhausted(where) -> int:
+    """For a function of the runtime that calls itself for the parts of an
+    object: 1 with RecursionError when this thread has little of its native
+    stack left. ``where`` ends the message, at most 64 bytes."""
+    here: int = ptr_to_int(stack_alloc(8))
+    state = global_addr("pcc_py_frame_state")
+    floor: int = load_i64(state, _STATE_FLOOR)
+    if floor == 0:
+        floor = _stack_floor(state)
+    if here > floor:
+        return 0
+    _raise_overflow(here, where)
+    return 1
 
 
 def _entry_refused(depth: int) -> int:
@@ -158,7 +235,14 @@ def _entry_refused(depth: int) -> int:
     if py_signal_poll() != 0:
         return 1
     if depth < atomic_load_i32(global_addr("pcc_py_recursion_limit"), 0, "acquire"):
-        return 0
+        if depth < _UNCHECKED_DEPTH:
+            return 0
+        state = global_addr("pcc_py_frame_state")
+        floor: int = load_i64(state, _STATE_FLOOR)
+        if floor == 0:
+            floor = _stack_floor(state)
+        if ptr_to_int(stack_alloc(8)) > floor:
+            return 0
     # 56 is the owned exception ABI's RecursionError code.
     py_raise_owned(py_exc_new(56, cstr("maximum recursion depth exceeded")))
     return 1

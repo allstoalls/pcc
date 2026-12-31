@@ -22,6 +22,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_WEAKREF,
     PY_FLAG_EXC_OS_PAYLOAD,
     PY_FLAG_EXC_ARGS_TUPLE,
+    PYOBJECTHEADER_REFCOUNT_OFFSET,
     PYOBJECTHEADER_TYPE_TAG_OFFSET,
     PYMEMORYVIEWOBJECT_BASE_OFFSET,
     PYBYTEARRAYOBJECT_BYTE_LEN_OFFSET,
@@ -180,6 +181,7 @@ py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_sequence_index_i64 = extern("py_sequence_index_i64", (c_ptr, c_ptr, c_ptr), c_int64)
 py_list_reverse = extern("py_list_reverse", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_stack_exhausted = extern("py_stack_exhausted", (c_ptr,), c_int64)
 py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_builtin_class_if_made = extern("py_exc_builtin_class_if_made", (c_int64,), c_ptr)
@@ -4949,11 +4951,24 @@ def _cat_take(acc, piece):
     return out
 
 
+def _is_container_tag(tag: int) -> int:
+    """Whether _format_container makes the repr, which is NULL after an
+    exception in one of the elements."""
+    return 1 if tag == PY_TYPE_LIST or tag == PY_TYPE_TUPLE or tag == PY_TYPE_DICT or tag == PY_TYPE_SET else 0
+
+
 def _elem_repr(item):
-    # Element repr for container formatting; never returns null (so concat is
-    # always safe).  Unsupported element types render as '?'.
+    """The repr of an item that the container and the caller hold: NEW, or
+    NULL with an exception. An unsupported type renders as '?'."""
+    tag: int = 0 if ptr_is_null(item) else _type_of(item)
+    if _is_container_tag(tag) != 0:
+        if py_stack_exhausted(cstr(" while getting the repr of an object")) != 0:
+            return null()
+        # Its repr is not in progress if these two are all the references.
+        fresh: int = 1 if load_i64(item, PYOBJECTHEADER_REFCOUNT_OFFSET) == 2 else 0
+        return _format_container(item, tag, fresh)
     r = py_obj_repr(item)
-    if ptr_is_null(r):
+    if ptr_is_null(r) and py_err_occurred() == 0:
         return _str_lit1(63)  # '?'
     return r
 
@@ -4998,11 +5013,22 @@ def _repr_buffer_take(buf, piece) -> None:
         py_decref(piece)
 
 
-def _repr_buffer_close(buf):
+def _repr_buffer_item(buf, item) -> int:
+    """Append the repr of an item; 1 with an exception, which ends the repr."""
+    piece = _elem_repr(item)
+    if ptr_is_null(piece):
+        return 1
+    _repr_buffer_take(buf, piece)
+    return 0
+
+
+def _repr_buffer_close(buf, failed: int):
     data = load_ptr(buf, 0)
     if ptr_is_null(data) != 0:
         return null()
-    out = py_str_new(data, load_i64(buf, 8))
+    out = null()
+    if failed == 0:
+        out = py_str_new(data, load_i64(buf, 8))
     py_mem_free(data)
     return out
 
@@ -5015,10 +5041,13 @@ def _repr_buffer_close(buf):
 define_thread_local_ptr_null("pcc_tls_repr_in_progress")
 
 
-def _repr_enter(record, o) -> int:
+def _repr_enter(record, o, fresh: int) -> int:
     """Push ``record`` for ``o`` and return 1, or return 0 when ``o`` is
-    already being formatted on this thread."""
-    node = global_load_ptr("pcc_tls_repr_in_progress")
+    already being formatted on this thread. ``fresh`` tells that it is not:
+    the chain of a deep value is long."""
+    node = null()
+    if fresh == 0:
+        node = global_load_ptr("pcc_tls_repr_in_progress")
     while ptr_is_null(node) == 0:
         if ptr_eq(load_ptr(node, 0), o) != 0:
             return 0
@@ -5036,7 +5065,7 @@ def _repr_leave(record) -> None:
 @c_abi_export("py_repr_enter")
 def py_repr_enter(record: c_ptr, o: c_ptr) -> int:
     """_repr_enter for a repr made in another module; ``record`` is 16 bytes."""
-    return _repr_enter(record, o)
+    return _repr_enter(record, o, 0)
 
 
 @c_abi_export("py_repr_leave")
@@ -5058,7 +5087,7 @@ def Py_ReprEnter(o) -> int:
     if ptr_is_null(record):
         PyErr_NoMemory()
         return -1
-    if _repr_enter(record, o) == 0:
+    if _repr_enter(record, o, 0) == 0:
         PyMem_Free(record)
         return 1
     py_incref(o)
@@ -5087,43 +5116,45 @@ def Py_ReprLeave(o) -> None:
         record = load_ptr(link, 0)
 
 
-def _format_list_str(o):
+def _format_list_str(o, fresh: int):
     # An element's __repr__ may change the list: its length and items are
     # read again for every element, and the element is held while formatted.
     record = stack_alloc(16)
-    if _repr_enter(record, o) == 0:
+    if _repr_enter(record, o, fresh) == 0:
         return py_str_new(cstr("[...]"), 5)
     buf = stack_alloc(24)
     _repr_buffer_open(buf)
+    failed: int = 0
     _repr_buffer_add(buf, cstr("["), 1)
     i: int = 0
-    while i < py_list_len(o):
+    while failed == 0 and i < py_list_len(o):
         item = py_list_get(o, i)
         if ptr_is_null(item) == 0:
             if i > 0:
                 _repr_buffer_add(buf, cstr(", "), 2)
-            _repr_buffer_take(buf, _elem_repr(item))
+            failed = _repr_buffer_item(buf, item)
             py_decref(item)
         i = i + 1
     _repr_buffer_add(buf, cstr("]"), 1)
     _repr_leave(record)
-    return _repr_buffer_close(buf)
+    return _repr_buffer_close(buf, failed)
 
 
-def _format_tuple_str(o):
+def _format_tuple_str(o, fresh: int):
     n: int = py_tuple_len(o)
     record = stack_alloc(16)
-    if _repr_enter(record, o) == 0:
+    if _repr_enter(record, o, fresh) == 0:
         return py_str_new(cstr("(...)"), 5)
     buf = stack_alloc(24)
     _repr_buffer_open(buf)
+    failed: int = 0
     _repr_buffer_add(buf, cstr("("), 1)
     i: int = 0
-    while i < n:
+    while failed == 0 and i < n:
         if i > 0:
             _repr_buffer_add(buf, cstr(", "), 2)
         item = py_tuple_get(o, i)
-        _repr_buffer_take(buf, _elem_repr(item))
+        failed = _repr_buffer_item(buf, item)
         if ptr_is_null(item) == 0:
             py_decref(item)
         i = i + 1
@@ -5131,23 +5162,24 @@ def _format_tuple_str(o):
         _repr_buffer_add(buf, cstr(","), 1)  # trailing ','
     _repr_buffer_add(buf, cstr(")"), 1)
     _repr_leave(record)
-    return _repr_buffer_close(buf)
+    return _repr_buffer_close(buf, failed)
 
 
-def _format_dict_str(o):
+def _format_dict_str(o, fresh: int):
     # PyDictObject: entries ptr @40, entries_used @48.  DictEntry (24 bytes):
     # key @8 (NULL = dead), value @16.  A key's or value's __repr__ may change
     # the dict: the entries are read again for every slot, and the key and
     # value are held while formatted, as CPython's dict repr holds them.
     record = stack_alloc(16)
-    if _repr_enter(record, o) == 0:
+    if _repr_enter(record, o, fresh) == 0:
         return py_str_new(cstr("{...}"), 5)
     buf = stack_alloc(24)
     _repr_buffer_open(buf)
+    failed: int = 0
     _repr_buffer_add(buf, cstr("{"), 1)
     emitted: int = 0
     i: int = 0
-    while i < load_i64(o, 48):
+    while failed == 0 and i < load_i64(o, 48):
         entry = ptr_add(load_ptr(o, 40), i * 24)
         if ptr_is_null(load_ptr(entry, 8)) == 0:
             key = pcc_gc_load_ptr(o, ptr_add(entry, 8))
@@ -5156,19 +5188,20 @@ def _format_dict_str(o):
             py_incref(value)
             if emitted > 0:
                 _repr_buffer_add(buf, cstr(", "), 2)
-            _repr_buffer_take(buf, _elem_repr(key))
-            _repr_buffer_add(buf, cstr(": "), 2)
-            _repr_buffer_take(buf, _elem_repr(value))
+            failed = _repr_buffer_item(buf, key)
+            if failed == 0:
+                _repr_buffer_add(buf, cstr(": "), 2)
+                failed = _repr_buffer_item(buf, value)
             py_decref(value)
             py_decref(key)
             emitted = emitted + 1
         i = i + 1
     _repr_buffer_add(buf, cstr("}"), 1)
     _repr_leave(record)
-    return _repr_buffer_close(buf)
+    return _repr_buffer_close(buf, failed)
 
 
-def _format_set_str(o):
+def _format_set_str(o, fresh: int):
     # PySetObject: size @16, capacity @24, entries ptr @40.
     # SetEntry (16 bytes): key @8 (NULL empty, py_set_dummy tombstone).
     # A frozenset reads frozenset() or frozenset({...}).
@@ -5178,12 +5211,13 @@ def _format_set_str(o):
             return py_str_new(cstr("frozenset()"), 11)
         return py_str_new(cstr("set()"), 5)
     record = stack_alloc(16)
-    if _repr_enter(record, o) == 0:
+    if _repr_enter(record, o, fresh) == 0:
         if frozen != 0:
             return py_str_new(cstr("frozenset(...)"), 14)
         return py_str_new(cstr("set(...)"), 8)
     buf = stack_alloc(24)
     _repr_buffer_open(buf)
+    failed: int = 0
     if frozen != 0:
         _repr_buffer_add(buf, cstr("frozenset({"), 11)
     else:
@@ -5191,7 +5225,7 @@ def _format_set_str(o):
     dummy = global_load_ptr("py_set_dummy")
     emitted: int = 0
     i: int = 0
-    while i < load_i64(o, 24):
+    while failed == 0 and i < load_i64(o, 24):
         slot = ptr_add(load_ptr(o, 40), i * 16 + 8)
         raw = load_ptr(slot, 0)
         if ptr_is_null(raw) == 0 and ptr_eq(raw, dummy) == 0:
@@ -5199,7 +5233,7 @@ def _format_set_str(o):
             py_incref(key)
             if emitted > 0:
                 _repr_buffer_add(buf, cstr(", "), 2)
-            _repr_buffer_take(buf, _elem_repr(key))
+            failed = _repr_buffer_item(buf, key)
             py_decref(key)
             emitted = emitted + 1
         i = i + 1
@@ -5208,7 +5242,17 @@ def _format_set_str(o):
     else:
         _repr_buffer_add(buf, cstr("}"), 1)
     _repr_leave(record)
-    return _repr_buffer_close(buf)
+    return _repr_buffer_close(buf, failed)
+
+
+def _format_container(o, tag: int, fresh: int):
+    if tag == PY_TYPE_LIST:
+        return _format_list_str(o, fresh)
+    if tag == PY_TYPE_TUPLE:
+        return _format_tuple_str(o, fresh)
+    if tag == PY_TYPE_DICT:
+        return _format_dict_str(o, fresh)
+    return _format_set_str(o, fresh)
 
 
 def _format_bytes_str(o):
@@ -5303,14 +5347,8 @@ def _format_builtin_str(o, tag: int):
         return py_str_new(cstr("NotImplemented"), 14)
     if tag == PY_TYPE_NONE:  # PY_TYPE_NONE
         return py_str_new(cstr("None"), 4)
-    if tag == PY_TYPE_LIST:  # PY_TYPE_LIST
-        return _format_list_str(o)
-    if tag == PY_TYPE_TUPLE:  # PY_TYPE_TUPLE
-        return _format_tuple_str(o)
-    if tag == PY_TYPE_DICT:  # PY_TYPE_DICT
-        return _format_dict_str(o)
-    if tag == PY_TYPE_SET:  # PY_TYPE_SET
-        return _format_set_str(o)
+    if _is_container_tag(tag) != 0:
+        return _format_container(o, tag, 0)
     if tag == PY_TYPE_BYTES:  # PY_TYPE_BYTES
         return _format_bytes_str(o)
     if tag == PY_TYPE_BYTEARRAY:  # PY_TYPE_BYTEARRAY
@@ -5855,13 +5893,15 @@ def py_obj_repr(o):
         return _bool_text(o)
     if tag == PY_TYPE_NONE or tag == PY_TYPE_INT:
         return py_obj_str(o)
+    if py_stack_exhausted(cstr(" while getting the repr of an object")) != 0:
+        return null()
     if pcc_capi_is_cext_type_tag(tag) != 0:
         cext = pcc_capi_cext_object_repr(o)
         if ptr_is_null(cext) == 0 or py_err_occurred() != 0:
             return cext
         return _default_object_repr(o, tag)
     built = _format_builtin_str(o, tag)
-    if not ptr_is_null(built):
+    if not ptr_is_null(built) or _is_container_tag(tag) != 0:
         return built
     if tag == PY_TYPE_EXC:  # PY_TYPE_EXC
         # repr(exc) == ClassName(repr(arg)); see py_format_runtime.py.
@@ -5967,6 +6007,8 @@ def py_obj_str(o):
     if tag == PY_TYPE_BOOL:
         return _bool_text(o)
     if tag == PY_TYPE_EXC:  # PY_TYPE_EXC
+        if py_stack_exhausted(cstr(" while getting the str of an object")) != 0:
+            return null()
         if (load_i32(o, 12) & PY_FLAG_EXC_UNICODE_PAYLOAD) != 0:
             return py_unicode_error_format(o, 0)
         # ImportError.__str__: its msg member when that is a str (it is the
@@ -6005,7 +6047,7 @@ def py_obj_str(o):
         if not ptr_is_null(type_text) or py_err_occurred() != 0:
             return type_text
     built = _format_builtin_str(o, tag)
-    if not ptr_is_null(built):
+    if not ptr_is_null(built) or _is_container_tag(tag) != 0:
         return built
     if pcc_capi_is_cext_type_tag(tag) != 0:
         cext = pcc_capi_cext_object_str(o)

@@ -77,6 +77,7 @@ class _PredicateModel:
             pcc_capi_type_has_class=lambda value: 0,
             # An exception is pending once a body raised one.
             py_err_occurred=lambda: int(bool(self.errors)),
+            py_stack_exhausted=lambda where: 0,
             pcc_diagnostics_runtime_log_event_code=lambda *args: None,
             py_tuple_len=lambda value: self.load(value, 16),
             py_tuple_get=self.tuple_get,

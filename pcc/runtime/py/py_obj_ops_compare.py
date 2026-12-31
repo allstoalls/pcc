@@ -89,6 +89,7 @@ py_memoryview_equal  = extern("py_memoryview_equal",  (c_ptr, c_ptr),           
 py_memoryview_hash   = extern("py_memoryview_hash",   (c_ptr,),                    c_int64)
 py_str_len           = extern("py_str_len",           (c_ptr,),                    c_int64)
 
+py_stack_exhausted   = extern("py_stack_exhausted",   (c_ptr,),                    c_int64)
 py_list_new          = extern("py_list_new",          (c_int64,),                  c_ptr)
 py_list_append       = extern("py_list_append",       (c_ptr, c_ptr),              c_void)
 py_list_get          = extern("py_list_get",          (c_ptr, c_int64),            c_ptr)
@@ -918,9 +919,8 @@ def _eq_value_asked(a, b) -> int:
                         if load_i32(ea, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR and load_i32(eb, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
                             if py_str_eq(ea, eb) == 0:
                                 return 0
-                        else:
-                            if py_obj_eq(ea, eb) == 0:
-                                return 0
+                        elif py_stack_exhausted(cstr(" in comparison")) != 0 or py_obj_eq(ea, eb) == 0:
+                            return 0
                     else:
                         if py_obj_eq(ea, eb) == 0:
                             return 0
@@ -932,6 +932,8 @@ def _eq_value_asked(a, b) -> int:
             if py_list_len(a) != py_list_len(b):
                 return 0
             i: int = pcc_list_same_run(a, b, 0)
+            if i < py_list_len(a) and py_stack_exhausted(cstr(" in comparison")) != 0:
+                return 0
             while i < py_list_len(a) and i < py_list_len(b):
                 ea = py_list_get(a, i)
                 eb = py_list_get(b, i)
@@ -949,6 +951,8 @@ def _eq_value_asked(a, b) -> int:
             da_size: int = load_i64(a, PYDICTOBJECT_ITEM_COUNT_OFFSET)
             db_size: int = load_i64(b, PYDICTOBJECT_ITEM_COUNT_OFFSET)
             if da_size != db_size:
+                return 0
+            if da_size != 0 and py_stack_exhausted(cstr(" in comparison")) != 0:
                 return 0
             entries = load_ptr(a, PYDICTOBJECT_ENTRIES_OFFSET)
             used: int = load_i64(a, PYDICTOBJECT_ENTRIES_USED_OFFSET)
@@ -969,7 +973,7 @@ def _eq_value_asked(a, b) -> int:
             return 1
 
     if ta == PY_TYPE_SET and tb == PY_TYPE_SET:
-        return py_set_tables_equal(a, b)
+        return 0 if py_stack_exhausted(cstr(" in comparison")) != 0 else py_set_tables_equal(a, b)
 
     if ta == PY_TYPE_FUNC and tb == PY_TYPE_FUNC:
         return _bound_methods_equal(a, b)
@@ -978,7 +982,7 @@ def _eq_value_asked(a, b) -> int:
         if tb == PY_TYPE_VALUEBOX:
             cls_a = pcc_gc_load_ptr(a, ptr_add(a, PYINSTANCEOBJECT_CLS_OFFSET))
             cls_b = pcc_gc_load_ptr(b, ptr_add(b, PYINSTANCEOBJECT_CLS_OFFSET))
-            if _valuebox_classes_eq(cls_a, cls_b) == 0:
+            if _valuebox_classes_eq(cls_a, cls_b) == 0 or py_stack_exhausted(cstr(" in comparison")) != 0:
                 return 0
             n_fields: int = load_i32(cls_a, PYCLASSOBJECT_N_FIELDS_OFFSET)
             if n_fields < 0:
@@ -1068,6 +1072,8 @@ def _tuple_hash(o, stopped) -> int:
                         el_hash = _fnv1a(data_ptr, bl)
                         store_i64(el, PYSTROBJECT_HASH_OFFSET, el_hash)
                     handled = 1
+        if handled == 0 and py_stack_exhausted(cstr(" while hashing a tuple")) != 0:
+            return -1
         if handled == 0 and ptr_is_null(stopped) == 0:
             if py_obj_plain_hash(el, item_hash) == 0:
                 store_i64(stopped, 0, 1)
@@ -1364,6 +1370,8 @@ def _sequence_order(a, b, op: int, is_list: int) -> int:
                     comparison: int = _cmp_threeway(item_a, item_b)
                     if comparison != 0:
                         verdict = _order_verdict(comparison, op)
+                elif py_stack_exhausted(cstr(" in comparison")) != 0:
+                    verdict = -1
                 else:
                     same: int = py_obj_eq(item_a, item_b)
                     if py_err_occurred() != 0:

@@ -246,6 +246,7 @@ class SpecialCallModel(HandoffModel):
             py_tls_exc_swap_slot=self.swap_error,
             py_clear_exception=lambda: setattr(self, "error", 0),
             py_err_occurred=lambda: int(self.error != 0),
+            py_stack_exhausted=lambda where: 0,
             py_runtime_error_if_unset=self.runtime_error,
             py_raise_owned=lambda value: setattr(self, "error", value),
             py_exc_new=lambda tag, message: self.exception(message),

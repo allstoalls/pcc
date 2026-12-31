@@ -36,6 +36,7 @@ py_instance_fields_in_dict = extern("py_instance_fields_in_dict", (c_ptr,), c_in
 py_dict_mark_instance_fields = extern("py_dict_mark_instance_fields", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_stack_exhausted = extern("py_stack_exhausted", (c_ptr,), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
@@ -1212,6 +1213,8 @@ def _copy_object_deep(obj, memo):
     memo_value = _memo_get(memo, obj)
     if ptr_is_null(memo_value) == 0 or py_err_occurred() != 0:
         return memo_value
+    if py_stack_exhausted(cstr(" while copying an object")) != 0:
+        return null()
     if tag == PY_TYPE_LIST:
         return _copy_list(obj, memo, 1)
     if tag == PY_TYPE_TUPLE:

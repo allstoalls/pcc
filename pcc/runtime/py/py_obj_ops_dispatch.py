@@ -484,6 +484,7 @@ py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_stack_exhausted = extern("py_stack_exhausted", (c_ptr,), c_int64)
 py_exc_is_exactly = extern("py_exc_is_exactly", (c_ptr, c_ptr), c_int64)
 py_exc_state = extern("py_exc_state", (c_ptr,), c_ptr)
 py_exc_state_ensure_slot = extern("py_exc_state_ensure_slot", (c_ptr,), c_int64)
@@ -9961,6 +9962,8 @@ def _isinstance_asked(o, cls, hooks: int) -> int:
         return -1
     if load_i32(cls, 8) == PY_TYPE_TUPLE:
         # The caller owns the tuple, and the tuple its items.
+        if py_stack_exhausted(cstr(" in __instancecheck__")) != 0:
+            return -1
         count: int = load_i64(cls, PYTUPLEOBJECT_LEN_OFFSET)
         index: int = 0
         while index < count:
@@ -10177,6 +10180,8 @@ def _obj_issubclass(derived, cls, hooks: int) -> int:
         if py_err_occurred() != 0:
             return -1
         if load_i32(cls, 8) == PY_TYPE_TUPLE:
+            if py_stack_exhausted(cstr(" in __subclasscheck__")) != 0:
+                return -1
             count: int = py_tuple_len(cls)
             index: int = 0
             while index < count:

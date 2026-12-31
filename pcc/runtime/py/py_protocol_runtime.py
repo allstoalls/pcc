@@ -66,7 +66,6 @@ from pcc.unsafe import (
     f64_div,
     f64_signbit,
     define_global_i32,
-    define_thread_local_i32,
     global_addr,
     global_load_ptr,
     is_tagged_int,
@@ -260,7 +259,6 @@ pcc_capi_cext_number_operands = extern(
 )
 
 
-define_thread_local_i32("pcc_py_protocol_eq_depth", 0)
 
 
 def _type_of(obj) -> int:
@@ -1072,16 +1070,10 @@ def py_user_eq_dispatch(a, b) -> int:
         # Neither class selects an __eq__: the named protocol below would
         # answer "no method" (-1) and the caller's identity rule decides.
         return -1
-    depth_addr = global_addr("pcc_py_protocol_eq_depth")
-    depth: int = load_i32(depth_addr, 0)
-    if depth >= 64:
-        return -1
-    store_i32(depth_addr, 0, depth + 1)
     # Two instances of one class whose __eq__ is a plain function: the same
     # calls in the same order, through the function's vector entry.
     direct: int = py_instances_eq_function(a, b)
     if direct != -3:
-        store_i32(depth_addr, 0, depth)
         return direct
     selected = stack_alloc(8)
     scalar = stack_alloc(8)
@@ -1089,7 +1081,6 @@ def py_user_eq_dispatch(a, b) -> int:
     # NotImplemented, -3 or -4 where only the left or the right one has one
     # and it did. After all but -2 a builtin type's comparison still applies.
     _named_binary(a, b, cstr("__eq__"), cstr("__eq__"), 2, 2, scalar, selected)
-    store_i32(depth_addr, 0, depth)
     chosen: int = load_i64(selected, 0)
     if chosen != 1:
         return -1 if chosen == 0 else 0 - chosen

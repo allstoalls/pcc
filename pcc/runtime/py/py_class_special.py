@@ -161,6 +161,7 @@ py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
 )
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_stack_exhausted = extern("py_stack_exhausted", (c_ptr,), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_builtin_type_for_tag = extern("py_builtin_type_for_tag", (c_int64,), c_ptr)
@@ -1308,6 +1309,8 @@ def py_obj_call_slots(callable_slot, args_slot, kwargs_slot, result_slot) -> int
             direct: int = _direct_call(load_ptr(callable_slot, 0), args, kwargs, result_slot, shape - 1, null(), 0)
             if direct <= 0:
                 return direct
+    if py_stack_exhausted(cstr(" while calling a Python object")) != 0:
+        return -1
     slots = stack_alloc(14 * C_POINTER_SIZE)
     tokens = stack_alloc(14 * C_POINTER_SIZE)
     handles = stack_alloc(14 * C_POINTER_SIZE)

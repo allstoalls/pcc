@@ -6,7 +6,7 @@ TLS copied from PT_TLS and compiler-owned clone/exit machine boundaries.
 """
 
 from pcc import i64
-from pcc.extern import c_abi_export, c_abi_typed_export, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     page_alloc, page_free, malloc, free, null, ptr_is_null, ptr_add,
     global_addr, load_i8, load_i32, load_i64, load_ptr, store_i32, store_i64, store_ptr,
@@ -20,6 +20,8 @@ __pcc_freestanding__ = True
 allocate_tls = extern("pcc_linux_allocate_tls", (c_ptr,), c_ptr)
 clone_start = extern("pcc_linux_thread_spawn", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 end_thread_objects = extern("pcc_thread_objects_end", (), c_void)
+getauxval = extern("getauxval", (c_int64,), c_int64)
+getrlimit = extern("getrlimit", (c_int32, c_ptr), c_int32)
 exit_free = extern("pcc_linux_thread_exit_free", (c_ptr, c_int64, c_ptr, c_int64), c_void)
 
 
@@ -125,6 +127,34 @@ def pthread_create(output: c_ptr, attrs: c_ptr, function: c_ptr, argument: c_ptr
         return 0 - tid
     store_ptr(output, 0, record)
     return 0
+
+
+@c_abi_export("pcc_thread_stack_bounds")
+def pcc_thread_stack_bounds(bounds: c_ptr) -> None:
+    """The lowest and the highest address of the calling thread's stack, or
+    two zeros where the system does not tell."""
+    record = load_ptr(global_addr("pcc_linux_thread_record"), 0)
+    if not ptr_is_null(record):
+        stack: i64 = ptr_to_int(load_ptr(record, 16))
+        store_i64(bounds, 0, stack + 65536)  # above the guard
+        store_i64(bounds, 8, stack + load_i64(record, 24))
+        return
+    store_i64(bounds, 0, 0)
+    store_i64(bounds, 8, 0)
+    # The kernel lets the first thread's stack grow to RLIMIT_STACK, counted
+    # from its end, where it wrote the name of the program (AT_EXECFN).
+    limits = stack_alloc(16)
+    if getrlimit(3, limits) != 0:
+        return
+    size: i64 = load_i64(limits, 0)
+    if size <= 0 or size > 67108864:  # unlimited is -1
+        size = 67108864
+    high: i64 = getauxval(31)
+    here: i64 = ptr_to_int(limits)
+    if here > high or here < high - size:  # a thread of other origin
+        return
+    store_i64(bounds, 0, high - size)
+    store_i64(bounds, 8, high)
 
 
 @c_abi_export("pcc_os_thread_create")

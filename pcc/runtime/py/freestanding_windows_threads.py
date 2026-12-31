@@ -8,7 +8,7 @@ implemented here. No pthread DLL or C runtime is linked.
 from pcc import i64
 from pcc.extern import c_abi_export, c_abi_typed_export, c_int, c_int64, c_ptr, c_uint8, c_void, extern
 from pcc.unsafe import (
-    malloc, free, null, ptr_is_null, load_ptr, load_i64, store_ptr, store_i64,
+    malloc, free, null, ptr_add, ptr_is_null, load_ptr, load_i64, store_ptr, store_i64,
     function_addr, call_ptr1, call_void_ptr0, call_void_ptr1, atomic_cas_i32, atomic_load_i32, atomic_rmw_i64, atomic_store_i32,
     define_global_i64, define_global_null_ptr_array, define_thread_local_ptr_null, global_addr, load_i32, ptr_to_int,
     store_i32,
@@ -34,6 +34,7 @@ WakeAllConditionVariable = extern("WakeAllConditionVariable", (c_ptr,), c_void)
 Sleep = extern("Sleep", (c_int,), c_void)
 GetLastError = extern("GetLastError", (), c_int)
 GetCurrentThreadId = extern("GetCurrentThreadId", (), c_int)
+GetCurrentThreadStackLimits = extern("GetCurrentThreadStackLimits", (c_ptr, c_ptr), c_void)
 end_thread_objects = extern("pcc_thread_objects_end", (), c_void)
 wall_time_us = extern("pcc_platform_wall_time_us", (), c_int64)
 
@@ -245,6 +246,12 @@ def pthread_create(output: c_ptr, attrs: c_ptr, function: c_ptr, argument: c_ptr
     store_ptr(record, 0, handle)
     store_ptr(output, 0, record)
     return 0
+
+
+@c_abi_export("pcc_thread_stack_bounds")
+def pcc_thread_stack_bounds(bounds: c_ptr) -> None:
+    """The lowest and the highest address of the calling thread's stack."""
+    GetCurrentThreadStackLimits(bounds, ptr_add(bounds, 8))
 
 
 @c_abi_export("pcc_os_thread_create")
