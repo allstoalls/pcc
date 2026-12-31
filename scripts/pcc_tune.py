@@ -383,7 +383,8 @@ def main(argv=None):
     source.add_argument("--reuse-steps", metavar="ARM", help="revalidate prior object and IR steps in a new build")
     arm.set_defaults(action=lambda args: print(tune_survey.freeze(
         args.name, args.archive, reuse_steps=args.reuse_steps)))
-    check = commands.add_parser("verify", help="replay an execution report against the 20%% target")
+    check = commands.add_parser(
+        "verify", help=f"replay an execution report against the {tune_trials.DEFAULT_IMPROVEMENT_PCT}%% target")
     check.add_argument("report", type=Path)
     check.add_argument("--target", required=True)
     check.set_defaults(action=verify)

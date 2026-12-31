@@ -9,6 +9,8 @@ import re
 from benchmarks.python import feature_costs as costs, feature_trials as runner
 from scripts import pcc_optimization_trials as trials
 
+DEFAULT_IMPROVEMENT_PCT = 10
+
 
 def _require(value, message):
     if not value:
@@ -85,7 +87,7 @@ def replay(report):
     return results, peak
 
 
-def verdict(report, target, threshold=20):
+def verdict(report, target, threshold=DEFAULT_IMPROVEMENT_PCT):
     """A loss on another selected operation or size needs investigation."""
     results, peak = replay(report)
     _require(math.isfinite(threshold) and 0 <= threshold <= 100, "invalid improvement threshold")
@@ -95,7 +97,11 @@ def verdict(report, target, threshold=20):
     row = selected[0]
     primary = row["comparison"]
     losses = [(x["feature"], x["count"]) for x in results if x["comparison"]["verdict"] == "loss"]
-    passed = (not losses and primary["verdict"] == "gain" and -primary["change_pct"] >= threshold)
+    # Compare the medians directly. For example, 100 * (1 - 90 / 100)
+    # falls just below 10 even though the elapsed time fell by exactly 10%.
+    saved = primary["base"] - primary["trial"]
+    meets_target = 100 * saved >= threshold * primary["base"]
+    passed = not losses and primary["verdict"] == "gain" and meets_target
     return dict(passed=passed, losses=losses, maximum_background_percent=peak,
                 threshold=threshold, primary=primary, time=row["ns_per_iteration"])
 

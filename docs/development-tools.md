@@ -558,7 +558,8 @@ uv run --frozen python -m scripts.pcc_tune verify "$RUN/report.json" --target "$
 
 `verify` recalculates the order, eligible samples, wins, control noise and
 results from the report. It executes no recorded commands. It returns 0 for
-a target gain of at least 20% at the largest size with no resolved losses,
+a reduction of at least 10% in median elapsed time on the target at the
+largest size, with a resolved gain and no resolved losses at any size, and
 2 for a completed comparison below that bar. Invalid evidence raises an error.
 The printed `attempt` fits the [candidate record](#record-a-performance-idea).
 Review semantics, proof, instruction checks and input identities separately.

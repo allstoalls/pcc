@@ -165,13 +165,15 @@ def test_scan_from_empty_ledger_then_detect_drift(tmp_path, monkeypatch):
         tune.scan(args)
 
 
-def trial():
+def trial(trial_ns=70, *, base_ns=100, control_ns=101, small_ns=None):
     from benchmarks.python import feature_trials
 
     target = "core.builtin.input"
     orders = [tune.trials.order("python-features", i) for i in range(-1, 5)]
     values = [dict(feature=target, count=n, answer=n,
-                   ns=dict(cpython=10, base=100, control=101, trial=70)) for n in (64, 256, 1024)]
+                   ns=dict(cpython=10, base=base_ns, control=control_ns,
+                           trial=small_ns if n == 64 and small_ns is not None else trial_ns))
+              for n in (64, 256, 1024)]
     attempts = [dict(pair=i-1, order=order, values=deepcopy(values),
                      preflight=[1, 2, 3] if i else [], load=dict(background_percent=5))
                 for i, order in enumerate(orders)]
@@ -184,6 +186,24 @@ def trial():
                 commands={arm: [arm] for arm in feature_trials.ARMS},
                 inputs=dict(base=DIGEST, control=DIGEST, trial="c"*64),
                 attempts=attempts, results=feature_trials.score(rows, 1))
+
+
+@pytest.mark.parametrize("elapsed,passed", [(90001, False), (90000, True), (87580, True)])
+def test_default_target_includes_exactly_ten_percent(elapsed, passed):
+    data = trial(elapsed, base_ns=100000, control_ns=101000)
+    result = tune.tune_trials.verdict(data, data["target"])
+    assert result["threshold"] == 10
+    assert result["primary"]["verdict"] == "gain"
+    assert result["passed"] is passed
+
+
+def test_target_still_requires_a_resolved_gain_and_no_other_loss():
+    noisy = trial(88, control_ns=115)
+    result = tune.tune_trials.verdict(noisy, noisy["target"])
+    assert result["primary"]["verdict"] == "inconclusive" and not result["passed"]
+    regression = trial(88, small_ns=115)
+    result = tune.tune_trials.verdict(regression, regression["target"])
+    assert result["losses"] == [(regression["target"], 64)] and not result["passed"]
 
 
 def test_separate_score_and_admission_replay():
@@ -227,7 +247,7 @@ def test_arm_names_stay_under_perf_home():
 
 
 def test_cli_reads_measurements_without_launching_saved_commands(tmp_path, capsys):
-    data = trial()
+    data = trial(90)
     path = tmp_path / "report.json"
     path.write_text(json.dumps(data))
     tune.main(["verify", str(path), "--target", data["target"]])
@@ -235,7 +255,7 @@ def test_cli_reads_measurements_without_launching_saved_commands(tmp_path, capsy
     with pytest.raises(SystemExit) as done:
         tune.main(["--help"])
     assert done.value.code == 0
-    assert "20%" in capsys.readouterr().out
+    assert "10%" in capsys.readouterr().out
 
 
 def test_localization_needs_a_sampled_changed_function():

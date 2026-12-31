@@ -142,7 +142,8 @@ emit-width correction landed in `fc416c4a2`. Its end-to-end target is item 8.
    cut elapsed time by 29.03% at 1,024 iterations on macOS arm64 with pcc0/self.
    A separate comparison with the same runtime and search disabled measured 28.36%.
    Both won nine of nine pairs. Of the [sixteen feature trials](../benchmarks/candidates)
-   against `f2bc6bb32`, fifteen cleared 20% at that size. The
+   against `f2bc6bb32`, fifteen cleared the original 20% target at that size.
+   [PCC Tune now requires a 10% reduction](performance-workflow.md) by default. The
    [subscripted base change](../benchmarks/candidates/alias-construction-slots.json)
    saved 12.42% and remains unmerged. At `b6daef501`, pcc0/self compiled ten
    groups. All 51 answers across 17 operations at 64, 256 and 1,024 iterations

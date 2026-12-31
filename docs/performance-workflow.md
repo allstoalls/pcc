@@ -15,6 +15,13 @@ Check the first and previous observations, look into regression alerts and
 select one untried operation. Confirm cumulative gains on sealed programs.
 A framework change, profiling run or wait for the host counts as no optimization round.
 
+PCC Tune's default acceptance threshold for Python feature trials is a
+**10% reduction in median elapsed time** on the declared target at the
+largest size. An exact 10% qualifies. Require a gain above control noise,
+wins in at least four fifths of admitted pairs and no resolved losses on
+any measured operation or size. Use [verify](development-tools.md#find-and-revisit-python-bottlenecks)
+to replay the evidence. Correctness and host-load checks still apply.
+
 ## Decide whether to measure
 
 - Start with the smallest case that can contradict the proposed mechanism.
