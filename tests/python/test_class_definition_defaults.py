@@ -344,16 +344,16 @@ def test_class_defaults_ir_captures_factories_only_in_definition_order(tmp_path,
     assert factory_calls[1].start() < factory_calls[2].start()
     assert "@user_class_defaults_mark(" not in probe
     assert "@py_obj_load_method" in probe
-    # Keyword constructors use the rooted callable/args/kwargs/result ABI.
-    # Keep the loaded positional __new__ checks below, and verify the slots
-    # that replaced the former py_obj_call_method_kwargs call site.
-    constructors = re.findall(
-        r"%ctor\.unpack\.call[^ \n]* = call i64 \(ptr, ptr, ptr, ptr\) "
-        r"@py_obj_call_slots\(ptr ([^,]+), ptr ([^,]+), ptr ([^,]+), ptr ([^)]+)\)",
-        probe,
-    )
-    # Constructors that need the runtime binder use the rooted slots ABI. The
-    # fully supplied keyword constructor binds statically and calls __init__
+    # A constructor call gives the slots of the class, of the values and of the
+    # result to the runtime, with no tuple or dict for the arguments. Keep the
+    # loaded positional __new__ checks below.
+    constructors = [
+        (operands.split(", ")[0], operands.split(", ")[slot]) for call, slot in (
+            ("roots[^ \\n]* = call i64 \\(ptr, ptr, i64, ptr\\) @py_obj_call_value_roots", 3),
+            ("keywords[^ \\n]* = call i64 \\(ptr, ptr, ptr, i64, ptr, ptr\\) @py_obj_call_keywords_borrowed_roots", 4),
+        ) for operands in re.findall(r"%ctor\.invoke\." + call + r"\(([^)]*)\)", probe)
+    ]
+    # The fully supplied keyword constructor binds statically and calls __init__
     # directly. None reaches the unrooted py_obj_call_method_kwargs.
     assert len(constructors) == 3
     assert "@py_obj_call_method_kwargs(" not in probe
@@ -361,18 +361,17 @@ def test_class_defaults_ir_captures_factories_only_in_definition_order(tmp_path,
     aliases = dict(re.findall(r"(%[\w.]+) = bitcast ptr (%[\w.]+) to ptr", probe))
 
     def original(value):
+        value = value.removeprefix("ptr ")
         while value in aliases:
             value = aliases[value]
         return value
 
-    for operands in constructors:
-        for role, operand in zip(("class", "args", "kwargs"), operands[:3]):
-            assert re.match(r"%ctor\.unpack\." + role + r"\.operand\.", original(operand)), (role, operand)
+    for callable_slot, result in constructors:
+        assert re.match(r"%ctor\.callable\.operand\.", original(callable_slot)), callable_slot
         # Private().method() publishes directly into the rooted receiver sink.
         assert re.match(
-            r"%(?:ctor\.unpack\.result|Private\.method\.bound\.callable\.receiver)\.operand\.",
-            original(operands[3]),
-        ), operands[3]
+            r"%(?:ctor\.result|Private\.method\.bound\.callable\.receiver)\.operand\.", original(result),
+        ), result
     # NewOnly(value=...) binds its keyword at run time through the rooted
     # slots ABI above; no separate kwargs merge call remains.
     assert not re.findall(r"call ptr[^\n]*@py_call_merge_kwargs_for_call\(", probe)

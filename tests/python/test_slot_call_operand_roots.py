@@ -848,7 +848,9 @@ def probe(parts):
     fourth = Inherited(4)
     return slot_operand_probe((Plain(1), Custom(2), first, second, third, fourth))
 """)
-    assert len(_calls(text, "py_obj_call_slots")) >= 6
+    # Two of them unpack. The others give their values in slots, with no tuple.
+    assert len(_calls(text, "py_obj_call_slots")) >= 2
+    assert len(_calls(text, "py_obj_call_value_roots")) >= 4
     assert not _calls(text, "py_obj_call_method_kwargs")
     assert "ctor.unpack.result" in text
 
@@ -869,7 +871,7 @@ def probe():
     direct = Child(11)
     return Child.build((17,))
 """)
-    assert len(_calls(text, "py_obj_call_slots")) >= 2
+    assert _calls(text, "py_obj_call_slots") and _calls(text, "py_obj_call_value_roots")
     borrowed = root_copy_calls(text, local=True, borrowed=True)
     assert any(copy.source.startswith("%cls.addr") for copy in borrowed)
     assert not _calls(text, "py_obj_call_method_kwargs")

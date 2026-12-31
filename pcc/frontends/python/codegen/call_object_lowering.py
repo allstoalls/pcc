@@ -3007,8 +3007,12 @@ class CallObjectLoweringMixin:
         self._emit_post_call_err_check(span)
 
     def _emit_slot_call_object(self, expr, label="object.call", module_name=None, attr_name=None,
-                               receiver_slot=None, result_slot=None, *, loaded_positional_method=False):
-        """Native callable dispatch with authoritative inputs and output."""
+                               receiver_slot=None, result_slot=None, *, loaded_positional_method=False,
+                               callee=None):
+        """Native callable dispatch with authoritative inputs and output.
+
+        ``callee`` is evaluated in place of the function of ``expr``.
+        """
         previous = self._current_try_err_block()
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
@@ -3072,13 +3076,13 @@ class CallObjectLoweringMixin:
                     self.builder.load(callable_root), expr.func.name, expr.func.span,
                 )
             elif module_name is None:
-                if (isinstance(expr.func, Name)
+                if (callee is None and isinstance(expr.func, Name)
                         and builtin_name_uses_module_lookup(self, expr.func.ident)):
                     callable_root = self._emit_slot_call_operand(
                         expr.func, label + ".callable", callee=True,
                     )
                 else:
-                    callable_root = self._emit_slot_call_operand(expr.func, label + ".callable")
+                    callable_root = self._emit_slot_call_operand(callee or expr.func, label + ".callable")
             else:
                 callable_root = self._emit_slot_call_module_value(
                     module_name, attr_name, expr.span, label + ".callable",

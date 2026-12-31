@@ -662,7 +662,7 @@ def _part_55(out):
 
 
 def _part_56(out):
-    _append_method(out, '_emit_slot_call_object', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', True), ('module_name', 'pos', True), ('attr_name', 'pos', True), ('receiver_slot', 'pos', True), ('result_slot', 'pos', True), ('', 'kw_only', False), ('loaded_positional_method', 'kw_only', True)))
+    _append_method(out, '_emit_slot_call_object', (('self', 'pos', False), ('expr', 'pos', False), ('label', 'pos', True), ('module_name', 'pos', True), ('attr_name', 'pos', True), ('receiver_slot', 'pos', True), ('result_slot', 'pos', True), ('', 'kw_only', False), ('loaded_positional_method', 'kw_only', True), ('callee', 'kw_only', True)))
     _append_method(out, '_emit_slot_call_static_import', (('self', 'pos', False), ('expr', 'pos', False), ('name', 'pos', False)))
     _append_method(out, '_emit_slot_call_guarded_native', (('self', 'pos', False), ('expr', 'pos', False), ('name', 'pos', False), ('fn', 'pos', False), ('fd', 'pos', False), ('adapter_name', 'pos', False)))
     _append_method(out, '_emit_static_user_function_call', (('self', 'pos', False), ('expr', 'pos', False), ('name', 'pos', False), ('fn', 'pos', False), ('ast_func_def', 'pos', True)))

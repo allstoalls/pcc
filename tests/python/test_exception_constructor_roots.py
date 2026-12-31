@@ -31,8 +31,8 @@ def _port_code():
 
 
 class _Memory:
-    def __init__(self, phase, fail=None):
-        self.phase, self.fail = phase, fail
+    def __init__(self, phase, fail=None, alone=0):
+        self.phase, self.fail, self.alone = phase, fail, alone
         self.objects, self.frames = [], {}
         self.track_calls = []
         self.graph_depth = self.pin_metric = self.moves = 0
@@ -131,8 +131,12 @@ class _Memory:
         self.gc("publish")
 
     def track(self, value):
+        if self.alone:
+            # Without another thread nothing can stop between its making and here.
+            value.flags &= ~16384
+        else:
+            assert any(value in slots.fields.values() for slots in self.frames.values())
         assert value.alive and not value.flags & 16384
-        assert any(value in slots.fields.values() for slots in self.frames.values())
         assert value not in self.track_calls
         self.track_calls.append(value)
         value.flags |= 2
@@ -192,6 +196,7 @@ class _Memory:
             "pcc_gc_alloc": self.alloc, "py_str_new": self.string,
             "pcc_gc_store_ptr": self.store_ref, "py_exc_builtin_class": lookup,
             "pcc_gc_publish_initialized": self.publish, "py_gc_track": self.track,
+            "pcc_gc_counts_alone": lambda: self.alone,
             "pcc_py_gc_minor_graph_lock": lock, "pcc_py_gc_minor_graph_unlock": unlock,
             "pcc_gc_take_slot": self.take_slot,
             # Legacy pin/take for users of this model whose runtime module has
@@ -200,6 +205,29 @@ class _Memory:
             "py_incref": self.incref, "py_decref": self.decref,
             "pcc_diagnostics_runtime_log_event_code": lambda *_args: self.gc("log"),
         }
+
+
+@pytest.mark.parametrize("value", [False, True])
+@pytest.mark.parametrize("fail", [None, "allocation"])
+def test_without_another_thread_the_object_is_the_same(value, fail):
+    made = []
+    for alone in (0, 1):
+        memory = _Memory("", fail, alone)
+        if value:
+            result = memory.namespace["py_exc_new_with_value"](1, memory.value)
+        else:
+            result = memory.namespace["py_exc_new"](1, "message")
+        assert not memory.frames and not memory.graph_depth
+        if fail:
+            assert result is None and memory.value.references == 1
+            assert all(item.references == 0 for item in memory.objects if item.tag == PY_TYPE_STR)
+            continue
+        assert memory.track_calls == [result]
+        cls, argument = result.fields[16], result.fields[24]
+        assert cls is memory.cls and (argument is memory.value) == value
+        made.append((result.tag, result.flags, result.references, argument.tag, argument.references,
+                     sorted(offset for offset, item in result.fields.items() if item is not None)))
+    assert fail or made[0] == made[1]
 
 
 @pytest.mark.parametrize("phase", ["allocation", "frame_enter", "load_root", "field_store",

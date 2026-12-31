@@ -28,12 +28,12 @@ ROOT=Path(extract.RUNTIME)
 PINS={
  'py_class_special.py':{
     '_direct_call':'838c45be80b89e89b1df7b8ef84b1446a394c2f4fa96614c3469ba6542261d8d',
-    '_direct_class_call':'04d04eb768a0b9e2de12d461176c489e62a327b5221021fc746956ba4c2c1769',
+    '_direct_class_call':'a686f3cc188254578d6dd888956cd453454b62213311cf92a52ed3d280c608d5',
     '_direct_number_call':'8f3259a9964603ea97a37ea5038d80f8f04c5cedb76321f023cdeb14c0631c3f',
     '_direct_class_init':'b1c77c178a0e0670d0d711dfb9833fe950e53b9161909b909953cad8f611c6bd',
     '_hold_class_function':'3be03dae47c0b785cf062e14effb27a5e24d858537cc12b0404cbb2ba442ad5c',
     '_direct_allocator_call':'b23f98b9686015818a960c76cd82b9e01fbf77cf411b79c83f837a62edd399ae',
-    '_direct_container_call':'8208c1136046ddae9b3603aaedaf984c800aadec62b65994d2ac0266ff0c3ab3',
+    '_direct_container_call':'d8ec31e9d20a961a5597606b1b0edd3e49b4e8f858f00e14633f3e9d37a47496',
     '_direct_container_init':'37c71c8329d24dd7eb5f855eafc415872278c21b8fd7469e54b7ae5326b35c14',
     'py_class_call_borrowed_roots':'a26bd962cb9223c7b945918b687a207402e4a50a99291b8e8795cf92b91d70f6',
     '_direct_call_shape':'183dd34c8fdc93789550833e53d2bd7408769ec6c59e006aa85140ca47b80ecd'},

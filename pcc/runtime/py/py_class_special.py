@@ -105,6 +105,10 @@ py_str_instance_value = extern("py_str_instance_value", (c_ptr,), c_ptr)
 py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_tuple_get = extern("py_tuple_get", (c_ptr, c_int64), c_ptr)
 py_tuple_len = extern("py_tuple_len", (c_ptr,), c_int64)
+py_tuple_of_values = extern("py_tuple_of_values", (c_ptr, c_int64, c_int64), c_ptr)
+py_exc_layout_count = extern("py_exc_layout_count", (c_ptr,), c_int64)
+py_class_exception_override = extern("py_class_exception_override", (c_ptr, c_ptr), c_int64)
+pcc_exception_new_kept = extern("pcc_exception_new_kept", (c_ptr, c_ptr, c_int64), c_ptr)
 py_namedtuple_values = extern("py_namedtuple_values", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_bound_method_function = extern("py_bound_method_function", (c_ptr,), c_ptr)
 py_tuple_set_item = extern("py_tuple_set_item", (c_ptr, c_int64, c_ptr), c_void)
@@ -811,14 +815,14 @@ def py_obj_special_call_slots(receiver_slot, name, args_slot, kwargs_slot, resul
     return status
 
 
-# Classes whose call only allocates an instance and runs a compiled __init__,
-# with that __init__. NULL there records a class that needs the general call,
-# or one whose call does what the call of its builtin container does.
-# The class epoch retires an entry, and _attr_res_hold reads this layout:
-#   +0 class  +8 epoch  +12 container, or 0  +16 __init__, borrowed from the class namespace
-define_thread_local_ptr_null("py_plain_class_init_table")
-_PLAIN_CLASS_INIT_ENTRIES = 1024
-_PLAIN_CLASS_INIT_ENTRY_SIZE = 32
+# How a call of a class makes its instance, before a compiled ``__init__`` of
+# the program, which is NULL where there is none. 0 there records a class that
+# needs the general call. The class epoch retires an entry, and _attr_res_hold
+# reads this layout:
+#   +0 class  +8 epoch  +12 _class_making_lookup's answer  +16 __init__, borrowed from the class namespace
+define_thread_local_ptr_null("py_class_making_table")
+_CLASS_MAKING_ENTRIES = 1024
+_CLASS_MAKING_ENTRY_SIZE = 32
 
 
 _FUNC_VECTOR_DESCRIPTOR_OFFSET = 48
@@ -947,78 +951,129 @@ def _program_allocator_is_plain(cls) -> int:
     return 1 if ptr_is_null(load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)) == 0 else 0
 
 
-def _plain_class_init_lookup(cls, made):
-    """The borrowed ``__init__`` of a plain class, or NULL.
+# Beside the answers of _container_class_constructor.
+_MAKES_OTHER = 0         # the general call decides
+_MAKES_PLAIN = 1024      # an instance of the class, which has all that a new one needs
+_MAKES_EXCEPTION = 2048  # BaseException.__new__, which keeps the positional arguments
+_MAKES_TEXT = 4096       # str.__new__
 
-    Only a class with plain bases is plain, or one over a container whose
-    ``__new__`` only makes an empty one. A metaclass and a ``__new__`` have
-    their own say. ``made`` gets the tag of _container_class_constructor.
+
+def _class_making_of_bases(cls) -> int:
+    """_MAKES_TEXT or _MAKES_EXCEPTION when the bases of ``cls`` are program
+    classes, object, and str or exceptions without members of their own."""
+    flags: int = load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
+    if (flags & (PY_FLAG_IMMORTAL | PY_FLAG_CLASS_DICT_SUBCLASS
+                 | PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS | _STRUCTSEQ_CLASS_FLAG)) != 0:
+        return _MAKES_OTHER
+    raised: int = flags & _EXCEPTION_SUBCLASS_CLASS_FLAG
+    if raised != 0 and (py_exc_layout_count(cls) != 0
+                        or py_class_exception_override(cls, cstr("__new__")) != 0):
+        return _MAKES_OTHER
+    making: int = _MAKES_EXCEPTION if raised != 0 else _MAKES_OTHER
+    n_mro: int = load_i32(cls, PYCLASSOBJECT_N_MRO_OFFSET)
+    mro = load_ptr(cls, PYCLASSOBJECT_MRO_OFFSET)
+    index: int = 0
+    while index < n_mro:
+        owner = pcc_gc_load_ptr(cls, ptr_add(mro, index * C_POINTER_SIZE))
+        if ptr_is_null(owner) != 0:
+            return _MAKES_OTHER
+        if ptr_eq(owner, global_load_ptr("py_object_root_cache")) == 0:
+            tag: int = py_builtin_type_class_tag(owner)
+            if tag == PY_TYPE_STR and raised == 0:
+                making = _MAKES_TEXT
+            elif tag != -2:
+                return _MAKES_OTHER
+            elif ((load_i32(owner, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_IMMORTAL) != 0
+                    and (raised == 0 or _is_builtin_exception_class(owner) == 0)):
+                return _MAKES_OTHER
+        index = index + 1
+    return making
+
+
+def _class_making_lookup(cls, init_out) -> int:
+    """How a call of ``cls`` makes its instance: _MAKES_ and one of the above,
+    or what _container_class_constructor puts into ``made``. ``init_out`` gets
+    the borrowed compiled ``__init__`` that then runs, or NULL.
+
+    A metaclass with a ``__call__`` and a ``__new__`` of the program have
+    their own say. A container whose ``__new__`` only makes an empty one is
+    made like a plain class.
     """
+    store_ptr(init_out, 0, null())
     metaclass = _metaclass(cls)
     if ptr_is_null(metaclass) == 0 and py_builtin_type_class_tag(metaclass) != PY_TYPE_CLASS:
-        return null()
+        if not _ptr_is_class(metaclass):
+            return _MAKES_OTHER
+        entry = _class_special_selection(metaclass, _SPECIAL_CALL)
+        if ptr_is_null(entry) != 0 or load_i32(entry, 12) != _SELECTS_NOTHING:
+            return _MAKES_OTHER
+    making: int = _MAKES_PLAIN
+    kind: int = 0
     if _class_has_plain_bases(cls) == 0:
-        kind: int = _container_class_constructor(cls, made)
-        if kind == 3 and _program_allocator_is_plain(cls) == 0:
-            store_i32(made, 0, 0)
-        if kind != 2:
-            return null()
-    elif ptr_is_null(py_class_lookup(cls, cstr("__new__"))) == 0 or _object_overrides(cls, cstr("__new__")) != 0:
-        return null()
+        made = stack_alloc(8)
+        store_i32(made, 0, 0)
+        kind = _container_class_constructor(cls, made)
+        if kind == 1 or kind == 3:
+            return load_i32(made, 0) if kind == 1 or _program_allocator_is_plain(cls) != 0 else _MAKES_OTHER
+        if kind == 0:
+            making = _class_making_of_bases(cls)
+            if making == _MAKES_OTHER:
+                return _MAKES_OTHER
+    if kind == 0 and (ptr_is_null(py_class_lookup(cls, cstr("__new__"))) == 0
+                      or _object_overrides(cls, cstr("__new__")) != 0):
+        return _MAKES_OTHER
     if py_class_init_is_assigned(cls) != 0:
-        return null()
+        return _MAKES_OTHER
     init = py_class_lookup(cls, cstr("__init__"))
-    if ptr_is_null(init) != 0 or is_tagged_int(init) != 0:
-        return null()
-    if load_i32(init, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
-        return null()
+    if ptr_is_null(init) != 0:
+        # object.__new__ checks the arguments of a class without an __init__.
+        return making if making != _MAKES_PLAIN else _MAKES_OTHER
+    if is_tagged_int(init) != 0 or load_i32(init, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_FUNC:
+        return _MAKES_OTHER
     if (ptr_is_null(load_ptr(init, _FUNC_VECTOR_DESCRIPTOR_OFFSET)) != 0
             and _object_overrides(cls, cstr("__init__")) == 0):
         # ``C.__init__ = object.__init__``: object.__new__ checks the arguments.
-        return null()
-    return init
+        return _MAKES_OTHER
+    store_ptr(init_out, 0, init)
+    return making
+
+
+def _class_making(cls):
+    """The record of `_class_making_lookup` for ``cls``: what it returns at 12
+    and the ``__init__`` at 16; NULL without memory for it.
+
+    The epoch is read before the lookup, so a change of a class during it
+    retires the record.
+    """
+    epoch: int = _class_attr_cache_epoch()
+    table = global_load_ptr("py_class_making_table")
+    if ptr_is_null(table) != 0:
+        table = malloc(_CLASS_MAKING_ENTRIES * _CLASS_MAKING_ENTRY_SIZE)
+        if ptr_is_null(table) != 0:
+            return null()
+        memset(table, 0, _CLASS_MAKING_ENTRIES * _CLASS_MAKING_ENTRY_SIZE)
+        global_store_ptr("py_class_making_table", table)
+    entry = ptr_add(
+        table,
+        ((ptr_to_int(cls) >> 4) & (_CLASS_MAKING_ENTRIES - 1)) * _CLASS_MAKING_ENTRY_SIZE,
+    )
+    if ptr_eq(load_ptr(entry, 0), cls) == 0 or load_i32(entry, 8) != epoch:
+        init_out = stack_alloc(C_POINTER_SIZE)
+        making: int = _class_making_lookup(cls, init_out)
+        store_ptr(entry, 0, null())
+        store_i32(entry, 8, epoch)
+        store_i32(entry, 12, making)
+        store_ptr(entry, 16, load_ptr(init_out, 0))
+        store_ptr(entry, 0, cls)
+    return entry
 
 
 def _plain_class_init(cls):
     """A new reference to the ``__init__`` of a plain class, or NULL."""
-    epoch: int = _class_attr_cache_epoch()
-    table = global_load_ptr("py_plain_class_init_table")
-    if ptr_is_null(table) != 0:
-        table = malloc(_PLAIN_CLASS_INIT_ENTRIES * _PLAIN_CLASS_INIT_ENTRY_SIZE)
-        if ptr_is_null(table) != 0:
-            return null()
-        memset(table, 0, _PLAIN_CLASS_INIT_ENTRIES * _PLAIN_CLASS_INIT_ENTRY_SIZE)
-        global_store_ptr("py_plain_class_init_table", table)
-    entry = ptr_add(
-        table,
-        ((ptr_to_int(cls) >> 4) & (_PLAIN_CLASS_INIT_ENTRIES - 1)) * _PLAIN_CLASS_INIT_ENTRY_SIZE,
-    )
-    if ptr_eq(load_ptr(entry, 0), cls) == 0 or load_i32(entry, 8) != epoch:
-        made = stack_alloc(8)
-        store_i32(made, 0, 0)
-        init = _plain_class_init_lookup(cls, made)
-        store_ptr(entry, 0, null())
-        store_i32(entry, 8, epoch)
-        store_i32(entry, 12, load_i32(made, 0))
-        store_ptr(entry, 16, init)
-        store_ptr(entry, 0, cls)
-    if ptr_is_null(load_ptr(entry, 16)) != 0:
+    entry = _class_making(cls)
+    if ptr_is_null(entry) != 0 or load_i32(entry, 12) != _MAKES_PLAIN:
         return null()
     return _attr_res_hold(entry)
-
-
-def _inherited_container(cls) -> int:
-    """What _container_class_constructor put into ``made`` for ``cls``, or 0,
-    right after _plain_class_init(cls) answered NULL: the tag alone when a
-    call of ``cls`` runs the container's ``__new__`` and ``__init__``."""
-    table = global_load_ptr("py_plain_class_init_table")
-    if ptr_is_null(table) != 0:
-        return 0
-    entry = ptr_add(
-        table,
-        ((ptr_to_int(cls) >> 4) & (_PLAIN_CLASS_INIT_ENTRIES - 1)) * _PLAIN_CLASS_INIT_ENTRY_SIZE,
-    )
-    return load_i32(entry, 12) if ptr_eq(load_ptr(entry, 0), cls) != 0 else 0
 
 
 def _plain_class_call(slots, tokens, selected) -> int:
@@ -1077,6 +1132,7 @@ _DIRECT_CALL_INIT = 4
 _DIRECT_CALL_INIT_RESULT = 5
 _DIRECT_CALL_ERROR = 6
 _DIRECT_CALL_COUNT = 7
+_DIRECT_VALUES = 8
 define_global_i32("pcc_direct_call_frame_map", 7)
 define_global_i64("pcc_sentinel_type_bits", 0)
 
@@ -1260,7 +1316,7 @@ def _direct_container_fill(sources, container: int, receiver, value, found) -> i
 
 
 def _direct_container_call(roots, sources, counts: i64, container: int) -> int:
-    """Make an instance of a class that _inherited_container names.
+    """Make an instance of a class over ``container`` with the methods of that.
 
     The value waits in the initializer's result slot until the instance in
     the result slot has it."""
@@ -1349,16 +1405,21 @@ def _direct_allocator_call(roots, sources, counts: i64, container: int, initiali
 
 def _direct_class_call(roots, sources, counts: i64) -> int:
     """Construct and initialize once over the owning roots of `_direct_call`."""
-    store_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE,
-              _plain_class_init(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
-    if ptr_is_null(load_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)) != 0:
-        cls = load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)
-        container: int = _inherited_container(cls)
-        if container >= _PROGRAM_ALLOCATES:
-            return _direct_allocator_call(roots, sources, counts, container & (_PROGRAM_ALLOCATES - 1),
-                                          container & _PROGRAM_INITIALIZES)
-        if container != 0:
-            return _direct_container_call(roots, sources, counts, container)
+    cls = load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)
+    entry = _class_making(cls)
+    making: int = _MAKES_OTHER if ptr_is_null(entry) != 0 else load_i32(entry, 12)
+    if making != _MAKES_OTHER and ptr_is_null(load_ptr(entry, 16)) == 0:
+        init = _attr_res_hold(entry)
+        if ptr_is_null(init) != 0:
+            # Another thread changed a class since: the general call looks again.
+            return 1
+        store_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE, init)
+    if making > _MAKES_PLAIN:
+        status: int = _direct_builtin_new(roots, sources, counts, making)
+        if status != 0 or ptr_is_null(load_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)) != 0:
+            return status
+        return _direct_class_init(roots, sources, counts, null())
+    if making == _MAKES_OTHER:
         if counts == 1:
             if (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET)
                     & (PY_FLAG_IMMORTAL | PY_FLAG_CLASS_DICT_SUBCLASS | PY_FLAG_CLASS_BUILTIN_CONTAINER_SUBCLASS
@@ -1368,11 +1429,60 @@ def _direct_class_call(roots, sources, counts: i64) -> int:
                         and ptr_is_null(load_ptr(method, _FUNC_VECTOR_DESCRIPTOR_OFFSET)) == 0):
                     return _direct_number_call(roots, sources, method)
         return _direct_sentinel(roots, sources, counts)
+    if making < _MAKES_PLAIN:
+        if making >= _PROGRAM_ALLOCATES:
+            return _direct_allocator_call(roots, sources, counts, making & (_PROGRAM_ALLOCATES - 1),
+                                          making & _PROGRAM_INITIALIZES)
+        return _direct_container_call(roots, sources, counts, making)
     store_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE,
               py_instance_new(load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)))
     if ptr_is_null(load_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE)) != 0:
         return _special_error(cstr("py_instance_new returned NULL without setting an exception"))
     return _direct_class_init(roots, sources, counts, null())
+
+
+def _direct_builtin_new(roots, sources, counts: i64, making: int) -> int:
+    """The instance that BaseException.__new__ or str.__new__ makes of the
+    call's arguments, which the caller keeps. 1 with nothing done when no
+    ``__init__`` of the program takes its keywords, which the builtin one then
+    refuses or reads."""
+    named: int = 0
+    if counts > 255 or ptr_is_null(load_ptr(roots, _DIRECT_CALL_KEYWORDS * C_POINTER_SIZE)) == 0:
+        named = 1
+    if named != 0 and (making == _MAKES_TEXT or ptr_is_null(load_ptr(roots, _DIRECT_CALL_INIT * C_POINTER_SIZE)) != 0):
+        return 1
+    given: int = int(counts) & 255
+    if given > _DIRECT_VALUES:
+        return 1
+    args_slot = ptr_add(roots, _DIRECT_CALL_ARGS * C_POINTER_SIZE)
+    if given > 1 or given == 1 and making == _MAKES_TEXT:
+        words = stack_alloc(_DIRECT_VALUES * C_POINTER_SIZE)
+        index: int = 0
+        while index < given:
+            store_ptr(words, index * C_POINTER_SIZE, load_ptr(load_ptr(sources, index * C_POINTER_SIZE), 0))
+            index = index + 1
+        store_ptr(args_slot, 0, py_tuple_of_values(words, given, 0))
+        if ptr_is_null(load_ptr(args_slot, 0)) != 0:
+            return -1
+    args = load_ptr(args_slot, 0)
+    cls = load_ptr(roots, _DIRECT_CALL_CALLABLE * C_POINTER_SIZE)
+    if making == _MAKES_TEXT:
+        made = py_str_subclass_new(cls, args, null())
+    else:
+        # The state keeps one argument as it is and more in their tuple.
+        count: int = 0 if ptr_is_null(args) != 0 else py_tuple_len(args)
+        if count > 1:
+            made = pcc_exception_new_kept(cls, args, 1)
+        elif count == 1:
+            made = pcc_exception_new_kept(cls, load_ptr(args, PYTUPLEOBJECT_ITEMS_OFFSET), 0)
+        elif given == 1:
+            made = pcc_exception_new_kept(cls, load_ptr(load_ptr(sources, 0), 0), 0)
+        else:
+            made = pcc_exception_new_kept(cls, null(), 0)
+    store_ptr(roots, _DIRECT_CALL_RESULT * C_POINTER_SIZE, made)
+    if ptr_is_null(made) != 0:
+        return _special_error(cstr("class __new__ returned NULL without setting an exception"))
+    return 0
 
 
 def _hold_class_function(slot, cls, name) -> int:
@@ -1824,8 +1934,8 @@ _FROZENSET_CLASS_TAG = -6  # py_builtin_type_class_tag of frozenset
 @c_abi_export("py_class_special_thread_exit")
 def py_class_special_thread_exit() -> None:
     """Free the method tables of a thread that ends."""
-    free(global_load_ptr("py_plain_class_init_table"))
-    global_store_ptr("py_plain_class_init_table", null())
+    free(global_load_ptr("py_class_making_table"))
+    global_store_ptr("py_class_making_table", null())
     free(global_load_ptr("py_attr_special_method_table"))
     global_store_ptr("py_attr_special_method_table", null())
 

@@ -2604,6 +2604,20 @@ class CallExpressionLoweringMixin:
                     # custom descriptor rather than a plain instance method.
 
             if constructor_unpacks:
+                # A local of the class's own name hides it from the alias.
+                callable_expr = func_expr if classmethod_constructor else Name(
+                    span=self._expr_span_or_none(expr), ty=DynType(name="dyn"),
+                    ident=name if self._local_hides_class(class_name) else class_name,
+                )
+                # The base name only selects a transport candidate. Neither
+                # class identity nor mutable methods are constant here.
+                family = ""
+                if len(expr.args) == 1 and class_info is not None and not classmethod_constructor:
+                    family = self.class_lowering.checked_constructor_family(class_info)
+                if not family and constructor_kw_unpack is None and not self._has_unpacked_operands(expr.args, expr.kwargs):
+                    # The class is one more value to call, with its operands
+                    # in their roots. It needs no tuple of them.
+                    return self._emit_slot_call_object(expr, "ctor", callee=callable_expr)
                 # A splat's length and a mapping's keys are runtime facts.
                 # Feeding their AST markers into field/direct-init shortcuts
                 # evaluates Name("*") instead of binding constructor args.
@@ -2622,11 +2636,6 @@ class CallExpressionLoweringMixin:
                 self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
                 self._cpy_operand_cleanup_block = self._try_err_block
                 try:
-                    # A local of the class's own name hides it from the alias.
-                    callable_expr = func_expr if classmethod_constructor else Name(
-                        span=span, ty=DynType(name="dyn"),
-                        ident=name if self._local_hides_class(class_name) else class_name,
-                    )
                     callable_root = self._emit_slot_call_operand(callable_expr, "ctor.unpack.class")
                     roots.append(callable_root)
                     self._try_err_block = self._slot_call_cleanup_block(tuple(roots), target)
@@ -2661,11 +2670,6 @@ class CallExpressionLoweringMixin:
                                         and argument.func.ident == "**"):
                                     ordered_keywords.append(("**", argument.args[0]))
                         call_kwargs = tuple(ordered_keywords)
-                    # The base name only selects a transport candidate. Neither
-                    # class identity nor mutable methods are constant here.
-                    family = ""
-                    if len(arg_exprs) == 1 and class_info is not None and not classmethod_constructor:
-                        family = self.class_lowering.checked_constructor_family(class_info)
                     if not family or not self._emit_checked_allocator_call(
                             expr, arg_exprs, call_kwargs, roots, target, family, callable_root, result_root):
                         deferred_star = self._slot_call_deferred_star(arg_exprs)

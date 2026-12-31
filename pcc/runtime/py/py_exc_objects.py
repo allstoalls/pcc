@@ -69,6 +69,7 @@ from pcc.extern import extern, c_abi_export, c_int32, c_ptr, c_int64, c_void
 from pcc.unsafe import (
     atomic_load_i32,
     atomic_rmw_i32,
+    ptr_to_int,
     cstr,
     define_global_i32,
     free,
@@ -108,6 +109,7 @@ strcmp = extern("strcmp", (c_ptr, c_ptr), c_int32)
 pcc_gc_alloc         = extern("pcc_gc_alloc",         (c_int64, c_int32, c_int32), c_ptr)
 pcc_gc_load_ptr      = extern("pcc_gc_load_ptr",      (c_ptr, c_ptr), c_ptr)
 py_gc_track = extern("py_gc_track", (c_ptr,), c_void)
+pcc_gc_counts_alone = extern("pcc_gc_counts_alone", (), c_int64)
 pcc_gc_publish_initialized = extern(
     "pcc_gc_publish_initialized", (c_ptr,), c_void
 )
@@ -189,6 +191,27 @@ def _exc_construct_body(borrowed, owned, msg) -> int:
     return 1
 
 
+def _exc_new_alone(cls, value, log_code: int, log_tag: int):
+    """NEW exception object of the builtin class ``cls`` with the argument
+    ``value``, or NULL without memory, while no other thread can run. The
+    caller keeps both. Nobody else has the object before it is complete, so
+    its cells are plain stores. pcc/proof/class_making.py."""
+    e = pcc_gc_alloc(88, PY_TYPE_EXC, 0)   # sizeof(PyExceptionObject)
+    if ptr_is_null(e):
+        return null()
+    memset(ptr_add(e, 16), 0, 72)
+    store_i64(e, 0, 1)
+    store_i32(e, 8, PY_TYPE_EXC)
+    py_incref(cls)
+    store_ptr(e, 16, cls)
+    py_incref(value)
+    store_ptr(e, 24, value)
+    pcc_diagnostics_runtime_log_event_code(6, 1, 12, 0, e)
+    pcc_diagnostics_runtime_log_event_code(6, log_code, log_tag, 0, e)
+    py_gc_track(e)
+    return e
+
+
 def _exc_construct_finish(borrowed, owned, complete: int, log_code: int, log_tag: int):
     if complete != 0:
         pcc_diagnostics_runtime_log_event_code(6, 1, 12, 0, pcc_gc_load_ptr(null(), owned))
@@ -229,6 +252,18 @@ def py_exc_alloc(cls, msg):
 
 @c_abi_export("py_exc_new")
 def py_exc_new(type_tag: int, msg):
+    if pcc_gc_counts_alone() != 0:
+        builtin = py_exc_builtin_class(type_tag)
+        if ptr_is_null(builtin) == 0:
+            text = null()
+            if ptr_is_null(msg) == 0:
+                text = py_str_new(msg, strlen(msg))
+                if ptr_is_null(text) != 0:
+                    return null()
+            made = _exc_new_alone(builtin, text, 2, type_tag)
+            if ptr_is_null(text) == 0:
+                py_decref(text)
+            return made
     borrowed = stack_alloc(16)
     memset(borrowed, 0, 16)
     pcc_gc_frame_enter(global_addr("pcc_exc_construct_borrowed_frame_map"), borrowed)
@@ -245,6 +280,10 @@ def py_exc_new(type_tag: int, msg):
 
 @c_abi_export("py_exc_new_with_value")
 def py_exc_new_with_value(type_tag: int, value):
+    if pcc_gc_counts_alone() != 0:
+        builtin = py_exc_builtin_class(type_tag)
+        if ptr_is_null(builtin) == 0:
+            return _exc_new_alone(builtin, value, 8, type_tag)
     borrowed = stack_alloc(16)
     store_ptr(borrowed, 0, null())
     store_ptr(borrowed, 8, value)
@@ -392,6 +431,36 @@ def py_exc_state_ensure_slot(slot) -> int:
     pcc_gc_store_root(owned, null())
     pcc_gc_frame_leave(owned)
     return rc
+
+
+@c_abi_export("pcc_exception_new_kept")
+def _exception_new_kept(cls, value, several: int):
+    """NEW instance of the program's exception class ``cls``, or NULL.
+
+    As BaseException.__new__ it keeps the positional arguments: NULL for none,
+    the argument itself for one, and their tuple with ``several``. The caller
+    keeps both operands, and ``cls`` has the cell for the state that
+    py_exc_state_ensure_slot fills.
+    """
+    slots = stack_alloc(2 * C_POINTER_SIZE)
+    store_ptr(slots, C_POINTER_SIZE, null())
+    store_ptr(slots, 0, py_instance_new(cls))
+    if ptr_is_null(load_ptr(slots, 0)) != 0:
+        return null()
+    pcc_gc_frame_enter(global_addr("pcc_exc_construct_owned_frame_map"), slots)
+    store_ptr(slots, C_POINTER_SIZE, py_exc_new_with_value(0, value))
+    state = load_ptr(slots, C_POINTER_SIZE)
+    owner = _exc_state_owner(load_ptr(slots, 0))
+    if ptr_is_null(state) != 0 or ptr_is_null(owner) != 0:
+        py_runtime_error_if_unset(cstr("exception construction"), cstr("no place for the exception state"))
+        pcc_gc_store_root(slots, null())
+    else:
+        if several != 0:
+            atomic_rmw_i32("or", state, 12, PY_FLAG_EXC_ARGS_TUPLE, "relaxed")
+        _exc_store_constructed_slot(slots, slots, C_POINTER_SIZE, ptr_to_int(owner) - ptr_to_int(load_ptr(slots, 0)))
+    pcc_gc_store_root(ptr_add(slots, C_POINTER_SIZE), null())
+    pcc_gc_frame_leave(slots)
+    return pcc_gc_take_slot(slots)
 
 
 @c_abi_export("py_exc_dict")

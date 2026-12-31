@@ -275,6 +275,7 @@ class SpecialCallModel(HandoffModel):
             # No class is plain unless a test says so; the lookup itself is
             # covered by test_plain_class_calls.
             _plain_class_init=lambda cls: 0,
+            _class_making=lambda cls: 0,
             # Nor does one bind its __init__ by assignment
             # (test_init_through_descriptor.py runs such classes).
             py_class_init_is_assigned=lambda cls: 0,
@@ -1036,7 +1037,9 @@ def test_container_class_reselects_init_after_allocation(outcome, is_set):
         model.root_store(output, model.none)
         return 0
 
-    model.ns.update(_inherited_container=lambda owner: container if owner == cls else 0,
+    record = model.allocate(32)
+    model.store(record, 12, container)
+    model.ns.update(_class_making=lambda owner: record if owner == cls else 0,
                     _class_attr_cache_epoch=lambda: epoch, _program_initializes=initializes,
                     _container_subclass_new=allocate, _container_subclass_fill=fill,
                     py_class_lookup=lookup, py_obj_call_vector_borrowed_roots=invoke)

@@ -3283,9 +3283,11 @@ def _vector_plain_defaults(frame, captures, given: int, arity: int) -> int:
 def _factory_product(factory):
     """What a dataclass factory makes: NEW, or NULL with an exception. The
     caller owns the factory."""
-    if ptr_eq(factory, global_addr("PyList_Type")) != 0:
+    if (ptr_eq(factory, global_load_ptr("pcc_type_cls_list")) != 0
+            or ptr_eq(factory, global_addr("PyList_Type")) != 0):
         return py_list_new(0)
-    if ptr_eq(factory, global_addr("PyDict_Type")) != 0:
+    if (ptr_eq(factory, global_load_ptr("pcc_type_cls_dict")) != 0
+            or ptr_eq(factory, global_addr("PyDict_Type")) != 0):
         return py_dict_new()
     nothing = py_tuple_new(0)
     if ptr_is_null(nothing) != 0:
