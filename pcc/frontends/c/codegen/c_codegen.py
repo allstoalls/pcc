@@ -304,6 +304,8 @@ class CCodeGenerator(
         self._label_value_tags = {}
         self._vaarg_counter = 0
         self._anon_type_counter = 0
+        # The type of each struct or union without a tag, by the list of its members.
+        self._unnamed_aggregates = {}
         self._file_scope_object_states = {}
         self._file_scope_function_states = {}
         # C name -> IR symbol of a file-scope extern object with an asm label.
@@ -8243,14 +8245,14 @@ class CCodeGenerator(
         Both are lowered in a block without predecessors, so an initializer
         that the jump passes is not executed.
         """
-        if isinstance(stmt, c_ast.Label):
+        if isinstance(stmt, (c_ast.Label, c_ast.Compound)) or self._switch_contexts and isinstance(
+                stmt, (c_ast.Case, c_ast.Default)):
             return self.codegen(stmt)
-        if self._switch_contexts and self._stmt_contains_switch_label(stmt):
-            return self.codegen(stmt)
-        declares = isinstance(stmt, (c_ast.Decl, c_ast.Typedef)) and any(
-            self._stmt_contains_label(item) or self._switch_contexts and self._stmt_contains_switch_label(item)
-            for item in following)
-        if not declares and not self._stmt_contains_label(stmt):
+
+        def entered(item):
+            return self._stmt_contains_label(item) or self._switch_contexts and self._stmt_contains_switch_label(item)
+        declares = isinstance(stmt, (c_ast.Decl, c_ast.Typedef)) and any(entered(item) for item in following)
+        if not declares and not entered(stmt):
             return None
         self.builder.position_at_end(self.function.append_basic_block("unreachable"))
         return self.codegen(stmt)
@@ -8453,11 +8455,23 @@ class CCodeGenerator(
 
             return None, None
 
+    def _unnamed_aggregate(self, node, build):
+        """The one type that this definition without a tag gives all its declarators (C11 6.7.2.1p8)."""
+        held = self._unnamed_aggregates.get(id(node.decls))
+        if held is None or held[0] is not node.decls:
+            held = (node.decls, build(node))  # The list stays alive, so its id has no other owner.
+            self._unnamed_aggregates[id(node.decls)] = held
+        return held[1]
+
     def codegen_Struct(self, node):
-        # Generate LLVM types for struct members
         if isinstance(node, c_ast.VectorType):
             return self._declared_vector_type(node)
+        if node.name is None and node.decls:
+            return self._unnamed_aggregate(node, self._struct_type)
+        return self._struct_type(node)
 
+    def _struct_type(self, node):
+        # Generate LLVM types for struct members
         # If this is a reference to a named struct without decls, look it up
         if node.name and node.decls is None:
             tag_key = self._tag_type_key(node.name)
@@ -8497,6 +8511,11 @@ class CCodeGenerator(
         return struct_type
 
     def codegen_Union(self, node):
+        if node.name is None and node.decls:
+            return self._unnamed_aggregate(node, self._union_type)
+        return self._union_type(node)
+
+    def _union_type(self, node):
         """Model union as a struct with alignment-preserving storage."""
         if node.name and node.decls is None:
             tag_key = self._tag_type_key(node.name)
