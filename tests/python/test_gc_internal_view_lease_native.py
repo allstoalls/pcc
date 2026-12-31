@@ -12,7 +12,7 @@ def test_internal_view_lease_chain(tmp_path,threaded_pcc_runtime_archive):
     built=link_c_harness_bounded(source,binary,runtime_archive=threaded_pcc_runtime_archive)
     assert built.returncode==0,built.stdout+built.stderr
     for _ in range(5):
-        for callback in (0,1):
+        for callback in (0,1,2):
             run=subprocess.run([binary,"1",str(callback)],capture_output=True,text=True,timeout=30)
             assert (run.returncode,run.stdout,run.stderr)==(0,
                 f"collected=8 live=0 forward_retired=3 forward_released=0 callback={callback}\n","")

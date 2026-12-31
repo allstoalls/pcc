@@ -132,3 +132,9 @@ independent-certificate pytest cases were deselected because the above
 combined export/recheck was run directly. Negative kernel controls
 reject a wrong row address, an early debit of an outstanding export,
 and treating an internal row as an external root.
+
+The follow-up [fresh lease-mark to physical disposal](gc-buffer-lease-disposal.md)
+connects the actual mark-call trace to the separately translated raw
+rearm helper, late weak clear and physical disposal proof. Its exact
+scalar preparation frame and final Prepared heap remain explicit
+source-to-runtime witnesses.
