@@ -629,15 +629,16 @@ def _validate_minos(value):
     return value
 def prepare_executable_object(objects, *, archives, semantic_manifest, _consume_inputs,
                               _source_view=False, archive_selections=None,
-                              required_symbols=(), runtime_main=False, coordinator_timing=None):
-    assert coordinator_timing is None
+                              required_symbols=(), runtime_main=False, coordinator_timing=None,
+                              _target_triple=""):
+    assert coordinator_timing is None and not _target_triple
     assert archives == ()
     return Graph()
 def _prepare_executable_image(merged, *, entry, minos, identifier, link_receipt=None,
                               _consume_source=False, export_symbols=(), host_import_symbols=(),
-                              accelerate_symbols=()):
+                              framework_symbols=None, target_triple=""):
     assert not _consume_source
-    assert not accelerate_symbols
+    assert not framework_symbols and not target_triple
     return (b"prepared", identifier)
 def _finish_executable_image(plan, identifier, phase_callback):
     gc.collect()

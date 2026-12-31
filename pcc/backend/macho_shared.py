@@ -21,7 +21,7 @@ from pcc.unsafe import (
 from . import BackendUnavailable, macho_spec as spec
 from .macho_codesign import _signature_size, build_signature, parse_signature
 from .macho_exec import (
-    ACCELERATE,
+    FRAMEWORKS,
     LIBSYSTEM,
     PAGE,
     TEXT_BASE,
@@ -29,6 +29,7 @@ from .macho_exec import (
     _link_shared_template,
     _libsystem_exports_symbol,
     _validated_symbol_inventory,
+    framework_path,
     link_executable,
     prepare_executable_object,
 )
@@ -50,12 +51,14 @@ def validate_target(target):
 
 
 def validate_link_args(link_args):
-    """Admit libSystem constituents and the named system framework."""
-    framework = False
+    """Admit libSystem constituents and named system frameworks. Return those frameworks in order."""
+    framework, frameworks = False, []
     for argument in link_args:
         if framework:
-            if argument != "Accelerate":
+            if argument not in FRAMEWORKS:
                 raise BackendUnavailable("unsupported Darwin framework: " + repr(argument))
+            if argument not in frameworks:
+                frameworks.append(argument)
             framework = False
             continue
         if argument == "-framework":
@@ -66,6 +69,7 @@ def validate_link_args(link_args):
         raise BackendUnavailable("owned Darwin linking does not support link argument " + repr(argument))
     if framework:
         raise BackendUnavailable("missing Darwin framework name")
+    return frameworks
 
 
 def _native_string(data):
@@ -78,12 +82,12 @@ def _native_string(data):
     return buf
 
 
-def _native_accelerate_exports(names):
-    path = _native_string(ACCELERATE)
+def _native_framework_exports(framework, names):
+    path = _native_string(framework_path(framework))
     handle = darwin_library_open_first(path)
     free(path)
     if ptr_is_null(handle):
-        raise BackendUnavailable("cannot open the Accelerate framework")
+        raise BackendUnavailable("cannot open the " + framework + " framework")
     found = set()
     try:
         for name in names:
@@ -99,17 +103,24 @@ def _native_accelerate_exports(names):
 
 
 def framework_imports(names, link_args):
-    """Check exact Mach-O names against the requested image and its reexports.
+    """The requested framework that exports each of these exact Mach-O names, by name.
 
-    Do not search the process or the image's private dependencies. The caller
-    has already assigned host symbols and libSystem imports.
+    Check the requested images and their reexports, the first one first. Do not
+    search the process or an image's private dependencies. The caller has
+    already assigned host symbols and libSystem imports.
     """
-    validate_link_args(link_args)
-    if "-framework" not in link_args:
-        return set()
+    found = {}
     names = [s for s in names if s.startswith("_") and s.isascii() and "\0" not in s]
+    for framework in validate_link_args(link_args):
+        missing = [name for name in names if name not in found]
+        for name in _framework_exports(framework, missing):
+            found[name] = framework
+    return found
+
+
+def _framework_exports(framework, names):
     if sys.implementation.name == "pcc":
-        return _native_accelerate_exports(names)
+        return _native_framework_exports(framework, names)
     if sys.platform != "darwin":
         raise BackendUnavailable("cannot resolve Darwin frameworks on this host")
     import ctypes
@@ -119,9 +130,9 @@ def framework_imports(names, link_args):
     system.dlsym.argtypes = (ctypes.c_void_p, ctypes.c_char_p)
     system.dlsym.restype = ctypes.c_void_p
     system.dlclose.argtypes = (ctypes.c_void_p,)
-    handle = system.dlopen(ACCELERATE, 0x106)  # RTLD_NOW | RTLD_LOCAL | RTLD_FIRST
+    handle = system.dlopen(framework_path(framework), 0x106)  # RTLD_NOW | RTLD_LOCAL | RTLD_FIRST
     if not handle:
-        raise BackendUnavailable("cannot open the Accelerate framework")
+        raise BackendUnavailable("cannot open the " + framework + " framework")
     try:
         return {name for name in names if system.dlsym(handle, name[1:].encode("ascii"))}
     finally:
@@ -139,7 +150,7 @@ def _check_exports(merged, export_symbols):
 
 
 def _check_imports(merged, host_import_symbols=(), weak_definitions_are_private=False,
-                   accelerate_symbols=()):
+                   framework_symbols=()):
     from .darwin_platform_abi import DARWIN_SYSTEM_ABI
 
     # Share the executable linker's native loader intrinsic and host oracle.
@@ -155,7 +166,7 @@ def _check_imports(merged, host_import_symbols=(), weak_definitions_are_private=
             raise BackendUnavailable("owned shared library defines a host-provider symbol: " + symbol.name)
         if symbol.section_index:
             continue
-        if symbol.name in boundaries or symbol.name in host_import_symbols or symbol.name in accelerate_symbols:
+        if symbol.name in boundaries or symbol.name in host_import_symbols or symbol.name in framework_symbols:
             continue
         if symbol.name not in DARWIN_SYSTEM_ABI or (
                 not symbol.weak_reference and not _libsystem_exports_symbol(symbol.name)):
@@ -210,21 +221,21 @@ def link_shared_library(objects, *, target, identity, link_args=(), host_import_
     if not definitions:
         raise BackendUnavailable("owned shared library requires at least one concrete definition")
     merged, entry = _with_text_entry(merged, host_import_symbols)
-    accelerate_symbols = ()
+    framework_symbols = {}
     if "-framework" in link_args:
         candidates = [s.name for s in merged.symbols if not s.section_index
                       and s.name not in host_import_symbols and not _libsystem_exports_symbol(s.name)]
-        accelerate_symbols = tuple(sorted(framework_imports(candidates, link_args)))
+        framework_symbols = framework_imports(candidates, link_args)
     _check_imports(merged, host_import_symbols, weak_definitions_are_private=bool(export_symbols),
-                   accelerate_symbols=accelerate_symbols)
+                   framework_symbols=framework_symbols)
     token = hashlib.sha256(identity.encode("utf-8")).hexdigest()[:24]
     identifier = ("pcc-shared-" + token).encode("ascii")
     install_name = ("@rpath/libpcc_" + token + ".dylib").encode("ascii")
-    if host_import_symbols or accelerate_symbols:
+    if host_import_symbols or framework_symbols:
         executable = _link_shared_template(
             [merged], entry=entry, identifier=identifier,
             host_import_symbols=host_import_symbols,
-            accelerate_symbols=accelerate_symbols,
+            framework_symbols=framework_symbols,
         )
     else:
         executable = link_executable([merged], entry=entry, identifier=identifier)

@@ -928,7 +928,7 @@ def link_with_library_image(image: LibraryImage, view, *, identifier: bytes = _I
         out.fileoff = out.addr - TEXT_BASE - gap
         data_spots.append(out)
     layout = _ImageLayout(
-        spots, *_command_space(len(spots), 1, len(data_spots), 0, frameworks=False, exports=False),
+        spots, *_command_space(len(spots), 1, len(data_spots), 0, frameworks=(), exports=False),
         text_size, image.pointers - gap, image.data_start - gap, image.data_start - gap, data_end - gap,
         data_file_end, data_file_end, data_file_end, data_file_end + gap, 0,
         data_file_end, data_file_end + gap, gap,
@@ -959,7 +959,7 @@ def link_with_library_image(image: LibraryImage, view, *, identifier: bytes = _I
         fixups=fixups, fixups_off=data_file_end, nlists=nlists, symtab_off=symtab_off,
         strtab=strings, strtab_off=strtab_off, exports=b"", exports_off=exports_off,
         n_local=local_count, n_extdef=external_count, n_imports=len(actual),
-        entry_offset=entry, minos=(12, 0), frameworks=False, sig_off=sig_off, sig_size=sig_size,
+        entry_offset=entry, minos=(12, 0), frameworks=(), sig_off=sig_off, sig_size=sig_size,
         thread_locals=any([flags & spec.SECTION_TYPE == _S_THREAD_LOCAL_VARIABLES
                            for _segment, _name, flags, _align_log2, _offset, _size in image.sections]),
     )

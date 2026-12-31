@@ -539,7 +539,7 @@ class ExtensionSymbolTests(unittest.TestCase):
         for symbol, target in (("_cblas_dgemm", (12, 0)), ("_dgesv$NEWLAPACK", (13, 3)),
                                ("_dgesv$NEWLAPACK$ILP64", (13, 3))):
             with self.subTest(symbol=symbol), patch.object(
-                macho_shared, "framework_imports", return_value={symbol},
+                macho_shared, "framework_imports", return_value={symbol: "Accelerate"},
             ):
                 image = _shared_image([_unit("_run", symbol)], link_args=("-framework", "Accelerate"))
                 commands = spec.parse_object(image).commands

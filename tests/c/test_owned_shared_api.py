@@ -90,7 +90,7 @@ def test_explicit_accelerate_framework_preserves_libsystem_bindings(tmp_path):
     """)
     with pytest.raises(BackendUnavailable, match="unsupported libSystem import"):
         build(source, kind="sharedlib", out_dir=tmp_path, use_compile_cache=False)
-    assert framework_imports(["_cblas_dgemm", "_malloc", "_absent"], args) == {"_cblas_dgemm"}
+    assert framework_imports(["_cblas_dgemm", "_malloc", "_absent"], args) == {"_cblas_dgemm": "Accelerate"}
     artifact = build(source, kind="sharedlib", out_dir=tmp_path, link_args=args, use_compile_cache=False)
     data = Path(artifact.output_path).read_bytes()
     obj = spec.parse_object(data)
@@ -110,6 +110,62 @@ def test_explicit_accelerate_framework_preserves_libsystem_bindings(tmp_path):
     loaded.run.argtypes = (ctypes.c_double,)
     loaded.run.restype = ctypes.c_double
     assert loaded.run(4.) == 116.
+
+
+@_NATIVE
+def test_each_requested_framework_provides_its_own_symbols(tmp_path):
+    from pcc import build
+    from pcc.backend.macho_shared import framework_imports
+    from tests.test_macho_extension_symbols import _imports
+
+    args = ["-framework", "CoreFoundation", "-framework", "Accelerate", "-framework", "CoreFoundation"]
+    source = _source(tmp_path, """
+        #include <CoreFoundation/CoreFoundation.h>
+        extern double cblas_ddot(int, const double *, int, const double *, int);
+        int zone(char *name, int size) {
+            CFTimeZoneRef zone = CFTimeZoneCopySystem();
+            Boolean copied = CFStringGetCString(CFTimeZoneGetName(zone), name, size, kCFStringEncodingUTF8);
+            CFRelease(zone);
+            return copied;
+        }
+        double dot(void) { double a[] = {1, 2, 3}, b[] = {4, 5, 6}; return cblas_ddot(3, a, 1, b, 1); }
+        long units(void) {
+            CFStringRef s = CFStringCreateWithCString(kCFAllocatorDefault, "h\\xc3\\xa9llo", kCFStringEncodingUTF8);
+            CFIndex length = CFStringGetLength(s);
+            CFRelease(s);
+            return length;
+        }
+    """)
+    assert framework_imports(["_CFRelease", "_cblas_ddot", "_absent"], args) == {
+        "_CFRelease": "CoreFoundation", "_cblas_ddot": "Accelerate"}
+    artifact = build(source, kind="sharedlib", out_dir=tmp_path, link_args=args, use_compile_cache=False)
+    data = Path(artifact.output_path).read_bytes()
+    libraries = [c.raw[24:].split(b"\0", 1)[0] for c in spec.parse_object(data).commands
+                 if c.cmd == spec.LC_LOAD_DYLIB]
+    assert libraries == [b"/usr/lib/libSystem.B.dylib",
+                         b"/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate",
+                         b"/System/Library/Frameworks/CoreFoundation.framework/Versions/A/CoreFoundation"]
+    ordinals = {name: value[0] for name, value in _imports(data).items()}
+    assert ordinals["_cblas_ddot"] == 2
+    assert ordinals["_CFRelease"] == ordinals["_kCFAllocatorDefault"] == 3
+    loaded = ctypes.CDLL(artifact.output_path)
+    loaded.dot.restype = ctypes.c_double
+    loaded.units.restype = ctypes.c_long
+    name = ctypes.create_string_buffer(256)
+    assert loaded.zone(name, len(name)) == 1
+    assert os.path.realpath("/etc/localtime").endswith("/" + name.value.decode())
+    assert loaded.dot() == 32.
+    assert loaded.units() == 5
+
+
+def test_unknown_frameworks_are_refused():
+    from pcc.backend.macho_shared import validate_link_args
+
+    assert validate_link_args(["-lm", "-framework", "Security"]) == ["Security"]
+    with pytest.raises(BackendUnavailable, match="unsupported Darwin framework: 'AppKit'"):
+        validate_link_args(["-framework", "AppKit"])
+    with pytest.raises(BackendUnavailable, match="missing Darwin framework name"):
+        validate_link_args(["-framework"])
 
 
 @_NATIVE

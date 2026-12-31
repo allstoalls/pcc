@@ -855,8 +855,10 @@ The complete replay assigns frameworks from source dependencies. The
 independent comparison reads them from `meson-info/intro-targets.json`.
 On Darwin arm64, passing
 `link_args=["-framework", "Accelerate"]` to `pcc.build(..., kind="sharedlib")`
-selects that system framework. The [loader tests](../tests/c/test_owned_shared_api.py)
-check its bindings separately from libSystem and execute a matrix product.
+selects that system framework. CoreFoundation, CoreServices, IOKit, Security and SystemConfiguration can be
+requested the same way, also several at once, and an import binds to the first one that exports it. The
+[loader tests](../tests/c/test_owned_shared_api.py) check these bindings separately from libSystem, execute a matrix
+product and read the time zone.
 `census.json` records each extension under `links`, by Meson's output path.
 A linked extension is written to `<out>/site` under its package path with
 the native suffix. A blocked link emits no library for that module and makes

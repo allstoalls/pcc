@@ -954,7 +954,7 @@ def link_prelinked_executable(
     _require(called > 0 and len(text_out) == 1 and text_size <= _VENEER_ISLAND_SPAN
              and len(text_out[0].data) <= _TEXT_CHUNK_BYTES, "text span")
     veneers = _Out("__TEXT", "__veneers", code_flags, 2, bytearray(_VENEER_SIZE * called))
-    layout = _layout_image(text_out, data_out, [], stubs, got, [veneers], frameworks=False, exports=False)
+    layout = _layout_image(text_out, data_out, [], stubs, got, [veneers], frameworks=(), exports=False)
 
     stub_address = {}
     got_address = {}
@@ -1105,7 +1105,7 @@ def link_prelinked_executable(
         fixups=fixups, fixups_off=layout.linkedit_off, nlists=nlists, symtab_off=symtab_off,
         strtab=strtab, strtab_off=strtab_off, exports=b"", exports_off=exports_off,
         n_local=n_local, n_extdef=n_extdef, n_imports=len(imports),
-        entry_offset=entry_address - TEXT_BASE, minos=(12, 0), frameworks=False,
+        entry_offset=entry_address - TEXT_BASE, minos=(12, 0), frameworks=(),
         sig_off=sig_off, sig_size=sig_size, thread_locals=pointers.thread_locals,
     )
     regions = [OutputRegion(0, header, "header/load commands")]

@@ -100,7 +100,8 @@ SG_READ_ONLY = 0x10
 CHAINED_IMPORT = 1
 
 LIBSYSTEM = b"/usr/lib/libSystem.B.dylib"
-ACCELERATE = b"/System/Library/Frameworks/Accelerate.framework/Versions/A/Accelerate"
+# The system frameworks that a shared library can request. Each is at version A.
+FRAMEWORKS = ("Accelerate", "CoreFoundation", "CoreServices", "IOKit", "Security", "SystemConfiguration")
 DYLINKER = b"/usr/lib/dyld"
 
 _S_THREAD_LOCAL_REGULAR = 0x11
@@ -1096,23 +1097,29 @@ def link_executable(
     return image
 
 
+def framework_path(name: str) -> bytes:
+    """The install name of one of FRAMEWORKS."""
+    return ("/System/Library/Frameworks/" + name + ".framework/Versions/A/" + name).encode("ascii")
+
+
 def _link_shared_template(objects, *, entry, identifier, host_import_symbols=(),
-                          accelerate_symbols=()):
+                          framework_symbols=None):
     """Private executable-shaped layout; only the shared publisher may use it.
 
     A public executable cannot import undefined names from another main
     executable. The temporary image is therefore never returned by that API.
+    `framework_symbols` maps an imported name to the framework that exports it.
     """
     # Apple's updated LAPACK interface first shipped in macOS 13.3.
     # Traditional Accelerate imports still use the chained-fixups floor.
     minos = _MIN_CHAINED_FIXUPS_VERSION
-    for symbol in accelerate_symbols:
+    for symbol in framework_symbols or ():
         if "$NEWLAPACK" in symbol:
             minos = (13, 3)
             break
     plan, _image_started = _prepare_executable_inputs(
         objects, (), entry, minos, identifier, None, False, False,
-        host_import_symbols=host_import_symbols, accelerate_symbols=accelerate_symbols,
+        host_import_symbols=host_import_symbols, framework_symbols=framework_symbols,
     )
     return _finish_executable_image(plan, identifier, None)
 
@@ -1121,7 +1128,7 @@ def _prepare_executable_inputs(objects, archives, entry, minos, identifier,
                                semantic_manifest, consume_inputs,
                                direct_source_view, link_receipt=None,
                                export_symbols=(), host_import_symbols=(), coordinator_timing=None,
-                               accelerate_symbols=(), target_triple=""):
+                               framework_symbols=None, target_triple=""):
     # Preserve fail-closed option validation before parsing potentially large
     # inputs.  ``link_prepared_executable`` validates again for direct users.
     if target_triple:
@@ -1166,7 +1173,7 @@ def _prepare_executable_inputs(objects, archives, entry, minos, identifier,
         link_receipt=link_receipt,
         export_symbols=export_symbols,
         host_import_symbols=host_import_symbols,
-        accelerate_symbols=accelerate_symbols,
+        framework_symbols=framework_symbols,
         target_triple=target_triple,
     )
     return plan, image_started
@@ -1412,8 +1419,11 @@ def _segment_command_size(sections: int) -> int:
 
 
 def _command_space(text_count: int, pointer_count: int, data_count: int, debug_count: int, *,
-                   frameworks: bool, exports: bool) -> tuple[int, int]:
+                   frameworks, exports: bool) -> tuple[int, int]:
     """The size and number of an executable's load commands."""
+    framework_size = 0
+    for name in frameworks:
+        framework_size += _align(24 + len(framework_path(name)) + 1, 8)
     size = (
         _segment_command_size(0)                          # __PAGEZERO
         + _segment_command_size(text_count)
@@ -1429,14 +1439,14 @@ def _command_space(text_count: int, pointer_count: int, data_count: int, debug_c
         + spec.BUILD_VERSION_COMMAND.size                 # LC_BUILD_VERSION (ntools 0)
         + 24                                              # LC_MAIN
         + _align(24 + len(LIBSYSTEM) + 1, 8)              # LC_LOAD_DYLIB
-        + (_align(24 + len(ACCELERATE) + 1, 8) if frameworks else 0)
+        + framework_size
         + 16                                              # LC_CODE_SIGNATURE
         + (16 if exports else 0)                          # LC_DYLD_EXPORTS_TRIE
     )
     count = (
         1 + 1 + 1 + (1 if data_count else 0) + (1 if debug_count else 0) + 1  # segments
         + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1 + 1     # the nine others
-        + (1 if frameworks else 0)
+        + len(frameworks)
         + (1 if exports else 0)
     )
     return size, count
@@ -1605,7 +1615,7 @@ def _place_text(text_out, stubs, veneer_islands, cursor):
 
 
 def _layout_image(text_out, data_out, debug_out, stubs, got, veneer_islands,
-                  *, frameworks: bool, exports: bool, branches=()) -> _ImageLayout:
+                  *, frameworks, exports: bool, branches=()) -> _ImageLayout:
     """Assign each output section its file offset and address."""
     code_imports = len(stubs.data) > 0
     veneer_island_count = len(veneer_islands)
@@ -1729,7 +1739,7 @@ def _layout_image(text_out, data_out, debug_out, stubs, got, veneer_islands,
 def _image_header(layout, got, data_out, debug_out, *, fixups, fixups_off: int, nlists,
                   symtab_off: int, strtab, strtab_off: int, exports, exports_off: int,
                   n_local: int, n_extdef: int, n_imports: int, entry_offset: int, minos,
-                  frameworks: bool, sig_off: int, sig_size: int, thread_locals: bool,
+                  frameworks, sig_off: int, sig_size: int, thread_locals: bool,
                   target_triple: str = "") -> bytes:
     """The Mach-O header and load commands of a laid-out executable."""
     n_defined = n_local + n_extdef
@@ -1824,11 +1834,12 @@ def _image_header(layout, got, data_out, debug_out, *, fixups, fixups_off: int, 
     cmds += struct.pack("<IIIIII", spec.LC_LOAD_DYLIB, dylib_size, 24,
                         0, 0x10000, 0x10000)
     cmds += LIBSYSTEM.ljust(dylib_size - 24, b"\0")
-    if frameworks:
-        framework_size = _align(24 + len(ACCELERATE) + 1, 8)
+    for name in frameworks:
+        path = framework_path(name)
+        framework_size = _align(24 + len(path) + 1, 8)
         cmds += struct.pack("<IIIIII", spec.LC_LOAD_DYLIB, framework_size, 24,
                             0, 0x10000, 0x10000)
-        cmds += ACCELERATE.ljust(framework_size - 24, b"\0")
+        cmds += path.ljust(framework_size - 24, b"\0")
     if exports:
         cmds += struct.pack("<IIII", spec.LC_DYLD_EXPORTS_TRIE, 16,
                             exports_off, len(exports))
@@ -1924,19 +1935,23 @@ def _prepare_executable_image(
     _owned_output=None,
     export_symbols=(),
     host_import_symbols=(),
-    accelerate_symbols=(),
+    framework_symbols=None,
     target_triple: str = "",
 ):
     """Resolve addresses into immutable output regions, without allocating an image."""
 
     export_symbols = _validated_symbol_inventory(export_symbols, "export symbols")
     host_import_symbols = _validated_symbol_inventory(host_import_symbols, "host import symbols")
-    accelerate_symbols = _validated_symbol_inventory(accelerate_symbols, "Accelerate imports")
-    if ((export_symbols or host_import_symbols or accelerate_symbols) and _owned_output is not None
-            or (host_import_symbols or accelerate_symbols) and compact_budget is not None):
+    framework_symbols = framework_symbols or {}
+    framework_imports = set(_validated_symbol_inventory(tuple(sorted(framework_symbols)), "framework imports"))
+    if ((export_symbols or host_import_symbols or framework_symbols) and _owned_output is not None
+            or (host_import_symbols or framework_symbols) and compact_budget is not None):
         raise LinkError("explicit Mach-O symbol inventories do not support compact output")
     host_imports = set(host_import_symbols)
-    framework_imports = set(accelerate_symbols)
+    frameworks = tuple(sorted(set(framework_symbols.values())))
+    for name in frameworks:
+        if name not in FRAMEWORKS:
+            raise LinkError("unsupported Darwin framework: " + name)
     if framework_imports and host_imports.intersection(framework_imports):
         raise LinkError("conflicting Mach-O import providers")
 
@@ -2174,10 +2189,10 @@ def _prepare_executable_image(
     # Keep the two-level namespace consistent between nlist and the
     # chained import records. Ordinals follow LC_LOAD_DYLIB order.
     provider_ordinals = {name: spec.EXECUTABLE_ORDINAL for name in host_imports}
-    for name in accelerate_symbols:
+    for name in sorted(framework_symbols):
         if name not in imports_set:
-            raise LinkError("Accelerate symbol is not imported: " + name)
-        provider_ordinals[name] = 2
+            raise LinkError("framework symbol is not imported: " + name)
+        provider_ordinals[name] = 2 + frameworks.index(framework_symbols[name])
     code_imports = [n for n in imports if n in code_imports_set]
 
     # Thread block: __thread_data then __thread_bss, concatenated with each
@@ -2348,7 +2363,7 @@ def _prepare_executable_image(
 
     layout = _layout_image(
         text_out, data_out, debug_out, stubs, got, veneer_islands,
-        frameworks=bool(accelerate_symbols), exports=bool(export_symbols), branches=cross_chunk,
+        frameworks=frameworks, exports=bool(export_symbols), branches=cross_chunk,
     )
     text_sections = layout.text_sections
     text_filesize = layout.text_filesize
@@ -3101,9 +3116,9 @@ def _prepare_executable_image(
         link_receipt["dynamic_libraries"] = [
             {"ordinal": 1, "install_name": LIBSYSTEM.decode("ascii")},
         ]
-        if accelerate_symbols:
+        for index in range(len(frameworks)):
             link_receipt["dynamic_libraries"].append(
-                {"ordinal": 2, "install_name": ACCELERATE.decode("ascii")})
+                {"ordinal": 2 + index, "install_name": framework_path(frameworks[index]).decode("ascii")})
         link_receipt["imports"] = [
             {"symbol": name,
              "library_ordinal": (spec.BIND_SPECIAL_DYLIB_MAIN_EXECUTABLE if name in host_imports
@@ -3123,7 +3138,7 @@ def _prepare_executable_image(
         n_local=n_local, n_extdef=n_extdef, n_imports=len(imports),
         entry_offset=sym_addr[entry] - TEXT_BASE, minos=minos,
         target_triple=target_triple,
-        frameworks=bool(accelerate_symbols), sig_off=sig_off, sig_size=sig_size,
+        frameworks=frameworks, sig_off=sig_off, sig_size=sig_size,
         thread_locals=has_tlv_bind_sites,
     )
 
