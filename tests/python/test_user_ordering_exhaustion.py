@@ -231,7 +231,7 @@ class _OrderingModel:
         assert _load(slots, index * abi.C_POINTER_SIZE) is not None
         return 0
 
-    def _convert(self, slots, conversion, scalar):
+    def _convert(self, slots, _name, conversion, scalar):
         self.conversions.append(conversion)
         assert conversion == 2
         _store(scalar, 0, int(bool(_load(slots, self.namespace["_NAMED_RESULT"] * abi.C_POINTER_SIZE))))

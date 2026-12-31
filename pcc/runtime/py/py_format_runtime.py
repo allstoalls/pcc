@@ -79,6 +79,7 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+py_raise_not_a_str = extern("py_raise_not_a_str", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
@@ -2711,7 +2712,7 @@ def _format_callback_body(slots: c_ptr, borrowed: c_ptr) -> int:
         _format_require_result(null(), cstr("__format__"), cstr("format callback returned NULL without setting an exception"))
         return -1
     if py_str_check(load_ptr(slots, _FORMAT_RESULT * C_POINTER_SIZE)) == 0:
-        py_raise_owned(py_exc_new(3, cstr("__format__ must return a str")))
+        py_raise_not_a_str(load_ptr(slots, _FORMAT_VALUE * C_POINTER_SIZE), cstr("__format__"), load_ptr(slots, _FORMAT_RESULT * C_POINTER_SIZE))
         return -1
     return 0
 

@@ -1361,6 +1361,17 @@ def py_raise_conversion_result_error(receiver, method_text, result):
     return null()
 
 
+@c_abi_export("py_raise_not_a_str")
+def py_raise_not_a_str(receiver, method, result):
+    """CPython: ``X.__str__() must return a str, not int``; NULL."""
+    text = stack_alloc(64)
+    pos: int = _cstr_append(text, 0, cstr("."))
+    pos = _cstr_append(text, pos, method)
+    pos = _cstr_append(text, pos, cstr("() must return a str, not "))
+    store_i8(text, pos, 0)
+    return py_raise_conversion_result_error(receiver, text, result)
+
+
 def _raise_unsupported_operands(operator, a, b):
     text = _unsupported_operands_text(operator, a, b)
     if ptr_is_null(text) != 0:
@@ -8755,11 +8766,17 @@ def _constructor_keyword_error(slots, tokens, tag: int, owner, nargs: int, maxim
     return -1
 
 
+def _constructor_text(slots, index: int):
+    """The text of an argument, borrowed: the slot keeps the str or the
+    instance of a subclass of it. NULL for none."""
+    return py_str_payload(load_ptr(slots, (_CONSTRUCTOR_PARAMETER + index) * C_POINTER_SIZE))
+
+
 def _constructor_text_argument(slots, tag: int, owner, index: int) -> int:
     """str/bytes take encoding and errors as str: 0, or -1 with CPython's
     "bytes() argument 'encoding' must be str, not int"."""
     value = load_ptr(slots, (_CONSTRUCTOR_PARAMETER + index) * C_POINTER_SIZE)
-    if ptr_is_null(value) != 0 or _type_of(value) == PY_TYPE_STR:
+    if ptr_is_null(value) != 0 or ptr_is_null(_constructor_text(slots, index)) == 0:
         return 0
     message = stack_alloc(200)
     at: int = _cstr_append(message, 0, owner)
@@ -8789,8 +8806,8 @@ def _constructor_bytes(slots, tokens, tag: int, owner) -> int:
     if _constructor_text_argument(slots, tag, owner, 2) != 0:
         return -1
     source = load_ptr(slots, _CONSTRUCTOR_PARAMETER * C_POINTER_SIZE)
-    encoding = load_ptr(slots, (_CONSTRUCTOR_PARAMETER + 1) * C_POINTER_SIZE)
-    errors = load_ptr(slots, (_CONSTRUCTOR_PARAMETER + 2) * C_POINTER_SIZE)
+    encoding = _constructor_text(slots, 1)
+    errors = _constructor_text(slots, 2)
     text = py_str_payload(source)
     if ptr_is_null(text) == 0:
         # The slot keeps the instance, and with it its text, alive.
@@ -8862,7 +8879,8 @@ def _constructor_result(slots, tokens, tag: int, owner) -> int:
             return -1
         if _constructor_text_argument(slots, tag, owner, 2) != 0:
             return -1
-        third = load_ptr(slots, (_CONSTRUCTOR_PARAMETER + 2) * C_POINTER_SIZE)
+        second = _constructor_text(slots, 1)
+        third = _constructor_text(slots, 2)
         if ptr_is_null(first) != 0:
             return _constructor_publish(slots, tokens, py_str_new(cstr(""), 0))
         if ptr_is_null(second) != 0 and ptr_is_null(third) != 0:

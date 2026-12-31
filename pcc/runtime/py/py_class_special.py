@@ -162,6 +162,7 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
+py_raise_not_a_str = extern("py_raise_not_a_str", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
 )
@@ -2867,8 +2868,8 @@ def py_instance_text_function(o, which: int, handled):
     if load_i64(handled, 0) == 0 or ptr_is_null(result) != 0:
         return null()
     if ptr_is_null(py_str_payload(result)) != 0:
+        py_raise_not_a_str(o, _special_method_name(which), result)
         py_decref(result)
-        py_raise_owned(py_exc_new(3, cstr("string special method returned non-string")))
         return null()
     return result
 

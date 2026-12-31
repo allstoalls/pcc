@@ -138,6 +138,7 @@ py_raise_binary_type_error = extern("py_raise_binary_type_error", (c_ptr, c_ptr,
 py_raise_type_named_error = extern("py_raise_type_named_error", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_named_error = extern("py_raise_named_error", (c_int64, c_ptr, c_ptr, c_ptr), c_ptr)
 py_raise_conversion_result_error = extern("py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr)
+py_raise_not_a_str = extern("py_raise_not_a_str", (c_ptr, c_ptr, c_ptr), c_ptr)
 PyIndex_Check = extern("PyIndex_Check", (c_ptr,), c_int32)
 py_runtime_error_if_unset = extern(
     "py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr
@@ -3177,7 +3178,7 @@ def _named_truth_or_hash(receiver, result, conversion: int) -> int:
     return value
 
 
-def _named_convert(slots, conversion: int, scalar) -> int:
+def _named_convert(slots, name, conversion: int, scalar) -> int:
     result_slot = ptr_add(slots, _NAMED_RESULT * C_POINTER_SIZE)
     result = load_ptr(result_slot, 0)
     if conversion == 0 or conversion == 5 or conversion == 7:
@@ -3198,7 +3199,7 @@ def _named_convert(slots, conversion: int, scalar) -> int:
         value = _named_truth_or_hash(load_ptr(slots, _NAMED_RECEIVER * C_POINTER_SIZE), load_ptr(result_slot, 0), conversion)
     elif conversion == 6:
         if ptr_is_null(py_str_payload(load_ptr(result_slot, 0))) != 0:
-            py_raise_owned(py_exc_new(3, cstr("string special method returned non-string")))
+            py_raise_not_a_str(load_ptr(slots, _NAMED_RECEIVER * C_POINTER_SIZE), name, load_ptr(result_slot, 0))
             return -1
     elif conversion == 8 or conversion == 9:
         if conversion == 8 and tag != PY_TYPE_FLOAT:
@@ -3300,7 +3301,7 @@ def _named_body(slots, tokens, borrowed, name, rname, nargs: int, mode: int, con
         _named_drop(slots, tokens, _NAMED_RESULT)
         store_i64(handled, 0, 0)
         return 0
-    return _named_convert(slots, conversion, scalar)
+    return _named_convert(slots, name, conversion, scalar)
 
 
 def _named_dispatch(obj, arg0, arg1, name, rname, nargs: int, mode: int, conversion: int, scalar, handled):
