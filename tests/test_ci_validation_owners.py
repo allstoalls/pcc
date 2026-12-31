@@ -31,7 +31,7 @@ CPP_DARWIN_FEATURES = {
     "assignment_lvalues": 5, "assignment_operands": 9, "assignment_order": 6, "atomic_header": 11,
     "awaited_classes": 2, "base_tail_padding": 1, "bit_fields": 11, "bit_header": 2, "bitset_header": 6,
     "block_alignment": 4, "block_function_declarations": 1, "block_thread_local": 6, "block_types": 34,
-    "bound_reference_members": 2, "braced_default_arguments": 5, "braced_lists": 22, "c_compatibility_headers": 1,
+    "bound_reference_members": 3, "braced_default_arguments": 5, "braced_lists": 22, "c_compatibility_headers": 1,
     "c_header_declarations": 4, "c_library_additions": 3, "call_and_initialization_gaps": 4,
     "callback_template_signatures": 3, "calls_of_dependent_objects": 0, "chrono_header": 2, "class_arrays": 1,
     "class_assignment_operands": 1, "class_casts_and_queries": 5, "class_conversions": 16, "class_key_types": 2,
@@ -65,7 +65,7 @@ CPP_DARWIN_FEATURES = {
     "inherited_constructor_templates": 1, "inherited_constructors": 2, "inherited_reference_members": 3,
     "injected_base_names": 0, "injected_class_names": 11, "inline_functions_across_units": 2,
     "inline_members_after_class": 1, "inline_objects": 7, "inline_variables": 5, "instantiated_thread_objects": 2,
-    "integer_formats": 1, "internal_objects": 4, "iterator_concept_constants": 4, "iterator_header": 8,
+    "integer_formats": 1, "internal_objects": 5, "iterator_concept_constants": 4, "iterator_header": 8,
     "jump_and_context_headers": 3, "jumps_and_lifetimes": 2, "lambda_expressions": 49, "later_member_classes": 1,
     "lazy_member_instantiation": 14, "library_deduction_guides": 2, "library_header_forms": 5, "library_values": 8,
     "limits_headers": 2, "list_header": 5, "local_pointer_arrays": 1, "local_static_objects": 5,
@@ -85,7 +85,7 @@ CPP_DARWIN_FEATURES = {
     "pack_scopes": 3, "parameter_member_types": 5, "partial_template_ids": 4, "pending_signatures": 2,
     "placeholder_parameters": 1, "pointer_constants": 1, "pointer_slot_builtin": 1, "pointer_templates": 1,
     "posix_headers": 6, "pytorch_c10_script": 1, "qualified_member_access": 2, "qualified_template_types": 3,
-    "random_header": 6, "range_loops": 13, "ranges_header": 4, "ratio_header": 1, "raw_strings": 3,
+    "random_header": 6, "range_loops": 13, "ranges_header": 4, "ratio_header": 1, "raw_strings": 4,
     "record_alignment": 1, "ref_qualifiers": 2, "reference_casts": 1, "reference_members": 17, "regex_header": 11,
     "restricted_pointers": 1, "result_paths": 2, "retained_class_templates": 11,
     "returned_lists_and_function_names": 7, "rvalue_references": 34, "same_object_initialization": 18,
@@ -98,7 +98,7 @@ CPP_DARWIN_FEATURES = {
     "subscript_operators": 1, "system_error_header": 1, "tag_dispatch_templates": 2, "template_addresses": 3,
     "template_argument_lanes": 17, "template_class_results": 7, "template_defaults": 3,
     "template_parameter_bases": 21, "template_redeclarations": 2, "template_static_assertions": 2,
-    "template_template_parameters": 5, "temporary_lifetimes": 11, "thread_and_system_headers": 8,
+    "template_template_parameters": 5, "temporary_lifetimes": 11, "thread_and_system_headers": 9,
     "thread_local_scalars": 2, "thread_objects": 16, "three_way_comparison": 6, "tinyxml2_upstream": 1,
     "trivial_destructors": 7, "tuple_header": 3, "tuple_language_forms": 4, "type_traits": 7,
     "types_of_overloaded_functions": 0, "undefined_templates": 0, "union_functions": 15, "union_lists": 4,
@@ -468,8 +468,8 @@ def test_mixed_module_partition_preserves_raw_gate_metadata():
     native = [entry for entry in cpp_rows if entry in grouped_native or entry in vararg_native
               or entry in sdk_native or entry in library_native]
     reference = [entry for entry in cpp_rows if entry["groups"] == ["cpp-darwin-native"]]
-    assert len(grouped_native) == 1664 and len(vararg_native) == 15 and len(sdk_native) == 1
-    assert len(native) == 1717 and all(entry["lane"] == "ordinary" for entry in native)
+    assert len(grouped_native) == 1668 and len(vararg_native) == 15 and len(sdk_native) == 1
+    assert len(native) == 1721 and all(entry["lane"] == "ordinary" for entry in native)
     assert sum(entry["lane"] == "ordinary" for entry in reference) == 659
     assert sum(entry["lane"] == "reference" for entry in reference) == 20
     # These independently reviewed external syntax-only functions add one
