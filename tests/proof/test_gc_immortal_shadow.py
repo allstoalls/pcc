@@ -43,7 +43,7 @@ def test_changed_source_rejected(tmp_path,file,old,new):
 def test_independent_immortal_representation(tmp_path):
     cert=tmp_path/"immortal-shadow.cert"
     modules=["gc_counted_target_physical_safety.py","gc_immortal_counted_admission.py",
-             "gc_immortal_initial_shadow.py","gc_immortal_shadow_storage.py","gc_immortal_real_clear.py"]
+             "gc_immortal_initial_shadow.py","gc_immortal_shadow_storage.py","gc_immortal_real_clear.py","gc_immortal_shadow_mutator.py","gc_immortal_physical_survivors.py"]
     for command in (["-m","pcc.proof","export",str(cert),*[str(PROOF/n) for n in modules]],
                     ["-m","pcc.proof.recheck",str(cert)]):
         result=subprocess.run([sys.executable,*command],capture_output=True,text=True,timeout=1200)

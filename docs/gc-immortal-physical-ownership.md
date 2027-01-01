@@ -59,3 +59,17 @@ changes to immortality), the actual stopped marker and full physical
 disposal. The old proof must not be applied to a real immortal count
 without this representation. Neither the projected closure nor the single
 physical clear theorem alone is a complete end-to-end GC proof.
+
+The next refinement covers arbitrary-length admitted ordinary count and
+field-write histories with a fixed immortal roster:
+`gc_immortal_shadow_mutator.py` maps each logical retain/drop to either
+the actual no-op immortal path or the ordinary header write. Pointer
+publication is the same in both memories. The replay preserves the
+representation and the existing observed ownership and graph history
+together. The `gc_immortal_physical_survivors.py` theorem then transfers
+the final `Retired.sound` result to physical storage, including each
+physical owned reference, counted owner and borrowed root, when the
+post-retirement representation, allocated identity and permanent
+immortal-storage witnesses have been established. These bridges were
+independently rechecked; constructing those witnesses for all production
+allocation, changing-immortality, callback and disposal traces remains.
