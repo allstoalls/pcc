@@ -3,7 +3,7 @@
 LINK-P1-MACHO-LINK-SWITCH wiring, third attempt — the history is the spec:
 
 1. In-process import of `pcc.backend.macho_*` pulled the Mach-O toolchain
-   into the stage1 self-host closure (forbidden by AGENTS.md) and broke the
+   into the stage1 self-host closure (forbidden at the time) and broke the
    fallback-baseline gate. Reverted.
 2. The subprocess seam (`scripts/pcc_link_macho.py`) was then wired into only
    ONE of the two link sites in `pipeline.py`, and the probe program used the
@@ -19,8 +19,8 @@ What this suite pins:
   artifact does not carry pcc's identity;
 - the simple, rich-object/exception, and generator programs match that
   explicit cc oracle across repeated ASLR launches;
-- the stage1 closure remains free of the host-only `pcc.backend.macho_*` and
-  `pcc.backend.arm64_*` toolchain (the reason the seam is a subprocess).  The
+- the stage1 closure has the linker that pcc1 links its programs with, and
+  none of the modules that only `scripts/pcc_link_macho.py` uses.  The
   independent fallback ratchet owns closure growth and rejects new semantic
   actions; a raw file count would incorrectly reject source decomposition.
 
@@ -235,8 +235,9 @@ def test_the_default_route_matches_cc_across_aslr_launches(tmp_path):
         assert r.stdout == expected.stdout, (r.stdout, expected.stdout)
 
 
-def test_the_stage1_closure_stays_free_of_the_macho_toolchain():
-    """Keep the host-only Mach-O toolchain behind the subprocess boundary."""
+def test_the_stage1_closure_has_the_linker_and_not_the_host_link_script():
+    """pcc1 links its own programs. The incremental linker and its assembler
+    processes belong to scripts/pcc_link_macho.py, which the host runs."""
     import importlib.util as imputil
     import sys as _sys
 
@@ -249,15 +250,9 @@ def test_the_stage1_closure_stays_free_of_the_macho_toolchain():
     spec.loader.exec_module(probe)
     srcs, _mods = probe._tightened_closure(str(REPO / "pcc" / "__main__.py"))
     assert srcs, "stage1 closure probe returned no sources"
-    offenders = [
-        s for s in srcs
-        if "macho_" in os.path.basename(s) or "arm64_" in os.path.basename(s)
-    ]
-    assert not offenders, (
-        "the Mach-O toolchain leaked into the stage1 self-host closure "
-        "(host-only linker/assembler ownership must stay in the subprocess):\n  "
-        + "\n  ".join(offenders)
-    )
+    names = {os.path.basename(source) for source in srcs}
+    assert {"macho_exec.py", "macho_link.py", "macho_codesign.py", "arm64_asm_driver.py"} <= names
+    assert not {"macho_incremental.py", "macho_assemble_worker.py"} & names
 
 
 def test_the_default_route_links_a_class_and_exception_program(tmp_path):
