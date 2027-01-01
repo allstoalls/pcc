@@ -9,7 +9,7 @@ Owned surface (stable C ABI names):
   PyThread_acquire_lock_timed, PyThread_release_lock,
   PyThread_tss_alloc, PyThread_tss_free, PyThread_tss_create, PyThread_tss_delete,
   PyThread_tss_get, PyThread_tss_set, PyThread_tss_is_created,
-  PyThread_get_thread_ident, Py_FatalError, PyList_SetSlice
+  PyThread_get_thread_ident, Py_FatalError, PyList_SetSlice, PyList_GetSlice
 """
 
 __pcc_runtime_port__ = True
@@ -51,7 +51,11 @@ pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_current_thread_id = extern("pcc_current_thread_id", (), c_int64)
 py_list_payload = extern("py_list_payload", (c_ptr,), c_ptr)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
+py_list_slice = extern("py_list_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_list_set_slice = extern("py_list_set_slice", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+py_list_extend = extern("py_list_extend", (c_ptr, c_ptr), c_void)
+pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
+py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_list_del_slice = extern("py_list_del_slice", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -201,6 +205,40 @@ def Py_FatalError(message) -> None:
         pcc_platform_write(2, message, strlen(message))
     pcc_platform_write(2, cstr("\n"), 1)
     pcc_platform_abort()
+
+
+@c_abi_typed_export("PyList_Extend", "i32", ("ptr", "ptr"))
+def PyList_Extend(obj, items) -> int:
+    obj = py_list_payload(obj)
+    if ptr_is_null(obj) != 0 or ptr_is_null(items) != 0:
+        py_raise_owned(py_exc_new(64, cstr("bad argument to internal function")))  # SystemError
+        return -1
+    py_list_extend(obj, pcc_capi_type_to_value(items))
+    return 0 if py_err_occurred() == 0 else -1
+
+
+@c_abi_typed_export("PyList_GetSlice", "ptr", ("ptr", "i64", "i64"))
+def PyList_GetSlice(obj, low: int, high: int) -> c_ptr:
+    """A new list of `list[low:high]`, its bounds clamped as PyList_SetSlice clamps them."""
+    obj = py_list_payload(obj)
+    if ptr_is_null(obj) != 0:
+        py_raise_owned(py_exc_new(64, cstr("bad argument to internal function")))  # SystemError
+        return null()
+    size: int = py_list_len(obj)
+    if low < 0:
+        low = 0
+    elif low > size:
+        low = size
+    if high < low:
+        high = low
+    elif high > size:
+        high = size
+    first = py_int_from_i64(low)
+    last = py_int_from_i64(high)
+    result = py_list_slice(obj, first, last, null())
+    py_decref(first)
+    py_decref(last)
+    return result
 
 
 @c_abi_typed_export("PyList_SetSlice", "i32", ("ptr", "i64", "i64", "ptr"))

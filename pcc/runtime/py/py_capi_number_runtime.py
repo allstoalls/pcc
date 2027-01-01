@@ -29,7 +29,6 @@ from pcc.runtime.py.py_abi_constants import PY_TYPE_BOOL, PY_TYPE_COMPLEX, PY_TY
 
 from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    call_ptr1,
     cstr,
     global_load_ptr,
     is_tagged_int,
@@ -41,6 +40,8 @@ from pcc.unsafe import (
     ptr_is_null,
     stack_alloc,
 )
+
+pcc_extension_call_ptr1 = extern("pcc_extension_call_ptr1", (c_ptr, c_ptr), c_ptr)
 
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_float_from_f64 = extern("py_float_from_f64", (c_double,), c_ptr)
@@ -99,7 +100,7 @@ def _is_intlike(obj) -> int:
 def _call_int_conversion_slot(obj, slot, error_message) -> c_ptr:
     if ptr_is_null(slot):
         return null()
-    result = call_ptr1(slot, obj)
+    result = pcc_extension_call_ptr1(slot, obj)
     if ptr_is_null(result):
         py_runtime_error_if_unset(
             cstr("pcc_capi_call_int_conversion_slot"),
@@ -259,7 +260,7 @@ def PyNumber_Float(obj) -> c_ptr:
     if not ptr_is_null(methods):
         slot = load_ptr(methods, 144)  # nb_float
         if not ptr_is_null(slot):
-            result = call_ptr1(slot, obj)
+            result = pcc_extension_call_ptr1(slot, obj)
             if ptr_is_null(result):
                 py_runtime_error_if_unset(
                     cstr("nb_float"), cstr("nb_float returned NULL without setting an exception")

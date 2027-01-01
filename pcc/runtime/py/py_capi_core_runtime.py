@@ -49,6 +49,8 @@ pcc_thread_blocking_enter = extern(
 pcc_thread_blocking_leave = extern(
     "pcc_thread_blocking_leave", (c_int64,), c_void
 )
+pcc_capi_critical_sections_suspend = extern("pcc_capi_critical_sections_suspend", (), c_void)
+pcc_capi_critical_sections_resume = extern("pcc_capi_critical_sections_resume", (), c_void)
 
 
 define_global_ptr_null("pcc_capi_builtins")
@@ -179,6 +181,7 @@ def PyEval_SaveThread():
     wait for a poll the thread cannot make while it blocks. The caller
     touches no object until it restores. The returned token goes back to
     PyEval_RestoreThread."""
+    pcc_capi_critical_sections_suspend()
     entered: int = pcc_thread_blocking_enter(load_ptr(frame_address(), 0))
     return int_to_ptr(entered + 1)
 
@@ -189,6 +192,7 @@ def PyEval_RestoreThread(ts) -> None:
     if ptr_is_null(ts) != 0:
         return
     pcc_thread_blocking_leave(ptr_to_int(ts) - 1)
+    pcc_capi_critical_sections_resume()
 
 
 @c_abi_typed_export("Py_IsInitialized", "i32", ())

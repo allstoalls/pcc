@@ -2490,6 +2490,14 @@ def _expand_native_extension_module_object_ports(
                 if "_pcc_type_alias" not in seen:
                     _admit_native_extension_stdlib_port("_pcc_type_alias", ordered_srcs, ordered_mods, seen)
                 continue
+            if module_name.lstrip("_") == "PyExc_BaseExceptionGroup":
+                if "_pcc_exception_groups" not in seen:
+                    _admit_native_extension_stdlib_port("_pcc_exception_groups", ordered_srcs, ordered_mods, seen)
+                continue
+            if module_name.lstrip("_") in ("PyFrozenDict_Type", "PyFrozenDict_New"):
+                if "_pcc_frozendict" not in seen:
+                    _admit_native_extension_stdlib_port("_pcc_frozendict", ordered_srcs, ordered_mods, seen)
+                continue
             if module_name.lstrip("_") in ("PyOS_BeforeFork", "PyOS_AfterFork_Parent", "PyOS_AfterFork_Child"):
                 if "_posix_programs" not in seen:
                     _admit_native_extension_stdlib_port("_posix_programs", ordered_srcs, ordered_mods, seen)

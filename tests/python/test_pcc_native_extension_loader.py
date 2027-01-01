@@ -1739,9 +1739,13 @@ def _compile_simplejson_final_api_extension(tmp_path: Path) -> Path:
         "    PyObject *empty = PyUnicode_New(0, 127);\n"
         "    if (empty != NULL && PyUnicode_GetLength(empty) == 0) score += 2;\n"
         "    Py_XDECREF(empty);\n"
-        "    if (PyUnicode_New(1, 127) == NULL\n"
+        "    PyObject *one = PyUnicode_New(1, 127);\n"
+        "    if (one != NULL) PyUnicode_1BYTE_DATA(one)[0] = 'x';\n"
+        "    if (one != NULL && PyUnicode_CompareWithASCIIString(one, \"x\") == 0) score += 4;\n"
+        "    Py_XDECREF(one);\n"
+        "    if (PyUnicode_New(1, 255) == NULL\n"
         "        && PyErr_ExceptionMatches(PyExc_NotImplementedError)) {\n"
-        "        score += 4;\n"
+        "        score += 16;\n"
         "        PyErr_Clear();\n"
         "    }\n"
         "    if (Py_IS_FINITE(1.0) && !Py_IS_FINITE(INFINITY)) score += 8;\n"
@@ -6875,7 +6879,7 @@ def test_pcc_native_simplejson_final_api_batch_under_self_backend_no_libpython(
         [str(exe)], text=True, capture_output=True, timeout=30, env=env
     )
     assert run.returncode == 0, run.stderr
-    assert "sjfinal 15" in run.stdout, run.stdout
+    assert "sjfinal 31" in run.stdout, run.stdout
 
 
 def test_capi_import_sees_compiled_python_module_under_self_backend_no_libpython(

@@ -7,7 +7,8 @@ definition or extension state.
 
 Owned surface (stable C ABI names):
 
-  PyModule_NewObject, PyModule_GetName, PyModule_GetDict, PyModule_AddObject, PyModule_AddObjectRef, PyModule_Add, PyModule_AddType,
+  PyModule_NewObject, PyModule_GetName, PyModule_GetNameObject, PyModule_GetFilename, PyModule_GetFilenameObject,
+  PyModule_GetDict, PyModule_AddObject, PyModule_AddObjectRef, PyModule_Add, PyModule_AddType,
   PyModule_AddIntConstant, PyModule_AddStringConstant
 
 Constants (inlined per the pcc-Python runtime-module contract):
@@ -88,22 +89,48 @@ def PyModule_NewObject(name) -> c_ptr:
     return module
 
 
+def _module_text(module, name, missing) -> c_ptr:
+    """The string attribute ``name`` of a module, a new reference."""
+    if ptr_is_null(module) or not py_isinstance(module, pcc_runtime_module_class()):
+        _type_error(cstr("bad argument type for built-in operation"))
+        return null()
+    text = py_obj_getattr(module, name)
+    if ptr_is_null(text) or not py_str_check(text):
+        if not ptr_is_null(text):
+            py_decref(text)
+        py_clear_exception()
+        _system_error(missing)
+        return null()
+    return text
+
+
+def _module_text_utf8(text) -> c_ptr:
+    if ptr_is_null(text):
+        return null()
+    # The module retains the text. The UTF-8 view lasts until it changes.
+    data = PyUnicode_AsUTF8(text)
+    py_decref(text)
+    return data
+
+
+@c_abi_typed_export("PyModule_GetNameObject", "ptr", ("ptr",))
+def PyModule_GetNameObject(module) -> c_ptr:
+    return _module_text(module, cstr("__name__"), cstr("nameless module"))
+
+
 @c_abi_typed_export("PyModule_GetName", "ptr", ("ptr",))
 def PyModule_GetName(module) -> c_ptr:
-    if ptr_is_null(module) or not py_isinstance(module, pcc_runtime_module_class()):
-        _system_error(cstr("expected module object"))
-        return null()
-    name = py_obj_getattr(module, cstr("__name__"))
-    if ptr_is_null(name) or not py_str_check(name):
-        if not ptr_is_null(name):
-            py_decref(name)
-        py_clear_exception()
-        _system_error(cstr("nameless module"))
-        return null()
-    # The module retains the name. The UTF-8 view lasts until it changes.
-    data = PyUnicode_AsUTF8(name)
-    py_decref(name)
-    return data
+    return _module_text_utf8(PyModule_GetNameObject(module))
+
+
+@c_abi_typed_export("PyModule_GetFilenameObject", "ptr", ("ptr",))
+def PyModule_GetFilenameObject(module) -> c_ptr:
+    return _module_text(module, cstr("__file__"), cstr("module filename missing"))
+
+
+@c_abi_typed_export("PyModule_GetFilename", "ptr", ("ptr",))
+def PyModule_GetFilename(module) -> c_ptr:
+    return _module_text_utf8(PyModule_GetFilenameObject(module))
 
 
 @c_abi_typed_export("PyModule_GetDict", "ptr", ("ptr",))

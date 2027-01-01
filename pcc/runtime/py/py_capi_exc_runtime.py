@@ -56,10 +56,12 @@ from pcc.unsafe import (
     define_global_i32,
     define_global_i64_array,
     define_global_ptr_array,
+    define_global_ptr_null,
     define_global_ptr_to_global,
     free,
     global_load_ptr,
     global_addr,
+    global_store_ptr,
     int_to_ptr,
     is_tagged_int,
     load_i32,
@@ -393,6 +395,50 @@ def PyExceptionClass_Check(obj) -> int:
     if is_tagged_int(obj) or load_i32(obj, 8) != PY_TYPE_CLASS:
         return 0
     return py_exc_matches(obj, pcc_gc_load_ptr(null(), global_addr("py_exc_classes")))
+
+
+py_unicode_decode_error_of_buffer = extern(
+    "py_unicode_decode_error_of_buffer", (c_ptr, c_int64, c_ptr, c_int64, c_int64, c_ptr), c_ptr,
+)
+py_compiled_module_import_by_name = extern("py_compiled_module_import_by_name", (c_ptr,), c_ptr)
+py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_err_occurred = extern("py_err_occurred", (), c_int64)
+
+
+@c_abi_typed_export("PyUnicodeDecodeError_Create", "ptr", ("ptr", "ptr", "i64", "i64", "i64", "ptr"))
+def PyUnicodeDecodeError_Create(encoding, data, size: int, start: int, end: int, reason) -> c_ptr:
+    return py_unicode_decode_error_of_buffer(data, size, encoding, start, end, reason)
+
+
+define_global_ptr_null("PyExc_BaseExceptionGroup")
+
+
+@c_abi_typed_export("pcc_capi_publish_linked_classes", "i32", ())
+def pcc_capi_publish_linked_classes() -> int:
+    """Give C code the builtin classes that Python modules of the runtime
+    define. A program that links an extension naming one links its module."""
+    module = py_compiled_module_import_by_name(cstr("_pcc_exception_groups"))
+    if not ptr_is_null(module):
+        group = py_obj_getattr(module, cstr("BaseExceptionGroup"))
+        py_decref(module)
+        if ptr_is_null(group):
+            return -1
+        global_store_ptr("PyExc_BaseExceptionGroup", pcc_capi_class_to_type(group))
+        py_decref(group)
+    elif py_err_occurred() != 0:
+        return -1
+    module = py_compiled_module_import_by_name(cstr("_pcc_frozendict"))
+    if not ptr_is_null(module):
+        frozen = py_obj_getattr(module, cstr("frozendict"))
+        py_decref(module)
+        if ptr_is_null(frozen):
+            return -1
+        # Its type object is PyFrozenDict_Type, filled when first asked for.
+        pcc_capi_class_to_type(frozen)
+        py_decref(frozen)
+    elif py_err_occurred() != 0:
+        return -1
+    return 0
 
 
 @c_abi_typed_export("PyExceptionInstance_Check", "i32", ("ptr",))
@@ -1667,13 +1713,19 @@ def pcc_capi_raise_class_joined(exc, a, b, c) -> None:
 def pcc_capi_raise_parts(kind: int, parts, count: int) -> None:
     """Raise builtin exception ``kind`` with ``count`` C strings joined."""
     message = stack_alloc(1024)
+    pcc_capi_join_parts(message, parts, count)
+    py_raise_owned(py_exc_new(kind, message))
+
+
+@c_abi_typed_export("pcc_capi_join_parts", "void", ("ptr", "ptr", "i64"))
+def pcc_capi_join_parts(message, parts, count: int) -> None:
+    """Join ``count`` C strings in a buffer of 1024 bytes."""
     at: int = 0
     index: int = 0
     while index < count:
         at = _joined(message, at, load_ptr(parts, index * 8))
         index += 1
     store_i8(message, at, 0)
-    py_raise_owned(py_exc_new(kind, message))
 
 
 def _joined(message, at: int, text) -> int:

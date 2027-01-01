@@ -36,8 +36,6 @@ from pcc.extern import (
 )
 from pcc.unsafe import (
     atomic_load_i32,
-    call_i64_ptr3,
-    call_ptr1,
     cstr,
     define_global_i64_array,
     function_addr,
@@ -54,6 +52,9 @@ from pcc.unsafe import (
     store_i64,
     store_ptr,
 )
+
+pcc_extension_call_i64_ptr3 = extern("pcc_extension_call_i64_ptr3", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+pcc_extension_call_ptr1 = extern("pcc_extension_call_ptr1", (c_ptr, c_ptr), c_ptr)
 
 pcc_capi_type = extern("pcc_capi_type", (c_ptr,), c_ptr)
 pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
@@ -219,10 +220,10 @@ def PyIter_Send(iterator, value, result_out) -> int:
     if not ptr_is_null(table):
         send = load_ptr(table, 24)  # am_send
         if not ptr_is_null(send):
-            status: int = call_i64_ptr3(send, iterator, value, result_out) & 0xFFFFFFFF  # an enum
+            status: int = pcc_extension_call_i64_ptr3(send, iterator, value, result_out) & 0xFFFFFFFF  # an enum
             return -1 if status == 0xFFFFFFFF else status
     if ptr_eq(value, global_load_ptr("py_None")) and PyIter_Check(iterator) != 0:
-        item = call_ptr1(load_ptr(type_obj, 232), iterator)  # tp_iternext
+        item = pcc_extension_call_ptr1(load_ptr(type_obj, 232), iterator)  # tp_iternext
     else:
         method = PyObject_GetAttrString(iterator, cstr("send"))
         if ptr_is_null(method):

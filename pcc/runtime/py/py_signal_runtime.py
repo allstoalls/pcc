@@ -34,6 +34,7 @@ pcc_signal_request_poll = extern("pcc_signal_request_poll", (), c_void)
 pcc_thread_no_park_depth = extern("pcc_thread_no_park_depth", (), c_int64)
 pcc_thread_world_stop_epoch_held = extern("pcc_thread_world_stop_epoch_held", (), c_int64)
 py_recursion_entry_limit_publish = extern("py_recursion_entry_limit_publish", (), c_void)
+pcc_extension_lock_poll = extern("pcc_extension_lock_poll", (), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
@@ -115,7 +116,10 @@ def _deliver_one(number: int) -> int:
 
 @c_abi_export("py_signal_poll")
 def py_signal_poll() -> int:
-    """Run the handlers of the signals that arrived; -1 when one raised."""
+    """Run the handlers of the signals that arrived; -1 when one raised. A
+    thread that waits to run extension code gets its turn here too."""
+    if pcc_extension_lock_poll() != 0:
+        py_recursion_entry_limit_publish()
     pending = global_addr("pcc_signal_pending")
     if atomic_load_i32(pending, 0, "acquire") == 0:
         return 0

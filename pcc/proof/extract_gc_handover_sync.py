@@ -40,7 +40,7 @@ FINGERPRINTS={'freestanding_gc_cycle_collector.py': {'pcc_gc_cycle_is_weak_candi
                                  '_release_tracked_view': '5507b596046203f058eaa4c2a4dccfcc5a9b37ef19bef4622e4013f97da76605',
                                  'pcc_gc_tracking_enter_flag_mode': 'a8ba2868fe71d37cc938aaf268c2677f06a5042c855e48c806fb26d5a300b5fa'},
  'py_obj.py': {'_gc_full_turn': '90f08693e5eedbb34facfe074c3338b9926ca6c87f9d6c179e6f4c6cd1c160a8',
-               '_gc_maybe_auto_collect': '0a233ebea4f054e447ceb858feeb8dcd13e7df63d2cac86666450e9c0b477a96',
+               '_gc_maybe_auto_collect': '5312f59d9303b360a384314a33f169b10a1668ee7f572d8c342e738bf1b1a031',
                'pcc_gc_collect': 'fb72f1eefbbf94939f94a871eeeebffc68606423b8498e1a25a4375b643b1fb8'},
  'py_obj_gc.py': {'_tracked_snapshot_enter': '6d0d739211f22f15806dbac397b9639622533bb9bc9e871da2436de33187d83f'}}
 CENSUS={'freestanding_gc_cycle_collector.py': ['pcc_gc_cycle_is_weak_candidate', '_collect'],

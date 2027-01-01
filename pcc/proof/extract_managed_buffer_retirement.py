@@ -22,11 +22,11 @@ PINS = {'py_capi_buffer_runtime.py': {'_managed_buffer': 'e87e655659e1212e91303d
                                'py_dealloc_managed_buffer': 'c3958f8f80f35d7d7edb9908202d1f1f38d15d9f65851f85a9fa545fa031ae71',
                                'pcc_capi_managed_buffer_exporter': '77d40ea0a9c7cbed180c0da1128e0b17a722d8f7a7a360d36946faef68a06d17',
                                '_adopt_internal_view_lease': '7ed371220bd91f54e9f45e365f8ed929556103ca6045ef4f55b47cff181c3eee',
-                               'pcc_capi_exporter_view': 'c02e583e82640ee7ed7ba2e123efa135465455c31bd0337acb431c1101de73f4',
+                               'pcc_capi_exporter_view': 'a5383570b5e78d368a3763b07bfbc550b79bbf70adc5188e230799cc01ad8a92', '_view_of_record': 'e337772426b277e1a8167e5b9c5d3b90fe9a5376bad0c565ae4427bb3e6ce39f',
                                '_memoryview_owned_buffer': 'a4314b0be8b1120eb68636caa1986cc8bc386b10d460805fa6a150d051df3361',
                                '_refresh_record': 'bda978639e107ebde676682103663f90fdc7a0d8e6fe6df7a145e11476946cad',
                                'pcc_PyMemoryView_GET_BASE': '4668e9c82223d0ab28da1d9970fc944cdf150a4e630304707901e3c774bc0c37'},
- 'py_capi_misc_runtime.py': {'PyBuffer_Release': '5410e012e3ea33bd19021027aeb1aae58fe5f75b94d598a23d9921917e36ee6f'},
+ 'py_capi_misc_runtime.py': {'PyBuffer_Release': 'b82ff7852a35740630902d57197e41f1672fb9b71795aef9165ba4fd76ac3713'},
  'py_memoryview_runtime.py': {'_new': 'b847e3a9d062e891806e65cf099a644d44d4c5d13b22a525eb7a6fd82e46bbd8',
                               '_publish': '590fcdffa9fc32bd11e36b98671cd42d9ad5305789aa380105221e4975caaefa',
                               '_clone': '886e76dc4a03fffa142775c1877eec981a3d09498e8bfbb50d117ece9781c3ac',
@@ -50,7 +50,7 @@ PINS = {'py_capi_buffer_runtime.py': {'_managed_buffer': 'e87e655659e1212e91303d
  'freestanding_gc_tracking.py': {'py_gc_track': 'b1910cf03239fef210f28dafa25e00e7f394cb6e7a748d41aabdc596253ad159'},
  'py_obj_dealloc.py': {'_dealloc_dispatch': '544894b196367202f0e72a52eee6038ffd2698209c0ac7c6dc3a7e30d4fd1867'},
  'py_obj.py': {'pcc_gc_alloc': 'a8672d602bdee45b85f5506d9c82f6db95cdce69480b06a5bafa23abd231eb82',
-               '_finish_dead': 'c41b8f016431ccb64afa669e5dda5d354a75bea066fa48d455bee6e43829e27d',
+               '_finish_dead': '431832593f86da81d0681b3a0f29a50b8e941c91d50067662e24845cd7cf7624',
                '_py_decref_prepare': 'f0459709428cbd9969cfbcbdb2b0dcccda310b39c8262aa359542233756cbc69'}}
 
 def translate(root=ROOT):

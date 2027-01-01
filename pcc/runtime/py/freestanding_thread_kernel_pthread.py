@@ -239,6 +239,10 @@ pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_allocator_lock_acquire = extern("pcc_allocator_lock_acquire", (), c_void)
 pcc_allocator_lock_release = extern("pcc_allocator_lock_release", (), c_void)
 pcc_gc_after_fork_child = extern("pcc_gc_after_fork_child", (), c_void)
+pcc_extension_lock_give_up = extern("pcc_extension_lock_give_up", (), c_void)
+pcc_extension_lock_try_again = extern("pcc_extension_lock_try_again", (), c_int64)
+pcc_extension_lock_take_again = extern("pcc_extension_lock_take_again", (), c_void)
+pcc_extension_lock_after_fork_child = extern("pcc_extension_lock_after_fork_child", (), c_void)
 pcc_gc_thread_unregister_buffers = extern(
     "pcc_gc_thread_unregister_buffers", (), c_void
 )
@@ -546,14 +550,31 @@ def pcc_cond_free(cond) -> None:
     free(cond)
 
 
+def _extension_lock_give_up(entered: int) -> None:
+    if entered != 0:
+        pcc_extension_lock_give_up()
+
+
+def _extension_lock_after_wait(entered: int, mutex) -> None:
+    """Take the extension lock again without the condition's mutex: its
+    holder may be about to lock that. The caller finds what it finds after
+    any wakeup and looks at its condition again."""
+    if entered != 0 and pcc_extension_lock_try_again() == 0:
+        pthread_mutex_unlock(mutex)
+        pcc_extension_lock_take_again()
+        pthread_mutex_lock(mutex)
+
+
 @c_abi_export("pcc_cond_wait")
 def pcc_cond_wait(cond, mutex) -> int:
     if ptr_is_null(cond) or ptr_is_null(mutex):
         return -1
     _primitive_current(cond, 1)
     entered: int = _enter_exited(frame_address())
+    _extension_lock_give_up(entered)
     result = pthread_cond_wait(cond, mutex)
     _leave_exited(entered)
+    _extension_lock_after_wait(entered, mutex)
     if result == 0:
         return 0
     return -1
@@ -572,8 +593,10 @@ def pcc_cond_timedwait_ms(cond, mutex, timeout_ms: int) -> int:
     store_i64(timespec, 0, target_us // 1000000)
     store_i64(timespec, 8, (target_us % 1000000) * 1000)
     entered: int = _enter_exited(frame_address())
+    _extension_lock_give_up(entered)
     result = pthread_cond_timedwait(cond, mutex, timespec)
     _leave_exited(entered)
+    _extension_lock_after_wait(entered, mutex)
     if result == 0:
         return 0
     if result == 60 or result == 110:
@@ -1072,15 +1095,21 @@ def pcc_thread_blocking_enter(frame) -> int:
     ``frame`` is the caller's ``frame_address()``; it stays live until the
     matching leave, and a collector walks this thread's stack from it
     instead of waiting for a poll. The caller touches no managed object
-    between enter and leave. Returns the token for the leave.
+    between enter and leave. Returns the token for the leave. A thread that
+    waits lets other threads run extension code.
     """
-    return _enter_exited(frame)
+    entered: int = _enter_exited(frame)
+    _extension_lock_give_up(entered)
+    return entered
 
 
 @c_abi_export("pcc_thread_blocking_leave")
 def pcc_thread_blocking_leave(entered: int) -> None:
-    """Leave the exited state; waits while another thread owns a stopped world."""
+    """Leave the exited state; waits while another thread owns a stopped
+    world, or runs extension code if this one was in such code."""
     _leave_exited(entered)
+    if entered != 0:
+        pcc_extension_lock_take_again()
 
 
 @c_abi_export("pcc_thread_blocking_interrupt")
@@ -1096,6 +1125,7 @@ def pcc_thread_blocking_interrupt():
         return null()
     frame = load_ptr(record, 24)
     _leave_exited(1)
+    pcc_extension_lock_take_again()
     return frame
 
 
@@ -2068,6 +2098,7 @@ def pcc_thread_fork_finish(pid: int) -> None:
     _primitive_current(global_load_ptr("pcc_world_cond_py"), 1)
     _primitive_current(global_load_ptr("pcc_world_ready_cond_py"), 1)
     _world_become_sole()
+    pcc_extension_lock_after_fork_child()
     pcc_gc_after_fork_child()
 
 

@@ -36,17 +36,8 @@ from pcc.runtime.py.py_abi_constants import PY_TYPE_BOOL, PY_TYPE_FUNC
 from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     atomic_load_i32,
-    call_i32_ptr1,
     call_i64_ptr1,
     call_i64_ptr2,
-    call_i64_ptr3,
-    call_i64_ptr_i64_ptr,
-    call_ptr1,
-    call_ptr2,
-    call_ptr3,
-    call_ptr_ptr_i64,
-    call_ptr_ptr_ptr_i32,
-    call_void_ptr1,
     cstr,
     define_global_i32,
     define_global_null_ptr_array,
@@ -70,6 +61,18 @@ from pcc.unsafe import (
     store_ptr,
     strlen,
 )
+
+pcc_extension_call_i32_ptr1 = extern("pcc_extension_call_i32_ptr1", (c_ptr, c_ptr), c_int64)
+pcc_extension_call_i64_ptr1 = extern("pcc_extension_call_i64_ptr1", (c_ptr, c_ptr), c_int64)
+pcc_extension_call_i64_ptr2 = extern("pcc_extension_call_i64_ptr2", (c_ptr, c_ptr, c_ptr), c_int64)
+pcc_extension_call_i64_ptr3 = extern("pcc_extension_call_i64_ptr3", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+pcc_extension_call_i64_ptr_i64_ptr = extern("pcc_extension_call_i64_ptr_i64_ptr", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
+pcc_extension_call_ptr1 = extern("pcc_extension_call_ptr1", (c_ptr, c_ptr), c_ptr)
+pcc_extension_call_ptr2 = extern("pcc_extension_call_ptr2", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_extension_call_ptr3 = extern("pcc_extension_call_ptr3", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_extension_call_ptr_ptr_i64 = extern("pcc_extension_call_ptr_ptr_i64", (c_ptr, c_ptr, c_int64), c_ptr)
+pcc_extension_call_ptr_ptr_ptr_i32 = extern("pcc_extension_call_ptr_ptr_ptr_i32", (c_ptr, c_ptr, c_ptr, c_int64), c_ptr)
+pcc_extension_call_void_ptr1 = extern("pcc_extension_call_void_ptr1", (c_ptr, c_ptr), c_void)
 
 pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
 pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
@@ -788,7 +791,45 @@ def pcc_capi_slot_init(o, args, kwds) -> int:
 
 @c_abi_typed_export("pcc_capi_slot_new", "ptr", ("ptr", "ptr", "ptr"))
 def pcc_capi_slot_new(type_obj, args, kwds) -> c_ptr:
-    allocate = py_obj_getattr(type_obj, cstr("__new__"))
+    return _new_by(type_obj, type_obj, args, kwds)
+
+
+@c_abi_typed_export("pcc_capi_class_new", "ptr", ("ptr", "ptr", "ptr"))
+def pcc_capi_class_new(type_obj, args, kwds) -> c_ptr:
+    """tp_new in the type object of a pcc class. A C type below the class
+    calls it for itself: the class then makes the instance, not the C type,
+    whose own tp_new this call comes from."""
+    maker = type_obj
+    while not ptr_is_null(maker) and pcc_capi_type_has_class(maker) == 0:
+        maker = load_ptr(maker, 264)  # tp_base
+    if ptr_is_null(maker):
+        maker = type_obj
+    if not ptr_eq(maker, type_obj) and _new_is_objects(maker) != 0:
+        return pcc_extension_call_ptr3(load_ptr(global_addr("PyBaseObject_Type"), 320), type_obj, args, kwds)
+    return _new_by(maker, type_obj, args, kwds)
+
+
+def _new_is_objects(type_obj) -> int:
+    """Whether a pcc class has no ``__new__`` but the one of ``object``."""
+    index: int = 0
+    while index < 512:
+        entry = pcc_capi_type_mro_at(type_obj, index)
+        if ptr_is_null(entry):
+            return 0
+        cls = pcc_capi_class_type_owner(entry)
+        if ptr_is_null(cls):
+            return 1 if ptr_eq(entry, global_addr("PyBaseObject_Type")) else 0
+        found = py_class_own_attribute(cls, cstr("__new__"))
+        if not ptr_is_null(found):
+            _drop(found)
+            return 0
+        index += 1
+    return 0
+
+
+def _new_by(maker, type_obj, args, kwds) -> c_ptr:
+    """``maker.__new__(type_obj, *args, **kwds)``"""
+    allocate = py_obj_getattr(pcc_capi_type_to_value(maker), cstr("__new__"))
     if ptr_is_null(allocate):
         return null()
     given = _with_first(type_obj, args)
@@ -1157,7 +1198,7 @@ def pcc_capi_new_checked(type_obj, subtype, args, kwds) -> c_ptr:
         pcc_capi_raise_parts(3, parts, 7)
         return null()
     owner = subtype
-    while not ptr_is_null(owner) and ptr_eq(load_ptr(owner, 320), function_addr("pcc_capi_slot_new")):
+    while not ptr_is_null(owner) and _makes_by_name(load_ptr(owner, 320)) != 0:
         owner = load_ptr(owner, 264)  # tp_base
     if not ptr_is_null(owner) and not ptr_eq(load_ptr(owner, 320), load_ptr(type_obj, 320)):
         parts = stack_alloc(48)
@@ -1172,10 +1213,17 @@ def pcc_capi_new_checked(type_obj, subtype, args, kwds) -> c_ptr:
     given = kwds
     if not ptr_is_null(kwds) and (_is_none(kwds) != 0 or py_dict_len(kwds) == 0):
         given = null()
-    result = call_ptr3(load_ptr(type_obj, 320), subtype, args, given)
+    result = pcc_extension_call_ptr3(load_ptr(type_obj, 320), subtype, args, given)
     if ptr_is_null(result) and py_err_occurred() == 0:
         py_raise_owned(py_exc_new(64, cstr("tp_new returned NULL without setting an exception")))  # SystemError
     return result
+
+
+def _makes_by_name(function) -> int:
+    """Whether a tp_new calls the ``__new__`` it finds, as CPython's slot_tp_new."""
+    if ptr_eq(function, function_addr("pcc_capi_slot_new")) or ptr_eq(function, function_addr("pcc_capi_class_new")):
+        return 1
+    return 0
 
 
 def _raise_count(wanted: int, given: int) -> None:
@@ -1232,7 +1280,7 @@ def _sequence_index(o, value, index_slot) -> int:
     if index < 0:
         length_slot = _slot_at(pcc_capi_type(o), 112, 0)
         if not ptr_is_null(length_slot):
-            length: int = call_i64_ptr1(length_slot, o)
+            length: int = pcc_extension_call_i64_ptr1(length_slot, o)
             if length < 0:
                 return -1
             index += length
@@ -1250,9 +1298,9 @@ def pcc_capi_wrapper_call(descriptor, o, args, kwds) -> c_ptr:
     if not ptr_is_null(kwds) and (_is_none(kwds) != 0 or py_dict_len(kwds) == 0):
         keywords = null()
     if kind == 16:
-        return call_ptr3(slot, o, args, keywords)
+        return pcc_extension_call_ptr3(slot, o, args, keywords)
     if kind == 17:
-        return _none_unless_failed(call_i64_ptr3(slot, o, args, keywords))
+        return _none_unless_failed(pcc_extension_call_i64_ptr3(slot, o, args, keywords))
     if not ptr_is_null(keywords):
         pcc_capi_raise_joined(3, cstr("wrapper "), load_ptr(row, 0), cstr("() takes no keyword arguments"), null(), null())
         return null()
@@ -1266,7 +1314,7 @@ def pcc_capi_wrapper_call(descriptor, o, args, kwds) -> c_ptr:
     if count > 1:
         second = PyTuple_GetItem(args, 1)
     if kind >= 10 and kind <= 15:
-        return call_ptr_ptr_ptr_i32(slot, o, first, kind - 10)
+        return pcc_extension_call_ptr_ptr_ptr_i32(slot, o, first, kind - 10)
     if kind <= 9:
         return _call_number(kind, slot, o, first, second)
     return _call_container(kind, slot, o, first, second)
@@ -1274,27 +1322,27 @@ def pcc_capi_wrapper_call(descriptor, o, args, kwds) -> c_ptr:
 
 def _call_number(kind: int, slot, o, first, second) -> c_ptr:
     if kind == 1:
-        return call_ptr1(slot, o)
+        return pcc_extension_call_ptr1(slot, o)
     if kind == 2:
-        return call_ptr2(slot, o, first)
+        return pcc_extension_call_ptr2(slot, o, first)
     if kind == 3:
-        return call_ptr2(slot, first, o)
+        return pcc_extension_call_ptr2(slot, first, o)
     if kind == 4 or kind == 5:
         third = second
         if ptr_is_null(third):
             third = global_load_ptr("py_None")
         if kind == 4:
-            return call_ptr3(slot, o, first, third)
-        return call_ptr3(slot, first, o, third)
+            return pcc_extension_call_ptr3(slot, o, first, third)
+        return pcc_extension_call_ptr3(slot, first, o, third)
     if kind == 6:
-        truth: int = call_i32_ptr1(slot, o)
+        truth: int = pcc_extension_call_i32_ptr1(slot, o)
         if truth == -1 and py_err_occurred() != 0:
             return null()
         return PyBool_FromLong(truth)
     if kind == 9:
-        call_void_ptr1(slot, o)
+        pcc_extension_call_void_ptr1(slot, o)
         return _none()
-    value: int = call_i64_ptr1(slot, o)  # 7 length, 8 hash
+    value: int = pcc_extension_call_i64_ptr1(slot, o)  # 7 length, 8 hash
     if value == -1 and py_err_occurred() != 0:
         return null()
     return py_int_from_i64(value)
@@ -1302,12 +1350,12 @@ def _call_number(kind: int, slot, o, first, second) -> c_ptr:
 
 def _call_container(kind: int, slot, o, first, second) -> c_ptr:
     if kind == 18:
-        result = call_ptr1(slot, o)
+        result = pcc_extension_call_ptr1(slot, o)
         if ptr_is_null(result) and py_err_occurred() == 0:
             PyErr_SetNone(global_load_ptr("PyExc_StopIteration"))
         return result
     if kind == 19:
-        found: int = _signed_i32(call_i64_ptr2(slot, o, first))
+        found: int = _signed_i32(pcc_extension_call_i64_ptr2(slot, o, first))
         if found == -1 and py_err_occurred() != 0:
             return null()
         return PyBool_FromLong(found)
@@ -1316,13 +1364,13 @@ def _call_container(kind: int, slot, o, first, second) -> c_ptr:
         if _sequence_index(o, first, place) != 0:
             return null()
         if kind == 20:
-            return call_ptr_ptr_i64(slot, o, load_i64(place, 0))
-        return _none_unless_failed(call_i64_ptr_i64_ptr(slot, o, load_i64(place, 0), second))
+            return pcc_extension_call_ptr_ptr_i64(slot, o, load_i64(place, 0))
+        return _none_unless_failed(pcc_extension_call_i64_ptr_i64_ptr(slot, o, load_i64(place, 0), second))
     if kind == 25:
         times: int = PyNumber_AsSsize_t(first, global_load_ptr("PyExc_OverflowError"))
         if times == -1 and py_err_occurred() != 0:
             return null()
-        return call_ptr_ptr_i64(slot, o, times)
+        return pcc_extension_call_ptr_ptr_i64(slot, o, times)
     if kind == 26:
         instance = first
         owner = second
@@ -1333,10 +1381,10 @@ def _call_container(kind: int, slot, o, first, second) -> c_ptr:
         if ptr_is_null(instance) and ptr_is_null(owner):
             _type_error(cstr("__get__(None, None) is invalid"))
             return null()
-        return call_ptr3(slot, o, instance, owner)
+        return pcc_extension_call_ptr3(slot, o, instance, owner)
     # 23 and 24 mapping, 27 and 28 descriptor, 29 and 30 attribute: a deletion
     # has no second argument, which the slot takes as NULL.
-    return _none_unless_failed(call_i64_ptr3(slot, o, first, second))
+    return _none_unless_failed(pcc_extension_call_i64_ptr3(slot, o, first, second))
 
 
 # --- a wrapper bound to an object (CPython's method-wrapper) ------------
@@ -1659,6 +1707,30 @@ def _class_slot(type_obj, first: int, count: int) -> c_ptr:
     return null()
 
 
+def _class_new(type_obj) -> c_ptr:
+    """tp_new of a pcc class: what makes an instance is its ``__new__``, and
+    only a C type found before one has a function of its own. ``type`` keeps
+    its own, by which C code knows a metaclass without a ``__new__``."""
+    index: int = 0
+    while index < 512:
+        entry = pcc_capi_type_mro_at(type_obj, index)
+        if ptr_is_null(entry):
+            break
+        cls = pcc_capi_class_type_owner(entry)
+        if ptr_is_null(cls):
+            if ptr_eq(entry, global_addr("PyType_Type")) or pcc_capi_type_has_class(entry) == 0:
+                value = load_ptr(entry, 320)
+                if not ptr_is_null(value) and not ptr_eq(value, load_ptr(global_addr("PyBaseObject_Type"), 320)):
+                    return value
+        else:
+            value = py_class_own_attribute(cls, cstr("__new__"))
+            if not ptr_is_null(value):
+                _drop(value)
+                break
+        index += 1
+    return function_addr("pcc_capi_class_new")
+
+
 def _class_buffer_slots(type_obj) -> c_ptr:
     index: int = 1
     while index < 512:
@@ -1675,9 +1747,7 @@ def _class_buffer_slots(type_obj) -> c_ptr:
 @c_abi_typed_export("pcc_capi_class_fill_slots", "void", ("ptr", "ptr"))
 def pcc_capi_class_fill_slots(type_obj, cls) -> None:
     """Fill the slots C code reads from the type object of a pcc class. The
-    caller repeats this once a class has changed. tp_new stays empty: an
-    instance is made by calling the class. An exception class has one, which a
-    C type that derives from it calls."""
+    caller repeats this once a class has changed."""
     pending = null()
     if py_err_occurred() != 0:
         pending = PyErr_GetRaisedException()
@@ -1687,15 +1757,19 @@ def pcc_capi_class_fill_slots(type_obj, cls) -> None:
     store_ptr(type_obj, 112, ptr_add(type_obj, 760))  # tp_as_sequence
     store_ptr(type_obj, 168, _class_buffer_slots(type_obj))
     iterates: int = _is_iterator_class(cls)
+    exception: int = load_i64(type_obj, 176) & 0x40000000  # Py_TPFLAGS_BASE_EXC_SUBCLASS
     count: int = _row_count()
     index: int = 0
     while index < count:
         row = _row_at(index)
         table: int = load_i64(row, 8)
         offset: int = load_i64(row, 16)
-        if _slot_seen(index) == 0 and (table != 0 or offset != 320):
+        if _slot_seen(index) == 0:
             value = null()
-            if iterates != 0 and table == 0 and offset == 224:
+            if table == 0 and offset == 320:
+                # An exception class has the one of pcc_capi_exception_type_ready.
+                value = load_ptr(type_obj, 320) if exception != 0 else _class_new(type_obj)
+            elif iterates != 0 and table == 0 and offset == 224:
                 value = global_addr("PyObject_SelfIter")
             elif iterates != 0 and table == 0 and offset == 232:
                 value = global_addr("pcc_capi_iter_next_slot")
@@ -1703,7 +1777,7 @@ def pcc_capi_class_fill_slots(type_obj, cls) -> None:
                 value = _class_slot(type_obj, index, count)
             store_ptr(_table_of(type_obj, table), offset, value)
         index += 1
-    if (load_i64(type_obj, 176) & 0x40000000) != 0:  # Py_TPFLAGS_BASE_EXC_SUBCLASS
+    if exception != 0:
         pcc_capi_exception_slots_ready(type_obj)
     if py_err_occurred() != 0:
         py_clear_exception()

@@ -212,6 +212,10 @@ pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
 pcc_gc_unregister_continuation_root_node = extern(
     "pcc_gc_unregister_continuation_root_node", (c_ptr,), c_void
 )
+pcc_capi_class_type_owner = extern("pcc_capi_class_type_owner", (c_ptr,), c_ptr)
+pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,), c_int64)
+pcc_capi_type_is_python_class = extern("pcc_capi_type_is_python_class", (c_ptr,), c_int64)
+pcc_capi_type_mro_at = extern("pcc_capi_type_mro_at", (c_ptr, c_int64), c_ptr)
 pcc_capi_special_bound = extern("pcc_capi_special_bound", (c_ptr, c_ptr), c_ptr)
 pcc_capi_special_state = extern("pcc_capi_special_state", (c_ptr, c_ptr), c_int64)
 pcc_class_namespace_acquire_slots = extern(
@@ -3542,6 +3546,58 @@ def _dir_class_body(slots, tokens) -> int:
     return 0
 
 
+def _dir_native_layout(slots, tokens, type_obj, attrs) -> int:
+    """Add the descriptors that a class statement over the C type ``type_obj``
+    made, whose dictionary is ``attrs``."""
+    base = load_ptr(type_obj, 264)  # tp_base
+    if load_i64(type_obj, 296) != load_i64(base, 296):  # tp_dictoffset
+        if _dir_add_name(slots, tokens, cstr("__dict__"), 8) != 0:
+            return -1
+    key = py_str_new(cstr("__slots__"), 9)
+    if ptr_is_null(key) != 0:
+        return -1
+    declared = py_dict_get(attrs, key)
+    py_decref(key)
+    if ptr_is_null(declared) == 0:
+        store_ptr(slots, _DIR_SLOTS * C_POINTER_SIZE, declared)
+        if _special_adopt(slots, tokens, _DIR_SLOTS) != 0:
+            return -1
+        if _dir_add_declared(slots, tokens, cstr("__weakref__")) != 0:
+            return -1
+        _special_drop(slots, tokens, _DIR_SLOTS)
+        return 0
+    # Not below a type of variable size or one with a weak-reference list.
+    if load_i64(base, 48) != 0 or load_i64(base, 216) != 0:  # tp_itemsize, tp_weaklistoffset
+        return 0
+    return _dir_add_name(slots, tokens, cstr("__weakref__"), 11)
+
+
+def _dir_native_bodies(slots, tokens, type_obj) -> int:
+    """Add the members of the C type ``type_obj`` and of its bases."""
+    index: int = 0
+    entry = pcc_capi_type_mro_at(type_obj, 0)
+    while ptr_is_null(entry) == 0:
+        owner = pcc_capi_class_type_owner(entry)
+        attrs = load_ptr(entry, 272)  # tp_dict
+        if ptr_is_null(owner) == 0:
+            py_incref(owner)
+            store_ptr(slots, _DIR_BASE * C_POINTER_SIZE, owner)
+            if _dir_adopt(slots, tokens, _DIR_BASE) != 0 or _dir_class_body(slots, tokens) != 0:
+                return -1
+            _special_drop(slots, tokens, _DIR_BASE)
+        elif ptr_is_null(attrs) == 0:
+            py_incref(attrs)
+            store_ptr(slots, _DIR_ATTRIBUTES * C_POINTER_SIZE, attrs)
+            if _dir_adopt(slots, tokens, _DIR_ATTRIBUTES) != 0 or _dir_add_keys(slots, tokens, 1) != 0:
+                return -1
+            _special_drop(slots, tokens, _DIR_ATTRIBUTES)
+            if pcc_capi_type_is_python_class(entry) != 0 and _dir_native_layout(slots, tokens, entry, attrs) != 0:
+                return -1
+        index = index + 1
+        entry = pcc_capi_type_mro_at(type_obj, index)
+    return 0
+
+
 @c_abi_export("pcc_class_dir_default_names")
 def _dir_default_names(slots, tokens) -> int:
     """Combine an ordinary instance's live dictionary and its classes' own keys."""
@@ -3560,8 +3616,14 @@ def _dir_default_names(slots, tokens) -> int:
         if _dir_adopt(slots, tokens, _DIR_CLASS) != 0:
             return -1
     cls_slot = ptr_add(slots, _DIR_CLASS * C_POINTER_SIZE)
-    if not _ptr_is_class(load_ptr(cls_slot, 0)):
-        return _special_error(cstr("dir() does not support objects of C extension types"))
+    # A C type, or the C type of an object; ``whole`` when only it is asked for.
+    native = null()
+    whole: int = 1 if _ptr_is_class(receiver) else 0
+    if not instance and whole == 0 and pcc_capi_is_type_object_value(receiver) != 0:
+        native = receiver
+        whole = 1
+    elif not _ptr_is_class(load_ptr(cls_slot, 0)):
+        native = load_ptr(cls_slot, 0)
     namespace = ptr_add(slots, _DIR_NAMESPACE * C_POINTER_SIZE)
     store_ptr(namespace, 0, py_dict_new())
     if _dir_adopt(slots, tokens, _DIR_NAMESPACE) != 0:
@@ -3575,7 +3637,9 @@ def _dir_default_names(slots, tokens) -> int:
     if py_err_occurred() != 0 or _dir_add_name(slots, tokens, cstr("__class__"), 9) != 0:
         return -1
     index: int = 0
-    while index < load_i32(load_ptr(cls_slot, 0), PYCLASSOBJECT_N_MRO_OFFSET):
+    if ptr_is_null(native) == 0 and _dir_native_bodies(slots, tokens, native) != 0:
+        return -1
+    while ptr_is_null(native) != 0 and index < load_i32(load_ptr(cls_slot, 0), PYCLASSOBJECT_N_MRO_OFFSET):
         mro = load_ptr(load_ptr(cls_slot, 0), PYCLASSOBJECT_MRO_OFFSET)
         if _special_copy(slots, tokens, _DIR_BASE, ptr_add(mro, index * C_POINTER_SIZE), 0) != 0:
             return -1
@@ -3583,7 +3647,7 @@ def _dir_default_names(slots, tokens) -> int:
             return -1
         _special_drop(slots, tokens, _DIR_BASE)
         index = index + 1
-    if not _ptr_is_class(load_ptr(source, 0)):
+    if whole == 0:
         attrs = ptr_add(slots, _DIR_ATTRIBUTES * C_POINTER_SIZE)
         store_ptr(attrs, 0, py_obj_getattr_with_default(
             load_ptr(source, 0), global_load_ptr("py_None"), cstr("__dict__")))

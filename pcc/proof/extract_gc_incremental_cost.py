@@ -86,7 +86,7 @@ FILES={
     },
     'py_obj.py': {
         '_gc_full_turn': '90f08693e5eedbb34facfe074c3338b9926ca6c87f9d6c179e6f4c6cd1c160a8',
-        '_gc_maybe_auto_collect': '0a233ebea4f054e447ceb858feeb8dcd13e7df63d2cac86666450e9c0b477a96',
+        '_gc_maybe_auto_collect': '5312f59d9303b360a384314a33f169b10a1668ee7f572d8c342e738bf1b1a031',
         '_gc_generation_due': '84c1792803075f486bdd3e7209d99a06e7248f7da64f6a3bed4eeea4188b3fcb',
     },
 }

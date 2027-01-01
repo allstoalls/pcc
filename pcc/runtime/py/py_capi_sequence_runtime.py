@@ -25,10 +25,6 @@ from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    call_i64_ptr1,
-    call_i64_ptr_i64_ptr,
-    call_ptr2,
-    call_ptr_ptr_i64,
     cstr,
     is_tagged_int,
     load_i32,
@@ -41,6 +37,10 @@ from pcc.unsafe import (
     store_i64,
 )
 
+pcc_extension_call_i64_ptr1 = extern("pcc_extension_call_i64_ptr1", (c_ptr, c_ptr), c_int64)
+pcc_extension_call_i64_ptr_i64_ptr = extern("pcc_extension_call_i64_ptr_i64_ptr", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
+pcc_extension_call_ptr2 = extern("pcc_extension_call_ptr2", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_extension_call_ptr_ptr_i64 = extern("pcc_extension_call_ptr_ptr_i64", (c_ptr, c_ptr, c_int64), c_ptr)
 pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
 pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
 pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
@@ -49,7 +49,7 @@ py_obj_setitem = extern("py_obj_setitem", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_delitem = extern("py_obj_delitem", (c_ptr, c_ptr), c_int64)
 py_obj_mul = extern("py_obj_mul", (c_ptr, c_ptr), c_ptr)
 py_obj_inplace_op = extern("py_obj_inplace_op", (c_ptr, c_ptr, c_int64), c_ptr)
-py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
+py_builtin_len = extern("py_builtin_len", (c_ptr,), c_int64)
 py_obj_contains = extern("py_obj_contains", (c_ptr, c_ptr), c_int64)
 py_obj_add = extern("py_obj_add", (c_ptr, c_ptr), c_ptr)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
@@ -155,7 +155,7 @@ def PySequence_Size(obj) -> int:
     if not ptr_is_null(type_obj):
         length = _slot(type_obj, 0)  # sq_length
         if not ptr_is_null(length):
-            return call_i64_ptr1(length, obj)
+            return pcc_extension_call_i64_ptr1(length, obj)
         mapping = load_ptr(type_obj, 120)  # tp_as_mapping
         if not ptr_is_null(mapping) and not ptr_is_null(load_ptr(mapping, 0)):
             py_raise_type_named_error(cstr(""), obj, cstr(" is not a sequence"))
@@ -165,7 +165,7 @@ def PySequence_Size(obj) -> int:
     if not is_tagged_int(obj) and load_i32(obj, 8) == PY_TYPE_DICT:
         _type_error(cstr("dict is not a sequence"))
         return -1
-    return py_obj_len(obj)
+    return py_builtin_len(obj)
 
 
 @c_abi_typed_export("PySequence_Length", "i64", ("ptr",))
@@ -181,7 +181,7 @@ def _slot_index(type_obj, obj, index: int) -> int:
     length = _slot(type_obj, 0)
     if ptr_is_null(length):
         return index
-    count: int = call_i64_ptr1(length, obj)
+    count: int = pcc_extension_call_i64_ptr1(length, obj)
     if count < 0:
         return -1
     return index + count
@@ -210,7 +210,7 @@ def PySequence_GetItem(obj, index: int) -> c_ptr:
         index = _slot_index(type_obj, obj, index)
         if py_err_occurred() != 0:
             return null()
-        return call_ptr_ptr_i64(item, obj, index)
+        return pcc_extension_call_ptr_ptr_i64(item, obj, index)
     if PySequence_Check(obj) == 0:
         py_raise_type_named_error(cstr("'"), obj, cstr("' object does not support indexing"))
         return null()
@@ -236,7 +236,7 @@ def _store_item(obj, index: int, value) -> int:
         index = _slot_index(type_obj, obj, index)
         if py_err_occurred() != 0:
             return -1
-        stored: int = call_i64_ptr_i64_ptr(store, obj, index, value) & 0xFFFFFFFF
+        stored: int = pcc_extension_call_i64_ptr_i64_ptr(store, obj, index, value) & 0xFFFFFFFF
         return 0 if stored == 0 else -1
     if PySequence_Check(obj) == 0:
         py_raise_type_named_error(cstr("'"), obj, unsupported)
@@ -362,7 +362,7 @@ def PySequence_Concat(left, right) -> c_ptr:
         return null()
     concat = _slot(pcc_capi_type(left), 8)  # sq_concat
     if not ptr_is_null(concat):
-        return call_ptr2(concat, left, right)
+        return pcc_extension_call_ptr2(concat, left, right)
     # Instances of classes defining both __getitem__ and __add__.
     if PySequence_Check(left) != 0 and PySequence_Check(right) != 0:
         return py_obj_add(left, right)
@@ -376,7 +376,7 @@ def PySequence_InPlaceConcat(left, right) -> c_ptr:
         return null()
     concat = _slot(pcc_capi_type(left), 64)  # sq_inplace_concat
     if not ptr_is_null(concat):
-        return call_ptr2(concat, left, right)
+        return pcc_extension_call_ptr2(concat, left, right)
     if ptr_is_null(_slot(pcc_capi_type(left), 8)):
         if PySequence_Check(left) != 0 and PySequence_Check(right) != 0:
             return py_obj_inplace_op(left, right, 0)
@@ -390,7 +390,7 @@ def PySequence_Repeat(obj, count: int) -> c_ptr:
         return null()
     repeat = _slot(pcc_capi_type(obj), 16)  # sq_repeat
     if not ptr_is_null(repeat):
-        return call_ptr_ptr_i64(repeat, obj, count)
+        return pcc_extension_call_ptr_ptr_i64(repeat, obj, count)
     return _repeat_by_operator(obj, count, 0)
 
 
@@ -401,7 +401,7 @@ def PySequence_InPlaceRepeat(obj, count: int) -> c_ptr:
         return null()
     repeat = _slot(pcc_capi_type(obj), 72)  # sq_inplace_repeat
     if not ptr_is_null(repeat):
-        return call_ptr_ptr_i64(repeat, obj, count)
+        return pcc_extension_call_ptr_ptr_i64(repeat, obj, count)
     if ptr_is_null(_slot(pcc_capi_type(obj), 16)):
         return _repeat_by_operator(obj, count, 1)
     return PySequence_Repeat(obj, count)

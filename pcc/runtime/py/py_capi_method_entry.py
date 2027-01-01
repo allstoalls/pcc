@@ -28,6 +28,8 @@ from pcc.unsafe import (
 
 pcc_thread_no_park_depth = extern("pcc_thread_no_park_depth", (), c_int64)
 pcc_thread_no_park_enter = extern("pcc_thread_no_park_enter", (), c_void)
+pcc_extension_lock_enter = extern("pcc_extension_lock_enter", (), c_int64)
+pcc_extension_lock_leave = extern("pcc_extension_lock_leave", (c_int64,), c_void)
 pcc_thread_no_park_exit = extern("pcc_thread_no_park_exit", (), c_void)
 pcc_gc_note_frame_enter_checked = extern("pcc_gc_note_frame_enter_local_checked", (c_ptr, c_ptr), c_int64)
 pcc_gc_note_frame_leave = extern("pcc_gc_note_frame_leave_local", (c_ptr,), c_void)
@@ -107,6 +109,7 @@ def pcc_capi_method_invoke_into(
     if pcc_thread_no_park_depth() != 0:
         pcc_platform_abort()
         return
+    entered: int = pcc_extension_lock_enter()
     value: c_ptr = null()
     if flags == 3:
         value = call_ptr3(function, self_obj, args, kwargs)
@@ -132,6 +135,7 @@ def pcc_capi_method_invoke_into(
         value = call_ptr_ptr_ptr_i64_ptr(function, self_obj, vector, nargs, names)
     else:
         value = call_ptr2(function, self_obj, args)
+    pcc_extension_lock_leave(entered)
     pcc_thread_no_park_enter()
     if pcc_capi_is_type_object_value(value) != 0:
         store_ptr(raw_result, 0, value)

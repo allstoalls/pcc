@@ -38,6 +38,7 @@ from pcc.extern import (
 from pcc.unsafe import (
     cstr,
     global_addr,
+    global_load_ptr,
     is_tagged_int,
     load_i32,
     load_i64,
@@ -84,6 +85,10 @@ py_dict_entry_value_at = extern("py_dict_entry_value_at", (c_ptr, c_int64), c_pt
 # CPython's act on the instance's own storage without calling its methods.
 py_dict_check = extern("py_dict_check", (c_ptr,), c_int64)
 py_dict_payload = extern("py_dict_payload", (c_ptr,), c_ptr)
+py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
+py_obj_get_declared_field = extern("py_obj_get_declared_field", (c_ptr, c_ptr), c_ptr)
+PyObject_CallNoArgs = extern("PyObject_CallNoArgs", (c_ptr,), c_ptr)
+PyObject_CallOneArg = extern("PyObject_CallOneArg", (c_ptr, c_ptr), c_ptr)
 
 
 def _is_dict(obj) -> int:
@@ -94,6 +99,30 @@ def _is_dict(obj) -> int:
     if load_i32(obj, 8) == PY_TYPE_DICT:  # PY_TYPE_DICT
         return 1
     return 0
+
+
+def _dict_to_read(obj):
+    """The dict of a dict or of a frozendict, borrowed; NULL for the rest.
+    The functions that only read accept both."""
+    found = py_dict_payload(obj)
+    if not ptr_is_null(found) or ptr_is_null(obj) or is_tagged_int(obj):
+        return found
+    cls = global_load_ptr("pcc_frozendict_type_bits")
+    if ptr_is_null(cls) or py_isinstance(obj, cls) == 0:
+        return null()
+    items = py_obj_get_declared_field(obj, cstr("_frozendict__items"))
+    if ptr_is_null(items):
+        return null()
+    py_decref(items)  # the frozendict keeps it
+    return items
+
+
+@c_abi_typed_export("PyFrozenDict_New", "ptr", ("ptr",))
+def PyFrozenDict_New(iterable):
+    frozen = global_addr("PyFrozenDict_Type")
+    if ptr_is_null(iterable):
+        return PyObject_CallNoArgs(frozen)
+    return PyObject_CallOneArg(frozen, iterable)
 
 
 def _type_error(message) -> None:
@@ -138,7 +167,7 @@ def PyDict_SetItemString(dict, key, value) -> int:
 
 @c_abi_typed_export("PyDict_GetItem", "ptr", ("ptr", "ptr"))
 def PyDict_GetItem(dict, key):
-    dict = py_dict_payload(dict)
+    dict = _dict_to_read(dict)
     if ptr_is_null(dict) or ptr_is_null(key):
         py_clear_exception()
         return null()
@@ -164,7 +193,7 @@ def PyDict_GetItemString(dict, key):
 
 @c_abi_typed_export("PyDict_GetItemWithError", "ptr", ("ptr", "ptr"))
 def PyDict_GetItemWithError(dict, key):
-    dict = py_dict_payload(dict)
+    dict = _dict_to_read(dict)
     if ptr_is_null(dict) or ptr_is_null(key):
         _type_error(cstr("invalid PyDict_GetItemWithError call"))
         return null()
@@ -177,7 +206,7 @@ def PyDict_GetItemWithError(dict, key):
 
 @c_abi_typed_export("PyDict_GetItemRef", "i32", ("ptr", "ptr", "ptr"))
 def PyDict_GetItemRef(dict, key, result) -> int:
-    dict = py_dict_payload(dict)
+    dict = _dict_to_read(dict)
     if ptr_is_null(dict) or ptr_is_null(key) or ptr_is_null(result):
         _type_error(cstr("invalid PyDict_GetItemRef call"))
         return -1
@@ -321,7 +350,7 @@ def PyDict_DelItemString(dict, key) -> int:
 
 @c_abi_typed_export("PyDict_Size", "i64", ("ptr",))
 def PyDict_Size(dict) -> int:
-    dict = py_dict_payload(dict)
+    dict = _dict_to_read(dict)
     if ptr_is_null(dict):
         _type_error(cstr("invalid PyDict_Size call"))
         return -1
@@ -330,7 +359,7 @@ def PyDict_Size(dict) -> int:
 
 @c_abi_typed_export("PyDict_Contains", "i32", ("ptr", "ptr"))
 def PyDict_Contains(dict, key) -> int:
-    dict = py_dict_payload(dict)
+    dict = _dict_to_read(dict)
     if ptr_is_null(dict) or ptr_is_null(key):
         _type_error(cstr("invalid PyDict_Contains call"))
         return -1
@@ -357,7 +386,7 @@ def PyDict_ContainsString(dict, key) -> int:
 
 @c_abi_typed_export("PyDict_Next", "i32", ("ptr", "ptr", "ptr", "ptr"))
 def PyDict_Next(dict, pos, key_out, value_out) -> int:
-    dict = py_dict_payload(dict)
+    dict = _dict_to_read(dict)
     if ptr_is_null(dict) or ptr_is_null(pos):
         _type_error(cstr("invalid PyDict_Next call"))
         return 0
@@ -391,7 +420,7 @@ def PyDict_Next(dict, pos, key_out, value_out) -> int:
 
 @c_abi_typed_export("PyDict_Keys", "ptr", ("ptr",))
 def PyDict_Keys(dict):
-    dict = py_dict_payload(dict)
+    dict = _dict_to_read(dict)
     if ptr_is_null(dict):
         _type_error(cstr("expected dict"))
         return null()
@@ -400,7 +429,7 @@ def PyDict_Keys(dict):
 
 @c_abi_typed_export("PyDict_Values", "ptr", ("ptr",))
 def PyDict_Values(dict):
-    dict = py_dict_payload(dict)
+    dict = _dict_to_read(dict)
     if ptr_is_null(dict):
         _type_error(cstr("expected dict"))
         return null()
@@ -409,7 +438,7 @@ def PyDict_Values(dict):
 
 @c_abi_typed_export("PyDict_Items", "ptr", ("ptr",))
 def PyDict_Items(dict):
-    dict = py_dict_payload(dict)
+    dict = _dict_to_read(dict)
     if ptr_is_null(dict):
         _type_error(cstr("expected dict"))
         return null()
@@ -442,13 +471,15 @@ def PyDict_Copy(mp):
     if ptr_is_null(mp):
         _type_error(cstr("PyDict_Copy requires a dict"))
         return null()
+    # CPython's reads a dict only, not a frozendict.
     source = py_dict_payload(mp)
-    if not ptr_is_null(source):
-        mp = source
+    if ptr_is_null(source):
+        _type_error(cstr("PyDict_Copy requires a dict"))
+        return null()
     copy = PyDict_New()
     if ptr_is_null(copy):
         return null()
-    py_dict_update(copy, mp)
+    py_dict_update(copy, source)
     return copy
 
 
@@ -466,7 +497,7 @@ def PyDict_Merge(a, b, override: int) -> int:
     if ptr_is_null(a):
         _type_error(cstr("PyDict_Merge requires a dict"))
         return -1
-    source = py_dict_payload(b)
+    source = _dict_to_read(b)
     if not ptr_is_null(source):
         b = source
     if override != 0:

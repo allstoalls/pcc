@@ -61,7 +61,7 @@ FILES={
         '_gc_automatic_collection_enabled': '8e5630212888ec81911845f543c4888dd81c6a71342ffc69461c6f17c7eab9ac',
         '_gc_verdict_generation': '0bdc10392ee22e8a351de7b56286818d63590afb2ca61a63e3a6949534175c3c',
         '_gc_generation_due': '84c1792803075f486bdd3e7209d99a06e7248f7da64f6a3bed4eeea4188b3fcb',
-        '_gc_maybe_auto_collect': '0a233ebea4f054e447ceb858feeb8dcd13e7df63d2cac86666450e9c0b477a96',
+        '_gc_maybe_auto_collect': '5312f59d9303b360a384314a33f169b10a1668ee7f572d8c342e738bf1b1a031',
     },
 }
 

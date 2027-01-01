@@ -15,13 +15,13 @@ __pcc_runtime_port__ = True
 from pcc.runtime.py.py_abi_constants import (
     C_POINTER_SIZE, PYCLASSOBJECT_NAME_OFFSET, PY_FLAG_ITER_DICT, PY_FLAG_ITER_SET, PY_TYPE_GEN, PY_TYPE_INSTANCE, PY_TYPE_ITER, PY_TYPE_MEMORYVIEW,
     PY_TYPE_USER_CLASS_START,
-    PY_TYPE_BOOL, PY_TYPE_INT, PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
+    PY_TYPE_BOOL, PY_TYPE_CLASS, PY_TYPE_INT, PY_TYPE_NONE, PYOBJECTHEADER_FLAGS_OFFSET, PYOBJECTHEADER_TYPE_TAG_OFFSET,
 )
 
-from pcc.extern import c_abi_export, c_int32, c_int64, c_ptr, c_void, extern
+from pcc.extern import c_abi_export, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     cstr, define_global_i32, global_addr, global_load_ptr, is_tagged_int, load_i32, load_i64, load_ptr, null,
-    ptr_add, ptr_eq, ptr_is_null, stack_alloc, store_i32, store_i64, store_ptr,
+    ptr_add, ptr_eq, ptr_is_null, stack_alloc, store_i32, store_i64, store_ptr, untag_int,
 )
 
 pcc_gc_load_ptr = extern("pcc_gc_load_ptr", (c_ptr, c_ptr), c_ptr)
@@ -52,12 +52,15 @@ pcc_gc_publish_owned_root = extern("pcc_gc_publish_owned_root", (c_ptr,), c_int6
 pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
 py_func_new_bound = extern("py_func_new_bound", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
-py_int_cmp = extern("py_int_cmp", (c_ptr, c_ptr), c_int64)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_iter_adapter_kind = extern("py_iter_adapter_kind", (c_ptr,), c_int64)
 py_number_payload = extern("py_number_payload", (c_ptr,), c_ptr)
 py_obj_getattr = extern("py_obj_getattr", (c_ptr, c_ptr), c_ptr)
+py_obj_getattr_maybe = extern("py_obj_getattr_maybe", (c_ptr, c_ptr), c_ptr)
+py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
+py_builtin_len = extern("py_builtin_len", (c_ptr,), c_int64)
+py_tuple_new = extern("py_tuple_new", (c_int64,), c_ptr)
 py_obj_index_i64 = extern("py_obj_index_i64", (c_ptr,), c_int64)
 py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
 py_raise_conversion_result_error = extern("py_raise_conversion_result_error", (c_ptr, c_ptr, c_ptr), c_ptr)
@@ -267,33 +270,74 @@ def _type_error_ignored() -> int:
     return 1
 
 
-def _check_hint(source, hint) -> None:
-    """Raise what CPython does for a ``__length_hint__`` result it refuses."""
+def _check_hint(source, hint) -> int:
+    """The number that a ``__length_hint__`` gives: -1 for NotImplemented, or with what CPython raises for a result
+    that it refuses."""
     if ptr_eq(hint, global_load_ptr("py_NotImplemented")) != 0:
-        return
+        return -1
     left: int = -1
     if is_tagged_int(hint) != 0:
-        left = py_int_cmp(hint, py_int_from_i64(0))
+        left = untag_int(hint)
     else:
         tag: int = load_i32(hint, PYOBJECTHEADER_TYPE_TAG_OFFSET)
         if tag == PY_TYPE_BOOL:
-            return
+            return py_obj_truthy(hint)
         number = hint
         if tag != PY_TYPE_INT:
             number = py_number_payload(hint)
         if (ptr_is_null(number) != 0 or is_tagged_int(number) == 0
                 and load_i32(number, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_INT):
             py_raise_conversion_result_error(source, cstr(".__length_hint__() must return an int, not "), hint)
-            return
+            return -1
         overflow = stack_alloc(4)
         store_i32(overflow, 0, 0)
-        py_int_to_i64(number, overflow)
+        left = py_int_to_i64(number, overflow)
         if load_i32(overflow, 0) != 0:
             py_raise_owned(py_exc_new(15, cstr("Python int too large to convert to C ssize_t")))
-            return
-        left = py_int_cmp(number, py_int_from_i64(0))
+            return -1
     if left < 0:
         py_raise_named_error(2, cstr(""), source, cstr(".__length_hint__() must return a non-negative int"))
+        return -1
+    return left
+
+
+@c_abi_export("py_obj_length_hint")
+def py_obj_length_hint(source_slot, default: int) -> int:
+    """``operator.length_hint`` of the object in a slot that keeps it alive, or -1 with an exception."""
+    length: int = py_builtin_len(load_ptr(source_slot, 0))
+    if py_err_occurred() == 0:
+        return length
+    if _type_error_ignored() == 0:
+        return -1
+    source = load_ptr(source_slot, 0)
+    slots = stack_alloc(C_POINTER_SIZE)
+    store_ptr(slots, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_length_hint_owned_map"), slots)
+    tag: int = 0 if is_tagged_int(source) != 0 else load_i32(source, PYOBJECTHEADER_TYPE_TAG_OFFSET)
+    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
+        handled = stack_alloc(C_POINTER_SIZE)
+        store_i64(handled, 0, 0)
+        store_ptr(slots, 0, py_user_special_dispatch(
+            source, cstr("__length_hint__"), null(), null(), 0, 0, null(), handled))
+    elif tag != PY_TYPE_CLASS and tag != PY_TYPE_NONE:
+        method = py_obj_getattr_maybe(source, cstr("__length_hint__"))
+        if ptr_is_null(method) == 0:
+            args = py_tuple_new(0)
+            if ptr_is_null(args) == 0:
+                store_ptr(slots, 0, py_obj_call(method, args, null()))
+                py_decref(args)
+            py_decref(method)
+    found: int = default
+    if ptr_is_null(load_ptr(slots, 0)) != 0:
+        if py_err_occurred() != 0 and _type_error_ignored() == 0:
+            found = -1
+    elif pcc_gc_publish_owned_root(slots) == 0:
+        found = _check_hint(load_ptr(source_slot, 0), load_ptr(slots, 0))
+        if found < 0 and py_err_occurred() == 0:
+            found = default
+    pcc_gc_store_root(slots, null())
+    pcc_gc_frame_leave(slots)
+    return found
 
 
 def _object_of_iterator(source):

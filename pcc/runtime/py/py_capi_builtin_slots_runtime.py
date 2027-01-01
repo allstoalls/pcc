@@ -31,7 +31,6 @@ from pcc.runtime.py.py_abi_constants import (
 from pcc.extern import c_abi_typed_export, c_double, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     call_ptr_ptr_i64,
-    call_ptr_ptr_ptr_i32,
     cstr,
     define_global_i32,
     define_global_null_ptr_array,
@@ -53,6 +52,7 @@ from pcc.unsafe import (
     store_ptr,
 )
 
+pcc_extension_call_ptr_ptr_ptr_i32 = extern("pcc_extension_call_ptr_ptr_ptr_i32", (c_ptr, c_ptr, c_ptr, c_int64), c_ptr)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
@@ -456,7 +456,7 @@ def pcc_capi_object_slot_richcompare(left, right, op: int) -> c_ptr:
                 py_incref(answer)
                 return answer
             return _not_implemented()
-        equal = call_ptr_ptr_ptr_i32(slot, left, right, 2)
+        equal = pcc_extension_call_ptr_ptr_ptr_i32(slot, left, right, 2)
         if ptr_is_null(equal) or ptr_eq(equal, global_load_ptr("py_NotImplemented")):
             return equal
         truth: int = py_obj_truthy(equal)

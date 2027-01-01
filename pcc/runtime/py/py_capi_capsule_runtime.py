@@ -30,7 +30,6 @@ from pcc.runtime.py.py_abi_constants import (
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    call_void_ptr1,
     cstr,
     define_global_cstr,
     define_global_i32,
@@ -56,6 +55,8 @@ from pcc.unsafe import (
     store_ptr,
     strlen,
 )
+
+pcc_extension_call_void_ptr1 = extern("pcc_extension_call_void_ptr1", (c_ptr, c_ptr), c_void)
 
 py_class_new_builtin = extern("py_class_new_builtin", (c_ptr, c_ptr, c_int64, c_ptr, c_int64), c_ptr)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
@@ -125,7 +126,7 @@ def pcc_capi_capsule_del_runtime(capsule) -> None:
     py_decref(destructor_obj)
     if ptr_is_null(destructor_ptr):
         return
-    call_void_ptr1(destructor_ptr, capsule)
+    pcc_extension_call_void_ptr1(destructor_ptr, capsule)
 
 
 def _capsule_class() -> c_ptr:

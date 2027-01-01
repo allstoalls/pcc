@@ -136,6 +136,8 @@ pcc_gc_note_frame_enter_local_checked = extern(
 )
 pcc_gc_note_frame_leave_local = extern("pcc_gc_note_frame_leave_local", (c_ptr,), c_void)
 pcc_thread_no_park_enter = extern("pcc_thread_no_park_enter", (), c_void)
+pcc_extension_lock_enter = extern("pcc_extension_lock_enter", (), c_int64)
+pcc_extension_lock_leave = extern("pcc_extension_lock_leave", (c_int64,), c_void)
 pcc_thread_no_park_exit = extern("pcc_thread_no_park_exit", (), c_void)
 pcc_gc_resolve_borrowed_root_slot_unlocked = extern(
     "pcc_gc_resolve_borrowed_root_slot_unlocked", (c_ptr, c_int64), c_ptr
@@ -339,7 +341,9 @@ def PyObject_GetBuffer(obj, view, flags: int) -> int:
             getbuffer = PyType_GetSlot(type_obj, 1)  # Py_bf_getbuffer
             if not ptr_is_null(getbuffer):
                 result = stack_alloc(4)
+                entered: int = pcc_extension_lock_enter()
                 call_c_abi(getbuffer, "i32", ("ptr", "ptr", "i32"), (obj, view, flags), result)
+                pcc_extension_lock_leave(entered)
                 return load_i32(result, 0)
         exported = py_buffer_method_view(obj)
         if not ptr_is_null(exported):
@@ -629,6 +633,11 @@ def pcc_capi_exporter_view(obj) -> c_ptr:
     if PyObject_GetBuffer(obj, buffer, 0x011C) != 0:  # PyBUF_FULL_RO
         PyMem_Free(buffer)
         return null()
+    return _view_of_record(buffer)
+
+
+def _view_of_record(buffer) -> c_ptr:
+    """A NEW memoryview that takes over ``buffer``, a complete Py_buffer in memory of its own."""
     base = pcc_gc_alloc(40, PY_TYPE_MANAGED_BUFFER, 0)
     if ptr_is_null(base):
         PyBuffer_Release(buffer)
@@ -670,16 +679,23 @@ def PyMemoryView_FromMemory(mem, size: int, flags: int) -> c_ptr:
     if ptr_is_null(mem) and size > 0:
         _value_error(cstr("NULL memoryview buffer"))
         return null()
-    if (flags & 0x0200) != 0:  # PyBUF_WRITE
-        base = _bytearray_from_memory(mem, size)
-    else:
-        base = py_bytes_new(mem, size)
-    if ptr_is_null(base):
+    # PyBuffer_FillInfo without an exporter: the caller keeps the memory alive.
+    buffer = PyMem_Malloc(80)
+    if ptr_is_null(buffer):
         _runtime_error(cstr("out of memory creating memoryview"))
         return null()
-    view = py_memoryview_new(base)
-    py_decref(base)
-    return view
+    store_ptr(buffer, 0, mem)
+    store_ptr(buffer, 8, null())  # obj
+    store_i64(buffer, 16, size)
+    store_i64(buffer, 24, 1)  # itemsize
+    store_i32(buffer, 32, 0 if (flags & 0x0200) != 0 else 1)  # PyBUF_WRITE
+    store_i32(buffer, 36, 1)  # ndim
+    store_ptr(buffer, 40, cstr("B"))
+    store_ptr(buffer, 48, ptr_add(buffer, 16))  # The shape is the length.
+    store_ptr(buffer, 56, ptr_add(buffer, 24))  # The stride is the size of an item.
+    store_ptr(buffer, 64, null())
+    store_ptr(buffer, 72, null())
+    return _view_of_record(buffer)
 
 
 def _contiguous_strides(strides, shape, ndim: int, itemsize: int, fortran: int) -> None:

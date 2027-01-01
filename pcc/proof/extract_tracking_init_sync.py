@@ -26,7 +26,7 @@ PINS={'freestanding_gc_cycle_collector.py': {'_collect': '8e804b69b2c7d7ee9c52a3
                                  'pcc_gc_tracking_enter_flag_mode': 'a8ba2868fe71d37cc938aaf268c2677f06a5042c855e48c806fb26d5a300b5fa'},
  'freestanding_gc_young_sieve.py': {'pcc_gc_young_sieve': '6ac87490610414aca73bb51f50709dec4c415e589a74051e6c7634d7e8d04fc5'},
  'py_gc_backend.py': {'pcc_gc_fix_backend': '23ffec8446df8ad7f37174fc9b530348b9a217bed7e48c35a52c64ea8192a5c8'},
- 'py_obj.py': {'_gc_maybe_auto_collect': '0a233ebea4f054e447ceb858feeb8dcd13e7df63d2cac86666450e9c0b477a96'},
+ 'py_obj.py': {'_gc_maybe_auto_collect': '5312f59d9303b360a384314a33f169b10a1668ee7f572d8c342e738bf1b1a031'},
  'py_obj_gc.py': {'_tracked_snapshot_enter': '6d0d739211f22f15806dbac397b9639622533bb9bc9e871da2436de33187d83f'}}
 CENSUS={'freestanding_gc_cycle_collector.py': ['_collect'],
  'freestanding_gc_cycle_incremental.py': ['_build', '_demote', '_start'],

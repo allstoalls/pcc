@@ -28,6 +28,7 @@ pcc_thread_no_park_enter = extern("pcc_thread_no_park_enter", (), c_void)
 pcc_thread_no_park_exit = extern("pcc_thread_no_park_exit", (), c_void)
 py_runtime_error_if_unset = extern("py_runtime_error_if_unset", (c_ptr, c_ptr), c_ptr)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
+py_stack_exhausted = extern("py_stack_exhausted", (c_ptr,), c_int64)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_tls_exc_swap_slot = extern("py_tls_exc_swap_slot", (c_ptr,), c_void)
 py_raise = extern("py_raise", (c_ptr,), c_void)
@@ -235,6 +236,8 @@ def _method_body(borrowed: c_ptr, slots: c_ptr, view: c_ptr, raw_result: c_ptr, 
         _method_error(slots, cstr("invalid C method capture or args"))
         return
     if py_err_occurred() != 0:
+        return
+    if py_stack_exhausted(cstr(" while calling a Python object")) != 0:
         return
     if _method_copy_input(slots, _METHOD_CAPTURES, borrowed) == 0:
         return

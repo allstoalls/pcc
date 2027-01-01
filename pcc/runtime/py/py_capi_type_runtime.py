@@ -101,6 +101,8 @@ from pcc.unsafe import (
     load_i64,
     load_i8,
     load_ptr,
+    memcpy,
+    memset,
     null,
     ptr_add,
     ptr_eq,
@@ -112,8 +114,11 @@ from pcc.unsafe import (
     store_i64,
     store_i8,
     store_ptr,
+    strlen,
     unsigned_div_i64,
 )
+
+pcc_extension_call_i64_ptr3 = extern("pcc_extension_call_i64_ptr3", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
 
 py_tuple_check = extern("py_tuple_check", (c_ptr,), c_int64)
 py_list_check = extern("py_list_check", (c_ptr,), c_int64)
@@ -799,6 +804,19 @@ _CLASS_BY_OWNER = 928
 _CLASS_BY_TOKEN = 936
 _CLASS_ENTRY_BYTES = 944
 define_global_null_ptr_array("pcc_capi_classes_by_owner", 2048)
+# C code names frozendict's type object itself (PyFrozenDict_Type), so the
+# block of that class, which a Python module of the runtime defines, has a
+# place of its own. An extension that names it links the module.
+define_global_cstr("pcc_capi_type_name_frozendict", "frozendict")
+define_global_struct_words(
+    "PyFrozenDict_Type",
+    1, 0x100000000, 0, 0, "pcc_capi_type_name_frozendict",
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0x1000,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, "PyBaseObject_Type", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+)
 define_global_null_ptr_array("pcc_capi_classes_by_token", 2048)
 
 
@@ -872,6 +890,10 @@ def _class_type_tag(o) -> int:
     if ptr_is_null(o) or is_tagged_int(o):
         return -1
     address: int = ptr_to_int(o)
+    if ptr_eq(o, global_addr("PyFrozenDict_Type")):
+        if atomic_load_i64(o, 912, "acquire") != address:
+            return -1
+        return load_i32(load_ptr(o, 920), 92)
     slabs = global_addr("pcc_capi_class_type_slabs")
     count: int = atomic_load_i32(global_addr("pcc_capi_class_type_slab_count"), 0, "acquire")
     index: int = 0
@@ -909,7 +931,11 @@ def _class_type(cls) -> c_ptr:
     if not ptr_eq(builtin, cls):
         return builtin
     tag: int = load_i32(cls, 92)  # type_tag_alloc
-    if tag == PY_TYPE_INSTANCE:
+    if ptr_to_int(cls) == atomic_load_i64(global_addr("pcc_frozendict_type_bits"), 0, "acquire"):
+        made = global_addr("PyFrozenDict_Type")
+        if atomic_load_i64(made, 912, "acquire") == 0:
+            _class_type_make(cls, made)
+    elif tag == PY_TYPE_INSTANCE:
         made = _shared_tag_type(cls)
         if ptr_is_null(made):
             return null()
@@ -1245,6 +1271,18 @@ def pcc_capi_size(o) -> int:
     if pcc_capi_is_cext_type_tag(tag) != 0:
         # cext var objects store ob_size at header + ob_type (offset 24).
         return load_i64(o, 24)
+    # An instance of a subclass has the size of the value that it holds.
+    held = py_tuple_payload(o)
+    if not ptr_is_null(held):
+        return py_tuple_len(held)
+    held = py_bytes_payload(o)
+    if ptr_is_null(held):
+        held = py_bytearray_payload(o)
+    if not ptr_is_null(held):
+        return py_bytes_len(held)
+    held = py_list_payload(o)
+    if not ptr_is_null(held):
+        return py_list_len(held)
     return 0
 
 
@@ -1358,7 +1396,11 @@ def _type_error(message) -> None:
 # header, real at offset 16, imag at offset 24 (py_internal.h).  Complex
 # values are built through the pcc-Python py_complex_new owner.
 
+py_bytearray_payload = extern("py_bytearray_payload", (c_ptr,), c_ptr)
+py_bytes_payload = extern("py_bytes_payload", (c_ptr,), c_ptr)
 py_complex_payload = extern("py_complex_payload", (c_ptr,), c_ptr)
+py_list_payload = extern("py_list_payload", (c_ptr,), c_ptr)
+py_tuple_payload = extern("py_tuple_payload", (c_ptr,), c_ptr)
 py_complex_new = extern("py_complex_new", (c_double, c_double), c_ptr)
 PyFloat_AsDouble = extern("PyFloat_AsDouble", (c_ptr,), c_double)
 
@@ -1473,9 +1515,15 @@ strtoul_c = extern("strtoul", (c_ptr, c_ptr, c_int32), c_long)
 
 
 pcc_thread_blocking_enter = extern("pcc_thread_blocking_enter", (c_ptr,), c_int64)
+pcc_extension_lock_enter = extern("pcc_extension_lock_enter", (), c_int64)
+pcc_extension_lock_leave = extern("pcc_extension_lock_leave", (c_int64,), c_void)
 pcc_thread_blocking_leave = extern("pcc_thread_blocking_leave", (c_int64,), c_void)
 pcc_platform_sleep_ns = extern("pcc_platform_sleep_ns", (c_int64,), c_int64)
 pcc_platform_abort = extern("pcc_platform_abort", (), c_void)
+
+
+pcc_capi_critical_sections_suspend = extern("pcc_capi_critical_sections_suspend", (), c_void)
+pcc_capi_critical_sections_resume = extern("pcc_capi_critical_sections_resume", (), c_void)
 
 
 @c_abi_typed_export("PyMutex_Lock", "void", ("ptr",))
@@ -1483,10 +1531,14 @@ def PyMutex_Lock(m) -> None:
     # Python.h permits adjacent, zero-initialized one-byte locks. Never
     # widen the exchange to the containing word. On contention publish a
     # stable frame while sleeping and rejoin before touching the byte.
+    if atomic_test_and_set(m, 0, "acquire") == 0:
+        return
+    pcc_capi_critical_sections_suspend()
     while atomic_test_and_set(m, 0, "acquire") != 0:
         entered: int = pcc_thread_blocking_enter(frame_address())
         pcc_platform_sleep_ns(50000)
         pcc_thread_blocking_leave(entered)
+    pcc_capi_critical_sections_resume()
 
 
 @c_abi_typed_export("PyMutex_Unlock", "void", ("ptr",))
@@ -1505,6 +1557,7 @@ def PyMutex_Unlock(m) -> None:
 define_thread_local_i32("pcc_tls_gilstate_depth", 0)
 define_thread_local_i32("pcc_tls_gilstate_attached", 0)
 define_thread_local_ptr_null("pcc_tls_gilstate_interrupted")
+define_thread_local_ptr_null("pcc_tls_gilstate_locked")
 _INTERRUPTED_FRAME: int = 8
 _INTERRUPTED_DEPTH: int = 16
 _INTERRUPTED_BYTES: int = 24
@@ -1544,8 +1597,13 @@ def PyGILState_Ensure() -> int:
         store_ptr(entry, _INTERRUPTED_FRAME, frame)
         store_i64(entry, _INTERRUPTED_DEPTH, depth)
         global_store_ptr("pcc_tls_gilstate_interrupted", entry)
+        pcc_capi_critical_sections_resume()
         detached = 1
     store_i32(global_addr("pcc_tls_gilstate_depth"), 0, depth)
+    if pcc_extension_lock_enter() != 0:
+        # Release finds in bit depth & 63 that this Ensure took a turn.
+        global_store_ptr("pcc_tls_gilstate_locked", int_to_ptr(
+            ptr_to_int(global_load_ptr("pcc_tls_gilstate_locked")) | (1 << (depth & 63))))
     return detached
 
 
@@ -1558,12 +1616,17 @@ def PyGILState_Release(state: int) -> None:
     depth: int = load_i32(global_addr("pcc_tls_gilstate_depth"), 0)
     if depth <= 0:
         return
+    locked: int = ptr_to_int(global_load_ptr("pcc_tls_gilstate_locked"))
+    if (locked & (1 << (depth & 63))) != 0:
+        global_store_ptr("pcc_tls_gilstate_locked", int_to_ptr(locked ^ (1 << (depth & 63))))
+        pcc_extension_lock_leave(1)
     store_i32(global_addr("pcc_tls_gilstate_depth"), 0, depth - 1)
     entry = global_load_ptr("pcc_tls_gilstate_interrupted")
     if not ptr_is_null(entry) and load_i64(entry, _INTERRUPTED_DEPTH) == depth:
         frame = load_ptr(entry, _INTERRUPTED_FRAME)
         global_store_ptr("pcc_tls_gilstate_interrupted", load_ptr(entry, 0))
         free_c(entry)
+        pcc_capi_critical_sections_suspend()
         if pcc_thread_blocking_enter(frame) != 1:
             pcc_platform_abort()
         return
@@ -1753,6 +1816,8 @@ define_global_i64_array(
 
 @c_abi_typed_export("PyType_GetSlot", "ptr", ("ptr", "i32"))
 def PyType_GetSlot(type_obj, slot: int) -> c_ptr:
+    if slot >= 88 and slot <= 91:  # The numbers of Python 3.15 for the first four.
+        slot -= 87
     if ptr_is_null(type_obj) or slot < 1 or slot > 82:
         PyErr_BadInternalCall()
         return null()
@@ -1890,6 +1955,10 @@ def _discard_spec_type(type_obj) -> None:
     bases = load_ptr(type_obj, 344)
     if not ptr_is_null(bases):
         py_decref(bases)
+    # Its copies of the doc string, the members and the name.
+    free_c(load_ptr(type_obj, 184))
+    free_c(load_ptr(type_obj, 248))
+    free_c(load_ptr(type_obj, 896))
     free_c(type_obj)
 
 
@@ -2208,7 +2277,7 @@ def pcc_capi_type_object_setattr(type_obj, name, value) -> int:
     meta = load_ptr(type_obj, 16)  # ob_type
     if not ptr_is_null(meta) and not ptr_is_null(load_ptr(meta, 160)):
         setattro = load_ptr(meta, 160)  # tp_setattro
-    status: int = _signed_i32(call_i64_ptr3(setattro, type_obj, name_obj, value))
+    status: int = _signed_i32(pcc_extension_call_i64_ptr3(setattro, type_obj, name_obj, value))
     py_decref(name_obj)
     return status
 
@@ -2454,28 +2523,109 @@ def _implicit_method(type_dict, name, of_class: int) -> int:
 
 
 def _type_new_instance_dict(type_obj, solid, type_dict) -> int:
-    """Give instances a ``__dict__`` after the base's own data, unless the
-    base has one or the class body names ``__slots__``."""
+    """Give instances, after the base's own data, the places that the class
+    body names in ``__slots__``, or else a ``__dict__`` unless the base has
+    one."""
     size: int = load_i64(solid, 40)  # tp_basicsize
     if size < 24:
         size = 24
     store_i64(type_obj, 40, size)
-    if load_i64(solid, 296) != 0 or load_i64(solid, 48) != 0:
-        return 0
     key = py_str_new(cstr("__slots__"), 9)
     if ptr_is_null(key):
         return -1
-    slotted: int = py_dict_contains(type_dict, key)
+    declared = py_dict_get(type_dict, key)
     py_decref(key)
-    if slotted != 0:
-        return 0
-    size = (size + 7) & ~7
-    store_i64(type_obj, 296, size)  # tp_dictoffset
-    store_i64(type_obj, 40, size + 8)
+    wants_dict: int = 1
+    if not ptr_is_null(declared):
+        wants_dict = _type_new_slots(type_obj, solid, type_dict, declared)
+        if not is_tagged_int(declared):
+            py_decref(declared)
+        if wants_dict < 0:
+            return -1
+    if wants_dict != 0 and load_i64(solid, 296) == 0 and load_i64(solid, 48) == 0:
+        size = (load_i64(type_obj, 40) + 7) & ~7
+        store_i64(type_obj, 296, size)  # tp_dictoffset
+        store_i64(type_obj, 40, size + 8)
+        _type_new_collected(type_obj)
+    return 0
+
+
+def _type_new_collected(type_obj) -> None:
     store_i64(type_obj, 176, load_i64(type_obj, 176) | 0x4000)  # Py_TPFLAGS_HAVE_GC
     store_ptr(type_obj, 192, function_addr("pcc_capi_subtype_traverse"))
     store_ptr(type_obj, 200, function_addr("pcc_capi_subtype_clear"))
-    return 0
+
+
+def _type_new_slots(type_obj, solid, type_dict, declared) -> int:
+    """Give instances a place, and the type a member, for each name in the
+    class body's ``__slots__``. 1 when ``__dict__`` is among them, else 0; -1
+    with an exception."""
+    if not is_tagged_int(declared) and load_i32(declared, 8) == PY_TYPE_STR:
+        names = PyTuple_New(1)
+        if not ptr_is_null(names):
+            py_incref(declared)
+            PyTuple_SetItem(names, 0, declared)
+    else:
+        names = PySequence_Tuple(declared)
+    if ptr_is_null(names):
+        return -1
+    count: int = PyTuple_Size(names)
+    wants_dict: int = -1
+    members = calloc_c(count + 1, 40)
+    if ptr_is_null(members):
+        PyErr_NoMemory()
+    elif count > 0 and load_i64(solid, 48) != 0:
+        _build_error(3, cstr("nonempty __slots__ not supported for subtype of '"), load_ptr(solid, 32), cstr("'"))
+    else:
+        store_ptr(type_obj, 248, members)  # tp_members
+        wants_dict = _fill_slot_members(type_obj, solid, type_dict, names, members)
+    py_decref(names)
+    return wants_dict
+
+
+def _fill_slot_members(type_obj, solid, type_dict, names, members) -> int:
+    offset: int = (load_i64(type_obj, 40) + 7) & ~7
+    wants_dict: int = 0
+    filled: int = 0
+    index: int = 0
+    while index < PyTuple_Size(names):
+        name = PyTuple_GetItem(names, index)
+        index += 1
+        if is_tagged_int(name) or load_i32(name, 8) != PY_TYPE_STR:
+            pcc_capi_raise_type_named(3, cstr("__slots__ items must be strings, not '"), name, cstr("'"))
+            return -1
+        text = PyUnicode_AsUTF8(name)
+        if ptr_is_null(text):
+            return -1
+        if py_str_isidentifier(name) == 0:
+            _type_error(cstr("__slots__ must be identifiers"))
+            return -1
+        if strcmp(text, cstr("__dict__")) == 0:
+            if load_i64(solid, 296) != 0 or wants_dict != 0:
+                _type_error(cstr("__dict__ slot disallowed: we already got one"))
+                return -1
+            wants_dict = 1
+        elif strcmp(text, cstr("__weakref__")) != 0:
+            text = pcc_class_slot_field(load_ptr(type_obj, 32), text)
+            if ptr_is_null(text):
+                return -1
+            key = py_str_new(text, _cstr_length(text))
+            if ptr_is_null(key):
+                return -1
+            taken: int = py_dict_contains(type_dict, key)
+            py_decref(key)
+            if taken != 0:
+                return _build_error(2, cstr("'"), text, cstr("' in __slots__ conflicts with class variable"))
+            member = ptr_add(members, filled * 40)
+            store_ptr(member, 0, text)
+            store_i32(member, 8, 16)  # Py_T_OBJECT_EX
+            store_i64(member, 16, offset)
+            offset += 8
+            filled += 1
+    if filled > 0:
+        store_i64(type_obj, 40, offset)
+        _type_new_collected(type_obj)
+    return wants_dict
 
 
 def _subtype_layout_base(type_obj) -> c_ptr:
@@ -2488,6 +2638,23 @@ def _subtype_layout_base(type_obj) -> c_ptr:
         if not ptr_eq(load_ptr(base, 192), mine):
             return base
         base = load_ptr(base, 264)
+        guard += 1
+    return null()
+
+
+def _subtype_member(type_obj, index: int) -> c_ptr:
+    """Place ``index`` among those that ``__slots__`` gives the instances of a
+    class and of its Python bases, or NULL after the last."""
+    mine = function_addr("pcc_capi_subtype_traverse")
+    guard: int = 0
+    while not ptr_is_null(type_obj) and guard < 64 and ptr_eq(load_ptr(type_obj, 192), mine):
+        member = load_ptr(type_obj, 248)
+        while not ptr_is_null(member) and not ptr_is_null(load_ptr(member, 0)):
+            if index == 0:
+                return member
+            index -= 1
+            member = ptr_add(member, 40)
+        type_obj = load_ptr(type_obj, 264)
         guard += 1
     return null()
 
@@ -2513,6 +2680,16 @@ def pcc_capi_subtype_traverse(o, visit, arg) -> int:
             status: int = _signed_i32(call_i64_ptr2(visit, held, arg))
             if status != 0:
                 return status
+    index: int = 0
+    member = _subtype_member(type_obj, index)
+    while not ptr_is_null(member):
+        held = load_ptr(o, load_i64(member, 16))
+        if not ptr_is_null(held):
+            status = _signed_i32(call_i64_ptr2(visit, held, arg))
+            if status != 0:
+                return status
+        index += 1
+        member = _subtype_member(type_obj, index)
     base = _subtype_layout_base(type_obj)
     if not ptr_is_null(base):
         traverse = load_ptr(base, 192)
@@ -2537,12 +2714,18 @@ def pcc_capi_subtype_clear(o) -> int:
 
 @c_abi_typed_export("pcc_capi_subtype_release", "void", ("ptr", "ptr"))
 def pcc_capi_subtype_release(o, type_obj) -> None:
-    """Drop the ``__dict__`` type_new added, which the C base's tp_dealloc
-    does not know about."""
+    """Drop the ``__dict__`` and the ``__slots__`` that type_new added, which
+    the C base's tp_dealloc does not know about."""
     if ptr_eq(load_ptr(type_obj, 192), function_addr("pcc_capi_subtype_traverse")):
         slot = _subtype_dict_slot(o, type_obj)
         if not ptr_is_null(slot):
             pcc_gc_store_ptr(o, slot, null())
+        index: int = 0
+        member = _subtype_member(type_obj, index)
+        while not ptr_is_null(member):
+            pcc_gc_store_ptr(o, ptr_add(o, load_i64(member, 16)), null())
+            index += 1
+            member = _subtype_member(type_obj, index)
 
 
 @c_abi_typed_export("pcc_capi_type_is_python_class", "i64", ("ptr",))
@@ -2553,6 +2736,9 @@ def pcc_capi_type_is_python_class(type_obj) -> int:
     return 0
 
 
+PySequence_Tuple = extern("PySequence_Tuple", (c_ptr,), c_ptr)
+py_str_isidentifier = extern("py_str_isidentifier", (c_ptr,), c_int64)
+pcc_class_slot_field = extern("pcc_class_slot_field", (c_ptr, c_ptr), c_ptr)
 PyTuple_New = extern("PyTuple_New", (c_int64,), c_ptr)
 PyTuple_SetItem = extern("PyTuple_SetItem", (c_ptr, c_int64, c_ptr), c_int32)
 PyUnicode_FromString = extern("PyUnicode_FromString", (c_ptr,), c_ptr)
@@ -2635,7 +2821,7 @@ def _spec_metaclass(requested, type_obj):
     if ptr_is_null(winner):
         winner = default
     if not _is_type_object(winner) or not _is_metatype(winner):
-        _type_error(cstr("metaclass must derive from type"))
+        _type_error(cstr("metaclass conflict: the metaclass of a derived class must be a (non-strict) subclass of the metaclasses of all its bases"))
         return null()
     bases = load_ptr(type_obj, 344)
     count: int = 1
@@ -2668,69 +2854,240 @@ def _spec_metaclass(requested, type_obj):
     return winner
 
 
-def _spec_member_offsets(type_obj, members) -> None:
-    """The members through which a spec gives the struct's three offsets."""
-    while not ptr_is_null(members) and not ptr_is_null(load_ptr(members, 0)):
-        name = load_ptr(members, 0)
-        kind: int = load_i32(members, 8)
-        if kind == 19:  # Py_T_PYSSIZET
-            offset: int = load_i64(members, 16)
-            if strcmp(name, cstr("__dictoffset__")) == 0:
-                store_i64(type_obj, 296, offset)
-            elif strcmp(name, cstr("__weaklistoffset__")) == 0:
-                store_i64(type_obj, 216, offset)
-            elif strcmp(name, cstr("__vectorcalloffset__")) == 0:
-                store_i64(type_obj, 64, offset)
-        members = ptr_add(members, 40)
+pcc_capi_slots_gather = extern("pcc_capi_slots_gather", (c_ptr, c_ptr, c_int32, c_int32), c_int32)
+pcc_capi_type_frozen_base = extern("pcc_capi_type_frozen_base", (c_ptr, c_ptr), c_int32)
+pcc_capi_type_size_error = extern("pcc_capi_type_size_error", (c_ptr, c_int64, c_ptr, c_int64), c_int32)
 
 
-def _type_from_spec(spec, bases, metaclass) -> c_ptr:
-    if ptr_is_null(spec) or ptr_is_null(load_ptr(spec, 0)):
-        _type_error(cstr("invalid PyType_Spec"))
-        return null()
+pcc_capi_join_parts = extern("pcc_capi_join_parts", (c_ptr, c_ptr, c_int64), c_void)
+PyErr_WarnEx = extern("PyErr_WarnEx", (c_ptr, c_ptr, c_int64), c_int32)
+
+
+def _system_error(message) -> None:
+    py_raise_owned(py_exc_new(64, message))
+
+
+def _build_error(kind: int, before, name, after) -> int:
+    pcc_capi_raise_joined(kind, before, name, after, cstr(""), cstr(""))
+    return -1
+
+
+def _spec_offset_member(type_obj, name, offset: int) -> None:
+    """The members through which a type gives the struct's three offsets."""
+    if strcmp(name, cstr("__dictoffset__")) == 0:
+        store_i64(type_obj, 296, offset)
+    elif strcmp(name, cstr("__weaklistoffset__")) == 0:
+        store_i64(type_obj, 216, offset)
+    elif strcmp(name, cstr("__vectorcalloffset__")) == 0:
+        store_i64(type_obj, 64, offset)
+
+
+def _build_members(type_obj, given, start: int, extra: int) -> int:
+    """Copy the PyMemberDef array. An offset with Py_RELATIVE_OFFSET counts
+    from ``start``, where the type's own storage begins; ``extra`` is the size
+    of that storage, 0 for a type that gives its whole size."""
+    count: int = 0
+    while not ptr_is_null(load_ptr(given, count * 40)):
+        count += 1
+    members = calloc_c(count + 1, 40)
+    if ptr_is_null(members):
+        PyErr_NoMemory()
+        return -1
+    memcpy(members, given, count * 40)
+    store_ptr(type_obj, 248, members)  # tp_members
+    member = members
+    while not ptr_is_null(load_ptr(member, 0)):
+        offset: int = load_i64(member, 16)
+        flags: int = load_i32(member, 24)
+        if (flags & 8) != 0:  # Py_RELATIVE_OFFSET
+            if extra == 0:
+                _system_error(cstr("With Py_RELATIVE_OFFSET, basicsize must be extended"))
+                return -1
+            if offset < 0:
+                _system_error(cstr("Member offset must not be negative"))
+                return -1
+            if offset >= extra:
+                _system_error(cstr("Member offset out of range (0..extra_basicsize)"))
+                return -1
+            offset += start
+            store_i64(member, 16, offset)
+            store_i32(member, 24, flags & ~8)
+        if load_i32(member, 8) == 19:  # Py_T_PYSSIZET
+            _spec_offset_member(type_obj, load_ptr(member, 0), offset)
+        member = ptr_add(member, 40)
+    return 0
+
+
+def _accepts_subtypes(base) -> int:
+    """Py_TPFLAGS_BASETYPE. The runtime's own type objects do not carry it."""
+    index: int = _static_type_index(base)
+    if index < 0:
+        return 1 if (load_i64(base, 176) & 0x400) != 0 else 0
+    tag: int = _static_type_class_tag(index)
+    if tag == PY_TYPE_BOOL or tag == -2 or tag == PY_TYPE_MEMORYVIEW or tag == PY_TYPE_NONE:
+        return 0
+    return 0 if tag == PY_TYPE_NOTIMPLEMENTED or tag == PY_TYPE_ELLIPSIS or tag == PY_TYPE_FUNC else 1
+
+
+def _build_bases(type_obj, table, bases) -> int:
+    """The bases: an argument outranks Py_tp_bases, and that Py_tp_base."""
+    if ptr_is_null(bases):
+        bases = load_ptr(table, 16 + 49 * 8)  # Py_tp_bases
+    if not ptr_is_null(bases) and _spec_bases_base(type_obj, bases) != 0:
+        return -1
+    if ptr_is_null(load_ptr(type_obj, 264)):
+        store_ptr(type_obj, 264, global_addr("PyBaseObject_Type"))
+    several = load_ptr(type_obj, 344)
+    count: int = 1
+    if not ptr_is_null(several):
+        count = PyTuple_Size(several)
+    index: int = 0
+    while index < count:
+        base = load_ptr(type_obj, 264)
+        if not ptr_is_null(several):
+            base = PyTuple_GetItem(several, index)
+        index += 1
+        if _is_type_object(base) == 0 and (load_i64(base, 176) & 0x1000) == 0 and PyType_Ready(base) < 0:
+            return -1
+        if _accepts_subtypes(base) == 0:
+            return _build_error(3, cstr("type '"), load_ptr(base, 32), cstr("' is not an acceptable base type"))
+        if (load_i64(type_obj, 176) & 0x100) != 0:  # Py_TPFLAGS_IMMUTABLETYPE
+            if pcc_capi_type_frozen_base(type_obj, base) != 0:
+                return -1
+    return 0
+
+
+@c_abi_typed_export("pcc_capi_type_build", "ptr", ("ptr", "ptr", "ptr"))
+def pcc_capi_type_build(table, bases, metaclass) -> c_ptr:
+    """A heap type from the table that pcc_capi_slots_gather filled: the type
+    slots, and of the slots with numbers from 95 on the name, the size, the
+    extra size, the item size and the flags. The type keeps copies of the
+    name, the doc string and the members, as in CPython."""
     type_obj = calloc_c(1, 912)  # sizeof(PyHeapTypeObject)
     if ptr_is_null(type_obj):
         PyErr_NoMemory()
         return null()
     store_i64(type_obj, 0, 1)  # refcount
     store_i32(type_obj, 8, PY_TYPE_NONE)
-    store_ptr(type_obj, 32, load_ptr(spec, 0))  # tp_name
-    store_i64(type_obj, 40, load_i32(spec, 8))  # tp_basicsize
-    store_i64(type_obj, 48, load_i32(spec, 12))  # tp_itemsize
-    # PyType_Spec.flags is unsigned. The constructor owns the HEAPTYPE bit.
-    store_i64(type_obj, 176, (load_i32(spec, 16) & 0xFFFFFFFF) | 0x200)
-    slot_bases = null()
-    slots = load_ptr(spec, 24)  # slots
-    while not ptr_is_null(slots) and load_i32(slots, 0) != 0:
-        slot_id: int = load_i32(slots, 0)
-        pfunc = load_ptr(slots, 8)
-        if slot_id < 1 or slot_id > 82:
-            py_raise_owned(py_exc_new(7, cstr("invalid slot offset")))  # RuntimeError
-            free_c(type_obj)
-            return null()
-        if slot_id == 49:
-            slot_bases = pfunc  # Py_tp_bases, which outranks Py_tp_base
-        else:
-            store_ptr(_spec_slot_place(type_obj, slot_id), 0, pfunc)
-        if slot_id == 72:  # Py_tp_members
-            _spec_member_offsets(type_obj, pfunc)
-        slots = ptr_add(slots, 16)
-    # As in CPython, a bases argument outranks Py_tp_bases and Py_tp_base.
-    if ptr_is_null(bases) and not ptr_is_null(slot_bases):
-        if is_tagged_int(slot_bases) or load_i32(slot_bases, 8) != PY_TYPE_TUPLE:
-            py_raise_owned(py_exc_new(64, cstr("Py_tp_bases is not a tuple")))  # SystemError
-            free_c(type_obj)
-            return null()
-        bases = slot_bases
-    if not ptr_is_null(bases) and _spec_bases_base(type_obj, bases) != 0:
-        free_c(type_obj)
+    # The constructor owns the HEAPTYPE bit.
+    store_i64(type_obj, 176, load_i64(table, 16 + 99 * 8) | 0x200)
+    name = _duplicate(load_ptr(table, 8))
+    store_ptr(type_obj, 896, name)  # _ht_tpname
+    store_ptr(type_obj, 32, name)  # tp_name
+    if ptr_is_null(name) or _build_type(type_obj, table, bases, metaclass) != 0:
+        _discard_spec_type(type_obj)
         return null()
+    if _set_module(type_obj) != 0:
+        return null()  # The runtime knows the type for good.
+    return type_obj
+
+
+def _set_module(type_obj) -> int:
+    """``__module__`` from the name, or the warning for one without a module;
+    0 unless there is an error."""
+    name = load_ptr(type_obj, 32)
+    length: int = -1
+    index: int = 0
+    while load_i8(name, index) != 0:
+        if load_i8(name, index) == 46:  # '.'
+            length = index
+        index += 1
+    if length >= 0:
+        key = py_str_new(cstr("__module__"), 10)
+        module = py_str_new(name, length)
+        if not ptr_is_null(key) and not ptr_is_null(module):
+            if py_dict_contains(load_ptr(type_obj, 272), key) == 0:
+                py_dict_set(load_ptr(type_obj, 272), key, module)
+        if not ptr_is_null(key):
+            py_decref(key)
+        if not ptr_is_null(module):
+            py_decref(module)
+        return 0 if py_err_occurred() == 0 else -1
+    message = stack_alloc(1024)
+    parts = stack_alloc(24)
+    store_ptr(parts, 0, cstr("builtin type "))
+    store_ptr(parts, 8, name)
+    store_ptr(parts, 16, cstr(" has no __module__ attribute"))
+    pcc_capi_join_parts(message, parts, 3)
+    return PyErr_WarnEx(global_load_ptr("PyExc_DeprecationWarning"), message, 1)
+
+
+def _duplicate(text) -> c_ptr:
+    size: int = strlen(text) + 1
+    copy = calloc_c(1, size)
+    if ptr_is_null(copy):
+        PyErr_NoMemory()
+    else:
+        memcpy(copy, text, size)
+    return copy
+
+
+def _build_type(type_obj, table, bases, metaclass) -> int:
+    slot: int = 5
+    while slot < 92:
+        value = load_ptr(table, 16 + slot * 8)
+        if ptr_is_null(value) or slot == 49 or slot == 72 or slot >= 83 and slot <= 87:
+            pass  # Nothing given, or read below: the bases, the members and the token.
+        elif slot == 56:  # Py_tp_doc
+            value = _duplicate(value)
+            if ptr_is_null(value):
+                return -1
+            store_ptr(type_obj, 184, value)
+        elif slot >= 88:  # The newer numbers of Py_bf_getbuffer (1) to Py_mp_length (4).
+            store_ptr(_spec_slot_place(type_obj, slot - 87), 0, value)
+        else:
+            store_ptr(_spec_slot_place(type_obj, slot), 0, value)
+        slot += 1
+    store_ptr(type_obj, 880, load_ptr(table, 16 + 83 * 8))  # Py_tp_token
+    if _build_bases(type_obj, table, bases) != 0:
+        return -1
+    base = load_ptr(type_obj, 264)
+    items: int = load_i64(table, 16 + 98 * 8)
+    size: int = load_i64(table, 16 + 96 * 8)
+    added: int = load_i64(table, 16 + 97 * 8)
+    extra: int = (added + 15) & -16
+    start: int = (_instance_size(base) + 15) & -16
+    if extra != 0:
+        if load_i64(base, 48) != 0 and ((load_i64(base, 176) | load_i64(type_obj, 176)) & 0x800000) == 0:
+            _system_error(cstr("Cannot extend variable-size class without Py_TPFLAGS_ITEMS_AT_END."))
+            return -1
+        size = start + extra
+    elif size == 0:
+        size = _instance_size(base)
+    elif size < _instance_size(base):
+        return pcc_capi_type_size_error(load_ptr(type_obj, 32), size, load_ptr(base, 32), _instance_size(base))
+    store_i64(type_obj, 40, size)  # tp_basicsize
+    store_i64(type_obj, 48, items)  # tp_itemsize
+    members = load_ptr(table, 16 + 72 * 8)
+    if not ptr_is_null(members) and _build_members(type_obj, members, start, added) != 0:
+        return -1
+    if (load_i64(type_obj, 176) & 0x4000) != 0 and ptr_is_null(load_ptr(type_obj, 192)):
+        return _build_error(64, cstr("type "), load_ptr(type_obj, 32),
+                            cstr(" has the Py_TPFLAGS_HAVE_GC flag but has no traverse function"))
     winner = _spec_metaclass(metaclass, type_obj)
     if ptr_is_null(winner):
-        _discard_spec_type(type_obj)
-        return null()
+        return -1
     store_ptr(type_obj, 16, winner)  # ob_type
-    if PyType_Ready(type_obj) < 0:
-        _discard_spec_type(type_obj)
+    return PyType_Ready(type_obj)
+
+
+def _type_from_spec(spec, bases, metaclass) -> c_ptr:
+    if ptr_is_null(spec) or ptr_is_null(load_ptr(spec, 0)):
+        _type_error(cstr("invalid PyType_Spec"))
         return null()
-    return type_obj
+    table = stack_alloc(1016)
+    memset(table, 0, 1016)
+    store_i64(table, 0, 1)
+    store_ptr(table, 8, load_ptr(spec, 0))
+    if pcc_capi_slots_gather(table, load_ptr(spec, 24), 1, 0) != 0:
+        return null()
+    size: int = load_i32(spec, 8)
+    if size < 0:
+        store_i64(table, 16 + 97 * 8, 0 - size)  # Py_tp_extra_basicsize
+    else:
+        store_i64(table, 16 + 96 * 8, size)
+    store_i64(table, 16 + 98 * 8, load_i32(spec, 12))
+    store_i64(table, 16 + 99 * 8, load_i32(spec, 16) & 0xFFFFFFFF)  # The flags are unsigned.
+    if load_i8(table, 904 + 83) != 0 and ptr_is_null(load_ptr(table, 16 + 83 * 8)):
+        store_ptr(table, 16 + 83 * 8, spec)  # Py_TP_USE_SPEC
+    return pcc_capi_type_build(table, bases, metaclass)

@@ -14,15 +14,15 @@ from pcc.proof.extract_primary_side_index import function
 from pcc.proof.extract_root_transfer import normalized,validate_bindings
 
 ROOT=Path(extract.RUNTIME)
-PINS={'py_capi_buffer_runtime.py': {'PyObject_GetBuffer': '2003c0b110b05ab7c25e4bf4994b3431b641221b83cb516e812232d862a515f8',
+PINS={'py_capi_buffer_runtime.py': {'PyObject_GetBuffer': 'e1ebc5359ee97fe97e02030da4b85e75d6b3a0a48eb9e028b65ded0a9804cad1',
                                '_buffer_get_open_roots': 'cc4567bf5ff50c69ff8d7c9e196c46330b28518680287a434f8b1a95a7596f35',
                                '_buffer_get_close_roots': 'cbe08128bc2a83234fdb8a3fe1b1a763d122eec069b9c52c14cef65f6cfa57bc',
                                '_view_describe': 'f8457546a8c9a009ddb85d99462cf01677603e20ac8135c93f67ed7e5af10d87',
                                '_adopt_internal_view_lease': '7ed371220bd91f54e9f45e365f8ed929556103ca6045ef4f55b47cff181c3eee',
-                               'pcc_capi_exporter_view': 'c02e583e82640ee7ed7ba2e123efa135465455c31bd0337acb431c1101de73f4',
+                               'pcc_capi_exporter_view': 'a5383570b5e78d368a3763b07bfbc550b79bbf70adc5188e230799cc01ad8a92', '_view_of_record': 'e337772426b277e1a8167e5b9c5d3b90fe9a5376bad0c565ae4427bb3e6ce39f',
                                'pcc_capi_managed_buffer_take': '1e3c295ddef1f625803c9af535a9843209c405ad320ec299b550c27645797240',
                                'pcc_capi_managed_buffer_drop_record': '8061a2c339a2645f110c68da5c512feec1e2d23a45a9c26880c7b052263d874b'},
- 'py_capi_misc_runtime.py': {'PyBuffer_Release': '5410e012e3ea33bd19021027aeb1aae58fe5f75b94d598a23d9921917e36ee6f'},
+ 'py_capi_misc_runtime.py': {'PyBuffer_Release': 'b82ff7852a35740630902d57197e41f1672fb9b71795aef9165ba4fd76ac3713'},
  'freestanding_gc_cycle_collector.py': {'_retain_external_buffer_views': '072d600a9ba13d0c964f7356e621f91b5576ff67a46d05c2c17be461e2e152ea',
                                         '_filter_exported_views': '09af69bfe8cc962fb33e22d255d4df67fe2c64fb44d62e1d4f988554b25d50eb',
                                         '_managed_buffer_views_admitted': 'cb0380e09eee95a942a1cfebbe18bbc273470664cf0d42b98eb00a6e46cf3ad2',

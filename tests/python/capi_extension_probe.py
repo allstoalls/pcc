@@ -43,6 +43,12 @@ def run_reference(tmp_path, name, source_text, program, expected, package=None):
     run_probe([sys.executable, "-c", program], tmp_path, expected)
 
 
+def module_exports(name, defined, prefix):
+    """The functions of the extension that the loader looks for, of those it defines."""
+    names = (prefix + "PyModExport_" + name, prefix + "PyInit_" + name)
+    return [one for one in names if one in defined]
+
+
 def extension_library(source, name, symbols, runtime_archive, work):
     """The extension as a shared library that pcc compiles and links.
 
@@ -60,11 +66,11 @@ def extension_library(source, name, symbols, runtime_archive, work):
         from pcc.backend.macho_shared import link_shared_library
 
         objects = [Path(artifact.output_path).read_bytes()]
-        _, imports = _external_symbol_state(objects)
+        defined, imports = _external_symbol_state(objects)
         assert symbols <= imports & capi
         return link_shared_library(
             objects, target="arm64-apple-darwin", identity=name,
-            host_import_symbols=sorted(imports & capi), export_symbols=["_PyInit_" + name])
+            host_import_symbols=sorted(imports & capi), export_symbols=module_exports(name, defined, "_"))
     from pcc.backend.elf_shared import link_shared_library
     from pcc.backend.elf_x86_64 import _global_state
     from pcc.backend.linux_c_library import c_library_names
@@ -72,10 +78,10 @@ def extension_library(source, name, symbols, runtime_archive, work):
     from pcc.frontends.python.pipeline_targets import host_target_triple
 
     obj = assemble_position_independent(artifact.ir_text, host_target_triple())
-    imports = set(_global_state([obj])[1])
+    defined, imports = map(set, _global_state([obj]))
     assert {symbol[1:] for symbol in symbols} <= imports & capi
     return link_shared_library(
-        [obj], export_symbols=("PyInit_" + name,),
+        [obj], export_symbols=module_exports(name, defined, ""),
         host_import_symbols=(*sorted(imports & capi), *c_library_names(obj.machine)))
 
 

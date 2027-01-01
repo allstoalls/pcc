@@ -17,7 +17,6 @@ from pcc.runtime.py.py_abi_constants import PY_TYPE_TUPLE
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    call_ptr_ptr_ptr_i64_ptr,
     calloc,
     cstr,
     define_global_ptr_null,
@@ -34,6 +33,8 @@ from pcc.unsafe import (
     store_i64,
     store_ptr,
 )
+
+pcc_extension_call_ptr_ptr_ptr_i64_ptr = extern("pcc_extension_call_ptr_ptr_ptr_i64_ptr", (c_ptr, c_ptr, c_ptr, c_int64, c_ptr), c_ptr)
 
 pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
 pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
@@ -194,7 +195,7 @@ def PyObject_Vectorcall(callable, args, nargsf: int, kwnames) -> c_ptr:
         if ptr_is_null(vectorcall):
             _type_error(cstr("vectorcall function is NULL"))
             return null()
-        return call_ptr_ptr_ptr_i64_ptr(
+        return pcc_extension_call_ptr_ptr_ptr_i64_ptr(
             vectorcall, callable, args, nargsf, kwnames
         )
 
@@ -373,7 +374,7 @@ def PyVectorcall_Call(callable, tuple_args, dict_args) -> c_ptr:
             free(values)
             return null()
 
-    result = call_ptr_ptr_ptr_i64_ptr(
+    result = pcc_extension_call_ptr_ptr_ptr_i64_ptr(
         vectorcall, callable, values, nargs, keyword_names
     )
     if not ptr_is_null(keyword_names):

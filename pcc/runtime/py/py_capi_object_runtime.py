@@ -5,7 +5,7 @@ repr, bytes, format, hash, size, item access, iteration, rich comparison,
 isinstance, weakref invalidation, GC-track no-ops, file-descriptor coercion,
 and length hinting.  Every function delegates to the existing pcc-Python
 object ABIs (py_obj_*, py_type_builtin, py_weakref_invalidate,
-py_user_len_dispatch) or to pcc-Python-owned C-API siblings
+py_builtin_len) or to pcc-Python-owned C-API siblings
 (PyLong_Check/AsLong, PyObject_Free).
 
 Not yet moved (kept C-side, each a later bounded slice):
@@ -26,8 +26,6 @@ Private exception codes remain owned by this C-API contract:
 
 __pcc_runtime_port__ = True
 
-from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTEARRAY, PY_TYPE_BYTES, PY_TYPE_DICT, PY_TYPE_INSTANCE, PY_TYPE_LIST, PY_TYPE_MEMORYVIEW, PY_TYPE_SET, PY_TYPE_STR, PY_TYPE_TUPLE, PY_TYPE_USER_CLASS_START
-
 from pcc.extern import (
     c_abi_typed_export,
     c_int32,
@@ -39,21 +37,25 @@ from pcc.extern import (
 )
 from pcc.unsafe import (
     atomic_rmw_i32,
-    call_void_ptr1,
-    call_i64_ptr1,
     cstr,
+    define_global_i32,
+    global_addr,
     is_tagged_int,
     load_i32,
     load_i64,
     load_i8,
     load_ptr,
     null,
+    ptr_add,
     ptr_eq,
     ptr_is_null,
     stack_alloc,
-    store_i64,
     store_i8,
+    store_ptr,
 )
+
+pcc_extension_call_i64_ptr1 = extern("pcc_extension_call_i64_ptr1", (c_ptr, c_ptr), c_int64)
+pcc_extension_call_void_ptr1 = extern("pcc_extension_call_void_ptr1", (c_ptr, c_ptr), c_void)
 
 pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
 pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
@@ -63,7 +65,6 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
-py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_type_builtin = extern("py_type_builtin", (c_ptr,), c_ptr)
@@ -73,18 +74,24 @@ py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 py_obj_truthy = extern("py_obj_truthy", (c_ptr,), c_int64)
 py_obj_str = extern("py_obj_str", (c_ptr,), c_ptr)
 py_obj_repr = extern("py_obj_repr", (c_ptr,), c_ptr)
+py_obj_dir_slots = extern("py_obj_dir_slots", (c_ptr, c_ptr), c_int64)
+pcc_gc_frame_enter = extern("pcc_gc_frame_enter", (c_ptr, c_ptr), c_void)
+pcc_gc_frame_leave = extern("pcc_gc_frame_leave", (c_ptr,), c_void)
+pcc_gc_store_root = extern("pcc_gc_store_root", (c_ptr, c_ptr), c_void)
+pcc_gc_take_slot = extern("pcc_gc_take_slot", (c_ptr,), c_ptr)
+py_obj_ascii = extern("py_obj_ascii", (c_ptr,), c_ptr)
 py_bytes_from_obj = extern("py_bytes_from_obj", (c_ptr,), c_ptr)
 py_obj_format = extern("py_obj_format", (c_ptr, c_ptr), c_ptr)
 py_obj_hash = extern("py_obj_hash", (c_ptr,), c_int64)
-py_obj_len = extern("py_obj_len", (c_ptr,), c_int64)
-py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
+py_builtin_len = extern("py_builtin_len", (c_ptr,), c_int64)
+py_obj_length_hint = extern("py_obj_length_hint", (c_ptr, c_int64), c_int64)
+py_obj_subscript = extern("py_obj_subscript", (c_ptr, c_ptr), c_ptr)
 py_obj_setitem = extern("py_obj_setitem", (c_ptr, c_ptr, c_ptr), c_int64)
 py_obj_delitem = extern("py_obj_delitem", (c_ptr, c_ptr), c_int64)
 py_obj_iter = extern("py_obj_iter", (c_ptr,), c_ptr)
 py_obj_richcompare = extern("py_obj_richcompare", (c_ptr, c_ptr, c_int64), c_ptr)
 py_obj_isinstance = extern("py_obj_isinstance", (c_ptr, c_ptr), c_int64)
 py_weakref_invalidate = extern("py_weakref_invalidate", (c_ptr,), c_void)
-py_user_len_dispatch = extern("py_user_len_dispatch", (c_ptr, c_ptr), c_int64)
 PyLong_Check = extern("PyLong_Check", (c_ptr,), c_int32)
 PyLong_AsLong = extern("PyLong_AsLong", (c_ptr,), c_long)
 PyObject_Free = extern("PyObject_Free", (c_ptr,), c_void)
@@ -144,6 +151,33 @@ def PyObject_Repr(obj):
     return out
 
 
+define_global_i32("pcc_capi_dir_frame_map", 2)
+
+
+@c_abi_typed_export("PyObject_Dir", "ptr", ("ptr",))
+def PyObject_Dir(obj) -> c_ptr:
+    if ptr_is_null(obj):
+        # The names of the caller's frame: only compiled code knows them.
+        py_raise_owned(py_exc_new(11, cstr("PyObject_Dir(NULL) is not supported: a compiled frame has no name table")))
+        return null()
+    slots = stack_alloc(16)
+    store_ptr(slots, 0, null())
+    store_ptr(slots, 8, null())
+    pcc_gc_frame_enter(global_addr("pcc_capi_dir_frame_map"), slots)
+    pcc_gc_store_root(slots, pcc_capi_type_to_value(obj))
+    py_obj_dir_slots(slots, ptr_add(slots, 8))
+    if py_err_occurred() != 0:
+        pcc_gc_store_root(ptr_add(slots, 8), null())
+    pcc_gc_store_root(slots, null())
+    pcc_gc_frame_leave(slots)
+    return pcc_gc_take_slot(ptr_add(slots, 8))
+
+
+@c_abi_typed_export("PyObject_ASCII", "ptr", ("ptr",))
+def PyObject_ASCII(obj):
+    return py_obj_ascii(pcc_capi_type_to_value(obj))
+
+
 @c_abi_typed_export("PyObject_Bytes", "ptr", ("ptr",))
 def PyObject_Bytes(obj):
     out = py_bytes_from_obj(obj)
@@ -165,7 +199,10 @@ def PyObject_Hash(obj) -> int:
     if ptr_is_null(obj):
         _type_error(cstr("NULL object"))
         return -1
-    return py_obj_hash(pcc_capi_type_to_value(obj))
+    value: int = py_obj_hash(pcc_capi_type_to_value(obj))
+    if value != -1 and py_err_occurred() != 0:
+        return -1  # What a class of the program raised.
+    return value
 
 
 def _append_cstr_bounded(out, at: int, text, limit: int) -> int:
@@ -212,10 +249,7 @@ def PyObject_Size(obj) -> int:
     if ptr_is_null(obj):
         _type_error(cstr("NULL object"))
         return -1
-    n: int = py_obj_len(obj)
-    if py_err_occurred() != 0:
-        return -1
-    return n
+    return py_builtin_len(pcc_capi_type_to_value(obj))
 
 
 @c_abi_typed_export("PyObject_Length", "i64", ("ptr",))
@@ -228,9 +262,7 @@ def PyObject_GetItem(obj, key):
     if ptr_is_null(obj) or ptr_is_null(key):
         _type_error(cstr("invalid PyObject_GetItem call"))
         return null()
-    out = py_obj_getitem(pcc_capi_type_to_value(obj), pcc_capi_type_to_value(key))
-    if ptr_is_null(out) and py_err_occurred() == 0:
-        py_raise_owned(py_exc_new_with_value(4, key))  # PY_EXC_KEYERROR
+    out = py_obj_subscript(pcc_capi_type_to_value(obj), pcc_capi_type_to_value(key))
     return pcc_capi_class_to_type_new(out)
 
 
@@ -429,7 +461,7 @@ def PyObject_CallFinalizer(op) -> None:
     gc: int = _cext_type_has_gc_flag(op)
     if gc != 0 and (load_i32(op, 12) & 4) != 0:  # PY_FLAG_FINALIZED
         return
-    call_void_ptr1(finalize, op)
+    pcc_extension_call_void_ptr1(finalize, op)
     if gc != 0:
         atomic_rmw_i32("or", op, 12, 4, "acq_rel")
 
@@ -505,7 +537,7 @@ def pcc_capi_finalize_cext_object(op) -> int:
     if not ptr_is_null(saved):
         py_incref(saved)
         py_tls_exc_set(null())
-    call_void_ptr1(_cext_finalizer(op), op)
+    pcc_extension_call_void_ptr1(_cext_finalizer(op), op)
     py_clear_exception()
     if not ptr_is_null(saved):
         py_tls_exc_set(saved)
@@ -540,7 +572,7 @@ def pcc_capi_clear_cext_object(op) -> int:
     if not ptr_is_null(saved):
         py_incref(saved)
         py_tls_exc_set(null())
-    call_i64_ptr1(clear, op)
+    pcc_extension_call_i64_ptr1(clear, op)
     py_clear_exception()
     if not ptr_is_null(saved):
         py_tls_exc_set(saved)
@@ -561,43 +593,14 @@ def PyObject_AsFileDescriptor(o) -> int:
     return -1
 
 
-def _len_hint_value(obj, out_ptr) -> int:
-    if ptr_is_null(obj) or is_tagged_int(obj) or ptr_is_null(out_ptr):
-        return 0
-    tag: int = load_i32(obj, 8)
-    if (
-        tag == PY_TYPE_LIST  # PY_TYPE_LIST
-        or tag == PY_TYPE_TUPLE  # PY_TYPE_TUPLE
-        or tag == PY_TYPE_STR  # PY_TYPE_STR
-        or tag == PY_TYPE_BYTES  # PY_TYPE_BYTES
-        or tag == PY_TYPE_BYTEARRAY  # PY_TYPE_BYTEARRAY
-        or tag == PY_TYPE_MEMORYVIEW  # PY_TYPE_MEMORYVIEW
-        or tag == PY_TYPE_DICT  # PY_TYPE_DICT
-        or tag == PY_TYPE_SET  # PY_TYPE_SET
-    ):
-        store_i64(out_ptr, 0, py_obj_len(obj))
-        return 1
-    if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
-        handled_slot = stack_alloc(8)
-        store_i64(handled_slot, 0, 0)
-        user_len: int = py_user_len_dispatch(obj, handled_slot)
-        if load_i64(handled_slot, 0) != 0:
-            store_i64(out_ptr, 0, user_len)
-            return 1
-    return 0
-
-
 @c_abi_typed_export("PyObject_LengthHint", "i64", ("ptr", "i64"))
 def PyObject_LengthHint(obj, default_value: int) -> int:
     if default_value < 0:
         py_raise_owned(py_exc_new(2, cstr("default length hint must be non-negative")))
         return -1
-    n_slot = stack_alloc(8)
-    store_i64(n_slot, 0, 0)
-    if _len_hint_value(obj, n_slot) == 0:
-        return default_value
-    n: int = load_i64(n_slot, 0)
-    if n < 0:
-        py_raise_owned(py_exc_new(2, cstr("negative length hint")))
+    if ptr_is_null(obj):
+        _type_error(cstr("NULL object"))
         return -1
-    return n
+    source_slot = stack_alloc(8)
+    store_ptr(source_slot, 0, pcc_capi_type_to_value(obj))  # The caller has a reference.
+    return py_obj_length_hint(source_slot, default_value)

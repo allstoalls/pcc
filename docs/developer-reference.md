@@ -1519,7 +1519,14 @@ earlier versions offered as backends `1` to `4` have been removed, and the
 runtime no longer reads `PCC_GC_BACKEND`.
 
 **Threading:** the threaded runtime uses atomic refcounts and native thread
-primitives without a CPython GIL. Real parallel execution, object-lifetime
+primitives without a CPython GIL. An extension module that does not declare
+`Py_MOD_GIL_NOT_USED` (its `Py_mod_gil` slot, or `PyUnstable_Module_SetGIL`)
+relies on one: one lock then lets a single thread at a time into the code of
+all such extensions. A thread gives it up where CPython would release the GIL,
+in `Py_BEGIN_ALLOW_THREADS` and while it waits, and, once another thread has
+waited for 5 ms, at the next function entry or loop back edge of Python code
+that the extension called. Compiled Python code itself still runs in parallel,
+and a program without such an extension takes no lock. Real parallel execution, object-lifetime
 correctness and performance still require their own workload gates. The [threading shim](../pcc/stdlib/threading.py) is backed by
 `pthread_*`, and [`boc.py`](../pcc/stdlib/boc.py) provides behavior-oriented
 concurrency (`Cown` + a `locked` context manager that acquires cowns in

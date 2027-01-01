@@ -111,8 +111,18 @@ def write_shared_library(units, output: str, *, target: str, link_args=()) -> No
     _publish(output, data)
 
 
+def _module_exports(objects, module_name):
+    """The functions the loader looks for: PyModExport_<name>, which gives the
+    slots of the module, and PyInit_<name>."""
+    from .macho_exec import _external_symbol_state
+
+    names = ("_PyModExport_" + module_name, "_PyInit_" + module_name)
+    defined = _external_symbol_state(objects)[0]
+    return tuple(name for name in names if name in defined) or names[1:]
+
+
 def write_shared_objects(objects, output: str, *, target: str, link_args, module_name: str, capi) -> None:
-    """Link a library or a single-init extension from validated Mach-O inputs."""
+    """Link a library or an extension module from validated Mach-O inputs."""
     from .darwin_c_runtime import standalone_library_inputs
     from .macho_link import LinkError
     from .macho_shared import link_shared_library
@@ -120,8 +130,8 @@ def write_shared_objects(objects, output: str, *, target: str, link_args, module
 
     if bool(module_name) != bool(capi):
         raise BackendUnavailable("an extension requires a verified PCC C API inventory")
-    exports = ("_PyInit_" + module_name,) if module_name else ()
     try:
+        exports = _module_exports(objects, module_name) if module_name else ()
         inputs, exports = darwin_shared_inputs(objects, target, export_symbols=exports)
         if not module_name:
             inputs, exports = standalone_library_inputs(inputs, target, exports)

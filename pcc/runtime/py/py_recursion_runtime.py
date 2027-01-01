@@ -165,8 +165,10 @@ def py_recursion_entry_limit_publish() -> None:
     entry_limit = global_addr("pcc_py_recursion_entry_limit")
     limit: int = atomic_load_i32(global_addr("pcc_py_recursion_limit"), 0, "acquire")
     atomic_store_i32(entry_limit, 0, limit if limit < _UNCHECKED_DEPTH else _UNCHECKED_DEPTH, "release")
-    # A signal that arrived before the store set the entry limit to 0.
-    if atomic_load_i32(global_addr("pcc_signal_pending"), 0, "acquire") != 0:
+    # A signal that arrived before the store set the entry limit to 0, and so
+    # did a thread that asked for the extension lock.
+    if (atomic_load_i32(global_addr("pcc_signal_pending"), 0, "acquire") != 0
+            or atomic_load_i32(global_addr("pcc_extension_lock_asked"), 0, "acquire") != 0):
         atomic_store_i32(entry_limit, 0, 0, "release")
 
 

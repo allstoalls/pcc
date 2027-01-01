@@ -3799,8 +3799,9 @@ def test_c_api_module_state_registry_is_owned_by_pcc_python(
     pcc_runtime_archive: Path,
 ) -> None:
     """The module-state registry + PyModule_Create2/GetState +
-    PyType_GetModule(ByDef)/FromModuleAndSpec must be owned by
-    py_capi_module_state_runtime.o."""
+    PyType_GetModule/FromModuleAndSpec must be owned by
+    py_capi_module_state_runtime.o, and the lookup by a token by the module
+    that gives modules their tokens."""
     owners = _defined_symbol_owners(pcc_runtime_archive)
     expected_owner = {"py_capi_module_state_runtime.o"}
     for symbol in (
@@ -3811,9 +3812,18 @@ def test_c_api_module_state_registry_is_owned_by_pcc_python(
         "PyType_FromMetaclass",
         "PyType_FromModuleAndSpec",
         "PyType_GetModule",
-        "PyType_GetModuleByDef",
     ):
         assert owners[symbol] == expected_owner, symbol
+    for symbol in ("PyType_GetModuleByDef", "PyType_GetModuleByToken", "PyType_FromSlots", "PyModule_FromSlotsAndSpec"):
+        assert owners[symbol] == {"py_capi_slots_runtime.o"}, symbol
+    for symbol, module in (
+        ("PyCriticalSection_Begin", "py_capi_critical_section_runtime.o"),
+        ("PyLong_Export", "py_capi_long_runtime.o"),
+        ("Py_EnterRecursiveCall", "py_capi_stable_runtime.o"),
+        ("pcc_extension_call_ptr2", "py_capi_entry_runtime.o"),
+        ("pcc_extension_lock_need", "freestanding_extension_lock.o"),
+    ):
+        assert owners[symbol] == {module}, symbol
 
 
 def test_c_api_module_loader_and_misc_helpers_are_owned_by_pcc_python(

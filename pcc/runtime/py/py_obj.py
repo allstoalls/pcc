@@ -1763,8 +1763,10 @@ def _gc_maybe_auto_collect() -> None:
         return
     pending = global_addr("pcc_gc_auto_step_pending")
     requested: int = atomic_rmw_i32("xchg", pending, 0, 0, "acq_rel")
-    if atomic_load_i32(global_addr("pcc_signal_pending"), 0, "acquire") != 0:
-        # Bit 1 sends loops here while a signal waits for the main thread.
+    if (atomic_load_i32(global_addr("pcc_signal_pending"), 0, "acquire") != 0
+            or atomic_load_i32(global_addr("pcc_extension_lock_asked"), 0, "acquire") != 0):
+        # Bit 1 sends loops here while a signal waits for the main thread or
+        # a thread for the extension lock.
         atomic_rmw_i32("or", pending, 0, 2, "release")
     if (requested & 1) == 0:
         return

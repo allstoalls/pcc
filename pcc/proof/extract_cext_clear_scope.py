@@ -27,7 +27,7 @@ PINS={'freestanding_gc_cycle_collector.py': {'_collect': '8e804b69b2c7d7ee9c52a3
  'freestanding_gc_object_slots.py': {'pcc_gc_visit_object_readonly_edges': '4fa4f3e18dd245ddc4f240cbc9c7b783b8fd998503ca956b1cedcba3e9224616',
                                      'pcc_gc_visit_object_slots': '876dcf9671289a38d5cdc38468a68b570254e8e1115e01f4846008d0ff4d8af7'},
  'py_capi_object_runtime.py': {'pcc_capi_cext_clear_pending': 'b0f016b14e511b5bfa6c68bc0355e1e7daf017545fb06ce2afbdbd0fd9cd3846',
-                               'pcc_capi_clear_cext_object': '57b0c87e00dd1edf0fc991992e2e91599ad7b99f6378fff5dbcc5c342d9c9e4b'},
+                               'pcc_capi_clear_cext_object': 'cbbc4f72162cc431e9c8e414f1c74f4094d22b4a3c780c4668197d8eccc06d9d'},
  'py_weakref.py': {'_clear_gc0_late_targets': 'b86f7bbec1ad2dce91508e4a523adbc1e72f528ae1602e105c9a2bef472a50aa',
                     'py_weakref_clear_gc0_candidates_open': '7a43338d4aa5a7fb8b888657667c76f28a92a1951525e6e8701987beca57fc1a',
                     'py_weakref_clear_gc0_candidates': '9528e30a66799e3734005d90f8289349212e1b21d4b95f9f06b75ceca7f338d6'},

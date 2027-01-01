@@ -1424,8 +1424,9 @@ def py_unicode_decode_error_normalize(value):
     return _unicode_error_normalize(value, 58)
 
 
-@c_abi_export("py_unicode_decode_error_from_buffer")
-def py_unicode_decode_error_from_buffer(data, count: int, encoding, start: int, end: int, reason) -> None:
+@c_abi_export("py_unicode_decode_error_of_buffer")
+def py_unicode_decode_error_of_buffer(data, count: int, encoding, start: int, end: int, reason):
+    """The UnicodeDecodeError of a buffer that would not decode, NEW."""
     # data/encoding/reason are caller-stable native buffers, never borrowed
     # interiors of movable Python objects. py_bytes_new copies all count bytes,
     # including embedded NULs, before the caller may release its buffer.
@@ -1454,14 +1455,14 @@ def py_unicode_decode_error_from_buffer(data, count: int, encoding, start: int, 
                 _unicode_tuple_put(owned, 8, i, 16 + i * 8)
                 i = i + 1
             store_ptr(owned, 0, py_unicode_decode_error_new(pcc_gc_load_ptr(null(), ptr_add(owned, 8))))
-    # Publish while the full graph still has an owning frame. Keep the owned
-    # slot until py_raise_owned has installed the TLS reference, then release
-    # the construction owner through the normal shared cleanup traversal.
-    if ptr_is_null(load_ptr(owned, 0)) == 0:
-        result = load_ptr(owned, 0)
-        py_incref(result)
+    return _unicode_finish(borrowed, owned, 0 if ptr_is_null(load_ptr(owned, 0)) else 1)
+
+
+@c_abi_export("py_unicode_decode_error_from_buffer")
+def py_unicode_decode_error_from_buffer(data, count: int, encoding, start: int, end: int, reason) -> None:
+    result = py_unicode_decode_error_of_buffer(data, count, encoding, start, end, reason)
+    if ptr_is_null(result) == 0:
         py_raise_owned(result)
-    _unicode_finish(borrowed, owned, 0)
 
 
 @c_abi_export("py_unicode_encode_error")

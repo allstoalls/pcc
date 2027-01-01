@@ -32,10 +32,6 @@ from pcc.runtime.py.py_abi_constants import PY_TYPE_COMPLEX, PY_TYPE_FLOAT, PY_T
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
-    call_i64_ptr3,
-    call_ptr1,
-    call_ptr2,
-    call_ptr3,
     cstr,
     function_addr,
     global_addr,
@@ -55,6 +51,11 @@ from pcc.unsafe import (
     store_ptr,
     strlen,
 )
+
+pcc_extension_call_i64_ptr3 = extern("pcc_extension_call_i64_ptr3", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
+pcc_extension_call_ptr1 = extern("pcc_extension_call_ptr1", (c_ptr, c_ptr), c_ptr)
+pcc_extension_call_ptr2 = extern("pcc_extension_call_ptr2", (c_ptr, c_ptr, c_ptr), c_ptr)
+pcc_extension_call_ptr3 = extern("pcc_extension_call_ptr3", (c_ptr, c_ptr, c_ptr, c_ptr), c_ptr)
 
 pcc_capi_class_to_type_new = extern("pcc_capi_class_to_type_new", (c_ptr,), c_ptr)
 pcc_capi_type_to_value = extern("pcc_capi_type_to_value", (c_ptr,), c_ptr)
@@ -508,7 +509,7 @@ def pcc_capi_descriptor_descr_get(obj, receiver, owner) -> c_ptr:
             _type_name(load_ptr(obj, 16)), cstr("' objects is not readable"),
         )
         return null()
-    result = call_ptr2(getter, receiver, load_ptr(definition, 32))
+    result = pcc_extension_call_ptr2(getter, receiver, load_ptr(definition, 32))
     if ptr_is_null(result):
         py_runtime_error_if_unset(
             cstr("C extension getset getter"),
@@ -532,7 +533,7 @@ def pcc_capi_descriptor_descr_set(obj, receiver, value) -> int:
             _type_name(load_ptr(obj, 16)), cstr("' objects is not writable"),
         )
         return -1
-    status: int = _signed_i32(call_i64_ptr3(setter, receiver, value, load_ptr(definition, 32)))
+    status: int = _signed_i32(pcc_extension_call_i64_ptr3(setter, receiver, value, load_ptr(definition, 32)))
     if status != 0:
         py_runtime_error_if_unset(
             cstr("C extension getset setter"),
@@ -768,7 +769,7 @@ def pcc_capi_value_descr_get(value, obj, owner) -> c_ptr:
     if ptr_is_null(getter):
         py_incref(value)
         return value
-    result = call_ptr3(getter, value, pcc_capi_class_to_type(obj), pcc_capi_class_to_type(owner))
+    result = pcc_extension_call_ptr3(getter, value, pcc_capi_class_to_type(obj), pcc_capi_class_to_type(owner))
     if ptr_is_null(result):
         py_runtime_error_if_unset(
             cstr("C extension tp_descr_get"),
@@ -785,7 +786,7 @@ def pcc_capi_value_descr_set(descriptor, obj, value) -> int:
         if py_descriptor_set(descriptor, pcc_capi_type_to_value(obj), pcc_capi_type_to_value(value)) != 0:
             return -1
         return 0
-    return _signed_i32(call_i64_ptr3(
+    return _signed_i32(pcc_extension_call_i64_ptr3(
         load_ptr(kind, 288), descriptor, pcc_capi_class_to_type(obj), pcc_capi_class_to_type(value)))
 
 
@@ -946,7 +947,7 @@ def pcc_capi_type_object_getattr(type_object, name) -> c_ptr:
         getattro = load_ptr(meta, 152)  # tp_getattro
         generic = load_ptr(global_addr("PyType_Type"), 152)
         if not ptr_is_null(getattro) and not ptr_eq(getattro, generic):
-            result = call_ptr2(getattro, type_object, name_obj)
+            result = pcc_extension_call_ptr2(getattro, type_object, name_obj)
             py_decref(name_obj)
             if ptr_is_null(result) and py_err_occurred() == 0:
                 py_runtime_error_if_unset(
@@ -1081,6 +1082,9 @@ def _type_data_getattr(type_object, name) -> c_ptr:
         qualified = _type_name(type_object)
         end: int = _strrchr_dot(qualified)
         if end < 0:
+            if (load_i64(type_object, 176) & 0x200) != 0:  # Py_TPFLAGS_HEAPTYPE
+                py_raise_owned(py_exc_new(6, cstr("__module__")))
+                return null()
             return _text(cstr("builtins"))
         return py_str_new(qualified, end)
     if strcmp(name, cstr("__doc__")) == 0:
@@ -1166,7 +1170,7 @@ def pcc_capi_type_object_repr(type_object) -> c_ptr:
     if not ptr_is_null(meta) and not ptr_eq(meta, global_addr("PyType_Type")):
         tp_repr = load_ptr(meta, 96)  # tp_repr
         if not ptr_is_null(tp_repr) and not ptr_eq(tp_repr, load_ptr(global_addr("PyBaseObject_Type"), 96)):
-            return call_ptr1(tp_repr, type_object)
+            return pcc_extension_call_ptr1(tp_repr, type_object)
     return _type_display_text(type_object, cstr("<class '"), 8, cstr("'>"), 2, 0, 46)
 
 

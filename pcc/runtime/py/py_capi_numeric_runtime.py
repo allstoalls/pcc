@@ -594,6 +594,14 @@ def PyLong_AsUnsignedLongLongMask(obj) -> int:
     return value
 
 
+@c_abi_typed_export("PyLong_AsUnsignedLongMask", "long", ("ptr",))
+def PyLong_AsUnsignedLongMask(obj) -> int:
+    value: int = PyLong_AsUnsignedLongLongMask(obj)
+    if _long_is_narrow() != 0 and (value != -1 or py_err_occurred() == 0):
+        return value & 0xFFFFFFFF
+    return value
+
+
 @c_abi_typed_export("pcc_py_long_as_void_ptr", "ptr", ("ptr",))
 def pcc_py_long_as_void_ptr(obj):
     # A negative int gives the bits of its signed value.

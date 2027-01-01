@@ -24,6 +24,8 @@ __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import PY_TYPE_BYTES, PY_TYPE_STR
 
+from pcc.runtime.py.py_abi_constants import PYSTROBJECT_CP_LEN_OFFSET
+
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
 from pcc.unsafe import (
     cstr,
@@ -32,6 +34,7 @@ from pcc.unsafe import (
     load_i64,
     load_i8,
     load_ptr,
+    memset,
     null,
     ptr_add,
     ptr_is_null,
@@ -55,6 +58,7 @@ py_file_fspath = extern("py_file_fspath", (c_ptr,), c_ptr)
 py_str_check = extern("py_str_check", (c_ptr,), c_int64)
 py_str_payload = extern("py_str_payload", (c_ptr,), c_ptr)
 py_str_new = extern("py_str_new", (c_ptr, c_int64), c_ptr)
+py_str_new_ascii = extern("py_str_new_ascii", (c_ptr, c_int64), c_ptr)
 py_str_intern = extern("py_str_intern", (c_ptr,), c_ptr)
 py_str_utf8 = extern("py_str_utf8", (c_ptr,), c_ptr)
 # bytes.decode's decoder: a new str, or NULL with CPython's
@@ -176,7 +180,7 @@ def PyUnicode_AsUTF8(obj) -> c_ptr:
     if ptr_is_null(obj):
         _type_error(cstr("expected str"))
         return null()
-    return pcc_capi_str_utf8_pinned(obj)
+    return _utf8(obj)
 
 
 @c_abi_typed_export("PyUnicode_AsUTF8AndSize", "ptr", ("ptr", "ptr"))
@@ -185,9 +189,28 @@ def PyUnicode_AsUTF8AndSize(obj, size_ptr) -> c_ptr:
     if ptr_is_null(obj):
         _type_error(cstr("expected str"))
         return null()
+    data = _utf8(obj)
     if not ptr_is_null(size_ptr):
-        store_i64(size_ptr, 0, py_str_byte_len(obj))
-    return pcc_capi_str_utf8_pinned(obj)
+        store_i64(size_ptr, 0, -1 if ptr_is_null(data) else py_str_byte_len(obj))
+    return data
+
+
+def _utf8(text) -> c_ptr:
+    """The bytes of a str; NULL with UnicodeEncodeError for a lone surrogate,
+    which a str keeps in the three bytes that UTF-8 has no use for."""
+    data = pcc_capi_str_utf8_pinned(text)
+    length: int = py_str_byte_len(text)
+    if length == load_i64(text, PYSTROBJECT_CP_LEN_OFFSET):
+        return data
+    index: int = 0
+    while index < length:
+        if load_i8(data, index) & 255 == 0xED and load_i8(data, index + 1) & 255 >= 0xA0:
+            encoded = _encode(text, cstr("utf-8"), cstr("strict"))
+            if not ptr_is_null(encoded):
+                py_decref(encoded)
+            return null()
+        index += 1
+    return data
 
 
 def _codec_argument(name) -> c_ptr:
@@ -858,8 +881,14 @@ def PyUnicode_New(size: int, maxchar: int) -> c_ptr:
         return null()
     if size == 0:
         return py_str_new(cstr(""), 0)
+    if maxchar < 128:
+        # The caller writes the characters before anyone else sees the str.
+        made = py_str_new_ascii(null(), size)
+        if not ptr_is_null(made):
+            memset(ptr_add(made, 40), 0, size)  # PYSTROBJECT_DATA_OFFSET
+        return made
     py_raise_owned(
-        py_exc_new(11, cstr("nonempty writable PyUnicode_New storage is not supported"))
+        py_exc_new(11, cstr("PyUnicode_New storage for characters above 127 is not supported"))
     )  # PY_EXC_NOTIMPLEMENTEDERROR
     return null()
 

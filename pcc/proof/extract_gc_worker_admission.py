@@ -32,7 +32,7 @@ PINS = {
         "_thread_trampoline": "f3473d02b6fdd51e5525eac17d00670929acec358103532c097e47c0be31091d",
         "pcc_thread_vanished": "d214ba0b8921b5b366f3918a9df9f3ae1abff48fcd512677b7d04b1233ee2124",
         "_handle_dispose": "3457fe2203326c96698644d5df46f28b8da3b39a2afb87f496f625fe611c157d",
-        "pcc_thread_fork_finish": "9247caccfe3f4a8ab808f711b9509a6f1187966c68336efa432f48df27ca7566",
+        "pcc_thread_fork_finish": "9b0655ec0bccac939e91ec5b92d2c06e810108796191ed024585df709a034b72",
         "pcc_thread_fork_prepare": "445477fce7cc23b55810433e2edc37f418b37da0628a60b3322ff5af5d7de192",
         "_thread_records_keep_own": "ee5019fae5d351b79bc5553f0ccb6805f6cfb417e963480e6716e0b8562ef4b5",
         "_world_become_sole": "91c6c33d5c42f9e866c83c97bb62527ef29376ea6326a6ebc4062a3f268570a0",

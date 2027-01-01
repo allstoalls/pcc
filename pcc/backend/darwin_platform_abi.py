@@ -15,7 +15,7 @@ cpow cproj creal csin csinh csqrt ctan ctanh
 
 DARWIN_SYSTEM_ABI = frozenset("""
 ___error ___stack_chk_fail ___stack_chk_guard __tlv_bootstrap __tlv_atexit
-_backtrace _backtrace_symbols _backtrace_symbols_fd
+_backtrace _backtrace_symbols _backtrace_symbols_fd __Unwind_Backtrace __Unwind_GetIP
 _newlocale _duplocale _freelocale _uselocale _strtod_l _strtof_l _strtold_l
 __Exit __exit _environ _atexit _exit _abort
 __NSGetArgc __NSGetArgv __NSGetEnviron __NSGetProgname __NSGetExecutablePath
@@ -28,13 +28,14 @@ _mach_approximate_time _mach_continuous_time _mach_continuous_approximate_time _
 _mach_absolute_time _mach_timebase_info _malloc_zone_statistics _task_info _proc_pidinfo
 _semaphore_create _semaphore_destroy _semaphore_signal _semaphore_signal_all
 _semaphore_wait _semaphore_wait_signal _semaphore_timedwait _semaphore_timedwait_signal
+_dispatch_semaphore_create _dispatch_semaphore_signal _dispatch_semaphore_wait _dispatch_time _dispatch_release
 _sem_close _sem_destroy _sem_getvalue _sem_init _sem_open _sem_post _sem_trywait _sem_unlink _sem_wait
 __FE_DFL_ENV _feclearexcept _fegetenv _fegetexceptflag _fegetround
 _feholdexcept _feraiseexcept _fesetenv _fesetexceptflag _fesetround
 _fetestexcept _feupdateenv
 _madvise _mmap _mprotect _msync _munmap _getpagesize
 _clock_getres _clock_gettime _clock_settime _gettimeofday _nanosleep
-_alarm _getitimer _pause _setitimer _times _arc4random_buf _getentropy
+_alarm _getitimer _pause _setitimer _times _arc4random_buf _getentropy _CCRandomGenerateBytes
 _access _chdir _chflags _chmod _chown _chroot _close _close$NOCANCEL _closedir _dup _dup2
 _faccessat _fchdir _fchmod _fchmodat _fchown _fchownat _fcntl _fcopyfile
 _fdopendir _dirfd _flock _fpathconf _fstat _fstatat _fstatvfs _fsync _ftruncate

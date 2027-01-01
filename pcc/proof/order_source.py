@@ -13,6 +13,7 @@ def takes() -> List[Order]:
     """Where a lock is taken."""
     return (
         Cons(Acquire(),  # freestanding_allocator.py: pcc_allocator_lock_acquire
+        Cons(Acquire(),  # freestanding_extension_lock.py: pcc_extension_lock_try
         Cons(AcqRel(),  # freestanding_gc_cycle_incremental.py: _join_barred_worker
         Cons(AcqRel(),  # freestanding_gc_cycle_incremental.py: _worker_start
         Cons(AcqRel(),  # freestanding_gc_cycle_incremental.py: pcc_gc_cycle_worker_shutdown
@@ -23,6 +24,7 @@ def takes() -> List[Order]:
         Cons(AcqRel(),  # freestanding_gc_tracking.py: pcc_gc_default_table_lock
         Cons(Acquire(),  # freestanding_linux_libc.py: _atexit_acquire
         Cons(AcqRel(),  # freestanding_linux_libc.py: exit_c
+        Cons(Acquire(),  # freestanding_linux_libc.py: pthread_atfork_c
         Cons(AcqRel(),  # freestanding_linux_thread_data.py: pthread_once
         Cons(Acquire(),  # freestanding_linux_threads.py: mutex_trylock
         Cons(Acquire(),  # freestanding_memory_trace.py: _acquire
@@ -43,6 +45,8 @@ def takes() -> List[Order]:
         Cons(AcqRel(),  # freestanding_windows_signal.py: ensure_handler
         Cons(AcqRel(),  # freestanding_windows_socket.py: ensure
         Cons(AcqRel(),  # freestanding_windows_threads.py: pthread_once
+        Cons(Acquire(),  # py_capi_critical_section_runtime.py: _take
+        Cons(Acquire(),  # py_capi_critical_section_runtime.py: _wait_for
         Cons(Acquire(),  # py_capi_thread_runtime.py: PyThread_acquire_lock
         Cons(Acquire(),  # py_capi_thread_runtime.py: PyThread_acquire_lock_timed
         Cons(Acquire(),  # py_capi_type_runtime.py: PyMutex_Lock
@@ -59,7 +63,7 @@ def takes() -> List[Order]:
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: _start_fresh_on_carrier
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: py_virtual_thread_cancel
         Cons(AcqRel(),  # py_virtual_thread_runtime.py: py_virtual_thread_carrier_pool_stop
-        Nil())))))))))))))))))))))))))))))))))))))))))))))))
+        Nil())))))))))))))))))))))))))))))))))))))))))))))))))))
     )
 
 
@@ -67,6 +71,7 @@ def gives() -> List[Order]:
     """Where a lock is given up."""
     return (
         Cons(Release(),  # freestanding_allocator.py: pcc_allocator_lock_release
+        Cons(Release(),  # freestanding_extension_lock.py: pcc_extension_lock_release
         Cons(Release(),  # freestanding_gc_external_resource.py: pcc_freestanding_gc_external_lock_release
         Cons(Release(),  # freestanding_gc_root_registry.py: _continuation_root_spin_release
         Cons(Release(),  # freestanding_gc_root_registry.py: _scheduler_root_spin_release
@@ -74,6 +79,8 @@ def gives() -> List[Order]:
         Cons(Release(),  # freestanding_gc_tracking.py: pcc_gc_default_table_lock
         Cons(Release(),  # freestanding_gc_tracking.py: pcc_gc_default_table_unlock
         Cons(Release(),  # freestanding_linux_libc.py: _atexit_release
+        Cons(Release(),  # freestanding_linux_libc.py: fork_c
+        Cons(Release(),  # freestanding_linux_libc.py: pthread_atfork_c
         Cons(Release(),  # freestanding_linux_thread_data.py: pthread_rwlock_init
         Cons(Release(),  # freestanding_linux_thread_data.py: pthread_rwlock_unlock
         Cons(Release(),  # freestanding_memory_trace.py: _release
@@ -90,12 +97,14 @@ def gives() -> List[Order]:
         Cons(Release(),  # freestanding_windows.py: _atexit_release
         Cons(Release(),  # freestanding_windows.py: fd_unlock
         Cons(Release(),  # freestanding_windows_process.py: unlock
+        Cons(Release(),  # py_capi_critical_section_runtime.py: _release
+        Cons(Release(),  # py_capi_critical_section_runtime.py: _take
         Cons(Release(),  # py_capi_thread_runtime.py: PyThread_release_lock
         Cons(Release(),  # py_capi_type_runtime.py: PyMutex_Unlock
         Cons(Release(),  # py_runtime_log.py: _write_lock_release
         Cons(Release(),  # py_str_accessors.py: _intern_unlock
         Cons(Release(),  # py_virtual_thread_runtime.py: _raw_queue_unlock
-        Nil())))))))))))))))))))))))))))))
+        Nil()))))))))))))))))))))))))))))))))))
     )
 
 

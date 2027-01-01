@@ -15,7 +15,6 @@ from pcc.unsafe import (
     atomic_cas_i64,
     atomic_load_i64,
     atomic_store_i64,
-    call_ptr0,
     calloc,
     cstr,
     define_global_ptr_null,
@@ -47,6 +46,8 @@ from pcc.unsafe import (
     target_sys_platform,
 )
 
+pcc_extension_call_ptr0 = extern("pcc_extension_call_ptr0", (c_ptr,), c_ptr)
+
 
 py_compiled_module_ensure_parent_packages = extern(
     "py_compiled_module_ensure_parent_packages", (c_ptr,), c_int32
@@ -61,9 +62,14 @@ pcc_capi_module_from_def = extern("pcc_capi_module_from_def", (c_ptr, c_ptr, c_p
 pcc_capi_type_type_ready = extern("pcc_capi_type_type_ready", (), c_void)
 pcc_capi_fork_ready = extern("pcc_capi_fork_ready", (), c_void)
 pcc_capi_publish_exceptions = extern("pcc_capi_publish_exceptions", (), c_int32)
+pcc_capi_publish_linked_classes = extern("pcc_capi_publish_linked_classes", (), c_int32)
+pcc_capi_module_single_phase_done = extern("pcc_capi_module_single_phase_done", (c_ptr,), c_void)
 pcc_capi_module_run_exec_slots = extern(
     "pcc_capi_module_run_exec_slots", (c_ptr, c_ptr), c_int32
 )
+pcc_capi_module_spec = extern("pcc_capi_module_spec", (c_ptr, c_ptr), c_ptr)
+pcc_capi_module_run_slots = extern("pcc_capi_module_run_slots", (c_ptr,), c_int32)
+PyModule_FromSlotsAndSpec = extern("PyModule_FromSlotsAndSpec", (c_ptr, c_ptr), c_ptr)
 pcc_capi_state_attach_module = extern("pcc_capi_state_attach_module", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
 py_decref = extern("py_decref", (c_ptr,), c_void)
@@ -295,15 +301,28 @@ def _leaf(module_name):
     return leaf
 
 
-def _init_symbol(module_name):
+def _init_symbol(module_name, prefix):
     leaf = _leaf(module_name)
     leaf_len: int = strlen(leaf)
-    symbol = malloc(leaf_len + 8)
+    prefix_len: int = strlen(prefix)
+    symbol = malloc(prefix_len + leaf_len + 1)
     if ptr_is_null(symbol) != 0:
         return null()
-    memcpy(symbol, cstr("PyInit_"), 7)
-    memcpy(ptr_add(symbol, 7), leaf, leaf_len + 1)
+    memcpy(symbol, prefix, prefix_len)
+    memcpy(ptr_add(symbol, prefix_len), leaf, leaf_len + 1)
     return symbol
+
+
+def _slots_export(handle, module_name) -> c_ptr:
+    """PyModExport_<name>, which gives the slots of a module, or NULL. It
+    outranks PyInit_<name>."""
+    symbol = _init_symbol(module_name, cstr("PyModExport_"))
+    if ptr_is_null(symbol):
+        return null()
+    found = dynamic_library_symbol(handle, symbol)
+    dlerror()
+    free(symbol)
+    return found
 
 
 def _register(module_name, path, handle):
@@ -399,7 +418,7 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
         _runtime_error(cstr("native extension reinitialization unavailable after prior initialization attempt"), module_name)
         return
 
-    if pcc_capi_publish_exceptions() != 0:
+    if pcc_capi_publish_exceptions() != 0 or pcc_capi_publish_linked_classes() != 0:
         if py_err_occurred() == 0:
             _runtime_error(cstr("native extension import failed"), cstr("exception class initialization failed"))
         return
@@ -411,6 +430,7 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
         store_i32(global_addr("pcc_counts_alone"), 0, 0)
         store_i32(global_addr("pcc_sole_thread"), 0, -1)
     handle = null()
+    export = null()
     init = linked_init
     if ptr_is_null(init):
         # Constructors run inside dlopen, before module/type registries exist.
@@ -421,7 +441,8 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
             _runtime_error(cstr("dlopen failed"), dlerror())
             return
 
-        symbol = _init_symbol(module_name)
+        export = _slots_export(handle, module_name)
+        symbol = _init_symbol(module_name, cstr("PyInit_"))
         if ptr_is_null(symbol) != 0:
             dynamic_library_close(handle)
             _runtime_error(
@@ -431,7 +452,7 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
         dlerror()
         init = dynamic_library_symbol(handle, symbol)
         symbol_error = dlerror()
-        if ptr_is_null(symbol_error) != 0 and ptr_is_null(init) == 0:
+        if ptr_is_null(export) == 0 or ptr_is_null(symbol_error) != 0 and ptr_is_null(init) == 0:
             free(symbol)
         else:
             if ptr_is_null(symbol_error) != 0:
@@ -455,7 +476,10 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
         return
     # An extension may read type's own slots straight from &PyType_Type.
     pcc_capi_type_type_ready()
-    module = call_ptr0(init)
+    if not ptr_is_null(export):
+        _import_slots(export, module_name, path, handle, slots)
+        return
+    module = pcc_extension_call_ptr0(init)
     if ptr_is_null(module) != 0:
         if py_err_occurred() == 0:
             _runtime_error(cstr("native extension init failed"), module_name)
@@ -472,6 +496,7 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
     else:
         _mark_code_owner_initialized(module_name, 1)
         store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, module)
+        pcc_capi_module_single_phase_done(module)
     if ptr_is_null(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)) or py_err_occurred():
         if py_err_occurred() == 0:
             _runtime_error(cstr("native extension exec failed"), module_name)
@@ -498,6 +523,36 @@ def _native_extension_import_into(module_name, path, linked_init, slots) -> None
             return
     # Completion takes a separate reference; the active creator stays rooted
     # even when a callback deletes/replaces its public cache entry.
+    py_incref(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE))
+    store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_finish_import(module_name, load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)))
+
+
+def _import_slots(export, module_name, path, handle, slots) -> None:
+    """Import a module that its PySlot array describes (PEP 793)."""
+    table = pcc_extension_call_ptr0(export)
+    if ptr_is_null(table):
+        if py_err_occurred() == 0:
+            _runtime_error(cstr("native extension init failed"), module_name)
+        return
+    if py_err_occurred() != 0:
+        return
+    spec = pcc_capi_module_spec(module_name, path)
+    if ptr_is_null(spec):
+        return
+    _mark_code_owner_initialized(module_name, 2)
+    store_ptr(slots, _MI_CREATOR * C_POINTER_SIZE, PyModule_FromSlotsAndSpec(table, spec))
+    py_decref(spec)
+    if ptr_is_null(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)):
+        return
+    _set_import_attributes(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE), module_name, path)
+    node = _register(module_name, path, handle)
+    if ptr_is_null(node):
+        _runtime_error(cstr("native extension import failed"), cstr("out of memory"))
+        return
+    if (py_sys_modules_publish(module_name, load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)) != 0
+            or pcc_capi_module_run_slots(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)) != 0):
+        _unregister(node)
+        return
     py_incref(load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE))
     store_ptr(slots, _MI_OUTPUT * C_POINTER_SIZE, py_sys_modules_finish_import(module_name, load_ptr(slots, _MI_CREATOR * C_POINTER_SIZE)))
 

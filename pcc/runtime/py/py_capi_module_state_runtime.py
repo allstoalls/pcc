@@ -29,7 +29,8 @@ Owned surface (stable C ABI names):
   pcc_capi_register_module_state, pcc_capi_find_module_state,
   pcc_capi_state_attach_module,
   PyModule_Create2, PyModule_GetState, PyModule_GetDef, PyState_FindModule,
-  PyType_FromModuleAndSpec, PyType_GetModule, PyType_GetModuleState, PyType_GetModuleByDef
+  pcc_capi_module_add_contents, PyType_FromModuleAndSpec, PyType_GetModule,
+  PyType_GetModuleState, pcc_capi_type_attach_module, pcc_capi_type_module
 """
 
 __pcc_runtime_port__ = True
@@ -38,14 +39,13 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_CEXT_TAG_BASE,
 )
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
+from pcc.runtime.py.py_abi_constants import PY_TYPE_MODULE
 from pcc.unsafe import (
     atomic_cas_i64,
     atomic_load_i32,
     atomic_load_i64,
     atomic_store_i64,
-    call_i64_ptr1,
     call_i64_ptr3,
-    call_ptr2,
     call_void_ptr2,
     cstr,
     define_global_ptr_null,
@@ -54,6 +54,7 @@ from pcc.unsafe import (
     global_load_ptr,
     global_store_ptr,
     int_to_ptr,
+    is_tagged_int,
     load_i32,
     load_i64,
     load_i8,
@@ -68,6 +69,9 @@ from pcc.unsafe import (
     store_ptr,
     strlen,
 )
+
+pcc_extension_call_i32_ptr1 = extern("pcc_extension_call_i32_ptr1", (c_ptr, c_ptr), c_int64)
+pcc_extension_call_ptr2 = extern("pcc_extension_call_ptr2", (c_ptr, c_ptr, c_ptr), c_ptr)
 
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 py_instance_setattr = extern("py_instance_setattr", (c_ptr, c_ptr, c_ptr), c_void)
@@ -92,12 +96,22 @@ pcc_capi_cext_tag_for = extern("pcc_capi_cext_tag_for", (c_ptr,), c_int32)
 pcc_capi_cext_type_module_slot = extern("pcc_capi_cext_type_module_slot", (c_int64,), c_ptr)
 pcc_capi_method_func_new = extern("pcc_capi_method_func_new", (c_ptr, c_ptr), c_ptr)
 PyModule_NewObject = extern("PyModule_NewObject", (c_ptr,), c_ptr)
+pcc_capi_module_definition = extern("pcc_capi_module_definition", (c_ptr,), c_ptr)
+pcc_capi_system_error_from = extern("pcc_capi_system_error_from", (c_ptr,), c_void)
+pcc_capi_join_parts = extern("pcc_capi_join_parts", (c_ptr, c_ptr, c_int64), c_void)
+PyErr_GetRaisedException = extern("PyErr_GetRaisedException", (), c_ptr)
+PyErr_SetRaisedException = extern("PyErr_SetRaisedException", (c_ptr,), c_void)
+PyObject_Repr = extern("PyObject_Repr", (c_ptr,), c_ptr)
+PyUnicode_AsUTF8 = extern("PyUnicode_AsUTF8", (c_ptr,), c_ptr)
 py_class_new_builtin = extern(
     "py_class_new_builtin", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr
 )
 py_isinstance = extern("py_isinstance", (c_ptr, c_ptr), c_int64)
 
 define_global_ptr_null("pcc_capi_module_states")
+# The module that said during its single-phase initialization that it needs no
+# GIL.
+define_global_ptr_null("pcc_capi_module_without_gil")
 
 # ABI slot offsets and tag values stay literal at their use sites. Library
 # modules do not execute module initialization, so top-level numeric constants
@@ -158,10 +172,7 @@ def PyModule_GetState(module) -> c_ptr:
 @c_abi_typed_export("PyModule_GetDef", "ptr", ("ptr",))
 def PyModule_GetDef(module) -> c_ptr:
     # NULL, without an exception, for a module no PyModuleDef created.
-    node = pcc_capi_find_module_state(module)
-    if ptr_is_null(node):
-        return null()
-    return load_ptr(node, 8)
+    return pcc_capi_module_definition(module)
 
 
 @c_abi_typed_export("pcc_capi_state_attach_module", "void", ("ptr",))
@@ -226,21 +237,26 @@ def _attach_definition(module, def_obj) -> c_ptr:
         py_decref(module)
         PyErr_NoMemory()
         return null()
-    methods = load_ptr(def_obj, 56)
-    method = methods
+    pcc_capi_module_add_contents(module, load_ptr(def_obj, 56), load_ptr(def_obj, 40))
+    return module
+
+
+@c_abi_typed_export("pcc_capi_module_add_contents", "i32", ("ptr", "ptr", "ptr"))
+def pcc_capi_module_add_contents(module, method, doc) -> int:
+    """Give a module the functions of a PyMethodDef array and a docstring,
+    either of them possibly NULL. 0, or -1 with an exception."""
     while not ptr_is_null(method) and not ptr_is_null(load_ptr(method, 0)):
         fn = pcc_capi_method_func_new(module, method)
         if not ptr_is_null(fn):
             py_instance_setattr(module, load_ptr(method, 0), fn)
             py_decref(fn)
         method = ptr_add(method, 32)  # sizeof(PyMethodDef)
-    doc = load_ptr(def_obj, 40)
     if not ptr_is_null(doc):
         text = py_str_new(doc, strlen(doc))
         if not ptr_is_null(text):
             py_instance_setattr(module, cstr("__doc__"), text)
             py_decref(text)
-    return module
+    return -1 if py_err_occurred() != 0 else 0
 
 
 @c_abi_typed_export("pcc_capi_generic_new_proxy", "ptr", ("ptr", "ptr", "ptr"))
@@ -264,6 +280,7 @@ def PyType_FromMetaclass(metaclass, module, spec, bases) -> c_ptr:
     return _attach_type_module(type_obj, module)
 
 
+@c_abi_typed_export("pcc_capi_type_attach_module", "ptr", ("ptr", "ptr"))
 def _attach_type_module(type_obj, module) -> c_ptr:
     if ptr_is_null(type_obj):
         return null()
@@ -281,24 +298,26 @@ def _attach_type_module(type_obj, module) -> c_ptr:
     return type_obj
 
 
-@c_abi_typed_export("PyType_GetModule", "ptr", ("ptr",))
-def PyType_GetModule(type_obj) -> c_ptr:
+@c_abi_typed_export("pcc_capi_type_module", "ptr", ("ptr",))
+def pcc_capi_type_module(type_obj) -> c_ptr:
+    """BORROW the module that C code gave a type, or NULL."""
     if ptr_is_null(type_obj):
         return null()
-    version_tag: int = atomic_load_i32(type_obj, 392, "acquire")
-    if version_tag < (PY_TYPE_CEXT_TAG_BASE):
-        _type_error(cstr("type has no associated module"))
-        return null()
-    offset = version_tag - (PY_TYPE_CEXT_TAG_BASE)
+    offset: int = atomic_load_i32(type_obj, 392, "acquire") - (PY_TYPE_CEXT_TAG_BASE)
     count: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire")
-    slot = pcc_capi_cext_type_module_slot(offset)
-    if offset >= count or ptr_is_null(slot):
-        _type_error(cstr("type has no associated module"))
+    if offset < 0 or offset >= count:
         return null()
-    module = int_to_ptr(atomic_load_i64(slot, 0, "acquire"))
+    slot = pcc_capi_cext_type_module_slot(offset)
+    if ptr_is_null(slot):
+        return null()
+    return int_to_ptr(atomic_load_i64(slot, 0, "acquire"))
+
+
+@c_abi_typed_export("PyType_GetModule", "ptr", ("ptr",))
+def PyType_GetModule(type_obj) -> c_ptr:
+    module = pcc_capi_type_module(type_obj)
     if ptr_is_null(module):
         _type_error(cstr("type has no associated module"))
-        return null()
     return module
 
 
@@ -308,30 +327,6 @@ def PyType_GetModuleState(type_obj) -> c_ptr:
     if ptr_is_null(module):
         return null()
     return PyModule_GetState(module)
-
-
-@c_abi_typed_export("PyType_GetModuleByDef", "ptr", ("ptr", "ptr"))
-def PyType_GetModuleByDef(type_obj, def_obj) -> c_ptr:
-    if ptr_is_null(type_obj) or ptr_is_null(def_obj):
-        _type_error(cstr("invalid type or module definition"))
-        return null()
-    guard: int = 0
-    while not ptr_is_null(type_obj) and guard < 64:
-        module = null()
-        version_tag: int = atomic_load_i32(type_obj, 392, "acquire")
-        if version_tag >= (PY_TYPE_CEXT_TAG_BASE):
-            offset = version_tag - (PY_TYPE_CEXT_TAG_BASE)
-            count: int = atomic_load_i32(global_addr("pcc_capi_cext_type_count"), 0, "acquire")
-            slot = pcc_capi_cext_type_module_slot(offset)
-            if offset >= 0 and offset < count and not ptr_is_null(slot):
-                module = int_to_ptr(atomic_load_i64(slot, 0, "acquire"))
-        node = pcc_capi_find_module_state(module)
-        if not ptr_is_null(node) and ptr_eq(load_ptr(node, 8), def_obj):
-            return module
-        type_obj = load_ptr(type_obj, (264))
-        guard += 1
-    _type_error(cstr("module definition not found in type MRO"))
-    return null()
 
 
 # --- module loader exec slots -----------------------------------------
@@ -365,6 +360,7 @@ def _parent_length(name) -> int:
 define_global_ptr_null("pcc_capi_module_spec_class")
 
 
+@c_abi_typed_export("pcc_capi_module_spec", "ptr", ("ptr", "ptr"))
 def _module_spec(name, path) -> c_ptr:
     """NEW object with the attributes of importlib's ModuleSpec that a
     module's Py_mod_create function reads."""
@@ -400,7 +396,7 @@ def _module_spec(name, path) -> c_ptr:
 def _module_create_function(def_obj) -> c_ptr:
     slot = load_ptr(def_obj, 64)  # m_slots
     while not ptr_is_null(slot) and load_i32(slot, 0) != 0:
-        if load_i32(slot, 0) == 1:  # Py_mod_create
+        if load_i32(slot, 0) == 1 or load_i32(slot, 0) == 84:  # Py_mod_create
             return load_ptr(slot, 8)
         slot = ptr_add(slot, 16)
     return null()
@@ -428,7 +424,7 @@ def pcc_capi_module_from_def(def_as_obj, name, path) -> c_ptr:
         spec = _module_spec(name, path)
         if ptr_is_null(spec):
             return null()
-        module = call_ptr2(create, spec, def_as_obj)
+        module = pcc_extension_call_ptr2(create, spec, def_as_obj)
         py_decref(spec)
         if ptr_is_null(module) and py_err_occurred() == 0:
             _system_error(cstr("creation of the module failed without setting an exception"))
@@ -440,20 +436,75 @@ def pcc_capi_module_from_def(def_as_obj, name, path) -> c_ptr:
     return _attach_definition(module, def_as_obj)
 
 
+def _exec_error(module, before, after) -> None:
+    """SystemError about a Py_mod_exec function, caused by the exception that
+    is set, if any. The text names the module as its repr does."""
+    pending = PyErr_GetRaisedException()
+    shown = PyObject_Repr(module)
+    parts = stack_alloc(24)
+    store_ptr(parts, 0, before)
+    store_ptr(parts, 8, cstr("the module"))
+    store_ptr(parts, 16, after)
+    if not ptr_is_null(shown):
+        store_ptr(parts, 8, PyUnicode_AsUTF8(shown))
+    PyErr_SetRaisedException(pending)
+    message = stack_alloc(1024)
+    pcc_capi_join_parts(message, parts, 3)
+    pcc_capi_system_error_from(message)
+    if not ptr_is_null(shown):
+        py_decref(shown)
+
+
+pcc_extension_lock_need = extern("pcc_extension_lock_need", (), c_void)
+PyErr_BadInternalCall = extern("PyErr_BadInternalCall", (), c_void)
+
+
+def _needs_lock(slot) -> int:
+    """Whether the module leaves out Py_mod_gil = Py_MOD_GIL_NOT_USED."""
+    while not ptr_is_null(slot) and load_i32(slot, 0) != 0:
+        if (load_i32(slot, 0) == 4 or load_i32(slot, 0) == 87) and ptr_to_int(load_ptr(slot, 8)) == 1:
+            return 0
+        slot = ptr_add(slot, 16)
+    return 1
+
+
+@c_abi_typed_export("PyUnstable_Module_SetGIL", "i32", ("ptr", "ptr"))
+def PyUnstable_Module_SetGIL(module, gil) -> int:
+    """For single-phase initialization, which has no slots."""
+    if ptr_is_null(module) or is_tagged_int(module) or load_i32(module, 8) != PY_TYPE_MODULE:
+        PyErr_BadInternalCall()
+        return -1
+    global_store_ptr("pcc_capi_module_without_gil", module if ptr_to_int(gil) == 1 else null())
+    return 0
+
+
+@c_abi_typed_export("pcc_capi_module_single_phase_done", "void", ("ptr",))
+def pcc_capi_module_single_phase_done(module) -> None:
+    if ptr_eq(global_load_ptr("pcc_capi_module_without_gil"), module) == 0:
+        pcc_extension_lock_need()
+    global_store_ptr("pcc_capi_module_without_gil", null())
+
+
 @c_abi_typed_export("pcc_capi_module_run_exec_slots", "i32", ("ptr", "ptr"))
 def pcc_capi_module_run_exec_slots(def_as_obj, module) -> int:
     if ptr_is_null(def_as_obj) or ptr_is_null(module):
         return -1
     slots = load_ptr(def_as_obj, 64)  # m_slots (m_doc is @40; see layout above)
+    if _needs_lock(slots) != 0:
+        pcc_extension_lock_need()
     slot = slots
     while not ptr_is_null(slot) and load_i32(slot, 0) != 0:
         slot_id: int = load_i32(slot, 0)
         value = load_ptr(slot, 8)
-        if slot_id == (2) and not ptr_is_null(value):  # Py_mod_exec
-            result = call_i64_ptr1(value, module)
+        if (slot_id == 2 or slot_id == 85) and not ptr_is_null(value):  # Py_mod_exec
+            result: int = pcc_extension_call_i32_ptr1(value, module)
+            if result != 0 and py_err_occurred() != 0:
+                return -1
             if result != 0:
-                if py_err_occurred() == 0:
-                    _system_error(cstr("module exec slot failed"))
+                _exec_error(module, cstr("execution of "), cstr(" failed without setting an exception"))
+                return -1
+            if py_err_occurred() != 0:
+                _exec_error(module, cstr("execution of module "), cstr(" raised unreported exception"))
                 return -1
         slot = ptr_add(slot, 16)  # sizeof(PyModuleDef_Slot)
     return 0
@@ -500,6 +551,8 @@ def pcc_capi_visit_extension_module_state_roots(visit, ctx) -> None:
         def_obj = load_ptr(node, 8)
         if not ptr_is_null(def_obj):
             m_traverse = load_ptr(def_obj, 72)  # PyModuleDef.m_traverse
+            if load_i64(def_obj, 48) > 0 and ptr_is_null(load_ptr(node, 16)):
+                m_traverse = null()  # The state of a module from slots is there once PyModule_Exec made it.
             if not ptr_is_null(m_traverse):
                 # traverse(module, pcc_capi_visit_module_state_ref, &visit_ctx)
                 visit_ctx = stack_alloc(16)

@@ -21,7 +21,7 @@ FILES={
         "pcc_gc_cycle_worker_shutdown":"11ff4c5dd0b8aa3815f22fffb80ea549e0c6d26eec057eff10ec6633c1a9dca7",
     },
     "py_obj.py":{
-        "_gc_maybe_auto_collect":"0a233ebea4f054e447ceb858feeb8dcd13e7df63d2cac86666450e9c0b477a96",
+        "_gc_maybe_auto_collect":"5312f59d9303b360a384314a33f169b10a1668ee7f572d8c342e738bf1b1a031",
     },
     "freestanding_runtime_high_substrate.py":{
         "pcc_py_gc_minor_graph_lock_depth":"7d3e9e37d32f9610f15091056c2a916e19e1ce581ad602549f2e311adda92906",

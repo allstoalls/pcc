@@ -129,7 +129,38 @@ def _reduce_by_value(obj):
     return copyreg._reconstructor, args
 
 
-def object_reduce(obj, proto):
+# The head of a C object: its count, its tag and flags, and its type.
+_HEAD_SIZE = 24
+_POINTER_SIZE = 8
+
+
+def _is_lossy(obj):
+    """Whether a C object holds more than its dict, its weak references and
+    its slots, which is all that a reduction without arguments keeps."""
+    cls = type(obj)
+    size = _HEAD_SIZE
+    if cls.__dictoffset__:
+        size += _POINTER_SIZE
+    if cls.__weakrefoffset__:
+        size += _POINTER_SIZE
+    size += _POINTER_SIZE * len(copyreg._slotnames(cls))
+    return cls.__itemsize__ != 0 or cls.__basicsize__ > size
+
+
+def native_reduce(obj, proto):
+    """object.__reduce_ex__(proto) of an instance of a C type that has no
+    reduction of its own."""
+    if not isinstance(proto, int):
+        proto = operator.index(proto)
+    if proto < 2:
+        return copyreg._reduce_ex(obj, proto)
+    if (not isinstance(obj, (list, dict)) and not _defines_getstate(type(obj)) and _is_lossy(obj)
+            and getattr(obj, "__getnewargs_ex__", None) is None and getattr(obj, "__getnewargs__", None) is None):
+        raise _cannot_pickle(obj)
+    return object_reduce(obj, proto, True)
+
+
+def object_reduce(obj, proto, native=False):
     """object.__reduce_ex__(proto) of an object whose class has no reduction
     of its own; object.__reduce__() is protocol 0."""
     if not isinstance(proto, int):
@@ -193,7 +224,7 @@ def object_reduce(obj, proto):
         else:
             args = _new_arguments(obj)
     if (args is None and not isinstance(obj, (list, dict))
-            and not _has_state(obj)):
+            and not native and not _has_state(obj)):
         raise _cannot_pickle(obj)
     # CPython reads the state before it asks for the items.
     state = object_state(obj)

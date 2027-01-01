@@ -28,9 +28,9 @@ PINS={'freestanding_gc_cycle_collector.py': {'_recheck_batch_mode': '2f81ae79655
                                '_buffer_get_close_roots': 'cbe08128bc2a83234fdb8a3fe1b1a763d122eec069b9c52c14cef65f6cfa57bc',
                                '_view_describe': 'f8457546a8c9a009ddb85d99462cf01677603e20ac8135c93f67ed7e5af10d87',
                                '_adopt_internal_view_lease': '7ed371220bd91f54e9f45e365f8ed929556103ca6045ef4f55b47cff181c3eee',
-                               'pcc_capi_exporter_view': 'c02e583e82640ee7ed7ba2e123efa135465455c31bd0337acb431c1101de73f4',
+                               'pcc_capi_exporter_view': 'a5383570b5e78d368a3763b07bfbc550b79bbf70adc5188e230799cc01ad8a92', '_view_of_record': 'e337772426b277e1a8167e5b9c5d3b90fe9a5376bad0c565ae4427bb3e6ce39f',
                                'pcc_capi_managed_buffer_take': '1e3c295ddef1f625803c9af535a9843209c405ad320ec299b550c27645797240'},
- 'py_capi_misc_runtime.py': {'PyBuffer_Release': '5410e012e3ea33bd19021027aeb1aae58fe5f75b94d598a23d9921917e36ee6f'}}
+ 'py_capi_misc_runtime.py': {'PyBuffer_Release': 'b82ff7852a35740630902d57197e41f1672fb9b71795aef9165ba4fd76ac3713'}}
 
 def translate(root=ROOT):
     root=Path(root)

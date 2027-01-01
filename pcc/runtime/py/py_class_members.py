@@ -1728,6 +1728,24 @@ def _slot_of_later_base(cls, index: int, name) -> int:
     return 0
 
 
+def _c_object_state(slots: c_ptr) -> c_ptr:
+    """NEW state of the instance of a C type in ``slots``: its ``__dict__``
+    with the ``__slots__`` of its Python classes, or None."""
+    result = _reduction_call(cstr("object_getstate"), slots, 1)
+    if ptr_is_null(result) == 0 or py_err_occurred() != 0:
+        return result
+    # A program without pickle: only the dict.
+    result = py_obj_getattr_maybe(load_ptr(slots, 0), cstr("__dict__"))
+    if ptr_is_null(result) != 0:
+        if py_err_occurred() != 0:
+            return null()
+        return _object_new_ref(global_load_ptr("py_None"))
+    if py_dict_len(result) == 0:
+        py_decref(result)
+        result = _object_new_ref(global_load_ptr("py_None"))
+    return result
+
+
 def _object_getstate_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     # object_getstate_default: the instance dict, None for an empty or missing
     # one; with bound __slots__ a pair of that and the dict of the slots.
@@ -1737,7 +1755,9 @@ def _object_getstate_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
     if _object_call_check(slots, cstr("__getstate__"), 1, 0) == 0:
         receiver = load_ptr(slots, 0)
         cls = _object_receiver_class(receiver)
-        if ptr_is_null(cls) == 0 and (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) != 0:
+        if _is_c_object(receiver) != 0:
+            result = _c_object_state(slots)
+        elif ptr_is_null(cls) == 0 and (load_i32(cls, PYOBJECTHEADER_FLAGS_OFFSET) & PY_FLAG_CLASS_SLOTS_ONLY) != 0:
             result = _object_new_ref(global_load_ptr("py_None"))
         else:
             result = py_obj_vars(receiver)
@@ -1836,10 +1856,18 @@ def _object_reduce_ex_entry(captures: c_ptr, args: c_ptr) -> c_ptr:
             if ptr_is_null(method) == 0:
                 py_decref(method)
         elif overridden == 0 and _is_c_object(receiver) != 0:
-            _object_type_error(cstr("cannot pickle '"), load_ptr(pcc_capi_cext_type_for_object(receiver), 32),
-                               cstr("' object"))
+            protocol = _object_call_arg(slots, 0)
+            if ptr_is_null(protocol) == 0:
+                operands = stack_alloc(2 * C_POINTER_SIZE)
+                store_ptr(operands, 0, receiver)
+                store_ptr(operands, C_POINTER_SIZE, protocol)
+                result = _reduction_call(cstr("native_reduce"), operands, 2)
+                py_decref(protocol)
         elif overridden == 0:
             result = _object_reduction(args, slots, _object_call_arg(slots, 0), cstr("object.__reduce_ex__()"))
+        if overridden == 0 and ptr_is_null(result) != 0 and py_err_occurred() == 0:
+            _object_type_error(cstr("cannot pickle '"), load_ptr(pcc_capi_cext_type_for_object(receiver), 32),
+                               cstr("' object"))
     _object_call_release(slots)
     return result
 

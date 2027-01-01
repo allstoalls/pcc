@@ -616,6 +616,46 @@
       "id": "library.decimal",
       "title": "Standard library: decimal",
       "url": "https://docs.python.org/3.15/library/decimal.html"
+    },
+    {
+      "id": "capi.slots",
+      "title": "Python/C API: slots and type specifications",
+      "url": "https://docs.python.org/3.15/c-api/type.html#c.PyType_FromSlots"
+    },
+    {
+      "id": "capi.critical-sections",
+      "title": "Python/C API: critical sections",
+      "url": "https://docs.python.org/3.15/c-api/synchronization.html#python-critical-section-api"
+    },
+    {
+      "id": "capi.gil",
+      "title": "Python/C API: the global interpreter lock and extension modules",
+      "url": "https://docs.python.org/3.15/c-api/module.html#c.Py_mod_gil"
+    },
+    {
+      "id": "capi.memoryview",
+      "title": "Python/C API: MemoryView objects",
+      "url": "https://docs.python.org/3.15/c-api/memoryview.html"
+    },
+    {
+      "id": "capi.long-export",
+      "title": "Python/C API: export and native bytes of integers",
+      "url": "https://docs.python.org/3.15/c-api/long.html#export-api"
+    },
+    {
+      "id": "capi.errors",
+      "title": "Python/C API: exception handling",
+      "url": "https://docs.python.org/3.15/c-api/exceptions.html"
+    },
+    {
+      "id": "capi.recursion",
+      "title": "Python/C API: recursion control",
+      "url": "https://docs.python.org/3.15/c-api/exceptions.html#recursion-control"
+    },
+    {
+      "id": "capi.types",
+      "title": "Python/C API: type objects",
+      "url": "https://docs.python.org/3.15/c-api/type.html"
     }
   ],
   "features": [
@@ -5615,6 +5655,242 @@
           {
             "path": "pcc/stdlib/decimal.py",
             "sha256": "e3a0b870879a49f64625ba26455edef272f800f1ed668d6110aa5593daa6ebc0"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-slots",
+      "title": "Types and modules made from slots, and the stable ABI of 3.15",
+      "chapter_ids": [
+        "capi.slots"
+      ],
+      "scope": "PyType_FromSlots, PyModule_FromSlotsAndSpec, PyModExport_*, PyModule_Exec, tokens, PyType_GetSlot and the functions that the stable ABI of 3.15 adds. No C type derives from list, dict or int; Py_tp_vectorcall is ignored for calls of the type.",
+      "tests": [
+        "tests/python/test_capi_slots.py::test_cpython_reference",
+        "tests/python/test_capi_slots.py::test_owned_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:a24cd75ed1d6b5820d19eb74a67af1e2a0598fe97871cab0709024a93b847678",
+        "sources": [
+          {
+            "path": "pcc/include/python/Python.h",
+            "sha256": "7a67062b0c4c3388557125a888361e7181ea1d015fe306a587c4ad2312844a61"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_slots_runtime.py",
+            "sha256": "ff96bc8b7c67221a1c22c5c8aff9aa3621a94ba4205838a0cae1913cfa9ec82a"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_stable_runtime.py",
+            "sha256": "246cc0d33b59aa184f294fb1fa8aa7b1997b3b9dfbecd7a179fecdb465828e27"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "bac0180df9abaafb15d086ab28b88840db5d62f7a3bcf2616ad73b70145d2706"
+          },
+          {
+            "path": "pcc/runtime/py/py_extension_loader_runtime.py",
+            "sha256": "aa81494d8192d55f9b2926823d59e45dab0495986ca5225be263d9dd5c40a1fc"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-critical-sections",
+      "title": "Critical sections",
+      "chapter_ids": [
+        "capi.critical-sections"
+      ],
+      "scope": "Py_BEGIN_CRITICAL_SECTION and its variants exclude each other per object, give the object up while the thread waits, and take it again.",
+      "tests": [
+        "tests/python/test_capi_critical_sections.py::test_cpython_reference",
+        "tests/python/test_capi_critical_sections.py::test_owned_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:80883f01d3c015df02b967b89d71ef24a2e11601f7275c98bb80fed54d1a4d6e",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_critical_section_runtime.py",
+            "sha256": "d2be3895506f0b5dd7f7612015e8da6cc4c87a580eb3ec250b3c6e48045401c1"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-extension-lock",
+      "title": "Extensions that rely on the global interpreter lock",
+      "chapter_ids": [
+        "capi.gil"
+      ],
+      "scope": "The C code of extension modules that do not declare Py_MOD_GIL_NOT_USED runs in one thread at a time. The lock is given up in Py_BEGIN_ALLOW_THREADS, in waits of the runtime and on request.",
+      "tests": [
+        "tests/python/test_capi_extension_lock.py::test_cpython_reference",
+        "tests/python/test_capi_extension_lock.py::test_owned_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:fb846103a92ab2668c252959f06c04962d2b3afcb7163728477c06cef0b99db8",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/freestanding_extension_lock.py",
+            "sha256": "ce0351c74b9eb446a1a1dc23adff59769d1299b0472ce9c53d19b38b532853e7"
+          },
+          {
+            "path": "pcc/runtime/py/freestanding_thread_kernel_pthread.py",
+            "sha256": "21b3d83da743b0fe023ac21e141446bd6e2baab4f1d6c3f3cd38e36536fb2dd8"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_entry_runtime.py",
+            "sha256": "c4bf29d6c8e209fa1fe2f507bd929521851b54a1469b6f3172182fc2a3cc3a47"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_method_entry.py",
+            "sha256": "d1098f45b282dad79333e5611225acfa727c67ebba098c14121091337442ed54"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-integer-layout",
+      "title": "Integers in native layouts",
+      "chapter_ids": [
+        "capi.long-export"
+      ],
+      "scope": "PyLong_Export, PyLongWriter, PyLong_AsNativeBytes, PyLong_FromNativeBytes and PyLong_GetNativeLayout with pcc's 32-bit digits.",
+      "tests": [
+        "tests/python/test_capi_integer_layout.py::test_cpython_reference",
+        "tests/python/test_capi_integer_layout.py::test_owned_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:65d90d2079ad0f4c0d1642bf6429468eb3836bb5feac292c244f9c469c96b2ec",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_long_runtime.py",
+            "sha256": "cbc812720a4c9c3682ae60d0b1ce08c9f5447a3db612515bc601ad84c4e7dc42"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-memory-views",
+      "title": "Memory views of memory that C owns",
+      "chapter_ids": [
+        "capi.memoryview"
+      ],
+      "scope": "PyMemoryView_FromMemory and PyMemoryView_FromBuffer show the memory itself.",
+      "tests": [
+        "tests/python/test_capi_memory_views.py::test_cpython_reference",
+        "tests/python/test_capi_memory_views.py::test_owned_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:c3afb77411004b9a7c26eb9fd068ccd65e07191aeb0e1598bc464927777571bc",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_buffer_runtime.py",
+            "sha256": "0aad73262e5315ab349249a2725f2b05d027a62a291c6b47b8f4f7c7445e79c6"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-error-results",
+      "title": "Results of C-API functions after an error",
+      "chapter_ids": [
+        "capi.errors",
+        "capi.recursion"
+      ],
+      "scope": "Object, sequence, number, iterator and thread functions return the documented error value and raise CPython's exception for a wrong argument. Recursion through extension code ends with RecursionError.",
+      "tests": [
+        "tests/python/test_capi_results_after_errors.py::test_cpython_reference",
+        "tests/python/test_capi_results_after_errors.py::test_owned_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:b7545620b8d2acb954c1a7210f281f1819bd18d85a45e60d4c3e111277e81564",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_method_call_runtime.py",
+            "sha256": "42e684c65dd03de825c44b2606c72e57fb23026a0e89ba7155546e7ec6257397"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_numeric_runtime.py",
+            "sha256": "67cbd5d7591d85336d257a65ab8d14803b43ff56156aa8ef69521f3d7046873d"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_object_runtime.py",
+            "sha256": "aa945ac84dd31cc9b92204158e4ec45a7f2c5b439ecd6433a64ee3a532016cb2"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_sequence_runtime.py",
+            "sha256": "25b1194680c2e9d7d04c4af39385540ea2ca8fc3c47de6fded635ce2e37e59b7"
+          },
+          {
+            "path": "pcc/runtime/py/py_iter_hint.py",
+            "sha256": "e5046487692a5845d8380570f0ac11e1978f4a83f4e71db6b70fcedc81551ebd"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.capi-native-subclasses",
+      "title": "Python classes that derive from extension types",
+      "chapter_ids": [
+        "capi.types"
+      ],
+      "scope": "Instance dictionaries, __slots__, __new__, pickling, copying, dir() and generic attribute functions of Python subclasses of extension types, and of extension types over Python classes.",
+      "tests": [
+        "tests/python/test_capi_native_subclasses.py::test_cpython_reference",
+        "tests/python/test_capi_native_subclasses.py::test_owned_extension"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:c00856c418cade52c3da080b476e105537992ed0cccfd3cf34cc70707b01bfbc",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_capi_cext_runtime.py",
+            "sha256": "a9f8988de2a26437aea36c1b4e698018696026ca21bedb4f973bc003e9c3b042"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_slot_wrapper_runtime.py",
+            "sha256": "9d09c11405466381de3fdcb3d73ea4a46c200534b8b21fcff2d0ae0559aa6097"
+          },
+          {
+            "path": "pcc/runtime/py/py_capi_type_runtime.py",
+            "sha256": "bac0180df9abaafb15d086ab28b88840db5d62f7a3bcf2616ad73b70145d2706"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_members.py",
+            "sha256": "a431d64fd37a4b6e8dea0058300b9863baca73ad13b9f619d0f1265097779ad6"
+          },
+          {
+            "path": "pcc/stdlib/_pcc_reduce.py",
+            "sha256": "7ae08fe5fa8f00fe114a553c4a642f480a321d7a936d1eded3699564c7772658"
           }
         ]
       },

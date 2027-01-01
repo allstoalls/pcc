@@ -31,7 +31,6 @@ from pcc.unsafe import (
     atomic_rmw_i64,
     call_i32_ptr1,
     call_i64_ptr_i64_i64_ptr,
-    call_void_ptr2,
     cstr,
     darwin_libsystem_symbol,
     define_global_i32,
@@ -56,6 +55,8 @@ from pcc.unsafe import (
     store_i8,
     store_ptr,
 )
+
+pcc_extension_call_void_ptr2 = extern("pcc_extension_call_void_ptr2", (c_ptr, c_ptr, c_ptr), c_void)
 
 py_decref = extern("py_decref", (c_ptr,), c_void)
 py_incref = extern("py_incref", (c_ptr,), c_void)
@@ -258,7 +259,7 @@ def PyBuffer_Release(view) -> None:
         # or free it, even when the exporter has no release callback.
         release = PyType_GetSlot(type_obj, 2)  # Py_bf_releasebuffer
         if not ptr_is_null(release):
-            call_void_ptr2(release, obj, view)
+            pcc_extension_call_void_ptr2(release, obj, view)
         store_ptr(view, 8, null())
         py_decref(obj)
         return

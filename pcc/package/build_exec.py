@@ -1242,7 +1242,7 @@ def _execute_owned_build_actions(
             diagnose("PCC-PKG-BUILD-COMMANDS-MISSING", "owned extension has no compile actions")
         else:
             # Preserve the ABI-tagged basename through staging. The native
-            # linker uses it to require PyInit_<module> and the verified C API.
+            # linker uses it to require the module's entry and the verified C API.
             argv = ["--backend=self", "--target=arm64-apple-darwin", "--emit-shared", str(extension)]
             argv.extend("--link-arg=" + path for path in objects[1:])
             argv.append(objects[0])

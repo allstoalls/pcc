@@ -17,6 +17,10 @@ RUNTIME = (
     Path(__file__).resolve().parents[2]
     / "pcc/runtime/py/py_capi_module_state_runtime.py"
 )
+# The functions that read a record's definition as a token.
+TOKENS = RUNTIME.with_name("py_capi_slots_runtime.py")
+TOKEN_READERS = ("pcc_capi_module_definition", "_module_token", "PyType_GetModuleByToken_DuringGC",
+                 "PyType_GetModuleByDef")
 
 
 class _Block:
@@ -29,7 +33,7 @@ class _Block:
 class _Memory:
     def __init__(self):
         self.head = _Block(8)
-        self.globals = {"pcc_capi_module_states": self.head}
+        self.globals = {"pcc_capi_module_states": self.head, "pcc_capi_slots_module_marker": object()}
         self.allocations = []
         self.fail_allocation = None
         self.freed = []
@@ -60,6 +64,9 @@ class _Memory:
             PyMem_Calloc=self.calloc,
             PyMem_Free=self.free,
             PyErr_NoMemory=lambda: self.errors.append("NoMemory"),
+            py_err_occurred=lambda: len(self.errors),
+            pcc_capi_is_type_object=lambda obj: 1,
+            pcc_capi_type_mro_at=lambda type_obj, index: type_obj if index == 0 else None,
             # One collector (item 2 (d)): a registered module is neither
             # queried for stability nor pinned, so neither name is provided.
             pcc_runtime_module_class=lambda: self.module_class,
@@ -76,8 +83,9 @@ class _Memory:
             PY_TYPE_CEXT_TAG_BASE=1000,
         )
         # Execute the real function bodies, not a copied registry algorithm.
-        tree = ast.parse(RUNTIME.read_text(), filename=str(RUNTIME))
-        functions = [node for node in tree.body if isinstance(node, ast.FunctionDef)]
+        functions = [node for node in ast.parse(RUNTIME.read_text()).body if isinstance(node, ast.FunctionDef)]
+        functions += [node for node in ast.parse(TOKENS.read_text()).body
+                      if isinstance(node, ast.FunctionDef) and node.name in TOKEN_READERS]
         for node in functions:
             node.decorator_list = []
         code = ast.Module(
