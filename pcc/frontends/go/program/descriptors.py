@@ -412,3 +412,77 @@ def _stub(writer, type):
     writer.emit("call void " + writer.module.external(mangled("reflect.calledstub")) + "(ptr %context, ptr "
                 + memory[1] + ")")
     writer.give_back(wanted, [writer.read(place, one) for place, one in zip(results, type.results)], out)
+
+
+# Calls for function types that the program makes while it runs (`reflect.FuncOf`). Go code puts the arguments where
+# the machine's rules want them; these functions only move a block of memory to registers and back. The block: eight
+# whole numbers, eight floating-point numbers, six words of results, then what goes to the stack.
+
+_LAST = 48  # Words on the stack before the address of the closure, at most.
+_STACKS = 0, 16, 128  # Words that a call can put on the stack.
+_ANSWERS = (("i64",) * 2, ("double",) * 4, ("i32",) * 5, ("i64",) * 3, ("i64",) * 4, ("i64",) * 5, ("i64",) * 6)
+
+
+def _place(lines, name, offset, base="%block"):
+    lines.append("  %s = getelementptr i8, ptr %s, i64 %d" % (name, base, offset))
+
+
+def _answer(parts):
+    return "{ " + ", ".join(parts) + " }"
+
+
+def any_calls(writer):
+    """A table of functions `(code, block)`: for results in registers of each kind and for results in memory, each for
+    some numbers of words on the stack."""
+    module, rows = writer.module, []
+    for kind, answer in enumerate((*_ANSWERS[:2], _ANSWERS[-1])):
+        for words in _STACKS:
+            name, lines, given = "call.any.%d.%d" % (kind, words), [], []
+            for at in range(16 + words):
+                type = "double" if 8 <= at < 16 else "i64"
+                _place(lines, "%%p%d" % at, 8 * (at if at < 16 else at + 6))
+                lines.append("  %%v%d = load %s, ptr %%p%d" % (at, type, at))
+                given.append("%s %%v%d" % (type, at))
+            lines.append("  %%r = call %s %%code(%s)" % (_answer(answer), ", ".join(given)))
+            for at, type in enumerate(answer):
+                _place(lines, "%%q%d" % at, 128 + 8 * at)
+                lines.append("  %%r%d = extractvalue %s %%r, %d" % (at, _answer(answer), at))
+                lines.append("  store %s %%r%d, ptr %%q%d" % (type, at, at))
+            module.functions.append("\n".join([
+                "define internal void @" + name + "(ptr %code, ptr %block) {", "entry:", *lines, "  ret void", "}"]))
+            rows.append("ptr @" + name)
+    return module.constant("call.any", lambda: "[%d x ptr] [%s], align 8" % (len(rows), ", ".join(rows)))
+
+
+def any_stubs(writer):
+    """A table of functions that give their arguments to `reflect.calledany`: for each way of results, one for each
+    place where the address of the closure can be, because it comes after all arguments."""
+    module, rows = writer.module, []
+    called = writer.module_code(writer.program.packages["reflect"].names["calledany"].instance())
+    module.declared.setdefault("llvm.frameaddress.p0", "declare ptr @llvm.frameaddress.p0(i32)")
+    inputs = ["i64 %%v%d" % at for at in range(8)] + ["double %%v%d" % at for at in range(8, 16)]
+    for kind, answer in enumerate(_ANSWERS):
+        for place in range(8 + _LAST):
+            name = "stub.any.%d.%d" % (kind, place)
+            lines = ["  %block = alloca [22 x i64], align 8", "  %frame = call ptr @llvm.frameaddress.p0(i32 0)"]
+            _place(lines, "%stack", 16, "%frame")
+            for at in range(16):
+                _place(lines, "%%p%d" % at, 8 * at)
+                lines.append("  store %s %%v%d, ptr %%p%d" % ("i64" if at < 8 else "double", at, at))
+            if place < 8:
+                lines.append("  %%context = inttoptr i64 %%v%d to ptr" % place)
+            else:
+                _place(lines, "%place", 8 * (place - 8), "%stack")
+                lines.append("  %context = load ptr, ptr %place")
+            lines.append("  call void " + called + "(ptr %context, ptr %block, ptr %stack)")
+            made, offset = "undef", 128
+            for at, type in enumerate(answer):
+                _place(lines, "%%q%d" % at, offset)
+                lines.append("  %%r%d = load %s, ptr %%q%d" % (at, type, at))
+                lines.append("  %%m%d = insertvalue %s %s, %s %%r%d, %d" % (at, _answer(answer), made, type, at, at))
+                made, offset = "%%m%d" % at, offset + (4 if type == "i32" else 8)
+            module.functions.append("\n".join([
+                "define internal " + _answer(answer) + " @" + name + "(" + ", ".join(inputs) + ") {", "entry:", *lines,
+                "  ret " + _answer(answer) + " " + made, "}"]))
+            rows.append("ptr @" + name)
+    return module.constant("stub.any", lambda: "[%d x ptr] [%s], align 8" % (len(rows), ", ".join(rows)))

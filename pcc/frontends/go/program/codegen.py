@@ -29,6 +29,13 @@ def function_symbol(function):
     return function.name + (".func" + ".".join(reversed(numbers)) if numbers else "")
 
 
+# Functions for threads that do not run the program now: the clock, and those around a system call.
+_QUIET = frozenset(("syscall.rawsyscalln", "syscall.syscalln")) | frozenset("runtime." + name for name in (
+    "argument", "callc", "clock", "handover", "laneof", "lanestart", "lanewait", "lasterror", "leave", "locklanes", "mmap",
+    "nanotime1", "newlane", "overtake", "protect", "sigaltstack", "sigprocmask", "takelane", "thisthread", "unlocklanes",
+    "wakepoller"))
+
+
 class Body(Operations):
     def __init__(self, module):
         super().__init__(module)
@@ -48,7 +55,9 @@ class Body(Operations):
         self.function, self.pos = function, function.pos
         self.package = function.checker.package.path
         file = self.file = function.checker.file
-        self.module.functions_of_go.append((name, function_symbol(function), file.path, file.line(function.pos)))
+        symbol = function_symbol(function)
+        self.quiet = symbol in _QUIET
+        self.module.functions_of_go.append((name, symbol, file.path, file.line(function.pos)))
         parameters = [one.type for one in function.parameters]
         wanted = self.result_shape = shape(parameters, [one.type for one in function.results])
         self.polls = self.package != "runtime" and not self.package.startswith("internal/")
@@ -510,20 +519,19 @@ class Body(Operations):
             self.jump(again)
         self.start(done)
 
-    def round_value(self, place, type, value):
-        """Give a variable of a loop, or what stands in its place, the value of this round."""
-        if place is None:
-            return
-        if isinstance(place, objects.Local):
-            if scalars(type) is None:
-                value = self.held(type, value)
-            self.declare(place, value)
-            return
-        target, e = place
-        known = self.target(target)
-        before, self.parts = self.parts, [value]
-        self.put(target, known, self.value(e))
-        self.parts = before
+    def round_values(self, places, types, values):
+        """Give the variables of a loop, or what stands in their place, the values of this round. What the places name is
+        found before any of them changes."""
+        known = [self.target(place[0]) if isinstance(place, tuple) else None for place in places]
+        if known[0] is not None and places[-1] is not None:
+            values = [self.held(type, value) for type, value in zip(types, values)]
+        for place, type, where, value in zip(places, types, known, values):
+            if isinstance(place, objects.Local):
+                self.declare(place, self.held(type, value) if scalars(type) is None else value)
+            elif place is not None:
+                before, self.parts = self.parts, [value]
+                self.put(place[0], where, self.value(place[1]))
+                self.parts = before
 
     def range_statement(self, kind, x, places, types, body, target):
         key, second = places
@@ -555,13 +563,11 @@ class Body(Operations):
             self.range_channel(x, key, types[0], body, target)
 
     def range_elements(self, address, length, element, places, body, target):
-        key, second = places
         size = t.size(element)
 
         def start(number):
-            self.round_value(key, t.INT, [number])
-            if second is not None:
-                self.round_value(second, element, self.read(self.element(address, number, size), element))
+            value = None if places[1] is None else self.read(self.element(address, number, size), element)
+            self.round_values(places, (t.INT, element), ([number], value))
 
         self.loop(length, start, body, target)
 
@@ -578,7 +584,7 @@ class Body(Operations):
         self.choose(self.give("i1", "icmp " + ("s" if signed else "u") + "lt " + part[0] + " " + number[1] + ", "
                               + part[1]), inside, done)
         self.start(inside)
-        self.round_value(key, type, [number])
+        self.round_values([key], [type], [[number]])
         self.block(body)
         self.start(following)
         if self.live:
@@ -590,7 +596,6 @@ class Body(Operations):
         self.start(done)
 
     def range_string(self, x, places, body, target):
-        key, second = places
         address, length = self.value(x)
         slot, after = self.room("i64")[1], self.room("i64")[1]
         self.emit("store i64 0, ptr " + slot)
@@ -616,9 +621,8 @@ class Body(Operations):
         self.emit("store i64 " + found[1][0][1] + ", ptr " + after)
         self.jump(ready)
         self.start(ready)
-        self.round_value(key, t.INT, [number])
-        if second is not None:
-            self.round_value(second, t.INT32, [self.give("i32", "load i32, ptr " + rune)])
+        value = None if places[1] is None else [self.give("i32", "load i32, ptr " + rune)]
+        self.round_values(places, (t.INT, t.INT32), ([number], value))
         self.block(body)
         self.start(following)
         if self.live:
@@ -640,13 +644,11 @@ class Body(Operations):
         self.choose(self.give("i1", "icmp eq ptr " + key[1] + ", null"), done, inside)
         self.start(inside)
         mark = len(self.used)
+        value = None
         if places[1] is not None:
             element = self.read_part(self.add(place, 8), "ptr")
             value = self.held(types[1], self.read(element, types[1]))
-        if places[0] is not None:
-            self.round_value(places[0], types[0], self.read(key, types[0]))
-        if places[1] is not None:
-            self.round_value(places[1], types[1], value)
+        self.round_values(places, types, (None if places[0] is None else self.read(key, types[0]), value))
         self.release(mark)
         self.block(body)
         self.start(following)
@@ -665,7 +667,7 @@ class Body(Operations):
         found = self.runtime("chanrecv2", [channel], [place])[0][0]
         self.choose(found, inside, done)
         self.start(inside)
-        self.round_value(key, type, self.read(place, type))
+        self.round_values([key], [type], [self.read(place, type)])
         self.block(body)
         self.jump(again)
         self.start(done)
@@ -833,9 +835,7 @@ class Body(Operations):
             self.start(labels[at])
             if case[0] == "receive" and self.live:
                 type = case[1].type.underlying.element
-                first, second = case[3]
-                self.round_value(first, type, self.read(prepared[at][1], type))
-                self.round_value(second, t.BOOL, received)
+                self.round_values(case[3], (type, t.BOOL), (self.read(prepared[at][1], type), received))
             self.block(body)
             self.jump(done)
         self.start(done)

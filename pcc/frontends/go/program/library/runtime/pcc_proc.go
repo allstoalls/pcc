@@ -1,4 +1,4 @@
-// The goroutines of a program that pcc compiled. One thread runs all of them, each on a stack of its own. A
+// The goroutines of a program that pcc compiled. One thread at a time runs them, each on a stack of its own. A
 // goroutine that waits keeps its registers in the frame of switchto, which has a landing (pcc.ir.unwinding).
 
 package runtime
@@ -24,6 +24,11 @@ type routine struct {
 	next    *routine
 	bottom  uintptr // The frame where its calls begin.
 	faultlr uintptr // The return address in the register when a fault came.
+
+	// Its system call: what it was, which one took long, what it gave, and the thread. See syscall_syscalln.
+	call, slow, answer, failure uintptr
+	lane                        *lane
+	quick                       bool
 }
 
 const (
@@ -164,7 +169,10 @@ func findready() *routine {
 	}
 	for {
 		takesignals()
+		takecomebacks()
+		ownM.locks++ // The functions of timers run on the stack of a goroutine that waits.
 		_, until, _ := ownP.timers.check(0, nil)
+		ownM.locks--
 		if r := popready(); r != nil {
 			return r
 		}
@@ -179,7 +187,7 @@ func findready() *routine {
 		if !netpollinited() {
 			netpollGenericInit()
 		}
-		if delay < 0 && !netpollAnyWaiters() && !signalwait && finalroutine == nil {
+		if delay < 0 && outside == 0 && !netpollAnyWaiters() && !signalwait && finalroutine == nil {
 			fatalsleep()
 		}
 		takelist(delay)
@@ -324,6 +332,7 @@ func clock() {
 	for {
 		callc(abi.FuncPCABI0(libc_nanosleep_trampoline), uintptr(unsafe.Pointer(&clockPause)), 0, 0, 0, 0, 0)
 		preempt = 1
+		overtake()
 	}
 }
 
@@ -403,6 +412,7 @@ func start(c int32, v **byte) {
 	parseRuntimeDebugVars(gogetenv("GODEBUG"))
 	setTraceback(gogetenv("GOTRACEBACK"))
 	traceback_env = traceback_cache
+	holderid = thisthread()
 	signalstart()
 	startclock()
 	r := newroutine(main, mainBytes)

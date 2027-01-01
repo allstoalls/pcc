@@ -17,11 +17,7 @@ func adapters(t *funcType) *[3]unsafe.Pointer {
 	if t.TFlag&abi.TFlagUncommon != 0 {
 		at += unsafe.Sizeof(uncommonType{})
 	}
-	found := (*[3]unsafe.Pointer)(add(unsafe.Pointer(t), at, "the compiler puts them there"))
-	if found[0] == nil {
-		panic("reflect: pcc has no calls for the type " + stringFor(&t.Type))
-	}
-	return found
+	return (*[3]unsafe.Pointer)(add(unsafe.Pointer(t), at, "the compiler puts them there"))
 }
 
 func (v Value) call(op string, in []Value) []Value {
@@ -99,7 +95,11 @@ func (v Value) call(op string, in []Value) []Value {
 	if method {
 		way = adapters(t)[1]
 	}
-	calladapter(way, *(*unsafe.Pointer)(fn), context, unsafe.Pointer(&memory[0]))
+	if way == nil {
+		callany(t, *(*unsafe.Pointer)(fn), context, memory, method)
+	} else {
+		calladapter(way, *(*unsafe.Pointer)(fn), context, unsafe.Pointer(&memory[0]))
+	}
 	for i := range out {
 		out[i] = held(t.Out(i), memory[len(in)+i])
 	}
@@ -124,7 +124,11 @@ type madefunc struct {
 }
 
 func made(t *funcType, fn func([]Value) []Value, f flag) Value {
-	return Value{&t.Type, unsafe.Pointer(&madefunc{adapters(t)[2], t, fn}), f | flag(Func)}
+	code := adapters(t)[2]
+	if code == nil {
+		code = anystub(t)
+	}
+	return Value{&t.Type, unsafe.Pointer(&madefunc{code, t, fn}), f | flag(Func)}
 }
 
 func MakeFunc(typ Type, fn func(args []Value) (results []Value)) Value {

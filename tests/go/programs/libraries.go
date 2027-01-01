@@ -26,6 +26,7 @@ import (
 	"unicode/utf8"
 	"crypto/sha256"
 	"crypto/md5"
+	"crypto/sha1"
 	"crypto/hmac"
 	"hash/crc32"
 	"container/heap"
@@ -108,7 +109,7 @@ func main() {
 		fmt.Print(sc.Text(), ";")
 	}
 	fmt.Println(unicode.IsUpper('Ä'), utf8.RuneCountInString("héé"))
-	fmt.Printf("%x\n%x\n", sha256.Sum256([]byte("abc")), md5.Sum([]byte("abc")))
+	fmt.Printf("%x\n%x\n%x\n", sha256.Sum256([]byte("abc")), md5.Sum([]byte("abc")), sha1.Sum([]byte("abc")))
 	h := hmac.New(sha256.New, []byte("key"))
 	h.Write([]byte("msg"))
 	fmt.Println(hex.EncodeToString(h.Sum(nil)), crc32.ChecksumIEEE([]byte("hello")), base64.StdEncoding.EncodeToString([]byte("hello?")))

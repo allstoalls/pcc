@@ -580,7 +580,7 @@ class Statements:
                         targets.append(self.function.declare(one.name, type, one.pos))
                     else:
                         place = self.target(one)
-                        part = E("part", type, one.pos, len(targets))
+                        part = E("part", type, one.pos, 0)
                         targets.append((place, checker.assign(part, place.type, clause)))
                 case = ("receive", found.x, found.type, targets + [None] * (2 - len(targets)))
             body = first + self.block(clause.body)

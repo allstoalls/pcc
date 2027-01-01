@@ -9,6 +9,11 @@ Each file in `programs` is one program:
 * network: TCP, HTTP, other programs, signals;
 * details: several values for a predeclared function, packages of names in reflect, calls of nil functions;
 * methods: type parameters of methods;
+* places: what an assignment, a range clause and a select case change;
+* profiles: of the processor, the heap and the goroutines;
+* functypes: calls of functions whose type the program makes while it runs;
+* blocking: system calls that wait while other goroutines go on;
+* callbacks: collections that happen while the functions of timers run;
 * traces: who called whom, with file and line, and a panic that ends the program.
 """
 import re
@@ -29,7 +34,8 @@ def both(tmp_path, name):
 
 
 @needs_library
-@pytest.mark.parametrize("name", ("language", "goroutines", "formatting", "libraries", "network", "details", "methods"))
+@pytest.mark.parametrize("name", ("language", "goroutines", "formatting", "libraries", "network", "details", "methods", "places",
+                                  "profiles", "functypes", "blocking", "callbacks"))
 def test_program_does_what_go_makes_of_it(tmp_path, name):
     made, expected = both(tmp_path, name)
     assert (made.returncode, made.stdout, made.stderr) == (expected.returncode, expected.stdout, expected.stderr)
@@ -74,6 +80,49 @@ def test_addresses_of_system_functions_in_variables(tmp_path):
     assert (made.returncode, made.stderr) == (0, "23\n")
     expected = sources.run(sources.reference(tmp_path, "-ldflags=-checklinkname=0"))
     assert (expected.returncode, expected.stderr) == (0, "23\n")
+
+
+EMBEDDING = {
+    "main.go": """package main
+
+import (
+	"embed"
+	"fmt"
+
+	"program/one"
+	"program/two"
+)
+
+//go:embed data/text
+var text string
+
+//go:embed data/text
+var raw []byte
+
+var (
+	//go:embed data
+	all embed.FS
+	// A word about the file.
+	//go:embed data/text
+	again string
+)
+
+func main() {
+	found, err := all.ReadDir("data")
+	fmt.Print(text, string(raw), again, len(found), found[0].Name(), err, one.Text, two.Text)
+}
+""",
+    "data/text": "some text\n",
+    **{name + "/" + file: text for name in ("one", "two") for file, text in (
+        ("file.go", "package " + name + "\n\nimport _ \"embed\"\n\n//go:embed text\nvar Text string\n"), ("text", name))},
+}
+
+
+@needs_library
+def test_files_of_a_directory_inside_the_program(tmp_path):
+    made = sources.run(sources.compiled(tmp_path, EMBEDDING))
+    assert (made.returncode, made.stdout) == (0, "some text\n" * 3 + "1text<nil>onetwo")
+    assert sources.run(sources.reference(tmp_path)).stdout == made.stdout
 
 
 def _without_addresses(text):
