@@ -1,0 +1,80 @@
+// C++17 [template.valarray], [valarray.cons], [valarray.members] and
+// [valarray.range]. Storage and scalar operations for numeric arrays.
+#ifndef _PCC_CXX_VALARRAY
+#define _PCC_CXX_VALARRAY
+#pragma GCC system_header
+
+#include <__pcc_unique_ptr.h>
+#include <cstddef>
+#include <initializer_list>
+#include <utility>
+
+namespace std {
+template<class T> class valarray {
+    size_t __size;
+    unique_ptr<T[]> __items;
+
+public:
+    using value_type = T;
+
+    valarray() : __size(0), __items() {}
+    explicit valarray(size_t __n) : __size(__n), __items(__n ? new T[__n]() : nullptr) {}
+    valarray(const T &__v, size_t __n) : valarray(__n) {
+        for (size_t __i = 0; __i < __n; ++__i) __items[__i] = __v;
+    }
+    valarray(const T *__src, size_t __n) : valarray(__n) {
+        for (size_t __i = 0; __i < __n; ++__i) __items[__i] = __src[__i];
+    }
+    valarray(initializer_list<T> __src) : valarray(__src.begin(), __src.size()) {}
+    valarray(const valarray &__other) : valarray(__other.__items.get(), __other.__size) {}
+    valarray(valarray &&__other) noexcept
+        : __size(__other.__size), __items(std::move(__other.__items)) { __other.__size = 0; }
+
+    void swap(valarray &__other) noexcept {
+        __items.swap(__other.__items);
+        std::swap(__size, __other.__size);
+    }
+    valarray &operator=(const valarray &__other) {
+        if (this != &__other) {
+            valarray __copy(__other);
+            swap(__copy);
+        }
+        return *this;
+    }
+    valarray &operator=(valarray &&__other) noexcept {
+        valarray __moved(std::move(__other));
+        swap(__moved);
+        return *this;
+    }
+    valarray &operator=(const T &__value) {
+        T __held(__value);
+        for (size_t __i = 0; __i < __size; ++__i) __items[__i] = __held;
+        return *this;
+    }
+    valarray &operator=(initializer_list<T> __src) {
+        valarray __copy(__src);
+        swap(__copy);
+        return *this;
+    }
+    // resize replaces every element, including when the size is unchanged.
+    void resize(size_t __n, T __value = T()) {
+        valarray __next(__value, __n);
+        swap(__next);
+    }
+    size_t size() const noexcept { return __size; }
+    T &operator[](size_t __i) { return __items[__i]; }
+    const T &operator[](size_t __i) const { return __items[__i]; }
+    T sum() const {
+        T __result = T();
+        for (size_t __i = 0; __i < __size; ++__i) __result += __items[__i];
+        return __result;
+    }
+};
+
+template<class T> void swap(valarray<T> &__x, valarray<T> &__y) noexcept { __x.swap(__y); }
+template<class T> T *begin(valarray<T> &__v) noexcept { return __v.size() ? &__v[0] : nullptr; }
+template<class T> const T *begin(const valarray<T> &__v) noexcept { return __v.size() ? &__v[0] : nullptr; }
+template<class T> T *end(valarray<T> &__v) noexcept { return __v.size() ? &__v[0] + __v.size() : nullptr; }
+template<class T> const T *end(const valarray<T> &__v) noexcept { return __v.size() ? &__v[0] + __v.size() : nullptr; }
+}
+#endif

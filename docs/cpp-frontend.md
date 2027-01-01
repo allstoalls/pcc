@@ -959,6 +959,8 @@ slower form without it. The overloads with an execution policy are missing.
 algorithms of `__pcc_algorithm_base.h`.
 Those that C++20 makes `constexpr` are declared so. `<numeric>` has the C++17 operations and
 `std::midpoint` ([tests](../tests/cpp/test_cpp_numeric_header.py)).
+The storage operations of `<valarray>` include construction, assignment, resize,
+indexing, range iteration, swap and sum. Slices and expression operations remain open.
 
 In C++20, `<ranges>`, `<iterator>` and `<algorithm>` have the parts of
 `std::ranges` that need no constraints (`__pcc_ranges.h`, `__pcc_ranges_algorithm.h`,
