@@ -749,10 +749,53 @@ functions of `k` numbers, a type computed by recursion over `k`, applied `k`
 times, took 0.9, 4.3, 14 and 50 seconds for `k` from 1 to 4 on one machine.
 `infer` has the same growth with a smaller factor. The tests therefore use
 small numbers, and the decision is not yet a checker to run on proofs of size.
+The next section has the checker to run.
 
 What is not proved: a bound on the universes a derivation needs in terms of the
 term alone, which would turn the answer for `n` universes into a decision, and
 that the kernel's own checker in `kernel.py` is this program.
+
+### The checker without its derivations
+
+`pcc/proof/rules_quick.py` has `type_of`, the search of `infer` that answers with
+the type alone. Each step of `infer` has a counterpart that works on types:
+`place` for the variable, `level_in` for the universe a type reduces to,
+`parts_in` for the domain and result of a function type, `does_fit` for
+`find_fits`, and one function for each kind of term.
+
+`erased` proves, for every bound on the work, context and term, that the type
+`type_of` answers is the type `infer` answers, and that one declines exactly
+when the other does. So:
+
+- `sound`: a type that `type_of` answers is a type of the term.
+- `in_a_universe`: a term whose quick type reduces to a universe is a type in it.
+- `checked`: a term that `type_of` accepts as a member of such a type is a
+  member. The derivation exists, and `type_of` did not build it.
+
+The program to run is `type_of`, and what is proved about `infer` holds of its
+answers. Measured on one machine on 2027-01-01: five lemmas of arithmetic,
+proved by induction in the core (`cong_suc`, `zero_add`, `suc_add`, `add_comm`,
+`add_assoc`, proofs of 35 to 651 symbols), are accepted in 0.03 seconds together
+with eight rounds of reduction; through the derivations `add_comm` was not
+inferred in 60 seconds. The member of the type of functions of `k` numbers,
+applied `k` times, takes 0.004, 0.02 and 0.12 seconds for `k` of 16, 32 and 64.
+Through the derivations `infer` took 0.02 to 1.55 seconds for `k` from 1 to 7 and
+`decide` 0.4, 2.4, 9.8 and 27 seconds for `k` from 1 to 4. Most of the time of
+`decide` is the proof that typed terms halt, run as a program for each type.
+
+`tests/proof/test_rules_quick.py` states the claims again and sees eight quick
+checkers that answer otherwise refused. It runs both checkers on every term of
+one and three symbols and 600 of five in three contexts, on every term with
+numbers of up to four symbols in two contexts, and on 400 recursions in each of
+two contexts: the answers are the same. It checks the five lemmas in under ten
+seconds, and sees each proof refused for the statements of the other four.
+
+What is not proved: `type_of` is bounded by its rounds of reduction, as `infer`
+is, and where it declines nothing is known. That enough rounds exist whenever
+`decide` answers with a type is not proved, so `type_of` is not yet the
+decision. The terms are those of the core: universes, functions, and numbers
+with their recursion. pcc's own libraries use declared data and matches, which
+the core does not have.
 
 ### What closed terms reduce to
 
