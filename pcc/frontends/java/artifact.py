@@ -2,8 +2,8 @@
 from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
-from tempfile import TemporaryDirectory
 from pcc.ir.compat import ir
+from pcc.tools.work_directory import work_directory
 from .diagnostics import UnsupportedJava
 
 
@@ -79,7 +79,7 @@ class JavaCompilation:
         else:
             raise UnsupportedJava("Java executable startup is currently limited to Linux ELF targets", code="java.unsupported.executable-target")
         output = Path(output).absolute()
-        with TemporaryDirectory(prefix="pcc-java-") as directory:
+        with work_directory("pcc-java-") as directory:
             obj = Path(directory) / "methods.o"
             startup = Path(directory) / "start.s"
             obj.write_bytes(self.emit_object())

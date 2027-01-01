@@ -28,6 +28,26 @@ A checkpoint of Stage1 or Stage2 and the compiled library of a wheel
 (`pcc/runtime/library/TARGET.pcl`) are inputs that a caller names or an
 installation carries. pcc does not write them on its own.
 
+## Temporary directories
+
+Workers, links and programs without a cache entry use directories in the
+system's temporary directory. Each goes when its step ends, also after an
+error. Only a killed process leaves one, and one of a large build holds
+hundreds of megabytes. The name therefore carries the process id, as in
+`pcc_py_self_pid38425_ab12cd34`
+([`work_directory.py`](../pcc/tools/work_directory.py)).
+
+The first such directory that a process makes looks for those whose process is
+gone and removes them once nothing has been added to them for an hour. It starts
+no further one after a second, so that a compile does not wait for a large
+backlog. Directories of an earlier pcc, without a process id, go after a day. So
+do all of them on Windows, where pcc does not ask about a process.
+`PCC_COMPILER_CACHE_RETENTION=off` keeps them, for example to look at what a
+killed build was doing.
+
+`pcc.build` without `out_dir` makes a directory for its result. The caller owns
+it, and pcc does not remove it.
+
 ## C and C++ units, scripts and incremental links
 
 These three caches hold themselves to the limits in the table
@@ -113,7 +133,7 @@ Configuration is shared by repository and per-user roots:
 
 | Variable | Default | Meaning |
 |---|---:|---|
-| `PCC_COMPILER_CACHE_RETENTION` | `on` | Set to `off` to disable automatic pruning only. Manual status/prune remains available. |
+| `PCC_COMPILER_CACHE_RETENTION` | `on` | Set to `off` to disable automatic pruning only, of temporary directories as well. Manual status/prune remains available. |
 | `PCC_COMPILER_CACHE_HIGH_BYTES` | `10737418240` | Combined high-water mark. |
 | `PCC_COMPILER_CACHE_LOW_BYTES` | `8589934592` | Target after a size-triggered prune. |
 | `PCC_COMPILER_CACHE_MAX_UNUSED_DAYS` | `30` | Explicit unused-age limit. |

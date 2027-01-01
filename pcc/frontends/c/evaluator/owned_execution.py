@@ -8,13 +8,13 @@ import re
 import struct
 import subprocess
 import sys
-import tempfile
 
 from pcc.backend import BackendUnavailable
 from pcc.backend.definition_linkage import checked_function_definition_linkage
 from pcc.backend.self_backend_parse import _iter_function_defs, decode_global_name, parse_self_backend_module
 from pcc.driver.project import TranslationUnit
 from pcc.frontends.python.pipeline_ir_text import rename_llvm_global_refs
+from pcc.tools.work_directory import work_directory
 
 
 def _c_byte_string(value):
@@ -226,7 +226,7 @@ def evaluate_units(evaluator, units, *, entry="main", args=None, prog_args=None,
             return call_function(evaluator, prepared, evaluator.target_triple, reserved,
                                  function, native_args, return_descriptor, unsigned_return, base_dir=base_dir)
         raise BackendUnavailable("owned host pointer execution is unavailable for this target or entrypoint")
-    with tempfile.TemporaryDirectory(prefix="pcc_c_evaluate_") as temporary:
+    with work_directory("pcc_c_evaluate_") as temporary:
         result_path = os.path.join(temporary, "result.bin")
         call = reserved + "(" + ", ".join(call_arguments) + ")"
         statement = call + ";" if result_type == "void" else result_type + " value = " + call + ";"

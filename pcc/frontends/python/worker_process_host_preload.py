@@ -13,8 +13,9 @@ import runpy
 import signal
 import subprocess
 import sys
-import tempfile
 import time
+
+from pcc.tools.work_directory import work_directory
 
 ENABLE_ENV = "PCC_HOST_PRELOAD_CODEGEN_POOL"
 _BROKER = "--preloaded-codegen-pool"
@@ -109,7 +110,7 @@ def try_run(commands, tasks, width, tree_budget, observations, trace_path, diagn
     }
     # A private, atomically owned directory, never a caller-supplied
     # deserialization path. Plain JSON; no executable object protocol.
-    with tempfile.TemporaryDirectory(prefix="pcc-preloaded-pool-") as directory:
+    with work_directory("pcc-preloaded-pool-") as directory:
         request_path = os.path.join(directory, "request.json")
         result_path = os.path.join(directory, "result.json")
         with open(request_path, "x", encoding="utf-8") as stream:

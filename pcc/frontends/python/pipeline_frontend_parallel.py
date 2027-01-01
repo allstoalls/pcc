@@ -6,7 +6,6 @@ import hashlib
 import os
 import json
 import subprocess
-import tempfile
 from typing import Optional
 
 from pcc.frontends.python import module_action_dag as _module_action_dag
@@ -40,6 +39,7 @@ from pcc.frontends.python.pipeline_frontend_workers import (
 from pcc.frontends.python.pipeline_pass_config import parallel_cpu_budget as _parallel_cpu_budget
 from pcc.frontends.python.rebound_definitions import replaced_definitions
 from pcc.frontends.python.replaced_builtins import add_readers
+from pcc.tools.work_directory import work_directory
 
 
 _MODULE_IR_ARTIFACT_SCHEMA = "pcc.python-module-ir-action.v1"
@@ -1769,7 +1769,7 @@ def compile_parallel_uncached(
     )
     from pcc.frontends.python.worker_process_pool import ResourceObservationScope
 
-    with tempfile.TemporaryDirectory(prefix="pcc_frontends_python_workers_") as tmp, ResourceObservationScope(tmp):
+    with work_directory("pcc_frontends_python_workers_") as tmp, ResourceObservationScope(tmp):
         ir_dir = artifact_dir if artifact_dir else os.path.join(tmp, "ir")
         if host_indexed_split:
             ir_dir = os.path.abspath(ir_dir)

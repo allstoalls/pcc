@@ -19,8 +19,9 @@ import selectors
 import signal
 import subprocess
 import sys
-import tempfile
 import time
+
+from pcc.tools.work_directory import work_directory
 
 from .cargo_build_plan import CargoPlatform,Unit,plan_locked_library
 from .cargo_package_sources import CargoSourceError,load_cargo_source_closure
@@ -73,7 +74,7 @@ def _process(image,timeout):
     # The compiler and ELF are built in-process. This is the only child. It
     # receives neither a shell nor inherited credentials, fds, stdin or cwd.
     # Pipes are bounded while the child runs, not after collecting all bytes.
-    with tempfile.TemporaryDirectory(prefix='pcc-owned-build-script-') as temporary:
+    with work_directory('pcc-owned-build-script-') as temporary:
         base=Path(temporary)
         binary=base/'script'
         binary.write_bytes(image);binary.chmod(0o700)

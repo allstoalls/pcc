@@ -1105,7 +1105,7 @@ def _execute_python_path(
             return 1
         return 0
 
-    import tempfile as _tmp
+    from pcc.tools.work_directory import work_directory
 
     cache_path = _python_run_cache_path(
         src_path,
@@ -1135,7 +1135,7 @@ def _execute_python_path(
                 _write_text(f"Error running {label}: {exc}", err=True)
                 return 1
 
-    with _tmp.TemporaryDirectory(prefix="pcc_py_run_") as td:
+    with work_directory("pcc_py_run_") as td:
         exe_path = os.path.join(td, os.path.basename(src_path)[:-3] or "pcc_run")
         try:
             _observed_compile(

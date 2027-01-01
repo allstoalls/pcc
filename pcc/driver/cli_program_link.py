@@ -111,9 +111,9 @@ def link_with_runtime(objects, archive, target):
         with open(archive, "rb") as stream:
             runtime = stream.read()
         return link_executable(objects, archives=[runtime], entry="_main")
-    import tempfile
+    from pcc.tools.work_directory import work_directory
 
-    with tempfile.TemporaryDirectory(prefix="pcc-program-") as directory:
+    with work_directory("pcc-program-") as directory:
         sources = [os.path.join(directory, "program" + str(index) + ".o") for index in range(len(objects))]
         output = os.path.join(directory, "program")
         for path, data in zip(sources, objects):
@@ -176,11 +176,11 @@ def link_started_program(program, symbol, target, *, ignore_broken_pipe=False):
         return macho_exec.link_executable([program, macho_obj.emit_object(sections, undefined=undefined)])
     if is_x86_64_windows_triple(target):
         return link_with_runtime([program, main_object(symbol, target)], runtime_archive(target), target)
-    import tempfile
+    from pcc.tools.work_directory import work_directory
 
     from pcc.backend.owned_elf_link import link_inputs as link_elf
 
-    with tempfile.TemporaryDirectory(prefix="pcc-program-") as directory:
+    with work_directory("pcc-program-") as directory:
         source = os.path.join(directory, "program.o")
         start = os.path.join(directory, "start.s")
         output = os.path.join(directory, "program")

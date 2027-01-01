@@ -15,8 +15,9 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import tempfile
 from collections.abc import Callable, Iterable, Sequence
+
+from pcc.tools.work_directory import work_directory
 
 
 _DEFINE_RE = re.compile(r"^\s*define\b.*?@(?:\"([^\"]+)\"|([^\s(]+))\s*\(")
@@ -91,7 +92,7 @@ class InterestingnessRunner:
 
     def __call__(self, text: str) -> bool:
         self.attempts += 1
-        with tempfile.TemporaryDirectory(prefix="pcc-ir-reduce-") as tmp:
+        with work_directory("pcc-ir-reduce-") as tmp:
             candidate = Path(tmp) / ("candidate" + self.suffix)
             candidate.write_text(text, encoding="utf-8")
             env = dict(os.environ)

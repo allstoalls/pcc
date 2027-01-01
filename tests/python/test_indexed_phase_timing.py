@@ -1327,8 +1327,8 @@ def test_mock_executable_publication_keeps_calls_and_failed_boundary(monkeypatch
     operations = []
 
     class TemporaryDirectory:
-        def __init__(self, **kwargs):
-            assert kwargs == {"prefix": "pcc_py_direct_artifacts_"}
+        def __init__(self, prefix):
+            assert prefix == "pcc_py_direct_artifacts_"
 
         def __enter__(self):
             return "temporary"
@@ -1368,7 +1368,7 @@ def test_mock_executable_publication_keeps_calls_and_failed_boundary(monkeypatch
         _write_direct_input_manifest=lambda *args: operations.append("manifest"),
         _profile_begin=lambda *args: 0, _profile_end=lambda *args: None,
         _run_self_link_command=link, _finish_self_backend_executable=publish,
-        tempfile=types.SimpleNamespace(TemporaryDirectory=TemporaryDirectory),
+        work_directory=TemporaryDirectory,
         sys=types.SimpleNamespace(platform="linux"),
         os=types.SimpleNamespace(environ={}, path=types.SimpleNamespace(
             abspath=lambda path: path, isfile=lambda path: True, join=lambda *parts: "/".join(parts))),

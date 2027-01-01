@@ -26,6 +26,7 @@ from pcc.frontends.c.preprocessor_compat import (
     _C_EXTENSION_COMPAT_DEFINES, _OWNED_C_EXTENSION_COMPAT_DEFINES, keep_type_attributes,
 )
 from pcc.driver.project import TranslationUnit
+from pcc.tools.work_directory import owned_prefix, work_directory
 from pcc.driver.paths import owned_header_directories, resolve_pcc_dir_from_environment
 
 lazy from ctypes import (
@@ -1638,7 +1639,7 @@ class CEvaluator(object):
             from pcc.frontends.python.owned_runtime_build import ensure_target_runtime
             from pcc.backend.owned_elf_link import link_inputs as elf_link
             from pcc.backend.owned_pe_link import link_inputs as pe_link
-            with tempfile.TemporaryDirectory(prefix="pcc_c_owned_") as temporary:
+            with work_directory("pcc_c_owned_") as temporary:
                 paths = []
                 for index, unit in enumerate(prepared):
                     path = os.path.join(temporary, "unit_" + str(index) + ".s")
@@ -1882,7 +1883,7 @@ class CEvaluator(object):
                 )
 
                 asm_text = relax_far_branches_for_system_assembler(asm_text)
-            with tempfile.TemporaryDirectory(prefix="pcc_self_obj_") as tmpdir:
+            with work_directory("pcc_self_obj_") as tmpdir:
                 asm_path = os.path.join(tmpdir, "self_backend.s")
                 with open(asm_path, "w") as f:
                     f.write(asm_text)
@@ -2161,7 +2162,7 @@ class CEvaluator(object):
             if self._normalize_opt_level(optimize) > 0
             else compiled_units
         )
-        tmpdir = tempfile.mkdtemp(prefix="pcc_self_run_")
+        tmpdir = tempfile.mkdtemp(prefix=owned_prefix("pcc_self_run_"))
         try:
             if not link_with_system_cc:
                 if self.is_cross:

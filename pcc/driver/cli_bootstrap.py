@@ -589,13 +589,14 @@ def _bootstrap_temp_path(name: str) -> str:
 
 
 def _make_bootstrap_run_tempdir(prefix: str) -> str:
-    pid = os.getpid()
+    from pcc.tools.work_directory import owned_prefix
+
     # Exclusive creation preserves concurrent/nested requests and never removes
     # a pre-existing path (including a symlink) just to acquire scratch space.
     # os.makedirs lowers to the owned platform filesystem implementation.
     attempt = 0
     while attempt < 100:
-        path = _bootstrap_temp_path(prefix + str(pid) + "-" + str(attempt))
+        path = _bootstrap_temp_path(owned_prefix(prefix) + str(attempt).zfill(8))
         try:
             os.makedirs(path, mode=0o700)
             return path

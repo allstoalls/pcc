@@ -30,6 +30,8 @@ import sys
 import time
 from typing import Iterable, Sequence
 
+from pcc.tools.work_directory import process_alive, retention_enabled
+
 
 STATE_SCHEMA = "pcc.compiler-cache-retention.v1"
 DEFAULT_HIGH_BYTES = 10 * 1024 * 1024 * 1024
@@ -116,18 +118,6 @@ def _env_int(name: str, default: int) -> int:
 def _env_float(name: str, default: float) -> float:
     raw = str(os.environ.get(name, "") or "").strip()
     return default if not raw else float(raw)
-
-
-def retention_enabled() -> bool:
-    value = str(os.environ.get("PCC_COMPILER_CACHE_RETENTION", "") or "")
-    return value.strip().lower() not in (
-        "0",
-        "false",
-        "no",
-        "off",
-        "disable",
-        "disabled",
-    )
 
 
 # Cache trees pcc writes under the user's cache dir, with the depth at which
@@ -639,18 +629,6 @@ def record_successful_access(
         return False
 
 
-def _pid_alive(pid: int) -> bool:
-    if pid <= 0:
-        return False
-    try:
-        os.kill(pid, 0)
-        return True
-    except PermissionError:
-        return True
-    except OSError:
-        return False
-
-
 def _owner_record(path: Path) -> tuple[int, int]:
     try:
         payload = json.loads(path.read_text(encoding="utf-8"))
@@ -738,7 +716,7 @@ def _entry_leases(path: Path, now_ns: int) -> list[Path]:
             except OSError:
                 leases.append(sibling)
                 continue
-        if not malformed_owner and _pid_alive(pid):
+        if not malformed_owner and process_alive(pid):
             leases.append(sibling)
             continue
         if malformed_owner and now_ns - created_ns <= stale_ns:
@@ -808,7 +786,7 @@ def _publish_lock_active(
         except OSError:
             return True
     stale_ns = int(DEFAULT_LOCK_STALE_SECONDS * 1_000_000_000)
-    if not malformed_owner and _pid_alive(pid):
+    if not malformed_owner and process_alive(pid):
         return True
     if malformed_owner and now_ns - created_ns <= stale_ns:
         return True
@@ -1093,7 +1071,7 @@ def _acquire_maintenance_lock(root: Path, now_ns: int) -> Path | None:
     owner = _owner_record(lock / "owner.json")
     pid, created_ns = owner
     if pid > 0 and created_ns > 0:
-        if _pid_alive(pid):
+        if process_alive(pid):
             return None
     else:
         try:

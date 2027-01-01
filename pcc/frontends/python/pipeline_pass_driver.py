@@ -5,7 +5,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import tempfile
 from typing import Optional
 
 from pcc.frontends.python.compiled_default_passes import is_compiled_default_tier
@@ -13,6 +12,7 @@ from pcc.frontends.python.pipeline_ir_split import split_python_ir_module_for_pa
 from pcc.frontends.python.pipeline_modes import normalize_native_backend_name
 from pcc.frontends.python.pipeline_pass_config import default_python_ir_pass_transport, effective_python_ir_pass_transport_is_memory, owns_passes, python_ir_pass_batch_size_summary, python_ir_pass_jobs, python_ir_pass_names_allow_module_sharding, python_ir_pass_should_skip_module, python_ir_pass_skip_modules_for_batch, python_ir_pass_split_large_modules_enabled, python_ir_pass_split_shard_bytes, python_ir_pass_split_threshold_bytes, python_ir_pass_timeout_seconds, python_ir_pass_transport_is_memory, resolve_python_ir_pass_names, seconds_debug_text, small_int_decimal
 from pcc.driver.paths import join_strings
+from pcc.tools.work_directory import work_directory
 
 
 def _pcc_debug_write_exc(path: str, label: str, exc: BaseException, cmd: Optional[list] = None) -> None:
@@ -299,7 +299,7 @@ def run_owned_passes_parallel(
     order.sort()
     results = list(texts)
     if native:
-        with tempfile.TemporaryDirectory(prefix="pcc_owned_passes_") as tmp:
+        with work_directory("pcc_owned_passes_") as tmp:
             items: list[tuple[int, str, str]] = []
             out_paths = []
             for negative_size, index in order:
@@ -325,7 +325,7 @@ def run_owned_passes_parallel(
             (module_name, results[position])
             for position, (module_name, _ir_text) in enumerate(module_ir_texts)
         ]
-    with tempfile.TemporaryDirectory(prefix="pcc_owned_passes_") as tmp:
+    with work_directory("pcc_owned_passes_") as tmp:
         command = [host_python_command(), "-c", _OWNED_BATCH_HOST_CODE]
         command.append(pcc_source_root())
         command.append(small_int_decimal(jobs))
@@ -441,7 +441,7 @@ def apply_passes(
             + "]: "
             + join_strings(pass_names, ", ")
         )
-    with tempfile.TemporaryDirectory(prefix="pcc_py_ir_passes_") as tmp:
+    with work_directory("pcc_py_ir_passes_") as tmp:
         ir_path = str(os.path.join(tmp, "input.ll"))
         out_path = str(os.path.join(tmp, "output.ll"))
         with open(ir_path, "w", encoding="utf-8") as stream:
@@ -580,7 +580,7 @@ def apply_passes_many(
             + " modules]: "
             + join_strings(pass_names, ", ")
         )
-    with tempfile.TemporaryDirectory(prefix="pcc_py_ir_passes_many_") as tmp:
+    with work_directory("pcc_py_ir_passes_many_") as tmp:
         job_count_hint = len(normalized)
         if has_large_module:
             job_count_hint = max(job_count_hint, os.cpu_count() or 1)

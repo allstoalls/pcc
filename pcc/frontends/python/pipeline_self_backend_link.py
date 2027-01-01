@@ -6,12 +6,12 @@ import os
 import json
 import subprocess
 import sys
-import tempfile
 import time
 import traceback
 
 from pcc.frontends.python.pipeline_modes import failed_process_detail
 from pcc.frontends.python.pipeline_native_link import runtime_archive_link_args_for_owner
+from pcc.tools.work_directory import work_directory
 from typing import Optional
 
 
@@ -137,7 +137,7 @@ def link_paths(
         None if runtime_archive is None else str(runtime_archive)
     )
 
-    with tempfile.TemporaryDirectory(prefix="pcc_py_self_") as tmp:
+    with work_directory("pcc_py_self_") as tmp:
         ir_texts: list[str] = []
         started = profile_begin(profile)
         for ll_path in normalized_paths:
@@ -1388,7 +1388,7 @@ def link_ir_texts(
     )
 
     if tmp_dir is None:
-        with tempfile.TemporaryDirectory(prefix="pcc_py_self_") as tmp:
+        with work_directory("pcc_py_self_") as tmp:
             link_run(
                 ir_texts,
                 normalized_out,

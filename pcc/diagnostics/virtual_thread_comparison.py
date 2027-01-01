@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from pcc.diagnostics.bootstrap_profile_report import build_bootstrap_profile_report
+from pcc.tools.work_directory import work_directory
 
 RUNTIME_PROBE_SOURCE = r"""
 #include "py_runtime.h"
@@ -226,7 +227,7 @@ def run_runtime_probe(
     if keep_tmp:
         tmp = Path(tempfile.mkdtemp(prefix="pcc-vthread-comparison-"))
     else:
-        tmp_obj = tempfile.TemporaryDirectory(prefix="pcc-vthread-comparison-")
+        tmp_obj = work_directory("pcc-vthread-comparison-")
         tmp = Path(tmp_obj.name)
     try:
         work_runtime = tmp / "py_runtime"

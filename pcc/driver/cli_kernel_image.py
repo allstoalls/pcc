@@ -10,7 +10,8 @@ from __future__ import annotations
 
 import os
 import re
-import tempfile
+
+from pcc.tools.work_directory import work_directory
 
 # The triple selects the ELF container and AAPCS64; no Linux service is used.
 _ABI_TRIPLE = "aarch64-unknown-linux-gnu"
@@ -113,7 +114,7 @@ def build_kernel_image(path: str, *, load_address: int = _DEFAULT_LOAD_ADDRESS,
         with open(ir_path, encoding="utf-8") as stream:
             return stream.read()
 
-    with tempfile.TemporaryDirectory(prefix="pcc-kernel-image-") as working:
+    with work_directory("pcc-kernel-image-") as working:
         ir_path = os.path.join(working, "kernel.ll")
         texts = [compile_module(unit.path, unit) for unit in load_freestanding_closure(path)]
         _check_exports("\n".join(texts))

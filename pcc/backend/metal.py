@@ -5,7 +5,8 @@ from __future__ import annotations
 lazy import ctypes
 from pathlib import Path
 import subprocess
-import tempfile
+
+from pcc.tools.work_directory import work_directory
 
 
 class MetalToolchainUnavailable(RuntimeError):
@@ -87,7 +88,7 @@ def compile_metal_source_to_air(
 
     out = Path(output_path)
     out.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="pcc_metal_") as tmp:
+    with work_directory("pcc_metal_") as tmp:
         src = Path(tmp) / "kernel.metal"
         src.write_text(source, encoding="utf-8")
         try:

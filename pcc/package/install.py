@@ -37,6 +37,7 @@ from pcc.package.wheel_payload import (
 )
 
 from pcc.stdlib import _pcc_url
+from pcc.tools.work_directory import work_directory
 from .inspect import inspect_package
 from .linkage import linkage_report
 from .metadata import inspect_artifact, pcc_native_wheel_tag
@@ -672,7 +673,7 @@ def _install_source_payload(
     if install_root.exists():
         shutil.rmtree(install_root)
     if lower.endswith(".zip"):
-        with tempfile.TemporaryDirectory(prefix="pcc_pkg_extract_") as tmp:
+        with work_directory("pcc_pkg_extract_") as tmp:
             artifact_dir = Path(tmp) / "artifact"
             artifact_dir.mkdir(parents=True, exist_ok=True)
             with zipfile.ZipFile(source) as zf:
@@ -684,7 +685,7 @@ def _install_source_payload(
             shutil.copytree(artifact_dir, install_root / "artifact")
             return install_root, [str(install_root / "artifact")]
     if lower.endswith((".tar.gz", ".tar.bz2", ".tar.xz", ".tgz")):
-        with tempfile.TemporaryDirectory(prefix="pcc_pkg_extract_") as tmp:
+        with work_directory("pcc_pkg_extract_") as tmp:
             artifact_dir = Path(tmp) / "artifact"
             artifact_dir.mkdir(parents=True, exist_ok=True)
             with tarfile.open(source) as tf:
@@ -711,7 +712,7 @@ def _build_requirement_tool_wrappers(
             break
     if cython_requirement is None:
         return None
-    temp_dir = tempfile.TemporaryDirectory(prefix="pcc_build_tools_")
+    temp_dir = work_directory("pcc_build_tools_")
     bin_dir = Path(temp_dir.name)
     script = (
         "#!/bin/sh\n"
@@ -1175,7 +1176,7 @@ def _prepared_source_tree(source: Path, *, build_source: bool):
     if not build_source or source.is_dir() or not archive:
         yield source
         return
-    with tempfile.TemporaryDirectory(prefix="pcc_pkg_build_") as tmp:
+    with work_directory("pcc_pkg_build_") as tmp:
         root = Path(tmp)
         if source.name.lower().endswith(".zip"):
             with zipfile.ZipFile(source) as zf:

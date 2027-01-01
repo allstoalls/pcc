@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import ctypes
 import os
+import shutil
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -84,7 +85,8 @@ def build(
         optimize: Optimization level (0-3 or bool).
         kind: "exe", "sharedlib", or "object".
         backend: Backend implementation to use. Defaults to the owned self backend.
-        out_dir: Output directory (default: temp dir).
+        out_dir: Output directory. By default a new temporary one, which the
+            caller owns and removes.
         use_compile_cache: Enable compilation cache.
         jobs: Parallel compilation jobs.
 
@@ -157,7 +159,8 @@ def build(
             final_link_args.append(flag)
 
     # Determine output
-    if out_dir is None:
+    own_out_dir = out_dir is None
+    if own_out_dir:
         out_dir = tempfile.mkdtemp(prefix="pcc_build_")
     else:
         out_dir = str(Path(out_dir).resolve())
@@ -181,15 +184,21 @@ def build(
     combined_ir = "\n".join(ir_texts) if ir_texts else None
 
     # Emit
-    if kind == "object":
-        out_path = os.path.join(out_dir, "output.o")
-        ev.emit_compiled_units(compiled_units, emit_obj=out_path, optimize=opt_level)
-    elif kind == "sharedlib":
-        out_path = _link_shared(ev, compiled_units, out_dir, final_link_args, opt_level)
-    elif kind == "exe":
-        out_path = _link_exe(ev, compiled_units, out_dir, final_link_args, opt_level)
-    else:
-        raise ValueError(f"unsupported kind: {kind!r}")
+    try:
+        if kind == "object":
+            out_path = os.path.join(out_dir, "output.o")
+            ev.emit_compiled_units(compiled_units, emit_obj=out_path, optimize=opt_level)
+        elif kind == "sharedlib":
+            out_path = _link_shared(ev, compiled_units, out_dir, final_link_args, opt_level)
+        elif kind == "exe":
+            out_path = _link_exe(ev, compiled_units, out_dir, final_link_args, opt_level)
+        else:
+            raise ValueError(f"unsupported kind: {kind!r}")
+    except BaseException:
+        # Nobody learns the name of a directory without a result.
+        if own_out_dir:
+            shutil.rmtree(out_dir, ignore_errors=True)
+        raise
 
     return BuildArtifact(
         kind=kind,

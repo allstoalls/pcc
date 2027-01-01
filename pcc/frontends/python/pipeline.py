@@ -26,7 +26,6 @@ import json
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from typing import Optional
 
@@ -81,6 +80,7 @@ from pcc.frontends.python.provider_platform import (
 from pcc.frontends.python import pipeline_dependency_closure as _pipeline_dependency_closure
 from pcc.frontends.python import pipeline_context as _pipeline_context
 from pcc.frontends.python import module_action_dag as _module_action_dag
+from pcc.tools.work_directory import work_directory
 
 _bootstrap_append_install_prefix_candidates = (
     _pipeline_paths.bootstrap_append_install_prefix_candidates
@@ -1669,7 +1669,7 @@ def _link_with_self_backend_assembly_texts(
         extra_link_args=extra_link_args,
     ) == "pcc"
     export_pcc_capi = needs_native_extension_exports
-    with tempfile.TemporaryDirectory(prefix="pcc_py_direct_asm_") as tmp:
+    with work_directory("pcc_py_direct_asm_") as tmp:
         asm_paths = []
         needs_subsections_via_symbols = False
         started = _profile_begin(profile)
@@ -1853,7 +1853,7 @@ def _link_with_self_backend_direct_artifacts(
         from pcc.backend.indexed_input_receipts import prepare_link
 
         input_receipt_link = prepare_link(artifacts)
-    with tempfile.TemporaryDirectory(prefix="pcc_py_direct_artifacts_") as tmp:
+    with work_directory("pcc_py_direct_artifacts_") as tmp:
         tmp_out_path = str(out_path) + ".tmp"
         input_manifest = os.path.join(tmp, "internal-inputs.txt")
         _write_direct_input_manifest(input_manifest, ordered)
@@ -2893,7 +2893,7 @@ def _compile_python_routed(
         return
 
     # Write IR to a temporary file and link through the owned backend.
-    with tempfile.TemporaryDirectory(prefix="pcc_py_") as tmp:
+    with work_directory("pcc_py_") as tmp:
         ll_name = str(os.path.basename(out_path)) + ".ll"
         ll_path = str(os.path.join(tmp, ll_name))
         link_ir_text = ir_text
@@ -4572,7 +4572,7 @@ def _compile_program(
         _profile_end(profile, "compile_python_multi_total", total_start)
         return
 
-    with tempfile.TemporaryDirectory(prefix="pcc_py_multi_") as tmp:
+    with work_directory("pcc_py_multi_") as tmp:
         ll_paths = []
         t = _profile_begin(profile)
         for mod_name, text in module_ir_texts:
