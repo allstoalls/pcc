@@ -162,4 +162,8 @@ def test_loops_in_virtual_threads(tmp_path, pcc_runtime_archive, monkeypatch):
     binary = tmp_path / "program.bin"
     compile_python(str(main), str(binary), backend="self", runtime_archive=str(pcc_runtime_archive))
     run = subprocess.run([str(binary)], cwd=tmp_path, capture_output=True, text=True, timeout=60)
-    assert (run.returncode, run.stdout, run.stderr) == (0, EXPECTED, "")
+    assert (run.returncode, run.stdout) == (0, EXPECTED)
+    # As in CPython, a closed Runner leaves the coroutine that it is given: once in an ordinary thread, once in a virtual one.
+    warned = [line for line in run.stderr.splitlines() if not line.startswith("  ")]
+    assert len(warned) == 2 and all(
+        line.endswith("RuntimeWarning: coroutine 'increment' was never awaited") for line in warned), run.stderr
