@@ -3317,6 +3317,24 @@ def _admit_program_parts(os_links, rare_links, seen, admit, dispatched=()) -> bo
     return len(seen) > before
 
 
+def _admit_namespace_packages(seen, admit) -> bool:
+    """Add the import system when the program uses the module of a package
+    without a file, which nothing else makes; whether that is new."""
+    provider = None if "_imp" in seen else _locate_native_stdlib_module_source("_imp")
+    if provider is None:
+        return False
+    packages = {name for name in _pipeline_import_links.namespace_packages(seen)
+                if name.split(".", 1)[0] != "pcc" and _locate_native_stdlib_module_source(name) is None}
+    if not packages:
+        return False
+    for path in list(seen.values()):
+        if (_native_stdlib_root_for_path(path) is None
+                and _pipeline_import_links.binds_namespace_package(_source_text(path), packages, seen)):
+            admit("_imp", provider)
+            return True
+    return False
+
+
 def _admit_dataclasses(paths, modules, seen, admit) -> bool:
     """Add the dataclasses module when a dataclass of the program gets its
     methods from it (dataclass_bases.py); whether that is new."""
@@ -3375,7 +3393,8 @@ def _expand_recursive_stdlib(
     rare_links = _pipeline_rare_links.RareLinks()
     dispatched = set()
     while (queue or _admit_program_parts(os_links, rare_links, seen, admit_provider, dispatched)
-           or _admit_dataclasses(ordered_srcs, ordered_mods, seen, admit_provider)):
+           or _admit_dataclasses(ordered_srcs, ordered_mods, seen, admit_provider)
+           or _admit_namespace_packages(seen, admit_provider)):
         cur_mod = queue.pop(0)
         cur_src = seen.get(cur_mod)
         if cur_src is None:
@@ -3510,7 +3529,8 @@ def _expand_required_native_builtin_providers(
     os_links = _pipeline_os_links.OsLinks(_library_source)
     rare_links = _pipeline_rare_links.RareLinks()
     dispatched = set()
-    while queue_i < len(queue) or _admit_program_parts(os_links, rare_links, seen, admit, dispatched):
+    while (queue_i < len(queue) or _admit_program_parts(os_links, rare_links, seen, admit, dispatched)
+           or _admit_namespace_packages(seen, admit)):
         src_path, mod_name = queue[queue_i]
         queue_i += 1
         try:

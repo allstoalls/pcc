@@ -330,10 +330,12 @@ class LinkedImporter:
                     sys.path_importer_cache.setdefault(folder, LinkedFinder(fullname))
             return spec
         file = _extension_path(fullname)
-        if file is None:
-            return None
-        return _frozen_importlib_external.spec_from_file_location(
-            fullname, file, loader=_frozen_importlib_external.ExtensionFileLoader(fullname, file))
+        if file is not None:
+            return _frozen_importlib_external.spec_from_file_location(
+                fullname, file, loader=_frozen_importlib_external.ExtensionFileLoader(fullname, file))
+        if fullname in _below or fullname in _namespaces:
+            return _namespace_spec(fullname, path)
+        return None
 
 
 class LinkedFinder:
@@ -352,6 +354,38 @@ class LinkedFinder:
         for name in _submodules(self.package):
             spec = LinkedImporter.find_spec(self.package + "." + name)
             yield prefix + name, spec.submodule_search_locations is not None
+
+
+def _namespace_spec(fullname, path):
+    """The spec of a package that only its linked modules show. Its folders
+    need not be on sys.path, nor be there, when the program runs."""
+    finder = _frozen_importlib_external.PathFinder
+    spec = finder.find_spec(fullname, path)
+    if spec is None:
+        folders = _namespace_folders(fullname)
+        spec = _frozen_importlib.ModuleSpec(fullname, None, is_package=True)
+        spec.submodule_search_locations = _frozen_importlib_external.NamespacePath(
+            fullname, folders, finder._get_spec)
+        for folder in folders:
+            if not _frozen_importlib_external._path_isdir(folder):
+                sys.path_importer_cache.setdefault(folder, LinkedFinder(fullname))
+    return spec
+
+
+def _namespace_folders(package):
+    """The folders that the modules directly below ``package`` were in."""
+    folders = []
+    for name in _submodules(package) + _namespaces.get(package, []):
+        file = _linked_file(package + "." + name)
+        if file is None:
+            inner = _namespace_folders(package + "." + name)
+        else:
+            inner = [file.removesuffix("/__init__.py")]
+        for place in inner:
+            folder = place.rpartition("/")[0]
+            if folder and folder not in folders:
+                folders.append(folder)
+    return folders
 
 
 def _submodules(package):
@@ -377,6 +411,20 @@ def _names_below(names):
     # A name without a dot is below no package.
     below.pop("", None)
     return below
+
+
+def _namespaces_below(below):
+    """The last parts of the packages that are no linked modules themselves,
+    by the package they are in."""
+    found = {}
+    for package in below:
+        while "." in package and not _linked_state(package):
+            package, _, last = package.rpartition(".")
+            names = found.setdefault(package, [])
+            if last in names:
+                break
+            names.append(last)
+    return found
 
 
 def _invalidate_caches():
@@ -455,6 +503,7 @@ def _find_and_load(name):
 
 _LIBRARY = __file__.removesuffix("_imp.py")
 _below = _names_below(_linked_names())
+_namespaces = _namespaces_below(_below)
 _own_files = (_frozen_importlib.__file__, _frozen_importlib_external.__file__)
 _frozen_importlib_external.PathFinder.invalidate_caches = staticmethod(_invalidate_caches)
 sys.meta_path.insert(2, LinkedImporter)

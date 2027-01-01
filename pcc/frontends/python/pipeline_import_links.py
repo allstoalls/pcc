@@ -91,6 +91,46 @@ def looked_up_names(source):
     return names
 
 
+def namespace_packages(modules):
+    """The packages that only the modules below them show."""
+    found = set()
+    for name in modules:
+        package = name.rpartition(".")[0]
+        while package and package not in modules and package not in found:
+            found.add(package)
+            package = package.rpartition(".")[0]
+    return found
+
+
+def binds_namespace_package(source, packages, modules):
+    """Whether an import of this source gives the module of one of these
+    packages a name. ``from a import b`` of a module ``a.b`` gives ``b`` one."""
+    package = None  # of a from-import whose names go on in the next line
+    for line in source.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if package is not None:
+            names = line
+        elif line.startswith("import "):
+            for part in line[len("import "):].split(";", 1)[0].split(","):
+                words = part.split()
+                if words and (words[0] if "as" in words else words[0].split(".", 1)[0]) in packages:
+                    return True
+            continue
+        elif line.startswith("from ") and " import " in line:
+            package, _, names = line[len("from "):].partition(" import ")
+            package = package.strip()
+        else:
+            continue
+        for name in names.split(";", 1)[0].strip("() ").split(","):
+            words = name.split()
+            if words and (package + "." + words[0] in packages
+                          or package in packages and package + "." + words[0] not in modules):
+                return True
+        if ")" in names or "(" not in names and names is not line:
+            package = None
+    return False
+
+
 def _names_zip_files(source):
     for name in _ZIP_FILES:
         if name in source:

@@ -230,6 +230,13 @@ def _program_has_module(host, module_name) -> bool:
     return False
 
 
+def _is_namespace_package(host, module_name) -> bool:
+    """Whether only the modules below it show this package."""
+    return (not host._compiled_or_linked_module(module_name)
+            and host._resolve_pcc_native_extension_path(module_name) is None
+            and _program_has_module(host, module_name))
+
+
 def first_missing_module(host, module_name) -> str:
     """The module CPython names when ``import module_name`` finds nothing: it
     imports the packages in order and stops at the first one missing."""
@@ -1250,6 +1257,13 @@ class ImportLoweringMixin:
                     top_module = mod_name.split(".")[0]
                     if self._native_export_module_in_program(top_module):
                         alias_module = top_module
+                    elif _is_namespace_package(self, top_module) and self._import_resolves_at_run_time(top_module):
+                        # Only the import system makes the module of a package
+                        # without a file.
+                        if mod_name in sibling_inits:
+                            self._emit_compiled_module_ensure_initialized(mod_name)
+                        self._emit_run_time_import(top_module, None, stmt.span)
+                        continue
                 binds_alias_object = alias_module in sibling_inits and (
                     as_name is not None
                     or alias_module == mod_name.split(".")[0]
