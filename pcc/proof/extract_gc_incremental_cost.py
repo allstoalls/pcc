@@ -64,7 +64,7 @@ FILES={
         'pcc_gc_managed_pointer_index_enumerate_slice': '445b69bc8165fa58998cefb8c3daa93648a5107ecda0557bd3842f635ab6bfc7',
     },
     'freestanding_gc_tracking.py': {
-        '_young_log_allocate': '68aaac4c3763dec68030158a433810bb639c6a87c0cddb6c17190233dc1552d1',
+        '_young_log_allocate': 'e88b06ac78eb63203af0687f83fead2cb440a0737277d970a91af61f8640c041',
         '_young_log_sweep': 'ec45c67cd32f49288324fd6e6c34f9f2cf21b6e3eb5ff93c70435f56bd53e4f6',
         '_young_log_note': '77ad8507743208703911f73ec99a62440ff6c32acdefc6fd6be9f37ed0b1933f',
         '_visit_young_log': '37dbec70a3079f470c8f0d08b94334412c54347842f2baae6e4c3e2217c0c836',
@@ -180,7 +180,12 @@ verdict cannot be bounded by the configured budget alone.
 Young input cost counts recorded hints (not distinct live objects),
 handover addresses and optional middle hints. Complete log has at
 most {y["_YOUNG_LOG_MAX_CHUNKS"]} chunks of {y["_YOUNG_CHUNK_CAPACITY"]}
-entries; blocks for middle and handover are additional. Successful
+entries, or one more than the tracked population divided by four
+chunks' entries when that is more: _young_log_allocate reads the
+population and ``quotient`` below is that division. A full log then
+holds more than a quarter as many hints as objects are tracked, and
+the limit of a small heap is the fixed one.
+Blocks for middle and handover are additional. Successful
 single-carrier log compaction removes at least half the entries, which
 pays for the entry scan; failed sweep marks the log lost and selects
 whole allocator/index enumeration. Sieve and exact verdict each
@@ -230,8 +235,12 @@ def chunk_entries() -> Nat:
     return {y["_YOUNG_CHUNK_CAPACITY"]}
 
 
-def chunk_count_limit() -> Nat:
+def chunk_count_floor() -> Nat:
     return {y["_YOUNG_LOG_MAX_CHUNKS"]}
+
+
+def chunk_count_limit(quotient: Nat) -> Nat:
+    return chunk_count_floor() if quotient+1<chunk_count_floor() else quotient+1
 
 
 def chunk_bytes() -> Nat:
@@ -291,12 +300,12 @@ def discarded_hints(entries: Nat,kept: Nat) -> Nat:
     return monus(entries,kept)
 
 
-def young_log_capacity() -> Nat:
-    return chunk_entries()*chunk_count_limit()
+def young_log_capacity(quotient: Nat) -> Nat:
+    return chunk_entries()*chunk_count_limit(quotient)
 
 
-def young_log_bytes() -> Nat:
-    return chunk_bytes()*chunk_count_limit()
+def young_log_bytes(quotient: Nat) -> Nat:
+    return chunk_bytes()*chunk_count_limit(quotient)
 
 
 def piece_after_group(prefix: Nat,group: Nat) -> Nat:

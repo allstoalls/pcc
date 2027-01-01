@@ -553,7 +553,8 @@ _YOUNG_CHUNK_OWNER_CURRENT: i64 = 40
 _YOUNG_CHUNK_ITEMS: i64 = 48
 _YOUNG_CHUNK_BYTES: i64 = 8192
 _YOUNG_CHUNK_CAPACITY: i64 = 1018
-# Process-wide, including exited carriers awaiting the next reset: 1 MiB.
+# Process-wide, including exited carriers awaiting the next reset: 1 MiB, or
+# room for a quarter as many hints as objects are tracked when that is more.
 _YOUNG_LOG_MAX_CHUNKS: i64 = 128
 define_thread_local_ptr_null("pcc_tls_young_log_chunk")
 define_thread_local_i32("pcc_tls_young_log_unbuffered", 0)
@@ -599,8 +600,16 @@ def _young_log_pace_full() -> None:
 @c_abi_export("pcc_gc_young_log_allocate")
 def _young_log_allocate() -> c_ptr:
     count = global_addr("pcc_gc_young_log_chunk_count")
+    # A young collection that finds the log full walks the whole heap in its
+    # stop. With a fixed limit that walk grows with the heap while the hints
+    # that bring it about do not. With room for a quarter as many hints as
+    # objects are tracked it meets fewer than four tracked objects for each
+    # hint, at two bytes of log for each. pcc/proof/gc_incremental_cost.py.
+    limit: i64 = atomic_load_i32(global_addr("py_gc_tracked_count"), 0, "acquire") // (4 * _YOUNG_CHUNK_CAPACITY) + 1
+    if limit < _YOUNG_LOG_MAX_CHUNKS:
+        limit = _YOUNG_LOG_MAX_CHUNKS
     used: i64 = atomic_load_i32(count, 0, "acquire")
-    while used < _YOUNG_LOG_MAX_CHUNKS:
+    while used < limit:
         prior: i64 = atomic_cas_i32(count, 0, used, used + 1, "acq_rel", "acquire")
         if prior == used:
             chunk = malloc(_YOUNG_CHUNK_BYTES)

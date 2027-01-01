@@ -110,7 +110,9 @@ live. Incomplete or lost log causes whole allocator/index census
 
 The young log is capped at 128 chunks x 1018 entries = **130304 hints**,
 or 128 x 8192 = **1048576 bytes** of chunk allocation (plus middle and
-handover storage). The allocation CAS may increment only below the cap.
+handover storage), while fewer than 521,216 objects are tracked. Above
+that the cap is one chunk more than the tracked population divided by
+4072 (section 8). The allocation CAS may increment only below the cap.
 For successful single-carrier log compaction, the actual criterion is
 `2*kept <= examined`; the proof derives `examined <= 2*(examined-kept)`.
 Thus a successful entry sweep is paid for by the removed hints. A failed
@@ -567,3 +569,50 @@ address); it is not yet an unconditional amortized bound for concurrent
 production full cycles. It counts admission events, not physical slot
 scans, repeated allocator/cursor/probe work, or elapsed pauses. The
 separate pause and lost-log limits in the earlier sections still apply.
+
+## 8. The young log's limit follows the tracked population (2027-01-01, not built)
+
+Before this change the log had 128 chunks whatever the size of the heap. Once
+130,304 hints were logged between two young collections the log was lost, and
+the next young collection counted and filled from every allocator cell, twice,
+in its stop, and gave a node to every young object instead of asking the sieve.
+The hints that bring that walk about stayed 130,304 while the walk grew with
+the heap: on a heap of five million tracked objects, one walk of all of them
+for every 130,304 hints. This happens with a first threshold above that number,
+with collection disabled for a while, and when several threads log and none may
+sweep.
+
+`_young_log_allocate` now allows `max(128, tracked // 4072 + 1)` chunks, where
+`tracked` is `py_gc_tracked_count` as the allocating thread reads it and 4072 is
+four chunks of hints. Checked in `pcc/proof/gc_incremental_cost.py`, with
+`quotient` for that division:
+
+- `finite_complete_young_log`: while `quotient + 1 <= 128` the capacity is
+  130,304 hints and 1,048,576 bytes, as before. A heap of fewer than 521,216
+  tracked objects behaves as it did.
+- `full_log_pays_for_census`: `tracked < 4 * young_log_capacity(quotient)`. A
+  log at its limit has room for more than a quarter as many hints as objects
+  are tracked, so the walk that follows a full log meets fewer than four
+  tracked objects for each hint the log held.
+- `young_log_follows_population`: four times the capacity is at most
+  `4 * 130304 + 4072 + tracked`, and the bytes are at most the megabyte, a
+  chunk, and 8192 bytes for every 4072 tracked objects, about two each. They
+  are allocated only as hints are logged and given back at the next reset.
+
+What this gives and what it does not. The walks over the whole heap are paid
+by the hints: on five million tracked objects the log now holds 1.25 million
+hints, about ten megabytes, before it is lost, where it held 130,304. Premise
+of the count: the chunks of a full log are full, which one thread's chain is
+and several threads' chains are up to one chunk each. The walk also examines
+cells of objects that are not tracked, which this does not count. A single
+stop is not bounded: a young collection still judges every logged object at
+once, and garbage among them is cleared and freed in the stop. The measured
+stop of 73 to 77 ms (70,000 young pairs on 2,000 or 64,000 old nodes) is on a
+heap below 521,216 objects and is unchanged.
+
+Not done: the runtime was not built with this change and no native test or
+benchmark was run. pcc's front end translates the changed module to IR, and
+the proof tests that read `freestanding_gc_tracking.py` were run. The native
+gate `tests/python/fixtures/young_log_bound.c` was read, not run: its
+population is a handful of objects, for which the limit is the 128 chunks it
+expects.

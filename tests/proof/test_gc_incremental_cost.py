@@ -33,6 +33,8 @@ def altered(tmp_path,file,old,new):
     ("freestanding_gc_cycle_incremental.py","    start: i64 = pcc_platform_monotonic_us()\n    result: i64 = 0","    start: i64 = 0\n    result: i64 = 0"),
     ("freestanding_gc_object_slots.py","while cursor < total and examined < limit:","while cursor < total:"),
     ("freestanding_gc_tracking.py","return 1 if stay * 2 <= entries else 0","return 1 if stay <= entries else 0"),
+    ("freestanding_gc_tracking.py","    if limit < _YOUNG_LOG_MAX_CHUNKS:","    if limit < 1:"),
+    ("freestanding_gc_tracking.py","// (4 * _YOUNG_CHUNK_CAPACITY) + 1\n","// _YOUNG_CHUNK_CAPACITY + 1\n"),
     ("py_obj.py","    more: int = 8","    more: int = 80"),
 ])
 def test_changed_source_refused(tmp_path,file,old,new):

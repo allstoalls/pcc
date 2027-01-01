@@ -46,7 +46,12 @@ verdict cannot be bounded by the configured budget alone.
 Young input cost counts recorded hints (not distinct live objects),
 handover addresses and optional middle hints. Complete log has at
 most 128 chunks of 1018
-entries; blocks for middle and handover are additional. Successful
+entries, or one more than the tracked population divided by four
+chunks' entries when that is more: _young_log_allocate reads the
+population and ``quotient`` below is that division. A full log then
+holds more than a quarter as many hints as objects are tracked, and
+the limit of a small heap is the fixed one.
+Blocks for middle and handover are additional. Successful
 single-carrier log compaction removes at least half the entries, which
 pays for the entry scan; failed sweep marks the log lost and selects
 whole allocator/index enumeration. Sieve and exact verdict each
@@ -96,8 +101,12 @@ def chunk_entries() -> Nat:
     return 1018
 
 
-def chunk_count_limit() -> Nat:
+def chunk_count_floor() -> Nat:
     return 128
+
+
+def chunk_count_limit(quotient: Nat) -> Nat:
+    return chunk_count_floor() if quotient+1<chunk_count_floor() else quotient+1
 
 
 def chunk_bytes() -> Nat:
@@ -157,12 +166,12 @@ def discarded_hints(entries: Nat,kept: Nat) -> Nat:
     return monus(entries,kept)
 
 
-def young_log_capacity() -> Nat:
-    return chunk_entries()*chunk_count_limit()
+def young_log_capacity(quotient: Nat) -> Nat:
+    return chunk_entries()*chunk_count_limit(quotient)
 
 
-def young_log_bytes() -> Nat:
-    return chunk_bytes()*chunk_count_limit()
+def young_log_bytes(quotient: Nat) -> Nat:
+    return chunk_bytes()*chunk_count_limit(quotient)
 
 
 def piece_after_group(prefix: Nat,group: Nat) -> Nat:

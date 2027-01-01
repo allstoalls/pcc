@@ -4,7 +4,7 @@ from __future__ import annotations
 from pcc.proof.arithmetic import monus_back,mul_mono_right,le_trans
 from pcc.proof.gc_incremental_cost_source import (
     slot_limit,build_return_limit,build_examine_limit,ordinary_poll_units,demote_poll_units,
-    piece_target,chunk_entries,chunk_count_limit,chunk_bytes,block_nodes,block_bytes,
+    piece_target,chunk_entries,chunk_count_floor,chunk_count_limit,chunk_bytes,block_nodes,block_bytes,
     pack_items,pack_bytes,scan_positions,metered_full,group_root_hops,group_hop_bound,
     successful_log_sweep,discarded_hints,young_log_capacity,young_log_bytes,
     piece_after_group,stop_work_time,observed_call_time,gated_slice_limit,gated_verdict_limit,
@@ -120,14 +120,10 @@ def young_hint_compaction_amortized(entries: Nat,kept: Nat,
     return linear(success,monus_back(entries,kept,linear(success)))
 
 
-def finite_complete_young_log() -> And[Eq[young_log_capacity(),130304],Eq[young_log_bytes(),1048576]]:
-    return Both(Refl(),Refl())
-
-
-def complete_young_admission(logged: Nat,handover: Nat,middle: Nat,visited: Nat,
+def complete_young_admission(quotient: Nat,logged: Nat,handover: Nat,middle: Nat,visited: Nat,
         in_log: Eq[visited<=logged+handover+middle,True],
-        capacity: Eq[logged<=young_log_capacity(),True]) -> Eq[
-        visited<=young_log_capacity()+handover+middle,True]:
+        capacity: Eq[logged<=young_log_capacity(quotient),True]) -> Eq[
+        visited<=young_log_capacity(quotient)+handover+middle,True]:
     # The bounded chunk population is a bound on raw log entries only;
     # without the complete-log precondition, allocator census replaces it.
     return linear(in_log,capacity)
@@ -332,14 +328,48 @@ def build_slice_cost(rows: list[Nat],admissions: list[Nat],row_cost: Nat,admit_c
     return linear(rows_cost,admits_cost)
 
 
-def complete_chunk_population(used: list[Nat],chunks: Eq[length(used)<=chunk_count_limit(),True],
-        bounds: Eq[each_at_most(used,chunk_entries()),True]) -> Eq[total(used)<=young_log_capacity(),True]:
-    return le_trans(total(used),chunk_entries()*length(used),young_log_capacity(),
+def finite_complete_young_log(quotient: Nat,small: Eq[quotient+1<=chunk_count_floor(),True]) -> And[
+        Eq[young_log_capacity(quotient),130304],Eq[young_log_bytes(quotient),1048576]]:
+    # A heap of fewer than 521,216 tracked objects has the fixed megabyte.
+    match look(quotient+1<chunk_count_floor()):
+        case Inl(below):
+            return Both(rewrite(below,Refl()),rewrite(below,Refl()))
+        case Inr(at):
+            return Both(rewrite(at,linear(small,at)),rewrite(at,linear(small,at)))
+
+
+def young_log_follows_population(tracked: Nat,quotient: Nat,
+        whole: Eq[4*chunk_entries()*quotient<=tracked,True]) -> And[
+        Eq[4*young_log_capacity(quotient)<=4*130304+4*chunk_entries()+tracked,True],
+        Eq[4*chunk_entries()*young_log_bytes(quotient)<=chunk_bytes()*(4*130304+4*chunk_entries()+tracked),True]]:
+    # Never more than the megabyte and a chunk, and about two bytes for each tracked object.
+    match look(quotient+1<chunk_count_floor()):
+        case Inl(below):
+            return Both(rewrite(below,linear()),rewrite(below,linear()))
+        case Inr(at):
+            return Both(rewrite(at,linear(whole)),rewrite(at,linear(whole)))
+
+
+def full_log_pays_for_census(tracked: Nat,quotient: Nat,
+        rest: Eq[tracked<4*chunk_entries()*(quotient+1),True]) -> Eq[tracked<4*young_log_capacity(quotient),True]:
+    # A log at its limit has room for more than a quarter as many hints as objects are tracked:
+    # the walk over the heap that follows a full log meets fewer than four tracked objects for each hint.
+    match look(quotient+1<chunk_count_floor()):
+        case Inl(below):
+            return rewrite(below,linear(rest,below))
+        case Inr(at):
+            return rewrite(at,linear(rest))
+
+
+def complete_chunk_population(quotient: Nat,used: list[Nat],chunks: Eq[length(used)<=chunk_count_limit(quotient),True],
+        bounds: Eq[each_at_most(used,chunk_entries()),True]) -> Eq[total(used)<=young_log_capacity(quotient),True]:
+    return le_trans(total(used),chunk_entries()*length(used),young_log_capacity(quotient),
         bounded_cost_sum(used,chunk_entries(),bounds),
-        mul_mono_right(chunk_entries(),length(used),chunk_count_limit(),chunks))
+        mul_mono_right(chunk_entries(),length(used),chunk_count_limit(quotient),chunks))
 
 
-def allocated_chunk_stays_below_limit(used: Nat,room: Eq[used<chunk_count_limit(),True]) -> Eq[used+1<=chunk_count_limit(),True]:
+def allocated_chunk_stays_below_limit(quotient: Nat,used: Nat,room: Eq[used<chunk_count_limit(quotient),True]) -> Eq[
+        used+1<=chunk_count_limit(quotient),True]:
     return linear(room)
 
 
