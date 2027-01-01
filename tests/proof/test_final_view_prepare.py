@@ -53,5 +53,5 @@ def test_independent(tmp_path):
     certificate=tmp_path/"final-view-prepare.cert"
     subprocess.run([sys.executable,"-m","pcc.proof","export",str(certificate),
         str(PROOF/"final_view_prepare.py"),str(PROOF/"final_view_selection.py"),
-        str(PROOF/"final_view_control.py")],check=True,timeout=900)
+        str(PROOF/"final_view_control.py"),str(PROOF/"gc_final_view_private_array_frame.py")],check=True,timeout=900)
     subprocess.run([sys.executable,"-m","pcc.proof.recheck",str(certificate)],check=True,timeout=900)
