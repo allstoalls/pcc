@@ -3,7 +3,7 @@
 The initial ownership, physical record words, cell/object rosters and
 registry history are fields of the same successful source capture over
 the actual stopped hold. Compose that entry with the admitted actual
-callback events, state stores and revalidation. Both histories start
+callback events, state stores and revalidation with physical index queries. Both histories start
 before the hold, not at an independently assumed post-callback image.
 """
 from __future__ import annotations
@@ -26,7 +26,8 @@ from pcc.proof.gc_callback_record_identity_words import Change
 from pcc.proof.gc_callback_record_state_observed import StateRun,finished
 from pcc.proof.gc_callback_revalidation_observed_run import Run
 from pcc.proof.gc_callback_revalidation_record_reads import RunNodeApart
-from pcc.proof.gc_callback_revalidation_source_reads import SourceReads,complete_count
+from pcc.proof.gc_callback_revalidation_source_reads import complete_count
+from pcc.proof.gc_callback_revalidation_physical_reads import PhysicalReads,source_reads
 from pcc.proof.arithmetic import zero_add
 from pcc.proof.gc_callback_revalidation_final_rows import Geometry
 from pcc.proof.gc_callback_actual_post_revalidation import Result,actual_post_revalidated
@@ -77,12 +78,13 @@ def recheck_entry(w:World,s:Sight,ground:Ground,h:Heap,r:Registry,m:Memory,edges
         rerun:Run[j,finished(final,m.next,changes),job.desk,job.start,m.next,0,records,post],
         array_apart:Eq[m.next==job.desk,False],
         node_apart:RunNodeApart(j,finished(final,m.next,changes),job.desk,job.start,m.next,0,records,post,rerun),
-        source_reads:SourceReads(job.s.w,j,finished(final,m.next,changes),job.desk,job.start,m.next,0,length(items),records,post,rerun),
+        physical_reads:PhysicalReads(job.s.w,j,finished(final,m.next,changes),job.desk,job.start,m.next,0,length(items),records,post,rerun),
         geometry:Geometry(j,finished(final,m.next,changes),job,m.next,0,records,post,rerun),
         same_memory:Eq[post.memory,job.s.base])->Callback[w,first,first_seen,extra,h,j,r,after_capture(r,entry.capture.end),post,items,last,out,job,records]:
     captured=after_capture(r,entry.capture.end)
+    logical_reads=source_reads(job.s.w,j,finished(final,m.next,changes),job.desk,job.start,m.next,0,length(items),records,post,rerun,physical_reads)
     count=trans(sym(zero_add(length(original_objects(records)))),complete_count(job.s.w,j,finished(final,m.next,changes),
-        job.desk,job.start,m.next,0,length(items),records,post,rerun,source_reads))
+        job.desk,job.start,m.next,0,length(items),records,post,rerun,logical_reads))
     current=actual_post_revalidated(w,s,hold_all(h,items),captured,edges,cells,entry.capture.observed,
         entry.capture.cell_words,objects,entry.capture.live,
         extra,depth,running,stopped,first,first_seen,j,final,last,out,window,first_depth,first_running,
