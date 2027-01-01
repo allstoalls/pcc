@@ -41,17 +41,33 @@ def dataclasses_field_binding_names(module):
     return tuple(bindings)
 
 
+def _dataclass_binding_names(module):
+    """The names that ``from dataclasses import`` gives ``dataclass`` and
+    ``replace``."""
+    from pcc.frontends.python.py_ast import ImportFrom
+    bindings = {}
+    for statement in module.body:
+        if isinstance(statement, ImportFrom) and statement.module == "dataclasses":
+            for imported, alias in statement.names:
+                if imported in ("dataclass", "replace"):
+                    bindings[alias or imported] = imported
+    return bindings
+
+
 def dataclasses_field_runtime_names(module):
-    """Return actual imported field bindings used beyond dataclass declarations.
+    """The names imported from dataclasses that the module needs as values.
 
     A field Call consumed by class expansion needs no runtime provider. A
     function default, alias or ordinary value read needs the owned field().
+    ``dataclass`` needs none as a decorator, and ``replace`` none when called.
     """
     from pcc.frontends.python.py_ast import Assign, Call, ClassDef, Import, ImportFrom, Name, Type
     from pcc.frontends.python.pipeline_ast_wire import _py_ast_field_names, _py_ast_field_value
     from pcc.frontends.python.pipeline_exports import _class_is_dataclass
 
-    bindings = dataclasses_field_binding_names(module)
+    fields = dataclasses_field_binding_names(module)
+    others = _dataclass_binding_names(module)
+    bindings = fields + tuple(others)
     if not bindings:
         return ()
     consumed = []
@@ -63,12 +79,17 @@ def dataclasses_field_runtime_names(module):
             continue
         if isinstance(node, (str, int, float, bool, Type)) or node is None:
             continue
+        if isinstance(node, Call) and isinstance(node.func, Name) and others.get(node.func.ident) == "replace":
+            consumed.append(node.func)
+        if isinstance(node, ClassDef) and "dataclass" in others.values():
+            for decorator in node.decorators:
+                consumed.append(decorator.func if isinstance(decorator, Call) else decorator)
         if isinstance(node, ClassDef) and _class_is_dataclass(node):
             for statement in node.body:
                 if not isinstance(statement, Assign) or statement.annotation is None:
                     continue
                 value = statement.value
-                if isinstance(value, Call) and isinstance(value.func, Name) and value.func.ident in bindings:
+                if isinstance(value, Call) and isinstance(value.func, Name) and value.func.ident in fields:
                     consumed.append(value.func)
         if isinstance(node, (Import, ImportFrom)):
             continue

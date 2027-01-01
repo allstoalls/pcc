@@ -27,6 +27,7 @@ import sys
 from typing import Optional
 
 from pcc.frontends.python import py_ast as pa
+from pcc.frontends.python.dataclass_bases import completed_at_run_time
 from pcc.frontends.python.dataclass_slots import with_dataclass_slots
 from pcc.frontends.python.dataclass_bodies import (
     TYPES_ATTRIBUTE,
@@ -849,7 +850,8 @@ class _Lifter:
                 # typeddict_classes.py reads its keys from the function.
                 self.typed_dicts.add(s.name)
                 typed_dict = True
-        if not self.reads_annotations and not typed_dict:
+        # The dataclasses module reads the annotations of the class.
+        if not self.reads_annotations and not typed_dict and not completed_at_run_time(s.decorators):
             for statement in statements:
                 if statement[1] < 0:
                     return ()  # class_gen.py notes them.

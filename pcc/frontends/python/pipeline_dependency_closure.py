@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 import zlib
 from typing import Optional
@@ -1666,6 +1667,21 @@ def _absolute_import_scan_source(masked_source, include_function_bodies, canonic
 _FIELD_RUNTIME_USE: dict[str, bool] = {}
 
 
+# A source without another mention of ``dataclass`` or ``replace`` uses neither
+# as a value, and without ``field`` it needs no parse to know.
+_DATACLASSES_IMPORT = re.compile(r"^[ \t]*from\s+dataclasses\s+import\s*(?:\(([^)]*)\)|([^\n]*))", re.M)
+_DATACLASS_VALUE = re.compile(r"(?<![\w.@])(?:dataclass\b|replace\b(?!\s*\())")
+
+
+def _may_use_dataclasses_values(source, imported_names) -> bool:
+    if "field" in imported_names:
+        return True
+    for match in _DATACLASSES_IMPORT.finditer(source):
+        if re.search(r"\bas\b", match[1] or match[2] or ""):
+            return True
+    return _DATACLASS_VALUE.search(_DATACLASSES_IMPORT.sub("", source)) is not None
+
+
 def _dataclass_field_has_runtime_use(source) -> bool:
     from pcc.frontends.python.py_lift import parse_and_lift
     from pcc.frontends.python.pipeline_import_policy import dataclasses_field_runtime_names
@@ -1764,7 +1780,7 @@ def _find_absolute_imports(source: str, include_function_bodies: bool, field_sta
                 if imported_name not in compile_only:
                     compile_only_only = False
                     break
-            if compile_only_only and mod_name == "dataclasses" and "field" in imported_names:
+            if compile_only_only and mod_name == "dataclasses" and _may_use_dataclasses_values(source, imported_names):
                 try:
                     if field_state is None:
                         if _dataclass_field_has_runtime_use(source):
@@ -3275,6 +3291,34 @@ def _admit_program_parts(os_links, rare_links, seen, admit, dispatched=()) -> bo
     return len(seen) > before
 
 
+def _admit_dataclasses(paths, modules, seen, admit) -> bool:
+    """Add the dataclasses module when a dataclass of the program gets its
+    methods from it (dataclass_bases.py); whether that is new."""
+    provider = None if "dataclasses" in seen else _locate_native_stdlib_module_source("dataclasses")
+    if provider is None:
+        return False
+    from pcc.frontends.python.dataclass_bases import program_completes_dataclasses
+    from pcc.frontends.python.py_parse import parse
+
+    def read_module(name):
+        path = seen.get(name)
+        if path is None:
+            return None
+        try:
+            return parse(_source_text(path), filename=path), os.path.basename(path) == "__init__.py"
+        except Exception:
+            return None  # reported when the module is compiled
+
+    sources = []
+    for path, name in zip(paths, modules):
+        if _native_stdlib_root_for_path(path) is None:
+            sources.append((name, _source_text(path), os.path.basename(path) == "__init__.py"))
+    if not program_completes_dataclasses(sources, read_module):
+        return False
+    admit("dataclasses", provider)
+    return True
+
+
 def _expand_recursive_stdlib(
     ordered_srcs: list[str],
     ordered_mods: list[str],
@@ -3304,7 +3348,8 @@ def _expand_recursive_stdlib(
     os_links = _pipeline_os_links.OsLinks(_library_source)
     rare_links = _pipeline_rare_links.RareLinks()
     dispatched = set()
-    while queue or _admit_program_parts(os_links, rare_links, seen, admit_provider, dispatched):
+    while (queue or _admit_program_parts(os_links, rare_links, seen, admit_provider, dispatched)
+           or _admit_dataclasses(ordered_srcs, ordered_mods, seen, admit_provider)):
         cur_mod = queue.pop(0)
         cur_src = seen.get(cur_mod)
         if cur_src is None:

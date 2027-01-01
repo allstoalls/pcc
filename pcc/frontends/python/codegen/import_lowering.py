@@ -733,7 +733,7 @@ class ImportLoweringMixin:
             from pcc.frontends.python.pipeline_import_policy import dataclasses_field_runtime_names
             runtime_fields = dataclasses_field_runtime_names(self.ast_module)
         for attr_name, as_name in stmt.names:
-            if attr_name == "field" and (as_name or attr_name) in runtime_fields:
+            if (as_name or attr_name) in runtime_fields:
                 filtered.append((attr_name, as_name))
                 continue
             if attr_name == "field" and import_module == "dataclasses":

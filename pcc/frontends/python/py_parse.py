@@ -102,19 +102,28 @@ def reads_annotations(source: str) -> bool:
 
 
 def _applies_dataclass(source: str) -> bool:
-    """Whether ``dataclass`` is called as a value (``dataclass(cls)``) and not
-    as a decorator: dataclasses.py then reads the class's annotations."""
-    at = source.find("dataclass(")
+    """Whether ``dataclass`` is used as a value (``dataclass(cls)``,
+    ``partial(dataclass, frozen=True)``) and not as a decorator:
+    dataclasses.py then reads the annotations of a class."""
+    at = source.find("dataclass")
     while at >= 0:
         start = at
+        end = at + len("dataclass")
+        while end < len(source) and source[end] == " ":
+            end += 1
+        if end < len(source) and source[end] not in "(),]}\n" and source[end:end + 3] != "if ":
+            at = source.find("dataclass", at + 1)
+            continue
         if start == 0 or not (source[start - 1].isalnum() or source[start - 1] == "_"):
             while start > 0 and (source[start - 1].isalnum() or source[start - 1] in "_."):
                 start -= 1
             while start > 0 and source[start - 1] == " ":
                 start -= 1
             if start > 0 and source[start - 1] in "=(,[" or source[max(0, start - 6):start] == "return":
-                return True
-        at = source.find("dataclass(", at + 1)
+                line = source.rfind("\n", 0, start) + 1
+                if "import " not in source[line:start]:
+                    return True
+        at = source.find("dataclass", at + 1)
     return False
 
 

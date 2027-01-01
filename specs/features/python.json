@@ -5225,6 +5225,42 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.dataclasses.runtime-bases",
+      "title": "Dataclasses with bases known at run time",
+      "chapter_ids": [
+        "library.dataclasses"
+      ],
+      "scope": "A dataclass whose base is computed, imported under another name or changed later inherits that base's fields, defaults, factories and __post_init__.",
+      "tests": [
+        "tests/python/test_dataclass_runtime_bases.py::test_programs_print_what_cpython_prints"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:38ea503f530a97af1c0bf990a6cbba3256089d38ece5e9706294fdd3c71b82a7",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/dataclass_bases.py",
+            "sha256": "9e17a34ebc2fc4f8fd6e640d0f3e43396ccffcd84abd89ad65ae20c521d673ea"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_dependency_closure.py",
+            "sha256": "7d9690e57258cbd22db6106aa086e060922269b2604dc2195ea2832c925363ba"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "8ef597823d38eac5fb4166b2c65f7b859e826d232bc1cc400be17b77f4fa826b"
+          },
+          {
+            "path": "pcc/stdlib/dataclasses.py",
+            "sha256": "340cbc625916df10f178719a79af3bea9a6f2b6499692b8647d9c678a930d286"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

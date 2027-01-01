@@ -348,6 +348,30 @@ def _set_new_attribute(cls, name, function):
     return False
 
 
+def _init_annotate_function(cls, names):
+    """What evaluates the annotations of a constructor made here. A base
+    can be compiled without its annotations when nothing reads them."""
+
+    def __annotate__(format, /):
+        if format not in (1, 3, 4):  # annotationlib.Format's VALUE, FORWARDREF and STRING
+            raise NotImplementedError(format)
+        library = _linked_module("annotationlib") if _HAS_RUNTIME and format != 1 else None
+        if library is None and format != 1:
+            raise NotImplementedError(format)
+        found = {}
+        for base in reversed(cls.__mro__):
+            if library is None:
+                found.update(getattr(base, "__annotations__", None) or {})
+            else:
+                found.update(library.get_annotations(base, format=format))
+        result = {name: found[name] for name in names if name in found}
+        result["return"] = "None" if format == 4 else None
+        return result
+
+    __annotate__.__qualname__ = cls.__qualname__ + ".__init__.__annotate__"
+    return __annotate__
+
+
 def _init_function(cls, declared, frozen, has_post_init):
     """``__init__`` of the fields and InitVars ``declared``."""
     seen_default = None
@@ -391,11 +415,9 @@ def _init_function(cls, declared, frozen, has_post_init):
     kinds = [0]
     has_defaults = [False]
     defaults = [None]
-    annotations = {}
     for item in accepted:
         names.append(item.name)
         kinds.append(2 if item.kw_only else 0)
-        annotations[item.name] = item.type
         if item.default_factory is not MISSING:
             has_defaults.append(True)
             defaults.append(_HAS_DEFAULT_FACTORY)
@@ -405,14 +427,13 @@ def _init_function(cls, declared, frozen, has_post_init):
         else:
             has_defaults.append(False)
             defaults.append(None)
-    annotations["return"] = None
     if _HAS_RUNTIME:
         made = _with_signature(__init__, (
             "__pcc_func_signature_v1__", tuple(names), tuple(kinds), tuple(has_defaults), tuple(defaults),
         ), "__init__")
     else:
         made = _reference_init(__init__, accepted)
-    made.__annotations__ = annotations
+    made.__annotate__ = _init_annotate_function(cls, [item.name for item in accepted])
     return made
 
 
@@ -534,17 +555,47 @@ def _freeze(cls, names):
 
 
 def _annotation_text(annotation):
+    """inspect.formatannotation(annotation)"""
     if isinstance(annotation, str):
         return repr(annotation)
+    if getattr(annotation, "__module__", None) == "typing":
+        return _without_typing(repr(annotation))
     if isinstance(annotation, type) and not isinstance(annotation, GenericAlias):
-        if annotation.__module__ in ("builtins", "__main__"):
+        if annotation.__module__ == "builtins":
             return annotation.__qualname__
         return annotation.__module__ + "." + annotation.__qualname__
     return repr(annotation)
 
 
-def _signature_text(declared):
-    """``(x: int, y: int = 2)`` as inspect.signature() shows ``__init__``."""
+def _without_typing(text):
+    """The text without ``typing.`` at the start of its dotted names."""
+    parts = text.split("typing.")
+    result = parts[0]
+    for part in parts[1:]:
+        before = result[-1:]
+        result += "typing." + part if before.isalnum() or before in ("_", ".") and before else part
+    return result
+
+
+def _type_text(cls, item):
+    """A field's annotation as inspect.signature() shows it, or None. That of
+    a base compiled without its annotations is the compiler's text."""
+    try:
+        return _annotation_text(item.type)
+    except AttributeError:
+        pass
+    for owner in cls.__mro__:
+        if _owns(owner, "__pcc_dataclass_types__"):
+            for line in owner.__pcc_dataclass_types__.removeprefix("!").split("\n"):
+                name, _tab, text = line.partition("\t")
+                if name == item.name:
+                    return None if text == "?" else text.replace("\x01", owner.__module__ + ".")
+    return None
+
+
+def _signature_text(cls, declared):
+    """``(x: int, y: int = 2)`` as inspect.signature() shows ``__init__``, or
+    None when an annotation is not known."""
     parts = []
     starred = False
     for keyword_only in (False, True):
@@ -554,7 +605,10 @@ def _signature_text(declared):
             if keyword_only and not starred:
                 parts.append("*")
                 starred = True
-            text = item.name + ": " + _annotation_text(item.type)
+            annotation = _type_text(cls, item)
+            if annotation is None:
+                return None
+            text = item.name + ": " + annotation
             if item.default_factory is not MISSING:
                 text += " = <factory>"
             elif item.default is not MISSING:
@@ -649,7 +703,8 @@ def _process_class(cls, init, repr, eq, order, unsafe_hash, frozen, match_args, 
         cls.__hash__ = _set_qualname(cls, _hash_function(items), "__hash__") if frozen else None
 
     if not getattr(cls, "__doc__"):
-        cls.__doc__ = cls.__name__ + _signature_text(arguments)
+        signature = _signature_text(cls, arguments)
+        cls.__doc__ = None if signature is None else cls.__name__ + signature
     if match_args and "__match_args__" not in cls.__dict__:
         cls.__match_args__ = tuple([item.name for item in arguments if item.init and not item.kw_only])
     if weakref_slot and not slots:

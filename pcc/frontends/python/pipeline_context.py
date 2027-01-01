@@ -182,6 +182,7 @@ def build_closed_world_context(
     _profile_end(profile, "build_closed_world_context_import_py_ast", import_t)
     import_t = _profile_begin(profile)
     from pcc.frontends.python.assigned_bases import BASES
+    from pcc.frontends.python.dataclass_bases import ClassStatements, complete_at_run_time, may_have_open_dataclass
     from pcc.frontends.python.py_lift import finish_lifted_module as _finish_lifted_module
     from pcc.frontends.python.py_lift import lift_module as _lift_module
     from pcc.frontends.python.program_annotations import keeps_program_annotations
@@ -216,6 +217,7 @@ def build_closed_world_context(
         return is_settled(library_imports(importer, source_paths.get(importer, "")), name)
 
     star_imports = StarImportNames(read_star_source, leaves_star_source_out)
+    class_statements = None
 
     lift_index_set = None
     if lift_indices is not None:
@@ -273,6 +275,12 @@ def build_closed_world_context(
             constants = star_imports.assigned_names(raw_mod, mod_name, os.path.basename(src) == "__init__.py")
             outside = sorted(constants.union(outside))
         rename_replaced(raw_mod, outside)
+        if (_native_stdlib_root_for_path(src) is None
+                and may_have_open_dataclass(source, any(name.endswith(BASES) for name in outside))):
+            if class_statements is None:
+                class_statements = ClassStatements(read_star_source)
+            complete_at_run_time(
+                raw_mod, mod_name, os.path.basename(src) == "__init__.py", class_statements, outside)
         lift_t = _profile_begin(profile)
         if profile is not None or lift_t:
             if full_lift:
@@ -1343,7 +1351,10 @@ def build_closed_world_context(
         global_writes_out["assignable"] = assignable_globals
         global_writes_out["definitions"] = module_definitions
         global_writes_out["subclasses"] = subclasses
-        global_writes_out["star_sources"] = sorted(star_imports.bound)
+        read_sources = set(star_imports.bound)
+        if class_statements is not None:
+            read_sources.update(class_statements.scopes)
+        global_writes_out["star_sources"] = sorted(read_sources)
     elif replaced_names is None:
         replaced = add_readers(
             replaced_definitions(module_attribute_writes, module_definitions), own_sources, "gettext" in module_names)
