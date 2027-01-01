@@ -1,0 +1,117 @@
+"""https://docs.python.org/3/c-api/typeobj.html#c.Py_TPFLAGS_MANAGED_DICT
+
+The extension owns the dictionary traversal. The collector needs its real
+slot, and the extension must still see its C fields in its destructor.
+"""
+import os
+
+import pytest
+
+from tests.python.capi_extension_probe import NO_EXTENSION_LOADER, run_native, run_reference
+
+
+EXTENSION = r"""
+#include <Python.h>
+typedef struct { PyObject_HEAD long marker; } Node;
+static int ended;
+static int traverse(PyObject *self, visitproc visit, void *arg) {
+    int status = PyObject_VisitManagedDict(self, visit, arg);
+    if (status) return status;
+    Py_VISIT(Py_TYPE(self));
+    return 0;
+}
+static int clear(PyObject *self) {
+    PyObject_ClearManagedDict(self);
+    return 0;
+}
+static void dealloc(PyObject *self) {
+    PyTypeObject *type = Py_TYPE(self);
+    PyObject_GC_UnTrack(self);
+    clear(self);
+    ended += ((Node *)self)->marker == 42 ? 1 : 1000;
+    PyObject_GC_Del(self);
+    Py_DECREF(type);
+}
+static int stop(PyObject *value, void *arg) { return 23; }
+static PyObject *probe(PyObject *self, PyObject *ignored) {
+    ((Node *)self)->marker = 42;
+    return PyLong_FromLong(PyObject_VisitManagedDict(self, stop, NULL));
+}
+static PyObject *reset(PyObject *self, PyObject *ignored) {
+    clear(self);
+    clear(self);
+    Py_RETURN_NONE;
+}
+static PyObject *count(PyObject *self, PyObject *ignored) { return PyLong_FromLong(ended); }
+static PyObject *is_property(PyObject *self, PyObject *arg) {
+    return PyBool_FromLong(Py_TYPE(arg) == &PyProperty_Type);
+}
+static PyMethodDef methods[] = {
+    {"probe", probe, METH_NOARGS, NULL}, {"reset", reset, METH_NOARGS, NULL},
+    {NULL, NULL, 0, NULL}
+};
+static PyGetSetDef dictionary_access[] = {
+    {"__dict__", PyObject_GenericGetDict, PyObject_GenericSetDict, NULL, NULL},
+    {NULL, NULL, NULL, NULL, NULL}
+};
+static PyType_Slot slots[] = {
+    {Py_tp_new, PyType_GenericNew}, {Py_tp_traverse, traverse}, {Py_tp_clear, clear},
+    {Py_tp_dealloc, dealloc}, {Py_tp_methods, methods}, {Py_tp_getset, dictionary_access}, {0, NULL}
+};
+static PyType_Spec spec = {
+    "managed.Node", sizeof(Node), 0,
+    Py_TPFLAGS_DEFAULT | Py_TPFLAGS_HAVE_GC | Py_TPFLAGS_BASETYPE | Py_TPFLAGS_MANAGED_DICT, slots
+};
+static PyMethodDef functions[] = {
+    {"count", count, METH_NOARGS, NULL}, {"is_property", is_property, METH_O, NULL},
+    {NULL, NULL, 0, NULL}
+};
+static PyModuleDef module = {PyModuleDef_HEAD_INIT, "managed", NULL, 0, functions};
+PyMODINIT_FUNC PyInit_managed(void) {
+    PyObject *m = PyModule_Create(&module);
+    if (!m) return NULL;
+    PyObject *type = PyType_FromModuleAndSpec(m, &spec, NULL);
+    if (!type || PyModule_AddObject(m, "Node", type) < 0) {
+        Py_XDECREF(type);
+        Py_DECREF(m);
+        return NULL;
+    }
+    return m;
+}
+"""
+
+PROGRAM = """import gc, managed
+assert managed.is_property(property(len)) and not managed.is_property(len)
+def exercise(cls):
+    node = cls()
+    node.probe()
+    node.label = 3
+    assert node.__dict__['label'] == 3 and node.probe() == 23
+    replaced = {'label': 11}
+    node.__dict__ = replaced
+    assert node.label == 11 and node.__dict__ is replaced
+    node.reset()
+    assert node.__dict__ == {} and replaced == {'label': 11}
+    node.cycle = node
+class Derived(managed.Node):
+    pass
+exercise(managed.Node)
+exercise(Derived)
+gc.collect()
+assert managed.count() == 2
+print('managed passed')
+"""
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=None if os.name == "posix" else "requires a POSIX reference compiler")
+def test_reference(tmp_path):
+    run_reference(tmp_path, "managed", EXTENSION, PROGRAM, "managed passed\n")
+
+
+@pytest.mark.integration
+@pytest.mark.pcc_gate(unavailable=NO_EXTENSION_LOADER)
+def test_owned(tmp_path, pcc_runtime_archive, monkeypatch):
+    run_native(tmp_path, "managed", EXTENSION, PROGRAM, "managed passed\n",
+               {"_PyObject_VisitManagedDict", "_PyObject_ClearManagedDict", "__PyProperty_TypeToken"},
+               pcc_runtime_archive, monkeypatch)

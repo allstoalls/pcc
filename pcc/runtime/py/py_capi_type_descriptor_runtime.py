@@ -29,7 +29,8 @@ Owned surface (stable C ABI names):
 __pcc_runtime_port__ = True
 
 from pcc.runtime.py.py_abi_constants import (
-    PY_TYPE_CLASSMETHOD, PY_TYPE_COMPLEX, PY_TYPE_FLOAT, PY_TYPE_STATICMETHOD, PY_TYPE_STR,
+    PY_TYPE_CLASSMETHOD, PY_TYPE_COMPLEX, PY_TYPE_FLOAT, PY_TYPE_PROPERTY, PY_TYPE_STATICMETHOD,
+    PY_TYPE_STR,
 )
 
 from pcc.extern import c_abi_typed_export, c_int32, c_int64, c_ptr, c_void, extern
@@ -626,6 +627,11 @@ def _static_method_type() -> c_ptr:
 @c_abi_typed_export("_PyClassMethod_TypeToken", "ptr", ())
 def _class_method_type() -> c_ptr:
     return _descriptor_token(PY_TYPE_CLASSMETHOD)
+
+
+@c_abi_typed_export("_PyProperty_TypeToken", "ptr", ())
+def _property_type() -> c_ptr:
+    return _descriptor_token(PY_TYPE_PROPERTY)
 
 
 # A method exposes the original callable and receiver as borrowed objects.

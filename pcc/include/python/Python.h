@@ -949,6 +949,7 @@ PyObject *PyType_GenericAlloc(PyTypeObject *type, Py_ssize_t nitems);
 #define Py_TPFLAGS_DEFAULT 0UL
 /* Ignored since 3.8: tp_finalize is used whenever it is set. */
 #define Py_TPFLAGS_HAVE_FINALIZE (1UL << 0)
+#define Py_TPFLAGS_MANAGED_DICT (1UL << 4)
 #define Py_TPFLAGS_SEQUENCE (1UL << 5)
 #define Py_TPFLAGS_MAPPING (1UL << 6)
 #define Py_TPFLAGS_DISALLOW_INSTANTIATION (1UL << 7)
@@ -1106,6 +1107,8 @@ PyObject *PyObject_GenericGetAttr(PyObject *o, PyObject *name);
 int PyObject_GenericSetAttr(PyObject *o, PyObject *name, PyObject *value);
 PyObject *PyObject_GenericGetDict(PyObject *o, void *context);
 int PyObject_GenericSetDict(PyObject *o, PyObject *value, void *context);
+int PyObject_VisitManagedDict(PyObject *obj, visitproc visit, void *arg);
+void PyObject_ClearManagedDict(PyObject *obj);
 int PyObject_IsSubclass(PyObject *derived, PyObject *cls);
 int PyObject_IS_GC(PyObject *o);
 void PyObject_ClearWeakRefs(PyObject *o);
@@ -1119,8 +1122,10 @@ PyObject *PyStaticMethod_New(PyObject *func);
 PyObject *PyClassMethod_New(PyObject *func);
 PyTypeObject *_PyStaticMethod_TypeToken(void);
 PyTypeObject *_PyClassMethod_TypeToken(void);
+PyTypeObject *_PyProperty_TypeToken(void);
 #define PyStaticMethod_Type (*_PyStaticMethod_TypeToken())
 #define PyClassMethod_Type (*_PyClassMethod_TypeToken())
+#define PyProperty_Type (*_PyProperty_TypeToken())
 int PyMethod_Check(PyObject *obj);
 PyObject *PyMethod_Function(PyObject *method);
 PyObject *PyMethod_Self(PyObject *method);
@@ -1356,6 +1361,8 @@ void *PyObject_Malloc(size_t size);
 void *PyObject_Calloc(size_t nelem, size_t elsize);
 void *PyObject_Realloc(void *ptr, size_t new_size);
 void PyObject_Free(void *ptr);
+#define PyMem_MALLOC(size) PyMem_Malloc((size))
+#define PyMem_REALLOC(ptr, size) PyMem_Realloc((ptr), (size))
 #define PyMem_FREE(ptr) PyMem_Free((ptr))
 #define PyObject_MALLOC(size) PyObject_Malloc((size))
 #define PyObject_REALLOC(ptr, size) PyObject_Realloc((ptr), (size))

@@ -3990,6 +3990,8 @@ def test_c_api_generic_attr_surface_is_owned_by_pcc_python(
         "PyObject_GenericGetAttr",
         "PyObject_GenericSetAttr",
         "PyObject_GenericGetDict",
+        "PyObject_VisitManagedDict",
+        "PyObject_ClearManagedDict",
     ):
         assert owners[symbol] == expected_owner, symbol
 
@@ -4030,7 +4032,7 @@ def test_c_api_type_descriptor_is_owned_by_pcc_python(
     expected_owner = {"py_capi_type_descriptor_runtime.o"}
     for symbol in (
         "PyType_GetFullyQualifiedName",
-        "_PyType_Lookup",
+        "PyType_Lookup",
         "pcc_capi_type_object_getattr",
         "pcc_capi_descriptor_getattro",
         "pcc_capi_descriptor_call",

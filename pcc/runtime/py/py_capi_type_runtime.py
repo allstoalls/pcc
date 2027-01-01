@@ -1758,6 +1758,52 @@ def PyType_GenericNew(type_obj, args, kwds) -> c_ptr:
 pcc_capi_type_inherit = extern("pcc_capi_type_inherit", (c_ptr,), c_int32)
 
 
+_MANAGED_DICT: int = 1 << 4
+
+
+def _ready_managed_dict(type_obj) -> int:
+    """Give a fixed-size heap instance one aligned, collector-visible slot.
+
+    PCC stores it after the extension's fields. The allocation size and
+    dictionary offset always describe the same layout. A Python subclass
+    adds slots after the complete base and keeps the base's dictionary.
+    A C subclass can add fields directly after the base's C struct, so
+    place the managed slot after those fields instead.
+    """
+    flags: int = load_i64(type_obj, 176)
+    base = load_ptr(type_obj, 264)
+    inherited: int = 0
+    if not ptr_is_null(base):
+        inherited = load_i64(base, 176) & _MANAGED_DICT
+    if ((flags | inherited) & _MANAGED_DICT) == 0:
+        return 0
+    if (flags & 0x200) == 0 or pcc_capi_type_is_gc(type_obj) == 0:
+        py_raise_owned(py_exc_new(64, cstr("a managed dictionary requires a GC heap type")))
+        return -1
+    if load_i64(type_obj, 48) != 0:
+        _type_error(cstr("a variable-size extension type cannot reserve a fixed dictionary slot"))
+        return -1
+    size: int = load_i64(type_obj, 40)
+    offset: int = load_i64(type_obj, 296)
+    if inherited != 0 and offset == load_i64(base, 296):
+        if size == load_i64(base, 40) or pcc_capi_type_is_python_class(type_obj) != 0:
+            store_i64(type_obj, 176, flags | _MANAGED_DICT)
+            return 0
+    elif offset != 0:
+        _type_error(cstr("a managed dictionary cannot have an explicit tp_dictoffset"))
+        return -1
+    if size < 24:
+        size = 24
+    if size > 9223372036854775792:
+        PyErr_NoMemory()
+        return -1
+    offset = (size + 7) & ~7
+    store_i64(type_obj, 296, offset)
+    store_i64(type_obj, 40, offset + 8)
+    store_i64(type_obj, 176, flags | _MANAGED_DICT)
+    return 0
+
+
 @c_abi_typed_export("PyType_Ready", "i32", ("ptr",))
 def PyType_Ready(type_obj) -> int:
     """CPython's PyType_Ready: the MRO, and every slot the type leaves NULL
@@ -1780,7 +1826,7 @@ def PyType_Ready(type_obj) -> int:
         if registered < 0:
             PyErr_NoMemory()
             return -1
-    if pcc_capi_type_inherit(type_obj) != 0:
+    if pcc_capi_type_inherit(type_obj) != 0 or _ready_managed_dict(type_obj) != 0:
         if registered == 1:
             pcc_gc_pointer_unregister(type_obj)
         return -1
@@ -2673,6 +2719,9 @@ def _subtype_member(type_obj, index: int) -> c_ptr:
 
 
 def _subtype_dict_slot(o, type_obj) -> c_ptr:
+    # The defining extension type already visits its managed dictionary.
+    if (load_i64(type_obj, 176) & _MANAGED_DICT) != 0:
+        return null()
     offset: int = load_i64(type_obj, 296)
     if offset <= 0:
         return null()
