@@ -18,7 +18,7 @@ def test_independent_callback_world_history(tmp_path):
     cert = tmp_path / "callback-world-history.cert"
     for command in (
         ["-m", "pcc.proof", "export", str(cert),
-         str(PROOF / "gc_callback_mutator_world_history.py"), str(PROOF / "gc_callback_world_depth_run.py")],
+         str(PROOF / "gc_callback_exact_window.py")],
         ["-m", "pcc.proof.recheck", str(cert)],
     ):
         result = subprocess.run([sys.executable, *command], capture_output=True, text=True, timeout=1800)
