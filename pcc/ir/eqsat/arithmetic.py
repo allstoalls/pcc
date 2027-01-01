@@ -26,6 +26,18 @@ def _distribute(graph, owner, dtype, factor, pair):
     graph.merge(owner, graph.add(Node(pair.opcode, dtype, (a, b))))
 
 
+def _cancel_addends(graph, owner, dtype, left, right):
+    # (base + x) - (base + y) = x - y. The enclosing subtraction keeps
+    # its order even if either addition has its shared term on the right.
+    # A later round can then factor a common multiplier out of x and y.
+    for i in (0, 1):
+        for j in (0, 1):
+            if left[i] == right[j]:
+                reduced = Node("sub", dtype, (left[1 - i], right[1 - j]))
+                graph.merge(owner, graph.add(reduced))
+                return
+
+
 def propose(graph, owner, node):
     op = node.opcode
     if op not in ("add", "sub", "mul"):
@@ -59,6 +71,8 @@ def propose(graph, owner, node):
             elif a.opcode == b.opcode == "mul":
                 _factor(graph, owner, node, a.operands, b.operands)
             if op == "sub" and a.opcode == "add":
+                if b.opcode == "add":
+                    _cancel_addends(graph, owner, dtype, a.operands, b.operands)
                 x, y = a.operands
                 if right == x or right == y:
                     graph.merge(owner, y if right == x else x)

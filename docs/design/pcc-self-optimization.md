@@ -103,6 +103,54 @@ sequences, backend decisions and work scheduling.
    paths, options and executable inputs. A changed identity, losing trial,
    parent or final choice invalidates replay.
 
+## Propose and time an arithmetic rule
+
+Use [the strided grid](../../benchmarks/python/strided_offsets.py) for
+[#407](https://github.com/allstoalls/pcc/issues/407). The host observes
+calls to typed functions in a trusted Python workload. Multiplying the count
+by the target cost ranks opportunities. Only execution measures time.
+
+```sh
+uv run --frozen python -m scripts.pcc_optimization_rules observe
+uv run --frozen python -m scripts.pcc_optimization_rules check
+uv run --frozen python -m scripts.pcc_expression_counts --output "$COUNTS"
+uv run --frozen python -m scripts.pcc_expression_counts --replay "$COUNTS/counts.json"
+uv run --frozen python -m scripts.pcc_optimization_rules measure --output "$OUT"
+uv run --frozen python -m scripts.pcc_optimization_rules replay --report "$OUT/report.json"
+```
+
+For a different program, pass `--source FILE --entry NAME` to observe and
+`--source FILE --function NAME --rules FILE` to the other actions. Give the
+observed SSA, argument order and wrapping width to the proposing agent. Ask
+for one to eight [JSON rules](../../benchmarks/python/strided_offsets.rules.json)
+in proposal order. Each match and replacement consists of variable names
+and binary arrays of the form `["sub", left, right]`, with add, sub or mul.
+The first example factors the stride. The second cancels just the common
+base. Submit a revised file after a rejection. Ordinary builds never load
+the file or contact a model.
+
+The checker first validates the identity for independent variables, then
+validates the whole rewritten expression against the original. The matcher
+requires a repeated name to refer to the same definition. Failure rejects
+the search before native execution. Tune selects a strict improvement in
+estimated cost and keeps the first candidate on ties. This isolates a
+single rule against the projected input, before the ordinary optimizer.
+
+On Darwin arm64, the coordinator measures a four-i64-argument function.
+The driver passes the row base, column, reference column 37 and byte stride
+8 over a repeating 256 by 256 grid. The structured interpreter supplies
+the complete wrapping sum for each scale. Each of three separately linked
+images per scale checks its sum before exiting. The controls must match
+byte for byte. No runtime archive is needed. Use the process-tree guard
+with `--no-performance-lock` since Tune locks each pair. A stopped trial
+has no winner. Replay rebuilds from the live source and proposals and
+recomputes the decision from the recorded pairs. Repeat any custom
+`--rounds` and `--pairs` values. A microbenchmark result does not change
+compiler defaults or qualify a whole program. The separate instruction
+check uses the same images and launch order, discards the warmup and reads
+retired instructions from Darwin time. It needs no idle preflight. A lower
+count justifies a timing trial and cannot establish an elapsed speedup.
+
 ## Independent ways to improve the compiler
 
 ### Reduce generated code

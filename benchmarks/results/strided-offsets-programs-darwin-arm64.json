@@ -1,0 +1,109 @@
+{
+ "host": [
+  "darwin",
+  "27.2.0",
+  "arm64"
+ ],
+ "programs": {
+  "closure_heavy": {
+   "cpython_instructions": 19941982249,
+   "image": "b00ca6babbbde130bb1bed0adb804645103777a1d1f81a20377a7c531caaf8fa",
+   "instructions": [
+    12715267139,
+    12713252297,
+    12705825602,
+    12706610087,
+    12703867959
+   ],
+   "program": "6f28024cbd147a2d620dbcc18b98c773232e045523760707ee4be9ef87984ef4"
+  },
+  "dict_heavy": {
+   "cpython_instructions": 16169318510,
+   "image": "174d796870e95a6e563b4ad48ce6056d4ec4f2a7cb27121a74a4683d60a87245",
+   "instructions": [
+    11745914783,
+    11746558839,
+    11769241416,
+    11743963831,
+    11755465241
+   ],
+   "program": "76a843b9c93d0afac37793203cafc894f7d3a37ea491f98273c88ecae1326a57"
+  },
+  "floats": {
+   "cpython_instructions": 20604121547,
+   "image": "2ba1c55985bfce6b9065347885170db8db751dade3195f82bdd31e16bea29a2b",
+   "instructions": [
+    2072788106,
+    2084777122,
+    2076278542,
+    2066168747,
+    2063841299
+   ],
+   "program": "ac7bf73e7664ad5d0d75a8a1b151ebb55b86923a37e57edb85a558ceaeed2353"
+  },
+  "function_calls": {
+   "cpython_instructions": 12846185495,
+   "image": "f3666ac4f5559969b88c04364ed29cc185e1b4d55f8e10189f99e02a4165e264",
+   "instructions": [
+    7029557733,
+    7037168361,
+    7049938119,
+    7050747303,
+    7035913504
+   ],
+   "program": "3a1c40fe5871dfd30a85927b5073243e485d51e23855119de3aa7ceb172d0f4d"
+  },
+  "objects": {
+   "cpython_instructions": 19288196402,
+   "image": "427598841c064ece2bb012a1b05b260efde253c8a9226980414fb3654d4e0bae",
+   "instructions": [
+    31570275064,
+    31437225693,
+    29066053936,
+    29027693992,
+    28881992051
+   ],
+   "program": "cea5e20aeb902b10065488796f17c69841c28fea8e404bf6bc168d44751fd729"
+  },
+  "startup": {
+   "cpython_instructions": 99627296,
+   "image": "436d2f08b03c6f031561c205fd0caa12f917e0c8e02fad27eecf70573ea0a90c",
+   "instructions": [
+    32660006,
+    32138312,
+    32900672,
+    32199457,
+    31961383
+   ],
+   "program": "0ea632de799c650df871b45bae9057c2b8ad74839f5add94e7b691ae6853b8d3"
+  },
+  "strings": {
+   "cpython_instructions": 8244998332,
+   "image": "45cd474773f73cc5f3cab8494d41787c286d0b641c8e29531038ae63c1790bf0",
+   "instructions": [
+    8266791453,
+    8275541701,
+    8300757195,
+    8291573209,
+    8286933636
+   ],
+   "program": "ed7988ed98a7939271c602f88f2286e43608778fae729eecd97f283b4141a08a"
+  },
+  "typed_loop": {
+   "cpython_instructions": 27669423749,
+   "image": "9694faa76813e239ca94ed13e7db3b4af80fdf66e18e130160095b3f0ef313bb",
+   "instructions": [
+    6038924526,
+    6039494415,
+    6028313668,
+    6029265081,
+    6026151875
+   ],
+   "program": "cfe21f660461d900b882ea687008814b954a69a1276f9f15ea659b9504522e24"
+  }
+ },
+ "python": "3.15.3",
+ "revision": "6f6ee4d66f473430178155014a952a9ac1a6c14d",
+ "runtime": "2febb3cb5b783aed55223e1ce09b9122f99a5430df51bd3e412572e89a9bd91c",
+ "schema": "pcc.instruction_report.v1"
+}
