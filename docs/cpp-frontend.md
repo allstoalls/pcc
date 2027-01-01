@@ -539,7 +539,9 @@ and a call deduce `C<T>` from a specialization. The arguments that `C<T>` leaves
 defaults (CWG 2398). A specialization or a function whose list matches only because a pack of the
 argument takes several parameters comes after all others, as in the reference compiler. A class or
 alias template can take a trailing pack of templates. Each template must match the declared
-parameter list before the body expands uses such as `Predicates<T>...`. A nested pack of templates,
+parameter list before the body expands uses such as `Predicates<T>...`. A private member template
+can be passed from its class or a friend. The recipient names the template parameter, while
+spelling the original member still requires access. A nested pack of templates,
 a default in the inner list and a value parameter there whose type depends on another parameter
 are diagnosed
 ([template template parameter tests](../tests/cpp/test_cpp_template_template_parameters.py)).
