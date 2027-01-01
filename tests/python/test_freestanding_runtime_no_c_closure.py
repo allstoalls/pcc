@@ -3341,6 +3341,7 @@ def test_c_api_unicode_thin_wrappers_are_owned_by_pcc_python(
         "PyUnicode_DecodeLatin1",
         "PyUnicode_DecodeUTF8",
         "PyUnicode_DecodeUTF16",
+        "PyUnicode_DecodeUTF32",
         "PyUnicode_Equal",
         "PyUnicode_FromEncodedObject",
         "PyUnicode_FromKindAndData",

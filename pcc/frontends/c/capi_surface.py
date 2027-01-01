@@ -297,6 +297,7 @@ _DEFAULT_SYMBOLS = (
     CApiSymbol("PyUnicode_Compare", "unicodeobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyUnicode_Equal", "unicodeobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol("PyUnicode_DecodeUTF16", "unicodeobject.h", CApiPriority.RUNTIME_CORE, True),
+    CApiSymbol("PyUnicode_DecodeUTF32", "unicodeobject.h", CApiPriority.RUNTIME_CORE, True),
     CApiSymbol(
         "PyUnicode_CompareWithASCIIString",
         "unicodeobject.h",

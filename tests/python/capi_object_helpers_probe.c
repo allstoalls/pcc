@@ -39,6 +39,12 @@ static PyObject *decode(PyObject *self, PyObject *args) {
     PyObject *result = PyUnicode_DecodeUTF16(text, size, errors, order == 9 ? NULL : &order);
     return result ? Py_BuildValue("(Ni)", result, order) : NULL;
 }
+static PyObject *decode32(PyObject *self, PyObject *args) {
+    const char *text, *errors; Py_ssize_t size; int order;
+    PARSE("y#zi", &text, &size, &errors, &order);
+    PyObject *result = PyUnicode_DecodeUTF32(text, size, errors, order == 9 ? NULL : &order);
+    return result ? Py_BuildValue("(Ni)", result, order) : NULL;
+}
 static PyObject *contiguous(PyObject *self, PyObject *args) {
     PyObject *o; int kind, order;
     PARSE("OiC", &o, &kind, &order);
@@ -186,6 +192,7 @@ static PyMethodDef methods[] = {
     {"del_slice", del_slice, METH_VARARGS, NULL}, {"set_clear", set_clear, METH_O, NULL},
     {"set_pop", set_pop, METH_O, NULL}, {"resize", resize, METH_VARARGS, NULL},
     {"str_equal", str_equal, METH_VARARGS, NULL}, {"decode", decode, METH_VARARGS, NULL},
+    {"decode32", decode32, METH_VARARGS, NULL},
     {"contiguous", contiguous, METH_VARARGS, NULL}, {"is_contiguous", is_contiguous, METH_O, NULL},
     {"exception_state", exception_state, METH_O, NULL}, {"set_args", set_args, METH_VARARGS, NULL},
     {"print_error", print_error, METH_VARARGS, NULL}, {"replace_base", replace_base, METH_VARARGS, NULL},

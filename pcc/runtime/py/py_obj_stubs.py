@@ -3249,8 +3249,22 @@ def _text_utf16_word(data, start: int, codec: int) -> int:
     return first | (second << 8) if codec == 3 else (first << 8) | second
 
 
+def _text_utf32_word(data, start: int, codec: int) -> int:
+    # Read unaligned buffers without sign-extending a byte or a high word.
+    if codec == 6:
+        return _text_utf16_word(data, start, 3) + 65536 * _text_utf16_word(data, start + 2, 3)
+    return 65536 * _text_utf16_word(data, start, 4) + _text_utf16_word(data, start + 2, 4)
+
+
 def _text_decode_step(data, count: int, start: int, codec: int, mode: int, final: int) -> int:
     """Positive width, negative invalid-prefix width, or incomplete zero."""
+    if codec == 6 or codec == 7:
+        if count - start < 4:
+            return 0 if final == 0 else start - count
+        scalar: int = _text_utf32_word(data, start, codec)
+        if scalar > 0x10FFFF or (0xD800 <= scalar and scalar <= 0xDFFF and mode != 4):
+            return -4
+        return 4
     if codec == 3 or codec == 4:
         remaining: int = count - start
         if remaining < 2:
@@ -3322,6 +3336,14 @@ def _text_decode_failure(data, count: int, start: int, end: int, codec: int) -> 
                 reason = cstr("unexpected end of data") if count - start < 4 else cstr("illegal UTF-16 surrogate")
             else:
                 reason = cstr("illegal encoding")
+    elif codec == 6 or codec == 7:
+        encoding = cstr("utf-32-le") if codec == 6 else cstr("utf-32-be")
+        if count - start < 4:
+            reason = cstr("truncated data")
+        elif _text_utf32_word(data, start, codec) > 0x10FFFF:
+            reason = cstr("code point not in range(0x110000)")
+        else:
+            reason = cstr("code point in surrogate code point range(0xd800, 0xe000)")
     elif codec == 1:
         encoding = cstr("ascii")
         reason = cstr("ordinal not in range(128)")
@@ -3368,7 +3390,7 @@ def py_text_decode_buffer_spans(data, count: int, codec: int, mode: int, final: 
     store_ptr(result, 0, null())
     store_i64(result, 8, 0)
     store_i64(result, 16, 0)
-    if codec < 0 or codec > 4:
+    if codec < 0 or codec == 5 or codec > 7:
         py_raise_owned(py_exc_new(13, cstr("unknown or unsupported native encoding")))
         return -1
     if count < 0 or count > 2305843009213693951:
@@ -3395,9 +3417,10 @@ def py_text_decode_buffer_spans(data, count: int, codec: int, mode: int, final: 
             break
         if width > 0:
             first: int = load_i8(data, position) & 255
-            if codec == 3 or codec == 4:
-                point: int = _text_utf16_word(data, position, codec)
-                if width == 4:
+            if codec == 3 or codec == 4 or codec == 6 or codec == 7:
+                point: int = _text_utf32_word(data, position, codec) if codec >= 6 else (
+                    _text_utf16_word(data, position, codec))
+                if width == 4 and codec < 6:
                     # The high half is at most 0x3FF. A left shift would make
                     # point an arbitrary-precision object (boxed, rooted and
                     # cleaned up on every decode of every codec); the product

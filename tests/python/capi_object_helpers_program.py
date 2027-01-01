@@ -84,6 +84,25 @@ for text in (b"\xff\xfea\0", b"\xfe\xff\0a", b"", b"\xff", b"a\0\xff"):
 show("bom kept", c.decode, b"\xff\xfea\0", None, -1)
 show("replaced", c.decode, b"a\0\x00\xdcb\0", "replace", -1)
 show("refused", c.decode, b"\xff\xfea\0\x00\xdc", "strict", 0)
+little = b"\xff\xfe\0\0"
+big = b"\0\0\xfe\xff"
+assert c.decode32(b"", None, 0) == ("", 0)
+assert c.decode32(b"a\0\0\0", None, 0) == ("a", 0)
+assert c.decode32(little + b"\0\xf6\x01\0", None, 0) == ("😀", -1)
+assert c.decode32(big + b"\0\0\0a", None, 0) == ("a", 1)
+assert c.decode32(big + b"\0\0\0a", None, 9) == ("a", 9)
+assert c.decode32(little, None, -1) == ("\ufeff", -1)
+assert c.decode32(big, None, 1) == ("\ufeff", 1)
+assert c.decode32(b"\0\xd8\0\0", "surrogatepass", -1) == ("\ud800", -1)
+assert c.decode32(b"\0\0\xd8\0z", "replace", 1) == ("��", 1)
+assert c.decode32(b"\0\0\x11\0b\0\0\0", "ignore", -1) == ("b", -1)
+for invalid in (b"\x00", b"\0\0\xd8\0", b"\xff\xff\xff\xff"):
+    try:
+        c.decode32(big + invalid, "strict", 0)
+    except UnicodeDecodeError as exc:
+        assert exc.encoding == "utf-32-be" and exc.start == 4 and exc.end == 4 + len(invalid)
+    else:
+        raise AssertionError("invalid UTF-32 was accepted")
 
 READ, WRITE = 0x100, 0x200
 grid = memoryview(bytes(range(12))).cast("B", (3, 4))

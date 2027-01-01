@@ -1476,6 +1476,7 @@ PyObject *PyUnicode_FromEncodedObject(PyObject *obj, const char *encoding, const
 PyObject *PyUnicode_DecodeASCII(const char *str, Py_ssize_t size, const char *errors);
 PyObject *PyUnicode_DecodeLatin1(const char *str, Py_ssize_t size, const char *errors);
 PyObject *PyUnicode_DecodeUTF16(const char *str, Py_ssize_t size, const char *errors, int *byteorder);
+PyObject *PyUnicode_DecodeUTF32(const char *str, Py_ssize_t size, const char *errors, int *byteorder);
 PyObject *PyUnicode_DecodeUTF8(
     const char *str,
     Py_ssize_t size,

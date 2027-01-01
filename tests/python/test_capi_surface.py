@@ -926,6 +926,7 @@ def test_capi_report_is_json_ready():
         "PyByteArray_Resize",
         "PyUnicode_Equal",
         "PyUnicode_DecodeUTF16",
+        "PyUnicode_DecodeUTF32",
         "PySequence_GetSlice",
         "PySequence_SetSlice",
         "PySequence_DelSlice",
