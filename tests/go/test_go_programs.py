@@ -13,6 +13,7 @@ Each file in `programs` is one program:
 * profiles: of the processor, the heap and the goroutines;
 * functypes: calls of functions whose type the program makes while it runs;
 * blocking: system calls that wait while other goroutines go on;
+* order: what an expression reads before and after the calls in it;
 * callbacks: collections that happen while the functions of timers run;
 * traces: who called whom, with file and line, and a panic that ends the program.
 """
@@ -35,7 +36,7 @@ def both(tmp_path, name):
 
 @needs_library
 @pytest.mark.parametrize("name", ("language", "goroutines", "formatting", "libraries", "network", "details", "methods", "places",
-                                  "profiles", "functypes", "blocking", "callbacks"))
+                                  "profiles", "functypes", "blocking", "order", "callbacks"))
 def test_program_does_what_go_makes_of_it(tmp_path, name):
     made, expected = both(tmp_path, name)
     assert (made.returncode, made.stdout, made.stderr) == (expected.returncode, expected.stdout, expected.stderr)

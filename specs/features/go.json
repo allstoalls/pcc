@@ -4119,7 +4119,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:7a4b50b9c97c819c5d241b4b422728934b6e05f53b00a2835fff85753899d5b9",
+        "source_revision": "sha256:6a1f3a9413936789437f21ac6e04044f606eb2f5bb0448d25a8a61bf7b53c2ea",
         "sources": [
           {
             "path": "pcc/frontends/go/program/__init__.py",
@@ -4139,7 +4139,7 @@
           },
           {
             "path": "pcc/frontends/go/program/codegen.py",
-            "sha256": "d3138e01c5f4f8326ca206e585ae810902cfbe934eeb22cd4bd7f70165f5a8e4"
+            "sha256": "e5a916320e0b0e24af57a32fd45a939141bcf33142ad41cbe0ffad080d1a9888"
           },
           {
             "path": "pcc/frontends/go/program/constants.py",
@@ -4247,7 +4247,11 @@
           },
           {
             "path": "pcc/frontends/go/program/operations.py",
-            "sha256": "485ac204986089349866c6bddce35d956c99546c2736b38a5b8f138105236f2e"
+            "sha256": "d546fa04de0775a54a8e1f2c12400d85d0647521695b850f51e338a7d58b3930"
+          },
+          {
+            "path": "pcc/frontends/go/program/ordering.py",
+            "sha256": "09205fab40c10c579b5aae901991cee12e1fd2188a82aaeeba97dada0785171b"
           },
           {
             "path": "pcc/frontends/go/program/packages.py",
@@ -4302,7 +4306,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:db1c5074aa733eb73965bd1215e04ca9b2ba9822bd5209f549155ca10601e4a0",
+        "source_revision": "sha256:02bcf0832ee4af817ea9e6a3fe201e22b86aea53579a744e2d3d7dc320bf4b22",
         "sources": [
           {
             "path": "pcc/backend/self_backend_aarch64_darwin_calls.py",
@@ -4318,7 +4322,7 @@
           },
           {
             "path": "pcc/frontends/go/program/codegen.py",
-            "sha256": "d3138e01c5f4f8326ca206e585ae810902cfbe934eeb22cd4bd7f70165f5a8e4"
+            "sha256": "e5a916320e0b0e24af57a32fd45a939141bcf33142ad41cbe0ffad080d1a9888"
           },
           {
             "path": "pcc/frontends/go/program/emission.py",
@@ -4338,7 +4342,41 @@
           },
           {
             "path": "pcc/frontends/go/program/operations.py",
-            "sha256": "485ac204986089349866c6bddce35d956c99546c2736b38a5b8f138105236f2e"
+            "sha256": "d546fa04de0775a54a8e1f2c12400d85d0647521695b850f51e338a7d58b3930"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "go.program.order-of-evaluation",
+      "title": "What an expression reads before and after its calls",
+      "chapter_ids": [
+        "expressions",
+        "statements",
+        "function-types"
+      ],
+      "scope": "The language orders calls, received values, && and || in an expression, and leaves open when variables are read. Programs rely on the official compiler: `return id, parse(&id)` gives what parse has put into id. Calls, most built-in functions, received values, && and ||, slices, type assertions, conversions to []byte and []rune and map literals are found first, in their order, and the rest is read after the last call, in returns, assignments, arguments, operands, literals, conditions, sends, go and defer. A program of about sixty lines of such expressions gives what the official toolchain gives, with and without its inlining. Where inlining changes the result of that toolchain (a variable in a register that an inlined closure changes) the result can differ. It compiles what Go accepts and leaves out some checks of wrong programs (builds.UNCHECKED). Only arm64-apple-darwin; builds.build is a library entry, not part of the CLI, and pcc1 has no such entry. One thread at a time runs goroutines: a system call that takes longer than a tick of the clock gives the program to another thread. Every variable whose address is taken is allocated on the heap, and the collector stops the program. Not done: cgo, assembly files, plugins, execution traces, profiles other than those of time, runtime.LockOSThread, the race detector.",
+      "tests": [
+        "tests/go/test_go_programs.py::test_program_does_what_go_makes_of_it"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:0003cc8021a04e180736e4604cdf65a63f12913da56156e59c97989311d5051d",
+        "sources": [
+          {
+            "path": "pcc/frontends/go/program/codegen.py",
+            "sha256": "e5a916320e0b0e24af57a32fd45a939141bcf33142ad41cbe0ffad080d1a9888"
+          },
+          {
+            "path": "pcc/frontends/go/program/operations.py",
+            "sha256": "d546fa04de0775a54a8e1f2c12400d85d0647521695b850f51e338a7d58b3930"
+          },
+          {
+            "path": "pcc/frontends/go/program/ordering.py",
+            "sha256": "09205fab40c10c579b5aae901991cee12e1fd2188a82aaeeba97dada0785171b"
           }
         ]
       },
