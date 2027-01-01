@@ -15,10 +15,10 @@ from pcc.proof.collector_lists import Pairs, Unwritten, and_right_false, finds_r
 from pcc.proof.collector_passes import gone_there
 from pcc.proof.collector_progress import size
 from pcc.proof.collector_refinement import (
-    Indexed, Layout, apart_from, branch, differ, look, missed, node_low, otherwise, reads_count, reads_flags, reads_ptr,
+    Indexed, Layout, branch, differ, look, missed, otherwise, reads_count, reads_flags, reads_ptr, true_is_false,
     scratch_word, step,
 )
-from pcc.proof.collector_worklist import beside, flip
+from pcc.proof.collector_worklist import beside
 from pcc.proof.memory import (
     At, Bits, Cell, Count, Done, Flags, Gone, Link, Memory, Null, Out, Ptr, Raw, State, World, bind, flags_and, flags_zero, is_gone, item, load_i64, load_ptr, put, same_kind, store,
 )
@@ -82,7 +82,7 @@ def same_gone(early: Memory, array: Nat, b: Nat, o: Nat, c: Cell, fresh: Fresh(e
 
 def put_open(
     w: World, k: Layout, early: Memory, g: Fn[Nat, Flags], m: Memory, array: Nat, at: Nat, new: Cell, index: Indexed[w, k],
-    fresh: Fresh(early, array), high: Eq[k.limit <= array, True], open_: Opened[k, early, g, m],
+    fresh: Fresh(early, array), nonnode: Eq[k.is_node(array), False], open_: Opened[k, early, g, m],
 ) -> Opened[k, early, g, put(m, At(array, at), 0, new)]:
     match open_:
         case Open(now, states, names):
@@ -94,7 +94,7 @@ def put_open(
                 ),
                 lambda v: lambda t: missed(
                     16 == at, k.node(v) == array, new, m.heap(k.node(v))(16), State(g(v)),
-                    flip(array, k.node(v), apart_from(array, k.node(v), k.limit, high, node_low(k, index, v, t))), states(v)(t),
+                    differ(k.node(v),array,lambda e:true_is_false(k.is_node(array),trans(cong(lambda b:k.is_node(b),sym(e)),index.marked(v)(t)),nonnode)), states(v)(t),
                 ),
                 names,
             )
@@ -255,11 +255,11 @@ def and_no(a: Bool, b: Bool, q: Eq[a, False]) -> Eq[a and b, False]:
 
 def next_word(
     w: World, k: Layout, early: Memory, g: Fn[Nat, Flags], m: Memory, array: Nat, at: Nat, new: Cell, n: Nat, next: Ptr,
-    index: Indexed[w, k], fresh: Fresh(early, array), high: Eq[k.limit <= array, True], open_: Opened[k, early, g, m],
+    index: Indexed[w, k], fresh: Fresh(early, array), nonnode: Eq[k.is_node(array), False], open_: Opened[k, early, g, m],
     link: Eq[early.heap(n)(32), Link(next)],
 ) -> Eq[load_ptr(put(m, At(array, at), 0, new), At(n, 0), 32), Done(put(m, At(array, at), 0, new), next)]:
     """The array is written before the walk goes on, and the node still names the next one."""
-    match put_open(w, k, early, g, m, array, at, new, index, fresh, high, open_):
+    match put_open(w, k, early, g, m, array, at, new, index, fresh, nonnode, open_):
         case Open(now, _, _):
             return reads_ptr(put(m, At(array, at), 0, new), At(n, 0), 32, next, now(n)(32)(Link(next))(
                 and_right_false(k.is_node(n), scratch_word(32), Refl())
@@ -269,7 +269,7 @@ def next_word(
 def picks_line(
     w: World, k: Layout, early: Memory, g: Fn[Nat, Flags], total: Fn[Nat, Nat], m: Memory, array: Nat, base: Nat, c: Nat, cap: Nat,
     p: Ptr, items: List[Maybe[Nat]], spare: Nat, index: Indexed[w, k], walk: Walk[k, early, total, p, items],
-    fresh: Fresh(early, array), high: Eq[k.limit <= array, True], open_: Opened[k, early, g, m],
+    fresh: Fresh(early, array), nonnode: Eq[k.is_node(array), False], open_: Opened[k, early, g, m],
     room: Room(m, array, base, c, cap), fits: Eq[c + length(items) <= cap, True],
 ) -> Picked[
     k, m, array, base, c, picked(lambda f: flags_zero(f), g, total, items),
@@ -294,7 +294,7 @@ def picks_line(
                         )),
                         otherwise(and_no(flags_zero(g(u)), 0 < total(u), no), Refl()),
                         picks_line(
-                            w, k, early, g, total, m, array, base, c, cap, next, rest, spare, index, more, fresh, high, open_, room,
+                            w, k, early, g, total, m, array, base, c, cap, next, rest, spare, index, more, fresh, nonnode, open_, room,
                             fits_skip(c, length(rest), cap, fits),
                         ),
                     )
@@ -316,7 +316,7 @@ def picks_line(
                         )),
                         otherwise(and_right_false(flags_zero(g(u)), 0 < total(u), no), Refl()),
                         picks_line(
-                            w, k, early, g, total, m, array, base, c, cap, next, rest, spare, index, more, fresh, high, open_, room,
+                            w, k, early, g, total, m, array, base, c, cap, next, rest, spare, index, more, fresh, nonnode, open_, room,
                             fits_skip(c, length(rest), cap, fits),
                         ),
                     )
@@ -354,16 +354,16 @@ def picks_line(
                                 step(
                                     next_word(
                                         w, k, early, g, m, array, base + c * 8, Link(At(k.node(u), 0)), k.node(u), next, index, fresh,
-                                        high, open_, link,
+                                        nonnode, open_, link,
                                     ),
                                     Refl(),
                                 ),
                             )),
                             picks_line(
                                 w, k, early, g, total, put(m, At(array, base + c * 8), 0, Link(At(k.node(u), 0))), array, base,
-                                suc(c), cap, next, rest, spare, index, more, fresh, high,
+                                suc(c), cap, next, rest, spare, index, more, fresh, nonnode,
                                 put_open(
-                                    w, k, early, g, m, array, base + c * 8, Link(At(k.node(u), 0)), index, fresh, high, open_
+                                    w, k, early, g, m, array, base + c * 8, Link(At(k.node(u), 0)), index, fresh, nonnode, open_
                                 ),
                                 room_left(m, array, base, c, cap, Link(At(k.node(u), 0)), room), fits_next(c, length(rest), cap, fits),
                             ),
@@ -452,7 +452,7 @@ def picks_pairs(
     w: World, k: Layout, early: Memory, g: Fn[Nat, Flags], total: Fn[Nat, Nat], m: Memory, array: Nat, base: Nat, c: Nat, cap: Nat,
     own: Fn[Nat, Flags], b: Nat, o: Nat, i: Nat, n: Nat, items: List[Maybe[Nat]], spare: Nat, index: Indexed[w, k],
     pairs: Eq[k.words(2), Link(At(b, o))], records: Pairs[w, k, early, own, b, o, i, items], facts: Counts[k, early, total, items],
-    fresh: Fresh(early, array), high: Eq[k.limit <= array, True], open_: Opened[k, early, g, m],
+    fresh: Fresh(early, array), nonnode: Eq[k.is_node(array), False], open_: Opened[k, early, g, m],
     room: Room(m, array, base, c, cap), fits: Eq[c + length(items) <= cap, True], size: Eq[n, i + length(items)],
 ) -> Picked[
     k, m, array, base, c, picked(lambda f: unmarked(f), g, total, items),
@@ -472,7 +472,7 @@ def picks_pairs(
                 branch(inside_array(i, n, length(rest), size), step(
                     finds_record(w, k, early, m, own, index, now, names, b, o, i, Nothing(), rest, pairs, records), Refl(),
                 )),
-                Refl(), picks_pairs(w, k, early, g, total, m, array, base, c, cap, own, b, o, suc(i), n, rest, spare, index, pairs, rest_pairs(records), more, fresh, high, open_, room, fits_skip(c, length(rest), cap, fits), next_size(i, n, length(rest), size)),
+                Refl(), picks_pairs(w, k, early, g, total, m, array, base, c, cap, own, b, o, suc(i), n, rest, spare, index, pairs, rest_pairs(records), more, fresh, nonnode, open_, room, fits_skip(c, length(rest), cap, fits), next_size(i, n, length(rest), size)),
             )
         case (Cons(Just(u), rest), CountsObject(known, owner, counted, more), Open(now, states, names)):
             match look(unmarked(g(u))), look(0 < total(u)):
@@ -488,7 +488,7 @@ def picks_pairs(
                             )),
                         )),
                         otherwise(and_no(unmarked(g(u)), 0 < total(u), no), Refl()),
-                        picks_pairs(w, k, early, g, total, m, array, base, c, cap, own, b, o, suc(i), n, rest, spare, index, pairs, rest_pairs(records), more, fresh, high, open_, room, fits_skip(c, length(rest), cap, fits), next_size(i, n, length(rest), size)),
+                        picks_pairs(w, k, early, g, total, m, array, base, c, cap, own, b, o, suc(i), n, rest, spare, index, pairs, rest_pairs(records), more, fresh, nonnode, open_, room, fits_skip(c, length(rest), cap, fits), next_size(i, n, length(rest), size)),
                     )
                 case (Inl(yes), Inr(no)):
                     return pick_same(
@@ -512,7 +512,7 @@ def picks_pairs(
                             )),
                         )),
                         otherwise(and_right_false(unmarked(g(u)), 0 < total(u), no), Refl()),
-                        picks_pairs(w, k, early, g, total, m, array, base, c, cap, own, b, o, suc(i), n, rest, spare, index, pairs, rest_pairs(records), more, fresh, high, open_, room, fits_skip(c, length(rest), cap, fits), next_size(i, n, length(rest), size)),
+                        picks_pairs(w, k, early, g, total, m, array, base, c, cap, own, b, o, suc(i), n, rest, spare, index, pairs, rest_pairs(records), more, fresh, nonnode, open_, room, fits_skip(c, length(rest), cap, fits), next_size(i, n, length(rest), size)),
                     )
                 case (Inl(yes), Inl(some)):
                     return pick_same(
@@ -545,6 +545,6 @@ def picks_pairs(
                                     Refl(),
                                 )),
                             )),
-                            picks_pairs(w, k, early, g, total, put(m, At(array, base + c * 8), 0, Link(At(k.node(u), 0))), array, base, suc(c), cap, own, b, o, suc(i), n, rest, spare, index, pairs, rest_pairs(records), more, fresh, high, put_open(w, k, early, g, m, array, base + c * 8, Link(At(k.node(u), 0)), index, fresh, high, open_), room_left(m, array, base, c, cap, Link(At(k.node(u), 0)), room), fits_next(c, length(rest), cap, fits), next_size(i, n, length(rest), size)),
+                            picks_pairs(w, k, early, g, total, put(m, At(array, base + c * 8), 0, Link(At(k.node(u), 0))), array, base, suc(c), cap, own, b, o, suc(i), n, rest, spare, index, pairs, rest_pairs(records), more, fresh, nonnode, put_open(w, k, early, g, m, array, base + c * 8, Link(At(k.node(u), 0)), index, fresh, nonnode, open_), room_left(m, array, base, c, cap, Link(At(k.node(u), 0)), room), fits_next(c, length(rest), cap, fits), next_size(i, n, length(rest), size)),
                         ),
                     )
