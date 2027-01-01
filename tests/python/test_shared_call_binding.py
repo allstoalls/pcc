@@ -308,23 +308,26 @@ def test_conditional_operand_moves_selected_branch_owner():
     assert not re.search(r"phi ptr[^\n]*call.slot.if", body)
 
 
+@pytest.mark.parametrize("count,direct_calls", (("count if status == TLS_OK else 0", 0), ("count", 1)))
 @pytest.mark.parametrize("server_name", ("''", "('',)"))
-def test_conditional_keyword_original_tls_shape_owned_ir(server_name):
+def test_conditional_keyword_original_tls_shape_owned_ir(server_name, count, direct_calls):
     text = _emit("""TLS_OK = 0
 class Adapter:
     def _result(self, status: int, request: int, count: int = 0, server_name=""" + server_name + """):
         return count
     def read(self, status: int, request: int, count: int):
-        return self._result(status, request, count=count if status == TLS_OK else 0)
+        return self._result(status, request, count=""" + count + """)
 """)
     body = _function(text, "user_binding_Adapter_read")
-    if server_name == "''":
-        # A str default binds directly as the def's own pooled object.
-        assert "@py_obj_call_keywords_borrowed_roots(" not in body
-        assert len(re.findall(r"\bcall [^\n]*@user_binding_Adapter__result\(", body)) == 1
-        return
+    # The ordinary call serves a self that is no Adapter. A conditional
+    # argument is not lowered twice, and only the str default binds directly
+    # as the def's own pooled object: the others have no direct call beside it.
     assert len(re.findall(r"\bcall [^\n]*@py_obj_call_keywords_borrowed_roots\(", body)) == 1
-    assert len(re.findall(r"%call.slot.if.move[^\n]*= call [^\n]*@pcc_gc_root_move\(", body)) == 2
+    if server_name != "''":
+        direct_calls = 0
+    assert len(re.findall(r"\bcall [^\n]*@user_binding_Adapter__result\(", body)) == direct_calls
+    moves = len(re.findall(r"%call.slot.if.move[^\n]*= call [^\n]*@pcc_gc_root_move\(", body))
+    assert moves == (2 if "if" in count else 0)
 
 
 @pytest.mark.parametrize("kind", ("staticmethod", "classmethod", "property"))
