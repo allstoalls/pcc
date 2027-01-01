@@ -760,6 +760,9 @@ def _populate_static_native_exports_1(out):
         "is_builtin_name": _function_export(
             ("bool",), (("str",),), (_export_arg("name", ("str",)),),
         ),
+        "means_builtin_class": _function_export(
+            ("bool",), (("str",),), (_export_arg("name", ("str",)),),
+        ),
     }
     # Comprehension and lambda lowering hide a class body's bindings from
     # the scopes nested in it through these helpers.

@@ -43,7 +43,7 @@ from pcc.frontends.python.unsafe_intrinsic_policy import (
 )
 
 from pcc.frontends.python.codegen.class_override_index import build_export_attribute_interceptors
-from pcc.frontends.python.codegen.builtin_exceptions import is_builtin_name, module_bound_builtin_names
+from pcc.frontends.python.codegen.builtin_exceptions import is_builtin_name, means_builtin_class, module_bound_builtin_names
 from pcc.frontends.python.codegen.host_contract import L1_CODEGEN_HOST_ATTRS, L1_CODEGEN_HOST_METHODS, PROBE_POLICY_CONTEXTUAL_MIXIN, per_module_probe_policy
 from pcc.frontends.python.export_meta import decode_type, encode_type, encode_type_memo
 from pcc.frontends.python.dict_views import (
@@ -1236,7 +1236,8 @@ class _InferCtx:
     def register_class_type(self, local_name: str, ty: ClassType) -> None:
         """Register a schema-bearing class type under local and stable names."""
         self.class_types[local_name] = ty
-        self.class_types[ty.name] = ty
+        if not means_builtin_class(ty.name):
+            self.class_types[ty.name] = ty
         ty_module = _class_type_module(ty)
         if ty_module:
             self.class_types[f"{ty_module}.{ty.name}"] = ty
@@ -6116,7 +6117,7 @@ def _class_type_from_export(
     key = (owning_module, class_name)
     cached = memo.get(key)
     if cached is not None:
-        if bind_unique_preload_name:
+        if bind_unique_preload_name and not means_builtin_class(class_name):
             ctx.register_class_type(class_name, cached)
         return cached
 
@@ -6208,7 +6209,7 @@ def _class_type_from_export(
     # name here. It must use register_class_type's bare-then-qualified order
     # for newly resolved classes, while recursive dependencies stay qualified
     # and do not overwrite an ambiguous or same-named local class.
-    if bind_unique_preload_name:
+    if bind_unique_preload_name and not means_builtin_class(class_name):
         ctx.register_class_type(class_name, cls_ty)
     else:
         class_key = owning_module + "." + class_name

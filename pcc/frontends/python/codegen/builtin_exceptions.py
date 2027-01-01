@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from pcc.frontends.python.builtin_function_values import BUILTIN_HELPER_PREFIX, module_bound_names
+from pcc.frontends.python.builtin_function_values import BUILTIN_HELPER_PREFIX, PYTHON_BUILTIN_CLASSES, module_bound_names
 from pcc.frontends.python.codegen.hoist_analysis import _PY_BUILTINS_NS
 from pcc.frontends.python.codegen.hoist_boxing import function_local_bindings
 from pcc.frontends.python.py_ast import Name
@@ -115,6 +115,16 @@ _BUILTIN_NAMES = frozenset(
 def is_builtin_name(name: str) -> bool:
     """``name`` names a public object of the builtins namespace."""
     return name in _BUILTIN_NAMES
+
+
+def means_builtin_class(name: str) -> bool:
+    """Whether a class name that no module binds or qualifies is the builtin.
+
+    Some module of the program can have a class of the same name, as
+    ``google.auth.exceptions`` has ``OSError``: only an import or the name of
+    that module means it, however unique it is.
+    """
+    return name in _BUILTIN_NAMES and name not in PYTHON_BUILTIN_CLASSES
 
 
 def module_bound_builtin_names(module) -> frozenset:
