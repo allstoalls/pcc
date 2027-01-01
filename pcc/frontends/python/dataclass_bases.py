@@ -1,4 +1,4 @@
-"""Dataclasses with a base that only the running program knows.
+"""Dataclasses with a base or options that only the running program knows.
 
 The compiler writes the methods of a dataclass from the fields of its own body
 and from those of its bases, which it finds by their class statements. A base
@@ -12,8 +12,9 @@ can be any value::
 Such a dataclass gets its methods when the class statement runs, from the
 dataclasses module as in CPython: its decorator becomes a value of the same
 function (``(dataclass,)[0]``). So does one whose ``__bases__`` the program
-assigns (assigned_bases.py), and one over a class that is an attribute of a
-class.
+assigns (assigned_bases.py), one over a class that is an attribute of a
+class, and one whose decorator has an option that is not the word ``True`` or
+``False``: ``@dataclass(frozen=True, **OPTIONS)``, ``@dataclass(slots=MODERN)``.
 
 A base has a class statement when each binding of its name is a class statement
 or an import of such a name from a module of the program. The bases of modules
@@ -26,6 +27,7 @@ import re
 from pcc.frontends.python.assigned_bases import BASES
 from pcc.frontends.python.py_parse import (
     _Attr,
+    _Bool,
     _Call,
     _ClassDef,
     _For,
@@ -33,7 +35,9 @@ from pcc.frontends.python.py_parse import (
     _Import,
     _ImportFrom,
     _Name,
+    _None,
     _Num,
+    _Starred,
     _Subscript,
     _Try,
     _Tuple,
@@ -218,6 +222,18 @@ def _applied_dataclass(decorator, scopes):
     return None
 
 
+def _has_open_option(decorator) -> bool:
+    """Whether only the running program knows an option of the decorator."""
+    if not isinstance(decorator, _Call):
+        return False
+    for argument in decorator.args:
+        if isinstance(argument, _Starred):
+            return True
+        if isinstance(argument, tuple) and not isinstance(argument[2], (_Bool, _None)):
+            return True
+    return False
+
+
 def completed_at_run_time(decorators) -> bool:
     """Whether ``complete_at_run_time`` changed one of these decorators."""
     for decorator in decorators or ():
@@ -234,7 +250,9 @@ def _open_dataclasses(body, scopes, classes, assigned, top, found) -> None:
         if isinstance(statement, _ClassDef):
             decorators = [index for index, decorator in enumerate(statement.decorators or ())
                           if _applied_dataclass(decorator, scopes) is not None]
-            if statement.bases and decorators:
+            if any(_has_open_option(statement.decorators[index]) for index in decorators):
+                found.append((statement, decorators))
+            elif statement.bases and decorators:
                 # The parser keeps a keyword (metaclass=...) as a tuple.
                 bases = [base for base in statement.bases if not isinstance(base, tuple)]
                 moved = BASES in assigned or top and statement.name + "." + BASES in assigned
@@ -289,15 +307,19 @@ def _as_value(function):
 
 
 _DATACLASS = re.compile(r"\bdataclass\b")
+_OPEN_OPTION = re.compile(r"\bdataclass\s*\([^)]*(?:\*|=\s*(?!(?:True|False|None)\b))")
 _CLASS_OVER_BASES = re.compile(r"^[ \t]*class\s+\w+\s*(?:\[[^\n]*?\]\s*)?\(([^)]*)\)?", re.M)
 
 
 def may_have_open_dataclass(source, bases_assigned) -> bool:
     """Whether a source can hold a dataclass for ``complete_at_run_time``. A
-    text whose classes only have bases with a class statement in it has none,
-    which spares the program's own parse."""
+    text whose classes only have bases with a class statement in it, and whose
+    decorators only have literal options, has none, which spares the program's
+    own parse."""
     if _DATACLASS.search(source) is None:
         return False
+    if _OPEN_OPTION.search(source) is not None:
+        return True
     for match in _CLASS_OVER_BASES.finditer(source):
         for base in match[1].split(","):
             base = base.strip()

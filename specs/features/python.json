@@ -6422,6 +6422,34 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.classes.dataclass-run-time-options",
+      "title": "Dataclass options that the running program knows",
+      "chapter_ids": [
+        "library.dataclasses"
+      ],
+      "scope": "dataclass(...) with unpacked options or an option that is an expression gets its methods from the dataclasses module when the class statement runs; frozen and slots can be given together.",
+      "tests": [
+        "tests/python/test_dataclass_runtime_bases.py::test_programs_print_what_cpython_prints"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:be2bd6a0a7196bc8a867c26be6d9c42e2e0fca6965028895f5f00c5468362bde",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/dataclass_bases.py",
+            "sha256": "19809628a5423bef2ad9dd5e8136ff902bf2de51665a42fd45f031bcd8155e74"
+          },
+          {
+            "path": "pcc/stdlib/dataclasses.py",
+            "sha256": "4b8a3282dbd14a247dd64909af145c651e0db30650a9c3edf20c39a5aee7207d"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

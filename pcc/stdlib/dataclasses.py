@@ -749,6 +749,10 @@ def _add_slots(cls, frozen, weakref_slot, items):
         namespace.pop(name, None)
     namespace.pop("__dict__", None)
     namespace.pop("__weakref__", None)
+    if frozen:
+        # _freeze made these for the first class; the new one gets its own.
+        namespace.pop("__setattr__", None)
+        namespace.pop("__delattr__", None)
     made = type(cls)(cls.__name__, cls.__bases__, namespace)
     made.__qualname__ = cls.__qualname__
     if frozen:
