@@ -154,6 +154,14 @@ offline learning and test execution are outside this interval. One cold
 observation per arm can expose runaway compiler work. It cannot establish
 a change in elapsed performance.
 
+The [cold compiler diagnostic](../../benchmarks/results/tune-408-emitted/overhead.json)
+at a3cd8454d6 reproduced all six images from the second experiment. In
+milliseconds of CPU, stock, fixed and learned used 376, 1,068 and 1,132
+on training and 497, 1,294 and 1,360 on holdout. Learned peak process-tree
+RSS was 53.89 MiB and 54.55 MiB. On holdout the measured text sections
+were 19,392, 16,980 and 16,648 bytes. The additional planning and emission
+are expensive compared with stock. Reserve this path for offline use.
+
 ```sh
 uv run --frozen python -m benchmarks.bench_pcc_tune_policy "$OUT" \
   --seal "$SEAL" --counts-sha "$COUNTS_SHA" --out "$PROFILE"
