@@ -4089,6 +4089,240 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "go.program.whole-programs",
+      "title": "Programs with Go's own library from its sources",
+      "chapter_ids": [
+        "declarations",
+        "statements",
+        "expressions",
+        "types",
+        "builtins",
+        "packages",
+        "initialization",
+        "errors",
+        "panics",
+        "system",
+        "map-types",
+        "interfaces",
+        "function-types",
+        "range"
+      ],
+      "scope": "pcc/frontends/go/program compiles the packages that a program reaches, from the sources of builds.LIBRARY_VERSION: its own scanner, parser, type checker with type parameters and inference, constants, method sets, descriptors of types, initialization order and PCC's IR, then pcc's back end and linker. Scheduling, the heap with its collector, stacks, signals, panics and the calls of `reflect` are written for pcc in `library` and take the place of the same functions of the original; the other files of the library are compiled as they are, without assembly. Five programs cover the language with generics, closures, defer, recover and range over functions; channels, select, locks, timers, a loop that never calls, and collection; fmt, errors, sort, strconv and files; encoding/json, regexp, text/template, math/big, crypto, compress/gzip, time and reflect; TCP, HTTP, child processes and signals. The official toolchain of that version makes the same programs as a labelled reference, with the same output and status. The sources are not shipped with pcc: PCC_GO_LIBRARY or a module store has them, and the tests are left out without them. It compiles what Go accepts and leaves out some checks of wrong programs (builds.UNCHECKED). Only arm64-apple-darwin; builds.build is a library entry, not part of the CLI, and pcc1 has no such entry. One thread runs all goroutines, every variable whose address is taken is allocated on the heap, and the collector stops the program. Not done: cgo, assembly files, plugins, profiles, the race detector.",
+      "tests": [
+        "tests/go/test_go_programs.py::test_program_does_what_go_makes_of_it",
+        "tests/go/test_go_programs.py::test_errors_name_their_place",
+        "tests/go/test_go_programs.py::test_another_version_of_the_library_is_refused"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:2a895971f4dd6bd08a3d97c6023df80dd6eead1acf79ca6d00ba4f8b2e9f87e1",
+        "sources": [
+          {
+            "path": "pcc/frontends/go/program/__init__.py",
+            "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+          },
+          {
+            "path": "pcc/frontends/go/program/builds.py",
+            "sha256": "c66664aba0270978b1fd64ac14b4ce84944509ab29afbe7023ce54bb3863fa2d"
+          },
+          {
+            "path": "pcc/frontends/go/program/builtins.py",
+            "sha256": "4fcfd991acecdd0062f15773e33d13ba2c861cf9ad7349fa43b1e491d6d834d1"
+          },
+          {
+            "path": "pcc/frontends/go/program/checker.py",
+            "sha256": "6e211ff0038930de293eccca1b464af4479e0cb0ad9c914ffdcc583aa0721601"
+          },
+          {
+            "path": "pcc/frontends/go/program/codegen.py",
+            "sha256": "2199538eac8d374ea0cecd9e66ad3dc332e36a450db4202791f2de893a686c0e"
+          },
+          {
+            "path": "pcc/frontends/go/program/constants.py",
+            "sha256": "c38e173697bebfbe475a34e6b9661c49788d5962bc2e099642b497f12d24a255"
+          },
+          {
+            "path": "pcc/frontends/go/program/descriptors.py",
+            "sha256": "f52fed30ddbb9335591ad5d84e713759a1a88a4b007ebd29d8701fcb4bb22632"
+          },
+          {
+            "path": "pcc/frontends/go/program/emission.py",
+            "sha256": "2094828a54901f7ba6521de6f7ad6c185163f3d7b6b1397a925c84b8d06150b8"
+          },
+          {
+            "path": "pcc/frontends/go/program/inference.py",
+            "sha256": "82f3952fc46ec516d1f0b0067b39a9fb9fd3aafc01b5b43a569d7e3c8a0a849b"
+          },
+          {
+            "path": "pcc/frontends/go/program/initialization.py",
+            "sha256": "8af8315c38d8fae25c3149665b32d2bd2f64ea3b24fe89c28ac64b7dd4e7992b"
+          },
+          {
+            "path": "pcc/frontends/go/program/intrinsics.py",
+            "sha256": "033d05f7c58092751bb63cdb93f2b9efe2c9f1b8d1f81c9b631de265cda533ef"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/crypto/x509/pcc.go",
+            "sha256": "342b5e6a91ad883ad87725d30f6fff961c10c5f4c09e2f1e402563b3b3cf90bd"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/internal/abi/pcc.go",
+            "sha256": "a2b8ca34b81edb289e83eabf5ef7e3bd1861ed14493a1460b4ff0ba355f665df"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/internal/chacha8rand/pcc.go",
+            "sha256": "bb961a9fc087c85183b1a0396159bbe9158514c7019c548d1974b63591704140"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/reflect/pcc.go",
+            "sha256": "8766995a77721eaabf0b80c624bb267dc6f2d8ac0d8ed5d43f4208d2e2425ad9"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/runtime/pcc_barrier.go",
+            "sha256": "9902411ab7e0a9f13fb07acb261b495ee2c3cde7e86a6ac7b56b5a8c787ffaa5"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/runtime/pcc_compiler.go",
+            "sha256": "04d106cf5d7e08b32dd5c4f0db63a261861d0039d5e857f94c03b5827741ff7b"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/runtime/pcc_heap.go",
+            "sha256": "86d3daea26a4b6afda5c6068ce1f3bae639e3390d978c86c142608c6b93f54f6"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/runtime/pcc_memory.go",
+            "sha256": "34c828749ad419e97f82ec692dd23e074eaeb20555c30beb693d9dd43aa5b304"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/runtime/pcc_panic.go",
+            "sha256": "e89c8b1faf36c3a94b35ed97540329aa7c5219bf931119dde08b5680efb32c15"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/runtime/pcc_proc.go",
+            "sha256": "811fe7ee538846d80c86e7f1ac8bc945e1708c190c8c946a0ac0ae908f771a91"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/runtime/pcc_signal.go",
+            "sha256": "9fe8b73015c0b97d36a52dd2a3ba516dd8d892f1ca9922a53b2ac023eb923bd4"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/runtime/pcc_trace.go",
+            "sha256": "1247cdb48b2a3e4386d7f50f2d8eb005b2b94b028ab1193871df67908846af6a"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/runtime/sys_darwin.go",
+            "sha256": "21bbc561255d4c00e9021b4ff19fdcb2da6791533b4857a1299da4cdef3801a0"
+          },
+          {
+            "path": "pcc/frontends/go/program/lookup.py",
+            "sha256": "9716ebe8dbb396207d6a66b4f2fda973766fb82996a5e5beca133d3154774e82"
+          },
+          {
+            "path": "pcc/frontends/go/program/objects.py",
+            "sha256": "7064ced4c54660e68362cbba6cc5d50c287d9ad329f981e020d356d7eef85039"
+          },
+          {
+            "path": "pcc/frontends/go/program/operations.py",
+            "sha256": "a3e86f3989355b567c78473664e51a867744e6d4be1b3e668b91f85caabad807"
+          },
+          {
+            "path": "pcc/frontends/go/program/packages.py",
+            "sha256": "dadb47e40c57c3aa69a6cee33c4b7ddf398e5e49d5810e603ef02d1dedc25c40"
+          },
+          {
+            "path": "pcc/frontends/go/program/parser.py",
+            "sha256": "d46127fcad98a91a8d747d5a6fa3817774ca2b167a5f1f4c1ee896e2b511fb00"
+          },
+          {
+            "path": "pcc/frontends/go/program/statements.py",
+            "sha256": "bb1fa944c1a589a7c2455704b5e3bd853b883e24816d58b1404e5f727c8e973a"
+          },
+          {
+            "path": "pcc/frontends/go/program/syntax.py",
+            "sha256": "9c8657973743d79d2bdd3777eba3e77547bcb7c0be27272dfac2a22305311aa2"
+          },
+          {
+            "path": "pcc/frontends/go/program/tokens.py",
+            "sha256": "1fc79b2660e5e6e0a5b2e5ee37b6f0c88b31c686f7f9dca177aba87ed65cdb8c"
+          },
+          {
+            "path": "pcc/frontends/go/program/types.py",
+            "sha256": "4e32fecbdb74fa4d25a98476888dbb15fb322ecb11977eabebdd4fc2d88070ce"
+          },
+          {
+            "path": "pcc/frontends/go/program/universe.py",
+            "sha256": "8508b78657a5dddd97cbb6717807cc7e1c1cc69d9c9733e6e5f812a3a60fef7d"
+          },
+          {
+            "path": "pcc/frontends/go/program/values.py",
+            "sha256": "826d9b4352cbdaea737427049bca9d481871f2da002fe32d5fca2f4599d90b4a"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "go.program.traces",
+      "title": "Who called whom, with file and line",
+      "chapter_ids": [
+        "panics",
+        "system"
+      ],
+      "scope": "A call in Go leaves its line in an instruction after the call (`llvm.pcc.unwind.line` of pcc.backend.self_backend_unwind), so runtime.Caller, runtime.Callers, debug.Stack and the trace of a panic that ends the program name the same functions, files and lines as the official toolchain, also for a fault in a function without a frame. Arguments are printed as `...`, offsets in the code are pcc's own, and the place of the function panic is the file of pcc. A fault has the line of the next call after it. It compiles what Go accepts and leaves out some checks of wrong programs (builds.UNCHECKED). Only arm64-apple-darwin; builds.build is a library entry, not part of the CLI, and pcc1 has no such entry. One thread runs all goroutines, every variable whose address is taken is allocated on the heap, and the collector stops the program. Not done: cgo, assembly files, plugins, profiles, the race detector.",
+      "tests": [
+        "tests/go/test_go_programs.py::test_traces_name_the_same_functions_and_lines",
+        "tests/c/test_self_backend_unwind.py::test_line_of_a_call_follows_it",
+        "tests/c/test_self_backend_unwind.py::test_line_must_be_a_constant"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:fc35c2859e1a449fbc3fcd8ebb2087669dd2b123acad4fc8d5103559330950f5",
+        "sources": [
+          {
+            "path": "pcc/backend/self_backend_aarch64_darwin_calls.py",
+            "sha256": "56a4e714f140fd72014d11ecb69c347ee6f3daeea31cdee4532e668f7f2409ab"
+          },
+          {
+            "path": "pcc/backend/self_backend_unwind.py",
+            "sha256": "ccffb7f06cccd03f22d37f6437ac1ecb67a7f6bae43d2a1995bcc159f435537b"
+          },
+          {
+            "path": "pcc/frontends/go/program/builds.py",
+            "sha256": "c66664aba0270978b1fd64ac14b4ce84944509ab29afbe7023ce54bb3863fa2d"
+          },
+          {
+            "path": "pcc/frontends/go/program/codegen.py",
+            "sha256": "2199538eac8d374ea0cecd9e66ad3dc332e36a450db4202791f2de893a686c0e"
+          },
+          {
+            "path": "pcc/frontends/go/program/emission.py",
+            "sha256": "2094828a54901f7ba6521de6f7ad6c185163f3d7b6b1397a925c84b8d06150b8"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/runtime/pcc_panic.go",
+            "sha256": "e89c8b1faf36c3a94b35ed97540329aa7c5219bf931119dde08b5680efb32c15"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/runtime/pcc_signal.go",
+            "sha256": "9fe8b73015c0b97d36a52dd2a3ba516dd8d892f1ca9922a53b2ac023eb923bd4"
+          },
+          {
+            "path": "pcc/frontends/go/program/library/runtime/pcc_trace.go",
+            "sha256": "1247cdb48b2a3e4386d7f50f2d8eb005b2b94b028ab1193871df67908846af6a"
+          },
+          {
+            "path": "pcc/frontends/go/program/operations.py",
+            "sha256": "a3e86f3989355b567c78473664e51a867744e6d4be1b3e668b91f85caabad807"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

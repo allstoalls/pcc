@@ -15,7 +15,9 @@ from .self_backend_kernel import get_indexed_function_kernel
 from .self_backend_literals import const_int_from_value
 from .self_backend_parse import split_top_level, strip_typed_initializer
 from .self_backend_parse import decode_llvm_c_string, decode_value_token
-from .self_backend_unwind import ENTER, LANDING, PREFIX as UNWIND_PREFIX, SITE, require_enter_operands, site_number
+from .self_backend_unwind import (
+    ENTER, LANDING, LINE, PREFIX as UNWIND_PREFIX, SITE, line_number, require_enter_operands, site_number,
+)
 from .wasm64_cfg import (
     BRANCH, EXIT, GOTO, SWITCH, FlowEdge, FlowGraph, emit_structured, make_reducible,
 )
@@ -1704,6 +1706,8 @@ class FunctionEmitter:
             self.unwind_site = site_number(callee, args)
             if self.unwind_site == 0 and self.func.name == "main":
                 self.unwind_site = -1
+        elif callee == LINE:
+            line_number(callee, args)
         elif callee == LANDING:
             if self.unwind_local < 0:
                 raise self.unavailable("an exception landing without its call")

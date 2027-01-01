@@ -19,6 +19,9 @@ def _emit_unwind(func, dest, ret_type, callee, args):
     if callee == unwind.SITE:
         unwind.begin_site(func, callee, args, symbol, ".L")
         return []
+    if callee == unwind.LINE:
+        unwind.line_number(callee, args)
+        return []
     if callee != unwind.LANDING or not ret_type.is_ptr:
         raise BackendUnavailable(f"unknown unwind intrinsic {callee!r}")
     if func.x86_dynamic_stack:

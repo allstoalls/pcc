@@ -13,6 +13,7 @@ declare void @use(i64, ptr)
 declare void @llvm.pcc.unwind.site(i32)
 declare ptr @llvm.pcc.unwind.landing(i32)
 declare void @llvm.pcc.unwind.enter(ptr, ptr, ptr)
+declare void @llvm.pcc.unwind.line(i32)
 '''
 
 
@@ -48,6 +49,24 @@ def test_call_that_must_not_throw_has_no_mark(site):
     for optimize in (False, True):
         assert after_call(arm64(calling(site), optimize), 1)[0].split()[0] not in ('nop', 'cbnz')
     assert after_call(x86_64(calling(site)), 1) != ['test esp, esp']
+
+
+@pytest.mark.parametrize('line,written', (('1', 1), ('814', 814), ('70000', 65535)))
+def test_line_of_a_call_follows_it(line, written):
+    mark = '  call void @llvm.pcc.unwind.line(i32 %s)\n' % line
+    for optimize in (False, True):
+        alone = arm64(calling(None).replace('  %r = ', mark + '  %r = '), optimize)
+        assert after_call(alone, 1) == ['movz xzr, #%d' % written]
+        both = arm64(calling('0').replace('  %r = ', mark + '  %r = '), optimize)
+        assert after_call(both, 2) == ['nop', 'movz xzr, #%d' % written]
+    plain, marked = x86_64(calling('0')), x86_64(calling('0').replace('  %r = ', mark + '  %r = '))
+    assert after_call(marked, 3) == after_call(plain, 3)
+
+
+def test_line_must_be_a_constant():
+    for emit in (arm64, x86_64):
+        with pytest.raises(BackendUnavailable, match='one constant line number'):
+            emit(calling(None).replace('  %r = ', '  call void @llvm.pcc.unwind.line(i32 -2)\n  %r = '))
 
 
 @pytest.mark.parametrize('site,jumps', ((None, True), ('0', False), ('-1', False)))

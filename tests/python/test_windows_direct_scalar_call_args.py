@@ -58,7 +58,7 @@ NO_LANDING.call_texts = ()
 
 def _frame():
     return SimpleNamespace(
-        name="probe", frame_size=256, platform_frame_extra=240, unwind_mark="",
+        name="probe", frame_size=256, platform_frame_extra=240, unwind_mark="", unwind_line=0,
         indexed_kernel=NO_LANDING,
         alloca_slots={"root": AllocaInfo(24, PTR)},
         value_slots={

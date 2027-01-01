@@ -48,6 +48,8 @@ Owned frontend and package graph; preserve Go constants, evaluation order, inter
 
 Accept against official go/test, standard-package tests and a pinned project ladder. An integer package-main program does not establish strings/fmt, a standard library or goroutines. Do not replace panic with abort to make an upstream test compile.
 
+`pcc/frontends/go/program/` does this for `arm64-apple-darwin`. It reads the standard library from the sources of `builds.LIBRARY_VERSION` and other modules from a module store, compiles what the program reaches, and links it with pcc's back end (`builds.build`). Scheduling, memory, stacks, signals, panics and the calls of `reflect` are pcc's own Go files in `library`; they replace the same functions of the original, and no assembly or cgo takes part. One thread runs all goroutines. It is no part of the CLI: the frontend behind `pcc FILE.go` stays the typed subset. Open: shipping or pinning the library's sources, other targets, escape analysis and inlining, several threads, profiles, the checks listed in `builds.UNCHECKED`. Ledger rows `go.program.*` name the tests.
+
 ### Java
 
 Compile Java **source** through an owned parser, name/type analysis and direct lowering to public PCC IR. Libraries are built from verified sources; inspect source archives and licenses rather than assuming every artifact has a usable sources JAR. Do not introduce JVM bytecode, javac or another compiler's IR as a required production stage.

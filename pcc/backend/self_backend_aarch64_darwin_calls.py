@@ -103,8 +103,8 @@ from .self_backend_dynamic_alloca import (
     DYNAMIC_ALLOCA_INTRINSIC, STACK_RESTORE_INTRINSIC, STACK_SAVE_INTRINSIC,
 )
 from .self_backend_unwind import (
-    ENTER as UNWIND_ENTER, LANDING as UNWIND_LANDING, PREFIX as UNWIND_PREFIX, SITE as UNWIND_SITE,
-    begin_site, entry_label, require_enter_operands, site_number, take_mark,
+    ENTER as UNWIND_ENTER, LANDING as UNWIND_LANDING, LINE as UNWIND_LINE, PREFIX as UNWIND_PREFIX,
+    SITE as UNWIND_SITE, begin_site, entry_label, line_number, require_enter_operands, site_number, take_mark,
 )
 from .self_backend_module_symbols import PreparedModuleSymbols
 from .self_backend_parse import (
@@ -2634,6 +2634,8 @@ def emit_indexed_call_from_header(
             )
     if func.unwind_mark:
         lines.extend(_unwind_mark_lines(func))
+    if func.unwind_line:
+        lines.extend(_call_line_lines(func))
     if stack_size:
         lines.extend(emit_add_offset("sp", "sp", stack_size, scratch_reg="x15"))
     dest_offset = (
@@ -2710,6 +2712,9 @@ def emit_unwind_call(func, dest, ret_type, callee, args, module_symbols) -> list
     if callee == UNWIND_SITE:
         begin_site(func, callee, args, symbol)
         return []
+    if callee == UNWIND_LINE:
+        func.unwind_line = line_number(callee, args)
+        return []
     if callee != UNWIND_LANDING or not ret_type.is_ptr:
         raise BackendUnavailable(f"unknown unwind intrinsic {callee!r}")
     if func.aarch64_dynamic_stack:
@@ -2731,6 +2736,11 @@ def _unwind_mark_lines(func) -> list[str]:
     if mark == "pass":
         return [emitted_fixed_instruction_line("nop")]
     return [emitted_branch_line("cbnz", mark, "xzr")]
+
+
+def _call_line_lines(func) -> list[str]:
+    line, func.unwind_line = func.unwind_line, 0
+    return [emitted_movewide_instruction_line("movz", "xzr", line)]
 
 
 def emit_call_instruction(
@@ -3227,6 +3237,8 @@ def emit_call_instruction(
         )
     if func.unwind_mark:
         lines.extend(_unwind_mark_lines(func))
+    if func.unwind_line:
+        lines.extend(_call_line_lines(func))
     if stack_size:
         lines.extend(emit_add_offset("sp", "sp", stack_size, scratch_reg="x15"))
     dest_offset = (

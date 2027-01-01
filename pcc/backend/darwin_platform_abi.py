@@ -61,7 +61,7 @@ _utimes _futimes _settimeofday _creat _mkfifo _mlock _munlock _syscall _getpwuid
 _endgrent _endpwent _setgrent _setpwent
 _confstr _execv _execve _execvp _fork _getegid _geteuid _getgid _getgrouplist _getgroups
 _getloadavg _getlogin_r _getpgid _getpgrp _getpid _getppid _getpriority
-_getrlimit _getrusage _raise _getsid _getuid _initgroups _kill _nice _setegid
+_getrlimit _getrusage _raise _ptrace _getsid _getuid _initgroups _kill _nice _setegid
 _seteuid _setgid _setgroups _setpgid _setpriority _setregid _setreuid
 _setrlimit _setsid _setuid _sigaction _sigaddset _sigaltstack _sigdelset
 _sigemptyset _sigfillset _sigismember

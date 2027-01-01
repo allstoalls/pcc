@@ -1,0 +1,69 @@
+"""Whole Go programs with Go's own library, compared with the official toolchain (The Go Programming Language Specification).
+
+Each file in `programs` is one program:
+
+* language: methods, interfaces, generics, closures, defer and recover, maps, slices, strings, range over functions;
+* goroutines: channels, select, locks, timers, a loop that never calls, garbage collection, condition variables;
+* formatting: fmt, errors, sort, strconv, files;
+* libraries: encoding/json, regexp, text/template, math/big, crypto, compress/gzip, time, calls through reflect;
+* network: TCP, HTTP, other programs, signals;
+* traces: who called whom, with file and line, and a panic that ends the program.
+"""
+import re
+
+import pytest
+
+from pcc.frontends.go.program import builds
+from pcc.frontends.go.program.tokens import GoError
+from tests.go import program_sources as sources
+
+pytestmark = [pytest.mark.integration]
+needs_library = pytest.mark.pcc_gate(unavailable=sources.UNAVAILABLE)
+
+
+def both(tmp_path, name):
+    made = sources.compiled(tmp_path, {"main.go": (sources.PROGRAMS / (name + ".go")).read_text(encoding="utf-8")})
+    return sources.run(made), sources.run(sources.reference(tmp_path))
+
+
+@needs_library
+@pytest.mark.parametrize("name", ("language", "goroutines", "formatting", "libraries", "network"))
+def test_program_does_what_go_makes_of_it(tmp_path, name):
+    made, expected = both(tmp_path, name)
+    assert (made.returncode, made.stdout, made.stderr) == (expected.returncode, expected.stdout, expected.stderr)
+    assert expected.returncode == 0 and len(expected.stdout + expected.stderr) > 100
+
+
+def _without_addresses(text):
+    """A trace without arguments, offsets in the code, numbers of goroutines, and the place of the function panic."""
+    text = re.sub(r" \+0x[0-9a-f]+$", "", text, flags=re.M)
+    text = re.sub(r"^(\S+)\(.*\)$", r"\1", text, flags=re.M)
+    text = re.sub(r"goroutine [0-9]+", "goroutine N", text)
+    return re.sub(r"^panic\n\t.*$", "panic", text, flags=re.M)
+
+
+@needs_library
+def test_traces_name_the_same_functions_and_lines(tmp_path):
+    made, expected = both(tmp_path, "traces")
+    assert made.returncode == expected.returncode == 2
+    assert _without_addresses(made.stdout) == _without_addresses(expected.stdout)
+    assert _without_addresses(made.stderr) == _without_addresses(expected.stderr)
+    assert "main.go:77" in made.stdout and "goroutine 1 [running]:" in made.stderr
+
+
+@needs_library
+@pytest.mark.parametrize("text, message", (
+    ("package main\n\nfunc main() {\n\tprintln(missing)\n}\n", "main.go:4:10: undefined: missing"),
+    ("package main\n\nfunc main() {\n\tvar n int = \"text\"\n\tprintln(n)\n}\n", "main.go:4:14: "),
+    ("package main\n\nimport \"no/such/package\"\n\nfunc main() { such.F() }\n", "no/such/package"),
+))
+def test_errors_name_their_place(tmp_path, text, message):
+    with pytest.raises(GoError, match=re.escape(message)):
+        sources.compiled(tmp_path, {"main.go": text})
+
+
+def test_another_version_of_the_library_is_refused(tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "VERSION").write_text("go1.3\n", encoding="utf-8")
+    with pytest.raises(GoError, match="is go1.3, not " + re.escape(builds.LIBRARY_VERSION)):
+        builds.build(str(tmp_path), str(tmp_path / "out"), root=str(tmp_path / "src"), work=str(tmp_path))

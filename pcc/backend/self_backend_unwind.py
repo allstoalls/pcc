@@ -23,6 +23,11 @@ other register. A function with a landing therefore saves every callee-saved
 register in its prologue and keeps no value in one. The entry point recomputes
 the stack pointer from the frame pointer.
 
+`void llvm.pcc.unwind.line(i32 n)` stands before a call, too. The next
+instruction, after the mark of a site if there is one, then has the line of
+the call for those who print the frames: AArch64 `movz xzr, n`. Lines over
+65535 count as 65535, and other machines leave the number out.
+
 `void llvm.pcc.unwind.enter(ptr frame, ptr entry, ptr exception)` ends the
 walk: it jumps to an entry point in the function with that frame record.
 """
@@ -30,6 +35,7 @@ from . import BackendUnavailable
 
 PREFIX = "llvm.pcc.unwind."
 SITE, LANDING, ENTER = PREFIX + "site", PREFIX + "landing", PREFIX + "enter"
+LINE = PREFIX + "line"
 
 
 def has_landing(kernel):
@@ -68,6 +74,13 @@ def take_mark(func):
     mark = func.unwind_mark
     func.unwind_mark = ""
     return mark
+
+
+def line_number(callee, args):
+    text = args[0][1] if len(args) == 1 else ""
+    if not text.isdigit():
+        raise BackendUnavailable(callee + " needs one constant line number")
+    return min(int(text), 65535)
 
 
 def require_enter_operands(args):
