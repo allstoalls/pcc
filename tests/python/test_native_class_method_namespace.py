@@ -95,6 +95,8 @@ class DirMemory(Memory):
             "_special_native_instance": lambda obj: isinstance(obj, Object) and obj.tag == abi.PY_TYPE_INSTANCE,
             "_ptr_is_class": lambda obj: isinstance(obj, Object) and obj.tag == abi.PY_TYPE_CLASS,
             "py_type_builtin": lambda obj: self.make("extension type", abi.PY_TYPE_CEXT_TAG_BASE),
+            # The object is an instance of an extension type, not such a type.
+            "pcc_capi_is_type_object_value": lambda obj: 0,
             # The names of ordinary classes and instances are not modelled.
             "py_dict_new": lambda: None,
             "global_load_ptr": lambda name: self.module_class if name == "pcc_runtime_module_class_cache" else self.none,
