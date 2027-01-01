@@ -13,6 +13,59 @@ import sys
 import pytest
 
 
+@pytest.mark.parametrize(("platform", "machine", "major", "tag"), [
+    ("darwin", "arm64", 27, "macosx_14_0_arm64"),
+    ("darwin", "x86_64", 13, "macosx_12_0_x86_64"),
+    ("linux", "aarch64", 0, "linux_aarch64"),
+    ("linux", "x86_64", 0, "linux_x86_64"),
+    ("win32", "AMD64", 0, "win_amd64"),
+])
+def test_path_finder_selects_the_packaged_abi_before_plain_files(tmp_path, platform, machine, major, tag):
+    from importlib.machinery import ExtensionFileLoader, FileFinder
+    from pcc.package.schema import pcc_native_extension_suffix
+    from tests.python.runtime_body_model import load_functions
+
+    api = {}
+    module = Path(__file__).parents[2] / "pcc/stdlib/_imp.py"
+    load_functions(module, ["_native_suffixes"], api)
+    suffixes = api["_native_suffixes"](platform, machine, major)
+    candidate = tmp_path / ("_array" + pcc_native_extension_suffix(tag))
+    candidate.touch()
+    fallback = tmp_path / ("_array.pyd" if platform == "win32" else "_array.so")
+    fallback.touch()
+    # Finding the path must not load an extension or require a compiler.
+    for foreign in (".cpython-315-darwin.so", ".abi3.so", ".pcc3-pcc_native-macosx_28_0_arm64.so"):
+        (tmp_path / ("_foreign" + foreign)).touch()
+    finder = FileFinder(str(tmp_path), (ExtensionFileLoader, suffixes))
+    assert finder.find_spec("_array").origin == str(candidate)
+    assert finder.find_spec("_foreign") is None
+    candidate.unlink()
+    assert finder.find_spec("_array").origin == str(fallback)
+
+
+def test_native_extension_floors_match_the_installer(monkeypatch):
+    import platform
+    from pcc.package import environment
+    from pcc.package.schema import pcc_native_extension_suffix
+    from tests.python.runtime_body_model import load_functions
+
+    api = {}
+    load_functions(Path(__file__).parents[2] / "pcc/stdlib/_imp.py", ["_native_suffixes"], api)
+    monkeypatch.delenv("PCC_PLATFORM_TAG", raising=False)
+    monkeypatch.setattr(sys, "platform", "darwin")
+    monkeypatch.setattr(environment, "_default_target_triple", lambda *_: "arm64-apple-darwin")
+    for major in (12, 14, 15, 26, 27):
+        monkeypatch.setattr(platform, "mac_ver", lambda: (str(major) + ".1", (), "arm64"))
+        suffixes = api["_native_suffixes"]("darwin", "arm64", major)
+        assert suffixes[-2:] == [".so", ".dylib"]
+        for machine in ("arm64", "x86_64"):
+            for version in range(11, 29):
+                tag = f"macosx_{version}_0_{machine}"
+                accepted = environment.native_wheel_compatible("pcc3", "pcc_native", tag)
+                assert (pcc_native_extension_suffix(tag) in suffixes) == accepted, tag
+    assert api["_native_suffixes"]("ios", "arm64", 27) == [".so"]
+
+
 @pytest.mark.parametrize(
     "module_name",
     ["importlib", "importlib.metadata", "importlib.resources", "importlib.machinery", "importlib.util"],

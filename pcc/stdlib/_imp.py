@@ -69,13 +69,61 @@ def release_lock():
         raise RuntimeError("not holding the import lock") from None
 
 
+def _macos_major():
+    # importlib is starting up. Importing platform, plistlib or sysconfig
+    # here would need the very file finders we are constructing.
+    try:
+        with open("/System/Library/CoreServices/SystemVersion.plist", "rb") as stream:
+            data = stream.read(65536)
+    except OSError:
+        return 12
+    version = data.partition(b"<key>ProductVersion</key>")[2].partition(b"<string>")[2]
+    major = version.partition(b"</string>")[0].partition(b".")[0]
+    if len(major) == 2 and major.isdigit():
+        return int(major)
+    return 12
+
+
+def _native_suffixes(platform, machine, major):
+    # Match pcc.package.schema.pcc_native_extension_suffix and the wheel
+    # deployment floors. Compiled programs do not contain the package manager.
+    prefix = ".pcc3-pcc_native-"
+    if platform == "win32":
+        return [prefix + "win_amd64.so", ".pyd"]
+    if platform == "darwin":
+        suffixes = []
+        if machine in ("arm64", "x86_64"):
+            for version in range(major, 11, -1):
+                if version <= 15 or version >= 26:
+                    suffixes.append(prefix + "macosx_" + str(version) + "_0_" + machine + ".so")
+            # sysconfig's target is independent of the wheel deployment floor.
+            suffixes.append(prefix + "darwin_" + machine + ".so")
+        return suffixes + [".so", ".dylib"]
+    if platform == "linux":
+        if machine == "arm64":
+            machine = "aarch64"
+        if machine in ("aarch64", "x86_64"):
+            return [prefix + "linux_" + machine + ".so", ".so"]
+    return [".so"]
+
+
+_extension_suffix_cache = None
+
+
 def extension_suffixes():
     """Returns the list of file suffixes used to identify extension modules."""
-    if sys.platform == "win32":
-        return [".pyd"]
-    if sys.platform == "darwin":
-        return [".so", ".dylib"]
-    return [".so"]
+    global _extension_suffix_cache
+    if _extension_suffix_cache is None:
+        machine = ""
+        if sys.platform in ("darwin", "linux"):
+            import posix
+            try:
+                machine = posix.uname().machine
+            except OSError:
+                pass
+        major = _macos_major() if sys.platform == "darwin" else 0
+        _extension_suffix_cache = _native_suffixes(sys.platform, machine, major)
+    return list(_extension_suffix_cache)
 
 
 def is_builtin(name, /):
