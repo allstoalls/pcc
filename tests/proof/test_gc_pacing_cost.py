@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+import json
 import random
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -107,8 +110,10 @@ def test_without_the_quarter_the_bound_is_not_proved():
 # -- the rule as the runtime applies it --------------------------------------
 
 
-def collect(changes, threshold0=700, threshold1=10, threshold2=10, quarter_rule=True):
+def collect(changes, threshold0=2000, threshold1=10, threshold2=10, quarter_rule=True):
     """The counters of ``_gc_maybe_auto_collect`` over a run in which a full collection ends where it begins.
+
+    The thresholds are the runtime's own, ``py_gc_threshold0`` to ``2``, which are CPython's.
 
     ``changes`` are those of the tracked population: above zero for objects
     that were tracked, below for those that died. Returns the populations that
@@ -156,10 +161,46 @@ def test_five_is_reached():
         assert tracked == 5 * q + 3
 
 
+#: What ``gc.get_stats()`` of CPython 3.15.3 gave for its oldest generation on five
+#: million lists that all live, thresholds (2000, 10, 10), on 2027-01-01.
+CPYTHON_FULL_COLLECTIONS = 10
+CPYTHON_FULL_CANDIDATES = 18_336_179
+
+
+def test_the_model_counts_as_cpython_does():
+    met, came = collect([2000] * 2500)
+    assert came == 5_000_000 and len(met) == CPYTHON_FULL_COLLECTIONS
+    assert abs(sum(met) - CPYTHON_FULL_CANDIDATES) * 20 < CPYTHON_FULL_CANDIDATES
+    assert CPYTHON_FULL_CANDIDATES <= 5 * came + 3 * CPYTHON_FULL_COLLECTIONS
+
+
 def test_the_quarter_is_what_keeps_the_work_linear():
-    """Five million objects that all live: with the rule the full collections meet a few for each, without it many."""
-    grow = [700] * (5_000_000 // 700)
-    met, came = collect(grow)
-    assert sum(met) <= 5 * came + 3 * len(met) and sum(met) < 5 * came
-    always, _ = collect(grow, quarter_rule=False)
-    assert sum(always) > 25 * came and len(always) > 3 * len(met)
+    """With the rule a live object is met a few times however large the heap, and without it more often the larger the heap."""
+    for objects, without in ((5_000_000, 9), (20_000_000, 37)):
+        grow = [2000] * (objects // 2000)
+        met, came = collect(grow)
+        assert sum(met) <= 5 * came + 3 * len(met) and sum(met) < 5 * came
+        always, _ = collect(grow, quarter_rule=False)
+        assert sum(always) > without * came and len(always) > len(met)
+
+
+#: The host's collector follows the same rule and counts what it meets.
+HOST = '''
+import gc
+import json
+
+gc.collect()
+before = gc.get_stats()[2]
+kept = []
+for i in range(800000):
+    kept.append([i])
+after = gc.get_stats()[2]
+print(json.dumps([after["candidates"] - before["candidates"], after["collections"] - before["collections"], len(kept)]))
+'''
+
+
+def test_the_host_collector_stays_under_the_bound():
+    ran = subprocess.run([sys.executable, "-c", HOST], capture_output=True, text=True, timeout=120, check=True)
+    candidates, collections, tracked = json.loads(ran.stdout)
+    # The lists, the list that keeps them and what the two readings made.
+    assert collections >= 2 and tracked < candidates <= 5 * (tracked + 100) + 3 * collections

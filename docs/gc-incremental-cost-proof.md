@@ -488,8 +488,26 @@ for the automatic full collections, from the rule by which one becomes due:
 Five is reached: after a collection that left `4 q + 3` objects, `q` more and no
 death make the next one due at `5 q + 3`. Without the quarter in the rule the
 module is not accepted (`tests/proof/test_gc_pacing_cost.py` checks it against a
-translation with the quarter removed), and five million objects that all live
-are met 26.7 times each by a model of the counters, against 4.15 times with it.
+translation with the quarter removed).
+
+A model of the counters with the runtime's thresholds (2000, 10, 10), on five
+million objects that all live: ten full collections meet 17,648,000 objects,
+3.53 for each. Without the quarter eighteen meet 9.1 for each, and on twenty
+million 37.9 against 4.71. CPython 3.15.3, whose rule this is, was run on the
+same program on 2027-01-01 (macOS arm64, a loaded machine, so the times are
+rough and the counts exact):
+
+| Generation | Collections | Candidates | Seconds |
+|---|--:|--:|--:|
+| young | 2,281 | 4,564,281 | 0.06 |
+| middle | 207 | 4,970,484 | 0.08 to 0.09 |
+| full | 10 | 18,336,179 | 0.64 to 0.70 |
+
+The run took 1.18 to 1.29 s, and 0.41 to 0.45 s with collection disabled: CPython
+itself spends about two thirds of this program in automatic collection, and most
+of that in ten full collections. Its candidates are within the bound, and the
+model has the same ten collections and 4% fewer candidates. pcc was not run: the
+same table for pcc on the same host is what a comparison needs.
 
 Premises: a full collection examines only what was tracked when it began; the
 readings are those of `_gc_maybe_auto_collect`; `quarter` is `after_full // 4`.
