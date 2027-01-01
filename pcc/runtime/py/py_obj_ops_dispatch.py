@@ -524,6 +524,7 @@ py_gen_qualname = extern("py_gen_qualname", (c_ptr,), c_ptr)
 py_gen_state = extern("py_gen_state", (c_ptr,), c_int64)
 py_code_of = extern("py_code_of", (c_ptr,), c_ptr)
 py_coroutine_body = extern("py_coroutine_body", (c_ptr,), c_ptr)
+py_coroutine_origin = extern("py_coroutine_origin", (c_ptr,), c_ptr)
 py_frame_suspended = extern("py_frame_suspended", (c_ptr, c_int64, c_ptr), c_ptr)
 py_frame_running = extern("py_frame_running", (c_ptr,), c_ptr)
 py_func_set_code = extern("py_func_set_code", (c_ptr, c_ptr), c_int64)
@@ -7187,8 +7188,7 @@ def _py_obj_getattr_impl(o, name, fallback):
             if ptr_is_null(found) == 0 or py_err_occurred() != 0:
                 return found
             if strcmp(name, cstr("cr_origin")) == 0:
-                # Origins are not recorded (sys.set_coroutine_origin_tracking_depth).
-                result = global_load_ptr("py_None")
+                return py_coroutine_origin(o)
         if ptr_is_null(result) == 0:
             py_incref(result)
             return result

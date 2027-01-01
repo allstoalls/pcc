@@ -11,9 +11,11 @@ from __future__ import annotations
 import sys as _sys
 from types import SimpleNamespace as _SimpleNamespace
 
-from pcc.extern import c_obj, c_str, extern
+from pcc.extern import c_int64, c_obj, c_str, c_void, extern
 
 _publish_builtin: "extern" = extern("py_builtin_function_publish_in", (c_obj, c_str, c_str, c_str), c_obj)
+_origin_depth: "extern" = extern("py_coroutine_origin_depth", (), c_int64)
+_set_origin_depth: "extern" = extern("py_coroutine_set_origin_depth", (c_int64,), c_void)
 
 # What sys.__getattr__ takes from this module.
 _SYS_NAMES = frozenset((
@@ -78,7 +80,7 @@ def set_asyncgen_hooks(firstiter=_UNCHANGED, finalizer=_UNCHANGED):
 
 def get_coroutine_origin_tracking_depth():
     """Check status of origin tracking for coroutine objects in this thread."""
-    return 0
+    return _origin_depth()
 
 
 def set_coroutine_origin_tracking_depth(depth):
@@ -90,8 +92,7 @@ def set_coroutine_origin_tracking_depth(depth):
     Set a depth of 0 to disable."""
     if depth < 0:
         raise ValueError("depth must be >= 0")
-    if depth:
-        raise NotImplementedError("sys.set_coroutine_origin_tracking_depth: compiled coroutines record no origin")
+    _set_origin_depth(depth)
 
 
 def get_lazy_imports():

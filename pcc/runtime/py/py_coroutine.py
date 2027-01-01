@@ -11,7 +11,8 @@ Coroutine object layout:
     offset 60   state: -3 executing, -2 suspended, -1 factory, 0 legacy, 1 done
     offset 64   code descriptor (py_code_object)
     offset 72   borrowed async generator whose body it is, or NULL
-    total size: 80 bytes
+    offset 80   owned record of where it was made (py_frame_origin), or NULL
+    total size: 88 bytes
 """
 
 __pcc_runtime_port__ = True
@@ -28,12 +29,15 @@ from pcc.runtime.py.py_abi_constants import (
     PY_TYPE_TUPLE,
 )
 from pcc.unsafe import (
+    atomic_load_i32,
     atomic_rmw_i32,
+    atomic_store_i32,
     call_ptr2,
     calloc,
     cstr,
     define_global_i32,
     define_global_ptr_null,
+    define_thread_local_i32,
     free,
     global_addr,
     global_load_ptr,
@@ -52,6 +56,8 @@ from pcc.unsafe import (
     store_i32,
     store_i64,
     store_ptr,
+    strlen,
+    write,
 )
 
 py_class_new_builtin = extern(
@@ -71,6 +77,9 @@ py_decref = extern("py_decref", (c_ptr,), c_void)
 py_exc_new = extern("py_exc_new", (c_int64, c_ptr), c_ptr)
 py_exc_new_with_value = extern("py_exc_new_with_value", (c_int64, c_ptr), c_ptr)
 py_gen_code = extern("py_gen_code", (c_ptr,), c_ptr)
+py_frame_origin = extern("py_frame_origin", (c_ptr, c_int64), c_ptr)
+py_frame_origin_tuple = extern("py_frame_origin_tuple", (c_ptr,), c_ptr)
+py_frame_origin_free = extern("py_frame_origin_free", (c_ptr,), c_void)
 py_gen_send = extern("py_gen_send", (c_ptr, c_ptr), c_ptr)
 py_gen_next_direct = extern("py_gen_next_direct", (c_ptr, c_ptr), c_ptr)
 py_gen_throw = extern("py_gen_throw", (c_ptr, c_ptr), c_ptr)
@@ -85,6 +94,8 @@ py_runtime_error_if_unset = extern(
 )
 py_obj_next = extern("py_obj_next", (c_ptr,), c_ptr)
 py_current_exception = extern("py_current_exception", (), c_ptr)
+py_err_report_unraisable = extern("py_err_report_unraisable", (c_ptr, c_ptr), c_void)
+py_linked_module_import = extern("py_linked_module_import", (c_ptr,), c_ptr)
 py_exc_builtin_class = extern("py_exc_builtin_class", (c_int64,), c_ptr)
 py_exc_matches = extern("py_exc_matches", (c_ptr, c_ptr), c_int64)
 py_stop_iteration_value = extern("py_stop_iteration_value", (c_ptr,), c_ptr)
@@ -136,6 +147,9 @@ py_obj_raise_not_exception = extern("py_obj_raise_not_exception", (c_ptr,), c_vo
 
 
 define_global_ptr_null("py_coroutine_class_cache")
+# Whether some thread has asked for origins, and how many frames this thread wants.
+define_global_i32("pcc_coroutine_origins_wanted", 0)
+define_thread_local_i32("pcc_tls_coroutine_origin_depth", 0)
 define_global_ptr_null("py_continuation_class_cache")
 
 
@@ -184,7 +198,7 @@ def py_coroutine_new(name):
 
 @c_abi_export("py_coroutine_new_native")
 def py_coroutine_new_native(name, entry, captures_tuple, args_tuple):
-    coro = pcc_gc_alloc(_CORO_SHOWN_OFFSET + 8, PY_TYPE_COROUTINE, 0)
+    coro = pcc_gc_alloc(_CORO_ORIGIN_OFFSET + 8, PY_TYPE_COROUTINE, 0)
     if ptr_is_null(coro):
         return _coroutine_require_result(
             null(),
@@ -226,6 +240,7 @@ def py_coroutine_new_native(name, entry, captures_tuple, args_tuple):
     store_i32(coro, 60, 0)  # done
     store_ptr(coro, _CORO_CODE_OFFSET, null())
     store_ptr(coro, _CORO_SHOWN_OFFSET, null())
+    store_ptr(coro, _CORO_ORIGIN_OFFSET, null())
     pcc_gc_store_ptr(coro, ptr_add(coro, 32), captures_tuple)
     pcc_gc_store_ptr(coro, ptr_add(coro, 40), args_tuple)
     if made_captures != 0:
@@ -244,7 +259,65 @@ def py_coroutine_new_resumable(descriptor, entry, captures_tuple, args_tuple):
     if ptr_is_null(coro) == 0:
         store_i32(coro, 60, -1)
         store_ptr(coro, _CORO_CODE_OFFSET, descriptor)
+        if atomic_load_i32(global_addr("pcc_coroutine_origins_wanted"), 0, "relaxed") != 0:
+            store_ptr(coro, _CORO_ORIGIN_OFFSET,
+                      py_frame_origin(descriptor, py_coroutine_origin_depth()))
     return coro
+
+
+@c_abi_export("py_coroutine_never_awaited")
+def py_coroutine_never_awaited(coro) -> int:
+    """1 for a coroutine that neither started nor was closed. The body of an
+    async generator is none: nobody is expected to await it."""
+    if load_i32(coro, _CORO_STATE_OFFSET) != _CORO_FRESH_STATE or ptr_is_null(load_ptr(coro, _CORO_SHOWN_OFFSET)) == 0:
+        return 0
+    return 1
+
+
+@c_abi_export("py_coroutine_warn_never_awaited")
+def py_coroutine_warn_never_awaited(coro) -> None:
+    """The RuntimeWarning at the end of such a coroutine, and the report if a
+    filter makes it an exception. warnings words it in a program that has it."""
+    module = py_linked_module_import(cstr("warnings"))
+    if ptr_is_null(module):
+        if ptr_is_null(py_current_exception()) != 0:
+            name = load_ptr(coro, 16)
+            write(2, cstr("RuntimeWarning: coroutine '"), 27)
+            write(2, name, strlen(name))
+            write(2, cstr("' was never awaited\n"), 20)
+    else:
+        warn = py_obj_getattr(module, cstr("_warn_unawaited_coroutine"))
+        py_decref(module)
+        if ptr_is_null(warn) == 0:
+            args = py_tuple_new(1)
+            if ptr_is_null(args) == 0:
+                py_tuple_set_item(args, 0, coro)
+                result = py_obj_call(warn, args, null())
+                if ptr_is_null(result) == 0:
+                    py_decref(result)
+                py_decref(args)
+            py_decref(warn)
+    py_err_report_unraisable(cstr("Exception ignored while finalizing coroutine"), coro)
+
+
+@c_abi_export("py_coroutine_origin_depth")
+def py_coroutine_origin_depth() -> int:
+    """sys.get_coroutine_origin_tracking_depth() of this thread."""
+    return load_i32(global_addr("pcc_tls_coroutine_origin_depth"), 0)
+
+
+@c_abi_export("py_coroutine_set_origin_depth")
+def py_coroutine_set_origin_depth(depth: int) -> None:
+    store_i32(global_addr("pcc_tls_coroutine_origin_depth"), 0, depth)
+    if depth != 0:
+        # Threads that never ask for origins do not look at their own depth.
+        atomic_store_i32(global_addr("pcc_coroutine_origins_wanted"), 0, 1, "relaxed")
+
+
+@c_abi_export("py_coroutine_origin")
+def py_coroutine_origin(coro):
+    """NEW cr_origin: a tuple of (file name, line, function name), or None."""
+    return py_frame_origin_tuple(load_ptr(coro, _CORO_ORIGIN_OFFSET))
 
 
 @c_abi_export("py_coroutine_body")
@@ -368,6 +441,7 @@ def py_coroutine_get_result(coro):
 _CORO_ENTRY_OFFSET = 24
 _CORO_CODE_OFFSET = 64
 _CORO_SHOWN_OFFSET = 72
+_CORO_ORIGIN_OFFSET = 80
 _CORO_CAPTURES_OFFSET = 32
 _CORO_ARGUMENTS_OFFSET = 40
 _CORO_SUSPENDED_OFFSET = 48
@@ -1685,6 +1759,7 @@ def py_dealloc_coroutine(o) -> None:
     result = pcc_gc_load_ptr(o, ptr_add(o, 48))
     if not ptr_is_null(result):
         py_decref(result)
+    py_frame_origin_free(load_ptr(o, _CORO_ORIGIN_OFFSET))
     pcc_gc_free_object_memory(o)
 
 

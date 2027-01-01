@@ -447,6 +447,8 @@ class BaseEventLoop(events.AbstractEventLoop):
         self.set_debug(coroutines._is_debug_mode())
         # The preserved state of async generator hooks.
         self._old_agen_hooks = None
+        self._coroutine_origin_tracking_enabled = False
+        self._coroutine_origin_tracking_saved_depth = None
         # In debug mode, if the execution of a callback or a step of a task
         # exceed this duration in seconds, the slow callback/task is logged.
         self.slow_callback_duration = 0.1
@@ -620,6 +622,7 @@ class BaseEventLoop(events.AbstractEventLoop):
         """
         self._check_closed()
         self._check_running()
+        self._set_coroutine_origin_tracking(self._debug)
         self._thread_id = _thread_key()
         self._old_agen_hooks = _pcc_async.set_hooks(
             (self._asyncgen_firstiter_hook, self._asyncgen_finalizer_hook))
@@ -636,6 +639,7 @@ class BaseEventLoop(events.AbstractEventLoop):
         self._stopping = False
         self._thread_id = None
         events._set_running_loop(None)
+        self._set_coroutine_origin_tracking(False)
         # Restore any pre-existing async generator hooks.
         _pcc_async.set_hooks(self._old_agen_hooks)
         self._old_agen_hooks = None
@@ -2054,3 +2058,21 @@ class BaseEventLoop(events.AbstractEventLoop):
 
     def set_debug(self, enabled):
         self._debug = enabled
+
+        if self.is_running():
+            self.call_soon_threadsafe(self._set_coroutine_origin_tracking, enabled)
+
+    def _set_coroutine_origin_tracking(self, enabled):
+        if bool(enabled) == bool(self._coroutine_origin_tracking_enabled):
+            return
+
+        if enabled:
+            self._coroutine_origin_tracking_saved_depth = (
+                sys.get_coroutine_origin_tracking_depth())
+            sys.set_coroutine_origin_tracking_depth(
+                constants.DEBUG_STACK_DEPTH)
+        else:
+            sys.set_coroutine_origin_tracking_depth(
+                self._coroutine_origin_tracking_saved_depth)
+
+        self._coroutine_origin_tracking_enabled = enabled

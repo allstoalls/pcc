@@ -10,6 +10,7 @@ from pcc.runtime.py.py_abi_constants import (
     PY_FLAG_CLASS_DICT_SUBCLASS,
     PY_TYPE_BOOL,
     PY_TYPE_CLASS,
+    PY_TYPE_COROUTINE,
     PY_TYPE_FUNC,
     PY_TYPE_FILE,
     PY_TYPE_GEN,
@@ -655,7 +656,8 @@ def py_user_del_pending(o) -> int:
 
     The same guards, without calling anything: a collector asks this in a
     stopped world, and resumes the world only for objects whose finalizer
-    (``__del__``, a suspended generator's close or an open file's) can take a
+    (``__del__``, a suspended generator's close, the warning of a coroutine
+    that never started or an open file's) can take a
     lock a parked thread holds.
     """
     if ptr_is_null(o):
@@ -663,7 +665,7 @@ def py_user_del_pending(o) -> int:
     if is_tagged_int(o):
         return 0
     tag: int = load_i32(o, 8)
-    if tag == PY_TYPE_GEN:
+    if tag == PY_TYPE_GEN or tag == PY_TYPE_COROUTINE:
         return py_gen_finalize_pending(o)
     if tag == PY_TYPE_FILE:
         return py_file_finalize_pending(o)
@@ -690,7 +692,7 @@ def py_user_del_dispatch(o) -> None:
     if is_tagged_int(o):
         return
     tag: int = load_i32(o, 8)
-    if tag == PY_TYPE_GEN:
+    if tag == PY_TYPE_GEN or tag == PY_TYPE_COROUTINE:
         # The generator finalizer counts only work that passes its guards.
         py_gen_finalize(o)
         return

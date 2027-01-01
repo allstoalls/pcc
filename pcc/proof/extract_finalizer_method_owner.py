@@ -10,8 +10,8 @@ ROOT=Path(extract.RUNTIME)
 PINS={
  'py_dunder.py':{'_finalizer_owner_enter':'b93a92b00feefc1a128ff9a9d82ef363716365fcb0cc4e1a07cbc1d3ef4d2d66',
                  '_finalizer_owner_leave':'33a46cfa3aefe666bd6e0ad7bd670882a2cf798cb3ee242c68348db4fea004c2',
-                 'py_user_del_pending':'acbe80115b964243e947d8a6832a8ea9e2821d292d0886056a27a42d4d5b46fa',
-                 'py_user_del_dispatch':'e27bd5f85dfb792ecb6f25d3eab08cac4ea19366aed210098cc91835fd3d7796',
+                 'py_user_del_pending':'676366d345f1230a4baf37ec6d7dd3ae306a1716647b1aea0e340309f4a6f004',
+                 'py_user_del_dispatch':'e790e955c39ac50f04e1badde19eacdc3c61ea3205d2e79d6a09810d2a1bfc92',
                  '_call_user_unary_method_void':'0a356b1b105a2de2274e446460d9a98e7a2a9832f7000411038c127c26c5e271'},
  'py_gc_backend.py':{'pcc_gc_pointer_is_managed':'84edd2d1fe3dddf42dac0e443d3394c1694279e4c343d426b9264685c90f27f7'},
  'py_class.py':{'py_class_lookup':'58ac3ed72f41005e0c4349bb82b2fc4bfcab082807c010358cdedbea8f9df6f7',

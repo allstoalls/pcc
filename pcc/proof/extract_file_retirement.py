@@ -109,7 +109,10 @@ def parts(functions):
     }, into=("py_file_finalize_pending",))
     yield "dealloc", "``py_dealloc_file``.", "py_dealloc_file", {"None": "True"}, dealloc, None
 
-    known = {"ptr_is_null(o)": False, "is_tagged_int(o)": False, "tag == PY_TYPE_GEN": False, "tag == PY_TYPE_FILE": True}
+    known = {
+        "ptr_is_null(o)": False, "is_tagged_int(o)": False, "tag == PY_TYPE_GEN": False, "tag == PY_TYPE_COROUTINE": False,
+        "tag == PY_TYPE_FILE": True,
+    }
     quiet = ("tag: int = load_i32(o, 8)",)
     asks = Ways(functions, {**known, **pending("o")}, {}, quiet=quiet, into=("py_file_finalize_pending",))
     yield "collector_asks", "``py_user_del_pending`` for a file.", "py_user_del_pending", {"0": "False", "1": "True"}, asks, None

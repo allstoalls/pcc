@@ -596,6 +596,16 @@
       "id": "lexical.strings",
       "title": "Lexical analysis: string and bytes literals",
       "url": "https://docs.python.org/3.15/reference/lexical_analysis.html#string-and-bytes-literals"
+    },
+    {
+      "id": "library.sys-coroutine-origins",
+      "title": "Standard library: sys.set_coroutine_origin_tracking_depth",
+      "url": "https://docs.python.org/3.15/library/sys.html#sys.set_coroutine_origin_tracking_depth"
+    },
+    {
+      "id": "library.asyncio-never-awaited",
+      "title": "Standard library: detect never-awaited coroutines",
+      "url": "https://docs.python.org/3.15/library/asyncio-dev.html#detect-never-awaited-coroutines"
     }
   ],
   "features": [
@@ -5489,6 +5499,47 @@
           {
             "path": "pcc/frontends/python/pipeline_ast_wire.py",
             "sha256": "a080a545fd530d8fbffbbfa39740021e4aeffff0acf2ab7c72f3ed4b77af3f92"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.coroutines.origin-tracking",
+      "title": "Where a coroutine was created, and coroutines nobody awaits",
+      "chapter_ids": [
+        "library.sys-coroutine-origins",
+        "library.asyncio-never-awaited"
+      ],
+      "scope": "cr_origin has as many callers as sys.set_coroutine_origin_tracking_depth asks for, and asyncio debug mode sets it. A coroutine that ends without having started gives the RuntimeWarning of warnings, with its origin. A program without the module warnings gets one line on stderr.",
+      "tests": [
+        "tests/python/test_coroutine_origins.py::test_origins_and_the_warning"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:48b26f9e5f710218bf7d8f90ab26892d4d8b3397983f3c42e91c3552d522d5a1",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_coroutine.py",
+            "sha256": "e32ebb149f18c95203a061821f2eaef3b0a7dfb5e778199b0d0132e0865158f6"
+          },
+          {
+            "path": "pcc/runtime/py/py_exc_traceback.py",
+            "sha256": "3e31b5f8b4cd3b46fe41d02d93d46d39e2f62312175b4aa6624b5cf498226691"
+          },
+          {
+            "path": "pcc/runtime/py/py_gen.py",
+            "sha256": "363bba331dfc41d348f7aa2444b5c9b62b1eaebfd4ae51e295511d3b1b971ed7"
+          },
+          {
+            "path": "pcc/stdlib/_sys_tools.py",
+            "sha256": "a79d309c273d15854f73051755201ffd78c8a398a3701ac1f1098ff47921c092"
+          },
+          {
+            "path": "pcc/stdlib/asyncio/base_events.py",
+            "sha256": "c956d905826a64399e0b8780bdce2584dedc838eb54f79d95f4ed11d4d7caa32"
           }
         ]
       },

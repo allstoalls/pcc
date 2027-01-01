@@ -70,7 +70,7 @@ def death(functions):
     ), into=("pcc_gc_frees_unnoted",))
     whole = Ways(functions, {
         **{key: value for key, value in TAGS.items() if key.startswith("tag_dbg")}, **NOTHING_NOTED, **NO_METADATA, **CELL, **LEAF,
-        "tag_dbg == PY_TYPE_GEN": False,
+        "tag_dbg == PY_TYPE_GEN": False, "tag_dbg == PY_TYPE_COROUTINE": False,
         "tag_dbg == PY_TYPE_INSTANCE": False, "tag_dbg == PY_TYPE_VALUEBOX": False, "tag_dbg >= PY_TYPE_USER_CLASS_START": False,
         "delay_instance_metadata": False,
         LOG: False,

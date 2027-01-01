@@ -2672,7 +2672,7 @@ def _py_decref_finish_values(o, tag_dbg: int, new_rc: int) -> None:
 
 def _finish_dead(o, tag_dbg: int) -> None:
     """The end of an object whose count has reached zero."""
-    if tag_dbg == PY_TYPE_GEN and py_gen_finalize_from_dealloc(o) != 0:
+    if (tag_dbg == PY_TYPE_GEN or tag_dbg == PY_TYPE_COROUTINE) and py_gen_finalize_from_dealloc(o) != 0:
         return
     delay_instance_metadata: int = 0
     if (

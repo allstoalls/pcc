@@ -62,6 +62,8 @@ py_raise    = extern("py_raise",    (c_ptr,),         c_void)
 # owns a reference.  py_raise_owned raises and releases that reference.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_coroutine_run = extern("py_coroutine_run", (c_ptr,), c_ptr)
+py_coroutine_never_awaited = extern("py_coroutine_never_awaited", (c_ptr,), c_int64)
+py_coroutine_warn_never_awaited = extern("py_coroutine_warn_never_awaited", (c_ptr,), c_void)
 py_coroutine_send = extern("py_coroutine_send", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_await_step = extern("py_await_step", (c_ptr, c_ptr, c_ptr), c_ptr)
 py_recursion_enter = extern("py_recursion_enter", (c_ptr, c_ptr), c_int64)
@@ -659,6 +661,15 @@ def _gen_is_suspended(gen) -> int:
     return 1 if (load_i64(gen, 40) & 3) == 0 and load_i64(gen, 32) != 0 else 0
 
 
+def _runs_code_at_its_end(gen) -> int:
+    """1 when the end of ``gen``, a generator or a coroutine, calls Python:
+    a suspended generator is closed, a coroutine that never started gets a
+    warning. The body of one that started is a generator of its own."""
+    if load_i32(gen, 8) == PY_TYPE_COROUTINE:
+        return py_coroutine_never_awaited(gen)
+    return _gen_is_suspended(gen)
+
+
 @c_abi_export("py_gen_finalize")
 def py_gen_finalize(gen) -> None:
     _gen_finalize_mode(gen, 1)
@@ -671,7 +682,7 @@ def py_gen_finalize_pending(gen) -> int:
     Reads only the generator's own words: a collector asks this in a stopped
     world to learn whether it must resume the world before finalizing.
     """
-    if ptr_is_null(gen) or _gen_is_suspended(gen) == 0:
+    if ptr_is_null(gen) or _runs_code_at_its_end(gen) == 0:
         return 0
     if (load_i32(gen, 12) & 4) != 0:
         return 0
@@ -680,7 +691,7 @@ def py_gen_finalize_pending(gen) -> int:
 
 def _gen_finalize_mode(gen, invalidate_weakrefs: int) -> None:
     # An unstarted generator has not entered its try/finally body.
-    if ptr_is_null(gen) or _gen_is_suspended(gen) == 0:
+    if ptr_is_null(gen) or _runs_code_at_its_end(gen) == 0:
         return
     flags: int = load_i32(gen, 12)
     if (flags & 4) != 0:
@@ -696,11 +707,14 @@ def _gen_finalize_mode(gen, invalidate_weakrefs: int) -> None:
     if ptr_is_null(saved) == 0:
         py_incref(saved)
     py_clear_exception()
-    closed = py_gen_close(gen)
-    if ptr_is_null(closed) == 0:
-        py_decref(closed)
+    if load_i32(gen, 8) == PY_TYPE_COROUTINE:
+        py_coroutine_warn_never_awaited(gen)
     else:
-        py_err_report_unraisable(cstr("Exception ignored while closing generator"), gen)
+        closed = py_gen_close(gen)
+        if ptr_is_null(closed) == 0:
+            py_decref(closed)
+        else:
+            py_err_report_unraisable(cstr("Exception ignored while closing generator"), gen)
     # As with __del__, a cleanup error must not replace the caller's error.
     py_clear_exception()
     if ptr_is_null(saved) == 0:
@@ -713,7 +727,7 @@ def _gen_finalize_mode(gen, invalidate_weakrefs: int) -> None:
 
 @c_abi_export("py_gen_finalize_from_dealloc")
 def py_gen_finalize_from_dealloc(gen) -> int:
-    if _gen_is_suspended(gen) == 0 or (load_i32(gen, 12) & 4) != 0:
+    if _runs_code_at_its_end(gen) == 0 or (load_i32(gen, 12) & 4) != 0:
         return 0
     # Keep a guard owner while close() borrows the zero-refcount generator.
     # Drop the guard with the shared counter primitive, avoiding recursive

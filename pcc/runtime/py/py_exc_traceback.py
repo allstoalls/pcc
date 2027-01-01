@@ -28,6 +28,7 @@ from pcc.unsafe import (
     atomic_load_i64,
     atomic_load_i32,
     atomic_rmw_i32,
+    calloc,
     cstr,
     define_global_i32,
     define_global_i64,
@@ -2263,6 +2264,127 @@ def py_frame_suspended(descriptor, line: int, generator):
     store_ptr(record, _FRAME_RECORD_DESC, descriptor)
     store_ptr(record, _FRAME_RECORD_GENERATOR, generator)
     return _frame_chain(record, 1)
+
+
+# Where a coroutine was made: the number of frames and then, innermost first,
+# a file name, a line, a function name and whether the two names are copies.
+_ORIGIN_ENTRY = 32
+
+
+def _origin_copy(code, name):
+    """A copy of a text attribute of a borrowed code object, or NULL."""
+    text = py_obj_getattr(code, name)
+    if ptr_is_null(text) != 0:
+        return null()
+    copy = _tb_strdup(py_str_utf8(text))
+    py_decref(text)
+    return copy
+
+
+def _origin_source_entry(entry, record) -> None:
+    """The entry of a frame that the evaluator runs. Its code can go before the coroutine."""
+    store_i64(entry, 24, 1)
+    shown = py_obj_getattr(load_ptr(record, _FRAME_RECORD_STATE), cstr("shown"))
+    if ptr_is_null(shown) == 0:
+        line = py_obj_getattr(shown, cstr("f_lineno"))
+        if ptr_is_null(line) == 0:
+            store_i64(entry, 8, py_int_value_i64(line))
+            py_decref(line)
+        code = py_obj_getattr(shown, cstr("f_code"))
+        if ptr_is_null(code) == 0:
+            store_ptr(entry, 0, _origin_copy(code, cstr("co_filename")))
+            store_ptr(entry, 16, _origin_copy(code, cstr("co_name")))
+            py_decref(code)
+        py_decref(shown)
+    if py_err_occurred() != 0:
+        py_clear_exception()
+
+
+@c_abi_export("py_frame_origin")
+def py_frame_origin(descriptor, depth: int):
+    """Up to ``depth`` active frames, from the one that calls the coroutine function of
+    ``descriptor``, in C memory; NULL for none (genobject.c compute_cr_origin)."""
+    record = py_frame_top()
+    if ptr_is_null(record) == 0 and ptr_eq(load_ptr(record, _FRAME_RECORD_DESC), descriptor) != 0 and ptr_is_null(
+            load_ptr(record, _FRAME_RECORD_GENERATOR)) != 0:
+        record = load_ptr(record, _FRAME_RECORD_BACK)  # The call that makes the coroutine.
+    count: int = 0
+    walk = record
+    while count < depth and ptr_is_null(walk) == 0:
+        count = count + 1
+        walk = load_ptr(walk, _FRAME_RECORD_BACK)
+    if count == 0:
+        return null()
+    origin = calloc(1, 8 + count * _ORIGIN_ENTRY)
+    if ptr_is_null(origin) != 0:
+        return null()
+    store_i64(origin, 0, count)
+    index: int = 0
+    while index < count:
+        entry = ptr_add(origin, 8 + index * _ORIGIN_ENTRY)
+        if _is_source_record(record) != 0:
+            _origin_source_entry(entry, record)
+        else:
+            desc = load_ptr(record, _FRAME_RECORD_DESC)
+            line: int = load_i64(record, _FRAME_RECORD_LINE)
+            store_ptr(entry, 0, load_ptr(desc, _FRAME_DESC_FILENAME))
+            store_i64(entry, 8, line if line != 0 else load_i64(desc, _FRAME_DESC_FIRSTLINENO))
+            store_ptr(entry, 16, load_ptr(desc, _FRAME_DESC_NAME))
+        record = load_ptr(record, _FRAME_RECORD_BACK)
+        index = index + 1
+    return origin
+
+
+def _origin_text(text):
+    if ptr_is_null(text) != 0:
+        text = cstr("?")
+    return py_str_new(text, strlen(text))
+
+
+@c_abi_export("py_frame_origin_tuple")
+def py_frame_origin_tuple(origin):
+    """NEW tuple of (file name, line, function name) for each frame, or None."""
+    if ptr_is_null(origin) != 0:
+        none = global_load_ptr("py_None")
+        py_incref(none)
+        return none
+    count: int = load_i64(origin, 0)
+    result = py_tuple_new(count)
+    index: int = 0
+    while index < count and ptr_is_null(result) == 0:
+        entry = ptr_add(origin, 8 + index * _ORIGIN_ENTRY)
+        frame = py_tuple_new(3)
+        if ptr_is_null(frame) != 0:
+            py_decref(result)
+            return null()
+        part: int = 0
+        while part < 3:
+            item = py_int_from_i64(load_i64(entry, 8)) if part == 1 else _origin_text(load_ptr(entry, part * 8))
+            if ptr_is_null(item) != 0:
+                py_decref(frame)
+                py_decref(result)
+                return null()
+            py_tuple_set_item(frame, part, item)
+            py_decref(item)
+            part = part + 1
+        py_tuple_set_item(result, index, frame)
+        py_decref(frame)
+        index = index + 1
+    return result
+
+
+@c_abi_export("py_frame_origin_free")
+def py_frame_origin_free(origin) -> None:
+    if ptr_is_null(origin) != 0:
+        return
+    index: int = 0
+    while index < load_i64(origin, 0):
+        entry = ptr_add(origin, 8 + index * _ORIGIN_ENTRY)
+        if load_i64(entry, 24) != 0:
+            free(load_ptr(entry, 0))
+            free(load_ptr(entry, 16))
+        index = index + 1
+    free(origin)
 
 
 @c_abi_export("py_frame_running")
