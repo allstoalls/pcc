@@ -6450,6 +6450,30 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.functions.class-hook-annotations",
+      "title": "Annotations of __init_subclass__ and __class_getitem__",
+      "chapter_ids": [
+        "compound.function-definitions"
+      ],
+      "scope": "__init_subclass__ and __class_getitem__ have their annotations with and without an explicit classmethod decorator.",
+      "tests": [
+        "tests/python/test_function_annotations_runtime.py::test_annotation_reads_execute_like_cpython"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:52e21d7373f19f2f7d90d72e634642999d0ddede7761e25f639e44eb858dc923",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/function_annotations.py",
+            "sha256": "46f2684483b5bd8dc6fccc063e7c99b90aaa195c6e1d648cfbc805b459bb7fd8"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

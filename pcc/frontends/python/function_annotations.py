@@ -163,7 +163,7 @@ def _annotate_methods(node, owner, path, decorated, lifter, out) -> None:
             function = _member(_member(owner, name, line), "__func__", line)
         else:
             function = pp._Subscript(obj=_member(owner, "__dict__", line), idx=own, line=line)
-        if kept and not name.startswith("__new__"):
+        if kept and name not in ("__new__", "__init_subclass__", "__class_getitem__"):
             function = _member(function, kept, line)
         names = lifter.names_bound_by(node.body)
         out.append(_definition(key, entries, [owner] + names, lifter, line))
