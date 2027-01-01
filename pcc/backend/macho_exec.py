@@ -103,6 +103,12 @@ CHAINED_IMPORT = 1
 LIBSYSTEM = b"/usr/lib/libSystem.B.dylib"
 # The system frameworks that a shared library can request. Each is at version A.
 FRAMEWORKS = ("Accelerate", "CoreFoundation", "CoreServices", "IOKit", "Security", "SystemConfiguration")
+DARWIN_ZLIB = "/usr/lib/libz.1.dylib"
+_IMAGE_LIBRARIES = {
+    "libfreetype.6.dylib": "_FT_",
+    "libraqm.0.dylib": "_raqm_",
+    "libjpeg.8.dylib": "_jpeg_",
+}
 DYLINKER = b"/usr/lib/dyld"
 
 _S_THREAD_LOCAL_REGULAR = 0x11
@@ -1098,8 +1104,26 @@ def link_executable(
     return image
 
 
+def image_library_prefix(path: str) -> str:
+    """The public C namespace of a supported versioned image library.
+
+    Require the caller to provide its absolute install name. No search of
+    the linker environment or process is involved.
+    """
+    if not path.startswith("/") or not path.isascii() or "\0" in path:
+        return ""
+    parts = path.split("/")[1:]
+    if any(part in ("", ".", "..") for part in parts):
+        return ""
+    return _IMAGE_LIBRARIES.get(parts[-1], "")
+
+
 def framework_path(name: str) -> bytes:
-    """The install name of one of FRAMEWORKS."""
+    """The install name for a requested framework or image library."""
+    if name == DARWIN_ZLIB or image_library_prefix(name):
+        return name.encode("ascii")
+    if name not in FRAMEWORKS:
+        raise LinkError("unsupported Darwin framework: " + name)
     return ("/System/Library/Frameworks/" + name + ".framework/Versions/A/" + name).encode("ascii")
 
 
@@ -1951,8 +1975,7 @@ def _prepare_executable_image(
     host_imports = set(host_import_symbols)
     frameworks = tuple(sorted(set(framework_symbols.values())))
     for name in frameworks:
-        if name not in FRAMEWORKS:
-            raise LinkError("unsupported Darwin framework: " + name)
+        framework_path(name)
     if framework_imports and host_imports.intersection(framework_imports):
         raise LinkError("conflicting Mach-O import providers")
 
