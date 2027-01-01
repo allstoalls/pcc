@@ -301,7 +301,12 @@ def substitute(dtype, arguments, instantiate_class=None):
     from pcc.frontends.cpp.types import qualify_const, qualify_volatile
     if isinstance(dtype, ReferenceType):
         from pcc.frontends.cpp.references import substitute_reference
-        return substitute_reference(dtype, substitute(dtype.referent, arguments, instantiate_class), None)
+        referent = substitute(dtype.referent, arguments, instantiate_class)
+        if unqualified(referent) == 'void':
+            # [temp.deduct]/8: a dependent alias may resolve to void in
+            # the immediate context of a function signature.
+            raise SubstitutionFailure('cpp.invalid-reference-type', 'a reference cannot refer to void', None)
+        return substitute_reference(dtype, referent, None)
     if isinstance(dtype, ConstType):
         return qualify_const(substitute(dtype.base, arguments, instantiate_class))
     if isinstance(dtype, VolatileType):
