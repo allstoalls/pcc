@@ -17,6 +17,37 @@ from tests.cpp.owned_execution import compile_host_cpp
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = (
+    ('move-base-from-derived-temporary', 42, '''
+static int drops;
+struct Base {
+    int n;
+    Base(int v) : n(v) {}
+    Base(const Base &) = delete;
+    Base(Base &&other) : n(other.n + 1) { other.n = 0; }
+    ~Base() { ++drops; }
+};
+struct Child : Base {
+    Child(int v) : Base(v) {}
+    ~Child() { drops += n == 0 ? 10 : 100; }
+};
+static Base make() { return Child(30); }
+int cpp_test_entry() {
+    Base result = make();
+    return result.n + drops;
+}
+'''),
+    ('copy-base-from-derived-temporary', 29, '''
+static int drops;
+struct Base {
+    int n;
+    Base(int v) : n(v) {}
+    Base(const Base &other) : n(other.n + 1) {}
+    ~Base() { ++drops; }
+};
+struct Child : Base { Child() : Base(27) {} };
+static Base make() { return Child(); }
+int cpp_test_entry() { Base result = make(); return result.n + drops; }
+'''),
     ('a-named-object-is-the-result', 55, '''
 static int events[64], count;
 static void note(int x) { events[count++] = x; }
