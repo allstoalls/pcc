@@ -1046,6 +1046,31 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "c.gnu.int128-bits",
+      "title": "Bits and bytes of 128-bit integers",
+      "chapter_ids": [
+        "gnu.int128"
+      ],
+      "scope": "llvm.ctpop, llvm.ctlz, llvm.cttz and llvm.bswap of i128 in the self back end: each works on the two 64-bit halves, so a module needs no library function. Objects are made for macOS and Linux targets; the results are checked on macOS arm64. Host pcc0/self; no native pcc1 qualification.",
+      "tests": [
+        "tests/c/test_owned_wide_bits.py::test_each_operation_works_on_the_halves",
+        "tests/c/test_owned_wide_bits.py::test_results_are_those_of_exact_integers"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d270e17dc937772d5acbd3c06f760ee30f5af9c830b03644d0f76c93acbcb940",
+        "sources": [
+          {
+            "path": "pcc/backend/self_backend_wide_int.py",
+            "sha256": "28ea42725e1d006012a05036adcbd17d16537440ae4f09f99ca1381bf9052550"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

@@ -57,6 +57,7 @@ _BITWISE_OPCODES = ("and", "or", "xor")
 _DIVISION_OPCODES = ("sdiv", "udiv", "srem", "urem")
 _FLOAT_TYPES = ("float", "double", "x86_fp80")
 _OVERFLOW_MARK = ".with.overflow.i128"
+_BIT_FUNCTIONS = ("llvm.bswap.i128", "llvm.ctlz.i128", "llvm.cttz.i128", "llvm.ctpop.i128")
 _UNSIGNED_PREDICATES = {
     "ugt": "ugt", "uge": "uge", "ult": "ult", "ule": "ule",
     "sgt": "ugt", "sge": "uge", "slt": "ult", "sle": "ule",
@@ -540,8 +541,9 @@ class _WideModule:
                 out.extend(self._rewrite_function(self.lines[index:end + 1]))
                 index = end + 1
                 continue
-            if stripped.startswith("declare ") and _OVERFLOW_MARK in stripped:
-                pass  # overflow() replaces each call.
+            if stripped.startswith("declare ") and (
+                    _OVERFLOW_MARK in stripped or _function_symbol(stripped) in _BIT_FUNCTIONS):
+                pass  # overflow() and count_bits() replace each call.
             elif stripped.startswith("declare ") and _mentions_i128(stripped):
                 out.append(_rewrite_signature(line, ".w128"))
             else:
@@ -1168,6 +1170,9 @@ class _WideFunction:
         if _OVERFLOW_MARK in callee and result and len(args) == 2:
             self.overflow(result, callee[len("@llvm."):len("@llvm.") + 4], args)
             return True
+        if callee[1:] in _BIT_FUNCTIONS and result:
+            self.count_bits(result, callee[len("@llvm."):-len(".i128")], args)
+            return True
         if callee.startswith("@llvm.") or _mentions_i128(trailing):
             raise _unavailable("call", line)
         new_args: list[str] = []
@@ -1211,6 +1216,28 @@ class _WideFunction:
         else:
             self.emit(call_text)
         return True
+
+    def count_bits(self, result: str, operation: str, args: list[str]) -> None:
+        """The byte swap, and the numbers of zeros and ones, from the two halves."""
+        low, high = self.pair(_split_leading_type(args[0])[1])
+        name = "llvm." + operation + ".i64"
+        self.module.require_helper(
+            name, "declare i64 @" + name + ("(i64, i1)" if operation in ("ctlz", "cttz") else "(i64)"))
+        if operation == "bswap":
+            self.define_pair(result, self.emit_temp("call i64 @llvm.bswap.i64(i64 " + high + ")"),
+                             self.emit_temp("call i64 @llvm.bswap.i64(i64 " + low + ")"))
+            return
+        if operation == "ctpop":
+            count = self.emit_temp("add i64 " + self.emit_temp("call i64 @llvm.ctpop.i64(i64 " + low + ")") + ", "
+                                   + self.emit_temp("call i64 @llvm.ctpop.i64(i64 " + high + ")"))
+            self.define_pair(result, count, "0")
+            return
+        first, second = (high, low) if operation == "ctlz" else (low, high)
+        near = self.emit_temp("call i64 @llvm." + operation + ".i64(i64 " + first + ", i1 false)")
+        far = self.emit_temp("call i64 @llvm." + operation + ".i64(i64 " + second + ", i1 false)")
+        beyond = self.emit_temp("add i64 " + far + ", 64")
+        empty = self.emit_temp("icmp eq i64 " + first + ", 0")
+        self.define_pair(result, self.emit_temp("select i1 " + empty + ", i64 " + beyond + ", i64 " + near), "0")
 
     def overflow(self, result: str, operation: str, args: list[str]) -> None:
         """An operation that also reports whether the exact value needs more than 128 bits."""
