@@ -26,7 +26,7 @@ PINS={
   "_structseq_c_object":"74bf135fe1b5894a41d8f98296b717d3ad0784c6a5521d1544862c242b22da11",
   "_bytearray_new_entry":"3e2ba6c2a12825fd3bac1458ba41a722bb8887cd2af7dec70e96861950dcccbc",
   "_number_new_roots":"0e9771e1afa2f9cdd1d6f343092476c92d5ddf3777a257a291e557f0eb50bbbc",
-  "_number_new":"19160e93697f03645b204fd999c75aa8845f944b49f03c7995fed3f32b2d4198",
+  "_number_new":"f507f7721cc0edc8aca038951096a083180f80aefaf8a7df6d31d41713e91624",
  },
  "py_class_special.py":{
   "_tuple_new_is_plain":"63fa2713ef63a0af74c43d3515edcf2f97dfad1076d2151461bace916d1e2f22",
