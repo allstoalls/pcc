@@ -2,8 +2,11 @@
 
 A variable counts the binders between it and its own. ``Prod`` is the type of
 functions and ``Sort(n)`` a universe. ``Num`` is the type of numbers, which are
-``Zero`` and ``Succ`` of a number. Functions between terms are compared point by
-point, so no lemma assumes function extensionality.
+``Zero`` and ``Succ`` of a number. ``Rec`` is recursion over a number: its parts
+are the type of the result for each number, the result for zero, the step from
+a number and its result to the result for the successor, and the number.
+Functions between terms are compared point by point, so no lemma assumes
+function extensionality.
 """
 from __future__ import annotations
 
@@ -60,6 +63,14 @@ class Succ(Term):
     before: Term
 
 
+@dataclass(frozen=True)
+class Rec(Term):
+    motive: Term
+    zero: Term
+    step: Term
+    number: Term
+
+
 type Rename = Fn[Nat, Nat]
 
 type Subst = Fn[Nat, Term]
@@ -92,6 +103,8 @@ def rename(rho: Rename, t: Term) -> Term:
             return Zero()
         case Succ(k):
             return Succ(rename(rho, k))
+        case Rec(a, b, c, d):
+            return Rec(rename(rho, a), rename(rho, b), rename(rho, c), rename(rho, d))
 
 
 def exts(sigma: Subst, x: Nat) -> Term:
@@ -121,6 +134,8 @@ def subst(sigma: Subst, t: Term) -> Term:
             return Zero()
         case Succ(k):
             return Succ(subst(sigma, k))
+        case Rec(a, b, c, d):
+            return Rec(subst(sigma, a), subst(sigma, b), subst(sigma, c), subst(sigma, d))
 
 
 def ids(x: Nat) -> Term:
@@ -163,6 +178,14 @@ def same_app[a1: Term, a2: Term, b1: Term, b2: Term](p: Eq[a1, a2], q: Eq[b1, b2
     return cong2(lambda a: lambda b: App(a, b), p, q)
 
 
+def same_rec[a1: Term, a2: Term, b1: Term, b2: Term, c1: Term, c2: Term, d1: Term, d2: Term](
+    p: Eq[a1, a2], q: Eq[b1, b2], r: Eq[c1, c2], s: Eq[d1, d2],
+) -> Eq[Rec(a1, b1, c1, d1), Rec(a2, b2, c2, d2)]:
+    match p, q, r, s:
+        case (Refl(), Refl(), Refl(), Refl()):
+            return Refl()
+
+
 # -- functions that agree at each point act alike -----------------------------
 
 def ext_cong(r1: Rename, r2: Rename, same: SameRename[r1, r2], x: Nat) -> Eq[ext(r1, x), ext(r2, x)]:
@@ -195,6 +218,8 @@ def rename_cong(r1: Rename, r2: Rename, same: SameRename[r1, r2], t: Term) -> Eq
             return Refl()
         case Succ(k):
             return cong(Succ, rename_cong(r1, r2, same, k))
+        case Rec(a, b, c, d):
+            return same_rec(rename_cong(r1, r2, same, a), rename_cong(r1, r2, same, b), rename_cong(r1, r2, same, c), rename_cong(r1, r2, same, d))
 
 
 def exts_cong(s1: Subst, s2: Subst, same: SameSubst[s1, s2], x: Nat) -> Eq[exts(s1, x), exts(s2, x)]:
@@ -227,6 +252,8 @@ def subst_cong(s1: Subst, s2: Subst, same: SameSubst[s1, s2], t: Term) -> Eq[sub
             return Refl()
         case Succ(k):
             return cong(Succ, subst_cong(s1, s2, same, k))
+        case Rec(a, b, c, d):
+            return same_rec(subst_cong(s1, s2, same, a), subst_cong(s1, s2, same, b), subst_cong(s1, s2, same, c), subst_cong(s1, s2, same, d))
 
 
 def exts_ids(x: Nat) -> Eq[exts(ids, x), ids(x)]:
@@ -255,6 +282,8 @@ def subst_ids(t: Term) -> Eq[subst(ids, t), t]:
             return Refl()
         case Succ(k):
             return cong(Succ, subst_ids(k))
+        case Rec(a, b, c, d):
+            return same_rec(subst_ids(a), subst_ids(b), subst_ids(c), subst_ids(d))
 
 
 # -- one after the other -----------------------------------------------------
@@ -291,6 +320,8 @@ def rename_rename(r1: Rename, r2: Rename, t: Term) -> Eq[rename(r2, rename(r1, t
             return Refl()
         case Succ(k):
             return cong(Succ, rename_rename(r1, r2, k))
+        case Rec(a, b, c, d):
+            return same_rec(rename_rename(r1, r2, a), rename_rename(r1, r2, b), rename_rename(r1, r2, c), rename_rename(r1, r2, d))
 
 
 def rename_exts(r: Rename, s: Subst, x: Nat) -> Eq[rename(lambda y: ext(r, y), exts(s, x)), exts(lambda y: rename(r, s(y)), x)]:
@@ -327,6 +358,8 @@ def rename_subst(r: Rename, s: Subst, t: Term) -> Eq[rename(r, subst(s, t)), sub
             return Refl()
         case Succ(k):
             return cong(Succ, rename_subst(r, s, k))
+        case Rec(a, b, c, d):
+            return same_rec(rename_subst(r, s, a), rename_subst(r, s, b), rename_subst(r, s, c), rename_subst(r, s, d))
 
 
 def exts_ext(s: Subst, r: Rename, x: Nat) -> Eq[exts(s, ext(r, x)), exts(lambda y: s(r(y)), x)]:
@@ -361,6 +394,8 @@ def subst_rename(s: Subst, r: Rename, t: Term) -> Eq[subst(s, rename(r, t)), sub
             return Refl()
         case Succ(k):
             return cong(Succ, subst_rename(s, r, k))
+        case Rec(a, b, c, d):
+            return same_rec(subst_rename(s, r, a), subst_rename(s, r, b), subst_rename(s, r, c), subst_rename(s, r, d))
 
 
 def exts_exts(t: Subst, s: Subst, x: Nat) -> Eq[subst(lambda y: exts(t, y), exts(s, x)), exts(lambda y: subst(t, s(y)), x)]:
@@ -397,6 +432,8 @@ def subst_subst(t: Subst, s: Subst, m: Term) -> Eq[subst(t, subst(s, m)), subst(
             return Refl()
         case Succ(k):
             return cong(Succ, subst_subst(t, s, k))
+        case Rec(a, b, c, d):
+            return same_rec(subst_subst(t, s, a), subst_subst(t, s, b), subst_subst(t, s, c), subst_subst(t, s, d))
 
 
 # -- replacing one variable --------------------------------------------------
@@ -444,3 +481,46 @@ def rename_shift(r: Rename, t: Term) -> Eq[rename(lambda x: ext(r, x), shift(t))
 
 def subst_shift(s: Subst, t: Term) -> Eq[subst(lambda x: exts(s, x), shift(t)), shift(subst(s, t))]:
     return trans(subst_rename(lambda x: exts(s, x), suc, t), sym(rename_subst(suc, s, t)))
+
+
+# -- the type of the step of a recursion --------------------------------------
+
+def step_body(p: Term) -> Term:
+    """Under a number: from the result for it to the result for its successor."""
+    return Prod(App(shift(p), Var(0)), App(shift(shift(p)), Succ(Var(1))))
+
+
+def step_type(p: Term) -> Term:
+    """The type of the step of a recursion whose results have the types that ``p`` gives."""
+    return Prod(Num(), step_body(p))
+
+
+def step_end(p: Term, m: Term) -> Term:
+    """Under the result for ``m``: the type of the result for its successor."""
+    return App(shift(p), Succ(shift(m)))
+
+
+def rename_step_type(r: Rename, p: Term) -> Eq[rename(r, step_type(p)), step_type(rename(r, p))]:
+    return cong2(
+        lambda a: lambda b: Prod(Num(), Prod(App(a, Var(0)), App(b, Succ(Var(1))))), rename_shift(r, p),
+        trans(rename_shift(lambda x: ext(r, x), shift(p)), cong(shift, rename_shift(r, p))),
+    )
+
+
+def subst_step_type(s: Subst, p: Term) -> Eq[subst(s, step_type(p)), step_type(subst(s, p))]:
+    return cong2(
+        lambda a: lambda b: Prod(Num(), Prod(App(a, Var(0)), App(b, Succ(Var(1))))), subst_shift(s, p),
+        trans(subst_shift(lambda x: exts(s, x), shift(p)), cong(shift, subst_shift(s, p))),
+    )
+
+
+def step_at(p: Term, m: Term) -> Eq[put_in(step_body(p), m), Prod(App(p, m), step_end(p, m))]:
+    """The step applied to a number takes the result for it to the result for its successor."""
+    return cong2(
+        lambda a: lambda b: Prod(App(a, m), App(b, Succ(shift(m)))), shift_put_in(p, m),
+        trans(subst_shift(lambda x: first(m, x), shift(p)), cong(shift, shift_put_in(p, m))),
+    )
+
+
+def step_done(p: Term, m: Term, r: Term) -> Eq[put_in(step_end(p, m), r), App(p, Succ(m))]:
+    return cong2(lambda a: lambda b: App(a, Succ(b)), shift_put_in(p, r), shift_put_in(m, r))

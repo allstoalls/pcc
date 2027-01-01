@@ -15,10 +15,12 @@ from pcc.proof.rules_fits import (
 from pcc.proof.rules_reduction import (
     Go, Pars, Stay, alike_equal, alike_reduct, alike_same, alike_turn, develop, par_same, triangle,
 )
-from pcc.proof.rules_terms import App, Lam, Num, Prod, Sort, Succ, Term, Var, Zero, first, put_in, same_app, same_lam, same_prod, shift
+from pcc.proof.rules_terms import (
+    App, Lam, Num, Prod, Rec, Sort, Succ, Term, Var, Zero, first, put_in, same_app, same_lam, same_prod, same_rec, shift, step_type,
+)
 from pcc.proof.rules_typing import (
-    At, Convert, Here, LamPart, More, OfApp, OfLam, OfNum, OfProd, OfSort, OfSucc, OfVar, OfZero, ProdPart, There, Typed, Valid, lam_parts,
-    prod_parts, type_sort, typed_pars,
+    At, Convert, Here, LamPart, More, OfApp, OfLam, OfNum, OfProd, OfRec, OfSort, OfSucc, OfVar, OfZero, ProdPart, There, Typed, Valid,
+    lam_parts, motive_at, prod_parts, step_typed, type_sort, typed_pars,
 )
 from pcc.proof.runtime import Data, Fn, Nat, Pi, suc
 
@@ -82,18 +84,19 @@ def succ_type(ctx: List[Term], t: Term, c: Term, d: Typed[ctx, Succ(t), c]) -> F
             return fits_then(Num(), old, c, succ_type(ctx, t, old, d1), fits)
 
 
-def succ_part(ctx: List[Term], m: Term, c: Term, d: Typed[ctx, Succ(m), c]) -> Typed[ctx, m, Num()]:
-    match d:
-        case OfSucc(dm):
-            return dm
-        case Convert(old, _, d1, _, _):
-            return succ_part(ctx, m, old, d1)
-
-
 def is_type(a: Term, c: Term, e: Eq[c, a]) -> Fits[a, c]:
     match e:
         case Refl():
             return Same(alike_same(a))
+
+
+def rec_type(ctx: List[Term], p: Term, z: Term, s: Term, n: Term, c: Term, d: Typed[ctx, Rec(p, z, s, n), c]) -> Fits[App(p, n), c]:
+    """Every type of a recursion is fitted by what its motive gives for the number."""
+    match d:
+        case OfRec(_, _, _, _, _, _, _, e):
+            return is_type(App(p, n), c, e)
+        case Convert(old, _, d1, fits, _):
+            return fits_then(App(p, n), old, c, rec_type(ctx, p, z, s, n, old, d1), fits)
 
 
 type Least[ctx: List[Term], t: Term, p: Term] = Pi[Term, lambda c: Fn[Typed[ctx, t, c], Fits[p, c]]]
@@ -212,6 +215,8 @@ def least_type(ctx: List[Term], t: Term, c: Term, valid: Valid[ctx], d: Typed[ct
             return IsLeast(Num(), OfZero(), lambda k: lambda dk: zero_type(ctx, k, dk))
         case (Succ(n), OfSucc(dn)):
             return IsLeast(Num(), OfSucc(dn), lambda k: lambda dk: succ_type(ctx, n, k, dk))
+        case (Rec(p, z, s, n), OfRec(level, _, dp, dz, ds, dn, Refl(), _)):
+            return IsLeast(App(p, n), OfRec(level, p, dp, dz, ds, dn, Refl(), Refl()), lambda k: lambda dk: rec_type(ctx, p, z, s, n, k, dk))
 
 
 # -- deciding with bounded work ----------------------------------------------
@@ -291,6 +296,12 @@ def same_term(t: Term, u: Term) -> Maybe[Eq[t, u]]:
                 case Just(e):
                     return Just(cong(Succ, e))
                 case Nothing():
+                    return Nothing()
+        case (Rec(a, b, c, d), Rec(a1, b1, c1, d1)):
+            match same_term(a, a1), same_term(b, b1), same_term(c, c1), same_term(d, d1):
+                case (Just(p), Just(q), Just(r), Just(s)):
+                    return Just(same_rec(p, q, r, s))
+                case (_, _, _, _):
                     return Nothing()
         case (_, _):
             return Nothing()
@@ -446,6 +457,49 @@ def close_succ(fuel: Nat, ctx: List[Term], n: Term, found: Maybe[Found[ctx, n]])
             return Nothing()
 
 
+type Motive[ctx: List[Term], p: Term] = Exists[Nat, lambda level: Typed[ctx, p, Prod(Num(), Sort(level))]]
+
+
+def read_motive(ctx: List[Term], p: Term, c: Term, k: Term, valid: Valid[ctx], r: Pars[c, k], d: Typed[ctx, p, c]) -> Maybe[Motive[ctx, p]]:
+    match k:
+        case Prod(Num(), Sort(level)):
+            return Just(Pair(level, as_function_type(ctx, p, c, Num(), Sort(level), valid, d, r)))
+        case _:
+            return Nothing()
+
+
+def as_motive(fuel: Nat, ctx: List[Term], p: Term, valid: Valid[ctx], found: Maybe[Found[ctx, p]]) -> Maybe[Motive[ctx, p]]:
+    match found:
+        case Just(Pair(c, d)):
+            return read_motive(ctx, p, c, settle(fuel, c), valid, settles(fuel, c), d)
+        case Nothing():
+            return Nothing()
+
+
+def has_type(fuel: Nat, ctx: List[Term], t: Term, a: Term, n: Nat, da: Typed[ctx, a, Sort(n)], found: Maybe[Found[ctx, t]]) -> Maybe[Typed[ctx, t, a]]:
+    """Whether the type that was found for a term fits the one that is asked for."""
+    match found:
+        case Just(Pair(c, d)):
+            match settled_fits(c, a, settle(fuel, c), settle(fuel, a), settles(fuel, c), settles(fuel, a), find_fits(settle(fuel, c), settle(fuel, a))):
+                case Just(fits):
+                    return Just(Convert(c, n, d, fits, da))
+                case Nothing():
+                    return Nothing()
+        case Nothing():
+            return Nothing()
+
+
+def close_rec(
+    ctx: List[Term], p: Term, z: Term, s: Term, n: Term, level: Nat, dp: Typed[ctx, p, Prod(Num(), Sort(level))],
+    zero: Maybe[Typed[ctx, z, App(p, Zero())]], step: Maybe[Typed[ctx, s, step_type(p)]], number: Maybe[Typed[ctx, n, Num()]],
+) -> Maybe[Found[ctx, Rec(p, z, s, n)]]:
+    match zero, step, number:
+        case (Just(dz), Just(ds), Just(dn)):
+            return Just(Pair(App(p, n), OfRec(level, p, dp, dz, ds, dn, Refl(), Refl())))
+        case (_, _, _):
+            return Nothing()
+
+
 def infer(fuel: Nat, ctx: List[Term], t: Term, valid: Valid[ctx]) -> Maybe[Found[ctx, t]]:
     """A type of ``t`` with its derivation, if ``fuel`` rounds of reduction show one."""
     match t:
@@ -477,3 +531,14 @@ def infer(fuel: Nat, ctx: List[Term], t: Term, valid: Valid[ctx]) -> Maybe[Found
             return Just(Pair(Num(), OfZero()))
         case Succ(n):
             return close_succ(fuel, ctx, n, infer(fuel, ctx, n, valid))
+        case Rec(p, z, s, n):
+            match as_motive(fuel, ctx, p, valid, infer(fuel, ctx, p, valid)):
+                case Just(Pair(level, dp)):
+                    return close_rec(
+                        ctx, p, z, s, n, level, dp,
+                        has_type(fuel, ctx, z, App(p, Zero()), level, motive_at(ctx, p, Zero(), level, dp, OfZero()), infer(fuel, ctx, z, valid)),
+                        has_type(fuel, ctx, s, step_type(p), level, step_typed(ctx, p, level, dp), infer(fuel, ctx, s, valid)),
+                        has_type(fuel, ctx, n, Num(), 0, OfNum(), infer(fuel, ctx, n, valid)),
+                    )
+                case Nothing():
+                    return Nothing()

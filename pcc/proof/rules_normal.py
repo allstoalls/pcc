@@ -1,7 +1,8 @@
 """That every typed term of the kernel's core has a normal form.
 
-A term is normal when it has no redex, and neutral when it is also a variable
-applied to arguments. ``Halts[t]`` says that ``t`` reduces to a normal term.
+A term is normal when it has no redex, and neutral when it also waits for a
+variable: a variable applied to arguments, or a recursion over a neutral number.
+``Halts[t]`` says that ``t`` reduces to a normal term.
 
 Every type is read as a set of terms that halt, which holds every term that
 reduces to a neutral one. A function belongs to a function type when it halts
@@ -12,7 +13,9 @@ Each typing rule leads from members to members, and a variable is a member of
 every type, so a typed term halts whatever its context is.
 
 The type of numbers is read as the terms that compute to zero, to the successor
-of such a term, or to a neutral term.
+of such a term, or to a neutral term. A recursion belongs to its type by
+induction on that reading: over zero it is its first case, over a successor its
+step, and over a neutral number it is neutral, in the type that its motive gives.
 
 As in ``rules_consistent``, the types of one universe are read by a family in a
 larger universe of this language, and the argument is made for each number of
@@ -29,16 +32,18 @@ from pcc.proof.rules_fits import (
     Fits, Follow, Grow, Same, Small, alike_fits, fits_alike, fits_subst, larger, small_left, small_right, small_same, small_then,
 )
 from pcc.proof.rules_reduction import (
-    Alike, Go, Meet, Par, ParApp, ParBeta, ParLam, ParNum, ParProd, Pars, ParSort, ParSucc, ParVar, ParZero, Part, Parts, Stay, alike_equal,
-    alike_reduct, alike_same, alike_subst, alike_then, alike_turn, confluence, num_is_no_prod, num_is_no_sort, num_stays, par_same,
-    pars_succ, pars_then, prod_alike, prod_stays, sort_alike, sort_is_no_prod, sort_stays,
+    Alike, Go, Meet, Par, ParApp, ParBeta, ParLam, ParNum, ParProd, ParRec, ParRecSucc, ParRecZero, Pars, ParSort, ParSucc, ParVar, ParZero,
+    Part, Parts, Stay, alike_arg, alike_equal, alike_reduct, alike_same, alike_subst, alike_then, alike_turn, confluence, num_is_no_prod,
+    num_is_no_sort, num_stays, par_same, pars_rec_motive, pars_rec_number, pars_rec_step, pars_rec_zero, pars_succ, pars_then, prod_alike,
+    prod_stays, rec_at_succ, rec_at_zero, sort_alike, sort_is_no_prod, sort_stays,
 )
 from pcc.proof.rules_terms import (
-    App, Lam, Num, Prod, Rename, Sort, Subst, Succ, Term, Var, Zero, ext, exts, first, ids, put_in, rename, rename_put_in, same_app, same_lam,
-    same_prod, subst, shift, subst_cong, subst_ids, subst_put_in, subst_rename,
+    App, Lam, Num, Prod, Rec, Rename, Sort, Subst, Succ, Term, Var, Zero, ext, exts, first, ids, put_in, rename, rename_put_in, same_app,
+    same_lam, same_prod, same_rec, subst, shift, step_at, step_body, step_done, step_end, step_type, subst_cong, subst_ids, subst_put_in,
+    subst_rename, subst_step_type,
 )
 from pcc.proof.rules_typing import (
-    At, Convert, Empty_, Here, More, OfApp, OfLam, OfNum, OfProd, OfSort, OfSucc, OfVar, OfZero, There, Typed, Valid,
+    At, Convert, Empty_, Here, More, OfApp, OfLam, OfNum, OfProd, OfRec, OfSort, OfSucc, OfVar, OfZero, There, Typed, Valid,
 )
 from pcc.proof.runtime import Data, Fn, Level, Nat, Pi, Type, impossible, suc
 from pcc.proof.terminate import same_number
@@ -52,7 +57,7 @@ class Normal[t: Term](Data):
 
 
 class Neutral[t: Term](Data):
-    """``t`` has no redex and is a variable applied to arguments."""
+    """``t`` has no redex and waits for a variable."""
 
 
 @dataclass(frozen=True)
@@ -64,6 +69,14 @@ class NeVar[x: Nat](Neutral[Var(x)]):
 class NeApp[f: Term, a: Term](Neutral[App(f, a)]):
     fn: Neutral[f]
     arg: Normal[a]
+
+
+@dataclass(frozen=True)
+class NeRec[p: Term, z: Term, s: Term, n: Term](Neutral[Rec(p, z, s, n)]):
+    motive: Normal[p]
+    zero: Normal[z]
+    step: Normal[s]
+    number: Neutral[n]
 
 
 @dataclass(frozen=True)
@@ -111,6 +124,12 @@ def neutral_par[u: Term](t: Term, h: Neutral[t], r: Par[t, u]) -> Eq[u, t]:
             return same_app(neutral_par(f, hf, rf), normal_par(a, ha, ra))
         case (App(Lam(_, _), _), NeApp(hf, _), ParBeta(_, _)):
             return impossible(hf)
+        case (Rec(p, z, s, n), NeRec(hp, hz, hs, hn), ParRec(rp, rz, rs, rn)):
+            return same_rec(normal_par(p, hp, rp), normal_par(z, hz, rz), normal_par(s, hs, rs), neutral_par(n, hn, rn))
+        case (Rec(_, _, _, Zero()), NeRec(_, _, _, hn), ParRecZero(_)):
+            return impossible(hn)
+        case (Rec(_, _, _, Succ(_)), NeRec(_, _, _, hn), ParRecSucc(_, _, _, _)):
+            return impossible(hn)
 
 
 def normal_par[u: Term](t: Term, h: Normal[t], r: Par[t, u]) -> Eq[u, t]:
@@ -254,6 +273,18 @@ def unpar[u: Term](rho: Rename, c: Term, r: Par[rename(rho, c), u]) -> Exists[Te
             match unpar(rho, k, rk):
                 case Pair(k1, Both(pk, Refl())):
                     return Pair(Succ(k1), Both(ParSucc(pk), Refl()))
+        case (Rec(_, z, _, Zero()), ParRecZero(rz)):
+            match unpar(rho, z, rz):
+                case Pair(z1, Both(pz, Refl())):
+                    return Pair(z1, Both(ParRecZero(pz), Refl()))
+        case (Rec(p, z, s, Succ(n)), ParRecSucc(rp, rz, rs, rn)):
+            match unpar(rho, p, rp), unpar(rho, z, rz), unpar(rho, s, rs), unpar(rho, n, rn):
+                case (Pair(p1, Both(pp, Refl())), Pair(z1, Both(pz, Refl())), Pair(s1, Both(ps, Refl())), Pair(n1, Both(pn, Refl()))):
+                    return Pair(App(App(s1, n1), Rec(p1, z1, s1, n1)), Both(ParRecSucc(pp, pz, ps, pn), Refl()))
+        case (Rec(p, z, s, n), ParRec(rp, rz, rs, rn)):
+            match unpar(rho, p, rp), unpar(rho, z, rz), unpar(rho, s, rs), unpar(rho, n, rn):
+                case (Pair(p1, Both(pp, Refl())), Pair(z1, Both(pz, Refl())), Pair(s1, Both(ps, Refl())), Pair(n1, Both(pn, Refl()))):
+                    return Pair(Rec(p1, z1, s1, n1), Both(ParRec(pp, pz, ps, pn), Refl()))
 
 
 def unpars[u: Term](rho: Rename, c: Term, r: Pars[rename(rho, c), u]) -> Exists[Term, lambda c1: And[Pars[c, c1], Eq[u, rename(rho, c1)]]]:
@@ -274,6 +305,8 @@ def neutral_unrename(rho: Rename, c: Term, h: Neutral[rename(rho, c)]) -> Neutra
             return NeVar()
         case (App(f, a), NeApp(hf, ha)):
             return NeApp(neutral_unrename(rho, f, hf), normal_unrename(rho, a, ha))
+        case (Rec(p, z, s, n), NeRec(hp, hz, hs, hn)):
+            return NeRec(normal_unrename(rho, p, hp), normal_unrename(rho, z, hz), normal_unrename(rho, s, hs), neutral_unrename(rho, n, hn))
 
 
 def normal_unrename(rho: Rename, c: Term, h: Normal[rename(rho, c)]) -> Normal[c]:
@@ -306,6 +339,8 @@ def normal_unrename(rho: Rename, c: Term, h: Normal[rename(rho, c)]) -> Normal[c
             return NfNeutral(neutral_unrename(rho, c, ne))
         case (Succ(k), NfSucc(hk)):
             return NfSucc(normal_unrename(rho, k, hk))
+        case (Rec(_, _, _, _), NfNeutral(ne)):
+            return NfNeutral(neutral_unrename(rho, c, ne))
 
 
 def halts_unrename(rho: Rename, c: Term, h: Halts[rename(rho, c)]) -> Halts[c]:
@@ -349,6 +384,8 @@ def subst_vars(rho: Rename, t: Term) -> Eq[subst(lambda y: Var(rho(y)), t), rena
             return Refl()
         case Succ(k):
             return cong(Succ, subst_vars(rho, k))
+        case Rec(p, z, s, n):
+            return same_rec(subst_vars(rho, p), subst_vars(rho, z), subst_vars(rho, s), subst_vars(rho, n))
 
 
 def drop(z: Nat, x: Nat) -> Nat:
@@ -453,6 +490,15 @@ def stuck_app(f: Term, a: Term, hf: Stuck[f], ha: Halts[a]) -> Stuck[App(f, a)]:
     match hf, ha:
         case (Pair(f1, Both(rf, nf)), Pair(a1, Both(ra, na))):
             return Pair(App(f1, a1), Both(pars_then(pars_app_left(a, rf), pars_app_right(f1, ra)), NeApp(nf, na)))
+
+
+def stuck_rec(p: Term, z: Term, s: Term, n: Term, hp: Halts[p], hz: Halts[z], hs: Halts[s], hn: Stuck[n]) -> Stuck[Rec(p, z, s, n)]:
+    """A recursion over a number that never becomes zero or a successor never computes."""
+    match hp, hz, hs, hn:
+        case (Pair(p1, Both(rp, np)), Pair(z1, Both(rz, nz)), Pair(s1, Both(rs, ns)), Pair(n1, Both(rn, nn))):
+            return Pair(Rec(p1, z1, s1, n1), Both(pars_then(pars_rec_motive(z, s, n, rp), pars_then(pars_rec_zero(p1, s, n, rz), pars_then(
+                pars_rec_step(p1, z1, n, rs), pars_rec_number(p1, z1, s1, rn)
+            ))), NeRec(np, nz, ns, nn)))
 
 
 def stuck_var(x: Nat) -> Stuck[Var(x)]:
@@ -1049,6 +1095,154 @@ def succ_belongs[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], t: Term, m: Belo
                     return num_belongs(n, low, Succ(t), CountsSucc(t, alike_same(Succ(t)), there(t)(h)))
 
 
+def belongs_halts[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], a: Term, t: Term, m: Belongs[n, low, a, t]) -> Halts[t]:
+    match m:
+        case Pair(P, Both(r, h)):
+            return member_halts(n, low, tower, a, P, r, t, h)
+
+
+def universe_meant[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], i: Nat, a: Term, h: InUniverse[n, low, i, a]) -> Meant[n, low, a]:
+    match h:
+        case Both(less, k):
+            return tower.means(i)(less)(a)(k)
+
+
+def motive_meant[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], p: Term, level: Nat, motive: Belongs[n, low, Prod(Num(), Sort(level)), p], m: Term,
+    counts: Counts[m],
+) -> Meant[n, low, App(p, m)]:
+    """What a motive gives for a number can be read as a type."""
+    match motive:
+        case Pair(P, Both(r, h)):
+            match prod_means(n, low, Prod(Num(), Sort(level)), P, Num(), Sort(level), alike_same(Prod(Num(), Sort(level))), r):
+                case IsProdMeans(D, B, domain, result, there):
+                    match num_means(n, low, Num(), D, alike_same(Num()), domain):
+                        case IsNumMeans(_, back):
+                            return universe_meant(n, low, tower, level, App(p, m), in_universe(n, low, level, App(p, m), Pair(
+                                B(m)(back(m)(counts)), Both(result(m)(back(m)(counts)), second_part(there(p)(h))(m)(back(m)(counts)))
+                            )))
+
+
+def rec_zero_belongs[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], p: Term, z: Term, st: Term, t: Term, is_: Alike[t, Zero()],
+    zero: Belongs[n, low, App(p, Zero()), z],
+) -> Belongs[n, low, App(p, t), Rec(p, z, st, t)]:
+    match zero:
+        case Pair(P, Both(r, h)):
+            return Pair(P, Both(
+                means_alike(n, low, App(p, Zero()), App(p, t), P, alike_arg(p, is_), r),
+                stays_in(n, low, tower, App(p, Zero()), P, r, z, Rec(p, z, st, t), alike_turn(rec_at_zero(p, z, st, t, is_)), h),
+            ))
+
+
+def rec_reached[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], p: Term, z: Term, st: Term, t: Term, before: Term, is_: Alike[t, Succ(before)],
+    D: Fn[Term, Type[u]], B: Pi[Term, lambda m: Fn[D(m), Term, Type[u]]],
+    result: Pi[Term, lambda m: Pi[D(m), lambda h: Means[n, low, put_in(step_end(p, before), m), B(m)(h)]]],
+    apply: Pi[Term, lambda m: Pi[D(m), lambda h: B(m)(h)(App(App(st, before), m))]], arg: D(Rec(p, z, st, before)),
+) -> Belongs[n, low, App(p, t), Rec(p, z, st, t)]:
+    return Pair(B(Rec(p, z, st, before))(arg), Both(
+        means_alike(
+            n, low, put_in(step_end(p, before), Rec(p, z, st, before)), App(p, t), B(Rec(p, z, st, before))(arg),
+            alike_then(App(p, Succ(before)), alike_arg(p, is_), alike_equal(
+                App(p, Succ(before)), put_in(step_end(p, before), Rec(p, z, st, before)), sym(step_done(p, before, Rec(p, z, st, before)))
+            )), result(Rec(p, z, st, before))(arg),
+        ),
+        stays_in(
+            n, low, tower, put_in(step_end(p, before), Rec(p, z, st, before)), B(Rec(p, z, st, before))(arg), result(Rec(p, z, st, before))(arg),
+            App(App(st, before), Rec(p, z, st, before)), Rec(p, z, st, t), alike_turn(rec_at_succ(p, z, st, t, before, is_)),
+            apply(Rec(p, z, st, before))(arg),
+        ),
+    ))
+
+
+def rec_applied[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], p: Term, z: Term, st: Term, t: Term, before: Term, is_: Alike[t, Succ(before)],
+    P: Fn[Term, Type[u]], r: Means[n, low, Prod(App(p, before), step_end(p, before)), P], h: P(App(st, before)),
+    rec: Belongs[n, low, App(p, before), Rec(p, z, st, before)],
+) -> Belongs[n, low, App(p, t), Rec(p, z, st, t)]:
+    match rec:
+        case Pair(Q, Both(q, k)):
+            match prod_means(
+                n, low, Prod(App(p, before), step_end(p, before)), P, App(p, before), step_end(p, before),
+                alike_same(Prod(App(p, before), step_end(p, before))), r,
+            ):
+                case IsProdMeans(D, B, domain, result, there):
+                    return rec_reached(
+                        n, low, tower, p, z, st, t, before, is_, D, B, result, second_part(there(App(st, before))(h)),
+                        same_meaning(n, low, App(p, before), App(p, before), Q, D, alike_same(App(p, before)), q, domain, Rec(p, z, st, before), k),
+                    )
+
+
+def rec_succ_belongs[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], p: Term, z: Term, st: Term, t: Term, before: Term, is_: Alike[t, Succ(before)],
+    step: Belongs[n, low, step_type(p), st], counts: Counts[before], rec: Belongs[n, low, App(p, before), Rec(p, z, st, before)],
+) -> Belongs[n, low, App(p, t), Rec(p, z, st, t)]:
+    """The step takes the recursion over a number to the recursion over its successor."""
+    match step:
+        case Pair(P, Both(r, h)):
+            match prod_means(n, low, step_type(p), P, Num(), step_body(p), alike_same(step_type(p)), r):
+                case IsProdMeans(D, B, domain, result, there):
+                    match num_means(n, low, Num(), D, alike_same(Num()), domain):
+                        case IsNumMeans(_, back):
+                            return rec_applied(
+                                n, low, tower, p, z, st, t, before, is_, B(before)(back(before)(counts)), means_alike(
+                                    n, low, put_in(step_body(p), before), Prod(App(p, before), step_end(p, before)), B(before)(back(before)(counts)),
+                                    alike_equal(Prod(App(p, before), step_end(p, before)), put_in(step_body(p), before), sym(step_at(p, before))),
+                                    result(before)(back(before)(counts)),
+                                ), second_part(there(st)(h))(before)(back(before)(counts)), rec,
+                            )
+
+
+def rec_stuck_belongs[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], p: Term, z: Term, st: Term, t: Term, meant: Meant[n, low, App(p, t)],
+    hp: Halts[p], hz: Halts[z], hs: Halts[st], stuck: Stuck[t],
+) -> Belongs[n, low, App(p, t), Rec(p, z, st, t)]:
+    """Over a number that is stuck the recursion is stuck, and so a member of the type that the motive gives."""
+    match meant:
+        case Pair(P, r):
+            return Pair(P, Both(r, neutral_in(n, low, tower, App(p, t), P, r, Rec(p, z, st, t), stuck_rec(p, z, st, t, hp, hz, hs, stuck))))
+
+
+def rec_belongs[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], p: Term, z: Term, st: Term, t: Term,
+    motive: Pi[Term, lambda m: Fn[Counts[m], Meant[n, low, App(p, m)]]], hp: Halts[p], zero: Belongs[n, low, App(p, Zero()), z],
+    step: Belongs[n, low, step_type(p), st], counts: Counts[t],
+) -> Belongs[n, low, App(p, t), Rec(p, z, st, t)]:
+    """A recursion belongs to what its motive gives for the number, by induction on how the number is read."""
+    match counts:
+        case CountsZero(is_):
+            return rec_zero_belongs(n, low, tower, p, z, st, t, is_, zero)
+        case CountsSucc(before, is_, more):
+            return rec_succ_belongs(
+                n, low, tower, p, z, st, t, before, is_, step, more, rec_belongs(n, low, tower, p, z, st, before, motive, hp, zero, step, more)
+            )
+        case CountsStuck(stuck):
+            return rec_stuck_belongs(
+                n, low, tower, p, z, st, t, motive(t)(CountsStuck(stuck)), hp, belongs_halts(n, low, tower, App(p, Zero()), z, zero),
+                belongs_halts(n, low, tower, step_type(p), st, step), stuck,
+            )
+
+
+def rec_normal[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], s: Subst, p: Term, z: Term, st: Term, k: Term, c: Term, level: Nat,
+    e: Eq[c, App(p, k)], motive: Belongs[n, low, Prod(Num(), Sort(level)), subst(s, p)],
+    zero: Belongs[n, low, App(subst(s, p), Zero()), subst(s, z)], step: Belongs[n, low, subst(s, step_type(p)), subst(s, st)],
+    number: Belongs[n, low, Num(), subst(s, k)],
+) -> Belongs[n, low, subst(s, c), subst(s, Rec(p, z, st, k))]:
+    match e, number:
+        case (Refl(), Pair(P, Both(r, h))):
+            match num_means(n, low, Num(), P, alike_same(Num()), r):
+                case IsNumMeans(there, _):
+                    return rec_belongs(
+                        n, low, tower, subst(s, p), subst(s, z), subst(s, st), subst(s, k),
+                        lambda m: lambda counts: motive_meant(n, low, tower, subst(s, p), level, motive, m, counts),
+                        belongs_halts(n, low, tower, Prod(Num(), Sort(level)), subst(s, p), motive), zero,
+                        belongs_equal(n, low, step_type(subst(s, p)), subst(s, step_type(p)), subst(s, st), sym(subst_step_type(s, p)), step),
+                        there(subst(s, k))(h),
+                    )
+
+
 def belongs[u: Level](
     n: Nat, low: Fn[Nat, Term, Type[u]], tower: Tower[n, low], ctx: List[Term], t: Term, a: Term, d: Typed[ctx, t, a], ok: Within(n, a, d), s: Subst,
     filled: Filled[n, low, ctx, s],
@@ -1095,6 +1289,12 @@ def belongs[u: Level](
             return num_belongs(n, low, Zero(), CountsZero(alike_same(Zero())))
         case (Succ(k), OfSucc(d1), _):
             return succ_belongs(n, low, subst(s, k), belongs(n, low, tower, ctx, k, Num(), d1, ok, s, filled))
+        case (Rec(p, z, st, k), OfRec(level, _, d1, d2, d3, d4, Refl(), e), Both(ok1, Both(ok2, Both(ok3, ok4)))):
+            return rec_normal(
+                n, low, tower, s, p, z, st, k, a, level, e, belongs(n, low, tower, ctx, p, Prod(Num(), Sort(level)), d1, ok1, s, filled),
+                belongs(n, low, tower, ctx, z, App(p, Zero()), d2, ok2, s, filled), belongs(n, low, tower, ctx, st, step_type(p), d3, ok3, s, filled),
+                belongs(n, low, tower, ctx, k, Num(), d4, ok4, s, filled),
+            )
 
 
 # -- one universe more -------------------------------------------------------

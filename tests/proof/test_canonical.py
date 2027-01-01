@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from itertools import product
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from pcc.proof.prelude import Inl, Nil
 from pcc.proof.rules_typing import Empty_, OfNum
 from pcc.proof.session import CheckError, Session
 from tests.proof.test_decide import halting
-from tests.proof.test_rules import FUEL, A, L, N, P, S, Su, V, Z, terms_of_size, terms_with_numbers
+from tests.proof.test_rules import ADD, ARROWS, DOUBLE, FUEL, PLENTY, A, L, N, P, R, S, Su, V, Z, numeral, terms_of_size, terms_with_numbers
 
 
 def climb(count):
@@ -79,6 +80,10 @@ MUTANTS = {
         "        case (Num(), _):\n            return absurd(num_no_number(d))", "        case (Num(), _):\n            return NumeralZero()",
     ),
     "a numeral may follow anything": ("    before: Numeral[t]", "    before: Normal[t]"),
+    "a recursion is a numeral": (
+        "        case (Rec(_, _, _, _), NfNeutral(ne)):\n            return absurd(closed_not_neutral(k, Num(), d, ne))",
+        "        case (Rec(_, _, _, _), NfNeutral(ne)):\n            return NumeralZero()",
+    ),
 }
 
 
@@ -151,7 +156,7 @@ def number(norm, term):
         assert isinstance(proof, rules_canonical.NumeralSucc)
         count, numeral, proof = count + 1, numeral.before, proof.before
     assert numeral == Z() and isinstance(proof, rules_canonical.NumeralZero), term
-    assert found.value == rules_check.settle(FUEL, term), term
+    assert found.value == rules_check.settle(PLENTY, term), term
     return count
 
 
@@ -173,3 +178,21 @@ def test_every_small_closed_number_reduces_to_a_numeral():
                 numbers += 1
                 redexes += term != rules_check.settle(FUEL, term)
     assert numbers > 10 and redexes > 3
+
+
+def test_a_closed_recursion_is_counted():
+    norm = halting(6)
+    assert number(norm, A(A(ADD, numeral(2)), numeral(3))) == 5
+    assert number(norm, A(DOUBLE, A(DOUBLE, numeral(2)))) == 8
+    assert number(norm, ADD) is None and number(norm, A(ARROWS, numeral(2))) is None
+
+
+def test_every_small_closed_recursion_reduces_to_a_numeral():
+    """Recursions with parts that are right and wrong: those that are numbers reduce to numerals."""
+    norm = halting(6)
+    motives = (L(N(), N()), N())
+    first_cases = (Z(), numeral(2), N())
+    steps = (L(N(), L(N(), Su(V(0)))), L(N(), L(N(), V(1))), L(N(), Su(V(0))))
+    numbers = (Z(), numeral(2), N())
+    counts = [number(norm, R(*parts)) for parts in product(motives, first_cases, steps, numbers)]
+    assert sum(count is not None for count in counts) > 6 and max(count for count in counts if count is not None) >= 4

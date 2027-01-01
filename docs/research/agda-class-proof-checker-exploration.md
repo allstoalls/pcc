@@ -519,8 +519,8 @@ expansion defines `__match_args__`; see `tests/python/test_match_class_patterns.
 ### The kernel's core rules, proved
 
 `pcc/proof/rules_*.py` state the kernel's own rules for variables, universes,
-function types, functions and application, and for the type of numbers with zero
-and successor, as data of the system, and prove:
+function types, functions and application, and for the type of numbers with zero,
+successor and recursion over a number, as data of the system, and prove:
 
 - Two reductions of one term can be joined (`confluence`). A universe never
   equals a function type, and equal function types have equal parts.
@@ -538,23 +538,31 @@ and successor, as data of the system, and prove:
 - The type of numbers is a member of the first universe and fits only what
   reduces to it (`above_num`, `below_num`). Each statement above holds with
   numbers in the terms.
+- A recursion over a number has the type that its motive gives for the number
+  (`rec_type`), and the result may be a term or a type. Over zero it reduces to
+  its first case, and over a successor to its step applied to the number before
+  and to the recursion over it (`rec_at_zero`, `rec_at_succ`). Each statement
+  above holds with these two reductions.
 
-`tests/proof/test_rules.py` states these claims again, changes twelve rules or
+`tests/proof/test_rules.py` states these claims again, changes seventeen rules or
 definitions and sees the proofs refused, and gives the same terms to `infer`
 and to the kernel that runs: every term of up to five symbols in three
-contexts, 4,500 larger ones, most with redexes, and every term with numbers of
-up to four symbols in two contexts, where the kernel's `Nat` stands for the
-type of numbers. Both accept the same terms with the same types.
+contexts, 4,500 larger ones, most with redexes, every term with numbers of
+up to four symbols in two contexts, and 1,728 recursions whose parts are right
+or wrong, in each of two contexts. The kernel's `Nat` stands for the type of numbers, and
+a function `rec` that the test declares in the kernel by its two cases stands
+for the recursion. Both accept the same terms with the same types, and the
+machine ends in the numeral that the proved reduction ends in.
 
 What is not covered:
 
 - The kernel also equates a function with its expansion `x -> f(x)` and a
   record with its constructor applied to its fields. The proved rules leave
   both out, and a test shows the difference for functions.
-- Numbers are the one data type of these rules, and no function is defined by
-  recursion on a number yet. The rules leave out inductive families in
-  general, case trees, level parameters and numerals written as literals. What
-  is proved about them stands in the next sections, apart from these rules.
+- Numbers are the one data type of these rules, with one recursion. The rules
+  leave out inductive families in general, case trees, level parameters and
+  numerals written as literals. What is proved about them stands in the next
+  sections, apart from these rules.
 - That every reduction of a typed term ends is not proved. That some reduction
   ends in a normal term is, in "Every typed term has a normal form" below, and
   "The core rules, decided" uses it in place of the bound that `infer` takes.
@@ -667,7 +675,8 @@ its type (`sound`), so a closed term of type "everything" would belong to a type
 without members (`nothing_proves_all`). This speaks of all closed terms, also
 those that still compute, where `rules_falsity.py` spoke of finished ones. The
 type of numbers is read as the terms that compute to zero or to the successor of
-such a term.
+such a term, and a recursion belongs to its type by induction on how its number
+is read (`rec_member`).
 
 How the types of one universe are read is said in a larger universe of this
 language. `stage_0` and `next_stage` build the readings one universe at a time,
@@ -684,7 +693,10 @@ terms that halt and that holds every term reducing to a variable applied to
 normal arguments. A function belongs to a function type when it halts and sends
 members of the domain to members of the result. A term belongs to the type of
 numbers when it computes to zero, to the successor of such a term, or to a
-variable applied to normal arguments.
+neutral term: a variable applied to normal arguments, or a recursion over a
+neutral number. A recursion belongs to its type by induction on that reading
+(`rec_belongs`). Over a neutral number it is neutral, and the type it then has
+is read from the motive (`motive_meant`).
 
 The functions of these rules carry their domain, which plain lambda terms do not,
 and a proof for plain terms says nothing about a redex inside a written domain.
@@ -695,8 +707,9 @@ The readings are built one universe at a time as in the section above (`ground`,
 `taller`), and `halts_so_high` turns `n` of them into a proof for every derivation
 and context that speak of at most `n` universes. The proof is a program: applied
 to a derivation it returns the normal form. `tests/proof/test_normal.py` builds
-five universes, reads five normal forms off the proof, one of a function whose
-domain has a redex and one of a number, and sees six wrong readings refused.
+five universes, reads six normal forms off the proof, one of a function whose
+domain has a redex, one of a number and one of a recursion under variables, and
+sees seven wrong readings refused.
 
 What this does not give: that every order of reduction ends, and any of the rules
 that the proved core leaves out.
@@ -721,11 +734,21 @@ decline, and `decide` passes the reason on. With `in_universes(n, ...)` the reas
 is a typed term whose derivation speaks of more than `n` universes. Where nothing
 is declined the answers are decisions (`typing_decided`, `checking_decided`).
 
-`tests/proof/test_decide.py` states the claims again, sees six wrong decisions
+`tests/proof/test_decide.py` states the claims again, sees eight wrong decisions
 refused, and runs `decide` beside the kernel on every term of up to five symbols
-in three contexts, on 400 larger ones with redexes, and on every term with
-numbers of up to four symbols in two contexts. With six universes nothing is
-declined, and both accept the same terms with the same types.
+in three contexts, on 400 larger ones with redexes, on every term with
+numbers of up to four symbols in two contexts, and on 108 recursions in each of
+two contexts. With six universes nothing is declined, and both accept the same
+terms with the same types. A member of a type that a recursion computes is
+accepted by `decide` where `infer` with three steps finds nothing.
+
+What it costs: run as a program, `decide` is slow where types compute. Each
+derivation carries the evidence that its types are types, every conversion adds
+more of it, and the proofs walk that evidence as a tree. A member of the type of
+functions of `k` numbers, a type computed by recursion over `k`, applied `k`
+times, took 0.9, 4.3, 14 and 50 seconds for `k` from 1 to 4 on one machine.
+`infer` has the same growth with a smaller factor. The tests therefore use
+small numbers, and the decision is not yet a checker to run on proofs of size.
 
 What is not proved: a bound on the universes a derivation needs in terms of the
 term alone, which would turn the answer for `n` universes into a decision, and
@@ -736,7 +759,8 @@ that the kernel's own checker in `kernel.py` is this program.
 `pcc/proof/rules_canonical.py` draws the consequences of normal forms for terms
 without free variables:
 
-- A neutral term has a variable at its head, so no closed typed term is neutral
+- A neutral term waits for a variable, also when it is a recursion over a
+  neutral number, so no closed typed term is neutral
   (`closed_not_neutral`), and a closed typed term reduces to a universe, a
   function type, a function, the type of numbers, zero or a successor
   (`canonical`).
@@ -751,15 +775,17 @@ without free variables:
   keeps types, and like it for each number of universes.
 
 `tests/proof/test_canonical.py` states the claims again for four universes, sees
-five wrong claims refused, and runs the proofs on every closed term of up to five
+six wrong claims refused, and runs the proofs on every closed term of up to five
 symbols that has a type: each reduces to the kind of value its type asks for.
 It also runs `closed_number` on every closed term with numbers of up to six
 symbols: each that has the type of numbers reduces to a numeral, the one that
-reduction by steps ends in.
+reduction by steps ends in. So do closed recursions: `2 + 3` and twice twice
+two, with addition and doubling defined by recursion, reduce to the numerals
+five and eight.
 
-Numbers are the only data of the core so far, and nothing is computed from a
-number by recursion yet, so a closed number is a numeral that was written or
-passed through functions. There is no statement here about other data.
+Numbers are the only data of the core so far. A closed number may be computed
+by recursion and still reduces to a numeral. There is no statement here about
+other data.
 
 ### The same rules in Lean, for every universe
 

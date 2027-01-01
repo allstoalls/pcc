@@ -5,7 +5,8 @@ for a type is read as a type without members. Reduction does not change what a
 type is read as, and each typing rule leads from terms that belong to their types
 to a term that belongs to its type. A closed proof of everything would therefore
 belong to a type without members. The type of numbers is read as the terms that
-compute to zero or to the successor of such a term.
+compute to zero or to the successor of such a term, and a recursion belongs to
+its type by induction on how its number is read.
 
 How the types of one universe are read is said by a family in a larger universe
 of this language, so the argument is made anew for each number of universes. No
@@ -20,14 +21,14 @@ from pcc.proof.rules_fits import (
     Fits, Follow, Grow, Same, Small, one_less, alike_fits, fits_alike, fits_subst, larger, small_both, small_left, small_right, small_same, small_then, sort_fits_no_prod,
 )
 from pcc.proof.rules_reduction import (
-    Alike, Go, Meet, Par, ParApp, ParBeta, Pars, Stay, alike_equal, alike_reduct, alike_same, alike_subst, alike_then, alike_turn,
-    num_is_no_prod, num_is_no_sort, par_same, prod_alike, sort_alike, sort_is_no_prod, targets,
+    Alike, Go, Meet, Par, ParApp, ParBeta, Pars, Stay, alike_arg, alike_equal, alike_reduct, alike_same, alike_subst, alike_then, alike_turn,
+    num_is_no_prod, num_is_no_sort, par_same, prod_alike, rec_at_succ, rec_at_zero, sort_alike, sort_is_no_prod, targets,
 )
 from pcc.proof.rules_terms import (
-    App, Lam, Num, Prod, Sort, Subst, Succ, Term, Var, Zero, exts, first, ids, put_in, shift, shift_put_in, subst, subst_cong, subst_ids,
-    subst_put_in, subst_rename, subst_subst,
+    App, Lam, Num, Prod, Rec, Sort, Subst, Succ, Term, Var, Zero, exts, first, ids, put_in, shift, shift_put_in, step_at, step_body, step_done,
+    step_end, step_type, subst, subst_cong, subst_ids, subst_put_in, subst_rename, subst_step_type, subst_subst,
 )
-from pcc.proof.rules_typing import At, Convert, Here, OfApp, OfLam, OfNum, OfProd, OfSort, OfSucc, OfVar, OfZero, There, Typed
+from pcc.proof.rules_typing import At, Convert, Here, OfApp, OfLam, OfNum, OfProd, OfRec, OfSort, OfSucc, OfVar, OfZero, There, Typed
 from pcc.proof.runtime import Data, Fn, Level, Nat, Pi, Type, impossible, suc
 from pcc.proof.terminate import same_number
 
@@ -389,6 +390,10 @@ def Within[ctx: List[Term], t: Term](n: Nat, a: Term, d: Typed[ctx, t, a]) -> Ty
             return Unit
         case OfSucc(d1):
             return Within(n, Num(), d1)
+        case OfRec(level, motive, d1, d2, d3, d4, _, _):
+            return And[Within(n, Prod(Num(), Sort(level)), d1), And[Within(n, App(motive, Zero()), d2), And[
+                Within(n, step_type(motive), d3), Within(n, Num(), d4)
+            ]]]
 
 
 type InSort[u: Level, n: Nat, low: Fn[Nat, Term, Type[u]], i: Nat, t: Term] = And[Less[i, n], low(i)(t)]
@@ -620,6 +625,105 @@ def succ_rule[u: Level](n: Nat, low: Fn[Nat, Term, Type[u]], t: Term, m: Member[
                     return num_member(n, low, Succ(t), IsSucc(t, alike_same(Succ(t)), there(t)(h)))
 
 
+def rec_first[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], stage: Stage[n, low], p: Term, z: Term, st: Term, t: Term, is_: Alike[t, Zero()],
+    zero: Member[n, low, App(p, Zero()), z],
+) -> Member[n, low, App(p, t), Rec(p, z, st, t)]:
+    match zero:
+        case Pair(P, Both(r, h)):
+            return Pair(P, Both(
+                reads_alike(n, low, App(p, Zero()), App(p, t), P, alike_arg(p, is_), r),
+                member_alike(n, low, stage, App(p, Zero()), P, r, z, Rec(p, z, st, t), alike_turn(rec_at_zero(p, z, st, t, is_)), h),
+            ))
+
+
+def rec_result[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], stage: Stage[n, low], p: Term, z: Term, st: Term, t: Term, before: Term, is_: Alike[t, Succ(before)],
+    D: Fn[Term, Type[u]], B: Pi[Term, lambda m: Fn[D(m), Term, Type[u]]],
+    result: Pi[Term, lambda m: Pi[D(m), lambda h: Reads[n, low, put_in(step_end(p, before), m), B(m)(h)]]],
+    apply: Pi[Term, lambda m: Pi[D(m), lambda h: B(m)(h)(App(App(st, before), m))]], arg: D(Rec(p, z, st, before)),
+) -> Member[n, low, App(p, t), Rec(p, z, st, t)]:
+    return Pair(B(Rec(p, z, st, before))(arg), Both(
+        reads_alike(
+            n, low, put_in(step_end(p, before), Rec(p, z, st, before)), App(p, t), B(Rec(p, z, st, before))(arg),
+            alike_then(App(p, Succ(before)), alike_arg(p, is_), alike_equal(
+                App(p, Succ(before)), put_in(step_end(p, before), Rec(p, z, st, before)), sym(step_done(p, before, Rec(p, z, st, before)))
+            )), result(Rec(p, z, st, before))(arg),
+        ),
+        member_alike(
+            n, low, stage, put_in(step_end(p, before), Rec(p, z, st, before)), B(Rec(p, z, st, before))(arg), result(Rec(p, z, st, before))(arg),
+            App(App(st, before), Rec(p, z, st, before)), Rec(p, z, st, t), alike_turn(rec_at_succ(p, z, st, t, before, is_)),
+            apply(Rec(p, z, st, before))(arg),
+        ),
+    ))
+
+
+def rec_apply[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], stage: Stage[n, low], p: Term, z: Term, st: Term, t: Term, before: Term, is_: Alike[t, Succ(before)],
+    P: Fn[Term, Type[u]], r: Reads[n, low, Prod(App(p, before), step_end(p, before)), P], h: P(App(st, before)),
+    rec: Member[n, low, App(p, before), Rec(p, z, st, before)],
+) -> Member[n, low, App(p, t), Rec(p, z, st, t)]:
+    match rec:
+        case Pair(Q, Both(q, k)):
+            match at_prod(
+                n, low, Prod(App(p, before), step_end(p, before)), P, App(p, before), step_end(p, before),
+                alike_same(Prod(App(p, before), step_end(p, before))), r,
+            ):
+                case IsAtProd(D, B, domain, result, there):
+                    return rec_result(
+                        n, low, stage, p, z, st, t, before, is_, D, B, result, there(App(st, before))(h),
+                        same_reading(n, low, App(p, before), App(p, before), Q, D, alike_same(App(p, before)), q, domain, Rec(p, z, st, before), k),
+                    )
+
+
+def rec_next[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], stage: Stage[n, low], p: Term, z: Term, st: Term, t: Term, before: Term, is_: Alike[t, Succ(before)],
+    step: Member[n, low, step_type(p), st], number: Number[before], rec: Member[n, low, App(p, before), Rec(p, z, st, before)],
+) -> Member[n, low, App(p, t), Rec(p, z, st, t)]:
+    """The step takes the recursion over a number to the recursion over its successor."""
+    match step:
+        case Pair(P, Both(r, h)):
+            match at_prod(n, low, step_type(p), P, Num(), step_body(p), alike_same(step_type(p)), r):
+                case IsAtProd(D, B, domain, result, there):
+                    match at_num(n, low, Num(), D, alike_same(Num()), domain):
+                        case IsAtNum(_, back):
+                            return rec_apply(
+                                n, low, stage, p, z, st, t, before, is_, B(before)(back(before)(number)), reads_alike(
+                                    n, low, put_in(step_body(p), before), Prod(App(p, before), step_end(p, before)), B(before)(back(before)(number)),
+                                    alike_equal(Prod(App(p, before), step_end(p, before)), put_in(step_body(p), before), sym(step_at(p, before))),
+                                    result(before)(back(before)(number)),
+                                ), there(st)(h)(before)(back(before)(number)), rec,
+                            )
+
+
+def rec_member[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], stage: Stage[n, low], p: Term, z: Term, st: Term, t: Term, zero: Member[n, low, App(p, Zero()), z],
+    step: Member[n, low, step_type(p), st], number: Number[t],
+) -> Member[n, low, App(p, t), Rec(p, z, st, t)]:
+    """A recursion belongs to what its motive gives for the number, by induction on how the number is read."""
+    match number:
+        case IsZero(is_):
+            return rec_first(n, low, stage, p, z, st, t, is_, zero)
+        case IsSucc(before, is_, more):
+            return rec_next(n, low, stage, p, z, st, t, before, is_, step, more, rec_member(n, low, stage, p, z, st, before, zero, step, more))
+
+
+def rec_rule[u: Level](
+    n: Nat, low: Fn[Nat, Term, Type[u]], stage: Stage[n, low], s: Subst, p: Term, z: Term, st: Term, k: Term, c: Term, e: Eq[c, App(p, k)],
+    zero: Member[n, low, App(subst(s, p), Zero()), subst(s, z)], step: Member[n, low, subst(s, step_type(p)), subst(s, st)],
+    number: Member[n, low, Num(), subst(s, k)],
+) -> Member[n, low, subst(s, c), subst(s, Rec(p, z, st, k))]:
+    match e, number:
+        case (Refl(), Pair(P, Both(r, h))):
+            match at_num(n, low, Num(), P, alike_same(Num()), r):
+                case IsAtNum(there, _):
+                    return rec_member(
+                        n, low, stage, subst(s, p), subst(s, z), subst(s, st), subst(s, k), zero,
+                        moved(n, low, step_type(subst(s, p)), subst(s, step_type(p)), subst(s, st), sym(subst_step_type(s, p)), step),
+                        there(subst(s, k))(h),
+                    )
+
+
 def sound[u: Level](
     n: Nat, low: Fn[Nat, Term, Type[u]], stage: Stage[n, low], ctx: List[Term], t: Term, a: Term, d: Typed[ctx, t, a], ok: Within(n, a, d), s: Subst,
     fine: Fine[n, low, ctx, s],
@@ -662,6 +766,11 @@ def sound[u: Level](
             return num_member(n, low, Zero(), IsZero(alike_same(Zero())))
         case (Succ(k), OfSucc(d1), _):
             return succ_rule(n, low, subst(s, k), sound(n, low, stage, ctx, k, Num(), d1, ok, s, fine))
+        case (Rec(p, z, st, k), OfRec(_, _, _, d2, d3, d4, Refl(), e), Both(_, Both(ok2, Both(ok3, ok4)))):
+            return rec_rule(
+                n, low, stage, s, p, z, st, k, a, e, sound(n, low, stage, ctx, z, App(p, Zero()), d2, ok2, s, fine),
+                sound(n, low, stage, ctx, st, step_type(p), d3, ok3, s, fine), sound(n, low, stage, ctx, k, Num(), d4, ok4, s, fine),
+            )
 
 
 # -- one universe more -------------------------------------------------------
@@ -1002,6 +1111,8 @@ def above_more(n: Nat, m: Nat, small: Small[n, m], a: Term, ok: AboveSort(n, a))
             return Tt()
         case Succ(_):
             return Tt()
+        case Rec(_, _, _, _):
+            return Tt()
 
 
 def within_more[ctx: List[Term], t: Term](n: Nat, m: Nat, small: Small[n, m], a: Term, d: Typed[ctx, t, a], ok: Within(n, a, d)) -> Within(m, a, d):
@@ -1026,6 +1137,11 @@ def within_more[ctx: List[Term], t: Term](n: Nat, m: Nat, small: Small[n, m], a:
             return Tt()
         case (OfSucc(d1), _):
             return within_more(n, m, small, Num(), d1, ok)
+        case (OfRec(level, motive, d1, d2, d3, d4, _, _), Both(ok1, Both(ok2, Both(ok3, ok4)))):
+            return Both(within_more(n, m, small, Prod(Num(), Sort(level)), d1, ok1), Both(
+                within_more(n, m, small, App(motive, Zero()), d2, ok2),
+                Both(within_more(n, m, small, step_type(motive), d3, ok3), within_more(n, m, small, Num(), d4, ok4)),
+            ))
 
 
 def sort_height(a: Term) -> Nat:
@@ -1057,6 +1173,10 @@ def height[ctx: List[Term], t: Term](a: Term, d: Typed[ctx, t, a]) -> Nat:
             return 0
         case OfSucc(d1):
             return height(Num(), d1)
+        case OfRec(level, motive, d1, d2, d3, d4, _, _):
+            return larger(height(Prod(Num(), Sort(level)), d1), larger(height(App(motive, Zero()), d2), larger(
+                height(step_type(motive), d3), height(Num(), d4)
+            )))
 
 
 def above_height(a: Term) -> AboveSort(sort_height(a), a):
@@ -1076,6 +1196,8 @@ def above_height(a: Term) -> AboveSort(sort_height(a), a):
         case Zero():
             return Tt()
         case Succ(_):
+            return Tt()
+        case Rec(_, _, _, _):
             return Tt()
 
 
@@ -1125,6 +1247,35 @@ def within_height[ctx: List[Term], t: Term](a: Term, d: Typed[ctx, t, a]) -> Wit
             return Tt()
         case OfSucc(d1):
             return within_height(Num(), d1)
+        case OfRec(level, motive, d1, d2, d3, d4, _, _):
+            return Both(
+                in_left(
+                    larger(height(App(motive, Zero()), d2), larger(height(step_type(motive), d3), height(Num(), d4))), Prod(Num(), Sort(level)), d1,
+                    within_height(Prod(Num(), Sort(level)), d1),
+                ), Both(
+                    in_right(
+                        height(Prod(Num(), Sort(level)), d1),
+                        larger(height(App(motive, Zero()), d2), larger(height(step_type(motive), d3), height(Num(), d4))), App(motive, Zero()), d2,
+                        in_left(larger(height(step_type(motive), d3), height(Num(), d4)), App(motive, Zero()), d2, within_height(App(motive, Zero()), d2)),
+                    ), Both(
+                        in_right(
+                            height(Prod(Num(), Sort(level)), d1),
+                            larger(height(App(motive, Zero()), d2), larger(height(step_type(motive), d3), height(Num(), d4))), step_type(motive), d3,
+                            in_right(
+                                height(App(motive, Zero()), d2), larger(height(step_type(motive), d3), height(Num(), d4)), step_type(motive), d3,
+                                in_left(height(Num(), d4), step_type(motive), d3, within_height(step_type(motive), d3)),
+                            ),
+                        ), in_right(
+                            height(Prod(Num(), Sort(level)), d1),
+                            larger(height(App(motive, Zero()), d2), larger(height(step_type(motive), d3), height(Num(), d4))), Num(), d4,
+                            in_right(
+                                height(App(motive, Zero()), d2), larger(height(step_type(motive), d3), height(Num(), d4)), Num(), d4,
+                                in_right(height(step_type(motive), d3), height(Num(), d4), Num(), d4, within_height(Num(), d4)),
+                            ),
+                        ),
+                    ),
+                ),
+            )
 
 
 def none_so_high[u: Level](
