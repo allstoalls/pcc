@@ -293,7 +293,7 @@ def enumeration_call(parser, operator, operands, coord):
     the two ambiguous.
     """
     from pcc.frontends.cpp.array_references import argument_types
-    from pcc.frontends.cpp.conversion_functions import builtin_operand
+    from pcc.frontends.cpp.conversion_functions import builtin_operand, object_lvalue
     from pcc.frontends.cpp.references import compare, ordinary_class_result_context
     from pcc.frontends.cpp.rewritten_comparisons import OPERATIONS, _call as call_selected, _candidates
     from pcc.frontends.cpp.sema import best_viable, viable_candidates
@@ -322,7 +322,7 @@ def enumeration_call(parser, operator, operands, coord):
         return None
     selected = best_viable(name, found, parser.types, coord)
     if not any([is_enum_type(dtype) and dtype.scoped for dtype in dtypes]) and any(
-            [compare(operand.dtype, parameter, builtin_operand(dtype, parser.types), parser.types,
+            [compare(operand.dtype, parameter, builtin_operand(dtype, parser.types, object_lvalue(operand)), parser.types,
                      operand.null_pointer) > 0
              for operand, parameter, dtype in zip(operands, selected.parameters, dtypes)]):
         raise CppDiagnostic('cpp.ambiguous-overload',
@@ -338,14 +338,14 @@ def surrogate_call(parser, function, coord):
     beside an operator() is not a candidate here.
     """
     from pcc.frontends.cpp.classes import require_complete
-    from pcc.frontends.cpp.conversion_functions import converted, function_pointers
+    from pcc.frontends.cpp.conversion_functions import converted, function_pointers, object_lvalue
     from pcc.frontends.cpp.inheritance import find_member
     from pcc.frontends.cpp.types import function_type, unqualified
     owner = unqualified(function.dtype)
     require_complete(owner, coord)
     if owner.definition is None or find_member(owner, 'operator()')[0] is not None:
         return None
-    targets = function_pointers(function.dtype)
+    targets = function_pointers(function.dtype, object_lvalue(function))
     if not targets:
         raise CppDiagnostic('cpp.not-callable', "class '" + owner.name + "' has no operator()", coord)
     if len(targets) > 1 or function_type(targets[0]):
@@ -416,7 +416,7 @@ def _prefers_builtin(parser, operator, operands, group, functions, coord):
 def builtin_operands(parser, operator, operands):
     """The types that a built-in operator would take these operands as, or None without one."""
     from pcc.frontends.cpp.classes import is_class_type
-    from pcc.frontends.cpp.conversion_functions import builtin_operand, select
+    from pcc.frontends.cpp.conversion_functions import builtin_operand, object_lvalue
     from pcc.frontends.cpp.types import is_enum_type, unqualified
     owners = [unqualified(operand.dtype) for operand in operands if is_class_type(operand.dtype)]
     if operator in ('=', '()', '->', '[]', '++', '--', ',') or operator in COMPOUND_ASSIGNMENTS and is_class_type(
@@ -426,12 +426,12 @@ def builtin_operands(parser, operator, operands):
         return None
     if operator in ('!', '&&', '||'):
         # [over.built]/25, [conv]/4: the parameters are bool, to which explicit conversion functions convert, too.
+        # The contextual conversion itself diagnoses a missing or ambiguous function.
         dtypes = [unqualified(operand.dtype) for operand in operands]
-        if any([select(dtype, 'bool', parser.types, direct=True) is None if is_class_type(dtype)
-                else is_enum_type(dtype) and dtype.scoped for dtype in dtypes]):
+        if any(is_enum_type(dtype) and dtype.scoped for dtype in dtypes):
             return None
         return ['bool'] * len(operands)
-    builtin = [builtin_operand(operand.dtype, parser.types) for operand in operands]
+    builtin = [builtin_operand(operand.dtype, parser.types, object_lvalue(operand)) for operand in operands]
     return None if any(dtype is None for dtype in builtin) else builtin
 
 

@@ -1407,7 +1407,9 @@ The Linux and Windows types remain incomplete.
 
 A class converts to an arithmetic, enumeration, object pointer or class type, or
 to a reference to one, by its conversion functions, which can be defined in the
-class or outside it. They apply in initializers, arguments, results,
+class or outside it. An `&` or `&&` qualifier restricts the object that calls
+the conversion, including when an implicit conversion selects it. They apply
+in initializers, arguments, results,
 assignments, conditions, `switch`, casts, subscripts and as operands of built-in
 operators. A `constexpr` one also gives array bounds, template arguments,
 enumerators and case labels. An `explicit` one takes part in casts, direct
