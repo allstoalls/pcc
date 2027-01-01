@@ -7,9 +7,52 @@
     "direction": "decrease",
     "probe": "Compare the original and proved delta functions for both CPU architectures, then time the same checked reduction at three sizes."
   },
-  "paths": ["scripts/pcc_optimization_rules.py", "pcc/ir/eqsat/arithmetic.py"],
-  "commits": [],
-  "attempts": [],
+  "paths": [
+    "scripts/pcc_optimization_rules.py",
+    "pcc/ir/eqsat/arithmetic.py"
+  ],
+  "commits": [
+    "2d24af7fce1fb364d62b19203fe6d493970ecdd2",
+    "8ff39419d53ab1a5291a68910b9915fe0c68be84"
+  ],
+  "attempts": [
+    {
+      "date": "2027-01-01",
+      "base": "82f9b257420aacd1c65586295851c2bd94460c85",
+      "trial": "8ff39419d53ab1a5291a68910b9915fe0c68be84",
+      "workload": "Darwin arm64 strided delta, 16777216 cells, host pcc0, standalone self backend",
+      "metric": "median retired instructions per launch",
+      "before": 364380387,
+      "after": 246554517,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/strided-offsets-darwin-arm64.json",
+      "note": "Five paired wins, 0.333% control noise. This compares the original expression to its checked substitution. No elapsed claim."
+    },
+    {
+      "date": "2027-01-01",
+      "base": "82f9b257420aacd1c65586295851c2bd94460c85",
+      "trial": "8ff39419d53ab1a5291a68910b9915fe0c68be84",
+      "workload": "Darwin arm64 strided delta, 67108864 cells, host pcc0, standalone self backend",
+      "metric": "median retired instructions per launch",
+      "before": 1423557732,
+      "after": 952516472,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/strided-offsets-darwin-arm64.json",
+      "note": "Five paired wins, 0.104% control noise. This compares the original expression to its checked substitution. No elapsed claim."
+    },
+    {
+      "date": "2027-01-01",
+      "base": "82f9b257420aacd1c65586295851c2bd94460c85",
+      "trial": "8ff39419d53ab1a5291a68910b9915fe0c68be84",
+      "workload": "Darwin arm64 strided delta, 268435456 cells, host pcc0, standalone self backend",
+      "metric": "median retired instructions per launch",
+      "before": 5656692475,
+      "after": 3777203241,
+      "verdict": "gain",
+      "evidence": "benchmarks/results/strided-offsets-darwin-arm64.json",
+      "note": "Five paired wins, 0.158% control noise. This compares the original expression to its checked substitution. No elapsed claim."
+    }
+  ],
   "status": "open",
-  "next": "Measure the checked rewrite on Darwin arm64 using the independent control and replay the selection."
+  "next": "Measure elapsed time at 2d24af7fce after the shared timing queue resumes. Separately qualify the ordinary compiler path and instruction check before adoption."
 }
