@@ -433,7 +433,7 @@ def check_extension_link(name, objects, missing, target, runtime, capi, out, lin
     from pcc.backend.darwin_c_library import extension_imports
     host = set(extension_imports(extension.symbols, capi))
     imports = required(extension)
-    frameworks = framework_imports(archive_imports | (imports - host), link_args)
+    frameworks = set(framework_imports(archive_imports | (imports - host), link_args))
     unresolved = sorted(archive_imports - frameworks)
     unavailable = sorted(imports - host - frameworks)
     has_init = any(s.external and s.section_index and s.name == init for s in extension.symbols)
