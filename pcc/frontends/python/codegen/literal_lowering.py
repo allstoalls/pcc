@@ -60,6 +60,10 @@ def emit_static_aggregate_descriptor(host, words, label, once=False):
         name=host._fresh("static.agg." + label),
     )
 
+# What ``*value`` in a display does with the value: a value that has no
+# iterator gets the message of the star, not that of iter().
+_STAR_ITEM_CALLS = ("py_call_require_star_iterable", "py_list_extend")
+
 
 class LiteralLoweringMixin:
     def _static_literal_init_function(self) -> ir.Function:
@@ -644,18 +648,19 @@ class LiteralLoweringMixin:
                 and self._pcc_pointer_source_needs_pin(source_expr)
             )
 
-            runtime_name = "py_list_extend" if is_splat else "py_list_append"
-            self.builder.call(self.runtime[runtime_name], [lst, value_obj])
-            self._emit_post_call_err_check(
-                getattr(source_expr, "span", None),
-                release_on_error=(
-                    (value_obj,) if value_owned and not value_pinned else ()
-                ),
-                rooted_release_on_error=((lst, lst_root),),
-                pinned_release_on_error=(
-                    ((value_obj, value_owned),) if value_pinned else ()
-                ),
-            )
+            for runtime_name in _STAR_ITEM_CALLS if is_splat else ("py_list_append",):
+                operands = [lst, value_obj] if runtime_name != _STAR_ITEM_CALLS[0] else [value_obj]
+                self.builder.call(self.runtime[runtime_name], operands)
+                self._emit_post_call_err_check(
+                    getattr(source_expr, "span", None),
+                    release_on_error=(
+                        (value_obj,) if value_owned and not value_pinned else ()
+                    ),
+                    rooted_release_on_error=((lst, lst_root),),
+                    pinned_release_on_error=(
+                        ((value_obj, value_owned),) if value_pinned else ()
+                    ),
+                )
             if value_owned:
                 self._gc_release(
                     value_obj,
@@ -1014,16 +1019,15 @@ class LiteralLoweringMixin:
                         pin_entry = candidate
                         break
             if op_kind == "extend":
-                self.builder.call(
-                    self.runtime["py_list_extend"],
-                    [lst, value],
-                )
-                self._emit_post_call_err_check(
-                    getattr(src_expr, "span", None),
-                    cpy_release_on_error=tuple(pending_owned),
-                    rooted_release_on_error=rooted_on_error,
-                    pinned_release_on_error=tuple(pending_pins),
-                )
+                for runtime_name in _STAR_ITEM_CALLS:
+                    operands = [lst, value] if runtime_name != _STAR_ITEM_CALLS[0] else [value]
+                    self.builder.call(self.runtime[runtime_name], operands)
+                    self._emit_post_call_err_check(
+                        getattr(src_expr, "span", None),
+                        cpy_release_on_error=tuple(pending_owned),
+                        rooted_release_on_error=rooted_on_error,
+                        pinned_release_on_error=tuple(pending_pins),
+                    )
                 if pinned:
                     if pin_entry is not None and pin_entry[1]:
                         self._gc_release(value)
@@ -2199,9 +2203,10 @@ class LiteralLoweringMixin:
                     [ir.Constant(_CSTR, None), self._as_gc_ptr(item_slot)],
                     name=self._fresh("tuple.resume.item"),
                 )
-                append = "py_list_extend" if is_splat else "py_list_append"
-                self.builder.call(self.runtime[append], [container, item])
-                self._emit_post_call_err_check(operand.span)
+                for runtime_name in _STAR_ITEM_CALLS if is_splat else ("py_list_append",):
+                    operands = [container, item] if runtime_name != _STAR_ITEM_CALLS[0] else [item]
+                    self.builder.call(self.runtime[runtime_name], operands)
+                    self._emit_post_call_err_check(operand.span)
                 self.builder.call(
                     self.runtime["pcc_gc_store_root"],
                     [self._as_gc_ptr(item_slot), ir.Constant(_CSTR, None)],
@@ -2675,16 +2680,15 @@ class LiteralLoweringMixin:
                         pin_entry = candidate
                         break
             if op_kind == "extend":
-                self.builder.call(
-                    self.runtime["py_list_extend"],
-                    [lst, value],
-                )
-                self._emit_post_call_err_check(
-                    getattr(src_expr, "span", None),
-                    cpy_release_on_error=tuple(pending_owned),
-                    rooted_release_on_error=rooted_on_error,
-                    pinned_release_on_error=tuple(pending_pins),
-                )
+                for runtime_name in _STAR_ITEM_CALLS:
+                    operands = [lst, value] if runtime_name != _STAR_ITEM_CALLS[0] else [value]
+                    self.builder.call(self.runtime[runtime_name], operands)
+                    self._emit_post_call_err_check(
+                        getattr(src_expr, "span", None),
+                        cpy_release_on_error=tuple(pending_owned),
+                        rooted_release_on_error=rooted_on_error,
+                        pinned_release_on_error=tuple(pending_pins),
+                    )
                 if pinned:
                     if pin_entry is not None and pin_entry[1]:
                         self._gc_release(value)

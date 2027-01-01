@@ -858,6 +858,7 @@ def _runtime_signatures_part_19():
     "py_obj_isinstance": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_obj_isinstance_any": (_I64, [_PYOBJ, _PTR, _I64], False),
     "py_obj_issubclass": (_I64, [_PYOBJ, _PYOBJ], False),
+    "pcc_class_mro_holds": (_I64, [_PYOBJ, _PYOBJ], False),
     "py_obj_is_slice": (_I64, [_PYOBJ], False),
     "py_obj_iter": (_PYOBJ, [_PYOBJ], False),
     "py_obj_private_for_begin": (_PYOBJ, [_PYOBJ, _PTR], False),

@@ -168,6 +168,7 @@ class UnaryCallLoweringMixin:
                 expr.operand,
                 dunder_name,
                 (),
+                operation=expr,
             )
             if dunder is not None:
                 return dunder
@@ -1103,16 +1104,22 @@ class UnaryCallLoweringMixin:
         host_expr: "Expr",
         dunder_name: str,
         arg_exprs: tuple["Expr", ...],
-        result_slot=None,
+        operation: Optional["Expr"] = None,
     ) -> Optional[ir.Value]:
         """If ``host_expr`` is a Name bound to a hinted class that
         defines ``dunder_name`` (via MRO), emit the direct method call
         with ``arg_exprs`` and return the result. Otherwise return None.
+
+        For ``self`` the class is asked first. ``operation`` is the whole
+        expression, which any other object there takes part in.
         """
         target = self._dunder_dispatch_target(host_expr, dunder_name)
         if target is None:
             return None
         receiver_expr, info = target
+        if (isinstance(receiver_expr, Name) and receiver_expr.ident != self._known_receiver
+                and not self._method_keeps_low_level_abi(info, dunder_name)):
+            return self._maybe_emit_self_operation(receiver_expr, info, dunder_name, arg_exprs, operation)
         obj_val = self._emit_direct_method_receiver(receiver_expr, info, dunder_name)
         method_fn = info.methods[dunder_name]
         return self._emit_direct_method_call(
@@ -1121,7 +1128,6 @@ class UnaryCallLoweringMixin:
             info,
             dunder_name,
             arg_exprs,
-            result_slot=result_slot,
             receiver_expr=receiver_expr,
         )
 

@@ -940,7 +940,7 @@ class NumericBuiltinLoweringMixin:
             # abs(obj) dispatches to the user __abs__ method, mirroring unary
             # -obj -> __neg__ (unary_call_lowering). The helper emits the
             # receiver itself.
-            dunder = self._try_dispatch_dunder_unary(a_expr, "__abs__", ())
+            dunder = self._try_dispatch_dunder_unary(a_expr, "__abs__", (), operation=expr)
             if dunder is not None:
                 return dunder
         # Any other operand (str, list, a class without __abs__) takes the

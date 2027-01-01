@@ -831,7 +831,7 @@ class SubscriptLoweringMixin:
         native_module_name = self._native_module_name_for_object_expr(expr)
         if native_module_name is not None:
             return self._emit_native_module_placeholder(native_module_name)
-        dunder = self._try_dispatch_dunder_unary(expr, "__getitem__", (expr.idx,))
+        dunder = self._try_dispatch_dunder_unary(expr, "__getitem__", (expr.idx,), operation=expr)
         if dunder is not None:
             return dunder
         native_os_environ_item = self._emit_native_os_environ_subscript(expr)

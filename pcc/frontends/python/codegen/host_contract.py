@@ -214,6 +214,7 @@ L1_CODEGEN_HOST_ATTRS = (
     "_native_adapter_bodies",
     "_declared_method_adapters",
     "_live_method_dispatch",
+    "_known_receiver",
     "_exact_class_call",
     "_native_vector_descriptors",
     "_native_vector_specs",

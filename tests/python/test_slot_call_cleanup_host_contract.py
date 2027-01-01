@@ -123,7 +123,7 @@ def test_cleanup_cache_fields_have_matching_host_export_and_ir_slots(tmp_path):
             assert match is not None, symbol
             body = match.group(1)
             slots = re.findall(
-                r"@py_instance_" + operation + r"_field\([^\n]*?i32 (\d+)", body,
+                r"@py_instance_" + operation + r"_field_named\([^\n]*?i32 (\d+)", body,
             )
             assert slots == [str(layout.index(field))], (symbol, body)
             assert "@py_obj_getattr(" not in body

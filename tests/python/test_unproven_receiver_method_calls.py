@@ -172,23 +172,73 @@ def test_every_unproven_receiver_checks_the_live_method(tmp_path, layout):
             assert "py_cpy_" not in body
 
 
-def test_receivers_fixed_by_lowering_keep_the_unchecked_body(tmp_path):
-    functions = dict(_functions(_emit(tmp_path, _write(tmp_path, "same", '''
-def constructed():
-    return Box(3).i(1)
+def test_a_constructed_receiver_keeps_the_unchecked_body(tmp_path):
+    functions = dict(_functions(_emit(tmp_path, _write(
+        tmp_path, "same", "def constructed():\n    return Box(3).i(1)\n"))))
+    body = functions["user_main_constructed"]
+    assert len(_body_calls(body, "user_main_Box_i")) == 1
+    assert "@py_obj_method_has_native_entry(" not in body
 
 
+_OWN = '''
 class Pair:
-    def one(self, k: int) -> int:
-        return k + 1
+    def one(self, k):
+        return k
 
-    def two(self, k: int) -> int:
-        return self.one(k)
-'''))))
-    for name, target in (("constructed", "Box_i"), ("Pair_two", "Pair_one")):
-        body = functions["user_main_" + name]
-        assert len(_body_calls(body, "user_main_" + target)) == 1
+    @classmethod
+    def made(cls, k):
+        return k
+
+    def on_self(self, k):
+        return self.one(self.one(self.one(k)))
+
+    def on_lambda(self):
+        return self.one(lambda: 1)
+
+    @classmethod
+    def on_cls(cls, k):
+        return cls.made(cls.made(k))
+'''
+
+
+def test_self_and_cls_are_looked_at_once(tmp_path):
+    """A method can run on any object (``other = Pair.on_self``), so its body
+    asks for the class of ``self`` before it calls a method of its own class."""
+    functions = dict(_functions(_emit(tmp_path, _write(tmp_path, "same", _OWN))))
+    for name, target, calls, question in (
+            ("on_self", "one", 3, "py_isinstance"), ("on_cls", "made", 2, "pcc_class_mro_holds")):
+        body = functions["user_main_Pair_" + name]
+        blocks = _body_calls(body, "user_main_Pair_" + target)
+        assert len(blocks) == calls
+        assert ".checked.direct" in blocks[0], blocks
+        # The argument's calls are in the arm that knows the object.
+        asked = _body_calls(body, question)
+        assert len(asked) == 1 and asked[0].startswith("unlikely."), asked
         assert "@py_obj_method_has_native_entry(" not in body
+        # No other object reaches the body: it gets its own method.
+        assert re.search(r"^unlikely\.method\." + target + r"\.checked\.live\.", body, re.M)
+    body = functions["user_main_Pair_on_self"]
+    assert "@.self.classes.user_main_Pair_on_self" in body
+    # A lambda is lowered once, for the object's own method.
+    assert _body_calls(functions["user_main_Pair_on_lambda"], "user_main_Pair_one") == []
+
+
+def test_operations_on_self_look_at_its_class(tmp_path):
+    """``len(self)`` and the like call the method of the class directly for its
+    own objects, and do the operation on any other object."""
+    source = "class Sized:\n"
+    operations = (("__len__", "self", "len(self)", "py_builtin_len"), ("__neg__", "self", "-self", "py_obj_neg"),
+                  ("__getitem__", "self, key", "self[1]", "py_obj_subscript"))
+    for name, parameters, text, _runtime in operations:
+        source += f"    def {name}({parameters}):\n        return 3\n\n"
+        source += f"    def on{name}(self):\n        return {text}\n\n"
+    functions = dict(_functions(_emit(tmp_path, _write(tmp_path, "same", source))))
+    for name, _parameters, _text, runtime in operations:
+        body = functions["user_main_Sized_on" + name]
+        blocks = _body_calls(body, "user_main_Sized_" + name)
+        assert len(blocks) == 1 and ".checked.direct" in blocks[0], (name, blocks)
+        assert len(_body_calls(body, "py_isinstance")) == 1
+        assert "@" + runtime + "(" in body, (name, body)
 
 
 def test_nested_checked_calls_grow_linearly(tmp_path):

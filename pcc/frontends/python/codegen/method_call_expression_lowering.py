@@ -53,9 +53,12 @@ from pcc.frontends.python.codegen.call_object_lowering import (
 from pcc.frontends.python.codegen.freestanding_abi_constants import (
     PY_TYPE_BYTEARRAY,
     PY_TYPE_BYTES,
+    PY_TYPE_CEXT_TAG_BASE,
+    PY_TYPE_CLASS,
     PY_TYPE_COROUTINE,
     PY_TYPE_GEN,
     PY_TYPE_STR,
+    PY_TYPE_USER_CLASS_START,
 )
 from pcc.frontends.python.codegen.param_contract_lowering import continue_if_exact_type
 from pcc.frontends.python.codegen.errors import L1CodegenError
@@ -100,6 +103,11 @@ _I1 = ir.IntType(1)
 _I32 = ir.IntType(32)
 _I64 = ir.IntType(64)
 _CSTR = ir.IntType(8).as_pointer()
+# PyObjectHeader.type_tag
+_TYPE_TAG_OFFSET = 8
+# How many classes of ``self`` a method keeps (_branch_on_family), a power of
+# two. Classes that one module makes have successive numbers.
+_KEPT_CLASSES = 8
 _PYOBJ = ir.IntType(8).as_pointer()
 # Builtin bases whose __new__ the run-time super() allocator lookup reaches.
 _RUNTIME_NEW_BASES = frozenset(("builtins.tuple", "builtins.int", "builtins.float", "builtins.complex", "builtins.bytes"))
@@ -346,6 +354,18 @@ def _operands_can_lower_twice(operands) -> bool:
         else:
             return False
     return True
+
+
+def _on_another_object(operation: Expr, receiver: Name) -> Expr:
+    """``operation`` with ``receiver``, of any class, in the place of ``self``."""
+    dynamic = receiver.ty
+    if isinstance(operation, Subscript):
+        return Subscript(span=operation.span, ty=dynamic, obj=receiver, idx=operation.idx)
+    if isinstance(operation, UnaryOp):
+        return UnaryOp(span=operation.span, ty=dynamic, op=operation.op, operand=receiver)
+    if isinstance(operation, Compare):
+        return Compare(span=operation.span, ty=operation.ty, op=operation.op, lhs=receiver, rhs=operation.rhs)
+    return Call(span=operation.span, ty=operation.ty, func=operation.func, args=(receiver,))
 
 
 # How a class statement names the adapter it publishes for a method, by kind.
@@ -957,13 +977,17 @@ class MethodCallExpressionLoweringMixin:
                 found = True
         return provider if found else None
 
+    def _method_may_park(self, owner, name, fd) -> bool:
+        """Whether the method can suspend the virtual thread that calls it."""
+        return (name in getattr(owner, "may_park_methods", set())
+                or owner.name + "." + name in getattr(self, "_vthread_may_park_method_keys", set())
+                or id(fd) in getattr(self, "_vthread_may_park_method_ids", set()))
+
     def _published_method_entry(self, owner, name, fn, fd):
         """The native entry that ``owner``'s function object for the instance
         method ``name`` has when a call may run its body ``fn`` directly
         instead, or None."""
-        if (name in getattr(owner, "may_park_methods", set())
-                or owner.name + "." + name in getattr(self, "_vthread_may_park_method_keys", set())
-                or id(fd) in getattr(self, "_vthread_may_park_method_ids", set())):
+        if self._method_may_park(owner, name, fd):
             return None
         if owner.owning_module and owner.owning_module != self.ast_module.name:
             return self._external_method_adapter(owner, fn, name)
@@ -1237,8 +1261,161 @@ class MethodCallExpressionLoweringMixin:
             )
         return self._emit_checked_method_call(expr, owner, fd, fn, adapter, reassigned)
 
-    def _emit_checked_method_call(self, expr: Call, owner, fd, fn, adapter, any_result=False) -> ir.Value:
+    def _maybe_emit_self_method_call(self, expr: Call, owner, family) -> Optional[ir.Value]:
+        """Call ``owner``'s method on ``self`` once the object is known to be
+        one of ``family``, the class whose subclasses all take that method, or
+        on a ``cls`` that is known to be such a class.
+
+        A function belongs to no class. ``call = Lender.call`` in another
+        class, ``Lender.call(x)`` and ``types.MethodType`` give its body any
+        object, whose own method is meant then. Return None where the direct
+        call needs no look at the object: inside the arm that has looked, and
+        for a method that only a direct call reaches or that can park.
+        """
+        attr = expr.func
+        fn = owner.methods.get(attr.name)
+        fd = self._native_class_method_def(owner, attr.name)
+        if (self._known_receiver == attr.obj.ident or fn is None or fd is None
+                or self._method_keeps_low_level_abi(owner, attr.name)
+                or self._method_may_park(owner, attr.name, fd)):
+            return None
+        kind = owner.method_kinds.get(attr.name, "instance")
+        if (self._live_method_dispatch
+                or not _operands_can_lower_twice(expr.args + tuple(value for _, value in expr.kwargs))):
+            return self._emit_runtime_bound_user_call(
+                expr, owner.name + "." + attr.name, fn,
+                loaded_positional_method=(
+                    kind == "instance" and self._call_loads_positional_method(expr, owner, fd)),
+            )
+        return self._emit_checked_method_call(expr, owner, fd, fn, None, family=family)
+
+    def _maybe_emit_self_operation(self, receiver: Name, owner, name: str, args, operation) -> Optional[ir.Value]:
+        """_maybe_emit_self_method_call for the special method ``name`` that
+        ``operation`` calls on ``self``: ``len(self)``, ``self[key]``, ``-self``.
+
+        Any other object takes the operation itself, as it would without a
+        class hint. None when that is for every object.
+        """
+        fn = owner.methods[name]
+        fd = self._native_class_method_def(owner, name)
+        family = self.current_class
+        if (operation is None or fd is None or family is None or self._live_method_dispatch
+                or self._resolve_method_mro(family.name, name) is not owner
+                or self.class_lowering.method_overridden_by_subclass(family, name)
+                or getattr(self, "_generator_ctx_stack", ())
+                or self._method_may_park(owner, name, fd)
+                or not _operands_can_lower_twice(args)):
+            return None
+        call = Call(
+            span=operation.span, ty=operation.ty,
+            func=Attr(span=operation.span, ty=DynType(name="dyn"), obj=receiver, name=name), args=args)
+        return self._emit_checked_method_call(
+            call, owner, fd, fn, None, family=family, operation=operation)
+
+    def _branch_on_family(self, receiver, family, label) -> tuple:
+        """Ask whether the object in the slot ``receiver``, a ``self``, is an
+        instance of ``family`` or of a subclass. Return the blocks for yes and
+        for no, both without an end.
+
+        Every class has a number that its instances carry and no other object
+        has. The function keeps those that the runtime answered yes for, each
+        at the place its last bits name and one higher, for the places start
+        at zero. So an object of a known class takes two loads and a compare.
+        A number that several classes can share is not kept.
+        """
+        function = self.current_function
+        kept_name = ".self.classes." + function.name
+        kept = self.module.globals.get(kept_name)
+        if kept is None:
+            places = ir.ArrayType(_I64, _KEPT_CLASSES)
+            kept = ir.GlobalVariable(self.module, places, name=kept_name)
+            kept.linkage = "internal"
+            kept.initializer = ir.Constant(places, None)
+        b = self.builder
+
+        def class_number(value):
+            head = b.bitcast(b.gep(value, [ir.Constant(_I64, _TYPE_TAG_OFFSET)]), _I32.as_pointer())
+            return b.zext(b.load(head), _I64, name=self._fresh(label + ".class"))
+
+        def place_of(number):
+            return b.gep(kept, [ir.Constant(_I64, 0), b.and_(number, ir.Constant(_I64, _KEPT_CLASSES - 1))])
+
+        one = ir.Constant(_I64, 1)
+        zero = ir.Constant(_I64, 0)
+        object_bb = function.append_basic_block(self._fresh(label + ".object"))
+        own_bb = function.append_basic_block(self._fresh(label + ".direct"))
+        other_bb = self._append_unlikely_block(label + ".live")
+        ask_bb = self._append_unlikely_block(label + ".ask")
+        family_bb = self._append_unlikely_block(label + ".family")
+        keep_bb = self._append_unlikely_block(label + ".keep")
+        value = b.load(receiver, name=self._fresh(label + ".receiver.value"))
+        b.cbranch(b.icmp_unsigned("==", b.and_(b.ptrtoint(value, _I64), one), zero), object_bb, other_bb)
+        b.position_at_end(object_bb)
+        number = class_number(value)
+        b.cbranch(b.icmp_unsigned("==", b.load(place_of(number)), b.add(number, one)), own_bb, ask_bb)
+        b.position_at_end(ask_bb)
+        answer = b.call(self.runtime["py_isinstance"], [value, b.load(family.global_var)])
+        b.cbranch(b.icmp_unsigned("!=", answer, zero), family_bb, other_bb)
+        b.position_at_end(family_bb)
+        # Read again, so that no run that knows the class saves a register.
+        number = class_number(value)
+        alone = b.icmp_unsigned(
+            "<", b.sub(number, ir.Constant(_I64, PY_TYPE_USER_CLASS_START)),
+            ir.Constant(_I64, PY_TYPE_CEXT_TAG_BASE - PY_TYPE_USER_CLASS_START))
+        b.cbranch(alone, keep_bb, own_bb)
+        b.position_at_end(keep_bb)
+        b.store(b.add(number, one), place_of(number))
+        b.branch(own_bb)
+        return own_bb, other_bb
+
+    def _branch_on_subclass(self, receiver, family, label) -> tuple:
+        """_branch_on_family for a ``cls``: is it ``family`` or a subclass?"""
+        b = self.builder
+        function = self.current_function
+        zero = ir.Constant(_I64, 0)
+        own_bb = function.append_basic_block(self._fresh(label + ".direct"))
+        other_bb = self._append_unlikely_block(label + ".live")
+        ask_bb = self._append_unlikely_block(label + ".ask")
+        object_bb = self._append_unlikely_block(label + ".object")
+        class_bb = self._append_unlikely_block(label + ".class")
+        value = b.load(receiver, name=self._fresh(label + ".receiver.value"))
+        own = b.load(family.global_var)
+        b.cbranch(b.icmp_unsigned("==", value, own), own_bb, ask_bb)
+        b.position_at_end(ask_bb)
+        tagged = b.and_(b.ptrtoint(value, _I64), ir.Constant(_I64, 1))
+        b.cbranch(b.icmp_unsigned("==", tagged, zero), object_bb, other_bb)
+        b.position_at_end(object_bb)
+        head = b.bitcast(b.gep(value, [ir.Constant(_I64, _TYPE_TAG_OFFSET)]), _I32.as_pointer())
+        b.cbranch(b.icmp_unsigned("==", b.load(head), ir.Constant(_I32, PY_TYPE_CLASS)), class_bb, other_bb)
+        b.position_at_end(class_bb)
+        answer = b.call(self.runtime["pcc_class_mro_holds"], [value, own])
+        b.cbranch(b.icmp_unsigned("!=", answer, zero), own_bb, other_bb)
+        return own_bb, other_bb
+
+    def _emit_receiver_direct_call(self, fn, owner, call: Call, receiver: Expr, result_slot) -> ir.Value:
+        """Call the body ``fn`` that ``receiver.name`` is known to be."""
+        name = call.func.name
+        kind = owner.method_kinds.get(name, "instance")
+        if kind == "static":
+            return self._emit_static_method_call(
+                fn, owner, name, call.args, kwargs=call.kwargs, park_expr=call, result_slot=result_slot)
+        value = self._emit_expr(receiver)
+        if kind == "classmethod":
+            if receiver.ident != "cls":
+                value = self.class_lowering.emit_super_start_class(value, False)
+                self._emit_post_call_err_check(getattr(call, "span", None))
+                receiver = None
+        return self._emit_direct_method_call(
+            fn, value, owner, name, call.args, kwargs=call.kwargs, park_expr=call, receiver_expr=receiver)
+
+    def _emit_checked_method_call(self, expr: Call, owner, fd, fn, adapter, any_result=False,
+                                  family=None, operation=None) -> ir.Value:
         """Lower both arms of a call whose operands may be lowered twice.
+
+        The direct arm is for a receiver whose live method has the native
+        entry ``adapter``, or for a ``self`` or ``cls`` that belongs to
+        ``family``. The live arm calls the receiver's own method, or does the
+        ``operation`` that ``expr`` is the method call of.
 
         The receiver is evaluated once. Each arm evaluates the arguments
         itself, after the method is decided, so the direct arm keeps the
@@ -1253,6 +1430,7 @@ class MethodCallExpressionLoweringMixin:
         target = previous if previous is not None else self._ensure_fn_err_exit()
         saved_cpy = self._cpy_operand_cleanup_block
         saved_live = self._live_method_dispatch
+        saved_known = self._known_receiver
         sinks = self._slot_call_result_sinks
         sink = self._slot_call_result_sink(expr)
         scalar_slot = None
@@ -1290,31 +1468,41 @@ class MethodCallExpressionLoweringMixin:
                 func=Attr(span=attr.span, ty=attr.ty, obj=bound, name=attr.name),
                 args=expr.args, kwargs=expr.kwargs, operand_order=expr.operand_order,
             )
-            matches = self.builder.call(
-                self.runtime["py_obj_method_has_native_entry"],
-                [self.builder.load(receiver, name=self._fresh(label + ".receiver.value")),
-                 self._attr_name_ptr(self._slot_attribute_runtime_name(attr)),
-                 self.builder.bitcast(adapter, _CSTR)],
-                name=self._fresh(label + ".entry.match"),
-            )
             function = self.current_function
-            direct_bb = function.append_basic_block(self._fresh(label + ".direct"))
-            live_bb = function.append_basic_block(self._fresh(label + ".live"))
+            if family is None:
+                matches = self.builder.call(
+                    self.runtime["py_obj_method_has_native_entry"],
+                    [self.builder.load(receiver, name=self._fresh(label + ".receiver.value")),
+                     self._attr_name_ptr(self._slot_attribute_runtime_name(attr)),
+                     self.builder.bitcast(adapter, _CSTR)],
+                    name=self._fresh(label + ".entry.match"),
+                )
+                direct_bb = function.append_basic_block(self._fresh(label + ".direct"))
+                live_bb = function.append_basic_block(self._fresh(label + ".live"))
+                self.builder.cbranch(
+                    self.builder.icmp_signed("!=", matches, ir.Constant(_I64, 0)), direct_bb, live_bb,
+                )
+            else:
+                if attr.obj.ident == "cls" and self._cls_is_the_receiving_class(family):
+                    direct_bb, live_bb = self._branch_on_subclass(receiver, family, label)
+                else:
+                    direct_bb, live_bb = self._branch_on_family(receiver, family, label)
             done_bb = function.append_basic_block(self._fresh(label + ".done"))
-            self.builder.cbranch(
-                self.builder.icmp_signed("!=", matches, ir.Constant(_I64, 0)), direct_bb, live_bb,
-            )
 
             self.builder.position_at_end(direct_bb)
             published = False
             if scalar_slot is None:
                 sinks.append((call, output, False))
+            # The calls on it in this arm's arguments need no second look.
+            if family is not None:
+                self._known_receiver = attr.obj.ident
             try:
-                raw = self._emit_direct_method_call(
-                    fn, self._emit_expr(bound), owner, attr.name, expr.args,
-                    kwargs=expr.kwargs, park_expr=call, receiver_expr=bound,
+                raw = self._emit_receiver_direct_call(
+                    fn, owner, call, bound if family is None else attr.obj,
+                    output if scalar_slot is None else None,
                 )
             finally:
+                self._known_receiver = saved_known
                 if scalar_slot is None:
                     published = sinks.pop()[2]
             if scalar_slot is not None:
@@ -1342,6 +1530,7 @@ class MethodCallExpressionLoweringMixin:
             try:
                 raw = self._emit_runtime_bound_user_call(
                     call, label + ".live", fn, method_receiver=receiver,
+                    operation=None if operation is None else _on_another_object(operation, bound),
                 )
             finally:
                 self._live_method_dispatch = saved_live
@@ -1370,7 +1559,7 @@ class MethodCallExpressionLoweringMixin:
             return self.builder.load(scalar_slot, name=self._fresh(label + ".value"))
         if sink is not None:
             return self.builder.load(output, name=self._fresh(label + ".output"))
-        return self._take_slot_call_root(output, source_expr=expr)
+        return self._take_slot_call_root(output, source_expr=expr if operation is None else operation)
 
     def _maybe_emit_guarded_external_void_method(self, expr, info, fd, fn, kind, provider):
         """Use a direct void ABI only for the method the live receiver loaded.
@@ -2402,6 +2591,12 @@ class MethodCallExpressionLoweringMixin:
                     return self._emit_closure_method_call(
                         attr.obj, attr.name, expr.args, expr.kwargs, expr.span, expr,
                     )
+                # Every subclass of either class takes this method.
+                shared = self._resolve_method_mro(current_class.name, attr.name) is method_info
+                checked = self._maybe_emit_self_method_call(
+                    expr, method_info, current_class if shared else receiver_info)
+                if checked is not None:
+                    return checked
                 kind = method_info.method_kinds.get(attr.name, "instance")
                 if kind == "static":
                     # ``self.static_method(args)`` — Python lets you
@@ -2492,6 +2687,9 @@ class MethodCallExpressionLoweringMixin:
                         expr.span,
                         call_expr=expr,
                     )
+                checked = self._maybe_emit_self_method_call(expr, method_info, current_class)
+                if checked is not None:
+                    return checked
                 method_fn = method_info.methods[attr.name]
                 if kind == "static":
                     return self._emit_static_method_call(

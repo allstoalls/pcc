@@ -438,7 +438,7 @@ class BuiltinTypeAttrLoweringMixin:
             if (method.name in self._manual_pointer_abi_functions
                     or declared is not None and isinstance(declared.return_ty, RawPointerType)):
                 raise L1CodegenError("raw-pointer method ABI cannot publish into a managed operand root")
-        dunder = self._try_dispatch_dunder_unary(arg, "__len__", ())
+        dunder = self._try_dispatch_dunder_unary(arg, "__len__", (), operation=expr)
         if dunder is not None:
             if isinstance(dunder.type, ir.PointerType):
                 # The method answers an object: len() accepts an index that

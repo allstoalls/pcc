@@ -700,7 +700,7 @@ class CompareMembershipLoweringMixin:
             ):
                 cmp_dunder = None
         if cmp_dunder is not None:
-            dunder = self._try_dispatch_dunder_unary(expr.lhs, cmp_dunder, (expr.rhs,))
+            dunder = self._try_dispatch_dunder_unary(expr.lhs, cmp_dunder, (expr.rhs,), operation=expr)
             if dunder is not None:
                 if self._ir_type_matches(dunder.type, _I1):
                     return dunder

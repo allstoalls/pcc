@@ -139,6 +139,9 @@ class Layer1InitMixin:
         self._declared_method_adapters: dict[str, tuple] = {}
         # Set while the live arm of a checked call is lowered.
         self._live_method_dispatch = False
+        # ``self`` or ``cls`` while a call is lowered where that name is known
+        # to hold an object of the class that the method was written in.
+        self._known_receiver = ""
         # The ``cls(...)`` call lowered where ``cls`` is the lexical class.
         self._exact_class_call = None
         self._manual_pointer_abi_functions: set[str] = set()

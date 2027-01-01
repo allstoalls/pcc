@@ -463,21 +463,26 @@ class MethodCallLoweringMixin:
         arg_exprs: tuple[Expr, ...],
         kwargs: tuple = (),
         park_expr: Optional[Call] = None,
+        result_slot=None,
     ) -> ir.Value:
         """Lower ``ClassName.staticmethod(args)`` without any receiver
-        and with argument coercion honouring declared annotations."""
-        if self.class_lowering.method_name_is_closure(info, method_name):
-            return self.class_lowering.emit_definition_default_method_call(
-                method_fn, None, info, method_name, arg_exprs, kwargs, static=True
-            )
+        and with argument coercion honouring declared annotations.
+
+        An object result goes to ``result_slot``, where there is one.
+        """
         ast_fd = self.class_lowering._find_method_def(info.name, method_name)
         declared = _method_formals(ast_fd, 0)
-        if self.class_lowering.has_definition_defaults(info, method_name) and (
-            kwargs or ast_fd is None or len(arg_exprs) < len(declared)
+        if self.class_lowering.method_name_is_closure(info, method_name) or (
+            self.class_lowering.has_definition_defaults(info, method_name) and (
+                kwargs or ast_fd is None or len(arg_exprs) < len(declared))
         ):
-            return self.class_lowering.emit_definition_default_method_call(
+            value = self.class_lowering.emit_definition_default_method_call(
                 method_fn, None, info, method_name, arg_exprs, kwargs, static=True
             )
+            if result_slot is not None and isinstance(value.type, ir.PointerType):
+                self._publish_slot_call_owned(result_slot, value, label="static method call")
+                return self.builder.load(result_slot, name=self._fresh("static.method.result"))
+            return value
         # Always resolve kwargs + fill defaults so trailing params
         # with defaults land even when the call omitted them.
         if ast_fd is not None:
@@ -535,6 +540,7 @@ class MethodCallLoweringMixin:
             root_result=ast_fd is not None and self._is_object(ast_fd.return_ty),
             aggregate_result_ty=None if ast_fd is None else ast_fd.return_ty,
             pinned_arg_temps=_method_pinned_arg_cleanup(arg_provenance),
+            result_slot=None if method_may_park else result_slot,
         )
         if method_may_park:
             if park_expr is None:

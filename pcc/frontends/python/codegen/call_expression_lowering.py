@@ -1146,16 +1146,24 @@ class CallExpressionLoweringMixin:
             (ir.Constant(_I64, BUILTIN_CLASS_KINDS["range"]),), "range",
         )
 
-    def _emit_runtime_bound_user_call(self, expr: Call, name: str, fn, return_type=None, *, loaded_positional_method=False, method_receiver=None) -> ir.Value:
+    def _emit_runtime_bound_user_call(self, expr: Call, name: str, fn, return_type=None, *, loaded_positional_method=False, method_receiver=None,
+                                      operation=None) -> ir.Value:
         """Bind once from the original Call, retaining the direct return ABI.
 
         ``method_receiver`` is the rooted receiver of a method call that takes
         the ordinary attribute call, as one on an unannotated receiver does.
+        ``operation`` is done instead of the call, where there is one.
 
         The callable found at run time can return any object. Where the
         native body returns a machine number, another type raises TypeError.
         """
         def emit_object(label):
+            if operation is not None:
+                value = self._take_slot_call_root(self._emit_slot_call_operand(operation, label))
+                sink = self._slot_call_result_sink(expr)
+                if sink is not None:
+                    self._publish_slot_call_owned(sink, value, label="operation on self")
+                return value
             if method_receiver is not None:
                 return self._emit_slot_method_call(expr, label, receiver_slot=method_receiver)
             return self._emit_slot_call_object(expr, label, loaded_positional_method=loaded_positional_method)
