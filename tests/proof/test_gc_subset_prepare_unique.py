@@ -32,7 +32,7 @@ def test_subset_prepare_rejects_changed_admission(tmp_path, old, new):
 def test_independent_subset_prepare(tmp_path):
     cert = tmp_path / "subset-prepare.cert"
     for command in (
-        ["-m", "pcc.proof", "export", str(cert), str(PROOF / "gc_subset_prepare_unique.py"), str(PROOF / "gc_subset_prepare_bounds.py")],
+        ["-m", "pcc.proof", "export", str(cert), str(PROOF / "gc_actual_subset_mark.py"), str(PROOF / "gc_subset_source_flags.py"), str(PROOF / "gc_subset_prepare_bounds.py")],
         ["-m", "pcc.proof.recheck", str(cert)],
     ):
         result = subprocess.run([sys.executable, *command], capture_output=True, text=True, timeout=1800)
