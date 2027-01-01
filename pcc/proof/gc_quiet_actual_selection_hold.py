@@ -5,6 +5,7 @@ the exact flag/hold loop builds its Answered result. The observed
 post-hold memory is identified with that execution, then the physical
 quiet count frame feeds the composed retirement. The late quiet
 preparation and complete actual source history are still witnesses.
+Root-slot liveness follows from each counted, borrowed, or static protection.
 """
 from __future__ import annotations
 from pcc.proof.runtime import Nat,Bool,Fn,Pi,Int,nonneg,suc
@@ -37,9 +38,10 @@ from pcc.proof.gc_disposal_quiet_hold_exact import quiet_from_actual_raised_coun
 
 from pcc.proof.gc_selected_footprints import Selection,selected_address_freshness
 from pcc.proof.gc_single_backing_global_freshness import Footprint,Footprints
-from pcc.proof.gc_source_mutator_history import SourceHistory
+from pcc.proof.gc_source_mutator_history import SourceHistory,source_sound
 from pcc.proof.gc_snapshot_root_refresh import observed_roots_snapshot
-from pcc.proof.gc_actual_root_roster_live import SlotsLive,GroupsLive,FramesLive,roster_live
+from pcc.proof.gc_actual_root_roster_live import roster_live
+from pcc.proof.gc_root_owner_witnesses import RootSlots,RootGroups,RootFrames,protected_slots,protected_groups,protected_frames
 from pcc.proof.collector_runtime import Roots,is_root
 
 
@@ -105,9 +107,9 @@ def quiet_from_actual_selection_and_hold(d:Deal,us:List[Nat],whole:List[Edge],
         space:Room(d.j.bag,0,length(as_batch(us)),d.j.s.base),
         start:Heap,h:Heap,history:SourceHistory[start,h],starting:Sound[start],
         root_roster:Roots,root_flags:Fn[Nat,Flags],
-        pins:SlotsLive(h.live,root_roster.pins),stack:FramesLive(h.live,root_roster.stack),
-        frames:GroupsLive(h.live,root_roster.frames),waiting:GroupsLive(h.live,root_roster.waiting),
-        handles:SlotsLive(h.live,root_roster.handles),
+        pins:RootSlots[h,root_roster.pins],stack:RootFrames[h,root_roster.stack],
+        frames:RootGroups[h,root_roster.frames],waiting:RootGroups[h,root_roster.waiting],
+        handles:RootSlots[h,root_roster.handles],
         same_counts:Pi[Nat,lambda v:Eq[d.counts(v),h.counts(v)]],
         same_lives:Pi[Nat,lambda v:Eq[d.live(v),h.live(v)]],
         same_incoming:Pi[Nat,lambda v:Eq[into(snapshot_edges(fresh_deal(d,us,whole,reads)),v),into(h.edges,v)]],
@@ -143,10 +145,17 @@ def quiet_from_actual_selection_and_hold(d:Deal,us:List[Nat],whole:List[Edge],
         verdict.g,old_counts,chosen.row,hold_apart,desk_node,desk_thing,hold_states,hold_counts,hold_known,hold_owners,quiet_asked)
     same=common_hold_image(chosen.after,hold.after,post_hold,flag_hold_source(hold_site,chosen.after,d.j.desk,d.j.start,
         length(as_batch(us)),hold_spare+suc(length(as_batch(us)))),hold.ended,actual_hold_end)
+    prior=source_sound(start,h,history,starting)
+    live_pins=protected_slots(h,root_roster.pins,prior,pins)
+    live_stack=protected_frames(h,root_roster.stack,prior,stack)
+    live_frames=protected_groups(h,root_roster.frames,prior,frames)
+    live_waiting=protected_groups(h,root_roster.waiting,prior,waiting)
+    live_handles=protected_slots(h,root_roster.handles,prior,handles)
     return quiet_from_actual_mark_and_hold(d,us,whole,reads,apart,states,counted,words,no_tag_slot,subset,row,unique,
         known,owners,coverage,roles,roster,raw_owner,selected_footprints,footprints,clear_spot,clear_end,targets,
         whole_roster,tracked_roster,selected_exact,desk_node,bag_node,desk_thing,bag_thing,desk_spot,bag_spot,two,room,space,
-        start,h,history,starting,root_roster,root_flags,pins,stack,frames,waiting,handles,same_counts,same_lives,same_incoming,
+        start,h,history,starting,root_roster,root_flags,live_pins,live_stack,live_frames,live_waiting,live_handles,
+        same_counts,same_lives,same_incoming,
         same_holds,same_roots,edge_map,base_tags,old_counts,old_final,marker_initial,marker_fuel,marker_base,verdict,same_marks,
         hold_site,over(lambda f:held(f),over(lambda f:armed(f),verdict.g,as_batch(us)),as_batch(us)),
         hold_spare+suc(length(as_batch(us))),hold,lambda _:Refl(),
