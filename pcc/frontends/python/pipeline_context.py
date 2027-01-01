@@ -1205,6 +1205,7 @@ def build_closed_world_context(
             base_names = []
             base_origins = []
             subscripted_bases = []
+            value_base = False
             for base_index, base in enumerate(stmt_bases):
                 base_count = len(base_names)
                 # A class of the program that the statement subscripts.
@@ -1227,6 +1228,8 @@ def build_closed_world_context(
                     qualified_base = qualified_class_base_name(base, ast_body, stmt, mod_name, src)
                     if qualified_base:
                         base_names.append(qualified_base)
+                elif not _closed_world_is_node(base, _Name):
+                    value_base = True
                 if subscripted:
                     subscripted_bases.extend(base_names[base_count:])
             if mod_name == "pcc.frontends.python.py_ast":
@@ -1310,6 +1313,9 @@ def build_closed_world_context(
                 exports[stmt_name]["inherited_metaclass"] = True
             if subscripted_bases:
                 exports[stmt_name]["subscripted_bases"] = tuple(subscripted_bases)
+            if value_base:
+                # Only running the statement gives one of the bases.
+                exports[stmt_name]["value_base"] = True
             attribute_names = class_attribute_names(stmt_name, stmt_body)
             if attribute_names:
                 exports[stmt_name][CLASS_ATTRIBUTE_NAMES] = attribute_names

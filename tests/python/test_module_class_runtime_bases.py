@@ -345,9 +345,11 @@ def _assert_runtime_class_protocol(text, count, *, namespace_keys=()):
                         if prepared[0] < index < final_at and target == namespace}
             assert {"__module__", "__qualname__", *namespace_keys} <= bindings.keys()
             if "__slots__" in namespace_keys:
-                # The declared tuple, not just the key, is provided as an
-                # owned namespace value that type.__new__ will inspect.
-                assert re.search(r"call i64 [^\n]*@py_tuple_from_owned_roots\([^\n]*i64 1, ptr " + re.escape(bindings["__slots__"]) + r"\)", "\n".join(lines[prepared[0]:final_at]))
+                # The declared tuple, not just the key, is the namespace value
+                # that type.__new__ will inspect: a literal of the program.
+                stored = re.search(r"store ptr (@\.pytuple\.obj\.\d+), ptr " + re.escape(bindings["__slots__"]) + r"$",
+                                   "\n".join(lines[prepared[0]:final_at]), re.M)
+                assert stored and re.search("^" + re.escape(stored.group(1)) + r" = internal global [^\n]*\[1 x ptr\]", text, re.M)
     assert checked == count
 
 

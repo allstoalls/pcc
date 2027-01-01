@@ -366,8 +366,9 @@ def _flatten_closed_world_class_export_fields(native_exports) -> None:
         protocol_metaclass = bool(info.get("protocol_metaclass", False))
         base_inits = []
         # A class whose own __class_getitem__ answers ``Base[int]`` is no base
-        # of that statement: what the hook returns is, known when it runs.
-        custom_subscription = False
+        # of that statement: what the hook returns is, known when it runs. A
+        # base that is a value may have such a hook.
+        custom_subscription = bool(info.pop("value_base", False))
         for method in info.get("methods", ()):
             if method["name"] == "__class_getitem__" and owning_module not in ("typing", "_typing"):
                 custom_subscription = True
