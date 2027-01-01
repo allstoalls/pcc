@@ -15,7 +15,7 @@ def test_current_callback_post_release_source():
 
 def test_independent_actual_callback_post_release(tmp_path):
     certificate = tmp_path / "actual-callback-post-release.cert"
-    for command in (["-m", "pcc.proof", "export", str(certificate), str(PROOF / "gc_actual_callback_post_release.py")],
+    for command in (["-m", "pcc.proof", "export", str(certificate), str(PROOF / "gc_actual_callback_post_release.py"), str(PROOF / "gc_disposal_pre_release.py")],
                     ["-m", "pcc.proof.recheck", str(certificate)]):
         result = subprocess.run([sys.executable, *command], capture_output=True, text=True, timeout=1800)
         assert result.returncode == 0, (result.stdout, result.stderr)
