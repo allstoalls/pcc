@@ -41,6 +41,7 @@ for value in ((3, 4), (3, 4.0), [3, 4], (3,), (3, 4, 5), (4, 3), None, 3):
 print(default(), default((3,), b=(4,)), star(), grown(), items())
 g = gen()
 print(next(g), next(g), g.send((3, 4)), "%s-%s" % (1, "b"), "%s" % ((1, 2),), "alpha".startswith(("be", "al")))
+gc.collect()  # CPython stops tracking such a tuple at the first collection that sees it
 print(Pair().m(), Pair.__slots__, isinstance(1, (int, str)), gc.is_tracked(pair()))
 def work():
     for _ in range(20000):
