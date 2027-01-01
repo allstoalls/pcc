@@ -624,7 +624,7 @@ the expansion by the identity function when `f` is a free variable.
 and the two answers of `infer` at zero fuel. It also constructs the
 typing derivation for the accepted application.
 
-### Record equality at a fixed declaration
+### Record equality at a fixed instance
 
 The smallest witness needs one field and one neutral value. For
 `r : Box` with a number field `x`, the machine compares `r` equal to
@@ -663,6 +663,52 @@ of r or a box containing zero. The kernel test uses the native declaration
 and projection syntax. Both accept the reconstruction and refuse the
 changed index. The general `apply_equal` proof retains a result type
 that depends on q.
+
+### From a record declaration to its projections
+
+A well-typed reader alone cannot establish that a family is a record.
+For a recursive constructor `roll : R -> R`, the identity function on R
+has the reader's type. The family still fails record qualification.
+`rules_record_decl_gap.py` checks this distinction. For a genuine
+record with a field A that is a type and a field x of type A, the type
+of `r.x` is `r.A`. It can be derived before r has a constructor value.
+
+The kernel uses two more checked programs.
+
+- `rules_record_eligible.py` decides the exact shape condition and
+  absence of self references in the normalized binder domains.
+  `Kernel._is_record` supplies the group and constructor counts and the
+  occurrences from quotation. The constructor result is excluded.
+- `rules_record_prefix.py` opens the constructor at the chosen universe
+  levels using the family's arguments and then the earlier projections.
+  For field i, the traversal reads exactly projections 0 through i - 1.
+  Its trace determines a unique result. Changing any field starting at
+  i leaves that result unchanged. The kernel supplies closure application
+  and domain extraction. The certificate reader remains independent.
+
+In the core model, `rules_record_occurrence.py` locates the family name
+under each successive binder. Its absence in a normal domain is equivalent
+to independence under substitutions differing only at that name.
+`rules_record_projection.py` instantiates the kernel traversal with
+substitutions and proves that each selected value has the computed type.
+`rules_record_open.py` obtains the projections from the declaration's
+variables. `rules_record_specialize.py` proves that actual parameters
+retain their order and cannot capture the new field variables.
+
+`rules_record_declaration.py` builds the parameterized header, checks
+field universes, decides eligibility at the computed height and types the
+projections and reconstruction at legal arguments. `rules_record_values.py`
+checks constructor fields at that instance. Reassembling all projections
+recovers every checked row. The field decision compares such rows with
+the fresh record. Tests use a four-field family with two parameters,
+including a family-valued parameter and a field that is itself a type.
+
+The model handles a declaration at a chosen level instance. It uses
+the record shape with a single constructor returning the family at
+its declared parameters. The live kernel still checks general inductive
+headers and positivity, instantiates symbolic levels and quotes values.
+The proofs concern the programs and rules above. Tests compare their
+interfaces with the kernel on concrete declarations.
 
 ### A condition inside a function can be used in its proof
 
