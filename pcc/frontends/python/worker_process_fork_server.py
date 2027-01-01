@@ -8,6 +8,9 @@ compiles nothing and forks one child per worker. A child so begins with the stat
 its imports, in its own process group and with the caller's environment,
 working directory and standard files. The server ends with its coordinator.
 
+Each of many workers would also decode the exports of the modules that its own
+module sees, up to thousands. The server does that once (``share_exports``).
+
 Only the unguarded POSIX CPython host comes here. The guard of a Stage1 build
 identifies a worker as a direct child of its coordinator and by its command
 line, so that build keeps starting interpreters. ``PCC_HOST_FORK_WORKERS=0``
@@ -31,6 +34,7 @@ from pcc.frontends.python.worker_process_template import GUARD_ENV, WORKER_ENV, 
 
 _PACKAGE_PARENT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 _server = None
+_exports = ""
 
 
 def compiler_environment(env):
@@ -100,7 +104,7 @@ class _Server:
 
     def start(self, argv, env):
         """A worker running ``argv``; OSError when the server cannot fork it."""
-        request = json.dumps({"argv": argv, "env": env, "cwd": os.getcwd()}).encode()
+        request = json.dumps({"argv": argv, "env": env, "cwd": os.getcwd(), "exports": _exports}).encode()
         message = len(request).to_bytes(4, "big") + request
         sent = socket.send_fds(self._socket, [message], (0, 1, 2))
         self._socket.sendall(message[sent:])
@@ -193,6 +197,13 @@ def start_server():
             _server = _Server(sys.executable, _shared_env(env))
         except (OSError, ValueError):
             pass  # The first worker tries again.
+
+
+def share_exports(path):
+    """Let the workers from now on find this exports file decoded. The path ""
+    ends that and gives the memory back."""
+    global _exports
+    _exports = path
 
 
 def fork_worker(argv, env):
@@ -346,6 +357,23 @@ def _import_compiler():
         import pcc.backend.self_backend_aarch64_darwin_branch_protection
 
 
+def _share_exports(path):
+    """Decode an exports file for the workers. They read a file themselves
+    that this cannot decode, and say what is wrong with it."""
+    from pcc.frontends.python.pipeline_exports import share_native_exports
+
+    gc.unfreeze()
+    gc.disable()  # It would visit the growing table again and again.
+    try:
+        share_native_exports(path)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        share_native_exports("")
+    finally:
+        gc.enable()
+    gc.collect()
+    gc.freeze()
+
+
 def serve(connection):
     _import_compiler()
     # A collection in a worker need not visit what the imports made.
@@ -359,6 +387,7 @@ def serve(connection):
     signal.signal(signal.SIGINT, signal.SIG_IGN)  # The coordinator decides.
     signal.set_wakeup_fd(wakeup)
     workers = set()
+    exports = ""
     try:
         while True:
             ready = select.select([connection, wake], [], [])[0]
@@ -376,6 +405,10 @@ def serve(connection):
             if received is None:
                 return
             request, files = received
+            if request["exports"] != exports:
+                exports = request["exports"]
+                _share_exports(exports)
+                resident = " " + str(_resident_bytes()) + "\n"
             try:
                 pid = os.fork()
             except OSError as error:

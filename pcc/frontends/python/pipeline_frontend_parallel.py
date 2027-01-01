@@ -1283,6 +1283,11 @@ def _packed_module_charges(worker_prefix, src_paths, chunks, ast_dir, exports_pa
     return charges
 
 
+# Fewer workers decode the exports that they need sooner than one process
+# decodes those of every module.
+_SHARED_EXPORTS_WORKERS = 32
+
+
 def _run_regular_codegen_worker_pools(
     commands, oversized_count, serial_count, safe_jobs, run_worker_commands,
     profile, profile_begin, profile_end, *, packed=False, auto_jobs=0, regular_charges=(),
@@ -1767,7 +1772,7 @@ def compile_parallel_uncached(
         "multi_frontend_worker_concurrency",
         export_safe_jobs if native_owned_lanes else jobs,
     )
-    from pcc.frontends.python.worker_process_pool import ResourceObservationScope
+    from pcc.frontends.python.worker_process_pool import ResourceObservationScope, share_exports_with_host_workers
 
     with work_directory("pcc_frontends_python_workers_") as tmp, ResourceObservationScope(tmp):
         ir_dir = artifact_dir if artifact_dir else os.path.join(tmp, "ir")
@@ -2267,12 +2272,17 @@ def compile_parallel_uncached(
                     regular_charges = _packed_module_charges(
                         worker_prefix, src_paths, safe_chunks, ast_dir, exports_path,
                     )
-                width = _run_regular_codegen_worker_pools(
-                    commands, oversized_chunk_count, serial_codegen_count,
-                    safe_jobs, run_worker_commands, profile, profile_begin, profile_end,
-                    packed=packed, auto_jobs=jobs if native_auto_source_lanes else 0,
-                    regular_charges=regular_charges,
-                )
+                if len(commands) >= _SHARED_EXPORTS_WORKERS:
+                    share_exports_with_host_workers(exports_path)
+                try:
+                    width = _run_regular_codegen_worker_pools(
+                        commands, oversized_chunk_count, serial_codegen_count,
+                        safe_jobs, run_worker_commands, profile, profile_begin, profile_end,
+                        packed=packed, auto_jobs=jobs if native_auto_source_lanes else 0,
+                        regular_charges=regular_charges,
+                    )
+                finally:
+                    share_exports_with_host_workers("")
                 if width:
                     profile_counter(profile, "multi_frontend_codegen_weighted_jobs", width)
             profile_end(

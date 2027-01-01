@@ -42,6 +42,7 @@ json.dump({
     "loaded": sorted(name for name in sys.modules if name.startswith("pcc.")),
     "files": [fd for fd in range(3, 20) if os.path.exists("/dev/fd/%d" % fd)],
     "interrupt": signal.getsignal(signal.SIGINT) is signal.default_int_handler,
+    "exports": getattr(sys.modules.get("pcc.frontends.python.pipeline_exports"), "shared", []),
 }, open(output + ".tmp", "w"))
 os.replace(output + ".tmp", output)
 atexit.register(lambda: print("at exit", what))
@@ -222,6 +223,24 @@ def test_a_server_started_early_serves_the_first_worker(package, tmp_path, monke
     monkeypatch.setenv("PCC_FORK_OTHER", "1")
     assert fork_server.fork_worker(command("ok", tmp_path / "b"), dict(os.environ)).wait(timeout=20) == 0
     assert fork_server._server is not server
+
+
+def test_the_server_decodes_an_exports_file_once_for_its_workers(package, tmp_path):
+    package = tmp_path / "root/pcc/frontends/python/pipeline_exports.py"
+    package.write_text("shared = []\ndef share_native_exports(path):\n    shared.append(path)\n"
+                       "    if path == 'bad':\n        raise ValueError(path)\n")
+    seen = []
+    try:
+        for index, path in enumerate(("", "one", "one", "", "bad", "bad", "two")):
+            fork_server.share_exports(path)
+            output = tmp_path / ("worker%d" % index)
+            assert fork_server.fork_worker(command("ok", output), dict(os.environ)).wait(timeout=20) == 0
+            seen.append(report(output)["exports"])
+    finally:
+        fork_server.share_exports("")
+    asked = [[], ["one"], ["one"], ["one", ""]]
+    asked += [asked[-1] + ["bad", ""]] * 2
+    assert seen == asked + [asked[-1] + ["two"]]
 
 
 def test_an_unused_server_ends_during_its_imports(package):

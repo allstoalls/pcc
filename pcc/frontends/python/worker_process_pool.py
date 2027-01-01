@@ -155,6 +155,16 @@ def _host_fork_server_bytes():
     return 0
 
 
+def share_exports_with_host_workers(path: str) -> None:
+    """Have host workers find an exports file decoded; none for the path ""."""
+    import sys as execution_runtime
+    if execution_runtime.implementation.name != "pcc":
+        if sys.platform != "win32":
+            from pcc.frontends.python.worker_process_fork_server import share_exports
+
+            share_exports(path)
+
+
 def _poll_resource_worker(pid):
     if sys.implementation.name == "pcc":
         if pid in _NATIVE_COMPLETED_WORKERS:
