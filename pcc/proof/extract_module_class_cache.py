@@ -10,12 +10,13 @@ from pcc.proof.extract_root_transfer import normalized, validate_bindings
 ROOT=Path(extract.RUNTIME)
 PINS={
  "py_compiled_module_runtime.py":{
-  "_module_class_publish":"77abde24ccf5655c8004df6592c35d979311f6c5248bec215b90bf8a9f48187c",
-  "pcc_runtime_module_class":"29525ee30439e6a57e133db2201ba543385ee9a0ed9046cf0ab2dc218affbaa9",
+  "_module_class_publish":"7e381e706d814f0928c17b1edf2ad3791f4802f84b7797d0f38b33ddc1daf5a5",
+  "pcc_runtime_module_class":"ca54cbb2c7ff902f014119af7d5d4c101a5fcadc48a29ac1d6ffb3c415da24cd",
  },
  "py_class_create.py":{
-  "py_class_new":"54f6a571a813d0749b2249e64b599630dc9f0d9a565604627604b8c6d03f0291",
-  "py_class_new_builtin":"fd7aae9f12259acb57b86d7987a1747afa9f4810edfb8492fe4023f773add336",
+  "py_class_new":"8c4fca6285a8316546070f35d3f25a11b63edc4fb536d064a87b6d41a6a9d337", "_class_new_body":"392568ca0d22914e6b9498c78498a11680e2fc9762143c1ae90df48e5e6e3e6d",
+  "pcc_class_new_cache_candidate":"7685e76710cf808bbacdb6a443138cfda9875f9adca8a8c48c21cbf9f16b21b8",
+  "pcc_class_publish_cache_candidate":"5a4994cb9426982d632b90588e07390df1d2885cdb1ca693e16693ca9506c3d6",
   "_class_construct_finish":"88cf969ecb68b408c0b06f1902bf50a115bef0822bf189b7d701eeab0e3dfae5",
   "_class_list_add":"6b27832a352d22b2f747e5f59417287007f86499a17efae25ecb9041b45a6394",
   "_class_list_remove":"b8c9dc1910dc98f77b5f38a391e7a2c43bb6d6856a83dfd3ba3dbe9f6242dc56",
@@ -63,11 +64,12 @@ def translate(root=ROOT):
             counts[path.name]=readers
     if counts!=READERS:
         raise ValueError("unexpected module class readers")
-    return '''"""Projection for strong-CAS publication of a completed immortal class.
+    return '''"""Projection for graph-locked release publication of a completed immortal class.
 
-Construction returns one unpublished owner; no external candidate escapes.
-A successful compare-exchange transfers that owner to the permanent cache;
-a failed candidate clears immortality and releases the frame owner.
+Construction returns one mortal, unlisted, untracked owner. A winner
+registers the class and becomes immortal under the graph lock, transfers
+its owner to the release-published cache. A losing candidate remains
+mortal and releases its frame owner.
 Readers acquire the same non-replaced word. These are scoped lifetime
 and atomic-operation premises, not a proof of every class operation.
 """

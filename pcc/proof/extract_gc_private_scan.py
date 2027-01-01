@@ -108,7 +108,7 @@ PINS={'py_gen.py': {'_frame_list_raw': '6a0ed38f702f0ff855b5363a85e0205be75f0a0c
                                   'py_class_set_metaclass': '237b04e97023d1107b19344fc30cb42461efec3c5f4344458859b0e279783002',
                                   'py_class_add_method': '0106c6f747e21a97d8c5dadbbadecd6ae94e4ce5059686e5f512bf52ae488774',
                                   'py_class_setattr': '60524516e15ea2269437a21437dab04c2a61690128d7c1686d19b3a393c63a96'},
- 'py_class_create.py': {'py_class_new': '54f6a571a813d0749b2249e64b599630dc9f0d9a565604627604b8c6d03f0291'},
+ 'py_class_create.py': {'py_class_new': '8c4fca6285a8316546070f35d3f25a11b63edc4fb536d064a87b6d41a6a9d337', '_class_new_body': '392568ca0d22914e6b9498c78498a11680e2fc9762143c1ae90df48e5e6e3e6d'},
  'py_tuple.py': {'py_tuple_new': '1a4fc3f030e19a837042e34a3f3ee9640d64761297fd098a6d230a91960467ef',
                                   'py_tuple_set_item': 'e6b5e8fce6769de618ab4c1cab940e97390c66a2d24b2afda169bfc91cf7a491',
                                   'py_tuple_from_owned_roots': '5a37865770509d87ac0e3d7fff0a4b6b7032ca38511fe124c26c2b5673dfc949',

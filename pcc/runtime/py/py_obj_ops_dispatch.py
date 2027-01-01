@@ -6566,7 +6566,7 @@ def _member_owner(function):
             cls = py_iter_adapter_type(8)  # range
             py_decref(cls)
             if pcc_class_owns_function(cls, function) == 0:
-                cls = pcc_gc_load_ptr(null(), global_addr("py_frame_class_cache"))
+                cls = int_to_ptr(atomic_load_i64(global_addr("py_frame_class_cache"), 0, "acquire"))
                 if ptr_is_null(cls) != 0 or pcc_class_owns_function(cls, function) == 0:
                     return null()
         return cls

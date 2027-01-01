@@ -1293,6 +1293,10 @@ def _class_mro_holds(cls, base) -> int:
 
 @c_abi_export("py_class_new")
 def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
+    return _class_new_body(name, bases, n_bases, field_names, n_fields, 0)
+
+
+def _class_new_body(name, bases, n_bases: int, field_names, n_fields: int, private: int):
     # Fixed frames reuse ordinary tuple/slot contracts; class and MergeSeq
     # public layouts are unchanged. Inputs remain borrowed until copied.
     # The -1 form requests the generic layout without a compact tag.
@@ -1570,13 +1574,38 @@ def py_class_new(name, bases, n_bases: int, field_names, n_fields: int):
     pcc_gc_store_root(doc_slot, global_load_ptr("py_None"))
     if py_class_write_namespace_slots(roots, cstr("__doc__"), doc_slot, 0) != 0:
         return _class_construct_finish(roots, borrowed, 0)
-    if _class_list_add(pcc_gc_load_ptr(null(), roots)) != 0:
-        py_raise_owned(py_exc_new(19, cstr("class list allocation failed")))
-        return _class_construct_finish(roots, borrowed, 0)
-    # A class is a collectable container, as a CPython heap type is: its
-    # namespace usually refers back to it (methods, __class__ cells).
-    py_gc_track(pcc_gc_load_ptr(null(), roots))
+    if private == 0:
+        if _class_list_add(pcc_gc_load_ptr(null(), roots)) != 0:
+            py_raise_owned(py_exc_new(19, cstr("class list allocation failed")))
+            return _class_construct_finish(roots, borrowed, 0)
+        # Normal classes are discoverable and collectable. Cache candidates
+        # instead stay mortal, unlisted and untracked until a winner is chosen.
+        py_gc_track(pcc_gc_load_ptr(null(), roots))
     return _class_construct_finish(roots, borrowed, 1)
+
+
+@c_abi_export("pcc_class_new_cache_candidate")
+def pcc_class_new_cache_candidate(name, bases, n_bases: int, field_names, n_fields: int):
+    # Fieldless bootstrap errors must remain constructible if the compact
+    # class-tag pool is exhausted, as with py_class_new_builtin.
+    if n_fields == 0:
+        counter: int = atomic_load_i32(global_addr("py_next_user_tag"), 0, "relaxed")
+        if counter < PY_TYPE_USER_CLASS_START or counter >= PY_TYPE_CEXT_TAG_BASE:
+            n_fields = -1
+    return _class_new_body(name, bases, n_bases, field_names, n_fields, 1)
+
+
+@c_abi_export("pcc_class_publish_cache_candidate")
+def pcc_class_publish_cache_candidate(cls) -> int:
+    # Caller holds the graph lock from observing an empty cache through
+    # publishing the winning pointer. Class-list readers use that same
+    # lock. No failing candidate enters the public class list.
+    if _class_list_add(cls) != 0:
+        return -1
+    # The candidate was never tracked. It becomes permanent only after
+    # the last fallible publication step; the cache receives its owner.
+    atomic_rmw_i32("or", cls, PYOBJECTHEADER_FLAGS_OFFSET, PY_FLAG_IMMORTAL, "release")
+    return 0
 
 
 @c_abi_export("py_class_new_builtin")

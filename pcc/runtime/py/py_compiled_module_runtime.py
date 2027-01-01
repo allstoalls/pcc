@@ -48,9 +48,12 @@ from pcc.unsafe import (
 )
 
 
-py_class_new_builtin = extern(
-    "py_class_new_builtin", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr
+pcc_class_new_cache_candidate = extern(
+    "pcc_class_new_cache_candidate", (c_ptr, c_ptr, c_int32, c_ptr, c_int32), c_ptr
 )
+pcc_class_publish_cache_candidate = extern("pcc_class_publish_cache_candidate", (c_ptr,), c_int64)
+pcc_py_gc_minor_graph_lock = extern("pcc_py_gc_minor_graph_lock", (), c_void)
+pcc_py_gc_minor_graph_unlock = extern("pcc_py_gc_minor_graph_unlock", (), c_void)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_current_exception = extern("py_current_exception", (), c_ptr)
 py_clear_exception = extern("py_clear_exception", (), c_void)
@@ -207,20 +210,23 @@ def _raise_no_memory() -> None:
 
 
 def _module_class_publish(candidate_slot):
-    # The completed builtin is immortal and untracked. Transfer its sole
-    # owner to the cache only if the strong CAS wins. As with builtin
-    # exception classes, a competing candidate must lose immortality and
-    # drop its registered frame owner; the winner never loses its owner.
-    cls = load_ptr(candidate_slot, 0)
     cache = global_addr("pcc_runtime_module_class_cache")
-    observed: int = atomic_cas_i64(cache, 0, 0, ptr_to_int(cls), "acq_rel", "acquire")
-    if observed == 0:
-        store_ptr(candidate_slot, 0, null())
-    else:
+    failed: int = 0
+    pcc_py_gc_minor_graph_lock()
+    if atomic_load_i64(cache, 0, "acquire") == 0:
         cls = load_ptr(candidate_slot, 0)
-        atomic_rmw_i32("and", cls, PYOBJECTHEADER_FLAGS_OFFSET, ~PY_FLAG_IMMORTAL, "relaxed")
-        pcc_gc_store_root(candidate_slot, null())
+        if pcc_class_publish_cache_candidate(cls) != 0:
+            failed = 1
+        else:
+            atomic_store_i64(cache, 0, ptr_to_int(cls), "release")
+            store_ptr(candidate_slot, 0, null())
+    pcc_py_gc_minor_graph_unlock()
+    # The loser remained mortal and was never listed or tracked.
+    pcc_gc_store_root(candidate_slot, null())
     pcc_gc_frame_leave(candidate_slot)
+    if failed != 0:
+        _raise_no_memory()
+        return null()
     return int_to_ptr(atomic_load_i64(cache, 0, "acquire"))
 
 
@@ -229,7 +235,7 @@ def pcc_runtime_module_class():
     cls = int_to_ptr(atomic_load_i64(global_addr("pcc_runtime_module_class_cache"), 0, "acquire"))
     if not ptr_is_null(cls):
         return cls
-    cls = py_class_new_builtin(cstr("module"), null(), 0, null(), 0)
+    cls = pcc_class_new_cache_candidate(cstr("module"), null(), 0, null(), 0)
     if ptr_is_null(cls):
         return cls
     candidate_slot = stack_alloc(8)

@@ -71,6 +71,7 @@ class _ColdMemory:
     def class_new(self, name, bases, n_bases, _fields, _n_fields):
         base = bases[0] if n_bases else None
         cls = _Class(name, base)
+        cls.flags = 0  # completed private candidate is mortal until commit
         with self.lock:
             self.objects[id(cls)] = cls
             self.created.append(cls)
@@ -125,6 +126,21 @@ class _ColdMemory:
                 value[offset // 8] = candidate
             return old
 
+    def publish_candidate(self, value):
+        assert value.alive and not value.flags & PY_FLAG_IMMORTAL
+        assert any(slot[0] is value for slot in self.roots.values())
+        assert self.lock._is_owned()
+        value.flags |= PY_FLAG_IMMORTAL
+        return 0
+
+    def atomic_store(self, value, offset, desired, order):
+        assert self.lock._is_owned() and order == "release"
+        assert value[offset // 8] is None
+        candidate = self.objects[desired]
+        assert candidate.alive and candidate.flags & PY_FLAG_IMMORTAL
+        assert candidate.mro[0] is candidate
+        value[offset // 8] = candidate
+
     def atomic_rmw(self, operation, value, offset, operand, _order):
         assert offset == PYOBJECTHEADER_FLAGS_OFFSET
         with self.lock:
@@ -158,6 +174,7 @@ class _ColdMemory:
         with self.lock:
             assert id(slot) in self.roots
             candidate = slot[0]
+            if candidate is None:return
             assert candidate not in self.cache
             assert not candidate.flags & PY_FLAG_IMMORTAL
             slot[0] = None
@@ -189,6 +206,10 @@ class _ColdMemory:
             "store_i32": self.store_i32,
             "atomic_load_i64": self.atomic_load,
             "atomic_cas_i64": self.atomic_cas,
+            "atomic_store_i64": self.atomic_store,
+            "pcc_class_publish_cache_candidate": self.publish_candidate,
+            "pcc_py_gc_minor_graph_lock": self.lock.acquire,
+            "pcc_py_gc_minor_graph_unlock": self.lock.release,
             "atomic_rmw_i32": self.atomic_rmw,
             "ptr_to_int": id,
             "int_to_ptr": lambda bits: None if bits == 0 else self.objects[bits],
@@ -198,7 +219,7 @@ class _ColdMemory:
             "malloc": self.malloc,
             "free": self.free,
             "stack_alloc": lambda size: [None] * (size // 8),
-            "py_class_new_builtin": self.class_new,
+            "pcc_class_new_cache_candidate": self.class_new,
             "pcc_gc_frame_enter": self.frame_enter,
             "pcc_gc_frame_leave": self.frame_leave,
             "pcc_gc_store_root": self.store_root,
@@ -376,9 +397,8 @@ def test_exception_cache_publication_reaches_owned_emitter(tmp_path, monkeypatch
                    target_triple=triple)
     ir_text = output.read_text()
     assert "load atomic i64" in ir_text and "acquire" in ir_text
-    assert "cmpxchg ptr" in ir_text and "acq_rel acquire" in ir_text
-    assert "cmpxchg weak" not in ir_text
-    assert "atomicrmw and" in ir_text
+    assert "store atomic i64" in ir_text and "release" in ir_text
+    assert "atomicrmw and" not in ir_text
     publish = re.search(
         r"^define [^\n]*@user_py_exc_table__exc_cache_publish\([^\n]*\n(.*?)^}",
         ir_text, re.M | re.S,
@@ -386,17 +406,14 @@ def test_exception_cache_publication_reaches_owned_emitter(tmp_path, monkeypatch
     assert publish is not None
     body = publish.group(1)
     assert "@pcc_gc_frame_enter(" not in body  # Root exists before the implicit entry poll.
-    # Each side of the CAS reloads the candidate from its traced slot.
-    assert len(re.findall(r"^  %extern\.pcc_gc_load_ptr\.ret\.[\d.]+ = load ptr, ", body, re.M)) >= 2
-    # A raw old CAS observation cannot survive cleanup: it is only compared.
-    observed = re.search(r"(%\S+) = extractvalue \{ i64, i1 \} %unsafe\.atomic\.cas\S*, 0\n", body)
-    assert observed is not None
-    uses = re.findall(r"^.*" + re.escape(observed.group(1)) + r"(?![\w.]).*$", body, re.M)
-    assert len(uses) == 2 and " = icmp eq i64 " in uses[1], uses
-    # The result is a fresh read of the cache, made after the root is gone.
-    reload = re.search(r"(%\S+) = load atomic i64, ptr \S+ acquire, align 8\n", body)
-    assert reload is not None and body.index("@pcc_gc_frame_leave(") < reload.start()
-    assert re.findall(r"inttoptr i64 (\S+) to ptr", body) == [reload.group(1)]
+    # The actual candidate is reloaded from the rooted slot under the graph
+    # lock. Publication is a release store after the private-class admission.
+    assert "@pcc_py_gc_minor_graph_lock(" in body
+    assert "@pcc_class_publish_cache_candidate(" in body
+    assert "@pcc_py_gc_minor_graph_unlock(" in body
+    assert body.index("@pcc_py_gc_minor_graph_lock(")<body.index("@pcc_class_publish_cache_candidate(")
+    assert "pcc_gc_load_ptr" in body
+    assert "@pcc_gc_frame_leave(" in body
     payload = emit_owned_object(ir_text, triple)
     assert len(payload) > 64
     (tmp_path / "py_exc_table.o").write_bytes(payload)
