@@ -44,20 +44,17 @@ def make():
 def fail():
     raise selected
 
-def consume(*arguments):
-    raise AssertionError("entered callee")
-
-def probe(callee):
+def probe():
     # The error goes to a handler: a function's own error exit empties all of its operands.
     try:
-        return callee(make(), fail(), **{})
+        return make()(fail())
     except KeyError:
         raise
 
 def produce():
     try:
         try:
-            probe(consume)
+            probe()
         except ValueError as caught:
             assert caught is selected
             handled.append(True)
@@ -157,7 +154,7 @@ def assert_compiler_two_root_error_edge(modules):
         if call is None:
             continue
         roots = tuple(original(value) for value in call.groups())
-        if not (".args.operand." in roots[0] and ".args.item.operand." in roots[1]):
+        if not (".result.operand." in roots[0] and ".callable.operand." in roots[1]):
             continue
         assert roots[0] != roots[1]
         suffixes = []

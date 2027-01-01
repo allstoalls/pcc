@@ -2887,6 +2887,12 @@ def _exception_state_member(receiver, state, name):
     return state
 
 
+# Numbers of exception classes, not type tags.
+_ATTRIBUTE_ERROR = 6
+_OS_ERROR = 14
+_IMPORT_ERROR = 20
+
+
 def _exception_state(receiver, tag: int):
     """NEW state of an exception for pickle: its instance dict with the
     members of ImportError or AttributeError, or None for none."""
@@ -2894,7 +2900,7 @@ def _exception_state(receiver, tag: int):
     if ptr_is_null(attributes) != 0 and py_err_occurred() != 0:
         return null()
     state = attributes
-    if tag == 20 or tag == 6:  # PY_EXC_IMPORTERROR, PY_EXC_ATTRIBUTEERROR
+    if tag == _IMPORT_ERROR or tag == _ATTRIBUTE_ERROR:
         state = py_dict_new()
         if ptr_is_null(attributes) == 0:
             if ptr_is_null(state) == 0:
@@ -2902,11 +2908,11 @@ def _exception_state(receiver, tag: int):
             py_decref(attributes)
         if ptr_is_null(state) == 0:
             state = _exception_state_member(receiver, state, cstr("name"))
-        if ptr_is_null(state) == 0 and tag == 20:
+        if ptr_is_null(state) == 0 and tag == _IMPORT_ERROR:
             state = _exception_state_member(receiver, state, cstr("path"))
-        if ptr_is_null(state) == 0 and tag == 20:
+        if ptr_is_null(state) == 0 and tag == _IMPORT_ERROR:
             state = _exception_state_member(receiver, state, cstr("name_from"))
-        if ptr_is_null(state) == 0 and tag == 6:
+        if ptr_is_null(state) == 0 and tag == _ATTRIBUTE_ERROR:
             state = _exception_state_member(receiver, state, cstr("args"))
         if ptr_is_null(state) != 0:
             return null()
@@ -2922,7 +2928,7 @@ def _exception_reduction(receiver, tag: int):
     """NEW ``(type, args)``, or with a state ``(type, args, state)``, which
     AttributeError always has."""
     args = py_obj_getattr(receiver, cstr("args"))
-    if tag == 14:  # PY_EXC_OSERROR
+    if tag == _OS_ERROR:
         args = _os_error_arguments(receiver, args)
     if ptr_is_null(args) != 0:
         return null()
@@ -2931,7 +2937,7 @@ def _exception_reduction(receiver, tag: int):
         py_decref(args)
         return null()
     count: int = 3
-    if tag != 6 and ptr_eq(state, global_load_ptr("py_None")) != 0:
+    if tag != _ATTRIBUTE_ERROR and ptr_eq(state, global_load_ptr("py_None")) != 0:
         count = 2
     cls = py_type_builtin(receiver)
     result = py_tuple_new(count)

@@ -85,7 +85,7 @@ def test_indexed_comprehension_elements_use_owned_loop_slots(annotation):
         "    return [str(value) for value in values]\n"
     ))
     # The element is a new reference from the iterator, held in the loop's slot.
-    element = re.search(r"(%[-\w.]+) = call ptr[^\n]*@py_obj_iter_next\(", body)
+    element = re.search(r"(%[-\w.]+) = call ptr[^\n]*@py_obj_(?:iter|private_for)_next\(", body)
     assert element is not None
     assert re.search(r"@pcc_gc_store_root_take\(ptr %value\.for\.obj\.addr[\w.]*, ptr "
                      + re.escape(element[1]) + r"\)", body)

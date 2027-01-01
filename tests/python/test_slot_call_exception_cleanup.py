@@ -606,22 +606,18 @@ TWO_ROOT_PROGRAM = textwrap.dedent('''\
     def fail():
         raise selected
 
-    def consume(*arguments):
-        raise AssertionError("entered callee")
-
-    def probe(callee):
-        # Unpacking requires an argument tuple. fail() raises before the
-        # empty mapping is evaluated, while the first argument is owned.
+    def probe():
+        # fail() raises while the callable is owned and nothing is called yet.
         # The error goes to a handler: a function's own error exit empties
         # all of its operands.
         try:
-            return callee(make(), fail(), **{})
+            return make()(fail())
         except KeyError:
             raise
 
     def main():
         try:
-            probe(consume)
+            probe()
         except ValueError as caught:
             assert caught is selected
             # The completed argument's owner must have been released by
@@ -664,7 +660,7 @@ def _assert_two_root_program_error_edge(program=TWO_ROOT_PROGRAM):
         if call is None:
             continue
         roots = tuple(original(slot) for slot in call.groups())
-        if not (".args.operand." in roots[0] and ".args.item.operand." in roots[1]):
+        if not (".result.operand." in roots[0] and ".callable.operand." in roots[1]):
             continue
         # These exact stack cells have production private-root provenance.
         # The leave must pair with the actual enter's local/mapped choice;

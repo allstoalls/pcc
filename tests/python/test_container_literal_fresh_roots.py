@@ -115,11 +115,9 @@ def test_literal_containers_take_the_fresh_root_protocol(tmp_path):
     body = re.search(
         r"define [^\n]*@user_[a-z0-9_]*make\([^\n]*\{\n(.*?)\n\}", text, re.S
     ).group(1)
-    # The tuple and the dict are rooted and cleared through the fresh
-    # protocol (the two-item list is built by its slot-call constructor,
-    # which needs no temporary root).
-    assert body.count("@pcc_gc_temp_root_enter_fresh(") == 2
-    for container in ("tuple", "dict"):
+    # Each is rooted and cleared through the fresh protocol.
+    assert body.count("@pcc_gc_temp_root_enter_fresh(") == 3
+    for container in ("tuple", "list", "dict"):
         assert re.search(
             r"@pcc_gc_temp_root_enter_fresh\(ptr %" + container + r"\.tmp\.root", body
         ), container
