@@ -3,6 +3,8 @@
 As in the quiet path, actual allocation footprints and the stopped root
 roster derive global slot uniqueness and current heap Sound. Physical
 records, source recheck, and observed late preparation remain witnesses.
+The real recheck stopped snapshot and the same world/ownership trace
+justify the current heap and root protections.
 """
 from __future__ import annotations
 from pcc.proof.runtime import Nat,Bool,Fn,Pi,suc,nonneg,rewrite
@@ -57,9 +59,12 @@ from pcc.proof.gc_rearm_observed_end_v2 import observed_rearm_retire
 
 from pcc.proof.gc_selected_footprints import Selection,selected_address_freshness
 from pcc.proof.gc_single_backing_global_freshness import Footprint,Footprints
-from pcc.proof.gc_source_mutator_history import SourceHistory
+from pcc.proof.world_stop import World as ThreadWorld,Fair
+from pcc.proof.world_sight import Sight,Clear as ThreadClear,held
+from pcc.proof.gc_callback_mutator_world_history import CallbackTrace,callback_history,callback_reacquired
 from pcc.proof.gc_snapshot_root_refresh import observed_roots_snapshot
-from pcc.proof.gc_actual_root_roster_live import SlotsLive,GroupsLive,FramesLive,roster_live
+from pcc.proof.gc_actual_root_roster_live import roster_live
+from pcc.proof.gc_root_owner_witnesses import RootSlots,RootGroups,RootFrames,protected_slots,protected_groups,protected_frames
 from pcc.proof.collector_runtime import is_root
 
 def callback_from_history_and_roster(d:Deal,records:List[Record],whole:List[Edge],
@@ -90,11 +95,13 @@ def callback_from_history_and_roster(d:Deal,records:List[Record],whole:List[Edge
         two:Eq[d.j.desk==d.j.bag,False],
         room:Room(d.j.desk,d.j.start,length(revalidated_objects(records)),d.j.s.base),
         space:Room(d.j.bag,0,length(revalidated_objects(records)),d.j.s.base),
-        start:Heap,h:Heap,history:SourceHistory[start,h],starting:Sound[start],
+        start:Heap,h:Heap,thread_start:ThreadWorld,thread_seen:Sight,thread_end:ThreadWorld,thread_final:Sight,
+        history_trace:CallbackTrace[thread_start,thread_seen,start,thread_end,thread_final,h],
+        fair:Fair[thread_start],clear:ThreadClear[thread_start,thread_seen],starting:Sound[start],
         root_roster:Roots,root_flags:Fn[Nat,Flags],
-        pins:SlotsLive(h.live,root_roster.pins),stack:FramesLive(h.live,root_roster.stack),
-        frames:GroupsLive(h.live,root_roster.frames),waiting:GroupsLive(h.live,root_roster.waiting),
-        handles:SlotsLive(h.live,root_roster.handles),
+        pins:RootSlots[h,root_roster.pins],stack:RootFrames[h,root_roster.stack],
+        frames:RootGroups[h,root_roster.frames],waiting:RootGroups[h,root_roster.waiting],
+        handles:RootSlots[h,root_roster.handles],
         same_counts:Pi[Nat,lambda v:Eq[d.counts(v),h.counts(v)]],
         same_lives:Pi[Nat,lambda v:Eq[d.live(v),h.live(v)]],
         same_incoming:Pi[Nat,lambda v:Eq[into(snapshot_edges(callback_deal(d,records,whole,reads)),v),into(h.edges,v)]],
@@ -104,6 +111,7 @@ def callback_from_history_and_roster(d:Deal,records:List[Record],whole:List[Edge
         base_tags:Pi[Nat,lambda u:Pi[Nat,lambda v:Fn[Member[v,fresh_job(d,reads).bases(u)],Eq[deferred_kind(d.j.kind(v)),True]]]] ,
         initial:Memory,flags:Fn[Nat,Flags],own:Fn[Nat,Flags],roots:Roots,left:Fn[Nat,Int],every:List[Nat],
         snapshot:RecheckInput[callback_deal(d,records,whole,reads),initial,flags,own,roots,left,every],
+        same_stop:Eq[held(thread_end),d.j.s.w.stopped],
         early_records:RecordsWords[early_job(callback_deal(d,records,whole,reads),initial),0,records],
         desk_bound:Eq[d.j.desk<initial.next,True],
         node_bound:Pi[Nat,lambda v:Fn[Eq[d.j.s.k.tracked(v),True],Eq[d.j.s.k.node(v)<initial.next,True]]],
@@ -128,8 +136,17 @@ def callback_from_history_and_roster(d:Deal,records:List[Record],whole:List[Edge
     dead:Fn[Nat,Bool]=lambda v:unmarked(d.g(v))
     slots=selected_address_freshness(d.j.s.w,dead,items,roster,selected_footprints,one,
         d.j.s.thing,raw_owner,footprints)
+    history=callback_history(thread_start,thread_seen,start,thread_end,thread_final,h,history_trace)
+    closed=trans(same_stop,snapshot.rooted.stopped)
+    prior=callback_reacquired(thread_start,thread_seen,start,thread_end,thread_final,h,history_trace,
+        fair,clear,starting,closed).left
+    live_pins=protected_slots(h,root_roster.pins,prior,pins)
+    live_stack=protected_frames(h,root_roster.stack,prior,stack)
+    live_frames=protected_groups(h,root_roster.frames,prior,frames)
+    live_waiting=protected_groups(h,root_roster.waiting,prior,waiting)
+    live_handles=protected_slots(h,root_roster.handles,prior,handles)
     good=observed_roots_snapshot(start,h,f,history,starting,
-        lambda v:lambda here:roster_live(h,root_roster,root_flags,pins,stack,frames,waiting,handles,v,trans(sym(same_roots(v)),here)),
+        lambda v:lambda here:roster_live(h,root_roster,root_flags,live_pins,live_stack,live_frames,live_waiting,live_handles,v,trans(sym(same_roots(v)),here)),
         same_counts,same_lives,same_incoming,same_holds,edge_map)
     prepared=prepare_with_sound(d,records,whole,reads,apart,states,counted,words,
         no_tag_slot,subset,actual_rows,original,unique,captured,coverage,covered_member,
