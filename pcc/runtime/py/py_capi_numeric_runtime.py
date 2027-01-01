@@ -52,6 +52,7 @@ py_raise = extern("py_raise", (c_ptr,), c_void)
 # py_raise increfs; a caller that created the exception must release it.
 py_raise_owned = extern("py_raise_owned", (c_ptr,), c_void)
 py_int_from_i64 = extern("py_int_from_i64", (c_int64,), c_ptr)
+pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
 py_int_to_i64 = extern("py_int_to_i64", (c_ptr, c_ptr), c_int64)
 py_err_occurred = extern("py_err_occurred", (), c_int64)
 py_bigint_alloc = extern("py_bigint_alloc", (c_int64,), c_ptr)
@@ -177,7 +178,7 @@ def _signed_i64(obj, too_large) -> int:
 
 def _unsigned_object(value: int):
     if not unsigned_greater_i64(value, 9223372036854775807):
-        return py_int_from_i64(value)
+        return pcc_capi_class_to_type(py_int_from_i64(value))
     result = py_bigint_alloc(2)
     if ptr_is_null(result):
         return result
@@ -332,32 +333,32 @@ def PyFloat_CheckExact(obj) -> int:
 
 @c_abi_typed_export("PyLong_FromLong", "ptr", ("long",))
 def PyLong_FromLong(value: int):
-    return py_int_from_i64(value)
+    return pcc_capi_class_to_type(py_int_from_i64(value))
 
 
 @c_abi_typed_export("PyLong_FromLongLong", "ptr", ("i64",))
 def PyLong_FromLongLong(value: int):
-    return py_int_from_i64(value)
+    return pcc_capi_class_to_type(py_int_from_i64(value))
 
 
 @c_abi_typed_export("PyLong_FromInt32", "ptr", ("i32",))
 def PyLong_FromInt32(value: int):
-    return py_int_from_i64(value)
+    return pcc_capi_class_to_type(py_int_from_i64(value))
 
 
 @c_abi_typed_export("PyLong_FromInt64", "ptr", ("i64",))
 def PyLong_FromInt64(value: int):
-    return py_int_from_i64(value)
+    return pcc_capi_class_to_type(py_int_from_i64(value))
 
 
 @c_abi_typed_export("PyLong_FromSsize_t", "ptr", ("i64",))
 def PyLong_FromSsize_t(value: int):
-    return py_int_from_i64(value)
+    return pcc_capi_class_to_type(py_int_from_i64(value))
 
 
 @c_abi_typed_export("PyLong_FromDouble", "ptr", ("f64",))
 def PyLong_FromDouble(value: float):
-    return py_int_from_f64_exact(value)
+    return pcc_capi_class_to_type(py_int_from_f64_exact(value))
 
 
 @c_abi_typed_export("PyLong_AsLong", "long", ("ptr",))

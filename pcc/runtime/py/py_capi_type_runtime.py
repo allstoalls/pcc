@@ -116,7 +116,9 @@ from pcc.unsafe import (
     store_i8,
     store_ptr,
     strlen,
+    tag_int,
     unsigned_div_i64,
+    untag_int,
 )
 
 pcc_extension_call_i64_ptr3 = extern("pcc_extension_call_i64_ptr3", (c_ptr, c_ptr, c_ptr, c_ptr), c_int64)
@@ -1011,11 +1013,62 @@ def _class_type_make(cls, made) -> None:
         py_incref(cls)
 
 
+# C extensions can reserve non-object pointers (notably (PyObject *)1).
+# Never expose the immediate encodings of the shared Python integers as
+# such pointers. The C address must agree across constructors, borrowed
+# container elements and arguments, even across calls and threads.
+define_global_null_ptr_array("pcc_capi_shared_ints", 1030)
+py_int_new_heap = extern("py_int_new_heap", (c_int64,), c_ptr)
+py_int_value_i64 = extern("py_int_value_i64", (c_ptr,), c_int64)
+pcc_gc_immortalize = extern("pcc_gc_immortalize", (c_ptr,), c_void)
+
+
+def _shared_int_address(value) -> c_ptr:
+    n: int = untag_int(value)
+    if n < -5 or n > 1024:
+        return value
+    table = global_addr("pcc_capi_shared_ints")
+    offset: int = (n + 5) * 8
+    bits: int = atomic_load_i64(table, offset, "acquire")
+    if bits == 0:
+        candidate = py_int_new_heap(n)
+        if ptr_is_null(candidate):
+            return null()
+        # The table owns the winner's original reference. Each publisher
+        # retires its own losing candidate before returning a borrowed view.
+        bits = atomic_cas_i64(table, offset, 0, ptr_to_int(candidate), "acq_rel", "acquire")
+        if bits == 0:
+            bits = ptr_to_int(candidate)
+        else:
+            py_decref(candidate)
+    result = int_to_ptr(bits)
+    if (atomic_load_i32(result, 12, "acquire") & 1) == 0:
+        pcc_gc_immortalize(result)
+    return result
+
+
+@c_abi_typed_export("pcc_capi_integer_to_value", "ptr", ("ptr",))
+def pcc_capi_integer_to_value(value) -> c_ptr:
+    """Only the shared C representatives cross back as immediate integers.
+    An independently allocated int keeps its identity even at equal value."""
+    if ptr_is_null(value) or is_tagged_int(value) or load_i32(value, 8) != PY_TYPE_INT:
+        return value
+    if (load_i32(value, 12) & 1) == 0:
+        return value
+    n: int = py_int_value_i64(value)
+    if n >= -5 and n <= 1024:
+        if atomic_load_i64(global_addr("pcc_capi_shared_ints"), (n + 5) * 8, "acquire") == ptr_to_int(value):
+            return tag_int(n)
+    return value
+
+
 @c_abi_typed_export("pcc_capi_class_to_type", "ptr", ("ptr",))
 def pcc_capi_class_to_type(value) -> c_ptr:
     """The value C code receives for value: a class becomes its type
     object, as a class passed to C is in CPython; anything else is itself."""
-    if ptr_is_null(value) or is_tagged_int(value):
+    if is_tagged_int(value):
+        return _shared_int_address(value)
+    if ptr_is_null(value):
         return value
     if load_i32(value, 8) != PY_TYPE_CLASS:
         return value
@@ -1080,7 +1133,7 @@ def pcc_capi_class_to_type_new(value) -> c_ptr:
 def pcc_capi_type_to_value_new(value) -> c_ptr:
     """pcc_capi_type_to_value for a reference the caller hands over."""
     if ptr_is_null(value) or is_tagged_int(value) or load_i32(value, 8) != PY_TYPE_NONE:
-        return value
+        return pcc_capi_integer_to_value(value)
     if ptr_eq(value, global_load_ptr("py_None")):
         return value
     cls = pcc_capi_type_to_class(value)

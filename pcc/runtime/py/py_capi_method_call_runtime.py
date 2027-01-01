@@ -43,6 +43,7 @@ py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 pcc_capi_is_type_object_value = extern("pcc_capi_is_type_object_value", (c_ptr,), c_int64)
 pcc_capi_class_to_type = extern("pcc_capi_class_to_type", (c_ptr,), c_ptr)
+pcc_capi_integer_to_value = extern("pcc_capi_integer_to_value", (c_ptr,), c_ptr)
 pcc_capi_method_defining_type = extern("pcc_capi_method_defining_type", (c_ptr, c_ptr), c_ptr)
 pcc_capi_method_invoke_into = extern(
     "pcc_capi_method_invoke_into",
@@ -345,6 +346,12 @@ def _method_body(borrowed: c_ptr, slots: c_ptr, view: c_ptr, raw_result: c_ptr, 
     )
     if ptr_is_null(load_ptr(slots, _METHOD_RESULT * 8)) == 0:
         _method_adopt(slots, _METHOD_RESULT)
+        # The C view of a shared integer and its immediate Python value
+        # are both immortal. Keep every other result in its owning slot.
+        result = load_ptr(slots, _METHOD_RESULT * 8)
+        integer = pcc_capi_integer_to_value(result)
+        if not ptr_eq(result, integer):
+            store_ptr(slots, _METHOD_RESULT * 8, integer)
     elif ptr_is_null(load_ptr(raw_result, 0)) != 0:
         py_runtime_error_if_unset(cstr("pcc_capi_method_call_entry"), cstr("C extension method returned NULL without setting an exception"))
 
