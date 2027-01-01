@@ -5440,6 +5440,30 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.classes.implicit-static-methods",
+      "title": "__init_subclass__, __class_getitem__ and __new__ in classes built at run time",
+      "chapter_ids": [
+        "datamodel.class-creation"
+      ],
+      "scope": "A class statement whose class is built from its namespace makes __new__ a static method and __init_subclass__ and __class_getitem__ class methods.",
+      "tests": [
+        "tests/python/test_namespace_class_methods.py::test_the_methods_are_wrapped"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:e44e4ca5c124495572ac9fdbbf8d79e89fc619dca1e863ec4f852e69a624fcfa",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_class_create.py",
+            "sha256": "0309267fdb85738972f9a66899328f0901224fbcaaff0858bf0b081b8ebe875b"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

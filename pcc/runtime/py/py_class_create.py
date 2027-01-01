@@ -290,6 +290,8 @@ _descriptor_is_data = extern("pcc_class_descriptor_is_data", (c_ptr,), c_bool)
 _metaclass = extern("pcc_class_metaclass", (c_ptr,), c_ptr)
 _object_allocator_supports_class = extern("pcc_class_object_allocator_supports_class", (c_ptr,), c_bool)
 py_class_getattr = extern("py_class_getattr", (c_ptr, c_ptr), c_ptr)
+py_classmethod_new = extern("py_classmethod_new", (c_ptr,), c_ptr)
+py_staticmethod_new = extern("py_staticmethod_new", (c_ptr,), c_ptr)
 py_class_setattr_raw = extern("py_class_setattr_raw", (c_ptr, c_ptr, c_ptr), c_int64)
 _class_method_alias_index = extern("pcc_class_method_alias_index", (c_ptr, c_ptr), c_int64)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
@@ -1888,6 +1890,34 @@ def _class_new_clear_hash(cls) -> int:
     return py_class_setattr_raw(cls, cstr("__hash__"), global_load_ptr("py_None"))
 
 
+def _class_new_implicit_method(cls, name, of_class: int) -> int:
+    """A plain function under one of the names type.__new__ treats specially
+    becomes a static method, or a class method."""
+    attrs = py_class_attrs_dict(cls, 0)
+    if ptr_is_null(attrs) != 0:
+        return 0
+    key = py_str_new(name, strlen(name))
+    if ptr_is_null(key) != 0:
+        return -1
+    value = py_dict_get(attrs, key)
+    py_decref(key)
+    if ptr_is_null(value) != 0:
+        return 0
+    status: int = 0
+    if (is_tagged_int(value) == 0 and load_i32(value, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_FUNC
+            and py_func_kind(value) == 0):
+        if of_class != 0:
+            wrapped = py_classmethod_new(value)
+        else:
+            wrapped = py_staticmethod_new(value)
+        status = -1
+        if ptr_is_null(wrapped) == 0:
+            status = py_class_setattr_raw(cls, name, wrapped)
+            py_decref(wrapped)
+    py_decref(value)
+    return status
+
+
 def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
     name_obj = load_ptr(slots, _CLASS_OBJECTS_NAME * C_POINTER_SIZE)
     if not _ptr_can_have_header(name_obj) or load_i32(name_obj, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_STR:
@@ -1976,6 +2006,12 @@ def _class_new_from_objects_body(slots: c_ptr, tokens: c_ptr) -> int:
         made = load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE)
         _class_drop_plain_qualname(made)
         status = _class_new_clear_hash(made)
+        if status == 0:
+            status = _class_new_implicit_method(made, cstr("__new__"), 0)
+        if status == 0:
+            status = _class_new_implicit_method(made, cstr("__init_subclass__"), 1)
+        if status == 0:
+            status = _class_new_implicit_method(made, cstr("__class_getitem__"), 1)
     if status == 0:
         status = _class_fill_cell(load_ptr(slots, _CLASS_OBJECTS_RESULT * C_POINTER_SIZE))
     if status != 0:
