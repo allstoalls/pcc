@@ -293,7 +293,9 @@ py_class_lookup = extern("py_class_lookup", (c_ptr, c_ptr), c_ptr)
 py_class_add_method = extern("py_class_add_method", (c_ptr, c_ptr, c_ptr), c_void)
 py_instance_new = extern("py_instance_new", (c_ptr,), c_ptr)
 _instance_field_load = extern("pcc_class_instance_field_load", (c_ptr, c_int64, c_ptr), c_int64)
-py_instance_get_field = extern("py_instance_get_field", (c_ptr, c_int32), c_ptr)
+py_instance_load_stored_field = extern(
+    "py_instance_load_stored_field", (c_ptr, c_int64, c_ptr), c_int64
+)
 py_instance_set_field = extern("py_instance_set_field", (c_ptr, c_int32, c_ptr), c_void)
 py_frozen_instance_error_class = extern("py_frozen_instance_error_class", (), c_ptr)
 _special_open = extern("pcc_class_special_open", (c_ptr, c_ptr, c_ptr), c_int64)
@@ -4933,6 +4935,10 @@ def _super_lookup(start_cls, from_cls, receiver, name, out_self):
 _SUPER_THIS_CLASS = 0
 _SUPER_SELF = 1
 _SUPER_SELF_CLASS = 2
+_SUPER_OPERAND_COUNT = 3
+_SUPER_RESULT = 3
+define_global_i32("pcc_super_proxy_borrowed", -1)
+define_global_i32("pcc_super_proxy_owned", 4)
 
 
 @c_abi_export("pcc_class_super_proxy_getattr")
@@ -4941,16 +4947,36 @@ def _super_proxy_getattr(receiver, text):
     # can shadow the public names without changing these operands.
     if _strs_eq(text, cstr("__class__")) != 0:
         return py_obj_getattr_default(receiver, text)
-    start = py_instance_get_field(receiver, _SUPER_SELF_CLASS)
-    this = py_instance_get_field(receiver, _SUPER_THIS_CLASS)
-    obj = py_instance_get_field(receiver, _SUPER_SELF)
-    result = null()
-    if py_err_occurred() == 0:
-        result = py_super_getattr(start, this, obj, text)
-    py_decref(start)
-    py_decref(this)
-    py_decref(obj)
-    return result
+    # Ordinary field reads may dispatch __getattribute__ when descriptors
+    # become active. Looking up __self_class__ this way re-enters this hook.
+    borrowed = stack_alloc(C_POINTER_SIZE)
+    store_ptr(borrowed, 0, receiver)
+    pcc_gc_frame_enter(global_addr("pcc_super_proxy_borrowed"), borrowed)
+    operands = stack_alloc(4 * C_POINTER_SIZE)
+    memset(operands, 0, 4 * C_POINTER_SIZE)
+    pcc_gc_frame_enter(global_addr("pcc_super_proxy_owned"), operands)
+    index: int = 0
+    while index < _SUPER_OPERAND_COUNT:
+        target = ptr_add(operands, index * C_POINTER_SIZE)
+        if py_instance_load_stored_field(load_ptr(borrowed, 0), index, target) != 0:
+            break
+        if ptr_is_null(load_ptr(target, 0)) != 0:
+            _super_raise_missing(text)
+            break
+        index = index + 1
+    result = ptr_add(operands, _SUPER_RESULT * C_POINTER_SIZE)
+    if index == _SUPER_OPERAND_COUNT and py_err_occurred() == 0:
+        store_ptr(result, 0, py_super_getattr(
+            load_ptr(operands, _SUPER_SELF_CLASS * C_POINTER_SIZE),
+            load_ptr(operands, _SUPER_THIS_CLASS * C_POINTER_SIZE),
+            load_ptr(operands, _SUPER_SELF * C_POINTER_SIZE), text,
+        ))
+    while index > 0:
+        index = index - 1
+        pcc_gc_store_root(ptr_add(operands, index * C_POINTER_SIZE), null())
+    pcc_gc_frame_leave(operands)
+    pcc_gc_frame_leave(borrowed)
+    return pcc_gc_take_slot(result)
 
 
 def _super_object_getattribute_entry(captures: c_ptr, args: c_ptr) -> c_ptr:

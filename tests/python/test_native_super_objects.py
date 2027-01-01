@@ -22,6 +22,23 @@ import sys
 import pytest
 
 _PROGRAMS = {
+    'evaluated_singleton': '''\
+import collections.abc
+import logging
+import typing
+exec("""
+class Token:
+    cached = None
+    def __new__(cls):
+        if cls.cached is None:
+            cls.cached = super().__new__(cls)
+        return cls.cached
+
+print(Token() is Token())
+proxy = super(Token, Token)
+print(proxy.__thisclass__ is Token, proxy.__self_class__ is Token, proxy.__self__ is Token)
+""")
+''',
     'explicit_entry': '''\
 class Root:
     def take(self, value):
@@ -1304,6 +1321,58 @@ def test_super_only_splits_a_builtin_method_after_live_lookup(index):
     assert ns["py_super_method"](source, receiver, "action", None, slot) is wrapped
     assert slot == [None] and owned == [receiver]
     assert bound[-1] == (override, receiver, "action") and released == [member, override] and not records
+
+
+@pytest.mark.parametrize("stop", [None, 0, 1, 2, "unbound"])
+def test_proxy_operands_are_physical_slots_and_release_partial_reads(stop):
+    from tests.python.runtime_body_model import load_functions
+
+    memory = {}
+    frames = []
+    loaded, released = [], []
+    operands = [object(), object(), object()]
+    receiver, result = object(), object()
+    addresses = iter([100, 200])
+
+    def read(proxy, index, address):
+        assert proxy is receiver and frames == [100, 200]
+        if index == stop:
+            return -1
+        if stop == "unbound" and index == 1:
+            return 0
+        memory[address] = operands[index]
+        loaded.append(operands[index])
+        return 0
+
+    def resolve(start, owner, obj, text):
+        assert (owner, obj, start) == tuple(operands)
+        assert text == "__new__"
+        return result
+
+    def release(address, value):
+        assert value is None and frames == [100, 200]
+        released.append(memory.pop(address))
+
+    def leave(frame):
+        assert frame == frames.pop()
+
+    ns = {
+        "C_POINTER_SIZE": 8, "stack_alloc": lambda n: next(addresses),
+        "store_ptr": lambda p, n, value: memory.__setitem__(p + n, value),
+        "load_ptr": lambda p, n: memory.get(p + n), "ptr_add": lambda p, n: p + n,
+        "ptr_is_null": lambda p: int(p is None), "memset": lambda *args: None,
+        "cstr": str, "_strs_eq": lambda a, b: int(a == b), "null": lambda: None,
+        "py_obj_getattr_default": lambda obj, name: type(obj), "global_addr": str,
+        "pcc_gc_frame_enter": lambda kind, addr: frames.append(addr), "pcc_gc_frame_leave": leave,
+        "py_instance_load_stored_field": read, "pcc_gc_store_root": release,
+        "py_err_occurred": lambda: 0, "py_super_getattr": resolve, "_super_raise_missing": lambda name: None,
+        "pcc_gc_take_slot": lambda slot: memory.pop(slot, None),
+    }
+    source = Path(__file__).resolve().parents[2] / "pcc/runtime/py/py_class_members.py"
+    load_functions(source, {"_super_proxy_getattr"}, ns, local_helpers=False)
+    assert ns["_super_proxy_getattr"](receiver, "__class__") is type(receiver)
+    assert ns["_super_proxy_getattr"](receiver, "__new__") is (result if stop is None else None)
+    assert released == loaded[::-1] and not frames
 
 
 @pytest.mark.parametrize("name", sorted(_PROGRAMS))
