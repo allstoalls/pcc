@@ -562,6 +562,9 @@ py_user_binop_dispatch = extern(
     "py_user_binop_dispatch", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_ptr
 )
 py_obj_special_present = extern("py_obj_special_present", (c_ptr, c_ptr), c_int64)
+py_obj_special_call_slots = extern(
+    "py_obj_special_call_slots", (c_ptr, c_ptr, c_ptr, c_ptr, c_ptr, c_ptr), c_int64
+)
 py_int_add = extern("py_int_add", (c_ptr, c_ptr), c_ptr)
 py_int_sub = extern("py_int_sub", (c_ptr, c_ptr), c_ptr)
 py_int_mul = extern("py_int_mul", (c_ptr, c_ptr), c_ptr)
@@ -9413,6 +9416,30 @@ def py_obj_call_default(callable, args, kwargs):
     return _py_obj_call_body(callable, args, kwargs, 0)
 
 
+define_global_i32("pcc_instance_call_inputs_map", -3)
+define_global_i32("pcc_instance_call_result_map", 1)
+
+
+def _call_instance_member(instance, args, kwargs, handled):
+    """``instance(*args, **kwargs)``, NEW, through a ``__call__`` that is no
+    plain function: a classmethod, a staticmethod, another callable object or
+    a descriptor, bound as its type binds it. Stores 0 in ``handled``, with
+    nothing called, when no class of the instance has the name."""
+    inputs = stack_alloc(3 * C_POINTER_SIZE)
+    store_ptr(inputs, 0, instance)
+    store_ptr(inputs, C_POINTER_SIZE, args)
+    store_ptr(inputs, 2 * C_POINTER_SIZE, kwargs)
+    result = stack_alloc(C_POINTER_SIZE)
+    store_ptr(result, 0, null())
+    pcc_gc_frame_enter(global_addr("pcc_instance_call_inputs_map"), inputs)
+    pcc_gc_frame_enter(global_addr("pcc_instance_call_result_map"), result)
+    py_obj_special_call_slots(inputs, cstr("__call__"), ptr_add(inputs, C_POINTER_SIZE),
+                              ptr_add(inputs, 2 * C_POINTER_SIZE), result, handled)
+    pcc_gc_frame_leave(result)
+    pcc_gc_frame_leave(inputs)
+    return pcc_gc_take_slot(result)
+
+
 def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
     if ptr_is_null(callable) != 0:
         return py_runtime_error_if_unset(
@@ -9696,8 +9723,13 @@ def _py_obj_call_body(callable, args, kwargs, include_metaclass: int):
             callable, ptr_add(callable, PYINSTANCEOBJECT_CLS_OFFSET)
         )
         method = py_class_lookup(cls, cstr("__call__"))
-        if ptr_is_null(method) == 0:
+        handled = stack_alloc(8)
+        store_i64(handled, 0, 1)
+        if ptr_is_null(method) == 0 and is_tagged_int(method) == 0 and load_i32(method, 8) == PY_TYPE_FUNC:
             checked_result = _dispatch_call_method_with_args(method, callable, args, kwargs)
+        else:
+            checked_result = _call_instance_member(callable, args, kwargs, handled)
+        if load_i64(handled, 0) != 0:
             # Keep a fresh non-NULL result out of a polling diagnostic helper.
             if ptr_is_null(checked_result):
                 py_runtime_error_if_unset(cstr('instance __call__'), cstr('instance __call__ returned NULL without setting an exception'))

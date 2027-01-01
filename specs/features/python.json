@@ -6977,6 +6977,35 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.calls.instance-member-kinds",
+      "title": "Instances whose __call__ is no plain function",
+      "chapter_ids": [
+        "datamodel.special-method-lookup",
+        "expressions.calls"
+      ],
+      "scope": "An instance whose __call__ is a classmethod, a staticmethod, a property, a descriptor, another callable object or None is called alike from every call form: a local, an attribute, a global of another module, map and sorted. callable() is true for each, also through a base class. Evidence: two native programs compared with CPython 3.15.",
+      "tests": [
+        "tests/python/test_callable_instance_members.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:6832e460b517edc2a1689cfe5d74bdf2b9b18ef3895ee91001bc31693f2723e0",
+        "sources": [
+          {
+            "path": "pcc/runtime/py/py_dunder.py",
+            "sha256": "4b2f83419059cbeeed9d0197f3811cbad29dd65bdff0264f6b181d2760c0e148"
+          },
+          {
+            "path": "pcc/runtime/py/py_obj_ops_dispatch.py",
+            "sha256": "81c89c75241dce2098550dd04c5a5b075cb266b87391230061b7147e8fffd992"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

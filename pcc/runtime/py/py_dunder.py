@@ -418,11 +418,9 @@ def py_builtin_callable(o):
     if tag == PY_TYPE_FUNC or tag == PY_TYPE_CLASS or tag == PY_TYPE_WEAKREF or tag == PY_TYPE_STATICMETHOD:
         return py_bool_from_bit(1)
     if tag == PY_TYPE_INSTANCE or tag >= PY_TYPE_USER_CLASS_START:
-        cls = _load_instance_cls(o)
-        method = py_class_lookup(cls, cstr("__call__"))
-        if ptr_is_null(method):
-            return py_bool_from_bit(0)
-        return py_bool_from_bit(1)
+        # Any member of that name counts: a method, or an object such as
+        # ``__call__ = Target()``.
+        return py_bool_from_bit(1 if py_obj_special_present(o, cstr("__call__")) != 0 else 0)
     # A type object of an extension carries no tag of its own.
     return py_bool_from_bit(PyCallable_Check(o))
 
