@@ -839,6 +839,37 @@ def py_obj_eq_value(a, b) -> int:
     return _eq_value_asked(a, b)
 
 
+def _tuples_equal(a, b) -> int:
+    """Whether two exact tuples have the same items, in CPython's order: an
+    item is equal to itself without being asked."""
+    la: int = load_i64(a, PYTUPLEOBJECT_LEN_OFFSET)
+    lb: int = load_i64(b, PYTUPLEOBJECT_LEN_OFFSET)
+    if la != lb:
+        return 0
+    i: int = 0
+    while i < la:
+        ea = pcc_gc_load_ptr(a, ptr_add(a, PYTUPLEOBJECT_ITEMS_OFFSET + i * 8))
+        eb = pcc_gc_load_ptr(b, ptr_add(b, PYTUPLEOBJECT_ITEMS_OFFSET + i * 8))
+        if ptr_eq(ea, eb) == 0:
+            if is_tagged_int(ea) != 0 and is_tagged_int(eb) != 0:
+                return 0
+            if is_tagged_int(ea) == 0 and is_tagged_int(eb) == 0:
+                if ptr_is_null(ea) != 0:
+                    return 0
+                if ptr_is_null(eb) != 0:
+                    return 0
+                if load_i32(ea, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR and load_i32(eb, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
+                    if py_str_eq(ea, eb) == 0:
+                        return 0
+                elif py_stack_exhausted(cstr(" in comparison")) != 0 or py_obj_eq(ea, eb) == 0:
+                    return 0
+            else:
+                if py_obj_eq(ea, eb) == 0:
+                    return 0
+        i = i + 1
+    return 1
+
+
 def _eq_value_asked(a, b) -> int:
     if ptr_is_null(a) != 0:
         if ptr_is_null(b) != 0:
@@ -849,6 +880,11 @@ def _eq_value_asked(a, b) -> int:
 
     ta: int = _type_of(a)
     tb: int = _type_of(b)
+    if ta == tb and (ta == PY_TYPE_STR or ta == PY_TYPE_TUPLE):
+        # What follows asks nothing that could answer for two of these.
+        if ta == PY_TYPE_STR:
+            return 1 if py_str_eq(a, b) != 0 else 0
+        return 1 if ptr_eq(a, b) != 0 else _tuples_equal(a, b)
     if _one_is_instance(ta, tb) != 0:
         equal: int = _functions_compare(a, b, 2)
         if equal != _ORDER_UNSUPPORTED:
@@ -875,12 +911,6 @@ def _eq_value_asked(a, b) -> int:
 
     if ta == PY_TYPE_BOOL:                       # BOOL ↔ BOOL: distinct singletons
         if tb == PY_TYPE_BOOL:
-            return 0
-
-    if ta == PY_TYPE_STR:                       # STR
-        if tb == PY_TYPE_STR:
-            if py_str_eq(a, b) != 0:
-                return 1
             return 0
 
     a_int: int = 0
@@ -939,35 +969,6 @@ def _eq_value_asked(a, b) -> int:
             if _bytes_cmp(a, b) == 0:
                 return 1
             return 0
-
-    if ta == PY_TYPE_TUPLE:                       # TUPLE
-        if tb == PY_TYPE_TUPLE:
-            la: int = load_i64(a, PYTUPLEOBJECT_LEN_OFFSET)
-            lb: int = load_i64(b, PYTUPLEOBJECT_LEN_OFFSET)
-            if la != lb:
-                return 0
-            i: int = 0
-            while i < la:
-                ea = pcc_gc_load_ptr(a, ptr_add(a, PYTUPLEOBJECT_ITEMS_OFFSET + i * 8))
-                eb = pcc_gc_load_ptr(b, ptr_add(b, PYTUPLEOBJECT_ITEMS_OFFSET + i * 8))
-                if ptr_eq(ea, eb) == 0:
-                    if is_tagged_int(ea) != 0 and is_tagged_int(eb) != 0:
-                        return 0
-                    if is_tagged_int(ea) == 0 and is_tagged_int(eb) == 0:
-                        if ptr_is_null(ea) != 0:
-                            return 0
-                        if ptr_is_null(eb) != 0:
-                            return 0
-                        if load_i32(ea, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR and load_i32(eb, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:
-                            if py_str_eq(ea, eb) == 0:
-                                return 0
-                        elif py_stack_exhausted(cstr(" in comparison")) != 0 or py_obj_eq(ea, eb) == 0:
-                            return 0
-                    else:
-                        if py_obj_eq(ea, eb) == 0:
-                            return 0
-                i = i + 1
-            return 1
 
     if ta == PY_TYPE_LIST:                       # LIST
         if tb == PY_TYPE_LIST:

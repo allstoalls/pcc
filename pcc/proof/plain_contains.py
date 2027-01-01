@@ -33,12 +33,8 @@ def right(said: Answer, whole: Bool) -> Type:
             return Unit
 
 
-def yes_or_no(placed: Bool, same: Bool) -> Eq[same, True if placed and same else (True if same else False)]:
+def yes_or_no(same: Bool) -> Eq[same, True if same else False]:
     if same:
-        if placed:
-            return Refl()
-        return Refl()
-    if placed:
         return Refl()
     return Refl()
 
@@ -48,7 +44,7 @@ def equal_as_asked(a: Item, b: Item) -> Eq[value(a, b), asked(a, b)]:
         case Text(a_place, a_text):
             match b:
                 case Text(b_place, b_text):
-                    return yes_or_no(a_place == b_place, a_text == b_text)
+                    return yes_or_no(a_text == b_text)
                 case Small(_):
                     return Refl()
                 case Nothing():

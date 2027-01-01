@@ -70,7 +70,7 @@ def test_the_theorem_says_that_the_scan_answers_the_same():
     (" and load_i32(b, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_STR:\n                return py_str_eq(a, b)\n",
      ":\n                return py_str_eq(a, b)\n"),
     # Another equality of two strs.
-    ("            if py_str_eq(a, b) != 0:\n                return 1\n            return 0\n", "            return 0\n"),
+    ("            return 1 if py_str_eq(a, b) != 0 else 0\n", "            return 0\n"),
 ])
 def test_another_way_does_not_check(tmp_path, old, new):
     folder = runtime_with(tmp_path, old, new)
