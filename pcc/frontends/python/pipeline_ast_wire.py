@@ -19,6 +19,7 @@ _PY_AST_WIRE_SCHEMA = "pcc.frontends.python.py_ast.v1"
 _PY_AST_WIRE_SCHEMA_V2 = "pcc.frontends.python.py_ast.v4"
 _PY_AST_WIRE_NODE_KEY = "__pcc_py_ast_v1__"
 _PY_AST_WIRE_BYTES_KEY = "__pcc_bytes_v1__"
+_PY_AST_WIRE_TEXT_KEY = "__pcc_text_v1__"
 
 _owned_ast_tape_scan = extern("pcc_json_scan_owned_ast_v2", (c_obj,), c_obj)
 _owned_ast_tape_token = extern(
@@ -501,10 +502,27 @@ def _py_ast_bytes_to_wire(value):
     return {_PY_AST_WIRE_BYTES_KEY: items}
 
 
+def _py_ast_joined_text(value):
+    """The code points of a text in which a high surrogate stands before a low
+    one, else None: a JSON reader makes one character of the two."""
+    if str.isascii(value):
+        return None
+    high = False
+    for character in value:
+        code = ord(character)
+        if high and 0xDC00 <= code <= 0xDFFF:
+            return [ord(each) for each in value]
+        high = 0xD800 <= code <= 0xDBFF
+    return None
+
+
 def _py_ast_to_wire(value):
     if value is None:
         return None
-    if isinstance(value, (str, int, float, bool)):
+    if isinstance(value, str):
+        points = _py_ast_joined_text(value)
+        return value if points is None else {_PY_AST_WIRE_TEXT_KEY: points}
+    if isinstance(value, (int, float, bool)):
         return value
     if isinstance(value, bytes):
         return _py_ast_bytes_to_wire(value)
@@ -527,6 +545,10 @@ def _py_ast_to_wire(value):
             _py_ast_field_value(value, field_name, None)
         )
     return {_PY_AST_WIRE_NODE_KEY: kind, "fields": fields}
+
+
+def _py_ast_wire_text(points):
+    return "".join([chr(point) for point in points])
 
 
 def _py_ast_wire_bytes(items):
@@ -596,6 +618,8 @@ def _py_ast_from_wire(value):
     if isinstance(value, dict):
         if _PY_AST_WIRE_BYTES_KEY in value:
             return _py_ast_wire_bytes(value.get(_PY_AST_WIRE_BYTES_KEY))
+        if _PY_AST_WIRE_TEXT_KEY in value:
+            return _py_ast_wire_text(value[_PY_AST_WIRE_TEXT_KEY])
         kind = value.get(_PY_AST_WIRE_NODE_KEY)
         if isinstance(kind, str) and kind:
             return _py_ast_node_from_wire(kind, value.get("fields", {}))
@@ -1005,7 +1029,10 @@ def _py_ast_node_from_wire(kind: str, fields, positional: bool = False):
 
 def _py_ast_to_wire_v2(value, files: list, file_ids: dict):
     """Compact positional sidecar wire; never elide an AST field."""
-    if value is None or isinstance(value, (str, int, float, bool)):
+    if isinstance(value, str):
+        points = _py_ast_joined_text(value)
+        return value if points is None else {"u": points}
+    if value is None or isinstance(value, (int, float, bool)):
         return value
     if isinstance(value, bytes):
         return {"b": _py_ast_bytes_to_wire(value)[_PY_AST_WIRE_BYTES_KEY]}
@@ -1198,6 +1225,15 @@ def _py_ast_from_wire_v2(value, files: list, positions: dict, positional: bool =
                         or item < 0 or item > 255):
                     raise PyPipelineError("invalid positional py_ast byte")
             return _py_ast_wire_bytes(row)
+        if "u" in value:
+            row = value["u"]
+            if not isinstance(row, list):
+                raise PyPipelineError("invalid positional py_ast text")
+            for item in row:
+                if (not isinstance(item, int) or isinstance(item, bool)
+                        or item < 0 or item > 0x10FFFF):
+                    raise PyPipelineError("invalid positional py_ast code point")
+            return _py_ast_wire_text(row)
         if "d" in value:
             mapping = value["d"]
             if not isinstance(mapping, dict):
@@ -1268,7 +1304,8 @@ def _append_py_ast_wire_v2(value, files: list, file_ids: dict, chunks: list, kin
             # Exactly the no-escaping domain of the ordinary JSON provider.
             chunks.append('"' + value + '"')
         else:
-            _defer_py_ast_wire_v2(value, chunks, deferred)
+            points = _py_ast_joined_text(value) if leaf_type is str else None
+            _defer_py_ast_wire_v2(value if points is None else {"u": points}, chunks, deferred)
         return
     if isinstance(value, bytes):
         _defer_py_ast_wire_v2({"b": _py_ast_bytes_to_wire(value)[_PY_AST_WIRE_BYTES_KEY]}, chunks, deferred)

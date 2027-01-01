@@ -591,6 +591,11 @@
       "id": "builtins.dir",
       "title": "Built-in functions: dir",
       "url": "https://docs.python.org/3.15/library/functions.html#dir"
+    },
+    {
+      "id": "lexical.strings",
+      "title": "Lexical analysis: string and bytes literals",
+      "url": "https://docs.python.org/3.15/reference/lexical_analysis.html#string-and-bytes-literals"
     }
   ],
   "features": [
@@ -5460,6 +5465,30 @@
           {
             "path": "pcc/runtime/py/py_class_create.py",
             "sha256": "0309267fdb85738972f9a66899328f0901224fbcaaff0858bf0b081b8ebe875b"
+          }
+        ]
+      },
+      "acceptance": []
+    },
+    {
+      "id": "python.literals.surrogate-pairs",
+      "title": "Two surrogates side by side in a literal",
+      "chapter_ids": [
+        "lexical.strings"
+      ],
+      "scope": "Escapes of a high and a low surrogate in one string literal or f-string stay two characters.",
+      "tests": [
+        "tests/python/test_surrogate_literals.py::test_a_pair_is_not_joined"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:95dfa0c1da3ff01ebda872165aba407faf7c53cbc41cd5d80b2fbead572a6300",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_ast_wire.py",
+            "sha256": "a080a545fd530d8fbffbbfa39740021e4aeffff0acf2ab7c72f3ed4b77af3f92"
           }
         ]
       },
