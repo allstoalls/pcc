@@ -285,7 +285,7 @@ for t in (True, False, None, "raise"):
     for u in (True, False, None, "raise"):
         show((t, u), lambda: item("a", lt=t) < item("b", lt=u) < item("c"))
         show((t, u), lambda: 1 if item("a", lt=t) < item("b", lt=u) < item("c") else 2)
-        show((t, u), lambda: not item("a", ge=t) >= item("b", eq=u) == item("c") )
+        show((t, u), lambda: item("a", ge=t) >= item("b", eq=u) == item("c"))
         show((t, u), names, item("a", le=t), item("b", lt=u), item("c"))
         show((t, u), lambda: (item("a", lt=t) < item("b", ne=u) != 3))
 def statement(t, u):
