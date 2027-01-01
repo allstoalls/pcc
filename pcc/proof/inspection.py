@@ -23,30 +23,42 @@ def tower_at(towers, height):
     return towers[height]
 
 
-def solve(plan):
+def solve(plan, *, live=None):
     """Interpret a finite typed inspection tree."""
     towers = [ground()]
     while isinstance(plan, Ask):
-        plan = advance(plan, None, tower_at(towers, needed(plan)))
+        tower = tower_at(towers, needed(plan))
+        if live is None:
+            plan = advance(plan, None, tower)
+        else:
+            from pcc.proof.live_inspection import typed_step
+
+            plan = typed_step(live, plan, tower)
     if not isinstance(plan, Done):
         raise TypeError("expected a typed inspection plan")
     return plan.value
 
 
-def decide_formation(ctx, valid, group):
+def decide_formation(ctx, valid, group, *, live=None):
     """Decide Typed for a raw group in a valid context, retaining refutations."""
     p = raw.formation(ctx, valid, group)
     towers = [ground()]
     while isinstance(p, raw.Request):
-        p = raw.advance(p, None, tower_at(towers, raw.needed(p)))
+        tower = tower_at(towers, raw.needed(p))
+        if live is None:
+            p = raw.advance(p, None, tower)
+        else:
+            from pcc.proof.live_inspection import raw_step
+
+            p = raw_step(live, p, tower)
     if not isinstance(p, raw.Finished):
         raise TypeError("expected a formation decision")
     return p.decision
 
 
-def inspect_formed(previous, state, group, typed):
+def inspect_formed(previous, state, group, typed, *, live=None):
     """Return a Stable witness with depth, fuel, value and a sufficiency proof."""
-    return solve(limits(previous, state, group, typed))
+    return solve(limits(previous, state, group, typed), live=live)
 
 
 def inspect_raw(formation_fuel, previous, group):
@@ -58,24 +70,27 @@ def inspect_raw(formation_fuel, previous, group):
     return _inspect(previous, group, lambda ctx, v, g: prepare(formation_fuel, ctx, v, g))
 
 
-def inspect_auto(previous, group):
+def inspect_auto(previous, group, *, live=None):
     """Inspect raw groups without search limits, with the newest previous group first.
 
     Nothing means an unapproved prefix or a refuted formation. A negative
     positivity decision for the submitted group is returned inside Just.
+    Pass a kernel as live to check and consume its readbacks. Signature
+    slots are open variables during formation, including pending families.
+    An incorrect observation raises live_inspection.Disagreement.
     """
     def formed(ctx, valid, g):
-        match decide_formation(ctx, valid, g):
+        match decide_formation(ctx, valid, g, live=live):
             case Yes(proof):
                 return Just(proof)
             case No(_):
                 return Nothing()
         raise TypeError("expected a formation decision")
 
-    return _inspect(previous, group, formed)
+    return _inspect(previous, group, formed, live=live)
 
 
-def _inspect(previous, group, form):
+def _inspect(previous, group, form, *, live=None):
     pending = []
     cursor = previous
     while isinstance(cursor, Cons):
@@ -89,7 +104,7 @@ def _inspect(previous, group, form):
         typed = form(state.ctx, state.valid, earlier)
         if isinstance(typed, Nothing):
             return Nothing()
-        b = inspect_formed(history, state, earlier, typed.value)
+        b = inspect_formed(history, state, earlier, typed.value, live=live)
         accepted = register(history, earlier, b.value)
         if isinstance(accepted, Nothing):
             return Nothing()
@@ -98,4 +113,4 @@ def _inspect(previous, group, form):
     typed = form(state.ctx, state.valid, group)
     if isinstance(typed, Nothing):
         return Nothing()
-    return Just(inspect_formed(previous, state, group, typed.value))
+    return Just(inspect_formed(previous, state, group, typed.value, live=live))
