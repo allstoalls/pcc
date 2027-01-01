@@ -200,6 +200,7 @@ class TupleModel(CallObjectLoweringMixin):
         self.stack = []
         self._slot_call_root_records = []
         self._emptied_operand = None
+        self.current_function = None  # no cells to reuse
         self._slot_call_borrowed_operands = {}
         self._slot_call_read_operands = {}
         self._try_err_block = "outer"

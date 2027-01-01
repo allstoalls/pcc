@@ -6628,6 +6628,49 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.calls.operand-places",
+      "title": "Places for the operands of an expression",
+      "chapter_ids": [
+        "expressions.calls",
+        "expressions.list-displays",
+        "expressions.dictionary-displays"
+      ],
+      "scope": "The value of an operand lives until the call, operator or display that reads it is done, and leaves in the order of CPython 3.15. Its place on the stack is free after that and serves the next expression.",
+      "tests": [
+        "tests/python/test_operand_cell_reuse.py",
+        "tests/python/test_await_frame_places.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:d8f274956dd98aa610dd38a5e6e035addf368069e782901de16ca3f308030680",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/codegen/call_object_lowering.py",
+            "sha256": "8c7041e85169d1bf516d597bbd910113c7bf1e36404541b45a8ae2aa2612a011"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/generator_lowering.py",
+            "sha256": "30f4efb95974f2032f8808c8d5faa9f8ac6c474fa6a3d64b689b9632f3c038ea"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/layer1_entrypoints.py",
+            "sha256": "1eb9e90ea64f33832c624fcd3b0e447c3b35e5b2d31fb8aee7f7095c718f5fab"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/literal_lowering.py",
+            "sha256": "21e9648762ed42aca3196e4d2997df9aaf3382c785e94abdba3575302d376c95"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/operand_cells.py",
+            "sha256": "b92e1e16c1d46c7462a06748b0b28dc6b12eb9bb484b8e4b29b02ae6cd363fea"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

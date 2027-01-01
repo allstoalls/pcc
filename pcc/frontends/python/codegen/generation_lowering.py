@@ -374,6 +374,7 @@ class GenerationLoweringMixin:
         setattr(self, "_fn_err_exit_gc_root_slots", {})
         setattr(self, "_fn_err_exit_owned_slots", {})
         setattr(self, "_fn_err_exit_operands", {})
+        setattr(self, "_operand_cells", {})
         setattr(self, "_fn_err_exit_finish_blocks", {})
         setattr(self, "_fn_release_blocks", {})
         setattr(self, "_emptied_operand", None)

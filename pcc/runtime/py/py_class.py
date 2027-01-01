@@ -193,6 +193,8 @@ pcc_is_slot_member = extern("pcc_is_slot_member", (c_ptr,), c_int64)
 pcc_slot_descriptor_access = extern("pcc_slot_descriptor_access", (c_ptr, c_ptr, c_ptr, c_int64), c_ptr)
 pcc_slot_descriptor_kind = extern("pcc_slot_descriptor_kind", (c_ptr,), c_int64)
 py_dict_get = extern("py_dict_get", (c_ptr, c_ptr), c_ptr)
+py_obj_getitem = extern("py_obj_getitem", (c_ptr, c_ptr), c_ptr)
+py_obj_subscript = extern("py_obj_subscript", (c_ptr, c_ptr), c_ptr)
 pcc_dict_get_name_bytes = extern("pcc_dict_get_name_bytes", (c_ptr, c_ptr, c_int64, c_ptr), c_int64)
 py_dict_len = extern("py_dict_len", (c_ptr,), c_int64)
 py_dict_entry_step = extern("py_dict_entry_step", (c_ptr, c_int64, c_int64, c_ptr, c_ptr), c_int64)
@@ -5452,6 +5454,25 @@ def py_class_record_orig_bases(namespace, bases, written) -> int:
     if status != 0 or py_err_occurred() != 0:
         return -1
     return 0
+
+
+@c_abi_export("py_class_namespace_find")
+def py_class_namespace_find(namespace, key):
+    """What the class body with ``namespace`` binds ``key`` to, a new reference.
+
+    NULL without an exception when it has no such name: a KeyError of the
+    namespace's own ``__getitem__`` says that too, as LOAD_NAME takes it."""
+    if is_tagged_int(namespace) == 0 and load_i32(
+            namespace, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_DICT:
+        # A plain dict says so without an exception.
+        return py_obj_getitem(namespace, key)
+    found = py_obj_subscript(namespace, key)
+    if ptr_is_null(found) == 0:
+        return found
+    if (py_err_occurred() != 0
+            and py_exc_matches(py_current_exception(), py_exc_builtin_class(4)) != 0):  # KeyError
+        py_clear_exception()
+    return null()
 
 
 # Class statement metaclass selection owns the resolved tuple, keywords and

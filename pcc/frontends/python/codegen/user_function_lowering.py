@@ -2779,53 +2779,22 @@ class UserFunctionLoweringMixin:
                 StrLit(span=expr.span, ty=StrType(name="str"), value=live_name(binding[1]) or binding[1]),
                 label + ".class.key",
             )
-            cleanup = self._slot_call_cleanup_block((output, key), target)
-            lookup_error = self.current_function.append_basic_block(
-                self._fresh("class.name.lookup.error"),
-            )
-            done = self.current_function.append_basic_block(self._fresh("class.name.done"))
-            self._try_err_block = lookup_error
-            self._cpy_operand_cleanup_block = lookup_error
-            # LOAD_NAME is the mapping's own subscript: an exact dict miss
-            # raises KeyError like any other mapping. py_obj_getitem's silent
-            # NULL would reach the KeyError match below with no exception.
+            self._try_err_block = self._slot_call_cleanup_block((output, key), target)
+            self._cpy_operand_cleanup_block = self._try_err_block
+            # LOAD_NAME asks the namespace and takes its KeyError as no answer.
             self._slot_call_runtime_call(
-                "py_obj_subscript", (namespace_root, key),
+                "py_class_namespace_find", (namespace_root, key),
                 result_slot=output, span=expr.span,
             )
-            self._guard_cpy_value_not_null(self.builder.load(output))
             self._release_slot_call_roots((key,))
-            self.builder.branch(done)
-
-            self.builder.position_at_end(lookup_error)
-            self._try_err_block = cleanup
-            self._cpy_operand_cleanup_block = cleanup
-            # This is an implementation catch of builtin KeyError, not a
-            # user-written except expression subject to lexical shadowing.
-            missing = object()
-            saved_key_env = self.env.pop("KeyError", missing)
-            saved_key_global = self._module_globals.pop("KeyError", missing)
-            try:
-                matches = self._emit_exception_class_match(
-                    Name(span=expr.span, ty=DynType(name="dyn"), ident="KeyError"),
-                )
-            finally:
-                if saved_key_env is not missing:
-                    self.env["KeyError"] = saved_key_env
-                if saved_key_global is not missing:
-                    self._module_globals["KeyError"] = saved_key_global
+            done = self.current_function.append_basic_block(self._fresh("class.name.done"))
             fallback = self.current_function.append_basic_block(self._fresh("class.name.fallback"))
+            found = self.builder.load(output, name=self._fresh("class.name.found"))
             self.builder.cbranch(
-                self.builder.icmp_signed("!=", matches, ir.Constant(_I64, 0)),
-                fallback, cleanup,
+                self.builder.icmp_unsigned("!=", found, ir.Constant(_CSTR, None)), done, fallback,
             )
             self.builder.position_at_end(fallback)
-            self.builder.call(self.runtime["py_clear_exception"], [])
-            self.builder.call(
-                self.runtime["pcc_gc_store_root"],
-                [self._as_gc_ptr(output), ir.Constant(_CSTR, None)],
-            )
-            self._release_slot_call_roots((key,))
+            missing = object()
             self._try_err_block = output_cleanup
             self._cpy_operand_cleanup_block = output_cleanup
             saved_binding = self.env.pop(expr.ident, missing)

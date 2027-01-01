@@ -12,6 +12,7 @@ from pcc.frontends.python.codegen.call_object_lowering import name_keeps_operand
 from pcc.frontends.python.codegen.constant_tuples import constant_tuple
 from pcc.frontends.python.codegen.cpy_call_lowering import _expr_cannot_raise
 from pcc.frontends.python.codegen.freestanding_abi_constants import PY_TYPE_DICT, PY_TYPE_LIST, PY_TYPE_TUPLE
+from pcc.frontends.python.codegen.operand_cells import call_words_array, operand_cells
 from pcc.frontends.python.codegen.operand_owner import PLAIN_OPERANDS
 from pcc.frontends.python.codegen.runtime_abi import declare_runtime_global
 from pcc.frontends.python.codegen.static_object_operands import dict_display_evaluates_operands_first
@@ -416,6 +417,24 @@ class LiteralLoweringMixin:
         self._prefer_native_callable_values = old
         return value
 
+    def _container_root_place(self, persistent: bool, fresh: bool, label: str) -> ir.Value:
+        """A null cell for the root of one container.
+
+        One that an earlier statement is done with had the same form: what an
+        error left there is then what it is in a loop, where each round enters
+        the root again."""
+        cells = operand_cells(self) if not getattr(self, "_generator_ctx_stack", ()) else None
+        slot = cells.take_root((persistent, fresh)) if cells is not None else None
+        if slot is None and persistent:
+            from pcc.frontends.python.codegen.frame_root_groups import allocate_function_root
+
+            slot = allocate_function_root(self, label + ".tmp.root", False)
+        if slot is None:
+            slot = self._alloca_in_entry(_CSTR, name=label + ".tmp.root", init_null=True)
+        if cells is not None:
+            cells.note_root((persistent, fresh), slot)
+        return slot
+
     def _enter_container_temp_root(
         self,
         value: ir.Value,
@@ -435,17 +454,7 @@ class LiteralLoweringMixin:
             self.current_func_def is not None
             and getattr(self, "_runtime_threads_enabled", False)
         )
-        slot = None
-        if persistent_thread_root:
-            from pcc.frontends.python.codegen.frame_root_groups import allocate_function_root
-
-            slot = allocate_function_root(self, label + ".tmp.root", False)
-        if slot is None:
-            slot = self._alloca_in_entry(
-                _CSTR,
-                name=label + ".tmp.root",
-                init_null=True,
-            )
+        slot = self._container_root_place(persistent_thread_root, False, label)
         rooted_value = value
         if rooted_value.type != _CSTR:
             rooted_value = self.builder.bitcast(
@@ -505,17 +514,7 @@ class LiteralLoweringMixin:
             self.current_func_def is not None
             and getattr(self, "_runtime_threads_enabled", False)
         )
-        slot = None
-        if persistent_thread_root:
-            from pcc.frontends.python.codegen.frame_root_groups import allocate_function_root
-
-            slot = allocate_function_root(self, label + ".tmp.root", False)
-        if slot is None:
-            slot = self._alloca_in_entry(
-                _CSTR,
-                name=label + ".tmp.root",
-                init_null=True,
-            )
+        slot = self._container_root_place(persistent_thread_root, True, label)
         rooted_value = value
         if rooted_value.type != _CSTR:
             rooted_value = self.builder.bitcast(
@@ -551,6 +550,9 @@ class LiteralLoweringMixin:
     def _leave_container_temp_root(self, slot: ir.Value) -> None:
         if isinstance(slot, ir.Constant):
             return
+        cells = operand_cells(self)
+        if cells is not None:
+            cells.note_root_left(slot)
         slot_ptr = self._as_gc_ptr(
             slot,
             name=self._fresh("container.tmp.root.ptr"),
@@ -737,6 +739,7 @@ class LiteralLoweringMixin:
             # Retire those frames without repeating empty retaining stores.
             for source in reversed(roots[1:]):
                 _slot, flag, lifo = self._slot_call_root_record(source)
+                self._note_operand_end(source)
                 if flag is not None:
                     self.builder.store(ir.Constant(ir.IntType(1), 0), flag)
                 if lifo:
@@ -2315,7 +2318,7 @@ class LiteralLoweringMixin:
             elif owned:
                 sources.append(value)
             words.append(word)
-        array = self._alloca_in_entry(ir.ArrayType(_CSTR, len(words)), name=self._fresh("display.items"))
+        array = call_words_array(self, len(words), "display.items")
         for index, word in enumerate(words):
             self.builder.store(
                 self._as_gc_ptr(word),

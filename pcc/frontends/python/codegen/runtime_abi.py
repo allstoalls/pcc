@@ -1392,6 +1392,7 @@ def _runtime_signatures_part_30():
     "py_class_resolve_bases": (_PYOBJ, [_PYOBJ], False),
     "py_class_cell_namespace": (_PYOBJ, [_PYOBJ], False),
     "py_class_record_orig_bases": (_I64, [_PYOBJ, _PYOBJ, _PYOBJ], False),
+    "py_class_namespace_find": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_metaclass_for_bases": (_PYOBJ, [_PYOBJ, _PYOBJ], False),
     "py_metaclass_prepare": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),
     "py_metaclass_call": (_PYOBJ, [_PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ, _PYOBJ], False),

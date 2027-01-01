@@ -1826,7 +1826,12 @@ class ExceptionLoweringMixin:
             carets_global.linkage = "internal"
             carets_global.global_constant = True
             self._tb_carets_global = carets_global
-        slot = self._alloca_in_entry(_I32, name=self._fresh("err.frame.index"))
+        # An edge stores its index right before it jumps and the landing reads it
+        # first, so the landings of a function share the cell.
+        slot = self._direct_frame_index_cells.get(id(parent_fn))
+        if slot is None:
+            slot = self._alloca_in_entry(_I32, name=self._fresh("err.frame.index"))
+            self._direct_frame_index_cells[id(parent_fn)] = slot
         landing_bb = parent_fn.append_basic_block(
             name=self._fresh("err.frame.land")
         )

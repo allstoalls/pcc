@@ -42,6 +42,7 @@ from pcc.frontends.python.codegen.errors import L1CodegenError
 from pcc.frontends.python.codegen.hoist_boxing import collect_scope_bindings
 from pcc.frontends.python.codegen.hoist_free_names import SENTINEL_NAMES
 from pcc.frontends.python.codegen.hoist_lowering import _hoist_uses_class_cell
+from pcc.frontends.python.codegen.operand_cells import operand_cells
 from pcc.frontends.python.dataclass_slots import without_slotted_fields
 from pcc.frontends.python.method_decorators import implicit_classmethod, public_method_name
 from pcc.frontends.python.pipeline_exports import is_unpacked_base
@@ -625,9 +626,13 @@ class _Body:
         self.roots.release_last()
 
     def bind(self, name, value, span) -> None:
+        cells = operand_cells(self.parent)
+        taken = cells.cursor if cells is not None else 0
         root = self.roots.hold(self.parent._emit_slot_call_operand(value, "class.namespace.value"))
         self.store(name, root, span)
         self.roots.release_last()
+        if cells is not None:
+            cells.give_back(taken)
 
     def run(self) -> None:
         parent = self.parent
@@ -643,7 +648,13 @@ class _Body:
         if lacks_annotate_function(cd.body):
             self.bind(ANNOTATE_FUNCTION, self.lowering.no_annotate_function(cd), span)
         names_attributes = False
+        cells = operand_cells(parent)
+        taken = cells.cursor if cells is not None else 0
         for index, statement in enumerate(cd.body):
+            if cells is not None:
+                # What the statement before this one leaves held has its cells.
+                cells.give_back(taken)
+                taken = cells.cursor
             if isinstance(statement, Assign):
                 if _namespace_cell(statement) is not None:
                     continue
