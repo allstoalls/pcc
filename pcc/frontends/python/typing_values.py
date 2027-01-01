@@ -79,13 +79,14 @@ _PRIVATE_CLASSES = {
     "_typing": ("_BaseGenericAlias", "_Final", "_GenericAlias", "_ProtocolMeta", "_SpecialForm"),
     FORMS: ("_AnnotatedAlias", "_LiteralGenericAlias", "_SpecialGenericAlias"),
     DICTS: ("_TypedDictMeta",),
+    "_typing_hints": ("_UnionGenericAlias",),
     "_typing_params": ("_ConcatenateGenericAlias", "_UnpackGenericAlias"),
     "_typing_tuples": ("NamedTupleMeta",),
 }
 _PRIVATE_VALUES = {
     "_typing": ("EXCLUDED_ATTRIBUTES", "_get_protocol_attrs", "_type_check", "_type_convert", "_type_repr"),
     "_typing_cache": ("_tp_cache",),
-    FORMS: ("_ASSERT_NEVER_REPR_MAX_LENGTH", "_overload_dummy"),
+    FORMS: ("GenericAlias", "_ASSERT_NEVER_REPR_MAX_LENGTH", "_overload_dummy"),
     "_typing_hints": ("_eval_type",),
 }
 

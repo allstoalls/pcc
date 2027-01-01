@@ -6851,6 +6851,63 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.typing.names-in-modules",
+      "title": "Names of typing in the namespace of the module that imports them",
+      "chapter_ids": [
+        "simple.import-star",
+        "library.typing"
+      ],
+      "scope": "In a program whose readers of annotations see other modules, and in a module with postponed annotations that reads some itself, import typing and from typing import at module level bind their names in the module's namespace. Readers evaluate typing.List[int] there, and star imports, imports of the name from the module and getattr find it. A name that typing does not have raises ImportError there. typing.GenericAlias and the deprecated typing._UnionGenericAlias exist. Limits: in other programs these names stay unbound at run time; the name annotations of a __future__ import is not bound; Union[Union, _UnionGenericAlias] keeps both. Evidence: three native programs compared with CPython on host pcc0.",
+      "tests": [
+        "tests/python/test_typing_names_in_modules.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:6cbdf5753e273acc479e3241226e843e5dc5482fc2c1afdbd9c6f354bcc763e1",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/pipeline_dependency_closure.py",
+            "sha256": "040a1c83005c58501e0fdae8bef94ef61f2b9a058d6ff1848cb4d03e6e1b24bb"
+          },
+          {
+            "path": "pcc/frontends/python/pipeline_import_scan.py",
+            "sha256": "f081623b554276f25bfc6f4fa092092843e94f9fcb726a3bc487a6831f396332"
+          },
+          {
+            "path": "pcc/frontends/python/py_lift.py",
+            "sha256": "37019910b27dbe399aacb727939b982d1d205ca8d2bf1724bcde44bc94aa6567"
+          },
+          {
+            "path": "pcc/frontends/python/typing_namespace.py",
+            "sha256": "561e8d2f5ae5d199157d58e7884f90da5bf27883497bf4bb955e07f71549e579"
+          },
+          {
+            "path": "pcc/frontends/python/typing_values.py",
+            "sha256": "eb134c3f2ae57d552e2a11de7749faa7fe0e52bdff960355ef5fdc0730c2b6ca"
+          },
+          {
+            "path": "pcc/stdlib/_pcc_typing_names.py",
+            "sha256": "dab9d3fa76f97eb50992f751508946ebc1742cdddd0c0db67a564d0c0fb3eb1f"
+          },
+          {
+            "path": "pcc/stdlib/_typing_forms.py",
+            "sha256": "7cd7de52ec38a597913413ed0bf83d013f44dbc6f5a0d1f946ea2d79219c7ead"
+          },
+          {
+            "path": "pcc/stdlib/_typing_hints.py",
+            "sha256": "1742e85cdb198edb87e27c499d2bc6a8e747044cacb68f62413c0133e27c3f4a"
+          },
+          {
+            "path": "pcc/stdlib/typing.py",
+            "sha256": "adef81814b2636fb50f74d513330dcdb5e116c665a4db1be839403587fb03004"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

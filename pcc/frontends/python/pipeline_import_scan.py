@@ -539,6 +539,17 @@ def _source_typing_value_modules(source: str) -> list[str]:
     return found
 
 
+def typing_namespace_modules(source: str) -> list[str]:
+    """``_pcc_typing_names`` if ``source`` puts its imports of typing into its
+    namespace (typing_namespace.py). That the module belongs to pcc's library,
+    which never does, is not known here."""
+    if "typing" not in source or not (program_reads_annotations() or (
+            "import annotations" in source and reads_annotations(source))):
+        return []
+    names, modules = _typing_imports(_source_import_discovery_text(source))
+    return ["_pcc_typing_names"] if names or modules else []
+
+
 def _source_reads_typing_module(source: str) -> bool:
     """Whether ``source`` uses the module typing as a value, or a name of it
     that typing_values.py leaves to the module: ``getattr(typing, name)``,
@@ -1017,6 +1028,7 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
     ``_pcc_type_alias`` for a module that builds builtin generic aliases,
     ``_typing`` for one that uses typing's run-time classes,
     the modules of the other names of typing that it evaluates,
+    ``_pcc_typing_names`` for one whose namespace gets these names,
     ``_pcc_audit`` for one that calls ``sys.audit`` or ``sys.addaudithook``,
     ``_pcc_vthread_scope`` for one that uses ``pcc.virtual_thread.scope``,
     ``_pcc_vthread_loop`` for one that uses ``pcc.virtual_thread.event_loop``,
@@ -1040,6 +1052,7 @@ def _scan_import_specs(source: str, top_level_only: bool) -> list[str]:
         out.append("_typing_params")
     out.extend(_source_typing_value_modules(source))
     out.extend(typing_decorator_modules(source))
+    out.extend(typing_namespace_modules(source))
     # Dependency discovery precedes class lifting. Include the owned factory
     # even if the source only imports NamedTuple (possibly under an alias).
     if "NamedTuple" in source and "class" in source and _mentions_typing_name(source, ("NamedTuple",)):

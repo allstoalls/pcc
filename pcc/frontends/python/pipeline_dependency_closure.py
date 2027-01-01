@@ -419,7 +419,9 @@ def _find_named_modules(source: str, top_level_only: bool) -> tuple:
     modules = _iter_source_import_specs(
         masked_source,
         top_level_only=top_level_only,
-    ) + _pipeline_import_scan.typing_decorator_modules(source) + _iter_source_importlib_literal_specs(
+    ) + _pipeline_import_scan.typing_decorator_modules(source) + _pipeline_import_scan.typing_namespace_modules(
+        source,
+    ) + _iter_source_importlib_literal_specs(
         source,
         top_level_only=top_level_only,
     ) + _iter_source_importlib_resource_literal_specs(
@@ -1738,7 +1740,8 @@ def _find_absolute_imports(source: str, include_function_bodies: bool, field_sta
     out: list[str] = []
     seen: set[str] = set()
     for mod_name in (_iter_source_import_specs(scan_source, top_level_only=False)
-                     + _pipeline_import_scan.typing_decorator_modules(source)):
+                     + _pipeline_import_scan.typing_decorator_modules(source)
+                     + _pipeline_import_scan.typing_namespace_modules(source)):
         if mod_name and not mod_name.startswith(".") and mod_name not in seen:
             seen.add(mod_name)
             out.append(mod_name)

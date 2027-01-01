@@ -42,6 +42,7 @@ from pcc.frontends.python.builtin_function_values import (
     walrus_target_names,
 )
 from pcc.frontends.python.typeddict_classes import lower_typeddict_classes
+from pcc.frontends.python.typing_namespace import bind_typing_names
 from pcc.frontends.python.typing_values import lower_typing_values
 from pcc.frontends.python.assignment_expressions import (
     bind_generator_walruses,
@@ -302,6 +303,9 @@ def lift_module(mod: pp._Module, filename: str, module_name: str) -> pa.Module:
     decorated = L.decorated_annotation_candidates(mod.body)
     if decorated:
         module = add_decorated_annotate_accessors(module, decorated, L.pcc_names)
+    if (L.reads_annotations and is_application_module(module_name, filename)
+            and (keeps_program_annotations(module_name, filename) or has_future_annotations(mod.body))):
+        module = bind_typing_names(module)
     if L.uses_async:
         module = lower_async_generators(module, filename)
     return module

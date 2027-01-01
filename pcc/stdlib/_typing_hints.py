@@ -12,12 +12,43 @@ contains the compiler's evaluator as well.
 import annotationlib
 import sys
 import types
+import warnings
 
 import _typing
 import _typing_aliases
 import _typing_forms
 from _typing import _GenericAlias
 from _typing_forms import NotRequired, ReadOnly, Required, Union, _AnnotatedAlias
+
+
+class _UnionGenericAliasMeta(type):
+    def __instancecheck__(self, inst):
+        warnings._deprecated("_UnionGenericAlias", remove=(3, 17))
+        return isinstance(inst, Union)
+
+    def __subclasscheck__(self, inst):
+        warnings._deprecated("_UnionGenericAlias", remove=(3, 17))
+        return issubclass(inst, Union)
+
+    def __eq__(self, other):
+        warnings._deprecated("_UnionGenericAlias", remove=(3, 17))
+        if other is _UnionGenericAlias or other is Union:
+            return True
+        return NotImplemented
+
+    def __hash__(self):
+        return hash(Union)
+
+
+class _UnionGenericAlias(metaclass=_UnionGenericAliasMeta):
+    """Stands for Union in code that names the class it had before CPython 3.14."""
+
+    def __new__(cls, self_cls, parameters, /, *, name=None):
+        warnings._deprecated("_UnionGenericAlias", remove=(3, 17))
+        return Union[parameters]
+
+
+_UnionGenericAlias.__module__ = "typing"
 
 
 def _typing_names():

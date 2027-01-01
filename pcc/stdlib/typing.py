@@ -56,12 +56,13 @@ _NAMES = {
         "Annotated", "Any", "AnyStr", "ClassVar", "Dict", "Final", "FrozenSet", "List", "Literal", "LiteralString",
         "Never", "NewType", "NoReturn", "NotRequired", "Optional", "ReadOnly", "Required", "Self", "Set", "Text",
         "Tuple", "Type", "TypeAlias", "TypeForm", "TypeGuard", "TypeIs", "Union", "_ASSERT_NEVER_REPR_MAX_LENGTH",
-        "_AnnotatedAlias", "_LiteralGenericAlias", "_SpecialGenericAlias", "_overload_dummy", "assert_never", "assert_type", "cast", "clear_overloads",
+        "GenericAlias", "_AnnotatedAlias", "_LiteralGenericAlias", "_SpecialGenericAlias",
+        "_overload_dummy", "assert_never", "assert_type", "cast", "clear_overloads",
         "dataclass_transform", "disjoint_base", "final", "get_args", "get_origin", "get_overloads",
         "no_type_check", "overload", "override", "reveal_type",
     ),
     "_typing_hints": (
-        "_eval_type", "evaluate_forward_ref", "get_type_hints",
+        "_UnionGenericAlias", "_eval_type", "evaluate_forward_ref", "get_type_hints",
     ),
     "_typing_params": (
         "Concatenate", "ParamSpec", "ParamSpecArgs", "ParamSpecKwargs", "TypeVarTuple", "Unpack",
