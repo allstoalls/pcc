@@ -58,7 +58,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, replace
 
-from pcc.proof import rules_record_eligible, terminate, unify
+from pcc.proof import rules_record_eligible, rules_record_prefix, terminate, unify
 from pcc.proof.machine import Machine
 from pcc.proof.prelude import Cons, Just, Nil
 from pcc.proof.pretty import show
@@ -654,11 +654,17 @@ class Kernel:
                 f"{show(subject, ctx.names)} is read as a {con.data} but has type "
                 f"{self.show_value(ctx, kind)}"
             )
-        fields = machine.fields(field.constructor, machine.evaluate(subject, ctx.env()))
+        value = machine.evaluate(subject, ctx.env())
         telescope = machine.evaluate(con.at(kind.levels).type, ())
-        for value in kind.args + fields[: field.index]:
-            telescope = machine.apply_closure(machine.force(telescope).closure, value)
-        return machine.force(telescope).domain
+
+        def earlier(index):
+            return machine.field(Field(field.constructor, index, con.fields[index]), value)
+
+        return rules_record_prefix.projection(
+            lambda rest: lambda arg: machine.apply_closure(machine.force(rest).closure, arg),
+            lambda rest: machine.force(rest).domain,
+            telescope, con.nparams, kind.args.__getitem__, field.index, earlier,
+        )
 
     def _require_naturals(self):
         """Literals denote ``suc`` chains only for exactly this ``Nat``."""
