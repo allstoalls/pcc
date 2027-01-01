@@ -606,17 +606,64 @@ def _unwrap_partialmethod(func):
 ################################################################################
 
 _CACHE_LOCK = RLock()
-_CacheInfo = None
+_cache_info_class = None
+
+
+def _named_cache_info():
+    """The named tuple class CacheInfo, which the first call makes."""
+    global _cache_info_class
+    if _cache_info_class is None:
+        from collections import namedtuple
+
+        _cache_info_class = namedtuple("CacheInfo", ("hits", "misses", "maxsize", "currsize"), module="functools")
+    return _cache_info_class
 
 
 def _cache_info(hits, misses, maxsize, currsize):
-    """The named tuple CacheInfo, whose class the first call makes."""
-    global _CacheInfo
-    if _CacheInfo is None:
-        from collections import namedtuple
+    return _named_cache_info()(hits, misses, maxsize, currsize)
 
-        _CacheInfo = namedtuple("CacheInfo", ("hits", "misses", "maxsize", "currsize"), module="functools")
-    return _CacheInfo(hits, misses, maxsize, currsize)
+
+def __getattr__(name):
+    # Packages that build a cache of their own take the class by this name.
+    if name == "_CacheInfo":
+        return _named_cache_info()
+    raise AttributeError("module 'functools' has no attribute " + repr(name))
+
+
+def _make_key(args, kwds, typed,
+             kwd_mark = (object(),),
+             fasttypes = {int, str},
+             tuple=tuple, type=type, len=len):
+    """Make a cache key from optionally typed positional and keyword arguments
+
+    The key is constructed in a way that is flat as possible rather than
+    as a nested structure that would take more memory.
+
+    If there is only a single argument and its data type is known to cache
+    its hash value, then that argument is returned without a wrapper.  This
+    saves space and improves lookup speed.
+
+    """
+    # The caches below use _cache_key; this one is for packages that build a
+    # cache of their own.
+    # All of code below relies on kwds preserving the order input by the user.
+    # Formerly, we sorted() the kwds before looping.  The new way is *much*
+    # faster; however, it means that f(x=1, y=2) will now be treated as a
+    # distinct call from f(y=2, x=1) which will be cached separately.
+    key = args
+    if kwds:
+        key = list(key)
+        key += kwd_mark
+        for item in kwds.items():
+            key += item
+        key = tuple(key)
+    if typed:
+        key += tuple([type(v) for v in args])
+        if kwds:
+            key += tuple([type(v) for v in kwds.values()])
+    elif len(key) == 1 and type(key[0]) in fasttypes:
+        return key[0]
+    return key
 
 
 def _cache_key(args, kwargs, typed):

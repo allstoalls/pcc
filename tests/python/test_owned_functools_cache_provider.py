@@ -4,6 +4,8 @@ import os
 import subprocess
 import sys
 
+import pytest
+
 from pcc.frontends.python.pipeline import compile_python
 
 
@@ -40,10 +42,35 @@ def main():
 main()
 '''
 
+# Packages that build a cache of their own import these two.
+PARTS = '''import functools
+from functools import _CacheInfo, _make_key
 
-def test_owned_cache_provider_matches_cpython(tmp_path, pcc_runtime_archive):
+print(_make_key((1,), {}, False), _make_key(("x",), {}, False), _make_key(((1,),), {}, False))
+print(_make_key((1,), {}, True), _make_key((1, 2.0), {}, True))
+with_names = _make_key((1,), {"b": 2, "a": 3}, True)
+print(with_names[:1], with_names[2:], with_names == _make_key((1,), {"b": 2, "a": 3}, True))
+print(with_names == _make_key((1,), {"a": 3, "b": 2}, True), len({with_names, _make_key((1,), {"b": 2, "a": 3}, True)}))
+print(_CacheInfo(1, 2, 3, 4), _CacheInfo._fields, _CacheInfo.__module__)
+
+
+@functools.lru_cache(maxsize=2)
+def doubled(value):
+    return value * 2
+
+
+print(doubled(2), doubled(2), doubled.cache_info(), type(doubled.cache_info()) is _CacheInfo)
+try:
+    functools.missing
+except AttributeError as error:
+    print(error)
+'''
+
+
+@pytest.mark.parametrize("program", [SOURCE, PARTS], ids=["caches", "parts"])
+def test_owned_cache_provider_matches_cpython(tmp_path, pcc_runtime_archive, program):
     source = tmp_path / "cache_values.py"
-    source.write_text(SOURCE, encoding="utf-8")
+    source.write_text(program, encoding="utf-8")
     expected = subprocess.run([sys.executable, str(source)], capture_output=True,
                               text=True, timeout=10)
     assert expected.returncode == 0, expected.stderr
