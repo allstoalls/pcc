@@ -1,0 +1,44 @@
+// [type.index] and [type.index.hash]. The type_info record belongs to the
+// program. Copies of an index refer to the same record.
+#ifndef _PCC_CXX_TYPEINDEX
+#define _PCC_CXX_TYPEINDEX
+
+#include <typeinfo>
+#include "__pcc_hash.h"
+#if __cplusplus >= 202002L
+#include <compare>
+#endif
+
+namespace std {
+class type_index {
+    const type_info *__target;
+
+public:
+    type_index(const type_info &__type) noexcept : __target(&__type) {}
+    bool operator==(const type_index &__other) const noexcept {
+        return *__target == *__other.__target;
+    }
+#if __cplusplus < 202002L
+    bool operator!=(const type_index &__other) const noexcept { return !(*this == __other); }
+#endif
+    bool operator<(const type_index &__other) const noexcept {
+        return __target->before(*__other.__target);
+    }
+    bool operator>(const type_index &__other) const noexcept { return __other < *this; }
+    bool operator<=(const type_index &__other) const noexcept { return !(__other < *this); }
+    bool operator>=(const type_index &__other) const noexcept { return !(*this < __other); }
+#if __cplusplus >= 202002L && !defined(__PCC_CXX_NO_EXTERNAL_ODR)
+    strong_ordering operator<=>(const type_index &__other) const noexcept {
+        if (*this == __other) return strong_ordering::equal;
+        return *this < __other ? strong_ordering::less : strong_ordering::greater;
+    }
+#endif
+    size_t hash_code() const noexcept { return __target->hash_code(); }
+    const char *name() const noexcept { return __target->name(); }
+};
+
+template<> struct hash<type_index> {
+    size_t operator()(const type_index &__index) const noexcept { return __index.hash_code(); }
+};
+}
+#endif

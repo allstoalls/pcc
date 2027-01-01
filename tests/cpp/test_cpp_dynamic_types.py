@@ -14,6 +14,34 @@ from tests.cpp.test_cpp_owned_execution import owned_only
 
 LIBRARY = TRAPPING_LIBRARY
 PROGRAMS = (
+    ('type-index', 42, r'''
+#include <typeindex>
+#include <unordered_map>
+#include <cstring>
+struct Base { virtual ~Base() {} };
+struct Derived : Base {};
+int cpp_test_entry() {
+  Derived d;
+  Base &b = d;
+  std::type_index first = typeid(b);
+  std::type_index second(typeid(Base));
+  std::type_index copy = second;
+  copy = first;
+  if (copy != first || !(first == typeid(const Derived)) || first == second) return 1;
+  if ((first < second) != typeid(Derived).before(typeid(Base))) return 2;
+  if ((first > second) != (second < first) || (first <= second) == (first > second)) return 3;
+  if (!(first >= copy) || !(first <= copy)) return 4;
+#if __cplusplus >= 202002L
+  if ((first <=> copy) != 0 || ((first <=> second) < 0) != (first < second)) return 5;
+#endif
+  if (std::strcmp(first.name(), typeid(Derived).name())) return 6;
+  if (std::hash<std::type_index>{}(copy) != typeid(Derived).hash_code()) return 7;
+  std::unordered_map<std::type_index, int> by_type;
+  by_type[first] = 40;
+  by_type[second] = 2;
+  return by_type[typeid(Derived)] + by_type[typeid(Base)];
+}
+'''),
     ('casts-and-type-names', 2076077494, r'''
 #include <typeinfo>
 #include <string>
@@ -90,6 +118,7 @@ int cpp_test_entry() {
 '''),
 )
 INVALID = (
+    '#include <typeindex>\nvoid f(){std::type_index empty;}',
     'struct A{};struct B:A{};B*f(A*a){return dynamic_cast<B*>(a);}',
     'struct A{virtual~A(){}};struct B:A{};B*f(const A*a){return dynamic_cast<B*>(a);}',
     'struct A{virtual~A(){}};int*f(A*a){return dynamic_cast<int*>(a);}',
