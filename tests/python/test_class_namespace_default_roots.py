@@ -76,7 +76,7 @@ def test_class_namespace_producer_requires_exact_active_binding(mismatch, prepar
 
 
 def _assert_lookup_published_before_cleanup(text):
-    pattern = r"(%[^ ]+) = call [^\n]*@py_obj_subscript\([^\n]*\)\n"
+    pattern = r"(%[^ ]+) = call [^\n]*@py_class_namespace_find\([^\n]*\)\n"
     lookups = list(re.finditer(pattern, text))
     assert lookups
     for lookup in lookups:
@@ -99,7 +99,7 @@ def test_ordinary_class_default_uses_live_namespace(default):
     _assert_lookup_published_before_cleanup(text)
     # The signature keeps the lookup's owner through its metadata allocation.
     publication = re.search(
-        r"(%[^ ]+) = call [^\n]*@py_obj_subscript\([^\n]*\)\n"
+        r"(%[^ ]+) = call [^\n]*@py_class_namespace_find\([^\n]*\)\n"
         r"  store ptr \1, ptr (%[^ ,\n]+)", text,
     )
     assert publication is not None
@@ -163,7 +163,7 @@ class Holder(metaclass=Meta):
     assert prepare is not None
     next_line = text[prepare.end():].splitlines()[0].strip()
     assert next_line.startswith("store ptr " + prepare.group(1) + ", ptr %class.statement.namespace.")
-    lookups = list(re.finditer(r"(%call\.slot\.runtime[^ ]+) = call [^\n]*@py_obj_subscript\([^\n]*\)\n", text))
+    lookups = list(re.finditer(r"(%call\.slot\.runtime[^ ]+) = call [^\n]*@py_class_namespace_find\([^\n]*\)\n", text))
     assert lookups
     for lookup in lookups:
         following = text[lookup.end():].splitlines()[0].strip()

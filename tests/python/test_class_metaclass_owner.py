@@ -166,7 +166,8 @@ def test_program_classes_are_collectable_and_runtime_global_classes_immortal():
 
     constructor = functions['py_class_new']
     assert not any(isinstance(node, ast.Name) and node.id == 'PY_FLAG_IMMORTAL' for node in ast.walk(constructor))
-    assert 'py_gc_track' in called(constructor)
+    assert '_class_new_body' in called(constructor)
+    assert 'py_gc_track' in called(functions['_class_new_body'])
     builtin = functions['py_class_new_builtin']
     assert {'py_class_new', 'py_gc_untrack', 'atomic_rmw_i32'} <= called(builtin)
     assert any(isinstance(node, ast.Name) and node.id == 'PY_FLAG_IMMORTAL' for node in ast.walk(builtin))
