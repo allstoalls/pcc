@@ -152,6 +152,12 @@ class HeaderFrame(Action):
     memory:Memory
 
 
+@dataclass(frozen=True)
+class ResidentFrame(Action):
+    """A cell allocation or return changes no raw-registry resident."""
+    memory:Memory
+
+
 def effect(r:Registry,action:Action)->Registry:
     match action:
         case Publish(keys,slot,key,_,_):return inserted(r,keys,slot,key)
@@ -160,6 +166,7 @@ def effect(r:Registry,action:Action)->Registry:
         case Rehash(limit,bits,home):return copied(r,limit,bits,home)
         case RemoveRelease(block,bits,origin,home):return released(r,block,bits,origin,home)
         case HeaderFrame(m):return Image(m,r.block_of,r.read)
+        case ResidentFrame(m):return Image(m,r.block_of,r.read)
 
 
 class PublishInput[r:Registry,keys:Fn[Nat,Nat],slot:Nat,key:Nat,bits:Nat,home:Fn[Nat,Nat]](Data):pass
@@ -207,6 +214,7 @@ def Admitted(r:Registry,action:Action)->Type:
         case Rehash(_,_,_):return Unit
         case RemoveRelease(block,bits,origin,home):return ReleaseInput[r,block,bits,origin,home]
         case HeaderFrame(m):return Pi[Nat,lambda k:Eq[physical_live(m,r.block_of,k),physical_live(r.memory,r.block_of,k)]]
+        case ResidentFrame(m):return Pi[Nat,lambda q:Fn[Eq[r.read(q)==0,False],Eq[physical_live(m,r.block_of,r.read(q)),physical_live(r.memory,r.block_of,r.read(q))]]]
 
 
 def release_resident(r:Registry,block:Nat,bits:Nat,origin:Nat,home:Fn[Nat,Nat],
@@ -256,6 +264,8 @@ def step_residents(before:Registry,action:Action,admitted:Admitted(before,action
                     return lambda q:lambda nz:release_resident(before,block,bits,origin,home,inside,nonfull,selected,hits,old,separated,outside,q,nz)
         case HeaderFrame(_):
             return lambda q:lambda nz:trans(admitted(before.read(q)),old(q)(nz))
+        case ResidentFrame(_):
+            return lambda q:lambda nz:trans(admitted(q)(nz),old(q)(nz))
 
 
 class RegistryHistory[before:Registry,after:Registry](Data):pass

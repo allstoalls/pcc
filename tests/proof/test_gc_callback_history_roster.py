@@ -17,7 +17,7 @@ def test_current_callback_history_roster_sources():
 
 def test_independent_callback_history_roster(tmp_path):
     certificate = tmp_path / "callback-history-roster.cert"
-    for command in (["-m", "pcc.proof", "export", str(certificate), str(PROOF / "gc_callback_history_roster.py")],
+    for command in (["-m", "pcc.proof", "export", str(certificate), str(PROOF / "gc_callback_history_roster.py"),str(PROOF / "gc_physical_callback_window.py")],
                     ["-m", "pcc.proof.recheck", str(certificate)]):
         result = subprocess.run([sys.executable, *command], capture_output=True, text=True, timeout=3600)
         assert result.returncode == 0, (result.stdout, result.stderr)
