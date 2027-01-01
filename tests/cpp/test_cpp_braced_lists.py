@@ -15,6 +15,22 @@ from tests.cpp.owned_execution import TRAPPING_LIBRARY as LIBRARY, compile_host_
 from tests.cpp.test_cpp_owned_execution import owned_only
 
 PROGRAMS = [
+    ('temporary-array-expansion', 42, r'''
+int order;
+void push(int n) { order = order * 10 + n; }
+template<class... T> void expand(T... arg) {
+    using Items = int[];
+    (void) Items{0, (push(arg), 0)...};
+}
+int cpp_test_entry() {
+    expand();
+    expand(3, 7);
+    using Items = int[];
+    using Pair = int[2];
+    if (Pair{1}[1] != 0 || Items{1, 2}[1] != 2) return 1;
+    return order + Items{5}[0];
+}
+'''),
     ('sum', 42, '''
 #include <initializer_list>
 int sum(std::initializer_list<int> l){int s=0;for(const int*p=l.begin();p!=l.end();++p)s+=*p;return s;}
@@ -174,6 +190,7 @@ struct Sum { int total; int kind; template<class T> Sum(std::initializer_list<T>
 '''),
 ]
 INVALID = [
+    ('using Pair = int[2]; int main() { (void) Pair{1,2,3}; }', 'cpp.too-many-initializers'),
     ('struct E{int k;explicit E(int k):k(k){}};int f(E e){return e.k;}int main(){return f({3});}', 'cpp.explicit-copy-list'),
     ('int f(int x){return x;}int main(){return f({1.5});}', 'cpp.narrowing-conversion'),
     ('struct A{int a,b;};struct B{int a,b;};int f(A){return 1;}int f(B){return 2;}int main(){return f({1,2});}', 'cpp.ambiguous-overload'),
