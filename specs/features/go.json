@@ -4109,7 +4109,7 @@
         "function-types",
         "range"
       ],
-      "scope": "pcc/frontends/go/program compiles the packages that a program reaches, from the sources of builds.LIBRARY_VERSION: its own scanner, parser, type checker with type parameters and inference, constants, method sets, descriptors of types, initialization order and PCC's IR, then pcc's back end and linker. Scheduling, stacks, signals, panics and the calls of `reflect` are written for pcc in `library`, with an adapter to the heap and the collector that pcc's languages share, and take the place of the same functions of the original; the other files of the library are compiled as they are, without assembly. Five programs cover the language with generics, closures, defer, recover and range over functions; channels, select, locks, timers, a loop that never calls, and collection; fmt, errors, sort, strconv and files; encoding/json, regexp, text/template, math/big, crypto, compress/gzip, time and reflect; TCP, HTTP, child processes and signals. The official toolchain of that version makes the same programs as a labelled reference, with the same output and status. The sources are not shipped with pcc: PCC_GO_LIBRARY or a module store has them, and the tests are left out without them. More programs cover calls of function types made at run time, embedded folders, CPU profiles, system calls that wait, and memory: cycles, finalizers, cleanups, weak pointers, pools and what only a stack or an interior pointer keeps. It compiles what Go accepts and leaves out some checks of wrong programs (builds.UNCHECKED). Only arm64-apple-darwin; builds.build is a library entry, not part of the CLI, and pcc1 has no such entry. One thread at a time runs goroutines: a system call that takes longer than a tick of the clock gives the program to another thread. Every variable whose address is taken is allocated on the heap, and collections stop the program. Not done: cgo, assembly files, plugins, execution traces, profiles other than those of time, runtime.LockOSThread, the race detector.",
+      "scope": "pcc/frontends/go/program compiles the packages that a program reaches, from the sources of builds.LIBRARY_VERSION: its own scanner, parser, type checker with type parameters and inference, constants, method sets, descriptors of types, initialization order and PCC's IR, then pcc's back end and linker. Scheduling, stacks, signals, panics and the calls of `reflect` are written for pcc in `library`, with an adapter to the heap and the collector that pcc's languages share, and take the place of the same functions of the original; the other files of the library are compiled as they are, without assembly. Five programs cover the language with generics, closures, defer, recover and range over functions; channels, select, locks, timers, a loop that never calls, and collection; fmt, errors, sort, strconv and files; encoding/json, regexp, text/template, math/big, crypto, compress/gzip, time and reflect; TCP, HTTP, child processes and signals. The official toolchain of that version makes the same programs as a labelled reference, with the same output and status. The sources are not shipped with pcc: PCC_GO_LIBRARY or a module store has them, and the tests are left out without them. More programs cover calls of function types made at run time, embedded folders, CPU profiles, system calls that wait, deadlines of sockets, and memory: cycles, finalizers, cleanups, weak pointers, pools and what only a stack or an interior pointer keeps. It compiles what Go accepts and leaves out some checks of wrong programs (builds.UNCHECKED). Only arm64-apple-darwin; builds.build is a library entry, not part of the CLI, and pcc1 has no such entry. One thread at a time runs goroutines: a system call that takes longer than a tick of the clock gives the program to another thread. Every variable whose address is taken is allocated on the heap, and collections stop the program. Not done: cgo, assembly files, plugins, execution traces, profiles other than those of time, runtime.LockOSThread, the race detector.",
       "tests": [
         "tests/go/test_go_programs.py::test_program_does_what_go_makes_of_it",
         "tests/go/test_go_programs.py::test_errors_name_their_place",
@@ -4119,7 +4119,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:f58e83f5cad1e3c5e78bb72ceb2aac19453daa33cdad84fe5885ebfa34c15277",
+        "source_revision": "sha256:0ea9415906b4763a166e27b026672a32b8fa728e3be42d0b01c9fec3861af117",
         "sources": [
           {
             "path": "pcc/frontends/go/program/__init__.py",
@@ -4279,7 +4279,7 @@
           },
           {
             "path": "pcc/frontends/go/program/types.py",
-            "sha256": "87531dedd909a00adf1e4995270a69d910d8aab80adb3c2632a15e998a600e22"
+            "sha256": "33f712dc2eb8288255bb9d93b14d615a48024870eab40476a8047f4342c9ed94"
           },
           {
             "path": "pcc/frontends/go/program/universe.py",
@@ -4287,7 +4287,7 @@
           },
           {
             "path": "pcc/frontends/go/program/values.py",
-            "sha256": "39df21b9e5a1ca84180d652527b28b78d19e37eff911cc9fe6472e4ab5b42f2d"
+            "sha256": "5f8c12e9d529814d9316e17ca2146d1561eadf1ad445593a81fb6e4e5b5261b4"
           }
         ]
       },
@@ -4404,7 +4404,7 @@
       "evidence": [],
       "implementation": {
         "status": "supported",
-        "source_revision": "sha256:6294f141ae460b81ced4699627bc44fb953b2547b359f669f7686eab8d19a923",
+        "source_revision": "sha256:b34091d5206172ff48dc3a76cf079495256d6969c28500adced1a0c763219660",
         "sources": [
           {
             "path": "pcc/frontends/go/program/builds.py",
@@ -4464,11 +4464,11 @@
           },
           {
             "path": "pcc/frontends/go/program/types.py",
-            "sha256": "87531dedd909a00adf1e4995270a69d910d8aab80adb3c2632a15e998a600e22"
+            "sha256": "33f712dc2eb8288255bb9d93b14d615a48024870eab40476a8047f4342c9ed94"
           },
           {
             "path": "pcc/frontends/go/program/values.py",
-            "sha256": "39df21b9e5a1ca84180d652527b28b78d19e37eff911cc9fe6472e4ab5b42f2d"
+            "sha256": "5f8c12e9d529814d9316e17ca2146d1561eadf1ad445593a81fb6e4e5b5261b4"
           },
           {
             "path": "pcc/runtime/py/freestanding_gc_deferred_counts.py",

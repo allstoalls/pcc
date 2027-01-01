@@ -10,12 +10,13 @@ _known = {}
 
 
 class Type:
-    __slots__ = ("_layout", "_text", "_symbol", "_methods", "_parts", "_extra")
+    __slots__ = ("_layout", "_text", "_symbol", "_methods", "_parts", "_extra", "_off_heap")
     basic = named = parameter = False
     untyped = False
 
     def __init__(self):
         self._layout = self._text = self._symbol = self._methods = self._parts = self._extra = None
+        self._off_heap = None
 
     @property
     def underlying(self):
@@ -477,3 +478,18 @@ def _layout(type):
 
 def size(type):
     return layout(type)[0]
+
+
+def off_heap(type):
+    """Whether values of this type never lie in the collector's heap. The library marks such a type with a field of the
+    type internal/runtime/sys.NotInHeap."""
+    found = type._off_heap
+    if found is None:
+        if type.named and type.name == "nih" and type.package.path == "internal/runtime/sys":
+            found = True
+        else:
+            under = type.underlying
+            found = (isinstance(under, Struct) and any(off_heap(field.type) for field in under.fields)
+                     or isinstance(under, Array) and off_heap(under.element))
+        type._off_heap = found
+    return found

@@ -139,13 +139,16 @@ def mangled(symbol):
 
 
 def direct(type):
-    """Whether an interface holds the value itself, which is a pointer, and not the address of a copy."""
+    """Whether an interface holds the value itself, which is a pointer, and not the address of a copy. A pointer to what
+    never lies in the heap goes by address: the library makes such interfaces itself and relies on it."""
     type = type.underlying
     if isinstance(type, t.Struct):
         return len(type.fields) == 1 and direct(type.fields[0].type)
     if isinstance(type, t.Array):
         return type.length == 1 and direct(type.element)
-    return type is t.POINTER or isinstance(type, (t.Pointer, t.Map, t.Chan, t.Function))
+    if isinstance(type, t.Pointer):
+        return not t.off_heap(type.element)
+    return type is t.POINTER or isinstance(type, (t.Map, t.Chan, t.Function))
 
 
 def plain_memory(type):

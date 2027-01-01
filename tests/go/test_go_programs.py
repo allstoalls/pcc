@@ -7,6 +7,7 @@ Each file in `programs` is one program:
 * formatting: fmt, errors, sort, strconv, files;
 * libraries: encoding/json, regexp, text/template, math/big, crypto, compress/gzip, time, calls through reflect;
 * network: TCP, HTTP, other programs, signals;
+* deadlines: reads, lookups of names and waits for a connection that end because their time is over;
 * details: several values for a predeclared function, packages of names in reflect, calls of nil functions;
 * methods: type parameters of methods;
 * places: what an assignment, a range clause and a select case change;
@@ -37,7 +38,7 @@ def both(tmp_path, name, runtime):
 
 
 @needs_library
-@pytest.mark.parametrize("name", ("language", "goroutines", "formatting", "libraries", "network", "details", "methods", "places",
+@pytest.mark.parametrize("name", ("language", "goroutines", "formatting", "libraries", "network", "deadlines", "details", "methods", "places",
                                   "profiles", "functypes", "blocking", "order", "callbacks", "memory"))
 def test_program_does_what_go_makes_of_it(tmp_path, pcc_runtime_archive, name):
     made, expected = both(tmp_path, name, pcc_runtime_archive)
