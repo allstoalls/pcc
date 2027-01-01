@@ -638,6 +638,17 @@ def _immediate_dominators(order: list, predecessors: dict, reachable: set):
     number: dict[str, int] = {}
     for index, block in enumerate(order):
         number[block] = index
+    # The latest predecessor first: the walks of a join with many of them then
+    # climb the tree once in all, and not once for each. An error exit that a
+    # long function jumps to from everywhere is such a join.
+    incoming: dict[str, list] = {}
+    for block in order:
+        numbered = []
+        for predecessor in predecessors.get(block, []):
+            if predecessor in reachable and predecessor in number:
+                numbered.append((number[predecessor], predecessor))
+        numbered.sort(reverse=True)
+        incoming[block] = [predecessor for _number, predecessor in numbered]
     entry = order[0]
     idom: dict[str, str] = {entry: entry}
     changed = True
@@ -649,8 +660,8 @@ def _immediate_dominators(order: list, predecessors: dict, reachable: set):
             return None
         for block in order[1:]:
             new_idom = ""
-            for predecessor in predecessors.get(block, []):
-                if predecessor not in reachable or predecessor not in idom:
+            for predecessor in incoming[block]:
+                if predecessor not in idom:
                     continue
                 if new_idom == "":
                     new_idom = predecessor

@@ -532,6 +532,16 @@ def _compute_dominators(
     rpo_number = [-1] * block_count
     for order, block in enumerate(rpo):
         rpo_number[block] = order
+    # The latest predecessor first: the walks of a join with many of them then
+    # climb the tree once in all, and not once for each. An error exit that a
+    # long function jumps to from everywhere is such a join.
+    incoming: list[list[int]] = [[] for _index in range(block_count)]
+    index = len(rpo) - 1
+    while index >= 0:
+        source = rpo[index]
+        for target in successors[source]:
+            incoming[target].append(source)
+        index -= 1
     idom = [-1] * block_count
     idom[0] = 0
     changed = True
@@ -541,7 +551,7 @@ def _compute_dominators(
             if block == 0:
                 continue
             new_idom = -1
-            for pred in predecessors[block]:
+            for pred in incoming[block]:
                 if idom[pred] < 0:
                     continue
                 if new_idom < 0:
@@ -1758,6 +1768,7 @@ def _verify_inline_error_edge_shape(func: ParsedFunction, kernel: IndexedFunctio
     count = len(kernel.error_edge_scalars)
     if count % INLINE_ERROR_EDGE_WIDTH != 0:
         _fail("terminator", func, "inline error-edge plane is truncated")
+    kernel.index_error_landings()
     edge_total = count // INLINE_ERROR_EDGE_WIDTH
     expected_start = 0
     block_id = 0
