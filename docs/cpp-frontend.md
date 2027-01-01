@@ -1029,6 +1029,12 @@ that it names join those of the class (`member_using.py`,
 `object.C::member` and `object.C<T>::member` name data members, functions and templates
 of the class or of a base (`qualified_member_calls.py`).
 
+For a [getter property](https://learn.microsoft.com/cpp/cpp/property-cpp)
+declared with `__declspec(property(get=read))`, an explicit object or pointer
+access calls the non-static getter once. Scalar results by value are supported.
+The property takes no storage. Setters and indexed properties are unsupported
+([tests](../tests/cpp/test_cpp_getter_properties.py)).
+
 `static_cast` converts pointers and lvalues between a class and its bases in
 both directions, `void *` to an object pointer, and a class value to `void`
 (`static_casts.py`). `static_cast<T &&>` of an lvalue is an xvalue. References

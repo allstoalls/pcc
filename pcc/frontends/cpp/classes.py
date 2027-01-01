@@ -1018,6 +1018,28 @@ def _define_declared_class(parser, keyword, requested, gnu):
     return declaration
 
 
+def _getter_property(parser, definition):
+    """Declare a scalar __declspec(property(get=...)) without allocating storage."""
+    parser._expect("__declspec")
+    parser._expect("(")
+    parser._expect("property")
+    parser._expect("(")
+    parser._expect("get")
+    parser._expect("=")
+    getter = parser._identifier()
+    parser._expect(")")
+    parser._expect(")")
+    name, dtype = parser._declarator(parser._type())
+    if array_type(dtype) or is_class_type(dtype) or isinstance(dtype, ReferenceType):
+        _unsupported(name, "only scalar getter properties are implemented")
+    parser._expect(";")
+    symbol = Symbol(name.value, "property", name.coord, dtype=dtype)
+    symbol.getter = getter.value
+    symbol.class_owner = definition.dtype
+    symbol.access = definition.access
+    definition.scope.declare(symbol)
+
+
 def _parse_class_definition(parser, keyword, dtype, *, outside=False):
     """Complete and project one class, leaving any declarator to the caller."""
     dtype.pack_limit = keyword.pack_limit
@@ -1053,6 +1075,9 @@ def _parse_class_definition(parser, keyword, dtype, *, outside=False):
             if token.kind == "EOF":
                 parser._expect("}")
             if parser._accept(";"):
+                continue
+            if token.value == "__declspec":
+                _getter_property(parser, definition)
                 continue
             if token.value in ("public", "protected", "private"):
                 parser.cursor.take()
@@ -1693,11 +1718,11 @@ def _member_access(parser, expression, operator, member):
         from pcc.frontends.cpp.inheritance import base_pointer, base_subobject, find_member, require_member_access
         found, declaring = find_member(owner, member.value)
         if found is not None:
-            if found.kind in ("member", "function") and not getattr(found, "static_member", False):
+            if found.kind in ("member", "function", "property") and not getattr(found, "static_member", False):
                 require_member_access(parser.scope, found, owner, owner, member.coord)
             elif getattr(found, "access", "public") != "public":
                 require_member_access(parser.scope, found, owner, None, member.coord)
-            if found.kind == "member" or found.kind == "function" and not all(
+            if found.kind in ("member", "property") or found.kind == "function" and not all(
                     [candidate.method_static for candidate in found.overloads]):
                 expression = (base_pointer(parser, expression, declaring, member.coord) if operator == "->"
                               else base_subobject(parser, expression, declaring, member.coord))
@@ -1712,6 +1737,18 @@ def _member_access(parser, expression, operator, member):
             from pcc.frontends.cpp.qualified_member_calls import call
             return call(parser, expression, operator, member, owner)
         raise CppDiagnostic("cpp.no-member", "class '" + owner.name + "' has no member '" + member.value + "'", member.coord)
+    if symbol.kind == "property":
+        from pcc.frontends.cpp.members import call_member, is_static_group
+        if not inherited:
+            parser.scope.check_member_access(symbol, member.coord)
+        getter = definition.scope.names.get(symbol.getter)
+        if getter is None or getter.kind != "function" or is_static_group(getter):
+            raise CppDiagnostic("cpp.no-member", "expected a non-static property getter", member.coord)
+        receiver = parser._unary_expression("&", expression, member.coord) if operator == "." else expression
+        result = call_member(parser, getter, receiver, [], member.coord, object_class=object_class)
+        if result.lvalue or result.dtype != symbol.dtype:
+            _unsupported(member, "a getter must return the declared scalar type by value")
+        return result
     if symbol.kind == "function":
         from pcc.frontends.cpp.members import call_member, call_static_member, is_static_group
         from pcc.frontends.cpp.member_template_calls import has_templates, call as call_template
