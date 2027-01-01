@@ -40,9 +40,13 @@ ARMS = ("base", "trial", "control")
 # Combining two worker lifetimes changes the largest individual process
 # even if the stage uses less memory. Only the tree peak can veto on RSS.
 COMPILATIONS = ("emit", "application", "frontend", "codegen", "pool")
+# Execution of a checked expression uses the same rotating three arms and
+# discarded warmup as compilations, without the compiler RSS objective.
+THREE_ARMS = (*COMPILATIONS, "expression")
 COMPILER_MEMORY_POLICY = "tree-rss-v1"
 COMPILE_METRICS = ("elapsed_s", "cpu_s", "instructions", "max_rss_bytes")
 METRICS = {
+    "expression": ("elapsed_ns_16n", "elapsed_ns_4n", "elapsed_ns_n"),
     "emit": COMPILE_METRICS,
     "codegen": COMPILE_METRICS,
     "pool": (*COMPILE_METRICS, "tree_rss_bytes"),
@@ -75,7 +79,7 @@ def _positive(value):
 def order(case, index):
     names = ["base", "trial"] if index % 2 == 0 else ["trial", "base"]
     names.insert(index % 3, "control")
-    if case not in COMPILATIONS:
+    if case not in THREE_ARMS:
         names.insert((index + 2) % 4, "reference")
     return names
 
@@ -207,7 +211,15 @@ def _check_work(plan, arm, row):
                 "invalid application answer")
     for key in (("qps",) if arm == "reference" else METRICS[case]):
         _positive(row[key])
-    if case in ("handler", "processes"):
+    if case == "expression":
+        images = plan["arms"]
+        require(set(images) == set(ARMS) and images["base"] == images["control"]
+                and images["trial"] != images["base"]
+                and row["images"] == images[arm] and row["answers"] == plan["answers"]
+                and set(row["images"]) == set(row["answers"]) == set(METRICS[case])
+                and all(re.fullmatch(r"[0-9a-f]{64}", value) for value in row["images"].values())
+                and row["exit_codes"] == [0, 0, 0], "expression work differs")
+    elif case in ("handler", "processes"):
         require(row["requests"] == plan["rounds"] * 100, "handler work differs")
     elif case == "http":
         # One receipt per load generator. Check counts even on a busy run.
@@ -275,7 +287,7 @@ def evaluate(plan, attempts):
     winner = metrics[METRICS[case][0]]["verdict"] == "gain" and not losses
     result = dict(selected="trial" if winner else "base", regressions=losses, metrics=metrics,
                   pairs=pairs, excluded=len(attempts) - pairs)
-    if case not in COMPILATIONS:
+    if case not in THREE_ARMS:
         ratios = [row["trial"]["qps"] / row["reference"]["qps"] for row in accepted]
         result["reference"] = dict(qps=median(row["reference"]["qps"] for row in accepted),
                                    median_ratio=median(ratios), wins=sum(r > 1 for r in ratios))
@@ -474,7 +486,7 @@ def run(args, identity, measure, *, on_accepted=None, probe=None):
             return stop("mechanism_reversed", mechanism=check)
     # The first complete compilation round primes file-system caches. Handlers and
     # servers do their own protocol-specific warmup inside each invocation.
-    index = -1 if args.case in COMPILATIONS else 0
+    index = -1 if args.case in THREE_ARMS else 0
     number = 0
     while index < args.pairs:
         try:

@@ -1,0 +1,10 @@
+[
+  {
+    "match": ["sub", ["add", "base", ["mul", "i", "stride"]], ["add", "base", ["mul", "j", "stride"]]],
+    "replace": ["mul", ["sub", "i", "j"], "stride"]
+  },
+  {
+    "match": ["sub", ["add", "base", "x"], ["add", "base", "y"]],
+    "replace": ["sub", "x", "y"]
+  }
+]

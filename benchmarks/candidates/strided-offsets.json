@@ -1,0 +1,15 @@
+{
+  "schema": "pcc.improvement_candidate.v1",
+  "issue": 407,
+  "hypothesis": "Two byte offsets from the same base and stride need one index difference and one multiplication. Cancel the common base and factor the shared stride in wrapping integer IR.",
+  "mechanism": {
+    "metric": "arithmetic instructions in the emitted offset difference",
+    "direction": "decrease",
+    "probe": "Compare the original and proved delta functions for both CPU architectures, then time the same checked reduction at three sizes."
+  },
+  "paths": ["scripts/pcc_optimization_rules.py", "pcc/ir/eqsat/arithmetic.py"],
+  "commits": [],
+  "attempts": [],
+  "status": "open",
+  "next": "Measure the checked rewrite on Darwin arm64 using the independent control and replay the selection."
+}
