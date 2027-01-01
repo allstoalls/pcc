@@ -15,7 +15,7 @@ def test_observed_rearm_source():
 
 def test_independent_observed_rearm_end(tmp_path):
     cert=tmp_path/"observed-rearm-end.cert"
-    for command in (["-m","pcc.proof","export",str(cert),str(PROOF/"gc_rearm_observed_end_v2.py")],
+    for command in (["-m","pcc.proof","export",str(cert),str(PROOF/"gc_rearm_observed_end_v2.py"),str(PROOF/"gc_callback_late_rows_observed_verdict.py")],
                     ["-m","pcc.proof.recheck",str(cert)]):
         result=subprocess.run([sys.executable,*command],capture_output=True,text=True,timeout=1500)
         assert result.returncode==0,(result.stdout,result.stderr)
