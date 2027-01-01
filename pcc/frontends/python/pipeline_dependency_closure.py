@@ -2600,8 +2600,13 @@ def _expand_native_extension_module_object_ports(
             ordered_mods.append(target_mod)
             package_queue.append((target_src, target_mod))
 
+    mentions = _import_of_absent_builtin_port(seen)
+    if mentions is None:
+        return
     seed_srcs = list(ordered_srcs)
     for src_path in seed_srcs:
+        if mentions.search(_source_text(src_path)) is None:
+            continue
         for module_name in _stdlib_absolute_imports_in(src_path):
             top = module_name.split(".", 1)[0]
             if module_name in seen or top not in _NATIVE_BUILTIN_IMPORTS:
@@ -2613,6 +2618,29 @@ def _expand_native_extension_module_object_ports(
             seen[module_name] = provider
             ordered_srcs.append(provider)
             ordered_mods.append(module_name)
+            mentions = _import_of_absent_builtin_port(seen)
+        if mentions is None:
+            return
+
+
+def _import_of_absent_builtin_port(seen: dict[str, str]):
+    """A pattern that each import of a builtin module's port, or of a module
+    in it, matches if ``seen`` has not got it yet; None if it has them all.
+
+    Few sources match it, and only what a parser makes of one tells what
+    runs when the module is imported."""
+    names: list[str] = []
+    for name in sorted(_NATIVE_BUILTIN_IMPORTS):
+        provider = _locate_native_stdlib_module_source(name)
+        if provider is None:
+            continue
+        if name not in seen:
+            names.append(re.escape(name) + r"\b")
+        elif os.path.basename(provider) == "__init__.py":
+            names.append(re.escape(name) + r"\s*\.")
+    if not names:
+        return None
+    return re.compile(r"\b(?:import|from)\b[^\n]*(?:\\\r?\n[^\n]*)*\b(?:" + "|".join(names) + ")")
 
 
 def _stdlib_absolute_imports_in(
