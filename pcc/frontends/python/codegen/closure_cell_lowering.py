@@ -18,6 +18,7 @@ from pcc.frontends.python.codegen.hoist_boxing import (
     CELL_CAPTURE,
     CELL_READ,
     CELL_UNBOUND,
+    CLASS_NAMESPACE,
     FUNCTION_REDEFINE,
     GLOBAL_READ,
     cell_capture_key,
@@ -67,11 +68,32 @@ def _emit_global_read(host, expr):
             flags[flag_name] = saved_flag
 
 
+def _emit_class_namespace(host, expr):
+    source = expr.args[0]
+    if isinstance(source, Call):
+        # A function-local class: the function captured the cell.
+        return host._emit_owned_operand_runtime_call(
+            expr, "py_class_cell_namespace", 1, operand_exprs=(source.args[0],))
+    info = host.current_class
+    if info is None or not info.calls_metaclass or info.class_cell_var is None:
+        return host._emit_owned_operand_runtime_call(
+            expr, "py_class_cell_namespace", 1, operand_exprs=(source,))
+    sink = host._slot_call_result_sink(expr)
+    output = sink if sink is not None else host._new_slot_call_root("class.namespace")
+    host._slot_call_runtime_call(
+        "py_class_cell_namespace", (info.class_cell_var,), result_slot=output, span=expr.span)
+    if sink is None:
+        return host._take_slot_call_root(output, source_expr=expr)
+    return host.builder.load(output, name=host._fresh("class.namespace.current"))
+
+
 def emit_closure_cell_expr(host, expr):
     if not isinstance(expr, Call) or not isinstance(expr.func, Name):
         return None
     if expr.func.ident == FUNCTION_REDEFINE:
         return host._emit_owned_operand_runtime_call(expr, "py_func_redefine", 2)
+    if expr.func.ident == CLASS_NAMESPACE:
+        return _emit_class_namespace(host, expr)
     if expr.func.ident == GLOBAL_READ:
         return _emit_global_read(host, expr)
     capture = expr.func.ident == CELL_CAPTURE

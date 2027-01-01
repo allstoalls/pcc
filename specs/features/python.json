@@ -6498,6 +6498,54 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.classes.body-names",
+      "title": "Names and annotations of a class body before the class exists",
+      "chapter_ids": [
+        "datamodel.class-creation"
+      ],
+      "scope": "A metaclass can evaluate the annotations of a class before type.__new__ makes it, also conditional ones and ones that name a binding of the class body. A class body made by a metaclass reads a builtin that the program replaces from the builtins module.",
+      "tests": [
+        "tests/python/test_namespace_class_methods.py::test_class_bodies_read_their_names"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:154dd3aba3f7e1f3215a67b3500ae818e8f0f351a381d0ff7c9ed07c6f5f4b13",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/class_annotations.py",
+            "sha256": "53a6fabb6adcdb1a29cd2f629b496f29d5550e9299d2bc12e7702ab711e301b3"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/closure_cell_lowering.py",
+            "sha256": "b2a33236792eb38928f4c12d06b5fb342464e9ed983190aede5bfc1c85671806"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/hoist_boxing.py",
+            "sha256": "df5c75ca876512e8b387563225e1118821d0dbb102d045f21720a2043929181d"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/hoist_free_names.py",
+            "sha256": "21e9f8f37cfbff1e4929d6f5d6f5ec59470355a1e3f7c1115a1ea4ec3c9eecce"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/namespace_class_lowering.py",
+            "sha256": "34c743f88e4354f3110185a619af00fd892a184ada50acc6c6bd2218f0398611"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/user_function_lowering.py",
+            "sha256": "039691bf6bb46af8000da1aff2375ff42aa29bffce76eb7d46b0ebc1a0e98c52"
+          },
+          {
+            "path": "pcc/runtime/py/py_class_create.py",
+            "sha256": "a358c052570f095e30410dd12145a0c849a954ee1188ec71ff8269f233b82b76"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

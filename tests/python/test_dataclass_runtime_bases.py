@@ -359,10 +359,40 @@ except AttributeError as error:
     print(type(error).__name__, error)
 '''
 
+# Evaluating an annotation that names an attribute of the class body does not
+# ask for the fields, which are made from the annotations.
+BODY_NAMES = '''
+import dataclasses
+from dataclasses import dataclass
+
+
+@dataclass
+class Module:
+    Inner = int
+    value: Inner = 3
+
+
+def make(kind):
+    @dataclass
+    class Local:
+        Own = kind
+        value: Own
+
+        def who(self):
+            return __class__
+    return Local
+
+
+print(Module(1), Module.__annotations__, [field.type for field in dataclasses.fields(Module)])
+for kind in (int, str):
+    made = make(kind)
+    print(made(1), made.__annotations__, made(1).who() is made, dataclasses.asdict(made(2)))
+'''
+
 PROGRAMS = {
     "computed": {"main.py": COMPUTED}, "imported": {"main.py": IMPORTED, "bases.py": BASES}, "features": {"main.py": FEATURES},
     "same_names": {"main.py": SAME_NAMES}, "changed_bases": {"main.py": CHANGED_BASES}, "value": {"main.py": VALUE},
-    "options": {"main.py": OPTIONS},
+    "options": {"main.py": OPTIONS}, "body_names": {"main.py": BODY_NAMES},
 }
 
 

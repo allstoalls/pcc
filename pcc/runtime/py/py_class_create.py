@@ -151,6 +151,7 @@ pcc_gc_scheduler_root_register_handle = extern(
 pcc_gc_scheduler_root_unregister_handle = extern(
     "pcc_gc_scheduler_root_unregister_handle", (c_ptr,), c_void
 )
+py_list_getitem = extern("py_list_getitem", (c_ptr, c_int64), c_ptr)
 py_list_len = extern("py_list_len", (c_ptr,), c_int64)
 py_list_get = extern("py_list_get", (c_ptr, c_int64), c_ptr)
 py_list_setitem = extern("py_list_setitem", (c_ptr, c_int64, c_ptr), c_int64)
@@ -260,6 +261,7 @@ _class_lookup_in_mro = extern("pcc_class_lookup_in_mro", (c_ptr, c_ptr), c_ptr)
 _lookup_field_index = extern("pcc_class_lookup_field_index", (c_ptr, c_ptr), c_ptr)
 _bump_class_attr_cache_epoch = extern("pcc_class_bump_class_attr_cache_epoch", (), c_void)
 py_class_attrs_dict = extern("py_class_attrs_dict", (c_ptr, c_int64), c_ptr)
+pcc_class_slot_members_fill = extern("pcc_class_slot_members_fill", (c_ptr,), c_int64)
 py_instance_bind_method = extern("py_instance_bind_method", (c_ptr, c_ptr, c_ptr), c_ptr)
 _function_binds_instance = extern("pcc_class_function_binds_instance", (c_ptr,), c_int64)
 py_func_kind = extern("py_func_kind", (c_ptr,), c_int64)
@@ -2068,9 +2070,11 @@ def _class_fill_cell(cls) -> int:
 
 
 def _fill_cell(value, cell, namespace: int) -> int:
-    """Publish a class or its namespace to a borrowed one-slot closure cell."""
-    if (is_tagged_int(cell) != 0 or load_i32(cell, PYOBJECTHEADER_TYPE_TAG_OFFSET) != PY_TYPE_LIST
-            or py_list_len(cell) != 1):
+    """Publish a class or its namespace to a borrowed closure cell."""
+    length: int = 0
+    if is_tagged_int(cell) == 0 and load_i32(cell, PYOBJECTHEADER_TYPE_TAG_OFFSET) == PY_TYPE_LIST:
+        length = py_list_len(cell)
+    if length != 1 and (length != 2 or namespace != 0):
         shown = py_obj_type_name(cell)
         parts = stack_alloc(3 * C_POINTER_SIZE)
         if namespace != 0:
@@ -2082,7 +2086,39 @@ def _fill_cell(value, cell, namespace: int) -> int:
         _super_raise_message(3, parts, 3)
         py_decref(shown)
         return -1
-    return py_list_setitem(cell, 0, value)
+    if py_list_setitem(cell, 0, value) != 0:
+        return -1
+    # A class has its own copy of the namespace its metaclass had.
+    return 0 if length == 1 else py_list_setitem(cell, 1, global_load_ptr("py_None"))
+
+
+@c_abi_export("py_class_cell_namespace")
+def py_class_cell_namespace(cell):
+    """The namespace of the class ``cell``, or of the class whose ``__class__``
+    cell it is, a new reference. Before type.__new__ makes the class it is the
+    second item of a cell whose class has annotations; without one NameError.
+
+    Unlike ``__dict__`` it does not have the objects made that describe a
+    dataclass: making its fields reads the annotations."""
+    if _is_class_object(cell) != 0:
+        if pcc_class_slot_members_fill(cell) != 0:
+            return null()
+        found = py_class_attrs_dict(cell, 1)
+        if ptr_is_null(found) == 0:
+            py_incref(found)
+        return found
+    made = py_list_getitem(cell, 0)
+    if ptr_is_null(made) == 0:
+        found = py_class_cell_namespace(made)
+        py_decref(made)
+        return found
+    if py_err_occurred() != 0:
+        return null()
+    if py_list_len(cell) == 2:
+        return py_list_getitem(cell, 1)
+    py_raise_owned(py_exc_new(10, cstr(  # PY_EXC_NAMEERROR
+        "cannot access free variable '__class__' where it is not associated with a value in enclosing scope")))
+    return null()
 
 
 def _namespace_take_cell(attrs, name):

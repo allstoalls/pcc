@@ -10,6 +10,7 @@ from pcc.ir.compat import ir
 from pcc.ir.optimization.text_tokens import SAFEPOINT_POLL_LOAD_ORDERING
 from pcc.frontends.python.class_body_statements import BLOCK_NAME_PREFIX
 from pcc.frontends.python.private_names import source_name as _source_name
+from pcc.frontends.python.replaced_builtins import live_name
 from pcc.runtime.py.py_abi_constants import C_POINTER_SIZE, PYTUPLEOBJECT_ITEMS_OFFSET
 from pcc.frontends.python.symbol_names import identifier_symbol
 from pcc.frontends.python.codegen.runtime_call_effects import (
@@ -2775,7 +2776,7 @@ class UserFunctionLoweringMixin:
                 return output
 
             key = self._emit_slot_call_operand(
-                StrLit(span=expr.span, ty=StrType(name="str"), value=binding[1]),
+                StrLit(span=expr.span, ty=StrType(name="str"), value=live_name(binding[1]) or binding[1]),
                 label + ".class.key",
             )
             cleanup = self._slot_call_cleanup_block((output, key), target)
@@ -2857,26 +2858,8 @@ class UserFunctionLoweringMixin:
                     self._release_slot_call_roots((value,))
                 else:
                     # Unknown module names still perform the ordinary dynamic
-                    # global lookup, but publish its NEW owner before checking.
-                    class_name_module = self.ast_module.name or "__main__"
-                    value = self._emit_module_attr_get(
-                        class_name_module,
-                        expr.ident,
-                        self._pooled_cstr_ptr(class_name_module, ".class.name.module"),
-                        self._attr_name_ptr(expr.ident),
-                    )
-                    self._publish_slot_call_owned(output, value, label="class name global lookup")
-                    absent = self.builder.icmp_unsigned(
-                        "==", self.builder.load(output), ir.Constant(_CSTR, None),
-                    )
-                    missing_name = self.current_function.append_basic_block(self._fresh("class.name.missing"))
-                    found = self.current_function.append_basic_block(self._fresh("class.name.global.found"))
-                    self.builder.cbranch(absent, missing_name, found)
-                    self.builder.position_at_end(missing_name)
-                    self._emit_builtin_exception_and_branch(
-                        "NameError", "name '" + expr.ident + "' is not defined", expr.span, about=expr.ident,
-                    )
-                    self.builder.position_at_end(found)
+                    # global lookup.
+                    self._emit_module_name_lookup_into(expr, output)
             finally:
                 self._class_namespace_context = saved_context
                 if saved_binding is missing:

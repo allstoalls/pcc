@@ -15,6 +15,7 @@ its annotated names are members (typing._get_protocol_attrs).
 from __future__ import annotations
 
 from pcc.frontends.python import py_parse as pp
+from pcc.frontends.python.codegen.hoist_boxing import CLASS_NAMESPACE
 from pcc.frontends.python.private_names import mangle_private_name
 from pcc.frontends.python.py_ast import Assign, FuncDef, Name, StrLit, StrType, TupleExpr, TupleType
 from pcc.frontends.python.type_parameter_names import written_name
@@ -24,6 +25,7 @@ ANNOTATE_FUNCTION = "__annotate_func__"
 # CPython's set, in the class namespace, of the annotated statements that ran
 # among those that a compound statement of the body holds.
 CONDITIONAL = "__conditional_annotations__"
+_CLASS_NAMES = "__pcc_class_names"
 _CLASS_VALUE = "__pcc_class_value_"
 _RESULT = "__pcc_annotations"
 _FAKE_VALUE = "__pcc_fake_value_"
@@ -140,15 +142,20 @@ def annotate_function(node, statements, bound, texts):
     """
     line = node.line
     keys = [mangle_private_name(node.name, statement.target.ident) for statement, _order in statements]
-    ran = pp._Attr(obj=_name("__class__", line), name=CONDITIONAL, line=line)
+    ran = pp._Subscript(obj=_name(_CLASS_NAMES, line), idx=_text(CONDITIONAL, line), line=line)
     values = _annotation_values(statements, texts, line)
     before = []
+    reads = any(order >= 0 for _statement, order in statements)
     if texts is None:
         before = with_fake_globals(
             values, lambda name: _class_read(name, line) if name in bound else _name(name, line),
             lambda shown: _returned(statements, keys, shown, ran, line), line)
         for name in rename_reads(values, bound, _CLASS_VALUE):
             before.append(_class_value(name, line))
+            reads = True
+    if reads:
+        names = pp._Call(func=_name(CLASS_NAMESPACE, line), args=[_name("__class__", line)], line=line)
+        before.insert(0, _store(_name(_CLASS_NAMES, line), names, line))
     return _annotate_definition(
         ANNOTATE_FUNCTION, before + _returned(statements, keys, values, ran, line),
         [_name("staticmethod", line)], line)
@@ -317,12 +324,12 @@ def _class_value(name, line):
 
 
 def _class_read(name, line):
-    """What ``name`` means in the class's scope: its attribute, or else the
-    name around the class."""
-    attributes = pp._Attr(obj=_name("__class__", line), name="__dict__", line=line)
+    """What ``name`` means in the class's scope: the value its namespace has,
+    which an attribute access would bind, or else the name around the class."""
+    names = _name(_CLASS_NAMES, line)
     return pp._Ternary(
-        cond=pp._Compare(op="in", lhs=_text(name, line), rhs=attributes, line=line),
-        then_expr=pp._Attr(obj=_name("__class__", line), name=name, line=line),
+        cond=pp._Compare(op="in", lhs=_text(name, line), rhs=names, line=line),
+        then_expr=pp._Subscript(obj=names, idx=_text(name, line), line=line),
         else_expr=_name(name, line), line=line,
     )
 

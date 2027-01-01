@@ -542,6 +542,9 @@ def emit_namespace_class(lowering, cd, info):
             )
             parent._slot_call_check_status(status, "class namespace cell", span)
             break
+    if cell is not None and not lacks_annotate_function(cd.body):
+        # The metaclass can ask for the annotations before there is a class.
+        parent._slot_call_runtime_call("py_list_append", (cell, namespace), span=span)
     chooses_names = _prepare_chooses_names(lowering, info)
     if names is None and chooses_names and _has_annotation_scope(cd.body):
         # No evaluator needs the cell, but the mapping sees that it is stored.

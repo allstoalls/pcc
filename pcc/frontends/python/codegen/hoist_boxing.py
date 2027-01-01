@@ -53,6 +53,9 @@ _DYN = DynType(name="dyn")
 CELL_READ = "<pcc.cell.read>"
 CELL_UNBOUND = "<pcc.cell.unbound>"
 CELL_CAPTURE = "<pcc.cell.capture>"
+# ``(__class__)``: the namespace of the class whose body holds the function,
+# also while a metaclass has the namespace and there is no class yet.
+CLASS_NAMESPACE = "<pcc.class.namespace>"
 # ``(function, defaults)``: what running the function's ``def`` again makes,
 # with one item of the tuple for each parameter.
 FUNCTION_REDEFINE = "<pcc.function.redefine>"

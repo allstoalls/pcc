@@ -69,6 +69,8 @@ of a compiled dataclass shows a field's `default_factory` itself, not
 - Compiled code does not see a name written through `globals()`, `vars()` or a
   module's `__dict__` where the compiler knew the name's value. The same holds
   for a method of another module that `setattr` replaces under a computed name.
+- The namespace of a class with annotations under `if`, `for` or `try` has an
+  entry `__conditional_annotations__`, where CPython has a closure cell.
 - `del sys.modules[name]` and another import run a linked module again; a C
   extension with single-phase initialization raises RuntimeError then.
 - What a replaced `builtins.__import__` returns does not matter for a module
