@@ -554,13 +554,7 @@ def test_known_class_factory_uses_rooted_metaclass_call(base):
                                  re.escape(array) + r", i32 0, i32 0", before_select)
         assert "store ptr " + item + ", ptr " + item_slot in before_select
     else:
-        empty_list, = re.findall(r"(" + ssa + r") = call ptr \(i64\) @py_list_new\(i64 0\)", before_select)
-        empty_owner, = re.findall(r"store ptr " + re.escape(empty_list) + r", ptr (" + ssa + r")",
-                                   before_select)
-        result, empty_value = re.search(r"(" + ssa + r") = call ptr \(ptr\) @py_tuple_from_list\(ptr (" +
-                                        ssa + r")\)", before_select).groups()
-        assert loads[empty_value] == empty_owner
-        assert "store ptr " + result + ", ptr " + bases in before_select
+        assert "store ptr @pcc_empty_tuple_storage, ptr " + bases in before_select
     assert {"__module__", "__qualname__", "marker"} <= {
         name for at, target, name, _value in stores if prepared_at < at < final_at and target == namespace
     }

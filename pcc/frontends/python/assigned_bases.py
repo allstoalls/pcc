@@ -95,3 +95,11 @@ def _over_values(stmt):
         Subscript(base.span, _DYN, TupleExpr(base.span, _DYN, (base,)), IntLit(base.span, IntType(name="int"), 0))
         for base in bases
     ]))
+
+
+def base_as_written(base):
+    """The base that a class statement names, where _over_values made ``base`` of it."""
+    if (isinstance(base, Subscript) and isinstance(base.obj, TupleExpr) and len(base.obj.elems) == 1
+            and isinstance(base.idx, IntLit)):
+        return base.obj.elems[0]
+    return base

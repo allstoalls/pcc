@@ -160,6 +160,7 @@ from pcc.frontends.python.py_ast import (
 )
 from pcc.frontends.python.py_ast_contract import PY_AST_FIELD_NAME_OVERRIDES
 from pcc.frontends.python.py_ast import assignment_storage_annotation
+from pcc.frontends.python.assigned_bases import base_as_written
 from pcc.frontends.python.class_annotations import ANNOTATE_FUNCTION, annotated_names, lacks_annotate_function
 from pcc.frontends.python.class_body_statements import is_run_function, namespace_run_body, run_call_parts
 from pcc.frontends.python.rebound_definitions import REBOUND_NAME_PREFIX
@@ -179,6 +180,7 @@ from pcc.frontends.python.pipeline_exports import (
     dataclass_spec_text,
 )
 from pcc.frontends.python.pipeline_import_policy import dataclasses_field_binding_names
+from pcc.frontends.python.typing_values import is_typing_alias
 from pcc.frontends.python.codegen import marshal
 from pcc.frontends.python.codegen.exact_int_lowering import (
     allocate_forced_exact_int_locals,
@@ -2740,13 +2742,29 @@ class ClassLowering:
                 exported = expr.name
         if exported not in ("ABC", "ABCMeta"):
             return ""
-        if ident in self.classes or ident in self.parent.env:
+        if ident in self.classes or self._import_is_hidden(ident):
             return ""
         if ident in self.module_value_names() and not _is_ast_node(expr, Name):
             # The import binds only its own names, not a module alias that
             # ``abc.ABC`` reads through.
             return ""
         return "abc." + exported
+
+    def _import_is_hidden(self, ident: str) -> bool:
+        """Whether a local, or a name that the class body around the
+        expression binds, stands in front of the module's import ``ident``.
+
+        A class body whose namespace the running program makes has a binding
+        for every name it reads (namespace_class_lowering). One that the body
+        only reads is the import: abc and typing have no module object that
+        the lookup could give instead.
+        """
+        parent = self.parent
+        context = getattr(parent, "_class_namespace_context", None)
+        if (context is not None and len(context) > 6 and context[0] is parent.current_function
+                and ident in context[6]):
+            return ident in context[3]
+        return ident in parent.env
 
     def _typing_marker(self, expr) -> str:
         """"typing.Generic", "typing.Protocol" or "typing.TypeVar" when
@@ -2761,7 +2779,7 @@ class ClassLowering:
         ident, exported = self._typing_import_export(expr)
         if exported not in ("Generic", "Protocol", "TypeVar"):
             return ""
-        if ident in self.classes or ident in self.module_value_names() or ident in self.parent.env:
+        if ident in self.classes or ident in self.module_value_names() or self._import_is_hidden(ident):
             return ""
         return "typing." + exported
 
@@ -2794,7 +2812,7 @@ class ClassLowering:
         ident, exported = self._typing_import_export(expr)
         if exported != "Generic" and exported != "Protocol":
             return ""
-        if ident in self.classes or ident in self.parent.env:
+        if ident in self.classes or self._import_is_hidden(ident):
             return ""
         if ident in self.module_value_names() and not _is_ast_node(expr, Name):
             # The import stores only a name it binds itself, not a module
@@ -3116,7 +3134,10 @@ class ClassLowering:
                     changed = True
                     later_alias = False
                     for later in cd.bases[base_index + 1:]:
-                        if _is_ast_node(later, Subscript) and self._subscript_is_typing_alias(later.obj):
+                        if _is_ast_node(later, Subscript):
+                            if self._subscript_is_typing_alias(later.obj):
+                                later_alias = True
+                        elif is_typing_alias(self._base_import_qualified(later)):
                             later_alias = True
                     if not bare_protocol and not later_alias:
                         bases.append(base.obj)
@@ -4678,6 +4699,7 @@ class ClassLowering:
         """What a class holds in place of the function for its annotations:
         a protocol, whose annotated names are members, those names."""
         for base in cd.bases:
+            base = base_as_written(base)
             if self._typing_base_marker(base.obj if _is_ast_node(base, Subscript) else base) == "typing.Protocol":
                 return annotated_names(cd)
         return Name(span=cd.span, ty=DynType(name="dyn"), ident="NotImplemented")

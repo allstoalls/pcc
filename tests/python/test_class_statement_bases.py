@@ -128,11 +128,71 @@ print(type(p).__name__, [c.__name__ for c in Read.__mro__], [c.__name__ for c in
 print(isinstance(Read(1), contextlib.AbstractContextManager), issubclass(AIO, contextlib.AbstractAsyncContextManager), Read.__orig_bases__, list(Two()))
 '''
 
+# A program that assigns ``__bases__`` makes its classes at run time, and a
+# class body then runs in the mapping its metaclass prepared.
+ASSIGNED = '''\
+import abc
+import typing
+import typing as t
+from abc import ABC
+from typing import Generic, Protocol
+
+V = t.TypeVar("V")
+def change(cls, bases):
+    cls.__bases__ = bases
+class Base:
+    pass
+class Other:
+    def hello(self): return "other"
+class Element(ABC):
+    class Cache(typing.Protocol):
+        def get(self, *args) -> typing.Any: ...
+    class Inner(abc.ABC):
+        pass
+class Choice(Base, t.Generic[V]):
+    pass
+class Pair(t.Protocol[V], typing.Hashable):
+    pass
+class Mixed(typing.Generic[V], Base):
+    x = 3
+class Plain(Base, Generic[V]):
+    class Deep(abc.ABC):
+        @abc.abstractmethod
+        def need(self): ...
+    class Sized(Protocol):
+        size: int
+    kind = typing.Generic
+    base = ABC
+for c in (Element.Cache, Element.Inner, Choice, Pair, Mixed, Plain, Plain.Deep, Plain.Sized):
+    print([k.__name__ for k in c.__mro__], getattr(c, "__orig_bases__", None))
+class Late(Base): pass
+change(Late, (Other,))
+print(Late().hello(), Choice[int], Mixed[str]().x)
+print(Plain.Deep.__abstractmethods__, Plain.kind, Plain.base)
+'''
+BARE_ALIASES = '''\
+from typing import AsyncContextManager, ContextManager, Generic, Iterable, Iterator, TypeVar
+T = TypeVar("T")
+class Held(Generic[T], AsyncContextManager):
+    async def __aexit__(self, *a): return None
+class Items(Generic[T], Iterable[T]):
+    def __iter__(self): return iter(())
+class Managed(Generic[T], ContextManager[T]):
+    def __exit__(self, *a): return None
+class Steps(Iterator):
+    def __next__(self): raise StopIteration
+for c in (Held, Items, Managed, Steps):
+    print([k.__name__ for k in c.__mro__], c.__orig_bases__, getattr(c, "__parameters__", None))
+print(Held[int], Items[str])
+'''
+
 
 PROGRAMS = {
     "nested": {"main.py": NESTED},
     "initializers": {"main.py": INITIALIZERS, "fbm.py": IMPORTED_BASES},
     "context-managers": {"main.py": CONTEXTS},
+    "assigned": {"main.py": ASSIGNED},
+    "bare-aliases": {"main.py": BARE_ALIASES},
 }
 
 

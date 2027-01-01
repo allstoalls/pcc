@@ -6736,6 +6736,44 @@
         ]
       },
       "acceptance": []
+    },
+    {
+      "id": "python.classes.typing-bases-at-run-time",
+      "title": "typing and abc bases of classes made at run time",
+      "chapter_ids": [
+        "compound.class-definitions",
+        "library.typing-generics",
+        "library.typing-protocols"
+      ],
+      "scope": "In a program that assigns __bases__ a class statement takes Generic, Protocol and ABC as bases by every import form, at module level and nested in a class body, and records __orig_bases__. A nested protocol knows its annotated members. A bare typing alias after Generic[T] brings Generic along as a subscripted one does. Limit: the class of class P(NamedTuple) has no __orig_bases__. Evidence: two native programs compared with CPython on host pcc0.",
+      "tests": [
+        "tests/python/test_class_statement_bases.py"
+      ],
+      "diagnostics": [],
+      "evidence": [],
+      "implementation": {
+        "status": "supported",
+        "source_revision": "sha256:52b3db34d7aba46de0846b7910f3f02cb6e731ef1c2f031ec5989193ec7890a5",
+        "sources": [
+          {
+            "path": "pcc/frontends/python/assigned_bases.py",
+            "sha256": "8003b6b870ef64a3b1d2a05fa26480b3b6f28796b9b7e3540f0e94cbc3656b22"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/class_gen.py",
+            "sha256": "15f10468dbbec17ac48ca91a7e59fa7fdee418f3b3aae77a029257a483c43573"
+          },
+          {
+            "path": "pcc/frontends/python/codegen/namespace_class_lowering.py",
+            "sha256": "f45ca12b1998deabe5380b8440a432ace550f3adeb0b025dd5c75dfbdaaafcd9"
+          },
+          {
+            "path": "pcc/frontends/python/typing_values.py",
+            "sha256": "77d702ec591aef64508028b14aff48a109b5dc7e01dbe61c0f5c3e5d3ace6309"
+          }
+        ]
+      },
+      "acceptance": []
     }
   ],
   "diagnostics": {

@@ -140,6 +140,22 @@ RUNTIME_BASES = _ABC_ALIASES + _PROTOCOL_MODULE_CLASSES + _SPECIAL_FORMS + (
     "ChainMap", "Counter", "DefaultDict", "Deque", "Dict", "FrozenSet", "List", "OrderedDict", "Set", "Tuple", "Type",
 ) + tuple(name for owner in _PRIVATE_CLASSES for name in _PRIVATE_CLASSES[owner])
 
+_CONTAINER_ALIASES = ("Dict", "FrozenSet", "List", "Set", "Tuple", "Type")
+
+
+def is_typing_alias(qualified: str) -> bool:
+    """Whether ``module.name`` is an alias of typing for a class
+    (``typing.Iterable``, CPython's typing._BaseGenericAlias) where a module
+    imports it from, which lower_typing_values chose."""
+    module, _dot, name = qualified.rpartition(".")
+    owner = VALUE_MODULES.get(name, "")
+    if module != "typing" and module != owner or not owner:
+        return False
+    if owner == FORMS:
+        return name in _CONTAINER_ALIASES
+    return owner in ("_typing_aliases", "_typing_collections", "_typing_contexts", "_typing_patterns")
+
+
 # A call of one of these passes the name of the calling module along.
 _FUNCTIONAL_FORMS = {
     "NamedTuple": "_functional_named_tuple", "NewType": "_new_type", "TypedDict": "_functional_typed_dict",

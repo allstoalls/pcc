@@ -363,13 +363,16 @@ def enter_namespace_scope(lowering, info, namespace_root, statements, declared, 
     hidden = {}
     env = dict(outer_env)
     binding = parent._alloca_in_entry(_PTR, name=parent._fresh("class.namespace.name"), init_null=True)
+    only_read = []
     for name in _namespace_names(lowering, info, statements):
         if name not in declared:
             hidden[name] = outer_env.get(name, missing)
             env[name] = (binding, _PTR, _dyn())
+            if name not in info.namespace_names:
+                only_read.append(name)
     parent.env = env
     parent._class_namespace_context = (
-        parent.current_function, namespace_root, {}, outer_env, True, tuple(declared),
+        parent.current_function, namespace_root, {}, outer_env, True, tuple(declared), tuple(only_read),
     )
     parent._class_body_scope = (parent.current_function, hidden, missing, qualname)
     return saved
